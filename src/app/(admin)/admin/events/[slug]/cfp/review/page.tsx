@@ -1,0 +1,60 @@
+export const dynamic = 'force-dynamic';
+
+import { prisma } from '@/lib/db';
+import { notFound } from 'next/navigation';
+import { ReviewQueueContent } from './review-content';
+
+interface ReviewQueuePageProps {
+  params: Promise<{
+    slug: string;
+  }>;
+}
+
+export default async function ReviewQueuePage({
+  params,
+}: ReviewQueuePageProps) {
+  const { slug } = await params;
+
+  const event = await prisma.event.findUnique({
+    where: { slug },
+    select: { id: true, name: true },
+  });
+
+  if (!event) {
+    notFound();
+  }
+
+  const submissions = await prisma.cfpSubmission.findMany({
+    where: { eventId: event.id },
+    select: {
+      id: true,
+      talkTitle: true,
+      talkAbstract: true,
+      talkFormat: true,
+      talkLevel: true,
+      trackPreference: true,
+      createdAt: true,
+      scores: {
+        select: {
+          id: true,
+          relevance: true,
+          clarity: true,
+          speakerCred: true,
+          overall: true,
+          notes: true,
+        },
+      },
+    },
+    orderBy: { createdAt: 'desc' },
+  });
+
+  // Serialize dates for client component
+  const serializedSubmissions = submissions.map(s => ({
+    ...s,
+    createdAt: s.createdAt.toISOString(),
+    trackPreference: s.trackPreference ?? undefined,
+    scores: s.scores.map(sc => ({ ...sc, notes: sc.notes ?? undefined })),
+  }));
+
+  return <ReviewQueueContent slug={slug} submissions={serializedSubmissions} />;
+}

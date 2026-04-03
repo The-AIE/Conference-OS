@@ -1,0 +1,174 @@
+import { NextRequest } from "next/server";
+import { prisma } from "@/lib/db";
+import {
+  validateApiKey,
+  apiResponse,
+  apiError,
+  paginationParams,
+} from "@/lib/api-auth";
+
+export async function GET(
+  request: NextRequest,
+  { params }: { params: Promise<{ slug: string }> }
+) {
+  const auth = await validateApiKey(request, "scholarships:read");
+  if (auth instanceof Response) return auth;
+
+  const { page, perPage, skip, sortBy, sortDir } = paginationParams(request);
+  const url = new URL(request.url);
+  const status = url.searchParams.get("status");
+  const category = url.searchParams.get("category");
+  const search = url.searchParams.get("search");
+  const { slug } = await params;
+
+  try {
+    const event = await prisma.event.findUnique({
+      where: { slug },
+      select: { id: true },
+    });
+
+    if (!event) {
+      return apiError("Event not found", 404);
+    }
+
+    const where: Record<string, unknown> = { eventId: event.id };
+
+    if (status) where.status = status;
+    if (category) where.category = category;
+
+    if (search) {
+      where.OR = [
+        { firstName: { contains: search, mode: "insensitive" as const } },
+        { lastName: { contains: search, mode: "insensitive" as const } },
+        { email: { contains: search, mode: "insensitive" as const } },
+        { organization: { contains: search, mode: "insensitive" as const } },
+      ];
+    }
+
+    const [scholarships, total] = await Promise.all([
+      prisma.scholarshipApplication.findMany({
+        where,
+        select: {
+          id: true,
+          firstName: true,
+          lastName: true,
+          email: true,
+          phone: true,
+          organization: true,
+          category: true,
+          categoryDetail: true,
+          careerSituation: true,
+          whyAttending: true,
+          linkedinUrl: true,
+          xHandle: true,
+          referredBy: true,
+          status: true,
+          reviewedBy: true,
+          reviewNotes: true,
+          createdAt: true,
+          updatedAt: true,
+        },
+        orderBy: { [sortBy]: sortDir },
+        skip,
+        take: perPage,
+      }),
+      prisma.scholarshipApplication.count({ where }),
+    ]);
+
+    return apiResponse(scholarships, {
+      page,
+      perPage,
+      total,
+      hasMore: skip + perPage < total,
+    });
+  } catch (error) {
+    console.error("GET /api/v1/events/[slug]/scholarships error:", error);
+    return apiError("Failed to fetch scholarship applications", 500);
+  }
+}
+
+export async function POST(
+  request: NextRequest,
+  { params }: { params: Promise<{ slug: string }> }
+) {
+  const auth = await validateApiKey(request, "scholarships:write");
+  if (auth instanceof Response) return auth;
+
+  const { slug } = await params;
+
+  try {
+    const event = await prisma.event.findUnique({
+      where: { slug },
+      select: { id: true },
+    });
+
+    if (!event) {
+      return apiError("Event not found", 404);
+    }
+
+    const body = await request.json();
+    const {
+      firstName,
+      lastName,
+      email,
+      phone,
+      organization,
+      category,
+      categoryDetail,
+      careerSituation,
+      whyAttending,
+      linkedinUrl,
+      xHandle,
+      referredBy,
+    } = body;
+
+    if (
+      !firstName ||
+      !lastName ||
+      !email ||
+      !category ||
+      !careerSituation ||
+      !whyAttending
+    ) {
+      return apiError(
+        "Missing required fields: firstName, lastName, email, category, careerSituation, whyAttending"
+      );
+    }
+
+    const application = await prisma.scholarshipApplication.create({
+      data: {
+        eventId: event.id,
+        firstName,
+        lastName,
+        email,
+        phone: phone || null,
+        organization: organization || null,
+        category,
+        categoryDetail: categoryDetail || null,
+        careerSituation,
+        whyAttending,
+        linkedinUrl: linkedinUrl || null,
+        xHandle: xHandle || null,
+        referredBy: referredBy || null,
+        status: "PENDING",
+      },
+      select: {
+        id: true,
+        firstName: true,
+        lastName: true,
+        email: true,
+        category: true,
+        status: true,
+        createdAt: true,
+      },
+    });
+
+    return apiResponse(application, { created: true });
+  } catch (error) {
+    console.error("POST /api/v1/events/[slug]/scholarships error:", error);
+    if (error instanceof SyntaxError) {
+      return apiError("Invalid JSON in request body", 400);
+    }
+    return apiError("Failed to create scholarship application", 500);
+  }
+}

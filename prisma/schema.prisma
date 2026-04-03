@@ -1,0 +1,669 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── VENUE & ROOMS ────────────────────────────────────────
+
+model Venue {
+  id                String   @id @default(cuid())
+  name              String
+  address           String
+  city              String
+  state             String
+  zip               String?
+  country           String   @default("US")
+  website           String?
+  mapUrl            String?
+  parkingInfo       String?
+  accessibilityInfo String?
+  wifiNetwork       String?
+  wifiPassword      String?
+  emergencyContact  String?
+  floorPlanUrl      String?
+  rooms             Room[]
+  events            Event[]
+  createdAt         DateTime @default(now())
+}
+
+model Room {
+  id                 String      @id @default(cuid())
+  venueId            String
+  venue              Venue       @relation(fields: [venueId], references: [id])
+  name               String
+  capacity           Int
+  softCapacity       Int?
+  roomType           RoomType    @default(BREAKOUT)
+  floor              String?
+  building           String?
+  avEquipment        Json?
+  accessibleEntrance Boolean     @default(true)
+  notes              String?
+  isActive           Boolean     @default(true)
+  tracks             Track[]
+  sessions           Session[]
+  createdAt          DateTime    @default(now())
+}
+
+enum RoomType {
+  MAIN_STAGE
+  BREAKOUT
+  WORKSHOP
+  KEYNOTE
+  EXPO
+  NETWORKING
+  GREEN_ROOM
+  REGISTRATION
+}
+
+// ─── EVENTS ───────────────────────────────────────────────
+
+model Event {
+  id                  String               @id @default(cuid())
+  name                String
+  slug                String               @unique
+  description         String?
+  startDate           DateTime
+  endDate             DateTime
+  venueId             String?
+  venue               Venue?               @relation(fields: [venueId], references: [id])
+  bannerUrl           String?
+  websiteUrl          String?
+  xHandle             String?
+  linkedinUrl         String?
+  hashtag             String?
+  status              EventStatus          @default(DRAFT)
+  totalCapacity       Int?
+  agentEnabled        Boolean              @default(true)
+  agentName           String               @default("Aiden")
+  agentContext        String?
+  espProvider         EspProvider?
+  espListId           String?
+  espEnabled          Boolean              @default(false)
+  cfpOpen             Boolean              @default(false)
+  cfpCloseDate        DateTime?
+  scholarshipOpen     Boolean              @default(false)
+  ticketSaleOpen      Boolean              @default(false)
+  codeOfConduct       String?
+  refundPolicy        String?
+  privacyPolicy       String?
+  photoPolicy         String?
+  accessibilityPolicy String?
+  eventFormat         EventFormat          @default(IN_PERSON)
+  webinarProvider     WebinarProvider?
+  webinarAccountId    String?
+  webinarApiKey       String?
+  customPolicies      EventPolicy[]
+  createdAt           DateTime             @default(now())
+  updatedAt           DateTime             @updatedAt
+
+  ticketTypes         TicketType[]
+  scholarships        ScholarshipApplication[]
+  sessions            Session[]
+  tracks              Track[]
+  sponsors            EventSponsor[]
+  cfpSubmissions      CfpSubmission[]
+  registrations       Registration[]
+  discountCodes       DiscountCode[]
+  speakerComms        SpeakerComm[]
+  supportChats        SupportChat[]
+  faqItems            FaqItem[]
+  promoterReports     PromoterReport[]
+  espSyncs            EspSync[]
+  apiKeys             ApiKey[]
+}
+
+enum EventStatus {
+  DRAFT
+  PUBLISHED
+  CANCELLED
+  COMPLETED
+}
+
+enum EventFormat {
+  IN_PERSON
+  VIRTUAL
+  HYBRID
+}
+
+enum EspProvider {
+  BEEHIIV
+  KIT
+  MAILCHIMP
+  ACTIVECAMPAIGN
+  HUBSPOT
+  SENDGRID
+  CUSTOM
+}
+
+enum WebinarProvider {
+  LIVESTORM
+  ZOOM
+  YOUTUBE_LIVE
+  STREAMYARD
+  CUSTOM_RTMP
+}
+
+model EventPolicy {
+  id           String   @id @default(cuid())
+  eventId      String
+  event        Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  title        String
+  body         String
+  isPublished  Boolean  @default(true)
+  displayOrder Int      @default(0)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
+
+// ─── TICKETING ────────────────────────────────────────────
+
+model TicketType {
+  id            String         @id @default(cuid())
+  eventId       String
+  event         Event          @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  name          String
+  description   String?
+  price         Int
+  quantity      Int
+  sold          Int            @default(0)
+  isScholarship Boolean        @default(false)
+  isComped      Boolean        @default(false)
+  isVirtual     Boolean        @default(false)
+  saleStartsAt  DateTime?
+  saleEndsAt    DateTime?
+  espTagId      String?
+  createdAt     DateTime       @default(now())
+  registrations Registration[]
+}
+
+model Registration {
+  id                   String                @id @default(cuid())
+  eventId              String
+  event                Event                 @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  ticketTypeId         String
+  ticketType           TicketType            @relation(fields: [ticketTypeId], references: [id])
+  clerkUserId          String
+  firstName            String
+  lastName             String
+  email                String
+  organization         String?
+  jobTitle             String?
+  xHandle              String?
+  linkedinUrl          String?
+  checkInAt            DateTime?
+  qrCode               String                @unique @default(cuid())
+  stripePaymentId      String?
+  discountCodeId       String?
+  discountCode         DiscountCode?         @relation(fields: [discountCodeId], references: [id])
+  isScholarship        Boolean               @default(false)
+  espSynced            Boolean               @default(false)
+  status               RegistrationStatus    @default(CONFIRMED)
+  createdAt            DateTime              @default(now())
+  virtualRegistrations VirtualRegistration[]
+}
+
+enum RegistrationStatus {
+  PENDING
+  CONFIRMED
+  CANCELLED
+  CHECKED_IN
+}
+
+model DiscountCode {
+  id              String                   @id @default(cuid())
+  eventId         String
+  event           Event                    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  code            String                   @unique
+  discountPercent Int?
+  discountAmount  Int?
+  maxUses         Int?
+  uses            Int                      @default(0)
+  isScholarship   Boolean                  @default(false)
+  expiresAt       DateTime?
+  createdAt       DateTime                 @default(now())
+  registrations   Registration[]
+  scholarships    ScholarshipApplication[]
+}
+
+// ─── SCHOLARSHIP ──────────────────────────────────────────
+
+model ScholarshipApplication {
+  id              String              @id @default(cuid())
+  eventId         String
+  event           Event               @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  firstName       String
+  lastName        String
+  email           String
+  phone           String?
+  organization    String?
+  category        ScholarshipCategory
+  categoryDetail  String?
+  careerSituation String
+  whyAttending    String
+  linkedinUrl     String?
+  xHandle         String?
+  referredBy      String?
+  status          ScholarshipStatus   @default(PENDING)
+  reviewedBy      String?
+  reviewNotes     String?
+  discountCodeId  String?
+  discountCode    DiscountCode?       @relation(fields: [discountCodeId], references: [id])
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+}
+
+enum ScholarshipCategory {
+  UNDERREPRESENTED_IN_TECH
+  VETERAN
+  MILITARY_FAMILY
+  STUDENT
+  CAREER_TRANSITION
+  NONPROFIT_PARTNER
+}
+
+enum ScholarshipStatus {
+  PENDING
+  APPROVED
+  DENIED
+  CODE_SENT
+  REGISTERED
+}
+
+// ─── CFP ──────────────────────────────────────────────────
+
+model CfpSubmission {
+  id              String        @id @default(cuid())
+  eventId         String
+  event           Event         @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  clerkUserId     String?
+  firstName       String
+  lastName        String
+  email           String
+  bio             String
+  photoUrl        String?
+  organization    String?
+  jobTitle        String?
+  linkedinUrl     String?
+  xHandle         String?
+  websiteUrl      String?
+  talkTitle       String
+  talkAbstract    String
+  talkFormat      TalkFormat
+  talkLevel       TalkLevel
+  trackPreference String?
+  slidesUrl       String?
+  videoUrl        String?
+  speakerNotes    String?
+  travelNeeds     Boolean       @default(false)
+  travelDetails   String?
+  avNeeds         String?
+  shirtSize       String?
+  status          CfpStatus     @default(SUBMITTED)
+  scores          CfpScore[]
+  sessionId       String?       @unique
+  session         Session?      @relation(fields: [sessionId], references: [id])
+  commsLog        SpeakerComm[]
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+}
+
+enum TalkFormat {
+  KEYNOTE
+  SESSION
+  LIGHTNING
+  WORKSHOP
+  PANEL
+}
+
+enum TalkLevel {
+  BEGINNER
+  INTERMEDIATE
+  ADVANCED
+  ALL_LEVELS
+}
+
+enum CfpStatus {
+  SUBMITTED
+  UNDER_REVIEW
+  ACCEPTED
+  DECLINED
+  WAITLISTED
+  WITHDRAWN
+  CONFIRMED
+  NO_SHOW
+}
+
+model CfpScore {
+  id              String        @id @default(cuid())
+  submissionId    String
+  submission      CfpSubmission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  reviewerClerkId String
+  relevance       Int
+  clarity         Int
+  speakerCred     Int
+  overall         Int
+  notes           String?
+  createdAt       DateTime      @default(now())
+
+  @@unique([submissionId, reviewerClerkId])
+}
+
+// ─── SPEAKER COMMS ────────────────────────────────────────
+
+model SpeakerComm {
+  id              String          @id @default(cuid())
+  eventId         String
+  event           Event           @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  cfpSubmissionId String?
+  cfpSubmission   CfpSubmission?  @relation(fields: [cfpSubmissionId], references: [id])
+  recipientEmail  String
+  recipientName   String
+  commType        SpeakerCommType
+  channel         CommChannel     @default(EMAIL)
+  subject         String?
+  body            String
+  status          CommStatus      @default(PENDING)
+  sentAt          DateTime?
+  openedAt        DateTime?
+  scheduledFor    DateTime?
+  triggeredBy     String?
+  createdAt       DateTime        @default(now())
+}
+
+enum SpeakerCommType {
+  CFP_RECEIVED
+  CFP_UNDER_REVIEW
+  CFP_ACCEPTED
+  CFP_DECLINED
+  CFP_WAITLISTED
+  CONFIRM_ATTENDANCE
+  SESSION_DETAILS
+  LOGISTICS_REMINDER
+  TALK_PREP_CHECKLIST
+  SLIDE_SUBMISSION_REMINDER
+  FINAL_BRIEFING
+  DAY_BEFORE_REMINDER
+  MORNING_OF
+  POST_EVENT_THANKYOU
+  RECORDING_AVAILABLE
+  NEXT_CFP_INVITE
+  CUSTOM
+}
+
+enum CommChannel {
+  EMAIL
+}
+
+enum CommStatus {
+  PENDING
+  SCHEDULED
+  SENT
+  DELIVERED
+  OPENED
+  CLICKED
+  BOUNCED
+  FAILED
+}
+
+// ─── SCHEDULE ─────────────────────────────────────────────
+
+model Track {
+  id          String    @id @default(cuid())
+  eventId     String
+  event       Event     @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  roomId      String?
+  room        Room?     @relation(fields: [roomId], references: [id])
+  name        String
+  description String?
+  color       String?
+  sessions    Session[]
+}
+
+model Session {
+  id               String          @id @default(cuid())
+  eventId          String
+  event            Event           @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  trackId          String?
+  track            Track?          @relation(fields: [trackId], references: [id])
+  roomId           String?
+  room             Room?           @relation(fields: [roomId], references: [id])
+  title            String
+  description      String?
+  speakerName      String?
+  speakerBio       String?
+  speakerPhoto     String?
+  speakerXHandle   String?
+  speakerLinkedin  String?
+  startTime        DateTime
+  endTime          DateTime
+  capacityOverride Int?
+  sessionType      SessionType     @default(TALK)
+  slidesUrl        String?
+  recordingUrl     String?
+  isPublished      Boolean         @default(false)
+  cfpSubmission    CfpSubmission?
+  virtualSession   VirtualSession?
+  createdAt        DateTime        @default(now())
+}
+
+enum SessionType {
+  TALK
+  KEYNOTE
+  WORKSHOP
+  PANEL
+  BREAK
+  LUNCH
+  NETWORKING
+  LIGHTNING
+}
+
+// ─── SPONSORS ─────────────────────────────────────────────
+
+model SponsorTier {
+  id              String         @id @default(cuid())
+  name            String
+  price           Int
+  benefits        Json
+  maxSponsors     Int?
+  logoSize        String
+  boothIncluded   Boolean        @default(false)
+  ticketsIncluded Int            @default(0)
+  displayOrder    Int            @default(0)
+  eventSponsors   EventSponsor[]
+}
+
+model Sponsor {
+  id           String         @id @default(cuid())
+  companyName  String
+  website      String?
+  logoUrl      String?
+  description  String?
+  contactName  String
+  contactEmail String
+  contactPhone String?
+  linkedinUrl  String?
+  xHandle      String?
+  clerkUserId  String?
+  events       EventSponsor[]
+  createdAt    DateTime       @default(now())
+}
+
+model EventSponsor {
+  id              String      @id @default(cuid())
+  eventId         String
+  event           Event       @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  sponsorId       String
+  sponsor         Sponsor     @relation(fields: [sponsorId], references: [id])
+  tierId          String
+  tier            SponsorTier @relation(fields: [tierId], references: [id])
+  boothRoomId     String?
+  boothNumber     String?
+  boothLocation   String?
+  logoUrl         String?
+  customBenefits  Json?
+  contractUrl     String?
+  paid            Boolean     @default(false)
+  stripePaymentId String?
+  notes           String?
+  createdAt       DateTime    @default(now())
+}
+
+// ─── ESP INTEGRATION ──────────────────────────────────────
+
+model EspSync {
+  id           String      @id @default(cuid())
+  eventId      String
+  event        Event       @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  provider     EspProvider
+  direction    String
+  recordType   String
+  recordId     String
+  espContactId String?
+  status       String
+  errorMessage String?
+  syncedAt     DateTime    @default(now())
+}
+
+// ─── PROMOTER REPORTING ───────────────────────────────────
+
+model PromoterReport {
+  id            String             @id @default(cuid())
+  eventId       String
+  event         Event              @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  promoterName  String
+  promoterEmail String
+  reportData    Json
+  reportType    PromoterReportType
+  periodStart   DateTime?
+  periodEnd     DateTime?
+  generatedAt   DateTime           @default(now())
+  sentAt        DateTime?
+  token         String             @unique @default(cuid())
+}
+
+enum PromoterReportType {
+  REGISTRATION_SUMMARY
+  TICKET_SALES
+  SCHOLARSHIP_SUMMARY
+  SPONSOR_SUMMARY
+  FULL_EVENT_REPORT
+  DAILY_UPDATE
+}
+
+// ─── AI SUPPORT AGENT ─────────────────────────────────────
+
+model SupportChat {
+  id           String           @id @default(cuid())
+  eventId      String
+  event        Event            @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  sessionId    String           @unique @default(cuid())
+  visitorEmail String?
+  visitorName  String?
+  messages     SupportMessage[]
+  escalated    Boolean          @default(false)
+  escalatedAt  DateTime?
+  resolvedAt   DateTime?
+  topic        String?
+  sentiment    String?
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+}
+
+model SupportMessage {
+  id        String      @id @default(cuid())
+  chatId    String
+  chat      SupportChat @relation(fields: [chatId], references: [id], onDelete: Cascade)
+  role      MessageRole
+  content   String
+  createdAt DateTime    @default(now())
+}
+
+enum MessageRole {
+  USER
+  ASSISTANT
+  SYSTEM
+}
+
+model FaqItem {
+  id           String   @id @default(cuid())
+  eventId      String
+  event        Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  question     String
+  answer       String
+  category     String?
+  isPublished  Boolean  @default(true)
+  displayOrder Int      @default(0)
+  createdAt    DateTime @default(now())
+}
+
+// ─── ADMIN API KEYS ───────────────────────────────────────
+
+model ApiKey {
+  id         String    @id @default(cuid())
+  eventId    String?
+  event      Event?    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  name       String
+  keyHash    String    @unique
+  keyPrefix  String
+  scopes     String[]
+  lastUsedAt DateTime?
+  expiresAt  DateTime?
+  isActive   Boolean   @default(true)
+  createdBy  String
+  createdAt  DateTime  @default(now())
+}
+
+// ─── VIRTUAL EVENTS ───────────────────────────────────────
+
+model VirtualSession {
+  id               String                @id @default(cuid())
+  sessionId        String                @unique
+  session          Session               @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  provider         WebinarProvider
+  externalId       String?
+  joinUrl          String?
+  hostUrl          String?
+  registrationUrl  String?
+  streamKey        String?
+  streamUrl        String?
+  youtubeVideoId   String?
+  youtubeStreamKey String?
+  recordingUrl     String?
+  status           VirtualSessionStatus  @default(SCHEDULED)
+  attendeeCount    Int?
+  peakConcurrent   Int?
+  avgWatchTime     Int?
+  createdAt        DateTime              @default(now())
+  updatedAt        DateTime              @updatedAt
+  registrations    VirtualRegistration[]
+}
+
+model VirtualRegistration {
+  id               String          @id @default(cuid())
+  virtualSessionId String
+  virtualSession   VirtualSession  @relation(fields: [virtualSessionId], references: [id], onDelete: Cascade)
+  registrationId   String?
+  registration     Registration?   @relation(fields: [registrationId], references: [id])
+  firstName        String
+  lastName         String
+  email            String
+  organization     String?
+  joinedAt         DateTime?
+  leftAt           DateTime?
+  watchTimeSeconds Int?
+  externalId       String?
+  espSynced        Boolean         @default(false)
+  createdAt        DateTime        @default(now())
+}
+
+enum VirtualSessionStatus {
+  SCHEDULED
+  LIVE
+  ENDED
+  CANCELLED
+}

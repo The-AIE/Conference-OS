@@ -1,0 +1,68 @@
+'use server';
+
+import { requireAdmin } from '@/lib/auth';
+import { prisma } from '@/lib/db';
+import { EventStatus } from '@prisma/client';
+
+interface CreateEventInput {
+  name: string;
+  slug: string;
+  description?: string;
+  startDate: Date;
+  endDate: Date;
+  status: EventStatus;
+}
+
+interface CreateEventResult {
+  success: boolean;
+  eventId?: string;
+  error?: string;
+}
+
+export async function createEvent(input: CreateEventInput): Promise<CreateEventResult> {
+  try {
+    // Verify admin access
+    await requireAdmin();
+
+    // Validate input
+    if (!input.name || !input.slug) {
+      return { success: false, error: 'Name and slug are required' };
+    }
+
+    if (input.startDate >= input.endDate) {
+      return { success: false, error: 'End date must be after start date' };
+    }
+
+    // Check if slug is unique
+    const existingEvent = await prisma.event.findUnique({
+      where: { slug: input.slug },
+    });
+
+    if (existingEvent) {
+      return { success: false, error: 'An event with this slug already exists' };
+    }
+
+    // Create event
+    const event = await prisma.event.create({
+      data: {
+        name: input.name,
+        slug: input.slug,
+        description: input.description,
+        startDate: input.startDate,
+        endDate: input.endDate,
+        status: input.status,
+      },
+    });
+
+    return {
+      success: true,
+      eventId: event.id,
+    };
+  } catch (error) {
+    console.error('Failed to create event:', error);
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'Failed to create event',
+    };
+  }
+}

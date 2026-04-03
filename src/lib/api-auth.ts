@@ -1,0 +1,106 @@
+import { prisma } from "./db";
+import bcrypt from "bcryptjs";
+import { NextRequest, NextResponse } from "next/server";
+
+export type ApiScope =
+  | "events:read" | "events:write"
+  | "registrations:read" | "registrations:write"
+  | "scholarships:read" | "scholarships:write"
+  | "cfp:read" | "cfp:write"
+  | "sessions:read" | "sessions:write"
+  | "rooms:read" | "rooms:write"
+  | "sponsors:read" | "sponsors:write"
+  | "comms:read" | "comms:write"
+  | "reports:read"
+  | "faq:read" | "faq:write"
+  | "checkin:write";
+
+export interface ApiAuthResult {
+  keyId: string;
+  eventId: string | null;
+  scopes: string[];
+}
+
+export async function validateApiKey(
+  request: NextRequest,
+  requiredScope: ApiScope
+): Promise<ApiAuthResult | NextResponse> {
+  const authHeader = request.headers.get("authorization");
+  if (!authHeader?.startsWith("Bearer ")) {
+    return NextResponse.json(
+      { success: false, data: null, meta: null, error: "Missing or invalid Authorization header" },
+      { status: 401 }
+    );
+  }
+
+  const token = authHeader.slice(7);
+
+  // Find all active keys and compare hashes
+  const keys = await prisma.apiKey.findMany({
+    where: {
+      isActive: true,
+      OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+    },
+  });
+
+  let matchedKey = null;
+  for (const key of keys) {
+    if (await bcrypt.compare(token, key.keyHash)) {
+      matchedKey = key;
+      break;
+    }
+  }
+
+  if (!matchedKey) {
+    return NextResponse.json(
+      { success: false, data: null, meta: null, error: "Invalid API key" },
+      { status: 401 }
+    );
+  }
+
+  // Check scope
+  if (!matchedKey.scopes.includes(requiredScope)) {
+    return NextResponse.json(
+      { success: false, data: null, meta: null, error: `Missing required scope: ${requiredScope}` },
+      { status: 403 }
+    );
+  }
+
+  // Update last used
+  await prisma.apiKey.update({
+    where: { id: matchedKey.id },
+    data: { lastUsedAt: new Date() },
+  });
+
+  return {
+    keyId: matchedKey.id,
+    eventId: matchedKey.eventId,
+    scopes: matchedKey.scopes,
+  };
+}
+
+export function apiResponse(data: unknown, meta?: Record<string, unknown>) {
+  return NextResponse.json({
+    success: true,
+    data,
+    meta: meta || null,
+    error: null,
+  });
+}
+
+export function apiError(message: string, status: number = 400) {
+  return NextResponse.json(
+    { success: false, data: null, meta: null, error: message },
+    { status }
+  );
+}
+
+export function paginationParams(request: NextRequest) {
+  const url = new URL(request.url);
+  const page = Math.max(1, parseInt(url.searchParams.get("page") || "1"));
+  const perPage = Math.min(100, Math.max(1, parseInt(url.searchParams.get("perPage") || "50")));
+  const sortBy = url.searchParams.get("sortBy") || "createdAt";
+  const sortDir = (url.searchParams.get("sortDir") || "desc") as "asc" | "desc";
+
+  return { page, perPage, skip: (page - 1) * perPage, sortBy, sortDir };
+}

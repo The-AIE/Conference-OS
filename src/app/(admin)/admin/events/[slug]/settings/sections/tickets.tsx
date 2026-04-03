@@ -1,0 +1,394 @@
+'use client';
+
+import { useState } from 'react';
+import { Event, TicketType } from '@prisma/client';
+import {
+  createTicketType,
+  updateTicketType,
+  deleteTicketType,
+  updateEventTicketConfig,
+} from '../actions';
+import { toast } from 'sonner';
+import { Trash2, Plus } from 'lucide-react';
+
+interface TicketsSectionProps {
+  event: Event & {
+    ticketTypes: TicketType[];
+  };
+}
+
+export default function TicketsSection({ event }: TicketsSectionProps) {
+  const [isLoading, setIsLoading] = useState(false);
+  const [showCreateForm, setShowCreateForm] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+
+  const [totalCapacity, setTotalCapacity] = useState(
+    event.totalCapacity?.toString() || ''
+  );
+  const [ticketSaleOpen, setTicketSaleOpen] = useState(event.ticketSaleOpen);
+
+  const [createForm, setCreateForm] = useState({
+    name: '',
+    description: '',
+    price: 0,
+    quantity: 100,
+    isScholarship: false,
+    isComped: false,
+    isVirtual: false,
+    saleStartsAt: '',
+    saleEndsAt: '',
+  });
+
+  const [editForm, setEditForm] = useState<Partial<TicketType> | null>(null);
+
+  const handleSaveConfig = async () => {
+    setIsLoading(true);
+    try {
+      await updateEventTicketConfig(event.id, {
+        totalCapacity: totalCapacity ? parseInt(totalCapacity) : null,
+        ticketSaleOpen,
+      });
+      toast.success('Ticket configuration updated');
+    } catch (error) {
+      toast.error('Failed to update ticket configuration');
+      console.error(error);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleCreateTicket = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    setIsLoading(true);
+
+    try {
+      await createTicketType(event.id, {
+        name: createForm.name,
+        description: createForm.description || null,
+        price: createForm.price,
+        quantity: createForm.quantity,
+        isScholarship: createForm.isScholarship,
+        isComped: createForm.isComped,
+        isVirtual: createForm.isVirtual,
+        saleStartsAt: createForm.saleStartsAt
+          ? new Date(createForm.saleStartsAt)
+          : null,
+        saleEndsAt: createForm.saleEndsAt
+          ? new Date(createForm.saleEndsAt)
+          : null,
+        espTagId: null,
+      });
+      toast.success('Ticket type created');
+      setCreateForm({
+        name: '',
+        description: '',
+        price: 0,
+        quantity: 100,
+        isScholarship: false,
+        isComped: false,
+        isVirtual: false,
+        saleStartsAt: '',
+        saleEndsAt: '',
+      });
+      setShowCreateForm(false);
+    } catch (error) {
+      toast.error('Failed to create ticket type');
+      console.error(error);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleDeleteTicket = async (id: string) => {
+    if (!confirm('Are you sure you want to delete this ticket type?')) return;
+
+    setIsLoading(true);
+    try {
+      await deleteTicketType(id);
+      toast.success('Ticket type deleted');
+    } catch (error) {
+      toast.error('Failed to delete ticket type');
+      console.error(error);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  return (
+    <div className="max-w-4xl">
+      <h2 className="text-xl font-bold text-white mb-6">Tickets</h2>
+
+      <div className="space-y-6">
+        {/* Ticket Configuration */}
+        <div className="rounded-lg bg-gray-800 border border-gray-700 p-6">
+          <h3 className="text-lg font-semibold text-white mb-4">
+            Ticket Configuration
+          </h3>
+
+          <div className="space-y-4">
+            <div>
+              <label className="block text-sm font-medium text-gray-300 mb-2">
+                Total Capacity
+              </label>
+              <input
+                type="number"
+                value={totalCapacity}
+                onChange={(e) => setTotalCapacity(e.target.value)}
+                placeholder="Leave empty for unlimited"
+                className="w-full rounded-lg bg-gray-700 border border-gray-600 px-4 py-2 text-white placeholder-gray-400 focus:border-blue-500 focus:outline-none"
+              />
+            </div>
+
+            <div className="flex items-center gap-3">
+              <input
+                type="checkbox"
+                id="ticketSaleOpen"
+                checked={ticketSaleOpen}
+                onChange={(e) => setTicketSaleOpen(e.target.checked)}
+                className="rounded bg-gray-700 border border-gray-600 text-blue-600 focus:ring-blue-500"
+              />
+              <label
+                htmlFor="ticketSaleOpen"
+                className="text-sm font-medium text-gray-300"
+              >
+                Ticket Sales Open
+              </label>
+            </div>
+
+            <button
+              onClick={handleSaveConfig}
+              disabled={isLoading}
+              className="rounded-lg bg-blue-600 px-6 py-2 font-medium text-white hover:bg-blue-700 disabled:opacity-50 transition-colors"
+            >
+              {isLoading ? 'Saving...' : 'Save Configuration'}
+            </button>
+          </div>
+        </div>
+
+        {/* Ticket Types */}
+        <div className="rounded-lg bg-gray-800 border border-gray-700 p-6">
+          <div className="flex items-center justify-between mb-4">
+            <h3 className="text-lg font-semibold text-white">
+              Ticket Types ({event.ticketTypes.length})
+            </h3>
+            {!showCreateForm && (
+              <button
+                onClick={() => setShowCreateForm(true)}
+                className="inline-flex items-center gap-2 rounded-lg bg-green-600 px-4 py-2 text-sm font-medium text-white hover:bg-green-700 transition-colors"
+              >
+                <Plus className="h-4 w-4" />
+                Add Ticket Type
+              </button>
+            )}
+          </div>
+
+          {showCreateForm && (
+            <form
+              onSubmit={handleCreateTicket}
+              className="mb-6 rounded-lg bg-gray-700 p-4 space-y-4"
+            >
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-medium text-gray-300 mb-1">
+                    Name
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={createForm.name}
+                    onChange={(e) =>
+                      setCreateForm({ ...createForm, name: e.target.value })
+                    }
+                    placeholder="e.g., Early Bird"
+                    className="w-full rounded bg-gray-600 border border-gray-500 px-3 py-1 text-sm text-white placeholder-gray-400 focus:border-blue-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-gray-300 mb-1">
+                    Price
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={createForm.price}
+                    onChange={(e) =>
+                      setCreateForm({
+                        ...createForm,
+                        price: parseFloat(e.target.value),
+                      })
+                    }
+                    className="w-full rounded bg-gray-600 border border-gray-500 px-3 py-1 text-sm text-white focus:border-blue-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-gray-300 mb-1">
+                  Description
+                </label>
+                <input
+                  type="text"
+                  value={createForm.description}
+                  onChange={(e) =>
+                    setCreateForm({
+                      ...createForm,
+                      description: e.target.value,
+                    })
+                  }
+                  placeholder="Optional description"
+                  className="w-full rounded bg-gray-600 border border-gray-500 px-3 py-1 text-sm text-white placeholder-gray-400 focus:border-blue-500 focus:outline-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-medium text-gray-300 mb-1">
+                    Quantity
+                  </label>
+                  <input
+                    type="number"
+                    value={createForm.quantity}
+                    onChange={(e) =>
+                      setCreateForm({
+                        ...createForm,
+                        quantity: parseInt(e.target.value),
+                      })
+                    }
+                    className="w-full rounded bg-gray-600 border border-gray-500 px-3 py-1 text-sm text-white focus:border-blue-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={createForm.isScholarship}
+                    onChange={(e) =>
+                      setCreateForm({
+                        ...createForm,
+                        isScholarship: e.target.checked,
+                      })
+                    }
+                    className="rounded bg-gray-600 border border-gray-500"
+                  />
+                  <span className="text-xs text-gray-300">Scholarship Ticket</span>
+                </label>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={createForm.isComped}
+                    onChange={(e) =>
+                      setCreateForm({
+                        ...createForm,
+                        isComped: e.target.checked,
+                      })
+                    }
+                    className="rounded bg-gray-600 border border-gray-500"
+                  />
+                  <span className="text-xs text-gray-300">Comped Ticket</span>
+                </label>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={createForm.isVirtual}
+                    onChange={(e) =>
+                      setCreateForm({
+                        ...createForm,
+                        isVirtual: e.target.checked,
+                      })
+                    }
+                    className="rounded bg-gray-600 border border-gray-500"
+                  />
+                  <span className="text-xs text-gray-300">Virtual Ticket</span>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-medium text-gray-300 mb-1">
+                    Sale Starts
+                  </label>
+                  <input
+                    type="datetime-local"
+                    value={createForm.saleStartsAt}
+                    onChange={(e) =>
+                      setCreateForm({
+                        ...createForm,
+                        saleStartsAt: e.target.value,
+                      })
+                    }
+                    className="w-full rounded bg-gray-600 border border-gray-500 px-3 py-1 text-sm text-white focus:border-blue-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-gray-300 mb-1">
+                    Sale Ends
+                  </label>
+                  <input
+                    type="datetime-local"
+                    value={createForm.saleEndsAt}
+                    onChange={(e) =>
+                      setCreateForm({
+                        ...createForm,
+                        saleEndsAt: e.target.value,
+                      })
+                    }
+                    className="w-full rounded bg-gray-600 border border-gray-500 px-3 py-1 text-sm text-white focus:border-blue-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="flex gap-2">
+                <button
+                  type="submit"
+                  disabled={isLoading}
+                  className="flex-1 rounded bg-green-600 px-3 py-1 text-sm font-medium text-white hover:bg-green-700 disabled:opacity-50 transition-colors"
+                >
+                  {isLoading ? 'Creating...' : 'Create'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowCreateForm(false)}
+                  className="rounded bg-gray-600 px-3 py-1 text-sm font-medium text-white hover:bg-gray-500 transition-colors"
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
+          )}
+
+          {event.ticketTypes.length === 0 ? (
+            <p className="text-gray-400">No ticket types yet</p>
+          ) : (
+            <div className="space-y-3">
+              {event.ticketTypes.map((ticket) => (
+                <div
+                  key={ticket.id}
+                  className="rounded bg-gray-700 p-4 flex items-center justify-between"
+                >
+                  <div className="flex-1">
+                    <h4 className="font-medium text-white">{ticket.name}</h4>
+                    <p className="text-sm text-gray-400">
+                      ${ticket.price.toFixed(2)} • Qty: {ticket.quantity}
+                      {ticket.isScholarship && ' • Scholarship'}
+                      {ticket.isComped && ' • Comped'}
+                      {ticket.isVirtual && ' • Virtual'}
+                    </p>
+                  </div>
+                  <button
+                    onClick={() => handleDeleteTicket(ticket.id)}
+                    disabled={isLoading}
+                    className="rounded p-2 text-red-400 hover:bg-red-900/20 disabled:opacity-50 transition-colors"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

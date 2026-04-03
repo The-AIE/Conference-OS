@@ -1,0 +1,289 @@
+'use client';
+
+import { useState } from 'react';
+import { Event, Track, Room } from '@prisma/client';
+import {
+  updateCfpConfig,
+  createTrack,
+  updateTrack,
+  deleteTrack,
+} from '../actions';
+import { toast } from 'sonner';
+import { Trash2, Plus } from 'lucide-react';
+
+interface CfpConfigSectionProps {
+  event: Event & {
+    tracks: (Track & { room: Room | null })[];
+  };
+}
+
+export default function CfpConfigSection({ event }: CfpConfigSectionProps) {
+  const [isLoading, setIsLoading] = useState(false);
+  const [cfpOpen, setCfpOpen] = useState(event.cfpOpen);
+  const [scholarshipOpen, setScholarshipOpen] = useState(event.scholarshipOpen);
+  const [cfpCloseDate, setCfpCloseDate] = useState(
+    event.cfpCloseDate ? event.cfpCloseDate.toISOString().split('T')[0] : ''
+  );
+
+  const [showCreateTrack, setShowCreateTrack] = useState(false);
+  const [trackForm, setTrackForm] = useState({
+    name: '',
+    description: '',
+    color: '#3b82f6',
+  });
+
+  const handleSaveConfig = async () => {
+    setIsLoading(true);
+    try {
+      await updateCfpConfig(event.id, {
+        cfpOpen,
+        cfpCloseDate: cfpCloseDate ? new Date(cfpCloseDate) : null,
+        scholarshipOpen,
+      });
+      toast.success('CFP configuration updated');
+    } catch (error) {
+      toast.error('Failed to update CFP configuration');
+      console.error(error);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleCreateTrack = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    setIsLoading(true);
+
+    try {
+      await createTrack(event.id, {
+        name: trackForm.name,
+        description: trackForm.description || null,
+        color: trackForm.color,
+        roomId: null,
+      });
+      toast.success('Track created');
+      setTrackForm({
+        name: '',
+        description: '',
+        color: '#3b82f6',
+      });
+      setShowCreateTrack(false);
+    } catch (error) {
+      toast.error('Failed to create track');
+      console.error(error);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleDeleteTrack = async (id: string) => {
+    if (!confirm('Are you sure you want to delete this track?')) return;
+
+    setIsLoading(true);
+    try {
+      await deleteTrack(id);
+      toast.success('Track deleted');
+    } catch (error) {
+      toast.error('Failed to delete track');
+      console.error(error);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  return (
+    <div className="max-w-2xl">
+      <h2 className="text-xl font-bold text-white mb-6">CFP Configuration</h2>
+
+      <div className="space-y-6">
+        {/* CFP Settings */}
+        <div className="rounded-lg bg-gray-800 border border-gray-700 p-6">
+          <h3 className="text-lg font-semibold text-white mb-4">Settings</h3>
+
+          <div className="space-y-4">
+            <div className="flex items-center gap-3">
+              <input
+                type="checkbox"
+                id="cfpOpen"
+                checked={cfpOpen}
+                onChange={(e) => setCfpOpen(e.target.checked)}
+                className="rounded bg-gray-700 border border-gray-600 text-blue-600 focus:ring-blue-500"
+              />
+              <label
+                htmlFor="cfpOpen"
+                className="text-sm font-medium text-gray-300"
+              >
+                Call for Papers Open
+              </label>
+            </div>
+
+            <div className="flex items-center gap-3">
+              <input
+                type="checkbox"
+                id="scholarshipOpen"
+                checked={scholarshipOpen}
+                onChange={(e) => setScholarshipOpen(e.target.checked)}
+                className="rounded bg-gray-700 border border-gray-600 text-blue-600 focus:ring-blue-500"
+              />
+              <label
+                htmlFor="scholarshipOpen"
+                className="text-sm font-medium text-gray-300"
+              >
+                Scholarship Applications Open
+              </label>
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-gray-300 mb-2">
+                CFP Close Date
+              </label>
+              <input
+                type="date"
+                value={cfpCloseDate}
+                onChange={(e) => setCfpCloseDate(e.target.value)}
+                className="w-full rounded-lg bg-gray-700 border border-gray-600 px-4 py-2 text-white placeholder-gray-400 focus:border-blue-500 focus:outline-none"
+              />
+            </div>
+
+            <button
+              onClick={handleSaveConfig}
+              disabled={isLoading}
+              className="rounded-lg bg-blue-600 px-6 py-2 font-medium text-white hover:bg-blue-700 disabled:opacity-50 transition-colors"
+            >
+              {isLoading ? 'Saving...' : 'Save Configuration'}
+            </button>
+          </div>
+        </div>
+
+        {/* Tracks */}
+        <div className="rounded-lg bg-gray-800 border border-gray-700 p-6">
+          <div className="flex items-center justify-between mb-4">
+            <h3 className="text-lg font-semibold text-white">
+              Tracks ({event.tracks.length})
+            </h3>
+            {!showCreateTrack && (
+              <button
+                onClick={() => setShowCreateTrack(true)}
+                className="inline-flex items-center gap-2 rounded-lg bg-green-600 px-4 py-2 text-sm font-medium text-white hover:bg-green-700 transition-colors"
+              >
+                <Plus className="h-4 w-4" />
+                Add Track
+              </button>
+            )}
+          </div>
+
+          {showCreateTrack && (
+            <form
+              onSubmit={handleCreateTrack}
+              className="mb-6 rounded-lg bg-gray-700 p-4 space-y-4"
+            >
+              <div>
+                <label className="block text-xs font-medium text-gray-300 mb-1">
+                  Track Name
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={trackForm.name}
+                  onChange={(e) =>
+                    setTrackForm({ ...trackForm, name: e.target.value })
+                  }
+                  placeholder="e.g., Backend, Frontend"
+                  className="w-full rounded bg-gray-600 border border-gray-500 px-3 py-1 text-sm text-white placeholder-gray-400 focus:border-blue-500 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-gray-300 mb-1">
+                  Description
+                </label>
+                <input
+                  type="text"
+                  value={trackForm.description}
+                  onChange={(e) =>
+                    setTrackForm({
+                      ...trackForm,
+                      description: e.target.value,
+                    })
+                  }
+                  placeholder="Optional description"
+                  className="w-full rounded bg-gray-600 border border-gray-500 px-3 py-1 text-sm text-white placeholder-gray-400 focus:border-blue-500 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-gray-300 mb-1">
+                  Color
+                </label>
+                <input
+                  type="color"
+                  value={trackForm.color}
+                  onChange={(e) =>
+                    setTrackForm({ ...trackForm, color: e.target.value })
+                  }
+                  className="w-full rounded bg-gray-600 border border-gray-500 h-10 cursor-pointer"
+                />
+              </div>
+
+              <div className="flex gap-2">
+                <button
+                  type="submit"
+                  disabled={isLoading}
+                  className="flex-1 rounded bg-green-600 px-3 py-1 text-sm font-medium text-white hover:bg-green-700 disabled:opacity-50 transition-colors"
+                >
+                  {isLoading ? 'Creating...' : 'Create'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowCreateTrack(false)}
+                  className="rounded bg-gray-600 px-3 py-1 text-sm font-medium text-white hover:bg-gray-500 transition-colors"
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
+          )}
+
+          {event.tracks.length === 0 ? (
+            <p className="text-gray-400">No tracks yet</p>
+          ) : (
+            <div className="space-y-3">
+              {event.tracks.map((track) => (
+                <div
+                  key={track.id}
+                  className="rounded bg-gray-700 p-4 flex items-center justify-between"
+                >
+                  <div className="flex items-center gap-3 flex-1">
+                    <div
+                      className="h-4 w-4 rounded-full border border-gray-600"
+                      style={{ backgroundColor: track.color || '#3b82f6' }}
+                    />
+                    <div>
+                      <h4 className="font-medium text-white">{track.name}</h4>
+                      {track.description && (
+                        <p className="text-xs text-gray-400">
+                          {track.description}
+                        </p>
+                      )}
+                      {track.room && (
+                        <p className="text-xs text-gray-400">
+                          Room: {track.room.name}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => handleDeleteTrack(track.id)}
+                    disabled={isLoading}
+                    className="rounded p-2 text-red-400 hover:bg-red-900/20 disabled:opacity-50 transition-colors"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,99 @@
+'use client';
+
+import { useState } from 'react';
+import { Event, Venue, Room, TicketType, Track, EventPolicy } from '@prisma/client';
+import EventDetailsSection from './sections/event-details';
+import VenueAndRoomsSection from './sections/venue-and-rooms';
+import TicketsSection from './sections/tickets';
+import CfpConfigSection from './sections/cfp-config';
+import PoliciesSection from './sections/policies';
+import EspIntegrationSection from './sections/esp-integration';
+import AiAgentSection from './sections/ai-agent';
+import DangerZoneSection from './sections/danger-zone';
+
+type EventWithRelations = Event & {
+  venue: (Venue & { rooms: Room[] }) | null;
+  ticketTypes: TicketType[];
+  tracks: (Track & { room: Room | null })[];
+  customPolicies: EventPolicy[];
+};
+
+interface SettingsPageClientProps {
+  event: EventWithRelations;
+  venues: (Venue & { rooms: Room[] })[];
+}
+
+type SectionTab = 'event-details' | 'venue-rooms' | 'tickets' | 'cfp' | 'policies' | 'esp' | 'agent' | 'danger-zone';
+
+const SECTIONS: { id: SectionTab; label: string }[] = [
+  { id: 'event-details', label: 'Event Details' },
+  { id: 'venue-rooms', label: 'Venue & Rooms' },
+  { id: 'tickets', label: 'Tickets' },
+  { id: 'cfp', label: 'CFP Config' },
+  { id: 'policies', label: 'Policies' },
+  { id: 'esp', label: 'ESP Integration' },
+  { id: 'agent', label: 'AI Agent' },
+  { id: 'danger-zone', label: 'Danger Zone' },
+];
+
+export default function SettingsPageClient({ event, venues }: SettingsPageClientProps) {
+  const [activeTab, setActiveTab] = useState<SectionTab>('event-details');
+
+  return (
+    <div>
+      <div className="mb-8">
+        <h1 className="text-3xl font-bold text-white">{event.name}</h1>
+        <p className="mt-2 text-gray-400">Manage event settings and configuration</p>
+      </div>
+
+      <div className="flex gap-8">
+        {/* Sidebar Navigation */}
+        <aside className="w-48 flex-shrink-0">
+          <nav className="space-y-1">
+            {SECTIONS.map((section) => (
+              <button
+                key={section.id}
+                onClick={() => setActiveTab(section.id)}
+                className={`w-full text-left px-4 py-2 rounded-md text-sm font-medium transition-colors ${
+                  activeTab === section.id
+                    ? 'bg-blue-600 text-white'
+                    : 'text-gray-300 hover:bg-gray-700 hover:text-white'
+                }`}
+              >
+                {section.label}
+              </button>
+            ))}
+          </nav>
+        </aside>
+
+        {/* Main Content */}
+        <main className="flex-1 min-h-screen">
+          {activeTab === 'event-details' && (
+            <EventDetailsSection event={event} />
+          )}
+          {activeTab === 'venue-rooms' && (
+            <VenueAndRoomsSection event={event} venues={venues} />
+          )}
+          {activeTab === 'tickets' && (
+            <TicketsSection event={event} />
+          )}
+          {activeTab === 'cfp' && (
+            <CfpConfigSection event={event} />
+          )}
+          {activeTab === 'policies' && (
+            <PoliciesSection event={event} />
+          )}
+          {activeTab === 'esp' && (
+            <EspIntegrationSection event={event} />
+          )}
+          {activeTab === 'agent' && (
+            <AiAgentSection event={event} />
+          )}
+          {activeTab === 'danger-zone' && (
+            <DangerZoneSection event={event} />
+          )}
+        </main>
+      </div>
+    </div>
+  );
+}

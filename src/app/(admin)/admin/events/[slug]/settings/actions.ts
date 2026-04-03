@@ -1,0 +1,359 @@
+'use server';
+
+import { requireAdmin } from '@/lib/auth';
+import { prisma } from '@/lib/db';
+import { revalidatePath } from 'next/cache';
+import { EventStatus, EspProvider } from '@prisma/client';
+
+export async function updateEventDetails(
+  eventId: string,
+  data: {
+    name: string;
+    slug: string;
+    description: string | null;
+    startDate: Date;
+    endDate: Date;
+    status: EventStatus;
+    bannerUrl: string | null;
+    websiteUrl: string | null;
+    xHandle: string | null;
+    linkedinUrl: string | null;
+    hashtag: string | null;
+  }
+) {
+  await requireAdmin();
+
+  const updated = await prisma.event.update({
+    where: { id: eventId },
+    data,
+  });
+
+  revalidatePath(`/admin/events/${data.slug}/settings`);
+  return updated;
+}
+
+export async function updateEventVenue(eventId: string, venueId: string | null) {
+  await requireAdmin();
+
+  const updated = await prisma.event.update({
+    where: { id: eventId },
+    data: { venueId },
+    include: {
+      venue: {
+        include: {
+          rooms: { where: { isActive: true }, orderBy: { name: 'asc' } },
+        },
+      },
+    },
+  });
+
+  revalidatePath(`/admin/events/${updated.slug}/settings`);
+  return updated;
+}
+
+export async function createTicketType(
+  eventId: string,
+  data: {
+    name: string;
+    description: string | null;
+    price: number;
+    quantity: number;
+    isScholarship: boolean;
+    isComped: boolean;
+    isVirtual: boolean;
+    saleStartsAt: Date | null;
+    saleEndsAt: Date | null;
+    espTagId: string | null;
+  }
+) {
+  await requireAdmin();
+
+  const ticketType = await prisma.ticketType.create({
+    data: {
+      eventId,
+      ...data,
+    },
+  });
+
+  const event = await prisma.event.findUnique({
+    where: { id: eventId },
+    select: { slug: true },
+  });
+
+  if (event) {
+    revalidatePath(`/admin/events/${event.slug}/settings`);
+  }
+
+  return ticketType;
+}
+
+export async function updateTicketType(
+  ticketTypeId: string,
+  data: Partial<{
+    name: string;
+    description: string | null;
+    price: number;
+    quantity: number;
+    isScholarship: boolean;
+    isComped: boolean;
+    isVirtual: boolean;
+    saleStartsAt: Date | null;
+    saleEndsAt: Date | null;
+    espTagId: string | null;
+  }>
+) {
+  await requireAdmin();
+
+  const ticketType = await prisma.ticketType.update({
+    where: { id: ticketTypeId },
+    data,
+    include: { event: { select: { slug: true } } },
+  });
+
+  revalidatePath(`/admin/events/${ticketType.event.slug}/settings`);
+  return ticketType;
+}
+
+export async function deleteTicketType(ticketTypeId: string) {
+  await requireAdmin();
+
+  const ticketType = await prisma.ticketType.delete({
+    where: { id: ticketTypeId },
+    include: { event: { select: { slug: true } } },
+  });
+
+  revalidatePath(`/admin/events/${ticketType.event.slug}/settings`);
+  return ticketType;
+}
+
+export async function updateEventTicketConfig(
+  eventId: string,
+  data: {
+    totalCapacity: number | null;
+    ticketSaleOpen: boolean;
+  }
+) {
+  await requireAdmin();
+
+  const updated = await prisma.event.update({
+    where: { id: eventId },
+    data,
+  });
+
+  revalidatePath(`/admin/events/${updated.slug}/settings`);
+  return updated;
+}
+
+export async function updateCfpConfig(
+  eventId: string,
+  data: {
+    cfpOpen: boolean;
+    cfpCloseDate: Date | null;
+    scholarshipOpen: boolean;
+  }
+) {
+  await requireAdmin();
+
+  const updated = await prisma.event.update({
+    where: { id: eventId },
+    data,
+  });
+
+  revalidatePath(`/admin/events/${updated.slug}/settings`);
+  return updated;
+}
+
+export async function createTrack(
+  eventId: string,
+  data: {
+    name: string;
+    description: string | null;
+    color: string | null;
+    roomId: string | null;
+  }
+) {
+  await requireAdmin();
+
+  const track = await prisma.track.create({
+    data: {
+      eventId,
+      ...data,
+    },
+  });
+
+  const event = await prisma.event.findUnique({
+    where: { id: eventId },
+    select: { slug: true },
+  });
+
+  if (event) {
+    revalidatePath(`/admin/events/${event.slug}/settings`);
+  }
+
+  return track;
+}
+
+export async function updateTrack(
+  trackId: string,
+  data: Partial<{
+    name: string;
+    description: string | null;
+    color: string | null;
+    roomId: string | null;
+  }>
+) {
+  await requireAdmin();
+
+  const track = await prisma.track.update({
+    where: { id: trackId },
+    data,
+    include: { event: { select: { slug: true } } },
+  });
+
+  revalidatePath(`/admin/events/${track.event.slug}/settings`);
+  return track;
+}
+
+export async function deleteTrack(trackId: string) {
+  await requireAdmin();
+
+  const track = await prisma.track.delete({
+    where: { id: trackId },
+    include: { event: { select: { slug: true } } },
+  });
+
+  revalidatePath(`/admin/events/${track.event.slug}/settings`);
+  return track;
+}
+
+export async function updatePolicies(
+  eventId: string,
+  data: {
+    codeOfConduct: string | null;
+    refundPolicy: string | null;
+    privacyPolicy: string | null;
+    photoPolicy: string | null;
+    accessibilityPolicy: string | null;
+  }
+) {
+  await requireAdmin();
+
+  const updated = await prisma.event.update({
+    where: { id: eventId },
+    data,
+  });
+
+  revalidatePath(`/admin/events/${updated.slug}/settings`);
+  return updated;
+}
+
+export async function createCustomPolicy(
+  eventId: string,
+  data: {
+    title: string;
+    body: string;
+    isPublished: boolean;
+    displayOrder: number;
+  }
+) {
+  await requireAdmin();
+
+  const policy = await prisma.eventPolicy.create({
+    data: {
+      eventId,
+      ...data,
+    },
+  });
+
+  const event = await prisma.event.findUnique({
+    where: { id: eventId },
+    select: { slug: true },
+  });
+
+  if (event) {
+    revalidatePath(`/admin/events/${event.slug}/settings`);
+  }
+
+  return policy;
+}
+
+export async function updateCustomPolicy(
+  policyId: string,
+  data: Partial<{
+    title: string;
+    body: string;
+    isPublished: boolean;
+    displayOrder: number;
+  }>
+) {
+  await requireAdmin();
+
+  const policy = await prisma.eventPolicy.update({
+    where: { id: policyId },
+    data,
+    include: { event: { select: { slug: true } } },
+  });
+
+  revalidatePath(`/admin/events/${policy.event.slug}/settings`);
+  return policy;
+}
+
+export async function deleteCustomPolicy(policyId: string) {
+  await requireAdmin();
+
+  const policy = await prisma.eventPolicy.delete({
+    where: { id: policyId },
+    include: { event: { select: { slug: true } } },
+  });
+
+  revalidatePath(`/admin/events/${policy.event.slug}/settings`);
+  return policy;
+}
+
+export async function updateEspIntegration(
+  eventId: string,
+  data: {
+    espProvider: EspProvider | null;
+    espListId: string | null;
+    espEnabled: boolean;
+  }
+) {
+  await requireAdmin();
+
+  const updated = await prisma.event.update({
+    where: { id: eventId },
+    data,
+  });
+
+  revalidatePath(`/admin/events/${updated.slug}/settings`);
+  return updated;
+}
+
+export async function updateAiAgent(
+  eventId: string,
+  data: {
+    agentEnabled: boolean;
+    agentName: string;
+    agentContext: string | null;
+  }
+) {
+  await requireAdmin();
+
+  const updated = await prisma.event.update({
+    where: { id: eventId },
+    data,
+  });
+
+  revalidatePath(`/admin/events/${updated.slug}/settings`);
+  return updated;
+}
+
+export async function deleteEvent(eventId: string) {
+  await requireAdmin();
+
+  await prisma.event.delete({
+    where: { id: eventId },
+  });
+
+  revalidatePath('/admin/events');
+}
