@@ -1,0 +1,70 @@
+export const dynamic = 'force-dynamic';
+
+import { requireAdmin } from '@/lib/auth';
+import { prisma } from '@/lib/db';
+import { notFound } from 'next/navigation';
+import VirtualManager from './virtual-manager';
+
+interface VirtualPageProps {
+  params: Promise<{
+    slug: string;
+  }>;
+}
+
+export default async function VirtualPage({ params }: VirtualPageProps) {
+  await requireAdmin();
+
+  const { slug } = await params;
+
+  const event = await prisma.event.findUnique({
+    where: { slug },
+    include: {
+      sessions: {
+        where: { isPublished: true },
+        include: {
+          virtualSession: true,
+          room: true,
+          track: true,
+        },
+        orderBy: { startTime: 'asc' },
+      },
+    },
+  });
+
+  if (!event) {
+    notFound();
+  }
+
+  // Serialize dates for client component
+  const serializedEvent = {
+    ...event,
+    startDate: event.startDate.toISOString(),
+    endDate: event.endDate.toISOString(),
+    createdAt: event.createdAt.toISOString(),
+    updatedAt: event.updatedAt.toISOString(),
+    sessions: event.sessions.map((session) => ({
+      ...session,
+      startTime: session.startTime.toISOString(),
+      endTime: session.endTime.toISOString(),
+      createdAt: session.createdAt.toISOString(),
+      virtualSession: session.virtualSession
+        ? {
+            ...session.virtualSession,
+            createdAt: session.virtualSession.createdAt.toISOString(),
+            updatedAt: session.virtualSession.updatedAt.toISOString(),
+          }
+        : null,
+    })),
+  };
+
+  return (
+    <div>
+      <div className="mb-8">
+        <h1 className="text-3xl font-bold text-white">{event.name}</h1>
+        <p className="mt-2 text-gray-400">Manage virtual sessions and attendees</p>
+      </div>
+
+      <VirtualManager event={serializedEvent as any} />
+    </div>
+  );
+}

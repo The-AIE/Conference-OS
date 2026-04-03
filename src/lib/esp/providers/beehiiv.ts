@@ -1,0 +1,179 @@
+import {
+  EspProviderInterface,
+  AddContactParams,
+  UpdateContactParams,
+  EspContactResult,
+  EspContact,
+} from "@/lib/esp/index";
+
+interface BeehiivContact {
+  id: string;
+  email: string;
+  first_name?: string;
+  last_name?: string;
+  custom_fields?: Record<string, unknown>;
+  tags?: Array<{ tag: string }>;
+}
+
+interface BeehiivApiError {
+  message: string;
+  errors?: Record<string, string[]>;
+}
+
+export class BeehiivProvider implements EspProviderInterface {
+  private apiKey: string;
+  private publicationId: string;
+  private baseUrl = "https://api.beehiiv.com/v2";
+
+  constructor() {
+    const apiKey = process.env.BEEHIIV_API_KEY;
+    const publicationId = process.env.BEEHIIV_PUBLICATION_ID;
+
+    if (!apiKey || !publicationId) {
+      throw new Error(
+        "BEEHIIV_API_KEY and BEEHIIV_PUBLICATION_ID environment variables are required"
+      );
+    }
+
+    this.apiKey = apiKey;
+    this.publicationId = publicationId;
+  }
+
+  private async request<T>(
+    method: string,
+    endpoint: string,
+    body?: unknown
+  ): Promise<T> {
+    const url = `${this.baseUrl}${endpoint}`;
+    const headers: HeadersInit = {
+      Authorization: `Bearer ${this.apiKey}`,
+      "Content-Type": "application/json",
+    };
+
+    const options: RequestInit = {
+      method,
+      headers,
+    };
+
+    if (body) {
+      options.body = JSON.stringify(body);
+    }
+
+    const response = await fetch(url, options);
+
+    if (!response.ok) {
+      let errorMessage = `Beehiiv API error: ${response.status}`;
+      try {
+        const error = (await response.json()) as BeehiivApiError;
+        errorMessage = error.message || errorMessage;
+      } catch {
+        // Continue with default error message
+      }
+      throw new Error(errorMessage);
+    }
+
+    return response.json() as Promise<T>;
+  }
+
+  async addContact(params: AddContactParams): Promise<EspContactResult> {
+    const payload = {
+      email: params.email,
+      first_name: params.firstName,
+      last_name: params.lastName,
+      custom_fields: {
+        organization: params.organization,
+        job_title: params.jobTitle,
+        event_slug: params.eventSlug,
+        ...params.customFields,
+      },
+      tags: params.tags,
+    };
+
+    const response = await this.request<{ data: BeehiivContact }>(
+      "POST",
+      `/publications/${this.publicationId}/subscriptions`,
+      payload
+    );
+
+    return {
+      externalId: response.data.id,
+      email: response.data.email,
+    };
+  }
+
+  async updateContact(params: UpdateContactParams): Promise<EspContactResult> {
+    // Get contact first
+    const contact = await this.getContact(params.email);
+    if (!contact) {
+      throw new Error(`Contact with email ${params.email} not found`);
+    }
+
+    const payload: Record<string, unknown> = {};
+
+    if (params.tags) {
+      payload.tags = params.tags;
+    }
+
+    if (params.customFields) {
+      payload.custom_fields = params.customFields;
+    }
+
+    const response = await this.request<{ data: BeehiivContact }>(
+      "PATCH",
+      `/publications/${this.publicationId}/subscriptions/${contact.externalId}`,
+      payload
+    );
+
+    return {
+      externalId: response.data.id,
+      email: response.data.email,
+    };
+  }
+
+  async applyTag(contactId: string, tag: string): Promise<void> {
+    await this.request(
+      "POST",
+      `/publications/${this.publicationId}/subscriptions/${contactId}/tags`,
+      { tag }
+    );
+  }
+
+  async removeTag(contactId: string, tag: string): Promise<void> {
+    await this.request(
+      "DELETE",
+      `/publications/${this.publicationId}/subscriptions/${contactId}/tags/${encodeURIComponent(tag)}`,
+      {}
+    );
+  }
+
+  async getContact(email: string): Promise<EspContact | null> {
+    try {
+      const response = await this.request<{ data: BeehiivContact[] }>(
+        "GET",
+        `/publications/${this.publicationId}/subscriptions?email=${encodeURIComponent(email)}`
+      );
+
+      if (!response.data || response.data.length === 0) {
+        return null;
+      }
+
+      const contact = response.data[0];
+
+      return {
+        externalId: contact.id,
+        email: contact.email,
+        tags: contact.tags?.map((t) => t.tag) || [],
+        customFields: (contact.custom_fields as Record<string, string>) || {},
+      };
+    } catch (error) {
+      // Return null for not found instead of throwing
+      if (
+        error instanceof Error &&
+        error.message.includes("404")
+      ) {
+        return null;
+      }
+      throw error;
+    }
+  }
+}

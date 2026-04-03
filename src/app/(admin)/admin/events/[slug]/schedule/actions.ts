@@ -1,0 +1,351 @@
+'use server';
+
+import { requireAdmin } from '@/lib/auth';
+import { prisma } from '@/lib/db';
+import { revalidatePath } from 'next/cache';
+import { Session, Track, SessionType } from '@prisma/client';
+
+// ─── SESSION ACTIONS ───────────────────────────────────────────────
+
+export async function createSession(
+  eventId: string,
+  data: {
+    title: string;
+    description?: string | null;
+    speakerName?: string | null;
+    speakerBio?: string | null;
+    speakerPhoto?: string | null;
+    speakerXHandle?: string | null;
+    speakerLinkedin?: string | null;
+    startTime: string | Date;
+    endTime: string | Date;
+    capacityOverride?: number | null;
+    sessionType: SessionType;
+    trackId?: string | null;
+    roomId?: string | null;
+    slidesUrl?: string | null;
+    recordingUrl?: string | null;
+    isPublished?: boolean;
+  }
+) {
+  await requireAdmin();
+
+  const session = await prisma.session.create({
+    data: {
+      eventId,
+      title: data.title,
+      description: data.description || null,
+      speakerName: data.speakerName || null,
+      speakerBio: data.speakerBio || null,
+      speakerPhoto: data.speakerPhoto || null,
+      speakerXHandle: data.speakerXHandle || null,
+      speakerLinkedin: data.speakerLinkedin || null,
+      startTime: new Date(data.startTime),
+      endTime: new Date(data.endTime),
+      capacityOverride: data.capacityOverride || null,
+      sessionType: data.sessionType,
+      trackId: data.trackId || null,
+      roomId: data.roomId || null,
+      slidesUrl: data.slidesUrl || null,
+      recordingUrl: data.recordingUrl || null,
+      isPublished: data.isPublished || false,
+    },
+    include: {
+      track: true,
+      room: true,
+    },
+  });
+
+  const event = await prisma.event.findUnique({
+    where: { id: eventId },
+    select: { slug: true },
+  });
+
+  if (event) {
+    revalidatePath(`/admin/events/${event.slug}/schedule`);
+  }
+
+  return session;
+}
+
+export async function updateSession(
+  sessionId: string,
+  data: Partial<{
+    title: string;
+    description: string | null;
+    speakerName: string | null;
+    speakerBio: string | null;
+    speakerPhoto: string | null;
+    speakerXHandle: string | null;
+    speakerLinkedin: string | null;
+    startTime: string | Date;
+    endTime: string | Date;
+    capacityOverride: number | null;
+    sessionType: SessionType;
+    trackId: string | null;
+    roomId: string | null;
+    slidesUrl: string | null;
+    recordingUrl: string | null;
+    isPublished: boolean;
+  }>
+) {
+  await requireAdmin();
+
+  // Convert date strings to Date objects if needed
+  const updateData: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(data)) {
+    if ((key === 'startTime' || key === 'endTime') && typeof value === 'string') {
+      updateData[key] = new Date(value);
+    } else {
+      updateData[key] = value;
+    }
+  }
+
+  const session = await prisma.session.update({
+    where: { id: sessionId },
+    data: updateData,
+    include: {
+      track: true,
+      room: true,
+    },
+  });
+
+  // Get event slug for revalidation
+  const event = await prisma.event.findFirst({
+    where: { sessions: { some: { id: sessionId } } },
+    select: { slug: true },
+  });
+
+  if (event) {
+    revalidatePath(`/admin/events/${event.slug}/schedule`);
+  }
+
+  return session;
+}
+
+export async function deleteSession(sessionId: string) {
+  await requireAdmin();
+
+  // Get event slug before deletion
+  const session = await prisma.session.findUnique({
+    where: { id: sessionId },
+    select: { eventId: true },
+  });
+
+  const deleted = await prisma.session.delete({
+    where: { id: sessionId },
+  });
+
+  // Revalidate after deletion
+  if (session) {
+    const event = await prisma.event.findUnique({
+      where: { id: session.eventId },
+      select: { slug: true },
+    });
+
+    if (event) {
+      revalidatePath(`/admin/events/${event.slug}/schedule`);
+    }
+  }
+
+  return deleted;
+}
+
+export async function togglePublishSession(sessionId: string) {
+  await requireAdmin();
+
+  // Get current state
+  const current = await prisma.session.findUnique({
+    where: { id: sessionId },
+    select: { isPublished: true, eventId: true },
+  });
+
+  if (!current) {
+    throw new Error('Session not found');
+  }
+
+  const updated = await prisma.session.update({
+    where: { id: sessionId },
+    data: { isPublished: !current.isPublished },
+    include: {
+      track: true,
+      room: true,
+    },
+  });
+
+  // Revalidate
+  const event = await prisma.event.findUnique({
+    where: { id: current.eventId },
+    select: { slug: true },
+  });
+
+  if (event) {
+    revalidatePath(`/admin/events/${event.slug}/schedule`);
+  }
+
+  return updated;
+}
+
+export async function bulkPublishSessions(sessionIds: string[]) {
+  await requireAdmin();
+
+  if (sessionIds.length === 0) {
+    return [];
+  }
+
+  // Get event from first session for revalidation
+  const firstSession = await prisma.session.findUnique({
+    where: { id: sessionIds[0] },
+    select: { eventId: true },
+  });
+
+  const updated = await prisma.session.updateMany({
+    where: { id: { in: sessionIds } },
+    data: { isPublished: true },
+  });
+
+  // Fetch updated sessions for return
+  const sessions = await prisma.session.findMany({
+    where: { id: { in: sessionIds } },
+    include: {
+      track: true,
+      room: true,
+    },
+  });
+
+  // Revalidate
+  if (firstSession) {
+    const event = await prisma.event.findUnique({
+      where: { id: firstSession.eventId },
+      select: { slug: true },
+    });
+
+    if (event) {
+      revalidatePath(`/admin/events/${event.slug}/schedule`);
+    }
+  }
+
+  return sessions;
+}
+
+// ─── TRACK ACTIONS ────────────────────────────────────────────────
+
+export async function createTrack(
+  eventId: string,
+  data: {
+    name: string;
+    description?: string | null;
+    color?: string | null;
+    roomId?: string | null;
+  }
+) {
+  await requireAdmin();
+
+  const track = await prisma.track.create({
+    data: {
+      eventId,
+      name: data.name,
+      description: data.description || null,
+      color: data.color || null,
+      roomId: data.roomId || null,
+    },
+    include: {
+      room: true,
+      sessions: {
+        include: {
+          room: true,
+          track: true,
+        },
+      },
+    },
+  });
+
+  const event = await prisma.event.findUnique({
+    where: { id: eventId },
+    select: { slug: true },
+  });
+
+  if (event) {
+    revalidatePath(`/admin/events/${event.slug}/schedule`);
+  }
+
+  return track;
+}
+
+export async function updateTrack(
+  trackId: string,
+  data: Partial<{
+    name: string;
+    description: string | null;
+    color: string | null;
+    roomId: string | null;
+  }>
+) {
+  await requireAdmin();
+
+  const track = await prisma.track.update({
+    where: { id: trackId },
+    data,
+    include: {
+      room: true,
+      sessions: {
+        include: {
+          room: true,
+          track: true,
+        },
+      },
+    },
+  });
+
+  // Get event for revalidation
+  const event = await prisma.event.findUnique({
+    where: { id: track.eventId },
+    select: { slug: true },
+  });
+
+  if (event) {
+    revalidatePath(`/admin/events/${event.slug}/schedule`);
+  }
+
+  return track;
+}
+
+export async function deleteTrack(trackId: string) {
+  await requireAdmin();
+
+  // Get track info before deletion
+  const track = await prisma.track.findUnique({
+    where: { id: trackId },
+    select: {
+      eventId: true,
+      sessions: {
+        select: { id: true },
+      },
+    },
+  });
+
+  if (!track) {
+    throw new Error('Track not found');
+  }
+
+  // Check if track has sessions
+  if (track.sessions.length > 0) {
+    throw new Error('Cannot delete track with active sessions. Remove all sessions first.');
+  }
+
+  const deleted = await prisma.track.delete({
+    where: { id: trackId },
+  });
+
+  // Revalidate
+  const event = await prisma.event.findUnique({
+    where: { id: track.eventId },
+    select: { slug: true },
+  });
+
+  if (event) {
+    revalidatePath(`/admin/events/${event.slug}/schedule`);
+  }
+
+  return deleted;
+}

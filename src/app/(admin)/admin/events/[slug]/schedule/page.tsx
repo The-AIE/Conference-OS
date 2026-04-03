@@ -1,0 +1,108 @@
+export const dynamic = 'force-dynamic';
+
+import { requireAdmin } from '@/lib/auth';
+import { prisma } from '@/lib/db';
+import { notFound } from 'next/navigation';
+import ScheduleBuilder from './schedule-builder';
+
+interface SchedulePageProps {
+  params: Promise<{
+    slug: string;
+  }>;
+}
+
+export default async function SchedulePage({ params }: SchedulePageProps) {
+  await requireAdmin();
+
+  const { slug } = await params;
+
+  const event = await prisma.event.findUnique({
+    where: { slug },
+    include: {
+      tracks: {
+        include: {
+          room: true,
+          sessions: {
+            include: {
+              room: true,
+              track: true,
+            },
+            orderBy: { startTime: 'asc' },
+          },
+        },
+        orderBy: { name: 'asc' },
+      },
+      sessions: {
+        where: {
+          trackId: null,
+        },
+        include: {
+          room: true,
+          track: true,
+        },
+        orderBy: { startTime: 'asc' },
+      },
+      venue: {
+        include: {
+          rooms: {
+            where: { isActive: true },
+            orderBy: { name: 'asc' },
+          },
+        },
+      },
+    },
+  });
+
+  if (!event) {
+    notFound();
+  }
+
+  // Combine all sessions
+  const allSessions = [
+    ...event.sessions,
+    ...event.tracks.flatMap((track) => track.sessions),
+  ];
+
+  // Serialize dates for client component
+  const serializedEvent = {
+    ...event,
+    startDate: event.startDate.toISOString(),
+    endDate: event.endDate.toISOString(),
+    createdAt: event.createdAt.toISOString(),
+    updatedAt: event.updatedAt.toISOString(),
+    tracks: event.tracks.map((track) => ({
+      ...track,
+      sessions: track.sessions.map((session) => ({
+        ...session,
+        startTime: session.startTime.toISOString(),
+        endTime: session.endTime.toISOString(),
+        createdAt: session.createdAt.toISOString(),
+      })),
+    })),
+    sessions: event.sessions.map((session) => ({
+      ...session,
+      startTime: session.startTime.toISOString(),
+      endTime: session.endTime.toISOString(),
+      createdAt: session.createdAt.toISOString(),
+    })),
+  };
+
+  return (
+    <div>
+      <div className="mb-8">
+        <h1 className="text-3xl font-bold text-white">{event.name}</h1>
+        <p className="mt-2 text-gray-400">Manage event schedule and sessions</p>
+      </div>
+
+      <ScheduleBuilder
+        event={serializedEvent as any}
+        allSessions={allSessions.map((session) => ({
+          ...session,
+          startTime: session.startTime.toISOString(),
+          endTime: session.endTime.toISOString(),
+          createdAt: session.createdAt.toISOString(),
+        })) as any}
+      />
+    </div>
+  );
+}

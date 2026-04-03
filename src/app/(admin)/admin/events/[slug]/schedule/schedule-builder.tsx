@@ -1,0 +1,431 @@
+'use client';
+
+import { useState } from 'react';
+import { Session, Track, Room, SessionType } from '@prisma/client';
+import { toast } from 'sonner';
+import {
+  createSession,
+  updateSession,
+  deleteSession,
+  createTrack,
+  updateTrack,
+  deleteTrack,
+  togglePublishSession,
+  bulkPublishSessions,
+} from './actions';
+import SessionModal from './components/session-modal';
+import TrackModal from './components/track-modal';
+import ConfirmDialog from './components/confirm-dialog';
+
+type SessionWithRelations = Session & {
+  track: Track | null;
+  room: Room | null;
+};
+
+interface ScheduleBuilderProps {
+  event: {
+    id: string;
+    slug: string;
+    name: string;
+    tracks: (Track & { room: Room | null; sessions: SessionWithRelations[] })[];
+    sessions: SessionWithRelations[];
+    venue: { rooms: Room[] } | null;
+  };
+  allSessions: SessionWithRelations[];
+}
+
+type ModalMode = 'create' | 'edit';
+
+export default function ScheduleBuilder({ event, allSessions }: ScheduleBuilderProps) {
+  const [sessions, setSessions] = useState<SessionWithRelations[]>(allSessions);
+  const [tracks, setTracks] = useState(event.tracks);
+  const [rooms] = useState(event.venue?.rooms || []);
+
+  // Session management
+  const [sessionModal, setSessionModal] = useState<{
+    open: boolean;
+    mode: ModalMode;
+    session?: SessionWithRelations;
+  }>({ open: false, mode: 'create' });
+
+  // Track management
+  const [trackModal, setTrackModal] = useState<{
+    open: boolean;
+    mode: ModalMode;
+    track?: Track;
+  }>({ open: false, mode: 'create' });
+
+  // Filters
+  const [filterTrackId, setFilterTrackId] = useState<string | 'all'>('all');
+  const [filterRoomId, setFilterRoomId] = useState<string | 'all'>('all');
+  const [filterSessionType, setFilterSessionType] = useState<SessionType | 'all'>('all');
+
+  // Delete confirmation
+  const [deleteConfirm, setDeleteConfirm] = useState<{
+    open: boolean;
+    type: 'session' | 'track';
+    id: string;
+    title: string;
+  } | null>(null);
+
+  // Filter sessions
+  const filteredSessions = sessions.filter((session) => {
+    if (filterTrackId !== 'all' && session.trackId !== filterTrackId) return false;
+    if (filterRoomId !== 'all' && session.roomId !== filterRoomId) return false;
+    if (filterSessionType !== 'all' && session.sessionType !== filterSessionType) return false;
+    return true;
+  });
+
+  // Sort by start time
+  const sortedSessions = [...filteredSessions].sort(
+    (a, b) => new Date(a.startTime).getTime() - new Date(b.startTime).getTime()
+  );
+
+  // Handle session operations
+  const handleCreateSession = async (data: Omit<Session, 'id' | 'eventId' | 'createdAt'>) => {
+    try {
+      const newSession = await createSession(event.id, data);
+      setSessions([...sessions, { ...newSession, track: null, room: null }]);
+      setSessionModal({ open: false, mode: 'create' });
+      toast.success('Session created successfully');
+    } catch (error) {
+      console.error(error);
+      toast.error('Failed to create session');
+    }
+  };
+
+  const handleUpdateSession = async (
+    sessionId: string,
+    data: Partial<Omit<Session, 'id' | 'eventId' | 'createdAt'>>
+  ) => {
+    try {
+      const updated = await updateSession(sessionId, data);
+      setSessions(
+        sessions.map((s) =>
+          s.id === sessionId
+            ? { ...s, ...updated }
+            : s
+        )
+      );
+      setSessionModal({ open: false, mode: 'create' });
+      toast.success('Session updated successfully');
+    } catch (error) {
+      console.error(error);
+      toast.error('Failed to update session');
+    }
+  };
+
+  const handleDeleteSession = async (sessionId: string) => {
+    try {
+      await deleteSession(sessionId);
+      setSessions(sessions.filter((s) => s.id !== sessionId));
+      setDeleteConfirm(null);
+      toast.success('Session deleted successfully');
+    } catch (error) {
+      console.error(error);
+      toast.error('Failed to delete session');
+    }
+  };
+
+  const handleTogglePublish = async (sessionId: string) => {
+    try {
+      const updated = await togglePublishSession(sessionId);
+      setSessions(
+        sessions.map((s) =>
+          s.id === sessionId ? { ...s, isPublished: updated.isPublished } : s
+        )
+      );
+      toast.success(`Session ${updated.isPublished ? 'published' : 'unpublished'}`);
+    } catch (error) {
+      console.error(error);
+      toast.error('Failed to update publish status');
+    }
+  };
+
+  const handlePublishMultiple = async () => {
+    const selectedIds = sortedSessions
+      .filter((s) => !s.isPublished)
+      .map((s) => s.id);
+
+    if (selectedIds.length === 0) {
+      toast.info('All filtered sessions are already published');
+      return;
+    }
+
+    try {
+      const updated = await bulkPublishSessions(selectedIds);
+      setSessions(
+        sessions.map((s) =>
+          updated.some((u) => u.id === s.id)
+            ? { ...s, isPublished: true }
+            : s
+        )
+      );
+      toast.success(`${selectedIds.length} sessions published`);
+    } catch (error) {
+      console.error(error);
+      toast.error('Failed to publish sessions');
+    }
+  };
+
+  // Handle track operations
+  const handleCreateTrack = async (data: Omit<Track, 'id' | 'eventId'>) => {
+    try {
+      const newTrack = await createTrack(event.id, data);
+      setTracks([...tracks, newTrack]);
+      setTrackModal({ open: false, mode: 'create' });
+      toast.success('Track created successfully');
+    } catch (error) {
+      console.error(error);
+      toast.error('Failed to create track');
+    }
+  };
+
+  const handleUpdateTrack = async (trackId: string, data: Partial<Omit<Track, 'id' | 'eventId'>>) => {
+    try {
+      const updated = await updateTrack(trackId, data);
+      setTracks(tracks.map((t) => (t.id === trackId ? updated : t)));
+      setTrackModal({ open: false, mode: 'create' });
+      toast.success('Track updated successfully');
+    } catch (error) {
+      console.error(error);
+      toast.error('Failed to update track');
+    }
+  };
+
+  const handleDeleteTrack = async (trackId: string) => {
+    try {
+      await deleteTrack(trackId);
+      setTracks(tracks.filter((t) => t.id !== trackId));
+      setDeleteConfirm(null);
+      toast.success('Track deleted successfully');
+    } catch (error) {
+      console.error(error);
+      toast.error('Failed to delete track');
+    }
+  };
+
+  return (
+    <div className="space-y-8">
+      {/* Tabs/Navigation */}
+      <div className="flex gap-8 border-b border-gray-700">
+        <button className="pb-4 px-2 text-white font-medium border-b-2 border-blue-500">
+          Sessions
+        </button>
+        <button className="pb-4 px-2 text-gray-400 hover:text-white font-medium">
+          Tracks
+        </button>
+      </div>
+
+      {/* Sessions View */}
+      <div className="space-y-6">
+        {/* Controls */}
+        <div className="flex gap-4 flex-wrap">
+          <button
+            onClick={() => setSessionModal({ open: true, mode: 'create' })}
+            className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-medium transition"
+          >
+            + Add Session
+          </button>
+
+          <button
+            onClick={handlePublishMultiple}
+            className="px-4 py-2 bg-green-600 hover:bg-green-700 text-white rounded-lg font-medium transition"
+          >
+            Publish All Unpublished
+          </button>
+
+          <button
+            onClick={() => setTrackModal({ open: true, mode: 'create' })}
+            className="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-lg font-medium transition"
+          >
+            + Manage Tracks
+          </button>
+        </div>
+
+        {/* Filters */}
+        <div className="flex gap-4 flex-wrap bg-gray-800 p-4 rounded-lg">
+          <div>
+            <label className="text-xs text-gray-400 block mb-1">Filter by Track</label>
+            <select
+              value={filterTrackId}
+              onChange={(e) => setFilterTrackId(e.target.value)}
+              className="bg-gray-700 border border-gray-600 rounded px-3 py-2 text-sm text-white"
+            >
+              <option value="all">All Tracks</option>
+              {tracks.map((track) => (
+                <option key={track.id} value={track.id}>
+                  {track.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="text-xs text-gray-400 block mb-1">Filter by Room</label>
+            <select
+              value={filterRoomId}
+              onChange={(e) => setFilterRoomId(e.target.value)}
+              className="bg-gray-700 border border-gray-600 rounded px-3 py-2 text-sm text-white"
+            >
+              <option value="all">All Rooms</option>
+              {rooms.map((room) => (
+                <option key={room.id} value={room.id}>
+                  {room.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="text-xs text-gray-400 block mb-1">Filter by Type</label>
+            <select
+              value={filterSessionType}
+              onChange={(e) => setFilterSessionType(e.target.value as SessionType | 'all')}
+              className="bg-gray-700 border border-gray-600 rounded px-3 py-2 text-sm text-white"
+            >
+              <option value="all">All Types</option>
+              {['TALK', 'KEYNOTE', 'WORKSHOP', 'PANEL', 'BREAK', 'LUNCH', 'NETWORKING', 'LIGHTNING'].map(
+                (type) => (
+                  <option key={type} value={type}>
+                    {type}
+                  </option>
+                )
+              )}
+            </select>
+          </div>
+        </div>
+
+        {/* Sessions List */}
+        <div className="space-y-3">
+          {sortedSessions.length === 0 ? (
+            <div className="bg-gray-800 rounded-lg p-8 text-center text-gray-400">
+              No sessions found. Create your first session!
+            </div>
+          ) : (
+            sortedSessions.map((session) => (
+              <div
+                key={session.id}
+                className="bg-gray-800 rounded-lg p-4 hover:bg-gray-750 transition"
+              >
+                <div className="flex justify-between items-start gap-4">
+                  <div className="flex-1">
+                    <div className="flex items-center gap-3 mb-2">
+                      <h3 className="text-lg font-semibold text-white">{session.title}</h3>
+                      <span className="px-2 py-1 bg-gray-700 text-gray-300 text-xs rounded">
+                        {session.sessionType}
+                      </span>
+                      {session.isPublished && (
+                        <span className="px-2 py-1 bg-green-900 text-green-300 text-xs rounded">
+                          Published
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="text-sm text-gray-400 space-y-1">
+                      {session.speakerName && (
+                        <p>
+                          <span className="text-gray-500">Speaker:</span> {session.speakerName}
+                        </p>
+                      )}
+                      <p>
+                        <span className="text-gray-500">Time:</span>{' '}
+                        {new Date(session.startTime).toLocaleString()} -{' '}
+                        {new Date(session.endTime).toLocaleTimeString()}
+                      </p>
+                      {session.track && (
+                        <p>
+                          <span className="text-gray-500">Track:</span> {session.track.name}
+                        </p>
+                      )}
+                      {session.room && (
+                        <p>
+                          <span className="text-gray-500">Room:</span> {session.room.name}
+                        </p>
+                      )}
+                      {session.description && (
+                        <p className="text-gray-500 mt-2">{session.description}</p>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex gap-2 shrink-0">
+                    <button
+                      onClick={() => handleTogglePublish(session.id)}
+                      className={`px-3 py-1 rounded text-sm font-medium transition ${
+                        session.isPublished
+                          ? 'bg-gray-700 text-gray-300 hover:bg-gray-600'
+                          : 'bg-blue-600 text-white hover:bg-blue-700'
+                      }`}
+                    >
+                      {session.isPublished ? 'Unpublish' : 'Publish'}
+                    </button>
+
+                    <button
+                      onClick={() =>
+                        setSessionModal({ open: true, mode: 'edit', session })
+                      }
+                      className="px-3 py-1 bg-gray-700 hover:bg-gray-600 text-gray-300 rounded text-sm font-medium transition"
+                    >
+                      Edit
+                    </button>
+
+                    <button
+                      onClick={() =>
+                        setDeleteConfirm({
+                          open: true,
+                          type: 'session',
+                          id: session.id,
+                          title: session.title,
+                        })
+                      }
+                      className="px-3 py-1 bg-red-900 hover:bg-red-800 text-red-300 rounded text-sm font-medium transition"
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+
+      {/* Modals */}
+      <SessionModal
+        open={sessionModal.open}
+        mode={sessionModal.mode}
+        session={sessionModal.session}
+        tracks={tracks}
+        rooms={rooms}
+        onClose={() => setSessionModal({ open: false, mode: 'create' })}
+        onCreate={handleCreateSession}
+        onUpdate={handleUpdateSession}
+      />
+
+      <TrackModal
+        open={trackModal.open}
+        mode={trackModal.mode}
+        track={trackModal.track}
+        rooms={rooms}
+        onClose={() => setTrackModal({ open: false, mode: 'create' })}
+        onCreate={handleCreateTrack}
+        onUpdate={handleUpdateTrack}
+      />
+
+      <ConfirmDialog
+        open={deleteConfirm?.open || false}
+        title={`Delete ${deleteConfirm?.type === 'session' ? 'Session' : 'Track'}`}
+        description={`Are you sure you want to delete "${deleteConfirm?.title}"? This action cannot be undone.`}
+        onConfirm={() => {
+          if (deleteConfirm?.type === 'session') {
+            handleDeleteSession(deleteConfirm!.id);
+          } else if (deleteConfirm) {
+            handleDeleteTrack(deleteConfirm.id);
+          }
+        }}
+        onCancel={() => setDeleteConfirm(null)}
+      />
+    </div>
+  );
+}

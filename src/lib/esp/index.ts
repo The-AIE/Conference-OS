@@ -35,23 +35,38 @@ export interface EspProviderInterface {
   getContact(email: string): Promise<EspContact | null>;
 }
 
-export function getEspProvider(provider: string): EspProviderInterface | null {
-  // Provider implementations will be added in Phase 5
-  switch (provider) {
-    case "BEEHIIV":
-      // return new BeehiivProvider();
-      return null;
-    case "KIT":
-      return null;
-    case "MAILCHIMP":
-      return null;
-    case "ACTIVECAMPAIGN":
-      return null;
-    case "HUBSPOT":
-      return null;
-    case "SENDGRID":
-      return null;
-    default:
-      return null;
+export async function getEspProvider(
+  provider: string
+): Promise<EspProviderInterface | null> {
+  try {
+    switch (provider) {
+      case "BEEHIIV": {
+        const { BeehiivProvider } = await import(
+          "@/lib/esp/providers/beehiiv"
+        );
+        return new BeehiivProvider();
+      }
+      case "KIT": {
+        const { KitProvider } = await import("@/lib/esp/providers/kit");
+        return new KitProvider();
+      }
+      case "MAILCHIMP": {
+        const { MailchimpProvider } = await import(
+          "@/lib/esp/providers/mailchimp"
+        );
+        return new MailchimpProvider();
+      }
+      case "ACTIVECAMPAIGN":
+        return null;
+      case "HUBSPOT":
+        return null;
+      case "SENDGRID":
+        return null;
+      default:
+        return null;
+    }
+  } catch (error) {
+    console.error(`Failed to initialize ESP provider ${provider}:`, error);
+    return null;
   }
 }

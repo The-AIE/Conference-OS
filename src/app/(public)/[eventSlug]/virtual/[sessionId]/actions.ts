@@ -1,0 +1,107 @@
+'use server';
+
+import { prisma } from '@/lib/db';
+import { VirtualSessionStatus } from '@prisma/client';
+
+export interface RegisterVirtualSessionData {
+  firstName: string;
+  lastName: string;
+  email: string;
+  organization?: string;
+}
+
+export async function registerForVirtualSession(
+  virtualSessionId: string,
+  data: RegisterVirtualSessionData
+) {
+  try {
+    // Check if registration already exists
+    const existingReg = await prisma.virtualRegistration.findFirst({
+      where: {
+        virtualSessionId,
+        email: data.email,
+      },
+    });
+
+    if (existingReg) {
+      return {
+        success: true,
+        message: 'You are already registered for this session',
+        registrationId: existingReg.id,
+      };
+    }
+
+    // Create new virtual registration
+    const registration = await prisma.virtualRegistration.create({
+      data: {
+        virtualSessionId,
+        firstName: data.firstName,
+        lastName: data.lastName,
+        email: data.email,
+        organization: data.organization || null,
+        joinedAt: null,
+        leftAt: null,
+        watchTimeSeconds: 0,
+      },
+      include: {
+        virtualSession: {
+          include: {
+            session: {
+              include: {
+                event: true,
+              },
+            },
+          },
+        },
+      },
+    });
+
+    return {
+      success: true,
+      message: 'Successfully registered for this session',
+      registrationId: registration.id,
+    };
+  } catch (error) {
+    console.error('Error registering for virtual session:', error);
+    return {
+      success: false,
+      error: 'Failed to register for session. Please try again.',
+    };
+  }
+}
+
+export async function getVirtualSessionStatus(virtualSessionId: string) {
+  try {
+    const virtualSession = await prisma.virtualSession.findUnique({
+      where: { id: virtualSessionId },
+      select: {
+        id: true,
+        status: true,
+        attendeeCount: true,
+        peakConcurrent: true,
+        avgWatchTime: true,
+      },
+    });
+
+    if (!virtualSession) {
+      return {
+        success: false,
+        error: 'Virtual session not found',
+      };
+    }
+
+    return {
+      success: true,
+      status: virtualSession.status,
+      attendeeCount: virtualSession.attendeeCount,
+      peakConcurrent: virtualSession.peakConcurrent,
+      avgWatchTime: virtualSession.avgWatchTime,
+    };
+  } catch (error) {
+    console.error('Error fetching virtual session status:', error);
+    return {
+      success: false,
+      error: 'Failed to fetch session status',
+    };
+  }
+}

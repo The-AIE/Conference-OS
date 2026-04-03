@@ -1,0 +1,98 @@
+import { prisma } from "@/lib/db";
+import { notFound } from "next/navigation";
+import EspDashboard from "./esp-dashboard";
+
+export const dynamic = "force-dynamic";
+
+interface EspPageProps {
+  params: Promise<{
+    slug: string;
+  }>;
+}
+
+export async function generateMetadata(props: EspPageProps) {
+  const params = await props.params;
+  const event = await prisma.event.findUnique({
+    where: { slug: params.slug },
+    select: { name: true },
+  });
+
+  return {
+    title: event ? `ESP Integration - ${event.name}` : "ESP Integration",
+  };
+}
+
+export default async function EspPage(props: EspPageProps) {
+  const params = await props.params;
+
+  // Fetch event with ESP configuration and sync stats
+  const event = await prisma.event.findUnique({
+    where: { slug: params.slug },
+    select: {
+      id: true,
+      name: true,
+      slug: true,
+      espEnabled: true,
+      espProvider: true,
+      espListId: true,
+      registrations: {
+        select: {
+          id: true,
+          espSynced: true,
+        },
+      },
+    },
+  });
+
+  if (!event) {
+    notFound();
+  }
+
+  // Calculate sync statistics
+  const totalRegistrations = event.registrations.length;
+  const syncedRegistrations = event.registrations.filter(
+    (r) => r.espSynced
+  ).length;
+  const unsyncedRegistrations = totalRegistrations - syncedRegistrations;
+
+  // Fetch recent sync logs
+  const recentSyncs = await prisma.espSync.findMany({
+    where: { eventId: event.slug },
+    orderBy: { syncedAt: "desc" },
+    take: 10,
+    select: {
+      id: true,
+      recordType: true,
+      recordId: true,
+      status: true,
+      errorMessage: true,
+      syncedAt: true,
+    },
+  });
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-3xl font-bold text-white">{event.name}</h1>
+        <p className="text-gray-400">Email Service Provider Integration</p>
+      </div>
+
+      <EspDashboard
+        event={{
+          id: event.id,
+          slug: event.slug,
+          name: event.name,
+          espEnabled: event.espEnabled,
+          espProvider: event.espProvider,
+          espListId: event.espListId,
+        }}
+        stats={{
+          totalRegistrations,
+          syncedRegistrations,
+          unsyncedRegistrations,
+        }}
+        recentSyncs={recentSyncs}
+      />
+    </div>
+  );
+}

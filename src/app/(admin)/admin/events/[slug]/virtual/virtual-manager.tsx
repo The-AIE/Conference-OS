@@ -1,0 +1,652 @@
+'use client';
+
+import { useState } from 'react';
+import { format } from 'date-fns';
+import {
+  Plus,
+  Edit2,
+  Trash2,
+  Copy,
+  Eye,
+  Users,
+  Zap,
+  ChevronDown,
+  Save,
+  X,
+} from 'lucide-react';
+import {
+  createVirtualSession,
+  updateVirtualSession,
+  updateVirtualSessionStatus,
+  getVirtualRegistrations,
+  recordAttendance,
+} from './actions';
+
+interface VirtualManager {
+  event: {
+    id: string;
+    name: string;
+    eventFormat: string;
+    webinarProvider?: string;
+    webinarAccountId?: string;
+    webinarApiKey?: string;
+    sessions: Array<{
+      id: string;
+      title: string;
+      speakerName?: string;
+      startTime: string;
+      endTime: string;
+      description?: string;
+      room?: { name: string } | null;
+      track?: { name: string; color?: string } | null;
+      virtualSession?: {
+        id: string;
+        sessionId: string;
+        provider: string;
+        externalId?: string;
+        joinUrl?: string;
+        hostUrl?: string;
+        registrationUrl?: string;
+        streamKey?: string;
+        streamUrl?: string;
+        youtubeVideoId?: string;
+        youtubeStreamKey?: string;
+        recordingUrl?: string;
+        status: string;
+        attendeeCount?: number;
+        peakConcurrent?: number;
+        avgWatchTime?: number;
+        createdAt: string;
+        updatedAt: string;
+      } | null;
+    }>;
+  };
+}
+
+export default function VirtualManagerComponent({ event }: VirtualManager) {
+  const [expandedSessionId, setExpandedSessionId] = useState<string | null>(null);
+  const [editingVirtualId, setEditingVirtualId] = useState<string | null>(null);
+  const [showCreateModal, setShowCreateModal] = useState(false);
+  const [selectedSessionForCreate, setSelectedSessionForCreate] = useState<string | null>(null);
+  const [showRegistrationsModal, setShowRegistrationsModal] = useState(false);
+  const [selectedVirtualSessionId, setSelectedVirtualSessionId] = useState<string | null>(null);
+  const [registrations, setRegistrations] = useState<any[]>([]);
+  const [isLoading, setIsLoading] = useState(false);
+
+  // Form states for create/edit
+  const [formData, setFormData] = useState({
+    provider: 'ZOOM',
+    joinUrl: '',
+    hostUrl: '',
+    registrationUrl: '',
+    streamKey: '',
+    streamUrl: '',
+    youtubeVideoId: '',
+    youtubeStreamKey: '',
+    recordingUrl: '',
+  });
+
+  const virtualSessions = event.sessions.filter((s) => s.virtualSession);
+  const nonVirtualSessions = event.sessions.filter((s) => !s.virtualSession);
+
+  const handleCreateVirtualSession = async (sessionId: string) => {
+    setSelectedSessionForCreate(sessionId);
+    setFormData({
+      provider: 'ZOOM',
+      joinUrl: '',
+      hostUrl: '',
+      registrationUrl: '',
+      streamKey: '',
+      streamUrl: '',
+      youtubeVideoId: '',
+      youtubeStreamKey: '',
+      recordingUrl: '',
+    });
+    setShowCreateModal(true);
+  };
+
+  const handleSaveVirtualSession = async () => {
+    if (!selectedSessionForCreate) return;
+
+    setIsLoading(true);
+    try {
+      await createVirtualSession(selectedSessionForCreate, formData as any);
+      setShowCreateModal(false);
+      setSelectedSessionForCreate(null);
+      // Refresh page to show new data
+      window.location.reload();
+    } catch (error) {
+      console.error('Error creating virtual session:', error);
+      alert('Failed to create virtual session');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleUpdateStatus = async (virtualSessionId: string, newStatus: string) => {
+    setIsLoading(true);
+    try {
+      await updateVirtualSessionStatus(virtualSessionId, newStatus as any);
+      window.location.reload();
+    } catch (error) {
+      console.error('Error updating status:', error);
+      alert('Failed to update status');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleViewRegistrations = async (virtualSessionId: string) => {
+    setIsLoading(true);
+    try {
+      const data = await getVirtualRegistrations(virtualSessionId);
+      setRegistrations(data.registrations as any);
+      setSelectedVirtualSessionId(virtualSessionId);
+      setShowRegistrationsModal(true);
+    } catch (error) {
+      console.error('Error fetching registrations:', error);
+      alert('Failed to load registrations');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const getStatusColor = (status: string) => {
+    switch (status) {
+      case 'SCHEDULED':
+        return 'bg-blue-100 text-blue-800';
+      case 'LIVE':
+        return 'bg-red-100 text-red-800';
+      case 'ENDED':
+        return 'bg-gray-100 text-gray-800';
+      case 'CANCELLED':
+        return 'bg-yellow-100 text-yellow-800';
+      default:
+        return 'bg-gray-100 text-gray-800';
+    }
+  };
+
+  const getProviderColor = (provider: string) => {
+    switch (provider) {
+      case 'ZOOM':
+        return 'bg-blue-500';
+      case 'LIVESTORM':
+        return 'bg-purple-500';
+      case 'YOUTUBE_LIVE':
+        return 'bg-red-500';
+      case 'STREAMYARD':
+        return 'bg-orange-500';
+      case 'CUSTOM_RTMP':
+        return 'bg-green-500';
+      default:
+        return 'bg-gray-500';
+    }
+  };
+
+  return (
+    <div className="space-y-8">
+      {/* Virtual Sessions List */}
+      <div className="rounded-lg border border-gray-700 bg-gray-800 p-6">
+        <h2 className="text-xl font-bold text-white mb-6">Virtual Sessions</h2>
+
+        {virtualSessions.length === 0 ? (
+          <div className="text-center py-8">
+            <p className="text-gray-400 mb-4">No virtual sessions configured yet</p>
+            <button
+              onClick={() => handleCreateVirtualSession(nonVirtualSessions[0]?.id || '')}
+              className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-white hover:bg-blue-700 transition-colors"
+            >
+              <Plus className="h-4 w-4" />
+              Create Virtual Session
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {virtualSessions.map((session) => (
+              <div
+                key={session.id}
+                className="rounded-lg border border-gray-700 bg-gray-700/50 p-6"
+              >
+                <div className="flex items-start justify-between gap-4">
+                  <div className="flex-1">
+                    <div className="flex items-center gap-3 mb-2">
+                      <h3 className="text-lg font-semibold text-white">{session.title}</h3>
+                      <span
+                        className={`inline-block px-2 py-1 rounded text-xs font-semibold ${getProviderColor(
+                          session.virtualSession!.provider
+                        )} text-white`}
+                      >
+                        {session.virtualSession!.provider}
+                      </span>
+                      <span
+                        className={`inline-block px-2 py-1 rounded text-xs font-semibold ${getStatusColor(
+                          session.virtualSession!.status
+                        )}`}
+                      >
+                        {session.virtualSession!.status}
+                      </span>
+                    </div>
+                    {session.speakerName && (
+                      <p className="text-sm text-gray-300">Speaker: {session.speakerName}</p>
+                    )}
+                    <p className="text-sm text-gray-400">
+                      {format(new Date(session.startTime), 'MMM d, yyyy h:mm a')} -{' '}
+                      {format(new Date(session.endTime), 'h:mm a')}
+                    </p>
+
+                    {/* Session Details - Expandable */}
+                    <button
+                      onClick={() =>
+                        setExpandedSessionId(
+                          expandedSessionId === session.id ? null : session.id
+                        )
+                      }
+                      className="mt-3 flex items-center gap-2 text-sm text-blue-400 hover:text-blue-300"
+                    >
+                      <ChevronDown
+                        className={`h-4 w-4 transition-transform ${
+                          expandedSessionId === session.id ? 'rotate-180' : ''
+                        }`}
+                      />
+                      {expandedSessionId === session.id ? 'Hide Details' : 'Show Details'}
+                    </button>
+
+                    {expandedSessionId === session.id && (
+                      <div className="mt-4 pt-4 border-t border-gray-600 space-y-3 text-sm">
+                        {session.virtualSession!.joinUrl && (
+                          <div>
+                            <p className="text-gray-400 mb-1">Join URL:</p>
+                            <a
+                              href={session.virtualSession!.joinUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-blue-400 hover:text-blue-300 break-all"
+                            >
+                              {session.virtualSession!.joinUrl}
+                            </a>
+                          </div>
+                        )}
+                        {session.virtualSession!.hostUrl && (
+                          <div>
+                            <p className="text-gray-400 mb-1">Host URL:</p>
+                            <a
+                              href={session.virtualSession!.hostUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-blue-400 hover:text-blue-300 break-all"
+                            >
+                              {session.virtualSession!.hostUrl}
+                            </a>
+                          </div>
+                        )}
+                        {session.virtualSession!.recordingUrl && (
+                          <div>
+                            <p className="text-gray-400 mb-1">Recording:</p>
+                            <a
+                              href={session.virtualSession!.recordingUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-blue-400 hover:text-blue-300 break-all"
+                            >
+                              {session.virtualSession!.recordingUrl}
+                            </a>
+                          </div>
+                        )}
+
+                        {/* Stats */}
+                        {(session.virtualSession!.attendeeCount !== null ||
+                          session.virtualSession!.peakConcurrent !== null ||
+                          session.virtualSession!.avgWatchTime !== null) && (
+                          <div className="pt-3 border-t border-gray-600 mt-3">
+                            <p className="text-gray-400 font-semibold mb-2">Statistics:</p>
+                            <div className="grid grid-cols-3 gap-4">
+                              {session.virtualSession!.attendeeCount !== null && (
+                                <div>
+                                  <p className="text-gray-500 text-xs">Total Attendees</p>
+                                  <p className="text-white font-semibold">
+                                    {session.virtualSession!.attendeeCount}
+                                  </p>
+                                </div>
+                              )}
+                              {session.virtualSession!.peakConcurrent !== null && (
+                                <div>
+                                  <p className="text-gray-500 text-xs">Peak Concurrent</p>
+                                  <p className="text-white font-semibold">
+                                    {session.virtualSession!.peakConcurrent}
+                                  </p>
+                                </div>
+                              )}
+                              {session.virtualSession!.avgWatchTime !== null && session.virtualSession!.avgWatchTime !== undefined && (
+                                <div>
+                                  <p className="text-gray-500 text-xs">Avg Watch Time</p>
+                                  <p className="text-white font-semibold">
+                                    {Math.round(session.virtualSession!.avgWatchTime / 60)}m
+                                  </p>
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Action Buttons */}
+                  <div className="flex flex-col gap-2">
+                    <button
+                      onClick={() => handleViewRegistrations(session.virtualSession!.id)}
+                      className="flex items-center gap-2 rounded-lg bg-purple-600 px-3 py-2 text-sm font-medium text-white hover:bg-purple-700 transition-colors"
+                      title="View registrations and attendees"
+                    >
+                      <Users className="h-4 w-4" />
+                      <span className="hidden sm:inline">Attendees</span>
+                    </button>
+
+                    <div className="relative group">
+                      <button className="flex items-center gap-2 rounded-lg bg-green-600 px-3 py-2 text-sm font-medium text-white hover:bg-green-700 transition-colors">
+                        <Zap className="h-4 w-4" />
+                        <span className="hidden sm:inline">Status</span>
+                      </button>
+                      <div className="absolute right-0 top-full mt-2 hidden group-hover:block bg-gray-900 border border-gray-700 rounded-lg shadow-lg z-10 whitespace-nowrap">
+                        {['SCHEDULED', 'LIVE', 'ENDED', 'CANCELLED'].map((status) => (
+                          <button
+                            key={status}
+                            onClick={() => handleUpdateStatus(session.virtualSession!.id, status)}
+                            disabled={status === session.virtualSession!.status}
+                            className="block w-full text-left px-4 py-2 text-sm text-white hover:bg-gray-800 disabled:opacity-50 disabled:cursor-not-allowed"
+                          >
+                            {status}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <button
+                      onClick={() => setEditingVirtualId(session.virtualSession!.id)}
+                      className="flex items-center gap-2 rounded-lg bg-blue-600 px-3 py-2 text-sm font-medium text-white hover:bg-blue-700 transition-colors"
+                      title="Edit virtual session"
+                    >
+                      <Edit2 className="h-4 w-4" />
+                      <span className="hidden sm:inline">Edit</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Add Virtual Session to Existing Sessions */}
+      {nonVirtualSessions.length > 0 && (
+        <div className="rounded-lg border border-gray-700 bg-gray-800 p-6">
+          <h2 className="text-xl font-bold text-white mb-6">Add Virtual Session</h2>
+          <div className="space-y-3">
+            {nonVirtualSessions.map((session) => (
+              <div
+                key={session.id}
+                className="flex items-center justify-between rounded-lg bg-gray-700/50 p-4 border border-gray-600"
+              >
+                <div>
+                  <p className="font-semibold text-white">{session.title}</p>
+                  <p className="text-sm text-gray-400">
+                    {format(new Date(session.startTime), 'MMM d, yyyy h:mm a')}
+                  </p>
+                </div>
+                <button
+                  onClick={() => handleCreateVirtualSession(session.id)}
+                  className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-white hover:bg-blue-700 transition-colors"
+                >
+                  <Plus className="h-4 w-4" />
+                  Add Virtual
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Create/Edit Modal */}
+      {showCreateModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
+          <div className="relative w-full max-w-2xl rounded-lg bg-gray-800 p-8 max-h-[90vh] overflow-y-auto">
+            <button
+              onClick={() => setShowCreateModal(false)}
+              className="absolute right-4 top-4 rounded-lg p-2 text-gray-400 hover:bg-gray-700"
+            >
+              <X className="h-6 w-6" />
+            </button>
+
+            <h2 className="text-2xl font-bold text-white mb-6">Create Virtual Session</h2>
+
+            <div className="space-y-6">
+              {/* Provider Selection */}
+              <div>
+                <label className="block text-sm font-medium text-gray-300 mb-2">
+                  Webinar Provider
+                </label>
+                <select
+                  value={formData.provider}
+                  onChange={(e) => setFormData({ ...formData, provider: e.target.value })}
+                  className="w-full rounded-lg bg-gray-700 border border-gray-600 text-white px-4 py-2"
+                >
+                  <option>ZOOM</option>
+                  <option>LIVESTORM</option>
+                  <option>YOUTUBE_LIVE</option>
+                  <option>STREAMYARD</option>
+                  <option>CUSTOM_RTMP</option>
+                </select>
+              </div>
+
+              {/* URLs and Keys based on Provider */}
+              {['ZOOM', 'LIVESTORM'].includes(formData.provider) && (
+                <>
+                  <div>
+                    <label className="block text-sm font-medium text-gray-300 mb-2">
+                      Join URL
+                    </label>
+                    <input
+                      type="url"
+                      value={formData.joinUrl}
+                      onChange={(e) => setFormData({ ...formData, joinUrl: e.target.value })}
+                      className="w-full rounded-lg bg-gray-700 border border-gray-600 text-white px-4 py-2"
+                      placeholder="https://..."
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-gray-300 mb-2">
+                      Host URL
+                    </label>
+                    <input
+                      type="url"
+                      value={formData.hostUrl}
+                      onChange={(e) => setFormData({ ...formData, hostUrl: e.target.value })}
+                      className="w-full rounded-lg bg-gray-700 border border-gray-600 text-white px-4 py-2"
+                      placeholder="https://..."
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-gray-300 mb-2">
+                      Registration URL (Optional)
+                    </label>
+                    <input
+                      type="url"
+                      value={formData.registrationUrl}
+                      onChange={(e) =>
+                        setFormData({ ...formData, registrationUrl: e.target.value })
+                      }
+                      className="w-full rounded-lg bg-gray-700 border border-gray-600 text-white px-4 py-2"
+                      placeholder="https://..."
+                    />
+                  </div>
+                </>
+              )}
+
+              {formData.provider === 'YOUTUBE_LIVE' && (
+                <>
+                  <div>
+                    <label className="block text-sm font-medium text-gray-300 mb-2">
+                      YouTube Video ID
+                    </label>
+                    <input
+                      type="text"
+                      value={formData.youtubeVideoId}
+                      onChange={(e) =>
+                        setFormData({ ...formData, youtubeVideoId: e.target.value })
+                      }
+                      className="w-full rounded-lg bg-gray-700 border border-gray-600 text-white px-4 py-2"
+                      placeholder="dQw4w9WgXcQ"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-gray-300 mb-2">
+                      YouTube Stream Key
+                    </label>
+                    <input
+                      type="password"
+                      value={formData.youtubeStreamKey}
+                      onChange={(e) =>
+                        setFormData({ ...formData, youtubeStreamKey: e.target.value })
+                      }
+                      className="w-full rounded-lg bg-gray-700 border border-gray-600 text-white px-4 py-2"
+                      placeholder="rtmp key"
+                    />
+                  </div>
+                </>
+              )}
+
+              {formData.provider === 'CUSTOM_RTMP' && (
+                <>
+                  <div>
+                    <label className="block text-sm font-medium text-gray-300 mb-2">
+                      Stream URL
+                    </label>
+                    <input
+                      type="url"
+                      value={formData.streamUrl}
+                      onChange={(e) => setFormData({ ...formData, streamUrl: e.target.value })}
+                      className="w-full rounded-lg bg-gray-700 border border-gray-600 text-white px-4 py-2"
+                      placeholder="rtmp://..."
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-gray-300 mb-2">
+                      Stream Key
+                    </label>
+                    <input
+                      type="password"
+                      value={formData.streamKey}
+                      onChange={(e) => setFormData({ ...formData, streamKey: e.target.value })}
+                      className="w-full rounded-lg bg-gray-700 border border-gray-600 text-white px-4 py-2"
+                      placeholder="stream key"
+                    />
+                  </div>
+                </>
+              )}
+
+              {/* Recording URL - Available for all providers */}
+              <div>
+                <label className="block text-sm font-medium text-gray-300 mb-2">
+                  Recording URL (Optional)
+                </label>
+                <input
+                  type="url"
+                  value={formData.recordingUrl}
+                  onChange={(e) => setFormData({ ...formData, recordingUrl: e.target.value })}
+                  className="w-full rounded-lg bg-gray-700 border border-gray-600 text-white px-4 py-2"
+                  placeholder="https://..."
+                />
+              </div>
+
+              {/* Action Buttons */}
+              <div className="flex gap-3 pt-6">
+                <button
+                  onClick={handleSaveVirtualSession}
+                  disabled={isLoading}
+                  className="flex-1 flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-6 py-3 font-semibold text-white hover:bg-blue-700 transition-colors disabled:opacity-50"
+                >
+                  <Save className="h-4 w-4" />
+                  {isLoading ? 'Saving...' : 'Create Virtual Session'}
+                </button>
+                <button
+                  onClick={() => setShowCreateModal(false)}
+                  className="flex-1 rounded-lg border border-gray-600 px-6 py-3 font-semibold text-gray-300 hover:bg-gray-700 transition-colors"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Registrations Modal */}
+      {showRegistrationsModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
+          <div className="relative w-full max-w-4xl rounded-lg bg-gray-800 p-8 max-h-[90vh] overflow-y-auto">
+            <button
+              onClick={() => setShowRegistrationsModal(false)}
+              className="absolute right-4 top-4 rounded-lg p-2 text-gray-400 hover:bg-gray-700"
+            >
+              <X className="h-6 w-6" />
+            </button>
+
+            <h2 className="text-2xl font-bold text-white mb-6">Virtual Session Attendees</h2>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm text-gray-300">
+                <thead className="border-b border-gray-700">
+                  <tr>
+                    <th className="px-4 py-3 text-left font-semibold text-white">Name</th>
+                    <th className="px-4 py-3 text-left font-semibold text-white">Email</th>
+                    <th className="px-4 py-3 text-left font-semibold text-white">Organization</th>
+                    <th className="px-4 py-3 text-left font-semibold text-white">Watch Time</th>
+                    <th className="px-4 py-3 text-left font-semibold text-white">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-700">
+                  {registrations.map((reg) => (
+                    <tr key={reg.id} className="hover:bg-gray-700/50">
+                      <td className="px-4 py-3">
+                        {reg.firstName} {reg.lastName}
+                      </td>
+                      <td className="px-4 py-3">{reg.email}</td>
+                      <td className="px-4 py-3">{reg.organization || '-'}</td>
+                      <td className="px-4 py-3">
+                        {reg.watchTimeSeconds
+                          ? `${Math.round(reg.watchTimeSeconds / 60)}m`
+                          : '-'}
+                      </td>
+                      <td className="px-4 py-3">
+                        {reg.joinedAt ? (
+                          <span className="text-green-400">Attended</span>
+                        ) : (
+                          <span className="text-yellow-400">Registered</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+
+              {registrations.length === 0 && (
+                <div className="text-center py-8 text-gray-400">
+                  No registrations yet
+                </div>
+              )}
+            </div>
+
+            <div className="mt-6 flex justify-end">
+              <button
+                onClick={() => setShowRegistrationsModal(false)}
+                className="rounded-lg border border-gray-600 px-6 py-2 font-semibold text-gray-300 hover:bg-gray-700 transition-colors"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

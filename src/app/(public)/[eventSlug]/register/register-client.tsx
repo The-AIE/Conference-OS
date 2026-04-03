@@ -1,0 +1,345 @@
+'use client';
+
+import { useState, useMemo } from 'react';
+import { useRouter } from 'next/navigation';
+import { AlertCircle, CheckCircle, Loader } from 'lucide-react';
+import { Event, TicketType, DiscountCode } from '@prisma/client';
+import {
+  validateDiscountCode,
+  createRegistration,
+} from './actions';
+
+interface RegisterClientProps {
+  event: Event;
+  ticketTypes: TicketType[];
+  discountCodes: DiscountCode[];
+  registrationCount: number;
+  totalCapacity: number;
+}
+
+export default function RegisterClient({
+  event,
+  ticketTypes,
+  discountCodes,
+  registrationCount,
+  totalCapacity,
+}: RegisterClientProps) {
+  const router = useRouter();
+  const [selectedTicketTypeId, setSelectedTicketTypeId] = useState<string>(
+    ticketTypes[0]?.id || ''
+  );
+  const [discountCode, setDiscountCode] = useState('');
+  const [appliedDiscount, setAppliedDiscount] = useState<DiscountCode | null>(
+    null
+  );
+  const [firstName, setFirstName] = useState('');
+  const [lastName, setLastName] = useState('');
+  const [email, setEmail] = useState('');
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [validatingCode, setValidatingCode] = useState(false);
+  const [successMessage, setSuccessMessage] = useState('');
+
+  const selectedTicketType = ticketTypes.find(
+    (t) => t.id === selectedTicketTypeId
+  );
+  const spotsRemaining = totalCapacity - registrationCount;
+
+  const calculatePrice = useMemo(() => {
+    if (!selectedTicketType) return 0;
+
+    let price = selectedTicketType.price;
+
+    if (appliedDiscount) {
+      if (appliedDiscount.discountPercent) {
+        price = Math.floor(
+          price * (1 - appliedDiscount.discountPercent / 100)
+        );
+      } else if (appliedDiscount.discountAmount) {
+        price = Math.max(0, price - appliedDiscount.discountAmount);
+      }
+    }
+
+    return price;
+  }, [selectedTicketType, appliedDiscount]);
+
+  const priceDisplay = (calculatePrice / 100).toFixed(2);
+
+  async function handleValidateCode() {
+    if (!discountCode.trim()) {
+      setError('Please enter a discount code');
+      return;
+    }
+
+    setValidatingCode(true);
+    setError('');
+
+    const result = await validateDiscountCode({
+      eventId: event.id,
+      code: discountCode.toUpperCase(),
+    });
+
+    setValidatingCode(false);
+
+    if (result.error) {
+      setError(result.error);
+      setAppliedDiscount(null);
+    } else if (result.data) {
+      setAppliedDiscount(result.data);
+      setSuccessMessage('Discount code applied successfully');
+      setTimeout(() => setSuccessMessage(''), 3000);
+    }
+  }
+
+  function handleRemoveCode() {
+    setDiscountCode('');
+    setAppliedDiscount(null);
+    setError('');
+  }
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setError('');
+    setLoading(true);
+
+    if (!firstName.trim() || !lastName.trim() || !email.trim()) {
+      setError('Please fill in all required fields');
+      setLoading(false);
+      return;
+    }
+
+    if (!selectedTicketType) {
+      setError('Please select a ticket type');
+      setLoading(false);
+      return;
+    }
+
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!emailRegex.test(email)) {
+      setError('Please enter a valid email address');
+      setLoading(false);
+      return;
+    }
+
+    const result = await createRegistration({
+      eventId: event.id,
+      ticketTypeId: selectedTicketType.id,
+      discountCodeId: appliedDiscount?.id,
+      firstName: firstName.trim(),
+      lastName: lastName.trim(),
+      email: email.trim(),
+    });
+
+    setLoading(false);
+
+    if (result.error) {
+      setError(result.error);
+    } else if (result.data) {
+      setSuccessMessage('Registration created. Redirecting to checkout...');
+      setTimeout(() => {
+        router.push(
+          `/api/checkout?registrationId=${result.data!.id}&eventSlug=${event.slug}`
+        );
+      }, 1500);
+    }
+  }
+
+  return (
+    <div className="min-h-screen bg-gray-50 py-12 px-4 sm:px-6 lg:px-8">
+      <div className="mx-auto max-w-2xl">
+        {/* Header */}
+        <div className="mb-8">
+          <h1 className="text-3xl font-bold text-gray-900">{event.name}</h1>
+          <p className="mt-2 text-gray-600">Register for this event</p>
+        </div>
+
+        {/* Capacity Info */}
+        <div className="mb-6 rounded-lg bg-blue-50 p-4 border border-blue-200">
+          <p className="text-sm text-blue-900">
+            <span className="font-semibold">{spotsRemaining}</span> spots
+            remaining out of {totalCapacity} total capacity
+          </p>
+        </div>
+
+        {/* Registration Form */}
+        <form onSubmit={handleSubmit} className="space-y-6 bg-white rounded-lg shadow p-6">
+          {/* Personal Information */}
+          <div>
+            <h2 className="text-lg font-semibold text-gray-900 mb-4">
+              Personal Information
+            </h2>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  First Name *
+                </label>
+                <input
+                  type="text"
+                  value={firstName}
+                  onChange={(e) => setFirstName(e.target.value)}
+                  className="w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900 placeholder-gray-500 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  placeholder="John"
+                  required
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Last Name *
+                </label>
+                <input
+                  type="text"
+                  value={lastName}
+                  onChange={(e) => setLastName(e.target.value)}
+                  className="w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900 placeholder-gray-500 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  placeholder="Doe"
+                  required
+                />
+              </div>
+            </div>
+            <div className="mt-4">
+              <label className="block text-sm font-medium text-gray-700 mb-1">
+                Email *
+              </label>
+              <input
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                className="w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900 placeholder-gray-500 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                placeholder="john@example.com"
+                required
+              />
+            </div>
+          </div>
+
+          {/* Ticket Selection */}
+          <div>
+            <h2 className="text-lg font-semibold text-gray-900 mb-4">
+              Select Ticket
+            </h2>
+            <div className="space-y-2">
+              {ticketTypes.map((ticket) => (
+                <label
+                  key={ticket.id}
+                  className={`flex items-start gap-3 p-4 rounded-lg border cursor-pointer transition-colors ${
+                    selectedTicketTypeId === ticket.id
+                      ? 'border-blue-500 bg-blue-50'
+                      : 'border-gray-300 bg-white hover:border-gray-400'
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="ticket"
+                    value={ticket.id}
+                    checked={selectedTicketTypeId === ticket.id}
+                    onChange={(e) => setSelectedTicketTypeId(e.target.value)}
+                    className="mt-1"
+                  />
+                  <div className="flex-1">
+                    <p className="font-medium text-gray-900">{ticket.name}</p>
+                    {ticket.description && (
+                      <p className="text-sm text-gray-600 mt-1">
+                        {ticket.description}
+                      </p>
+                    )}
+                    <div className="flex items-center justify-between mt-2">
+                      <p className="text-sm text-gray-500">
+                        {ticket.quantity} available
+                      </p>
+                      <p className="text-lg font-semibold text-gray-900">
+                        ${(ticket.price / 100).toFixed(2)}
+                      </p>
+                    </div>
+                  </div>
+                </label>
+              ))}
+            </div>
+          </div>
+
+          {/* Discount Code */}
+          <div>
+            <h2 className="text-lg font-semibold text-gray-900 mb-4">
+              Discount Code (Optional)
+            </h2>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={discountCode}
+                onChange={(e) => setDiscountCode(e.target.value.toUpperCase())}
+                placeholder="Enter discount code"
+                disabled={appliedDiscount !== null || validatingCode}
+                className="flex-1 rounded-lg border border-gray-300 px-3 py-2 text-gray-900 placeholder-gray-500 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500 disabled:bg-gray-100"
+              />
+              {appliedDiscount ? (
+                <button
+                  type="button"
+                  onClick={handleRemoveCode}
+                  className="px-4 py-2 rounded-lg bg-gray-200 text-gray-700 font-medium hover:bg-gray-300 transition-colors"
+                >
+                  Remove
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleValidateCode}
+                  disabled={validatingCode || !discountCode.trim()}
+                  className="px-4 py-2 rounded-lg bg-blue-600 text-white font-medium hover:bg-blue-700 disabled:bg-gray-400 transition-colors"
+                >
+                  {validatingCode ? (
+                    <Loader className="w-4 h-4 animate-spin" />
+                  ) : (
+                    'Apply'
+                  )}
+                </button>
+              )}
+            </div>
+            {appliedDiscount && (
+              <div className="mt-2 flex items-center gap-2 text-sm text-green-600 bg-green-50 p-2 rounded">
+                <CheckCircle className="w-4 h-4" />
+                <span>
+                  {appliedDiscount.discountPercent
+                    ? `${appliedDiscount.discountPercent}% off`
+                    : `$${(appliedDiscount.discountAmount! / 100).toFixed(2)} off`}{' '}
+                  applied
+                </span>
+              </div>
+            )}
+          </div>
+
+          {/* Price Summary */}
+          <div className="rounded-lg bg-gray-50 p-4 border border-gray-200">
+            <div className="flex items-center justify-between">
+              <p className="text-gray-600">Total Price</p>
+              <p className="text-2xl font-bold text-gray-900">${priceDisplay}</p>
+            </div>
+          </div>
+
+          {/* Error Message */}
+          {error && (
+            <div className="flex items-start gap-3 rounded-lg bg-red-50 p-4 border border-red-200">
+              <AlertCircle className="w-5 h-5 text-red-600 flex-shrink-0 mt-0.5" />
+              <p className="text-sm text-red-700">{error}</p>
+            </div>
+          )}
+
+          {/* Success Message */}
+          {successMessage && (
+            <div className="flex items-start gap-3 rounded-lg bg-green-50 p-4 border border-green-200">
+              <CheckCircle className="w-5 h-5 text-green-600 flex-shrink-0 mt-0.5" />
+              <p className="text-sm text-green-700">{successMessage}</p>
+            </div>
+          )}
+
+          {/* Submit Button */}
+          <button
+            type="submit"
+            disabled={loading}
+            className="w-full rounded-lg bg-blue-600 px-6 py-3 font-semibold text-white hover:bg-blue-700 disabled:bg-gray-400 transition-colors flex items-center justify-center gap-2"
+          >
+            {loading && <Loader className="w-4 h-4 animate-spin" />}
+            {loading ? 'Processing...' : 'Proceed to Checkout'}
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+}

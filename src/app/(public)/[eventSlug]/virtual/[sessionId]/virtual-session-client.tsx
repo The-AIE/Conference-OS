@@ -1,0 +1,338 @@
+'use client';
+
+import { useState, useEffect } from 'react';
+import { format, isBefore, isAfter } from 'date-fns';
+import { WebinarProvider, VirtualSessionStatus } from '@prisma/client';
+import { PlayCircle, Share2, Check, AlertCircle } from 'lucide-react';
+import { registerForVirtualSession, getVirtualSessionStatus } from './actions';
+
+interface VirtualSessionClientProps {
+  session: any;
+  eventSlug: string;
+}
+
+export default function VirtualSessionClient({
+  session,
+  eventSlug,
+}: VirtualSessionClientProps) {
+  const [isRegistered, setIsRegistered] = useState(false);
+  const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [formData, setFormData] = useState({
+    firstName: '',
+    lastName: '',
+    email: '',
+    organization: '',
+  });
+  const [sessionStatus, setSessionStatus] = useState<VirtualSessionStatus | null>(null);
+
+  const virtualSession = session.virtualSession;
+  const sessionStart = new Date(session.startTime);
+  const sessionEnd = new Date(session.endTime);
+  const now = new Date();
+
+  const isSessionLive = isAfter(now, sessionStart) && isBefore(now, sessionEnd);
+  const isSessionUpcoming = isBefore(now, sessionStart);
+  const isSessionEnded = isAfter(now, sessionEnd);
+
+  useEffect(() => {
+    // Fetch session status
+    const fetchStatus = async () => {
+      try {
+        const result = await getVirtualSessionStatus(virtualSession.id);
+        if (result.success && 'status' in result) {
+          setSessionStatus((result as any).status);
+        }
+      } catch (err) {
+        console.error('Error fetching session status:', err);
+      }
+    };
+
+    fetchStatus();
+  }, [virtualSession.id]);
+
+  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const { name, value } = e.target;
+    setFormData((prev) => ({
+      ...prev,
+      [name]: value,
+    }));
+  };
+
+  const handleRegister = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsLoading(true);
+    setError('');
+
+    try {
+      const result = await registerForVirtualSession(virtualSession.id, {
+        firstName: formData.firstName,
+        lastName: formData.lastName,
+        email: formData.email,
+        organization: formData.organization || undefined,
+      });
+
+      if (result.success) {
+        setIsRegistered(true);
+      } else {
+        setError(result.error || 'Failed to register');
+      }
+    } catch (err) {
+      setError('An error occurred while registering. Please try again.');
+      console.error(err);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const getJoinLink = () => {
+    if (virtualSession.joinUrl) return virtualSession.joinUrl;
+    if (virtualSession.registrationUrl) return virtualSession.registrationUrl;
+    if (virtualSession.youtubeVideoId) {
+      return `https://www.youtube.com/watch?v=${virtualSession.youtubeVideoId}`;
+    }
+    if (virtualSession.streamUrl) return virtualSession.streamUrl;
+    return null;
+  };
+
+  const getProviderLabel = (provider: WebinarProvider) => {
+    const labels: Record<WebinarProvider, string> = {
+      [WebinarProvider.LIVESTORM]: 'Livestorm',
+      [WebinarProvider.ZOOM]: 'Zoom',
+      [WebinarProvider.YOUTUBE_LIVE]: 'YouTube Live',
+      [WebinarProvider.STREAMYARD]: 'StreamYard',
+      [WebinarProvider.CUSTOM_RTMP]: 'Custom Stream',
+    };
+    return labels[provider] || provider;
+  };
+
+  const joinLink = getJoinLink();
+  const statusColor = {
+    [VirtualSessionStatus.SCHEDULED]: 'bg-blue-100 text-blue-800',
+    [VirtualSessionStatus.LIVE]: 'bg-green-100 text-green-800',
+    [VirtualSessionStatus.ENDED]: 'bg-gray-100 text-gray-800',
+    [VirtualSessionStatus.CANCELLED]: 'bg-red-100 text-red-800',
+  };
+
+  return (
+    <div className="bg-white rounded-lg shadow-sm p-8">
+      {/* Status Badge */}
+      <div className="mb-8">
+        <span
+          className={`inline-block px-3 py-1 rounded-full text-sm font-semibold ${
+            statusColor[sessionStatus || VirtualSessionStatus.SCHEDULED]
+          }`}
+        >
+          {sessionStatus === VirtualSessionStatus.LIVE && 'Live Now'}
+          {sessionStatus === VirtualSessionStatus.SCHEDULED && 'Coming Up'}
+          {sessionStatus === VirtualSessionStatus.ENDED && 'Session Ended'}
+          {sessionStatus === VirtualSessionStatus.CANCELLED && 'Cancelled'}
+        </span>
+      </div>
+
+      {/* Session Status Messages */}
+      {sessionStatus === VirtualSessionStatus.CANCELLED && (
+        <div className="mb-8 p-4 bg-red-50 border border-red-200 rounded-lg flex gap-3">
+          <AlertCircle className="h-5 w-5 text-red-600 flex-shrink-0" />
+          <p className="text-red-800">This session has been cancelled.</p>
+        </div>
+      )}
+
+      {isSessionEnded && sessionStatus !== VirtualSessionStatus.CANCELLED && (
+        <div className="mb-8 p-4 bg-gray-50 border border-gray-200 rounded-lg">
+          <p className="text-gray-800 font-medium mb-4">Session has ended</p>
+          {virtualSession.recordingUrl && (
+            <a
+              href={virtualSession.recordingUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-2 text-blue-600 hover:text-blue-700 font-medium"
+            >
+              <PlayCircle className="h-5 w-5" />
+              Watch Recording
+            </a>
+          )}
+        </div>
+      )}
+
+      {/* Provider Info */}
+      <div className="mb-8 p-4 bg-blue-50 border border-blue-200 rounded-lg">
+        <p className="text-sm font-medium text-gray-600">Hosted on</p>
+        <p className="text-lg font-semibold text-gray-900">
+          {getProviderLabel(virtualSession.provider)}
+        </p>
+      </div>
+
+      {/* Registration or Join Section */}
+      {sessionStatus !== VirtualSessionStatus.CANCELLED ? (
+        <>
+          {isRegistered || isSessionEnded ? (
+            <div className="space-y-4">
+              <div className="p-4 bg-green-50 border border-green-200 rounded-lg flex gap-3">
+                <Check className="h-5 w-5 text-green-600 flex-shrink-0" />
+                <div>
+                  <p className="text-green-800 font-medium">Registration confirmed</p>
+                  <p className="text-sm text-green-700">
+                    {isSessionEnded
+                      ? 'Thank you for joining this session.'
+                      : 'You will receive a calendar invite with the join link.'}
+                  </p>
+                </div>
+              </div>
+
+              {isSessionLive && joinLink && (
+                <a
+                  href={joinLink}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full inline-flex items-center justify-center gap-2 bg-green-600 text-white px-6 py-3 rounded-lg font-semibold hover:bg-green-700 transition-colors"
+                >
+                  <PlayCircle className="h-5 w-5" />
+                  Join Session Now
+                </a>
+              )}
+
+              {isSessionUpcoming && (
+                <p className="text-sm text-gray-600">
+                  This session starts on {format(sessionStart, 'MMMM d')} at{' '}
+                  {format(sessionStart, 'h:mm a')}
+                </p>
+              )}
+            </div>
+          ) : (
+            <form onSubmit={handleRegister} className="space-y-6">
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <div>
+                  <label className="block text-sm font-medium text-gray-900 mb-2">
+                    First Name *
+                  </label>
+                  <input
+                    type="text"
+                    name="firstName"
+                    value={formData.firstName}
+                    onChange={handleInputChange}
+                    required
+                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-gray-900 mb-2">
+                    Last Name *
+                  </label>
+                  <input
+                    type="text"
+                    name="lastName"
+                    value={formData.lastName}
+                    onChange={handleInputChange}
+                    required
+                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-gray-900 mb-2">
+                  Email *
+                </label>
+                <input
+                  type="email"
+                  name="email"
+                  value={formData.email}
+                  onChange={handleInputChange}
+                  required
+                  className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-gray-900 mb-2">
+                  Organization
+                </label>
+                <input
+                  type="text"
+                  name="organization"
+                  value={formData.organization}
+                  onChange={handleInputChange}
+                  className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+
+              {error && (
+                <div className="p-4 bg-red-50 border border-red-200 rounded-lg">
+                  <p className="text-red-800 text-sm">{error}</p>
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={isLoading}
+                className="w-full bg-blue-600 text-white px-6 py-3 rounded-lg font-semibold hover:bg-blue-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {isLoading ? 'Registering...' : 'Register for Session'}
+              </button>
+
+              <p className="text-sm text-gray-600 text-center">
+                We'll send you a calendar invite with the join link before the session starts.
+              </p>
+            </form>
+          )}
+        </>
+      ) : null}
+
+      {/* Statistics */}
+      {(virtualSession.attendeeCount ||
+        virtualSession.peakConcurrent ||
+        virtualSession.avgWatchTime) && (
+        <div className="mt-8 pt-8 border-t border-gray-200">
+          <h3 className="text-lg font-semibold text-gray-900 mb-4">Session Statistics</h3>
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+            {virtualSession.attendeeCount !== null && (
+              <div className="bg-gray-50 p-4 rounded-lg">
+                <p className="text-sm font-medium text-gray-600">Total Attendees</p>
+                <p className="text-2xl font-bold text-gray-900">
+                  {virtualSession.attendeeCount}
+                </p>
+              </div>
+            )}
+            {virtualSession.peakConcurrent !== null && (
+              <div className="bg-gray-50 p-4 rounded-lg">
+                <p className="text-sm font-medium text-gray-600">Peak Concurrent</p>
+                <p className="text-2xl font-bold text-gray-900">
+                  {virtualSession.peakConcurrent}
+                </p>
+              </div>
+            )}
+            {virtualSession.avgWatchTime !== null && (
+              <div className="bg-gray-50 p-4 rounded-lg">
+                <p className="text-sm font-medium text-gray-600">Avg Watch Time</p>
+                <p className="text-2xl font-bold text-gray-900">
+                  {Math.round(virtualSession.avgWatchTime / 60)}m
+                </p>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Share */}
+      <div className="mt-8 pt-8 border-t border-gray-200">
+        <button
+          onClick={() => {
+            if (navigator.share) {
+              navigator.share({
+                title: session.title,
+                text: `Join me for ${session.title} at ${session.event.name}`,
+                url: window.location.href,
+              });
+            }
+          }}
+          className="inline-flex items-center gap-2 text-blue-600 hover:text-blue-700 font-medium"
+        >
+          <Share2 className="h-5 w-5" />
+          Share Session
+        </button>
+      </div>
+    </div>
+  );
+}

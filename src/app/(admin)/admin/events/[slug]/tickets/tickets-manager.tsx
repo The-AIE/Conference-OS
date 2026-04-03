@@ -1,0 +1,738 @@
+'use client';
+
+import { useState } from 'react';
+import { TicketType, Registration, DiscountCode, Event } from '@prisma/client';
+import { Plus, Edit2, Trash2, Search } from 'lucide-react';
+import {
+  createTicketType,
+  updateTicketType,
+  deleteTicketType,
+  createDiscountCode,
+  deleteDiscountCode,
+  listRegistrations,
+} from './actions';
+
+interface TicketsManagerClientProps {
+  event: Event;
+  ticketTypes: TicketType[];
+  registrations: (Registration & {
+    ticketType: TicketType;
+    discountCode: DiscountCode | null;
+  })[];
+  discountCodes: DiscountCode[];
+}
+
+interface TicketFormData {
+  name: string;
+  description: string;
+  price: string;
+  quantity: string;
+  isVirtual: boolean;
+  saleStartsAt: string;
+  saleEndsAt: string;
+}
+
+interface DiscountFormData {
+  code: string;
+  discountPercent: string;
+  discountAmount: string;
+  maxUses: string;
+  expiresAt: string;
+}
+
+export default function TicketsManagerClient({
+  event,
+  ticketTypes: initialTicketTypes,
+  registrations: initialRegistrations,
+  discountCodes: initialDiscountCodes,
+}: TicketsManagerClientProps) {
+  const [ticketTypes, setTicketTypes] = useState(initialTicketTypes);
+  const [registrations, setRegistrations] = useState(initialRegistrations);
+  const [discountCodes, setDiscountCodes] = useState(initialDiscountCodes);
+  const [showTicketForm, setShowTicketForm] = useState(false);
+  const [showDiscountForm, setShowDiscountForm] = useState(false);
+  const [editingTicket, setEditingTicket] = useState<TicketType | null>(null);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [registrationFilter, setRegistrationFilter] = useState<string>('all');
+  const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const [ticketForm, setTicketForm] = useState<TicketFormData>({
+    name: '',
+    description: '',
+    price: '',
+    quantity: '',
+    isVirtual: false,
+    saleStartsAt: '',
+    saleEndsAt: '',
+  });
+
+  const [discountForm, setDiscountForm] = useState<DiscountFormData>({
+    code: '',
+    discountPercent: '',
+    discountAmount: '',
+    maxUses: '',
+    expiresAt: '',
+  });
+
+  const handleAddTicketType = () => {
+    setEditingTicket(null);
+    setTicketForm({
+      name: '',
+      description: '',
+      price: '',
+      quantity: '',
+      isVirtual: false,
+      saleStartsAt: '',
+      saleEndsAt: '',
+    });
+    setShowTicketForm(true);
+  };
+
+  const handleEditTicketType = (ticket: TicketType) => {
+    setEditingTicket(ticket);
+    setTicketForm({
+      name: ticket.name,
+      description: ticket.description || '',
+      price: (ticket.price / 100).toString(),
+      quantity: ticket.quantity.toString(),
+      isVirtual: ticket.isVirtual,
+      saleStartsAt: ticket.saleStartsAt?.toISOString().split('T')[0] || '',
+      saleEndsAt: ticket.saleEndsAt?.toISOString().split('T')[0] || '',
+    });
+    setShowTicketForm(true);
+  };
+
+  const handleSubmitTicket = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsLoading(true);
+    setError(null);
+
+    try {
+      const priceInCents = Math.round(parseFloat(ticketForm.price) * 100);
+      const quantity = parseInt(ticketForm.quantity, 10);
+
+      if (editingTicket) {
+        const result = await updateTicketType({
+          id: editingTicket.id,
+          name: ticketForm.name,
+          description: ticketForm.description || undefined,
+          price: priceInCents,
+          quantity,
+          isVirtual: ticketForm.isVirtual,
+          saleStartsAt: ticketForm.saleStartsAt
+            ? new Date(ticketForm.saleStartsAt)
+            : undefined,
+          saleEndsAt: ticketForm.saleEndsAt ? new Date(ticketForm.saleEndsAt) : undefined,
+        });
+
+        if (result.error) {
+          setError(result.error);
+        } else {
+          setTicketTypes(
+            ticketTypes.map((t) => (t.id === editingTicket.id ? result.data! : t))
+          );
+          setShowTicketForm(false);
+        }
+      } else {
+        const result = await createTicketType({
+          eventId: event.id,
+          name: ticketForm.name,
+          description: ticketForm.description || undefined,
+          price: priceInCents,
+          quantity,
+          isVirtual: ticketForm.isVirtual,
+          saleStartsAt: ticketForm.saleStartsAt
+            ? new Date(ticketForm.saleStartsAt)
+            : undefined,
+          saleEndsAt: ticketForm.saleEndsAt ? new Date(ticketForm.saleEndsAt) : undefined,
+        });
+
+        if (result.error) {
+          setError(result.error);
+        } else {
+          setTicketTypes([...ticketTypes, result.data!]);
+          setShowTicketForm(false);
+        }
+      }
+    } catch (err) {
+      setError('Failed to save ticket type');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleDeleteTicketType = async (ticketId: string) => {
+    if (!confirm('Are you sure? This cannot be undone.')) return;
+
+    setIsLoading(true);
+    setError(null);
+
+    try {
+      const result = await deleteTicketType(ticketId);
+      if (result.error) {
+        setError(result.error);
+      } else {
+        setTicketTypes(ticketTypes.filter((t) => t.id !== ticketId));
+      }
+    } catch (err) {
+      setError('Failed to delete ticket type');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleSubmitDiscount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsLoading(true);
+    setError(null);
+
+    try {
+      const discountPercent = discountForm.discountPercent
+        ? parseInt(discountForm.discountPercent, 10)
+        : undefined;
+      const discountAmount = discountForm.discountAmount
+        ? Math.round(parseFloat(discountForm.discountAmount) * 100)
+        : undefined;
+
+      if (!discountPercent && !discountAmount) {
+        setError('Please enter either a discount percent or discount amount');
+        setIsLoading(false);
+        return;
+      }
+
+      const result = await createDiscountCode({
+        eventId: event.id,
+        code: discountForm.code.toUpperCase(),
+        discountPercent,
+        discountAmount,
+        maxUses: discountForm.maxUses
+          ? parseInt(discountForm.maxUses, 10)
+          : undefined,
+        expiresAt: discountForm.expiresAt
+          ? new Date(discountForm.expiresAt)
+          : undefined,
+      });
+
+      if (result.error) {
+        setError(result.error);
+      } else {
+        setDiscountCodes([result.data!, ...discountCodes]);
+        setDiscountForm({
+          code: '',
+          discountPercent: '',
+          discountAmount: '',
+          maxUses: '',
+          expiresAt: '',
+        });
+        setShowDiscountForm(false);
+      }
+    } catch (err) {
+      setError('Failed to create discount code');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleDeleteDiscount = async (discountId: string) => {
+    if (!confirm('Are you sure? This cannot be undone.')) return;
+
+    setIsLoading(true);
+    setError(null);
+
+    try {
+      const result = await deleteDiscountCode(discountId);
+      if (result.error) {
+        setError(result.error);
+      } else {
+        setDiscountCodes(discountCodes.filter((d) => d.id !== discountId));
+      }
+    } catch (err) {
+      setError('Failed to delete discount code');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const filteredRegistrations = registrations.filter((reg) => {
+    const matchesSearch =
+      reg.email.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      reg.firstName.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      reg.lastName.toLowerCase().includes(searchTerm.toLowerCase());
+
+    const matchesFilter =
+      registrationFilter === 'all' || reg.status === registrationFilter;
+
+    return matchesSearch && matchesFilter;
+  });
+
+  return (
+    <div className="min-h-screen bg-gray-900 text-white p-6">
+      <div className="max-w-7xl mx-auto">
+        <div className="mb-8">
+          <h1 className="text-4xl font-bold mb-2">{event.name}</h1>
+          <p className="text-gray-400">Ticketing & Registrations</p>
+        </div>
+
+        {error && (
+          <div className="bg-red-900 border border-red-700 text-red-100 px-4 py-3 rounded mb-6">
+            {error}
+          </div>
+        )}
+
+        {/* Ticket Types Section */}
+        <section className="mb-12">
+          <div className="flex justify-between items-center mb-6">
+            <h2 className="text-2xl font-bold">Ticket Types</h2>
+            <button
+              onClick={handleAddTicketType}
+              className="bg-blue-600 hover:bg-blue-700 px-4 py-2 rounded flex items-center gap-2"
+              disabled={isLoading}
+            >
+              <Plus size={20} /> Add Ticket Type
+            </button>
+          </div>
+
+          {showTicketForm && (
+            <form
+              onSubmit={handleSubmitTicket}
+              className="bg-gray-800 rounded-lg p-6 mb-6 border border-gray-700"
+            >
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+                <div>
+                  <label className="block text-sm font-medium mb-2">
+                    Name *
+                  </label>
+                  <input
+                    type="text"
+                    value={ticketForm.name}
+                    onChange={(e) =>
+                      setTicketForm({ ...ticketForm, name: e.target.value })
+                    }
+                    className="w-full bg-gray-700 text-white px-3 py-2 rounded border border-gray-600 focus:border-blue-500 focus:outline-none"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium mb-2">
+                    Price (USD) *
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={ticketForm.price}
+                    onChange={(e) =>
+                      setTicketForm({ ...ticketForm, price: e.target.value })
+                    }
+                    className="w-full bg-gray-700 text-white px-3 py-2 rounded border border-gray-600 focus:border-blue-500 focus:outline-none"
+                    required
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+                <div>
+                  <label className="block text-sm font-medium mb-2">
+                    Description
+                  </label>
+                  <input
+                    type="text"
+                    value={ticketForm.description}
+                    onChange={(e) =>
+                      setTicketForm({ ...ticketForm, description: e.target.value })
+                    }
+                    className="w-full bg-gray-700 text-white px-3 py-2 rounded border border-gray-600 focus:border-blue-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium mb-2">
+                    Quantity *
+                  </label>
+                  <input
+                    type="number"
+                    value={ticketForm.quantity}
+                    onChange={(e) =>
+                      setTicketForm({ ...ticketForm, quantity: e.target.value })
+                    }
+                    className="w-full bg-gray-700 text-white px-3 py-2 rounded border border-gray-600 focus:border-blue-500 focus:outline-none"
+                    required
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+                <div>
+                  <label className="block text-sm font-medium mb-2">
+                    Sale Starts At
+                  </label>
+                  <input
+                    type="date"
+                    value={ticketForm.saleStartsAt}
+                    onChange={(e) =>
+                      setTicketForm({ ...ticketForm, saleStartsAt: e.target.value })
+                    }
+                    className="w-full bg-gray-700 text-white px-3 py-2 rounded border border-gray-600 focus:border-blue-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium mb-2">
+                    Sale Ends At
+                  </label>
+                  <input
+                    type="date"
+                    value={ticketForm.saleEndsAt}
+                    onChange={(e) =>
+                      setTicketForm({ ...ticketForm, saleEndsAt: e.target.value })
+                    }
+                    className="w-full bg-gray-700 text-white px-3 py-2 rounded border border-gray-600 focus:border-blue-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 mb-6">
+                <input
+                  type="checkbox"
+                  id="isVirtual"
+                  checked={ticketForm.isVirtual}
+                  onChange={(e) =>
+                    setTicketForm({ ...ticketForm, isVirtual: e.target.checked })
+                  }
+                  className="rounded"
+                />
+                <label htmlFor="isVirtual" className="text-sm font-medium">
+                  Virtual Ticket
+                </label>
+              </div>
+
+              <div className="flex gap-2">
+                <button
+                  type="submit"
+                  disabled={isLoading}
+                  className="bg-blue-600 hover:bg-blue-700 disabled:bg-gray-600 px-4 py-2 rounded"
+                >
+                  {editingTicket ? 'Update' : 'Create'} Ticket Type
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowTicketForm(false)}
+                  className="bg-gray-700 hover:bg-gray-600 px-4 py-2 rounded"
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
+          )}
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {ticketTypes.map((ticket) => (
+              <div
+                key={ticket.id}
+                className="bg-gray-800 rounded-lg p-4 border border-gray-700"
+              >
+                <h3 className="text-lg font-semibold mb-2">{ticket.name}</h3>
+                <p className="text-gray-400 text-sm mb-3">
+                  {ticket.description}
+                </p>
+                <div className="space-y-1 text-sm mb-4">
+                  <p>Price: ${(ticket.price / 100).toFixed(2)}</p>
+                  <p>
+                    Available: {ticket.quantity - ticket.sold} / {ticket.quantity}
+                  </p>
+                  <p className="text-gray-400">
+                    {ticket.isVirtual ? 'Virtual' : 'In-Person'}
+                  </p>
+                </div>
+
+                {ticket.saleStartsAt && (
+                  <p className="text-xs text-gray-500 mb-1">
+                    Sales open: {new Date(ticket.saleStartsAt).toLocaleDateString()}
+                  </p>
+                )}
+
+                <div className="flex gap-2">
+                  <button
+                    onClick={() => handleEditTicketType(ticket)}
+                    className="flex-1 bg-blue-600 hover:bg-blue-700 px-3 py-1 rounded text-sm flex items-center justify-center gap-1"
+                    disabled={isLoading}
+                  >
+                    <Edit2 size={16} /> Edit
+                  </button>
+                  <button
+                    onClick={() => handleDeleteTicketType(ticket.id)}
+                    disabled={ticket.sold > 0 || isLoading}
+                    className="flex-1 bg-red-600 hover:bg-red-700 disabled:bg-gray-600 px-3 py-1 rounded text-sm flex items-center justify-center gap-1"
+                  >
+                    <Trash2 size={16} /> Delete
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* Discount Codes Section */}
+        <section className="mb-12">
+          <div className="flex justify-between items-center mb-6">
+            <h2 className="text-2xl font-bold">Discount Codes</h2>
+            <button
+              onClick={() => {
+                setDiscountForm({
+                  code: '',
+                  discountPercent: '',
+                  discountAmount: '',
+                  maxUses: '',
+                  expiresAt: '',
+                });
+                setShowDiscountForm(!showDiscountForm);
+              }}
+              className="bg-green-600 hover:bg-green-700 px-4 py-2 rounded flex items-center gap-2"
+              disabled={isLoading}
+            >
+              <Plus size={20} /> Create Code
+            </button>
+          </div>
+
+          {showDiscountForm && (
+            <form
+              onSubmit={handleSubmitDiscount}
+              className="bg-gray-800 rounded-lg p-6 mb-6 border border-gray-700"
+            >
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+                <div>
+                  <label className="block text-sm font-medium mb-2">
+                    Code *
+                  </label>
+                  <input
+                    type="text"
+                    value={discountForm.code}
+                    onChange={(e) =>
+                      setDiscountForm({
+                        ...discountForm,
+                        code: e.target.value.toUpperCase(),
+                      })
+                    }
+                    className="w-full bg-gray-700 text-white px-3 py-2 rounded border border-gray-600 focus:border-green-500 focus:outline-none"
+                    required
+                  />
+                </div>
+                <div />
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+                <div>
+                  <label className="block text-sm font-medium mb-2">
+                    Discount Percent (%)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    max="100"
+                    value={discountForm.discountPercent}
+                    onChange={(e) =>
+                      setDiscountForm({
+                        ...discountForm,
+                        discountPercent: e.target.value,
+                      })
+                    }
+                    className="w-full bg-gray-700 text-white px-3 py-2 rounded border border-gray-600 focus:border-green-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium mb-2">
+                    Discount Amount (USD)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={discountForm.discountAmount}
+                    onChange={(e) =>
+                      setDiscountForm({
+                        ...discountForm,
+                        discountAmount: e.target.value,
+                      })
+                    }
+                    className="w-full bg-gray-700 text-white px-3 py-2 rounded border border-gray-600 focus:border-green-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+                <div>
+                  <label className="block text-sm font-medium mb-2">
+                    Max Uses
+                  </label>
+                  <input
+                    type="number"
+                    value={discountForm.maxUses}
+                    onChange={(e) =>
+                      setDiscountForm({ ...discountForm, maxUses: e.target.value })
+                    }
+                    className="w-full bg-gray-700 text-white px-3 py-2 rounded border border-gray-600 focus:border-green-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium mb-2">
+                    Expires At
+                  </label>
+                  <input
+                    type="date"
+                    value={discountForm.expiresAt}
+                    onChange={(e) =>
+                      setDiscountForm({
+                        ...discountForm,
+                        expiresAt: e.target.value,
+                      })
+                    }
+                    className="w-full bg-gray-700 text-white px-3 py-2 rounded border border-gray-600 focus:border-green-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="flex gap-2">
+                <button
+                  type="submit"
+                  disabled={isLoading}
+                  className="bg-green-600 hover:bg-green-700 disabled:bg-gray-600 px-4 py-2 rounded"
+                >
+                  Create Code
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowDiscountForm(false)}
+                  className="bg-gray-700 hover:bg-gray-600 px-4 py-2 rounded"
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
+          )}
+
+          <div className="overflow-x-auto">
+            <table className="w-full">
+              <thead>
+                <tr className="border-b border-gray-700">
+                  <th className="text-left py-3 px-4 font-semibold">Code</th>
+                  <th className="text-left py-3 px-4 font-semibold">Discount</th>
+                  <th className="text-left py-3 px-4 font-semibold">Uses</th>
+                  <th className="text-left py-3 px-4 font-semibold">Expires</th>
+                  <th className="text-left py-3 px-4 font-semibold">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {discountCodes.map((code) => (
+                  <tr key={code.id} className="border-b border-gray-700">
+                    <td className="py-3 px-4 font-mono">{code.code}</td>
+                    <td className="py-3 px-4">
+                      {code.discountPercent && `${code.discountPercent}%`}
+                      {code.discountAmount && `$${(code.discountAmount / 100).toFixed(2)}`}
+                    </td>
+                    <td className="py-3 px-4">
+                      {code.uses}
+                      {code.maxUses && ` / ${code.maxUses}`}
+                    </td>
+                    <td className="py-3 px-4 text-sm">
+                      {code.expiresAt
+                        ? new Date(code.expiresAt).toLocaleDateString()
+                        : '-'}
+                    </td>
+                    <td className="py-3 px-4">
+                      <button
+                        onClick={() => handleDeleteDiscount(code.id)}
+                        disabled={isLoading}
+                        className="text-red-400 hover:text-red-300"
+                      >
+                        <Trash2 size={16} />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        {/* Registrations Section */}
+        <section>
+          <div className="mb-6">
+            <h2 className="text-2xl font-bold mb-4">Registrations</h2>
+            <div className="flex gap-4 mb-4">
+              <div className="flex-1">
+                <div className="relative">
+                  <Search
+                    size={20}
+                    className="absolute left-3 top-2.5 text-gray-500"
+                  />
+                  <input
+                    type="text"
+                    placeholder="Search by name or email..."
+                    value={searchTerm}
+                    onChange={(e) => setSearchTerm(e.target.value)}
+                    className="w-full bg-gray-800 text-white px-10 py-2 rounded border border-gray-700 focus:border-blue-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+              <select
+                value={registrationFilter}
+                onChange={(e) => setRegistrationFilter(e.target.value)}
+                className="bg-gray-800 text-white px-4 py-2 rounded border border-gray-700 focus:border-blue-500 focus:outline-none"
+              >
+                <option value="all">All Status</option>
+                <option value="PENDING">Pending</option>
+                <option value="CONFIRMED">Confirmed</option>
+                <option value="CHECKED_IN">Checked In</option>
+                <option value="CANCELLED">Cancelled</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full">
+              <thead>
+                <tr className="border-b border-gray-700">
+                  <th className="text-left py-3 px-4 font-semibold">Name</th>
+                  <th className="text-left py-3 px-4 font-semibold">Email</th>
+                  <th className="text-left py-3 px-4 font-semibold">Ticket</th>
+                  <th className="text-left py-3 px-4 font-semibold">Status</th>
+                  <th className="text-left py-3 px-4 font-semibold">Registered</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredRegistrations.map((reg) => (
+                  <tr key={reg.id} className="border-b border-gray-700">
+                    <td className="py-3 px-4">
+                      {reg.firstName} {reg.lastName}
+                    </td>
+                    <td className="py-3 px-4 text-sm">{reg.email}</td>
+                    <td className="py-3 px-4 text-sm">{reg.ticketType.name}</td>
+                    <td className="py-3 px-4">
+                      <span
+                        className={`text-xs px-2 py-1 rounded ${
+                          reg.status === 'CONFIRMED'
+                            ? 'bg-green-900 text-green-200'
+                            : reg.status === 'CHECKED_IN'
+                            ? 'bg-blue-900 text-blue-200'
+                            : reg.status === 'PENDING'
+                            ? 'bg-yellow-900 text-yellow-200'
+                            : 'bg-red-900 text-red-200'
+                        }`}
+                      >
+                        {reg.status}
+                      </span>
+                    </td>
+                    <td className="py-3 px-4 text-sm">
+                      {new Date(reg.createdAt).toLocaleDateString()}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <p className="text-gray-400 text-sm mt-4">
+            Total Registrations: {filteredRegistrations.length}
+          </p>
+        </section>
+      </div>
+    </div>
+  );
+}

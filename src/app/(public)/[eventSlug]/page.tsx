@@ -5,6 +5,7 @@ import { notFound } from 'next/navigation';
 import Link from 'next/link';
 import { format } from 'date-fns';
 import { Calendar, MapPin, Users, Clock } from 'lucide-react';
+import { EventWrapper } from './event-wrapper';
 
 interface EventPageProps {
   params: Promise<{
@@ -67,7 +68,12 @@ export default async function EventPage({ params }: EventPageProps) {
       : `${eventStartDate} – ${eventEndDate}`;
 
   return (
-    <div className="flex flex-col">
+    <EventWrapper
+      eventSlug={eventSlug}
+      agentName={event.agentName}
+      agentEnabled={event.agentEnabled}
+    >
+      <div className="flex flex-col">
       {/* Hero Section */}
       {event.bannerUrl && (
         <div className="relative h-64 sm:h-80 md:h-96 w-full overflow-hidden bg-gray-900">
@@ -296,5 +302,6 @@ export default async function EventPage({ params }: EventPageProps) {
         </div>
       )}
     </div>
+    </EventWrapper>
   );
 }
