@@ -6,25 +6,26 @@ import { notFound } from 'next/navigation';
 import ScholarshipManagementClient from './scholarships-client';
 
 interface ScholarshipsPageProps {
-  params: {
+  params: Promise<{
     slug: string;
-  };
-  searchParams: {
+  }>;
+  searchParams: Promise<{
     status?: string;
     category?: string;
     sort?: string;
     page?: string;
-  };
+  }>;
 }
 
 export default async function ScholarshipsPage({
   params,
   searchParams,
 }: ScholarshipsPageProps) {
+  const { slug } = await params;
+  const { status, category, sort, page } = await searchParams;
   await requireAdmin();
-
   const event = await prisma.event.findUnique({
-    where: { slug: params.slug },
+    where: { slug },
     select: { id: true, name: true },
   });
 
@@ -33,10 +34,10 @@ export default async function ScholarshipsPage({
   }
 
   // Get filter values
-  const statusFilter = searchParams.status || 'ALL';
-  const categoryFilter = searchParams.category || 'ALL';
-  const sortBy = searchParams.sort || 'createdAt_desc';
-  const page = parseInt(searchParams.page || '1', 10);
+  const statusFilter = status || 'ALL';
+  const categoryFilter = category || 'ALL';
+  const sortBy = sort || 'createdAt_desc';
+  const pageNum = parseInt(page || '1', 10);
   const pageSize = 20;
 
   // Build where clause
@@ -49,7 +50,6 @@ export default async function ScholarshipsPage({
   if (categoryFilter !== 'ALL') {
     where.category = categoryFilter;
   }
-
   // Get total count
   const totalCount = await prisma.scholarshipApplication.count({ where });
 
@@ -62,7 +62,7 @@ export default async function ScholarshipsPage({
   const applications = await prisma.scholarshipApplication.findMany({
     where,
     orderBy,
-    skip: (page - 1) * pageSize,
+    skip: (pageNum - 1) * pageSize,
     take: pageSize,
   });
 
@@ -76,8 +76,7 @@ export default async function ScholarshipsPage({
     }),
     prisma.scholarshipApplication.count({
       where: { eventId: event.id, status: 'DENIED' },
-    }),
-    prisma.scholarshipApplication.count({
+    }),    prisma.scholarshipApplication.count({
       where: { eventId: event.id },
     }),
   ]);
@@ -91,7 +90,7 @@ export default async function ScholarshipsPage({
       applications={applications}
       totalCount={totalCount}
       pageSize={pageSize}
-      currentPage={page}
+      currentPage={pageNum}
       stats={{
         pending: pendingCount,
         approved: approvedCount,

@@ -6,16 +6,17 @@ import { notFound } from 'next/navigation';
 import SettingsPageClient from './settings-client';
 
 interface SettingsPageProps {
-  params: {
+  params: Promise<{
     slug: string;
-  };
+  }>;
 }
 
 export default async function SettingsPage({ params }: SettingsPageProps) {
+  const { slug } = await params;
   await requireAdmin();
 
   const event = await prisma.event.findUnique({
-    where: { slug: params.slug },
+    where: { slug },
     include: {
       venue: {
         include: {
@@ -24,8 +25,7 @@ export default async function SettingsPage({ params }: SettingsPageProps) {
             orderBy: { name: 'asc' },
           },
         },
-      },
-      ticketTypes: {
+      },      ticketTypes: {
         orderBy: { createdAt: 'asc' },
       },
       tracks: {
@@ -54,8 +54,7 @@ export default async function SettingsPage({ params }: SettingsPageProps) {
     orderBy: { name: 'asc' },
   });
 
-  return (
-    <SettingsPageClient
+  return (    <SettingsPageClient
       event={event}
       venues={venues}
     />

@@ -24,9 +24,7 @@ export default async function EventsPage() {
   await requireAdmin();
 
   const events = await prisma.event.findMany({
-    orderBy: { createdAt: 'desc' },
-    select: {
-      id: true,
+    orderBy: { createdAt: 'desc' },    select: {
       name: true,
       slug: true,
       startDate: true,
@@ -52,8 +50,7 @@ export default async function EventsPage() {
         <Link
           href="/admin/events/new"
           className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 font-medium text-white hover:bg-blue-700 transition-colors"
-        >
-          <Plus className="h-5 w-5" />
+        >          <Plus className="h-5 w-5" />
           Create Event
         </Link>
       </div>
@@ -75,12 +72,11 @@ export default async function EventsPage() {
             </thead>
             <tbody className="divide-y divide-gray-700">
               {events.map((event) => (
-                <tr key={event.id} className="hover:bg-gray-800 transition-colors">
+                <tr key={event.slug} className="hover:bg-gray-800 transition-colors">
                   <td className="px-6 py-4 text-sm text-white font-medium">{event.name}</td>
                   <td className="px-6 py-4 text-sm text-gray-400">
                     {formatDate(event.startDate)}
-                  </td>
-                  <td className="px-6 py-4 text-sm">
+                  </td>                  <td className="px-6 py-4 text-sm">
                     <span
                       className={`inline-block rounded-full px-3 py-1 text-xs font-medium ${
                         statusColors[event.status]
@@ -91,7 +87,7 @@ export default async function EventsPage() {
                   </td>
                   <td className="px-6 py-4 text-sm">
                     <Link
-                      href={`/admin/events/${event.id}/settings`}
+                      href={`/admin/events/${event.slug}/settings`}
                       className="text-blue-400 hover:text-blue-300 transition-colors"
                     >
                       Settings
