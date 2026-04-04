@@ -23,7 +23,8 @@ export default async function SchedulePage({ params }: SchedulePageProps) {
         orderBy: { name: 'asc' },
       },
       sessions: {
-        where: { isPublished: true },        include: {
+        where: { isPublished: true },
+        include: {
           track: true,
           room: true,
         },

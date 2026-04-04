@@ -24,7 +24,8 @@ export default async function EventsPage() {
   await requireAdmin();
 
   const events = await prisma.event.findMany({
-    orderBy: { createdAt: 'desc' },    select: {
+    orderBy: { createdAt: 'desc' },
+    select: {
       name: true,
       slug: true,
       startDate: true,
@@ -50,7 +51,8 @@ export default async function EventsPage() {
         <Link
           href="/admin/events/new"
           className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 font-medium text-white hover:bg-blue-700 transition-colors"
-        >          <Plus className="h-5 w-5" />
+        >
+          <Plus className="h-5 w-5" />
           Create Event
         </Link>
       </div>
@@ -76,7 +78,8 @@ export default async function EventsPage() {
                   <td className="px-6 py-4 text-sm text-white font-medium">{event.name}</td>
                   <td className="px-6 py-4 text-sm text-gray-400">
                     {formatDate(event.startDate)}
-                  </td>                  <td className="px-6 py-4 text-sm">
+                  </td>
+                  <td className="px-6 py-4 text-sm">
                     <span
                       className={`inline-block rounded-full px-3 py-1 text-xs font-medium ${
                         statusColors[event.status]

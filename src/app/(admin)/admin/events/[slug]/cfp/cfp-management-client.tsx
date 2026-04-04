@@ -28,6 +28,7 @@ interface CfpManagementClientProps {
   slug: string;
   submissions: CfpSubmissionWithScores[];
 }
+
 export default function CfpManagementClient({
   slug,
   submissions,
@@ -59,6 +60,7 @@ export default function CfpManagementClient({
     if (statusFilter !== 'ALL') {
       filtered = filtered.filter((sub) => sub.status === statusFilter);
     }
+
     filtered.sort((a, b) => {
       if (sortBy === 'date') {
         return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
@@ -89,6 +91,7 @@ export default function CfpManagementClient({
       scores.reduce((sum, s) => sum + s.overall, 0) / scores.length;
     return average.toFixed(1);
   };
+
   const getStatusColor = (status: string) => {
     switch (status) {
       case 'ACCEPTED':
@@ -117,6 +120,7 @@ export default function CfpManagementClient({
       setSelectedSubmissions(new Set());
     }
   };
+
   const handleSelectSubmission = (id: string) => {
     const newSelected = new Set(selectedSubmissions);
     if (newSelected.has(id)) {
@@ -145,7 +149,8 @@ export default function CfpManagementClient({
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">        <div>
+      <div className="flex items-center justify-between">
+        <div>
           <h1 className="text-3xl font-bold text-white">CFP Submissions</h1>
           <p className="text-gray-400 mt-2">
             {filteredSubmissions.length} submission
@@ -173,7 +178,8 @@ export default function CfpManagementClient({
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            className="bg-gray-700 text-white px-3 py-2 rounded border border-gray-600 hover:border-gray-500"          >
+            className="bg-gray-700 text-white px-3 py-2 rounded border border-gray-600 hover:border-gray-500"
+          >
             {statusOptions.map((status) => (
               <option key={status} value={status}>
                 {status === 'ALL' ? 'All Statuses' : status.replace(/_/g, ' ')}
@@ -201,7 +207,8 @@ export default function CfpManagementClient({
               <th className="px-6 py-3 text-left text-sm font-semibold text-gray-300">
                 <input
                   type="checkbox"
-                  checked={selectedSubmissions.size === filteredSubmissions.length}                  onChange={(e) => handleSelectAll(e.target.checked)}
+                  checked={selectedSubmissions.size === filteredSubmissions.length}
+                  onChange={(e) => handleSelectAll(e.target.checked)}
                   className="rounded"
                 />
               </th>
@@ -230,7 +237,8 @@ export default function CfpManagementClient({
               <tr
                 key={submission.id}
                 className="hover:bg-gray-700 transition-colors"
-              >                <td className="px-6 py-4">
+              >
+                <td className="px-6 py-4">
                   <input
                     type="checkbox"
                     checked={selectedSubmissions.has(submission.id)}
@@ -259,7 +267,8 @@ export default function CfpManagementClient({
                 <td className="px-6 py-4">
                   <div className="relative group">
                     <button
-                      className={`px-3 py-1 text-xs font-medium rounded transition-colors ${getStatusColor(                        submission.status
+                      className={`px-3 py-1 text-xs font-medium rounded transition-colors ${getStatusColor(
+                        submission.status
                       )}`}
                     >
                       {submission.status.replace(/_/g, ' ')}
@@ -287,7 +296,8 @@ export default function CfpManagementClient({
                     <div className="text-sm">
                       <p className="font-medium text-white">
                         {getAverageScore(submission.scores)}
-                      </p>                      <p className="text-gray-400 text-xs">
+                      </p>
+                      <p className="text-gray-400 text-xs">
                         {submission.scores.length} reviewer
                         {submission.scores.length !== 1 ? 's' : ''}
                       </p>
@@ -316,7 +326,8 @@ export default function CfpManagementClient({
                       Email
                     </a>
                   </div>
-                </td>              </tr>
+                </td>
+              </tr>
             ))}
           </tbody>
         </table>

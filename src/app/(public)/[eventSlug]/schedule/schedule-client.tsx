@@ -29,6 +29,7 @@ interface ScheduleClientProps {
 
 export default function ScheduleClient({ tracks, sessions }: ScheduleClientProps) {
   const [selectedTrackId, setSelectedTrackId] = useState<string | null>(null);
+
   const filteredSessions = selectedTrackId
     ? sessions.filter(
         (session) => session.track?.id === selectedTrackId
@@ -57,7 +58,8 @@ export default function ScheduleClient({ tracks, sessions }: ScheduleClientProps
     <div className="min-h-screen bg-gray-50">
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-12">
         <h1 className="text-4xl font-bold text-gray-900 mb-8">
-          Conference Schedule        </h1>
+          Conference Schedule
+        </h1>
 
         {/* Track Filter Buttons */}
         {tracks.length > 0 && (
@@ -85,7 +87,8 @@ export default function ScheduleClient({ tracks, sessions }: ScheduleClientProps
                       ? 'text-white'
                       : 'bg-white border text-gray-700 hover:bg-gray-50'
                   }`}
-                  style={{                    backgroundColor:
+                  style={{
+                    backgroundColor:
                       selectedTrackId === track.id
                         ? track.color || '#3b82f6'
                         : 'white',
@@ -114,7 +117,8 @@ export default function ScheduleClient({ tracks, sessions }: ScheduleClientProps
                   {groupedByTime[timeSlot].map((session) => (
                     <div
                       key={session.id}
-                      className="rounded-lg border border-gray-200 bg-white p-6 hover:shadow-lg transition-shadow"                    >
+                      className="rounded-lg border border-gray-200 bg-white p-6 hover:shadow-lg transition-shadow"
+                    >
                       {/* Track Badge */}
                       {session.track && (
                         <div className="flex items-center gap-2 mb-3">
@@ -144,7 +148,8 @@ export default function ScheduleClient({ tracks, sessions }: ScheduleClientProps
                       )}
 
                       {/* Meta Information */}
-                      <div className="space-y-2 pt-4 border-t border-gray-100">                        {/* Time */}
+                      <div className="space-y-2 pt-4 border-t border-gray-100">
+                        {/* Time */}
                         <div className="flex items-center gap-2 text-sm text-gray-600">
                           <Clock className="h-4 w-4 flex-shrink-0 text-gray-400" />
                           <span>
@@ -172,7 +177,8 @@ export default function ScheduleClient({ tracks, sessions }: ScheduleClientProps
             <p className="text-gray-600">
               {selectedTrackId
                 ? 'No sessions found for this track'
-                : 'No sessions have been published yet'}            </p>
+                : 'No sessions have been published yet'}
+            </p>
           </div>
         )}
       </div>

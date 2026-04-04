@@ -25,7 +25,8 @@ export default async function SettingsPage({ params }: SettingsPageProps) {
             orderBy: { name: 'asc' },
           },
         },
-      },      ticketTypes: {
+      },
+      ticketTypes: {
         orderBy: { createdAt: 'asc' },
       },
       tracks: {
@@ -54,7 +55,8 @@ export default async function SettingsPage({ params }: SettingsPageProps) {
     orderBy: { name: 'asc' },
   });
 
-  return (    <SettingsPageClient
+  return (
+    <SettingsPageClient
       event={event}
       venues={venues}
     />

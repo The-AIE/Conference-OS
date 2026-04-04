@@ -25,7 +25,8 @@ export default async function CfpManagementPage({
   }
 
   const submissions = await prisma.cfpSubmission.findMany({
-    where: { eventId: event.id },    include: {
+    where: { eventId: event.id },
+    include: {
       scores: {
         select: {
           id: true,

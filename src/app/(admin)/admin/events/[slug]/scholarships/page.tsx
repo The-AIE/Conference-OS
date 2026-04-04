@@ -24,6 +24,7 @@ export default async function ScholarshipsPage({
   const { slug } = await params;
   const { status, category, sort, page } = await searchParams;
   await requireAdmin();
+
   const event = await prisma.event.findUnique({
     where: { slug },
     select: { id: true, name: true },
@@ -50,6 +51,7 @@ export default async function ScholarshipsPage({
   if (categoryFilter !== 'ALL') {
     where.category = categoryFilter;
   }
+
   // Get total count
   const totalCount = await prisma.scholarshipApplication.count({ where });
 
@@ -76,7 +78,8 @@ export default async function ScholarshipsPage({
     }),
     prisma.scholarshipApplication.count({
       where: { eventId: event.id, status: 'DENIED' },
-    }),    prisma.scholarshipApplication.count({
+    }),
+    prisma.scholarshipApplication.count({
       where: { eventId: event.id },
     }),
   ]);

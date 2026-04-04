@@ -22,7 +22,8 @@ const SCHOLARSHIP_CATEGORIES = {
   MILITARY_FAMILY: {
     title: 'Military Family',
     description: 'For active duty, reserve, and military family members seeking professional development in technology.',
-  },  STUDENT: {
+  },
+  STUDENT: {
     title: 'Student',
     description: 'For high school, undergraduate, and graduate students pursuing technology education.',
   },
@@ -75,7 +76,8 @@ export default async function ScholarshipPage({ params }: ScholarshipPageProps) 
               href={`/${eventSlug}/scholarships/apply`}
               className="inline-block bg-blue-600 hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-600 text-white font-semibold py-3 px-8 rounded-lg transition-colors mb-8"
             >
-              Apply Now            </Link>
+              Apply Now
+            </Link>
           )}
         </div>
 
@@ -100,7 +102,8 @@ export default async function ScholarshipPage({ params }: ScholarshipPageProps) 
         <div className="mt-16 bg-blue-50 dark:bg-blue-900/20 rounded-lg p-8 border border-blue-200 dark:border-blue-900">
           <h2 className="text-2xl font-bold text-slate-900 dark:text-white mb-4">
             What You Get
-          </h2>          <ul className="grid md:grid-cols-2 gap-4 text-slate-700 dark:text-slate-300">
+          </h2>
+          <ul className="grid md:grid-cols-2 gap-4 text-slate-700 dark:text-slate-300">
             <li className="flex items-start">
               <span className="text-blue-600 dark:text-blue-400 font-bold mr-3">✓</span>
               <span>Free admission to the full conference</span>
@@ -126,7 +129,8 @@ export default async function ScholarshipPage({ params }: ScholarshipPageProps) 
             Frequently Asked Questions
           </h2>
           <div className="space-y-6 max-w-3xl mx-auto">
-            <div className="bg-white dark:bg-slate-800 rounded-lg p-6 border border-slate-200 dark:border-slate-700">              <h3 className="font-semibold text-slate-900 dark:text-white mb-2">
+            <div className="bg-white dark:bg-slate-800 rounded-lg p-6 border border-slate-200 dark:border-slate-700">
+              <h3 className="font-semibold text-slate-900 dark:text-white mb-2">
                 When will I hear back about my application?
               </h3>
               <p className="text-slate-600 dark:text-slate-300 text-sm">
