@@ -2,7 +2,7 @@
 
 import { ReactNode } from 'react';
 import Link from 'next/link';
-import { UserButton } from '@clerk/nextjs';
+import { ConditionalUserButton } from '@/components/clerk-provider-wrapper';
 import {
   Calendar,
   MapPin,
@@ -73,7 +73,7 @@ export default function AdminLayout({ children }: AdminLayoutProps) {
           </button>
           <div className="flex-1" />
           <div className="flex items-center gap-4">
-            <UserButton />
+            <ConditionalUserButton />
           </div>
         </header>
 

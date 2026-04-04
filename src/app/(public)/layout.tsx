@@ -2,7 +2,7 @@
 
 import { ReactNode, useState, useEffect } from 'react';
 import Link from 'next/link';
-import { UserButton } from '@clerk/nextjs';
+import { ConditionalUserButton } from '@/components/clerk-provider-wrapper';
 import { Menu, X, MessageCircle } from 'lucide-react';
 import { useParams } from 'next/navigation';
 
@@ -54,7 +54,7 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
 
             {/* Right side actions */}
             <div className="flex items-center gap-4">
-              <UserButton />
+              <ConditionalUserButton />
               <button
                 onClick={() => setSidebarOpen(!sidebarOpen)}
                 className="md:hidden rounded-md text-gray-600 hover:text-gray-900"

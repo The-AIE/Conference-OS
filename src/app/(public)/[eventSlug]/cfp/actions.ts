@@ -2,7 +2,7 @@
 
 import { prisma } from '@/lib/db';
 import { sendEmail } from '@/lib/resend';
-import { auth } from '@clerk/nextjs/server';
+import { requireAuth } from '@/lib/auth';
 
 export interface CfpSubmissionData {
   firstName: string;
@@ -34,7 +34,7 @@ export async function submitCfpProposal(
   data: CfpSubmissionData
 ) {
   try {
-    const { userId } = await auth();
+    const userId = await requireAuth().catch(() => null);
 
     // Verify event exists and CFP is open
     const event = await prisma.event.findUnique({
@@ -240,7 +240,7 @@ export async function scoreCfpSubmission(
   }
 ) {
   try {
-    const { userId } = await auth();
+    const userId = await requireAuth().catch(() => null);
 
     if (!userId) {
       return { success: false, error: 'Unauthorized' };
