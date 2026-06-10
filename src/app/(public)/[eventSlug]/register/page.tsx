@@ -10,6 +10,18 @@ interface RegisterPageProps {
   }>;
 }
 
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ eventSlug: string }>;
+}) {
+  const { eventSlug } = await params;
+  const event = await prisma.event.findUnique({ where: { slug: eventSlug } });
+  return {
+    title: event ? `Register — ${event.name}` : 'Register',
+  };
+}
+
 export default async function RegisterPage({ params }: RegisterPageProps) {
   const { eventSlug } = await params;
 

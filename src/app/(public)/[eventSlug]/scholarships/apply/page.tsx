@@ -112,7 +112,7 @@ export default function ScholarshipApplicationPage() {
                   {...register('firstName')}
                   type="text"
                   id="firstName"
-                  className="w-full px-4 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white placeholder-slate-500 dark:placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  className="w-full px-4 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white placeholder-slate-500 dark:placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-nebula-500"
                   placeholder="John"
                 />
                 {errors.firstName && (
@@ -127,7 +127,7 @@ export default function ScholarshipApplicationPage() {
                   {...register('lastName')}
                   type="text"
                   id="lastName"
-                  className="w-full px-4 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white placeholder-slate-500 dark:placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  className="w-full px-4 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white placeholder-slate-500 dark:placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-nebula-500"
                   placeholder="Doe"
                 />
                 {errors.lastName && (
@@ -145,7 +145,7 @@ export default function ScholarshipApplicationPage() {
                 {...register('email')}
                 type="email"
                 id="email"
-                className="w-full px-4 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white placeholder-slate-500 dark:placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                className="w-full px-4 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white placeholder-slate-500 dark:placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-nebula-500"
                 placeholder="john@example.com"
               />
               {errors.email && (
@@ -162,7 +162,7 @@ export default function ScholarshipApplicationPage() {
                 {...register('phone')}
                 type="tel"
                 id="phone"
-                className="w-full px-4 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white placeholder-slate-500 dark:placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                className="w-full px-4 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white placeholder-slate-500 dark:placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-nebula-500"
                 placeholder="+1 (555) 123-4567"
               />
               {errors.phone && (
@@ -179,7 +179,7 @@ export default function ScholarshipApplicationPage() {
                 {...register('organization')}
                 type="text"
                 id="organization"
-                className="w-full px-4 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white placeholder-slate-500 dark:placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                className="w-full px-4 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white placeholder-slate-500 dark:placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-nebula-500"
                 placeholder="Your organization"
               />
               {errors.organization && (
@@ -195,7 +195,7 @@ export default function ScholarshipApplicationPage() {
               <select
                 {...register('category')}
                 id="category"
-                className="w-full px-4 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white placeholder-slate-500 dark:placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                className="w-full px-4 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white placeholder-slate-500 dark:placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-nebula-500"
               >
                 <option value="">Select a category</option>
                 {CATEGORIES.map((cat) => (
@@ -219,7 +219,7 @@ export default function ScholarshipApplicationPage() {
                   {...register('categoryDetail')}
                   type="text"
                   id="categoryDetail"
-                  className="w-full px-4 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white placeholder-slate-500 dark:placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  className="w-full px-4 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white placeholder-slate-500 dark:placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-nebula-500"
                   placeholder="e.g., Junior at University of X, or Software Engineer with 2 years experience"
                 />
               </div>
@@ -234,7 +234,7 @@ export default function ScholarshipApplicationPage() {
                 {...register('careerSituation')}
                 id="careerSituation"
                 rows={4}
-                className="w-full px-4 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white placeholder-slate-500 dark:placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                className="w-full px-4 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white placeholder-slate-500 dark:placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-nebula-500"
                 placeholder="Describe your current role, experience level, and background..."
               />
               {errors.careerSituation && (
@@ -251,7 +251,7 @@ export default function ScholarshipApplicationPage() {
                 {...register('whyAttending')}
                 id="whyAttending"
                 rows={4}
-                className="w-full px-4 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white placeholder-slate-500 dark:placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                className="w-full px-4 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white placeholder-slate-500 dark:placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-nebula-500"
                 placeholder="What are you hoping to learn or achieve at this conference?"
               />
               {errors.whyAttending && (
@@ -269,7 +269,7 @@ export default function ScholarshipApplicationPage() {
                   {...register('linkedinUrl')}
                   type="url"
                   id="linkedinUrl"
-                  className="w-full px-4 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white placeholder-slate-500 dark:placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  className="w-full px-4 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white placeholder-slate-500 dark:placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-nebula-500"
                   placeholder="https://linkedin.com/in/your-profile"
                 />
                 {errors.linkedinUrl && (
@@ -284,7 +284,7 @@ export default function ScholarshipApplicationPage() {
                   {...register('xHandle')}
                   type="text"
                   id="xHandle"
-                  className="w-full px-4 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white placeholder-slate-500 dark:placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  className="w-full px-4 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white placeholder-slate-500 dark:placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-nebula-500"
                   placeholder="@yourhandle"
                 />
               </div>
@@ -299,7 +299,7 @@ export default function ScholarshipApplicationPage() {
                 {...register('referredBy')}
                 type="text"
                 id="referredBy"
-                className="w-full px-4 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white placeholder-slate-500 dark:placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                className="w-full px-4 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white placeholder-slate-500 dark:placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-nebula-500"
                 placeholder="e.g., Friend, Social Media, Newsletter, etc."
               />
             </div>
@@ -308,7 +308,7 @@ export default function ScholarshipApplicationPage() {
             <button
               type="submit"
               disabled={isSubmitting}
-              className="w-full bg-blue-600 hover:bg-blue-700 disabled:bg-slate-400 dark:bg-blue-500 dark:hover:bg-blue-600 dark:disabled:bg-slate-600 text-white font-semibold py-3 px-6 rounded-lg transition-colors focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 dark:focus:ring-offset-slate-800"
+              className="w-full bg-nebula-500 hover:bg-nebula-600 disabled:bg-slate-400 dark:bg-nebula-500 dark:hover:bg-nebula-500 dark:disabled:bg-slate-600 text-white font-semibold py-3 px-6 rounded-lg transition-colors focus:outline-none focus:ring-2 focus:ring-nebula-500 focus:ring-offset-2 dark:focus:ring-offset-slate-800"
             >
               {isSubmitting ? 'Submitting...' : 'Submit Application'}
             </button>

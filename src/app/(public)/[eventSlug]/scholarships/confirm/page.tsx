@@ -40,7 +40,7 @@ export default async function ConfirmationPage({ params }: ConfirmPageProps) {
             Thank you for your scholarship application. We've received it and will review it carefully.
           </p>
 
-          <div className="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-900 rounded-lg p-6 mb-8">
+          <div className="bg-nebula-50 dark:bg-blue-900/20 border border-nebula-200 dark:border-blue-900 rounded-lg p-6 mb-8">
             <p className="text-slate-700 dark:text-slate-300 font-medium mb-2">
               What happens next?
             </p>
@@ -63,7 +63,7 @@ export default async function ConfirmationPage({ params }: ConfirmPageProps) {
           <div className="flex flex-col sm:flex-row gap-4 justify-center">
             <Link
               href={`/${params.eventSlug}`}
-              className="inline-block bg-blue-600 hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-600 text-white font-semibold py-3 px-8 rounded-lg transition-colors"
+              className="inline-block bg-nebula-500 hover:bg-nebula-600 dark:bg-nebula-500 dark:hover:bg-nebula-500 text-white font-semibold py-3 px-8 rounded-lg transition-colors"
             >
               Back to Event
             </Link>

@@ -4,6 +4,7 @@ import { prisma } from '@/lib/db';
 import { notFound } from 'next/navigation';
 import Link from 'next/link';
 import { format } from 'date-fns';
+import { tzDateTime } from '@/lib/format-time';
 import { Calendar, MapPin, Users, Clock } from 'lucide-react';
 import { EventWrapper } from './event-wrapper';
 
@@ -87,30 +88,31 @@ export default async function EventPage({ params }: EventPageProps) {
       )}
 
       {/* Event Header */}
-      <div className={`${event.bannerUrl ? '-mt-20' : ''} relative z-10`}>
-        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-12">
-          <div className={event.bannerUrl ? 'bg-white rounded-lg shadow-lg p-8' : ''}>
-            <h1 className="text-4xl font-bold text-gray-900 mb-4">{event.name}</h1>
+      <div className="starfield relative bg-space-900">
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-nebula-900/30 via-transparent to-space-900" />
+        <div className="relative mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-16">
+          <div>
+            <h1 className="text-4xl sm:text-5xl font-bold text-white mb-6">{event.name}</h1>
 
             {/* Event Info Grid */}
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4 mb-8">
               {/* Date */}
               <div className="flex items-start gap-3">
-                <Calendar className="h-6 w-6 text-blue-600 flex-shrink-0 mt-1" />
+                <Calendar className="h-6 w-6 text-nebula-400 flex-shrink-0 mt-1" />
                 <div>
-                  <p className="text-sm font-medium text-gray-600">Date</p>
-                  <p className="text-lg font-semibold text-gray-900">{dateRange}</p>
+                  <p className="text-sm font-medium text-gray-400">Date</p>
+                  <p className="text-lg font-semibold text-white">{dateRange}</p>
                 </div>
               </div>
 
               {/* Venue */}
               {event.venue && (
                 <div className="flex items-start gap-3">
-                  <MapPin className="h-6 w-6 text-blue-600 flex-shrink-0 mt-1" />
+                  <MapPin className="h-6 w-6 text-nebula-400 flex-shrink-0 mt-1" />
                   <div>
-                    <p className="text-sm font-medium text-gray-600">Location</p>
-                    <p className="text-lg font-semibold text-gray-900">{event.venue.name}</p>
-                    <p className="text-sm text-gray-600">
+                    <p className="text-sm font-medium text-gray-400">Location</p>
+                    <p className="text-lg font-semibold text-white">{event.venue.name}</p>
+                    <p className="text-sm text-gray-400">
                       {event.venue.city}, {event.venue.state}
                     </p>
                   </div>
@@ -120,10 +122,10 @@ export default async function EventPage({ params }: EventPageProps) {
               {/* Capacity */}
               {event.totalCapacity && (
                 <div className="flex items-start gap-3">
-                  <Users className="h-6 w-6 text-blue-600 flex-shrink-0 mt-1" />
+                  <Users className="h-6 w-6 text-nebula-400 flex-shrink-0 mt-1" />
                   <div>
-                    <p className="text-sm font-medium text-gray-600">Capacity</p>
-                    <p className="text-lg font-semibold text-gray-900">
+                    <p className="text-sm font-medium text-gray-400">Capacity</p>
+                    <p className="text-lg font-semibold text-white">
                       {event.totalCapacity} attendees
                     </p>
                   </div>
@@ -132,9 +134,9 @@ export default async function EventPage({ params }: EventPageProps) {
 
               {/* Format */}
               <div className="flex items-start gap-3">
-                <Clock className="h-6 w-6 text-blue-600 flex-shrink-0 mt-1" />
+                <Clock className="h-6 w-6 text-nebula-400 flex-shrink-0 mt-1" />
                 <div>
-                  <p className="text-sm font-medium text-gray-600">Format</p>
+                  <p className="text-sm font-medium text-gray-400">Format</p>
                   <p className="text-lg font-semibold text-gray-900 capitalize">
                     {event.eventFormat.replace(/_/g, ' ').toLowerCase()}
                   </p>
@@ -145,7 +147,7 @@ export default async function EventPage({ params }: EventPageProps) {
             {/* Description */}
             {event.description && (
               <div className="mb-8">
-                <p className="text-lg text-gray-700 leading-relaxed">{event.description}</p>
+                <p className="text-lg text-gray-300 leading-relaxed">{event.description}</p>
               </div>
             )}
 
@@ -153,8 +155,8 @@ export default async function EventPage({ params }: EventPageProps) {
             <div className="flex flex-wrap gap-3 mb-8">
               {event.ticketSaleOpen && (
                 <Link
-                  href={`/${eventSlug}/tickets`}
-                  className="inline-flex items-center justify-center rounded-lg bg-blue-600 px-6 py-3 font-semibold text-white hover:bg-blue-700 transition-colors"
+                  href={`/${eventSlug}/register`}
+                  className="inline-flex items-center justify-center rounded-full bg-nebula-500 px-6 py-3 font-semibold text-white hover:bg-nebula-600 transition-colors"
                 >
                   Get Tickets
                 </Link>
@@ -162,7 +164,7 @@ export default async function EventPage({ params }: EventPageProps) {
               {event.cfpOpen && (
                 <Link
                   href={`/${eventSlug}/cfp`}
-                  className="inline-flex items-center justify-center rounded-lg bg-purple-600 px-6 py-3 font-semibold text-white hover:bg-purple-700 transition-colors"
+                  className="inline-flex items-center justify-center rounded-full bg-rocket-500 px-6 py-3 font-semibold text-white hover:bg-rocket-600 transition-colors"
                 >
                   Submit a Talk
                 </Link>
@@ -170,14 +172,14 @@ export default async function EventPage({ params }: EventPageProps) {
               {event.scholarshipOpen && (
                 <Link
                   href={`/${eventSlug}/scholarships`}
-                  className="inline-flex items-center justify-center rounded-lg bg-green-600 px-6 py-3 font-semibold text-white hover:bg-green-700 transition-colors"
+                  className="inline-flex items-center justify-center rounded-full bg-rocket-500 px-6 py-3 font-semibold text-white hover:bg-rocket-600 transition-colors"
                 >
                   Apply for Scholarship
                 </Link>
               )}
               <Link
                 href={`/${eventSlug}/schedule`}
-                className="inline-flex items-center justify-center rounded-lg border-2 border-gray-300 px-6 py-3 font-semibold text-gray-700 hover:bg-gray-50 transition-colors"
+                className="inline-flex items-center justify-center rounded-full border border-white/30 px-6 py-3 font-semibold text-white hover:bg-white/10 transition-colors"
               >
                 View Schedule
               </Link>
@@ -191,7 +193,7 @@ export default async function EventPage({ params }: EventPageProps) {
                     href={`https://twitter.com/${event.xHandle}`}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="text-sm font-medium text-blue-600 hover:text-blue-700"
+                    className="text-sm font-medium text-nebula-600 hover:text-nebula-700"
                   >
                     Twitter
                   </a>
@@ -201,7 +203,7 @@ export default async function EventPage({ params }: EventPageProps) {
                     href={event.linkedinUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="text-sm font-medium text-blue-600 hover:text-blue-700"
+                    className="text-sm font-medium text-nebula-600 hover:text-nebula-700"
                   >
                     LinkedIn
                   </a>
@@ -211,7 +213,7 @@ export default async function EventPage({ params }: EventPageProps) {
                     href={event.websiteUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="text-sm font-medium text-blue-600 hover:text-blue-700"
+                    className="text-sm font-medium text-nebula-600 hover:text-nebula-700"
                   >
                     Website
                   </a>
@@ -283,7 +285,7 @@ export default async function EventPage({ params }: EventPageProps) {
                         <p className="text-sm text-gray-500">{session.room.name}</p>
                       )}
                       <p className="text-sm text-gray-500 mt-1">
-                        {format(session.startTime, 'MMM d, h:mm a')}
+                        {tzDateTime(session.startTime, event.timezone)}
                       </p>
                     </div>
                   </div>
@@ -293,7 +295,7 @@ export default async function EventPage({ params }: EventPageProps) {
             <div className="mt-8 text-center">
               <Link
                 href={`/${eventSlug}/schedule`}
-                className="inline-flex items-center justify-center rounded-lg bg-blue-600 px-6 py-3 font-semibold text-white hover:bg-blue-700 transition-colors"
+                className="inline-flex items-center justify-center rounded-lg bg-nebula-500 px-6 py-3 font-semibold text-white hover:bg-nebula-600 transition-colors"
               >
                 View Full Schedule
               </Link>

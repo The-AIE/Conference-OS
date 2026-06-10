@@ -8,6 +8,18 @@ interface SchedulePageProps {
   }>;
 }
 
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ eventSlug: string }>;
+}) {
+  const { eventSlug } = await params;
+  const event = await prisma.event.findUnique({ where: { slug: eventSlug } });
+  return {
+    title: event ? `Schedule — ${event.name}` : 'Schedule',
+  };
+}
+
 export default async function SchedulePage({ params }: SchedulePageProps) {
   const { eventSlug } = await params;
 
@@ -40,5 +52,5 @@ export default async function SchedulePage({ params }: SchedulePageProps) {
     notFound();
   }
 
-  return <ScheduleClient tracks={event.tracks} sessions={event.sessions} />;
+  return <ScheduleClient tracks={event.tracks} sessions={event.sessions} timezone={event.timezone} />;
 }

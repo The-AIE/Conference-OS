@@ -115,7 +115,21 @@ export async function createRegistration(
       return { error: 'Ticket sales are not open for this event' };
     }
 
-    // Create registration
+    // Compute final price (after discount) to decide payment flow
+    let finalPrice = ticketType.price;
+    if (input.discountCodeId) {
+      const dc = await prisma.discountCode.findUnique({
+        where: { id: input.discountCodeId },
+      });
+      if (dc?.discountPercent) {
+        finalPrice = Math.floor(finalPrice - (finalPrice * dc.discountPercent) / 100);
+      } else if (dc?.discountAmount) {
+        finalPrice = Math.max(0, finalPrice - dc.discountAmount);
+      }
+    }
+
+    // Free tickets are confirmed immediately; paid tickets stay PENDING
+    // until the Stripe webhook confirms payment.
     const registration = await prisma.registration.create({
       data: {
         eventId: input.eventId,
@@ -125,7 +139,7 @@ export async function createRegistration(
         lastName: input.lastName,
         email: input.email,
         clerkUserId: `anon_${nanoid()}`,
-        status: 'CONFIRMED',
+        status: finalPrice === 0 ? 'CONFIRMED' : 'PENDING',
       },
     });
 
