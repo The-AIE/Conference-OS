@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useParams, usePathname } from 'next/navigation';
-import { Settings, Calendar, Radio, LayoutDashboard } from 'lucide-react';
+import { Settings, Calendar, Radio, LayoutDashboard, Ticket, FileText, GraduationCap, QrCode, BarChart3, Globe, Mail, ClipboardList } from 'lucide-react';
 
 interface EventLayoutProps {
   children: React.ReactNode;
@@ -20,13 +20,55 @@ export default function EventLayout({ children }: EventLayoutProps) {
       name: 'Overview',
       href: `/admin/events/${slug}`,
       icon: LayoutDashboard,
-      isActive: pathname === `/admin/events/${slug}`,
+      isActive: pathname === `/admin/events/${slug}` || isActive('/analytics'),
+    },
+    {
+      name: 'Traffic',
+      href: `/admin/events/${slug}/traffic`,
+      icon: Globe,
+      isActive: isActive('/traffic'),
     },
     {
       name: 'Schedule',
       href: `/admin/events/${slug}/schedule`,
       icon: Calendar,
       isActive: isActive('/schedule'),
+    },
+    {
+      name: 'Tickets',
+      href: `/admin/events/${slug}/tickets`,
+      icon: Ticket,
+      isActive: isActive('/tickets'),
+    },
+    {
+      name: 'CFP',
+      href: `/admin/events/${slug}/cfp`,
+      icon: FileText,
+      isActive: isActive('/cfp'),
+    },
+    {
+      name: 'Scholarships',
+      href: `/admin/events/${slug}/scholarships`,
+      icon: GraduationCap,
+      isActive: isActive('/scholarships'),
+    },
+    {
+      name: 'Check-in',
+      href: `/admin/events/${slug}/checkin`,
+      icon: QrCode,
+      isActive: isActive('/checkin'),
+    },
+    {
+      name: 'Reports',
+      href: `/admin/events/${slug}/reports`,
+      icon: ClipboardList,
+      isActive: isActive('/reports'),
+    },
+    {
+      name: 'ESP',
+      href: `/admin/events/${slug}/esp`,
+      icon: Mail,
+      isActive: isActive('/esp'),
     },
     {
       name: 'Virtual',

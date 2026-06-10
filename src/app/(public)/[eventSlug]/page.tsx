@@ -73,6 +73,8 @@ export default async function EventPage({ params }: EventPageProps) {
       eventSlug={eventSlug}
       agentName={event.agentName}
       agentEnabled={event.agentEnabled}
+      agentGreeting={event.agentGreeting}
+      supportEmail={event.supportEmail}
     >
       <div className="flex flex-col">
       {/* Hero Section */}

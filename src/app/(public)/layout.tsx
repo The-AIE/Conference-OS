@@ -1,10 +1,11 @@
 'use client';
 
-import { ReactNode, useState } from 'react';
+import { ReactNode, useState, useEffect } from 'react';
 import Link from 'next/link';
 import { ConditionalUserButton } from '@/components/clerk-provider-wrapper';
 import { Menu, X, Rocket } from 'lucide-react';
 import { useParams } from 'next/navigation';
+import { AnalyticsTracker } from '@/components/analytics-tracker';
 
 interface PublicLayoutProps {
   children: ReactNode;
@@ -13,6 +14,7 @@ interface PublicLayoutProps {
 const navItems = (eventSlug: string) => [
   { href: `/${eventSlug}`, label: 'Home' },
   { href: `/${eventSlug}/schedule`, label: 'Schedule' },
+  { href: `/${eventSlug}/sessions`, label: 'Sessions' },
   { href: `/${eventSlug}/cfp`, label: 'CFP' },
   { href: `/${eventSlug}/scholarships`, label: 'Scholarships' },
   { href: `/${eventSlug}/register`, label: 'Tickets' },
@@ -20,8 +22,17 @@ const navItems = (eventSlug: string) => [
 
 export default function PublicLayout({ children }: PublicLayoutProps) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [brand, setBrand] = useState<{ name: string; logoUrl: string | null } | null>(null);
   const params = useParams();
   const eventSlug = (params?.eventSlug as string) || '';
+
+  useEffect(() => {
+    if (!eventSlug) return;
+    fetch(`/api/public/brand?slug=${encodeURIComponent(eventSlug)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => d && setBrand(d))
+      .catch(() => {});
+  }, [eventSlug]);
 
   const items = navItems(eventSlug);
 
@@ -33,12 +44,23 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
           <div className="flex h-16 items-center justify-between">
             {/* Logo/Title */}
             <Link href={`/${eventSlug}`} className="flex items-center gap-2">
-              <div className="flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br from-nebula-500 to-rocket-400">
-                <Rocket className="h-4 w-4 text-white" />
-              </div>
-              <span className="hidden sm:inline text-lg font-bold tracking-tight text-white">
-                Conference
-              </span>
+              {brand?.logoUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={brand.logoUrl}
+                  alt={brand.name}
+                  className="h-8 w-auto"
+                />
+              ) : (
+                <>
+                  <div className="flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br from-nebula-500 to-rocket-400">
+                    <Rocket className="h-4 w-4 text-white" />
+                  </div>
+                  <span className="hidden sm:inline text-lg font-bold tracking-tight text-white">
+                    {brand?.name || 'Conference'}
+                  </span>
+                </>
+              )}
             </Link>
 
             {/* Desktop Navigation */}
@@ -96,12 +118,26 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
       </header>
 
       {/* Main content */}
+      <AnalyticsTracker />
       <main className="flex-1">{children}</main>
 
       {/* Footer */}
       <footer className="border-t border-white/10 bg-space-900">
         <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
-          <div className="text-center text-sm text-gray-400">
+          <div className="flex flex-col items-center gap-3 text-center text-sm text-gray-400">
+            {eventSlug && (
+              <div className="flex flex-wrap justify-center gap-x-6 gap-y-2">
+                <Link href={`/${eventSlug}/policies/terms-of-service`} className="hover:text-white">
+                  Terms of Service
+                </Link>
+                <Link href={`/${eventSlug}/policies/privacy-policy`} className="hover:text-white">
+                  Privacy Policy
+                </Link>
+                <Link href={`/${eventSlug}/policies`} className="hover:text-white">
+                  All Policies
+                </Link>
+              </div>
+            )}
             <p>&copy; 2026 ConferenceOS. All rights reserved.</p>
           </div>
         </div>

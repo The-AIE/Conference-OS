@@ -12,11 +12,17 @@ interface Message {
 interface ChatWidgetProps {
   eventSlug: string;
   agentName: string;
+  agentGreeting?: string | null;
+  supportEmail?: string | null;
 }
 
-export function ChatWidget({ eventSlug, agentName }: ChatWidgetProps) {
+export function ChatWidget({ eventSlug, agentName, agentGreeting, supportEmail }: ChatWidgetProps) {
   const [isOpen, setIsOpen] = useState(false);
-  const [messages, setMessages] = useState<Message[]>([]);
+  const [messages, setMessages] = useState<Message[]>(
+    agentGreeting
+      ? [{ id: 'greeting', role: 'assistant', content: agentGreeting }]
+      : []
+  );
   const [inputValue, setInputValue] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [sessionId, setSessionId] = useState<string>('');
@@ -81,7 +87,9 @@ export function ChatWidget({ eventSlug, agentName }: ChatWidgetProps) {
         content:
           error instanceof Error && error.message !== 'Failed to send message'
             ? error.message
-            : 'Sorry, I encountered an error. Please try again.',
+            : supportEmail
+              ? `Sorry, I ran into a problem. Please try again or email ${supportEmail}.`
+              : 'Sorry, I encountered an error. Please try again.',
       };
       setMessages((prev) => [...prev, errorMessage]);
     } finally {

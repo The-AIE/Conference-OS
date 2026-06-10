@@ -229,6 +229,7 @@ export async function deleteTrack(trackId: string) {
 export async function updatePolicies(
   eventId: string,
   data: {
+    termsOfService: string | null;
     codeOfConduct: string | null;
     refundPolicy: string | null;
     privacyPolicy: string | null;
@@ -335,6 +336,8 @@ export async function updateAiAgent(
     agentEnabled: boolean;
     agentName: string;
     agentContext: string | null;
+    agentGreeting: string | null;
+    supportEmail: string | null;
   }
 ) {
   await requireAdmin();
@@ -356,4 +359,48 @@ export async function deleteEvent(eventId: string) {
   });
 
   revalidatePath('/admin/events');
+}
+
+export async function updateBranding(
+  eventId: string,
+  data: {
+    logoUrl: string | null;
+    themePrimaryColor: string | null;
+    themeAccentColor: string | null;
+    themeDarkBg: string | null;
+    themeFont: string | null;
+    themeButtonStyle: string | null;
+  }
+) {
+  await requireAdmin();
+
+  const updated = await prisma.event.update({
+    where: { id: eventId },
+    data,
+  });
+
+  revalidatePath(`/admin/events/${updated.slug}/settings`);
+  revalidatePath(`/${updated.slug}`);
+  return updated;
+}
+
+export async function updateTracking(
+  eventId: string,
+  data: {
+    gaMeasurementId: string | null;
+    metaPixelId: string | null;
+    linkedinPartnerId: string | null;
+    customHeadScripts: string | null;
+  }
+) {
+  await requireAdmin();
+
+  const updated = await prisma.event.update({
+    where: { id: eventId },
+    data,
+  });
+
+  revalidatePath(`/admin/events/${updated.slug}/settings`);
+  revalidatePath(`/${updated.slug}`);
+  return updated;
 }

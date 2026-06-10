@@ -19,6 +19,8 @@ if (isClerkConfigured) {
       "/sign-up(.*)",
       "/api/webhooks/(.*)",
       "/api/support/chat",
+      "/api/track",
+      "/api/public/(.*)",
       "/api/v1/(.*)",
       "/api/docs",
       "/reports/(.*)",

@@ -16,6 +16,8 @@ export default function AiAgentSection({ event }: AiAgentSectionProps) {
   const [agentEnabled, setAgentEnabled] = useState(event.agentEnabled);
   const [agentName, setAgentName] = useState(event.agentName);
   const [agentContext, setAgentContext] = useState(event.agentContext || '');
+  const [agentGreeting, setAgentGreeting] = useState(event.agentGreeting || '');
+  const [supportEmail, setSupportEmail] = useState(event.supportEmail || '');
 
   const handleSaveAiAgent = async () => {
     setIsLoading(true);
@@ -24,6 +26,8 @@ export default function AiAgentSection({ event }: AiAgentSectionProps) {
         agentEnabled,
         agentName,
         agentContext: agentContext || null,
+        agentGreeting: agentGreeting || null,
+        supportEmail: supportEmail || null,
       });
       toast.success('AI agent configuration updated');
     } catch (error) {
@@ -82,6 +86,40 @@ export default function AiAgentSection({ event }: AiAgentSectionProps) {
 
               <div>
                 <label className="block text-sm font-medium text-gray-300 mb-2">
+                  Greeting Message
+                </label>
+                <input
+                  type="text"
+                  value={agentGreeting}
+                  onChange={(e) => setAgentGreeting(e.target.value)}
+                  disabled={isLoading}
+                  placeholder="Hi! I'm Aiden — ask me anything about the event."
+                  className="w-full rounded-lg bg-gray-700 border border-gray-600 px-4 py-2 text-white placeholder-gray-400 focus:border-blue-500 focus:outline-none disabled:opacity-50"
+                />
+                <p className="text-xs text-gray-400 mt-1">
+                  First message visitors see when they open the chat
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-gray-300 mb-2">
+                  Support Email (fallback)
+                </label>
+                <input
+                  type="email"
+                  value={supportEmail}
+                  onChange={(e) => setSupportEmail(e.target.value)}
+                  disabled={isLoading}
+                  placeholder="help@yourevent.com"
+                  className="w-full rounded-lg bg-gray-700 border border-gray-600 px-4 py-2 text-white placeholder-gray-400 focus:border-blue-500 focus:outline-none disabled:opacity-50"
+                />
+                <p className="text-xs text-gray-400 mt-1">
+                  Shown to visitors when the assistant is unavailable or escalates
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-gray-300 mb-2">
                   Agent Context
                 </label>
                 <textarea
@@ -107,13 +145,7 @@ export default function AiAgentSection({ event }: AiAgentSectionProps) {
             >
               {isLoading ? 'Saving...' : 'Save Configuration'}
             </button>
-            <Link
-              href="/admin/faqs"
-              className="inline-flex items-center gap-2 rounded-lg bg-gray-700 px-4 py-2 text-sm font-medium text-gray-300 hover:bg-gray-600 transition-colors"
-            >
-              Manage FAQs
-              <ExternalLink className="h-4 w-4" />
-            </Link>
+
           </div>
         </div>
       </div>
