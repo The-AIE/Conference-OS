@@ -60,7 +60,14 @@ if (isClerkConfigured) {
     clerkMw = clerk.clerkMiddleware(
       async (auth: ClerkMiddlewareAuth, request: NextRequest) => {
         if (!isPublicRoute(request)) {
-          await auth.protect();
+          // Explicit unauthenticatedUrl: without it, Clerk's default for
+          // protected page routes with no signInUrl configured is a 404
+          // rewrite (not a redirect) — invisible to users, looks like the
+          // route doesn't exist. We always want a visible redirect to
+          // sign-in instead.
+          await auth.protect({
+            unauthenticatedUrl: new URL("/sign-in", request.url).toString(),
+          });
         }
       }
     );
