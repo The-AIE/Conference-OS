@@ -2,7 +2,7 @@
   "ci": {
     "collect": {
       "startServerCommand": "npm run start",
-      "url": ["http://localhost:3000/", "http://localhost:3000/events/2026"],
+      "url": ["http://localhost:3000/", "http://localhost:3000/events/all-things-ai-2026"],
       "numberOfRuns": 3,
       "settings": { "formFactor": "mobile", "screenEmulation": { "mobile": true, "width": 412, "height": 823, "deviceScaleFactor": 2.625 } }
     },
