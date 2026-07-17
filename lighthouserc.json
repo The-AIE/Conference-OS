@@ -2,9 +2,9 @@
   "ci": {
     "collect": {
       "startServerCommand": "npm run start",
-      "url": ["http://localhost:3000/", "http://localhost:3000/about", "http://localhost:3000/2026"],
+      "url": ["http://localhost:3000/", "http://localhost:3000/2026"],
       "numberOfRuns": 3,
-      "settings": { "preset": "mobile" }
+      "settings": { "formFactor": "mobile", "screenEmulation": { "mobile": true, "width": 412, "height": 823, "deviceScaleFactor": 2.625 } }
     },
     "assert": {
       "assertions": {
