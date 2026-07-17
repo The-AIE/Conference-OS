@@ -13,7 +13,16 @@
  * marquee, and 2026 recap chart pull live from this platform's own DB —
  * those are additive, not replacements for the real site's copy.
  */
-export const dynamic = 'force-dynamic';
+// Was `dynamic = 'force-dynamic'`: every request (including each of
+// Lighthouse CI's 3 repeated runs per URL) re-ran all 6 Prisma queries
+// below against Neon with zero caching, which is the dominant cause of
+// the homepage's Lighthouse performance-category failure (LCP 3.8-6.4s
+// against a 2500ms budget, perf score 0.49-0.84 against a 0.85 floor —
+// see PR #19 CI run 2026-07-17). Nothing on this page is per-request
+// personalized (no auth-scoped data), so ISR is safe: revalidate every
+// 60s, which lets the 2nd/3rd Lighthouse run — and real traffic — hit
+// Next's cache instead of a cold Neon round-trip every time.
+export const revalidate = 60;
 
 import { prisma } from '@/lib/db';
 import Link from 'next/link';
