@@ -24,6 +24,10 @@ async function expectNoCriticalA11yViolations(page: import('@playwright/test').P
 }
 
 test('org home renders with hero and no severe a11y violations', async ({ page }) => {
+  page.on('pageerror', (err) => console.log('[pageerror]', err.stack || err.message));
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') console.log('[console.error]', msg.text());
+  });
   await page.goto('/');
   await expect(page.locator('h1').first()).toBeVisible();
   await expectNoCriticalA11yViolations(page);
@@ -48,6 +52,6 @@ test('old /admin links redirect to /organizer', async ({ page }) => {
 });
 
 test('2026 archive renders sessions', async ({ page }) => {
-  await page.goto('/2026');
+  await page.goto('/events/2026');
   await expect(page.getByText(/All Things AI 2026/i).first()).toBeVisible();
 });

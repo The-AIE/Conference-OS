@@ -47,10 +47,16 @@ jobs:
       - run: npm run seed
       - run: npm run build
       - name: Boot app
-        run: npm run start & npx wait-on http://localhost:3000
+        run: |
+          npm run start > /tmp/server.log 2>&1 &
+          echo $! > /tmp/server.pid
+          npx wait-on http://localhost:3000
       - name: Install Playwright browsers
         run: npx playwright install --with-deps chromium
       - name: E2E + accessibility (axe)
         run: npx playwright test
       - name: Lighthouse CI (Core Web Vitals + a11y + SEO budgets)
         run: npx --yes @lhci/cli autorun
+      - name: Server logs
+        if: always()
+        run: cat /tmp/server.log || true
