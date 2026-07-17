@@ -1,3 +1,8 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
 import { PrismaClient } from '@prisma/client';
 import fs from 'fs';
 import { parseTimeRange } from '../src/lib/parse-time-range';

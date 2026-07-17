@@ -1,3 +1,8 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
 // Server component gate: if Clerk isn't configured, redirect to the static
 // /setup-required page instead of rendering SetupClient. SetupClient calls
 // useUser(), which throws outside <ClerkProvider> — and ClerkProviderWrapper

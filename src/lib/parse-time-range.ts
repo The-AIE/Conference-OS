@@ -1,4 +1,9 @@
 /**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+/**
  * Parse human schedule strings like:
  *   dateStr: "March 23, 2026"   timeStr: "12:00 PM – 1:00 PM EDT"
  * into concrete start/end Dates (US Eastern). Used by the seeder and any

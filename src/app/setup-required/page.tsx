@@ -1,3 +1,8 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
 // Static, data-free, nav-free page. Rendered by src/middleware.ts + the
 // requireAuth/requireRole/requireAdmin fail-closed gates (src/lib/auth.ts)
 // whenever Clerk isn't configured with real keys. Deliberately does not

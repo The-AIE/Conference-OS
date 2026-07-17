@@ -1,3 +1,8 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
 // Static page for requireRole()'s wrong-role redirect (src/lib/auth.ts).
 // No Prisma, no shadcn/ui — must always render regardless of build state.
 import Link from "next/link";

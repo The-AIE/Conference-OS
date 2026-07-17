@@ -1,3 +1,8 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
 export const dynamic = 'force-dynamic';
 
 import { prisma } from '@/lib/db';
@@ -39,7 +44,7 @@ export default async function Home() {
           <div className="text-center">
             <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-rocket-400/40 bg-rocket-400/10 px-4 py-1.5 text-sm font-medium text-rocket-300">
               <span className="h-2 w-2 animate-pulse rounded-full bg-rocket-400" />
-              Open Source Conference Platform
+              Agent-Native Conference Platform
             </div>
             <h1 className="text-5xl font-bold tracking-tight sm:text-6xl">
               Conference<span className="text-nebula-400">OS</span>
@@ -198,7 +203,7 @@ export default async function Home() {
       {/* Footer */}
       <footer className="border-t border-white/10 py-8">
         <div className="mx-auto max-w-6xl px-4 text-center text-sm text-gray-400">
-          ConferenceOS — Open Source Conference Management Platform · Built by{' '}
+          &copy; 2026 Mark R. Hinkle. All Rights Reserved. · Built by{' '}
           <a href="https://github.com/mrhinkle" className="text-nebula-400 underline underline-offset-2 hover:text-nebula-300">
             Mark Hinkle
           </a>

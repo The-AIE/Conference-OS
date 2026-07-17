@@ -1,3 +1,8 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { ClerkProviderWrapper } from "@/components/clerk-provider-wrapper";
@@ -14,8 +19,8 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "ConferenceOS — Open Source Conference Management",
-  description: "The complete open-source platform for managing conferences, from CFP to check-in. Built with Next.js, Prisma, and Stripe.",
+  title: "ConferenceOS — Conference Management Platform",
+  description: "The complete platform for managing conferences, from CFP to check-in. Built with Next.js, Prisma, and Stripe.",
 };
 
 export default function RootLayout({

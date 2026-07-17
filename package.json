@@ -2,6 +2,9 @@
   "name": "conference-os",
   "version": "0.1.0",
   "private": true,
+  "license": "UNLICENSED",
+  "author": "Mark R. Hinkle",
+  "copyright": "Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.",
   "scripts": {
     "dev": "next dev",
     "postinstall": "prisma generate",
