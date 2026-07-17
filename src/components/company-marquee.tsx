@@ -34,6 +34,8 @@ function MarqueeItem({ company }: { company: MarqueeCompany }) {
         src={company.logoUrl}
         alt={company.name}
         title={company.name}
+        loading="lazy"
+        decoding="async"
         className="h-6 w-auto max-w-[140px] object-contain opacity-70 brightness-0 invert transition-opacity duration-150 hover:opacity-100 sm:h-7"
         onError={() => setErrored(true)}
       />

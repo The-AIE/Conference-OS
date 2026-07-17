@@ -32,6 +32,10 @@ export function PastSpeakers({ speakers }: { speakers: PastSpeaker[] }) {
             <img
               src={speaker.photo}
               alt={speaker.name}
+              width={80}
+              height={80}
+              loading="lazy"
+              decoding="async"
               className="mb-3 h-16 w-16 rounded-full object-cover ring-2 ring-white/10 sm:h-20 sm:w-20"
             />
           ) : (
