@@ -6,8 +6,9 @@
 
 /*
  * HomeNav: minimal public landing-page nav — Events, News, About, Contact,
- * plus a "Log In" link to the Clerk-backed /sign-in flow so registered
- * attendees/speakers/organizers can find their way in from the homepage.
+ * plus "Log In" / "Sign Up" links to the Clerk-backed /sign-in and
+ * /sign-up flows so registered and new attendees/speakers/organizers can
+ * find their way in from the homepage.
  * No client JS needed: links wrap naturally on narrow viewports instead
  * of a hamburger menu, keeping the whole homepage server-renderable.
  */
@@ -64,6 +65,12 @@ export function HomeNav() {
             className="text-sm font-medium text-white/70 transition-colors duration-150 hover:text-white"
           >
             Log In
+          </Link>
+          <Link
+            href="/sign-up"
+            className="inline-flex items-center rounded-full border border-white/20 px-4 py-2 text-sm font-semibold text-white transition-colors duration-150 hover:bg-white/10"
+          >
+            Sign Up
           </Link>
           <a
             href="#subscribe"
