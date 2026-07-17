@@ -1,3 +1,8 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
 export const dynamic = 'force-dynamic';
 
 import { prisma } from '@/lib/db';
@@ -25,9 +30,9 @@ export default async function ReportPage({ params }: ReportPageProps) {
     notFound();
   }
 
-  const reportData = report.reportData as Record<string, any>;
+  const reportData = report.reportData as Record<string, unknown>;
 
-  const renderValue = (value: any): React.ReactNode => {
+  const renderValue = (value: unknown): React.ReactNode => {
     if (value === null || value === undefined) {
       return <span className="text-gray-400">—</span>;
     }

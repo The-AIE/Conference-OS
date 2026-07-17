@@ -12,6 +12,10 @@
 
 # testing
 /coverage
+/test-results/
+/playwright-report/
+/blob-report/
+/.lighthouseci/
 
 # next.js
 /.next/
@@ -41,3 +45,8 @@ yarn-error.log*
 next-env.d.ts
 
 /src/generated/prisma
+
+# local tool/session state (not project source)
+.clerk/
+.claude/
+_to_delete/

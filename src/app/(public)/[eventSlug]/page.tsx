@@ -1,3 +1,8 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
 export const dynamic = 'force-dynamic';
 
 import { prisma } from '@/lib/db';
@@ -5,6 +10,7 @@ import { notFound } from 'next/navigation';
 import Link from 'next/link';
 import { format } from 'date-fns';
 import { tzDateTime } from '@/lib/format-time';
+import { getReadableTextColor } from '@/lib/theme';
 import { Calendar, MapPin, Users, Clock } from 'lucide-react';
 import { EventWrapper } from './event-wrapper';
 
@@ -158,7 +164,7 @@ export default async function EventPage({ params }: EventPageProps) {
               {event.ticketSaleOpen && (
                 <Link
                   href={`/${eventSlug}/register`}
-                  className="inline-flex items-center justify-center rounded-full bg-nebula-500 px-6 py-3 font-semibold text-white hover:bg-nebula-600 transition-colors"
+                  className="inline-flex items-center justify-center rounded-full bg-nebula-600 px-6 py-3 font-semibold text-white hover:bg-nebula-700 transition-colors"
                 >
                   Get Tickets
                 </Link>
@@ -166,7 +172,7 @@ export default async function EventPage({ params }: EventPageProps) {
               {event.cfpOpen && (
                 <Link
                   href={`/${eventSlug}/cfp`}
-                  className="inline-flex items-center justify-center rounded-full bg-rocket-500 px-6 py-3 font-semibold text-white hover:bg-rocket-600 transition-colors"
+                  className="inline-flex items-center justify-center rounded-full bg-rocket-700 px-6 py-3 font-semibold text-white hover:bg-rocket-800 transition-colors"
                 >
                   Submit a Talk
                 </Link>
@@ -174,7 +180,7 @@ export default async function EventPage({ params }: EventPageProps) {
               {event.scholarshipOpen && (
                 <Link
                   href={`/${eventSlug}/scholarships`}
-                  className="inline-flex items-center justify-center rounded-full bg-rocket-500 px-6 py-3 font-semibold text-white hover:bg-rocket-600 transition-colors"
+                  className="inline-flex items-center justify-center rounded-full bg-rocket-700 px-6 py-3 font-semibold text-white hover:bg-rocket-800 transition-colors"
                 >
                   Apply for Scholarship
                 </Link>
@@ -275,9 +281,10 @@ export default async function EventPage({ params }: EventPageProps) {
                     <div className="text-right">
                       {session.track && (
                         <div
-                          className="inline-block px-3 py-1 rounded-full text-xs font-medium text-white mb-2"
+                          className="inline-block px-3 py-1 rounded-full text-xs font-medium mb-2"
                           style={{
                             backgroundColor: session.track.color || '#3b82f6',
+                            color: getReadableTextColor(session.track.color || '#3b82f6'),
                           }}
                         >
                           {session.track.name}
@@ -297,7 +304,7 @@ export default async function EventPage({ params }: EventPageProps) {
             <div className="mt-8 text-center">
               <Link
                 href={`/${eventSlug}/schedule`}
-                className="inline-flex items-center justify-center rounded-lg bg-nebula-500 px-6 py-3 font-semibold text-white hover:bg-nebula-600 transition-colors"
+                className="inline-flex items-center justify-center rounded-lg bg-nebula-600 px-6 py-3 font-semibold text-white hover:bg-nebula-700 transition-colors"
               >
                 View Full Schedule
               </Link>

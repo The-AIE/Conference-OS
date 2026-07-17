@@ -1,0 +1,94 @@
+{
+  "name": "Conference OS",
+  "description": "Conference management platform MCP server",
+  "version": "1.0.0",
+  "protocol": "json-rpc",
+  "endpoint": "/api/mcp",
+  "authentication": {
+    "type": "bearer",
+    "description": "API key with 'mcp' scope. Generate from admin panel."
+  },
+  "tools": [
+    {
+      "name": "get_event_info",
+      "description": "Returns event details including name, dates, venue, format, and status",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "eventId": { "type": "string", "description": "The event ID" }
+        },
+        "required": ["eventId"]
+      }
+    },
+    {
+      "name": "list_sessions",
+      "description": "Returns the event schedule with sessions, times, speakers, and rooms",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "eventId": { "type": "string", "description": "The event ID" },
+          "trackId": { "type": "string", "description": "Optional track ID to filter by" },
+          "date": { "type": "string", "description": "Optional ISO date to filter by day" }
+        },
+        "required": ["eventId"]
+      }
+    },
+    {
+      "name": "list_speakers",
+      "description": "Returns speaker information from confirmed sessions",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "eventId": { "type": "string", "description": "The event ID" }
+        },
+        "required": ["eventId"]
+      }
+    },
+    {
+      "name": "get_registration_status",
+      "description": "Check registration status by email address",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "eventId": { "type": "string", "description": "The event ID" },
+          "email": { "type": "string", "description": "Registrant email address" }
+        },
+        "required": ["eventId", "email"]
+      }
+    },
+    {
+      "name": "search_faq",
+      "description": "Search FAQ items by keyword",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "eventId": { "type": "string", "description": "The event ID" },
+          "query": { "type": "string", "description": "Search term" }
+        },
+        "required": ["eventId"]
+      }
+    },
+    {
+      "name": "get_venue_info",
+      "description": "Returns venue details including address, rooms, wifi, parking, and accessibility",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "eventId": { "type": "string", "description": "The event ID" }
+        },
+        "required": ["eventId"]
+      }
+    },
+    {
+      "name": "list_sponsors",
+      "description": "Returns sponsor list with tier information",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "eventId": { "type": "string", "description": "The event ID" }
+        },
+        "required": ["eventId"]
+      }
+    }
+  ]
+}

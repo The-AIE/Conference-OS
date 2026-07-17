@@ -1,3 +1,8 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
 export const dynamic = 'force-dynamic';
 
 import { requireAdmin } from '@/lib/auth';
@@ -8,6 +13,7 @@ import { EventStatus } from '@prisma/client';
 
 const statusColors: Record<EventStatus, string> = {
   DRAFT: 'bg-yellow-900 text-yellow-200',
+  COMING_SOON: 'bg-purple-900 text-purple-200',
   PUBLISHED: 'bg-green-900 text-green-200',
   CANCELLED: 'bg-red-900 text-red-200',
   COMPLETED: 'bg-blue-900 text-blue-200',
@@ -15,6 +21,7 @@ const statusColors: Record<EventStatus, string> = {
 
 const statusLabels: Record<EventStatus, string> = {
   DRAFT: 'Draft',
+  COMING_SOON: 'Coming Soon',
   PUBLISHED: 'Published',
   CANCELLED: 'Cancelled',
   COMPLETED: 'Completed',

@@ -1,4 +1,9 @@
 'use client';
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
 
 import { ReactNode, useState, useEffect } from 'react';
 import Link from 'next/link';
@@ -43,7 +48,11 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
           <div className="flex h-16 items-center justify-between">
             {/* Logo/Title */}
-            <Link href={`/${eventSlug}`} className="flex items-center gap-2">
+            <Link
+              href={`/${eventSlug}`}
+              className="flex items-center gap-2"
+              aria-label={brand?.name || 'Conference'}
+            >
               {brand?.logoUrl ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
@@ -76,7 +85,7 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
               ))}
               <Link
                 href={`/${eventSlug}/register`}
-                className="ml-2 rounded-full bg-nebula-500 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-nebula-600"
+                className="ml-2 rounded-full bg-nebula-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-nebula-700"
               >
                 Register
               </Link>

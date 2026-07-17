@@ -1,20 +1,33 @@
 'use client';
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { createEvent } from './actions';
 import { ArrowLeft } from 'lucide-react';
 import Link from 'next/link';
+import type { EventStatus } from '@prisma/client';
 
 export default function NewEventPage() {
   const router = useRouter();
-  const [formData, setFormData] = useState({
+  const [formData, setFormData] = useState<{
+    name: string;
+    slug: string;
+    description: string;
+    startDate: string;
+    endDate: string;
+    status: EventStatus;
+  }>({
     name: '',
     slug: '',
     description: '',
     startDate: '',
     endDate: '',
-    status: 'DRAFT' as const,
+    status: 'DRAFT',
   });
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -203,7 +216,9 @@ export default function NewEventPage() {
             <select
               id="status"
               value={formData.status}
-              onChange={(e) => setFormData((prev) => ({ ...prev, status: e.target.value as any }))}
+              onChange={(e) =>
+                setFormData((prev) => ({ ...prev, status: e.target.value as EventStatus }))
+              }
               className="mt-2 w-full rounded-lg border border-gray-600 bg-gray-700 px-4 py-2 text-white focus:border-blue-500 focus:outline-none"
               disabled={isLoading}
             >

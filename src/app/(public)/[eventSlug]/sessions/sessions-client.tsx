@@ -1,4 +1,9 @@
 'use client';
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
 
 import { useMemo, useState } from 'react';
 import { Calendar, Clock, MapPin, Monitor, Play, Search } from 'lucide-react';

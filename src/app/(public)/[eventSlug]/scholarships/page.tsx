@@ -1,3 +1,8 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
 export const dynamic = 'force-dynamic';
 
 import { prisma } from '@/lib/db';
@@ -146,7 +151,7 @@ export default async function ScholarshipPage({ params }: ScholarshipPageProps) 
                 When will I hear back about my application?
               </h3>
               <p className="text-slate-600 dark:text-slate-300 text-sm">
-                We review applications on a rolling basis and typically respond within 5 business days. You'll receive updates via email.
+                We review applications on a rolling basis and typically respond within 5 business days. You&apos;ll receive updates via email.
               </p>
             </div>
             <div className="bg-white dark:bg-slate-800 rounded-lg p-6 border border-slate-200 dark:border-slate-700">

@@ -1,9 +1,48 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
 import { PrismaClient } from '@prisma/client';
+import fs from 'fs';
+import { parseTimeRange } from '../src/lib/parse-time-range';
+import path from 'path';
+
+// ─── SEED GUARD (BACKLOG B-5, NEXT.md 1.3) ─────────────────────
+// This script is destructive (see the deleteMany() calls in main() below —
+// it wipes every table it touches). Refuse to run against the production
+// Neon host unless the operator explicitly opts in with SEED_FORCE=1.
+const PRODUCTION_HOST_MARKER = 'ep-noisy-wildflower-amb4t05z';
+
+function assertNotProductionDatabase() {
+  const url = process.env.DATABASE_URL || '';
+  let host = '';
+  try {
+    host = new URL(url).hostname;
+  } catch {
+    // Malformed/missing URL — let Prisma's own connection error surface it
+    // rather than masking it here.
+    return;
+  }
+
+  if (host.includes(PRODUCTION_HOST_MARKER) && process.env.SEED_FORCE !== '1') {
+    console.error(
+      '\n🛑 Refusing to seed: DATABASE_URL points at the production Neon host ' +
+        `(${host}).\n` +
+        '   This script deletes all rows in every table it touches. Point\n' +
+        '   DATABASE_URL at a dev/staging branch instead, or set SEED_FORCE=1\n' +
+        '   to override (only ever do this deliberately, never as a habit).\n'
+    );
+    process.exit(1);
+  }
+}
+
+assertNotProductionDatabase();
 
 const prisma = new PrismaClient();
 
 async function main() {
-  console.log('🌱 Seeding All Things AI 2026 conference...');
+  console.log('🌱 Seeding All Things AI sample data (2026 archive + 2027 upcoming)...');
 
   // Clean up in reverse dependency order
   await prisma.supportMessage.deleteMany();
@@ -34,19 +73,19 @@ async function main() {
   // ─── VENUE ──────────────────────────────────────────────
   const venue = await prisma.venue.create({
     data: {
-      name: 'Austin Convention Center',
-      address: '500 E Cesar Chavez St',
-      city: 'Austin',
-      state: 'TX',
-      zip: '78701',
+      name: 'Raleigh Convention Center',
+      address: '500 S Salisbury St',
+      city: 'Raleigh',
+      state: 'NC',
+      zip: '27601',
       country: 'US',
-      website: 'https://austinconventioncenter.com',
-      mapUrl: 'https://maps.google.com/?q=Austin+Convention+Center',
-      parkingInfo: 'Garage parking available at $20/day. Enter from 2nd Street. EV charging stations available on Level 2.',
-      accessibilityInfo: 'Fully wheelchair accessible. Elevators on every floor. ASL interpreters available on request. Service animals welcome.',
-      wifiNetwork: 'AllThingsAI-2026',
-      wifiPassword: 'AI@Austin2026!',
-      emergencyContact: 'Security: (512) 555-0911',
+      website: 'https://www.raleighconvention.com',
+      mapUrl: 'https://maps.google.com/?q=Raleigh+Convention+Center',
+      parkingInfo: 'City parking decks adjacent to the center (Salisbury and Lenoir St decks); dozens more within a short walk. EV charging available in city decks. Ride-share drop-off on Salisbury St.',
+      accessibilityInfo: 'Fully wheelchair accessible. Elevators to all levels. ASL interpreters available on request. Service animals welcome.',
+      wifiNetwork: 'AllThingsAI-2027',
+      wifiPassword: 'AI@Raleigh2027!',
+      emergencyContact: 'RCC Security: (919) 996-8500',
     },
   });
 
@@ -54,22 +93,22 @@ async function main() {
   const mainHall = await prisma.room.create({
     data: {
       venueId: venue.id,
-      name: 'Main Hall',
-      capacity: 500,
-      softCapacity: 450,
+      name: 'Grand Ballroom (A–C)',
+      capacity: 2000,
+      softCapacity: 1800,
       roomType: 'MAIN_STAGE',
       floor: '1',
-      building: 'Convention Center',
+      building: 'Raleigh Convention Center',
       avEquipment: { projector: true, microphone: true, livestream: true, stageMonitors: true },
       accessibleEntrance: true,
-      notes: 'Full stage with LED backdrop. Green room access via backstage door.',
+      notes: '32,617 sq ft divisible ballroom. Full stage with LED backdrop; green room access backstage.',
     },
   });
 
   const breakoutA = await prisma.room.create({
     data: {
       venueId: venue.id,
-      name: 'Breakout A - Zilker Room',
+      name: 'Meeting Room 201',
       capacity: 80,
       softCapacity: 70,
       roomType: 'BREAKOUT',
@@ -82,7 +121,7 @@ async function main() {
   const breakoutB = await prisma.room.create({
     data: {
       venueId: venue.id,
-      name: 'Breakout B - Barton Room',
+      name: 'Meeting Room 202',
       capacity: 80,
       softCapacity: 70,
       roomType: 'BREAKOUT',
@@ -95,7 +134,7 @@ async function main() {
   const workshopLab = await prisma.room.create({
     data: {
       venueId: venue.id,
-      name: 'Workshop Lab',
+      name: 'Meeting Room 301 (Workshop Lab)',
       capacity: 40,
       softCapacity: 35,
       roomType: 'WORKSHOP',
@@ -109,38 +148,38 @@ async function main() {
   const expoHall = await prisma.room.create({
     data: {
       venueId: venue.id,
-      name: 'Expo Hall',
+      name: 'Exhibit Hall A',
       capacity: 200,
       roomType: 'EXPO',
       floor: '1',
       avEquipment: { speakers: true, boothPower: true },
       accessibleEntrance: true,
-      notes: 'Open floor plan. 30 booth spaces available.',
+      notes: 'Part of the 150,000 sq ft contiguous exhibit hall. Open floor plan; 30 booth spaces configured, 12 covered loading docks.',
     },
   });
 
   // ─── EVENT ──────────────────────────────────────────────
   const event = await prisma.event.create({
     data: {
-      name: 'All Things AI 2026',
-      slug: 'all-things-ai-2026',
+      name: 'All Things AI 2027',
+      slug: 'all-things-ai-2027',
       description: 'The premier conference for AI practitioners, business leaders, and builders. Two days of keynotes, deep-dive sessions, hands-on workshops, and community.',
-      startDate: new Date('2026-09-15T08:00:00-05:00'),
-      endDate: new Date('2026-09-16T18:00:00-05:00'),
+      startDate: new Date('2027-03-22T08:00:00-04:00'),
+      endDate: new Date('2027-03-23T18:00:00-04:00'),
       venueId: venue.id,
       status: 'PUBLISHED',
       totalCapacity: 500,
-      hashtag: '#AllThingsAI2026',
+      hashtag: '#AllThingsAI2027',
       websiteUrl: 'https://allthingsai.org',
       xHandle: '@AllThingsAI_',
       linkedinUrl: 'https://linkedin.com/company/allthingsai',
       cfpOpen: true,
-      cfpCloseDate: new Date('2026-07-31T23:59:59-05:00'),
+      cfpCloseDate: new Date('2027-01-31T23:59:59-05:00'),
       scholarshipOpen: true,
       ticketSaleOpen: true,
       agentEnabled: true,
       agentName: 'Aiden',
-      agentContext: 'All Things AI 2026 is held Sept 15-16 in Austin, TX at the Austin Convention Center. It features keynotes, breakout sessions, hands-on workshops, and an expo hall. Meals (breakfast + lunch) are included. The event is organized by The AIE Network. Contact info@allthingsai.org for help.',
+      agentContext: 'All Things AI 2027 is held March 22-23 in Raleigh, NC at the Raleigh Convention Center (500 S Salisbury St, downtown Raleigh). It features keynotes, breakout sessions, hands-on workshops, and an expo hall. Meals (breakfast + lunch) are included. The event is organized by The AIE Network. Contact info@allthingsai.org for help.',
       eventFormat: 'IN_PERSON',
       codeOfConduct: 'We are dedicated to providing a harassment-free conference experience for everyone. We do not tolerate harassment of conference participants in any form.',
       refundPolicy: 'Full refund up to 30 days before the event. 50% refund 15-30 days before. No refunds within 14 days.',
@@ -205,7 +244,7 @@ async function main() {
       quantity: 200,
       sold: 42,
       saleStartsAt: new Date('2026-04-01'),
-      saleEndsAt: new Date('2026-09-14'),
+      saleEndsAt: new Date('2027-03-21'),
     },
   });
 
@@ -218,7 +257,7 @@ async function main() {
       quantity: 50,
       sold: 12,
       saleStartsAt: new Date('2026-04-01'),
-      saleEndsAt: new Date('2026-09-14'),
+      saleEndsAt: new Date('2027-03-21'),
     },
   });
 
@@ -232,13 +271,13 @@ async function main() {
       sold: 89,
       isVirtual: true,
       saleStartsAt: new Date('2026-04-01'),
-      saleEndsAt: new Date('2026-09-16'),
+      saleEndsAt: new Date('2027-03-23'),
     },
   });
 
   // ─── SESSIONS (Day 1: Sept 15) ─────────────────────────
-  const day1 = '2026-09-15';
-  const day2 = '2026-09-16';
+  const day1 = '2027-03-22';
+  const day2 = '2027-03-23';
 
   const sessions = await Promise.all([
     // Day 1 Keynote
@@ -459,7 +498,7 @@ async function main() {
     data: [
       { eventId: event.id, code: 'EARLYBIRD20', discountPercent: 20, maxUses: 50, uses: 35, expiresAt: new Date('2026-06-30') },
       { eventId: event.id, code: 'SPEAKER100', discountPercent: 100, maxUses: 20, uses: 8, isScholarship: true },
-      { eventId: event.id, code: 'SPONSOR50', discountPercent: 50, maxUses: 100, uses: 0, expiresAt: new Date('2026-09-16') },
+      { eventId: event.id, code: 'SPONSOR50', discountPercent: 50, maxUses: 100, uses: 0, expiresAt: new Date('2027-03-23') },
     ],
   });
 
@@ -563,10 +602,10 @@ async function main() {
   // ─── FAQ ITEMS ─────────────────────────────────────────
   await prisma.faqItem.createMany({
     data: [
-      { eventId: event.id, question: 'Is parking available?', answer: 'Yes — the Austin Convention Center garage is $20/day. Enter from 2nd Street. EV charging available on Level 2. We also recommend ride-share; the venue is well-served by Uber/Lyft.', category: 'Venue', displayOrder: 1 },
-      { eventId: event.id, question: 'What is the WiFi password?', answer: 'Network: AllThingsAI-2026, Password: AI@Austin2026! — available throughout the venue.', category: 'Venue', displayOrder: 2 },
+      { eventId: event.id, question: 'Is parking available?', answer: 'Yes — city parking decks sit adjacent to the Raleigh Convention Center on Salisbury and Lenoir St, with many more decks within a short walk. EV charging is available in city decks. Ride-share drop-off is on Salisbury St.', category: 'Venue', displayOrder: 1 },
+      { eventId: event.id, question: 'What is the WiFi password?', answer: 'Network: AllThingsAI-2027, Password: AI@Raleigh2027! — available throughout the venue.', category: 'Venue', displayOrder: 2 },
       { eventId: event.id, question: 'Are meals included?', answer: 'Yes. Continental breakfast and catered lunch are included both days for all in-person ticket holders. VIP ticket holders also receive access to the speaker dinner on Sept 15.', category: 'Food', displayOrder: 3 },
-      { eventId: event.id, question: 'What is the dress code?', answer: 'Smart casual. Austin in September is warm (80-90°F), so dress comfortably. The venue is air conditioned.', category: 'General', displayOrder: 4 },
+      { eventId: event.id, question: 'What is the dress code?', answer: 'Smart casual. Raleigh in March is mild (50-70°F); bring a light jacket. The venue is climate controlled.', category: 'General', displayOrder: 4 },
       { eventId: event.id, question: 'Will sessions be recorded?', answer: 'Yes. All Main Hall sessions (keynotes, panels, lightning talks) will be recorded and available to all registered attendees within one week. Breakout sessions are not recorded.', category: 'Sessions', displayOrder: 5 },
       { eventId: event.id, question: 'What accessibility services are available?', answer: 'The venue is fully wheelchair accessible with elevators on every floor. ASL interpreters are available on request — please note this during registration. Service animals are welcome.', category: 'Accessibility', displayOrder: 6 },
     ],
@@ -585,15 +624,116 @@ async function main() {
   await prisma.supportMessage.createMany({
     data: [
       { chatId: chat.id, role: 'USER', content: 'Hi! Is there parking at the venue?' },
-      { chatId: chat.id, role: 'ASSISTANT', content: 'Hi Alex! Yes, the Austin Convention Center has a parking garage available at $20/day. Enter from 2nd Street. There are also EV charging stations on Level 2. If you prefer ride-share, the venue is very accessible by Uber and Lyft. Anything else I can help with?' },
+      { chatId: chat.id, role: 'ASSISTANT', content: 'Hi Alex! Yes — there are city parking decks right next to the Raleigh Convention Center on Salisbury and Lenoir St, and plenty more within a short walk downtown. EV charging is available in the city decks. Ride-share works great too; drop-off is on Salisbury St. Anything else I can help with?' },
       { chatId: chat.id, role: 'USER', content: 'That\'s perfect, thanks!' },
     ],
   });
 
+  // ─── 2026 ARCHIVE EVENT (real All Things AI 2026 content — showcase/recap mode) ───
+  // Speakers & sessions sourced from allthingsai.org 2026 site data (prisma/seed-data/*.json)
+  const speakers2026 = JSON.parse(
+    fs.readFileSync(path.join(__dirname, 'seed-data', 'speakers-2026.json'), 'utf8')
+  ) as Array<{ slug: string; name: string; title: string; company: string; bio: string; image: string; linkedinUrl?: string; twitterUrl?: string; website?: string }>;
+  const sessions2026 = JSON.parse(
+    fs.readFileSync(path.join(__dirname, 'seed-data', 'sessions-2026.json'), 'utf8')
+  ) as Array<{ slug: string; title: string; speakers: Array<{ name: string; title: string; company: string; speakerSlug: string; imageUrl?: string; linkedinUrl?: string; bio?: string }>; day: string; date: string; time: string; duration: string; track: string; room: string; type: string; description?: string; tags: string[]; slideCount: number; slidesBaseUrl?: string; downloadUrl?: string; recordingUrl?: string }>;
+
+  const dcc = await prisma.venue.create({
+    data: {
+      name: 'Durham Convention Center',
+      address: '301 W Morgan St',
+      city: 'Durham',
+      state: 'NC',
+      zip: '27701',
+      country: 'US',
+      website: 'https://durhamconventioncenter.com',
+      mapUrl: 'https://maps.google.com/?q=Durham+Convention+Center',
+      parkingInfo: 'Morgan-Rigsbee and Durham Centre garages adjacent; metered street parking nearby.',
+      accessibilityInfo: 'Fully wheelchair accessible. Elevators to all levels. ASL interpreters available on request.',
+      emergencyContact: 'DCC Security: (919) 956-9404',
+    },
+  });
+
+  // Rooms as displayed on the 2026 schedule (capacities from DCC floor plans; Fletcher Hall is in the adjacent Carolina Theatre)
+  const roomSpecs: Record<string, { capacity: number; roomType: 'MAIN_STAGE' | 'KEYNOTE' | 'BREAKOUT' | 'WORKSHOP' }> = {
+    'Grand Ballrooms 1, 2 & 3': { capacity: 1700, roomType: 'MAIN_STAGE' },
+    'Grand Ballroom 1': { capacity: 450, roomType: 'BREAKOUT' },
+    'Grand Ballroom 2': { capacity: 215, roomType: 'BREAKOUT' },
+    'Grand Ballroom 3': { capacity: 530, roomType: 'BREAKOUT' },
+    'Junior Ballrooms B & C': { capacity: 540, roomType: 'WORKSHOP' },
+    'Junior Ballroom A': { capacity: 180, roomType: 'BREAKOUT' },
+    'Junior Ballroom D': { capacity: 180, roomType: 'BREAKOUT' },
+    'Fletcher Hall': { capacity: 1000, roomType: 'KEYNOTE' },
+  };
+  const roomsByName: Record<string, { id: string }> = {};
+  for (const [name, spec] of Object.entries(roomSpecs)) {
+    roomsByName[name] = await prisma.room.create({
+      data: { venueId: dcc.id, name, capacity: spec.capacity, roomType: spec.roomType, building: 'Durham Convention Center', accessibleEntrance: true },
+    });
+  }
+
+  const archiveEvent = await prisma.event.create({
+    data: {
+      name: 'All Things AI 2026',
+      slug: '2026',
+      description: "The Southeast's largest AI-for-business conference — 80+ speakers, 60 sponsors, keynotes, workshops, and deep dives across AI engineering, governance, and enterprise adoption.",
+      startDate: new Date('2026-03-23T08:00:00-04:00'),
+      endDate: new Date('2026-03-24T18:00:00-04:00'),
+      venueId: dcc.id,
+      status: 'COMPLETED',
+      totalCapacity: 2000,
+      hashtag: '#AllThingsAI2026',
+      websiteUrl: 'https://allthingsai.org',
+      xHandle: '@AllThingsAI_',
+      linkedinUrl: 'https://linkedin.com/company/allthingsai',
+      eventFormat: 'IN_PERSON',
+      agentEnabled: false,
+    },
+  });
+
+  const trackNames = [...new Set(sessions2026.map((x) => x.track))];
+  const tracksByName: Record<string, { id: string }> = {};
+  for (const name of trackNames) {
+    tracksByName[name] = await prisma.track.create({ data: { eventId: archiveEvent.id, name } });
+  }
+
+  const typeMap: Record<string, 'WORKSHOP' | 'KEYNOTE' | 'TALK' | 'LIGHTNING' | 'NETWORKING'> = {
+    workshop: 'WORKSHOP', keynote: 'KEYNOTE', session: 'TALK', 'deep-thoughts': 'TALK', demo: 'TALK', lightning: 'LIGHTNING', social: 'NETWORKING',
+  };
+  const speakersBySlug = Object.fromEntries(speakers2026.map((x) => [x.slug, x]));
+
+  let archiveCount = 0;
+  for (const sx of sessions2026) {
+    const { start, end } = parseTimeRange(sx.date, sx.time);
+    const primary = sx.speakers[0];
+    const profile = primary ? speakersBySlug[primary.speakerSlug] : undefined;
+    await prisma.session.create({
+      data: {
+        eventId: archiveEvent.id,
+        trackId: tracksByName[sx.track]?.id,
+        roomId: sx.room ? roomsByName[sx.room]?.id : undefined,
+        title: sx.title,
+        description: sx.description,
+        speakerName: sx.speakers.map((sp) => sp.name).join(' & ') || undefined,
+        speakerBio: primary?.bio ?? profile?.bio,
+        speakerPhoto: primary?.imageUrl ?? profile?.image,
+        speakerLinkedin: primary?.linkedinUrl ?? profile?.linkedinUrl,
+        startTime: start,
+        endTime: end,
+        sessionType: typeMap[sx.type] ?? 'TALK',
+        slidesUrl: sx.downloadUrl ?? sx.slidesBaseUrl,
+        recordingUrl: sx.recordingUrl,
+        isPublished: true,
+      },
+    });
+    archiveCount++;
+  }
+
   console.log('✅ Seed complete!');
-  console.log('   Event: All Things AI 2026 (slug: all-things-ai-2026)');
-  console.log('   Venue: Austin Convention Center (5 rooms)');
-  console.log('   3 tracks, 4 ticket types, 12 sessions');
+  console.log(`   Archive: All Things AI 2026 (slug: 2026) — ${speakers2026.length} speakers, ${archiveCount} sessions, 8 rooms at Durham Convention Center`);
+  console.log('   Event: All Things AI 2027 (slug: all-things-ai-2027)');
+  console.log('   Venue: Raleigh Convention Center (5 rooms)');
+  console.log('   3 tracks, 4 ticket types, 12 sessions (2027 placeholder schedule)');
   console.log('   3 sponsors, 5 CFP submissions, 4 scholarship apps');
   console.log('   10 registrations, 3 discount codes, 6 FAQs');
 }

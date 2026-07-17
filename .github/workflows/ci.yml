@@ -10,6 +10,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
+      - run: npm install -g npm@11.12.1 # match the npm version the lockfile was generated with; CI's bundled npm resolves optional deps differently and fails npm ci
       - run: npm ci
       - run: npx prisma generate
       - name: Typecheck
@@ -39,9 +40,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
+      - run: npm install -g npm@11.12.1 # match the npm version the lockfile was generated with; CI's bundled npm resolves optional deps differently and fails npm ci
       - run: npm ci
       - run: npx prisma generate
-      - run: npx prisma migrate deploy || npx prisma db push   # db push until baseline lands on main
+      - run: npx prisma migrate deploy   # baseline landed in S-3; CI's postgres is always fresh
       - run: npm run seed
       - run: npm run build
       - name: Boot app

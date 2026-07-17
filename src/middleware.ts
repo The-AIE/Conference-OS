@@ -1,5 +1,37 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
+import type { ClerkMiddlewareAuth } from "@clerk/nextjs/server";
+
+// Type-only import above is erased at compile time, so it's safe even when
+// Clerk isn't configured at runtime — the require() below is the real
+// conditional load and is intentionally CJS (see comment on it).
+type ClerkMiddlewareFn = (req: NextRequest) => Response | Promise<Response>;
+
+// Single source of truth for public (unauthenticated) routes. Used both by
+// Clerk's route matcher when Clerk is configured, and by the manual
+// fallback matcher below when it isn't — so "what's public" can't drift
+// between the two code paths.
+const PUBLIC_ROUTE_PATTERNS = [
+  "/",
+  "/setup-required",
+  "/sign-in(.*)",
+  "/sign-up(.*)",
+  "/api/webhooks/(.*)",
+  "/api/support/chat",
+  "/api/track",
+  "/api/public/(.*)",
+  "/api/v1/(.*)",
+  "/api/docs",
+  "/reports/(.*)",
+  "/:eventSlug",
+  "/:eventSlug/tickets",
+  "/:eventSlug/schedule",
+  "/:eventSlug/cfp",
+  "/:eventSlug/scholarships(.*)",
+  "/:eventSlug/policies/(.*)",
+  "/:eventSlug/watch(.*)",
+  "/:eventSlug/register",
+];
 
 // Check if Clerk is properly configured (not placeholder keys)
 const isClerkConfigured =
@@ -8,47 +40,67 @@ const isClerkConfigured =
   !process.env.CLERK_SECRET_KEY.includes("placeholder") &&
   !process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY.includes("placeholder");
 
-let clerkMw: any = null;
+let clerkMw: ClerkMiddlewareFn | null = null;
 
 if (isClerkConfigured) {
   try {
+    // Deliberately CommonJS: this needs to run synchronously at module
+    // load, once, gated on an env check — `await import()` would make
+    // this async and change when/whether it's actually skipped.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     const clerk = require("@clerk/nextjs/server");
-    const isPublicRoute = clerk.createRouteMatcher([
-      "/",
-      "/sign-in(.*)",
-      "/sign-up(.*)",
-      "/api/webhooks/(.*)",
-      "/api/support/chat",
-      "/api/track",
-      "/api/public/(.*)",
-      "/api/v1/(.*)",
-      "/api/docs",
-      "/reports/(.*)",
-      "/:eventSlug",
-      "/:eventSlug/tickets",
-      "/:eventSlug/schedule",
-      "/:eventSlug/cfp",
-      "/:eventSlug/scholarships(.*)",
-      "/:eventSlug/policies/(.*)",
-      "/:eventSlug/watch(.*)",
-      "/:eventSlug/register",
-    ]);
+    const isPublicRoute = clerk.createRouteMatcher(PUBLIC_ROUTE_PATTERNS);
 
-    clerkMw = clerk.clerkMiddleware(async (auth: any, request: NextRequest) => {
-      if (!isPublicRoute(request)) {
-        await auth.protect();
+    clerkMw = clerk.clerkMiddleware(
+      async (auth: ClerkMiddlewareAuth, request: NextRequest) => {
+        if (!isPublicRoute(request)) {
+          await auth.protect();
+        }
       }
-    });
+    );
   } catch {
-    // Clerk initialization failed, will use passthrough
+    // Clerk initialization failed — falls through to the fail-closed
+    // path below, same as "not configured". Never passthrough here.
   }
+}
+
+// Compiles the same simple pattern syntax Clerk's route matcher uses
+// (":name" = one path segment, trailing "(.*)" = wildcard tail) into a
+// RegExp, so the fallback below enforces identical rules without Clerk.
+function compilePattern(pattern: string): RegExp {
+  const source = pattern
+    .split("/")
+    .map((segment) => {
+      if (segment.startsWith(":")) return "[^/]+";
+      if (segment.endsWith("(.*)")) {
+        const prefix = segment.slice(0, -"(.*)".length);
+        const escapedPrefix = prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        return `${escapedPrefix}.*`;
+      }
+      return segment.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    })
+    .join("/");
+  return new RegExp(`^${source}$`);
+}
+
+const PUBLIC_ROUTE_REGEXPS = PUBLIC_ROUTE_PATTERNS.map(compilePattern);
+
+function isPublicRouteFallback(pathname: string): boolean {
+  return PUBLIC_ROUTE_REGEXPS.some((re) => re.test(pathname));
 }
 
 export default function middleware(req: NextRequest) {
   if (clerkMw) {
     return clerkMw(req);
   }
-  return NextResponse.next();
+
+  // Fail closed: Clerk isn't configured (or failed to init). Only the
+  // explicit public routes above are reachable; everything else — /admin,
+  // /api/admin, portals, etc. — is redirected. Never a passthrough.
+  if (isPublicRouteFallback(req.nextUrl.pathname)) {
+    return NextResponse.next();
+  }
+  return NextResponse.redirect(new URL("/setup-required", req.url));
 }
 
 export const config = {

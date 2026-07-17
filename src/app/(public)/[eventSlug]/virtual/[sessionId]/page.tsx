@@ -1,3 +1,8 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
 export const dynamic = 'force-dynamic';
 
 import { prisma } from '@/lib/db';
@@ -70,13 +75,12 @@ export default async function VirtualSessionPage({ params }: VirtualSessionPageP
     startTime: session.startTime.toISOString(),
     endTime: session.endTime.toISOString(),
     createdAt: session.createdAt.toISOString(),
-    virtualSession: session.virtualSession
-      ? {
-          ...session.virtualSession,
-          createdAt: session.virtualSession.createdAt.toISOString(),
-          updatedAt: session.virtualSession.updatedAt.toISOString(),
-        }
-      : null,
+    // Guaranteed non-null: the guard above calls notFound() when absent.
+    virtualSession: {
+      ...session.virtualSession!,
+      createdAt: session.virtualSession!.createdAt.toISOString(),
+      updatedAt: session.virtualSession!.updatedAt.toISOString(),
+    },
   };
 
   const sessionStartDate = format(session.startTime, 'MMMM d, yyyy');

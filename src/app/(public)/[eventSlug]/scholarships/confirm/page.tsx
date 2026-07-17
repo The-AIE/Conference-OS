@@ -1,3 +1,8 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
 export const dynamic = 'force-dynamic';
 
 import Link from 'next/link';
@@ -37,7 +42,7 @@ export default async function ConfirmationPage({ params }: ConfirmPageProps) {
           </h1>
 
           <p className="text-lg text-slate-600 dark:text-slate-300 mb-6">
-            Thank you for your scholarship application. We've received it and will review it carefully.
+            Thank you for your scholarship application. We&apos;ve received it and will review it carefully.
           </p>
 
           <div className="bg-nebula-50 dark:bg-blue-900/20 border border-nebula-200 dark:border-blue-900 rounded-lg p-6 mb-8">
@@ -45,7 +50,7 @@ export default async function ConfirmationPage({ params }: ConfirmPageProps) {
               What happens next?
             </p>
             <p className="text-slate-600 dark:text-slate-400 text-sm">
-              We review applications on a rolling basis and typically respond within 5 business days. You'll receive an email update at the address you provided with our decision.
+              We review applications on a rolling basis and typically respond within 5 business days. You&apos;ll receive an email update at the address you provided with our decision.
             </p>
           </div>
 

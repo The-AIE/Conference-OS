@@ -1,3 +1,8 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
 import { prisma } from "@/lib/db";
 import { notFound } from "next/navigation";
 import ReportsDashboard from "./reports-dashboard";
@@ -92,7 +97,10 @@ export default async function ReportsPage(props: ReportsPageProps) {
           startDate: event.startDate,
           endDate: event.endDate,
         }}
-        reports={reports as any}
+        reports={reports.map((r) => ({
+          ...r,
+          reportData: r.reportData as Record<string, unknown> | null,
+        }))}
         registrations={registrations}
       />
     </div>

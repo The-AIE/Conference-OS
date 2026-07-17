@@ -1,3 +1,8 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
 import { prisma } from "./db";
 import bcrypt from "bcryptjs";
 import { NextRequest, NextResponse } from "next/server";
@@ -13,7 +18,8 @@ export type ApiScope =
   | "comms:read" | "comms:write"
   | "reports:read"
   | "faq:read" | "faq:write"
-  | "checkin:write";
+  | "checkin:write"
+  | "mcp";
 
 export interface ApiAuthResult {
   keyId: string;

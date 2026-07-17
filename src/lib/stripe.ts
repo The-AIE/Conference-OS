@@ -1,3 +1,8 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
 import Stripe from "stripe";
 
 let _stripe: Stripe | null = null;
@@ -17,6 +22,6 @@ export function getStripe(): Stripe {
 // For backwards compatibility
 export const stripe = new Proxy({} as Stripe, {
   get(_, prop) {
-    return (getStripe() as any)[prop];
+    return Reflect.get(getStripe(), prop);
   },
 });

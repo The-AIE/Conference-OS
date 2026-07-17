@@ -1,0 +1,85 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+import { NextRequest, NextResponse } from "next/server";
+import { prisma } from "@/lib/db";
+import { auth } from "@clerk/nextjs/server";
+
+// GET - list approved reviews for a session
+export async function GET(
+  req: NextRequest,
+  { params }: { params: Promise<{ slug: string; id: string }> }
+) {
+  const { slug, id: sessionId } = await params;
+
+  const event = await prisma.event.findUnique({ where: { slug } });
+  if (!event) return NextResponse.json({ error: "Event not found" }, { status: 404 });
+
+  const reviews = await prisma.sessionReview.findMany({
+    where: { sessionId, status: "APPROVED" },
+    orderBy: { createdAt: "desc" },
+    select: {
+      id: true,
+      rating: true,
+      comment: true,
+      attendeeName: true,
+      isHighlighted: true,
+      createdAt: true,
+    },
+  });
+
+  const avg = reviews.length > 0
+    ? reviews.reduce((sum, r) => sum + r.rating, 0) / reviews.length
+    : 0;
+
+  return NextResponse.json({ reviews, averageRating: Math.round(avg * 10) / 10, count: reviews.length });
+}
+
+// POST - submit a review
+export async function POST(
+  req: NextRequest,
+  { params }: { params: Promise<{ slug: string; id: string }> }
+) {
+  const { slug, id: sessionId } = await params;
+  const { userId } = await auth();
+
+  const event = await prisma.event.findUnique({ where: { slug } });
+  if (!event) return NextResponse.json({ error: "Event not found" }, { status: 404 });
+
+  // Verify session exists and belongs to this event
+  const session = await prisma.session.findFirst({
+    where: { id: sessionId, eventId: event.id },
+  });
+  if (!session) return NextResponse.json({ error: "Session not found" }, { status: 404 });
+
+  const body = await req.json();
+  const { rating, comment, attendeeName } = body;
+
+  if (!rating || rating < 1 || rating > 5) {
+    return NextResponse.json({ error: "Rating must be 1-5" }, { status: 400 });
+  }
+
+  // Prevent duplicate reviews from same user
+  if (userId) {
+    const existing = await prisma.sessionReview.findFirst({
+      where: { sessionId, clerkUserId: userId },
+    });
+    if (existing) {
+      return NextResponse.json({ error: "You have already reviewed this session" }, { status: 409 });
+    }
+  }
+
+  const review = await prisma.sessionReview.create({
+    data: {
+      sessionId,
+      clerkUserId: userId || null,
+      attendeeName: attendeeName || "Anonymous",
+      rating: Math.round(rating),
+      comment: comment?.slice(0, 1000) || null,
+    },
+  });
+
+  return NextResponse.json(review, { status: 201 });
+}

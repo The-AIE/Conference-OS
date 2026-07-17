@@ -1,13 +1,45 @@
 'use client';
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
 
 import { useState, useEffect } from 'react';
 import { format, isBefore, isAfter } from 'date-fns';
-import { WebinarProvider, VirtualSessionStatus } from '@prisma/client';
+import {
+  WebinarProvider,
+  VirtualSessionStatus,
+  type Session,
+  type VirtualSession,
+  type Track,
+  type Room,
+  type Event,
+} from '@prisma/client';
 import { PlayCircle, Share2, Check, AlertCircle } from 'lucide-react';
 import { registerForVirtualSession, getVirtualSessionStatus } from './actions';
 
+// page.tsx serializes Date fields to ISO strings before passing this
+// session across the client boundary.
+type SerializedVirtualSession = Omit<VirtualSession, 'createdAt' | 'updatedAt'> & {
+  createdAt: string;
+  updatedAt: string;
+};
+
+type SessionWithVirtual = Omit<Session, 'startTime' | 'endTime' | 'createdAt'> & {
+  startTime: string;
+  endTime: string;
+  createdAt: string;
+  event: Pick<Event, 'id' | 'slug' | 'name' | 'eventFormat'>;
+  // page.tsx calls notFound() before rendering this component when
+  // virtualSession is missing, so it's always present here.
+  virtualSession: SerializedVirtualSession;
+  track: Track | null;
+  room: Room | null;
+};
+
 interface VirtualSessionClientProps {
-  session: any;
+  session: SessionWithVirtual;
   eventSlug: string;
 }
 
@@ -41,7 +73,7 @@ export default function VirtualSessionClient({
       try {
         const result = await getVirtualSessionStatus(virtualSession.id);
         if (result.success && 'status' in result) {
-          setSessionStatus((result as any).status);
+          setSessionStatus(result.status ?? null);
         }
       } catch (err) {
         console.error('Error fetching session status:', err);
@@ -273,7 +305,7 @@ export default function VirtualSessionClient({
               </button>
 
               <p className="text-sm text-gray-600 text-center">
-                We'll send you a calendar invite with the join link before the session starts.
+                We&apos;ll send you a calendar invite with the join link before the session starts.
               </p>
             </form>
           )}
