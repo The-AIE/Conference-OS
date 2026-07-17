@@ -5,6 +5,7 @@ import { notFound } from 'next/navigation';
 import Link from 'next/link';
 import { format } from 'date-fns';
 import { tzDateTime } from '@/lib/format-time';
+import { getReadableTextColor } from '@/lib/theme';
 import { Calendar, MapPin, Users, Clock } from 'lucide-react';
 import { EventWrapper } from './event-wrapper';
 
@@ -275,9 +276,10 @@ export default async function EventPage({ params }: EventPageProps) {
                     <div className="text-right">
                       {session.track && (
                         <div
-                          className="inline-block px-3 py-1 rounded-full text-xs font-medium text-white mb-2"
+                          className="inline-block px-3 py-1 rounded-full text-xs font-medium mb-2"
                           style={{
                             backgroundColor: session.track.color || '#3b82f6',
+                            color: getReadableTextColor(session.track.color || '#3b82f6'),
                           }}
                         >
                           {session.track.name}

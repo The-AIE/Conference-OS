@@ -66,6 +66,29 @@ export function lighten(hex: string, factor = 0.35): string {
   return `#${ch(16)}${ch(8)}${ch(0)}`;
 }
 
+/** WCAG relative luminance of a #rrggbb color. */
+function relativeLuminance(hex: string): number {
+  const n = parseInt(hex.slice(1), 16);
+  const channels = [(n >> 16) & 0xff, (n >> 8) & 0xff, n & 0xff].map((v) => {
+    const c = v / 255;
+    return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+  });
+  return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+}
+
+/**
+ * Picks black or white — whichever gives sufficient WCAG contrast — as
+ * readable text on an arbitrary (e.g. organizer-set) background color.
+ * Falls back to white for invalid input so callers can pass unchecked data.
+ */
+export function getReadableTextColor(hex: string | null | undefined): '#000000' | '#ffffff' {
+  if (!isValidHex(hex)) return '#ffffff';
+  const bgLum = relativeLuminance(hex);
+  const contrastWithWhite = (1.05) / (bgLum + 0.05);
+  const contrastWithBlack = (bgLum + 0.05) / 0.05;
+  return contrastWithWhite >= contrastWithBlack ? '#ffffff' : '#000000';
+}
+
 interface ThemeFields {
   themePrimaryColor: string | null;
   themeAccentColor: string | null;
