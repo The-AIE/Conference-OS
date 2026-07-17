@@ -8,6 +8,6 @@ export default defineConfig({
     environment: 'node',
     // Spec suites are executable documentation: test.todo entries are the
     // contract agents must implement. CI fails on .only, never on .todo.
-    forbidOnly: true,
+    allowOnly: false,
   },
 });

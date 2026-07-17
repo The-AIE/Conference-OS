@@ -2,13 +2,22 @@ import { redirect } from "next/navigation";
 
 export type UserRole = "admin" | "speaker" | "sponsor" | "attendee" | "reviewer" | "promoter";
 
-const isClerkConfigured =
+/**
+ * Fail-closed gate (BACKLOG B-1 / S-1). If Clerk isn't configured with real
+ * keys, every gated call below redirects to the static /setup-required page
+ * instead of granting a synthetic admin session. Never widen this to "allow
+ * through" on misconfiguration.
+ */
+export const isClerkConfigured = Boolean(
   process.env.CLERK_SECRET_KEY &&
-  !process.env.CLERK_SECRET_KEY.includes("placeholder");
+    process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY &&
+    !process.env.CLERK_SECRET_KEY.includes("placeholder") &&
+    !process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY.includes("placeholder")
+);
 
 export async function requireAuth() {
   if (!isClerkConfigured) {
-    return "demo-user";
+    redirect("/setup-required");
   }
   const { auth } = await import("@clerk/nextjs/server");
   const { userId } = await auth();
@@ -20,7 +29,7 @@ export async function requireAuth() {
 
 export async function requireRole(role: UserRole) {
   if (!isClerkConfigured) {
-    return "demo-user";
+    redirect("/setup-required");
   }
   const { auth } = await import("@clerk/nextjs/server");
   const { userId, sessionClaims } = await auth();
@@ -39,16 +48,13 @@ export async function requireAdmin() {
   return requireRole("admin");
 }
 
+/**
+ * Returns null when unauthenticated OR when Clerk isn't configured — never a
+ * synthetic demo user. Callers must handle null explicitly.
+ */
 export async function getCurrentUser() {
   if (!isClerkConfigured) {
-    return {
-      id: "demo-user",
-      email: "demo@conference-os.dev",
-      firstName: "Demo",
-      lastName: "User",
-      imageUrl: "",
-      role: "admin",
-    };
+    return null;
   }
   const { currentUser } = await import("@clerk/nextjs/server");
   const user = await currentUser();

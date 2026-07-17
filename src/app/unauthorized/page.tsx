@@ -1,0 +1,23 @@
+// Static page for requireRole()'s wrong-role redirect (src/lib/auth.ts).
+// No Prisma, no shadcn/ui — must always render regardless of build state.
+export const metadata = {
+  title: "Unauthorized",
+  robots: { index: false, follow: false },
+};
+
+export default function UnauthorizedPage() {
+  return (
+    <main className="min-h-screen flex items-center justify-center bg-neutral-950 px-4 text-neutral-100">
+      <div className="max-w-md w-full text-center space-y-4">
+        <h1 className="text-2xl font-semibold">Unauthorized</h1>
+        <p className="text-neutral-400">
+          You&apos;re signed in, but your account doesn&apos;t have access to
+          this page.
+        </p>
+        <a href="/" className="text-sm underline text-neutral-400">
+          Go home
+        </a>
+      </div>
+    </main>
+  );
+}

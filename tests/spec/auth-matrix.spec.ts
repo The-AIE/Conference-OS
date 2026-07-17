@@ -5,11 +5,83 @@
  * handlers/services with mocked Clerk sessions. Every mutation must also
  * assert an AuditLog row. IDOR cases at the bottom are the Phase 9 sweep seed.
  */
-import { describe, test } from 'vitest';
+import { describe, test, expect, afterEach, vi } from 'vitest';
+import type { NextRequest as NextRequestType } from 'next/server';
+
+// Admin surface lives at /admin today; the /organizer rename is Queue 3
+// (BACKLOG F-2). This gate applies identically either way.
+const ADMIN_PATH = '/admin/events';
+const PUBLIC_PATH = '/';
+const SNAPSHOT_ENV = { ...process.env };
+
+function restoreEnv() {
+  for (const key of Object.keys(process.env)) {
+    if (!(key in SNAPSHOT_ENV)) delete process.env[key];
+  }
+  Object.assign(process.env, SNAPSHOT_ENV);
+}
+
+async function freshMiddleware() {
+  vi.resetModules();
+  const [{ default: middleware }, { NextRequest }] = await Promise.all([
+    import('../../src/middleware'),
+    import('next/server'),
+  ]);
+  return { middleware, NextRequest: NextRequest as typeof NextRequestType };
+}
+
+async function freshAuth() {
+  vi.resetModules();
+  return import('../../src/lib/auth');
+}
 
 describe('fail-closed authentication (BACKLOG B-1)', () => {
-  test.todo('missing Clerk keys → /organizer/* responds 503/redirect, NEVER demo-admin');
-  test.todo('placeholder Clerk keys → same fail-closed behavior');
+  afterEach(restoreEnv);
+
+  test('missing Clerk keys → /admin/* redirects to /setup-required, NEVER demo-admin', async () => {
+    delete process.env.CLERK_SECRET_KEY;
+    delete process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
+
+    const { middleware, NextRequest } = await freshMiddleware();
+
+    const adminRes = middleware(new NextRequest(new URL(`http://localhost${ADMIN_PATH}`)));
+    expect(adminRes.status).toBe(307);
+    expect(adminRes.headers.get('location')).toContain('/setup-required');
+
+    // Public marketing routes must still work — fail-closed blocks the
+    // gated surface, it isn't a global outage.
+    const publicRes = middleware(new NextRequest(new URL(`http://localhost${PUBLIC_PATH}`)));
+    expect(publicRes.status).toBe(200);
+    expect(publicRes.headers.get('location')).toBeNull();
+
+    const { requireAdmin, requireAuth, getCurrentUser, isClerkConfigured } = await freshAuth();
+    expect(isClerkConfigured).toBe(false);
+    await expect(getCurrentUser()).resolves.toBeNull();
+    await expect(requireAuth()).rejects.toMatchObject({
+      digest: expect.stringContaining('NEXT_REDIRECT;replace;/setup-required'),
+    });
+    await expect(requireAdmin()).rejects.toMatchObject({
+      digest: expect.stringContaining('NEXT_REDIRECT;replace;/setup-required'),
+    });
+  });
+
+  test('placeholder Clerk keys → same fail-closed behavior', async () => {
+    process.env.CLERK_SECRET_KEY = 'sk_test_placeholder';
+    process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY = 'pk_test_placeholder';
+
+    const { middleware, NextRequest } = await freshMiddleware();
+
+    const adminRes = middleware(new NextRequest(new URL(`http://localhost${ADMIN_PATH}`)));
+    expect(adminRes.status).toBe(307);
+    expect(adminRes.headers.get('location')).toContain('/setup-required');
+
+    const { requireAdmin, getCurrentUser, isClerkConfigured } = await freshAuth();
+    expect(isClerkConfigured).toBe(false);
+    await expect(getCurrentUser()).resolves.toBeNull();
+    await expect(requireAdmin()).rejects.toMatchObject({
+      digest: expect.stringContaining('NEXT_REDIRECT;replace;/setup-required'),
+    });
+  });
 });
 
 describe('role matrix on /organizer', () => {
