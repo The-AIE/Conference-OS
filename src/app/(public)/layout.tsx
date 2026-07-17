@@ -76,7 +76,7 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
               ))}
               <Link
                 href={`/${eventSlug}/register`}
-                className="ml-2 rounded-full bg-nebula-500 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-nebula-600"
+                className="ml-2 rounded-full bg-nebula-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-nebula-700"
               >
                 Register
               </Link>
