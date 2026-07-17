@@ -11,18 +11,19 @@ import { ConditionalUserButton } from '@/components/clerk-provider-wrapper';
 import { Menu, X, Rocket } from 'lucide-react';
 import { useParams } from 'next/navigation';
 import { AnalyticsTracker } from '@/components/analytics-tracker';
+import { SpaceBackground } from '@/components/space-background';
 
 interface PublicLayoutProps {
   children: ReactNode;
 }
 
 const navItems = (eventSlug: string) => [
-  { href: `/${eventSlug}`, label: 'Home' },
-  { href: `/${eventSlug}/schedule`, label: 'Schedule' },
-  { href: `/${eventSlug}/sessions`, label: 'Sessions' },
-  { href: `/${eventSlug}/cfp`, label: 'CFP' },
-  { href: `/${eventSlug}/scholarships`, label: 'Scholarships' },
-  { href: `/${eventSlug}/register`, label: 'Tickets' },
+  { href: `/events/${eventSlug}`, label: 'Home' },
+  { href: `/events/${eventSlug}/schedule`, label: 'Schedule' },
+  { href: `/events/${eventSlug}/sessions`, label: 'Sessions' },
+  { href: `/events/${eventSlug}/cfp`, label: 'CFP' },
+  { href: `/events/${eventSlug}/scholarships`, label: 'Scholarships' },
+  { href: `/events/${eventSlug}/register`, label: 'Tickets' },
 ];
 
 export default function PublicLayout({ children }: PublicLayoutProps) {
@@ -42,14 +43,14 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
   const items = navItems(eventSlug);
 
   return (
-    <div className="flex min-h-screen flex-col bg-white">
+    <div className="ata-theme flex min-h-screen flex-col bg-white">
       {/* Header */}
       <header className="sticky top-0 z-40 border-b border-white/10 bg-space-900/95 backdrop-blur">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
           <div className="flex h-16 items-center justify-between">
             {/* Logo/Title */}
             <Link
-              href={`/${eventSlug}`}
+              href={`/events/${eventSlug}`}
               className="flex items-center gap-2"
               aria-label={brand?.name || 'Conference'}
             >
@@ -84,8 +85,8 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
                 </Link>
               ))}
               <Link
-                href={`/${eventSlug}/register`}
-                className="ml-2 rounded-full bg-nebula-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-nebula-700"
+                href={`/events/${eventSlug}/register`}
+                className="ml-2 rounded-full bg-[#0055FF] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#0044CC]"
               >
                 Register
               </Link>
@@ -130,19 +131,21 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
       <AnalyticsTracker />
       <main className="flex-1">{children}</main>
 
-      {/* Footer */}
-      <footer className="border-t border-white/10 bg-space-900">
-        <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+      {/* Footer — subtle star field for continuity with the hero, matching
+          allthingsai.org's FooterSection treatment. */}
+      <footer className="relative overflow-hidden border-t border-white/10 bg-space-900">
+        <SpaceBackground starCount={25} shootingStarCount={0} showConstellations={false} seed={512} />
+        <div className="relative z-10 mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
           <div className="flex flex-col items-center gap-3 text-center text-sm text-gray-400">
             {eventSlug && (
               <div className="flex flex-wrap justify-center gap-x-6 gap-y-2">
-                <Link href={`/${eventSlug}/policies/terms-of-service`} className="hover:text-white">
+                <Link href={`/events/${eventSlug}/policies/terms-of-service`} className="hover:text-white">
                   Terms of Service
                 </Link>
-                <Link href={`/${eventSlug}/policies/privacy-policy`} className="hover:text-white">
+                <Link href={`/events/${eventSlug}/policies/privacy-policy`} className="hover:text-white">
                   Privacy Policy
                 </Link>
-                <Link href={`/${eventSlug}/policies`} className="hover:text-white">
+                <Link href={`/events/${eventSlug}/policies`} className="hover:text-white">
                   All Policies
                 </Link>
               </div>

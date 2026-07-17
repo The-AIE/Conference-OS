@@ -54,7 +54,7 @@ export async function GET(request: NextRequest) {
     // Already paid/confirmed? Send straight to the confirmation page.
     if (registration.status === 'CONFIRMED') {
       return NextResponse.redirect(
-        `${appUrl}/${eventSlug}/confirmation?registrationId=${registration.id}`
+        `${appUrl}/events/${eventSlug}/confirmation?registrationId=${registration.id}`
       );
     }
 
@@ -95,8 +95,8 @@ export async function GET(request: NextRequest) {
         registrationId: registration.id,
         eventId: registration.eventId,
       },
-      success_url: `${appUrl}/${eventSlug}/confirmation?registrationId=${registration.id}`,
-      cancel_url: `${appUrl}/${eventSlug}/register?error=${encodeURIComponent('Checkout was cancelled. Your spot is held — try again when ready.')}`,
+      success_url: `${appUrl}/events/${eventSlug}/confirmation?registrationId=${registration.id}`,
+      cancel_url: `${appUrl}/events/${eventSlug}/register?error=${encodeURIComponent('Checkout was cancelled. Your spot is held — try again when ready.')}`,
     });
 
     if (!session.url) {

@@ -40,19 +40,19 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const eventPages: MetadataRoute.Sitemap = events.flatMap((event) => {
     const pages: MetadataRoute.Sitemap = [
       {
-        url: `${baseUrl}/${event.slug}`,
+        url: `${baseUrl}/events/${event.slug}`,
         lastModified: event.updatedAt,
         changeFrequency: "weekly",
         priority: 0.8,
       },
       {
-        url: `${baseUrl}/${event.slug}/schedule`,
+        url: `${baseUrl}/events/${event.slug}/schedule`,
         lastModified: event.updatedAt,
         changeFrequency: "daily",
         priority: 0.7,
       },
       {
-        url: `${baseUrl}/${event.slug}/speakers`,
+        url: `${baseUrl}/events/${event.slug}/speakers`,
         lastModified: event.updatedAt,
         changeFrequency: "weekly",
         priority: 0.7,
@@ -61,7 +61,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 
     if (event.ticketSaleOpen) {
       pages.push({
-        url: `${baseUrl}/${event.slug}/tickets`,
+        url: `${baseUrl}/events/${event.slug}/tickets`,
         lastModified: event.updatedAt,
         changeFrequency: "daily",
         priority: 0.8,
@@ -70,7 +70,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 
     if (event.cfpOpen) {
       pages.push({
-        url: `${baseUrl}/${event.slug}/cfp`,
+        url: `${baseUrl}/events/${event.slug}/cfp`,
         lastModified: event.updatedAt,
         changeFrequency: "weekly",
         priority: 0.6,
@@ -79,7 +79,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 
     if (event.scholarshipOpen) {
       pages.push({
-        url: `${baseUrl}/${event.slug}/scholarships`,
+        url: `${baseUrl}/events/${event.slug}/scholarships`,
         lastModified: event.updatedAt,
         changeFrequency: "weekly",
         priority: 0.5,

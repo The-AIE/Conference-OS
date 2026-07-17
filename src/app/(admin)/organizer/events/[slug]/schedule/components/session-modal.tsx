@@ -57,6 +57,8 @@ export default function SessionModal({
     title: '',
     description: '',
     speakerName: '',
+    speakerTitle: '',
+    speakerCompany: '',
     speakerBio: '',
     speakerPhoto: '',
     speakerXHandle: '',
@@ -79,6 +81,8 @@ export default function SessionModal({
         title: session.title,
         description: session.description || '',
         speakerName: session.speakerName || '',
+        speakerTitle: session.speakerTitle || '',
+        speakerCompany: session.speakerCompany || '',
         speakerBio: session.speakerBio || '',
         speakerPhoto: session.speakerPhoto || '',
         speakerXHandle: session.speakerXHandle || '',
@@ -98,6 +102,8 @@ export default function SessionModal({
         title: '',
         description: '',
         speakerName: '',
+        speakerTitle: '',
+        speakerCompany: '',
         speakerBio: '',
         speakerPhoto: '',
         speakerXHandle: '',
@@ -135,6 +141,8 @@ export default function SessionModal({
         title: formData.title,
         description: formData.description || null,
         speakerName: formData.speakerName || null,
+        speakerTitle: formData.speakerTitle || null,
+        speakerCompany: formData.speakerCompany || null,
         speakerBio: formData.speakerBio || null,
         speakerPhoto: formData.speakerPhoto || null,
         speakerXHandle: formData.speakerXHandle || null,
@@ -238,6 +246,34 @@ export default function SessionModal({
                   onChange={handleChange}
                   className="w-full rounded-lg bg-gray-700 border border-gray-600 px-4 py-2 text-white placeholder-gray-400 focus:border-blue-500 focus:outline-none"
                   placeholder="https://example.com/photo.jpg"
+                />
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-gray-300 mb-2">
+                  Speaker Title
+                </label>
+                <input
+                  type="text"
+                  name="speakerTitle"
+                  value={formData.speakerTitle}
+                  onChange={handleChange}
+                  className="w-full rounded-lg bg-gray-700 border border-gray-600 px-4 py-2 text-white placeholder-gray-400 focus:border-blue-500 focus:outline-none"
+                  placeholder="e.g. VP of Engineering"
+                />
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-gray-300 mb-2">
+                  Speaker Company
+                </label>
+                <input
+                  type="text"
+                  name="speakerCompany"
+                  value={formData.speakerCompany}
+                  onChange={handleChange}
+                  className="w-full rounded-lg bg-gray-700 border border-gray-600 px-4 py-2 text-white placeholder-gray-400 focus:border-blue-500 focus:outline-none"
+                  placeholder="e.g. Anthropic"
                 />
               </div>
             </div>

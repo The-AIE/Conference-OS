@@ -1,0 +1,34 @@
+[
+  {
+    "name": "All Things Open AI 2025",
+    "slug": "all-things-open-ai-2025",
+    "description": "The inaugural AllThingsOpen.ai conference — the direct predecessor to All Things AI, spun off from All Things Open. ~1,600 attendees across two days of AI-focused keynotes, workshops, and sessions.",
+    "startDate": "2025-03-17T09:00:00-04:00",
+    "endDate": "2025-03-18T18:00:00-04:00",
+    "websiteUrl": "https://2025.allthingsai.org/",
+    "venue": {
+      "name": "Carolina Theatre",
+      "address": "309 W Morgan St",
+      "city": "Durham",
+      "state": "NC",
+      "zip": "27701"
+    },
+    "source": "https://2025.allthingsai.org/about (fetched 2026-07-17)"
+  },
+  {
+    "name": "AI Forward: An AI Event for Executives",
+    "slug": "ai-forward-charlotte-2025",
+    "description": "A half-day executive briefing on moving AI from pilots to enterprise-scale production, hosted by the All Things AI Charlotte chapter. Featured an AIOS-for-Executives workshop with Mark Hinkle and an AI-for-DevOps workshop with John Willis.",
+    "startDate": "2025-10-27T07:00:00-04:00",
+    "endDate": "2025-10-27T09:00:00-04:00",
+    "websiteUrl": "https://www.meetup.com/all-things-ai-live-charlotte-chapter/events/311227041/",
+    "venue": {
+      "name": "UNC Charlotte City Center",
+      "address": "320 E 9th St",
+      "city": "Charlotte",
+      "state": "NC",
+      "zip": "28202"
+    },
+    "source": "meetup.com event listing (fetched 2026-07-17)"
+  }
+]

@@ -7,7 +7,7 @@
 
 import { useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { updateScholarshipStatus, bulkUpdateStatus } from '@/app/(public)/[eventSlug]/scholarships/actions';
+import { updateScholarshipStatus, bulkUpdateStatus } from '@/app/(public)/events/[eventSlug]/scholarships/actions';
 
 interface ScholarshipApplication {
   id: string;

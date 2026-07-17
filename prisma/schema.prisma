@@ -455,6 +455,8 @@ model Session {
   title            String
   description      String?
   speakerName      String?
+  speakerTitle     String?
+  speakerCompany   String?
   speakerBio       String?
   speakerPhoto     String?
   speakerXHandle   String?
@@ -738,6 +740,20 @@ enum ActorType {
   API_KEY
   AGENT
   SYSTEM
+}
+
+// ─── PLATFORM MARKETING SITE ────────────────────────────────
+
+/// Newsletter/updates sign-ups captured from the platform homepage's
+/// "stay in the loop" form. Independent of any single Event — this is a
+/// platform-level list, not per-conference. Forwarding to a real ESP
+/// (Beehiiv/Kit/Mailchimp — see src/lib/esp) can be layered on later;
+/// for now this is the durable source of truth.
+model NewsletterSubscriber {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  source    String   @default("homepage")
+  createdAt DateTime @default(now())
 }
 
 // ─── AGENT-NATIVE / EVENTING (schema-delta §G) ─────────────

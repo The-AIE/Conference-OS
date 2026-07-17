@@ -155,7 +155,7 @@ export function SpeakerCard({
           </div>
 
           <Link
-            href={`/${eventSlug}/schedule#session-${sessionId}`}
+            href={`/events/${eventSlug}/schedule#session-${sessionId}`}
             className="inline-flex items-center justify-center rounded-lg bg-primary text-primary-foreground text-xs font-medium h-7 px-3 hover:bg-primary/90 transition-colors"
             onClick={(e) => e.stopPropagation()}
           >

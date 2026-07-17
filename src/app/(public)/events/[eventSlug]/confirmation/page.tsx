@@ -1,0 +1,266 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+export const dynamic = 'force-dynamic';
+
+import { prisma } from '@/lib/db';
+import { notFound } from 'next/navigation';
+import Link from 'next/link';
+import { format } from 'date-fns';
+import { CheckCircle, Calendar, MapPin, Ticket, Mail } from 'lucide-react';
+
+interface ConfirmationPageProps {
+  params: Promise<{
+    eventSlug: string;
+  }>;
+  searchParams: Promise<{
+    registrationId?: string;
+  }>;
+}
+
+export default async function ConfirmationPage({
+  params,
+  searchParams,
+}: ConfirmationPageProps) {
+  const { eventSlug } = await params;
+  const { registrationId } = await searchParams;
+
+  if (!registrationId) {
+    notFound();
+  }
+
+  const registration = await prisma.registration.findUnique({
+    where: { id: registrationId },
+    include: {
+      event: {
+        include: {
+          venue: true,
+        },
+      },
+      ticketType: true,
+      discountCode: true,
+    },
+  });
+
+  if (!registration || registration.event.slug !== eventSlug) {
+    notFound();
+  }
+
+  if (registration.status === 'PENDING') {
+    return (
+      <div className="mx-auto max-w-2xl px-4 py-20 text-center">
+        <div className="mx-auto mb-6 flex h-16 w-16 animate-pulse items-center justify-center rounded-full bg-nebula-100">
+          <Ticket className="h-8 w-8 text-nebula-600" />
+        </div>
+        <h1 className="mb-2 text-3xl font-bold text-gray-900">
+          Payment processing…
+        </h1>
+        <p className="mb-8 text-gray-600">
+          We&apos;re confirming your payment. This usually takes a few seconds —
+          refresh this page shortly. A confirmation email will follow once
+          payment clears.
+        </p>
+        <Link
+          href={`/events/${eventSlug}`}
+          className="inline-flex items-center gap-2 rounded-full bg-nebula-500 px-6 py-3 text-sm font-semibold text-white hover:bg-nebula-600"
+        >
+          Back to event
+        </Link>
+      </div>
+    );
+  }
+
+  if (registration.status !== 'CONFIRMED') {
+    notFound();
+  }
+
+  const ticketPrice = registration.ticketType.price;
+  let discountAmount = 0;
+
+  if (registration.discountCode) {
+    if (registration.discountCode.discountPercent) {
+      discountAmount = (ticketPrice * registration.discountCode.discountPercent) / 100;
+    } else if (registration.discountCode.discountAmount) {
+      discountAmount = registration.discountCode.discountAmount;
+    }
+  }
+
+  const finalPrice = Math.max(0, ticketPrice - discountAmount);
+  const eventStartDate = format(registration.event.startDate, 'MMMM d, yyyy');
+
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-nebula-50 to-rocket-50 flex items-center justify-center px-4 py-8">
+      <div className="w-full max-w-2xl">
+        {/* Confirmation Header */}
+        <div className="text-center mb-12">
+          <div className="flex justify-center mb-6">
+            <CheckCircle className="h-16 w-16 text-green-600" />
+          </div>
+          <h1 className="text-4xl font-bold text-gray-900 mb-2">
+            Registration Confirmed!
+          </h1>
+          <p className="text-lg text-gray-600">
+            Thank you for registering for {registration.event.name}
+          </p>
+        </div>
+
+        {/* Confirmation Details Card */}
+        <div className="bg-white rounded-lg shadow-lg p-8 mb-8">
+          {/* Attendee Information */}
+          <div className="mb-8 pb-8 border-b border-gray-200">
+            <h2 className="text-xl font-semibold text-gray-900 mb-6">
+              Attendee Information
+            </h2>
+            <div className="space-y-4">
+              <div className="flex items-center gap-3">
+                <span className="text-gray-600 font-medium w-24">Name:</span>
+                <span className="text-gray-900">
+                  {registration.firstName} {registration.lastName}
+                </span>
+              </div>
+              <div className="flex items-center gap-3">
+                <Mail className="h-5 w-5 text-gray-400 flex-shrink-0 w-6" />
+                <div className="flex-1">
+                  <span className="text-gray-600 font-medium block text-sm mb-1">
+                    Email
+                  </span>
+                  <span className="text-gray-900">{registration.email}</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Event Information */}
+          <div className="mb-8 pb-8 border-b border-gray-200">
+            <h2 className="text-xl font-semibold text-gray-900 mb-6">
+              Event Details
+            </h2>
+            <div className="space-y-4">
+              <div className="flex items-start gap-3">
+                <Ticket className="h-5 w-5 text-nebula-600 flex-shrink-0 mt-1" />
+                <div>
+                  <p className="text-sm font-medium text-gray-600">Event</p>
+                  <p className="text-gray-900 font-medium">
+                    {registration.event.name}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-start gap-3">
+                <Calendar className="h-5 w-5 text-nebula-600 flex-shrink-0 mt-1" />
+                <div>
+                  <p className="text-sm font-medium text-gray-600">Date</p>
+                  <p className="text-gray-900">{eventStartDate}</p>
+                </div>
+              </div>
+
+              {registration.event.venue && (
+                <div className="flex items-start gap-3">
+                  <MapPin className="h-5 w-5 text-nebula-600 flex-shrink-0 mt-1" />
+                  <div>
+                    <p className="text-sm font-medium text-gray-600">Location</p>
+                    <p className="text-gray-900">
+                      {registration.event.venue.name}
+                    </p>
+                    <p className="text-sm text-gray-600">
+                      {registration.event.venue.city}, {registration.event.venue.state}
+                    </p>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Ticket Information */}
+          <div className="mb-8 pb-8 border-b border-gray-200">
+            <h2 className="text-xl font-semibold text-gray-900 mb-6">
+              Ticket Details
+            </h2>
+            <div className="bg-gray-50 rounded-lg p-6">
+              <div className="flex items-center justify-between mb-4">
+                <span className="text-gray-700 font-medium">
+                  {registration.ticketType.name}
+                </span>
+                <span className="text-lg font-semibold text-gray-900">
+                  ${(ticketPrice / 100).toFixed(2)}
+                </span>
+              </div>
+
+              {registration.discountCode && (
+                <>
+                  <div className="flex items-center justify-between mb-4 text-green-600">
+                    <span>
+                      Discount ({registration.discountCode.code})
+                      {registration.discountCode.discountPercent && (
+                        <span> - {registration.discountCode.discountPercent}% off</span>
+                      )}
+                      {registration.discountCode.discountAmount && (
+                        <span>
+                          {' '}
+                          - ${(registration.discountCode.discountAmount / 100).toFixed(2)} off
+                        </span>
+                      )}
+                    </span>
+                    <span>-${(discountAmount / 100).toFixed(2)}</span>
+                  </div>
+                  <div className="border-t border-gray-200 pt-4" />
+                </>
+              )}
+
+              <div className="flex items-center justify-between">
+                <span className="text-lg font-semibold text-gray-900">Total</span>
+                <span className="text-2xl font-bold text-green-600">
+                  ${(finalPrice / 100).toFixed(2)}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Confirmation Number */}
+          <div>
+            <h2 className="text-xl font-semibold text-gray-900 mb-6">
+              Confirmation Details
+            </h2>
+            <div className="bg-nebula-50 rounded-lg p-6 border border-nebula-200">
+              <div className="flex items-center justify-between">
+                <span className="text-gray-600 font-medium">Confirmation ID:</span>
+                <span className="font-mono text-sm font-semibold text-nebula-600 break-all">
+                  {registration.id}
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Action Buttons */}
+        <div className="flex flex-col sm:flex-row gap-4 justify-center">
+          <Link
+            href={`/events/${eventSlug}`}
+            className="inline-flex items-center justify-center rounded-lg border-2 border-gray-300 px-8 py-3 font-semibold text-gray-700 hover:bg-gray-50 transition-colors"
+          >
+            Back to Event
+          </Link>
+          <Link
+            href={`/events/${eventSlug}/schedule`}
+            className="inline-flex items-center justify-center rounded-lg bg-nebula-500 px-8 py-3 font-semibold text-white hover:bg-nebula-600 transition-colors"
+          >
+            View Schedule
+          </Link>
+        </div>
+
+        {/* Help Text */}
+        <div className="mt-12 text-center">
+          <p className="text-gray-600">
+            A confirmation email has been sent to{' '}
+            <span className="font-medium text-gray-900">{registration.email}</span>
+          </p>
+          <p className="text-sm text-gray-500 mt-2">
+            Please check your email for your ticket details and event information.
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}

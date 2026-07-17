@@ -7,7 +7,7 @@
 
 import { useMemo, useState } from 'react';
 import { ChevronDown, Filter, Download, Mail } from 'lucide-react';
-import { updateCfpSubmissionStatus } from '@/app/(public)/[eventSlug]/cfp/actions';
+import { updateCfpSubmissionStatus } from '@/app/(public)/events/[eventSlug]/cfp/actions';
 import Link from 'next/link';
 
 interface CfpSubmissionWithScores {

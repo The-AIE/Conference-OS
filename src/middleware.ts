@@ -23,14 +23,15 @@ const PUBLIC_ROUTE_PATTERNS = [
   "/api/v1/(.*)",
   "/api/docs",
   "/reports/(.*)",
-  "/:eventSlug",
-  "/:eventSlug/tickets",
-  "/:eventSlug/schedule",
-  "/:eventSlug/cfp",
-  "/:eventSlug/scholarships(.*)",
-  "/:eventSlug/policies/(.*)",
-  "/:eventSlug/watch(.*)",
-  "/:eventSlug/register",
+  "/events",
+  "/events/:eventSlug",
+  "/events/:eventSlug/tickets",
+  "/events/:eventSlug/schedule",
+  "/events/:eventSlug/cfp",
+  "/events/:eventSlug/scholarships(.*)",
+  "/events/:eventSlug/policies/(.*)",
+  "/events/:eventSlug/watch(.*)",
+  "/events/:eventSlug/register",
 ];
 
 // Check if Clerk is properly configured (not placeholder keys)

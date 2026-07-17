@@ -7,7 +7,7 @@
 
 import { useEffect, useState } from 'react';
 import { ChevronLeft, Save } from 'lucide-react';
-import { scoreCfpSubmission } from '@/app/(public)/[eventSlug]/cfp/actions';
+import { scoreCfpSubmission } from '@/app/(public)/events/[eventSlug]/cfp/actions';
 import Link from 'next/link';
 
 interface CfpSubmissionForReview {
