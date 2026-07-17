@@ -25,7 +25,12 @@ export default function SignInPage() {
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-muted/40">
-      <SignIn />
+      {/* fallbackRedirectUrl: after sign-in with no redirect_url in the
+          query string, land on the role-aware /dashboard router instead of
+          the app root. Kept as a component prop (not the
+          NEXT_PUBLIC_CLERK_SIGN_IN_FALLBACK_REDIRECT_URL env var) so the
+          behavior is visible in code and needs no Vercel env changes. */}
+      <SignIn fallbackRedirectUrl="/dashboard" />
     </div>
   );
 }

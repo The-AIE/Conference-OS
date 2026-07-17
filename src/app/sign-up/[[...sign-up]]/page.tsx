@@ -19,7 +19,8 @@ export default function SignUpPage() {
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-muted/40">
-      <SignUp />
+      {/* See sign-in: new accounts also land on the role-aware /dashboard. */}
+      <SignUp fallbackRedirectUrl="/dashboard" />
     </div>
   );
 }
