@@ -416,6 +416,7 @@ enum SpeakerCommType {
 
 enum CommChannel {
   EMAIL
+  SMS
 }
 
 enum CommStatus {
@@ -737,6 +738,30 @@ enum ActorType {
   API_KEY
   AGENT
   SYSTEM
+}
+
+// ─── AGENT-NATIVE / EVENTING (schema-delta §G) ─────────────
+
+model DomainEvent {
+  id           String    @id @default(cuid())
+  eventId      String?   // conference scope, nullable for global
+  name         String    // schedule.item_added, profile.updated, session.time_changed, sms.inbound_received...
+  payload      Json
+  actorType    ActorType
+  actorId      String?
+  dispatchedAt DateTime? // null = pending outbox pickup
+  createdAt    DateTime  @default(now())
+
+  @@index([dispatchedAt, createdAt])
+}
+
+model WebhookSubscription {
+  id         String   @id @default(cuid())
+  eventId    String
+  url        String
+  secret     String   // HMAC signing
+  eventNames String[]
+  isActive   Boolean  @default(true)
 }
 
 // ─── WEB ANALYTICS ────────────────────────────────────────
