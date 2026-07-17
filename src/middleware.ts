@@ -14,6 +14,8 @@ type ClerkMiddlewareFn = (req: NextRequest) => Response | Promise<Response>;
 const PUBLIC_ROUTE_PATTERNS = [
   "/",
   "/setup-required",
+  "/robots.txt",
+  "/sitemap.xml",
   "/sign-in(.*)",
   "/sign-up(.*)",
   "/api/webhooks/(.*)",

@@ -17,16 +17,26 @@ export const dynamic = 'force-dynamic';
 
 import { prisma } from '@/lib/db';
 import Link from 'next/link';
+import nextDynamic from 'next/dynamic';
 import { format } from 'date-fns';
 import { Calendar, MapPin, Users, ArrowRight, Lightbulb, Handshake, GraduationCap, Zap, Globe, ArrowUpRight } from 'lucide-react';
 import { SpaceHeroBg } from '@/components/space-hero-bg';
 import { SpaceBackground } from '@/components/space-background';
 import { HomeNav } from '@/components/home-nav';
 import { CountdownTimer } from '@/components/countdown-timer';
-import { EventSummaryChart } from '@/components/event-summary-chart';
 import { CompanyMarquee } from '@/components/company-marquee';
 import { NewsletterSignupForm } from '@/components/newsletter-signup-form';
 import { PastSpeakers, type PastSpeaker } from '@/components/past-speakers';
+
+// Code-split: recharts is the single heaviest dependency on this page and
+// the chart it renders is well below the fold, so it doesn't need to be in
+// the initial JS the browser parses/executes before the hero (LCP element)
+// paints. Still SSR'd (no ssr:false) so the content stays in the initial
+// HTML for crawlers — only the client hydration bundle is deferred.
+const EventSummaryChart = nextDynamic(
+  () => import('@/components/event-summary-chart').then((m) => m.EventSummaryChart),
+  { loading: () => <div className="h-[360px] animate-pulse rounded-2xl border border-white/10 bg-white/[0.03]" /> }
+);
 
 // ─── Real, ported copy (github.com/mrhinkle/allthingsai-org) ──────────
 const reasons = [
@@ -164,7 +174,7 @@ export default async function Home() {
           newsletter form as the primary CTA, real social-proof line. */}
       <header id="subscribe" className="relative min-h-[85vh] flex items-center justify-center overflow-hidden" style={{ backgroundColor: '#0B1426' }}>
         <HomeNav />
-        <SpaceHeroBg seed={42} starCount={110} shootingStarCount={3} />
+        <SpaceHeroBg seed={42} starCount={45} shootingStarCount={2} />
 
         <div className="relative z-10 max-w-4xl mx-auto px-4 sm:px-6 text-center pt-24 sm:pt-28 pb-16 sm:pb-20">
           <div className="inline-flex flex-wrap items-center justify-center gap-3 px-5 py-2.5 mb-8 border border-white/10 rounded-full bg-white/5 backdrop-blur-sm">
@@ -207,7 +217,7 @@ export default async function Home() {
           <div className="mx-auto max-w-7xl px-6 py-4 text-center text-sm font-semibold sm:px-8 sm:text-base">
             Want to see the talks from {latestEventWithSessions.name}?{' '}
             <Link href={`/events/${latestEventWithSessions.slug}/sessions`} className="underline decoration-white/70 underline-offset-4 transition hover:text-white/90">
-              Click here
+              See the {latestEventWithSessions.name} session recap
             </Link>{' '}
             for slides and recordings as they become available.
           </div>
@@ -218,7 +228,7 @@ export default async function Home() {
       {nextEvent && (
         <section className="relative overflow-hidden" style={{ backgroundColor: '#0B1426' }}>
           <div className="absolute inset-0 bg-gradient-to-br from-[#001a4d]/70 via-[#002266]/50 to-[#0044CC]/60" />
-          <SpaceBackground starCount={50} shootingStarCount={2} showConstellations={true} seed={137} />
+          <SpaceBackground starCount={25} shootingStarCount={1} showConstellations={true} seed={137} />
           <div className="absolute inset-0 bg-gradient-to-r from-[#0B1426]/40 via-transparent to-[#0B1426]/40" />
 
           <div className="relative z-10 mx-auto max-w-6xl px-4 py-16 sm:px-6 sm:py-20 lg:px-8">
@@ -250,7 +260,7 @@ export default async function Home() {
                   1,600 attended in 2025. 3,400 showed up in 2026 and we sold out. We&rsquo;re going to be bursting at the seams — in the best possible way.
                 </p>
                 <Link href={`/events/${nextEvent.slug}`} className="inline-flex items-center gap-2 text-sm font-medium text-[#66AAFF] hover:text-white">
-                  Learn more <ArrowRight className="h-4 w-4" />
+                  More about {nextEvent.name} <ArrowRight className="h-4 w-4" />
                 </Link>
               </div>
               <div className="flex flex-col items-center lg:items-end">
@@ -471,7 +481,7 @@ export default async function Home() {
 
         {/* Stay in the loop — second newsletter CTA, real copy */}
         <section className="relative overflow-hidden py-20 sm:py-28" style={{ backgroundColor: '#0B1426' }}>
-          <SpaceHeroBg seed={256} starCount={50} shootingStarCount={2} imageOpacity={0.4} />
+          <SpaceHeroBg seed={256} starCount={20} shootingStarCount={1} imageOpacity={0.4} />
           <div className="relative z-10 mx-auto max-w-3xl px-4 sm:px-6 lg:px-8 text-center">
             <span className="text-xs uppercase tracking-widest text-white/55">Your Weekly Edge in the AI Race</span>
             <h2 className="mt-3 mb-4 text-3xl font-bold text-white sm:text-4xl">
@@ -490,7 +500,7 @@ export default async function Home() {
 
       {/* Footer — real allthingsai.org structure and links */}
       <footer className="relative overflow-hidden border-t border-white/10 bg-space-900">
-        <SpaceBackground starCount={30} shootingStarCount={0} showConstellations={false} seed={512} />
+        <SpaceBackground starCount={15} shootingStarCount={0} showConstellations={false} seed={512} />
 
         <div className="relative z-10 border-b border-white/8">
           <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6 lg:px-8">
