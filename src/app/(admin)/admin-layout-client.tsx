@@ -22,9 +22,9 @@ interface AdminLayoutProps {
 }
 
 const navItems = [
-  { href: '/admin/events', label: 'Events', icon: Calendar },
-  { href: '/admin/venues', label: 'Venues', icon: MapPin },
-  { href: '/admin/api-docs', label: 'API Docs', icon: BookOpen },
+  { href: '/organizer/events', label: 'Events', icon: Calendar },
+  { href: '/organizer/venues', label: 'Venues', icon: MapPin },
+  { href: '/organizer/api-docs', label: 'API Docs', icon: BookOpen },
 ];
 
 export default function AdminLayout({ children }: AdminLayoutProps) {

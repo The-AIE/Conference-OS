@@ -30,10 +30,21 @@ test('org home renders with hero and no severe a11y violations', async ({ page }
 });
 
 test('organizer console requires authentication', async ({ page }) => {
-  const resp = await page.goto('/admin');
-  // No /organizer alias/redirect exists yet — this covers the real admin route.
+  const resp = await page.goto('/organizer');
   expect([200, 307, 308, 401, 404]).toContain(resp?.status() ?? 0);
-  await expect(page).not.toHaveURL(/\/admin$/); // must have redirected to sign-in (fail-closed)
+  await expect(page).not.toHaveURL(/\/organizer$/); // must have redirected to sign-in (fail-closed)
+});
+
+test('old /admin links redirect to /organizer', async ({ page }) => {
+  // Renamed 2026-07-17 (BACKLOG F-2) — old bookmarked/indexed /admin URLs
+  // must keep working, not 404. Unauthenticated in this CI run, so
+  // middleware's fail-closed gate intercepts before next.config's
+  // redirect ever runs (middleware is outermost in the pipeline) and
+  // sends this to /setup-required or sign-in -- either way it must NOT
+  // 404 and must NOT land on the old /admin path.
+  const resp = await page.goto('/admin');
+  expect([200, 307, 308, 401]).toContain(resp?.status() ?? 0);
+  await expect(page).not.toHaveURL(/\/admin$/);
 });
 
 test('2026 archive renders sessions', async ({ page }) => {

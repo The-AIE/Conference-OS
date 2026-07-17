@@ -55,7 +55,7 @@ export default async function Home() {
             </p>
             <div className="mt-8 flex flex-wrap items-center justify-center gap-4">
               <Link
-                href="/admin/events"
+                href="/organizer/events"
                 className="inline-flex items-center gap-2 rounded-full bg-nebula-600 px-6 py-3 text-sm font-semibold text-white shadow-lg transition-colors hover:bg-nebula-700"
               >
                 <Settings className="h-4 w-4" />
@@ -145,7 +145,7 @@ export default async function Home() {
               Create your first event from the admin dashboard.
             </p>
             <Link
-              href="/admin/events/new"
+              href="/organizer/events/new"
               className="inline-flex items-center gap-2 rounded-full bg-nebula-600 px-6 py-3 text-sm font-semibold text-white transition-colors hover:bg-nebula-700"
             >
               Create Event

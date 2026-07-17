@@ -57,22 +57,22 @@ export default async function DocsPage() {
         <Card>
           <CardContent className="pt-6">
             <ol className="space-y-5 text-sm">
-              <Step n={1} title="Create a Venue" href="/admin/venues">
+              <Step n={1} title="Create a Venue" href="/organizer/venues">
                 Add your conference venue with address and rooms. Each room gets a name, capacity, and type (Main Stage, Breakout, Workshop, etc.).
               </Step>
-              <Step n={2} title="Create an Event" href="/admin/events/new">
+              <Step n={2} title="Create an Event" href="/organizer/events/new">
                 Set the event name, dates, format (In-Person / Virtual / Hybrid), and assign a venue.
               </Step>
-              <Step n={3} title="Configure Tickets" href={firstSlug ? `/admin/events/${firstSlug}/settings` : undefined}>
+              <Step n={3} title="Configure Tickets" href={firstSlug ? `/organizer/events/${firstSlug}/settings` : undefined}>
                 In Event Settings → Tickets tab, create ticket types (General, VIP, Student, etc.) with pricing and quantities. Add discount codes if needed.
               </Step>
-              <Step n={4} title="Open Call for Papers" href={firstSlug ? `/admin/events/${firstSlug}/cfp` : undefined}>
+              <Step n={4} title="Open Call for Papers" href={firstSlug ? `/organizer/events/${firstSlug}/cfp` : undefined}>
                 Enable CFP in Event Settings so speakers can submit proposals. Set open/close dates.
               </Step>
-              <Step n={5} title="Add Sponsors" href={firstSlug ? `/admin/events/${firstSlug}/sponsors` : undefined}>
+              <Step n={5} title="Add Sponsors" href={firstSlug ? `/organizer/events/${firstSlug}/sponsors` : undefined}>
                 Create sponsor tiers (Platinum, Gold, Silver, Bronze) and add sponsors with logos and booth assignments.
               </Step>
-              <Step n={6} title="Publish" href={firstSlug ? `/admin/events/${firstSlug}/settings` : undefined}>
+              <Step n={6} title="Publish" href={firstSlug ? `/organizer/events/${firstSlug}/settings` : undefined}>
                 Set event status to &quot;Coming Soon&quot; (staging with email capture) or &quot;Published&quot; (fully live).
               </Step>
             </ol>
@@ -94,7 +94,7 @@ export default async function DocsPage() {
               <WorkflowStep
                 step="1. Open CFP"
                 desc="Enable Call for Papers in Event Settings. Set open/close dates and configure which talk formats you accept (Keynote, Session, Lightning, Workshop, Panel)."
-                link={firstSlug ? `/admin/events/${firstSlug}/settings` : undefined}
+                link={firstSlug ? `/organizer/events/${firstSlug}/settings` : undefined}
                 linkLabel="Event Settings"
               />
               <WorkflowArrow />
@@ -108,35 +108,35 @@ export default async function DocsPage() {
               <WorkflowStep
                 step="3. Review & Score"
                 desc="Reviewers score submissions on relevance, clarity, speaker credibility, and overall quality. Each reviewer gives 1-5 stars per criteria."
-                link={firstSlug ? `/admin/events/${firstSlug}/cfp/review` : undefined}
+                link={firstSlug ? `/organizer/events/${firstSlug}/cfp/review` : undefined}
                 linkLabel="CFP Review"
               />
               <WorkflowArrow />
               <WorkflowStep
                 step="4. Accept / Decline"
                 desc="Change submission status: Accepted, Declined, or Waitlisted. Accepted speakers appear in the CFP management list."
-                link={firstSlug ? `/admin/events/${firstSlug}/cfp` : undefined}
+                link={firstSlug ? `/organizer/events/${firstSlug}/cfp` : undefined}
                 linkLabel="CFP Management"
               />
               <WorkflowArrow />
               <WorkflowStep
                 step="5. Build Schedule"
                 desc="Create sessions and assign accepted speakers to time slots and rooms. Set session type, track, and duration."
-                link={firstSlug ? `/admin/events/${firstSlug}/schedule` : undefined}
+                link={firstSlug ? `/organizer/events/${firstSlug}/schedule` : undefined}
                 linkLabel="Schedule Builder"
               />
               <WorkflowArrow />
               <WorkflowStep
                 step="6. Send Speaker Comms"
                 desc="Use the 16 pre-built email templates to communicate with speakers: confirmation, logistics, reminders, and thank-yous."
-                link={firstSlug ? `/admin/events/${firstSlug}/comms` : undefined}
+                link={firstSlug ? `/organizer/events/${firstSlug}/comms` : undefined}
                 linkLabel="Communications"
               />
               <WorkflowArrow />
               <WorkflowStep
                 step="7. Deadline Reminders"
                 desc="The tickler system automatically sends reminders at 7, 3, and 1 day before deadlines (slides, bio, travel info, AV needs)."
-                link={firstSlug ? `/admin/events/${firstSlug}/settings` : undefined}
+                link={firstSlug ? `/organizer/events/${firstSlug}/settings` : undefined}
                 linkLabel="Deadline Settings"
               />
             </div>
@@ -158,14 +158,14 @@ export default async function DocsPage() {
               <WorkflowStep
                 step="1. Create Ticket Types"
                 desc="In Event Settings → Tickets tab, add tiers like General Admission ($299), VIP ($599), Student ($99). Set quantity limits and sale windows."
-                link={firstSlug ? `/admin/events/${firstSlug}/settings` : undefined}
+                link={firstSlug ? `/organizer/events/${firstSlug}/settings` : undefined}
                 linkLabel="Ticket Settings"
               />
               <WorkflowArrow />
               <WorkflowStep
                 step="2. Add Discount Codes"
                 desc="Create percentage or fixed-amount codes (e.g., EARLY20 for 20% off). Set usage limits and expiration dates."
-                link={firstSlug ? `/admin/events/${firstSlug}/settings` : undefined}
+                link={firstSlug ? `/organizer/events/${firstSlug}/settings` : undefined}
                 linkLabel="Discount Codes"
               />
               <WorkflowArrow />
@@ -179,7 +179,7 @@ export default async function DocsPage() {
               <WorkflowStep
                 step="4. Manage Registrations"
                 desc="View all registrations with search, filter by status/ticket type, and export to CSV. Each registration gets a unique QR code."
-                link={firstSlug ? `/admin/events/${firstSlug}/registrations` : undefined}
+                link={firstSlug ? `/organizer/events/${firstSlug}/registrations` : undefined}
                 linkLabel="Registrations"
               />
               <WorkflowArrow />
@@ -193,7 +193,7 @@ export default async function DocsPage() {
               <WorkflowStep
                 step="6. Refunds"
                 desc="Process full or partial refunds directly from the registrations page. Refunds go through Stripe — no credit cards are stored."
-                link={firstSlug ? `/admin/events/${firstSlug}/registrations` : undefined}
+                link={firstSlug ? `/organizer/events/${firstSlug}/registrations` : undefined}
                 linkLabel="Refund Interface"
               />
             </div>
@@ -210,30 +210,30 @@ export default async function DocsPage() {
           <CardContent className="pt-6">
             <div className="space-y-6 text-sm">
               <NavSection title="Global Pages">
-                <NavLink href="/admin/events" label="Events" desc="List, create, and manage all events" />
-                <NavLink href="/admin/venues" label="Venues" desc="Manage venues and rooms" />
-                <NavLink href="/admin/api-docs" label="API Docs" desc="Interactive Swagger API documentation" />
-                <NavLink href="/admin/auth-settings" label="Auth / SSO" desc="SAML, OAuth provider configuration" />
-                <NavLink href="/admin/backups" label="Backups" desc="Export config, push to GitHub" />
-                <NavLink href="/admin/docs" label="Documentation" desc="This page" />
+                <NavLink href="/organizer/events" label="Events" desc="List, create, and manage all events" />
+                <NavLink href="/organizer/venues" label="Venues" desc="Manage venues and rooms" />
+                <NavLink href="/organizer/api-docs" label="API Docs" desc="Interactive Swagger API documentation" />
+                <NavLink href="/organizer/auth-settings" label="Auth / SSO" desc="SAML, OAuth provider configuration" />
+                <NavLink href="/organizer/backups" label="Backups" desc="Export config, push to GitHub" />
+                <NavLink href="/organizer/docs" label="Documentation" desc="This page" />
               </NavSection>
 
               <NavSection title={`Per-Event Pages${firstSlug ? ` (${events[0]?.name})` : ""}`}>
-                <NavLink href={firstSlug ? `/admin/events/${firstSlug}/settings` : "#"} label="Settings" desc="Event details, tickets, tracks, policies, API keys, SSO, MCP" />
-                <NavLink href={firstSlug ? `/admin/events/${firstSlug}/registrations` : "#"} label="Registrations" desc="Attendee list, search, export, refunds" />
-                <NavLink href={firstSlug ? `/admin/events/${firstSlug}/scholarships` : "#"} label="Scholarships" desc="Review and approve scholarship applications" />
-                <NavLink href={firstSlug ? `/admin/events/${firstSlug}/cfp` : "#"} label="CFP" desc="Manage call for paper submissions" />
-                <NavLink href={firstSlug ? `/admin/events/${firstSlug}/cfp/review` : "#"} label="CFP Review" desc="Score and rank submissions" />
-                <NavLink href={firstSlug ? `/admin/events/${firstSlug}/schedule` : "#"} label="Schedule" desc="Build multi-track schedule with room assignments" />
-                <NavLink href={firstSlug ? `/admin/events/${firstSlug}/sponsors` : "#"} label="Sponsors" desc="Manage sponsor tiers, logos, booths, assets" />
-                <NavLink href={firstSlug ? `/admin/events/${firstSlug}/comms` : "#"} label="Comms" desc="Speaker email templates and scheduled messages" />
-                <NavLink href={firstSlug ? `/admin/events/${firstSlug}/reports` : "#"} label="Reports" desc="Generate shareable analytics reports" />
-                <NavLink href={firstSlug ? `/admin/events/${firstSlug}/theme` : "#"} label="Theme" desc="Visual theme editor with live preview" />
-                <NavLink href={firstSlug ? `/admin/events/${firstSlug}/esp` : "#"} label="ESP" desc="Email service provider sync (Beehiiv, Kit, etc.)" />
-                <NavLink href={firstSlug ? `/admin/events/${firstSlug}/virtual` : "#"} label="Virtual" desc="Webinar provider setup and virtual sessions" />
-                <NavLink href={firstSlug ? `/admin/events/${firstSlug}/reviews` : "#"} label="Reviews" desc="Moderate post-event session reviews" />
-                <NavLink href={firstSlug ? `/admin/events/${firstSlug}/support` : "#"} label="Support" desc="AI chatbot configuration and chat logs" />
-                <NavLink href={firstSlug ? `/admin/events/${firstSlug}/volunteers` : "#"} label="Volunteers" desc="Volunteer applications and shift assignments" />
+                <NavLink href={firstSlug ? `/organizer/events/${firstSlug}/settings` : "#"} label="Settings" desc="Event details, tickets, tracks, policies, API keys, SSO, MCP" />
+                <NavLink href={firstSlug ? `/organizer/events/${firstSlug}/registrations` : "#"} label="Registrations" desc="Attendee list, search, export, refunds" />
+                <NavLink href={firstSlug ? `/organizer/events/${firstSlug}/scholarships` : "#"} label="Scholarships" desc="Review and approve scholarship applications" />
+                <NavLink href={firstSlug ? `/organizer/events/${firstSlug}/cfp` : "#"} label="CFP" desc="Manage call for paper submissions" />
+                <NavLink href={firstSlug ? `/organizer/events/${firstSlug}/cfp/review` : "#"} label="CFP Review" desc="Score and rank submissions" />
+                <NavLink href={firstSlug ? `/organizer/events/${firstSlug}/schedule` : "#"} label="Schedule" desc="Build multi-track schedule with room assignments" />
+                <NavLink href={firstSlug ? `/organizer/events/${firstSlug}/sponsors` : "#"} label="Sponsors" desc="Manage sponsor tiers, logos, booths, assets" />
+                <NavLink href={firstSlug ? `/organizer/events/${firstSlug}/comms` : "#"} label="Comms" desc="Speaker email templates and scheduled messages" />
+                <NavLink href={firstSlug ? `/organizer/events/${firstSlug}/reports` : "#"} label="Reports" desc="Generate shareable analytics reports" />
+                <NavLink href={firstSlug ? `/organizer/events/${firstSlug}/theme` : "#"} label="Theme" desc="Visual theme editor with live preview" />
+                <NavLink href={firstSlug ? `/organizer/events/${firstSlug}/esp` : "#"} label="ESP" desc="Email service provider sync (Beehiiv, Kit, etc.)" />
+                <NavLink href={firstSlug ? `/organizer/events/${firstSlug}/virtual` : "#"} label="Virtual" desc="Webinar provider setup and virtual sessions" />
+                <NavLink href={firstSlug ? `/organizer/events/${firstSlug}/reviews` : "#"} label="Reviews" desc="Moderate post-event session reviews" />
+                <NavLink href={firstSlug ? `/organizer/events/${firstSlug}/support` : "#"} label="Support" desc="AI chatbot configuration and chat logs" />
+                <NavLink href={firstSlug ? `/organizer/events/${firstSlug}/volunteers` : "#"} label="Volunteers" desc="Volunteer applications and shift assignments" />
               </NavSection>
 
               <NavSection title="Public Pages">
@@ -271,11 +271,11 @@ export default async function DocsPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y">
-                  <tr><td className="py-2.5"><Badge>admin</Badge></td><td className="py-2.5 text-muted-foreground">Full admin dashboard, all settings</td><td className="py-2.5"><code className="text-xs text-muted-foreground">/admin/*</code></td></tr>
+                  <tr><td className="py-2.5"><Badge>admin</Badge></td><td className="py-2.5 text-muted-foreground">Full admin dashboard, all settings</td><td className="py-2.5"><code className="text-xs text-muted-foreground">/organizer/*</code></td></tr>
                   <tr><td className="py-2.5"><Badge variant="secondary">speaker</Badge></td><td className="py-2.5 text-muted-foreground">View sessions, update bio, upload slides</td><td className="py-2.5"><code className="text-xs text-muted-foreground">/speaker/*</code></td></tr>
                   <tr><td className="py-2.5"><Badge variant="secondary">sponsor</Badge></td><td className="py-2.5 text-muted-foreground">Upload assets, view leads, manage booth</td><td className="py-2.5"><code className="text-xs text-muted-foreground">/sponsor/*</code></td></tr>
                   <tr><td className="py-2.5"><Badge variant="outline">attendee</Badge></td><td className="py-2.5 text-muted-foreground">Default role — register, view schedule, network</td><td className="py-2.5 text-muted-foreground">Public pages</td></tr>
-                  <tr><td className="py-2.5"><Badge variant="outline">reviewer</Badge></td><td className="py-2.5 text-muted-foreground">Blind CFP review and scoring</td><td className="py-2.5"><code className="text-xs text-muted-foreground">/admin/events/*/cfp/review</code></td></tr>
+                  <tr><td className="py-2.5"><Badge variant="outline">reviewer</Badge></td><td className="py-2.5 text-muted-foreground">Blind CFP review and scoring</td><td className="py-2.5"><code className="text-xs text-muted-foreground">/organizer/events/*/cfp/review</code></td></tr>
                   <tr><td className="py-2.5"><Badge variant="outline">promoter</Badge></td><td className="py-2.5 text-muted-foreground">View event analytics reports</td><td className="py-2.5"><code className="text-xs text-muted-foreground">/reports/*</code></td></tr>
                 </tbody>
               </table>

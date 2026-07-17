@@ -27,7 +27,7 @@ export default function DangerZoneSection({ event }: DangerZoneSectionProps) {
     try {
       await deleteEvent(event.id);
       toast.success('Event deleted successfully');
-      router.push('/admin/events');
+      router.push('/organizer/events');
     } catch (error) {
       toast.error('Failed to delete event');
       console.error(error);

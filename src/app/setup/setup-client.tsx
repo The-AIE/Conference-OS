@@ -24,7 +24,7 @@ export default function SetupClient() {
   useEffect(() => {
     checkAdminExists().then((exists) => {
       if (exists) {
-        router.replace("/admin/events");
+        router.replace("/organizer/events");
         return;
       }
       setAdminExists(false);
@@ -93,7 +93,7 @@ export default function SetupClient() {
         setSuccess(true);
         // Give Clerk a moment to propagate metadata, then redirect
         setTimeout(() => {
-          router.push("/admin/events");
+          router.push("/organizer/events");
         }, 1500);
       } else {
         setError(result.error);

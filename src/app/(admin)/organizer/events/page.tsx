@@ -56,7 +56,7 @@ export default async function EventsPage() {
           <p className="mt-2 text-gray-400">Manage conference events</p>
         </div>
         <Link
-          href="/admin/events/new"
+          href="/organizer/events/new"
           className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 font-medium text-white hover:bg-blue-700 transition-colors"
         >
           <Plus className="h-5 w-5" />
@@ -97,7 +97,7 @@ export default async function EventsPage() {
                   </td>
                   <td className="px-6 py-4 text-sm">
                     <Link
-                      href={`/admin/events/${event.slug}/settings`}
+                      href={`/organizer/events/${event.slug}/settings`}
                       className="text-blue-400 hover:text-blue-300 transition-colors"
                     >
                       Settings

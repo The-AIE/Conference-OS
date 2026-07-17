@@ -95,8 +95,9 @@ export default function middleware(req: NextRequest) {
   }
 
   // Fail closed: Clerk isn't configured (or failed to init). Only the
-  // explicit public routes above are reachable; everything else — /admin,
-  // /api/admin, portals, etc. — is redirected. Never a passthrough.
+  // explicit public routes above are reachable; everything else —
+  // /organizer, /api/admin, portals, etc. — is redirected. Never a
+  // passthrough.
   if (isPublicRouteFallback(req.nextUrl.pathname)) {
     return NextResponse.next();
   }

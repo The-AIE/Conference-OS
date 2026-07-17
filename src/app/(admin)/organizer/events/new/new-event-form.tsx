@@ -66,7 +66,7 @@ export function NewEventForm({ venues }: { venues: Venue[] }) {
         });
         if (result.success) {
           toast.success("Event created successfully");
-          router.push(`/admin/events/${slug}/settings`);
+          router.push(`/organizer/events/${slug}/settings`);
         } else {
           toast.error(result.error || "Failed to create event");
         }
@@ -79,7 +79,7 @@ export function NewEventForm({ venues }: { venues: Venue[] }) {
   return (
     <div className="mx-auto max-w-2xl space-y-6">
       <div>
-        <Link href="/admin/events" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground transition-colors mb-2">
+        <Link href="/organizer/events" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground transition-colors mb-2">
           <ArrowLeft className="size-4" />
           Back to Events
         </Link>
@@ -213,7 +213,7 @@ export function NewEventForm({ venues }: { venues: Venue[] }) {
                 <Label>Venue</Label>
                 <p className="text-sm text-muted-foreground">
                   No venues created yet.{" "}
-                  <Link href="/admin/venues" className="text-primary underline">
+                  <Link href="/organizer/venues" className="text-primary underline">
                     Create a venue
                   </Link>{" "}
                   to assign one to this event.
@@ -225,7 +225,7 @@ export function NewEventForm({ venues }: { venues: Venue[] }) {
               <Button
                 type="button"
                 variant="outline"
-                onClick={() => router.push("/admin/events")}
+                onClick={() => router.push("/organizer/events")}
               >
                 Cancel
               </Button>

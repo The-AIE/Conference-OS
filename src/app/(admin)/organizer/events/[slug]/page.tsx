@@ -5,6 +5,11 @@
  */
 import { redirect } from "next/navigation";
 
-export default function AdminIndexPage() {
-  redirect("/admin/events");
+interface Props {
+  params: Promise<{ slug: string }>;
+}
+
+export default async function AdminEventIndexPage({ params }: Props) {
+  const { slug } = await params;
+  redirect(`/organizer/events/${slug}/analytics`);
 }

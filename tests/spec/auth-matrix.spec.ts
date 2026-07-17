@@ -13,9 +13,12 @@
 import { describe, test, expect, afterEach, vi } from 'vitest';
 import type { NextRequest as NextRequestType } from 'next/server';
 
-// Admin surface lives at /admin today; the /organizer rename is Queue 3
-// (BACKLOG F-2). This gate applies identically either way.
-const ADMIN_PATH = '/admin/events';
+// Admin surface renamed /admin -> /organizer 2026-07-17 (BACKLOG F-2, this
+// gate applies identically either way; old /admin/* URLs 308 to
+// /organizer/* via next.config.ts redirects() for already-authenticated
+// users -- unauthenticated hits are caught here, before that redirect
+// ever runs, since middleware is outermost in the request pipeline).
+const ADMIN_PATH = '/organizer/events';
 const PUBLIC_PATH = '/';
 const SNAPSHOT_ENV = { ...process.env };
 

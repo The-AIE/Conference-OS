@@ -67,7 +67,7 @@ export async function createSession(
   });
 
   if (event) {
-    revalidatePath(`/admin/events/${event.slug}/schedule`);
+    revalidatePath(`/organizer/events/${event.slug}/schedule`);
   }
 
   return session;
@@ -122,7 +122,7 @@ export async function updateSession(
   });
 
   if (event) {
-    revalidatePath(`/admin/events/${event.slug}/schedule`);
+    revalidatePath(`/organizer/events/${event.slug}/schedule`);
   }
 
   return session;
@@ -149,7 +149,7 @@ export async function deleteSession(sessionId: string) {
     });
 
     if (event) {
-      revalidatePath(`/admin/events/${event.slug}/schedule`);
+      revalidatePath(`/organizer/events/${event.slug}/schedule`);
     }
   }
 
@@ -185,7 +185,7 @@ export async function togglePublishSession(sessionId: string) {
   });
 
   if (event) {
-    revalidatePath(`/admin/events/${event.slug}/schedule`);
+    revalidatePath(`/organizer/events/${event.slug}/schedule`);
   }
 
   return updated;
@@ -226,7 +226,7 @@ export async function bulkPublishSessions(sessionIds: string[]) {
     });
 
     if (event) {
-      revalidatePath(`/admin/events/${event.slug}/schedule`);
+      revalidatePath(`/organizer/events/${event.slug}/schedule`);
     }
   }
 
@@ -271,7 +271,7 @@ export async function createTrack(
   });
 
   if (event) {
-    revalidatePath(`/admin/events/${event.slug}/schedule`);
+    revalidatePath(`/organizer/events/${event.slug}/schedule`);
   }
 
   return track;
@@ -309,7 +309,7 @@ export async function updateTrack(
   });
 
   if (event) {
-    revalidatePath(`/admin/events/${event.slug}/schedule`);
+    revalidatePath(`/organizer/events/${event.slug}/schedule`);
   }
 
   return track;
@@ -349,7 +349,7 @@ export async function deleteTrack(trackId: string) {
   });
 
   if (event) {
-    revalidatePath(`/admin/events/${event.slug}/schedule`);
+    revalidatePath(`/organizer/events/${event.slug}/schedule`);
   }
 
   return deleted;

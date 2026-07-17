@@ -174,7 +174,7 @@ export default function CfpManagementClient({
             Export
           </button>
           <Link
-            href={`/admin/events/${slug}/cfp/review`}
+            href={`/organizer/events/${slug}/cfp/review`}
             className="inline-flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition-colors"
           >
             Review Queue
