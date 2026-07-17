@@ -1,0 +1,162 @@
+#!/usr/bin/env tsx
+/**
+ * Conference OS — Install Bootstrap / Doctor
+ * ============================================
+ * Validates a fresh install (local or production) and tells you exactly what
+ * is missing and how to fix it. Safe to run anywhere: read-only except for an
+ * optional `SELECT 1` against the database.
+ *
+ *   npm run bootstrap             # validate current environment
+ *   npm run bootstrap -- --prod   # validate against production requirements
+ *
+ * Exit codes: 0 = ready, 1 = required items missing.
+ * Setup order and per-service instructions: docs/runbooks/production-setup.md
+ */
+
+import { execSync } from 'child_process';
+
+type Level = 'required' | 'required-prod' | 'feature';
+interface Check {
+  key: string;
+  level: Level;
+  feature?: string;
+  hint: string;
+  validate?: (v: string) => string | null; // return error string or null
+}
+
+const PLACEHOLDER = /placeholder|changeme|xxx|your[-_]/i;
+
+const CHECKS: Check[] = [
+  { key: 'DATABASE_URL', level: 'required', hint: 'Neon pooled connection string. Dev and prod MUST be separate branches/databases.',
+    validate: v => v.startsWith('postgres') ? null : 'not a postgres:// URL' },
+  { key: 'NEXT_PUBLIC_APP_URL', level: 'required', hint: 'Canonical deployment URL, no trailing slash.',
+    validate: v => v.startsWith('http') && !v.endsWith('/') ? null : 'must start with http(s) and have no trailing slash' },
+  { key: 'NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY', level: 'required-prod', hint: 'Clerk dashboard → API Keys. Without real keys the app runs in demo mode where EVERYONE IS ADMIN.',
+    validate: v => v.startsWith('pk_') ? null : 'should start with pk_' },
+  { key: 'CLERK_SECRET_KEY', level: 'required-prod', hint: 'Clerk dashboard → API Keys.',
+    validate: v => v.startsWith('sk_') ? null : 'should start with sk_' },
+  { key: 'STRIPE_SECRET_KEY', level: 'required-prod', hint: 'Stripe dashboard → Developers → API keys. Use sk_live_ in production.',
+    validate: v => v.startsWith('sk_') ? null : 'should start with sk_' },
+  { key: 'STRIPE_WEBHOOK_SECRET', level: 'required-prod', hint: 'Create webhook endpoint for /api/webhooks/stripe, copy signing secret (whsec_...).',
+    validate: v => v.startsWith('whsec_') ? null : 'should start with whsec_' },
+  { key: 'RESEND_API_KEY', level: 'required-prod', hint: 'resend.com → API Keys; verify sending domain first.',
+    validate: v => v.startsWith('re_') ? null : 'should start with re_' },
+  { key: 'CRON_SECRET', level: 'required-prod', hint: 'openssl rand -hex 32 — protects cron endpoints.',
+    validate: v => v.length >= 32 ? null : 'use at least 32 chars' },
+  { key: 'SECRETS_ENCRYPTION_KEY', level: 'required-prod', hint: 'openssl rand -base64 32 — encrypts per-tenant integration secrets in DB.' },
+  { key: 'INNGEST_EVENT_KEY', level: 'feature', feature: 'Reminders/scheduled jobs', hint: 'app.inngest.com → keys.' },
+  { key: 'INNGEST_SIGNING_KEY', level: 'feature', feature: 'Reminders/scheduled jobs', hint: 'app.inngest.com → keys.' },
+  { key: 'TWILIO_ACCOUNT_SID', level: 'feature', feature: 'SMS suite', hint: 'console.twilio.com. Remember A2P 10DLC registration for US delivery.' },
+  { key: 'TWILIO_AUTH_TOKEN', level: 'feature', feature: 'SMS suite', hint: 'console.twilio.com.' },
+  { key: 'TWILIO_PHONE_NUMBER', level: 'feature', feature: 'SMS suite', hint: 'E.164 format, e.g. +19195551234.',
+    validate: v => /^\+\d{8,15}$/.test(v) ? null : 'must be E.164 (+12345678900)' },
+  { key: 'ANTHROPIC_API_KEY', level: 'feature', feature: 'AI support chatbot', hint: 'console.anthropic.com.' },
+  { key: 'UPLOADTHING_TOKEN', level: 'feature', feature: 'Uploads (maps/photos/assets)', hint: 'uploadthing.com dashboard.' },
+  { key: 'NEXT_PUBLIC_UMAMI_SCRIPT_URL', level: 'feature', feature: 'Umami analytics', hint: 'Your Umami instance script URL.' },
+  { key: 'NEXT_PUBLIC_POSTHOG_KEY', level: 'feature', feature: 'PostHog product analytics', hint: 'PostHog project API key (phc_...).' },
+  { key: 'NEXT_PUBLIC_UMAMI_WEBSITE_ID', level: 'feature', feature: 'Umami analytics', hint: 'Website ID from Umami.' },
+  { key: 'BEEHIIV_API_KEY', level: 'feature', feature: 'ESP: Beehiiv', hint: 'developers.beehiiv.com.' },
+  { key: 'MONDAY_API_TOKEN', level: 'feature', feature: 'Monday.com tickets/CRM', hint: 'monday.com admin → API.' },
+  { key: 'HUBSPOT_ACCESS_TOKEN', level: 'feature', feature: 'Lead sync: HubSpot', hint: 'HubSpot private app token with crm.objects.contacts write.' },
+];
+
+const appEnv = process.env.NEXT_PUBLIC_APP_ENV ?? (process.env.VERCEL_ENV === 'production' ? 'production' : 'development');
+const isProd = process.argv.includes('--prod') || appEnv === 'production';
+const isStaging = process.argv.includes('--staging') || appEnv === 'staging';
+const pad = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + '…' : s.padEnd(n));
+
+let missingRequired = 0;
+const rows: string[] = [];
+const featureGaps = new Map<string, string[]>();
+
+for (const c of CHECKS) {
+  const raw = process.env[c.key];
+  const treatRequired = c.level === 'required' || (c.level === 'required-prod' && isProd);
+  let status: string;
+  let note = '';
+
+  if (!raw || raw.trim() === '') {
+    status = treatRequired ? '✗ MISSING' : c.level === 'feature' ? '○ unset' : '△ unset (ok outside prod)';
+    if (treatRequired) missingRequired++;
+    if (c.level === 'feature' && c.feature) {
+      featureGaps.set(c.feature, [...(featureGaps.get(c.feature) ?? []), c.key]);
+    }
+    note = c.hint;
+  } else if (PLACEHOLDER.test(raw)) {
+    status = treatRequired ? '✗ PLACEHOLDER' : '△ placeholder';
+    if (treatRequired) missingRequired++;
+    note = 'Contains a placeholder value. ' + c.hint;
+  } else {
+    const err = c.validate?.(raw) ?? null;
+    if (err) {
+      status = treatRequired ? '✗ INVALID' : '△ check';
+      if (treatRequired) missingRequired++;
+      note = err;
+    } else {
+      status = '✓';
+    }
+  }
+  rows.push(`${pad(status, 15)} ${pad(c.key, 36)} ${note}`);
+}
+
+console.log(`\nConference OS bootstrap doctor — mode: ${isProd ? 'PRODUCTION' : isStaging ? 'STAGING' : 'development'}\n`);
+console.log(pad('STATUS', 15) + ' ' + pad('VARIABLE', 36) + ' NOTE');
+console.log('─'.repeat(110));
+rows.forEach(r => console.log(r));
+
+// ── Database connectivity + migration status ────────────────────────────────
+(async () => {
+  if (process.env.DATABASE_URL?.startsWith('postgres')) {
+    try {
+      const { PrismaClient } = await import('@prisma/client');
+      const prisma = new PrismaClient();
+      await prisma.$queryRaw`SELECT 1`;
+      console.log('\n✓ Database reachable');
+      const events = await prisma.event.count().catch(() => null);
+      if (events === null) {
+        console.log('△ Schema not applied — run: npx prisma migrate deploy   (or `npx prisma db push` pre-baseline)');
+      } else {
+        console.log(`✓ Schema present (${events} event${events === 1 ? '' : 's'})`);
+        if (events === 0) console.log('○ Empty database — seed sample data with: npm run seed   (DEV ONLY — the seeder wipes all data)');
+      }
+      await prisma.$disconnect();
+    } catch (e) {
+      console.log(`\n✗ Database unreachable: ${(e as Error).message.split('\n')[0]}`);
+      missingRequired++;
+    }
+    try {
+      const out = execSync('npx prisma migrate status', { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 30_000 });
+      const line = out.split('\n').find(l => l.includes('migration') || l.includes('up to date'));
+      if (line) console.log(`○ ${line.trim()}`);
+    } catch { /* no migrations dir yet — baseline pending (BACKLOG S-3) */ }
+  }
+
+  // ── Safety warnings ─────────────────────────────────────────────────────
+  console.log('\nWarnings:');
+  if (isStaging) {
+    if (process.env.STRIPE_SECRET_KEY?.startsWith('sk_live')) console.log('⚠ STAGING is using a LIVE Stripe key — use sk_test_ on staging.');
+    if (process.env.DATABASE_URL === process.env.PRODUCTION_DATABASE_URL || process.env.DATABASE_URL?.includes('production'))
+      console.log('⚠ STAGING appears to point at the production database. Staging must use its own Neon branch.');
+  }
+  if (isProd && process.env.STRIPE_SECRET_KEY?.startsWith('sk_test')) console.log('⚠ PRODUCTION is using a TEST Stripe key.');
+  if (!isProd && process.env.DATABASE_URL?.includes('prod')) {
+    console.log('⚠ DATABASE_URL looks like production while running in dev mode. NEVER run `npm run seed` against production — it deletes everything.');
+  }
+  const clerkOk = process.env.CLERK_SECRET_KEY && !PLACEHOLDER.test(process.env.CLERK_SECRET_KEY);
+  if (!clerkOk) {
+    console.log('⚠ Clerk not configured → app runs in DEMO MODE: all admin pages are open to everyone. Do not expose this deployment publicly.');
+  }
+  if (process.env.TWILIO_ACCOUNT_SID && isProd) {
+    console.log('○ Twilio set — confirm A2P 10DLC brand & campaign are APPROVED, or US SMS will not deliver reliably.');
+  }
+
+  if (featureGaps.size) {
+    console.log('\nFeatures currently disabled (set their variables to enable):');
+    for (const [feature, keys] of featureGaps) console.log(`  · ${feature}: ${keys.join(', ')}`);
+  }
+
+  console.log('\n' + (missingRequired
+    ? `✗ NOT READY — ${missingRequired} required item(s) missing. See docs/runbooks/production-setup.md`
+    : '✓ READY — all required configuration present.'));
+  process.exit(missingRequired ? 1 : 0);
+})();

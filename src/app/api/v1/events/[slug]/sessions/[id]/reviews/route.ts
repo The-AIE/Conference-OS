@@ -1,0 +1,80 @@
+import { NextRequest, NextResponse } from "next/server";
+import { prisma } from "@/lib/db";
+import { auth } from "@clerk/nextjs/server";
+
+// GET - list approved reviews for a session
+export async function GET(
+  req: NextRequest,
+  { params }: { params: { slug: string; id: string } }
+) {
+  const { slug, id: sessionId } = params;
+
+  const event = await prisma.event.findUnique({ where: { slug } });
+  if (!event) return NextResponse.json({ error: "Event not found" }, { status: 404 });
+
+  const reviews = await prisma.sessionReview.findMany({
+    where: { sessionId, isApproved: true },
+    orderBy: { createdAt: "desc" },
+    select: {
+      id: true,
+      rating: true,
+      comment: true,
+      reviewerName: true,
+      isHighlight: true,
+      createdAt: true,
+    },
+  });
+
+  const avg = reviews.length > 0
+    ? reviews.reduce((sum, r) => sum + r.rating, 0) / reviews.length
+    : 0;
+
+  return NextResponse.json({ reviews, averageRating: Math.round(avg * 10) / 10, count: reviews.length });
+}
+
+// POST - submit a review
+export async function POST(
+  req: NextRequest,
+  { params }: { params: { slug: string; id: string } }
+) {
+  const { slug, id: sessionId } = params;
+  const { userId } = await auth();
+
+  const event = await prisma.event.findUnique({ where: { slug } });
+  if (!event) return NextResponse.json({ error: "Event not found" }, { status: 404 });
+
+  // Verify session exists and belongs to this event
+  const session = await prisma.session.findFirst({
+    where: { id: sessionId, eventId: event.id },
+  });
+  if (!session) return NextResponse.json({ error: "Session not found" }, { status: 404 });
+
+  const body = await req.json();
+  const { rating, comment, reviewerName } = body;
+
+  if (!rating || rating < 1 || rating > 5) {
+    return NextResponse.json({ error: "Rating must be 1-5" }, { status: 400 });
+  }
+
+  // Prevent duplicate reviews from same user
+  if (userId) {
+    const existing = await prisma.sessionReview.findFirst({
+      where: { sessionId, clerkUserId: userId },
+    });
+    if (existing) {
+      return NextResponse.json({ error: "You have already reviewed this session" }, { status: 409 });
+    }
+  }
+
+  const review = await prisma.sessionReview.create({
+    data: {
+      sessionId,
+      clerkUserId: userId || null,
+      reviewerName: reviewerName || "Anonymous",
+      rating: Math.round(rating),
+      comment: comment?.slice(0, 1000) || null,
+    },
+  });
+
+  return NextResponse.json(review, { status: 201 });
+}

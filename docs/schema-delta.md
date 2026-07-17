@@ -1,0 +1,639 @@
+# Schema Delta — SMS Engagement Suite + Agent-Native Foundations
+
+Against `prisma/schema.prisma` @ 2026-07-17 (42 models/enums, no migrations dir). Names follow existing conventions: cuid ids, `createdAt`, event-scoped with `onDelete: Cascade`.
+
+## A. Fix phantom models referenced by existing (untracked) code
+
+These are already imported by code in the working tree and must exist for the build to go green:
+
+1. **SessionReview** — `sessionId`, `rating Int (1–5)`, `comment?`, `attendeeName?`, `status ReviewStatus (PENDING|APPROVED|REJECTED)`, `isHighlighted`, `source ReviewSource (WEB|SMS)`. Doubles as the Phase 5 ratings table — one model for web widget + SMS ratings. Add `registrationId?` and `smsMessageId?` for provenance.
+2. **AuditLog** — `actorType (HUMAN|API_KEY|AGENT|SYSTEM)`, `actorId`, `action`, `entityType`, `entityId`, `diff Json?`, `ip?`, `createdAt`. Append-only (no update/delete paths).
+3. **SpeakerDeadline** — `eventId`, `cfpSubmissionId`, `kind`, `dueDate`, `completed`, `remindersSent Int`. Referenced by `api/comms/ticklers`.
+4. **EventTheme** (park or build) — only if we keep the theme editor; otherwise delete those pages for now.
+5. `Event.githubRepo/githubToken` (park) — backups feature; recommend parking, and never storing a GitHub token in plaintext DB column anyway.
+
+## B. SMS core
+
+```
+model SmsContact {
+  id               String   @id @default(cuid())
+  eventId          String   // event-scoped consent (TCPA: consent is per-program)
+  phone            String   // E.164
+  clerkUserId      String?
+  registrationId   String?  @unique
+  cfpSubmissionId  String?  @unique  // speakers
+  role             SmsRole  // ATTENDEE | SPEAKER | BOTH
+  optInStatus      SmsOptInStatus @default(PENDING) // PENDING|CONFIRMED|STOPPED
+  consentRequestedAt DateTime?
+  consentConfirmedAt DateTime?   // set when they reply YES
+  stoppedAt        DateTime?
+  awaitingContext  Json?    // router state machine: {kind, refId, expiresAt}
+  quietHoursOk    Boolean  @default(true)
+  @@unique([eventId, phone])
+}
+
+model SmsMessage {
+  id            String  @id @default(cuid())
+  eventId       String
+  contactId     String?
+  direction     SmsDirection // OUTBOUND | INBOUND
+  toPhone       String
+  fromPhone     String
+  body          String
+  kind          SmsKind // OPT_IN|BROADCAST|TALK_REMINDER|SPEAKER_REMINDER|RATE_TALK|RATE_CONFERENCE|REPLY|SYSTEM
+  status        CommStatus @default(PENDING) // reuse existing enum
+  twilioSid     String? @unique
+  errorCode     String?
+  segments      Int?
+  price         Decimal?
+  relatedId     String?  // sessionId / broadcastId etc.
+  createdAt     DateTime @default(now())
+  deliveredAt   DateTime?
+}
+
+model SmsBroadcast {
+  id          String @id @default(cuid())
+  eventId     String
+  audience    Json   // {type: all|attendees|speakers|by_talk, sessionId?}
+  body        String
+  status      BroadcastStatus // DRAFT|SENDING|SENT|CANCELLED
+  createdBy   String
+  sentCount   Int @default(0)
+  failedCount Int @default(0)
+  createdAt   DateTime @default(now())
+  sentAt      DateTime?
+}
+```
+
+`Registration` gains: `phone String?`. Consent lives on `SmsContact`, not Registration — one place to honor STOP.
+
+## C. Schedule & reminders
+
+```
+model ScheduleItem {   // attendee saves a talk
+  id             String @id @default(cuid())
+  registrationId String
+  sessionId      String
+  createdAt      DateTime @default(now())
+  @@unique([registrationId, sessionId])
+}
+
+model Reminder {       // one row per planned send; idempotency anchor
+  id          String @id @default(cuid())
+  eventId     String
+  contactId   String
+  sessionId   String?
+  kind        ReminderKind // TALK_T15|SPEAKER_T60|SPEAKER_T15|RATE_TALK_T10|RATE_CONFERENCE
+  scheduledAt DateTime
+  status      ReminderStatus // PLANNED|SENT|CANCELLED|SKIPPED
+  inngestRunId String?
+  @@unique([contactId, sessionId, kind]) // no double-sends by construction
+}
+```
+
+`Registration` gains `showTalksInDirectory Boolean @default(false)` (networking hook, opt-in).
+
+## D. Profiles & directory
+
+Attendee directory opt-in: `Registration.directoryOptIn Boolean @default(false)`, plus profile fields `bio?`, `photoUrl?`, `interests String[]?`. Speakers already have profile data on `CfpSubmission`/`Session`; speaker directory pages exist.
+
+## E. Conference rating & testimonials
+
+```
+model Testimonial {
+  id           String @id @default(cuid())
+  eventId      String
+  contactId    String?
+  registrationId String?
+  rating       Int?    // 1–5 conference rating
+  body         String?
+  attributionConsent Boolean @default(false)
+  attributedName     String?
+  status       ReviewStatus // reuse PENDING|APPROVED|REJECTED
+  source       ReviewSource // SMS|WEB
+  createdAt    DateTime @default(now())
+  moderatedBy  String?
+  moderatedAt  DateTime?
+}
+```
+
+## F. Venue maps
+
+```
+model VenueMap {
+  id        String @id @default(cuid())
+  venueId   String
+  title     String
+  floor     String?
+  fileUrl   String   // UploadThing; image/PDF only, magic-byte validated, re-encoded; NO SVG
+  mimeType  String
+  displayOrder Int @default(0)
+}
+```
+`Room` gains `venueMapId?` so schedule room names deep-link to the right map.
+
+## G. Agent-native / eventing
+
+```
+model DomainEvent {   // transactional outbox
+  id         String @id @default(cuid())
+  eventId    String?   // conference scope, nullable for global
+  name       String    // schedule.item_added, profile.updated, session.time_changed, sms.inbound_received...
+  payload    Json
+  actorType  ActorType // HUMAN|API_KEY|AGENT|SYSTEM
+  actorId    String?
+  dispatchedAt DateTime?   // null = pending outbox pickup
+  createdAt  DateTime @default(now())
+  @@index([dispatchedAt, createdAt])
+}
+
+model WebhookSubscription {  // phase 7+; lets external agents subscribe
+  id        String @id @default(cuid())
+  eventId   String
+  url       String
+  secret    String   // HMAC signing
+  eventNames String[]
+  isActive  Boolean @default(true)
+}
+```
+
+`CommChannel` enum gains `SMS` (SpeakerComm can then log SMS speaker comms alongside email).
+
+## H. Migration strategy
+
+No migrations dir exists → first change is a **baseline**: create a Neon dev branch, `prisma migrate dev --name baseline` capturing current schema, then apply deltas as reviewed migrations (A → B/C → D/E → F/G, matching build phases). Never `db push` against the production branch again.
+
+## I. Seeder additions (Phase 0)
+
+Extend `prisma/seed.ts`: ~200 faker attendees with mixed `SmsContact` states (pending/confirmed/stopped), saved schedules with deliberate overlaps (conflict badges), reminders in every status, ratings + comments across sources, testimonials in every moderation state, 2 venue maps, one in-flight broadcast. Idempotent: delete-by-event then recreate, single command.
+
+## J. Marketing site & featured content (added 2026-07-17)
+
+- `Event` gains hero fields: `heroHeadline?`, `heroSubhead?`, `heroImageUrl?`, `themeTokens Json?` (design-token JSON; default = "Launchpad" All Things AI theme: primary #307fe2, accent #ef8b39, dark space-motif hero)
+- `Session.isFeatured Boolean @default(false)` + `featuredOrder Int?` — drives homepage featured-speakers grid
+- `EventSponsor.isFeatured Boolean @default(false)` — pins to top of marquee
+
+## K. Speaker & sponsor profiles
+
+```
+model SpeakerProfile {          // one per human, reusable across events/years
+  id          String @id @default(cuid())
+  clerkUserId String? @unique
+  firstName   String
+  lastName    String
+  title       String?
+  company     String?
+  bio         String?
+  photoUrl    String?
+  linkedinUrl String?
+  xHandle     String?
+  websiteUrl  String?
+  cfpSubmissions CfpSubmission[]   // add speakerProfileId? to CfpSubmission
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+```
+
+`Sponsor` gains: `blurb String?` (card-length), `descriptionLong String?`, `tagline String?`. CFP acceptance auto-creates/links a SpeakerProfile; `Session` speaker fields become a denormalized cache of it.
+
+## L. Asset deadlines (generalizes phantom SpeakerDeadline)
+
+```
+model AssetDeadline {
+  id              String @id @default(cuid())
+  eventId         String
+  ownerType       DeadlineOwner   // SPEAKER | SPONSOR | PARTNER
+  cfpSubmissionId String?
+  eventSponsorId  String?
+  communityPartnerId String?
+  assetKind       AssetKind       // SLIDES|HEADSHOT|BIO|AV_NEEDS|TRAVEL|CONFIRMATION|LOGO|BLURB|BOOTH_GRAPHIC|ATTENDEE_LIST|CONTRACT|CUSTOM
+  label           String?
+  dueDate         DateTime
+  status          DeadlineStatus @default(PENDING) // PENDING|SUBMITTED|APPROVED|OVERDUE
+  submittedUrl    String?
+  submittedAt     DateTime?
+  approvedBy      String?
+  remindersSent   Int @default(0)
+  createdAt       DateTime @default(now())
+}
+```
+
+Reminders at 7/3/1 days via Inngest (email always; SMS when opted in). Replaces `api/comms/ticklers` cron. `SpeakerDeadline` is not created; the untracked ticklers route is rewritten against AssetDeadline.
+
+## M. Sponsor-attached attendees (roster)
+
+```
+model SponsorRosterEntry {
+  id             String @id @default(cuid())
+  eventSponsorId String
+  firstName      String   // required
+  lastName       String   // required
+  company        String   // required
+  title          String   // required
+  email          String   // required, validated
+  status         RosterStatus @default(INVITED) // INVITED|REMINDED|REGISTERED|DECLINED
+  registrationId String? @unique
+  claimToken     String @unique @default(cuid())
+  invitedAt      DateTime @default(now())
+  lastRemindedAt DateTime?
+  reminderCount  Int @default(0)
+  @@unique([eventSponsorId, email])
+}
+```
+
+Roster size capped by `SponsorTier.ticketsIncluded` (overflow requires admin approval or paid registration). Claim link pre-fills registration; completion links back and flips status. Auto-reminders +3d/+7d then stop; sponsor manual re-send rate-limited to 1/person/week.
+
+## N. Community partners + delegated profile editing
+
+```
+model CommunityPartner {
+  id          String @id @default(cuid())
+  eventId     String
+  name        String
+  logoUrl     String?
+  blurb       String?
+  description String?
+  websiteUrl  String?
+  linkedinUrl String?
+  xHandle     String?
+  isPublished Boolean @default(true)
+  displayOrder Int @default(0)
+  members     CommunityPartnerMember[]
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model CommunityPartnerMember {   // leadership attaches someone to maintain the profile
+  id          String @id @default(cuid())
+  partnerId   String
+  email       String
+  role        PartnerMemberRole @default(EDITOR) // LEADER | EDITOR
+  clerkUserId String?          // set when invite is claimed
+  inviteToken String @unique @default(cuid())
+  invitedBy   String
+  claimedAt   DateTime?
+  @@unique([partnerId, email])
+}
+```
+
+Partners get a public directory section (like sponsors, unpaid tier). LEADERs can invite/remove EDITORs; both edit the partner profile through the same service layer (audited like every other write). Partner assets (logo, blurb) can carry AssetDeadlines via `ownerType PARTNER`.
+
+## O. Organization home + multi-event showcase (added 2026-07-17, later session)
+
+```
+model OrgSettings {        // singleton — the organization behind all events
+  id            String @id @default(cuid())
+  name          String            // "All Things AI"
+  tagline       String?           // "Your Launchpad for AI in Business"
+  logoUrl       String?
+  heroHeadline  String?
+  heroSubhead   String?
+  heroImageUrl  String?
+  themeTokens   Json?             // org-level default theme (Launchpad)
+  newsletterEmbed String?         // ESP form embed/id
+  linkedinUrl   String?
+  xHandle       String?
+  youtubeUrl    String?
+  footerLinks   Json?
+}
+```
+
+IA: `/` = org home (allthingsai.org format: hero, save-the-date for next event, value props, FAQ, newsletter CTA). `/[eventSlug]` = event sites; year slugs (`/2026`) act as the archive showcase (COMPLETED events render recap-mode: speakers, sessions w/ slides + recordings, sponsors, testimonials). `/organizer` = admin console (renamed from `/admin`; redirect kept).
+
+## P. Roles, permissions & badges
+
+- Clerk OAuth (Google/Microsoft/GitHub/LinkedIn) for ALL member types — attendees, speakers, sponsors, partners, organizers.
+- `EventRole` model: `eventId`, `clerkUserId`, `role (OWNER|ADMIN|STAFF|REVIEWER|SPEAKER|SPONSOR|PARTNER|ATTENDEE)`, granted/revoked by, timestamps — per-event permission grid managed in `/organizer` (permissions interface), synced to Clerk metadata for middleware checks.
+- `BadgeTemplate` per event + role class (ATTENDEE|SPEAKER|SPONSOR|ORGANIZER): design tokens (color band, label), fields shown. Badge render = server-generated PDF/PNG per registration: name, company, title, role band, QR (existing `Registration.qrCode`). Bulk export for pre-print + single on-demand render at check-in.
+
+## Q. SEO/AEO settings
+
+```
+model SeoSettings {       // one per page/entity; falls back to auto-generated defaults
+  id          String @id @default(cuid())
+  eventId     String?      // null = org-level pages
+  path        String       // "/", "/2026", "/2026/speakers/jane-doe", "/go/linkedin-mar"
+  title       String?
+  description String?
+  canonicalUrl String?
+  ogImageUrl  String?
+  schemaType  String?      // Event | Person | Organization | FAQPage | ...
+  schemaOverrides Json?    // merged into auto-generated JSON-LD
+  noindex     Boolean @default(false)
+  @@unique([path])
+}
+```
+
+Auto-generated defaults: Event JSON-LD on event pages, Person on speaker pages, Organization on org home, FAQPage on FAQ, BreadcrumbList everywhere; per-page overrides via `/organizer` SEO panel. Sitemap + OG images generated per entity.
+
+## R. Campaign landing pages
+
+```
+model CampaignPage {      // conversion-optimized ad landing pages — a setting, not code
+  id          String @id @default(cuid())
+  eventId     String
+  slug        String       // /go/[slug]
+  headline    String
+  subhead     String?
+  heroImageUrl String?
+  ctaText     String @default("Get Tickets")
+  ctaTarget   String       // ticket type or URL
+  sections    Json         // ordered blocks: social proof, speakers subset, countdown, FAQ subset
+  utmDefaults Json?
+  variant     String?      // A/B variant key
+  discountCodeId String?   // auto-applied
+  isActive    Boolean @default(true)
+  @@unique([eventId, slug])
+}
+```
+
+Conversions tracked as Umami goals per campaign slug.
+
+## S. Analytics (Umami)
+
+No schema. Env: `NEXT_PUBLIC_UMAMI_SCRIPT_URL`, `NEXT_PUBLIC_UMAMI_WEBSITE_ID`. Script in root layout; custom events: `register_click`, `ticket_purchase`, `newsletter_signup`, `sms_opt_in`, `campaign_cta` (per campaign slug), `slides_download`, `recording_play`. Self-host Umami on Vercel + Neon or use Umami Cloud — decision at Phase 2.
+
+**PostHog** (added 2026-07-17) complements Umami: Umami = lightweight public-site stats; PostHog = product analytics for the "bulletproof experience" work — registration/checkout funnels with drop-off analysis, session replay on errors (see exactly what an attendee hit), error tracking, and A/B experiments (campaign-page variants ride PostHog experiments instead of hand-rolled). Env: `NEXT_PUBLIC_POSTHOG_KEY`, `NEXT_PUBLIC_POSTHOG_HOST`. Load via next/script afterInteractive (INP budget); mask PII in replays (PostHog autocapture masking on inputs); respect a cookie-consent gate; identify users only post-login with Clerk id, never phone numbers. Server-side capture for money events (ticket_purchase) so ad-blockers don't hole the funnel.
+
+## T. Media, notes, KB, integrations (added 2026-07-17, later session)
+
+```
+model PhotoAlbum {   // per event/year: staged archives + highlights
+  id        String @id @default(cuid())
+  eventId   String
+  title     String        // "All Things AI 2026 — Day 1"
+  description String?
+  coverUrl  String?
+  isPublished Boolean @default(false)
+  displayOrder Int @default(0)
+  photos    Photo[]
+}
+
+model Photo {
+  id        String @id @default(cuid())
+  albumId   String
+  fileUrl   String        // re-encoded, EXIF-stripped (GPS/PII), no SVG
+  caption   String?
+  credit    String?
+  source    PhotoSource   // STAFF | ATTENDEE
+  submittedBy String?     // registrationId for attendee submissions
+  status    ReviewStatus @default(PENDING)  // attendee uploads require staff approval; staff uploads auto-approve
+  moderatedBy String?
+  createdAt DateTime @default(now())
+}
+
+model StaffNote {   // internal notes on any profile — staff/admin only, never public
+  id         String @id @default(cuid())
+  entityType String   // registration | speakerProfile | sponsor | communityPartner | scholarship
+  entityId   String
+  body       String
+  authorId   String
+  createdAt  DateTime @default(now())
+  // edits append, never overwrite (audit-friendly); rendered newest-first
+}
+
+model KbArticle {  // knowledge base backing the support chatbot + help center
+  id        String @id @default(cuid())
+  eventId   String?   // null = org-wide
+  title     String
+  body      String    // markdown
+  category  String?
+  isPublished Boolean @default(true)
+  displayOrder Int @default(0)
+  updatedAt DateTime @updatedAt
+}
+```
+
+- `Registration` gains `dietaryPreferences String[]` + `dietaryNotes String?` (collected at registration; catering report in `/organizer` aggregates counts; treated as sensitive PII — excluded from exports by default, in the PII deletion path).
+- `Testimonial` gains `speakerProfileId?` / display-on-profile toggle: members can submit a testimonial from their own profile page (same moderation queue as SMS testimonials) and approved ones can render on their public profile.
+- `EventRole` roles list gains `READ_ONLY` — a read-only administrator who can view the entire `/organizer` back-end (including dashboards and logs) but has no mutations; enforced in the service layer, not just UI.
+- **SupportChat escalation** gains: on escalation, generate an email inquiry (Resend, to event support address, full transcript) AND a Monday.com item (board/group configurable per event; env `MONDAY_API_TOKEN`, `MONDAY_BOARD_ID`) with contact info + topic + transcript link. Chatbot grounds on `KbArticle` + `FaqItem` + event data (existing agent context pattern).
+- **Integrations** (per-event settings page): Beehiiv (ESP provider exists — surface list/automation pick in UI), Monday.com (CRM tickets + optional volunteer sync, already referenced in FEATURES.md), Meetup.com (pull the group's upcoming meetups onto the org home / community page; Meetup API access is limited — fall back to ICS/RSS ingestion), generic outbound webhooks (§G) for other CRMs.
+
+## U. Speaker notification & social cards
+
+- **Speaker confirmation flow**: on CFP acceptance, speaker gets a notification (email; SMS if opted in) with a required-profile checklist — email, title, bio, and social links (LinkedIn/X/website) are REQUIRED before status flips to CONFIRMED; enforced by Zod on the speaker portal form. Missing fields become AssetDeadlines (BIO, HEADSHOT) with the standard 7/3/1 reminder cadence.
+- **Speaker cards**: server-generated social share images (1200×630 OG + 1080×1080 square) from SpeakerProfile + session data — photo, name, title/company, talk title, event branding (Launchpad theme tokens). Generated via @vercel/og (satori); downloadable from the speaker portal ("Share that you're speaking!") and used as the speaker page's OG image. Same generator later serves sponsor cards and session cards.
+
+## V. Booth selection map
+
+```
+model BoothSpace {   // sponsor-pickable expo inventory drawn on a venue map
+  id            String @id @default(cuid())
+  eventId       String
+  venueMapId    String        // the expo floor plan image
+  boothNumber   String
+  geometry      Json          // {x,y,w,h} or polygon, percentage coords on the map image
+  sizeLabel     String?       // "10x10"
+  tierIds       String[]      // which sponsor tiers may pick this space
+  status        BoothStatus @default(AVAILABLE) // AVAILABLE|HELD|ASSIGNED|BLOCKED
+  eventSponsorId String? @unique
+  heldUntil     DateTime?     // 30-min hold while sponsor confirms
+  price         Int?          // optional upcharge
+}
+```
+
+Admin draws booth rectangles over the uploaded expo map (`/organizer` editor); sponsor portal shows the interactive map filtered to their tier — click → 30-min hold → confirm → ASSIGNED (writes `EventSponsor.boothNumber/boothLocation`, which the attendee-facing sponsor page and venue map already display). Concurrency-safe: holds are transactional; expired holds auto-release via Inngest.
+
+## W. Check-in kiosk + badge printing
+
+No new models beyond §P badges; kiosk is a mode, printing is a driver.
+
+- **Kiosk mode** (`/organizer/checkin/kiosk`): full-screen tablet UI, locked to one event, staff-PIN to exit. Flow: QR scan (camera) or name/email search → confirm identity → check in (existing `Registration.checkInAt` + `qrCode`) → print badge → "Welcome!" reset. Works offline-first (queued check-ins sync on reconnect); walk-up path opens registration with on-the-spot payment (Stripe Tap to Pay later; link/QR to checkout now).
+- **Badge printing — same class of hardware Eventbrite-style check-in apps use**: Brother QL-series thermal label printers over Wi-Fi — QL-820NWB (recommended; Wi-Fi + Bluetooth + Ethernet) or QL-810W. Media: 62mm continuous (DK-2205) or 60×86mm die-cut (DK-1234, ≈2.3×3.4in) — the de-facto standard across Guest Manager, Eventify, run.events; Eventbrite Organizer likewise prints via Brother QL/Star hardware. Wi-Fi lets 2–4 tablets share one printer; Bluetooth is 1:1; AirPrint/USB-only models (QL-800) don't work for this pattern.
+- **Implementation**: render badge (from §P BadgeTemplate: name, company, role band, QR) → raster to the label size → Brother's SDK/IPP driver from a tiny local print-bridge, or generate print-ready PDF per label as fallback for any printer. Full-sheet pre-print export (Avery/4"x6") remains for events without thermal printers.
+
+## X. Lead systems & lead sync (added 2026-07-17, prod-setup session)
+
+```
+model Lead {                       // any captured lead: booth scan, campaign form, chatbot, newsletter
+  id            String @id @default(cuid())
+  eventId       String
+  eventSponsorId String?          // set for booth-scan leads (owned by that sponsor)
+  source        LeadSource        // BADGE_SCAN | CAMPAIGN_PAGE | CHATBOT | NEWSLETTER | MANUAL
+  registrationId String?          // when the lead is a known attendee
+  firstName     String?
+  lastName      String?
+  email         String?
+  company       String?
+  title         String?
+  phone         String?
+  notes         String?           // booth staff notes
+  rating        Int?              // 1–5 booth-staff qualification
+  consentAt     DateTime?         // attendee consented to share with this sponsor (badge scan = explicit consent step)
+  campaignSlug  String?
+  utm           Json?
+  createdAt     DateTime @default(now())
+}
+
+model LeadSyncTarget {             // where leads flow; per event or per sponsor
+  id            String @id @default(cuid())
+  eventId       String
+  eventSponsorId String?          // null = organizer-level target
+  provider      LeadSyncProvider  // HUBSPOT | WEBHOOK | MONDAY | BEEHIIV | CSV_EXPORT
+  config        Json              // encrypted (SECRETS_ENCRYPTION_KEY): tokens, portal ids, field mapping
+  filterSources String[]          // which LeadSource kinds to deliver
+  isActive      Boolean @default(true)
+  lastSyncAt    DateTime?
+}
+
+model LeadSyncDelivery {           // per-lead delivery log w/ retries (Inngest)
+  id           String @id @default(cuid())
+  leadId       String
+  targetId     String
+  status       CommStatus @default(PENDING)  // reuse enum
+  attempts     Int @default(0)
+  lastError    String?
+  deliveredAt  DateTime?
+  @@unique([leadId, targetId])
+}
+```
+
+Flow: lead created → DomainEvent `lead.captured` → Inngest fans out to active targets (retries w/ backoff, dead-letter surfaces in /organizer). Sponsors configure their own target in the sponsor portal (their HubSpot/webhook), organizers configure event-level targets. CSV export always available (no lock-in principle).
+
+## Y. Feature flags
+
+`Event.features Json` + org defaults in `OrgSettings.features` — one `/organizer → Features` page of toggles, checked server-side via `isEnabled(event, 'sms_suite')`. Initial flags: sms_suite, attendee_directory, photo_sharing, testimonials, booth_picker, booth_traffic_toolkit, kiosk_checkin, chatbot, campaign_pages, community_partners, group_registration, incident_reporting, gamification, lead_sync, meetup_feed. Off = feature invisible in UI, its routes 404, its jobs no-op. Env vars gate capability (bootstrap doctor); flags gate product exposure — both must be on.
+
+## Z. Code of Conduct + incident reporting w/ staff group text
+
+- CoC already exists (`Event.codeOfConduct`) → public `/[eventSlug]/code-of-conduct` page, footer link, required checkbox at registration and CFP.
+
+```
+model Incident {
+  id          String @id @default(cuid())
+  eventId     String
+  channel     IncidentChannel   // WEB | SMS
+  reporterName  String?         // anonymous allowed
+  reporterPhone String?
+  reporterEmail String?
+  location    String?
+  body        String
+  severity    IncidentSeverity @default(UNTRIAGED) // UNTRIAGED|LOW|URGENT
+  status      IncidentStatus @default(OPEN)        // OPEN|ACKNOWLEDGED|RESOLVED
+  assignedTo  String?
+  resolutionNotes String?       // staff-only
+  createdAt   DateTime @default(now())
+  acknowledgedAt DateTime?
+  resolvedAt  DateTime?
+}
+
+model StaffAlertRoster {         // who gets the group text, when
+  id        String @id @default(cuid())
+  eventId   String
+  clerkUserId String
+  phone     String              // E.164
+  onDutyFrom DateTime?
+  onDutyTo   DateTime?
+  isActive  Boolean @default(true)
+}
+```
+
+Flow: report via web form (anonymous-capable, on the CoC page) or SMS keyword (text REPORT → router switches `awaitingContext` to incident intake) → Incident row → **immediate group SMS to all on-duty StaffAlertRoster members** ("CoC incident #47, Expo Hall — first to reply CLAIM 47 takes it"), reply CLAIM assigns + acknowledges; escalation re-pings if unacknowledged in 5 min. All access staff-only + audited; PyCon/DevOpsDays procedure pattern.
+
+### X.1 Lead capture app (phones, minimum friction)
+
+**PWA, not an app-store app**: `/scan` route, installable to home screen, works in any phone browser — zero install friction for booth staff. Camera QR scanning via `BarcodeDetector`/getUserMedia (jsQR fallback for iOS Safari), offline-first (IndexedDB queue, syncs when connectivity returns — expo-hall WiFi is unreliable), one-tap notes + 1–5 rating after scan. Access: sponsor portal generates magic links per booth-staff phone (`BoothStaffToken` — no account creation at the booth); scans attribute to that sponsor + staffer. Attendee consent: first scan shows "Share your contact with <Sponsor>?" on the staffer's screen for verbal yes + tap, recorded in `Lead.consentAt`; attendees can revoke in their profile.
+
+## AA. Sponsor contracts + benefits (added 2026-07-17, sponsor session)
+
+```
+model SponsorContract {
+  id             String @id @default(cuid())
+  eventSponsorId String
+  title          String              // "ATA 2027 Gold Sponsorship Agreement"
+  documentUrl    String?             // uploaded PDF, or generated from template
+  templateBody   String?             // markdown template w/ merge fields (tier, price, benefits)
+  status         ContractStatus @default(DRAFT) // DRAFT|SENT|SIGNED|COUNTERSIGNED|VOID
+  signerName     String?
+  signerTitle    String?
+  signerEmail    String?
+  signedAt       DateTime?
+  signatureIp    String?
+  signedPdfUrl   String?             // immutable stamped copy stored on sign
+  countersignedBy String?
+  countersignedAt DateTime?
+  sentAt         DateTime @default(now())
+}
+
+model SponsorBenefit {                // instantiated from tier defaults, per sponsor
+  id             String @id @default(cuid())
+  eventSponsorId String
+  name           String              // "Logo on main stage screen", "4 conference passes"
+  description    String?
+  quantity       Int?
+  status         BenefitStatus @default(PENDING) // PENDING|IN_PROGRESS|DELIVERED|WAIVED
+  dueDate        DateTime?
+  deliveredAt    DateTime?
+  evidenceUrl    String?             // photo/link proving delivery
+  visibleToSponsor Boolean @default(true)
+  displayOrder   Int @default(0)
+}
+```
+
+- **E-sign flow**: admin generates contract from a tier template (merge fields: sponsor, tier, price, benefits list) or uploads a PDF → sponsor signs in their portal via click-wrap (typed name + title + "I agree" + timestamp + IP, stamped into an immutable PDF) — valid under ESIGN/UETA and avoids per-envelope DocuSign fees; DocuSign/Dropbox Sign integration is a later LeadSyncTarget-style provider option. Payment can be gated on SIGNED (`EventSponsor.paid` flow). Unsigned contracts get the standard 7/3/1 AssetDeadline reminders.
+- **Benefits outline on the sponsor's logged-in page**: tier benefits auto-instantiate as SponsorBenefit rows; the sponsor portal shows "What you get" with per-item delivery status/evidence; admin side is the fulfillment checklist (the review research flat says dropped benefits are what costs renewals). Benefit delivery states feed the sponsor ROI report.
+
+## AB. Virtual booths
+
+No new model needed beyond fields: `EventSponsor.virtualBooth Json` (feature-flagged `virtual_booth`):
+
+```
+{ introVideoUrl,            // YouTube/Vimeo embed (uploads later via UploadThing video)
+  gallery: [{url, caption}],
+  links: [{label, url}],    // demo, docs, careers
+  resources: [{label, fileUrl}],   // PDFs — same upload validation rules
+  meetingUrl,               // Calendly-style external link or our 1:1 scheduler (R-4)
+  leadFormEnabled: true }
+```
+
+Virtual booth renders as an expanded section of the sponsor's public page: video hero, gallery, links, resources, and an embedded **lead-capture form** ("Get a demo" — name, email, company, note) creating `Lead` rows with `source: VIRTUAL_BOOTH` that flow through the sponsor's LeadSyncTarget like badge scans. Visible year-round (archive mode keeps it), giving remote/post-event traffic the same funnel as the expo floor. Sponsor edits it in their portal; all writes audited.
+
+
+## AC. AI inquiry analysis (added 2026-07-17)
+
+Uses the existing `ANTHROPIC_API_KEY` — no new key needed (one env var powers the chatbot AND analysis). Every inbound inquiry (chatbot escalation, contact form, inbound SMS reply that the router can't classify, incident report) gets an async analysis pass (Inngest, non-blocking): category, sentiment, urgency, one-line summary, suggested reply draft. Stored on the inquiry record (`SupportChat.topic/sentiment` fields already exist — extend with `urgency`, `summary`, `suggestedReply`); rendered in the `/organizer` unified inbox where staff approve/edit the draft before sending (human always in the loop — drafts are never auto-sent). Weekly digest: inquiry themes + volume trends → flags FAQ/KB gaps ("14 people asked about parking — add a KB article"). Feature flag: `ai_inquiry_analysis`.
+
+## AD. Health & technical status (added 2026-07-17)
+
+- **`/api/health`** (unauthenticated, cheap): `{status, db, version, uptime}` — for uptime monitors and Vercel checks.
+- **`/api/health/deep`** (CRON_SECRET or admin): live connectivity probes — DB latency, Twilio (fetch account), Stripe (balance ping), Resend (domain status), Inngest (last heartbeat), Clerk (JWKS reachable), UploadThing — plus operational gauges: pending reminders due in next 15 min, Inngest dead-letter count, webhook failure rate (last hour), SMS error rate, oldest unmoderated item.
+- **`/organizer/health`** renders it: green/amber/red per service, env-config status (runtime twin of `npm run bootstrap`), last deploy, migration status, queue depths, recent job failures with retry buttons. Amber/red states can notify staff (existing group-text rails).
+
+### X.1 amendment — lead-capture authentication (F-39, hardened)
+
+`BoothStaffToken`: short-lived signed JWT (24h, event-day scoped), issued from the sponsor portal per staff phone number, bound to (eventSponsorId, eventId), revocable (jti denylist), single active session per token, optional device binding on first use. `/scan` refuses without a valid token; server re-validates on every batch sync (offline queue replays are idempotent by (jti, qrCode, capturedAt)). Rate limit 30 scans/min/token with anomaly alerts. Organizer roles may also scan via their Clerk session (no token needed). All issuance/revocation audited.
+
+## AE. Conference socials + on-site info (added 2026-07-17, final)
+
+- `Event` already has `xHandle`, `linkedinUrl`, `hashtag` — extend with `socials Json` ({youtube, instagram, bluesky, mastodon, tiktok, discord/slack community}) and `hashtags String[]` (primary + track/day tags). Rendered: footer + event header icons, share buttons pre-filled with hashtags (speaker cards, session pages, "I'm attending" share), OG tags. Optional hashtag wall on the event page embedding recent posts (feature flag `social_wall`; API-availability dependent — X API is paid, start with "share" out-links + curated embeds).
+- **Wi-Fi + on-site info in the attendee experience** (`Venue.wifiNetwork/wifiPassword` exist): "My Schedule" PWA gets an event-day info card — Wi-Fi (tap-to-copy password), venue address/maps link, emergency contact, code of conduct link, help desk location. Shown only to registered attendees, only when the event is live (feature flag `onsite_info`); included in the day-of welcome SMS ("Wi-Fi: AllThingsAI-2027 / pw in app").
+
+### AD.1 Configuration panel — required vs optional services
+
+`/organizer/settings/services` (part of the health page family; same probe data, config-focused view). Grouped exactly as `scripts/bootstrap.ts` classifies them — one source of truth:
+
+**Required (platform will not run without):**
+| Service | Purpose | Vars |
+|---|---|---|
+| Neon Postgres | database | DATABASE_URL |
+| App URL | links/ICS/OG/sitemaps | NEXT_PUBLIC_APP_URL |
+
+**Required in production (dev fallback exists):**
+| Clerk | auth/OAuth/roles | NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY, CLERK_SECRET_KEY |
+| Stripe | payments + webhooks | STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET |
+| Resend | transactional email | RESEND_API_KEY |
+| Secrets | cron guard + tenant-secret encryption | CRON_SECRET, SECRETS_ENCRYPTION_KEY |
+
+**Optional (feature-gated — flag §Y + env; feature hides when unconfigured):**
+| Twilio | SMS suite | TWILIO_* | flag `sms_suite` |
+| Inngest | reminders/jobs/lead delivery | INNGEST_* | required once any scheduled feature is on |
+| Anthropic | chatbot + inquiry analysis | ANTHROPIC_API_KEY | flags `chatbot`, `ai_inquiry_analysis` |
+| UploadThing | maps/photos/assets/booth files | UPLOADTHING_TOKEN | upload features |
+| Umami | site stats | NEXT_PUBLIC_UMAMI_* | — |
+| PostHog | funnels/replay/experiments | NEXT_PUBLIC_POSTHOG_* | — |
+| Beehiiv/Kit/Mailchimp | newsletter sync | provider keys | per-event ESP setting |
+| Monday.com | support tickets/CRM | MONDAY_* | escalation target |
+| HubSpot | lead sync | HUBSPOT_ACCESS_TOKEN | lead targets |
+
+Panel behavior: each row shows configured/unconfigured (env presence — values never displayed, masked like Twilio creds per the original decision), probe status (green/red from §AD deep health), which features it unlocks, and a "setup instructions" link into the runbook section (docs-as-data help, F-24). Unconfigured optional service = its features show a "requires setup" state in the flags page instead of silently vanishing.

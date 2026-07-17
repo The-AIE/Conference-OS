@@ -1,0 +1,37 @@
+import { test, expect } from '@playwright/test';
+
+/**
+ * Smoke + accessibility baseline. Runs against a built app (CI boots next start).
+ * A11y: axe-core via CDN injection to avoid adding a dependency before the
+ * stabilize pass; swap to @axe-core/playwright when deps are unfrozen.
+ */
+const AXE_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/axe-core/4.10.2/axe.min.js';
+
+async function expectNoCriticalA11yViolations(page: import('@playwright/test').Page) {
+  await page.addScriptTag({ url: AXE_CDN });
+  const results = await page.evaluate(async () => {
+    // @ts-expect-error axe injected at runtime
+    return await axe.run(document, { resultTypes: ['violations'] });
+  });
+  const critical = results.violations.filter((v: { impact: string }) =>
+    v.impact === 'critical' || v.impact === 'serious');
+  expect(critical, JSON.stringify(critical, null, 2)).toEqual([]);
+}
+
+test('org home renders with hero and no severe a11y violations', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.locator('h1').first()).toBeVisible();
+  await expectNoCriticalA11yViolations(page);
+});
+
+test('organizer console requires authentication', async ({ page }) => {
+  const resp = await page.goto('/organizer');
+  // Until the /organizer rename lands this covers /admin via redirect config.
+  expect([200, 307, 308, 401, 404]).toContain(resp?.status() ?? 0);
+  await expect(page).not.toHaveURL(/organizer$/); // must have redirected to sign-in (fail-closed)
+});
+
+test('2026 archive renders sessions', async ({ page }) => {
+  await page.goto('/2026');
+  await expect(page.getByText(/All Things AI 2026/i).first()).toBeVisible();
+});

@@ -1,0 +1,163 @@
+"use client";
+
+import { useState } from "react";
+import { Badge } from "@/components/ui/badge";
+import Link from "next/link";
+
+export interface SpeakerCardProps {
+  speakerName: string;
+  speakerPhoto?: string | null;
+  jobTitle?: string | null;
+  organization?: string | null;
+  talkTitle: string;
+  sessionType: string;
+  startTime: string;
+  roomName?: string | null;
+  sessionId: string;
+  eventSlug: string;
+  /** For returning speakers */
+  appearances?: number;
+  years?: number[];
+}
+
+export function SpeakerCard({
+  speakerName,
+  speakerPhoto,
+  jobTitle,
+  organization,
+  talkTitle,
+  sessionType,
+  startTime,
+  roomName,
+  sessionId,
+  eventSlug,
+  appearances,
+  years,
+}: SpeakerCardProps) {
+  const [flipped, setFlipped] = useState(false);
+
+  const formattedTime = new Date(startTime).toLocaleDateString("en-US", {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+
+  const subtitle = [jobTitle, organization].filter(Boolean).join(" at ");
+
+  return (
+    <div
+      className="group w-full max-w-[200px] sm:max-w-[250px] mx-auto"
+      style={{ perspective: "1000px" }}
+      onClick={() => setFlipped((f) => !f)}
+      onMouseEnter={() => setFlipped(true)}
+      onMouseLeave={() => setFlipped(false)}
+    >
+      <div
+        className="relative w-full aspect-[3/4] cursor-pointer transition-transform duration-500"
+        style={{
+          transformStyle: "preserve-3d",
+          transform: flipped ? "rotateY(180deg)" : "rotateY(0deg)",
+        }}
+      >
+        {/* Front */}
+        <div
+          className="absolute inset-0 rounded-xl bg-card ring-1 ring-foreground/10 overflow-hidden flex flex-col items-center justify-center p-5 text-center"
+          style={{ backfaceVisibility: "hidden" }}
+        >
+          {speakerPhoto ? (
+            <img
+              src={speakerPhoto}
+              alt={speakerName}
+              className="w-20 h-20 sm:w-28 sm:h-28 rounded-full object-cover ring-2 ring-primary/20 mb-4"
+            />
+          ) : (
+            <div className="w-20 h-20 sm:w-28 sm:h-28 rounded-full bg-muted flex items-center justify-center mb-4 ring-2 ring-primary/20">
+              <span className="text-2xl sm:text-3xl font-bold text-muted-foreground">
+                {speakerName
+                  .split(" ")
+                  .map((n) => n[0])
+                  .join("")
+                  .slice(0, 2)
+                  .toUpperCase()}
+              </span>
+            </div>
+          )}
+          <h3 className="font-semibold text-sm leading-tight mb-1">{speakerName}</h3>
+          {subtitle && (
+            <p className="text-xs text-muted-foreground line-clamp-2">{subtitle}</p>
+          )}
+          <Badge variant="secondary" className="mt-3 text-xs">
+            {sessionType.replace(/_/g, " ")}
+          </Badge>
+          {appearances && appearances > 1 && (
+            <Badge variant="outline" className="mt-2 text-xs">
+              {appearances}x Speaker
+              {years && years.length > 0 && ` (${years.join(", ")})`}
+            </Badge>
+          )}
+        </div>
+
+        {/* Back */}
+        <div
+          className="absolute inset-0 rounded-xl bg-card ring-1 ring-foreground/10 overflow-hidden flex flex-col justify-center p-5"
+          style={{
+            backfaceVisibility: "hidden",
+            transform: "rotateY(180deg)",
+          }}
+        >
+          <p className="text-xs uppercase tracking-wider text-muted-foreground mb-2 font-medium">
+            Talk
+          </p>
+          <h3 className="font-semibold text-sm leading-snug mb-4 line-clamp-3">
+            {talkTitle}
+          </h3>
+
+          <div className="space-y-1.5 text-xs text-muted-foreground mb-5">
+            <div className="flex items-center gap-1.5">
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                viewBox="0 0 20 20"
+                fill="currentColor"
+                className="w-3.5 h-3.5 shrink-0"
+              >
+                <path
+                  fillRule="evenodd"
+                  d="M10 18a8 8 0 100-16 8 8 0 000 16zm.75-13a.75.75 0 00-1.5 0v5c0 .414.336.75.75.75h4a.75.75 0 000-1.5h-3.25V5z"
+                  clipRule="evenodd"
+                />
+              </svg>
+              <span>{formattedTime}</span>
+            </div>
+            {roomName && (
+              <div className="flex items-center gap-1.5">
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  viewBox="0 0 20 20"
+                  fill="currentColor"
+                  className="w-3.5 h-3.5 shrink-0"
+                >
+                  <path
+                    fillRule="evenodd"
+                    d="M9.69 18.933l.003.001C9.89 19.02 10 19 10 19s.11.02.308-.066l.002-.001.006-.003.018-.008a5.741 5.741 0 00.281-.14c.186-.096.446-.24.757-.433.62-.384 1.445-.966 2.274-1.765C15.302 14.988 17 12.493 17 9A7 7 0 103 9c0 3.492 1.698 5.988 3.355 7.584a13.731 13.731 0 002.273 1.765 11.842 11.842 0 00.976.544l.062.029.018.008.006.003zM10 11.25a2.25 2.25 0 100-4.5 2.25 2.25 0 000 4.5z"
+                    clipRule="evenodd"
+                  />
+                </svg>
+                <span>{roomName}</span>
+              </div>
+            )}
+          </div>
+
+          <Link
+            href={`/${eventSlug}/schedule#session-${sessionId}`}
+            className="inline-flex items-center justify-center rounded-lg bg-primary text-primary-foreground text-xs font-medium h-7 px-3 hover:bg-primary/90 transition-colors"
+            onClick={(e) => e.stopPropagation()}
+          >
+            View in Schedule
+          </Link>
+        </div>
+      </div>
+    </div>
+  );
+}

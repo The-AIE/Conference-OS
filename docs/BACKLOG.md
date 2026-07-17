@@ -1,0 +1,136 @@
+# Conference OS — Living Backlog
+
+Canonical tracker for bugs, feature requests, and decisions. Agents: append, never silently delete; move items between sections with a date. Export to GitHub Issues once the build is green (`gh issue create` per item, label = section).
+
+Status: 🔴 open · 🟡 in progress · 🟢 done · ⚪ parked
+
+## Bugs (from Phase 0 recon, 2026-07-17)
+
+| ID | Sev | Status | Item |
+|----|-----|--------|------|
+| B-1 | CRITICAL | 🔴 | Demo-auth bypass: missing/placeholder Clerk keys → everyone is admin (`src/lib/auth.ts`, `src/middleware.ts`). Must fail closed. |
+| B-2 | HIGH | 🔴 | Build broken: 118 tsc errors — untracked pages reference phantom Prisma models (`sessionReview`, `auditLog`, `eventTheme`, `speakerDeadline`, `Event.githubRepo`) and uninstalled shadcn/ui components. |
+| B-3 | HIGH | 🔴 | No `prisma/migrations/` — schema drift risk against live Neon DB; dev and prod share one database. Create Neon dev branch + migration baseline. |
+| B-4 | MED | 🔴 | No `vercel.json` → `api/comms/ticklers` cron endpoint is never invoked. Superseded by Inngest plan. |
+| B-5 | MED | 🔴 | `prisma/seed.ts` is destructive (deleteMany on everything) and `.env` points at the production Neon DB — running `npm run seed` today would wipe live data. Guard: refuse to run when `DATABASE_URL` matches prod, or require `--force`. |
+| B-6 | LOW | 🔴 | `GETTING_STARTED.md`/`FEATURES.md`/`DOCUMENTATION.md` describe unbuilt features (volunteers, themes, networking, audit trail) — misleading for agents. Regenerate after stabilize. |
+| B-7 | LOW | 🟢 | Seed venue was fictional Austin CC → replaced with Raleigh Convention Center (2027) + Durham Convention Center (2026 archive). |
+
+## Phase gate 0 — Stabilize (blocks everything)
+
+| ID | Status | Item |
+|----|--------|------|
+| S-1 | 🔴 | Fix B-1 (fail-closed auth) |
+| S-2 | 🔴 | Add SessionReview, AuditLog models; install shadcn/ui; park theme/backups/auth-settings pages; rewrite ticklers against AssetDeadline → tsc clean, `next build` green |
+| S-3 | 🔴 | Neon dev branch + `prisma migrate dev --name baseline`; split dev/prod DATABASE_URL |
+| S-4 | 🟡 | Seeder: RCC/DCC venues + real 2026 archive (83 speakers, 64 sessions) done; still need SMS fixtures, ratings, testimonials, albums, mixed opt-in states (schema-delta §I) |
+| S-5 | 🔴 | Wire Inngest + hello-world function; delete cron assumptions |
+| S-6 | 🔴 | CI: GitHub Actions — typecheck, build, `npm audit`, Lighthouse CI budgets |
+
+## Feature requests (Mark, 2026-07-17 session) — all specced in docs/marketing-site-and-profiles-spec.md + schema-delta.md
+
+| ID | Pri | Status | Item | Schema |
+|----|-----|--------|------|--------|
+| F-1 | P0 | 🔴 | SMS engagement suite (handoff doc: router, broadcasts, opt-in, reminders, ratings, testimonials) | §B,C,E |
+| F-2 | P0 | 🔴 | Org home at `/` (allthingsai.org format) + `/organizer` rename + event marketing pages w/ hero, featured speakers, sponsor marquee | §J,O |
+| F-3 | P0 | 🔴 | Multi-event showcase: `/2026` archive pages (recap: speakers, slides, recordings) | §O |
+| F-4 | P0 | 🔴 | Agent-native layer: one service layer, Zod boundaries, optimistic locking, idempotency keys, audit log, domain-event outbox + Inngest | §G |
+| F-5 | P1 | 🔴 | Speaker + sponsor profile pages; SpeakerProfile model; featured curation | §K |
+| F-6 | P1 | 🔴 | Asset deadlines (slides/logos/blurbs/…) w/ 7/3/1 reminders | §L |
+| F-7 | P1 | 🔴 | Sponsor attendee rosters (required: first, last, company, title, email) + invite/reminder loop | §M |
+| F-8 | P1 | 🔴 | OAuth for all members (Clerk) + permissions interface; roles incl. READ_ONLY admin | §P |
+| F-9 | P1 | 🔴 | Badges: attendee/speaker/sponsor/organizer, QR, bulk + on-demand print | §P |
+| F-10 | P1 | 🔴 | SEO/AEO on every page + SeoSettings; JSON-LD Event/Person/Organization/FAQPage; llms.txt | §Q |
+| F-11 | P1 | 🔴 | Page-load optimization program (ISR/PPR, image/font, LHCI budgets) | — |
+| F-12 | P1 | 🔴 | Umami analytics + custom goals | §S |
+| F-13 | P1 | 🔴 | Campaign landing pages `/go/[slug]` as settings | §R |
+| F-14 | P1 | 🔴 | Community partners directory + delegated profile editing (LEADER/EDITOR) | §N |
+| F-15 | P1 | 🔴 | Knowledge base + local chatbot; escalation → email inquiry + Monday.com ticket | §T |
+| F-16 | P1 | 🔴 | Speaker notification process (required: email, title, bio, socials) + shareable speaker social cards (@vercel/og) | §U |
+| F-17 | P1 | 🔴 | Reporting interface (funnel/UTM, revenue, attendance, sponsor ROI, catering, NPS) + NL querying | — |
+| F-18 | P1 | 🔴 | Integrations page — priority order: (1) Beehiiv ESP [primary, provider code exists], (2) Monday.com [PM + CRM: support tickets, lead targets, volunteer sync], (3) Mailchimp [secondary ESP, code exists], Meetup.com feed, signed outbound webhooks. LATER (behind webhook fallback until asked): Asana, HubSpot, Salesforce | §T |
+| F-19 | P2 | 🔴 | Photo albums per year + highlights on archive pages; attendee photo submissions w/ staff approval | §T |
+| F-20 | P2 | 🔴 | Testimonials from profiles + display-on-profile toggle | §T |
+| F-21 | P2 | 🔴 | Staff notes on all profiles (internal, append-only) | §T |
+| F-22 | P2 | 🔴 | Dietary preferences at registration + catering report (sensitive PII handling) | §T |
+| F-23 | P2 | 🔴 | Booth-picking map for sponsors (draw inventory on expo plan, tier-filtered, transactional holds) | §V |
+| F-24 | P1 | 🔴 | In-app help for all settings/fields (docs-as-data → tooltips + docs + agent context) | — |
+| F-25 | P1 | 🔴 | Agent-operable docs: runbooks per admin task, llms.txt, .md endpoints, MCP write-tools w/ dry-run | — |
+| F-26 | P2 | 🔴 | Policies management in /organizer; footer renders from EventPolicy + built-ins | exists |
+| F-27 | P2 | 🔴 | Venue maps (attendee-facing, pinch-zoom) + room→map links | §F |
+| F-28 | P1 | 🔴 | Check-in kiosk mode for tablets + Brother QL badge printing (Eventbrite-class hardware: QL-820NWB/810W, 62mm/60×86mm) | §W |
+| F-29 | P2 | 🔴 | Booth-traffic toolkit: expo passport, demo drops, session→booth SMS funnels, concierge routing, lead-scan raffle, booth analytics (see spec) | — |
+| F-30 | P1 | 🔴 | Lead systems sync: Lead capture (badge scans, campaigns, chatbot) → Monday/Beehiiv/webhook/CSV targets first; HubSpot/Salesforce/Asana as later providers, per-sponsor + organizer level, Inngest delivery w/ retries. Capture UI = installable PWA `/scan` (offline queue, magic-link booth-staff access, consent step) — no app store | §X |
+| F-31 | P1 | 🔴 | Group/corporate registration: buy N seats in one Stripe Checkout, assign names later via claim links (same rails as sponsor rosters); self-serve ticket transfer | — |
+| F-32 | P1 | 🔴 | Feature flags: per-event + org-level toggles for all extra features, /organizer Features page, server-side enforcement | §Y |
+| F-33 | P1 | 🔴 | Code of Conduct page + incident reporting (web + SMS keyword) with GROUP TEXT alert to on-duty staff, CLAIM-to-assign, 5-min escalation | §Z |
+| F-34 | P0 | 🔴 | Install bootstrap: .env.example + `npm run bootstrap` doctor + docs/runbooks/production-setup.md (shipped 2026-07-17 — wire into CI) | — |
+| F-35 | P1 | 🔴 | Sponsor contracts: template/PDF + click-wrap e-sign in portal (immutable stamped copy), reminders, payment gating; benefits auto-instantiated from tier with fulfillment tracking + "what you get" outline on the sponsor's logged-in page | §AA |
+| F-36 | P2 | 🔴 | Virtual booths on sponsor pages: intro video, gallery, links, resources, embedded lead-capture form (Lead source VIRTUAL_BOOTH → lead sync); persists in archive mode | §AB |
+| F-37 | P1 | 🔴 | PostHog integration: funnels (registration/checkout drop-off), session replay w/ PII masking, error tracking, A/B experiments for campaign pages; server-side capture for purchase events | §S |
+| F-38 | P1 | 🔴 | AI inquiry analysis (existing ANTHROPIC_API_KEY): auto-triage all inbound inquiries — category, sentiment, urgency, summary, suggested reply draft (human-approved, never auto-sent); unified /organizer inbox; weekly themes digest → KB gap flags | §AC |
+| F-39 | P1 | 🔴 | Lead-capture authentication: signed short-lived BoothStaffTokens (revocable, sponsor-bound, device-bound), idempotent offline replay, rate limits + anomaly alerts | §X.1 |
+| F-40 | P1 | 🔴 | Complete test generation: spec suite per schema-delta section (todos), matrix expansion (roles×surfaces, keywords×contexts, flags×pages), adversarial test generation on every Tier C merge | — |
+| F-41 | P1 | 🔴 | About page: agent-authored, search-optimized (Organization JSON-LD, direct-answer first paragraph, question-format H2s), included in Lighthouse CI budget URLs (perf ≥0.85, a11y ≥0.95, SEO ≥0.95) | — |
+| F-42 | P1 | 🔴 | System health page: /api/health + /api/health/deep + /organizer/health dashboard (service probes, queue depths, webhook failure rates, alerting via staff group text) | §AD |
+| F-43 | P2 | 🔴 | Conference socials + hashtags (event socials set, share buttons w/ hashtags, optional social wall flag) + on-site info card in attendee PWA (Wi-Fi tap-to-copy, venue, emergency, help desk) for checked-in attendees | §AE |
+| F-44 | P0 | 🔴 | Staging vs production environments: dedicated staging Vercel deployment + Neon `staging` branch + test Stripe/Twilio creds; NEXT_PUBLIC_APP_ENV drives noindex + staging banner + seed permission + relaxed limits; promote-to-prod = merge main, never data copy | runbook §1.5 |
+
+## Model-tier delegation map (who builds what)
+
+Tier A = cheap/Haiku-class (well-specified mechanical work, tests define done) · Tier B = mid/Sonnet-class (standard features) · Tier C = top-tier only (money, consent, security, architecture — never delegated).
+
+- **Tier A:** migrations from schema-delta (§ all), CRUD forms + settings pages (F-22, F-26, F-32 UI, F-13 sections editor), spec-suite generation (F-40 step 1), ICS export, seed extensions (S-4 remainder), docs/runbooks + in-app help content (F-24/F-25 authoring), SEO metadata plumbing (F-10 defaults), badge PDF templates (F-9), About page draft (F-41), photo album CRUD (F-19), staff notes (F-21), KB CRUD (F-15 KB part).
+- **Tier B:** marketing site sections + directories (F-2/F-3/F-5), dashboards + reports UI (F-17), campaign pages (F-13), virtual booths (F-36), booth picker UI (F-23), kiosk UI (F-28), PWA scan app UI (F-30 capture), profile testimonials (F-20), community partners (F-14), speaker cards generator (F-16 cards), Umami/PostHog wiring (F-12/F-37), chatbot KB grounding (F-15), health dashboard UI (F-42 UI).
+- **Tier C (never delegated):** SMS router + all consent/STOP logic (F-1), reminder/broadcast scheduling + Inngest idempotency (F-4/F-6/F-7 sends), auth fail-closed + permissions enforcement (S-1, F-8), lead-capture token design (F-39), contract e-sign integrity (F-35), Stripe/group-reg money paths (F-31), upload security, webhook signature validation, incident alerting (F-33 alert path), health deep-probe design (F-42 probes), all of Phase 9 security, review of every Tier A/B branch.
+
+## From research (docs/research/feature-gaps.md + platform-reviews.md) — not yet committed to scope
+
+| ID | Pri | Item | Why |
+|----|-----|------|-----|
+| R-1 | HIGH | ~~Sponsor lead capture~~ → folded into F-30 lead sync | #1 sponsor-ROI feature; we already have QR badges |
+| R-2 | HIGH | Session capacity/RSVP/waitlists + door attendance scans | Fire-code + the per-session data sponsors want |
+| R-3 | HIGH | Live in-session Q&A + polling (Slido-class) | Cheap; feeds recaps; SMS doesn't cover in-room |
+| R-4 | HIGH | AI matchmaking + bookable 1:1 meetings | #1 attendee reason to attend; AI-native differentiator |
+| R-5 | HIGH | AI session summaries/transcripts/highlight clips | Recap pages become year-round content engine |
+| R-6 | HIGH | ~~Check-in kiosk + on-demand badge printing~~ → promoted to F-28 | 5-min vs 45-min entry line at 1–2k scale |
+| R-7 | HIGH | ~~Group/corporate registration~~ → promoted to F-31 | Business audience buys in teams |
+| R-8 | MED | Gamification passport / leaderboard (sellable to sponsors) | Booth traffic driver |
+| R-9 | MED | Run-of-show + volunteer/staff shift management | Makes us the day-of OS |
+| R-10 | MED | Referral/ambassador tracked links (speakers as channel) | Near-free revenue lift |
+| R-11 | MED | ~~CoC incident reporting~~ → promoted to F-33 (w/ staff group-text alerts) | Community credibility; rides existing rails |
+| R-12 | MED | Organizer-side schedule conflict engine (speaker clashes, double-booking) | Classic failure prevented |
+| R-13 | MED | Live captioning integration | Accessibility + EAA/ADA expectations |
+| R-14 | LOW | Certificates of attendance; hotel block page; wearables — parked | Low value at this scale |
+
+## Implicit requirements (things not explicitly asked for that the platform must handle)
+
+| ID | Item | Why it bites if skipped |
+|----|------|------------------------|
+| I-1 | Sales tax on tickets (NC + Stripe Tax) | Tickets in NC are taxable; retroactive tax bills hurt |
+| I-2 | Privacy policy + cookie consent + data retention schedule (GDPR/CCPA-lite) | PostHog replay + analytics + PII require disclosure; retention policy needed for deletion path |
+| I-3 | Photo/recording consent at registration (already have photoPolicy field) + speaker recording release | Publishing recordings/photos without releases is a rights problem |
+| I-4 | Email deliverability: SPF/DKIM/DMARC + warm-up before big sends | First 2k-recipient blast from a cold domain lands in spam |
+| I-5 | Backups + tested restore (Neon PITR) + pre-event backup drill | The week-of failure mode with no rehearsed restore |
+| I-6 | Error tracking + alerting (PostHog error tracking or Sentry) with event-week on-call plan | "Bulletproof" requires knowing it broke before attendees tweet it |
+| I-7 | Rate limiting on ALL public POST endpoints (forms, chat, ratings) | Spam + Twilio/Anthropic spend abuse |
+| I-8 | WCAG 2.1 AA as policy (axe + Lighthouse gates exist; manual screen-reader pass pre-launch) | Legal exposure + it's the right thing |
+| I-9 | ~~Staging environment~~ → promoted to F-44 | Testing SMS against real numbers is how accidents happen |
+| I-10 | Data export for attendees (their own data) + admin full export | No-lock-in principle applies to us too |
+| I-11 | Minors policy (conference is 18+? state it) | COPPA/child-safety ambiguity in registration |
+| I-12 | Domain/DNS plan (allthingsai.org vs conference-os domain, redirects, email subdomain) | SEO + deliverability depend on getting this right once |
+| I-13 | Legal pages versioning (policy edits are audited; registrants agreed to WHICH version) | Consent disputes need the version shown at signup |
+
+## Category positioning (from platform-reviews research) — product principles
+
+1. Trust-first commercial model: public pricing, no auto-renew traps, one-click full data export (the category's worst reviews are billing/lock-in).
+2. Agent-run event ops: scaffold an event from a prompt; propagate schedule changes everywhere in one action.
+3. Attendee-respecting engagement: quiet-by-default notifications (Whova's spam is the top attendee complaint), zero platform self-promotion.
+4. Luma-grade polish + conference depth: the 1–2k tech-conference gap nobody serves.
+5. Day-of reliability: load-test the 9am-keynote spike; offline-capable agenda; status page.
+
+## Decisions log
+
+- 2026-07-17 (final): Integration priority: Beehiiv = primary ESP, Mailchimp = secondary; Monday.com = PM + CRM now; Asana, HubSpot, Salesforce = later options (generic signed webhooks cover them until built). Staging environment promoted to F-44/P0 (Queue 1.7).
+- 2026-07-17 (prod-setup session): Registration stays NATIVE with Stripe Checkout for the payment leg only (current architecture). "Straight to Stripe" (Payment Links) rejected: loses group registration/seat claims, rosters, SMS opt-in + dietary capture at registration, discount/scholarship logic, badges, and data ownership — the exact lock-in the review research warns about. Group reg (F-31) = quantity purchase in one Checkout session → buyer assigns seats via claim links (same rails as sponsor rosters). Lead capture = PWA, no app store. Extra features ship behind per-event feature flags (§Y).
+- 2026-07-17: Default venue RCC (2027 upcoming); DCC hosts 2026 archive w/ real ATA speakers/sessions. Event bus = transactional outbox + Inngest (NOT GitHub Actions; GHA = CI only). Admin lives at `/organizer`. Docs-as-data for in-app help. UX gate = ui-ux-pro-max skill review. Backlog lives here until GitHub Issues export.
