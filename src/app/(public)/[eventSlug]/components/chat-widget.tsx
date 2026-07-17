@@ -125,7 +125,7 @@ export function ChatWidget({ eventSlug, agentName }: ChatWidgetProps) {
           <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-gray-50">
             {messages.length === 0 && (
               <div className="flex items-center justify-center h-full text-gray-500 text-sm text-center">
-                <p>Hi! I'm {agentName}. How can I help you today?</p>
+                <p>Hi! I&apos;m {agentName}. How can I help you today?</p>
               </div>
             )}
 

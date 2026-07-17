@@ -14,8 +14,6 @@ type SessionWithReviews = {
   startTime: Date;
   endTime: Date;
   sessionType: string;
-  videoUrl: string | null;
-  videoPlatform: string | null;
   recordingUrl: string | null;
   slidesUrl: string | null;
   track: { name: string; color: string | null } | null;
@@ -24,8 +22,8 @@ type SessionWithReviews = {
     id: string;
     rating: number;
     comment: string | null;
-    reviewerName: string | null;
-    isHighlight: boolean;
+    attendeeName: string | null;
+    isHighlighted: boolean;
   }[];
 };
 
@@ -149,10 +147,10 @@ export function RecapClient({
             {daySessions.map((session) => {
               const avg = avgRating(session.reviews);
               const isExpanded = expandedSession === session.id;
-              const videoUrl = session.videoUrl || session.recordingUrl;
+              const videoUrl = session.recordingUrl;
 
               return (
-                <Card key={session.id} className={session.reviews.some(r => r.isHighlight) ? "border-amber-300 shadow-amber-100 shadow-sm" : ""}>
+                <Card key={session.id} className={session.reviews.some(r => r.isHighlighted) ? "border-amber-300 shadow-amber-100 shadow-sm" : ""}>
                   <CardHeader
                     className="cursor-pointer"
                     onClick={() => setExpandedSession(isExpanded ? null : session.id)}
@@ -199,7 +197,7 @@ export function RecapClient({
                       {videoUrl && (
                         <VideoEmbed
                           url={videoUrl}
-                          platform={session.videoPlatform}
+                          platform={null}
                         />
                       )}
 
@@ -221,7 +219,7 @@ export function RecapClient({
                             <div
                               key={review.id}
                               className={`p-3 rounded-md text-sm ${
-                                review.isHighlight
+                                review.isHighlighted
                                   ? "bg-amber-50 border border-amber-200"
                                   : "bg-muted/50"
                               }`}
@@ -231,9 +229,9 @@ export function RecapClient({
                                   {"\u2605".repeat(review.rating)}{"\u2606".repeat(5 - review.rating)}
                                 </span>
                                 <span className="text-xs text-muted-foreground">
-                                  — {review.reviewerName || "Anonymous"}
+                                  — {review.attendeeName || "Anonymous"}
                                 </span>
-                                {review.isHighlight && (
+                                {review.isHighlighted && (
                                   <span className="text-xs bg-amber-100 text-amber-700 px-1.5 py-0.5 rounded">
                                     Highlight
                                   </span>

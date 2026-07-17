@@ -13,7 +13,8 @@ export type ApiScope =
   | "comms:read" | "comms:write"
   | "reports:read"
   | "faq:read" | "faq:write"
-  | "checkin:write";
+  | "checkin:write"
+  | "mcp";
 
 export interface ApiAuthResult {
   keyId: string;

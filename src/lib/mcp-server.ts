@@ -1,4 +1,5 @@
 import { prisma } from "./db";
+import type { Prisma } from "@prisma/client";
 
 // ─── JSON-RPC Types ──────────────────────────────────────
 
@@ -369,7 +370,8 @@ const toolHandlers: Record<string, (params: Record<string, unknown>) => Promise<
 
 export async function handleMcpRequest(
   request: JsonRpcRequest,
-  eventId: string | null
+  eventId: string | null,
+  actorId: string
 ): Promise<JsonRpcResponse> {
   const { method, params, id } = request;
 
@@ -413,12 +415,15 @@ export async function handleMcpRequest(
       // Audit log
       await prisma.auditLog.create({
         data: {
-          eventId: (toolParams.eventId as string) || null,
+          actorType: "API_KEY",
+          actorId,
           action: "MCP_TOOL_CALL",
-          performedBy: "api-key",
-          targetType: "mcp",
-          targetId: toolName,
-          details: JSON.stringify({ params: toolParams }),
+          entityType: "mcp_tool",
+          entityId: toolName,
+          diff: {
+            params: toolParams,
+            eventId: (toolParams.eventId as string) || null,
+          } as Prisma.InputJsonValue,
         },
       });
 

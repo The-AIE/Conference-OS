@@ -3,9 +3,10 @@ import { NextRequest, NextResponse } from "next/server";
 
 export async function POST(
   request: NextRequest,
-  { params }: { params: { eventSlug: string } }
+  { params }: { params: Promise<{ eventSlug: string }> }
 ) {
   try {
+    const { eventSlug } = await params;
     const body = await request.json();
     const { email } = body;
 
@@ -28,7 +29,7 @@ export async function POST(
     const normalizedEmail = email.toLowerCase().trim();
 
     const event = await prisma.event.findUnique({
-      where: { slug: params.eventSlug },
+      where: { slug: eventSlug },
       select: { id: true, earlyAccessEmails: true, status: true },
     });
 

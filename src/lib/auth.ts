@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation";
+import { NextResponse } from "next/server";
 
 export type UserRole = "admin" | "speaker" | "sponsor" | "attendee" | "reviewer" | "promoter";
 
@@ -46,6 +47,30 @@ export async function requireRole(role: UserRole) {
 
 export async function requireAdmin() {
   return requireRole("admin");
+}
+
+/**
+ * Route Handler variant. next/navigation's redirect() has no render
+ * boundary to catch it inside an API route, so it won't produce a real
+ * HTTP redirect there — Route Handlers need a response-returning check
+ * instead. Returns null when authorized; otherwise the NextResponse to
+ * return immediately (fail-closed: 503 unconfigured, 401 unauthenticated,
+ * 403 wrong role).
+ */
+export async function requireAdminApi(): Promise<NextResponse | null> {
+  if (!isClerkConfigured) {
+    return NextResponse.json({ error: "Setup required" }, { status: 503 });
+  }
+  const { auth } = await import("@clerk/nextjs/server");
+  const { userId, sessionClaims } = await auth();
+  if (!userId) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  const userRole = (sessionClaims?.metadata as { role?: string })?.role;
+  if (userRole !== "admin") {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  }
+  return null;
 }
 
 /**

@@ -4,7 +4,8 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
-import { createEvent } from "@/app/(admin)/admin/actions";
+import type { EventStatus } from "@prisma/client";
+import { createEvent } from "./actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -50,10 +51,19 @@ export function NewEventForm({ venues }: { venues: Venue[] }) {
   async function handleSubmit(formData: FormData) {
     startTransition(async () => {
       try {
-        const result = await createEvent(formData);
+        const result = await createEvent({
+          name: formData.get("name") as string,
+          slug: formData.get("slug") as string,
+          description: (formData.get("description") as string) || undefined,
+          startDate: new Date(formData.get("startDate") as string),
+          endDate: new Date(formData.get("endDate") as string),
+          status: (formData.get("status") as EventStatus) || "DRAFT",
+        });
         if (result.success) {
           toast.success("Event created successfully");
-          router.push(`/admin/events/${result.slug}/settings`);
+          router.push(`/admin/events/${slug}/settings`);
+        } else {
+          toast.error(result.error || "Failed to create event");
         }
       } catch {
         toast.error("Failed to create event");

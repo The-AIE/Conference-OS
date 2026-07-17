@@ -1,5 +1,11 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
+import type { ClerkMiddlewareAuth } from "@clerk/nextjs/server";
+
+// Type-only import above is erased at compile time, so it's safe even when
+// Clerk isn't configured at runtime — the require() below is the real
+// conditional load and is intentionally CJS (see comment on it).
+type ClerkMiddlewareFn = (req: NextRequest) => Response | Promise<Response>;
 
 // Single source of truth for public (unauthenticated) routes. Used both by
 // Clerk's route matcher when Clerk is configured, and by the manual
@@ -32,18 +38,24 @@ const isClerkConfigured =
   !process.env.CLERK_SECRET_KEY.includes("placeholder") &&
   !process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY.includes("placeholder");
 
-let clerkMw: any = null;
+let clerkMw: ClerkMiddlewareFn | null = null;
 
 if (isClerkConfigured) {
   try {
+    // Deliberately CommonJS: this needs to run synchronously at module
+    // load, once, gated on an env check — `await import()` would make
+    // this async and change when/whether it's actually skipped.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     const clerk = require("@clerk/nextjs/server");
     const isPublicRoute = clerk.createRouteMatcher(PUBLIC_ROUTE_PATTERNS);
 
-    clerkMw = clerk.clerkMiddleware(async (auth: any, request: NextRequest) => {
-      if (!isPublicRoute(request)) {
-        await auth.protect();
+    clerkMw = clerk.clerkMiddleware(
+      async (auth: ClerkMiddlewareAuth, request: NextRequest) => {
+        if (!isPublicRoute(request)) {
+          await auth.protect();
+        }
       }
-    });
+    );
   } catch {
     // Clerk initialization failed — falls through to the fail-closed
     // path below, same as "not configured". Never passthrough here.

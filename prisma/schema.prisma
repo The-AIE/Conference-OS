@@ -98,6 +98,9 @@ model Event {
   webinarAccountId    String?
   webinarApiKey       String?
   customPolicies      EventPolicy[]
+  // "Coming soon" waitlist (api/events/[eventSlug]/notify) — real feature
+  // wired into the create-event status dropdown, just missing schema.
+  earlyAccessEmails   String[]             @default([])
   createdAt           DateTime             @default(now())
   updatedAt           DateTime             @updatedAt
 
@@ -119,6 +122,7 @@ model Event {
 
 enum EventStatus {
   DRAFT
+  COMING_SOON
   PUBLISHED
   CANCELLED
   COMPLETED
@@ -448,6 +452,7 @@ model Session {
   isPublished      Boolean         @default(false)
   cfpSubmission    CfpSubmission?
   virtualSession   VirtualSession?
+  reviews          SessionReview[]
   createdAt        DateTime        @default(now())
 }
 
@@ -666,4 +671,55 @@ enum VirtualSessionStatus {
   LIVE
   ENDED
   CANCELLED
+}
+
+// ─── PHASE 0 STABILIZE ADDITIONS (schema-delta §A) ───────────
+
+model SessionReview {
+  id             String       @id @default(cuid())
+  sessionId      String
+  session        Session      @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  rating         Int
+  comment        String?
+  attendeeName   String?
+  status         ReviewStatus @default(PENDING)
+  isHighlighted  Boolean      @default(false)
+  source         ReviewSource @default(WEB)
+  registrationId String?
+  smsMessageId   String?
+  // Not in schema-delta §A.1 as written — added for the existing web
+  // review-submission flow's duplicate-prevention check (one review per
+  // signed-in user per session). Logged in BACKLOG decisions 2026-07-17.
+  clerkUserId    String?
+  createdAt      DateTime     @default(now())
+}
+
+enum ReviewStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum ReviewSource {
+  WEB
+  SMS
+}
+
+model AuditLog {
+  id         String    @id @default(cuid())
+  actorType  ActorType
+  actorId    String
+  action     String
+  entityType String
+  entityId   String
+  diff       Json?
+  ip         String?
+  createdAt  DateTime  @default(now())
+}
+
+enum ActorType {
+  HUMAN
+  API_KEY
+  AGENT
+  SYSTEM
 }

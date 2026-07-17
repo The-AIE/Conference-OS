@@ -17,7 +17,15 @@ import SessionModal from './components/session-modal';
 import TrackModal from './components/track-modal';
 import ConfirmDialog from './components/confirm-dialog';
 
-type SessionWithRelations = Session & {
+// page.tsx serializes Date fields to ISO strings before passing initial
+// props across the client boundary, but sessions/tracks created or updated
+// here come back from server actions (actions.ts) with native Date fields
+// revived by Next's RSC boundary. Both shapes flow into this same state,
+// so the date fields accept either.
+type SessionWithRelations = Omit<Session, "startTime" | "endTime" | "createdAt"> & {
+  startTime: string | Date;
+  endTime: string | Date;
+  createdAt: string | Date;
   track: Track | null;
   room: Room | null;
 };
@@ -27,7 +35,12 @@ interface ScheduleBuilderProps {
     id: string;
     slug: string;
     name: string;
-    tracks: (Track & { room: Room | null; sessions: SessionWithRelations[] })[];
+    // page.tsx only serializes each track's nested sessions, not the
+    // track's own createdAt, so Track keeps its native Date field here.
+    tracks: (Track & {
+      room: Room | null;
+      sessions: SessionWithRelations[];
+    })[];
     sessions: SessionWithRelations[];
     venue: { rooms: Room[] } | null;
   };

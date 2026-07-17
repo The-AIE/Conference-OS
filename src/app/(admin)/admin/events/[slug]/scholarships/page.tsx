@@ -3,6 +3,7 @@ export const dynamic = 'force-dynamic';
 import { requireAdmin } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { notFound } from 'next/navigation';
+import type { Prisma, ScholarshipCategory, ScholarshipStatus } from '@prisma/client';
 import ScholarshipManagementClient from './scholarships-client';
 
 interface ScholarshipsPageProps {
@@ -42,14 +43,14 @@ export default async function ScholarshipsPage({
   const pageSize = 20;
 
   // Build where clause
-  const where: any = { eventId: event.id };
+  const where: Prisma.ScholarshipApplicationWhereInput = { eventId: event.id };
 
   if (statusFilter !== 'ALL') {
-    where.status = statusFilter;
+    where.status = statusFilter as ScholarshipStatus;
   }
 
   if (categoryFilter !== 'ALL') {
-    where.category = categoryFilter;
+    where.category = categoryFilter as ScholarshipCategory;
   }
 
   // Get total count
@@ -57,8 +58,9 @@ export default async function ScholarshipsPage({
 
   // Parse sort
   const [sortField, sortDir] = sortBy.split('_');
-  const orderBy: any = {};
-  orderBy[sortField] = sortDir === 'desc' ? 'desc' : 'asc';
+  const orderBy: Prisma.ScholarshipApplicationOrderByWithRelationInput = {
+    [sortField]: sortDir === 'desc' ? 'desc' : 'asc',
+  } as Prisma.ScholarshipApplicationOrderByWithRelationInput;
 
   // Fetch applications
   const applications = await prisma.scholarshipApplication.findMany({

@@ -95,13 +95,13 @@ export default async function SchedulePage({ params }: SchedulePageProps) {
       </div>
 
       <ScheduleBuilder
-        event={serializedEvent as any}
+        event={serializedEvent}
         allSessions={allSessions.map((session) => ({
           ...session,
           startTime: session.startTime.toISOString(),
           endTime: session.endTime.toISOString(),
           createdAt: session.createdAt.toISOString(),
-        })) as any}
+        }))}
       />
     </div>
   );

@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/db";
+import type { EspProvider } from "@prisma/client";
 import { getEspProvider } from "@/lib/esp/index";
 import type {
   AddContactParams,
@@ -24,6 +25,11 @@ interface BulkSyncResult {
 export async function syncRegistration(
   registrationId: string
 ): Promise<SyncResult> {
+  // Captured once the registration/event are loaded so the catch block can
+  // log which event/provider a failed sync belongs to (the `registration`
+  // const below is scoped to the try block and isn't visible in catch).
+  let eventContext: { id: string; espProvider: EspProvider | null } | null = null;
+
   try {
     // Get registration with related event and ticket type
     const registration = await prisma.registration.findUnique({
@@ -38,6 +44,7 @@ export async function syncRegistration(
         espSynced: true,
         event: {
           select: {
+            id: true,
             slug: true,
             espProvider: true,
             espListId: true,
@@ -58,6 +65,11 @@ export async function syncRegistration(
         error: "Registration not found",
       };
     }
+
+    eventContext = {
+      id: registration.event.id,
+      espProvider: registration.event.espProvider,
+    };
 
     // Check if ESP is configured for the event
     if (
@@ -124,7 +136,7 @@ export async function syncRegistration(
     // Log sync to EspSync table
     await prisma.espSync.create({
       data: {
-        eventId: registration.event.slug,
+        eventId: registration.event.id,
         provider: registration.event.espProvider,
         direction: "OUTBOUND",
         recordType: "REGISTRATION",
@@ -148,18 +160,23 @@ export async function syncRegistration(
     const errorMessage =
       error instanceof Error ? error.message : "Unknown error";
 
-    // Log failed sync
-    await prisma.espSync.create({
-      data: {
-        eventId: (error as any)?.registration?.event?.slug || "unknown",
-        provider: (error as any)?.registration?.event?.espProvider || "unknown",
-        direction: "OUTBOUND",
-        recordType: "REGISTRATION",
-        recordId: registrationId,
-        status: "FAILED",
-        errorMessage,
-      },
-    });
+    // Log failed sync — only if we know which event/provider this belongs
+    // to; EspSync.provider is a required enum with no "unknown" member, so
+    // there's nothing valid to write when the registration lookup itself
+    // failed before eventContext was captured.
+    if (eventContext?.espProvider) {
+      await prisma.espSync.create({
+        data: {
+          eventId: eventContext.id,
+          provider: eventContext.espProvider,
+          direction: "OUTBOUND",
+          recordType: "REGISTRATION",
+          recordId: registrationId,
+          status: "FAILED",
+          errorMessage,
+        },
+      });
+    }
 
     return {
       success: false,

@@ -4,7 +4,13 @@ import { useState, useEffect } from 'react';
 import { Session, Track, Room, SessionType } from '@prisma/client';
 import { X } from 'lucide-react';
 
-type SessionWithRelations = Session & {
+// Matches schedule-builder.tsx: initial sessions come from page.tsx with
+// ISO string dates, sessions created/updated via server actions come back
+// with native Date fields, so this accepts either.
+type SessionWithRelations = Omit<Session, "startTime" | "endTime" | "createdAt"> & {
+  startTime: string | Date;
+  endTime: string | Date;
+  createdAt: string | Date;
   track: Track | null;
   room: Room | null;
 };

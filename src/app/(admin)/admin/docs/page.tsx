@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 
 export default async function DocsPage() {
-  await requireRole(["admin"]);
+  await requireRole("admin");
 
   const events = await prisma.event.findMany({
     select: { slug: true, name: true },

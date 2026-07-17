@@ -64,7 +64,7 @@ export default async function VirtualPage({ params }: VirtualPageProps) {
         <p className="mt-2 text-gray-400">Manage virtual sessions and attendees</p>
       </div>
 
-      <VirtualManager event={serializedEvent as any} />
+      <VirtualManager event={serializedEvent} />
     </div>
   );
 }

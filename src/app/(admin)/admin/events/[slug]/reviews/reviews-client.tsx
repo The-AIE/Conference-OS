@@ -7,9 +7,9 @@ type Review = {
   id: string;
   rating: number;
   comment: string | null;
-  reviewerName: string | null;
-  isHighlight: boolean;
-  isApproved: boolean;
+  attendeeName: string | null;
+  isHighlighted: boolean;
+  status: "PENDING" | "APPROVED" | "REJECTED";
   createdAt: Date;
   session: { id: string; title: string; speakerName: string | null };
 };
@@ -26,37 +26,37 @@ export function ReviewsClient({
   const [filter, setFilter] = useState<"all" | "pending" | "approved" | "highlights">("all");
 
   const filtered = reviews.filter((r) => {
-    if (filter === "pending") return !r.isApproved;
-    if (filter === "approved") return r.isApproved;
-    if (filter === "highlights") return r.isHighlight;
+    if (filter === "pending") return r.status === "PENDING";
+    if (filter === "approved") return r.status === "APPROVED";
+    if (filter === "highlights") return r.isHighlighted;
     return true;
   });
 
-  async function toggleApproval(reviewId: string, approved: boolean) {
+  async function setStatus(reviewId: string, status: Review["status"]) {
     startTransition(async () => {
       const res = await fetch(`/api/admin/reviews/${reviewId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ isApproved: approved }),
+        body: JSON.stringify({ status }),
       });
       if (res.ok) {
         setReviews((prev) =>
-          prev.map((r) => (r.id === reviewId ? { ...r, isApproved: approved } : r))
+          prev.map((r) => (r.id === reviewId ? { ...r, status } : r))
         );
       }
     });
   }
 
-  async function toggleHighlight(reviewId: string, highlight: boolean) {
+  async function toggleHighlight(reviewId: string, isHighlighted: boolean) {
     startTransition(async () => {
       const res = await fetch(`/api/admin/reviews/${reviewId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ isHighlight: highlight }),
+        body: JSON.stringify({ isHighlighted }),
       });
       if (res.ok) {
         setReviews((prev) =>
-          prev.map((r) => (r.id === reviewId ? { ...r, isHighlight: highlight } : r))
+          prev.map((r) => (r.id === reviewId ? { ...r, isHighlighted } : r))
         );
       }
     });
@@ -87,7 +87,7 @@ export function ReviewsClient({
 
       <div className="space-y-3">
         {filtered.map((review) => (
-          <Card key={review.id} className={review.isHighlight ? "border-amber-400" : ""}>
+          <Card key={review.id} className={review.isHighlighted ? "border-amber-400" : ""}>
             <CardContent className="p-4">
               <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
                 <div className="flex-1 min-w-0">
@@ -98,31 +98,33 @@ export function ReviewsClient({
                   <p className="text-amber-500 mt-1">{stars(review.rating)}</p>
                   {review.comment && <p className="text-sm mt-2">{review.comment}</p>}
                   <p className="text-xs text-muted-foreground mt-1">
-                    — {review.reviewerName || "Anonymous"}
+                    — {review.attendeeName || "Anonymous"}
                   </p>
                 </div>
                 <div className="flex gap-2 shrink-0">
                   <button
-                    onClick={() => toggleApproval(review.id, !review.isApproved)}
+                    onClick={() =>
+                      setStatus(review.id, review.status === "APPROVED" ? "PENDING" : "APPROVED")
+                    }
                     disabled={isPending}
                     className={`px-3 py-1.5 text-xs rounded min-h-[36px] ${
-                      review.isApproved
+                      review.status === "APPROVED"
                         ? "bg-green-100 text-green-800"
                         : "bg-gray-100 text-gray-600"
                     }`}
                   >
-                    {review.isApproved ? "Approved" : "Approve"}
+                    {review.status === "APPROVED" ? "Approved" : "Approve"}
                   </button>
                   <button
-                    onClick={() => toggleHighlight(review.id, !review.isHighlight)}
+                    onClick={() => toggleHighlight(review.id, !review.isHighlighted)}
                     disabled={isPending}
                     className={`px-3 py-1.5 text-xs rounded min-h-[36px] ${
-                      review.isHighlight
+                      review.isHighlighted
                         ? "bg-amber-100 text-amber-800"
                         : "bg-gray-100 text-gray-600"
                     }`}
                   >
-                    {review.isHighlight ? "\u2605 Highlight" : "\u2606 Highlight"}
+                    {review.isHighlighted ? "\u2605 Highlight" : "\u2606 Highlight"}
                   </button>
                 </div>
               </div>

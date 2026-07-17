@@ -25,9 +25,9 @@ export default async function ReportPage({ params }: ReportPageProps) {
     notFound();
   }
 
-  const reportData = report.reportData as Record<string, any>;
+  const reportData = report.reportData as Record<string, unknown>;
 
-  const renderValue = (value: any): React.ReactNode => {
+  const renderValue = (value: unknown): React.ReactNode => {
     if (value === null || value === undefined) {
       return <span className="text-gray-400">—</span>;
     }

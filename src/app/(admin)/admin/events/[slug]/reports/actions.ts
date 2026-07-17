@@ -1,6 +1,7 @@
 "use server";
 
 import { prisma } from "@/lib/db";
+import type { Prisma, PromoterReportType } from "@prisma/client";
 import crypto from "crypto";
 
 interface GenerateReportResult {
@@ -180,10 +181,10 @@ export async function generateReportAction(
         eventId: event.id,
         promoterName,
         promoterEmail,
-        reportType: reportType as any, // Matches PromoterReportType enum
+        reportType: reportType as PromoterReportType,
         periodStart,
         periodEnd,
-        reportData: reportData as any,
+        reportData: reportData as unknown as Prisma.InputJsonValue,
         token: crypto.randomBytes(32).toString("hex"),
       },
       select: {

@@ -28,15 +28,12 @@ function checkRateLimit(keyId: string): { allowed: boolean; remaining: number; r
 export async function POST(req: NextRequest) {
   // Authenticate
   const authResult = await validateApiKey(req, "mcp");
-  if ("error" in authResult) {
-    return NextResponse.json(
-      { jsonrpc: "2.0", id: 0, error: { code: -32000, message: authResult.error } },
-      { status: authResult.status }
-    );
+  if (authResult instanceof NextResponse) {
+    return authResult;
   }
 
   // Rate limit
-  const rl = checkRateLimit(authResult.key.id);
+  const rl = checkRateLimit(authResult.keyId);
   const headers = {
     "X-RateLimit-Limit": String(RATE_LIMIT),
     "X-RateLimit-Remaining": String(rl.remaining),
@@ -68,7 +65,7 @@ export async function POST(req: NextRequest) {
   }
 
   // Handle the request
-  const response = await handleMcpRequest(validated, authResult.eventId);
+  const response = await handleMcpRequest(validated, authResult.eventId, authResult.keyId);
   return NextResponse.json(response, { headers });
 }
 

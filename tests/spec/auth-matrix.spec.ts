@@ -44,13 +44,13 @@ describe('fail-closed authentication (BACKLOG B-1)', () => {
 
     const { middleware, NextRequest } = await freshMiddleware();
 
-    const adminRes = middleware(new NextRequest(new URL(`http://localhost${ADMIN_PATH}`)));
+    const adminRes = await middleware(new NextRequest(new URL(`http://localhost${ADMIN_PATH}`)));
     expect(adminRes.status).toBe(307);
     expect(adminRes.headers.get('location')).toContain('/setup-required');
 
     // Public marketing routes must still work — fail-closed blocks the
     // gated surface, it isn't a global outage.
-    const publicRes = middleware(new NextRequest(new URL(`http://localhost${PUBLIC_PATH}`)));
+    const publicRes = await middleware(new NextRequest(new URL(`http://localhost${PUBLIC_PATH}`)));
     expect(publicRes.status).toBe(200);
     expect(publicRes.headers.get('location')).toBeNull();
 
@@ -71,7 +71,7 @@ describe('fail-closed authentication (BACKLOG B-1)', () => {
 
     const { middleware, NextRequest } = await freshMiddleware();
 
-    const adminRes = middleware(new NextRequest(new URL(`http://localhost${ADMIN_PATH}`)));
+    const adminRes = await middleware(new NextRequest(new URL(`http://localhost${ADMIN_PATH}`)));
     expect(adminRes.status).toBe(307);
     expect(adminRes.headers.get('location')).toContain('/setup-required');
 

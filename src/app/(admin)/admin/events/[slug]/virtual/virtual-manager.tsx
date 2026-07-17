@@ -21,41 +21,46 @@ import {
   getVirtualRegistrations,
   recordAttendance,
 } from './actions';
+import type { WebinarProvider, VirtualSessionStatus } from '@prisma/client';
+
+type VirtualRegistrationRow = Awaited<
+  ReturnType<typeof getVirtualRegistrations>
+>['registrations'][number];
 
 interface VirtualManager {
   event: {
     id: string;
     name: string;
     eventFormat: string;
-    webinarProvider?: string;
-    webinarAccountId?: string;
-    webinarApiKey?: string;
+    webinarProvider?: WebinarProvider | null;
+    webinarAccountId?: string | null;
+    webinarApiKey?: string | null;
     sessions: Array<{
       id: string;
       title: string;
-      speakerName?: string;
+      speakerName?: string | null;
       startTime: string;
       endTime: string;
-      description?: string;
+      description?: string | null;
       room?: { name: string } | null;
-      track?: { name: string; color?: string } | null;
+      track?: { name: string; color?: string | null } | null;
       virtualSession?: {
         id: string;
         sessionId: string;
         provider: string;
-        externalId?: string;
-        joinUrl?: string;
-        hostUrl?: string;
-        registrationUrl?: string;
-        streamKey?: string;
-        streamUrl?: string;
-        youtubeVideoId?: string;
-        youtubeStreamKey?: string;
-        recordingUrl?: string;
+        externalId?: string | null;
+        joinUrl?: string | null;
+        hostUrl?: string | null;
+        registrationUrl?: string | null;
+        streamKey?: string | null;
+        streamUrl?: string | null;
+        youtubeVideoId?: string | null;
+        youtubeStreamKey?: string | null;
+        recordingUrl?: string | null;
         status: string;
-        attendeeCount?: number;
-        peakConcurrent?: number;
-        avgWatchTime?: number;
+        attendeeCount?: number | null;
+        peakConcurrent?: number | null;
+        avgWatchTime?: number | null;
         createdAt: string;
         updatedAt: string;
       } | null;
@@ -70,11 +75,21 @@ export default function VirtualManagerComponent({ event }: VirtualManager) {
   const [selectedSessionForCreate, setSelectedSessionForCreate] = useState<string | null>(null);
   const [showRegistrationsModal, setShowRegistrationsModal] = useState(false);
   const [selectedVirtualSessionId, setSelectedVirtualSessionId] = useState<string | null>(null);
-  const [registrations, setRegistrations] = useState<any[]>([]);
+  const [registrations, setRegistrations] = useState<VirtualRegistrationRow[]>([]);
   const [isLoading, setIsLoading] = useState(false);
 
   // Form states for create/edit
-  const [formData, setFormData] = useState({
+  const [formData, setFormData] = useState<{
+    provider: WebinarProvider;
+    joinUrl: string;
+    hostUrl: string;
+    registrationUrl: string;
+    streamKey: string;
+    streamUrl: string;
+    youtubeVideoId: string;
+    youtubeStreamKey: string;
+    recordingUrl: string;
+  }>({
     provider: 'ZOOM',
     joinUrl: '',
     hostUrl: '',
@@ -110,7 +125,7 @@ export default function VirtualManagerComponent({ event }: VirtualManager) {
 
     setIsLoading(true);
     try {
-      await createVirtualSession(selectedSessionForCreate, formData as any);
+      await createVirtualSession(selectedSessionForCreate, formData);
       setShowCreateModal(false);
       setSelectedSessionForCreate(null);
       // Refresh page to show new data
@@ -126,7 +141,7 @@ export default function VirtualManagerComponent({ event }: VirtualManager) {
   const handleUpdateStatus = async (virtualSessionId: string, newStatus: string) => {
     setIsLoading(true);
     try {
-      await updateVirtualSessionStatus(virtualSessionId, newStatus as any);
+      await updateVirtualSessionStatus(virtualSessionId, newStatus as VirtualSessionStatus);
       window.location.reload();
     } catch (error) {
       console.error('Error updating status:', error);
@@ -140,7 +155,7 @@ export default function VirtualManagerComponent({ event }: VirtualManager) {
     setIsLoading(true);
     try {
       const data = await getVirtualRegistrations(virtualSessionId);
-      setRegistrations(data.registrations as any);
+      setRegistrations(data.registrations);
       setSelectedVirtualSessionId(virtualSessionId);
       setShowRegistrationsModal(true);
     } catch (error) {
@@ -427,7 +442,9 @@ export default function VirtualManagerComponent({ event }: VirtualManager) {
                 </label>
                 <select
                   value={formData.provider}
-                  onChange={(e) => setFormData({ ...formData, provider: e.target.value })}
+                  onChange={(e) =>
+                    setFormData({ ...formData, provider: e.target.value as WebinarProvider })
+                  }
                   className="w-full rounded-lg bg-gray-700 border border-gray-600 text-white px-4 py-2"
                 >
                   <option>ZOOM</option>

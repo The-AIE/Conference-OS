@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { ChevronDown, Filter, Download, Mail } from 'lucide-react';
 import { updateCfpSubmissionStatus } from '@/app/(public)/[eventSlug]/cfp/actions';
 import Link from 'next/link';
@@ -33,8 +33,10 @@ export default function CfpManagementClient({
   slug,
   submissions,
 }: CfpManagementClientProps) {
-  const [filteredSubmissions, setFilteredSubmissions] =
-    useState<CfpSubmissionWithScores[]>(submissions);
+  // Optimistic status updates keyed by submission id — merged into the
+  // server-provided `submissions` prop rather than forked into separate
+  // state, so filtering/sorting always derives from one source.
+  const [statusOverrides, setStatusOverrides] = useState<Record<string, string>>({});
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [sortBy, setSortBy] = useState<string>('date');
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -54,8 +56,16 @@ export default function CfpManagementClient({
     'NO_SHOW',
   ];
 
-  useEffect(() => {
-    let filtered = [...submissions];
+  const effectiveSubmissions = useMemo(
+    () =>
+      submissions.map((sub) =>
+        statusOverrides[sub.id] ? { ...sub, status: statusOverrides[sub.id] } : sub
+      ),
+    [submissions, statusOverrides]
+  );
+
+  const filteredSubmissions = useMemo(() => {
+    let filtered = [...effectiveSubmissions];
 
     if (statusFilter !== 'ALL') {
       filtered = filtered.filter((sub) => sub.status === statusFilter);
@@ -82,8 +92,8 @@ export default function CfpManagementClient({
       return 0;
     });
 
-    setFilteredSubmissions(filtered);
-  }, [statusFilter, sortBy, submissions]);
+    return filtered;
+  }, [effectiveSubmissions, statusFilter, sortBy]);
 
   const getAverageScore = (scores: CfpSubmissionWithScores['scores']) => {
     if (scores.length === 0) return null;
@@ -136,11 +146,7 @@ export default function CfpManagementClient({
       const result = await updateCfpSubmissionStatus(submissionId, newStatus);
       if (result.success) {
         // Update local state
-        setFilteredSubmissions(
-          filteredSubmissions.map((sub) =>
-            sub.id === submissionId ? { ...sub, status: newStatus } : sub
-          )
-        );
+        setStatusOverrides((prev) => ({ ...prev, [submissionId]: newStatus }));
       }
     } catch (error) {
       console.error('Error updating status:', error);

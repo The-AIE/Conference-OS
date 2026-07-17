@@ -3,6 +3,7 @@
 import { prisma } from '@/lib/db';
 import { sendEmail } from '@/lib/resend';
 import { requireAuth } from '@/lib/auth';
+import type { TalkFormat, TalkLevel, CfpStatus } from '@prisma/client';
 
 export interface CfpSubmissionData {
   firstName: string;
@@ -85,8 +86,8 @@ export async function submitCfpProposal(
         websiteUrl: data.websiteUrl || null,
         talkTitle: data.talkTitle,
         talkAbstract: data.talkAbstract,
-        talkFormat: data.talkFormat as any,
-        talkLevel: data.talkLevel as any,
+        talkFormat: data.talkFormat as TalkFormat,
+        talkLevel: data.talkLevel as TalkLevel,
         trackPreference: data.trackPreference || null,
         slidesUrl: data.slidesUrl || null,
         videoUrl: data.videoUrl || null,
@@ -155,7 +156,7 @@ export async function updateCfpSubmissionStatus(
     const submission = await prisma.cfpSubmission.update({
       where: { id: submissionId },
       data: {
-        status: status as any,
+        status: status as CfpStatus,
         updatedAt: new Date(),
       },
       include: {

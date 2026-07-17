@@ -3,8 +3,9 @@ import { NextRequest, NextResponse } from "next/server";
 
 export async function GET(
   request: NextRequest,
-  { params }: { params: { eventSlug: string } }
+  { params }: { params: Promise<{ eventSlug: string }> }
 ) {
+  const { eventSlug } = await params;
   const { searchParams } = request.nextUrl;
   const code = searchParams.get("code");
   const ticketTypeId = searchParams.get("ticketTypeId");
@@ -17,7 +18,7 @@ export async function GET(
   }
 
   const event = await prisma.event.findUnique({
-    where: { slug: params.eventSlug },
+    where: { slug: eventSlug },
     select: { id: true },
   });
 

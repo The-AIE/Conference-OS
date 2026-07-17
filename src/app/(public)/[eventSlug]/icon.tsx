@@ -12,27 +12,12 @@ export default async function Icon({
 }) {
   const event = await prisma.event.findUnique({
     where: { slug: params.eventSlug },
-    select: { iconUrl: true, logoUrl: true, name: true },
+    select: { name: true },
   });
 
-  // If the event has a custom icon URL, redirect to it
-  if (event?.iconUrl) {
-    // Fetch and proxy the icon
-    try {
-      const iconRes = await fetch(event.iconUrl);
-      if (iconRes.ok) {
-        return new Response(iconRes.body, {
-          headers: {
-            "Content-Type": iconRes.headers.get("content-type") || "image/png",
-            "Cache-Control": "public, max-age=3600, s-maxage=86400",
-          },
-        });
-      }
-    } catch {
-      // Fall through to generated icon
-    }
-  }
-
+  // Event has no dedicated icon/logo field yet (only bannerUrl, which is
+  // full-size hero art, not favicon-shaped) — always generate a letter
+  // icon until one is added to the schema.
   // Generate a simple icon with the first letter of the event name
   const initial = event?.name?.charAt(0).toUpperCase() || "C";
 

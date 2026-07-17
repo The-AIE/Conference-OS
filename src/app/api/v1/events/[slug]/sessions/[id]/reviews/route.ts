@@ -5,22 +5,22 @@ import { auth } from "@clerk/nextjs/server";
 // GET - list approved reviews for a session
 export async function GET(
   req: NextRequest,
-  { params }: { params: { slug: string; id: string } }
+  { params }: { params: Promise<{ slug: string; id: string }> }
 ) {
-  const { slug, id: sessionId } = params;
+  const { slug, id: sessionId } = await params;
 
   const event = await prisma.event.findUnique({ where: { slug } });
   if (!event) return NextResponse.json({ error: "Event not found" }, { status: 404 });
 
   const reviews = await prisma.sessionReview.findMany({
-    where: { sessionId, isApproved: true },
+    where: { sessionId, status: "APPROVED" },
     orderBy: { createdAt: "desc" },
     select: {
       id: true,
       rating: true,
       comment: true,
-      reviewerName: true,
-      isHighlight: true,
+      attendeeName: true,
+      isHighlighted: true,
       createdAt: true,
     },
   });
@@ -35,9 +35,9 @@ export async function GET(
 // POST - submit a review
 export async function POST(
   req: NextRequest,
-  { params }: { params: { slug: string; id: string } }
+  { params }: { params: Promise<{ slug: string; id: string }> }
 ) {
-  const { slug, id: sessionId } = params;
+  const { slug, id: sessionId } = await params;
   const { userId } = await auth();
 
   const event = await prisma.event.findUnique({ where: { slug } });
@@ -50,7 +50,7 @@ export async function POST(
   if (!session) return NextResponse.json({ error: "Session not found" }, { status: 404 });
 
   const body = await req.json();
-  const { rating, comment, reviewerName } = body;
+  const { rating, comment, attendeeName } = body;
 
   if (!rating || rating < 1 || rating > 5) {
     return NextResponse.json({ error: "Rating must be 1-5" }, { status: 400 });
@@ -70,7 +70,7 @@ export async function POST(
     data: {
       sessionId,
       clerkUserId: userId || null,
-      reviewerName: reviewerName || "Anonymous",
+      attendeeName: attendeeName || "Anonymous",
       rating: Math.round(rating),
       comment: comment?.slice(0, 1000) || null,
     },

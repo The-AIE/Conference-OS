@@ -35,15 +35,15 @@ export default async function RecapPage({
     include: {
       reviews: {
         where: {
-          isApproved: true,
-          ...(highlightsOnly ? { isHighlight: true } : {}),
+          status: "APPROVED",
+          ...(highlightsOnly ? { isHighlighted: true } : {}),
         },
         select: {
           id: true,
           rating: true,
           comment: true,
-          reviewerName: true,
-          isHighlight: true,
+          attendeeName: true,
+          isHighlighted: true,
         },
       },
       track: { select: { name: true, color: true } },
@@ -54,9 +54,7 @@ export default async function RecapPage({
 
   // Filter to only sessions with content if highlights mode
   const filteredSessions = highlightsOnly
-    ? sessions.filter(
-        (s) => s.reviews.length > 0 || s.videoUrl || s.recordingUrl
-      )
+    ? sessions.filter((s) => s.reviews.length > 0 || s.recordingUrl)
     : sessions;
 
   return (

@@ -1,27 +1,28 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { auth } from "@clerk/nextjs/server";
+import { requireAdminApi } from "@/lib/auth";
+
+const ALLOWED_STATUS = new Set(["PENDING", "APPROVED", "REJECTED"]);
 
 export async function PATCH(
   req: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
-  const { userId } = await auth();
-  if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const authError = await requireAdminApi();
+  if (authError) return authError;
 
+  const { id } = await params;
   const body = await req.json();
-  const allowedFields: Record<string, boolean> = {
-    isApproved: true,
-    isHighlight: true,
-  };
-
   const data: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(body)) {
-    if (allowedFields[key]) data[key] = value;
+  if (typeof body.status === "string" && ALLOWED_STATUS.has(body.status)) {
+    data.status = body.status;
+  }
+  if (typeof body.isHighlighted === "boolean") {
+    data.isHighlighted = body.isHighlighted;
   }
 
   const review = await prisma.sessionReview.update({
-    where: { id: params.id },
+    where: { id },
     data,
   });
 
@@ -30,11 +31,12 @@ export async function PATCH(
 
 export async function DELETE(
   req: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
-  const { userId } = await auth();
-  if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const authError = await requireAdminApi();
+  if (authError) return authError;
 
-  await prisma.sessionReview.delete({ where: { id: params.id } });
+  const { id } = await params;
+  await prisma.sessionReview.delete({ where: { id } });
   return NextResponse.json({ ok: true });
 }

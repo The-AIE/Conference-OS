@@ -3,6 +3,7 @@
 import { prisma } from '@/lib/db';
 import { requireAdmin } from '@/lib/auth';
 import { revalidatePath } from 'next/cache';
+import type { Prisma, RegistrationStatus } from '@prisma/client';
 
 interface CreateTicketTypeInput {
   eventId: string;
@@ -257,7 +258,7 @@ export async function listRegistrations(
   try {
     await requireAdmin();
 
-    let where: any = { event: { id: eventId } };
+    const where: Prisma.RegistrationWhereInput = { event: { id: eventId } };
 
     if (options?.search) {
       where.OR = [
@@ -272,7 +273,7 @@ export async function listRegistrations(
     }
 
     if (options?.status) {
-      where.status = options.status;
+      where.status = options.status as RegistrationStatus;
     }
 
     const registrations = await prisma.registration.findMany({

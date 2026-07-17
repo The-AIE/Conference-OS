@@ -29,7 +29,6 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       cfpOpen: true,
       scholarshipOpen: true,
       ticketSaleOpen: true,
-      networkingEnabled: true,
     },
   });
 
@@ -82,14 +81,8 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       });
     }
 
-    if (event.networkingEnabled) {
-      pages.push({
-        url: `${baseUrl}/${event.slug}/networking`,
-        lastModified: event.updatedAt,
-        changeFrequency: "daily",
-        priority: 0.6,
-      });
-    }
+    // Networking directory isn't built yet (parked per architecture-notes.md
+    // Phase 0 recon) — no /networking route to list until it exists.
 
     return pages;
   });
