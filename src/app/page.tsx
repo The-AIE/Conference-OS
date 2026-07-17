@@ -199,7 +199,7 @@ export default async function Home() {
       <footer className="border-t border-white/10 py-8">
         <div className="mx-auto max-w-6xl px-4 text-center text-sm text-gray-500">
           ConferenceOS — Open Source Conference Management Platform · Built by{' '}
-          <a href="https://github.com/mrhinkle" className="text-nebula-400 hover:underline">
+          <a href="https://github.com/mrhinkle" className="text-nebula-400 underline underline-offset-2 hover:text-nebula-300">
             Mark Hinkle
           </a>
         </div>

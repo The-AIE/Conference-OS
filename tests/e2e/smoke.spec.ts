@@ -25,10 +25,10 @@ test('org home renders with hero and no severe a11y violations', async ({ page }
 });
 
 test('organizer console requires authentication', async ({ page }) => {
-  const resp = await page.goto('/organizer');
-  // Until the /organizer rename lands this covers /admin via redirect config.
+  const resp = await page.goto('/admin');
+  // No /organizer alias/redirect exists yet — this covers the real admin route.
   expect([200, 307, 308, 401, 404]).toContain(resp?.status() ?? 0);
-  await expect(page).not.toHaveURL(/organizer$/); // must have redirected to sign-in (fail-closed)
+  await expect(page).not.toHaveURL(/\/admin$/); // must have redirected to sign-in (fail-closed)
 });
 
 test('2026 archive renders sessions', async ({ page }) => {
