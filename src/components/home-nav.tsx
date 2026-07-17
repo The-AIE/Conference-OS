@@ -6,14 +6,15 @@
 
 /*
  * HomeNav: minimal public landing-page nav — Events, News, About, Contact,
- * plus "Log In" / "Sign Up" links to the Clerk-backed /sign-in and
- * /sign-up flows so registered and new attendees/speakers/organizers can
- * find their way in from the homepage.
- * No client JS needed: links wrap naturally on narrow viewports instead
- * of a hamburger menu, keeping the whole homepage server-renderable.
+ * plus an auth slot (HomeNavAuth) that shows "Log In" / "Sign Up" links to
+ * the Clerk-backed /sign-in and /sign-up flows when signed out, or a
+ * profile button (with Sign Out built in) when signed in. The auth slot is
+ * the only client-rendered piece — everything else here stays server
+ * rendered, so the ISR-cached homepage around it is unaffected.
  */
 
 import Link from 'next/link';
+import { HomeNavAuth } from './home-nav-auth';
 
 const navLinks = [
   { label: 'Events', href: '/events' },
@@ -60,18 +61,7 @@ export function HomeNav() {
               )
             )}
           </nav>
-          <Link
-            href="/sign-in"
-            className="text-sm font-medium text-white/70 transition-colors duration-150 hover:text-white"
-          >
-            Log In
-          </Link>
-          <Link
-            href="/sign-up"
-            className="inline-flex items-center rounded-full border border-white/20 px-4 py-2 text-sm font-semibold text-white transition-colors duration-150 hover:bg-white/10"
-          >
-            Sign Up
-          </Link>
+          <HomeNavAuth />
           <a
             href="#subscribe"
             className="inline-flex items-center rounded-full bg-[#0055FF] px-4 py-2 text-sm font-semibold text-white transition-colors duration-150 hover:bg-[#0044CC]"
