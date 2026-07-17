@@ -56,7 +56,7 @@ export function EventSummaryChart() {
     <div className="grid gap-8 lg:grid-cols-5">
       {/* Funnel chart */}
       <div className="lg:col-span-3 rounded-2xl border border-white/10 bg-white/[0.03] p-4 sm:p-6">
-        <p className="mb-4 text-xs uppercase tracking-widest text-white/40">2026 Registration Funnel</p>
+        <p className="mb-4 text-xs uppercase tracking-widest text-white/55">2026 Registration Funnel</p>
         <ResponsiveContainer width="100%" height={280}>
           <BarChart data={funnelData} layout="vertical" margin={{ top: 0, right: 24, left: 0, bottom: 0 }}>
             <CartesianGrid horizontal={false} stroke="rgba(255,255,255,0.06)" />
@@ -73,7 +73,7 @@ export function EventSummaryChart() {
             <Bar dataKey="value" radius={[0, 6, 6, 0]} maxBarSize={28} fill="#0055FF" />
           </BarChart>
         </ResponsiveContainer>
-        <p className="mt-3 text-xs text-white/30">
+        <p className="mt-3 text-xs text-white/55">
           Monday&rsquo;s workshops sold out; Tuesday&rsquo;s sessions ran standing-room-only from the morning
           keynote through the close. Source:{' '}
           <a

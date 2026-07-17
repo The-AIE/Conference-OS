@@ -81,7 +81,7 @@ export function CountdownTimer({ targetDate, eventName, eventHref }: CountdownTi
 
   return (
     <div className="text-center">
-      <p className="mb-1 text-xs uppercase tracking-widest text-white/40">Counting down to</p>
+      <p className="mb-1 text-xs uppercase tracking-widest text-white/55">Counting down to</p>
       <a href={eventHref} className="mb-6 inline-block text-lg font-bold text-white hover:text-[#66AAFF] transition-colors">
         {eventName}
       </a>
@@ -91,7 +91,7 @@ export function CountdownTimer({ targetDate, eventName, eventHref }: CountdownTi
             <div className="font-mono-stat rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2 text-2xl font-bold text-[#66AAFF] sm:px-5 sm:py-3 sm:text-4xl">
               {String(value).padStart(2, '0')}
             </div>
-            <span className="mt-2 text-[10px] uppercase tracking-widest text-white/40 sm:text-xs">{label}</span>
+            <span className="mt-2 text-[10px] uppercase tracking-widest text-white/55 sm:text-xs">{label}</span>
           </div>
         ))}
       </div>

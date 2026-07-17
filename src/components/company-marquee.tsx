@@ -26,7 +26,7 @@ export function CompanyMarquee({ companies }: CompanyMarqueeProps) {
         {looped.map((name, i) => (
           <span
             key={`${name}-${i}`}
-            className="whitespace-nowrap text-lg font-bold text-white/30 sm:text-xl"
+            className="whitespace-nowrap text-lg font-bold text-white/55 sm:text-xl"
           >
             {name}
           </span>

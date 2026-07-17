@@ -174,7 +174,7 @@ export default async function Home() {
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src="/sponsors/allthingsopen.svg" alt="All Things Open" className="h-5 sm:h-6" />
             </a>
-            <span className="text-white/25 text-xs">&amp;</span>
+            <span className="text-white/55 text-xs">&amp;</span>
             <a href="https://theaie.net" target="_blank" rel="noopener noreferrer" className="opacity-60 transition-opacity duration-200 hover:opacity-100">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src="/sponsors/aie-network-white.svg" alt="The AIE Network" className="h-4 sm:h-5" />
@@ -193,7 +193,7 @@ export default async function Home() {
             <NewsletterSignupForm />
           </div>
 
-          <p className="mt-3 text-white/40 text-sm">
+          <p className="mt-3 text-white/55 text-sm">
             Join <span className="font-mono-stat font-medium text-white/60">5,000+</span> AI practitioners and technologists
           </p>
         </div>
@@ -203,7 +203,7 @@ export default async function Home() {
 
       {/* Sessions ribbon */}
       {latestEventWithSessions && (
-        <section className="bg-[#f44800] text-white">
+        <section className="bg-[#b93700] text-white">
           <div className="mx-auto max-w-7xl px-6 py-4 text-center text-sm font-semibold sm:px-8 sm:text-base">
             Want to see the talks from {latestEventWithSessions.name}?{' '}
             <Link href={`/events/${latestEventWithSessions.slug}/sessions`} className="underline decoration-white/70 underline-offset-4 transition hover:text-white/90">
@@ -268,7 +268,7 @@ export default async function Home() {
       {/* Company marquee — real sponsors + speaker companies from events on the platform */}
       {companies.length > 0 && (
         <section className="border-b border-white/10 bg-space-900 py-6">
-          <p className="mb-3 text-center text-xs uppercase tracking-widest text-white/30">Companies represented at All Things AI</p>
+          <p className="mb-3 text-center text-xs uppercase tracking-widest text-white/55">Companies represented at All Things AI</p>
           <CompanyMarquee companies={companies} />
         </section>
       )}
@@ -278,7 +278,7 @@ export default async function Home() {
         {pastSpeakers.length > 0 && (
           <section className="mx-auto max-w-6xl px-4 py-16 sm:px-6 lg:px-8">
             <div className="mb-10 text-center">
-              <span className="text-xs uppercase tracking-widest text-white/30">Real Practitioners, Real Talks</span>
+              <span className="text-xs uppercase tracking-widest text-white/55">Real Practitioners, Real Talks</span>
               <h2 className="mt-3 text-3xl font-bold text-white sm:text-4xl">
                 Speakers from <span className="text-[#66AAFF]">{latestEventWithSessions?.name}</span>
               </h2>
@@ -294,7 +294,7 @@ export default async function Home() {
               {stats.map((stat) => (
                 <div key={stat.label} className="px-4 py-6 text-center">
                   <div className="font-mono-stat mb-1 text-3xl font-bold text-[#66AAFF] sm:text-4xl">{stat.value}</div>
-                  <div className="text-sm font-medium uppercase tracking-wider text-white/40">{stat.label}</div>
+                  <div className="text-sm font-medium uppercase tracking-wider text-white/55">{stat.label}</div>
                 </div>
               ))}
             </div>
@@ -305,7 +305,7 @@ export default async function Home() {
         <section id="recap" className="border-b border-white/10 bg-space-900 py-16 sm:py-20">
           <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
             <div className="mb-10 text-center">
-              <span className="text-xs uppercase tracking-widest text-white/30">The Real Numbers</span>
+              <span className="text-xs uppercase tracking-widest text-white/55">The Real Numbers</span>
               <h2 className="mt-3 text-3xl font-bold text-white sm:text-4xl">
                 All Things AI 2026, <span className="text-[#66AAFF]">By the Numbers</span>
               </h2>
@@ -317,7 +317,7 @@ export default async function Home() {
         {/* In the news */}
         <section className="mx-auto max-w-4xl px-4 py-16 sm:px-6 lg:px-8">
           <div className="mb-8 text-center">
-            <span className="text-xs uppercase tracking-widest text-white/30">In the News</span>
+            <span className="text-xs uppercase tracking-widest text-white/55">In the News</span>
             <h2 className="mt-3 text-3xl font-bold text-white sm:text-4xl">What&rsquo;s Happening</h2>
           </div>
           <div className="divide-y divide-white/10 rounded-xl border border-white/10 bg-white/[0.03]">
@@ -330,7 +330,7 @@ export default async function Home() {
                 className="group flex items-center justify-between gap-4 px-6 py-4 transition-colors duration-150 hover:bg-white/[0.04]"
               >
                 <span className="text-sm font-medium text-white/80 group-hover:text-white sm:text-base">{item.title}</span>
-                <ArrowUpRight className="h-4 w-4 shrink-0 text-white/30 transition-colors duration-150 group-hover:text-[#66AAFF]" />
+                <ArrowUpRight className="h-4 w-4 shrink-0 text-white/55 transition-colors duration-150 group-hover:text-[#66AAFF]" />
               </a>
             ))}
           </div>
@@ -418,7 +418,7 @@ export default async function Home() {
         <section id="about" className="bg-[#0d1a30] py-16 sm:py-20">
           <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
             <div className="mb-12 text-center">
-              <span className="text-xs uppercase tracking-widest text-white/30">Substance Over Hype, Community Over Noise</span>
+              <span className="text-xs uppercase tracking-widest text-white/55">Substance Over Hype, Community Over Noise</span>
               <h2 className="mt-3 text-3xl font-bold text-white sm:text-4xl">
                 Why <span className="text-[#66AAFF]">All Things AI</span>
               </h2>
@@ -450,7 +450,7 @@ export default async function Home() {
         <section className="bg-space-900 py-16 sm:py-20">
           <div className="mx-auto max-w-3xl px-4 sm:px-6 lg:px-8">
             <div className="mb-12 text-center">
-              <span className="text-xs uppercase tracking-widest text-white/30">Your Questions, Answered</span>
+              <span className="text-xs uppercase tracking-widest text-white/55">Your Questions, Answered</span>
               <h2 className="mt-3 text-3xl font-bold text-white sm:text-4xl">
                 Frequently Asked <span className="text-[#66AAFF]">Questions</span>
               </h2>
@@ -460,7 +460,7 @@ export default async function Home() {
                 <details key={faq.q} className="group py-5">
                   <summary className="flex cursor-pointer list-none items-center justify-between text-base font-semibold text-white sm:text-lg">
                     {faq.q}
-                    <span className="ml-4 text-white/30 transition-transform duration-150 group-open:rotate-45">+</span>
+                    <span className="ml-4 text-white/55 transition-transform duration-150 group-open:rotate-45">+</span>
                   </summary>
                   <p className="mt-3 text-[15px] leading-relaxed text-white/60">{faq.a}</p>
                 </details>
@@ -473,7 +473,7 @@ export default async function Home() {
         <section className="relative overflow-hidden py-20 sm:py-28" style={{ backgroundColor: '#0B1426' }}>
           <SpaceHeroBg seed={256} starCount={50} shootingStarCount={2} imageOpacity={0.4} />
           <div className="relative z-10 mx-auto max-w-3xl px-4 sm:px-6 lg:px-8 text-center">
-            <span className="text-xs uppercase tracking-widest text-white/30">Your Weekly Edge in the AI Race</span>
+            <span className="text-xs uppercase tracking-widest text-white/55">Your Weekly Edge in the AI Race</span>
             <h2 className="mt-3 mb-4 text-3xl font-bold text-white sm:text-4xl">
               Stay in the <span className="text-[#66AAFF]">Loop</span>
             </h2>
@@ -483,7 +483,7 @@ export default async function Home() {
             <div className="mx-auto max-w-lg">
               <NewsletterSignupForm />
             </div>
-            <p className="text-xs text-white/25">No spam, unsubscribe anytime.</p>
+            <p className="text-xs text-white/55">No spam, unsubscribe anytime.</p>
           </div>
         </section>
       </main>
@@ -495,13 +495,13 @@ export default async function Home() {
         <div className="relative z-10 border-b border-white/8">
           <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6 lg:px-8">
             <div className="text-center">
-              <p className="mb-5 text-xs uppercase tracking-[0.2em] text-white/40">Produced by</p>
+              <p className="mb-5 text-xs uppercase tracking-[0.2em] text-white/55">Produced by</p>
               <div className="flex flex-wrap items-center justify-center gap-6 sm:gap-10">
                 <a href="https://allthingsopen.org" target="_blank" rel="noopener noreferrer" className="opacity-60 transition-opacity duration-200 hover:opacity-100">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img src="/sponsors/allthingsopen.svg" alt="All Things Open" className="h-10 sm:h-12" />
                 </a>
-                <span className="text-2xl font-light text-white/15">&amp;</span>
+                <span className="text-2xl font-light text-white/55">&amp;</span>
                 <a href="https://theaie.net" target="_blank" rel="noopener noreferrer" className="opacity-60 transition-opacity duration-200 hover:opacity-100">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img src="/sponsors/aie-network-white.svg" alt="The AIE Network" className="h-7 sm:h-9" />
@@ -522,10 +522,10 @@ export default async function Home() {
                 height={28}
                 className="mb-4 h-7 w-auto brightness-0 invert"
               />
-              <p className="mb-4 max-w-xs text-sm leading-relaxed text-white/40">
+              <p className="mb-4 max-w-xs text-sm leading-relaxed text-white/55">
                 The community for AI practitioners and users focused on technologies, processes, and people.
               </p>
-              <p className="text-xs text-white/25">Durham, North Carolina</p>
+              <p className="text-xs text-white/55">Durham, North Carolina</p>
             </div>
 
             <div>
@@ -606,13 +606,13 @@ export default async function Home() {
         <div className="relative z-10 border-t border-white/8">
           <div className="mx-auto max-w-6xl px-4 py-5 sm:px-6 lg:px-8">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="text-xs text-white/20">&copy; 2026 All Things AI. All rights reserved.</div>
+              <div className="text-xs text-white/55">&copy; 2026 All Things AI. All rights reserved.</div>
               <div className="flex items-center gap-4">
-                <a href="https://allthingsopen.org" target="_blank" rel="noopener noreferrer" className="text-xs text-white/30 transition-colors duration-150 hover:text-white/50">
+                <a href="https://allthingsopen.org" target="_blank" rel="noopener noreferrer" className="text-xs text-white/55 transition-colors duration-150 hover:text-white/50">
                   All Things Open
                 </a>
-                <span className="text-white/10">|</span>
-                <a href="https://theaie.net" target="_blank" rel="noopener noreferrer" className="text-xs text-white/30 transition-colors duration-150 hover:text-white/50">
+                <span className="text-white/55" aria-hidden="true">|</span>
+                <a href="https://theaie.net" target="_blank" rel="noopener noreferrer" className="text-xs text-white/55 transition-colors duration-150 hover:text-white/50">
                   The AIE Network
                 </a>
               </div>
