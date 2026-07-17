@@ -37,13 +37,20 @@ export async function requireRole(role: UserRole) {
   if (!isClerkConfigured) {
     redirect("/setup-required");
   }
-  const { auth } = await import("@clerk/nextjs/server");
-  const { userId, sessionClaims } = await auth();
+  const { auth, currentUser } = await import("@clerk/nextjs/server");
+  const { userId } = await auth();
   if (!userId) {
     redirect("/sign-in");
   }
 
-  const userRole = (sessionClaims?.metadata as { role?: string })?.role;
+  // Read the role straight off the user object rather than
+  // sessionClaims.metadata — the latter only exists if the Clerk
+  // instance's session token has been manually customized (Dashboard →
+  // Sessions → Customize session token → add {"metadata":
+  // "{{user.public_metadata}}"}). Reading via currentUser() works
+  // out of the box with zero dashboard configuration required.
+  const user = await currentUser();
+  const userRole = (user?.publicMetadata as { role?: string })?.role;
   if (userRole !== role && userRole !== "admin") {
     redirect("/unauthorized");
   }
@@ -66,12 +73,13 @@ export async function requireAdminApi(): Promise<NextResponse | null> {
   if (!isClerkConfigured) {
     return NextResponse.json({ error: "Setup required" }, { status: 503 });
   }
-  const { auth } = await import("@clerk/nextjs/server");
-  const { userId, sessionClaims } = await auth();
+  const { auth, currentUser } = await import("@clerk/nextjs/server");
+  const { userId } = await auth();
   if (!userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
-  const userRole = (sessionClaims?.metadata as { role?: string })?.role;
+  const user = await currentUser();
+  const userRole = (user?.publicMetadata as { role?: string })?.role;
   if (userRole !== "admin") {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
