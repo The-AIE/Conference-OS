@@ -1,0 +1,54 @@
+name: CI
+on:
+  push: { branches: [main] }
+  pull_request:
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npx prisma generate
+      - name: Typecheck
+        run: npx tsc --noEmit
+      - name: Lint
+        run: npm run lint
+      - name: Unit + spec tests
+        run: npx vitest run --reporter=verbose
+      - name: Dependency audit (fail on high)
+        run: npm audit --audit-level=high
+
+  build-e2e:
+    runs-on: ubuntu-latest
+    needs: quality
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/cos_ci
+      NEXT_PUBLIC_APP_URL: http://localhost:3000
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_PASSWORD: postgres, POSTGRES_DB: cos_ci }
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npx prisma generate
+      - run: npx prisma migrate deploy || npx prisma db push   # db push until baseline lands on main
+      - run: npm run seed
+      - run: npm run build
+      - name: Boot app
+        run: npm run start & npx wait-on http://localhost:3000
+      - name: Install Playwright browsers
+        run: npx playwright install --with-deps chromium
+      - name: E2E + accessibility (axe)
+        run: npx playwright test
+      - name: Lighthouse CI (Core Web Vitals + a11y + SEO budgets)
+        run: npx --yes @lhci/cli autorun
