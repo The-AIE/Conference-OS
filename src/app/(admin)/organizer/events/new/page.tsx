@@ -99,7 +99,7 @@ export default function NewEventPage() {
       }
 
       // Redirect to event settings
-      router.push(`/admin/events/${result.eventId}/settings`);
+      router.push(`/organizer/events/${result.eventId}/settings`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'An error occurred');
       setIsLoading(false);
@@ -109,7 +109,7 @@ export default function NewEventPage() {
   return (
     <div>
       <Link
-        href="/admin/events"
+        href="/organizer/events"
         className="inline-flex items-center gap-2 text-gray-400 hover:text-gray-300 mb-6 transition-colors"
       >
         <ArrowLeft className="h-5 w-5" />
@@ -239,7 +239,7 @@ export default function NewEventPage() {
               {isLoading ? 'Creating...' : 'Create Event'}
             </button>
             <Link
-              href="/admin/events"
+              href="/organizer/events"
               className="flex-1 rounded-lg border border-gray-600 px-4 py-2 font-medium text-gray-300 hover:bg-gray-700 transition-colors text-center"
             >
               Cancel

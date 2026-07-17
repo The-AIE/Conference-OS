@@ -70,7 +70,7 @@ export async function createTicketType(input: CreateTicketTypeInput) {
       },
     });
 
-    revalidatePath(`/admin/events/${input.eventId}/tickets`);
+    revalidatePath(`/organizer/events/${input.eventId}/tickets`);
     return { data: ticketType };
   } catch (error) {
     console.error('Error creating ticket type:', error);
@@ -128,7 +128,7 @@ export async function updateTicketType(input: UpdateTicketTypeInput) {
       },
     });
 
-    revalidatePath(`/admin/events/${ticketType.eventId}/tickets`);
+    revalidatePath(`/organizer/events/${ticketType.eventId}/tickets`);
     return { data: updated };
   } catch (error) {
     console.error('Error updating ticket type:', error);
@@ -159,7 +159,7 @@ export async function deleteTicketType(ticketTypeId: string) {
       where: { id: ticketTypeId },
     });
 
-    revalidatePath(`/admin/events/${ticketType.eventId}/tickets`);
+    revalidatePath(`/organizer/events/${ticketType.eventId}/tickets`);
     return { success: true };
   } catch (error) {
     console.error('Error deleting ticket type:', error);
@@ -220,7 +220,7 @@ export async function createDiscountCode(input: CreateDiscountCodeInput) {
       },
     });
 
-    revalidatePath(`/admin/events/${input.eventId}/tickets`);
+    revalidatePath(`/organizer/events/${input.eventId}/tickets`);
     return { data: discountCode };
   } catch (error) {
     console.error('Error creating discount code:', error);
@@ -244,7 +244,7 @@ export async function deleteDiscountCode(discountCodeId: string) {
       where: { id: discountCodeId },
     });
 
-    revalidatePath(`/admin/events/${discountCode.eventId}/tickets`);
+    revalidatePath(`/organizer/events/${discountCode.eventId}/tickets`);
     return { success: true };
   } catch (error) {
     console.error('Error deleting discount code:', error);
@@ -320,7 +320,7 @@ export async function cancelRegistration(registrationId: string) {
       },
     });
 
-    revalidatePath(`/admin/events/${registration.eventId}/tickets`);
+    revalidatePath(`/organizer/events/${registration.eventId}/tickets`);
     return { data: updated };
   } catch (error) {
     console.error('Error cancelling registration:', error);

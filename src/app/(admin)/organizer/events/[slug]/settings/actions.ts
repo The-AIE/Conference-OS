@@ -33,7 +33,7 @@ export async function updateEventDetails(
     data,
   });
 
-  revalidatePath(`/admin/events/${data.slug}/settings`);
+  revalidatePath(`/organizer/events/${data.slug}/settings`);
   return updated;
 }
 
@@ -52,7 +52,7 @@ export async function updateEventVenue(eventId: string, venueId: string | null) 
     },
   });
 
-  revalidatePath(`/admin/events/${updated.slug}/settings`);
+  revalidatePath(`/organizer/events/${updated.slug}/settings`);
   return updated;
 }
 
@@ -86,7 +86,7 @@ export async function createTicketType(
   });
 
   if (event) {
-    revalidatePath(`/admin/events/${event.slug}/settings`);
+    revalidatePath(`/organizer/events/${event.slug}/settings`);
   }
 
   return ticketType;
@@ -115,7 +115,7 @@ export async function updateTicketType(
     include: { event: { select: { slug: true } } },
   });
 
-  revalidatePath(`/admin/events/${ticketType.event.slug}/settings`);
+  revalidatePath(`/organizer/events/${ticketType.event.slug}/settings`);
   return ticketType;
 }
 
@@ -127,7 +127,7 @@ export async function deleteTicketType(ticketTypeId: string) {
     include: { event: { select: { slug: true } } },
   });
 
-  revalidatePath(`/admin/events/${ticketType.event.slug}/settings`);
+  revalidatePath(`/organizer/events/${ticketType.event.slug}/settings`);
   return ticketType;
 }
 
@@ -145,7 +145,7 @@ export async function updateEventTicketConfig(
     data,
   });
 
-  revalidatePath(`/admin/events/${updated.slug}/settings`);
+  revalidatePath(`/organizer/events/${updated.slug}/settings`);
   return updated;
 }
 
@@ -164,7 +164,7 @@ export async function updateCfpConfig(
     data,
   });
 
-  revalidatePath(`/admin/events/${updated.slug}/settings`);
+  revalidatePath(`/organizer/events/${updated.slug}/settings`);
   return updated;
 }
 
@@ -192,7 +192,7 @@ export async function createTrack(
   });
 
   if (event) {
-    revalidatePath(`/admin/events/${event.slug}/settings`);
+    revalidatePath(`/organizer/events/${event.slug}/settings`);
   }
 
   return track;
@@ -215,7 +215,7 @@ export async function updateTrack(
     include: { event: { select: { slug: true } } },
   });
 
-  revalidatePath(`/admin/events/${track.event.slug}/settings`);
+  revalidatePath(`/organizer/events/${track.event.slug}/settings`);
   return track;
 }
 
@@ -227,7 +227,7 @@ export async function deleteTrack(trackId: string) {
     include: { event: { select: { slug: true } } },
   });
 
-  revalidatePath(`/admin/events/${track.event.slug}/settings`);
+  revalidatePath(`/organizer/events/${track.event.slug}/settings`);
   return track;
 }
 
@@ -249,7 +249,7 @@ export async function updatePolicies(
     data,
   });
 
-  revalidatePath(`/admin/events/${updated.slug}/settings`);
+  revalidatePath(`/organizer/events/${updated.slug}/settings`);
   return updated;
 }
 
@@ -277,7 +277,7 @@ export async function createCustomPolicy(
   });
 
   if (event) {
-    revalidatePath(`/admin/events/${event.slug}/settings`);
+    revalidatePath(`/organizer/events/${event.slug}/settings`);
   }
 
   return policy;
@@ -300,7 +300,7 @@ export async function updateCustomPolicy(
     include: { event: { select: { slug: true } } },
   });
 
-  revalidatePath(`/admin/events/${policy.event.slug}/settings`);
+  revalidatePath(`/organizer/events/${policy.event.slug}/settings`);
   return policy;
 }
 
@@ -312,7 +312,7 @@ export async function deleteCustomPolicy(policyId: string) {
     include: { event: { select: { slug: true } } },
   });
 
-  revalidatePath(`/admin/events/${policy.event.slug}/settings`);
+  revalidatePath(`/organizer/events/${policy.event.slug}/settings`);
   return policy;
 }
 
@@ -331,7 +331,7 @@ export async function updateEspIntegration(
     data,
   });
 
-  revalidatePath(`/admin/events/${updated.slug}/settings`);
+  revalidatePath(`/organizer/events/${updated.slug}/settings`);
   return updated;
 }
 
@@ -352,7 +352,7 @@ export async function updateAiAgent(
     data,
   });
 
-  revalidatePath(`/admin/events/${updated.slug}/settings`);
+  revalidatePath(`/organizer/events/${updated.slug}/settings`);
   return updated;
 }
 
@@ -363,7 +363,7 @@ export async function deleteEvent(eventId: string) {
     where: { id: eventId },
   });
 
-  revalidatePath('/admin/events');
+  revalidatePath('/organizer/events');
 }
 
 export async function updateBranding(
@@ -384,7 +384,7 @@ export async function updateBranding(
     data,
   });
 
-  revalidatePath(`/admin/events/${updated.slug}/settings`);
+  revalidatePath(`/organizer/events/${updated.slug}/settings`);
   revalidatePath(`/${updated.slug}`);
   return updated;
 }
@@ -405,7 +405,7 @@ export async function updateTracking(
     data,
   });
 
-  revalidatePath(`/admin/events/${updated.slug}/settings`);
+  revalidatePath(`/organizer/events/${updated.slug}/settings`);
   revalidatePath(`/${updated.slug}`);
   return updated;
 }

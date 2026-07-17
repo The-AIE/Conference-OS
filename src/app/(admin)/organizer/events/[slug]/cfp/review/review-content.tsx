@@ -151,7 +151,7 @@ export function ReviewQueueContent({ slug, submissions }: ReviewContentProps) {
       <div className="space-y-6">
         <div className="flex items-center gap-2">
           <Link
-            href={`/admin/events/${slug}/cfp`}
+            href={`/organizer/events/${slug}/cfp`}
             className="inline-flex items-center gap-2 px-4 py-2 text-gray-400 hover:text-gray-300 transition-colors"
           >
             <ChevronLeft className="h-4 w-4" />
@@ -172,7 +172,7 @@ export function ReviewQueueContent({ slug, submissions }: ReviewContentProps) {
       <div className="flex items-center justify-between">
         <div>
           <Link
-            href={`/admin/events/${slug}/cfp`}
+            href={`/organizer/events/${slug}/cfp`}
             className="inline-flex items-center gap-2 px-4 py-2 text-gray-400 hover:text-gray-300 transition-colors"
           >
             <ChevronLeft className="h-4 w-4" />
