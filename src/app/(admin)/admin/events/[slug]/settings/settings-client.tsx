@@ -7,6 +7,8 @@ import VenueAndRoomsSection from './sections/venue-and-rooms';
 import TicketsSection from './sections/tickets';
 import CfpConfigSection from './sections/cfp-config';
 import PoliciesSection from './sections/policies';
+import BrandingSection from './sections/branding';
+import TrackingSection from './sections/tracking';
 import EspIntegrationSection from './sections/esp-integration';
 import AiAgentSection from './sections/ai-agent';
 import DangerZoneSection from './sections/danger-zone';
@@ -23,10 +25,12 @@ interface SettingsPageClientProps {
   venues: (Venue & { rooms: Room[] })[];
 }
 
-type SectionTab = 'event-details' | 'venue-rooms' | 'tickets' | 'cfp' | 'policies' | 'esp' | 'agent' | 'danger-zone';
+type SectionTab = 'event-details' | 'branding' | 'tracking' | 'venue-rooms' | 'tickets' | 'cfp' | 'policies' | 'esp' | 'agent' | 'danger-zone';
 
 const SECTIONS: { id: SectionTab; label: string }[] = [
   { id: 'event-details', label: 'Event Details' },
+  { id: 'branding', label: 'Branding & Theme' },
+  { id: 'tracking', label: 'Tracking & Pixels' },
   { id: 'venue-rooms', label: 'Venue & Rooms' },
   { id: 'tickets', label: 'Tickets' },
   { id: 'cfp', label: 'CFP Config' },
@@ -70,6 +74,12 @@ export default function SettingsPageClient({ event, venues }: SettingsPageClient
         <main className="flex-1 min-h-screen">
           {activeTab === 'event-details' && (
             <EventDetailsSection event={event} />
+          )}
+          {activeTab === 'branding' && (
+            <BrandingSection event={event} />
+          )}
+          {activeTab === 'tracking' && (
+            <TrackingSection event={event} />
           )}
           {activeTab === 'venue-rooms' && (
             <VenueAndRoomsSection event={event} venues={venues} />

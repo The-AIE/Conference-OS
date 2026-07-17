@@ -179,7 +179,7 @@ function CfpPageContent({ event }: { event: EventWithTracks }) {
               <div
                 className={`flex h-10 w-10 items-center justify-center rounded-full font-semibold ${
                   s <= step
-                    ? 'bg-blue-600 text-white'
+                    ? 'bg-nebula-500 text-white'
                     : 'bg-gray-200 text-gray-600'
                 }`}
               >
@@ -187,7 +187,7 @@ function CfpPageContent({ event }: { event: EventWithTracks }) {
               </div>
               {s < 3 && (
                 <div
-                  className={`h-1 w-12 ${s < step ? 'bg-blue-600' : 'bg-gray-200'}`}
+                  className={`h-1 w-12 ${s < step ? 'bg-nebula-500' : 'bg-gray-200'}`}
                 />
               )}
             </div>
@@ -215,7 +215,7 @@ function CfpPageContent({ event }: { event: EventWithTracks }) {
                   <input
                     {...register('firstName')}
                     type="text"
-                    className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-blue-500 focus:ring-blue-500"
+                    className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-nebula-500 focus:ring-nebula-500"
                     placeholder="John"
                   />
                   {errors.firstName && (
@@ -232,7 +232,7 @@ function CfpPageContent({ event }: { event: EventWithTracks }) {
                   <input
                     {...register('lastName')}
                     type="text"
-                    className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-blue-500 focus:ring-blue-500"
+                    className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-nebula-500 focus:ring-nebula-500"
                     placeholder="Doe"
                   />
                   {errors.lastName && (
@@ -250,7 +250,7 @@ function CfpPageContent({ event }: { event: EventWithTracks }) {
                 <input
                   {...register('email')}
                   type="email"
-                  className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-blue-500 focus:ring-blue-500"
+                  className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-nebula-500 focus:ring-nebula-500"
                   placeholder="john@example.com"
                 />
                 {errors.email && (
@@ -267,7 +267,7 @@ function CfpPageContent({ event }: { event: EventWithTracks }) {
                 <textarea
                   {...register('bio')}
                   rows={4}
-                  className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-blue-500 focus:ring-blue-500"
+                  className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-nebula-500 focus:ring-nebula-500"
                   placeholder="Tell us about yourself, your experience, and expertise..."
                 />
                 {errors.bio && (
@@ -285,7 +285,7 @@ function CfpPageContent({ event }: { event: EventWithTracks }) {
                   <input
                     {...register('organization')}
                     type="text"
-                    className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-blue-500 focus:ring-blue-500"
+                    className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-nebula-500 focus:ring-nebula-500"
                     placeholder="Your Company"
                   />
                 </div>
@@ -297,7 +297,7 @@ function CfpPageContent({ event }: { event: EventWithTracks }) {
                   <input
                     {...register('jobTitle')}
                     type="text"
-                    className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-blue-500 focus:ring-blue-500"
+                    className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-nebula-500 focus:ring-nebula-500"
                     placeholder="Senior Engineer"
                   />
                 </div>
@@ -311,7 +311,7 @@ function CfpPageContent({ event }: { event: EventWithTracks }) {
                   <input
                     {...register('linkedinUrl')}
                     type="url"
-                    className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-blue-500 focus:ring-blue-500"
+                    className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-nebula-500 focus:ring-nebula-500"
                     placeholder="https://linkedin.com/in/..."
                   />
                 </div>
@@ -323,7 +323,7 @@ function CfpPageContent({ event }: { event: EventWithTracks }) {
                   <input
                     {...register('xHandle')}
                     type="text"
-                    className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-blue-500 focus:ring-blue-500"
+                    className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-nebula-500 focus:ring-nebula-500"
                     placeholder="@yourhandle"
                   />
                 </div>
@@ -337,7 +337,7 @@ function CfpPageContent({ event }: { event: EventWithTracks }) {
                   <input
                     {...register('websiteUrl')}
                     type="url"
-                    className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-blue-500 focus:ring-blue-500"
+                    className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-nebula-500 focus:ring-nebula-500"
                     placeholder="https://yourwebsite.com"
                   />
                 </div>
@@ -349,7 +349,7 @@ function CfpPageContent({ event }: { event: EventWithTracks }) {
                   <input
                     {...register('photoUrl')}
                     type="url"
-                    className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-blue-500 focus:ring-blue-500"
+                    className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-nebula-500 focus:ring-nebula-500"
                     placeholder="https://yoursite.com/photo.jpg"
                   />
                 </div>
@@ -359,7 +359,7 @@ function CfpPageContent({ event }: { event: EventWithTracks }) {
                 <button
                   type="button"
                   onClick={() => setStep(2)}
-                  className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-6 py-3 font-semibold text-white hover:bg-blue-700 transition-colors"
+                  className="inline-flex items-center gap-2 rounded-lg bg-nebula-500 px-6 py-3 font-semibold text-white hover:bg-nebula-600 transition-colors"
                 >
                   Next
                   <ArrowRight className="h-4 w-4" />
@@ -380,7 +380,7 @@ function CfpPageContent({ event }: { event: EventWithTracks }) {
                 <input
                   {...register('talkTitle')}
                   type="text"
-                  className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-blue-500 focus:ring-blue-500"
+                  className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-nebula-500 focus:ring-nebula-500"
                   placeholder="Your Compelling Talk Title"
                 />
                 {errors.talkTitle && (
@@ -397,7 +397,7 @@ function CfpPageContent({ event }: { event: EventWithTracks }) {
                 <textarea
                   {...register('talkAbstract')}
                   rows={5}
-                  className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-blue-500 focus:ring-blue-500"
+                  className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-nebula-500 focus:ring-nebula-500"
                   placeholder="Describe your talk, what attendees will learn, and why it matters..."
                 />
                 {errors.talkAbstract && (
@@ -414,7 +414,7 @@ function CfpPageContent({ event }: { event: EventWithTracks }) {
                   </label>
                   <select
                     {...register('talkFormat')}
-                    className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 focus:border-blue-500 focus:ring-blue-500"
+                    className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 focus:border-nebula-500 focus:ring-nebula-500"
                   >
                     <option value="">Select a format</option>
                     <option value="SESSION">Session (30-45 min)</option>
@@ -436,7 +436,7 @@ function CfpPageContent({ event }: { event: EventWithTracks }) {
                   </label>
                   <select
                     {...register('talkLevel')}
-                    className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 focus:border-blue-500 focus:ring-blue-500"
+                    className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 focus:border-nebula-500 focus:ring-nebula-500"
                   >
                     <option value="">Select a level</option>
                     <option value="BEGINNER">Beginner</option>
@@ -459,7 +459,7 @@ function CfpPageContent({ event }: { event: EventWithTracks }) {
                   </label>
                   <select
                     {...register('trackPreference')}
-                    className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 focus:border-blue-500 focus:ring-blue-500"
+                    className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 focus:border-nebula-500 focus:ring-nebula-500"
                   >
                     <option value="">No preference</option>
                     {event.tracks.map((track) => (
@@ -478,7 +478,7 @@ function CfpPageContent({ event }: { event: EventWithTracks }) {
                 <textarea
                   {...register('speakerNotes')}
                   rows={3}
-                  className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-blue-500 focus:ring-blue-500"
+                  className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-nebula-500 focus:ring-nebula-500"
                   placeholder="Any additional notes for reviewers..."
                 />
               </div>
@@ -491,7 +491,7 @@ function CfpPageContent({ event }: { event: EventWithTracks }) {
                   <input
                     {...register('slidesUrl')}
                     type="url"
-                    className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-blue-500 focus:ring-blue-500"
+                    className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-nebula-500 focus:ring-nebula-500"
                     placeholder="https://..."
                   />
                 </div>
@@ -503,7 +503,7 @@ function CfpPageContent({ event }: { event: EventWithTracks }) {
                   <input
                     {...register('videoUrl')}
                     type="url"
-                    className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-blue-500 focus:ring-blue-500"
+                    className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-nebula-500 focus:ring-nebula-500"
                     placeholder="https://..."
                   />
                 </div>
@@ -520,7 +520,7 @@ function CfpPageContent({ event }: { event: EventWithTracks }) {
                 <button
                   type="button"
                   onClick={() => setStep(3)}
-                  className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-6 py-3 font-semibold text-white hover:bg-blue-700 transition-colors"
+                  className="inline-flex items-center gap-2 rounded-lg bg-nebula-500 px-6 py-3 font-semibold text-white hover:bg-nebula-600 transition-colors"
                 >
                   Next
                   <ArrowRight className="h-4 w-4" />
@@ -539,7 +539,7 @@ function CfpPageContent({ event }: { event: EventWithTracks }) {
                   <input
                     {...register('travelNeeds')}
                     type="checkbox"
-                    className="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                    className="h-4 w-4 rounded border-gray-300 text-nebula-600 focus:ring-nebula-500"
                   />
                   <span className="text-sm font-medium text-gray-700">
                     I require travel assistance
@@ -555,7 +555,7 @@ function CfpPageContent({ event }: { event: EventWithTracks }) {
                   <textarea
                     {...register('travelDetails')}
                     rows={3}
-                    className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-blue-500 focus:ring-blue-500"
+                    className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-nebula-500 focus:ring-nebula-500"
                     placeholder="Tell us about your travel needs..."
                   />
                 </div>
@@ -568,7 +568,7 @@ function CfpPageContent({ event }: { event: EventWithTracks }) {
                 <textarea
                   {...register('avNeeds')}
                   rows={3}
-                  className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-blue-500 focus:ring-blue-500"
+                  className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-nebula-500 focus:ring-nebula-500"
                   placeholder="List any special equipment or AV requirements..."
                 />
               </div>
@@ -579,7 +579,7 @@ function CfpPageContent({ event }: { event: EventWithTracks }) {
                 </label>
                 <select
                   {...register('shirtSize')}
-                  className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 focus:border-blue-500 focus:ring-blue-500"
+                  className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 focus:border-nebula-500 focus:ring-nebula-500"
                 >
                   <option value="">Select size</option>
                   <option value="XS">Extra Small</option>
@@ -591,9 +591,9 @@ function CfpPageContent({ event }: { event: EventWithTracks }) {
                 </select>
               </div>
 
-              <div className="rounded-lg bg-blue-50 border border-blue-200 p-4">
-                <h3 className="font-semibold text-blue-900 mb-2">Proposal Summary</h3>
-                <dl className="space-y-1 text-sm text-blue-800">
+              <div className="rounded-lg bg-nebula-50 border border-nebula-200 p-4">
+                <h3 className="font-semibold text-nebula-900 mb-2">Proposal Summary</h3>
+                <dl className="space-y-1 text-sm text-nebula-800">
                   <div className="flex justify-between">
                     <dt className="font-medium">Title:</dt>
                     <dd>{talkTitle || '(Not provided)'}</dd>
@@ -616,7 +616,7 @@ function CfpPageContent({ event }: { event: EventWithTracks }) {
                 <button
                   type="submit"
                   disabled={isSubmitting}
-                  className="inline-flex items-center gap-2 rounded-lg bg-green-600 px-6 py-3 font-semibold text-white hover:bg-green-700 transition-colors disabled:bg-gray-400 disabled:cursor-not-allowed"
+                  className="inline-flex items-center gap-2 rounded-lg bg-rocket-500 px-6 py-3 font-semibold text-white hover:bg-rocket-600 transition-colors disabled:bg-gray-400 disabled:cursor-not-allowed"
                 >
                   {isSubmitting ? 'Submitting...' : 'Submit Proposal'}
                 </button>

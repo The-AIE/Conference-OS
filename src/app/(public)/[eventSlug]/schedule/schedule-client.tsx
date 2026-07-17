@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { format } from 'date-fns';
+import { tzTime } from '@/lib/format-time';
 import { Clock, MapPin } from 'lucide-react';
 
 interface Track {
@@ -23,11 +23,12 @@ interface SessionItem {
 }
 
 interface ScheduleClientProps {
+  timezone: string;
   tracks: Track[];
   sessions: SessionItem[];
 }
 
-export default function ScheduleClient({ tracks, sessions }: ScheduleClientProps) {
+export default function ScheduleClient({ tracks, sessions, timezone }: ScheduleClientProps) {
   const [selectedTrackId, setSelectedTrackId] = useState<string | null>(null);
 
   const filteredSessions = selectedTrackId
@@ -38,7 +39,7 @@ export default function ScheduleClient({ tracks, sessions }: ScheduleClientProps
 
   const groupedByTime = filteredSessions.reduce(
     (acc, session) => {
-      const timeSlot = format(session.startTime, 'h:mm a');
+      const timeSlot = tzTime(session.startTime, timezone);
       if (!acc[timeSlot]) {
         acc[timeSlot] = [];
       }
@@ -72,7 +73,7 @@ export default function ScheduleClient({ tracks, sessions }: ScheduleClientProps
                 onClick={() => setSelectedTrackId(null)}
                 className={`px-4 py-2 rounded-lg font-medium transition-colors ${
                   selectedTrackId === null
-                    ? 'bg-blue-600 text-white'
+                    ? 'bg-nebula-500 text-white'
                     : 'bg-white border border-gray-300 text-gray-700 hover:bg-gray-50'
                 }`}
               >
@@ -153,8 +154,8 @@ export default function ScheduleClient({ tracks, sessions }: ScheduleClientProps
                         <div className="flex items-center gap-2 text-sm text-gray-600">
                           <Clock className="h-4 w-4 flex-shrink-0 text-gray-400" />
                           <span>
-                            {format(session.startTime, 'h:mm a')} -{' '}
-                            {format(session.endTime, 'h:mm a')}
+                            {tzTime(session.startTime, timezone)} -{' '}
+                            {tzTime(session.endTime, timezone)}
                           </span>
                         </div>
 

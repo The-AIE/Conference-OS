@@ -18,6 +18,8 @@ const PUBLIC_ROUTE_PATTERNS = [
   "/sign-up(.*)",
   "/api/webhooks/(.*)",
   "/api/support/chat",
+  "/api/track",
+  "/api/public/(.*)",
   "/api/v1/(.*)",
   "/api/docs",
   "/reports/(.*)",

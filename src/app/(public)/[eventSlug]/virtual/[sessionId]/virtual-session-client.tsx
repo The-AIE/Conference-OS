@@ -135,7 +135,7 @@ export default function VirtualSessionClient({
 
   const joinLink = getJoinLink();
   const statusColor = {
-    [VirtualSessionStatus.SCHEDULED]: 'bg-blue-100 text-blue-800',
+    [VirtualSessionStatus.SCHEDULED]: 'bg-nebula-100 text-nebula-800',
     [VirtualSessionStatus.LIVE]: 'bg-green-100 text-green-800',
     [VirtualSessionStatus.ENDED]: 'bg-gray-100 text-gray-800',
     [VirtualSessionStatus.CANCELLED]: 'bg-red-100 text-red-800',
@@ -173,7 +173,7 @@ export default function VirtualSessionClient({
               href={virtualSession.recordingUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-2 text-blue-600 hover:text-blue-700 font-medium"
+              className="inline-flex items-center gap-2 text-nebula-600 hover:text-nebula-700 font-medium"
             >
               <PlayCircle className="h-5 w-5" />
               Watch Recording
@@ -183,7 +183,7 @@ export default function VirtualSessionClient({
       )}
 
       {/* Provider Info */}
-      <div className="mb-8 p-4 bg-blue-50 border border-blue-200 rounded-lg">
+      <div className="mb-8 p-4 bg-nebula-50 border border-nebula-200 rounded-lg">
         <p className="text-sm font-medium text-gray-600">Hosted on</p>
         <p className="text-lg font-semibold text-gray-900">
           {getProviderLabel(virtualSession.provider)}
@@ -212,7 +212,7 @@ export default function VirtualSessionClient({
                   href={joinLink}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="w-full inline-flex items-center justify-center gap-2 bg-green-600 text-white px-6 py-3 rounded-lg font-semibold hover:bg-green-700 transition-colors"
+                  className="w-full inline-flex items-center justify-center gap-2 bg-rocket-500 text-white px-6 py-3 rounded-lg font-semibold hover:bg-rocket-600 transition-colors"
                 >
                   <PlayCircle className="h-5 w-5" />
                   Join Session Now
@@ -239,7 +239,7 @@ export default function VirtualSessionClient({
                     value={formData.firstName}
                     onChange={handleInputChange}
                     required
-                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-nebula-500"
                   />
                 </div>
 
@@ -253,7 +253,7 @@ export default function VirtualSessionClient({
                     value={formData.lastName}
                     onChange={handleInputChange}
                     required
-                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-nebula-500"
                   />
                 </div>
               </div>
@@ -268,7 +268,7 @@ export default function VirtualSessionClient({
                   value={formData.email}
                   onChange={handleInputChange}
                   required
-                  className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-nebula-500"
                 />
               </div>
 
@@ -281,7 +281,7 @@ export default function VirtualSessionClient({
                   name="organization"
                   value={formData.organization}
                   onChange={handleInputChange}
-                  className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-nebula-500"
                 />
               </div>
 
@@ -294,7 +294,7 @@ export default function VirtualSessionClient({
               <button
                 type="submit"
                 disabled={isLoading}
-                className="w-full bg-blue-600 text-white px-6 py-3 rounded-lg font-semibold hover:bg-blue-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                className="w-full bg-nebula-500 text-white px-6 py-3 rounded-lg font-semibold hover:bg-nebula-600 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {isLoading ? 'Registering...' : 'Register for Session'}
               </button>
@@ -354,7 +354,7 @@ export default function VirtualSessionClient({
               });
             }
           }}
-          className="inline-flex items-center gap-2 text-blue-600 hover:text-blue-700 font-medium"
+          className="inline-flex items-center gap-2 text-nebula-600 hover:text-nebula-700 font-medium"
         >
           <Share2 className="h-5 w-5" />
           Share Session

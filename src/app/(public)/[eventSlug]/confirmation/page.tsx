@@ -43,6 +43,30 @@ export default async function ConfirmationPage({
     notFound();
   }
 
+  if (registration.status === 'PENDING') {
+    return (
+      <div className="mx-auto max-w-2xl px-4 py-20 text-center">
+        <div className="mx-auto mb-6 flex h-16 w-16 animate-pulse items-center justify-center rounded-full bg-nebula-100">
+          <Ticket className="h-8 w-8 text-nebula-600" />
+        </div>
+        <h1 className="mb-2 text-3xl font-bold text-gray-900">
+          Payment processing…
+        </h1>
+        <p className="mb-8 text-gray-600">
+          We&apos;re confirming your payment. This usually takes a few seconds —
+          refresh this page shortly. A confirmation email will follow once
+          payment clears.
+        </p>
+        <Link
+          href={`/${eventSlug}`}
+          className="inline-flex items-center gap-2 rounded-full bg-nebula-500 px-6 py-3 text-sm font-semibold text-white hover:bg-nebula-600"
+        >
+          Back to event
+        </Link>
+      </div>
+    );
+  }
+
   if (registration.status !== 'CONFIRMED') {
     notFound();
   }
@@ -62,7 +86,7 @@ export default async function ConfirmationPage({
   const eventStartDate = format(registration.event.startDate, 'MMMM d, yyyy');
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-green-50 to-blue-50 flex items-center justify-center px-4 py-8">
+    <div className="min-h-screen bg-gradient-to-br from-nebula-50 to-rocket-50 flex items-center justify-center px-4 py-8">
       <div className="w-full max-w-2xl">
         {/* Confirmation Header */}
         <div className="text-center mb-12">
@@ -110,7 +134,7 @@ export default async function ConfirmationPage({
             </h2>
             <div className="space-y-4">
               <div className="flex items-start gap-3">
-                <Ticket className="h-5 w-5 text-blue-600 flex-shrink-0 mt-1" />
+                <Ticket className="h-5 w-5 text-nebula-600 flex-shrink-0 mt-1" />
                 <div>
                   <p className="text-sm font-medium text-gray-600">Event</p>
                   <p className="text-gray-900 font-medium">
@@ -120,7 +144,7 @@ export default async function ConfirmationPage({
               </div>
 
               <div className="flex items-start gap-3">
-                <Calendar className="h-5 w-5 text-blue-600 flex-shrink-0 mt-1" />
+                <Calendar className="h-5 w-5 text-nebula-600 flex-shrink-0 mt-1" />
                 <div>
                   <p className="text-sm font-medium text-gray-600">Date</p>
                   <p className="text-gray-900">{eventStartDate}</p>
@@ -129,7 +153,7 @@ export default async function ConfirmationPage({
 
               {registration.event.venue && (
                 <div className="flex items-start gap-3">
-                  <MapPin className="h-5 w-5 text-blue-600 flex-shrink-0 mt-1" />
+                  <MapPin className="h-5 w-5 text-nebula-600 flex-shrink-0 mt-1" />
                   <div>
                     <p className="text-sm font-medium text-gray-600">Location</p>
                     <p className="text-gray-900">
@@ -194,10 +218,10 @@ export default async function ConfirmationPage({
             <h2 className="text-xl font-semibold text-gray-900 mb-6">
               Confirmation Details
             </h2>
-            <div className="bg-blue-50 rounded-lg p-6 border border-blue-200">
+            <div className="bg-nebula-50 rounded-lg p-6 border border-nebula-200">
               <div className="flex items-center justify-between">
                 <span className="text-gray-600 font-medium">Confirmation ID:</span>
-                <span className="font-mono text-sm font-semibold text-blue-600 break-all">
+                <span className="font-mono text-sm font-semibold text-nebula-600 break-all">
                   {registration.id}
                 </span>
               </div>
@@ -215,7 +239,7 @@ export default async function ConfirmationPage({
           </Link>
           <Link
             href={`/${eventSlug}/schedule`}
-            className="inline-flex items-center justify-center rounded-lg bg-blue-600 px-8 py-3 font-semibold text-white hover:bg-blue-700 transition-colors"
+            className="inline-flex items-center justify-center rounded-lg bg-nebula-500 px-8 py-3 font-semibold text-white hover:bg-nebula-600 transition-colors"
           >
             View Schedule
           </Link>

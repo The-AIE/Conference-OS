@@ -3,8 +3,15 @@ import { prisma } from '@/lib/db';
 import { stripe } from '@/lib/stripe';
 
 export async function GET(request: NextRequest) {
+  const origin = new URL(request.url).origin;
+  const appUrl = process.env.NEXT_PUBLIC_APP_URL || origin;
+  const { searchParams } = new URL(request.url);
+  const slugForRedirect = searchParams.get('eventSlug') || '';
+  const fail = (message: string) =>
+    NextResponse.redirect(
+      `${appUrl}/${slugForRedirect}/register?error=${encodeURIComponent(message)}`
+    );
   try {
-    const { searchParams } = new URL(request.url);
     const registrationId = searchParams.get('registrationId');
     const eventSlug = searchParams.get('eventSlug');
 
@@ -12,6 +19,12 @@ export async function GET(request: NextRequest) {
       return NextResponse.json(
         { error: 'Missing required parameters' },
         { status: 400 }
+      );
+    }
+
+    if (!process.env.STRIPE_SECRET_KEY) {
+      return fail(
+        'Online payment is not configured yet. Please contact the event organizers.'
       );
     }
 
@@ -26,25 +39,22 @@ export async function GET(request: NextRequest) {
     });
 
     if (!registration) {
-      return NextResponse.json(
-        { error: 'Registration not found' },
-        { status: 404 }
-      );
+      return fail('Registration not found. Please register again.');
     }
 
     if (registration.event.slug !== eventSlug) {
-      return NextResponse.json(
-        { error: 'Event slug mismatch' },
-        { status: 400 }
+      return fail('Registration does not match this event.');
+    }
+
+    // Already paid/confirmed? Send straight to the confirmation page.
+    if (registration.status === 'CONFIRMED') {
+      return NextResponse.redirect(
+        `${appUrl}/${eventSlug}/confirmation?registrationId=${registration.id}`
       );
     }
 
-    // Verify registration is in PENDING status
     if (registration.status !== 'PENDING') {
-      return NextResponse.json(
-        { error: 'Registration is not in pending status' },
-        { status: 400 }
-      );
+      return fail('This registration can no longer be paid. Please register again.');
     }
 
     // Calculate final price with discount
@@ -80,23 +90,17 @@ export async function GET(request: NextRequest) {
         registrationId: registration.id,
         eventId: registration.eventId,
       },
-      success_url: `${process.env.NEXT_PUBLIC_APP_URL}/${eventSlug}/confirmation?sessionId={CHECKOUT_SESSION_ID}`,
-      cancel_url: `${process.env.NEXT_PUBLIC_APP_URL}/${eventSlug}/register`,
+      success_url: `${appUrl}/${eventSlug}/confirmation?registrationId=${registration.id}`,
+      cancel_url: `${appUrl}/${eventSlug}/register?error=${encodeURIComponent('Checkout was cancelled. Your spot is held — try again when ready.')}`,
     });
 
     if (!session.url) {
-      return NextResponse.json(
-        { error: 'Failed to create checkout session' },
-        { status: 500 }
-      );
+      return fail('Could not start checkout. Please try again.');
     }
 
     return NextResponse.redirect(session.url);
   } catch (error) {
     console.error('Checkout error:', error);
-    return NextResponse.json(
-      { error: 'Failed to initiate checkout' },
-      { status: 500 }
-    );
+    return fail('Could not start checkout. Please try again or contact the organizers.');
   }
 }

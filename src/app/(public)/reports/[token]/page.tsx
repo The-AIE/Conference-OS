@@ -95,7 +95,7 @@ export default async function ReportPage({ params }: ReportPageProps) {
           </div>
           <button
             onClick={() => window.print()}
-            className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 font-medium text-white hover:bg-blue-700 transition-colors"
+            className="inline-flex items-center gap-2 rounded-lg bg-nebula-500 px-4 py-2 font-medium text-white hover:bg-nebula-600 transition-colors"
             aria-label="Print report"
           >
             <Printer className="h-4 w-4" />

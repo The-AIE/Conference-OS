@@ -12,11 +12,17 @@ interface Message {
 interface ChatWidgetProps {
   eventSlug: string;
   agentName: string;
+  agentGreeting?: string | null;
+  supportEmail?: string | null;
 }
 
-export function ChatWidget({ eventSlug, agentName }: ChatWidgetProps) {
+export function ChatWidget({ eventSlug, agentName, agentGreeting, supportEmail }: ChatWidgetProps) {
   const [isOpen, setIsOpen] = useState(false);
-  const [messages, setMessages] = useState<Message[]>([]);
+  const [messages, setMessages] = useState<Message[]>(
+    agentGreeting
+      ? [{ id: 'greeting', role: 'assistant', content: agentGreeting }]
+      : []
+  );
   const [inputValue, setInputValue] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [sessionId, setSessionId] = useState<string>('');
@@ -54,9 +60,13 @@ export function ChatWidget({ eventSlug, agentName }: ChatWidgetProps) {
         }),
       });
 
-      if (!response.ok) throw new Error('Failed to send message');
+      const data = await response.json().catch(() => null);
 
-      const data = await response.json();
+      if (!response.ok) {
+        const serverMsg =
+          data && typeof data.error === 'string' ? data.error : null;
+        throw new Error(serverMsg || 'Failed to send message');
+      }
 
       if (!sessionId && data.sessionId) {
         setSessionId(data.sessionId);
@@ -74,7 +84,12 @@ export function ChatWidget({ eventSlug, agentName }: ChatWidgetProps) {
       const errorMessage: Message = {
         id: Math.random().toString(36).substr(2, 9),
         role: 'assistant',
-        content: 'Sorry, I encountered an error. Please try again.',
+        content:
+          error instanceof Error && error.message !== 'Failed to send message'
+            ? error.message
+            : supportEmail
+              ? `Sorry, I ran into a problem. Please try again or email ${supportEmail}.`
+              : 'Sorry, I encountered an error. Please try again.',
       };
       setMessages((prev) => [...prev, errorMessage]);
     } finally {
@@ -95,7 +110,7 @@ export function ChatWidget({ eventSlug, agentName }: ChatWidgetProps) {
       {!isOpen && (
         <button
           onClick={() => setIsOpen(true)}
-          className="flex items-center justify-center w-14 h-14 rounded-full bg-blue-600 text-white shadow-lg hover:bg-blue-700 transition-all hover:scale-110 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
+          className="flex items-center justify-center w-14 h-14 rounded-full bg-nebula-500 text-white shadow-lg hover:bg-nebula-600 transition-all hover:scale-110 focus:outline-none focus:ring-2 focus:ring-nebula-500 focus:ring-offset-2"
           aria-label={`Open chat with ${agentName}`}
           title={agentName}
         >
@@ -107,14 +122,14 @@ export function ChatWidget({ eventSlug, agentName }: ChatWidgetProps) {
       {isOpen && (
         <div className="absolute bottom-0 right-0 w-96 h-96 bg-white rounded-lg shadow-2xl flex flex-col overflow-hidden animate-in fade-in slide-in-from-bottom-2">
           {/* Header */}
-          <div className="flex items-center justify-between bg-blue-600 text-white px-4 py-3 flex-shrink-0">
+          <div className="flex items-center justify-between bg-nebula-500 text-white px-4 py-3 flex-shrink-0">
             <div>
               <h3 className="font-semibold">{agentName}</h3>
               <p className="text-xs text-blue-100">Always here to help</p>
             </div>
             <button
               onClick={() => setIsOpen(false)}
-              className="p-1 hover:bg-blue-500 rounded transition-colors focus:outline-none focus:ring-2 focus:ring-blue-400"
+              className="p-1 hover:bg-nebula-500 rounded transition-colors focus:outline-none focus:ring-2 focus:ring-blue-400"
               aria-label="Close chat"
             >
               <X className="w-5 h-5" />
@@ -137,7 +152,7 @@ export function ChatWidget({ eventSlug, agentName }: ChatWidgetProps) {
                 <div
                   className={`max-w-xs px-4 py-2 rounded-lg text-sm ${
                     message.role === 'user'
-                      ? 'bg-blue-600 text-white'
+                      ? 'bg-nebula-500 text-white'
                       : 'bg-gray-300 text-gray-900'
                   }`}
                 >
@@ -168,14 +183,14 @@ export function ChatWidget({ eventSlug, agentName }: ChatWidgetProps) {
                 onChange={(e) => setInputValue(e.target.value)}
                 onKeyDown={handleKeyDown}
                 placeholder="Type your message..."
-                className="flex-1 px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
+                className="flex-1 px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-nebula-500 text-sm"
                 disabled={isLoading}
                 aria-label="Chat message input"
               />
               <button
                 onClick={handleSendMessage}
                 disabled={isLoading || !inputValue.trim()}
-                className="p-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-blue-500"
+                className="p-2 bg-nebula-500 text-white rounded-lg hover:bg-nebula-600 transition-colors disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-nebula-500"
                 aria-label="Send message"
               >
                 <Send className="w-4 h-4" />

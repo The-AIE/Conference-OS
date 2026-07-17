@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useMemo } from 'react';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { AlertCircle, CheckCircle, Loader } from 'lucide-react';
 import { Event, TicketType, DiscountCode } from '@prisma/client';
 import {
@@ -25,6 +25,7 @@ export default function RegisterClient({
   totalCapacity,
 }: RegisterClientProps) {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const [selectedTicketTypeId, setSelectedTicketTypeId] = useState<string>(
     ticketTypes[0]?.id || ''
   );
@@ -35,7 +36,7 @@ export default function RegisterClient({
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
   const [email, setEmail] = useState('');
-  const [error, setError] = useState('');
+  const [error, setError] = useState(searchParams.get('error') || '');
   const [loading, setLoading] = useState(false);
   const [validatingCode, setValidatingCode] = useState(false);
   const [successMessage, setSuccessMessage] = useState('');
@@ -135,12 +136,22 @@ export default function RegisterClient({
     if (result.error) {
       setError(result.error);
     } else if (result.data) {
-      setSuccessMessage('Registration created. Redirecting to checkout...');
-      setTimeout(() => {
-        router.push(
-          `/api/checkout?registrationId=${result.data!.id}&eventSlug=${event.slug}`
-        );
-      }, 1500);
+      if (result.data.status === 'CONFIRMED') {
+        // Free ticket — no payment needed
+        setSuccessMessage('Registration confirmed! Redirecting...');
+        setTimeout(() => {
+          router.push(
+            `/${event.slug}/confirmation?registrationId=${result.data!.id}`
+          );
+        }, 1000);
+      } else {
+        setSuccessMessage('Registration created. Redirecting to checkout...');
+        setTimeout(() => {
+          router.push(
+            `/api/checkout?registrationId=${result.data!.id}&eventSlug=${event.slug}`
+          );
+        }, 1000);
+      }
     }
   }
 
@@ -154,8 +165,8 @@ export default function RegisterClient({
         </div>
 
         {/* Capacity Info */}
-        <div className="mb-6 rounded-lg bg-blue-50 p-4 border border-blue-200">
-          <p className="text-sm text-blue-900">
+        <div className="mb-6 rounded-lg bg-nebula-50 p-4 border border-nebula-200">
+          <p className="text-sm text-nebula-900">
             <span className="font-semibold">{spotsRemaining}</span> spots
             remaining out of {totalCapacity} total capacity
           </p>
@@ -177,7 +188,7 @@ export default function RegisterClient({
                   type="text"
                   value={firstName}
                   onChange={(e) => setFirstName(e.target.value)}
-                  className="w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900 placeholder-gray-500 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  className="w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900 placeholder-gray-500 focus:border-nebula-500 focus:outline-none focus:ring-1 focus:ring-nebula-500"
                   placeholder="John"
                   required
                 />
@@ -190,7 +201,7 @@ export default function RegisterClient({
                   type="text"
                   value={lastName}
                   onChange={(e) => setLastName(e.target.value)}
-                  className="w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900 placeholder-gray-500 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  className="w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900 placeholder-gray-500 focus:border-nebula-500 focus:outline-none focus:ring-1 focus:ring-nebula-500"
                   placeholder="Doe"
                   required
                 />
@@ -204,7 +215,7 @@ export default function RegisterClient({
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                className="w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900 placeholder-gray-500 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                className="w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900 placeholder-gray-500 focus:border-nebula-500 focus:outline-none focus:ring-1 focus:ring-nebula-500"
                 placeholder="john@example.com"
                 required
               />
@@ -222,7 +233,7 @@ export default function RegisterClient({
                   key={ticket.id}
                   className={`flex items-start gap-3 p-4 rounded-lg border cursor-pointer transition-colors ${
                     selectedTicketTypeId === ticket.id
-                      ? 'border-blue-500 bg-blue-50'
+                      ? 'border-nebula-500 bg-nebula-50'
                       : 'border-gray-300 bg-white hover:border-gray-400'
                   }`}
                 >
@@ -267,7 +278,7 @@ export default function RegisterClient({
                 onChange={(e) => setDiscountCode(e.target.value.toUpperCase())}
                 placeholder="Enter discount code"
                 disabled={appliedDiscount !== null || validatingCode}
-                className="flex-1 rounded-lg border border-gray-300 px-3 py-2 text-gray-900 placeholder-gray-500 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500 disabled:bg-gray-100"
+                className="flex-1 rounded-lg border border-gray-300 px-3 py-2 text-gray-900 placeholder-gray-500 focus:border-nebula-500 focus:outline-none focus:ring-1 focus:ring-nebula-500 disabled:bg-gray-100"
               />
               {appliedDiscount ? (
                 <button
@@ -282,7 +293,7 @@ export default function RegisterClient({
                   type="button"
                   onClick={handleValidateCode}
                   disabled={validatingCode || !discountCode.trim()}
-                  className="px-4 py-2 rounded-lg bg-blue-600 text-white font-medium hover:bg-blue-700 disabled:bg-gray-400 transition-colors"
+                  className="px-4 py-2 rounded-lg bg-nebula-500 text-white font-medium hover:bg-nebula-600 disabled:bg-gray-400 transition-colors"
                 >
                   {validatingCode ? (
                     <Loader className="w-4 h-4 animate-spin" />
@@ -333,7 +344,7 @@ export default function RegisterClient({
           <button
             type="submit"
             disabled={loading}
-            className="w-full rounded-lg bg-blue-600 px-6 py-3 font-semibold text-white hover:bg-blue-700 disabled:bg-gray-400 transition-colors flex items-center justify-center gap-2"
+            className="w-full rounded-lg bg-nebula-500 px-6 py-3 font-semibold text-white hover:bg-nebula-600 disabled:bg-gray-400 transition-colors flex items-center justify-center gap-2"
           >
             {loading && <Loader className="w-4 h-4 animate-spin" />}
             {loading ? 'Processing...' : 'Proceed to Checkout'}

@@ -72,15 +72,19 @@ model Event {
   venueId             String?
   venue               Venue?               @relation(fields: [venueId], references: [id])
   bannerUrl           String?
+  logoUrl             String?
   websiteUrl          String?
   xHandle             String?
   linkedinUrl         String?
   hashtag             String?
   status              EventStatus          @default(DRAFT)
+  timezone            String               @default("America/New_York")
   totalCapacity       Int?
   agentEnabled        Boolean              @default(true)
   agentName           String               @default("Aiden")
   agentContext        String?
+  agentGreeting       String?
+  supportEmail        String?
   espProvider         EspProvider?
   espListId           String?
   espEnabled          Boolean              @default(false)
@@ -91,9 +95,19 @@ model Event {
   codeOfConduct       String?
   refundPolicy        String?
   privacyPolicy       String?
+  termsOfService      String?
   photoPolicy         String?
   accessibilityPolicy String?
   eventFormat         EventFormat          @default(IN_PERSON)
+  themePrimaryColor   String?
+  themeAccentColor    String?
+  themeDarkBg         String?
+  themeFont           String?
+  themeButtonStyle    String?
+  gaMeasurementId     String?
+  metaPixelId         String?
+  linkedinPartnerId   String?
+  customHeadScripts   String?
   webinarProvider     WebinarProvider?
   webinarAccountId    String?
   webinarApiKey       String?
@@ -118,6 +132,7 @@ model Event {
   promoterReports     PromoterReport[]
   espSyncs            EspSync[]
   apiKeys             ApiKey[]
+  pageViews           PageView[]
 }
 
 enum EventStatus {
@@ -722,4 +737,22 @@ enum ActorType {
   API_KEY
   AGENT
   SYSTEM
+}
+
+// ─── WEB ANALYTICS ────────────────────────────────────────
+
+model PageView {
+  id           String   @id @default(cuid())
+  eventId      String?
+  event        Event?   @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  path         String
+  referrer     String?
+  referrerHost String?
+  visitorId    String?
+  userAgent    String?
+  createdAt    DateTime @default(now())
+
+  @@index([eventId, createdAt])
+  @@index([path])
+  @@index([referrerHost])
 }

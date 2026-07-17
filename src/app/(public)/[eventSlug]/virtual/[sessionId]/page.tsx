@@ -89,7 +89,7 @@ export default async function VirtualSessionPage({ params }: VirtualSessionPageP
         <div className="mb-8">
           <a
             href={`/${eventSlug}`}
-            className="text-sm font-medium text-blue-600 hover:text-blue-700"
+            className="text-sm font-medium text-nebula-600 hover:text-nebula-700"
           >
             {session.event.name}
           </a>
@@ -165,7 +165,7 @@ export default async function VirtualSessionPage({ params }: VirtualSessionPageP
                 href={session.slidesUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="text-blue-600 hover:text-blue-700 font-medium"
+                className="text-nebula-600 hover:text-nebula-700 font-medium"
               >
                 View Slides
               </a>

@@ -33,6 +33,19 @@ async function apiError(message: string, status: number = 400) {
 }
 
 export async function POST(request: NextRequest) {
+  if (!process.env.ANTHROPIC_API_KEY) {
+    return new Response(
+      JSON.stringify({
+        success: false,
+        data: null,
+        error:
+          'The support assistant is not available right now. Please email the event organizers.',
+        meta: { reason: 'agent_unconfigured' },
+      }),
+      { status: 503, headers: { 'Content-Type': 'application/json' } }
+    );
+  }
+
   try {
     const body = await request.json();
     const { message, sessionId, eventSlug } = body;

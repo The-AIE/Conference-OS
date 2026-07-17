@@ -4,6 +4,37 @@
 
 @custom-variant dark (&:is(.dark *));
 
+@theme {
+  /* All Things AI brand — Nebula Blue */
+  --color-nebula-50: #eef5fe;
+  --color-nebula-100: #d9e8fc;
+  --color-nebula-200: #bcd7fa;
+  --color-nebula-300: #8ebdf6;
+  --color-nebula-400: #5a9cef;
+  --color-nebula-500: #307fe2;
+  --color-nebula-600: #2264c4;
+  --color-nebula-700: #1d4f9e;
+  --color-nebula-800: #1d4382;
+  --color-nebula-900: #1d3a6b;
+
+  /* All Things AI brand — Rocket Orange */
+  --color-rocket-50: #fef6ee;
+  --color-rocket-100: #fdead7;
+  --color-rocket-200: #fad1ae;
+  --color-rocket-300: #f6b17b;
+  --color-rocket-400: #ef8b39;
+  --color-rocket-500: #ec7723;
+  --color-rocket-600: #dd5f19;
+  --color-rocket-700: #b74917;
+  --color-rocket-800: #923a1a;
+  --color-rocket-900: #763218;
+
+  /* Space dark backgrounds */
+  --color-space-700: #1c2a47;
+  --color-space-800: #122036;
+  --color-space-900: #0b1426;
+}
+
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -123,8 +154,23 @@
   }
   body {
     @apply bg-background text-foreground;
+    font-family: var(--font-geist-sans), Arial, Helvetica, sans-serif;
   }
   html {
     @apply font-sans;
   }
+}
+
+/* Subtle starfield for dark hero sections */
+.starfield {
+  background-image:
+    radial-gradient(1px 1px at 20% 30%, rgba(255, 255, 255, 0.5) 0, transparent 100%),
+    radial-gradient(1px 1px at 40% 70%, rgba(255, 255, 255, 0.35) 0, transparent 100%),
+    radial-gradient(1.5px 1.5px at 60% 20%, rgba(255, 255, 255, 0.45) 0, transparent 100%),
+    radial-gradient(1px 1px at 80% 50%, rgba(255, 255, 255, 0.3) 0, transparent 100%),
+    radial-gradient(1.5px 1.5px at 10% 80%, rgba(255, 255, 255, 0.4) 0, transparent 100%),
+    radial-gradient(1px 1px at 90% 85%, rgba(255, 255, 255, 0.35) 0, transparent 100%),
+    radial-gradient(1px 1px at 50% 50%, rgba(255, 255, 255, 0.25) 0, transparent 100%),
+    radial-gradient(1.5px 1.5px at 30% 10%, rgba(255, 255, 255, 0.4) 0, transparent 100%),
+    radial-gradient(1px 1px at 70% 90%, rgba(255, 255, 255, 0.3) 0, transparent 100%);
 }

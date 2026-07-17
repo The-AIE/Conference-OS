@@ -18,6 +18,7 @@ interface PoliciesSectionProps {
 }
 
 const builtInPolicies = [
+  { key: 'termsOfService', label: 'Terms of Service' },
   { key: 'codeOfConduct', label: 'Code of Conduct' },
   { key: 'refundPolicy', label: 'Refund Policy' },
   { key: 'privacyPolicy', label: 'Privacy Policy' },
@@ -30,6 +31,7 @@ export default function PoliciesSection({ event }: PoliciesSectionProps) {
   const [showCreateCustomPolicy, setShowCreateCustomPolicy] = useState(false);
 
   const [builtInContent, setBuiltInContent] = useState({
+    termsOfService: event.termsOfService || '',
     codeOfConduct: event.codeOfConduct || '',
     refundPolicy: event.refundPolicy || '',
     privacyPolicy: event.privacyPolicy || '',
@@ -48,6 +50,7 @@ export default function PoliciesSection({ event }: PoliciesSectionProps) {
     setIsLoading(true);
     try {
       await updatePolicies(event.id, {
+        termsOfService: builtInContent.termsOfService || null,
         codeOfConduct: builtInContent.codeOfConduct || null,
         refundPolicy: builtInContent.refundPolicy || null,
         privacyPolicy: builtInContent.privacyPolicy || null,

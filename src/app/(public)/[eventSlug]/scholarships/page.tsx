@@ -37,6 +37,18 @@ const SCHOLARSHIP_CATEGORIES = {
   },
 };
 
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ eventSlug: string }>;
+}) {
+  const { eventSlug } = await params;
+  const event = await prisma.event.findUnique({ where: { slug: eventSlug } });
+  return {
+    title: event ? `Scholarships — ${event.name}` : 'Scholarships',
+  };
+}
+
 export default async function ScholarshipPage({ params }: ScholarshipPageProps) {
   const { eventSlug } = await params;
   const event = await prisma.event.findUnique({
@@ -74,7 +86,7 @@ export default async function ScholarshipPage({ params }: ScholarshipPageProps) 
           {event.scholarshipOpen && (
             <Link
               href={`/${eventSlug}/scholarships/apply`}
-              className="inline-block bg-blue-600 hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-600 text-white font-semibold py-3 px-8 rounded-lg transition-colors mb-8"
+              className="inline-block bg-nebula-500 hover:bg-nebula-600 dark:bg-nebula-500 dark:hover:bg-nebula-500 text-white font-semibold py-3 px-8 rounded-lg transition-colors mb-8"
             >
               Apply Now
             </Link>
@@ -99,25 +111,25 @@ export default async function ScholarshipPage({ params }: ScholarshipPageProps) 
         </div>
 
         {/* Additional Info Section */}
-        <div className="mt-16 bg-blue-50 dark:bg-blue-900/20 rounded-lg p-8 border border-blue-200 dark:border-blue-900">
+        <div className="mt-16 bg-nebula-50 dark:bg-blue-900/20 rounded-lg p-8 border border-nebula-200 dark:border-blue-900">
           <h2 className="text-2xl font-bold text-slate-900 dark:text-white mb-4">
             What You Get
           </h2>
           <ul className="grid md:grid-cols-2 gap-4 text-slate-700 dark:text-slate-300">
             <li className="flex items-start">
-              <span className="text-blue-600 dark:text-blue-400 font-bold mr-3">✓</span>
+              <span className="text-nebula-600 dark:text-blue-400 font-bold mr-3">✓</span>
               <span>Free admission to the full conference</span>
             </li>
             <li className="flex items-start">
-              <span className="text-blue-600 dark:text-blue-400 font-bold mr-3">✓</span>
+              <span className="text-nebula-600 dark:text-blue-400 font-bold mr-3">✓</span>
               <span>Access to all sessions and workshops</span>
             </li>
             <li className="flex items-start">
-              <span className="text-blue-600 dark:text-blue-400 font-bold mr-3">✓</span>
+              <span className="text-nebula-600 dark:text-blue-400 font-bold mr-3">✓</span>
               <span>Networking opportunities with industry professionals</span>
             </li>
             <li className="flex items-start">
-              <span className="text-blue-600 dark:text-blue-400 font-bold mr-3">✓</span>
+              <span className="text-nebula-600 dark:text-blue-400 font-bold mr-3">✓</span>
               <span>Included meals and refreshments</span>
             </li>
           </ul>
