@@ -41,7 +41,7 @@ jobs:
         with: { node-version: 22, cache: npm }
       - run: npm ci
       - run: npx prisma generate
-      - run: npx prisma migrate deploy || npx prisma db push   # db push until baseline (S-3)
+      - run: npx prisma migrate deploy   # baseline landed in S-3; CI's postgres is always fresh
       - run: npm run seed
       - run: npm run build
       - name: Boot app
