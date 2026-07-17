@@ -159,7 +159,8 @@ export default function SessionModal({
       };
 
       if (mode === 'create') {
-        await onCreate(data);
+        // New Session fields not yet exposed in this modal; create with defaults.
+        await onCreate({ ...data, slug: null, tags: [], slideCount: 0, slidesBaseUrl: null });
       } else if (session) {
         await onUpdate(session.id, data);
       }

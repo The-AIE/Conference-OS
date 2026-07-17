@@ -453,6 +453,7 @@ model Session {
   roomId           String?
   room             Room?           @relation(fields: [roomId], references: [id])
   title            String
+  slug             String?         @unique
   description      String?
   speakerName      String?
   speakerTitle     String?
@@ -465,13 +466,35 @@ model Session {
   endTime          DateTime
   capacityOverride Int?
   sessionType      SessionType     @default(TALK)
+  tags             String[]        @default([])
+  slideCount       Int             @default(0)
+  slidesBaseUrl    String?
   slidesUrl        String?
   recordingUrl     String?
   isPublished      Boolean         @default(false)
   cfpSubmission    CfpSubmission?
   virtualSession   VirtualSession?
   reviews          SessionReview[]
+  speakers         SessionSpeaker[]
   createdAt        DateTime        @default(now())
+}
+
+/// Multi-speaker support: denormalized speaker entries per session.
+/// The single speaker* fields on Session remain as the primary-speaker
+/// convenience used across existing read sites.
+model SessionSpeaker {
+  id           String   @id @default(cuid())
+  sessionId    String
+  session      Session  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  name         String
+  title        String?
+  company      String?
+  imageUrl     String?
+  linkedinUrl  String?
+  bio          String?
+  displayOrder Int      @default(0)
+
+  @@index([sessionId])
 }
 
 enum SessionType {
@@ -796,4 +819,43 @@ model PageView {
   @@index([eventId, createdAt])
   @@index([path])
   @@index([referrerHost])
+}
+
+// ─── USER PROFILES ────────────────────────────────────────
+
+/// Attendee-editable profile keyed to the Clerk user. Platform-level
+/// (not per-event); complements Clerk's OAuth-only identity data.
+model UserProfile {
+  id          String   @id @default(cuid())
+  clerkUserId String   @unique
+  city        String?
+  state       String?
+  workplace   String?
+  jobTitle    String?
+  bio         String?
+  xHandle     String?
+  linkedinUrl String?
+  githubUrl   String?
+  websiteUrl  String?
+  avatarUrl   String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+// ─── MEETUP SYNC ──────────────────────────────────────────
+
+/// Upcoming Meetup.com events synced (scraped) for the community
+/// events listing. meetupId is the Meetup event id used for upserts.
+model MeetupEvent {
+  id          String   @id @default(cuid())
+  meetupId    String   @unique
+  title       String
+  dateTime    DateTime
+  location    String?
+  rsvpCount   Int      @default(0)
+  url         String
+  description String?
+  syncedAt    DateTime
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
 }
