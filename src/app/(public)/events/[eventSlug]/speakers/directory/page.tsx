@@ -10,10 +10,11 @@ import { SpeakerDirectoryClient } from "./SpeakerDirectoryClient";
 export async function generateMetadata({
   params,
 }: {
-  params: { eventSlug: string };
+  params: Promise<{ eventSlug: string }>;
 }) {
+  const { eventSlug } = await params;
   const event = await prisma.event.findUnique({
-    where: { slug: params.eventSlug },
+    where: { slug: eventSlug },
     select: { name: true },
   });
   if (!event) return { title: "Event Not Found" };
@@ -42,10 +43,11 @@ export interface DirectorySpeaker {
 export default async function SpeakerDirectoryPage({
   params,
 }: {
-  params: { eventSlug: string };
+  params: Promise<{ eventSlug: string }>;
 }) {
+  const { eventSlug } = await params;
   const event = await prisma.event.findUnique({
-    where: { slug: params.eventSlug },
+    where: { slug: eventSlug },
     select: { id: true, name: true, slug: true },
   });
 

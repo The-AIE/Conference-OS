@@ -43,6 +43,7 @@ export default async function SessionsPage({ params }: SessionsPageProps) {
 
   return (
     <SessionsGalleryClient
+      eventSlug={eventSlug}
       eventName={event.name}
       timezone={event.timezone}
       tracks={event.tracks.map((t) => ({ id: t.id, name: t.name, color: t.color }))}

@@ -24,9 +24,17 @@ import { SpaceHeroBg } from '@/components/space-hero-bg';
 import { SpaceBackground } from '@/components/space-background';
 import { HomeNav } from '@/components/home-nav';
 import { CountdownTimer } from '@/components/countdown-timer';
-import { CompanyMarquee } from '@/components/company-marquee';
+import { CompanyMarquee, type MarqueeCompany } from '@/components/company-marquee';
 import { NewsletterSignupForm } from '@/components/newsletter-signup-form';
 import { PastSpeakers, type PastSpeaker } from '@/components/past-speakers';
+import { pastSpeakers as portedPastSpeakers } from '@/lib/past-speakers-data';
+import { getCompanyLogoUrl } from '@/lib/company-logos';
+
+// Literal, non-company placeholder strings that show up in real
+// speakerCompany data (e.g. a speaker who's a solo consultant, or a
+// comedian booked for a lighter session) — filtered out of the company
+// marquee since they aren't companies to represent as logos.
+const NON_COMPANY_STRINGS = new Set(['Independent', 'Author & Speaker', 'Independent Researcher', '']);
 
 // Code-split: recharts is the single heaviest dependency on this page and
 // the chart it renders is well below the fold, so it doesn't need to be in
@@ -135,7 +143,7 @@ export default async function Home() {
       },
       orderBy: { startDate: 'desc' },
     }),
-    prisma.sponsor.findMany({ select: { companyName: true } }),
+    prisma.sponsor.findMany({ select: { companyName: true, logoUrl: true } }),
     prisma.session.findMany({
       where: { isPublished: true, speakerCompany: { not: null } },
       select: { speakerCompany: true },
@@ -143,17 +151,40 @@ export default async function Home() {
     }),
   ]);
 
-  const companies = Array.from(
+  // Company marquee: real sponsor + speaker-company names, minus literal
+  // non-company placeholder strings, rendered with a real logo where we
+  // have a sponsor-provided logoUrl or a confidently-mapped domain —
+  // otherwise falls back to text (see company-marquee.tsx).
+  const sponsorLogoByName = new Map(sponsors.map((s) => [s.companyName, s.logoUrl]));
+  const companyNames = Array.from(
     new Set([
       ...sponsors.map((s) => s.companyName),
       ...speakerCompanyRows.map((s) => s.speakerCompany as string),
     ])
-  ).sort((a, b) => a.localeCompare(b));
+  )
+    .filter((name) => !NON_COMPANY_STRINGS.has(name.trim()))
+    .sort((a, b) => a.localeCompare(b));
+  const marqueeCompanies: MarqueeCompany[] = companyNames.map((name) => ({
+    name,
+    logoUrl: sponsorLogoByName.get(name) ?? getCompanyLogoUrl(name),
+  }));
 
-  const pastSpeakers: PastSpeaker[] = [];
-  if (latestEventWithSessions) {
+  // "Past Speakers" — the real, ported All Things AI 2025/2026 roster
+  // (src/lib/past-speakers-data.ts), not ConferenceOS-native data. Capped
+  // to the ~16 the real site itself curates as "featured" for a
+  // homepage-scale highlight.
+  const featuredPastSpeakers: PastSpeaker[] = portedPastSpeakers
+    .filter((s) => s.featured)
+    .map((s) => ({ name: s.name, title: s.title, company: s.company, photo: s.photo }));
+
+  // "2027 Speakers" — separate from the past-speakers highlight above:
+  // this pulls live from THIS platform's own DB, scoped specifically to
+  // the upcoming All Things AI 2027 event (nextEvent), not "most recent
+  // event with any published sessions."
+  const upcomingSpeakers: PastSpeaker[] = [];
+  if (nextEvent) {
     const speakerSessions = await prisma.session.findMany({
-      where: { eventId: latestEventWithSessions.id, isPublished: true, speakerName: { not: null } },
+      where: { eventId: nextEvent.id, isPublished: true, speakerName: { not: null } },
       select: { speakerName: true, speakerTitle: true, speakerCompany: true, speakerPhoto: true, sessionType: true },
     });
     const sorted = [...speakerSessions].sort(
@@ -163,8 +194,8 @@ export default async function Home() {
     for (const s of sorted) {
       if (!s.speakerName || seen.has(s.speakerName)) continue;
       seen.add(s.speakerName);
-      pastSpeakers.push({ name: s.speakerName, title: s.speakerTitle, company: s.speakerCompany, photo: s.speakerPhoto });
-      if (pastSpeakers.length >= 10) break;
+      upcomingSpeakers.push({ name: s.speakerName, title: s.speakerTitle, company: s.speakerCompany, photo: s.speakerPhoto });
+      if (upcomingSpeakers.length >= 10) break;
     }
   }
 
@@ -257,7 +288,7 @@ export default async function Home() {
                 </div>
                 <p className="mb-8 max-w-md text-base leading-relaxed text-white/50">
                   Two days of world-class content — workshops, keynotes, lightning talks, and sessions across 6 tracks.
-                  1,600 attended in 2025. 3,400 showed up in 2026 and we sold out. We&rsquo;re going to be bursting at the seams — in the best possible way.
+                  1,600 attended in 2025. 2,900 showed up in 2026 and we sold out. We&rsquo;re going to be bursting at the seams — in the best possible way.
                 </p>
                 <Link href={`/events/${nextEvent.slug}`} className="inline-flex items-center gap-2 text-sm font-medium text-[#66AAFF] hover:text-white">
                   More about {nextEvent.name} <ArrowRight className="h-4 w-4" />
@@ -276,24 +307,37 @@ export default async function Home() {
       )}
 
       {/* Company marquee — real sponsors + speaker companies from events on the platform */}
-      {companies.length > 0 && (
+      {marqueeCompanies.length > 0 && (
         <section className="border-b border-white/10 bg-space-900 py-6">
           <p className="mb-3 text-center text-xs uppercase tracking-widest text-white/55">Companies represented at All Things AI</p>
-          <CompanyMarquee companies={companies} />
+          <CompanyMarquee companies={marqueeCompanies} />
         </section>
       )}
 
       <main>
-        {/* Past speakers */}
-        {pastSpeakers.length > 0 && (
+        {/* Past speakers — real, ported All Things AI 2025/2026 roster */}
+        {featuredPastSpeakers.length > 0 && (
           <section className="mx-auto max-w-6xl px-4 py-16 sm:px-6 lg:px-8">
             <div className="mb-10 text-center">
               <span className="text-xs uppercase tracking-widest text-white/55">Real Practitioners, Real Talks</span>
               <h2 className="mt-3 text-3xl font-bold text-white sm:text-4xl">
-                Speakers from <span className="text-[#66AAFF]">{latestEventWithSessions?.name}</span>
+                Past <span className="text-[#66AAFF]">Speakers</span>
               </h2>
             </div>
-            <PastSpeakers speakers={pastSpeakers} />
+            <PastSpeakers speakers={featuredPastSpeakers} />
+          </section>
+        )}
+
+        {/* Speakers for the upcoming event — live from this platform's DB */}
+        {upcomingSpeakers.length > 0 && nextEvent && (
+          <section className="mx-auto max-w-6xl px-4 py-16 sm:px-6 lg:px-8">
+            <div className="mb-10 text-center">
+              <span className="text-xs uppercase tracking-widest text-white/55">Who&rsquo;s Taking the Stage Next</span>
+              <h2 className="mt-3 text-3xl font-bold text-white sm:text-4xl">
+                Speakers for <span className="text-[#66AAFF]">{nextEvent.name}</span>
+              </h2>
+            </div>
+            <PastSpeakers speakers={upcomingSpeakers} />
           </section>
         )}
 

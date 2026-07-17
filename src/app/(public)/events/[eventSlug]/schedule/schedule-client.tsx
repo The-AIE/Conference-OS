@@ -6,7 +6,9 @@
  */
 
 import { useState } from 'react';
+import Link from 'next/link';
 import { tzTime } from '@/lib/format-time';
+import { slugify } from '@/lib/slug';
 import { Clock, MapPin } from 'lucide-react';
 
 interface Track {
@@ -28,12 +30,13 @@ interface SessionItem {
 }
 
 interface ScheduleClientProps {
+  eventSlug: string;
   timezone: string;
   tracks: Track[];
   sessions: SessionItem[];
 }
 
-export default function ScheduleClient({ tracks, sessions, timezone }: ScheduleClientProps) {
+export default function ScheduleClient({ eventSlug, tracks, sessions, timezone }: ScheduleClientProps) {
   const [selectedTrackId, setSelectedTrackId] = useState<string | null>(null);
 
   const filteredSessions = selectedTrackId
@@ -123,7 +126,8 @@ export default function ScheduleClient({ tracks, sessions, timezone }: ScheduleC
                   {groupedByTime[timeSlot].map((session) => (
                     <div
                       key={session.id}
-                      className="rounded-lg border border-gray-200 bg-white p-6 hover:shadow-lg transition-shadow"
+                      id={`session-${session.id}`}
+                      className="scroll-mt-24 rounded-lg border border-gray-200 bg-white p-6 hover:shadow-lg transition-shadow"
                     >
                       {/* Track Badge */}
                       {session.track && (
@@ -141,15 +145,24 @@ export default function ScheduleClient({ tracks, sessions, timezone }: ScheduleC
                         </div>
                       )}
 
-                      {/* Session Title */}
-                      <h3 className="text-lg font-semibold text-gray-900 mb-2 leading-snug">
+                      {/* Session Title — click into the full session detail (slides/recording) */}
+                      <Link
+                        href={`/events/${eventSlug}/sessions#session-${session.id}`}
+                        className="mb-2 block text-lg font-semibold leading-snug text-gray-900 hover:text-nebula-600 hover:underline"
+                      >
                         {session.title}
-                      </h3>
+                      </Link>
 
-                      {/* Speaker Info */}
+                      {/* Speaker Info — click into the presenter's profile */}
                       {session.speakerName && (
                         <p className="text-sm text-gray-600 mb-4">
-                          by {session.speakerName}
+                          by{' '}
+                          <Link
+                            href={`/events/${eventSlug}/speakers/directory#${slugify(session.speakerName)}`}
+                            className="font-medium text-gray-700 hover:text-nebula-600 hover:underline"
+                          >
+                            {session.speakerName}
+                          </Link>
                         </p>
                       )}
 

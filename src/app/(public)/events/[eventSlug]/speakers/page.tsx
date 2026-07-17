@@ -12,10 +12,11 @@ import { SpeakerCard } from "@/components/SpeakerCard";
 export async function generateMetadata({
   params,
 }: {
-  params: { eventSlug: string };
+  params: Promise<{ eventSlug: string }>;
 }) {
+  const { eventSlug } = await params;
   const event = await prisma.event.findUnique({
-    where: { slug: params.eventSlug },
+    where: { slug: eventSlug },
     select: { name: true },
   });
   if (!event) return { title: "Event Not Found" };
@@ -28,10 +29,11 @@ export async function generateMetadata({
 export default async function SpeakersPage({
   params,
 }: {
-  params: { eventSlug: string };
+  params: Promise<{ eventSlug: string }>;
 }) {
+  const { eventSlug } = await params;
   const event = await prisma.event.findUnique({
-    where: { slug: params.eventSlug },
+    where: { slug: eventSlug },
     include: {
       sessions: {
         where: {
@@ -67,7 +69,7 @@ export default async function SpeakersPage({
       speakerName: { not: null },
       sessionType: { notIn: ["BREAK", "LUNCH", "NETWORKING"] },
       event: {
-        slug: { not: params.eventSlug },
+        slug: { not: eventSlug },
         endDate: { lt: event.startDate },
       },
     },

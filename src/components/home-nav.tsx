@@ -5,9 +5,9 @@
  */
 
 /*
- * HomeNav: minimal public landing-page nav — Events, News, About, Contact.
- * No login/admin surfaced here by design; /admin stays reachable by
- * direct URL for organizers, it's just not part of this public nav.
+ * HomeNav: minimal public landing-page nav — Events, News, About, Contact,
+ * plus a "Log In" link to the Clerk-backed /sign-in flow so registered
+ * attendees/speakers/organizers can find their way in from the homepage.
  * No client JS needed: links wrap naturally on narrow viewports instead
  * of a hamburger menu, keeping the whole homepage server-renderable.
  */
@@ -59,6 +59,12 @@ export function HomeNav() {
               )
             )}
           </nav>
+          <Link
+            href="/sign-in"
+            className="text-sm font-medium text-white/70 transition-colors duration-150 hover:text-white"
+          >
+            Log In
+          </Link>
           <a
             href="#subscribe"
             className="inline-flex items-center rounded-full bg-[#0055FF] px-4 py-2 text-sm font-semibold text-white transition-colors duration-150 hover:bg-[#0044CC]"

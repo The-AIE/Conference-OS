@@ -10,6 +10,7 @@ import Link from "next/link";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { slugify } from "@/lib/slug";
 import type { DirectorySpeaker } from "./page";
 
 type SortMode = "name" | "appearances";
@@ -84,7 +85,8 @@ export function SpeakerDirectoryClient({
         {filtered.map((speaker) => (
           <div
             key={speaker.name}
-            className="rounded-xl bg-card ring-1 ring-foreground/10 p-5 flex flex-col sm:flex-row gap-4"
+            id={slugify(speaker.name)}
+            className="scroll-mt-24 rounded-xl bg-card ring-1 ring-foreground/10 p-5 flex flex-col sm:flex-row gap-4"
           >
             {/* Photo and basic info */}
             <div className="flex items-start gap-4 sm:w-64 shrink-0">
@@ -135,7 +137,7 @@ export function SpeakerDirectoryClient({
                   </Badge>
                   <div className="min-w-0">
                     <Link
-                      href={`/${talk.eventSlug}/schedule#session-${talk.sessionId}`}
+                      href={`/events/${talk.eventSlug}/sessions#session-${talk.sessionId}`}
                       className="hover:underline font-medium text-sm line-clamp-1"
                     >
                       {talk.title}

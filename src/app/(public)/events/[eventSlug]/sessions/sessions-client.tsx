@@ -6,6 +6,8 @@
  */
 
 import { useMemo, useState } from 'react';
+import Link from 'next/link';
+import { slugify } from '@/lib/slug';
 import { Calendar, Clock, MapPin, Monitor, Play, Search } from 'lucide-react';
 
 interface TrackOpt {
@@ -32,6 +34,7 @@ interface SessionCard {
 }
 
 interface Props {
+  eventSlug: string;
   eventName: string;
   timezone: string;
   tracks: TrackOpt[];
@@ -41,6 +44,7 @@ interface Props {
 const SKIP_TYPES = new Set(['BREAK', 'LUNCH']);
 
 export default function SessionsGalleryClient({
+  eventSlug,
   eventName,
   timezone,
   tracks,
@@ -165,7 +169,8 @@ export default function SessionsGalleryClient({
                 {daySessions.map((s) => (
                   <article
                     key={s.id}
-                    className="flex flex-col overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm transition-shadow hover:shadow-md"
+                    id={`session-${s.id}`}
+                    className="scroll-mt-24 flex flex-col overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm transition-shadow hover:shadow-md"
                   >
                     {/* Thumb */}
                     <div className="starfield relative flex h-36 items-end bg-space-900 p-4">
@@ -207,7 +212,17 @@ export default function SessionsGalleryClient({
 
                       <h3 className="mb-1 font-semibold text-gray-900">{s.title}</h3>
                       {s.speakerName && (
-                        <p className="mb-3 text-sm text-gray-600">{s.speakerName}</p>
+                        <p className="mb-1 text-sm text-gray-600">
+                          <Link
+                            href={`/events/${eventSlug}/speakers/directory#${slugify(s.speakerName)}`}
+                            className="font-medium hover:text-nebula-600 hover:underline"
+                          >
+                            {s.speakerName}
+                          </Link>
+                        </p>
+                      )}
+                      {s.description && (
+                        <p className="mb-3 line-clamp-3 text-xs text-gray-500">{s.description}</p>
                       )}
 
                       <div className="mt-auto space-y-1 text-xs text-gray-500">

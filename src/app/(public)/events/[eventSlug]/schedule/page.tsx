@@ -57,5 +57,12 @@ export default async function SchedulePage({ params }: SchedulePageProps) {
     notFound();
   }
 
-  return <ScheduleClient tracks={event.tracks} sessions={event.sessions} timezone={event.timezone} />;
+  return (
+    <ScheduleClient
+      eventSlug={eventSlug}
+      tracks={event.tracks}
+      sessions={event.sessions}
+      timezone={event.timezone}
+    />
+  );
 }
