@@ -3,12 +3,22 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
+
+/*
+ * Home: this IS allthingsai.org's homepage, ported onto ConferenceOS — not
+ * a landing page pitching "ConferenceOS" as a product. Copy, stats, and
+ * section structure are ported from github.com/mrhinkle/allthingsai-org
+ * (client/src/pages/Home.tsx and its section components) wherever it's
+ * real, sourced content; only the countdown, past-speakers, company
+ * marquee, and 2026 recap chart pull live from this platform's own DB —
+ * those are additive, not replacements for the real site's copy.
+ */
 export const dynamic = 'force-dynamic';
 
 import { prisma } from '@/lib/db';
 import Link from 'next/link';
 import { format } from 'date-fns';
-import { Calendar, MapPin, Users, ArrowRight, Lightbulb, Handshake, GraduationCap, Zap, Globe, Sparkles } from 'lucide-react';
+import { Calendar, MapPin, Users, ArrowRight, Lightbulb, Handshake, GraduationCap, Zap, Globe, ArrowUpRight } from 'lucide-react';
 import { SpaceHeroBg } from '@/components/space-hero-bg';
 import { SpaceBackground } from '@/components/space-background';
 import { HomeNav } from '@/components/home-nav';
@@ -16,41 +26,85 @@ import { CountdownTimer } from '@/components/countdown-timer';
 import { EventSummaryChart } from '@/components/event-summary-chart';
 import { CompanyMarquee } from '@/components/company-marquee';
 import { NewsletterSignupForm } from '@/components/newsletter-signup-form';
+import { PastSpeakers, type PastSpeaker } from '@/components/past-speakers';
 
+// ─── Real, ported copy (github.com/mrhinkle/allthingsai-org) ──────────
 const reasons = [
-  { icon: Users, title: 'Practitioner-First', desc: 'Built for the people actually running conferences — CFP to check-in — not just talking about it.' },
-  { icon: Lightbulb, title: 'Agent-Native', desc: 'A real service layer, audit log, and domain-event outbox mean an AI agent can operate this platform, not just a human.' },
-  { icon: Handshake, title: 'Everything Under One Roof', desc: 'Ticketing, CFP, scholarships, sponsors, check-in, and analytics — no bolted-together stack of five SaaS tools.' },
-  { icon: GraduationCap, title: 'Built on a Real Conference', desc: 'Proven running All Things AI — thousands of registrations, dozens of speakers, real revenue through Stripe.' },
-  { icon: Zap, title: 'Fast, Accessible Pages', desc: 'Every public page is built to load fast and hold a WCAG 2.1 AA bar — not an afterthought.' },
-  { icon: Globe, title: 'Open Infrastructure', desc: 'Next.js, Prisma, Postgres, Stripe — the pieces you already trust, wired together for one job.' },
+  { icon: Users, title: 'Practitioner-First', desc: 'Built by and for the people actually building, deploying, and governing AI systems — not just talking about them.' },
+  { icon: Lightbulb, title: 'Actionable Content', desc: 'Every session, workshop, and newsletter delivers practical takeaways you can apply on Monday morning. No fluff, no vendor pitches.' },
+  { icon: Handshake, title: 'Genuine Community', desc: 'From Fortune 500 leaders to indie builders, our community connects people across every level of AI adoption.' },
+  { icon: GraduationCap, title: 'World-Class Speakers', desc: 'Leaders from McKinsey, IBM, Google, Amazon, Apple, Netflix, and Meta share real-world experience — not slide decks.' },
+  { icon: Zap, title: 'Year-Round Engagement', desc: 'Monthly meetups, weekly newsletters, and an active community keep you connected between conferences.' },
+  { icon: Globe, title: 'Part of a Bigger Network', desc: 'Backed by All Things Open and The AIE Network — reaching 250,000+ professionals with AI education and resources.' },
 ];
 
 const faqs = [
   {
-    q: 'What makes ConferenceOS different from a generic event platform?',
-    a: 'ConferenceOS is built specifically for running a conference end-to-end — CFP review, speaker communications, scholarships, sponsor management, ticketing, and check-in all live in one system with one source of truth, instead of stitching together five separate tools.',
+    q: 'What makes All Things AI different from other AI conferences?',
+    a: 'All Things AI is built specifically for practitioners and business users, focusing on actionable content rather than hype or vendor pitches. Unlike many other AI conferences, our events and community emphasize real-world execution, AI governance, and practical training. We bring together a genuine community of over 5,000 members — from Fortune 500 leaders to independent builders — all committed to substance over noise.',
   },
   {
-    q: 'Is this platform actually used to run a real conference?',
-    a: 'Yes. ConferenceOS powers All Things AI, a community and conference for AI practitioners and business users. The registration funnel, speaker roster, and sponsor data on this page are real figures from the 2026 event.',
+    q: 'Does All Things AI offer AI training for business professionals?',
+    a: 'Yes. We provide comprehensive AI training tailored for business leaders, developers, and practitioners. Through our annual conference workshops and year-round community events, professionals can access hands-on training in areas like AI for DevOps, AI Agents, and AI business strategy. Our training focuses on practical frameworks you can apply immediately to your organization.',
   },
   {
-    q: 'Can I submit a talk or apply for a scholarship?',
-    a: 'Each event run on ConferenceOS has its own CFP and scholarship application flow, open on that event’s page while submissions are open. Check the event listing for what’s currently accepting applications.',
+    q: 'How can I join the All Things AI community?',
+    a: 'You can join our community of over 5,000 AI practitioners by subscribing to our weekly newsletter at news.allthingsai.org. We deliver actionable insights, news, and updates on upcoming AI events and meetups. Membership keeps you connected with industry leaders from companies like McKinsey, IBM, Google, Amazon, and Apple year-round.',
   },
   {
-    q: 'How can I sponsor an event or speak at one?',
-    a: 'Reach out through the specific event you’re interested in — each event page lists sponsorship tiers and CFP status. We prioritize practitioners with real-world experience and partners who add real value, not vendor pitches.',
+    q: 'Are presentation slides and recordings available after the conference?',
+    a: 'Yes. We make presentation decks and session recordings available to registered attendees after our conferences. This allows you to review the technical and business strategies shared by our world-class speakers at your own pace. Specific access details are emailed to attendees shortly after the event concludes.',
   },
   {
-    q: 'Is my registration and payment data secure?',
-    a: 'Payments run through Stripe — ConferenceOS never stores card numbers. Access to attendee and financial data is role-gated and audit-logged.',
+    q: 'How can I speak at or sponsor a future All Things AI event?',
+    a: 'We are always looking for practitioners with real-world AI experience to speak, as well as forward-thinking companies to partner with us. If you are interested in speaking opportunities or sponsorship packages, please reach out through our contact page at allthingsai.org/contact. We prioritize substance and real-world impact over traditional vendor pitches.',
+  },
+  {
+    q: 'When and where is the next All Things AI conference?',
+    a: 'The 3rd Annual All Things AI Conference takes place March 22–23, 2027, in Durham, North Carolina. The event is hosted across two premier venues: the historic Carolina Theatre and the Durham Convention Center. Day 1 features intensive hands-on workshops and Day 2 is a full conference day with keynotes, breakout sessions, and lightning talks across 6 tracks.',
+  },
+  {
+    q: 'What types of AI workshops and training sessions are offered?',
+    a: 'We offer both full-day and half-day hands-on AI workshops led by industry experts. Past workshops have covered AI for Business Professionals, AI for DevOps, building autonomous AI Agents, enterprise RAG pipelines, workforce transformation, and AI-powered automation. These sessions are designed to give you practical, applicable skills — not just theory.',
+  },
+  {
+    q: 'Who are the typical speakers at All Things AI?',
+    a: "Our speakers are hand-selected practitioners from the world's leading companies, including McKinsey, IBM, Google, Amazon, Microsoft, Red Hat, Apple, Netflix, Meta, and Fidelity Investments. Every speaker is chosen for their real-world experience building, deploying, and governing AI systems. Past speakers include CTOs, VPs of AI/ML, senior engineers, and research leaders.",
   },
 ];
 
+const stats = [
+  { value: '5,000+', label: 'Community Members' },
+  { value: '1,600+', label: '2025 Attendees' },
+  { value: '6', label: 'Conference Tracks' },
+  { value: '3', label: 'Active Meetup Groups' },
+];
+
+const newsItems = [
+  {
+    title: 'All Things AI 2026 Event Summary',
+    href: 'https://news.allthingsai.org/p/all-things-ai-2026-event-summary',
+  },
+  {
+    title: 'Browse the full newsletter archive',
+    href: 'https://news.allthingsai.org/archive',
+  },
+  {
+    title: 'Subscribe for weekly AI news & event updates',
+    href: 'https://news.allthingsai.org',
+  },
+];
+
+const sessionTypePriority: Record<string, number> = {
+  KEYNOTE: 0,
+  PANEL: 1,
+  TALK: 2,
+  LIGHTNING: 3,
+  WORKSHOP: 4,
+};
+
 export default async function Home() {
-  const [events, allEvents, nextEvent, sponsors, speakerCompanyRows] = await Promise.all([
+  const [events, nextEvent, latestEventWithSessions, sponsors, speakerCompanyRows] = await Promise.all([
     prisma.event.findMany({
       where: { status: 'PUBLISHED' },
       include: {
@@ -59,10 +113,17 @@ export default async function Home() {
       },
       orderBy: { startDate: 'asc' },
     }),
-    prisma.event.findMany({ include: { _count: { select: { registrations: true } } } }),
     prisma.event.findFirst({
       where: { status: 'PUBLISHED', startDate: { gt: new Date() } },
       orderBy: { startDate: 'asc' },
+      include: { venue: true },
+    }),
+    prisma.event.findFirst({
+      where: {
+        status: { in: ['PUBLISHED', 'COMPLETED'] },
+        sessions: { some: { isPublished: true, speakerName: { not: null } } },
+      },
+      orderBy: { startDate: 'desc' },
     }),
     prisma.sponsor.findMany({ select: { companyName: true } }),
     prisma.session.findMany({
@@ -79,123 +140,210 @@ export default async function Home() {
     ])
   ).sort((a, b) => a.localeCompare(b));
 
+  const pastSpeakers: PastSpeaker[] = [];
+  if (latestEventWithSessions) {
+    const speakerSessions = await prisma.session.findMany({
+      where: { eventId: latestEventWithSessions.id, isPublished: true, speakerName: { not: null } },
+      select: { speakerName: true, speakerTitle: true, speakerCompany: true, speakerPhoto: true, sessionType: true },
+    });
+    const sorted = [...speakerSessions].sort(
+      (a, b) => (sessionTypePriority[a.sessionType] ?? 9) - (sessionTypePriority[b.sessionType] ?? 9)
+    );
+    const seen = new Set<string>();
+    for (const s of sorted) {
+      if (!s.speakerName || seen.has(s.speakerName)) continue;
+      seen.add(s.speakerName);
+      pastSpeakers.push({ name: s.speakerName, title: s.speakerTitle, company: s.speakerCompany, photo: s.speakerPhoto });
+      if (pastSpeakers.length >= 10) break;
+    }
+  }
+
   return (
     <div className="ata-theme min-h-screen bg-space-900">
-      {/* Hero — matches allthingsai.org's HeroSection: deep space bg, animated
-          stars, eyebrow pill, huge Verdana headline with a blue-accent word,
-          rounded-full CTAs. Minimal nav overlays the top, no login surfaced. */}
-      <header className="relative min-h-[80vh] flex items-center justify-center overflow-hidden" style={{ backgroundColor: '#0B1426' }}>
+      {/* Hero — real allthingsai.org copy: headline, "Produced by" badge,
+          newsletter form as the primary CTA, real social-proof line. */}
+      <header id="subscribe" className="relative min-h-[85vh] flex items-center justify-center overflow-hidden" style={{ backgroundColor: '#0B1426' }}>
         <HomeNav />
         <SpaceHeroBg seed={42} starCount={110} shootingStarCount={3} />
 
         <div className="relative z-10 max-w-4xl mx-auto px-4 sm:px-6 text-center pt-24 sm:pt-28 pb-16 sm:pb-20">
-          <div className="inline-flex items-center gap-2 px-4 py-1.5 mb-8 border border-white/10 rounded-full bg-white/5 backdrop-blur-sm">
-            <span className="w-2 h-2 rounded-full bg-[#0055FF] animate-pulse" />
-            <span className="text-white/60 text-xs tracking-wide uppercase">Agent-Native Conference Platform</span>
-          </div>
-
-          <h1 className="text-white text-5xl sm:text-6xl lg:text-7xl font-bold leading-tight max-w-3xl mx-auto mb-6">
-            Your <span className="text-[#66AAFF]">Launchpad</span> for Running Conferences.
-          </h1>
-
-          <p className="text-white/60 text-base sm:text-lg max-w-xl mx-auto mb-10">
-            CFP to check-in, built with Next.js, Prisma, and Stripe. The engine behind All Things AI.
-          </p>
-
-          <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
-            <Link
-              href="/events"
-              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-7 py-3.5 bg-[#0055FF] text-white font-semibold text-base rounded-full hover:bg-[#0044CC] active:bg-[#0033AA] transition-colors duration-150"
-            >
-              View Events
-              <ArrowRight className="h-4 w-4" />
-            </Link>
-            <a
-              href="#recap"
-              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-7 py-3.5 border border-white/20 text-white font-semibold text-base rounded-full hover:bg-white/10 transition-colors duration-150"
-            >
-              <Sparkles className="h-4 w-4" />
-              See the 2026 Recap
+          <div className="inline-flex flex-wrap items-center justify-center gap-3 px-5 py-2.5 mb-8 border border-white/10 rounded-full bg-white/5 backdrop-blur-sm">
+            <span className="text-white/50 text-[11px] tracking-wide uppercase">Produced by</span>
+            <span className="h-5 w-px bg-white/15" />
+            <a href="https://allthingsopen.org" target="_blank" rel="noopener noreferrer" className="opacity-60 transition-opacity duration-200 hover:opacity-100">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src="/sponsors/allthingsopen.svg" alt="All Things Open" className="h-5 sm:h-6" />
+            </a>
+            <span className="text-white/25 text-xs">&amp;</span>
+            <a href="https://theaie.net" target="_blank" rel="noopener noreferrer" className="opacity-60 transition-opacity duration-200 hover:opacity-100">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src="/sponsors/aie-network-white.svg" alt="The AIE Network" className="h-4 sm:h-5" />
             </a>
           </div>
+
+          <h1 className="text-white text-4xl sm:text-6xl lg:text-7xl font-bold leading-tight max-w-3xl mx-auto mb-6">
+            Your <span className="text-[#66AAFF]">Launchpad</span> for <span className="text-[#66AAFF]">AI</span> in Business.
+          </h1>
+
+          <p className="text-white/60 text-base sm:text-lg max-w-xl mx-auto mb-8">
+            The community for AI practitioners and users — news, events, and insights delivered to your inbox.
+          </p>
+
+          <div className="mx-auto max-w-lg">
+            <NewsletterSignupForm />
+          </div>
+
+          <p className="mt-3 text-white/40 text-sm">
+            Join <span className="font-mono-stat font-medium text-white/60">5,000+</span> AI practitioners and technologists
+          </p>
         </div>
 
         <div className="absolute bottom-0 left-0 right-0 h-32 bg-gradient-to-t from-[#0B1426] to-transparent" />
       </header>
 
-      {/* Countdown to the next real, published event */}
-      {nextEvent && (
-        <section className="relative overflow-hidden border-y border-white/10 py-12" style={{ backgroundColor: '#0B1426' }}>
-          <SpaceBackground starCount={30} shootingStarCount={0} showConstellations={false} seed={77} />
-          <div className="relative z-10">
-            <CountdownTimer
-              targetDate={nextEvent.startDate.toISOString()}
-              eventName={nextEvent.name}
-              eventHref={`/events/${nextEvent.slug}`}
-            />
+      {/* Sessions ribbon */}
+      {latestEventWithSessions && (
+        <section className="bg-[#f44800] text-white">
+          <div className="mx-auto max-w-7xl px-6 py-4 text-center text-sm font-semibold sm:px-8 sm:text-base">
+            Want to see the talks from {latestEventWithSessions.name}?{' '}
+            <Link href={`/events/${latestEventWithSessions.slug}/sessions`} className="underline decoration-white/70 underline-offset-4 transition hover:text-white/90">
+              Click here
+            </Link>{' '}
+            for slides and recordings as they become available.
           </div>
         </section>
       )}
 
-      {/* Company marquee — real sponsors + speaker companies from events run on the platform */}
+      {/* Save the date — real copy style, live data from the next published event */}
+      {nextEvent && (
+        <section className="relative overflow-hidden" style={{ backgroundColor: '#0B1426' }}>
+          <div className="absolute inset-0 bg-gradient-to-br from-[#001a4d]/70 via-[#002266]/50 to-[#0044CC]/60" />
+          <SpaceBackground starCount={50} shootingStarCount={2} showConstellations={true} seed={137} />
+          <div className="absolute inset-0 bg-gradient-to-r from-[#0B1426]/40 via-transparent to-[#0B1426]/40" />
+
+          <div className="relative z-10 mx-auto max-w-6xl px-4 py-16 sm:px-6 sm:py-20 lg:px-8">
+            <div className="grid items-center gap-10 lg:grid-cols-2 lg:gap-16">
+              <div>
+                <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/5 px-3 py-1 text-xs uppercase tracking-widest text-white/60">
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-green-400" />
+                  Save the Date
+                </div>
+                <h2 className="mb-4 text-white" style={{ fontSize: 'clamp(1.75rem, 4vw, 2.75rem)', fontWeight: 800, lineHeight: 1.1 }}>
+                  All Things AI
+                  <br />
+                  <span className="text-[#66AAFF]">{nextEvent.name}</span>
+                </h2>
+                <div className="mb-8 space-y-3">
+                  <div className="flex items-center gap-3 text-sm text-white/70">
+                    <Calendar className="h-4 w-4 shrink-0 text-[#66AAFF]" />
+                    {format(new Date(nextEvent.startDate), 'MMMM d')}–{format(new Date(nextEvent.endDate), 'd, yyyy')}
+                  </div>
+                  {nextEvent.venue && (
+                    <div className="flex items-center gap-3 text-sm text-white/70">
+                      <MapPin className="h-4 w-4 shrink-0 text-[#66AAFF]" />
+                      {nextEvent.venue.name}, {nextEvent.venue.city}, {nextEvent.venue.state}
+                    </div>
+                  )}
+                </div>
+                <p className="mb-8 max-w-md text-base leading-relaxed text-white/50">
+                  Two days of world-class content — workshops, keynotes, lightning talks, and sessions across 6 tracks.
+                  1,600 attended in 2025. 3,400 showed up in 2026 and we sold out. We&rsquo;re going to be bursting at the seams — in the best possible way.
+                </p>
+                <Link href={`/events/${nextEvent.slug}`} className="inline-flex items-center gap-2 text-sm font-medium text-[#66AAFF] hover:text-white">
+                  Learn more <ArrowRight className="h-4 w-4" />
+                </Link>
+              </div>
+              <div className="flex flex-col items-center lg:items-end">
+                <CountdownTimer
+                  targetDate={nextEvent.startDate.toISOString()}
+                  eventName={nextEvent.name}
+                  eventHref={`/events/${nextEvent.slug}`}
+                />
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Company marquee — real sponsors + speaker companies from events on the platform */}
       {companies.length > 0 && (
         <section className="border-b border-white/10 bg-space-900 py-6">
-          <p className="mb-3 text-center text-xs uppercase tracking-widest text-white/30">Companies represented at events on ConferenceOS</p>
+          <p className="mb-3 text-center text-xs uppercase tracking-widest text-white/30">Companies represented at All Things AI</p>
           <CompanyMarquee companies={companies} />
         </section>
       )}
 
       <main>
-        {/* Platform stats */}
-        <section className="mx-auto max-w-6xl px-4 py-16 sm:px-6 lg:px-8">
-          <div className="rounded-xl border border-white/10 bg-gradient-to-r from-nebula-900/60 to-space-800 p-8">
-            <div className="grid gap-8 text-center sm:grid-cols-4">
-              <div>
-                <div className="font-mono-stat text-3xl font-bold text-[#66AAFF]">{allEvents.length}</div>
-                <div className="text-sm text-gray-400 uppercase tracking-wider">Events</div>
-              </div>
-              <div>
-                <div className="font-mono-stat text-3xl font-bold text-[#66AAFF]">
-                  {allEvents.reduce((sum, e) => sum + e._count.registrations, 0)}
+        {/* Past speakers */}
+        {pastSpeakers.length > 0 && (
+          <section className="mx-auto max-w-6xl px-4 py-16 sm:px-6 lg:px-8">
+            <div className="mb-10 text-center">
+              <span className="text-xs uppercase tracking-widest text-white/30">Real Practitioners, Real Talks</span>
+              <h2 className="mt-3 text-3xl font-bold text-white sm:text-4xl">
+                Speakers from <span className="text-[#66AAFF]">{latestEventWithSessions?.name}</span>
+              </h2>
+            </div>
+            <PastSpeakers speakers={pastSpeakers} />
+          </section>
+        )}
+
+        {/* Stats — real All Things AI community numbers */}
+        <section className="border-y border-[#0055FF]/10 bg-white/[0.02] py-4">
+          <div className="mx-auto max-w-5xl px-4">
+            <div className="grid grid-cols-2 lg:grid-cols-4">
+              {stats.map((stat) => (
+                <div key={stat.label} className="px-4 py-6 text-center">
+                  <div className="font-mono-stat mb-1 text-3xl font-bold text-[#66AAFF] sm:text-4xl">{stat.value}</div>
+                  <div className="text-sm font-medium uppercase tracking-wider text-white/40">{stat.label}</div>
                 </div>
-                <div className="text-sm text-gray-400 uppercase tracking-wider">Registrations</div>
-              </div>
-              <div>
-                <div className="font-mono-stat text-3xl font-bold text-[#66AAFF]">34</div>
-                <div className="text-sm text-gray-400 uppercase tracking-wider">API Routes</div>
-              </div>
-              <div>
-                <div className="font-mono-stat text-3xl font-bold text-[#66AAFF]">24+</div>
-                <div className="text-sm text-gray-400 uppercase tracking-wider">Database Models</div>
-              </div>
+              ))}
             </div>
           </div>
         </section>
 
-        {/* 2026 event recap — real interactive chart */}
-        <section id="recap" className="border-y border-white/10 bg-space-900 py-16 sm:py-20">
+        {/* 2026 recap — real interactive chart */}
+        <section id="recap" className="border-b border-white/10 bg-space-900 py-16 sm:py-20">
           <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
             <div className="mb-10 text-center">
               <span className="text-xs uppercase tracking-widest text-white/30">The Real Numbers</span>
               <h2 className="mt-3 text-3xl font-bold text-white sm:text-4xl">
                 All Things AI 2026, <span className="text-[#66AAFF]">By the Numbers</span>
               </h2>
-              <p className="mx-auto mt-3 max-w-xl text-white/50">
-                A real recap of the conference this platform runs — not sample data.
-              </p>
             </div>
             <EventSummaryChart />
           </div>
         </section>
 
-        {/* Upcoming Events */}
+        {/* In the news */}
+        <section className="mx-auto max-w-4xl px-4 py-16 sm:px-6 lg:px-8">
+          <div className="mb-8 text-center">
+            <span className="text-xs uppercase tracking-widest text-white/30">In the News</span>
+            <h2 className="mt-3 text-3xl font-bold text-white sm:text-4xl">What&rsquo;s Happening</h2>
+          </div>
+          <div className="divide-y divide-white/10 rounded-xl border border-white/10 bg-white/[0.03]">
+            {newsItems.map((item) => (
+              <a
+                key={item.href}
+                href={item.href}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="group flex items-center justify-between gap-4 px-6 py-4 transition-colors duration-150 hover:bg-white/[0.04]"
+              >
+                <span className="text-sm font-medium text-white/80 group-hover:text-white sm:text-base">{item.title}</span>
+                <ArrowUpRight className="h-4 w-4 shrink-0 text-white/30 transition-colors duration-150 group-hover:text-[#66AAFF]" />
+              </a>
+            ))}
+          </div>
+        </section>
+
+        {/* Upcoming All Things AI events */}
         <section id="events" className="mx-auto max-w-6xl px-4 py-16 sm:px-6 lg:px-8">
           {events.length > 0 ? (
             <>
               <div className="mb-8 flex items-end justify-between">
                 <div>
                   <h2 className="mb-2 text-2xl font-bold text-white">Upcoming Events</h2>
-                  <p className="text-gray-400">Browse published conferences and events.</p>
+                  <p className="text-gray-400">Conferences and meetups you can register for.</p>
                 </div>
                 <Link href="/events" className="hidden text-sm font-medium text-[#66AAFF] hover:text-white sm:inline-flex items-center gap-1">
                   View all &amp; archive <ArrowRight className="h-4 w-4" />
@@ -210,6 +358,7 @@ export default async function Home() {
                   >
                     {event.bannerUrl && (
                       <div className="mb-4 h-40 w-full overflow-hidden rounded-lg bg-space-700">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img src={event.bannerUrl} alt={event.name} className="h-full w-full object-cover" />
                       </div>
                     )}
@@ -265,16 +414,16 @@ export default async function Home() {
           )}
         </section>
 
-        {/* Why ConferenceOS */}
+        {/* Why All Things AI — real copy */}
         <section id="about" className="bg-[#0d1a30] py-16 sm:py-20">
           <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
             <div className="mb-12 text-center">
-              <span className="text-xs uppercase tracking-widest text-white/30">Substance Over Hype</span>
+              <span className="text-xs uppercase tracking-widest text-white/30">Substance Over Hype, Community Over Noise</span>
               <h2 className="mt-3 text-3xl font-bold text-white sm:text-4xl">
-                Why <span className="text-[#66AAFF]">ConferenceOS</span>
+                Why <span className="text-[#66AAFF]">All Things AI</span>
               </h2>
               <p className="mx-auto mt-3 max-w-xl text-white/50">
-                Real infrastructure for running a real conference — not a demo.
+                The AI landscape is noisy. We cut through it with a community that values substance, inclusivity, and real-world impact over hype.
               </p>
             </div>
             <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
@@ -297,7 +446,7 @@ export default async function Home() {
           </div>
         </section>
 
-        {/* FAQ */}
+        {/* FAQ — real, verbatim */}
         <section className="bg-space-900 py-16 sm:py-20">
           <div className="mx-auto max-w-3xl px-4 sm:px-6 lg:px-8">
             <div className="mb-12 text-center">
@@ -320,16 +469,16 @@ export default async function Home() {
           </div>
         </section>
 
-        {/* Stay in the loop — newsletter signup */}
+        {/* Stay in the loop — second newsletter CTA, real copy */}
         <section className="relative overflow-hidden py-20 sm:py-28" style={{ backgroundColor: '#0B1426' }}>
           <SpaceHeroBg seed={256} starCount={50} shootingStarCount={2} imageOpacity={0.4} />
           <div className="relative z-10 mx-auto max-w-3xl px-4 sm:px-6 lg:px-8 text-center">
-            <span className="text-xs uppercase tracking-widest text-white/30">Your Weekly Edge</span>
+            <span className="text-xs uppercase tracking-widest text-white/30">Your Weekly Edge in the AI Race</span>
             <h2 className="mt-3 mb-4 text-3xl font-bold text-white sm:text-4xl">
               Stay in the <span className="text-[#66AAFF]">Loop</span>
             </h2>
             <p className="mx-auto mb-8 max-w-xl leading-relaxed text-white/50">
-              Get updates on ConferenceOS and the events built on it — including All Things AI — delivered to your inbox.
+              Get the latest All Things AI news, event updates, and community insights delivered directly to your inbox. Join 5,000+ AI practitioners.
             </p>
             <div className="mx-auto max-w-lg">
               <NewsletterSignupForm />
@@ -339,23 +488,135 @@ export default async function Home() {
         </section>
       </main>
 
-      {/* Footer */}
-      <footer className="relative overflow-hidden border-t border-white/10 bg-space-900 py-10">
-        <SpaceBackground starCount={25} shootingStarCount={0} showConstellations={false} seed={512} />
-        <div className="relative z-10 mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
-          <div className="flex flex-col items-center gap-4 text-center">
-            <div className="flex flex-wrap justify-center gap-x-6 gap-y-2 text-sm text-gray-400">
-              <Link href="/events" className="hover:text-white">Events</Link>
-              <a href="https://github.com/mrhinkle/conference-os/releases" target="_blank" rel="noopener noreferrer" className="hover:text-white">News</a>
-              <a href="#about" className="hover:text-white">About</a>
-              <a href="https://github.com/mrhinkle/conference-os" target="_blank" rel="noopener noreferrer" className="hover:text-white">GitHub</a>
+      {/* Footer — real allthingsai.org structure and links */}
+      <footer className="relative overflow-hidden border-t border-white/10 bg-space-900">
+        <SpaceBackground starCount={30} shootingStarCount={0} showConstellations={false} seed={512} />
+
+        <div className="relative z-10 border-b border-white/8">
+          <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6 lg:px-8">
+            <div className="text-center">
+              <p className="mb-5 text-xs uppercase tracking-[0.2em] text-white/40">Produced by</p>
+              <div className="flex flex-wrap items-center justify-center gap-6 sm:gap-10">
+                <a href="https://allthingsopen.org" target="_blank" rel="noopener noreferrer" className="opacity-60 transition-opacity duration-200 hover:opacity-100">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src="/sponsors/allthingsopen.svg" alt="All Things Open" className="h-10 sm:h-12" />
+                </a>
+                <span className="text-2xl font-light text-white/15">&amp;</span>
+                <a href="https://theaie.net" target="_blank" rel="noopener noreferrer" className="opacity-60 transition-opacity duration-200 hover:opacity-100">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src="/sponsors/aie-network-white.svg" alt="The AIE Network" className="h-7 sm:h-9" />
+                </a>
+              </div>
             </div>
-            <p className="text-sm text-gray-400">
-              &copy; 2026 Mark R. Hinkle. All Rights Reserved. · Built by{' '}
-              <a href="https://github.com/mrhinkle" className="text-nebula-400 underline underline-offset-2 hover:text-nebula-300">
-                Mark Hinkle
-              </a>
-            </p>
+          </div>
+        </div>
+
+        <div className="relative z-10 mx-auto max-w-6xl px-4 py-14 sm:px-6 lg:px-8">
+          <div className="grid gap-10 sm:grid-cols-2 lg:grid-cols-4 lg:gap-8">
+            <div className="sm:col-span-2 lg:col-span-1">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="https://d2xsxph8kpxj0f.cloudfront.net/310419663031482000/bVqEMEcaoXvLyVkjNSdGTD/allthingsai_horizontal_9f35bb3f.png"
+                alt="All Things AI"
+                width={140}
+                height={28}
+                className="mb-4 h-7 w-auto brightness-0 invert"
+              />
+              <p className="mb-4 max-w-xs text-sm leading-relaxed text-white/40">
+                The community for AI practitioners and users focused on technologies, processes, and people.
+              </p>
+              <p className="text-xs text-white/25">Durham, North Carolina</p>
+            </div>
+
+            <div>
+              <h4 className="mb-4 text-sm font-bold uppercase tracking-wider text-white">Conference</h4>
+              <ul className="space-y-3">
+                <li>
+                  <a href="https://2026.allthingsai.org" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 text-sm text-white/50 transition-colors duration-150 hover:text-white">
+                    2026 Conference <ArrowUpRight size={12} />
+                  </a>
+                </li>
+                <li>
+                  <a href="https://2025.allthingsai.org" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 text-sm text-white/50 transition-colors duration-150 hover:text-white">
+                    2025 Conference <ArrowUpRight size={12} />
+                  </a>
+                </li>
+                <li>
+                  <Link href="/events" className="text-sm text-white/50 transition-colors duration-150 hover:text-white">
+                    Full Archive
+                  </Link>
+                </li>
+              </ul>
+            </div>
+
+            <div>
+              <h4 className="mb-4 text-sm font-bold uppercase tracking-wider text-white">Community</h4>
+              <ul className="space-y-3">
+                <li>
+                  <a href="https://news.allthingsai.org" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 text-sm text-white/50 transition-colors duration-150 hover:text-white">
+                    Newsletter <ArrowUpRight size={12} />
+                  </a>
+                </li>
+                <li>
+                  <a href="https://www.meetup.com/all-things-ai-live/" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 text-sm text-white/50 transition-colors duration-150 hover:text-white">
+                    Meetups <ArrowUpRight size={12} />
+                  </a>
+                </li>
+                <li>
+                  <a href="https://allthingsai.org/partners" target="_blank" rel="noopener noreferrer" className="text-sm text-white/50 transition-colors duration-150 hover:text-white">
+                    Community Partners
+                  </a>
+                </li>
+                <li>
+                  <a href="mailto:info@allthingsai.org" className="text-sm text-white/50 transition-colors duration-150 hover:text-white">
+                    Contact Us
+                  </a>
+                </li>
+              </ul>
+            </div>
+
+            <div>
+              <h4 className="mb-4 text-sm font-bold uppercase tracking-wider text-white">Connect</h4>
+              <ul className="space-y-3">
+                <li>
+                  <a href="mailto:info@allthingsai.org" className="text-sm text-white/50 transition-colors duration-150 hover:text-white">
+                    info@allthingsai.org
+                  </a>
+                </li>
+                <li>
+                  <a href="https://www.linkedin.com/company/all-things-ai-live/" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 text-sm text-white/50 transition-colors duration-150 hover:text-white">
+                    LinkedIn <ArrowUpRight size={12} />
+                  </a>
+                </li>
+                <li>
+                  <a href="https://www.youtube.com/@AllThingsAILive" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 text-sm text-white/50 transition-colors duration-150 hover:text-white">
+                    YouTube <ArrowUpRight size={12} />
+                  </a>
+                </li>
+                <li>
+                  <a href="https://x.com/allthingsailive" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 text-sm text-white/50 transition-colors duration-150 hover:text-white">
+                    X (Twitter) <ArrowUpRight size={12} />
+                  </a>
+                </li>
+              </ul>
+            </div>
+          </div>
+        </div>
+
+        <div className="relative z-10 border-t border-white/8">
+          <div className="mx-auto max-w-6xl px-4 py-5 sm:px-6 lg:px-8">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="text-xs text-white/20">&copy; 2026 All Things AI. All rights reserved.</div>
+              <div className="flex items-center gap-4">
+                <a href="https://allthingsopen.org" target="_blank" rel="noopener noreferrer" className="text-xs text-white/30 transition-colors duration-150 hover:text-white/50">
+                  All Things Open
+                </a>
+                <span className="text-white/10">|</span>
+                <a href="https://theaie.net" target="_blank" rel="noopener noreferrer" className="text-xs text-white/30 transition-colors duration-150 hover:text-white/50">
+                  The AIE Network
+                </a>
+              </div>
+            </div>
           </div>
         </div>
       </footer>
