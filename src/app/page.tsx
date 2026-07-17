@@ -51,7 +51,7 @@ export default async function Home() {
             <div className="mt-8 flex flex-wrap items-center justify-center gap-4">
               <Link
                 href="/admin/events"
-                className="inline-flex items-center gap-2 rounded-full bg-nebula-500 px-6 py-3 text-sm font-semibold text-white shadow-lg transition-colors hover:bg-nebula-600"
+                className="inline-flex items-center gap-2 rounded-full bg-nebula-600 px-6 py-3 text-sm font-semibold text-white shadow-lg transition-colors hover:bg-nebula-700"
               >
                 <Settings className="h-4 w-4" />
                 Admin Dashboard
@@ -141,7 +141,7 @@ export default async function Home() {
             </p>
             <Link
               href="/admin/events/new"
-              className="inline-flex items-center gap-2 rounded-full bg-nebula-500 px-6 py-3 text-sm font-semibold text-white transition-colors hover:bg-nebula-600"
+              className="inline-flex items-center gap-2 rounded-full bg-nebula-600 px-6 py-3 text-sm font-semibold text-white transition-colors hover:bg-nebula-700"
             >
               Create Event
             </Link>
@@ -197,7 +197,7 @@ export default async function Home() {
 
       {/* Footer */}
       <footer className="border-t border-white/10 py-8">
-        <div className="mx-auto max-w-6xl px-4 text-center text-sm text-gray-500">
+        <div className="mx-auto max-w-6xl px-4 text-center text-sm text-gray-400">
           ConferenceOS — Open Source Conference Management Platform · Built by{' '}
           <a href="https://github.com/mrhinkle" className="text-nebula-400 underline underline-offset-2 hover:text-nebula-300">
             Mark Hinkle
