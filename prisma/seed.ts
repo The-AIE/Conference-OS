@@ -3,6 +3,37 @@ import fs from 'fs';
 import { parseTimeRange } from '../src/lib/parse-time-range';
 import path from 'path';
 
+// ─── SEED GUARD (BACKLOG B-5, NEXT.md 1.3) ─────────────────────
+// This script is destructive (see the deleteMany() calls in main() below —
+// it wipes every table it touches). Refuse to run against the production
+// Neon host unless the operator explicitly opts in with SEED_FORCE=1.
+const PRODUCTION_HOST_MARKER = 'ep-noisy-wildflower-amb4t05z';
+
+function assertNotProductionDatabase() {
+  const url = process.env.DATABASE_URL || '';
+  let host = '';
+  try {
+    host = new URL(url).hostname;
+  } catch {
+    // Malformed/missing URL — let Prisma's own connection error surface it
+    // rather than masking it here.
+    return;
+  }
+
+  if (host.includes(PRODUCTION_HOST_MARKER) && process.env.SEED_FORCE !== '1') {
+    console.error(
+      '\n🛑 Refusing to seed: DATABASE_URL points at the production Neon host ' +
+        `(${host}).\n` +
+        '   This script deletes all rows in every table it touches. Point\n' +
+        '   DATABASE_URL at a dev/staging branch instead, or set SEED_FORCE=1\n' +
+        '   to override (only ever do this deliberately, never as a habit).\n'
+    );
+    process.exit(1);
+  }
+}
+
+assertNotProductionDatabase();
+
 const prisma = new PrismaClient();
 
 async function main() {

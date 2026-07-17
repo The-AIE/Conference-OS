@@ -10,12 +10,19 @@ Accounts: Vercel (Pro recommended — cron + faster builds), Neon, Clerk, Stripe
 
 ## 1. Database (Neon)
 
-1. Create project (or reuse) → **create two branches**: `production` and `dev`. Never point local dev at production.
-2. Copy the **pooled** connection string per branch → `DATABASE_URL`.
-3. Baseline migrations (one-time, from a checkout pointed at the DEV branch):
-   `npx prisma migrate dev --name baseline`
-   Thereafter production only ever runs `npx prisma migrate deploy` (add to Vercel build: `prisma generate && prisma migrate deploy && next build`).
-4. ⚠ `npm run seed` **deletes all data** — dev branch only, never production (BACKLOG B-5).
+Project: `quiet-dust-32833531` (`neon-aquamarine-mountain`, team `the-aie`, region `aws-us-east-1`). Branches (done 2026-07-17, NEXT.md 1.3):
+
+- `main` (`br-hidden-smoke-amb9efx6`, host `ep-noisy-wildflower-amb4t05z-pooler...`) — **production**. This is what `.env`'s `conferenceos_*` Vercel-pulled vars and the live Vercel deployment point at. Never point local dev at this branch; `prisma/seed.ts` refuses to run against it (host-match guard, `SEED_FORCE=1` to override).
+- `dev` (`br-lingering-voice-am37y81a`, host `ep-cold-base-amn573h6-pooler...`) — local development. This is what the committed local `.env`/`.env.local` `DATABASE_URL` point at. Baselined + seeded from here; safe to reset/reseed freely.
+- `staging` — not yet created (NEXT.md 1.7).
+
+To get a branch's pooled connection string: `neonctl connection-string --project-id quiet-dust-32833531 --branch <name> --database-name neondb --pooled`.
+
+Baseline migration: `prisma/migrations/20260717023105_baseline/` was generated from the `dev` branch (2026-07-17) and is committed. Production has never run a Prisma migration — its schema was applied by hand/`db push` before this baseline existed, so before pointing `prisma migrate deploy` at `main` for the first time, either (a) run `prisma migrate resolve --applied 20260717023105_baseline` against `main` first (since its schema already matches — verify with `prisma migrate diff` before trusting this), or (b) treat this as a one-time manual verification step, not an automatic `migrate deploy` in CI, until that's confirmed. Don't skip this — running `migrate deploy` blind against a schema Prisma doesn't think has any migration history could error or, worse, attempt to reapply CREATE TABLE statements.
+
+Thereafter, production only ever runs `npx prisma migrate deploy` (Vercel build command: `prisma generate && prisma migrate deploy && next build`); local dev keeps using `prisma migrate dev`.
+
+⚠ `npm run seed` **deletes all data** in every table it touches — dev/staging branches only, never production (BACKLOG B-5; enforced by the guard in `prisma/seed.ts`, not just convention).
 
 ## 2. Auth (Clerk)
 

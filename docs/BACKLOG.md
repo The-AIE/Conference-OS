@@ -22,8 +22,8 @@ Status: 🔴 open · 🟡 in progress · 🟢 done · ⚪ parked
 |----|--------|------|
 | S-1 | 🟢 | Fix B-1 (fail-closed auth) |
 | S-2 | 🟢 | Add SessionReview, AuditLog models; install shadcn/ui; park theme/backups/auth-settings pages; rewrite ticklers against AssetDeadline → tsc clean, `next build` green. Done 2026-07-17: `npx tsc --noEmit` 0 errors, `npm run lint` 0 errors/57 pre-existing warnings, `npm run build` succeeds, `npx vitest run` 8 passed/47 todo. |
-| S-3 | 🔴 | Neon dev branch + `prisma migrate dev --name baseline`; split dev/prod DATABASE_URL |
-| S-4 | 🟡 | Seeder: RCC/DCC venues + real 2026 archive (83 speakers, 64 sessions) done; still need SMS fixtures, ratings, testimonials, albums, mixed opt-in states (schema-delta §I) |
+| S-3 | 🟢 | Neon dev branch + `prisma migrate dev --name baseline`; split dev/prod DATABASE_URL. Done 2026-07-17: `dev` branch created (`br-lingering-voice-am37y81a`), baseline migration committed at `prisma/migrations/20260717023105_baseline/`, local `.env`/`.env.local` repointed at dev, seed guard added to `prisma/seed.ts` (refuses on production host unless `SEED_FORCE=1`). Production (`main`) has never run a Prisma migration — see runbook §1 for the one-time `migrate resolve` step needed before `migrate deploy` is safe to point at it. |
+| S-4 | 🟡 | Seeder: RCC/DCC venues + real 2026 archive (83 speakers, 64 sessions) done, reseeded + verified against the new `dev` branch 2026-07-17 (8 DCC rooms, spot-checked 3 sessions for room+time correctness — 1 of 64 sessions has no room assigned, a workshop, likely intentional but flagging in case it's a seed-data gap); still need SMS fixtures, ratings, testimonials, albums, mixed opt-in states (schema-delta §I) |
 | S-5 | 🔴 | Wire Inngest + hello-world function; delete cron assumptions |
 | S-6 | 🔴 | CI: GitHub Actions — typecheck, build, `npm audit`, Lighthouse CI budgets |
 
