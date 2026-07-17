@@ -9,6 +9,7 @@ import { prisma } from '@/lib/db';
 import Link from 'next/link';
 import { format } from 'date-fns';
 import { Calendar, MapPin, Users, ArrowRight, Archive } from 'lucide-react';
+import { ATA_LOGO_URL } from '@/lib/brand';
 
 export const metadata = {
   title: 'Events — ConferenceOS',
@@ -51,12 +52,21 @@ export default async function EventsIndexPage() {
         {...linkProps}
         className="group relative flex flex-col rounded-xl border border-white/10 bg-space-800 p-6 shadow-sm transition-all hover:border-nebula-400/60 hover:shadow-lg hover:shadow-nebula-900/40"
       >
-        {event.bannerUrl && (
-          <div className="mb-4 h-40 w-full overflow-hidden rounded-lg bg-space-700">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
+        <div className="mb-4 h-40 w-full overflow-hidden rounded-lg bg-space-700">
+          {event.bannerUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element
             <img src={event.bannerUrl} alt={event.name} className="h-full w-full object-cover" />
-          </div>
-        )}
+          ) : (
+            <div className="flex h-full w-full items-center justify-center bg-[#0B1426] p-8">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={ATA_LOGO_URL}
+                alt="All Things AI"
+                className="h-8 w-auto opacity-70 brightness-0 invert"
+              />
+            </div>
+          )}
+        </div>
         <div className="flex-1">
           <div className="mb-2 inline-flex rounded-full bg-rocket-400/15 px-2.5 py-0.5 text-xs font-medium text-rocket-300">
             {event.status}

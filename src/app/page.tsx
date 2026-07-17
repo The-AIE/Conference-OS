@@ -38,6 +38,7 @@ import { NewsletterSignupForm } from '@/components/newsletter-signup-form';
 import { PastSpeakers, type PastSpeaker } from '@/components/past-speakers';
 import { pastSpeakers as portedPastSpeakers } from '@/lib/past-speakers-data';
 import { getCompanyLogoUrl } from '@/lib/company-logos';
+import { ATA_LOGO_URL } from '@/lib/brand';
 
 // Literal, non-company placeholder strings that show up in real
 // speakerCompany data (e.g. a speaker who's a solo consultant, or a
@@ -419,12 +420,21 @@ export default async function Home() {
                     href={`/events/${event.slug}`}
                     className="group relative flex flex-col rounded-xl border border-white/10 bg-space-800 p-6 shadow-sm transition-all hover:border-nebula-400/60 hover:shadow-lg hover:shadow-nebula-900/40"
                   >
-                    {event.bannerUrl && (
-                      <div className="mb-4 h-40 w-full overflow-hidden rounded-lg bg-space-700">
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <div className="mb-4 h-40 w-full overflow-hidden rounded-lg bg-space-700">
+                      {event.bannerUrl ? (
+                        // eslint-disable-next-line @next/next/no-img-element
                         <img src={event.bannerUrl} alt={event.name} className="h-full w-full object-cover" />
-                      </div>
-                    )}
+                      ) : (
+                        <div className="flex h-full w-full items-center justify-center bg-[#0B1426] p-8">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={ATA_LOGO_URL}
+                            alt="All Things AI"
+                            className="h-8 w-auto opacity-70 brightness-0 invert"
+                          />
+                        </div>
+                      )}
+                    </div>
                     <div className="flex-1">
                       <div className="mb-2 inline-flex rounded-full bg-rocket-400/15 px-2.5 py-0.5 text-xs font-medium text-rocket-300">
                         {event.status}
@@ -579,7 +589,7 @@ export default async function Home() {
             <div className="sm:col-span-2 lg:col-span-1">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
-                src="https://d2xsxph8kpxj0f.cloudfront.net/310419663031482000/bVqEMEcaoXvLyVkjNSdGTD/allthingsai_horizontal_9f35bb3f.png"
+                src={ATA_LOGO_URL}
                 alt="All Things AI"
                 width={140}
                 height={28}

@@ -6,6 +6,7 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { ClerkProviderWrapper } from "@/components/clerk-provider-wrapper";
+import { StickyCountdownBar } from "@/components/sticky-countdown-bar";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -44,7 +45,10 @@ export default function RootLayout({
             STAGING — test data, not production. Stripe/Twilio use TEST credentials only.
           </div>
         )}
-        <ClerkProviderWrapper>{children}</ClerkProviderWrapper>
+        <ClerkProviderWrapper>
+          {children}
+          <StickyCountdownBar />
+        </ClerkProviderWrapper>
       </body>
     </html>
   );
