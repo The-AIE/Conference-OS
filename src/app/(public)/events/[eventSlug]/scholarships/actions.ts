@@ -6,7 +6,7 @@
  */
 
 import { prisma } from '@/lib/db';
-import { requireAuth } from '@/lib/auth';
+import { requireAdmin } from '@/lib/auth';
 import { sendEmail } from '@/lib/resend';
 import { z } from 'zod';
 
@@ -115,7 +115,7 @@ export async function updateScholarshipStatus(
   message?: string
 ): Promise<{ success: boolean; error?: string }> {
   try {
-    await requireAuth();
+    await requireAdmin();
 
     // Get the application
     const application = await prisma.scholarshipApplication.findUnique({
@@ -199,7 +199,7 @@ export async function bulkUpdateStatus(
   status: 'APPROVED' | 'DENIED' | 'PENDING'
 ): Promise<{ success: boolean; error?: string; updatedCount?: number }> {
   try {
-    await requireAuth();
+    await requireAdmin();
 
     const result = await prisma.scholarshipApplication.updateMany({
       where: {

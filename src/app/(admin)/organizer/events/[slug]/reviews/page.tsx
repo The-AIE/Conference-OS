@@ -5,6 +5,7 @@
  */
 import { prisma } from "@/lib/db";
 import { notFound } from "next/navigation";
+import { requireAdmin } from "@/lib/auth";
 import { ReviewsClient } from "./reviews-client";
 
 export default async function ReviewsPage({
@@ -12,6 +13,8 @@ export default async function ReviewsPage({
 }: {
   params: { slug: string };
 }) {
+  await requireAdmin();
+
   const event = await prisma.event.findUnique({
     where: { slug: params.slug },
     select: { id: true, name: true, slug: true },

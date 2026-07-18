@@ -7,6 +7,7 @@ export const dynamic = 'force-dynamic';
 
 import { prisma } from '@/lib/db';
 import { notFound } from 'next/navigation';
+import { requireAdmin } from '@/lib/auth';
 import { Eye, Users, Link2, FileText } from 'lucide-react';
 
 interface TrafficPageProps {
@@ -16,6 +17,7 @@ interface TrafficPageProps {
 
 export default async function TrafficPage({ params, searchParams }: TrafficPageProps) {
   const { slug } = await params;
+  await requireAdmin();
   const { days: daysParam } = await searchParams;
   const days = Math.min(Math.max(parseInt(daysParam || '30', 10) || 30, 1), 365);
 
