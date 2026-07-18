@@ -693,7 +693,7 @@ async function main() {
   const archiveEvent = await prisma.event.create({
     data: {
       name: 'All Things AI 2026',
-      slug: '2026',
+      slug: 'all-things-ai-2026',
       description: "The Southeast's largest AI-for-business conference — 80+ speakers, 60 sponsors, keynotes, workshops, and deep dives across AI engineering, governance, and enterprise adoption.",
       startDate: new Date('2026-03-23T08:00:00-04:00'),
       endDate: new Date('2026-03-24T18:00:00-04:00'),
@@ -750,7 +750,7 @@ async function main() {
   }
 
   console.log('✅ Seed complete!');
-  console.log(`   Archive: All Things AI 2026 (slug: 2026) — ${speakers2026.length} speakers, ${archiveCount} sessions, 8 rooms at Durham Convention Center`);
+  console.log(`   Archive: All Things AI 2026 (slug: all-things-ai-2026) — ${speakers2026.length} speakers, ${archiveCount} sessions, 8 rooms at Durham Convention Center`);
   console.log('   Event: All Things AI 2027 (slug: all-things-ai-2027)');
   console.log('   Venue: Raleigh Convention Center (5 rooms)');
   console.log('   3 tracks, 4 ticket types, 12 sessions (2027 placeholder schedule)');
