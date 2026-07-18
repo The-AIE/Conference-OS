@@ -360,6 +360,7 @@ model CfpSubmission {
   jobTitle        String?
   linkedinUrl     String?
   xHandle         String?
+  youtubeUrl      String?
   websiteUrl      String?
   talkTitle       String
   talkAbstract    String
@@ -1046,6 +1047,7 @@ model UserProfile {
   xHandle     String?
   linkedinUrl String?
   githubUrl   String?
+  youtubeUrl  String?
   websiteUrl  String?
   avatarUrl   String?
   createdAt   DateTime @default(now())

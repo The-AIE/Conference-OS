@@ -17,6 +17,7 @@ describe('parseProfileInput', () => {
       xHandle: '@mrhinkle',
       linkedinUrl: 'https://linkedin.com/in/mrhinkle',
       githubUrl: 'https://github.com/mrhinkle',
+      youtubeUrl: 'https://youtube.com/@mrhinkle',
       websiteUrl: 'https://example.com',
     });
     expect(result.success).toBe(true);
@@ -25,6 +26,7 @@ describe('parseProfileInput', () => {
       // Leading @ is stripped from the handle.
       expect(result.data.xHandle).toBe('mrhinkle');
       expect(result.data.linkedinUrl).toBe('https://linkedin.com/in/mrhinkle');
+      expect(result.data.youtubeUrl).toBe('https://youtube.com/@mrhinkle');
     }
   });
 
@@ -53,6 +55,11 @@ describe('parseProfileInput', () => {
 
   it('rejects an invalid githubUrl', () => {
     const result = parseProfileInput({ githubUrl: 'definitely not a url' });
+    expect(result.success).toBe(false);
+  });
+
+  it('rejects an invalid youtubeUrl', () => {
+    const result = parseProfileInput({ youtubeUrl: 'not a channel url' });
     expect(result.success).toBe(false);
   });
 

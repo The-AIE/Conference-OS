@@ -20,6 +20,7 @@ export interface CfpSubmissionData {
   jobTitle?: string;
   linkedinUrl?: string;
   xHandle?: string;
+  youtubeUrl?: string;
   websiteUrl?: string;
   talkTitle: string;
   talkAbstract: string;
@@ -88,6 +89,7 @@ export async function submitCfpProposal(
         jobTitle: data.jobTitle || null,
         linkedinUrl: data.linkedinUrl || null,
         xHandle: data.xHandle || null,
+        youtubeUrl: data.youtubeUrl || null,
         websiteUrl: data.websiteUrl || null,
         talkTitle: data.talkTitle,
         talkAbstract: data.talkAbstract,

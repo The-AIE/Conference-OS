@@ -36,6 +36,7 @@ import { CountdownTimer } from '@/components/countdown-timer';
 import { CompanyMarquee, type MarqueeCompany } from '@/components/company-marquee';
 import { NewsletterSignupForm } from '@/components/newsletter-signup-form';
 import { PastSpeakers, type PastSpeaker } from '@/components/past-speakers';
+import { SocialIcon } from '@/components/social-icon';
 import { pastSpeakers as portedPastSpeakers } from '@/lib/past-speakers-data';
 import { getCompanyLogoUrl } from '@/lib/company-logos';
 import { ATA_LOGO_URL } from '@/lib/brand';
@@ -657,18 +658,18 @@ export default async function Home() {
                   </a>
                 </li>
                 <li>
-                  <a href="https://www.linkedin.com/company/all-things-ai-live/" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 text-sm text-white/50 transition-colors duration-150 hover:text-white">
-                    LinkedIn <ArrowUpRight size={12} />
+                  <a href="https://www.linkedin.com/company/all-things-ai-live/" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 text-sm text-white/50 transition-colors duration-150 hover:text-white">
+                    <SocialIcon platform="linkedin" className="h-4 w-4" /> LinkedIn
                   </a>
                 </li>
                 <li>
-                  <a href="https://www.youtube.com/@AllThingsAILive" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 text-sm text-white/50 transition-colors duration-150 hover:text-white">
-                    YouTube <ArrowUpRight size={12} />
+                  <a href="https://www.youtube.com/@AllThingsAILive" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 text-sm text-white/50 transition-colors duration-150 hover:text-white">
+                    <SocialIcon platform="youtube" className="h-4 w-4" /> YouTube
                   </a>
                 </li>
                 <li>
-                  <a href="https://x.com/allthingsailive" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 text-sm text-white/50 transition-colors duration-150 hover:text-white">
-                    X (Twitter) <ArrowUpRight size={12} />
+                  <a href="https://x.com/allthingsailive" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 text-sm text-white/50 transition-colors duration-150 hover:text-white">
+                    <SocialIcon platform="x" className="h-4 w-4" /> X (Twitter)
                   </a>
                 </li>
               </ul>

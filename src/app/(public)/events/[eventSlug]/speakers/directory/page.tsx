@@ -29,6 +29,10 @@ export interface DirectorySpeaker {
   photo: string | null;
   organization: string | null;
   jobTitle: string | null;
+  linkedinUrl: string | null;
+  xHandle: string | null;
+  youtubeUrl: string | null;
+  websiteUrl: string | null;
   talks: {
     sessionId: string;
     title: string;
@@ -67,6 +71,10 @@ export default async function SpeakerDirectoryPage({
           organization: true,
           jobTitle: true,
           photoUrl: true,
+          linkedinUrl: true,
+          xHandle: true,
+          youtubeUrl: true,
+          websiteUrl: true,
         },
       },
     },
@@ -88,6 +96,10 @@ export default async function SpeakerDirectoryPage({
           null,
         organization: session.cfpSubmission?.organization ?? null,
         jobTitle: session.cfpSubmission?.jobTitle ?? null,
+        linkedinUrl: session.cfpSubmission?.linkedinUrl ?? null,
+        xHandle: session.cfpSubmission?.xHandle ?? null,
+        youtubeUrl: session.cfpSubmission?.youtubeUrl ?? null,
+        websiteUrl: session.cfpSubmission?.websiteUrl ?? null,
         talks: [],
         totalAppearances: 0,
       });
@@ -103,6 +115,18 @@ export default async function SpeakerDirectoryPage({
     }
     if (!speaker.jobTitle && session.cfpSubmission?.jobTitle) {
       speaker.jobTitle = session.cfpSubmission.jobTitle;
+    }
+    if (!speaker.linkedinUrl && session.cfpSubmission?.linkedinUrl) {
+      speaker.linkedinUrl = session.cfpSubmission.linkedinUrl;
+    }
+    if (!speaker.xHandle && session.cfpSubmission?.xHandle) {
+      speaker.xHandle = session.cfpSubmission.xHandle;
+    }
+    if (!speaker.youtubeUrl && session.cfpSubmission?.youtubeUrl) {
+      speaker.youtubeUrl = session.cfpSubmission.youtubeUrl;
+    }
+    if (!speaker.websiteUrl && session.cfpSubmission?.websiteUrl) {
+      speaker.websiteUrl = session.cfpSubmission.websiteUrl;
     }
 
     speaker.talks.push({

@@ -18,6 +18,7 @@ import { getReadableTextColor } from '@/lib/theme';
 import { Calendar, MapPin, Users, Clock } from 'lucide-react';
 import { EventWrapper } from './event-wrapper';
 import { SpaceHeroBg } from '@/components/space-hero-bg';
+import { SocialIcon } from '@/components/social-icon';
 
 interface EventPageProps {
   params: Promise<{
@@ -205,12 +206,12 @@ export default async function EventPage({ params }: EventPageProps) {
               <div className="flex gap-4 pb-8 border-b border-gray-200">
                 {event.xHandle && (
                   <a
-                    href={`https://twitter.com/${event.xHandle}`}
+                    href={`https://x.com/${event.xHandle.replace(/^@/, '')}`}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="text-sm font-medium text-nebula-600 hover:text-nebula-700"
+                    className="inline-flex min-h-11 items-center gap-2 text-sm font-medium text-nebula-600 hover:text-nebula-700"
                   >
-                    Twitter
+                    <SocialIcon platform="x" className="h-4 w-4" /> X (Twitter)
                   </a>
                 )}
                 {event.linkedinUrl && (
@@ -218,9 +219,9 @@ export default async function EventPage({ params }: EventPageProps) {
                     href={event.linkedinUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="text-sm font-medium text-nebula-600 hover:text-nebula-700"
+                    className="inline-flex min-h-11 items-center gap-2 text-sm font-medium text-nebula-600 hover:text-nebula-700"
                   >
-                    LinkedIn
+                    <SocialIcon platform="linkedin" className="h-4 w-4" /> LinkedIn
                   </a>
                 )}
                 {event.websiteUrl && (
@@ -228,9 +229,9 @@ export default async function EventPage({ params }: EventPageProps) {
                     href={event.websiteUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="text-sm font-medium text-nebula-600 hover:text-nebula-700"
+                    className="inline-flex min-h-11 items-center gap-2 text-sm font-medium text-nebula-600 hover:text-nebula-700"
                   >
-                    Website
+                    <SocialIcon platform="website" className="h-4 w-4" /> Website
                   </a>
                 )}
               </div>

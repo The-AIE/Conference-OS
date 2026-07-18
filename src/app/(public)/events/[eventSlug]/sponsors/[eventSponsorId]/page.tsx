@@ -6,7 +6,8 @@
 import { prisma } from "@/lib/db";
 import { notFound } from "next/navigation";
 import Link from "next/link";
-import { ExternalLink, FileText, Film, Link2, MapPin } from "lucide-react";
+import { FileText, Film, Link2, MapPin } from "lucide-react";
+import { SocialIcon } from "@/components/social-icon";
 /* eslint-disable @next/next/no-img-element */
 
 export async function generateMetadata({
@@ -101,7 +102,7 @@ export default async function SponsorDetailPage({
           <div className="mt-2 flex flex-wrap gap-4 text-sm">
             {es.sponsor.website && (
               <a href={es.sponsor.website} target="_blank" rel="noreferrer" className="flex items-center gap-1 text-primary hover:underline">
-                <ExternalLink className="h-3.5 w-3.5" /> Website
+                <SocialIcon platform="website" className="h-3.5 w-3.5" /> Website
               </a>
             )}
             {es.boothNumber && (

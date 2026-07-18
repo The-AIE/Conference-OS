@@ -24,6 +24,7 @@ export const profileInputSchema = z.object({
     .transform((v) => (v ? v.replace(/^@/, "") : v)),
   linkedinUrl: z.string().trim().url("Please enter a valid URL").max(300).optional().or(z.literal("")),
   githubUrl: z.string().trim().url("Please enter a valid URL").max(300).optional().or(z.literal("")),
+  youtubeUrl: z.string().trim().url("Please enter a valid URL").max(300).optional().or(z.literal("")),
   websiteUrl: z.string().trim().url("Please enter a valid URL").max(300).optional().or(z.literal("")),
 });
 

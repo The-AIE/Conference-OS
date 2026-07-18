@@ -10,6 +10,7 @@ import Link from "next/link";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { SocialIcon } from "@/components/social-icon";
 import { slugify } from "@/lib/slug";
 import type { DirectorySpeaker } from "./page";
 
@@ -121,6 +122,57 @@ export function SpeakerDirectoryClient({
                   <Badge variant="secondary" className="mt-1 text-xs">
                     {speaker.totalAppearances} talks
                   </Badge>
+                )}
+                {(speaker.linkedinUrl ||
+                  speaker.xHandle ||
+                  speaker.youtubeUrl ||
+                  speaker.websiteUrl) && (
+                  <div className="mt-2 flex flex-wrap gap-1">
+                    {speaker.linkedinUrl && (
+                      <a
+                        href={speaker.linkedinUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        aria-label={`${speaker.name} on LinkedIn`}
+                        className="inline-flex h-11 w-11 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                      >
+                        <SocialIcon platform="linkedin" className="h-4 w-4" />
+                      </a>
+                    )}
+                    {speaker.xHandle && (
+                      <a
+                        href={`https://x.com/${speaker.xHandle.replace(/^@/, "")}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        aria-label={`${speaker.name} on X`}
+                        className="inline-flex h-11 w-11 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                      >
+                        <SocialIcon platform="x" className="h-4 w-4" />
+                      </a>
+                    )}
+                    {speaker.youtubeUrl && (
+                      <a
+                        href={speaker.youtubeUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        aria-label={`${speaker.name} on YouTube`}
+                        className="inline-flex h-11 w-11 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                      >
+                        <SocialIcon platform="youtube" className="h-4 w-4" />
+                      </a>
+                    )}
+                    {speaker.websiteUrl && (
+                      <a
+                        href={speaker.websiteUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        aria-label={`${speaker.name}'s website`}
+                        className="inline-flex h-11 w-11 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                      >
+                        <SocialIcon platform="website" className="h-4 w-4" />
+                      </a>
+                    )}
+                  </div>
                 )}
               </div>
             </div>

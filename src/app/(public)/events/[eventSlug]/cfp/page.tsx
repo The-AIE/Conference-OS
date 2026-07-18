@@ -30,6 +30,7 @@ const cfpFormSchema = z.object({
   jobTitle: z.string().optional(),
   linkedinUrl: z.string().url('Valid LinkedIn URL').optional().or(z.literal('')),
   xHandle: z.string().optional(),
+  youtubeUrl: z.string().url('Valid YouTube URL').optional().or(z.literal('')),
   websiteUrl: z.string().url('Valid website URL').optional().or(z.literal('')),
   photoUrl: z.string().url('Valid photo URL').optional().or(z.literal('')),
   talkTitle: z.string().min(5, 'Talk title must be at least 5 characters'),
@@ -349,15 +350,27 @@ function CfpPageContent({ event }: { event: EventWithTracks }) {
 
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">
-                    Photo URL
+                    YouTube URL
                   </label>
                   <input
-                    {...register('photoUrl')}
+                    {...register('youtubeUrl')}
                     type="url"
                     className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-nebula-500 focus:ring-nebula-500"
-                    placeholder="https://yoursite.com/photo.jpg"
+                    placeholder="https://youtube.com/@yourchannel"
                   />
                 </div>
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Photo URL
+                </label>
+                <input
+                  {...register('photoUrl')}
+                  type="url"
+                  className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-nebula-500 focus:ring-nebula-500"
+                  placeholder="https://yoursite.com/photo.jpg"
+                />
               </div>
 
               <div className="flex justify-end">

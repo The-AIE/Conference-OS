@@ -15,6 +15,7 @@ export interface ProfileFormValues {
   xHandle: string;
   linkedinUrl: string;
   githubUrl: string;
+  youtubeUrl: string;
   websiteUrl: string;
 }
 
@@ -185,6 +186,20 @@ export function ProfileForm({ initialProfile }: ProfileFormProps) {
           value={values.githubUrl}
           onChange={handleChange}
           placeholder="https://github.com/yourname"
+          className={inputClass}
+          disabled={isSaving}
+        />
+      </div>
+
+      <div>
+        <label htmlFor="youtubeUrl" className={labelClass}>YouTube URL</label>
+        <input
+          id="youtubeUrl"
+          name="youtubeUrl"
+          type="url"
+          value={values.youtubeUrl}
+          onChange={handleChange}
+          placeholder="https://youtube.com/@yourchannel"
           className={inputClass}
           disabled={isSaving}
         />

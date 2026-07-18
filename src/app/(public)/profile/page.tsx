@@ -71,6 +71,7 @@ export default async function ProfilePage() {
             xHandle: profile.xHandle ?? "",
             linkedinUrl: profile.linkedinUrl ?? "",
             githubUrl: profile.githubUrl ?? "",
+            youtubeUrl: profile.youtubeUrl ?? "",
             websiteUrl: profile.websiteUrl ?? "",
           }}
         />
