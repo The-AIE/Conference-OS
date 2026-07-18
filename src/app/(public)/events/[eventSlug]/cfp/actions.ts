@@ -7,7 +7,7 @@
 
 import { prisma } from '@/lib/db';
 import { sendEmail } from '@/lib/resend';
-import { requireAuth } from '@/lib/auth';
+import { requireAuth, requireAdmin, requireRole } from '@/lib/auth';
 import type { TalkFormat, TalkLevel, CfpStatus } from '@prisma/client';
 
 export interface CfpSubmissionData {
@@ -158,6 +158,11 @@ export async function updateCfpSubmissionStatus(
   notes?: string
 ) {
   try {
+    const adminId = await requireAdmin().catch(() => null);
+    if (!adminId) {
+      return { success: false, error: 'Unauthorized' };
+    }
+
     const submission = await prisma.cfpSubmission.update({
       where: { id: submissionId },
       data: {
@@ -246,7 +251,10 @@ export async function scoreCfpSubmission(
   }
 ) {
   try {
-    const userId = await requireAuth().catch(() => null);
+    // Reviewer-appropriate check: requireRole('reviewer') also permits
+    // admins (see requireRole in src/lib/auth.ts), matching the pattern
+    // used by src/app/(public)/reviewer/page.tsx.
+    const userId = await requireRole('reviewer').catch(() => null);
 
     if (!userId) {
       return { success: false, error: 'Unauthorized' };
@@ -299,6 +307,11 @@ export async function scoreCfpSubmission(
 
 export async function withdrawCfpSubmission(submissionId: string) {
   try {
+    const adminId = await requireAdmin().catch(() => null);
+    if (!adminId) {
+      return { success: false, error: 'Unauthorized' };
+    }
+
     const submission = await prisma.cfpSubmission.update({
       where: { id: submissionId },
       data: {
