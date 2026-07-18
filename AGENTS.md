@@ -4,6 +4,32 @@
 This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` before writing any code. Heed deprecation notices.
 <!-- END:nextjs-agent-rules -->
 
+## Proprietary / IP posture
+
+ConferenceOS is proprietary software owned by **Mark R. Hinkle**:
+Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved. It is licensed, not
+sold; `LICENSE`, `docs/EULA.md`, `AUTHORSHIP.md`, and `CONTRIBUTING.md` are the
+authoritative ownership and contribution terms.
+
+1. **Do not describe ConferenceOS as open source and do not add an OSI or other
+   public software license.** References to third-party open-source projects or
+   communities are fine when factually necessary, but must not imply that
+   ConferenceOS itself is open source.
+2. **Every new first-party `.ts`, `.tsx`, `.mjs`, or `.js` source file must carry
+   the standard copyright header.** Stage new source files, run
+   `node scripts/add-copyright-headers.mjs`, review the diff, and restage the
+   stamped files before committing. The script is safe to rerun and preserves
+   shebangs plus `use client` / `use server` directives.
+3. **Contributions are accepted only under the IP-assignment CLA in
+   `CONTRIBUTING.md`.** Commits must include a `Signed-off-by` trailer attesting
+   that the contributor is authorized to submit the work; automated DCO
+   enforcement is tracked in issue #109.
+4. **Do not imply unfinished legal controls are live.** First-run EULA
+   acceptance is tracked in issue #107, and copyright/trademark/entity work is
+   tracked in issue #108.
+
+Fresh agents must also read `docs/CODEX-HANDOFF.md` before mutating the repo.
+
 ## Running multiple concurrent sessions/agents against this repo
 
 Full protocol: `docs/concurrent-agents.md` (v2). Summary — read that file before
