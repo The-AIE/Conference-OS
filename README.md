@@ -20,6 +20,14 @@ You can start editing the page by modifying `app/page.tsx`. The page auto-update
 
 This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
 
+## Documentation
+
+Project docs live in [`docs/`](./docs). Start with:
+
+- [`docs/agent-harness.md`](./docs/agent-harness.md) — how the multi-agent development harness works (recon → serialized mutations → verification → fix loop → docs), the drift-safe migration protocol, and how to re-run any piece of it.
+- [`docs/2026-07-bigger-stuff.md`](./docs/2026-07-bigger-stuff.md) — change log for the 2026-07-17/18 run (session import, profile page, role routing, Meetup integration, security fixes), including assumptions made and known gaps.
+- [`docs/architecture-notes.md`](./docs/architecture-notes.md), [`docs/testing-strategy.md`](./docs/testing-strategy.md), [`docs/runbooks/`](./docs/runbooks) — stack overview, test layers, and operational runbooks (production setup, agent QA playbook).
+
 ## Learn More
 
 To learn more about Next.js, take a look at the following resources:
