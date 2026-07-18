@@ -1,0 +1,318 @@
+'use server';
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import { requireAdmin, getCurrentUser } from '@/lib/auth';
+import { revalidatePath } from 'next/cache';
+import * as sponsorship from '@/lib/services/sponsorship';
+
+interface ActionResult {
+  success: boolean;
+  error?: string;
+}
+
+function fail(error: unknown): ActionResult {
+  console.error('Sponsorship action failed:', error);
+  return {
+    success: false,
+    error: error instanceof Error ? error.message : 'Something went wrong',
+  };
+}
+
+function refresh(slug: string) {
+  revalidatePath(`/organizer/events/${slug}/sponsorship`);
+  revalidatePath(`/events/${slug}/sponsors`);
+  revalidatePath(`/events/${slug}/sponsors/prospectus`);
+}
+
+// ─── Levels ───────────────────────────────────────────────
+
+export interface TierInput {
+  name: string;
+  description?: string | null;
+  kind?: 'LEVEL' | 'ORGANIZING';
+  price: number; // cents
+  maxSponsors?: number | null;
+  logoSize?: string;
+  boothIncluded?: boolean;
+  boothSizeOptions?: string[];
+  ticketsIncluded?: number;
+  emailMailings?: number;
+  displayOrder?: number;
+  isPublished?: boolean;
+}
+
+export async function createTierAction(slug: string, eventId: string, input: TierInput): Promise<ActionResult> {
+  try {
+    await requireAdmin();
+    await sponsorship.createTier(eventId, {
+      logoSize: 'medium',
+      kind: 'LEVEL',
+      boothIncluded: false,
+      boothSizeOptions: [],
+      ticketsIncluded: 0,
+      emailMailings: 0,
+      displayOrder: 0,
+      isPublished: true,
+      ...input,
+    });
+    refresh(slug);
+    return { success: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function updateTierAction(slug: string, tierId: string, input: Partial<TierInput>): Promise<ActionResult> {
+  try {
+    await requireAdmin();
+    await sponsorship.updateTier(tierId, input);
+    refresh(slug);
+    return { success: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function deleteTierAction(slug: string, tierId: string): Promise<ActionResult> {
+  try {
+    await requireAdmin();
+    await sponsorship.deleteTier(tierId);
+    refresh(slug);
+    return { success: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+// ─── Benefits ─────────────────────────────────────────────
+
+export interface BenefitInput {
+  name: string;
+  description: string;
+  quantity?: number | null;
+  displayOrder?: number;
+}
+
+export async function createBenefitAction(slug: string, tierId: string, input: BenefitInput): Promise<ActionResult> {
+  try {
+    await requireAdmin();
+    await sponsorship.createBenefit(tierId, { displayOrder: 0, ...input });
+    refresh(slug);
+    return { success: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function updateBenefitAction(slug: string, benefitId: string, input: Partial<BenefitInput>): Promise<ActionResult> {
+  try {
+    await requireAdmin();
+    await sponsorship.updateBenefit(benefitId, input);
+    refresh(slug);
+    return { success: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function deleteBenefitAction(slug: string, benefitId: string): Promise<ActionResult> {
+  try {
+    await requireAdmin();
+    await sponsorship.deleteBenefit(benefitId);
+    refresh(slug);
+    return { success: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+// ─── Add-ons ──────────────────────────────────────────────
+
+export interface AddOnInput {
+  name: string;
+  description?: string | null;
+  price: number; // cents
+  inventory?: number;
+  displayOrder?: number;
+  isActive?: boolean;
+}
+
+export async function createAddOnAction(slug: string, eventId: string, input: AddOnInput): Promise<ActionResult> {
+  try {
+    await requireAdmin();
+    await sponsorship.createAddOn(eventId, { inventory: 1, displayOrder: 0, isActive: true, ...input });
+    refresh(slug);
+    return { success: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function updateAddOnAction(slug: string, addOnId: string, input: Partial<AddOnInput>): Promise<ActionResult> {
+  try {
+    await requireAdmin();
+    await sponsorship.updateAddOn(addOnId, input);
+    refresh(slug);
+    return { success: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function deleteAddOnAction(slug: string, addOnId: string): Promise<ActionResult> {
+  try {
+    await requireAdmin();
+    await sponsorship.deleteAddOn(addOnId);
+    refresh(slug);
+    return { success: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function assignAddOnAction(slug: string, eventSponsorId: string, addOnId: string): Promise<ActionResult> {
+  try {
+    await requireAdmin();
+    await sponsorship.purchaseAddOn(eventSponsorId, addOnId);
+    refresh(slug);
+    return { success: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function removeAddOnAssignmentAction(slug: string, eventSponsorId: string, addOnId: string): Promise<ActionResult> {
+  try {
+    await requireAdmin();
+    await sponsorship.removeAddOnPurchase(eventSponsorId, addOnId);
+    refresh(slug);
+    return { success: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+// ─── Booths ───────────────────────────────────────────────
+
+export interface BoothBulkInput {
+  sizeLabel: string;
+  prefix?: string;
+  startNumber: number;
+  count: number;
+  price?: number | null;
+  tierIds?: string[];
+}
+
+export async function createBoothsAction(slug: string, eventId: string, input: BoothBulkInput): Promise<ActionResult> {
+  try {
+    await requireAdmin();
+    await sponsorship.createBooths(eventId, { prefix: '', tierIds: [], ...input });
+    refresh(slug);
+    return { success: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function deleteBoothAction(slug: string, boothId: string): Promise<ActionResult> {
+  try {
+    await requireAdmin();
+    await sponsorship.deleteBooth(boothId);
+    refresh(slug);
+    return { success: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function releaseBoothAction(slug: string, boothId: string): Promise<ActionResult> {
+  try {
+    await requireAdmin();
+    await sponsorship.releaseBooth(boothId);
+    refresh(slug);
+    return { success: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function blockBoothAction(slug: string, boothId: string, blocked: boolean): Promise<ActionResult> {
+  try {
+    await requireAdmin();
+    await sponsorship.updateBooth(boothId, { status: blocked ? 'BLOCKED' : 'AVAILABLE' });
+    refresh(slug);
+    return { success: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+// ─── Sponsors ─────────────────────────────────────────────
+
+export interface SponsorInput {
+  companyName: string;
+  website?: string | null;
+  contactName: string;
+  contactEmail: string;
+  logoUrl?: string | null;
+  description?: string | null;
+  tierId: string;
+}
+
+export async function addSponsorAction(slug: string, eventId: string, input: SponsorInput): Promise<ActionResult> {
+  try {
+    await requireAdmin();
+    await sponsorship.addSponsorToEvent(eventId, {
+      ...input,
+      website: input.website || '',
+      logoUrl: input.logoUrl || '',
+    });
+    refresh(slug);
+    return { success: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function setSponsorPaidAction(slug: string, eventSponsorId: string, paid: boolean): Promise<ActionResult> {
+  try {
+    await requireAdmin();
+    await sponsorship.setSponsorPaid(eventSponsorId, paid);
+    refresh(slug);
+    return { success: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function removeSponsorAction(slug: string, eventSponsorId: string): Promise<ActionResult> {
+  try {
+    await requireAdmin();
+    await sponsorship.removeSponsorFromEvent(eventSponsorId);
+    refresh(slug);
+    return { success: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function setBenefitStatusAction(
+  slug: string,
+  eventSponsorId: string,
+  benefitId: string,
+  completed: boolean
+): Promise<ActionResult> {
+  try {
+    await requireAdmin();
+    const user = await getCurrentUser();
+    await sponsorship.setBenefitStatus({ eventSponsorId, benefitId, completed, byUserId: user?.id });
+    refresh(slug);
+    return { success: true };
+  } catch (error) {
+    return fail(error);
+  }
+}

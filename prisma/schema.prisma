@@ -134,6 +134,9 @@ model Event {
   espSyncs            EspSync[]
   apiKeys             ApiKey[]
   pageViews           PageView[]
+  sponsorTiers        SponsorTier[]
+  sponsorAddOns       SponsorAddOn[]
+  boothSpaces         BoothSpace[]
 }
 
 enum EventStatus {
@@ -511,17 +514,169 @@ enum SessionType {
 
 // ─── SPONSORS ─────────────────────────────────────────────
 
+/// Sponsorship level (prospectus builder). `eventId` is nullable for
+/// backward-compat with the original global seed tiers; new tiers created
+/// through the prospectus builder are always event-scoped.
 model SponsorTier {
-  id              String         @id @default(cuid())
-  name            String
-  price           Int
-  benefits        Json
-  maxSponsors     Int?
-  logoSize        String
-  boothIncluded   Boolean        @default(false)
-  ticketsIncluded Int            @default(0)
-  displayOrder    Int            @default(0)
-  eventSponsors   EventSponsor[]
+  id               String           @id @default(cuid())
+  eventId          String?
+  event            Event?           @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  name             String
+  description      String?
+  kind             SponsorTierKind  @default(LEVEL)
+  price            Int
+  benefits         Json // legacy free-form blob; structured benefits live in benefitItems
+  maxSponsors      Int?
+  logoSize         String
+  boothIncluded    Boolean          @default(false)
+  boothSizeOptions String[]         @default([]) // e.g. ["10x10","10x12"]
+  ticketsIncluded  Int              @default(0)
+  emailMailings    Int              @default(0) // included mailings to the 80k+ list
+  displayOrder     Int              @default(0)
+  isPublished      Boolean          @default(true)
+  benefitItems     SponsorBenefit[]
+  eventSponsors    EventSponsor[]
+}
+
+enum SponsorTierKind {
+  LEVEL // paid sponsorship level (Presenting, Gold, Silver, ...)
+  ORGANIZING // organizing sponsor — billed as organizer, not priced
+}
+
+/// A single benefit line on a sponsorship level — shown on the public
+/// prospectus and mirrored into the sponsor portal as a fulfillment
+/// checklist item.
+model SponsorBenefit {
+  id           String                 @id @default(cuid())
+  tierId       String
+  tier         SponsorTier            @relation(fields: [tierId], references: [id], onDelete: Cascade)
+  name         String
+  description  String
+  quantity     Int? // e.g. 3 = three email mailings
+  displayOrder Int                    @default(0)
+  fulfillments SponsorBenefitStatus[]
+}
+
+/// Per-sponsor checklist row: has this sponsor taken advantage of this
+/// benefit yet? Toggleable by the sponsor and by organizers.
+model SponsorBenefitStatus {
+  id             String         @id @default(cuid())
+  eventSponsorId String
+  eventSponsor   EventSponsor   @relation(fields: [eventSponsorId], references: [id], onDelete: Cascade)
+  benefitId      String
+  benefit        SponsorBenefit @relation(fields: [benefitId], references: [id], onDelete: Cascade)
+  completed      Boolean        @default(false)
+  completedAt    DateTime?
+  completedBy    String? // clerk user id (sponsor or organizer)
+  notes          String?
+
+  @@unique([eventSponsorId, benefitId])
+}
+
+/// Add-on sponsorships (Day 1/2 receptions, badge, t-shirt, Tuesday
+/// lunch...). Inventory-limited; usually 1 each.
+model SponsorAddOn {
+  id           String              @id @default(cuid())
+  eventId      String
+  event        Event               @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  name         String
+  description  String?
+  price        Int // cents
+  inventory    Int                 @default(1)
+  displayOrder Int                 @default(0)
+  isActive     Boolean             @default(true)
+  purchases    EventSponsorAddOn[]
+}
+
+model EventSponsorAddOn {
+  id             String       @id @default(cuid())
+  eventSponsorId String
+  eventSponsor   EventSponsor @relation(fields: [eventSponsorId], references: [id], onDelete: Cascade)
+  addOnId        String
+  addOn          SponsorAddOn @relation(fields: [addOnId], references: [id], onDelete: Cascade)
+  paid           Boolean      @default(false)
+  createdAt      DateTime     @default(now())
+
+  @@unique([eventSponsorId, addOnId])
+}
+
+/// Physical booth inventory (schema-delta §V). Organizer creates the
+/// inventory (10x10 / 10x12, counts = the inventory limit); sponsors pick
+/// from what's AVAILABLE in the portal. Click → 30-min hold → confirm →
+/// ASSIGNED. Expired holds count as available again.
+model BoothSpace {
+  id             String        @id @default(cuid())
+  eventId        String
+  event          Event         @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  boothNumber    String
+  sizeLabel      String // "10x10" | "10x12"
+  geometry       Json? // {x,y,w,h} percentage coords on the expo map image
+  mapUrl         String? // expo floor plan image this booth is drawn on
+  tierIds        String[]      @default([]) // restrict to tiers; empty = any
+  status         BoothStatus   @default(AVAILABLE)
+  eventSponsorId String?
+  eventSponsor   EventSponsor? @relation(fields: [eventSponsorId], references: [id])
+  heldUntil      DateTime?
+  price          Int? // optional upcharge, cents
+  notes          String?
+  createdAt      DateTime      @default(now())
+
+  @@unique([eventId, boothNumber])
+  @@index([eventId, status])
+}
+
+enum BoothStatus {
+  AVAILABLE
+  HELD
+  ASSIGNED
+  BLOCKED
+}
+
+/// Virtual tradeshow booth — the sponsor-editable content block rendered on
+/// their public sponsor page: text, assets, and up to three offers
+/// (enforced in the service layer).
+model VirtualBooth {
+  id             String              @id @default(cuid())
+  eventSponsorId String              @unique
+  eventSponsor   EventSponsor        @relation(fields: [eventSponsorId], references: [id], onDelete: Cascade)
+  headline       String?
+  body           String?
+  videoUrl       String?
+  isPublished    Boolean             @default(true)
+  assets         VirtualBoothAsset[]
+  offers         VirtualBoothOffer[]
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+}
+
+model VirtualBoothAsset {
+  id           String       @id @default(cuid())
+  boothId      String
+  booth        VirtualBooth @relation(fields: [boothId], references: [id], onDelete: Cascade)
+  kind         AssetKind    @default(IMAGE)
+  title        String?
+  url          String
+  displayOrder Int          @default(0)
+}
+
+enum AssetKind {
+  IMAGE
+  VIDEO
+  PDF
+  LINK
+}
+
+/// One sponsor offer/CTA — e.g. "Sign up for our white paper", a webinar
+/// registration, or any URL. Max 3 per booth (service-enforced).
+model VirtualBoothOffer {
+  id           String       @id @default(cuid())
+  boothId      String
+  booth        VirtualBooth @relation(fields: [boothId], references: [id], onDelete: Cascade)
+  title        String
+  description  String?
+  url          String
+  ctaLabel     String       @default("Learn more")
+  displayOrder Int          @default(0)
 }
 
 model Sponsor {
@@ -541,23 +696,27 @@ model Sponsor {
 }
 
 model EventSponsor {
-  id              String      @id @default(cuid())
+  id              String                 @id @default(cuid())
   eventId         String
-  event           Event       @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  event           Event                  @relation(fields: [eventId], references: [id], onDelete: Cascade)
   sponsorId       String
-  sponsor         Sponsor     @relation(fields: [sponsorId], references: [id])
+  sponsor         Sponsor                @relation(fields: [sponsorId], references: [id])
   tierId          String
-  tier            SponsorTier @relation(fields: [tierId], references: [id])
+  tier            SponsorTier            @relation(fields: [tierId], references: [id])
   boothRoomId     String?
   boothNumber     String?
   boothLocation   String?
   logoUrl         String?
   customBenefits  Json?
   contractUrl     String?
-  paid            Boolean     @default(false)
+  paid            Boolean                @default(false)
   stripePaymentId String?
   notes           String?
-  createdAt       DateTime    @default(now())
+  createdAt       DateTime               @default(now())
+  benefitStatuses SponsorBenefitStatus[]
+  addOns          EventSponsorAddOn[]
+  booths          BoothSpace[]
+  virtualBooth    VirtualBooth?
 }
 
 // ─── ESP INTEGRATION ──────────────────────────────────────

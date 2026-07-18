@@ -37,6 +37,7 @@ const PUBLIC_ROUTE_PATTERNS = [
   "/events/:eventSlug/policies/(.*)",
   "/events/:eventSlug/watch(.*)",
   "/events/:eventSlug/register",
+  "/events/:eventSlug/sponsors(.*)",
 ];
 
 // Check if Clerk is properly configured (not placeholder keys)

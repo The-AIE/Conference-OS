@@ -7,7 +7,7 @@
 
 import Link from 'next/link';
 import { useParams, usePathname } from 'next/navigation';
-import { Settings, Calendar, Radio, LayoutDashboard, Ticket, FileText, GraduationCap, QrCode, BarChart3, Globe, Mail, ClipboardList } from 'lucide-react';
+import { Settings, Calendar, Radio, LayoutDashboard, Ticket, FileText, GraduationCap, QrCode, BarChart3, Globe, Mail, ClipboardList, Award } from 'lucide-react';
 
 interface EventLayoutProps {
   children: React.ReactNode;
@@ -56,6 +56,12 @@ export default function EventLayout({ children }: EventLayoutProps) {
       href: `/organizer/events/${slug}/scholarships`,
       icon: GraduationCap,
       isActive: isActive('/scholarships'),
+    },
+    {
+      name: 'Sponsors',
+      href: `/organizer/events/${slug}/sponsorship`,
+      icon: Award,
+      isActive: isActive('/sponsorship'),
     },
     {
       name: 'Check-in',

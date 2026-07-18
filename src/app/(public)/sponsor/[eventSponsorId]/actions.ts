@@ -1,0 +1,214 @@
+'use server';
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import { getCurrentUser } from '@/lib/auth';
+import { prisma } from '@/lib/db';
+import { revalidatePath } from 'next/cache';
+import * as sponsorship from '@/lib/services/sponsorship';
+
+interface ActionResult {
+  success: boolean;
+  error?: string;
+}
+
+function fail(error: unknown): ActionResult {
+  console.error('Sponsor portal action failed:', error);
+  return {
+    success: false,
+    error: error instanceof Error ? error.message : 'Something went wrong',
+  };
+}
+
+/**
+ * Authorize the signed-in user for this EventSponsor: linked Clerk id,
+ * contact-email match (auto-links), or admin. Throws when not allowed.
+ */
+async function authorize(eventSponsorId: string) {
+  const user = await getCurrentUser();
+  if (!user) throw new Error('Sign in to manage your sponsorship.');
+
+  const es = await prisma.eventSponsor.findUnique({
+    where: { id: eventSponsorId },
+    include: { sponsor: true, event: { select: { slug: true } }, tier: true },
+  });
+  if (!es) throw new Error('Sponsorship not found.');
+
+  if (user.role === 'admin') return { user, es };
+
+  const sponsor = await sponsorship.sponsorForUser(user.id, user.email);
+  if (!sponsor || sponsor.id !== es.sponsorId) {
+    throw new Error('You do not have access to this sponsorship.');
+  }
+  return { user, es };
+}
+
+function refresh(eventSponsorId: string, eventSlug: string) {
+  revalidatePath(`/sponsor/${eventSponsorId}`);
+  revalidatePath(`/events/${eventSlug}/sponsors`);
+  revalidatePath(`/events/${eventSlug}/sponsors/${eventSponsorId}`);
+}
+
+// ─── Benefit checklist ────────────────────────────────────
+
+export async function toggleBenefitAction(eventSponsorId: string, benefitId: string, completed: boolean): Promise<ActionResult> {
+  try {
+    const { user, es } = await authorize(eventSponsorId);
+    await sponsorship.setBenefitStatus({ eventSponsorId, benefitId, completed, byUserId: user.id });
+    refresh(eventSponsorId, es.event.slug);
+    return { success: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+// ─── Booth picker ─────────────────────────────────────────
+
+export async function holdBoothAction(eventSponsorId: string, boothId: string): Promise<ActionResult> {
+  try {
+    const { es } = await authorize(eventSponsorId);
+    await sponsorship.holdBooth(eventSponsorId, boothId);
+    refresh(eventSponsorId, es.event.slug);
+    return { success: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function confirmBoothAction(eventSponsorId: string, boothId: string): Promise<ActionResult> {
+  try {
+    const { es } = await authorize(eventSponsorId);
+    await sponsorship.confirmBooth(eventSponsorId, boothId);
+    refresh(eventSponsorId, es.event.slug);
+    return { success: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function releaseMyBoothAction(eventSponsorId: string, boothId: string): Promise<ActionResult> {
+  try {
+    const { es } = await authorize(eventSponsorId);
+    const booth = await prisma.boothSpace.findUnique({ where: { id: boothId } });
+    if (!booth || booth.eventSponsorId !== eventSponsorId) {
+      throw new Error('That booth is not yours to release.');
+    }
+    await sponsorship.releaseBooth(boothId);
+    refresh(eventSponsorId, es.event.slug);
+    return { success: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+// ─── Add-ons ──────────────────────────────────────────────
+
+export async function claimAddOnAction(eventSponsorId: string, addOnId: string): Promise<ActionResult> {
+  try {
+    const { es } = await authorize(eventSponsorId);
+    await sponsorship.purchaseAddOn(eventSponsorId, addOnId);
+    refresh(eventSponsorId, es.event.slug);
+    return { success: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+// ─── Virtual booth ────────────────────────────────────────
+
+export interface VirtualBoothInput {
+  headline?: string | null;
+  body?: string | null;
+  videoUrl?: string | null;
+  isPublished?: boolean;
+}
+
+export async function saveVirtualBoothAction(eventSponsorId: string, input: VirtualBoothInput): Promise<ActionResult> {
+  try {
+    const { es } = await authorize(eventSponsorId);
+    await sponsorship.upsertVirtualBooth(eventSponsorId, {
+      headline: input.headline ?? null,
+      body: input.body ?? null,
+      videoUrl: input.videoUrl ?? null,
+      isPublished: input.isPublished ?? true,
+    });
+    refresh(eventSponsorId, es.event.slug);
+    return { success: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export interface OfferInput {
+  title: string;
+  description?: string | null;
+  url: string;
+  ctaLabel?: string;
+}
+
+export async function addOfferAction(eventSponsorId: string, input: OfferInput): Promise<ActionResult> {
+  try {
+    const { es } = await authorize(eventSponsorId);
+    await sponsorship.addOffer(eventSponsorId, { ctaLabel: 'Learn more', ...input });
+    refresh(eventSponsorId, es.event.slug);
+    return { success: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function deleteOfferAction(eventSponsorId: string, offerId: string): Promise<ActionResult> {
+  try {
+    const { es } = await authorize(eventSponsorId);
+    const offer = await prisma.virtualBoothOffer.findUnique({
+      where: { id: offerId },
+      include: { booth: true },
+    });
+    if (!offer || offer.booth.eventSponsorId !== eventSponsorId) {
+      throw new Error('Offer not found.');
+    }
+    await sponsorship.deleteOffer(offerId);
+    refresh(eventSponsorId, es.event.slug);
+    return { success: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export interface AssetInput {
+  kind: 'IMAGE' | 'VIDEO' | 'PDF' | 'LINK';
+  title?: string | null;
+  url: string;
+}
+
+export async function addAssetAction(eventSponsorId: string, input: AssetInput): Promise<ActionResult> {
+  try {
+    const { es } = await authorize(eventSponsorId);
+    await sponsorship.addAsset(eventSponsorId, input);
+    refresh(eventSponsorId, es.event.slug);
+    return { success: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function deleteAssetAction(eventSponsorId: string, assetId: string): Promise<ActionResult> {
+  try {
+    const { es } = await authorize(eventSponsorId);
+    const asset = await prisma.virtualBoothAsset.findUnique({
+      where: { id: assetId },
+      include: { booth: true },
+    });
+    if (!asset || asset.booth.eventSponsorId !== eventSponsorId) {
+      throw new Error('Asset not found.');
+    }
+    await sponsorship.deleteAsset(assetId);
+    refresh(eventSponsorId, es.event.slug);
+    return { success: true };
+  } catch (error) {
+    return fail(error);
+  }
+}

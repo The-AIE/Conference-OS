@@ -1,0 +1,588 @@
+'use client';
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import { useState, useTransition } from 'react';
+import { useRouter } from 'next/navigation';
+import Link from 'next/link';
+import {
+  EventSponsor,
+  Sponsor,
+  SponsorTier,
+  SponsorBenefit,
+  SponsorBenefitStatus,
+  SponsorAddOn,
+  EventSponsorAddOn,
+  BoothSpace,
+  VirtualBooth,
+  VirtualBoothOffer,
+  VirtualBoothAsset,
+} from '@prisma/client';
+import {
+  CheckSquare,
+  Square,
+  Store,
+  Gift,
+  Monitor,
+  Plus,
+  Trash2,
+  ExternalLink,
+  Clock,
+  X,
+} from 'lucide-react';
+import {
+  toggleBenefitAction,
+  holdBoothAction,
+  confirmBoothAction,
+  releaseMyBoothAction,
+  claimAddOnAction,
+  saveVirtualBoothAction,
+  addOfferAction,
+  deleteOfferAction,
+  addAssetAction,
+  deleteAssetAction,
+} from './actions';
+
+type EventSponsorFull = EventSponsor & {
+  event: {
+    id: string;
+    name: string;
+    slug: string;
+    startDate: Date;
+    endDate: Date;
+  };
+  sponsor: Sponsor;
+  tier: SponsorTier & { benefitItems: SponsorBenefit[] };
+  benefitStatuses: SponsorBenefitStatus[];
+  addOns: (EventSponsorAddOn & { addOn: SponsorAddOn })[];
+  booths: BoothSpace[];
+  virtualBooth: (VirtualBooth & { offers: VirtualBoothOffer[]; assets: VirtualBoothAsset[] }) | null;
+};
+
+type AddOnWithPurchases = SponsorAddOn & { purchases: EventSponsorAddOn[] };
+
+type PickableBooth = BoothSpace & { isFree: boolean };
+
+interface Props {
+  eventSponsor: EventSponsorFull;
+  myBooth: BoothSpace | null;
+  pickableBooths: PickableBooth[];
+  addOns: AddOnWithPurchases[];
+}
+
+const dollars = (cents: number) =>
+  (cents / 100).toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
+
+export default function SponsorDashboard({ eventSponsor: es, myBooth, pickableBooths, addOns }: Props) {
+  const router = useRouter();
+  const [error, setError] = useState<string | null>(null);
+  const [isPending, startTransition] = useTransition();
+
+  const run = (fn: () => Promise<{ success: boolean; error?: string }>) => {
+    setError(null);
+    startTransition(async () => {
+      const result = await fn();
+      if (!result.success) setError(result.error || 'Something went wrong');
+      else router.refresh();
+    });
+  };
+
+  const statusByBenefit = new Map(es.benefitStatuses.map((s) => [s.benefitId, s]));
+  const done = es.tier.benefitItems.filter((b) => statusByBenefit.get(b.id)?.completed).length;
+
+  const inputClass =
+    'w-full rounded-md border border-gray-300 px-3 py-2 text-sm text-gray-900 placeholder-gray-400 focus:border-[#0055FF] focus:outline-none';
+
+  return (
+    <main className="mx-auto w-full max-w-4xl flex-1 px-4 py-12 sm:px-6">
+      <Link href="/sponsor" className="text-sm text-[#0055FF] hover:underline">
+        ← All sponsorships
+      </Link>
+      <div className="mt-2 flex flex-wrap items-center gap-3">
+        <h1 className="text-3xl font-bold tracking-tight text-gray-900">{es.event.name}</h1>
+        <span className="rounded-full bg-blue-100 px-3 py-1 text-sm font-medium text-blue-800">{es.tier.name} sponsor</span>
+        {es.paid ? (
+          <span className="rounded-full bg-emerald-100 px-3 py-1 text-sm font-medium text-emerald-800">Paid</span>
+        ) : (
+          <span className="rounded-full bg-orange-100 px-3 py-1 text-sm font-medium text-orange-800">Payment pending</span>
+        )}
+      </div>
+      <p className="mt-1 text-sm text-gray-600">
+        {es.sponsor.companyName} · benefits used: {done}/{es.tier.benefitItems.length}
+        {myBooth ? ` · booth ${myBooth.boothNumber} (${myBooth.sizeLabel})` : ''}
+      </p>
+
+      {error && (
+        <div className="mt-4 flex items-center justify-between rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          <span>{error}</span>
+          <button onClick={() => setError(null)}>
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+
+      {/* ── Benefits checklist ─────────────────────────── */}
+      <section className="mt-10">
+        <h2 className="flex items-center gap-2 text-lg font-semibold text-gray-900">
+          <CheckSquare className="h-5 w-5 text-[#0055FF]" /> Your benefits
+        </h2>
+        <p className="mt-1 text-sm text-gray-600">
+          Everything included in your {es.tier.name} sponsorship. Check items off as you use them so both you and the
+          organizing team can see what&apos;s left on the table.
+        </p>
+        <ul className="mt-4 divide-y divide-gray-100 rounded-lg border border-gray-200">
+          {es.tier.benefitItems.length === 0 && (
+            <li className="px-4 py-6 text-sm text-gray-500">Benefit details are being finalized — check back soon.</li>
+          )}
+          {es.tier.benefitItems.map((b) => {
+            const completed = !!statusByBenefit.get(b.id)?.completed;
+            return (
+              <li key={b.id}>
+                <button
+                  disabled={isPending}
+                  onClick={() => run(() => toggleBenefitAction(es.id, b.id, !completed))}
+                  className="flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-gray-50"
+                >
+                  {completed ? (
+                    <CheckSquare className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" />
+                  ) : (
+                    <Square className="mt-0.5 h-5 w-5 shrink-0 text-gray-400" />
+                  )}
+                  <span>
+                    <span className={`font-medium ${completed ? 'text-gray-500 line-through' : 'text-gray-900'}`}>
+                      {b.name}
+                      {b.quantity ? ` × ${b.quantity}` : ''}
+                    </span>
+                    <span className="block text-sm text-gray-600">{b.description}</span>
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      </section>
+
+      {/* ── Add-ons ────────────────────────────────────── */}
+      <section className="mt-10">
+        <h2 className="flex items-center gap-2 text-lg font-semibold text-gray-900">
+          <Gift className="h-5 w-5 text-[#0055FF]" /> Add-on sponsorships
+        </h2>
+        {es.addOns.length > 0 && (
+          <ul className="mt-4 space-y-2">
+            {es.addOns.map((p) => (
+              <li key={p.id} className="flex items-center justify-between rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3">
+                <div>
+                  <p className="font-medium text-gray-900">{p.addOn.name}</p>
+                  {p.addOn.description && <p className="text-sm text-gray-600">{p.addOn.description}</p>}
+                </div>
+                <span className="text-sm font-medium text-gray-700">
+                  {dollars(p.addOn.price)} {p.paid ? '· paid' : '· invoiced'}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+        {(() => {
+          const available = addOns.filter(
+            (a) => !es.addOns.some((p) => p.addOnId === a.id) && a.purchases.length < a.inventory
+          );
+          if (available.length === 0) return es.addOns.length === 0 ? (
+            <p className="mt-3 text-sm text-gray-500">All add-on sponsorships are currently taken.</p>
+          ) : null;
+          return (
+            <div className="mt-4">
+              <p className="text-sm text-gray-600">Still available — first come, first served:</p>
+              <ul className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {available.map((a) => (
+                  <li key={a.id} className="flex items-center justify-between gap-3 rounded-lg border border-gray-200 px-4 py-3">
+                    <div>
+                      <p className="font-medium text-gray-900">{a.name}</p>
+                      {a.description && <p className="text-xs text-gray-600">{a.description}</p>}
+                      <p className="text-sm font-medium text-[#0055FF]">{dollars(a.price)}</p>
+                    </div>
+                    <button
+                      disabled={isPending}
+                      onClick={() => run(() => claimAddOnAction(es.id, a.id))}
+                      className="shrink-0 rounded-md bg-[#0055FF] px-3 py-1.5 text-sm font-semibold text-white hover:bg-[#0044CC] disabled:opacity-50"
+                    >
+                      Claim
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          );
+        })()}
+      </section>
+
+      {/* ── Physical booth picker ──────────────────────── */}
+      {(es.tier.boothIncluded || pickableBooths.length > 0) && (
+        <section className="mt-10">
+          <h2 className="flex items-center gap-2 text-lg font-semibold text-gray-900">
+            <Store className="h-5 w-5 text-[#0055FF]" /> Physical booth
+          </h2>
+          {es.tier.boothSizeOptions.length > 0 && (
+            <p className="mt-1 text-sm text-gray-600">
+              Your level includes a {es.tier.boothSizeOptions.join(' or ')} booth. Pick from what&apos;s available —
+              a booth is held for 30 minutes while you confirm.
+            </p>
+          )}
+
+          {myBooth ? (
+            <div className="mt-4 rounded-lg border border-blue-200 bg-blue-50 p-4">
+              {myBooth.status === 'ASSIGNED' ? (
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <p className="font-medium text-gray-900">
+                    Booth {myBooth.boothNumber} ({myBooth.sizeLabel}) is yours.
+                  </p>
+                  <button
+                    disabled={isPending}
+                    onClick={() => run(() => releaseMyBoothAction(es.id, myBooth.id))}
+                    className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50"
+                  >
+                    Release booth
+                  </button>
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <p className="flex items-center gap-2 font-medium text-gray-900">
+                    <Clock className="h-4 w-4 text-yellow-600" />
+                    Booth {myBooth.boothNumber} ({myBooth.sizeLabel}) held until{' '}
+                    {myBooth.heldUntil ? new Date(myBooth.heldUntil).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : ''}
+                  </p>
+                  <div className="flex gap-2">
+                    <button
+                      disabled={isPending}
+                      onClick={() => run(() => confirmBoothAction(es.id, myBooth.id))}
+                      className="rounded-md bg-[#0055FF] px-4 py-1.5 text-sm font-semibold text-white hover:bg-[#0044CC] disabled:opacity-50"
+                    >
+                      Confirm booth
+                    </button>
+                    <button
+                      disabled={isPending}
+                      onClick={() => run(() => releaseMyBoothAction(es.id, myBooth.id))}
+                      className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50"
+                    >
+                      Let it go
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : (
+            <BoothPicker booths={pickableBooths} onPick={(id) => run(() => holdBoothAction(es.id, id))} isPending={isPending} />
+          )}
+        </section>
+      )}
+
+      {/* ── Virtual booth ──────────────────────────────── */}
+      <section className="mt-10">
+        <div className="flex items-center justify-between">
+          <h2 className="flex items-center gap-2 text-lg font-semibold text-gray-900">
+            <Monitor className="h-5 w-5 text-[#0055FF]" /> Virtual tradeshow booth
+          </h2>
+          <Link
+            href={`/events/${es.event.slug}/sponsors/${es.id}`}
+            target="_blank"
+            className="flex items-center gap-1 text-sm text-[#0055FF] hover:underline"
+          >
+            View public page <ExternalLink className="h-3.5 w-3.5" />
+          </Link>
+        </div>
+        <p className="mt-1 text-sm text-gray-600">
+          This is your page on the event site: add your story, assets, and up to three offers — a white paper sign-up,
+          a webinar, or any URL you want to drive traffic to.
+        </p>
+        <VirtualBoothEditor es={es} run={run} isPending={isPending} inputClass={inputClass} />
+      </section>
+    </main>
+  );
+}
+
+// ─── Booth picker grid ─────────────────────────────────────
+
+function BoothPicker({
+  booths,
+  onPick,
+  isPending,
+}: {
+  booths: PickableBooth[];
+  onPick: (boothId: string) => void;
+  isPending: boolean;
+}) {
+  const sizes = [...new Set(booths.map((b) => b.sizeLabel))];
+
+  if (booths.length === 0) {
+    return <p className="mt-4 text-sm text-gray-500">Booth inventory hasn&apos;t been published yet — check back soon.</p>;
+  }
+
+  return (
+    <div className="mt-4 space-y-4">
+      {sizes.map((size) => {
+        const group = booths.filter((b) => b.sizeLabel === size);
+        const freeCount = group.filter((b) => b.isFree).length;
+        return (
+          <div key={size} className="rounded-lg border border-gray-200 p-4">
+            <h3 className="font-medium text-gray-900">
+              {size} <span className="text-sm font-normal text-gray-500">— {freeCount} of {group.length} available</span>
+            </h3>
+            <div className="mt-3 grid grid-cols-5 gap-2 sm:grid-cols-8 md:grid-cols-10">
+              {group.map((b) => {
+                const free = b.isFree;
+                return (
+                  <button
+                    key={b.id}
+                    disabled={!free || isPending}
+                    onClick={() => onPick(b.id)}
+                    title={free ? `Hold booth ${b.boothNumber}` : `Booth ${b.boothNumber} taken`}
+                    className={`rounded-md border px-1 py-2 text-center text-xs font-medium transition-colors ${
+                      free
+                        ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:border-[#0055FF] hover:bg-blue-50'
+                        : 'cursor-not-allowed border-gray-200 bg-gray-100 text-gray-400'
+                    }`}
+                  >
+                    {b.boothNumber}
+                    {b.price ? <span className="block text-[10px]">+{dollars(b.price)}</span> : null}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+// ─── Virtual booth editor ──────────────────────────────────
+
+function VirtualBoothEditor({
+  es,
+  run,
+  isPending,
+  inputClass,
+}: {
+  es: EventSponsorFull;
+  run: (fn: () => Promise<{ success: boolean; error?: string }>) => void;
+  isPending: boolean;
+  inputClass: string;
+}) {
+  const vb = es.virtualBooth;
+  const [form, setForm] = useState({
+    headline: vb?.headline || '',
+    body: vb?.body || '',
+    videoUrl: vb?.videoUrl || '',
+    isPublished: vb?.isPublished ?? true,
+  });
+  const [offerForm, setOfferForm] = useState({ title: '', description: '', url: '', ctaLabel: 'Learn more' });
+  const [showOfferForm, setShowOfferForm] = useState(false);
+  const [assetForm, setAssetForm] = useState({ kind: 'IMAGE' as 'IMAGE' | 'VIDEO' | 'PDF' | 'LINK', title: '', url: '' });
+  const [showAssetForm, setShowAssetForm] = useState(false);
+
+  const offers = vb?.offers ?? [];
+  const assets = vb?.assets ?? [];
+
+  return (
+    <div className="mt-4 space-y-6">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          run(() =>
+            saveVirtualBoothAction(es.id, {
+              headline: form.headline || null,
+              body: form.body || null,
+              videoUrl: form.videoUrl || null,
+              isPublished: form.isPublished,
+            })
+          );
+        }}
+        className="space-y-3 rounded-lg border border-gray-200 p-4"
+      >
+        <div>
+          <label className="mb-1 block text-xs font-medium text-gray-700">Headline</label>
+          <input
+            value={form.headline}
+            onChange={(e) => setForm({ ...form, headline: e.target.value })}
+            className={inputClass}
+            placeholder="What you want attendees to know first"
+          />
+        </div>
+        <div>
+          <label className="mb-1 block text-xs font-medium text-gray-700">About / pitch</label>
+          <textarea
+            value={form.body}
+            onChange={(e) => setForm({ ...form, body: e.target.value })}
+            className={inputClass}
+            rows={4}
+            placeholder="Tell attendees what you do and why to stop by"
+          />
+        </div>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div>
+            <label className="mb-1 block text-xs font-medium text-gray-700">Video URL (optional)</label>
+            <input
+              value={form.videoUrl}
+              onChange={(e) => setForm({ ...form, videoUrl: e.target.value })}
+              className={inputClass}
+              placeholder="https://youtube.com/…"
+            />
+          </div>
+          <div className="flex items-end pb-2">
+            <label className="flex items-center gap-2 text-sm text-gray-700">
+              <input
+                type="checkbox"
+                checked={form.isPublished}
+                onChange={(e) => setForm({ ...form, isPublished: e.target.checked })}
+              />
+              Published on the event site
+            </label>
+          </div>
+        </div>
+        <button
+          type="submit"
+          disabled={isPending}
+          className="rounded-md bg-[#0055FF] px-4 py-2 text-sm font-semibold text-white hover:bg-[#0044CC] disabled:opacity-50"
+        >
+          Save booth
+        </button>
+      </form>
+
+      {/* Offers */}
+      <div className="rounded-lg border border-gray-200 p-4">
+        <div className="flex items-center justify-between">
+          <h3 className="font-medium text-gray-900">Offers ({offers.length}/3)</h3>
+          {offers.length < 3 && (
+            <button
+              onClick={() => setShowOfferForm(!showOfferForm)}
+              className="flex items-center gap-1 text-sm font-medium text-[#0055FF] hover:underline"
+            >
+              <Plus className="h-4 w-4" /> Add offer
+            </button>
+          )}
+        </div>
+        <p className="mt-1 text-xs text-gray-500">
+          Up to three calls to action — white paper sign-up, webinar registration, demo booking, anything with a URL.
+        </p>
+        {offers.length > 0 && (
+          <ul className="mt-3 space-y-2">
+            {offers.map((o) => (
+              <li key={o.id} className="flex items-start justify-between gap-3 rounded-md bg-gray-50 px-3 py-2">
+                <div>
+                  <p className="text-sm font-medium text-gray-900">{o.title}</p>
+                  {o.description && <p className="text-xs text-gray-600">{o.description}</p>}
+                  <a href={o.url} target="_blank" rel="noreferrer" className="text-xs text-[#0055FF] hover:underline">
+                    {o.ctaLabel} → {o.url}
+                  </a>
+                </div>
+                <button
+                  disabled={isPending}
+                  onClick={() => run(() => deleteOfferAction(es.id, o.id))}
+                  className="text-gray-400 hover:text-red-500"
+                >
+                  <Trash2 className="h-4 w-4" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {showOfferForm && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              run(() =>
+                addOfferAction(es.id, {
+                  title: offerForm.title,
+                  description: offerForm.description || null,
+                  url: offerForm.url,
+                  ctaLabel: offerForm.ctaLabel || 'Learn more',
+                })
+              );
+              setShowOfferForm(false);
+              setOfferForm({ title: '', description: '', url: '', ctaLabel: 'Learn more' });
+            }}
+            className="mt-3 space-y-2 rounded-md border border-gray-200 bg-gray-50 p-3"
+          >
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <input required value={offerForm.title} onChange={(e) => setOfferForm({ ...offerForm, title: e.target.value })} className={inputClass} placeholder="Offer title (e.g. Free AI readiness white paper)" />
+              <input required type="url" value={offerForm.url} onChange={(e) => setOfferForm({ ...offerForm, url: e.target.value })} className={inputClass} placeholder="https://…" />
+              <input value={offerForm.ctaLabel} onChange={(e) => setOfferForm({ ...offerForm, ctaLabel: e.target.value })} className={inputClass} placeholder="Button label" />
+              <input value={offerForm.description} onChange={(e) => setOfferForm({ ...offerForm, description: e.target.value })} className={inputClass} placeholder="One-line description (optional)" />
+            </div>
+            <div className="flex gap-2">
+              <button type="submit" disabled={isPending} className="rounded-md bg-[#0055FF] px-3 py-1.5 text-sm font-semibold text-white hover:bg-[#0044CC] disabled:opacity-50">
+                Add
+              </button>
+              <button type="button" onClick={() => setShowOfferForm(false)} className="rounded-md border border-gray-300 px-3 py-1.5 text-sm text-gray-700">
+                Cancel
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
+
+      {/* Assets */}
+      <div className="rounded-lg border border-gray-200 p-4">
+        <div className="flex items-center justify-between">
+          <h3 className="font-medium text-gray-900">Booth assets</h3>
+          <button onClick={() => setShowAssetForm(!showAssetForm)} className="flex items-center gap-1 text-sm font-medium text-[#0055FF] hover:underline">
+            <Plus className="h-4 w-4" /> Add asset
+          </button>
+        </div>
+        <p className="mt-1 text-xs text-gray-500">Images, videos, PDFs, and links shown on your sponsor page.</p>
+        {assets.length > 0 && (
+          <ul className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {assets.map((a) => (
+              <li key={a.id} className="flex items-center justify-between gap-2 rounded-md bg-gray-50 px-3 py-2">
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-gray-900">
+                    {a.title || a.kind.toLowerCase()}
+                    <span className="ml-2 rounded bg-gray-200 px-1.5 py-0.5 text-[10px] uppercase text-gray-600">{a.kind}</span>
+                  </p>
+                  <a href={a.url} target="_blank" rel="noreferrer" className="block truncate text-xs text-[#0055FF] hover:underline">
+                    {a.url}
+                  </a>
+                </div>
+                <button disabled={isPending} onClick={() => run(() => deleteAssetAction(es.id, a.id))} className="shrink-0 text-gray-400 hover:text-red-500">
+                  <Trash2 className="h-4 w-4" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {showAssetForm && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              run(() => addAssetAction(es.id, { kind: assetForm.kind, title: assetForm.title || null, url: assetForm.url }));
+              setShowAssetForm(false);
+              setAssetForm({ kind: 'IMAGE', title: '', url: '' });
+            }}
+            className="mt-3 space-y-2 rounded-md border border-gray-200 bg-gray-50 p-3"
+          >
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <select value={assetForm.kind} onChange={(e) => setAssetForm({ ...assetForm, kind: e.target.value as 'IMAGE' | 'VIDEO' | 'PDF' | 'LINK' })} className={inputClass}>
+                <option value="IMAGE">Image</option>
+                <option value="VIDEO">Video</option>
+                <option value="PDF">PDF</option>
+                <option value="LINK">Link</option>
+              </select>
+              <input value={assetForm.title} onChange={(e) => setAssetForm({ ...assetForm, title: e.target.value })} className={inputClass} placeholder="Title (optional)" />
+              <input required type="url" value={assetForm.url} onChange={(e) => setAssetForm({ ...assetForm, url: e.target.value })} className={inputClass} placeholder="https://…" />
+            </div>
+            <div className="flex gap-2">
+              <button type="submit" disabled={isPending} className="rounded-md bg-[#0055FF] px-3 py-1.5 text-sm font-semibold text-white hover:bg-[#0044CC] disabled:opacity-50">
+                Add
+              </button>
+              <button type="button" onClick={() => setShowAssetForm(false)} className="rounded-md border border-gray-300 px-3 py-1.5 text-sm text-gray-700">
+                Cancel
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
+    </div>
+  );
+}

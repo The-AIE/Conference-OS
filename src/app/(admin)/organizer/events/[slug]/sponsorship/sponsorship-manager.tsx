@@ -1,0 +1,944 @@
+'use client';
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import { useState, useTransition } from 'react';
+import { useRouter } from 'next/navigation';
+import {
+  SponsorTier,
+  SponsorBenefit,
+  SponsorAddOn,
+  EventSponsorAddOn,
+  BoothSpace,
+  EventSponsor,
+  Sponsor,
+  SponsorBenefitStatus,
+  VirtualBooth,
+  VirtualBoothOffer,
+  VirtualBoothAsset,
+} from '@prisma/client';
+import { Plus, Trash2, Edit2, Check, X, Award, Gift, Store, Building2, CheckSquare, Square, Ban, Unlock } from 'lucide-react';
+import {
+  createTierAction,
+  updateTierAction,
+  deleteTierAction,
+  createBenefitAction,
+  updateBenefitAction,
+  deleteBenefitAction,
+  createAddOnAction,
+  updateAddOnAction,
+  deleteAddOnAction,
+  assignAddOnAction,
+  removeAddOnAssignmentAction,
+  createBoothsAction,
+  deleteBoothAction,
+  releaseBoothAction,
+  blockBoothAction,
+  addSponsorAction,
+  setSponsorPaidAction,
+  removeSponsorAction,
+  setBenefitStatusAction,
+  TierInput,
+  BenefitInput,
+  AddOnInput,
+} from './actions';
+
+type TierFull = SponsorTier & {
+  benefitItems: SponsorBenefit[];
+  _count: { eventSponsors: number };
+};
+
+type AddOnFull = SponsorAddOn & {
+  purchases: (EventSponsorAddOn & { eventSponsor: EventSponsor & { sponsor: Sponsor } })[];
+};
+
+type BoothFull = BoothSpace & {
+  eventSponsor: (EventSponsor & { sponsor: Sponsor }) | null;
+};
+
+type EventSponsorFull = EventSponsor & {
+  sponsor: Sponsor;
+  tier: SponsorTier & { benefitItems: SponsorBenefit[] };
+  benefitStatuses: SponsorBenefitStatus[];
+  addOns: (EventSponsorAddOn & { addOn: SponsorAddOn })[];
+  booths: BoothSpace[];
+  virtualBooth: (VirtualBooth & { offers: VirtualBoothOffer[]; assets: VirtualBoothAsset[] }) | null;
+};
+
+interface Props {
+  eventId: string;
+  slug: string;
+  tiers: TierFull[];
+  addOns: AddOnFull[];
+  booths: BoothFull[];
+  eventSponsors: EventSponsorFull[];
+}
+
+const dollars = (cents: number) =>
+  (cents / 100).toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
+
+const emptyTierForm = {
+  name: '',
+  description: '',
+  kind: 'LEVEL' as 'LEVEL' | 'ORGANIZING',
+  price: '',
+  maxSponsors: '',
+  boothIncluded: false,
+  boothSizeOptions: '',
+  ticketsIncluded: '0',
+  emailMailings: '0',
+};
+
+const emptyBenefitForm = { name: '', description: '', quantity: '' };
+const emptyAddOnForm = { name: '', description: '', price: '', inventory: '1' };
+const emptyBoothForm = { sizeLabel: '10x10', prefix: '', startNumber: '101', count: '10', price: '' };
+const emptySponsorForm = { companyName: '', contactName: '', contactEmail: '', website: '', tierId: '' };
+
+export default function SponsorshipManager({ eventId, slug, tiers, addOns, booths, eventSponsors }: Props) {
+  const router = useRouter();
+  const [tab, setTab] = useState<'levels' | 'addons' | 'booths' | 'sponsors'>('levels');
+  const [error, setError] = useState<string | null>(null);
+  const [isPending, startTransition] = useTransition();
+
+  const run = (fn: () => Promise<{ success: boolean; error?: string }>) => {
+    setError(null);
+    startTransition(async () => {
+      const result = await fn();
+      if (!result.success) {
+        setError(result.error || 'Something went wrong');
+      } else {
+        router.refresh();
+      }
+    });
+  };
+
+  const tabs = [
+    { key: 'levels' as const, label: 'Levels & Benefits', icon: Award },
+    { key: 'addons' as const, label: 'Add-Ons', icon: Gift },
+    { key: 'booths' as const, label: 'Booths', icon: Store },
+    { key: 'sponsors' as const, label: 'Sponsors', icon: Building2 },
+  ];
+
+  return (
+    <div>
+      <div className="flex items-center justify-between mb-6">
+        <div>
+          <h1 className="text-2xl font-bold text-white">Sponsorship</h1>
+          <p className="text-sm text-gray-400 mt-1">
+            Build the prospectus: levels, benefits, add-on sponsorships, and booth inventory.{' '}
+            <a href={`/events/${slug}/sponsors/prospectus`} target="_blank" className="text-blue-400 hover:underline">
+              View public prospectus →
+            </a>
+          </p>
+        </div>
+      </div>
+
+      <div className="flex gap-2 mb-6">
+        {tabs.map((t) => {
+          const Icon = t.icon;
+          return (
+            <button
+              key={t.key}
+              onClick={() => setTab(t.key)}
+              className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
+                tab === t.key ? 'bg-blue-600 text-white' : 'bg-gray-800 text-gray-300 hover:bg-gray-700'
+              }`}
+            >
+              <Icon className="h-4 w-4" />
+              {t.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {error && (
+        <div className="mb-4 rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-300 flex items-center justify-between">
+          <span>{error}</span>
+          <button onClick={() => setError(null)}>
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+
+      {tab === 'levels' && <LevelsTab eventId={eventId} slug={slug} tiers={tiers} run={run} isPending={isPending} />}
+      {tab === 'addons' && <AddOnsTab eventId={eventId} slug={slug} addOns={addOns} run={run} isPending={isPending} />}
+      {tab === 'booths' && <BoothsTab eventId={eventId} slug={slug} booths={booths} run={run} isPending={isPending} />}
+      {tab === 'sponsors' && (
+        <SponsorsTab eventId={eventId} slug={slug} tiers={tiers} addOns={addOns} eventSponsors={eventSponsors} run={run} isPending={isPending} />
+      )}
+    </div>
+  );
+}
+
+// ─── Levels & benefits ─────────────────────────────────────
+
+function LevelsTab({
+  eventId,
+  slug,
+  tiers,
+  run,
+  isPending,
+}: {
+  eventId: string;
+  slug: string;
+  tiers: TierFull[];
+  run: (fn: () => Promise<{ success: boolean; error?: string }>) => void;
+  isPending: boolean;
+}) {
+  const [showForm, setShowForm] = useState(false);
+  const [editing, setEditing] = useState<TierFull | null>(null);
+  const [form, setForm] = useState(emptyTierForm);
+  const [benefitFormFor, setBenefitFormFor] = useState<string | null>(null);
+  const [editingBenefit, setEditingBenefit] = useState<SponsorBenefit | null>(null);
+  const [benefitForm, setBenefitForm] = useState(emptyBenefitForm);
+
+  const openCreate = () => {
+    setEditing(null);
+    setForm(emptyTierForm);
+    setShowForm(true);
+  };
+
+  const openEdit = (tier: TierFull) => {
+    setEditing(tier);
+    setForm({
+      name: tier.name,
+      description: tier.description || '',
+      kind: tier.kind,
+      price: (tier.price / 100).toString(),
+      maxSponsors: tier.maxSponsors?.toString() || '',
+      boothIncluded: tier.boothIncluded,
+      boothSizeOptions: tier.boothSizeOptions.join(', '),
+      ticketsIncluded: tier.ticketsIncluded.toString(),
+      emailMailings: tier.emailMailings.toString(),
+    });
+    setShowForm(true);
+  };
+
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const input: TierInput = {
+      name: form.name,
+      description: form.description || null,
+      kind: form.kind,
+      price: Math.round(parseFloat(form.price || '0') * 100),
+      maxSponsors: form.maxSponsors ? parseInt(form.maxSponsors, 10) : null,
+      boothIncluded: form.boothIncluded,
+      boothSizeOptions: form.boothSizeOptions
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean),
+      ticketsIncluded: parseInt(form.ticketsIncluded || '0', 10),
+      emailMailings: parseInt(form.emailMailings || '0', 10),
+      displayOrder: editing ? editing.displayOrder : tiers.length,
+    };
+    run(() => (editing ? updateTierAction(slug, editing.id, input) : createTierAction(slug, eventId, input)));
+    setShowForm(false);
+  };
+
+  const submitBenefit = (e: React.FormEvent, tierId: string) => {
+    e.preventDefault();
+    const input: BenefitInput = {
+      name: benefitForm.name,
+      description: benefitForm.description,
+      quantity: benefitForm.quantity ? parseInt(benefitForm.quantity, 10) : null,
+    };
+    run(() =>
+      editingBenefit
+        ? updateBenefitAction(slug, editingBenefit.id, input)
+        : createBenefitAction(slug, tierId, input)
+    );
+    setBenefitFormFor(null);
+    setEditingBenefit(null);
+    setBenefitForm(emptyBenefitForm);
+  };
+
+  const inputClass =
+    'w-full rounded-lg border border-gray-600 bg-gray-800 px-3 py-2 text-sm text-white placeholder-gray-500 focus:border-blue-500 focus:outline-none';
+
+  return (
+    <div className="space-y-4">
+      <div className="flex justify-end">
+        <button
+          onClick={openCreate}
+          className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-500"
+        >
+          <Plus className="h-4 w-4" /> Add level
+        </button>
+      </div>
+
+      {showForm && (
+        <form onSubmit={submit} className="rounded-xl border border-gray-700 bg-gray-800/60 p-5 space-y-4">
+          <h3 className="font-semibold text-white">{editing ? `Edit ${editing.name}` : 'New sponsorship level'}</h3>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div>
+              <label className="block text-xs text-gray-400 mb-1">Name *</label>
+              <input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className={inputClass} placeholder="Gold" />
+            </div>
+            <div>
+              <label className="block text-xs text-gray-400 mb-1">Price (USD)</label>
+              <input type="number" min="0" step="1000" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} className={inputClass} placeholder="50000" />
+            </div>
+            <div>
+              <label className="block text-xs text-gray-400 mb-1">Inventory (max sponsors)</label>
+              <input type="number" min="1" value={form.maxSponsors} onChange={(e) => setForm({ ...form, maxSponsors: e.target.value })} className={inputClass} placeholder="3" />
+            </div>
+          </div>
+          <div>
+            <label className="block text-xs text-gray-400 mb-1">Description</label>
+            <textarea value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} className={inputClass} rows={2} placeholder="What this level is for and who should buy it" />
+          </div>
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
+            <div>
+              <label className="block text-xs text-gray-400 mb-1">Type</label>
+              <select value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value as 'LEVEL' | 'ORGANIZING' })} className={inputClass}>
+                <option value="LEVEL">Paid level</option>
+                <option value="ORGANIZING">Organizing sponsor</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs text-gray-400 mb-1">Email mailings (80k+ list)</label>
+              <input type="number" min="0" value={form.emailMailings} onChange={(e) => setForm({ ...form, emailMailings: e.target.value })} className={inputClass} />
+            </div>
+            <div>
+              <label className="block text-xs text-gray-400 mb-1">Tickets included</label>
+              <input type="number" min="0" value={form.ticketsIncluded} onChange={(e) => setForm({ ...form, ticketsIncluded: e.target.value })} className={inputClass} />
+            </div>
+            <div>
+              <label className="block text-xs text-gray-400 mb-1">Booth sizes (comma-sep)</label>
+              <input value={form.boothSizeOptions} onChange={(e) => setForm({ ...form, boothSizeOptions: e.target.value })} className={inputClass} placeholder="10x10, 10x12" />
+            </div>
+            <div className="flex items-end pb-2">
+              <label className="flex items-center gap-2 text-sm text-gray-300">
+                <input type="checkbox" checked={form.boothIncluded} onChange={(e) => setForm({ ...form, boothIncluded: e.target.checked })} />
+                Physical booth included
+              </label>
+            </div>
+          </div>
+          <div className="flex gap-2">
+            <button type="submit" disabled={isPending} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-500 disabled:opacity-50">
+              {editing ? 'Save level' : 'Create level'}
+            </button>
+            <button type="button" onClick={() => setShowForm(false)} className="rounded-lg bg-gray-700 px-4 py-2 text-sm text-gray-300 hover:bg-gray-600">
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
+
+      {tiers.length === 0 && !showForm && (
+        <div className="rounded-xl border border-dashed border-gray-700 p-10 text-center text-gray-400">
+          No sponsorship levels yet. Add Presenting, Gold, Silver — or run the prospectus seed script.
+        </div>
+      )}
+
+      {tiers.map((tier) => (
+        <div key={tier.id} className="rounded-xl border border-gray-700 bg-gray-800/60 p-5">
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <div className="flex items-center gap-3">
+                <h3 className="text-lg font-semibold text-white">{tier.name}</h3>
+                {tier.kind === 'ORGANIZING' ? (
+                  <span className="rounded-full bg-purple-500/20 px-2 py-0.5 text-xs text-purple-300">Organizing</span>
+                ) : (
+                  <span className="text-blue-400 font-semibold">{dollars(tier.price)}</span>
+                )}
+                <span className="text-xs text-gray-400">
+                  {tier._count.eventSponsors}
+                  {tier.maxSponsors != null ? ` / ${tier.maxSponsors}` : ''} sold
+                  {tier.maxSponsors != null && tier._count.eventSponsors >= tier.maxSponsors && (
+                    <span className="ml-1 text-orange-400 font-medium">SOLD OUT</span>
+                  )}
+                </span>
+              </div>
+              {tier.description && <p className="mt-1 text-sm text-gray-400">{tier.description}</p>}
+              <div className="mt-1 flex flex-wrap gap-3 text-xs text-gray-500">
+                {tier.emailMailings > 0 && <span>{tier.emailMailings} email mailing{tier.emailMailings > 1 ? 's' : ''}</span>}
+                {tier.ticketsIncluded > 0 && <span>{tier.ticketsIncluded} tickets</span>}
+                {tier.boothIncluded && <span>Booth: {tier.boothSizeOptions.join(' / ') || 'any size'}</span>}
+              </div>
+            </div>
+            <div className="flex gap-2 shrink-0">
+              <button onClick={() => openEdit(tier)} className="rounded p-2 text-gray-400 hover:bg-gray-700 hover:text-white" title="Edit level">
+                <Edit2 className="h-4 w-4" />
+              </button>
+              <button onClick={() => run(() => deleteTierAction(slug, tier.id))} className="rounded p-2 text-gray-400 hover:bg-gray-700 hover:text-red-400" title="Delete level">
+                <Trash2 className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+
+          <div className="mt-4 border-t border-gray-700 pt-3">
+            <div className="flex items-center justify-between mb-2">
+              <h4 className="text-sm font-medium text-gray-300">Benefits</h4>
+              <button
+                onClick={() => {
+                  setBenefitFormFor(tier.id);
+                  setEditingBenefit(null);
+                  setBenefitForm(emptyBenefitForm);
+                }}
+                className="flex items-center gap-1 text-xs text-blue-400 hover:text-blue-300"
+              >
+                <Plus className="h-3 w-3" /> Add benefit
+              </button>
+            </div>
+
+            {tier.benefitItems.length === 0 && <p className="text-xs text-gray-500">No benefits listed yet.</p>}
+
+            <ul className="space-y-1">
+              {tier.benefitItems.map((b) => (
+                <li key={b.id} className="flex items-start justify-between gap-2 rounded-lg px-3 py-2 hover:bg-gray-700/40 group">
+                  <div>
+                    <span className="text-sm text-white">
+                      {b.name}
+                      {b.quantity ? <span className="text-gray-400"> × {b.quantity}</span> : null}
+                    </span>
+                    <p className="text-xs text-gray-400">{b.description}</p>
+                  </div>
+                  <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
+                    <button
+                      onClick={() => {
+                        setBenefitFormFor(tier.id);
+                        setEditingBenefit(b);
+                        setBenefitForm({ name: b.name, description: b.description, quantity: b.quantity?.toString() || '' });
+                      }}
+                      className="rounded p-1 text-gray-400 hover:text-white"
+                    >
+                      <Edit2 className="h-3 w-3" />
+                    </button>
+                    <button onClick={() => run(() => deleteBenefitAction(slug, b.id))} className="rounded p-1 text-gray-400 hover:text-red-400">
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+
+            {benefitFormFor === tier.id && (
+              <form onSubmit={(e) => submitBenefit(e, tier.id)} className="mt-3 rounded-lg border border-gray-700 bg-gray-900/60 p-3 space-y-2">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+                  <input required value={benefitForm.name} onChange={(e) => setBenefitForm({ ...benefitForm, name: e.target.value })} className={inputClass} placeholder="Benefit name (e.g. Email mailing)" />
+                  <input type="number" min="1" value={benefitForm.quantity} onChange={(e) => setBenefitForm({ ...benefitForm, quantity: e.target.value })} className={inputClass} placeholder="Qty (optional)" />
+                  <div className="flex gap-2">
+                    <button type="submit" disabled={isPending} className="rounded-lg bg-blue-600 px-3 py-2 text-sm text-white hover:bg-blue-500 disabled:opacity-50">
+                      {editingBenefit ? 'Save' : 'Add'}
+                    </button>
+                    <button type="button" onClick={() => setBenefitFormFor(null)} className="rounded-lg bg-gray-700 px-3 py-2 text-sm text-gray-300">
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+                <textarea
+                  required
+                  value={benefitForm.description}
+                  onChange={(e) => setBenefitForm({ ...benefitForm, description: e.target.value })}
+                  className={inputClass}
+                  rows={2}
+                  placeholder="Description shown on the prospectus and in the sponsor's checklist"
+                />
+              </form>
+            )}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// ─── Add-ons ───────────────────────────────────────────────
+
+function AddOnsTab({
+  eventId,
+  slug,
+  addOns,
+  run,
+  isPending,
+}: {
+  eventId: string;
+  slug: string;
+  addOns: AddOnFull[];
+  run: (fn: () => Promise<{ success: boolean; error?: string }>) => void;
+  isPending: boolean;
+}) {
+  const [showForm, setShowForm] = useState(false);
+  const [editing, setEditing] = useState<SponsorAddOn | null>(null);
+  const [form, setForm] = useState(emptyAddOnForm);
+
+  const inputClass =
+    'w-full rounded-lg border border-gray-600 bg-gray-800 px-3 py-2 text-sm text-white placeholder-gray-500 focus:border-blue-500 focus:outline-none';
+
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const input: AddOnInput = {
+      name: form.name,
+      description: form.description || null,
+      price: Math.round(parseFloat(form.price || '0') * 100),
+      inventory: parseInt(form.inventory || '1', 10),
+    };
+    run(() => (editing ? updateAddOnAction(slug, editing.id, input) : createAddOnAction(slug, eventId, input)));
+    setShowForm(false);
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="flex justify-between items-center">
+        <p className="text-sm text-gray-400">
+          One-off sponsorships layered on top of a level — receptions, badges, t-shirts, lunches. Inventory-limited.
+        </p>
+        <button
+          onClick={() => {
+            setEditing(null);
+            setForm(emptyAddOnForm);
+            setShowForm(true);
+          }}
+          className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-500 shrink-0"
+        >
+          <Plus className="h-4 w-4" /> Add add-on
+        </button>
+      </div>
+
+      {showForm && (
+        <form onSubmit={submit} className="rounded-xl border border-gray-700 bg-gray-800/60 p-5 space-y-3">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className={inputClass} placeholder="Day 1 Reception Sponsor" />
+            <input type="number" min="0" step="500" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} className={inputClass} placeholder="Price (USD)" />
+            <input type="number" min="1" value={form.inventory} onChange={(e) => setForm({ ...form, inventory: e.target.value })} className={inputClass} placeholder="Inventory (usually 1)" />
+          </div>
+          <textarea value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} className={inputClass} rows={2} placeholder="What the sponsor gets" />
+          <div className="flex gap-2">
+            <button type="submit" disabled={isPending} className="rounded-lg bg-blue-600 px-4 py-2 text-sm text-white hover:bg-blue-500 disabled:opacity-50">
+              {editing ? 'Save' : 'Create'}
+            </button>
+            <button type="button" onClick={() => setShowForm(false)} className="rounded-lg bg-gray-700 px-4 py-2 text-sm text-gray-300">
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {addOns.map((a) => {
+          const taken = a.purchases.length;
+          const soldOut = taken >= a.inventory;
+          return (
+            <div key={a.id} className="rounded-xl border border-gray-700 bg-gray-800/60 p-4">
+              <div className="flex items-start justify-between">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h3 className="font-semibold text-white">{a.name}</h3>
+                    <span className="text-blue-400 text-sm font-medium">{dollars(a.price)}</span>
+                  </div>
+                  {a.description && <p className="text-xs text-gray-400 mt-1">{a.description}</p>}
+                  <p className="mt-2 text-xs text-gray-500">
+                    {taken} / {a.inventory} claimed{' '}
+                    {soldOut && <span className="text-orange-400 font-medium">SOLD OUT</span>}
+                  </p>
+                  {a.purchases.length > 0 && (
+                    <p className="text-xs text-gray-400 mt-1">
+                      {a.purchases.map((p) => p.eventSponsor.sponsor.companyName).join(', ')}
+                    </p>
+                  )}
+                </div>
+                <div className="flex gap-1 shrink-0">
+                  <button
+                    onClick={() => {
+                      setEditing(a);
+                      setForm({
+                        name: a.name,
+                        description: a.description || '',
+                        price: (a.price / 100).toString(),
+                        inventory: a.inventory.toString(),
+                      });
+                      setShowForm(true);
+                    }}
+                    className="rounded p-2 text-gray-400 hover:bg-gray-700 hover:text-white"
+                  >
+                    <Edit2 className="h-4 w-4" />
+                  </button>
+                  <button onClick={() => run(() => deleteAddOnAction(slug, a.id))} className="rounded p-2 text-gray-400 hover:bg-gray-700 hover:text-red-400">
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      {addOns.length === 0 && !showForm && (
+        <div className="rounded-xl border border-dashed border-gray-700 p-10 text-center text-gray-400">
+          No add-ons yet. Typical set: Day 1 & Day 2 reception, badge, t-shirt, Tuesday lunch.
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ─── Booths ────────────────────────────────────────────────
+
+function BoothsTab({
+  eventId,
+  slug,
+  booths,
+  run,
+  isPending,
+}: {
+  eventId: string;
+  slug: string;
+  booths: BoothFull[];
+  run: (fn: () => Promise<{ success: boolean; error?: string }>) => void;
+  isPending: boolean;
+}) {
+  const [form, setForm] = useState(emptyBoothForm);
+  const [showForm, setShowForm] = useState(false);
+
+  const inputClass =
+    'w-full rounded-lg border border-gray-600 bg-gray-800 px-3 py-2 text-sm text-white placeholder-gray-500 focus:border-blue-500 focus:outline-none';
+
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    run(() =>
+      createBoothsAction(slug, eventId, {
+        sizeLabel: form.sizeLabel,
+        prefix: form.prefix,
+        startNumber: parseInt(form.startNumber, 10),
+        count: parseInt(form.count, 10),
+        price: form.price ? Math.round(parseFloat(form.price) * 100) : null,
+      })
+    );
+    setShowForm(false);
+  };
+
+  const now = new Date();
+  const statusFor = (b: BoothFull) => {
+    if (b.status === 'HELD' && b.heldUntil && new Date(b.heldUntil) < now) return 'AVAILABLE';
+    return b.status;
+  };
+
+  const sizes = [...new Set(booths.map((b) => b.sizeLabel))];
+
+  const statusStyles: Record<string, string> = {
+    AVAILABLE: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300',
+    HELD: 'border-yellow-500/40 bg-yellow-500/10 text-yellow-300',
+    ASSIGNED: 'border-blue-500/40 bg-blue-500/10 text-blue-300',
+    BLOCKED: 'border-gray-600 bg-gray-800 text-gray-500',
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="flex justify-between items-center">
+        <p className="text-sm text-gray-400">
+          Booth inventory sets the limit on physical booths. Sponsors pick from what&apos;s available in their portal (30-minute hold, then confirm).
+        </p>
+        <button onClick={() => setShowForm(true)} className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-500 shrink-0">
+          <Plus className="h-4 w-4" /> Add booths
+        </button>
+      </div>
+
+      {showForm && (
+        <form onSubmit={submit} className="rounded-xl border border-gray-700 bg-gray-800/60 p-5 space-y-3">
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+            <div>
+              <label className="block text-xs text-gray-400 mb-1">Size</label>
+              <select value={form.sizeLabel} onChange={(e) => setForm({ ...form, sizeLabel: e.target.value })} className={inputClass}>
+                <option value="10x10">10×10</option>
+                <option value="10x12">10×12</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs text-gray-400 mb-1">Number prefix</label>
+              <input value={form.prefix} onChange={(e) => setForm({ ...form, prefix: e.target.value })} className={inputClass} placeholder="(optional)" />
+            </div>
+            <div>
+              <label className="block text-xs text-gray-400 mb-1">Start #</label>
+              <input type="number" min="1" required value={form.startNumber} onChange={(e) => setForm({ ...form, startNumber: e.target.value })} className={inputClass} />
+            </div>
+            <div>
+              <label className="block text-xs text-gray-400 mb-1">How many</label>
+              <input type="number" min="1" required value={form.count} onChange={(e) => setForm({ ...form, count: e.target.value })} className={inputClass} />
+            </div>
+            <div>
+              <label className="block text-xs text-gray-400 mb-1">Upcharge (USD, optional)</label>
+              <input type="number" min="0" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} className={inputClass} />
+            </div>
+          </div>
+          <div className="flex gap-2">
+            <button type="submit" disabled={isPending} className="rounded-lg bg-blue-600 px-4 py-2 text-sm text-white hover:bg-blue-500 disabled:opacity-50">
+              Create booths
+            </button>
+            <button type="button" onClick={() => setShowForm(false)} className="rounded-lg bg-gray-700 px-4 py-2 text-sm text-gray-300">
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
+
+      {sizes.map((size) => {
+        const group = booths.filter((b) => b.sizeLabel === size);
+        const available = group.filter((b) => statusFor(b) === 'AVAILABLE').length;
+        return (
+          <div key={size} className="rounded-xl border border-gray-700 bg-gray-800/60 p-4">
+            <h3 className="font-semibold text-white mb-3">
+              {size} booths <span className="text-sm font-normal text-gray-400">— {available} of {group.length} available</span>
+            </h3>
+            <div className="grid grid-cols-4 sm:grid-cols-6 md:grid-cols-8 lg:grid-cols-10 gap-2">
+              {group.map((b) => {
+                const st = statusFor(b);
+                return (
+                  <div key={b.id} className={`relative rounded-lg border px-2 py-2 text-center text-xs group ${statusStyles[st]}`} title={b.eventSponsor ? `${b.boothNumber}: ${b.eventSponsor.sponsor.companyName}` : `${b.boothNumber}: ${st.toLowerCase()}`}>
+                    <div className="font-semibold">{b.boothNumber}</div>
+                    <div className="truncate text-[10px] opacity-80">
+                      {b.eventSponsor ? b.eventSponsor.sponsor.companyName : st === 'BLOCKED' ? 'blocked' : st.toLowerCase()}
+                    </div>
+                    <div className="absolute inset-0 hidden group-hover:flex items-center justify-center gap-1 rounded-lg bg-gray-900/90">
+                      {st === 'ASSIGNED' || st === 'HELD' ? (
+                        <button onClick={() => run(() => releaseBoothAction(slug, b.id))} title="Release" className="p-1 text-yellow-300 hover:text-yellow-200">
+                          <Unlock className="h-3.5 w-3.5" />
+                        </button>
+                      ) : (
+                        <>
+                          <button onClick={() => run(() => blockBoothAction(slug, b.id, st !== 'BLOCKED'))} title={st === 'BLOCKED' ? 'Unblock' : 'Block'} className="p-1 text-gray-300 hover:text-white">
+                            <Ban className="h-3.5 w-3.5" />
+                          </button>
+                          <button onClick={() => run(() => deleteBoothAction(slug, b.id))} title="Delete" className="p-1 text-gray-300 hover:text-red-400">
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })}
+
+      {booths.length === 0 && !showForm && (
+        <div className="rounded-xl border border-dashed border-gray-700 p-10 text-center text-gray-400">
+          No booth inventory yet. Add a block of 10×10s and 10×12s to set your limits.
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ─── Sponsors & checklists ─────────────────────────────────
+
+function SponsorsTab({
+  eventId,
+  slug,
+  tiers,
+  addOns,
+  eventSponsors,
+  run,
+  isPending,
+}: {
+  eventId: string;
+  slug: string;
+  tiers: TierFull[];
+  addOns: AddOnFull[];
+  eventSponsors: EventSponsorFull[];
+  run: (fn: () => Promise<{ success: boolean; error?: string }>) => void;
+  isPending: boolean;
+}) {
+  const [showForm, setShowForm] = useState(false);
+  const [form, setForm] = useState(emptySponsorForm);
+  const [expanded, setExpanded] = useState<string | null>(null);
+
+  const inputClass =
+    'w-full rounded-lg border border-gray-600 bg-gray-800 px-3 py-2 text-sm text-white placeholder-gray-500 focus:border-blue-500 focus:outline-none';
+
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    run(() =>
+      addSponsorAction(slug, eventId, {
+        companyName: form.companyName,
+        contactName: form.contactName,
+        contactEmail: form.contactEmail,
+        website: form.website || null,
+        tierId: form.tierId,
+      })
+    );
+    setShowForm(false);
+    setForm(emptySponsorForm);
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="flex justify-between items-center">
+        <p className="text-sm text-gray-400">
+          Sponsors see their benefits and checklist in the sponsor portal. The contact email is what links their login.
+        </p>
+        <button onClick={() => setShowForm(true)} className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-500 shrink-0">
+          <Plus className="h-4 w-4" /> Add sponsor
+        </button>
+      </div>
+
+      {showForm && (
+        <form onSubmit={submit} className="rounded-xl border border-gray-700 bg-gray-800/60 p-5 space-y-3">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <input required value={form.companyName} onChange={(e) => setForm({ ...form, companyName: e.target.value })} className={inputClass} placeholder="Company name *" />
+            <select required value={form.tierId} onChange={(e) => setForm({ ...form, tierId: e.target.value })} className={inputClass}>
+              <option value="">Select level *</option>
+              {tiers.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                  {t.maxSponsors != null && t._count.eventSponsors >= t.maxSponsors ? ' (sold out)' : ''}
+                </option>
+              ))}
+            </select>
+            <input required value={form.contactName} onChange={(e) => setForm({ ...form, contactName: e.target.value })} className={inputClass} placeholder="Contact name *" />
+            <input required type="email" value={form.contactEmail} onChange={(e) => setForm({ ...form, contactEmail: e.target.value })} className={inputClass} placeholder="Contact email *" />
+            <input value={form.website} onChange={(e) => setForm({ ...form, website: e.target.value })} className={inputClass} placeholder="Website (https://…)" />
+          </div>
+          <div className="flex gap-2">
+            <button type="submit" disabled={isPending} className="rounded-lg bg-blue-600 px-4 py-2 text-sm text-white hover:bg-blue-500 disabled:opacity-50">
+              Add sponsor
+            </button>
+            <button type="button" onClick={() => setShowForm(false)} className="rounded-lg bg-gray-700 px-4 py-2 text-sm text-gray-300">
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
+
+      {eventSponsors.map((es) => {
+        const statusByBenefit = new Map(es.benefitStatuses.map((s) => [s.benefitId, s]));
+        const done = es.tier.benefitItems.filter((b) => statusByBenefit.get(b.id)?.completed).length;
+        const total = es.tier.benefitItems.length;
+        const availableAddOns = addOns.filter(
+          (a) => a.isActive && !es.addOns.some((p) => p.addOnId === a.id) && a.purchases.length < a.inventory
+        );
+        return (
+          <div key={es.id} className="rounded-xl border border-gray-700 bg-gray-800/60 p-4">
+            <div className="flex items-start justify-between gap-4">
+              <button className="text-left flex-1" onClick={() => setExpanded(expanded === es.id ? null : es.id)}>
+                <div className="flex items-center gap-3 flex-wrap">
+                  <h3 className="font-semibold text-white">{es.sponsor.companyName}</h3>
+                  <span className="rounded-full bg-blue-500/20 px-2 py-0.5 text-xs text-blue-300">{es.tier.name}</span>
+                  {es.paid ? (
+                    <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-xs text-emerald-300">Paid</span>
+                  ) : (
+                    <span className="rounded-full bg-orange-500/20 px-2 py-0.5 text-xs text-orange-300">Unpaid</span>
+                  )}
+                  {es.boothNumber && <span className="text-xs text-gray-400">Booth {es.boothNumber}</span>}
+                  {total > 0 && (
+                    <span className="text-xs text-gray-400">
+                      Benefits used: {done}/{total}
+                    </span>
+                  )}
+                  {es.addOns.length > 0 && (
+                    <span className="text-xs text-gray-400">Add-ons: {es.addOns.map((p) => p.addOn.name).join(', ')}</span>
+                  )}
+                </div>
+                <p className="text-xs text-gray-500 mt-1">
+                  {es.sponsor.contactName} · {es.sponsor.contactEmail}
+                </p>
+              </button>
+              <div className="flex gap-1 shrink-0">
+                <button
+                  onClick={() => run(() => setSponsorPaidAction(slug, es.id, !es.paid))}
+                  className="rounded p-2 text-gray-400 hover:bg-gray-700 hover:text-emerald-400"
+                  title={es.paid ? 'Mark unpaid' : 'Mark paid'}
+                >
+                  <Check className="h-4 w-4" />
+                </button>
+                <button onClick={() => run(() => removeSponsorAction(slug, es.id))} className="rounded p-2 text-gray-400 hover:bg-gray-700 hover:text-red-400" title="Remove sponsor">
+                  <Trash2 className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+
+            {expanded === es.id && (
+              <div className="mt-4 border-t border-gray-700 pt-4 grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <div>
+                  <h4 className="text-sm font-medium text-gray-300 mb-2">Benefit checklist</h4>
+                  {es.tier.benefitItems.length === 0 && <p className="text-xs text-gray-500">This level has no benefits defined.</p>}
+                  <ul className="space-y-1">
+                    {es.tier.benefitItems.map((b) => {
+                      const st = statusByBenefit.get(b.id);
+                      const completed = !!st?.completed;
+                      return (
+                        <li key={b.id}>
+                          <button
+                            disabled={isPending}
+                            onClick={() => run(() => setBenefitStatusAction(slug, es.id, b.id, !completed))}
+                            className="flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-gray-700/40"
+                          >
+                            {completed ? (
+                              <CheckSquare className="h-4 w-4 mt-0.5 text-emerald-400 shrink-0" />
+                            ) : (
+                              <Square className="h-4 w-4 mt-0.5 text-gray-500 shrink-0" />
+                            )}
+                            <span>
+                              <span className={`text-sm ${completed ? 'text-gray-400 line-through' : 'text-white'}`}>
+                                {b.name}
+                                {b.quantity ? ` × ${b.quantity}` : ''}
+                              </span>
+                              <span className="block text-xs text-gray-500">{b.description}</span>
+                            </span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+                <div className="space-y-4">
+                  <div>
+                    <h4 className="text-sm font-medium text-gray-300 mb-2">Add-ons</h4>
+                    {es.addOns.length > 0 && (
+                      <ul className="space-y-1 mb-2">
+                        {es.addOns.map((p) => (
+                          <li key={p.id} className="flex items-center justify-between rounded-lg bg-gray-900/50 px-3 py-1.5">
+                            <span className="text-sm text-white">
+                              {p.addOn.name} <span className="text-gray-500 text-xs">{dollars(p.addOn.price)}</span>
+                            </span>
+                            <button onClick={() => run(() => removeAddOnAssignmentAction(slug, es.id, p.addOnId))} className="text-gray-500 hover:text-red-400">
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    {availableAddOns.length > 0 ? (
+                      <select
+                        className={inputClass}
+                        value=""
+                        onChange={(e) => {
+                          if (e.target.value) run(() => assignAddOnAction(slug, es.id, e.target.value));
+                        }}
+                      >
+                        <option value="">+ Assign an add-on…</option>
+                        {availableAddOns.map((a) => (
+                          <option key={a.id} value={a.id}>
+                            {a.name} — {dollars(a.price)}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      es.addOns.length === 0 && <p className="text-xs text-gray-500">No add-ons available.</p>
+                    )}
+                  </div>
+                  <div>
+                    <h4 className="text-sm font-medium text-gray-300 mb-1">Virtual booth</h4>
+                    <p className="text-xs text-gray-500">
+                      {es.virtualBooth
+                        ? `${es.virtualBooth.assets.length} asset(s), ${es.virtualBooth.offers.length}/3 offers${es.virtualBooth.isPublished ? '' : ' — unpublished'}`
+                        : 'Not set up yet — the sponsor builds this in their portal.'}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })}
+
+      {eventSponsors.length === 0 && !showForm && (
+        <div className="rounded-xl border border-dashed border-gray-700 p-10 text-center text-gray-400">No sponsors yet.</div>
+      )}
+    </div>
+  );
+}
