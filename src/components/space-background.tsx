@@ -3,8 +3,6 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
-'use client';
-
 /*
  * SpaceBackground: Animated space-themed background layer, ported from
  * allthingsai.org's component of the same name (mrhinkle/allthingsai-org)
@@ -15,11 +13,11 @@
  * - Larger "accent" stars with prominent glow halos
  * - Occasional shooting stars with brand-colored trails
  * - Faint constellation connection lines for a tech/network feel
- * - Pure CSS animations, deterministic seeded placement (no layout shift
- *   on hydration), respects prefers-reduced-motion
+ * - Pure CSS animations, deterministic seeded placement, respects
+ *   prefers-reduced-motion
+ * - Server-rendered because the layer has no interaction; this keeps the
+ *   decorative star field out of the client hydration path
  */
-
-import { useMemo } from 'react';
 
 const CSS_NUMBER_PRECISION = 5;
 
@@ -65,6 +63,95 @@ interface SpaceBackgroundProps {
   className?: string;
 }
 
+function buildStars(starCount: number, seed: number): Star[] {
+  return Array.from({ length: starCount }, (_, i) => {
+    const rand = seededRandom(seed + i * 11 + 2);
+
+    let tier: Star['tier'];
+    let size: number;
+    if (rand > 0.95) {
+      tier = 'accent';
+      size = 3 + seededRandom(seed + i * 23 + 8) * 2;
+    } else if (rand > 0.83) {
+      tier = 'large';
+      size = 2 + seededRandom(seed + i * 23 + 8) * 1.5;
+    } else if (rand > 0.58) {
+      tier = 'medium';
+      size = 1.2 + seededRandom(seed + i * 23 + 8) * 1;
+    } else {
+      tier = 'small';
+      size = 0.8 + seededRandom(seed + i * 23 + 8) * 0.6;
+    }
+
+    let color: string;
+    if (i % 7 === 0) {
+      color = '#66AAFF';
+    } else if (i % 19 === 0) {
+      color = '#F5922A';
+    } else if (i % 4 === 0) {
+      color = '#C8DFFF';
+    } else {
+      color = '#FFFFFF';
+    }
+
+    let opacity: number;
+    switch (tier) {
+      case 'accent':
+        opacity = 0.8 + seededRandom(seed + i * 13 + 3) * 0.2;
+        break;
+      case 'large':
+        opacity = 0.6 + seededRandom(seed + i * 13 + 3) * 0.3;
+        break;
+      case 'medium':
+        opacity = 0.4 + seededRandom(seed + i * 13 + 3) * 0.4;
+        break;
+      default:
+        opacity = 0.3 + seededRandom(seed + i * 13 + 3) * 0.5;
+    }
+
+    return {
+      id: i,
+      x: seededRandom(seed + i * 3) * 100,
+      y: seededRandom(seed + i * 7 + 1) * 100,
+      size,
+      opacity,
+      delay: seededRandom(seed + i * 17 + 4) * 6,
+      duration: 2 + seededRandom(seed + i * 19 + 5) * 4,
+      tier,
+      color,
+    };
+  });
+}
+
+function buildConstellationLines(stars: Star[], showConstellations: boolean): ConstellationLine[] {
+  if (!showConstellations) return [];
+
+  const lines: ConstellationLine[] = [];
+  const maxDist = 15;
+  let lineId = 0;
+  const constellationStars = stars.filter((_, i) => i % 4 === 0);
+
+  for (let i = 0; i < constellationStars.length; i++) {
+    for (let j = i + 1; j < constellationStars.length; j++) {
+      const dx = constellationStars[i].x - constellationStars[j].x;
+      const dy = constellationStars[i].y - constellationStars[j].y;
+      const dist = Math.sqrt(dx * dx + dy * dy);
+      if (dist < maxDist && lines.length < 30) {
+        lines.push({
+          id: lineId++,
+          x1: constellationStars[i].x,
+          y1: constellationStars[i].y,
+          x2: constellationStars[j].x,
+          y2: constellationStars[j].y,
+          opacity: 0.06 + (1 - dist / maxDist) * 0.14,
+        });
+      }
+    }
+  }
+
+  return lines;
+}
+
 export function SpaceBackground({
   starCount = 120,
   shootingStarCount = 3,
@@ -72,92 +159,8 @@ export function SpaceBackground({
   seed = 42,
   className = '',
 }: SpaceBackgroundProps) {
-  const stars: Star[] = useMemo(() => {
-    return Array.from({ length: starCount }, (_, i) => {
-      const rand = seededRandom(seed + i * 11 + 2);
-
-      let tier: Star['tier'];
-      let size: number;
-      if (rand > 0.95) {
-        tier = 'accent';
-        size = 3 + seededRandom(seed + i * 23 + 8) * 2;
-      } else if (rand > 0.83) {
-        tier = 'large';
-        size = 2 + seededRandom(seed + i * 23 + 8) * 1.5;
-      } else if (rand > 0.58) {
-        tier = 'medium';
-        size = 1.2 + seededRandom(seed + i * 23 + 8) * 1;
-      } else {
-        tier = 'small';
-        size = 0.8 + seededRandom(seed + i * 23 + 8) * 0.6;
-      }
-
-      let color: string;
-      if (i % 7 === 0) {
-        color = '#66AAFF'; // brand blue accent
-      } else if (i % 19 === 0) {
-        color = '#F5922A'; // brand orange accent
-      } else if (i % 4 === 0) {
-        color = '#C8DFFF';
-      } else {
-        color = '#FFFFFF';
-      }
-
-      let opacity: number;
-      switch (tier) {
-        case 'accent':
-          opacity = 0.8 + seededRandom(seed + i * 13 + 3) * 0.2;
-          break;
-        case 'large':
-          opacity = 0.6 + seededRandom(seed + i * 13 + 3) * 0.3;
-          break;
-        case 'medium':
-          opacity = 0.4 + seededRandom(seed + i * 13 + 3) * 0.4;
-          break;
-        default:
-          opacity = 0.3 + seededRandom(seed + i * 13 + 3) * 0.5;
-      }
-
-      return {
-        id: i,
-        x: seededRandom(seed + i * 3) * 100,
-        y: seededRandom(seed + i * 7 + 1) * 100,
-        size,
-        opacity,
-        delay: seededRandom(seed + i * 17 + 4) * 6,
-        duration: 2 + seededRandom(seed + i * 19 + 5) * 4,
-        tier,
-        color,
-      };
-    });
-  }, [starCount, seed]);
-
-  const constellationLines: ConstellationLine[] = useMemo(() => {
-    if (!showConstellations) return [];
-    const lines: ConstellationLine[] = [];
-    const maxDist = 15;
-    let lineId = 0;
-    const constellationStars = stars.filter((_, i) => i % 4 === 0);
-
-    for (let i = 0; i < constellationStars.length; i++) {
-      for (let j = i + 1; j < constellationStars.length; j++) {
-        const dx = constellationStars[i].x - constellationStars[j].x;
-        const dy = constellationStars[i].y - constellationStars[j].y;
-        const dist = Math.sqrt(dx * dx + dy * dy);
-        if (dist < maxDist && lines.length < 30) {
-          lines.push({
-            id: lineId++,
-            x1: constellationStars[i].x,
-            y1: constellationStars[i].y,
-            x2: constellationStars[j].x,
-            y2: constellationStars[j].y,
-            opacity: 0.06 + (1 - dist / maxDist) * 0.14,
-          });
-        }
-      }
-    }
-    return lines;
-  }, [stars, showConstellations]);
+  const stars = buildStars(starCount, seed);
+  const constellationLines = buildConstellationLines(stars, showConstellations);
 
   const getGlowColor = (color: string, tier: Star['tier']) => {
     const intensity = tier === 'accent' ? 0.5 : 0.35;

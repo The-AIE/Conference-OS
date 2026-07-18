@@ -4,7 +4,7 @@
  * via any medium, is strictly prohibited.
  */
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import { Geist, Geist_Mono, JetBrains_Mono, Montserrat } from "next/font/google";
 import { ClerkProviderWrapper } from "@/components/clerk-provider-wrapper";
 import { StickyCountdownBar } from "@/components/sticky-countdown-bar";
 import "./globals.css";
@@ -12,11 +12,25 @@ import "./globals.css";
 const geistSans = Geist({
   variable: "--font-geist-sans",
   subsets: ["latin"],
+  preload: false,
 });
 
 const geistMono = Geist_Mono({
   variable: "--font-geist-mono",
   subsets: ["latin"],
+  preload: false,
+});
+
+const ataSans = Montserrat({
+  variable: "--font-ata-sans",
+  subsets: ["latin"],
+  preload: false,
+});
+
+const ataMono = JetBrains_Mono({
+  variable: "--font-ata-mono",
+  subsets: ["latin"],
+  preload: false,
 });
 
 const isStaging = process.env.NEXT_PUBLIC_APP_ENV === "staging";
@@ -37,7 +51,7 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
+      className={`${geistSans.variable} ${geistMono.variable} ${ataSans.variable} ${ataMono.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col">
         {isStaging && (

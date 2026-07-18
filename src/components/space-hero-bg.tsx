@@ -30,17 +30,34 @@ export function SpaceHeroBg({
 }: SpaceHeroBgProps) {
   return (
     <>
+      <link
+        rel="preload"
+        as="image"
+        href="/hero-space-bg-mobile.webp"
+        type="image/webp"
+        media="(max-width: 768px)"
+        fetchPriority="high"
+      />
+      <link
+        rel="preload"
+        as="image"
+        href="/hero-space-bg.webp"
+        type="image/webp"
+        media="(min-width: 769px)"
+        fetchPriority="high"
+      />
       {/* Space background image */}
       <picture className="absolute inset-0 w-full h-full">
         <source type="image/webp" media="(max-width: 768px)" srcSet="/hero-space-bg-mobile.webp" />
         <source type="image/webp" srcSet="/hero-space-bg.webp" />
-        {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
           src="/hero-space-bg-opt.webp"
           alt=""
           aria-hidden="true"
+          width={1920}
+          height={1072}
           fetchPriority="high"
-          decoding="async"
+          decoding="sync"
           className="absolute inset-0 w-full h-full object-cover"
           style={{ opacity: imageOpacity }}
         />

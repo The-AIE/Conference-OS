@@ -26,7 +26,6 @@ export const revalidate = 60;
 
 import { prisma } from '@/lib/db';
 import Link from 'next/link';
-import nextDynamic from 'next/dynamic';
 import { format } from 'date-fns';
 import { Calendar, MapPin, Users, ArrowRight, Lightbulb, Handshake, GraduationCap, Zap, Globe, ArrowUpRight } from 'lucide-react';
 import { SpaceHeroBg } from '@/components/space-hero-bg';
@@ -36,6 +35,7 @@ import { CountdownTimer } from '@/components/countdown-timer';
 import { CompanyMarquee, type MarqueeCompany } from '@/components/company-marquee';
 import { NewsletterSignupForm } from '@/components/newsletter-signup-form';
 import { PastSpeakers, type PastSpeaker } from '@/components/past-speakers';
+import { EventSummaryChart } from '@/components/event-summary-chart';
 import { SocialIcon } from '@/components/social-icon';
 import { pastSpeakers as portedPastSpeakers } from '@/lib/past-speakers-data';
 import { getCompanyLogoUrl } from '@/lib/company-logos';
@@ -46,16 +46,6 @@ import { ATA_LOGO_URL } from '@/lib/brand';
 // comedian booked for a lighter session) — filtered out of the company
 // marquee since they aren't companies to represent as logos.
 const NON_COMPANY_STRINGS = new Set(['Independent', 'Author & Speaker', 'Independent Researcher', '']);
-
-// Code-split: recharts is the single heaviest dependency on this page and
-// the chart it renders is well below the fold, so it doesn't need to be in
-// the initial JS the browser parses/executes before the hero (LCP element)
-// paints. Still SSR'd (no ssr:false) so the content stays in the initial
-// HTML for crawlers — only the client hydration bundle is deferred.
-const EventSummaryChart = nextDynamic(
-  () => import('@/components/event-summary-chart').then((m) => m.EventSummaryChart),
-  { loading: () => <div className="h-[360px] animate-pulse rounded-2xl border border-white/10 bg-white/[0.03]" /> }
-);
 
 // ─── Real, ported copy (github.com/mrhinkle/allthingsai-org) ──────────
 const reasons = [
@@ -214,7 +204,7 @@ export default async function Home() {
     <div className="ata-theme min-h-screen bg-space-900">
       {/* Hero — real allthingsai.org copy: headline, "Produced by" badge,
           newsletter form as the primary CTA, real social-proof line. */}
-      <header id="subscribe" className="relative min-h-[85vh] flex items-center justify-center overflow-hidden" style={{ backgroundColor: '#0B1426' }}>
+      <header id="subscribe" className="relative flex min-h-screen items-center justify-center overflow-hidden" style={{ backgroundColor: '#0B1426' }}>
         <HomeNav />
         <SpaceHeroBg seed={42} starCount={45} shootingStarCount={2} />
 
@@ -366,7 +356,7 @@ export default async function Home() {
           </div>
         </section>
 
-        {/* 2026 recap — real interactive chart */}
+        {/* 2026 recap — real registration funnel and event metrics */}
         <section id="recap" className="border-b border-white/10 bg-space-900 py-16 sm:py-20">
           <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
             <div className="mb-10 text-center">

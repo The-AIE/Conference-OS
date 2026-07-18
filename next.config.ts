@@ -3,6 +3,21 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   /* config options here */
 
+  images: {
+    remotePatterns: [
+      {
+        protocol: "https",
+        hostname: "2025.allthingsai.org",
+        pathname: "/wp-content/uploads/**",
+      },
+      {
+        protocol: "https",
+        hostname: "2026.allthingsai.org",
+        pathname: "/wp-content/uploads/**",
+      },
+    ],
+  },
+
   // /admin -> /organizer rename (docs/marketing-site-and-profiles-spec.md
   // §"admin console"): keep old bookmarked/linked /admin URLs working
   // rather than 404ing or bouncing through the auth-gated /setup-required

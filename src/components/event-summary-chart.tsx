@@ -3,24 +3,14 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
-'use client';
-
 /*
- * EventSummaryChart: interactive recap of the All Things AI 2026 conference.
+ * EventSummaryChart: visual recap of the All Things AI 2026 conference.
  * Real figures, sourced from the official event-summary recap:
  * https://news.allthingsai.org/p/all-things-ai-2026-event-summary
  * Not placeholder/sample numbers — do not adjust without updating the source.
+ * Rendered as semantic HTML/CSS so this below-the-fold chart does not ship an
+ * entire client-side charting library during the homepage's critical path.
  */
-
-import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from 'recharts';
 
 const funnelData = [
   { stage: 'Overall registrations', value: 3477 },
@@ -40,39 +30,34 @@ const statTiles = [
   { value: '48.5%', label: 'Attendees with budget influence' },
 ];
 
-function CustomTooltip({ active, payload }: { active?: boolean; payload?: Array<{ payload: { stage: string; value: number } }> }) {
-  if (!active || !payload?.length) return null;
-  const { stage, value } = payload[0].payload;
-  return (
-    <div className="rounded-lg border border-white/10 bg-[#0B1426] px-4 py-2.5 shadow-xl">
-      <p className="font-mono-stat text-lg font-bold text-[#66AAFF]">{value.toLocaleString()}</p>
-      <p className="text-xs text-white/50">{stage}</p>
-    </div>
-  );
-}
+const largestFunnelValue = Math.max(...funnelData.map(({ value }) => value));
 
 export function EventSummaryChart() {
   return (
     <div className="grid gap-8 lg:grid-cols-5">
-      {/* Funnel chart */}
-      <div className="lg:col-span-3 rounded-2xl border border-white/10 bg-white/[0.03] p-4 sm:p-6">
-        <p className="mb-4 text-xs uppercase tracking-widest text-white/55">2026 Registration Funnel</p>
-        <ResponsiveContainer width="100%" height={280}>
-          <BarChart data={funnelData} layout="vertical" margin={{ top: 0, right: 24, left: 0, bottom: 0 }}>
-            <CartesianGrid horizontal={false} stroke="rgba(255,255,255,0.06)" />
-            <XAxis type="number" tick={{ fill: 'rgba(255,255,255,0.4)', fontSize: 12 }} axisLine={false} tickLine={false} />
-            <YAxis
-              type="category"
-              dataKey="stage"
-              width={150}
-              tick={{ fill: 'rgba(255,255,255,0.7)', fontSize: 12 }}
-              axisLine={false}
-              tickLine={false}
-            />
-            <Tooltip cursor={{ fill: 'rgba(255,255,255,0.04)' }} content={<CustomTooltip />} />
-            <Bar dataKey="value" radius={[0, 6, 6, 0]} maxBarSize={28} fill="#0055FF" />
-          </BarChart>
-        </ResponsiveContainer>
+      <figure
+        className="rounded-2xl border border-white/10 bg-white/[0.03] p-4 sm:p-6 lg:col-span-3"
+        aria-labelledby="registration-funnel-title"
+      >
+        <figcaption id="registration-funnel-title" className="mb-5 text-xs uppercase tracking-widest text-white/55">
+          2026 Registration Funnel
+        </figcaption>
+        <ul className="space-y-5">
+          {funnelData.map(({ stage, value }) => (
+            <li key={stage}>
+              <div className="mb-1.5 flex items-end justify-between gap-4 text-xs sm:text-sm">
+                <span className="text-white/70">{stage}</span>
+                <span className="font-mono-stat font-semibold text-[#66AAFF]">{value.toLocaleString()}</span>
+              </div>
+              <div className="h-7 overflow-hidden rounded-md bg-white/[0.05]" aria-hidden="true">
+                <div
+                  className="h-full rounded-md bg-[#0055FF]"
+                  style={{ width: `${Math.round((value / largestFunnelValue) * 100)}%` }}
+                />
+              </div>
+            </li>
+          ))}
+        </ul>
         <p className="mt-3 text-xs text-white/55">
           Monday&rsquo;s workshops sold out; Tuesday&rsquo;s sessions ran standing-room-only from the morning
           keynote through the close. Source:{' '}
@@ -86,7 +71,7 @@ export function EventSummaryChart() {
           </a>
           .
         </p>
-      </div>
+      </figure>
 
       {/* Stat tiles */}
       <div className="lg:col-span-2 grid grid-cols-2 gap-3">
