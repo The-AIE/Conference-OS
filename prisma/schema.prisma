@@ -92,6 +92,10 @@ model Event {
   cfpOpen             Boolean              @default(false)
   cfpCloseDate        DateTime?
   scholarshipOpen     Boolean              @default(false)
+  // % off the auto-generated single-use code sent on scholarship denial.
+  // Null = no code sent (today's behavior). Configured per event so
+  // organizers can decide the consolation offer without a code change.
+  scholarshipDenialDiscountPercent Int?
   ticketSaleOpen      Boolean              @default(false)
   codeOfConduct       String?
   refundPolicy        String?
@@ -137,6 +141,7 @@ model Event {
   sponsorTiers        SponsorTier[]
   sponsorAddOns       SponsorAddOn[]
   boothSpaces         BoothSpace[]
+  affiliateOrganizations AffiliateOrganization[]
 }
 
 enum EventStatus {
@@ -202,6 +207,7 @@ model TicketType {
   espTagId      String?
   createdAt     DateTime       @default(now())
   registrations Registration[]
+  scholarshipApplications ScholarshipApplication[]
 }
 
 model Registration {
@@ -228,6 +234,7 @@ model Registration {
   status               RegistrationStatus    @default(CONFIRMED)
   createdAt            DateTime              @default(now())
   virtualRegistrations VirtualRegistration[]
+  scholarshipApplication ScholarshipApplication?
 }
 
 enum RegistrationStatus {
@@ -274,10 +281,49 @@ model ScholarshipApplication {
   status          ScholarshipStatus   @default(PENDING)
   reviewedBy      String?
   reviewNotes     String?
+  // Denial-only: single-use consolation code, percent driven by
+  // Event.scholarshipDenialDiscountPercent at time of denial.
   discountCodeId  String?
   discountCode    DiscountCode?       @relation(fields: [discountCodeId], references: [id])
+  // Referring partner org (school, nonprofit, bootcamp, ...) — separate
+  // from `organization` (the applicant's own employer/school), and from
+  // paid Sponsors. Quota is tracked on AffiliateOrganization.
+  affiliateOrganizationId String?
+  affiliateOrganization   AffiliateOrganization? @relation(fields: [affiliateOrganizationId], references: [id])
+  // Approval-only: which inventory pool this scholarship draws from — a
+  // general ticket type, a specific workshop's own ticket type, or a
+  // Day 2-only pass. Set by the reviewer at approval time; approval
+  // fails if this pool has no availability left.
+  approvedTicketTypeId String?
+  approvedTicketType   TicketType?  @relation(fields: [approvedTicketTypeId], references: [id])
+  // The actual comped Registration created on approval — this is what
+  // "takes it out of the ticket pool" (same Registration-row-counting
+  // enforcement used everywhere else in registration.ts), and lets the
+  // scholar show up in check-in/attendee lists like any other attendee.
+  registrationId  String?             @unique
+  registration    Registration?       @relation(fields: [registrationId], references: [id])
   createdAt       DateTime            @default(now())
   updatedAt       DateTime            @updatedAt
+}
+
+/// Referring partner organization for scholarship applicants (school,
+/// nonprofit, bootcamp, employer-sponsor-of-scholars, ...) — distinct
+/// from a paid Sponsor. Quota is enforced by counting this org's
+/// APPROVED ScholarshipApplications against `quota`, the same
+/// count-don't-cache pattern TicketType availability uses.
+model AffiliateOrganization {
+  id                      String                   @id @default(cuid())
+  eventId                 String
+  event                   Event                    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  name                    String
+  contactName             String?
+  contactEmail            String?
+  quota                   Int
+  notes                   String?
+  createdAt               DateTime                 @default(now())
+  scholarshipApplications ScholarshipApplication[]
+
+  @@unique([eventId, name])
 }
 
 enum ScholarshipCategory {

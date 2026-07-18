@@ -33,7 +33,7 @@ export default async function ScholarshipsPage({
 
   const event = await prisma.event.findUnique({
     where: { slug },
-    select: { id: true, name: true },
+    select: { id: true, name: true, scholarshipDenialDiscountPercent: true },
   });
 
   if (!event) {
@@ -93,6 +93,45 @@ export default async function ScholarshipsPage({
 
   const [pendingCount, approvedCount, deniedCount, totalApplications] = stats;
 
+  // Ticket pools an approval can be granted against — a general ticket type,
+  // a specific workshop's own ticket type, or a Day 2 pass are all just
+  // TicketType rows, so this list covers all three uniformly.
+  const ticketTypeRows = await prisma.ticketType.findMany({
+    where: { eventId: event.id },
+    select: {
+      id: true,
+      name: true,
+      quantity: true,
+      _count: { select: { registrations: true } },
+    },
+    orderBy: { name: 'asc' },
+  });
+
+  const ticketTypes = ticketTypeRows.map((t) => ({
+    id: t.id,
+    name: t.name,
+    quantity: t.quantity,
+    available: Math.max(0, t.quantity - t._count.registrations),
+  }));
+
+  const affiliateOrgRows = await prisma.affiliateOrganization.findMany({
+    where: { eventId: event.id },
+    select: {
+      id: true,
+      name: true,
+      quota: true,
+      _count: { select: { scholarshipApplications: { where: { status: 'APPROVED' } } } },
+    },
+    orderBy: { name: 'asc' },
+  });
+
+  const affiliateOrganizations = affiliateOrgRows.map((o) => ({
+    id: o.id,
+    name: o.name,
+    quota: o.quota,
+    approvedCount: o._count.scholarshipApplications,
+  }));
+
   return (
     <ScholarshipManagementClient
       eventId={event.id}
@@ -112,6 +151,9 @@ export default async function ScholarshipsPage({
         category: categoryFilter,
         sort: sortBy,
       }}
+      ticketTypes={ticketTypes}
+      affiliateOrganizations={affiliateOrganizations}
+      scholarshipDenialDiscountPercent={event.scholarshipDenialDiscountPercent}
     />
   );
 }

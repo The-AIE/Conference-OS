@@ -8,6 +8,7 @@
 import { prisma } from '@/lib/db';
 import { requireAdmin } from '@/lib/auth';
 import { sendEmail } from '@/lib/resend';
+import { nanoid } from 'nanoid';
 import { z } from 'zod';
 
 const scholarshipFormSchema = z.object({
@@ -45,10 +46,8 @@ export async function submitScholarshipApplication(
   data: ScholarshipFormData
 ): Promise<{ success: boolean; error?: string }> {
   try {
-    // Validate the data
     const validatedData = scholarshipFormSchema.parse(data);
 
-    // Get the event
     const event = await prisma.event.findUnique({
       where: { slug: eventSlug },
       select: { id: true, name: true },
@@ -58,7 +57,6 @@ export async function submitScholarshipApplication(
       return { success: false, error: 'Event not found' };
     }
 
-    // Create the scholarship application
     const application = await prisma.scholarshipApplication.create({
       data: {
         eventId: event.id,
@@ -78,7 +76,6 @@ export async function submitScholarshipApplication(
       },
     });
 
-    // Send confirmation email
     const confirmationHtml = `
       <h2>Thank You for Your Application!</h2>
       <p>Dear ${validatedData.firstName},</p>
@@ -109,84 +106,189 @@ export async function submitScholarshipApplication(
   }
 }
 
+/**
+ * Approves a single application against a specific ticket pool
+ * (approvedTicketTypeId — a general ticket type, a specific workshop's own
+ * ticket type, or a Day 2 pass, all modeled uniformly as TicketType rows).
+ * Creates a real, comped Registration — the same Registration-row-counting
+ * enforcement used everywhere else in registration.ts — so approval is what
+ * actually "takes it out of the ticket pool," not just a redeemable code.
+ * If the application has an affiliateOrganizationId, this also enforces
+ * that org's quota (count of its already-APPROVED applications).
+ */
+async function approveApplication(
+  applicationId: string,
+  approvedTicketTypeId: string,
+  message?: string
+): Promise<{ success: boolean; error?: string }> {
+  const application = await prisma.scholarshipApplication.findUnique({
+    where: { id: applicationId },
+    include: {
+      event: { select: { id: true, name: true } },
+      affiliateOrganization: true,
+    },
+  });
+
+  if (!application) {
+    return { success: false, error: 'Application not found' };
+  }
+
+  if (application.status === 'APPROVED') {
+    return { success: false, error: 'Application is already approved' };
+  }
+
+  const ticketType = await prisma.ticketType.findUnique({
+    where: { id: approvedTicketTypeId },
+    include: { _count: { select: { registrations: true } } },
+  });
+
+  if (!ticketType || ticketType.eventId !== application.eventId) {
+    return { success: false, error: 'Selected ticket type is invalid for this event' };
+  }
+
+  if (ticketType._count.registrations >= ticketType.quantity) {
+    return { success: false, error: `"${ticketType.name}" has no availability left` };
+  }
+
+  if (application.affiliateOrganizationId && application.affiliateOrganization) {
+    const approvedForOrg = await prisma.scholarshipApplication.count({
+      where: { affiliateOrganizationId: application.affiliateOrganizationId, status: 'APPROVED' },
+    });
+    if (approvedForOrg >= application.affiliateOrganization.quota) {
+      return {
+        success: false,
+        error: `${application.affiliateOrganization.name} has used its full quota (${application.affiliateOrganization.quota})`,
+      };
+    }
+  }
+
+  const registration = await prisma.registration.create({
+    data: {
+      eventId: application.eventId,
+      ticketTypeId: approvedTicketTypeId,
+      clerkUserId: `scholarship_${nanoid()}`,
+      firstName: application.firstName,
+      lastName: application.lastName,
+      email: application.email,
+      organization: application.organization,
+      isScholarship: true,
+      status: 'CONFIRMED',
+    },
+  });
+
+  await prisma.scholarshipApplication.update({
+    where: { id: applicationId },
+    data: {
+      status: 'APPROVED',
+      approvedTicketTypeId,
+      registrationId: registration.id,
+    },
+  });
+
+  const approvalHtml = `
+    <h2>Congratulations!</h2>
+    <p>Dear ${application.firstName},</p>
+    <p>We're excited to inform you that your application for the ${application.event.name} scholarship has been approved! You're confirmed for <strong>${ticketType.name}</strong> — no further payment or registration needed.</p>
+    ${message ? `<p>${message}</p>` : ''}
+    <p>We look forward to seeing you at ${application.event.name}!</p>
+    <p>Best regards,<br/>The ${application.event.name} Team</p>
+  `;
+
+  await sendEmail({
+    to: application.email,
+    subject: `Scholarship Approved: ${application.event.name}`,
+    html: approvalHtml,
+  });
+
+  return { success: true };
+}
+
+/**
+ * Denies an application. If the event has
+ * scholarshipDenialDiscountPercent configured, generates a single-use
+ * consolation DiscountCode at that percent and includes it in the email —
+ * otherwise sends the plain denial email (today's behavior).
+ */
+async function denyApplication(
+  applicationId: string,
+  message?: string
+): Promise<{ success: boolean; error?: string }> {
+  const application = await prisma.scholarshipApplication.findUnique({
+    where: { id: applicationId },
+    include: { event: { select: { id: true, name: true, scholarshipDenialDiscountPercent: true } } },
+  });
+
+  if (!application) {
+    return { success: false, error: 'Application not found' };
+  }
+
+  let code: string | null = null;
+  let discountCodeId: string | null = null;
+
+  if (application.event.scholarshipDenialDiscountPercent) {
+    code = `SORRY-${Date.now()}-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
+    const discountCode = await prisma.discountCode.create({
+      data: {
+        code,
+        discountPercent: application.event.scholarshipDenialDiscountPercent,
+        maxUses: 1,
+        isScholarship: true,
+        eventId: application.eventId,
+      },
+    });
+    discountCodeId = discountCode.id;
+  }
+
+  await prisma.scholarshipApplication.update({
+    where: { id: applicationId },
+    data: { status: 'DENIED', discountCodeId },
+  });
+
+  const denialHtml = `
+    <h2>Scholarship Application Update</h2>
+    <p>Dear ${application.firstName},</p>
+    <p>Thank you for applying for the ${application.event.name} scholarship. After careful review, we've decided not to move forward with your application at this time.</p>
+    ${message ? `<p>${message}</p>` : ''}
+    ${
+      code
+        ? `<p>As a thank-you for applying, here's a discount code for ${application.event.scholarshipDenialDiscountPercent}% off registration:</p>
+    <h3 style="background-color: #f3f4f6; padding: 12px; border-radius: 6px; font-family: monospace; text-align: center;">${code}</h3>`
+        : ''
+    }
+    <p>We encourage you to apply again in the future. If you have any questions, please don't hesitate to reach out.</p>
+    <p>Best regards,<br/>The ${application.event.name} Team</p>
+  `;
+
+  await sendEmail({
+    to: application.email,
+    subject: `Scholarship Application Update: ${application.event.name}`,
+    html: denialHtml,
+  });
+
+  return { success: true };
+}
+
 export async function updateScholarshipStatus(
   applicationId: string,
   status: 'APPROVED' | 'DENIED' | 'PENDING',
-  message?: string
+  message?: string,
+  approvedTicketTypeId?: string
 ): Promise<{ success: boolean; error?: string }> {
   try {
     await requireAdmin();
 
-    // Get the application
-    const application = await prisma.scholarshipApplication.findUnique({
-      where: { id: applicationId },
-      include: { event: { select: { id: true, name: true } } },
-    });
-
-    if (!application) {
-      return { success: false, error: 'Application not found' };
-    }
-
-    // Update the status
-    const updated = await prisma.scholarshipApplication.update({
-      where: { id: applicationId },
-      data: { status },
-    });
-
-    // If approved, generate a discount code and send approval email
     if (status === 'APPROVED') {
-      // Generate a unique code
-      const code = `SCHOLAR-${Date.now()}-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
-
-      // Create discount code
-      await prisma.discountCode.create({
-        data: {
-          code,
-          discountPercent: 100,
-          maxUses: 1,
-          isScholarship: true,
-          eventId: application.eventId,
-        },
-      });
-
-      // Send approval email with code
-      const approvalHtml = `
-        <h2>Congratulations!</h2>
-        <p>Dear ${application.firstName},</p>
-        <p>We're excited to inform you that your application for the ${application.event.name} scholarship has been approved!</p>
-        <p>Your exclusive scholarship code is:</p>
-        <h3 style="background-color: #f3f4f6; padding: 12px; border-radius: 6px; font-family: monospace; text-align: center;">
-          ${code}
-        </h3>
-        <p>Use this code when registering for the conference to claim your free admission.</p>
-        ${message ? `<p>${message}</p>` : ''}
-        <p>We look forward to seeing you at ${application.event.name}!</p>
-        <p>Best regards,<br/>The ${application.event.name} Team</p>
-      `;
-
-      await sendEmail({
-        to: application.email,
-        subject: `Scholarship Approved: ${application.event.name}`,
-        html: approvalHtml,
-      });
-    } else if (status === 'DENIED') {
-      // Send denial email
-      const denialHtml = `
-        <h2>Scholarship Application Update</h2>
-        <p>Dear ${application.firstName},</p>
-        <p>Thank you for applying for the ${application.event.name} scholarship. After careful review, we've decided not to move forward with your application at this time.</p>
-        ${message ? `<p>${message}</p>` : ''}
-        <p>We encourage you to apply again in the future. If you have any questions, please don't hesitate to reach out.</p>
-        <p>Best regards,<br/>The ${application.event.name} Team</p>
-      `;
-
-      await sendEmail({
-        to: application.email,
-        subject: `Scholarship Application Update: ${application.event.name}`,
-        html: denialHtml,
-      });
+      if (!approvedTicketTypeId) {
+        return { success: false, error: 'Pick a ticket type/pool to approve this scholarship against' };
+      }
+      return await approveApplication(applicationId, approvedTicketTypeId, message);
     }
 
+    if (status === 'DENIED') {
+      return await denyApplication(applicationId, message);
+    }
+
+    await prisma.scholarshipApplication.update({ where: { id: applicationId }, data: { status } });
     return { success: true };
   } catch (error) {
     console.error('Error updating scholarship status:', error);
@@ -196,64 +298,108 @@ export async function updateScholarshipStatus(
 
 export async function bulkUpdateStatus(
   applicationIds: string[],
-  status: 'APPROVED' | 'DENIED' | 'PENDING'
-): Promise<{ success: boolean; error?: string; updatedCount?: number }> {
+  status: 'APPROVED' | 'DENIED' | 'PENDING',
+  approvedTicketTypeId?: string
+): Promise<{ success: boolean; error?: string; updatedCount?: number; errors?: string[] }> {
   try {
     await requireAdmin();
 
-    const result = await prisma.scholarshipApplication.updateMany({
-      where: {
-        id: {
-          in: applicationIds,
-        },
-      },
-      data: { status },
-    });
-
-    // If approving, generate codes for each application
-    if (status === 'APPROVED') {
-      const applications = await prisma.scholarshipApplication.findMany({
+    if (status === 'PENDING') {
+      const result = await prisma.scholarshipApplication.updateMany({
         where: { id: { in: applicationIds } },
-        include: { event: { select: { id: true, name: true } } },
+        data: { status },
       });
+      return { success: true, updatedCount: result.count };
+    }
 
-      for (const app of applications) {
-        const code = `SCHOLAR-${Date.now()}-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
+    if (status === 'APPROVED' && !approvedTicketTypeId) {
+      return { success: false, error: 'Pick a ticket type/pool to approve these scholarships against' };
+    }
 
-        await prisma.discountCode.create({
-          data: {
-            code,
-            discountPercent: 100,
-            maxUses: 1,
-            isScholarship: true,
-            eventId: app.eventId,
-          },
-        });
-
-        const approvalHtml = `
-          <h2>Congratulations!</h2>
-          <p>Dear ${app.firstName},</p>
-          <p>We're excited to inform you that your application for the ${app.event.name} scholarship has been approved!</p>
-          <p>Your exclusive scholarship code is:</p>
-          <h3 style="background-color: #f3f4f6; padding: 12px; border-radius: 6px; font-family: monospace; text-align: center;">
-            ${code}
-          </h3>
-          <p>Use this code when registering for the conference to claim your free admission.</p>
-          <p>We look forward to seeing you at ${app.event.name}!</p>
-          <p>Best regards,<br/>The ${app.event.name} Team</p>
-        `;
-
-        await sendEmail({
-          to: app.email,
-          subject: `Scholarship Approved: ${app.event.name}`,
-          html: approvalHtml,
-        });
+    // Sequential, not Promise.all — each approval must see the previous
+    // one's inventory/quota decrement before checking availability, or a
+    // batch could over-approve past a pool's real capacity.
+    let updatedCount = 0;
+    const errors: string[] = [];
+    for (const id of applicationIds) {
+      const result =
+        status === 'APPROVED'
+          ? await approveApplication(id, approvedTicketTypeId!)
+          : await denyApplication(id);
+      if (result.success) {
+        updatedCount++;
+      } else {
+        errors.push(`${id}: ${result.error}`);
       }
     }
 
-    return { success: true, updatedCount: result.count };
+    return { success: errors.length === 0, updatedCount, errors: errors.length ? errors : undefined };
   } catch (error) {
     console.error('Error bulk updating scholarship statuses:', error);
     return { success: false, error: 'Failed to update statuses. Please try again.' };
+  }
+}
+
+export async function setScholarshipAffiliateOrganization(
+  applicationId: string,
+  affiliateOrganizationId: string | null
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    await requireAdmin();
+    await prisma.scholarshipApplication.update({
+      where: { id: applicationId },
+      data: { affiliateOrganizationId },
+    });
+    return { success: true };
+  } catch (error) {
+    console.error('Error setting affiliate organization:', error);
+    return { success: false, error: 'Failed to update affiliated organization' };
+  }
+}
+
+export async function createAffiliateOrganization(
+  eventId: string,
+  data: { name: string; contactName?: string; contactEmail?: string; quota: number; notes?: string }
+): Promise<{ success: boolean; error?: string; id?: string }> {
+  try {
+    await requireAdmin();
+    if (!data.name.trim()) return { success: false, error: 'Name is required' };
+    if (!Number.isFinite(data.quota) || data.quota < 0) {
+      return { success: false, error: 'Quota must be a non-negative number' };
+    }
+    const org = await prisma.affiliateOrganization.create({
+      data: {
+        eventId,
+        name: data.name.trim(),
+        contactName: data.contactName?.trim() || null,
+        contactEmail: data.contactEmail?.trim() || null,
+        quota: data.quota,
+        notes: data.notes?.trim() || null,
+      },
+    });
+    return { success: true, id: org.id };
+  } catch (error) {
+    console.error('Error creating affiliate organization:', error);
+    return { success: false, error: 'Failed to create organization (name may already exist for this event)' };
+  }
+}
+
+export async function updateScholarshipDenialDiscountPercent(
+  eventId: string,
+  percent: number | null
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    await requireAdmin();
+    if (percent !== null && (!Number.isFinite(percent) || percent < 0 || percent > 100)) {
+      return { success: false, error: 'Percent must be between 0 and 100' };
+    }
+    await prisma.event.update({
+      where: { id: eventId },
+      data: { scholarshipDenialDiscountPercent: percent },
+    });
+    return { success: true };
+  } catch (error) {
+    console.error('Error updating denial discount percent:', error);
+    return { success: false, error: 'Failed to update setting' };
   }
 }

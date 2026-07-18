@@ -7,7 +7,13 @@
 
 import { useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { updateScholarshipStatus, bulkUpdateStatus } from '@/app/(public)/events/[eventSlug]/scholarships/actions';
+import {
+  updateScholarshipStatus,
+  bulkUpdateStatus,
+  setScholarshipAffiliateOrganization,
+  createAffiliateOrganization,
+  updateScholarshipDenialDiscountPercent,
+} from '@/app/(public)/events/[eventSlug]/scholarships/actions';
 
 interface ScholarshipApplication {
   id: string;
@@ -28,6 +34,9 @@ interface ScholarshipApplication {
   reviewedBy: string | null;
   reviewNotes: string | null;
   discountCodeId: string | null;
+  affiliateOrganizationId: string | null;
+  approvedTicketTypeId: string | null;
+  registrationId: string | null;
   eventId: string;
   updatedAt: Date;
 }
@@ -37,6 +46,20 @@ interface Stats {
   approved: number;
   denied: number;
   total: number;
+}
+
+interface TicketTypeOption {
+  id: string;
+  name: string;
+  quantity: number;
+  available: number;
+}
+
+interface AffiliateOrganizationOption {
+  id: string;
+  name: string;
+  quota: number;
+  approvedCount: number;
 }
 
 interface ScholarshipManagementClientProps {
@@ -52,6 +75,9 @@ interface ScholarshipManagementClientProps {
     category: string;
     sort: string;
   };
+  ticketTypes: TicketTypeOption[];
+  affiliateOrganizations: AffiliateOrganizationOption[];
+  scholarshipDenialDiscountPercent: number | null;
 }
 
 const CATEGORIES = {
@@ -80,6 +106,9 @@ export default function ScholarshipManagementClient({
   currentPage,
   stats,
   currentFilters,
+  ticketTypes,
+  affiliateOrganizations,
+  scholarshipDenialDiscountPercent,
 }: ScholarshipManagementClientProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -87,6 +116,20 @@ export default function ScholarshipManagementClient({
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+
+  const [bulkTicketTypeId, setBulkTicketTypeId] = useState('');
+  const [rowTicketTypeId, setRowTicketTypeId] = useState<Record<string, string>>({});
+  const [rowAffiliateId, setRowAffiliateId] = useState<Record<string, string>>({});
+
+  const [orgs, setOrgs] = useState<AffiliateOrganizationOption[]>(affiliateOrganizations);
+  const [showNewOrgForm, setShowNewOrgForm] = useState(false);
+  const [newOrgName, setNewOrgName] = useState('');
+  const [newOrgQuota, setNewOrgQuota] = useState('');
+  const [newOrgContactEmail, setNewOrgContactEmail] = useState('');
+
+  const [denialDiscountPercent, setDenialDiscountPercent] = useState(
+    scholarshipDenialDiscountPercent != null ? String(scholarshipDenialDiscountPercent) : ''
+  );
 
   const totalPages = Math.ceil(totalCount / pageSize);
 
@@ -134,11 +177,21 @@ export default function ScholarshipManagementClient({
   };
 
   const handleStatusUpdate = async (id: string, status: 'APPROVED' | 'DENIED') => {
+    if (status === 'APPROVED' && !rowTicketTypeId[id]) {
+      setError('Pick a ticket type/pool before approving this application');
+      return;
+    }
+
     setIsLoading(true);
     setError(null);
     setSuccess(null);
 
-    const result = await updateScholarshipStatus(id, status);
+    const result = await updateScholarshipStatus(
+      id,
+      status,
+      undefined,
+      status === 'APPROVED' ? rowTicketTypeId[id] : undefined
+    );
 
     if (result.success) {
       setSuccess(`Application ${status.toLowerCase()}`);
@@ -153,19 +206,27 @@ export default function ScholarshipManagementClient({
 
   const handleBulkApprove = async () => {
     if (selectedIds.size === 0) return;
+    if (!bulkTicketTypeId) {
+      setError('Pick a ticket type/pool for the bulk approval first');
+      return;
+    }
 
     setIsLoading(true);
     setError(null);
     setSuccess(null);
 
-    const result = await bulkUpdateStatus(Array.from(selectedIds), 'APPROVED');
+    const result = await bulkUpdateStatus(Array.from(selectedIds), 'APPROVED', bulkTicketTypeId);
 
     if (result.success) {
-      setSuccess(`${result.updatedCount} applications approved`);
+      setSuccess(`${result.updatedCount || 0} applications approved`);
       router.refresh();
       setSelectedIds(new Set());
     } else {
-      setError(result.error || 'Failed to approve applications');
+      setError(
+        result.errors?.length
+          ? `${result.updatedCount || 0} approved, ${result.errors.length} failed — ${result.errors[0]}`
+          : result.error || 'Failed to approve applications'
+      );
     }
 
     setIsLoading(false);
@@ -181,7 +242,7 @@ export default function ScholarshipManagementClient({
     const result = await bulkUpdateStatus(Array.from(selectedIds), 'DENIED');
 
     if (result.success) {
-      setSuccess(`${result.updatedCount} applications denied`);
+      setSuccess(`${result.updatedCount || 0} applications denied`);
       router.refresh();
       setSelectedIds(new Set());
     } else {
@@ -190,6 +251,86 @@ export default function ScholarshipManagementClient({
 
     setIsLoading(false);
   };
+
+  const handleAffiliateChange = async (id: string, affiliateOrganizationId: string) => {
+    setRowAffiliateId((prev) => ({ ...prev, [id]: affiliateOrganizationId }));
+    setError(null);
+    setSuccess(null);
+
+    const result = await setScholarshipAffiliateOrganization(id, affiliateOrganizationId || null);
+
+    if (result.success) {
+      router.refresh();
+    } else {
+      setError(result.error || 'Failed to set affiliated organization');
+    }
+  };
+
+  const handleCreateOrg = async () => {
+    if (!newOrgName.trim()) {
+      setError('Organization name is required');
+      return;
+    }
+    const quota = parseInt(newOrgQuota, 10);
+    if (!Number.isFinite(quota) || quota < 0) {
+      setError('Quota must be a non-negative number');
+      return;
+    }
+
+    setIsLoading(true);
+    setError(null);
+    setSuccess(null);
+
+    const result = await createAffiliateOrganization(eventId, {
+      name: newOrgName.trim(),
+      quota,
+      contactEmail: newOrgContactEmail.trim() || undefined,
+    });
+
+    if (result.success && result.id) {
+      setOrgs((prev) => [...prev, { id: result.id!, name: newOrgName.trim(), quota, approvedCount: 0 }]);
+      setNewOrgName('');
+      setNewOrgQuota('');
+      setNewOrgContactEmail('');
+      setShowNewOrgForm(false);
+      setSuccess('Affiliate organization created');
+    } else {
+      setError(result.error || 'Failed to create organization');
+    }
+
+    setIsLoading(false);
+  };
+
+  const handleSaveDenialDiscount = async () => {
+    const trimmed = denialDiscountPercent.trim();
+    const percent = trimmed === '' ? null : parseInt(trimmed, 10);
+
+    if (percent !== null && (!Number.isFinite(percent) || percent < 0 || percent > 100)) {
+      setError('Denial discount percent must be between 0 and 100');
+      return;
+    }
+
+    setIsLoading(true);
+    setError(null);
+    setSuccess(null);
+
+    const result = await updateScholarshipDenialDiscountPercent(eventId, percent);
+
+    if (result.success) {
+      setSuccess(
+        percent === null
+          ? 'Denial discount code disabled — denied applicants will no longer receive a code'
+          : `Denied applicants will now receive a ${percent}% discount code`
+      );
+    } else {
+      setError(result.error || 'Failed to save setting');
+    }
+
+    setIsLoading(false);
+  };
+
+  const ticketPoolName = (id: string | null) => ticketTypes.find((t) => t.id === id)?.name || '—';
+  const orgName = (id: string | null) => orgs.find((o) => o.id === id)?.name || '—';
 
   return (
     <div className="min-h-screen bg-gradient-to-b from-slate-50 to-white dark:from-slate-950 dark:to-slate-900 py-12 px-4 sm:px-6 lg:px-8">
@@ -238,6 +379,123 @@ export default function ScholarshipManagementClient({
             <p className="text-green-700 dark:text-green-200 text-sm font-medium">{success}</p>
           </div>
         )}
+
+        {/* Program settings: affiliate orgs + denial discount */}
+        <div className="bg-white dark:bg-slate-800 rounded-lg shadow-md p-6 mb-6 border border-slate-200 dark:border-slate-700">
+          <h2 className="text-lg font-semibold text-slate-900 dark:text-white mb-4">
+            Scholarship Program Settings
+          </h2>
+
+          <div className="grid md:grid-cols-2 gap-6">
+            {/* Affiliate organizations */}
+            <div>
+              <div className="flex items-center justify-between mb-2">
+                <h3 className="text-sm font-medium text-slate-900 dark:text-white">
+                  Affiliate Organizations & Quotas
+                </h3>
+                <button
+                  onClick={() => setShowNewOrgForm((v) => !v)}
+                  className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline"
+                >
+                  {showNewOrgForm ? 'Cancel' : '+ New Organization'}
+                </button>
+              </div>
+
+              {showNewOrgForm && (
+                <div className="mb-3 p-3 bg-slate-50 dark:bg-slate-700/50 rounded-lg space-y-2">
+                  <input
+                    type="text"
+                    placeholder="Organization name"
+                    value={newOrgName}
+                    onChange={(e) => setNewOrgName(e.target.value)}
+                    className="w-full px-3 py-1.5 text-sm border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white"
+                  />
+                  <div className="flex gap-2">
+                    <input
+                      type="number"
+                      min={0}
+                      placeholder="Quota"
+                      value={newOrgQuota}
+                      onChange={(e) => setNewOrgQuota(e.target.value)}
+                      className="w-24 px-3 py-1.5 text-sm border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white"
+                    />
+                    <input
+                      type="email"
+                      placeholder="Contact email (optional)"
+                      value={newOrgContactEmail}
+                      onChange={(e) => setNewOrgContactEmail(e.target.value)}
+                      className="flex-1 px-3 py-1.5 text-sm border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white"
+                    />
+                  </div>
+                  <button
+                    onClick={handleCreateOrg}
+                    disabled={isLoading}
+                    className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-400 text-white text-xs font-medium rounded transition-colors"
+                  >
+                    Create
+                  </button>
+                </div>
+              )}
+
+              {orgs.length === 0 ? (
+                <p className="text-sm text-slate-500 dark:text-slate-400">
+                  No affiliate organizations yet.
+                </p>
+              ) : (
+                <ul className="space-y-1.5">
+                  {orgs.map((org) => (
+                    <li
+                      key={org.id}
+                      className="flex items-center justify-between text-sm text-slate-700 dark:text-slate-300 px-3 py-1.5 bg-slate-50 dark:bg-slate-700/50 rounded"
+                    >
+                      <span>{org.name}</span>
+                      <span
+                        className={
+                          org.approvedCount >= org.quota
+                            ? 'text-red-600 dark:text-red-400 font-medium'
+                            : 'text-slate-500 dark:text-slate-400'
+                        }
+                      >
+                        {org.approvedCount} / {org.quota} used
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            {/* Denial discount code */}
+            <div>
+              <h3 className="text-sm font-medium text-slate-900 dark:text-white mb-2">
+                Denial Discount Code
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mb-3">
+                When set, every applicant who is denied automatically gets a single-use discount
+                code for this percent off registration. Leave blank to send plain denials with no
+                code.
+              </p>
+              <div className="flex items-center gap-2">
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  placeholder="e.g. 20"
+                  value={denialDiscountPercent}
+                  onChange={(e) => setDenialDiscountPercent(e.target.value)}
+                  className="w-28 px-3 py-2 text-sm border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white"
+                />
+                <span className="text-sm text-slate-600 dark:text-slate-400">% off</span>
+                <button
+                  onClick={handleSaveDenialDiscount}
+                  disabled={isLoading}
+                  className="px-3 py-2 bg-slate-800 hover:bg-slate-900 dark:bg-slate-600 dark:hover:bg-slate-500 disabled:bg-slate-400 text-white text-sm font-medium rounded-lg transition-colors"
+                >
+                  Save
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
 
         {/* Filters and Actions */}
         <div className="bg-white dark:bg-slate-800 rounded-lg shadow-md p-6 mb-6 border border-slate-200 dark:border-slate-700">
@@ -298,10 +556,22 @@ export default function ScholarshipManagementClient({
 
           {/* Bulk Actions */}
           {selectedIds.size > 0 && (
-            <div className="flex items-center gap-4 pt-4 border-t border-slate-200 dark:border-slate-700">
+            <div className="flex flex-wrap items-center gap-4 pt-4 border-t border-slate-200 dark:border-slate-700">
               <p className="text-sm text-slate-600 dark:text-slate-400">
                 {selectedIds.size} selected
               </p>
+              <select
+                value={bulkTicketTypeId}
+                onChange={(e) => setBulkTicketTypeId(e.target.value)}
+                className="px-3 py-2 text-sm border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white"
+              >
+                <option value="">Approve as… (ticket pool)</option>
+                {ticketTypes.map((t) => (
+                  <option key={t.id} value={t.id} disabled={t.available <= 0}>
+                    {t.name} ({t.available} left)
+                  </option>
+                ))}
+              </select>
               <button
                 onClick={handleBulkApprove}
                 disabled={isLoading}
@@ -352,6 +622,12 @@ export default function ScholarshipManagementClient({
                     Organization
                   </th>
                   <th className="px-6 py-3 text-left text-xs font-medium text-slate-700 dark:text-slate-300 uppercase tracking-wider">
+                    Affiliate Org
+                  </th>
+                  <th className="px-6 py-3 text-left text-xs font-medium text-slate-700 dark:text-slate-300 uppercase tracking-wider">
+                    Ticket Pool
+                  </th>
+                  <th className="px-6 py-3 text-left text-xs font-medium text-slate-700 dark:text-slate-300 uppercase tracking-wider">
                     Status
                   </th>
                   <th className="px-6 py-3 text-left text-xs font-medium text-slate-700 dark:text-slate-300 uppercase tracking-wider">
@@ -362,7 +638,7 @@ export default function ScholarshipManagementClient({
               <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
                 {applications.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="px-6 py-8 text-center text-slate-600 dark:text-slate-400">
+                    <td colSpan={9} className="px-6 py-8 text-center text-slate-600 dark:text-slate-400">
                       No applications found
                     </td>
                   </tr>
@@ -390,6 +666,48 @@ export default function ScholarshipManagementClient({
                         {app.organization}
                       </td>
                       <td className="px-6 py-4 text-sm">
+                        {app.status === 'PENDING' ? (
+                          <select
+                            value={rowAffiliateId[app.id] ?? app.affiliateOrganizationId ?? ''}
+                            onChange={(e) => handleAffiliateChange(app.id, e.target.value)}
+                            className="px-2 py-1 text-xs border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white"
+                          >
+                            <option value="">None</option>
+                            {orgs.map((org) => (
+                              <option key={org.id} value={org.id}>
+                                {org.name}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <span className="text-slate-600 dark:text-slate-400">
+                            {orgName(app.affiliateOrganizationId)}
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-6 py-4 text-sm">
+                        {app.status === 'PENDING' ? (
+                          <select
+                            value={rowTicketTypeId[app.id] ?? ''}
+                            onChange={(e) =>
+                              setRowTicketTypeId((prev) => ({ ...prev, [app.id]: e.target.value }))
+                            }
+                            className="px-2 py-1 text-xs border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white"
+                          >
+                            <option value="">Select…</option>
+                            {ticketTypes.map((t) => (
+                              <option key={t.id} value={t.id} disabled={t.available <= 0}>
+                                {t.name} ({t.available} left)
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <span className="text-slate-600 dark:text-slate-400">
+                            {ticketPoolName(app.approvedTicketTypeId)}
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-6 py-4 text-sm">
                         <span
                           className={`px-3 py-1 rounded-full text-xs font-medium ${
                             STATUS_COLORS[app.status as keyof typeof STATUS_COLORS] ||
@@ -398,13 +716,19 @@ export default function ScholarshipManagementClient({
                         >
                           {app.status}
                         </span>
+                        {app.status === 'DENIED' && app.discountCodeId && (
+                          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                            Discount code sent
+                          </p>
+                        )}
                       </td>
                       <td className="px-6 py-4 text-sm space-x-2">
                         {app.status === 'PENDING' && (
                           <>
                             <button
                               onClick={() => handleStatusUpdate(app.id, 'APPROVED')}
-                              disabled={isLoading}
+                              disabled={isLoading || !rowTicketTypeId[app.id]}
+                              title={!rowTicketTypeId[app.id] ? 'Pick a ticket pool first' : undefined}
                               className="px-3 py-1 bg-green-600 hover:bg-green-700 disabled:bg-slate-400 text-white text-xs font-medium rounded transition-colors"
                             >
                               Approve
