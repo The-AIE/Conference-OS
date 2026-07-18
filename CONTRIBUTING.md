@@ -11,6 +11,26 @@ By submitting any contribution (code, documentation, designs, configuration, or 
 3. Contributions produced with AI assistance are submitted **under your direction and review**, and you make the representations above with respect to the human-authored and human-selected/arranged elements.
 4. You have the authority to make these commitments, on your own behalf or your employer's.
 
+## Commit sign-off
+
+Every commit must be signed off by its human author. Create commits with the
+`-s` flag:
+
+```bash
+git commit -s -m "Describe the change"
+```
+
+This adds a `Signed-off-by: Name <email>` trailer. By signing off, you certify
+that you have read and agree to the Contributor IP Assignment above, that you
+have the right to submit the contribution on those terms, and that the name and
+email in the trailer identify you. The trailer must match the commit author's
+name and email.
+
+The `DCO` GitHub Actions check validates every commit in a pull request and
+fails when a sign-off is missing, malformed, or belongs to someone other than
+the commit author. A `Co-Authored-By` trailer may still document AI assistance,
+but it does not replace the human author's sign-off.
+
 Submitting a contribution does **not** grant you any license to the Software beyond `LICENSE` and `docs/EULA.md`.
 
 Contact: **mrhinkle@peripety.com**

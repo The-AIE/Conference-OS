@@ -21,9 +21,9 @@ authoritative ownership and contribution terms.
    stamped files before committing. The script is safe to rerun and preserves
    shebangs plus `use client` / `use server` directives.
 3. **Contributions are accepted only under the IP-assignment CLA in
-   `CONTRIBUTING.md`.** Commits must include a `Signed-off-by` trailer attesting
-   that the contributor is authorized to submit the work; automated DCO
-   enforcement is tracked in issue #109.
+   `CONTRIBUTING.md`.** Create commits with `git commit -s` so every commit has
+   a `Signed-off-by` trailer attesting that the contributor is authorized to
+   submit the work. The DCO workflow checks every pull-request commit.
 4. **Do not imply unfinished legal controls are live.** First-run EULA
    acceptance is tracked in issue #107, and copyright/trademark/entity work is
    tracked in issue #108.
