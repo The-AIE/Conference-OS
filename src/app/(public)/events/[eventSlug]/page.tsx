@@ -85,6 +85,7 @@ export default async function EventPage({ params }: EventPageProps) {
       agentName={event.agentName}
       agentEnabled={event.agentEnabled}
       agentGreeting={event.agentGreeting}
+      agentAvatarUrl={event.agentAvatarUrl}
       supportEmail={event.supportEmail}
     >
       <div className="ata-theme flex flex-col">

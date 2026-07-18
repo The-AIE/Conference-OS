@@ -6,7 +6,7 @@
  */
 
 import { useState } from 'react';
-import { Event, Venue, Room, TicketType, Track, EventPolicy } from '@prisma/client';
+import { Event, Venue, Room, TicketType, Track, EventPolicy, FaqItem } from '@prisma/client';
 import EventDetailsSection from './sections/event-details';
 import VenueAndRoomsSection from './sections/venue-and-rooms';
 import TicketsSection from './sections/tickets';
@@ -16,6 +16,7 @@ import BrandingSection from './sections/branding';
 import TrackingSection from './sections/tracking';
 import EspIntegrationSection from './sections/esp-integration';
 import AiAgentSection from './sections/ai-agent';
+import KnowledgeBaseSection from './sections/knowledge-base';
 import DangerZoneSection from './sections/danger-zone';
 
 type EventWithRelations = Event & {
@@ -23,6 +24,7 @@ type EventWithRelations = Event & {
   ticketTypes: TicketType[];
   tracks: (Track & { room: Room | null })[];
   customPolicies: EventPolicy[];
+  faqItems: FaqItem[];
 };
 
 interface SettingsPageClientProps {
@@ -30,7 +32,7 @@ interface SettingsPageClientProps {
   venues: (Venue & { rooms: Room[] })[];
 }
 
-type SectionTab = 'event-details' | 'branding' | 'tracking' | 'venue-rooms' | 'tickets' | 'cfp' | 'policies' | 'esp' | 'agent' | 'danger-zone';
+type SectionTab = 'event-details' | 'branding' | 'tracking' | 'venue-rooms' | 'tickets' | 'cfp' | 'policies' | 'esp' | 'agent' | 'knowledge' | 'danger-zone';
 
 const SECTIONS: { id: SectionTab; label: string }[] = [
   { id: 'event-details', label: 'Event Details' },
@@ -42,6 +44,7 @@ const SECTIONS: { id: SectionTab; label: string }[] = [
   { id: 'policies', label: 'Policies' },
   { id: 'esp', label: 'ESP Integration' },
   { id: 'agent', label: 'AI Agent' },
+  { id: 'knowledge', label: 'Knowledge Base' },
   { id: 'danger-zone', label: 'Danger Zone' },
 ];
 
@@ -103,6 +106,9 @@ export default function SettingsPageClient({ event, venues }: SettingsPageClient
           )}
           {activeTab === 'agent' && (
             <AiAgentSection event={event} />
+          )}
+          {activeTab === 'knowledge' && (
+            <KnowledgeBaseSection eventId={event.id} faqItems={event.faqItems} />
           )}
           {activeTab === 'danger-zone' && (
             <DangerZoneSection event={event} />

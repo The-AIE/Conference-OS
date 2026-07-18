@@ -6,6 +6,15 @@
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/db";
 import { buildSystemPrompt, chatWithAgent } from "@/lib/agent";
+import {
+  screenUserInput,
+  screenAgentOutput,
+  safeRefusal,
+  rateLimit,
+  clientKey,
+  MAX_INPUT_CHARS,
+  MAX_MESSAGES_PER_SESSION,
+} from "@/lib/agent-guardrails";
 
 async function apiResponse(data: unknown, meta?: Record<string, unknown>) {
   return new Response(
@@ -71,8 +80,10 @@ export async function POST(request: NextRequest) {
         startDate: true,
         endDate: true,
         totalCapacity: true,
+        agentEnabled: true,
         agentName: true,
         agentContext: true,
+        supportEmail: true,
         venue: {
           select: {
             id: true,
@@ -81,6 +92,9 @@ export async function POST(request: NextRequest) {
             city: true,
             state: true,
             zip: true,
+            parkingInfo: true,
+            wifiNetwork: true,
+            accessibilityInfo: true,
             rooms: {
               select: {
                 id: true,
@@ -132,41 +146,114 @@ export async function POST(request: NextRequest) {
       return await apiError("Event not found", 404);
     }
 
-    let supportChat = null;
+    // Guardrail: agent must be enabled for this event.
+    if (!event.agentEnabled) {
+      return new Response(
+        JSON.stringify({
+          success: false,
+          data: null,
+          error: event.supportEmail
+            ? `The support assistant is turned off for this event. Please email ${event.supportEmail}.`
+            : "The support assistant is turned off for this event. Please contact the organizers.",
+          meta: { reason: "agent_disabled" },
+        }),
+        { status: 503, headers: { "Content-Type": "application/json" } }
+      );
+    }
+
+    const agentName = event.agentName || "Conference Assistant";
+
+    // Guardrail: per-IP rate limit (soft, in-memory).
+    const rl = rateLimit(clientKey(request, event.id), Date.now());
+    if (!rl.ok) {
+      return new Response(
+        JSON.stringify({
+          success: false,
+          data: null,
+          error: "You're sending messages a little too fast. Give me a moment and try again.",
+          meta: { reason: "rate_limited" },
+        }),
+        { status: 429, headers: { "Content-Type": "application/json" } }
+      );
+    }
+
+    // Resolve or create the chat session first (so we can log flagged attempts).
+    let supportChat: { id: string } | null = null;
     let isNewChat = false;
 
     if (sessionId) {
-      supportChat = await prisma.supportChat.findUnique({
+      const found = await prisma.supportChat.findUnique({
         where: { id: sessionId },
         select: { id: true, eventId: true },
       });
 
-      if (!supportChat || supportChat.eventId !== event.id) {
+      if (!found || found.eventId !== event.id) {
         return await apiError("Invalid session ID", 400);
       }
+      supportChat = { id: found.id };
     } else {
       supportChat = await prisma.supportChat.create({
-        data: {
-          eventId: event.id,
-        },
+        data: { eventId: event.id },
         select: { id: true },
       });
       isNewChat = true;
     }
 
+    // Guardrail: input screening (length + prompt-injection / jailbreak).
+    const screen = screenUserInput(message);
+    if (!screen.ok) {
+      // Length limit gets a specific, honest message; everything else gets the
+      // generic safe refusal (so probing does not reveal what was detected).
+      const refusal =
+        screen.reason === "too-long"
+          ? `That message is a bit long — please keep it under ${MAX_INPUT_CHARS} characters and try again.`
+          : safeRefusal(agentName, event.supportEmail);
+
+      // Record the attempt and flag the chat for organizer review (unless it
+      // was just an empty/too-long message, which isn't an attack).
+      const isAttack = !["empty", "too-long", "invalid-type"].includes(
+        screen.reason || ""
+      );
+      await prisma.supportMessage.create({
+        data: { chatId: supportChat.id, role: "USER", content: String(message).slice(0, MAX_INPUT_CHARS) },
+      });
+      await prisma.supportMessage.create({
+        data: { chatId: supportChat.id, role: "ASSISTANT", content: refusal },
+      });
+      if (isAttack) {
+        await prisma.supportChat.update({
+          where: { id: supportChat.id },
+          data: { flagged: true, flagReason: screen.reason },
+        });
+      }
+
+      return await apiResponse(
+        { sessionId: supportChat.id, message: refusal, escalated: false },
+        { created: isNewChat, blocked: isAttack }
+      );
+    }
+
     const existingMessages = await prisma.supportMessage.findMany({
       where: { chatId: supportChat.id },
       orderBy: { createdAt: "asc" },
-      select: {
-        id: true,
-        role: true,
-        content: true,
-      },
+      select: { id: true, role: true, content: true },
     });
+
+    // Guardrail: hard cap on messages per session (DB-backed, survives serverless).
+    const userTurns = existingMessages.filter((m) => m.role === "USER").length;
+    if (userTurns >= MAX_MESSAGES_PER_SESSION) {
+      const msg = event.supportEmail
+        ? `We've covered a lot in this chat! For anything more, please email ${event.supportEmail} so a person can help.`
+        : "We've covered a lot in this chat! For anything more, please reach out to the event organizers directly.";
+      return await apiResponse(
+        { sessionId: supportChat.id, message: msg, escalated: false },
+        { created: isNewChat, reason: "session_limit" }
+      );
+    }
 
     const systemPrompt = buildSystemPrompt({
       name: event.name,
-      agentName: event.agentName || "Conference Assistant",
+      agentName,
       agentContext: event.agentContext,
       venue: event.venue,
       ticketTypes: event.ticketTypes,
@@ -179,37 +266,38 @@ export async function POST(request: NextRequest) {
         role: msg.role.toLowerCase() as "user" | "assistant",
         content: msg.content,
       })),
-      {
-        role: "user" as const,
-        content: message,
-      },
+      { role: "user" as const, content: message },
     ];
 
     const agentResponse = await chatWithAgent(systemPrompt, messages);
 
+    // Guardrail: output screening — catch a leaked system prompt.
+    const screened = screenAgentOutput(
+      agentResponse.message,
+      agentName,
+      event.supportEmail
+    );
+    const assistantContent = screened.text;
+    const escalated = agentResponse.shouldEscalate && !screened.leaked;
+
     await prisma.supportMessage.create({
-      data: {
-        chatId: supportChat.id,
-        role: "USER",
-        content: message,
-      },
+      data: { chatId: supportChat.id, role: "USER", content: message },
     });
 
-    const assistantContent = agentResponse.message;
-    const escalated = agentResponse.shouldEscalate;
-
     await prisma.supportMessage.create({
-      data: {
-        chatId: supportChat.id,
-        role: "ASSISTANT",
-        content: assistantContent,
-      },
+      data: { chatId: supportChat.id, role: "ASSISTANT", content: assistantContent },
     });
 
     if (escalated) {
       await prisma.supportChat.update({
         where: { id: supportChat.id },
-        data: { escalated: true },
+        data: { escalated: true, escalatedAt: new Date() },
+      });
+    }
+    if (screened.leaked) {
+      await prisma.supportChat.update({
+        where: { id: supportChat.id },
+        data: { flagged: true, flagReason: "prompt-leak-blocked" },
       });
     }
 

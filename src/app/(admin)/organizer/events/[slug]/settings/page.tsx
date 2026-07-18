@@ -43,6 +43,9 @@ export default async function SettingsPage({ params }: SettingsPageProps) {
       customPolicies: {
         orderBy: { displayOrder: 'asc' },
       },
+      faqItems: {
+        orderBy: [{ displayOrder: 'asc' }, { createdAt: 'asc' }],
+      },
     },
   });
 

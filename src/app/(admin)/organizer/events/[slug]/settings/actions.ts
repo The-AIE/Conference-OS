@@ -342,6 +342,7 @@ export async function updateAiAgent(
     agentName: string;
     agentContext: string | null;
     agentGreeting: string | null;
+    agentAvatarUrl: string | null;
     supportEmail: string | null;
   }
 ) {
@@ -408,4 +409,70 @@ export async function updateTracking(
   revalidatePath(`/organizer/events/${updated.slug}/settings`);
   revalidatePath(`/${updated.slug}`);
   return updated;
+}
+
+// ─── KNOWLEDGE BASE (FAQ) ──────────────────────────────────
+// These items are the editable knowledge the AI support agent draws on, and
+// they also power any public FAQ list. Only published items reach the agent.
+
+export async function createFaqItem(
+  eventId: string,
+  data: {
+    question: string;
+    answer: string;
+    category: string | null;
+    displayOrder: number;
+    isPublished: boolean;
+  }
+) {
+  await requireAdmin();
+
+  const faqItem = await prisma.faqItem.create({
+    data: { eventId, ...data },
+  });
+
+  const event = await prisma.event.findUnique({
+    where: { id: eventId },
+    select: { slug: true },
+  });
+
+  if (event) {
+    revalidatePath(`/organizer/events/${event.slug}/settings`);
+  }
+
+  return faqItem;
+}
+
+export async function updateFaqItem(
+  faqItemId: string,
+  data: Partial<{
+    question: string;
+    answer: string;
+    category: string | null;
+    displayOrder: number;
+    isPublished: boolean;
+  }>
+) {
+  await requireAdmin();
+
+  const faqItem = await prisma.faqItem.update({
+    where: { id: faqItemId },
+    data,
+    include: { event: { select: { slug: true } } },
+  });
+
+  revalidatePath(`/organizer/events/${faqItem.event.slug}/settings`);
+  return faqItem;
+}
+
+export async function deleteFaqItem(faqItemId: string) {
+  await requireAdmin();
+
+  const faqItem = await prisma.faqItem.delete({
+    where: { id: faqItemId },
+    include: { event: { select: { slug: true } } },
+  });
+
+  revalidatePath(`/organizer/events/${faqItem.event.slug}/settings`);
+  return faqItem;
 }

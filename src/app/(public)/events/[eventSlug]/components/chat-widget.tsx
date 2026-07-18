@@ -18,10 +18,47 @@ interface ChatWidgetProps {
   eventSlug: string;
   agentName: string;
   agentGreeting?: string | null;
+  agentAvatarUrl?: string | null;
   supportEmail?: string | null;
 }
 
-export function ChatWidget({ eventSlug, agentName, agentGreeting, supportEmail }: ChatWidgetProps) {
+function AgentAvatar({
+  agentName,
+  agentAvatarUrl,
+  size = 'md',
+}: {
+  agentName: string;
+  agentAvatarUrl?: string | null;
+  size?: 'sm' | 'md' | 'lg';
+}) {
+  const dim = size === 'lg' ? 'w-14 h-14' : size === 'sm' ? 'w-6 h-6' : 'w-9 h-9';
+  const initial = agentName?.trim()?.charAt(0)?.toUpperCase() || 'A';
+
+  if (agentAvatarUrl) {
+    // eslint-disable-next-line @next/next/no-img-element
+    return (
+      <img
+        src={agentAvatarUrl}
+        alt={agentName}
+        className={`${dim} rounded-full object-cover bg-white/20 flex-shrink-0`}
+      />
+    );
+  }
+  return (
+    <div
+      className={`${dim} rounded-full bg-white/20 flex items-center justify-center flex-shrink-0`}
+      aria-hidden="true"
+    >
+      {size === 'sm' ? (
+        <span className="text-xs font-semibold text-white">{initial}</span>
+      ) : (
+        <MessageCircle className={size === 'lg' ? 'w-6 h-6' : 'w-5 h-5'} />
+      )}
+    </div>
+  );
+}
+
+export function ChatWidget({ eventSlug, agentName, agentGreeting, agentAvatarUrl, supportEmail }: ChatWidgetProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [messages, setMessages] = useState<Message[]>(
     agentGreeting
@@ -73,14 +110,17 @@ export function ChatWidget({ eventSlug, agentName, agentGreeting, supportEmail }
         throw new Error(serverMsg || 'Failed to send message');
       }
 
-      if (!sessionId && data.sessionId) {
-        setSessionId(data.sessionId);
+      // The API nests the payload under `data` on success.
+      const payload = data?.data ?? data;
+
+      if (!sessionId && payload?.sessionId) {
+        setSessionId(payload.sessionId);
       }
 
       const assistantMessage: Message = {
         id: Math.random().toString(36).substr(2, 9),
         role: 'assistant',
-        content: data.message || data.content || 'Sorry, I could not process that.',
+        content: payload?.message || payload?.content || 'Sorry, I could not process that.',
       };
 
       setMessages((prev) => [...prev, assistantMessage]);
@@ -115,11 +155,16 @@ export function ChatWidget({ eventSlug, agentName, agentGreeting, supportEmail }
       {!isOpen && (
         <button
           onClick={() => setIsOpen(true)}
-          className="flex items-center justify-center w-14 h-14 rounded-full bg-nebula-500 text-white shadow-lg hover:bg-nebula-600 transition-all hover:scale-110 focus:outline-none focus:ring-2 focus:ring-nebula-500 focus:ring-offset-2"
+          className="flex items-center justify-center w-14 h-14 rounded-full bg-nebula-500 text-white shadow-lg hover:bg-nebula-600 transition-all hover:scale-110 focus:outline-none focus:ring-2 focus:ring-nebula-500 focus:ring-offset-2 overflow-hidden"
           aria-label={`Open chat with ${agentName}`}
           title={agentName}
         >
-          <MessageCircle className="w-6 h-6" />
+          {agentAvatarUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={agentAvatarUrl} alt={agentName} className="w-full h-full object-cover" />
+          ) : (
+            <MessageCircle className="w-6 h-6" />
+          )}
         </button>
       )}
 
@@ -128,13 +173,16 @@ export function ChatWidget({ eventSlug, agentName, agentGreeting, supportEmail }
         <div className="absolute bottom-0 right-0 w-96 h-96 bg-white rounded-lg shadow-2xl flex flex-col overflow-hidden animate-in fade-in slide-in-from-bottom-2">
           {/* Header */}
           <div className="flex items-center justify-between bg-nebula-500 text-white px-4 py-3 flex-shrink-0">
-            <div>
-              <h3 className="font-semibold">{agentName}</h3>
-              <p className="text-xs text-blue-100">Always here to help</p>
+            <div className="flex items-center gap-3 min-w-0">
+              <AgentAvatar agentName={agentName} agentAvatarUrl={agentAvatarUrl} size="md" />
+              <div className="min-w-0">
+                <h3 className="font-semibold truncate">{agentName}</h3>
+                <p className="text-xs text-blue-100">Always here to help</p>
+              </div>
             </div>
             <button
               onClick={() => setIsOpen(false)}
-              className="p-1 hover:bg-nebula-500 rounded transition-colors focus:outline-none focus:ring-2 focus:ring-blue-400"
+              className="p-1 hover:bg-nebula-600 rounded transition-colors focus:outline-none focus:ring-2 focus:ring-blue-400"
               aria-label="Close chat"
             >
               <X className="w-5 h-5" />
@@ -144,7 +192,10 @@ export function ChatWidget({ eventSlug, agentName, agentGreeting, supportEmail }
           {/* Messages Area */}
           <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-gray-50">
             {messages.length === 0 && (
-              <div className="flex items-center justify-center h-full text-gray-500 text-sm text-center">
+              <div className="flex flex-col items-center justify-center h-full text-gray-500 text-sm text-center gap-3">
+                <div className="text-nebula-500">
+                  <AgentAvatar agentName={agentName} agentAvatarUrl={agentAvatarUrl} size="lg" />
+                </div>
                 <p>Hi! I&apos;m {agentName}. How can I help you today?</p>
               </div>
             )}
@@ -152,8 +203,13 @@ export function ChatWidget({ eventSlug, agentName, agentGreeting, supportEmail }
             {messages.map((message) => (
               <div
                 key={message.id}
-                className={`flex ${message.role === 'user' ? 'justify-end' : 'justify-start'}`}
+                className={`flex items-end gap-2 ${message.role === 'user' ? 'justify-end' : 'justify-start'}`}
               >
+                {message.role === 'assistant' && (
+                  <div className="text-nebula-500 mb-0.5">
+                    <AgentAvatar agentName={agentName} agentAvatarUrl={agentAvatarUrl} size="sm" />
+                  </div>
+                )}
                 <div
                   className={`max-w-xs px-4 py-2 rounded-lg text-sm ${
                     message.role === 'user'

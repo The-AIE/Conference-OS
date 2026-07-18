@@ -13,6 +13,7 @@ interface EventWrapperProps {
   agentName: string;
   agentEnabled: boolean;
   agentGreeting?: string | null;
+  agentAvatarUrl?: string | null;
   supportEmail?: string | null;
   children: ReactNode;
 }
@@ -22,6 +23,7 @@ export function EventWrapper({
   agentName,
   agentEnabled,
   agentGreeting,
+  agentAvatarUrl,
   supportEmail,
   children,
 }: EventWrapperProps) {
@@ -33,6 +35,7 @@ export function EventWrapper({
           eventSlug={eventSlug}
           agentName={agentName}
           agentGreeting={agentGreeting}
+          agentAvatarUrl={agentAvatarUrl}
           supportEmail={supportEmail}
         />
       )}

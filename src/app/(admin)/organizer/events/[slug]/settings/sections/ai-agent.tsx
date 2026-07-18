@@ -22,6 +22,7 @@ export default function AiAgentSection({ event }: AiAgentSectionProps) {
   const [agentName, setAgentName] = useState(event.agentName);
   const [agentContext, setAgentContext] = useState(event.agentContext || '');
   const [agentGreeting, setAgentGreeting] = useState(event.agentGreeting || '');
+  const [agentAvatarUrl, setAgentAvatarUrl] = useState(event.agentAvatarUrl || '');
   const [supportEmail, setSupportEmail] = useState(event.supportEmail || '');
 
   const handleSaveAiAgent = async () => {
@@ -32,6 +33,7 @@ export default function AiAgentSection({ event }: AiAgentSectionProps) {
         agentName,
         agentContext: agentContext || null,
         agentGreeting: agentGreeting || null,
+        agentAvatarUrl: agentAvatarUrl || null,
         supportEmail: supportEmail || null,
       });
       toast.success('AI agent configuration updated');
@@ -108,6 +110,37 @@ export default function AiAgentSection({ event }: AiAgentSectionProps) {
 
               <div>
                 <label className="block text-sm font-medium text-gray-300 mb-2">
+                  Avatar Image URL
+                </label>
+                <div className="flex items-center gap-3">
+                  {agentAvatarUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={agentAvatarUrl}
+                      alt="Agent avatar preview"
+                      className="w-12 h-12 rounded-full object-cover border border-gray-600 flex-shrink-0"
+                    />
+                  ) : (
+                    <div className="w-12 h-12 rounded-full bg-gray-700 border border-gray-600 flex items-center justify-center text-gray-300 font-semibold flex-shrink-0">
+                      {(agentName || 'A').charAt(0).toUpperCase()}
+                    </div>
+                  )}
+                  <input
+                    type="url"
+                    value={agentAvatarUrl}
+                    onChange={(e) => setAgentAvatarUrl(e.target.value)}
+                    disabled={isLoading}
+                    placeholder="https://…/avatar.png"
+                    className="flex-1 rounded-lg bg-gray-700 border border-gray-600 px-4 py-2 text-white placeholder-gray-400 focus:border-blue-500 focus:outline-none disabled:opacity-50"
+                  />
+                </div>
+                <p className="text-xs text-gray-400 mt-1">
+                  Shown on the chat button and next to the assistant&apos;s replies. Leave blank to use the agent&apos;s initial.
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-gray-300 mb-2">
                   Support Email (fallback)
                 </label>
                 <input
@@ -137,6 +170,19 @@ export default function AiAgentSection({ event }: AiAgentSectionProps) {
                 />
                 <p className="text-xs text-gray-400 mt-1">
                   Instructions and context to guide the AI agent&apos;s responses
+                </p>
+              </div>
+
+              <div className="rounded-lg border border-gray-700 bg-gray-900/40 p-4">
+                <h3 className="text-sm font-semibold text-gray-200 mb-1">
+                  Built-in guardrails
+                </h3>
+                <p className="text-xs text-gray-400">
+                  This assistant is protected against prompt-injection and jailbreak
+                  attempts, keeps to event topics only, never reveals its instructions,
+                  caps message length and rate, and limits each chat session. Suspicious
+                  attempts are flagged on the conversation for your review. Knowledge the
+                  agent draws on is managed in the Knowledge Base tab.
                 </p>
               </div>
             </>

@@ -85,6 +85,7 @@ model Event {
   agentName           String               @default("Aiden")
   agentContext        String?
   agentGreeting       String?
+  agentAvatarUrl      String?
   supportEmail        String?
   espProvider         EspProvider?
   espListId           String?
@@ -819,6 +820,8 @@ model SupportChat {
   messages     SupportMessage[]
   escalated    Boolean          @default(false)
   escalatedAt  DateTime?
+  flagged      Boolean          @default(false)
+  flagReason   String?
   resolvedAt   DateTime?
   topic        String?
   sentiment    String?
@@ -851,6 +854,7 @@ model FaqItem {
   isPublished  Boolean  @default(true)
   displayOrder Int      @default(0)
   createdAt    DateTime @default(now())
+  updatedAt    DateTime @default(now()) @updatedAt
 }
 
 // ─── ADMIN API KEYS ───────────────────────────────────────
