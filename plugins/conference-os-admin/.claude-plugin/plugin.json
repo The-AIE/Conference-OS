@@ -1,0 +1,10 @@
+{
+  "name": "conference-os-admin",
+  "version": "0.1.0",
+  "description": "Operate ConferenceOS, the first AI-native, agent-run conference operating system, through MCP. Current tools provide event-scoped reads; guarded mutations activate only when exposed.",
+  "author": { "name": "Mark R. Hinkle", "url": "https://github.com/mrhinkle" },
+  "homepage": "https://github.com/mrhinkle/conference-os",
+  "repository": "https://github.com/mrhinkle/conference-os",
+  "license": "UNLICENSED",
+  "keywords": ["conference-os", "admin", "operations", "mcp", "events"]
+}

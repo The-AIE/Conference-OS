@@ -1,60 +1,48 @@
 # Running your conference with an AI agent
 
-ConferenceOS is agent-native: you can operate your event by *talking to an AI agent* (like Claude) instead of only clicking through the organizer console. The agent connects to your event over a secure, role-limited link, and every change it makes is written to your audit log. This is the fastest way to do the repetitive day-of and week-of work — check-ins, broadcasts, reports, roster edits — in plain language.
+ConferenceOS is the first AI-native, agent-run conference operating system, built from the ground up to help event teams move faster and deliver better event experiences. An AI agent can already connect to an event over an event-scoped API key and answer operational questions in plain language. Administrative writes are the next phase; until issue #102 lands, the production MCP server is read-only and must not be presented as having changed event data.
 
 There are two places agents show up:
 
 1. **You operating the platform** through an agent (this guide).
 2. **Your attendees** getting answers from the built-in AI chat on your event site — no setup for them; you edit what it knows in the console (Settings → Knowledge Base).
 
-## What you can ask the agent to do
+## What the agent can do today
 
-- **Event:** update dates, venue, branding, policies, feature flags; publish the event.
-- **Program:** add or edit speakers, sessions, and tracks; make CFP accept/reject decisions.
-- **Sponsors:** manage tiers, booths, add-ons, and benefit fulfillment.
-- **Attendees:** check people in, approve scholarships, create discount codes, assign group seats, pull the attendee list.
-- **Broadcasts:** send email or SMS to a segment (a ticket class, only checked-in people, etc.) or to individuals.
-- **Reports:** headcount, attendance, sponsor and vendor rosters, revenue — exported to CSV.
+- Read event details and public schedule information.
+- List published sessions, speakers, venue information, and sponsors.
+- Search published FAQs.
+- Check one registration's status by email when the event-scoped key is authorized.
 
 Example prompts:
 
-> "How many people are registered versus checked in?"
-> "Check in the walk-ins at the door."
-> "Text everyone who's checked in that the keynote moved to Hall B."
-> "Add Jane Doe as a speaker with her talk in the AI track."
-> "Which sponsors still owe payment?"
-> "Export the vendor roster as a CSV."
+> "What time does the keynote start?"
+> "List the confirmed speakers."
+> "What accessibility and parking information is available for the venue?"
+> "Is jordan@example.com registered?"
+> "Which sponsors are listed for this event?"
 
 ## Setup (about five minutes)
 
 1. **Have a ConferenceOS instance** and its URL (e.g. `https://your-conference.vercel.app`).
-2. **Create an API key** in the organizer console → **API Keys**. Pick the role that matches what you want the agent to do (see roles below) — the key is what limits the agent.
+2. **Obtain the Event ID and an event-scoped API key** with the `mcp` scope from the deployment operator. Self-service key creation is not yet available in the organizer console. The key limits the agent to its configured event.
 3. **Connect your agent to the instance.**
-   - *Claude desktop / Cowork:* install the **`conference-os-admin`** plugin, then set `CONFERENCE_OS_URL` (your instance URL) and `CONFERENCE_OS_API_KEY` (the key from step 2).
+   - *Claude Code:* add this repository as a plugin marketplace, install **`conference-os-admin@conference-os`**, and add the HTTP MCP connection shown in the plugin README.
    - *Any MCP-capable client:* add an HTTP MCP server at `https://your-instance/api/mcp` with an `Authorization: Bearer <your key>` header. The plugin README has a copy-paste template.
-4. **Start talking.** Ask the agent to run **`cos-admin`** for the menu of what it can do, or just tell it what you need.
+4. **Start talking.** Run **`/conference-os-admin:cos-admin`** for the menu, or just tell the agent what you need and let it select the matching skill.
 
-## Roles — give the agent the least it needs
+## Scope — give the agent the least it needs
 
-The API key's role scopes everything the agent can touch (cumulative):
-
-| Role | Can do |
-|---|---|
-| read-only | View data, run reports |
-| speaker_admin | + speakers, sessions, tracks |
-| event_admin | + attendees, check-in, sponsors, broadcasts, money |
-| cos_admin | Everything |
-
-Use a read-only key for reporting help; only hand out `event_admin`/`cos_admin` for someone (or an agent) actually running operations.
+Use a dedicated, event-scoped API key with only the `mcp` scope, keep it out of source control, and revoke it when it is no longer needed. Role-filtered MCP capabilities are planned in issue #102; they are not part of the current server contract.
 
 ## Safety — what the agent cannot do
 
-- **Consent is enforced by the system, not the agent.** SMS only reaches attendees who opted in and gave a phone number; attendee data respects each person's privacy settings. The agent can't override these.
-- **Every write is audit-logged** — who, what, when.
-- **Sensitive actions confirm first** — sending a broadcast, comping a ticket, changing money, or publishing prompt a check before they run.
-- **Revoke the key** in the console at any time to cut the agent off instantly.
+- **The current MCP surface is read-only.** If a requested mutation is not present in `tools/list`, the agent must say so and must not claim success.
+- **Every MCP tool call is audit-logged.**
+- **PII stays narrow.** Registration status is looked up one email at a time; do not expose it beyond the operator's legitimate need.
+- **Revoke the key** through the deployment operator at any time to cut the agent off. Self-service key management is not yet in the console.
 - The agent operates on your event **data**; it cannot change the platform's code, configuration, or deployment.
 
 ## Status
 
-The MCP operations surface is still being completed. Until your instance exposes the write tool for a given action, the agent can read and plan it but may not be able to commit the change yet. Reads (reports, rosters, counts) work first; writes light up as the server is updated.
+The MCP operations surface is still being completed in issue #102. Skills may describe guarded workflows for future writes, but they activate a mutation only when the connected server actually returns a matching write tool from `tools/list`.

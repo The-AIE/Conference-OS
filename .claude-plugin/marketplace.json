@@ -1,0 +1,9 @@
+{
+  "name": "conference-os",
+  "owner": { "name": "Mark R. Hinkle", "url": "https://github.com/mrhinkle" },
+  "metadata": { "description": "Agent plugins for ConferenceOS, the first AI-native, agent-run conference operating system, built to help event teams move faster and deliver better experiences." },
+  "plugins": [
+    { "name": "conference-os-dev", "source": "./plugins/conference-os-dev", "description": "Build and ship ConferenceOS safely with issue, worktree, review, and deployment workflows." },
+    { "name": "conference-os-admin", "source": "./plugins/conference-os-admin", "description": "Query a running ConferenceOS event over MCP today, with guarded mutation workflows ready as write tools land." }
+  ]
+}
