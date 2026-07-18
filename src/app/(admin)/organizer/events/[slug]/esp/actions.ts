@@ -8,6 +8,7 @@
 import { prisma } from "@/lib/db";
 import { EspProvider } from "@prisma/client";
 import { bulkSyncEvent } from "@/lib/esp/sync";
+import { requireAdmin } from "@/lib/auth";
 
 interface UpdateEspConfigResult {
   success: boolean;
@@ -26,6 +27,11 @@ export async function updateEspConfigAction(
   eventSlug: string
 ): Promise<UpdateEspConfigResult> {
   try {
+    const adminId = await requireAdmin().catch(() => null);
+    if (!adminId) {
+      return { success: false, error: "Unauthorized" };
+    }
+
     const espEnabled = formData.get("espEnabled") === "on";
     const espProvider = formData.get("espProvider") as string | null;
     const espListId = formData.get("espListId") as string | null;
@@ -70,6 +76,11 @@ export async function bulkSyncAction(
   eventSlug: string
 ): Promise<BulkSyncResult> {
   try {
+    const adminId = await requireAdmin().catch(() => null);
+    if (!adminId) {
+      return { success: false, error: "Unauthorized" };
+    }
+
     const result = await bulkSyncEvent(eventSlug);
 
     if (result.total === 0 && result.errors.length > 0) {

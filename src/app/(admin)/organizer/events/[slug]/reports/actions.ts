@@ -8,6 +8,7 @@
 import { prisma } from "@/lib/db";
 import type { Prisma, PromoterReportType } from "@prisma/client";
 import crypto from "crypto";
+import { requireAdmin } from "@/lib/auth";
 
 interface GenerateReportResult {
   success: boolean;
@@ -45,6 +46,11 @@ export async function generateReportAction(
   eventSlug: string
 ): Promise<GenerateReportResult> {
   try {
+    const adminId = await requireAdmin().catch(() => null);
+    if (!adminId) {
+      return { success: false, error: "Unauthorized" };
+    }
+
     const promoterName = formData.get("promoterName") as string | null;
     const promoterEmail = formData.get("promoterEmail") as string | null;
     const reportType = formData.get("reportType") as string | null;
@@ -218,6 +224,11 @@ export async function sendReportAction(
   eventSlug: string
 ): Promise<SendReportResult> {
   try {
+    const adminId = await requireAdmin().catch(() => null);
+    if (!adminId) {
+      return { success: false, error: "Unauthorized" };
+    }
+
     // Fetch the report
     const report = await prisma.promoterReport.findUnique({
       where: { id: reportId },

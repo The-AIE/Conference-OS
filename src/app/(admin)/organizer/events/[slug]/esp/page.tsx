@@ -5,6 +5,7 @@
  */
 import { prisma } from "@/lib/db";
 import { notFound } from "next/navigation";
+import { requireAdmin } from "@/lib/auth";
 import EspDashboard from "./esp-dashboard";
 
 export const dynamic = "force-dynamic";
@@ -29,6 +30,7 @@ export async function generateMetadata(props: EspPageProps) {
 
 export default async function EspPage(props: EspPageProps) {
   const params = await props.params;
+  await requireAdmin();
 
   // Fetch event with ESP configuration and sync stats
   const event = await prisma.event.findUnique({

@@ -5,6 +5,7 @@
  */
 import { prisma } from "@/lib/db";
 import { notFound } from "next/navigation";
+import { requireAdmin } from "@/lib/auth";
 import ReportsDashboard from "./reports-dashboard";
 
 export const dynamic = "force-dynamic";
@@ -29,6 +30,7 @@ export async function generateMetadata(props: ReportsPageProps) {
 
 export default async function ReportsPage(props: ReportsPageProps) {
   const params = await props.params;
+  await requireAdmin();
 
   // Fetch event
   const event = await prisma.event.findUnique({
