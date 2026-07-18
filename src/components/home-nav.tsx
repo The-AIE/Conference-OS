@@ -6,7 +6,8 @@
 
 /*
  * HomeNav: minimal public landing-page nav — Events, News, About, Contact,
- * plus an auth slot (HomeNavAuth) that shows "Log In" / "Sign Up" links to
+ * plus restrained ConferenceOS product attribution and an auth slot
+ * (HomeNavAuth) that shows "Log In" / "Sign Up" links to
  * the Clerk-backed /sign-in and /sign-up flows when signed out, or a
  * profile button (with Sign Out built in) when signed in. The auth slot is
  * the only client-rendered piece — everything else here stays server
@@ -28,16 +29,27 @@ export function HomeNav() {
   return (
     <header className="absolute inset-x-0 top-0 z-20">
       <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-6 sm:px-6">
-        <Link href="/" className="flex min-h-11 items-center" aria-label="All Things AI — Home">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src="https://d2xsxph8kpxj0f.cloudfront.net/310419663031482000/bVqEMEcaoXvLyVkjNSdGTD/allthingsai_horizontal_9f35bb3f.png"
-            alt="All Things AI"
-            width={160}
-            height={32}
-            className="h-7 w-auto brightness-0 invert sm:h-8"
-          />
-        </Link>
+        <div className="flex items-center gap-4">
+          <div className="flex flex-col items-start">
+            <Link href="/" className="flex min-h-11 items-center" aria-label="All Things AI — Home">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="https://d2xsxph8kpxj0f.cloudfront.net/310419663031482000/bVqEMEcaoXvLyVkjNSdGTD/allthingsai_horizontal_9f35bb3f.png"
+                alt="All Things AI"
+                width={160}
+                height={32}
+                className="h-7 w-auto brightness-0 invert sm:h-8"
+              />
+            </Link>
+            <p className="-mt-1 text-[8px] uppercase tracking-[0.12em] text-white/50 xl:hidden">
+              Powered by ConferenceOS · AI-native, agent-run
+            </p>
+          </div>
+          <p className="hidden border-l border-white/15 pl-4 text-[10px] uppercase leading-relaxed tracking-wider text-white/50 xl:block">
+            <span className="block text-white/65">Powered by ConferenceOS</span>
+            <span className="block">AI-native, agent-run events</span>
+          </p>
+        </div>
         <div className="hidden items-center gap-6 md:flex">
           <nav aria-label="Primary" className="flex items-center gap-6">
             {navLinks.map((link) =>

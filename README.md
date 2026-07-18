@@ -1,44 +1,81 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# ConferenceOS
 
-## Getting Started
+**The first AI-native, agent-run conference operating system.**
 
-First, run the development server:
+ConferenceOS is built from the ground up to help event teams move faster,
+make better decisions, and deliver better event experiences. A single
+deployment gives one organization a shared system for running multiple events,
+from CFP and scheduling through ticketing, check-in, communications,
+sponsorships, reporting, and the public event experience.
+
+## Why AI-native
+
+ConferenceOS treats agents as operators, not a chatbot added after the fact.
+Its event data, role-scoped access, API surface, and audit trail are designed so
+an authorized agent can understand an event, answer operational questions, and
+increasingly carry out approved work in plain language.
+
+The agent operations surface is still expanding. Current MCP tools provide
+event-scoped reads for event details, schedules, speakers, registrations,
+venues, FAQs, and sponsors. Write-capable operations remain in development and
+must not be represented as complete; see
+[`docs/user/using-agents.md`](./docs/user/using-agents.md) for current status.
+
+## Product model
+
+- **One organization, multiple events.** Events share one deployment and
+  operating environment while keeping event data and public routes scoped by
+  event.
+- **One deployable package.** ConferenceOS is designed for Vercel with Neon
+  Postgres, while optional integrations remain environment-gated.
+- **One operating system for the event lifecycle.** Organizers manage program,
+  attendees, sponsors, communications, onsite operations, and reporting in one
+  system.
+- **Agent-ready by design.** Role-limited access and audit logging provide the
+  foundation for safe, reviewable agent operations.
+
+The canonical product language and claim guardrails live in
+[`docs/PRODUCT-POSITIONING.md`](./docs/PRODUCT-POSITIONING.md).
+
+## Stack
+
+ConferenceOS uses Next.js App Router and React 19, Prisma 6 with Neon Postgres,
+Tailwind CSS 4, Clerk, Stripe, Resend, Anthropic, UploadThing, and Inngest.
+
+Only `DATABASE_URL` is required to run the core application. Every other
+integration is optional and must degrade gracefully when it is not configured.
+
+## Local development
 
 ```bash
+npm install
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open [http://localhost:3000](http://localhost:3000). Before committing a
+change, run the repository green gate:
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+```bash
+npx prisma generate
+npx tsc --noEmit
+npm run build
+```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+Read [`AGENTS.md`](./AGENTS.md) and
+[`docs/CODEX-HANDOFF.md`](./docs/CODEX-HANDOFF.md) before making changes. The
+concurrent-worktree protocol is documented in
+[`docs/concurrent-agents.md`](./docs/concurrent-agents.md), and canonical
+production facts live in [`docs/DEPLOYMENT.md`](./docs/DEPLOYMENT.md).
 
-## Documentation
+## Product maturity
 
-Project docs live in [`docs/`](./docs). Start with:
+The canonical Vercel deployment is a working demonstration, not a real-money
+production environment. Clerk currently uses test credentials, Stripe is not
+live, and the agent write surface is incomplete. See
+[`docs/DEPLOYMENT.md`](./docs/DEPLOYMENT.md) for the current environment status.
 
-- [`docs/agent-harness.md`](./docs/agent-harness.md) — how the multi-agent development harness works (recon → serialized mutations → verification → fix loop → docs), the drift-safe migration protocol, and how to re-run any piece of it.
-- [`docs/2026-07-bigger-stuff.md`](./docs/2026-07-bigger-stuff.md) — change log for the 2026-07-17/18 run (session import, profile page, role routing, Meetup integration, security fixes), including assumptions made and known gaps.
-- [`docs/architecture-notes.md`](./docs/architecture-notes.md), [`docs/testing-strategy.md`](./docs/testing-strategy.md), [`docs/runbooks/`](./docs/runbooks) — stack overview, test layers, and operational runbooks (production setup, agent QA playbook).
+## Ownership and license
 
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+ConferenceOS is proprietary software owned by Mark R. Hinkle, Copyright (c)
+2026. All Rights Reserved. It is licensed, not sold. See [`LICENSE`](./LICENSE),
+[`docs/EULA.md`](./docs/EULA.md), and [`CONTRIBUTING.md`](./CONTRIBUTING.md).

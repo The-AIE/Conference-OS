@@ -156,6 +156,9 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
                 </Link>
               </div>
             )}
+            <p>
+              Powered by ConferenceOS — the first AI-native, agent-run conference operating system.
+            </p>
             <p>&copy; 2026 ConferenceOS. All rights reserved.</p>
           </div>
         </div>

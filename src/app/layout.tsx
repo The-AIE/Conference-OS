@@ -36,8 +36,31 @@ const ataMono = JetBrains_Mono({
 const isStaging = process.env.NEXT_PUBLIC_APP_ENV === "staging";
 
 export const metadata: Metadata = {
-  title: "ConferenceOS — Conference Management Platform",
-  description: "The complete platform for managing conferences, from CFP to check-in. Built with Next.js, Prisma, and Stripe.",
+  title: "ConferenceOS — The AI-Native Conference Operating System",
+  description:
+    "The first AI-native, agent-run conference operating system. Built from the ground up to help event teams move faster, make better decisions, and deliver better event experiences.",
+  applicationName: "ConferenceOS",
+  creator: "Mark R. Hinkle",
+  publisher: "ConferenceOS",
+  keywords: [
+    "AI-native conference platform",
+    "agent-run conference operations",
+    "conference management",
+    "event management",
+  ],
+  openGraph: {
+    type: "website",
+    siteName: "ConferenceOS",
+    title: "The first AI-native, agent-run conference operating system",
+    description:
+      "Built from the ground up to help event teams move faster, make better decisions, and deliver better event experiences.",
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "The first AI-native, agent-run conference operating system",
+    description:
+      "Built from the ground up to help event teams move faster and deliver better event experiences.",
+  },
   // Staging must never be indexed (NEXT.md 1.7) — see also the
   // X-Robots-Tag header in next.config.ts for non-meta-reading crawlers.
   ...(isStaging ? { robots: { index: false, follow: false } } : {}),
