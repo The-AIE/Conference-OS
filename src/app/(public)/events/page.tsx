@@ -8,8 +8,9 @@ export const dynamic = 'force-dynamic';
 import { prisma } from '@/lib/db';
 import Link from 'next/link';
 import { format } from 'date-fns';
-import { Calendar, MapPin, Users, ArrowRight, Archive } from 'lucide-react';
+import { Calendar, MapPin, Users, ArrowRight, Archive, ExternalLink } from 'lucide-react';
 import { ATA_LOGO_URL } from '@/lib/brand';
+import { fetchDisplayMeetupEvents, MEETUP_GROUP_URL } from '@/lib/meetup';
 
 export const metadata = {
   title: 'Events — ConferenceOS',
@@ -25,6 +26,8 @@ export default async function EventsIndexPage() {
     },
     orderBy: { startDate: 'desc' },
   });
+
+  const meetupEvents = await fetchDisplayMeetupEvents();
 
   const now = new Date();
   const upcoming = events
@@ -124,6 +127,55 @@ export default async function EventsIndexPage() {
             <p className="text-gray-400">No upcoming events published right now — check back soon.</p>
           )}
         </section>
+
+        {meetupEvents.length > 0 && (
+          <section className="mt-16">
+            <div className="mb-6 flex items-center justify-between gap-2">
+              <h2 className="text-2xl font-bold text-white">Community Meetups</h2>
+              <a
+                href={MEETUP_GROUP_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-sm font-medium text-nebula-300 hover:text-nebula-200"
+              >
+                See all on Meetup <ExternalLink className="h-3.5 w-3.5" />
+              </a>
+            </div>
+            <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
+              {meetupEvents.map((meetup) => (
+                <a
+                  key={meetup.id}
+                  href={meetup.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="group flex flex-col rounded-xl border border-white/10 bg-space-800 p-6 shadow-sm transition-all hover:border-rocket-400/60 hover:shadow-lg hover:shadow-rocket-900/40"
+                >
+                  <div className="mb-2 inline-flex w-fit items-center gap-1 rounded-full bg-nebula-400/15 px-2.5 py-0.5 text-xs font-medium text-nebula-300">
+                    Community Meetup
+                  </div>
+                  <h3 className="text-lg font-semibold text-white transition-colors group-hover:text-rocket-300">
+                    {meetup.title}
+                  </h3>
+                  <div className="mt-4 space-y-2 border-t border-white/10 pt-4">
+                    <div className="flex items-center gap-2 text-sm text-gray-400">
+                      <Calendar className="h-4 w-4 text-rocket-400" />
+                      {format(new Date(meetup.dateTime), 'MMM d, yyyy · h:mm a')}
+                    </div>
+                    {meetup.location && (
+                      <div className="flex items-center gap-2 text-sm text-gray-400">
+                        <MapPin className="h-4 w-4 text-rocket-400" />
+                        {meetup.location}
+                      </div>
+                    )}
+                  </div>
+                  <div className="mt-4 inline-flex items-center gap-1 text-sm font-medium text-rocket-300 transition-all group-hover:gap-2">
+                    View on Meetup <ExternalLink className="h-3.5 w-3.5" />
+                  </div>
+                </a>
+              ))}
+            </div>
+          </section>
+        )}
 
         {past.length > 0 && (
           <section className="mt-16">

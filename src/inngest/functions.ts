@@ -5,6 +5,7 @@
  */
 import { inngest } from "./client";
 import { prisma } from "@/lib/db";
+import { syncMeetupEvents } from "@/lib/meetup";
 
 /**
  * Hello-world / infra-check function (NEXT.md 1.6). Runs hourly and writes
@@ -30,4 +31,19 @@ export const heartbeat = inngest.createFunction(
   }
 );
 
-export const functions = [heartbeat];
+/**
+ * Workstream D: daily sync of the all-things-ai-live Meetup group's
+ * events into MeetupEvent (via the group's public iCal feed — Meetup's
+ * GraphQL API needs a Pro subscription Mark doesn't have; see
+ * src/lib/meetup.ts). Runs once a day; also reachable synchronously via
+ * POST /api/meetup/sync for admin-triggered or CRON_SECRET-authenticated
+ * runs.
+ */
+export const meetupDailySync = inngest.createFunction(
+  { id: "meetup-daily-sync", triggers: { cron: "0 13 * * *" } },
+  async ({ step }) => {
+    return step.run("sync-meetup-events", async () => syncMeetupEvents());
+  }
+);
+
+export const functions = [heartbeat, meetupDailySync];
