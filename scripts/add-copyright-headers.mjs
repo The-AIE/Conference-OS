@@ -1,3 +1,9 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
 // One-off script (NEXT.md Queue 1 follow-up, Mark 2026-07-17): prepend a
 // copyright header to every first-party source file. Safe to re-run —
 // skips files that already have the header. Not wired into any npm script
@@ -15,7 +21,7 @@ const HEADER_TS = `/**
 const MARKER = "Copyright (c) 2026 Mark R. Hinkle";
 
 const files = execSync(
-  `git ls-files -- 'src/**/*.ts' 'src/**/*.tsx' 'prisma/*.ts' 'prisma/**/*.ts' 'scripts/*.ts' 'tests/**/*.ts' | grep -v '\\.d\\.ts$'`,
+  `git ls-files -- 'src/*.ts' 'src/*.tsx' 'src/**/*.ts' 'src/**/*.tsx' 'prisma/*.ts' 'prisma/**/*.ts' 'scripts/*.ts' 'scripts/*.mjs' 'scripts/*.js' 'tests/**/*.ts' | grep -v '\\.d\\.ts$'`,
   { cwd: process.cwd(), encoding: "utf8" }
 )
   .split("\n")
