@@ -21,6 +21,16 @@
 
 import { useMemo } from 'react';
 
+const CSS_NUMBER_PRECISION = 5;
+
+export function serializeSpaceNumber(value: number): string {
+  return Number(value.toFixed(CSS_NUMBER_PRECISION)).toString();
+}
+
+function serializeSpaceDimension(value: number, unit: '%' | 'px' | 's'): string {
+  return `${serializeSpaceNumber(value)}${unit}`;
+}
+
 function seededRandom(seed: number) {
   const x = Math.sin(seed * 9301 + 49297) * 233280;
   return x - Math.floor(x);
@@ -171,13 +181,13 @@ export function SpaceBackground({
           {constellationLines.map((line) => (
             <line
               key={line.id}
-              x1={`${line.x1}%`}
-              y1={`${line.y1}%`}
-              x2={`${line.x2}%`}
-              y2={`${line.y2}%`}
+              x1={serializeSpaceDimension(line.x1, '%')}
+              y1={serializeSpaceDimension(line.y1, '%')}
+              x2={serializeSpaceDimension(line.x2, '%')}
+              y2={serializeSpaceDimension(line.y2, '%')}
               stroke="#66AAFF"
               strokeWidth="0.6"
-              opacity={line.opacity}
+              opacity={serializeSpaceNumber(line.opacity)}
             />
           ))}
         </svg>
@@ -188,20 +198,22 @@ export function SpaceBackground({
           key={star.id}
           className="absolute rounded-full star-twinkle"
           style={{
-            left: `${star.x}%`,
-            top: `${star.y}%`,
-            width: `${star.size}px`,
-            height: `${star.size}px`,
+            left: serializeSpaceDimension(star.x, '%'),
+            top: serializeSpaceDimension(star.y, '%'),
+            width: serializeSpaceDimension(star.size, 'px'),
+            height: serializeSpaceDimension(star.size, 'px'),
             backgroundColor: star.color,
-            opacity: star.opacity,
-            animationDelay: `${star.delay}s`,
-            animationDuration: `${star.duration}s`,
+            opacity: serializeSpaceNumber(star.opacity),
+            animationDelay: serializeSpaceDimension(star.delay, 's'),
+            animationDuration: serializeSpaceDimension(star.duration, 's'),
             ...(star.tier === 'accent' || star.tier === 'large'
               ? {
-                  boxShadow: `0 0 ${star.size * 3}px ${star.size * 1.2}px ${getGlowColor(star.color, star.tier)}`,
+                  boxShadow: `0 0 ${serializeSpaceDimension(star.size * 3, 'px')} ${serializeSpaceDimension(star.size * 1.2, 'px')} ${getGlowColor(star.color, star.tier)}`,
                 }
               : star.tier === 'medium'
-                ? { boxShadow: `0 0 ${star.size * 2}px ${star.size * 0.5}px rgba(255,255,255,0.15)` }
+                ? {
+                    boxShadow: `0 0 ${serializeSpaceDimension(star.size * 2, 'px')} ${serializeSpaceDimension(star.size * 0.5, 'px')} rgba(255,255,255,0.15)`,
+                  }
                 : {}),
           }}
         />
@@ -218,10 +230,10 @@ export function SpaceBackground({
             key={`shooting-${i}`}
             className="ata-shooting-star"
             style={{
-              left: `${startX}%`,
-              top: `${startY}%`,
-              animationDelay: `${delay}s`,
-              animationDuration: `${duration}s`,
+              left: serializeSpaceDimension(startX, '%'),
+              top: serializeSpaceDimension(startY, '%'),
+              animationDelay: serializeSpaceDimension(delay, 's'),
+              animationDuration: serializeSpaceDimension(duration, 's'),
             }}
           />
         );
