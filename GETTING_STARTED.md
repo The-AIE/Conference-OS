@@ -1,6 +1,6 @@
 # Getting Started with Conference OS
 
-Conference OS is a full-stack, open source conference management platform. This guide walks you through setting up the project locally and creating your first event.
+Conference OS is a full-stack, proprietary conference management platform. This guide walks you through setting up the project locally and creating your first event.
 
 ## Prerequisites
 

@@ -1,6 +1,6 @@
 # Conference OS — Feature List
 
-> **A comprehensive, open source conference management platform**
+> **A comprehensive, proprietary conference management platform**
 > Last updated: 2026-03-19
 
 ---
