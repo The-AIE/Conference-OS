@@ -51,7 +51,7 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
             {/* Logo/Title */}
             <Link
               href={`/events/${eventSlug}`}
-              className="flex items-center gap-2"
+              className="flex min-h-11 items-center gap-2"
               aria-label={brand?.name || 'Conference'}
             >
               {brand?.logoUrl ? (
@@ -74,7 +74,7 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
             </Link>
 
             {/* Desktop Navigation */}
-            <nav className="hidden md:flex items-center gap-1">
+            <nav aria-label="Event navigation" className="hidden md:flex items-center gap-1">
               {items.map((item) => (
                 <Link
                   key={item.href}
@@ -97,8 +97,10 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
               <ConditionalUserButton />
               <button
                 onClick={() => setSidebarOpen(!sidebarOpen)}
-                className="md:hidden rounded-md text-gray-300 hover:text-white"
+                className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md text-gray-300 hover:bg-white/10 hover:text-white md:hidden"
                 aria-label="Toggle navigation menu"
+                aria-expanded={sidebarOpen}
+                aria-controls="event-mobile-navigation"
               >
                 {sidebarOpen ? (
                   <X className="h-6 w-6" />
@@ -111,12 +113,16 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
 
           {/* Mobile Navigation */}
           {sidebarOpen && (
-            <nav className="border-t border-white/10 px-2 py-4 md:hidden space-y-1">
+            <nav
+              id="event-mobile-navigation"
+              aria-label="Event navigation mobile"
+              className="space-y-1 border-t border-white/10 px-2 py-4 md:hidden"
+            >
               {items.map((item) => (
                 <Link
                   key={item.href}
                   href={item.href}
-                  className="block rounded-md px-3 py-2 text-sm font-medium text-gray-300 transition-colors hover:bg-white/10 hover:text-white"
+                  className="flex min-h-11 items-center rounded-md px-3 py-2 text-sm font-medium text-gray-300 transition-colors hover:bg-white/10 hover:text-white"
                   onClick={() => setSidebarOpen(false)}
                 >
                   {item.label}

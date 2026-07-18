@@ -55,6 +55,16 @@ jobs:
         run: npx playwright install --with-deps chromium
       - name: E2E + accessibility (axe)
         run: npx playwright test
+      - name: Upload responsive screenshots and Playwright report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: responsive-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            playwright-report/
+            test-results/
+          if-no-files-found: warn
+          retention-days: 14
       - name: Lighthouse CI (Core Web Vitals + a11y + SEO budgets)
         run: npx --yes @lhci/cli autorun
       - name: Server logs
