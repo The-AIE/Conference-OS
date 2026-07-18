@@ -8,7 +8,7 @@ export const dynamic = 'force-dynamic';
 import { requireAdmin } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import Link from 'next/link';
-import { Plus } from 'lucide-react';
+import { ExternalLink, Plus } from 'lucide-react';
 import { EventStatus } from '@prisma/client';
 
 const statusColors: Record<EventStatus, string> = {
@@ -82,7 +82,23 @@ export default async function EventsPage() {
             <tbody className="divide-y divide-gray-700">
               {events.map((event) => (
                 <tr key={event.slug} className="hover:bg-gray-800 transition-colors">
-                  <td className="px-6 py-4 text-sm text-white font-medium">{event.name}</td>
+                  <td className="px-6 py-4 text-sm">
+                    <Link
+                      href={`/events/${event.slug}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      prefetch={false}
+                      aria-label={`Open the ${event.name} public event page in a new tab`}
+                      title={`Open the ${event.name} public event page in a new tab`}
+                      className="group inline-flex items-center gap-1.5 font-medium text-white transition-colors hover:text-blue-300"
+                    >
+                      {event.name}
+                      <ExternalLink
+                        aria-hidden="true"
+                        className="h-3.5 w-3.5 opacity-50 transition-opacity group-hover:opacity-100"
+                      />
+                    </Link>
+                  </td>
                   <td className="px-6 py-4 text-sm text-gray-400">
                     {formatDate(event.startDate)}
                   </td>
