@@ -13,6 +13,7 @@ import {
   redactDatabaseCredentials,
   summarizeApprovedOperations,
 } from "./schema-diff-guard.mjs";
+import { retryTransientDatabaseOperation } from "./retry-transient-database.mjs";
 
 const repositoryRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -78,18 +79,28 @@ function printCommandOutput(result) {
 }
 
 async function readSchemaDiff(databaseUrl) {
-  return run(
-    prismaExecutable,
-    [
-      "migrate",
-      "diff",
-      "--from-url",
-      databaseUrl,
-      "--to-schema-datamodel",
-      "prisma/schema.prisma",
-      "--script",
-    ],
-    databaseUrl
+  return retryTransientDatabaseOperation(
+    () =>
+      run(
+        prismaExecutable,
+        [
+          "migrate",
+          "diff",
+          "--from-url",
+          databaseUrl,
+          "--to-schema-datamodel",
+          "prisma/schema.prisma",
+          "--script",
+        ],
+        databaseUrl
+      ),
+    {
+      onRetry: ({ nextAttempt, maxAttempts, delayMs }) => {
+        console.warn(
+          `[schema] Database connection unavailable; retrying drift check in ${delayMs / 1_000}s (attempt ${nextAttempt}/${maxAttempts}).`
+        );
+      },
+    }
   );
 }
 
