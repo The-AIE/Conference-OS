@@ -42,3 +42,13 @@ Canonical checkout:
 Desktop Commander (`start_process`) against the native `/Users/mrhinkle/...`
 path. `.fuse_hidden*` files are mount artifacts: never commit them
 (gitignored); they vanish on their own.
+
+## Deployment (canonical)
+
+Production is the **`conference-os-vercel`** Vercel project (team the-aie), domain
+`conference-os-vercel.vercel.app`, auto-deploying `main`. Production DB is Neon
+endpoint `ep-noisy-wildflower-amb4t05z` (`neondb`) — which **dev currently shares**,
+so treat every schema change as touching prod. The old `conference-os` (puce)
+project is a deprecated duplicate; its git integration was disconnected 2026-07-18.
+Full details, caveats (test Clerk / placeholder Stripe, unreconciled prod
+migrations): **`docs/DEPLOYMENT.md`**.
