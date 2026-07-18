@@ -25,6 +25,7 @@ model Venue {
   wifiPassword      String?
   emergencyContact  String?
   floorPlanUrl      String?
+  floorPlanUrls     String[] @default([])
   rooms             Room[]
   events            Event[]
   createdAt         DateTime @default(now())

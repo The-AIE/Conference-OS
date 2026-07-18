@@ -238,6 +238,42 @@ export default async function EventPage({ params }: EventPageProps) {
         </div>
       </div>
 
+      {/* Venue Maps Section */}
+      {event.venue && event.venue.floorPlanUrls.length > 0 && (
+        <div className="bg-white py-16">
+          <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+            <h2 className="text-3xl font-bold text-gray-900 mb-2">Venue Maps</h2>
+            <p className="text-gray-600 mb-8">
+              {event.venue.name} — {event.venue.address}, {event.venue.city}, {event.venue.state}
+            </p>
+            <div className="grid grid-cols-1 gap-8 md:grid-cols-2">
+              {event.venue.floorPlanUrls.map((url) => {
+                const label = url
+                  .split('/')
+                  .pop()
+                  ?.replace(/\.[a-z0-9]+$/i, '')
+                  .replace(/-/g, ' ')
+                  .replace(/\b\w/g, (c) => c.toUpperCase());
+                return (
+                  <a
+                    key={url}
+                    href={url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="block rounded-lg border border-gray-200 overflow-hidden hover:shadow-lg transition-shadow"
+                  >
+                    <img src={url} alt={`${label} floor plan`} className="w-full h-auto" />
+                    <p className="text-sm font-medium text-gray-700 px-4 py-3 border-t border-gray-100">
+                      {label}
+                    </p>
+                  </a>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Tracks Section */}
       {event.tracks.length > 0 && (
         <div className="bg-gray-50 py-16">
