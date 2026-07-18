@@ -1,0 +1,52 @@
+# Risk register
+
+Known blind spots, risks, and usability gaps for ConferenceOS, each mapped to a tracking issue. Compiled 2026-07-18 from the QA report, the backlog, the live infra config, and observed dev-workflow behavior. Filter issues by the `risk` and `blocks-launch` labels.
+
+Do not ship a schema change onto the shared prod DB (see #88/#89) before those are fixed. Treat `blocks-launch` items as gates for taking real registrations/payments.
+
+## Blocks a real (money-taking) launch
+
+| Risk | Issue |
+|---|---|
+| Dev and prod share ONE Neon branch — no isolation; a bad migration/seed/script hits live data | #88 |
+| Prod migrations never reconciled; schema ships via `prisma db push` — no history, no rollback, can drop data | #89 |
+| No tested backups/restore (Neon PITR + drill) | #90 |
+| Stripe is a placeholder key + webhook secret unset — can't take real payments | #92 |
+| Checkout compliance: clickwrap Terms of Sale, consent logging, FTC all-in pricing, Stripe Tax | #20 (existing) |
+
+## High — data integrity, security, deliverability, reliability
+
+| Risk | Issue |
+|---|---|
+| CI is red repo-wide (tmp CVE via @lhci/cli) → green CI is meaningless; real failures hide | #91 |
+| `/admin` fail-closed unverified with current Clerk test keys | #93 |
+| No rate limiting on public POST endpoints (spam + Twilio/Anthropic spend abuse) | #94 |
+| Prod error tracking/alerting unset (Sentry) + no event-week on-call | #96 |
+| Email deliverability (SPF/DKIM/DMARC + warm-up) — first big blast lands in spam | #97 |
+| Ticket inventory integrity: `sold` counter, last-spot race, no PENDING cleanup → overselling | #98 |
+| Day-of reliability unproven: no load test of the 9am spike; no status page | #100 |
+| Register + CFP pages 404 on first load (cold-start) | #86, #87 (existing) |
+| Input security incl. prompt injection across AI/MCP surfaces | #57 (existing) |
+
+## Medium — compliance, product, technical debt
+
+| Risk | Issue |
+|---|---|
+| Sensitive PII not encrypted at rest (dietary, tokens, contracts) | #95 |
+| No custom domain / DNS plan (on .vercel.app) — SEO, deliverability, trust | #99 |
+| MCP write-tools orphaned in `wip/mcp-rbac-stash` — admin plugin inert until landed | #102 |
+| WCAG 2.1 AA manual/screen-reader pass not done | #103 |
+| Attendee post-registration dead-end (no guided next steps) | #53 (existing) |
+| No end-user docs / in-app help; `/api/docs` 404s | #44, #45 (existing) |
+
+## Process — how the work is built
+
+| Risk | Issue |
+|---|---|
+| Concurrency protocol adoption inconsistent — caused a schema clobber + cross-branch build break this week | #104 |
+| ~14 branches unmerged, `main` stale — long-lived divergence is what causes clobbering | #105 |
+| Deprecated puce Vercel project + orphaned Neon DB still exist (git already disconnected) | #101 |
+
+## The meta-risk
+
+Most of these are *known* (they live in `BACKLOG.md` and the QA report). The gap isn't awareness — it's that there was no owned, prioritized register separating "blocks launch" from "later," and no brake stopping a schema change from hitting the shared prod DB before #88/#89 land. This file + the `blocks-launch` label are that register; the brake is enforcing `cos-schema` / `cos-review` on anything touching `prisma/schema.prisma`.
