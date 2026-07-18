@@ -18,6 +18,7 @@
 
 import Link from 'next/link';
 import { useUser, UserButton } from '@clerk/nextjs';
+import { UserRound } from 'lucide-react';
 
 // NEXT_PUBLIC_* vars are inlined at build time into both the server and
 // client bundles — must NOT gate on `typeof window` (see
@@ -57,7 +58,17 @@ function ClerkAuthSlot() {
 
   if (!isSignedIn) return <SignedOutLinks />;
 
-  return <UserButton />;
+  return (
+    <UserButton>
+      <UserButton.MenuItems>
+        <UserButton.Link
+          label="My Profile"
+          href="/profile"
+          labelIcon={<UserRound className="h-4 w-4" />}
+        />
+      </UserButton.MenuItems>
+    </UserButton>
+  );
 }
 
 export function HomeNavAuth() {
