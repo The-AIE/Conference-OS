@@ -1,0 +1,604 @@
+'use client';
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import { useMemo, useRef, useState } from 'react';
+import { Mail, MessageSquare, Users, Send, Search, AlertTriangle, CheckCircle2 } from 'lucide-react';
+import { toast } from 'sonner';
+import type { BroadcastChannel, CheckedInFilter } from '@/lib/broadcasts';
+import { sendBroadcast } from './actions';
+
+interface TicketTypeLite {
+  id: string;
+  name: string;
+  isVendor: boolean;
+  isVirtual: boolean;
+}
+interface AttendeeLite {
+  id: string;
+  name: string;
+  email: string;
+  smsEligible: boolean;
+  status: string;
+  checkedIn: boolean;
+  ticketTypeId: string;
+}
+interface BroadcastLite {
+  id: string;
+  channel: string;
+  subject: string | null;
+  audienceLabel: string;
+  recipientCount: number;
+  emailSent: number;
+  smsSent: number;
+  failedCount: number;
+  status: string;
+  createdBy: string;
+  sentAt: string | null;
+  createdAt: string;
+}
+
+interface Props {
+  event: { id: string; name: string; slug: string };
+  ticketTypes: TicketTypeLite[];
+  attendees: AttendeeLite[];
+  broadcasts: BroadcastLite[];
+  emailEnabled: boolean;
+  smsEnabled: boolean;
+}
+
+const STATUS_OPTIONS = [
+  { value: 'CONFIRMED', label: 'Confirmed' },
+  { value: 'CHECKED_IN', label: 'Checked in' },
+  { value: 'PENDING', label: 'Pending' },
+];
+
+export default function MessagingClient({
+  event,
+  ticketTypes,
+  attendees,
+  broadcasts,
+  emailEnabled,
+  smsEnabled,
+}: Props) {
+  const [channel, setChannel] = useState<BroadcastChannel>(() =>
+    emailEnabled ? 'EMAIL' : smsEnabled ? 'SMS' : 'EMAIL'
+  );
+  const [mode, setMode] = useState<'segment' | 'individual'>('segment');
+  const [ticketTypeIds, setTicketTypeIds] = useState<string[]>([]);
+  const [statuses, setStatuses] = useState<string[]>([]);
+  const [checkedIn, setCheckedIn] = useState<CheckedInFilter>('all');
+  const [individualIds, setIndividualIds] = useState<Set<string>>(new Set());
+  const [search, setSearch] = useState('');
+  const [subject, setSubject] = useState('');
+  const [body, setBody] = useState('');
+  const [smsBody, setSmsBody] = useState('');
+  const [sending, setSending] = useState(false);
+  const sendLock = useRef(false);
+  const requestIdRef = useRef<string | null>(null);
+
+  const wantsSms = channel === 'SMS' || channel === 'BOTH';
+  const wantsEmail = channel === 'EMAIL' || channel === 'BOTH';
+  const channelEnabled =
+    (!wantsEmail || emailEnabled) && (!wantsSms || smsEnabled);
+
+  const countByTicketType = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const a of attendees) m.set(a.ticketTypeId, (m.get(a.ticketTypeId) ?? 0) + 1);
+    return m;
+  }, [attendees]);
+
+  const matched = useMemo(() => {
+    if (mode === 'individual') return attendees.filter((a) => individualIds.has(a.id));
+    return attendees.filter((a) => {
+      if (ticketTypeIds.length && !ticketTypeIds.includes(a.ticketTypeId)) return false;
+      if (statuses.length && !statuses.includes(a.status)) return false;
+      if (checkedIn === 'checked_in' && !a.checkedIn) return false;
+      if (checkedIn === 'not_checked_in' && a.checkedIn) return false;
+      return true;
+    });
+  }, [mode, attendees, individualIds, ticketTypeIds, statuses, checkedIn]);
+
+  const smsEligible = useMemo(
+    () => matched.filter((attendee) => attendee.smsEligible).length,
+    [matched]
+  );
+
+  const filteredList = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return attendees;
+    return attendees.filter(
+      (a) => a.name.toLowerCase().includes(q) || a.email.toLowerCase().includes(q)
+    );
+  }, [attendees, search]);
+
+  const toggle = (arr: string[], set: (v: string[]) => void, id: string) => {
+    set(arr.includes(id) ? arr.filter((x) => x !== id) : [...arr, id]);
+  };
+
+  const toggleIndividual = (id: string) => {
+    setIndividualIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  function buildAudienceLabel(): string {
+    if (mode === 'individual') return `Individual selection (${matched.length})`;
+    const parts: string[] = [];
+    if (ticketTypeIds.length) {
+      const names = ticketTypes
+        .filter((t) => ticketTypeIds.includes(t.id))
+        .map((t) => t.name);
+      parts.push(names.join(', '));
+    } else {
+      parts.push('All classes');
+    }
+    if (statuses.length) parts.push(statuses.join('/'));
+    if (checkedIn === 'checked_in') parts.push('checked-in');
+    if (checkedIn === 'not_checked_in') parts.push('not checked-in');
+    return parts.join(' · ');
+  }
+
+  async function handleSend() {
+    if (sendLock.current) return;
+    if (matched.length === 0) {
+      toast.error('No recipients match this audience');
+      return;
+    }
+    if (!body.trim()) {
+      toast.error('Write a message first');
+      return;
+    }
+    if (wantsEmail && !subject.trim()) {
+      toast.error('Add a subject for the email');
+      return;
+    }
+    const label = buildAudienceLabel();
+    const recap =
+      channel === 'SMS'
+        ? `Text ${smsEligible} opted-in recipient(s)?`
+        : channel === 'BOTH'
+        ? `Email ${matched.length} and text ${smsEligible} opted-in recipient(s)?`
+        : `Email ${matched.length} recipient(s)?`;
+    if (!confirm(`${recap}\n\nAudience: ${label}`)) return;
+
+    sendLock.current = true;
+    setSending(true);
+    try {
+      const requestId = requestIdRef.current ?? crypto.randomUUID();
+      requestIdRef.current = requestId;
+      const res = await sendBroadcast({
+        requestId,
+        eventId: event.id,
+        slug: event.slug,
+        channel,
+        subject: subject.trim() || undefined,
+        body,
+        smsBody: smsBody.trim() || undefined,
+        audience: {
+          mode,
+          ticketTypeIds: mode === 'segment' ? ticketTypeIds : undefined,
+          statuses: mode === 'segment' ? statuses : undefined,
+          checkedIn: mode === 'segment' ? checkedIn : undefined,
+          individualIds: mode === 'individual' ? Array.from(individualIds) : undefined,
+        },
+      });
+      requestIdRef.current = null;
+      if (res.success) {
+        toast.success(
+          `Sent — ${res.emailSent ?? 0} email, ${res.smsSent ?? 0} SMS` +
+            (res.failed ? `, ${res.failed} failed` : '')
+        );
+        if (res.smsSkippedUnconfigured)
+          toast.error('SMS was requested but Twilio is not configured.');
+        setSubject('');
+        setBody('');
+        setSmsBody('');
+      } else {
+        toast.error(res.error || 'Send failed');
+      }
+    } catch {
+      toast.error('Send failed');
+    } finally {
+      sendLock.current = false;
+      setSending(false);
+    }
+  }
+
+  const chBtn = (val: BroadcastChannel, label: string, Icon: typeof Mail) => {
+    const disabled =
+      (val === 'EMAIL' && !emailEnabled) ||
+      (val === 'SMS' && !smsEnabled) ||
+      (val === 'BOTH' && (!emailEnabled || !smsEnabled));
+    return (
+      <button
+        key={val}
+        type="button"
+        onClick={() => setChannel(val)}
+        disabled={disabled}
+        className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium border transition ${
+          channel === val
+            ? 'bg-blue-600 border-blue-500 text-white'
+            : 'bg-gray-800 border-gray-700 text-gray-300 hover:border-gray-600'
+        } ${disabled ? 'opacity-40 cursor-not-allowed' : ''}`}
+      >
+        <Icon className="h-4 w-4" /> {label}
+      </button>
+    );
+  };
+
+  return (
+    <div className="min-h-screen bg-gray-900 text-white">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
+        <div>
+          <h1 className="text-3xl font-bold tracking-tight">Group Messaging</h1>
+          <p className="text-gray-400 mt-2">{event.name}</p>
+        </div>
+
+        {(!emailEnabled || !smsEnabled) && (
+          <div className="flex items-start gap-3 bg-yellow-900/30 border border-yellow-700 rounded-lg p-4 text-yellow-200 text-sm">
+            <AlertTriangle className="h-5 w-5 flex-shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              {!emailEnabled && (
+                <p>
+                  Email is off. Set <code>RESEND_API_KEY</code> to enable it.
+                </p>
+              )}
+              {!smsEnabled && (
+                <p>
+                  SMS is off. Set <code>TWILIO_ACCOUNT_SID</code>,{' '}
+                  <code>TWILIO_AUTH_TOKEN</code>, and{' '}
+                  <code>TWILIO_PHONE_NUMBER</code> (or{' '}
+                  <code>TWILIO_MESSAGING_SERVICE_SID</code>) to enable it.
+                </p>
+              )}
+            </div>
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+          {/* Audience */}
+          <div className="space-y-6">
+            <div className="bg-gray-800 rounded-lg p-6 space-y-4">
+              <h2 className="text-lg font-semibold">Channel</h2>
+              <div className="flex flex-wrap gap-2">
+                {chBtn('EMAIL', 'Email', Mail)}
+                {chBtn('SMS', 'Text', MessageSquare)}
+                {chBtn('BOTH', 'Email + Text', Send)}
+              </div>
+              {wantsSms && (
+                <p className="text-xs text-gray-400">
+                  SMS is limited to operational event updates covered by the
+                  attendee opt-in. Promotional texting requires the granular
+                  preferences tracked in the compliance backlog.
+                </p>
+              )}
+            </div>
+
+            <div className="bg-gray-800 rounded-lg p-6 space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="text-lg font-semibold">Audience</h2>
+                <div className="flex rounded-lg overflow-hidden border border-gray-700 text-sm">
+                  <button
+                    type="button"
+                    onClick={() => setMode('segment')}
+                    className={`px-3 py-1.5 ${mode === 'segment' ? 'bg-blue-600 text-white' : 'bg-gray-800 text-gray-300'}`}
+                  >
+                    By class
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMode('individual')}
+                    className={`px-3 py-1.5 ${mode === 'individual' ? 'bg-blue-600 text-white' : 'bg-gray-800 text-gray-300'}`}
+                  >
+                    Individuals
+                  </button>
+                </div>
+              </div>
+
+              {mode === 'segment' ? (
+                <div className="space-y-5">
+                  <div>
+                    <p className="text-sm text-gray-400 mb-2">
+                      Classes (ticket types) — none selected = everyone
+                    </p>
+                    <div className="space-y-2">
+                      {ticketTypes.map((t) => (
+                        <label
+                          key={t.id}
+                          className="flex items-center gap-3 text-sm cursor-pointer"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={ticketTypeIds.includes(t.id)}
+                            onChange={() => toggle(ticketTypeIds, setTicketTypeIds, t.id)}
+                            className="rounded"
+                          />
+                          <span className="flex-1">{t.name}</span>
+                          {t.isVendor && (
+                            <span className="text-xs bg-purple-900 text-purple-200 px-2 py-0.5 rounded">
+                              Vendor
+                            </span>
+                          )}
+                          {t.isVirtual && (
+                            <span className="text-xs bg-gray-700 text-gray-300 px-2 py-0.5 rounded">
+                              Virtual
+                            </span>
+                          )}
+                          <span className="text-gray-500">
+                            {countByTicketType.get(t.id) ?? 0}
+                          </span>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <p className="text-sm text-gray-400 mb-2">
+                      Status — none selected = all active
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      {STATUS_OPTIONS.map((s) => (
+                        <button
+                          key={s.value}
+                          type="button"
+                          onClick={() => toggle(statuses, setStatuses, s.value)}
+                          className={`px-3 py-1 rounded text-xs font-medium border ${
+                            statuses.includes(s.value)
+                              ? 'bg-blue-600 border-blue-500'
+                              : 'bg-gray-900 border-gray-700 text-gray-300'
+                          }`}
+                        >
+                          {s.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <p className="text-sm text-gray-400 mb-2">Check-in</p>
+                    <div className="flex flex-wrap gap-2">
+                      {(
+                        [
+                          ['all', 'Everyone'],
+                          ['checked_in', 'Checked in'],
+                          ['not_checked_in', 'Not checked in'],
+                        ] as [CheckedInFilter, string][]
+                      ).map(([val, label]) => (
+                        <button
+                          key={val}
+                          type="button"
+                          onClick={() => setCheckedIn(val)}
+                          className={`px-3 py-1 rounded text-xs font-medium border ${
+                            checkedIn === val
+                              ? 'bg-blue-600 border-blue-500'
+                              : 'bg-gray-900 border-gray-700 text-gray-300'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <div className="relative">
+                    <Search className="absolute left-3 top-2.5 h-4 w-4 text-gray-500" />
+                    <input
+                      aria-label="Search attendees by name or email"
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                      placeholder="Search name or email..."
+                      className="w-full bg-gray-900 border border-gray-700 rounded-lg pl-9 pr-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                  </div>
+                  <div className="max-h-72 overflow-y-auto divide-y divide-gray-700 border border-gray-700 rounded-lg">
+                    {filteredList.map((a) => (
+                      <label
+                        key={a.id}
+                        className="flex items-center gap-3 px-3 py-2 text-sm cursor-pointer hover:bg-gray-700/50"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={individualIds.has(a.id)}
+                          onChange={() => toggleIndividual(a.id)}
+                          className="rounded"
+                        />
+                        <span className="flex-1">
+                          <span className="block">{a.name}</span>
+                          <span className="block text-xs text-gray-500">{a.email}</span>
+                        </span>
+                        {a.smsEligible && (
+                          <MessageSquare className="h-3.5 w-3.5 text-green-400" />
+                        )}
+                        {a.checkedIn && (
+                          <CheckCircle2 className="h-3.5 w-3.5 text-blue-400" />
+                        )}
+                      </label>
+                    ))}
+                    {filteredList.length === 0 && (
+                      <p className="px-3 py-6 text-center text-gray-500 text-sm">
+                        No attendees found
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex items-center gap-4 pt-2 border-t border-gray-700 text-sm">
+                <div className="flex items-center gap-2">
+                  <Users className="h-4 w-4 text-blue-400" />
+                  <span className="font-semibold">{matched.length}</span>
+                  <span className="text-gray-400">recipients</span>
+                </div>
+                {wantsSms && (
+                  <div className="flex items-center gap-2">
+                    <MessageSquare className="h-4 w-4 text-green-400" />
+                    <span className="font-semibold">{smsEligible}</span>
+                    <span className="text-gray-400">SMS-eligible (opted in)</span>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Compose */}
+          <div className="space-y-6">
+            <div className="bg-gray-800 rounded-lg p-6 space-y-4">
+              <h2 className="text-lg font-semibold">Compose</h2>
+              {wantsEmail && (
+                <div>
+                  <label
+                    htmlFor="broadcast-subject"
+                    className="block text-sm text-gray-300 mb-1"
+                  >
+                    Email subject
+                  </label>
+                  <input
+                    id="broadcast-subject"
+                    value={subject}
+                    onChange={(e) => setSubject(e.target.value)}
+                    className="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    placeholder="A quick update about the event"
+                  />
+                </div>
+              )}
+              <div>
+                <label
+                  htmlFor="broadcast-body"
+                  className="block text-sm text-gray-300 mb-1"
+                >
+                  {wantsEmail ? 'Message (email body)' : 'Message'}
+                </label>
+                <textarea
+                  id="broadcast-body"
+                  value={body}
+                  onChange={(e) => setBody(e.target.value)}
+                  rows={8}
+                  className="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  placeholder="Write your message. Plain text will be formatted as a clean email."
+                />
+              </div>
+              {wantsSms && (
+                <div>
+                  <label
+                    htmlFor="broadcast-sms-body"
+                    className="block text-sm text-gray-300 mb-1"
+                  >
+                    SMS text{' '}
+                    <span className="text-gray-500">
+                      (optional — defaults to the message above, {smsBody.length} chars)
+                    </span>
+                  </label>
+                  <textarea
+                    id="broadcast-sms-body"
+                    value={smsBody}
+                    onChange={(e) => setSmsBody(e.target.value)}
+                    rows={3}
+                    className="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    placeholder="Short version for text. Keep it under ~320 characters."
+                  />
+                  <p className="mt-1 text-xs text-gray-500">
+                    The event name and Reply STOP instructions are added automatically.
+                  </p>
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={handleSend}
+                disabled={sending || !channelEnabled}
+                className="w-full flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 disabled:bg-gray-600 rounded-lg px-4 py-3 font-medium transition"
+              >
+                <Send className="h-4 w-4" />
+                {sending ? 'Sending...' : `Send to ${matched.length}`}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* History */}
+        <div className="bg-gray-800 rounded-lg overflow-hidden">
+          <div className="px-6 py-4 border-b border-gray-700">
+            <h2 className="text-lg font-semibold">Recent broadcasts</h2>
+          </div>
+          {broadcasts.length === 0 ? (
+            <p className="px-6 py-8 text-center text-gray-500 text-sm">
+              No broadcasts yet.
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-gray-700 text-gray-400">
+                    <th className="text-left py-3 px-4 font-medium">When</th>
+                    <th className="text-left py-3 px-4 font-medium">Channel</th>
+                    <th className="text-left py-3 px-4 font-medium">Audience</th>
+                    <th className="text-left py-3 px-4 font-medium">Subject</th>
+                    <th className="text-right py-3 px-4 font-medium">Email</th>
+                    <th className="text-right py-3 px-4 font-medium">SMS</th>
+                    <th className="text-right py-3 px-4 font-medium">
+                      Failed deliveries
+                    </th>
+                    <th className="text-left py-3 px-4 font-medium">Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {broadcasts.map((b) => (
+                    <tr key={b.id} className="border-b border-gray-700/60">
+                      <td className="py-3 px-4 text-gray-400 whitespace-nowrap">
+                        <time
+                          dateTime={b.sentAt ?? b.createdAt}
+                          suppressHydrationWarning
+                        >
+                          {new Date(b.sentAt ?? b.createdAt).toLocaleString()}
+                        </time>
+                      </td>
+                      <td className="py-3 px-4">{b.channel}</td>
+                      <td className="py-3 px-4 text-gray-300 max-w-xs truncate">
+                        {b.audienceLabel}
+                      </td>
+                      <td className="py-3 px-4 text-gray-300 max-w-xs truncate">
+                        {b.subject ?? '—'}
+                      </td>
+                      <td className="py-3 px-4 text-right">{b.emailSent}</td>
+                      <td className="py-3 px-4 text-right">{b.smsSent}</td>
+                      <td className="py-3 px-4 text-right">
+                        {b.failedCount > 0 ? (
+                          <span className="text-red-400">{b.failedCount}</span>
+                        ) : (
+                          0
+                        )}
+                      </td>
+                      <td className="py-3 px-4">
+                        <span
+                          className={`text-xs px-2 py-1 rounded ${
+                            b.status === 'SENT'
+                              ? 'bg-green-900 text-green-200'
+                              : b.status === 'PARTIAL'
+                              ? 'bg-yellow-900 text-yellow-200'
+                              : b.status === 'FAILED'
+                              ? 'bg-red-900 text-red-200'
+                              : 'bg-gray-700 text-gray-300'
+                          }`}
+                        >
+                          {b.status}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

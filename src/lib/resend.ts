@@ -3,13 +3,11 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
-import { Resend } from "resend";
+import { Resend } from 'resend';
 
-if (!process.env.RESEND_API_KEY) {
-  console.warn("RESEND_API_KEY is not set — emails will not be sent");
+export function isResendConfigured(): boolean {
+  return Boolean(process.env.RESEND_API_KEY?.trim());
 }
-
-export const resend = new Resend(process.env.RESEND_API_KEY || "");
 
 export async function sendEmail({
   to,
@@ -22,16 +20,35 @@ export async function sendEmail({
   html: string;
   from?: string;
 }) {
+  const apiKey = process.env.RESEND_API_KEY?.trim();
+  if (!apiKey) {
+    return {
+      success: false as const,
+      skipped: true as const,
+      error: 'Resend not configured',
+    };
+  }
+
   try {
-    const result = await resend.emails.send({
-      from: from || "Conference OS <noreply@conferenceos.app>",
+    const result = await new Resend(apiKey).emails.send({
+      from: from || 'Conference OS <noreply@conferenceos.app>',
       to,
       subject,
       html,
     });
-    return { success: true, data: result };
+    if (result.error) {
+      console.error('Resend rejected email delivery:', result.error.name);
+      return {
+        success: false as const,
+        error: 'Email provider rejected the message',
+      };
+    }
+    return { success: true as const, data: result.data };
   } catch (error) {
-    console.error("Failed to send email:", error);
-    return { success: false, error };
+    console.error(
+      'Failed to send email:',
+      error instanceof Error ? error.name : 'unknown error'
+    );
+    return { success: false as const, error: 'Email provider request failed' };
   }
 }

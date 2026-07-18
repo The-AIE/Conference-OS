@@ -33,6 +33,7 @@ interface TicketFormData {
   price: string;
   quantity: string;
   isVirtual: boolean;
+  isVendor: boolean;
   saleStartsAt: string;
   saleEndsAt: string;
 }
@@ -68,6 +69,7 @@ export default function TicketsManagerClient({
     price: '',
     quantity: '',
     isVirtual: false,
+    isVendor: false,
     saleStartsAt: '',
     saleEndsAt: '',
   });
@@ -88,6 +90,7 @@ export default function TicketsManagerClient({
       price: '',
       quantity: '',
       isVirtual: false,
+      isVendor: false,
       saleStartsAt: '',
       saleEndsAt: '',
     });
@@ -102,6 +105,7 @@ export default function TicketsManagerClient({
       price: (ticket.price / 100).toString(),
       quantity: ticket.quantity.toString(),
       isVirtual: ticket.isVirtual,
+      isVendor: ticket.isVendor === true,
       saleStartsAt: ticket.saleStartsAt?.toISOString().split('T')[0] || '',
       saleEndsAt: ticket.saleEndsAt?.toISOString().split('T')[0] || '',
     });
@@ -125,6 +129,7 @@ export default function TicketsManagerClient({
           price: priceInCents,
           quantity,
           isVirtual: ticketForm.isVirtual,
+          isVendor: ticketForm.isVendor,
           saleStartsAt: ticketForm.saleStartsAt
             ? new Date(ticketForm.saleStartsAt)
             : undefined,
@@ -147,6 +152,7 @@ export default function TicketsManagerClient({
           price: priceInCents,
           quantity,
           isVirtual: ticketForm.isVirtual,
+          isVendor: ticketForm.isVendor,
           saleStartsAt: ticketForm.saleStartsAt
             ? new Date(ticketForm.saleStartsAt)
             : undefined,
@@ -407,6 +413,18 @@ export default function TicketsManagerClient({
                 <label htmlFor="isVirtual" className="text-sm font-medium">
                   Virtual Ticket
                 </label>
+                <input
+                  type="checkbox"
+                  id="isVendor"
+                  checked={ticketForm.isVendor}
+                  onChange={(e) =>
+                    setTicketForm({ ...ticketForm, isVendor: e.target.checked })
+                  }
+                  className="rounded ml-6"
+                />
+                <label htmlFor="isVendor" className="text-sm font-medium">
+                  Vendor / Exhibitor (counted in headcounts)
+                </label>
               </div>
 
               <div className="flex gap-2">
@@ -445,6 +463,7 @@ export default function TicketsManagerClient({
                   </p>
                   <p className="text-gray-400">
                     {ticket.isVirtual ? 'Virtual' : 'In-Person'}
+                    {ticket.isVendor ? ' · Vendor' : ''}
                   </p>
                 </div>
 

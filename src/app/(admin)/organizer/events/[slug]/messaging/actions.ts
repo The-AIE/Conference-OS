@@ -1,0 +1,366 @@
+'use server';
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import type { Prisma } from '@prisma/client';
+import { revalidatePath } from 'next/cache';
+import { getCurrentUser, requireAdmin } from '@/lib/auth';
+import {
+  BROADCAST_CHANNELS,
+  MAX_BROADCAST_RECIPIENTS,
+  buildAudienceLabel,
+  buildRegistrationWhere,
+  formatSmsMessage,
+  parseAudienceSelector,
+  safeEmailFromName,
+  summarizeDeliveryOutcomes,
+  toEmailHtml,
+  toSmsText,
+  validateAudienceOwnership,
+  type AudienceSelector,
+  type BroadcastChannel,
+  type DeliveryOutcome,
+} from '@/lib/broadcasts';
+import { prisma } from '@/lib/db';
+import { sendEmail } from '@/lib/resend';
+import { isTwilioConfigured, normalizePhone, sendSms } from '@/lib/twilio';
+
+interface SendBroadcastInput {
+  requestId: string;
+  eventId: string;
+  slug: string;
+  channel: BroadcastChannel;
+  subject?: string;
+  body: string;
+  smsBody?: string;
+  audience: unknown;
+}
+
+export interface SendBroadcastResult {
+  success: boolean;
+  error?: string;
+  recipientCount?: number;
+  emailSent?: number;
+  smsSent?: number;
+  failed?: number;
+  smsSkippedUnconfigured?: boolean;
+}
+
+interface ResolvedRecipient {
+  id: string;
+  name: string;
+  email: string;
+  phone: string | null;
+  smsConsent: boolean;
+}
+
+const CHUNK_SIZE = 20;
+
+async function resolveRecipients(
+  eventId: string,
+  audience: AudienceSelector
+): Promise<ResolvedRecipient[]> {
+  const registrations = await prisma.registration.findMany({
+    where: buildRegistrationWhere(eventId, audience),
+    select: {
+      id: true,
+      firstName: true,
+      lastName: true,
+      email: true,
+      phone: true,
+      smsConsent: true,
+    },
+    orderBy: { createdAt: 'desc' },
+    take: MAX_BROADCAST_RECIPIENTS + 1,
+  });
+
+  return registrations.map((registration) => ({
+    id: registration.id,
+    name: `${registration.firstName} ${registration.lastName}`.trim(),
+    email: registration.email,
+    phone: normalizePhone(registration.phone),
+    smsConsent: registration.smsConsent === true,
+  }));
+}
+
+async function markRecipient(
+  broadcastId: string,
+  registrationId: string,
+  channel: 'EMAIL' | 'SMS',
+  success: boolean,
+  error?: string
+) {
+  await prisma.broadcastRecipient.updateMany({
+    where: { broadcastId, registrationId, channel },
+    data: {
+      status: success ? 'SENT' : 'FAILED',
+      error: success ? null : error?.slice(0, 200) || 'Delivery failed',
+    },
+  });
+}
+
+export async function sendBroadcast(
+  input: SendBroadcastInput
+): Promise<SendBroadcastResult> {
+  const adminId = await requireAdmin();
+  const user = await getCurrentUser();
+
+  if (!input || typeof input !== 'object') {
+    return { success: false, error: 'Invalid broadcast request' };
+  }
+  if (
+    typeof input.requestId !== 'string' ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+      input.requestId
+    ) ||
+    typeof input.eventId !== 'string' ||
+    !input.eventId ||
+    typeof input.slug !== 'string' ||
+    !input.slug
+  ) {
+    return { success: false, error: 'Choose a valid event' };
+  }
+  if (!BROADCAST_CHANNELS.includes(input.channel)) {
+    return { success: false, error: 'Choose a valid delivery channel' };
+  }
+
+  const body = typeof input.body === 'string' ? input.body.trim() : '';
+  const subject =
+    typeof input.subject === 'string' ? input.subject.trim() : '';
+  const requestedSmsBody =
+    typeof input.smsBody === 'string' ? input.smsBody.trim() : '';
+  const wantsEmail = input.channel === 'EMAIL' || input.channel === 'BOTH';
+  const wantsSms = input.channel === 'SMS' || input.channel === 'BOTH';
+
+  if (!body || body.length > 20_000) {
+    return { success: false, error: 'Message body must be 1 to 20,000 characters' };
+  }
+  if (wantsEmail && (!subject || subject.length > 200)) {
+    return { success: false, error: 'Email subject must be 1 to 200 characters' };
+  }
+
+  const parsedAudience = parseAudienceSelector(input.audience);
+  if (!parsedAudience.ok) {
+    return { success: false, error: parsedAudience.error };
+  }
+  const audience = parsedAudience.value;
+
+  const event = await prisma.event.findFirst({
+    where: { id: input.eventId, slug: input.slug },
+    select: { id: true, name: true, slug: true },
+  });
+  if (!event) {
+    return { success: false, error: 'Event not found' };
+  }
+  const smsText = formatSmsMessage(
+    event.name,
+    requestedSmsBody || toSmsText(body)
+  );
+  if (wantsSms && smsText.length > 1_600) {
+    return {
+      success: false,
+      error: 'SMS text is too long after sender and opt-out text are added',
+    };
+  }
+
+  const [ticketTypes, selectedRegistrations] = await Promise.all([
+    audience.ticketTypeIds.length
+      ? prisma.ticketType.findMany({
+          where: { eventId: event.id, id: { in: audience.ticketTypeIds } },
+          select: { id: true, name: true },
+        })
+      : Promise.resolve([]),
+    audience.individualIds.length
+      ? prisma.registration.findMany({
+          where: {
+            eventId: event.id,
+            id: { in: audience.individualIds },
+            status: { not: 'CANCELLED' },
+          },
+          select: { id: true },
+        })
+      : Promise.resolve([]),
+  ]);
+
+  const ownershipError = validateAudienceOwnership(
+    audience,
+    ticketTypes.map((ticketType) => ticketType.id),
+    selectedRegistrations.map((registration) => registration.id)
+  );
+  if (ownershipError) {
+    return { success: false, error: ownershipError };
+  }
+
+  const recipients = await resolveRecipients(event.id, audience);
+  if (recipients.length === 0) {
+    return { success: false, error: 'No recipients match this audience' };
+  }
+  if (recipients.length > MAX_BROADCAST_RECIPIENTS) {
+    return {
+      success: false,
+      error: `This synchronous send is limited to ${MAX_BROADCAST_RECIPIENTS} recipients`,
+    };
+  }
+
+  const smsRecipients = recipients.filter(
+    (recipient) => recipient.smsConsent && recipient.phone
+  );
+  if (input.channel === 'SMS' && smsRecipients.length === 0) {
+    return { success: false, error: 'No opted-in recipients have a valid mobile number' };
+  }
+
+  const audienceLabel = buildAudienceLabel(
+    audience,
+    new Map(ticketTypes.map((ticketType) => [ticketType.id, ticketType.name])),
+    recipients.length
+  );
+  let broadcast: { id: string };
+  try {
+    broadcast = await prisma.broadcast.create({
+      data: {
+        requestId: input.requestId,
+        eventId: event.id,
+        channel: input.channel,
+        subject: wantsEmail ? subject : null,
+        body,
+        smsBody: requestedSmsBody || null,
+        audience: audience as unknown as Prisma.InputJsonValue,
+        audienceLabel,
+        recipientCount: recipients.length,
+        status: 'SENDING',
+        createdBy: user?.email || user?.id || adminId,
+      },
+      select: { id: true },
+    });
+  } catch (error) {
+    const code =
+      error && typeof error === 'object' && 'code' in error
+        ? String(error.code)
+        : '';
+    if (code !== 'P2002') throw error;
+
+    const existing = await prisma.broadcast.findFirst({
+      where: { requestId: input.requestId, eventId: event.id },
+      select: {
+        status: true,
+        recipientCount: true,
+        emailSent: true,
+        smsSent: true,
+        failedCount: true,
+      },
+    });
+    if (!existing) throw error;
+    const complete = existing.status === 'SENT' || existing.status === 'PARTIAL';
+    return {
+      success: complete,
+      error: complete ? undefined : 'This broadcast is already being processed',
+      recipientCount: existing.recipientCount,
+      emailSent: existing.emailSent,
+      smsSent: existing.smsSent,
+      failed: existing.failedCount,
+    };
+  }
+
+  const pendingRows: Prisma.BroadcastRecipientCreateManyInput[] = [];
+  for (const recipient of recipients) {
+    if (wantsEmail) {
+      pendingRows.push({
+        broadcastId: broadcast.id,
+        registrationId: recipient.id,
+        name: recipient.name,
+        email: recipient.email,
+        channel: 'EMAIL',
+      });
+    }
+    if (wantsSms && recipient.smsConsent && recipient.phone) {
+      pendingRows.push({
+        broadcastId: broadcast.id,
+        registrationId: recipient.id,
+        name: recipient.name,
+        phone: recipient.phone,
+        channel: 'SMS',
+      });
+    }
+  }
+  await prisma.broadcastRecipient.createMany({ data: pendingRows });
+
+  const html = toEmailHtml(body);
+  const fromName = safeEmailFromName(event.name) || 'Conference OS';
+  const from = `"${fromName}" <noreply@conferenceos.app>`;
+  const outcomes: DeliveryOutcome[] = [];
+
+  for (let index = 0; index < recipients.length; index += CHUNK_SIZE) {
+    const batch = recipients.slice(index, index + CHUNK_SIZE);
+    const batchOutcomes = await Promise.all(
+      batch.flatMap((recipient) => {
+        const deliveries: Promise<DeliveryOutcome>[] = [];
+        if (wantsEmail) {
+          deliveries.push(
+            (async () => {
+              const result = await sendEmail({
+                to: recipient.email,
+                subject,
+                html,
+                from,
+              });
+              await markRecipient(
+                broadcast.id,
+                recipient.id,
+                'EMAIL',
+                result.success,
+                result.error
+              );
+              return { channel: 'EMAIL', success: result.success };
+            })()
+          );
+        }
+        if (wantsSms && recipient.smsConsent && recipient.phone) {
+          deliveries.push(
+            (async () => {
+              const result = await sendSms({ to: recipient.phone!, body: smsText });
+              await markRecipient(
+                broadcast.id,
+                recipient.id,
+                'SMS',
+                result.success,
+                result.error
+              );
+              return { channel: 'SMS', success: result.success };
+            })()
+          );
+        }
+        return deliveries;
+      })
+    );
+    outcomes.push(...batchOutcomes);
+  }
+
+  const summary = summarizeDeliveryOutcomes(outcomes);
+  await prisma.broadcast.update({
+    where: { id: broadcast.id },
+    data: {
+      emailSent: summary.emailSent,
+      smsSent: summary.smsSent,
+      failedCount: summary.failed,
+      status: summary.status,
+      sentAt: new Date(),
+    },
+  });
+
+  revalidatePath(`/organizer/events/${event.slug}/messaging`);
+  return {
+    success: summary.emailSent + summary.smsSent > 0,
+    error:
+      summary.emailSent + summary.smsSent > 0
+        ? undefined
+        : 'No messages could be sent',
+    recipientCount: recipients.length,
+    emailSent: summary.emailSent,
+    smsSent: summary.smsSent,
+    failed: summary.failed,
+    smsSkippedUnconfigured: wantsSms && !isTwilioConfigured(),
+  };
+}

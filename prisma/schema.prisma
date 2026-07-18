@@ -143,6 +143,7 @@ model Event {
   sponsorAddOns       SponsorAddOn[]
   boothSpaces         BoothSpace[]
   affiliateOrganizations AffiliateOrganization[]
+  broadcasts          Broadcast[]
 }
 
 enum EventStatus {
@@ -203,6 +204,9 @@ model TicketType {
   isScholarship Boolean        @default(false)
   isComped      Boolean        @default(false)
   isVirtual     Boolean        @default(false)
+  // Vendor/exhibitor class. Vendor tickets are counted in headcounts and
+  // surfaced in the group-messaging class picker.
+  isVendor      Boolean?       @default(false)
   saleStartsAt  DateTime?
   saleEndsAt    DateTime?
   espTagId      String?
@@ -225,6 +229,12 @@ model Registration {
   jobTitle             String?
   xHandle              String?
   linkedinUrl          String?
+  phone                String?
+  // Attendee-granted consent to receive SMS. The timestamp/source preserve
+  // the registration-time consent evidence until #50 adds granular prefs.
+  smsConsent           Boolean?              @default(false)
+  smsConsentAt         DateTime?
+  smsConsentSource     String?
   checkInAt            DateTime?
   qrCode               String                @unique @default(cuid())
   stripePaymentId      String?
@@ -469,6 +479,7 @@ enum SpeakerCommType {
 enum CommChannel {
   EMAIL
   SMS
+  BOTH
 }
 
 enum CommStatus {
@@ -1070,4 +1081,67 @@ model MeetupEvent {
   syncedAt    DateTime
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
+}
+
+// ─── GROUP MESSAGING / BROADCASTS ─────────────────────────
+
+/// One organizer-sent broadcast to a segment of attendees. Audience is
+/// stored as a JSON selector (ticket-type "classes", statuses, checked-in
+/// filter, and explicit individual registration ids) so a send is fully
+/// reproducible/auditable. Per-recipient delivery rows live in
+/// BroadcastRecipient. Channel BOTH = email everyone eligible + SMS the
+/// subset that opted in.
+model Broadcast {
+  id             String               @id @default(cuid())
+  requestId      String               @unique
+  eventId        String
+  event          Event                @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  channel        BroadcastChannel     @default(EMAIL)
+  subject        String?
+  body           String
+  smsBody        String?
+  audience       Json
+  audienceLabel  String
+  recipientCount Int                  @default(0)
+  emailSent      Int                  @default(0)
+  smsSent        Int                  @default(0)
+  failedCount    Int                  @default(0)
+  status         BroadcastStatus      @default(DRAFT)
+  createdBy      String
+  sentAt         DateTime?
+  createdAt      DateTime             @default(now())
+  recipients     BroadcastRecipient[]
+
+  @@index([eventId, createdAt])
+}
+
+model BroadcastRecipient {
+  id             String           @id @default(cuid())
+  broadcastId    String
+  broadcast      Broadcast        @relation(fields: [broadcastId], references: [id], onDelete: Cascade)
+  registrationId String?
+  name           String?
+  email          String?
+  phone          String?
+  channel        BroadcastChannel
+  status         CommStatus       @default(PENDING)
+  error          String?
+  createdAt      DateTime         @default(now())
+
+  @@unique([broadcastId, registrationId, channel])
+  @@index([broadcastId])
+}
+
+enum BroadcastChannel {
+  EMAIL
+  SMS
+  BOTH
+}
+
+enum BroadcastStatus {
+  DRAFT
+  SENDING
+  SENT
+  PARTIAL
+  FAILED
 }

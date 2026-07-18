@@ -54,8 +54,19 @@ Thereafter, production only ever runs `npx prisma migrate deploy` (Vercel build 
 1. Buy a local 10DLC number → `TWILIO_PHONE_NUMBER` (E.164).
 2. **Register A2P 10DLC brand + campaign immediately** — approval takes days to weeks and US delivery is unreliable without it: https://www.twilio.com/docs/messaging/compliance/a2p-10dlc
    Campaign sample messages must include opt-in/STOP language matching our flows.
-3. Copy `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`.
-4. After the webhook route ships: point the number's inbound webhook at `https://<domain>/api/webhooks/twilio` (POST) and status callbacks at `/api/webhooks/twilio/status`.
+3. Copy `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`. You may use
+   `TWILIO_MESSAGING_SERVICE_SID` instead of a single phone-number sender;
+   `TWILIO_FROM_NUMBER` remains a backward-compatible alias for
+   `TWILIO_PHONE_NUMBER`.
+4. Verify [Twilio's default STOP filtering](https://help.twilio.com/hc/en-us/articles/223134027-Twilio-support-for-opt-out-keywords-SMS-STOP-filtering-)
+   or enable Advanced Opt-Out on the Messaging Service before the first send.
+   ConferenceOS identifies the event and appends `Reply STOP to unsubscribe` to
+   every outbound text. Twilio blocks future sends after a standard opt-out
+   keyword; syncing that opt-out into the local preference record remains
+   tracked in #50.
+5. After the #50 webhook route ships, point the number's inbound webhook at
+   `https://<domain>/api/webhooks/twilio` (POST) and status callbacks at
+   `/api/webhooks/twilio/status`.
 
 ## 7. Uploads, AI, analytics
 
@@ -86,7 +97,9 @@ Thereafter, production only ever runs `npx prisma migrate deploy` (Vercel build 
 - [ ] `/organizer` blocked for a non-admin account
 - [ ] Test ticket purchase end-to-end in Stripe test mode on a preview deploy
 - [ ] Registration confirmation email delivered (Resend logs)
-- [ ] SMS: send test opt-in, reply YES, reply STOP — STOP honored (Phase 1+)
+- [ ] SMS: send to an opted-in test registration, reply STOP, confirm Twilio
+  blocks the next send, and review the failed delivery audit row (local opt-out
+  synchronization remains #50)
 - [ ] `/2026` archive renders speakers/sessions
 - [ ] Sitemap + robots + Event JSON-LD validate (Rich Results Test)
 - [ ] Umami records a pageview

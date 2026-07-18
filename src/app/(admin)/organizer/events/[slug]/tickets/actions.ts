@@ -17,6 +17,7 @@ interface CreateTicketTypeInput {
   price: number;
   quantity: number;
   isVirtual: boolean;
+  isVendor?: boolean;
   saleStartsAt?: Date;
   saleEndsAt?: Date;
 }
@@ -28,6 +29,7 @@ interface UpdateTicketTypeInput {
   price?: number;
   quantity?: number;
   isVirtual?: boolean;
+  isVendor?: boolean;
   saleStartsAt?: Date | null;
   saleEndsAt?: Date | null;
 }
@@ -65,6 +67,7 @@ export async function createTicketType(input: CreateTicketTypeInput) {
         price: input.price,
         quantity: input.quantity,
         isVirtual: input.isVirtual,
+        isVendor: input.isVendor,
         saleStartsAt: input.saleStartsAt,
         saleEndsAt: input.saleEndsAt,
       },
@@ -123,6 +126,7 @@ export async function updateTicketType(input: UpdateTicketTypeInput) {
         price: input.price,
         quantity: input.quantity,
         isVirtual: input.isVirtual,
+        isVendor: input.isVendor,
         saleStartsAt: input.saleStartsAt,
         saleEndsAt: input.saleEndsAt,
       },

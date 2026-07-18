@@ -7,6 +7,7 @@
 
 import { useState, useMemo } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
+import Link from 'next/link';
 import { AlertCircle, CheckCircle, Loader } from 'lucide-react';
 import { Event, TicketType, DiscountCode } from '@prisma/client';
 import {
@@ -25,7 +26,6 @@ interface RegisterClientProps {
 export default function RegisterClient({
   event,
   ticketTypes,
-  discountCodes,
   registrationCount,
   totalCapacity,
 }: RegisterClientProps) {
@@ -41,6 +41,8 @@ export default function RegisterClient({
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
   const [email, setEmail] = useState('');
+  const [phone, setPhone] = useState('');
+  const [smsConsent, setSmsConsent] = useState(false);
   const [error, setError] = useState(searchParams.get('error') || '');
   const [loading, setLoading] = useState(false);
   const [validatingCode, setValidatingCode] = useState(false);
@@ -126,6 +128,11 @@ export default function RegisterClient({
       setLoading(false);
       return;
     }
+    if (smsConsent && !phone.trim()) {
+      setError('Enter a mobile number to receive text updates');
+      setLoading(false);
+      return;
+    }
 
     const result = await createRegistration({
       eventId: event.id,
@@ -134,6 +141,8 @@ export default function RegisterClient({
       firstName: firstName.trim(),
       lastName: lastName.trim(),
       email: email.trim(),
+      phone: phone.trim() || undefined,
+      smsConsent,
     });
 
     setLoading(false);
@@ -225,6 +234,46 @@ export default function RegisterClient({
                 required
               />
             </div>
+            <div className="mt-4">
+              <label
+                htmlFor="registration-phone"
+                className="block text-sm font-medium text-gray-700 mb-1"
+              >
+                Mobile Phone (optional)
+              </label>
+              <input
+                id="registration-phone"
+                type="tel"
+                autoComplete="tel"
+                maxLength={32}
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                className="w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900 placeholder-gray-500 focus:border-nebula-500 focus:outline-none focus:ring-1 focus:ring-nebula-500"
+                placeholder="(555) 123-4567"
+              />
+            </div>
+            <label className="mt-3 flex items-start gap-2 text-sm text-gray-600">
+              <input
+                type="checkbox"
+                checked={smsConsent}
+                onChange={(e) => setSmsConsent(e.target.checked)}
+                className="mt-0.5 rounded"
+              />
+              <span>
+                By checking this box, I agree to receive recurring automated
+                event updates and reminders from {event.name} at the number
+                above. Consent is not a condition of purchase. Message frequency
+                varies. Message and data rates may apply. Reply STOP to opt out
+                or HELP for help. See the{' '}
+                <Link
+                  href={`/events/${event.slug}/policies`}
+                  className="underline hover:text-gray-900"
+                >
+                  event messaging terms and privacy policies
+                </Link>
+                .
+              </span>
+            </label>
           </div>
 
           {/* Ticket Selection */}

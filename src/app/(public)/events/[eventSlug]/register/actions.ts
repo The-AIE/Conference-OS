@@ -6,7 +6,7 @@
  */
 
 import { prisma } from '@/lib/db';
-import { stripe } from '@/lib/stripe';
+import { parseRegistrationSmsPreferences } from '@/lib/registration-contact';
 import { DiscountCode, Registration } from '@prisma/client';
 import { nanoid } from 'nanoid';
 
@@ -22,15 +22,18 @@ interface CreateRegistrationInput {
   firstName: string;
   lastName: string;
   email: string;
+  phone?: string;
+  smsConsent?: boolean;
 }
 
 export async function validateDiscountCode(
   input: ValidateDiscountCodeInput
 ): Promise<{ data?: DiscountCode; error?: string }> {
   try {
-    const discountCode = await prisma.discountCode.findUnique({
+    const discountCode = await prisma.discountCode.findFirst({
       where: {
         code: input.code.toUpperCase(),
+        eventId: input.eventId,
       },
       include: {
         _count: {
@@ -65,9 +68,24 @@ export async function createRegistration(
   input: CreateRegistrationInput
 ): Promise<{ data?: Registration; error?: string }> {
   try {
+    const firstName = input.firstName?.trim();
+    const lastName = input.lastName?.trim();
+    const email = input.email?.trim().toLowerCase();
+    if (!firstName || !lastName || !email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return { error: 'Enter a valid name and email address' };
+    }
+
+    const smsPreferences = parseRegistrationSmsPreferences(
+      input.phone,
+      input.smsConsent
+    );
+    if (!smsPreferences.ok) {
+      return { error: smsPreferences.error };
+    }
+
     // Verify ticket type exists and has availability
-    const ticketType = await prisma.ticketType.findUnique({
-      where: { id: input.ticketTypeId },
+    const ticketType = await prisma.ticketType.findFirst({
+      where: { id: input.ticketTypeId, eventId: input.eventId },
       include: { registrations: true },
     });
 
@@ -82,8 +100,8 @@ export async function createRegistration(
 
     // Verify discount code if provided
     if (input.discountCodeId) {
-      const discountCode = await prisma.discountCode.findUnique({
-        where: { id: input.discountCodeId },
+      const discountCode = await prisma.discountCode.findFirst({
+        where: { id: input.discountCodeId, eventId: input.eventId },
         include: {
           _count: {
             select: { registrations: true },
@@ -123,8 +141,8 @@ export async function createRegistration(
     // Compute final price (after discount) to decide payment flow
     let finalPrice = ticketType.price;
     if (input.discountCodeId) {
-      const dc = await prisma.discountCode.findUnique({
-        where: { id: input.discountCodeId },
+      const dc = await prisma.discountCode.findFirst({
+        where: { id: input.discountCodeId, eventId: input.eventId },
       });
       if (dc?.discountPercent) {
         finalPrice = Math.floor(finalPrice - (finalPrice * dc.discountPercent) / 100);
@@ -140,9 +158,10 @@ export async function createRegistration(
         eventId: input.eventId,
         ticketTypeId: input.ticketTypeId,
         discountCodeId: input.discountCodeId,
-        firstName: input.firstName,
-        lastName: input.lastName,
-        email: input.email,
+        firstName,
+        lastName,
+        email,
+        ...smsPreferences.value,
         clerkUserId: `anon_${nanoid()}`,
         status: finalPrice === 0 ? 'CONFIRMED' : 'PENDING',
       },
