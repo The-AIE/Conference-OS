@@ -31,10 +31,13 @@ Canonical checkout:
    point. `npm run build` before merging to `main`. Before pushing:
    `git fetch && git rebase origin/main`. Merge small units fast (PR or
    fast-forward); never force-push `main`. Then remove worktree + claim row.
-5. **The database is a singleton.** `prisma db push` runs inside the Vercel
-   build, so merging schema to `main` IS a prod schema apply — serialize them,
-   drift-check first (`docs/agent-harness.md`). No ad-hoc prod data mutation
-   outside a claimed, logged task.
+5. **The database is a singleton.** `vercel.json` runs `scripts/build.mjs`,
+   which diffs the deployment's environment-scoped `DATABASE_URL`, rejects
+   destructive/unknown SQL and required fields on existing tables, then runs
+   `prisma db push --skip-generate` only for approved additive drift. Merging
+   schema to `main` IS a prod schema apply — serialize changes and drift-check
+   first (`docs/agent-harness.md`). Local `npm run build` never applies schema.
+   No ad-hoc prod data mutation outside a claimed, logged task.
 
 **Cloud Cowork sessions:** never run git through the mounted folder
 (`device_bash`) — the FUSE mount breaks git lock cleanup, leaves
