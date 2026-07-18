@@ -6,24 +6,39 @@ This version has breaking changes — APIs, conventions, and file structure may 
 
 ## Running multiple concurrent sessions/agents against this repo
 
-Full protocol: `docs/concurrent-agents.md`. Summary — read that file before starting
-any mutating work if another session might be active:
+Full protocol: `docs/concurrent-agents.md` (v2). Summary — read that file before
+starting any mutating work if another session might be active.
 
-1. **One git worktree per concurrent mutating session.** Never let two sessions
-   share the single `/Users/mrhinkle/conference-os` working tree at the same
-   time — `git worktree add ../conference-os-<slug> -b <branch>` and work
-   there. Read-only recon/analysis agents are the only exception; they can run
-   against the shared tree freely since they never write.
-2. **Claim your scope first.** Before editing, `git pull` on `main`, read
-   `docs/active-work.md`, and append a claim line for the files/feature
-   you're touching. Remove your line when you push and merge. If your scope
-   overlaps an existing claim, stop and coordinate (ask Mark) rather than
-   proceeding.
-3. **Migrations are still serialized against prod**, worktrees or not — only
-   one `prisma migrate deploy` against the prod URL at a time. Follow the
-   drift-safe protocol (`docs/agent-harness.md`) immediately before applying,
-   even if you generated the migration file earlier in a different worktree.
-4. **Merge fast, merge often.** Push your worktree branch and fast-forward
-   into `main` (or open a PR) as soon as a unit of work is green
-   (`npm run build`) — long-lived divergent branches are what cause the
-   clobbering this protocol exists to prevent.
+Canonical checkout:
+`/Users/mrhinkle/Documents/Claude/Projects/ConferenceOS/cos-agent`
+
+1. **The shared checkout is read-only. One git worktree per mutating session.**
+   `git worktree add ../wt-<slug> -b feat/<slug> origin/main` and work there.
+   Read-only recon/analysis agents are the only exception.
+2. **Claim your scope first.** `git pull --ff-only` on `main`, read
+   `docs/active-work.md`, append a claim row (committed straight to `main`,
+   pushed immediately). Remove it after your branch merges. Scope overlaps a
+   live claim → stop and ask Mark. No claim row but the reflog/branches show
+   activity in the last hour → treat the repo as claimed anyway.
+3. **Hot files are append-only, one claimant at a time:**
+   `prisma/schema.prisma` (additive only — never rename/reformat existing
+   lines; name your models in the claim row), the organizer event nav
+   (`events/[slug]/layout.tsx`), `src/lib/reports/catalog.ts`, and
+   `package.json` (new deps in their own commit; prefer REST fetch over a new
+   dep, like `src/lib/twilio.ts` does).
+4. **Green gate, then rebase, then push.** Before committing:
+   `npx prisma generate && npx tsc --noEmit` — zero NEW errors vs your branch
+   point. `npm run build` before merging to `main`. Before pushing:
+   `git fetch && git rebase origin/main`. Merge small units fast (PR or
+   fast-forward); never force-push `main`. Then remove worktree + claim row.
+5. **The database is a singleton.** `prisma db push` runs inside the Vercel
+   build, so merging schema to `main` IS a prod schema apply — serialize them,
+   drift-check first (`docs/agent-harness.md`). No ad-hoc prod data mutation
+   outside a claimed, logged task.
+
+**Cloud Cowork sessions:** never run git through the mounted folder
+(`device_bash`) — the FUSE mount breaks git lock cleanup, leaves
+`.fuse_hidden*` junk, and has no network. Run ALL git + verification through
+Desktop Commander (`start_process`) against the native `/Users/mrhinkle/...`
+path. `.fuse_hidden*` files are mount artifacts: never commit them
+(gitignored); they vanish on their own.

@@ -50,3 +50,6 @@ next-env.d.ts
 .clerk/
 .claude/
 _to_delete/
+
+# FUSE mount artifacts from cloud Cowork sessions
+.fuse_hidden*
