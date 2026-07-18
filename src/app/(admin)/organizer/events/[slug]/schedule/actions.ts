@@ -8,7 +8,100 @@
 import { requireAdmin } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { revalidatePath } from 'next/cache';
-import { Session, Track, SessionType } from '@prisma/client';
+import type { SessionType } from '@prisma/client';
+import { z } from 'zod';
+import {
+  moveScheduledSession,
+  scheduleAcceptedTalk,
+  ScheduleMutationError,
+} from '@/lib/schedule-service';
+
+const schedulePlacementSchema = z.object({
+  roomId: z.string().min(1).max(200),
+  startTime: z.coerce.date(),
+  endTime: z.coerce.date(),
+});
+
+const moveScheduleSchema = z.object({
+  eventId: z.string().min(1).max(200),
+  sessionId: z.string().min(1).max(200),
+  expected: schedulePlacementSchema.extend({ roomId: z.string().max(200).nullable() }),
+  target: schedulePlacementSchema.extend({ roomId: z.string().max(200).nullable() }),
+});
+
+const acceptedTalkScheduleSchema = z.object({
+  eventId: z.string().min(1).max(200),
+  submissionId: z.string().min(1).max(200),
+  roomId: z.string().min(1).max(200),
+  startTime: z.coerce.date(),
+});
+
+function revalidateScheduleSurfaces(eventSlug: string) {
+  revalidatePath(`/organizer/events/${eventSlug}/schedule`);
+  revalidatePath(`/events/${eventSlug}/schedule`);
+  revalidatePath(`/events/${eventSlug}/sessions`);
+  revalidatePath(`/api/v1/events/${eventSlug}`);
+}
+
+function scheduleActionError(error: unknown) {
+  if (error instanceof ScheduleMutationError) {
+    return { ok: false as const, code: error.code, error: error.message };
+  }
+  console.error('Schedule mutation failed', error);
+  return {
+    ok: false as const,
+    code: 'UNKNOWN' as const,
+    error: 'The schedule could not be updated. Try again.',
+  };
+}
+
+export async function moveSessionOnSchedule(input: unknown) {
+  const actorId = await requireAdmin();
+  const parsed = moveScheduleSchema.safeParse(input);
+  if (!parsed.success) {
+    return {
+      ok: false as const,
+      code: 'INVALID_PLACEMENT' as const,
+      error: 'Choose a valid room and time slot.',
+    };
+  }
+
+  try {
+    const result = await moveScheduledSession(parsed.data, actorId);
+    const event = await prisma.event.findUnique({
+      where: { id: parsed.data.eventId },
+      select: { slug: true },
+    });
+    if (event) revalidateScheduleSurfaces(event.slug);
+    return { ok: true as const, ...result };
+  } catch (error) {
+    return scheduleActionError(error);
+  }
+}
+
+export async function scheduleAcceptedTalkOnSchedule(input: unknown) {
+  const actorId = await requireAdmin();
+  const parsed = acceptedTalkScheduleSchema.safeParse(input);
+  if (!parsed.success) {
+    return {
+      ok: false as const,
+      code: 'INVALID_PLACEMENT' as const,
+      error: 'Choose a valid room and time slot.',
+    };
+  }
+
+  try {
+    const result = await scheduleAcceptedTalk(parsed.data, actorId);
+    const event = await prisma.event.findUnique({
+      where: { id: parsed.data.eventId },
+      select: { slug: true },
+    });
+    if (event) revalidateScheduleSurfaces(event.slug);
+    return { ok: true as const, ...result };
+  } catch (error) {
+    return scheduleActionError(error);
+  }
+}
 
 // ─── SESSION ACTIONS ───────────────────────────────────────────────
 
@@ -204,7 +297,7 @@ export async function bulkPublishSessions(sessionIds: string[]) {
     select: { eventId: true },
   });
 
-  const updated = await prisma.session.updateMany({
+  await prisma.session.updateMany({
     where: { id: { in: sessionIds } },
     data: { isPublished: true },
   });

@@ -17,29 +17,35 @@ import {
   deleteTrack,
   togglePublishSession,
   bulkPublishSessions,
+  moveSessionOnSchedule,
+  scheduleAcceptedTalkOnSchedule,
 } from './actions';
 import SessionModal from './components/session-modal';
 import TrackModal from './components/track-modal';
 import ConfirmDialog from './components/confirm-dialog';
+import { ScheduleBoard } from './components/schedule-board';
+import type { AcceptedTalk, ScheduleSession } from './schedule-types';
+import {
+  resizeEndTime,
+  type SchedulePlacement,
+  type ScheduledRoomPlacement,
+} from '@/lib/schedule-editor';
 
 // page.tsx serializes Date fields to ISO strings before passing initial
 // props across the client boundary, but sessions/tracks created or updated
 // here come back from server actions (actions.ts) with native Date fields
 // revived by Next's RSC boundary. Both shapes flow into this same state,
 // so the date fields accept either.
-type SessionWithRelations = Omit<Session, "startTime" | "endTime" | "createdAt"> & {
-  startTime: string | Date;
-  endTime: string | Date;
-  createdAt: string | Date;
-  track: Track | null;
-  room: Room | null;
-};
+type SessionWithRelations = ScheduleSession;
 
 interface ScheduleBuilderProps {
   event: {
     id: string;
     slug: string;
     name: string;
+    startDate: string;
+    endDate: string;
+    timezone: string;
     // page.tsx only serializes each track's nested sessions, not the
     // track's own createdAt, so Track keeps its native Date field here.
     tracks: (Track & {
@@ -50,14 +56,27 @@ interface ScheduleBuilderProps {
     venue: { rooms: Room[] } | null;
   };
   allSessions: SessionWithRelations[];
+  acceptedTalks: AcceptedTalk[];
 }
 
 type ModalMode = 'create' | 'edit';
 
-export default function ScheduleBuilder({ event, allSessions }: ScheduleBuilderProps) {
+export default function ScheduleBuilder({
+  event,
+  allSessions,
+  acceptedTalks: initialAcceptedTalks,
+}: ScheduleBuilderProps) {
   const [sessions, setSessions] = useState<SessionWithRelations[]>(allSessions);
   const [tracks, setTracks] = useState(event.tracks);
   const [rooms] = useState(event.venue?.rooms || []);
+  const [acceptedTalks, setAcceptedTalks] = useState(initialAcceptedTalks);
+  const [view, setView] = useState<'board' | 'list'>('board');
+  const [scheduleBusy, setScheduleBusy] = useState(false);
+  const [undoMove, setUndoMove] = useState<{
+    sessionId: string;
+    before: SchedulePlacement;
+    after: SchedulePlacement;
+  } | null>(null);
 
   // Session management
   const [sessionModal, setSessionModal] = useState<{
@@ -223,16 +242,182 @@ export default function ScheduleBuilder({ event, allSessions }: ScheduleBuilderP
     }
   };
 
+  const replaceSession = (updated: SessionWithRelations) => {
+    setSessions((current) =>
+      current.map((session) => (session.id === updated.id ? updated : session))
+    );
+  };
+
+  const runScheduleMove = async (
+    session: SessionWithRelations,
+    target: SchedulePlacement,
+    options: { rememberUndo: boolean; successMessage: string }
+  ) => {
+    const expected: SchedulePlacement = {
+      roomId: session.roomId,
+      startTime: session.startTime,
+      endTime: session.endTime,
+    };
+    const room = target.roomId
+      ? rooms.find((item) => item.id === target.roomId) ?? null
+      : null;
+    const optimistic: SessionWithRelations = {
+      ...session,
+      roomId: target.roomId,
+      room,
+      startTime: target.startTime,
+      endTime: target.endTime,
+    };
+    replaceSession(optimistic);
+    setScheduleBusy(true);
+
+    try {
+      const result = await moveSessionOnSchedule({
+        eventId: event.id,
+        sessionId: session.id,
+        expected,
+        target,
+      });
+      if (!result.ok) {
+        replaceSession(session);
+        toast.error(result.error, {
+          description:
+            result.code === 'CONFLICT'
+              ? 'Your local change was rolled back so you do not overwrite newer work.'
+              : undefined,
+        });
+        return false;
+      }
+
+      replaceSession(result.session as SessionWithRelations);
+      if (options.rememberUndo && !session.isPublished) {
+        setUndoMove({ sessionId: session.id, before: expected, after: target });
+      } else if (session.isPublished) {
+        setUndoMove(null);
+      }
+      toast.success(options.successMessage);
+      result.warnings.forEach((warning) => toast.warning(warning));
+      if (result.propagationEvents.length > 0) {
+        toast.info('Published schedule change queued for attendee propagation.');
+      }
+      return true;
+    } catch (error) {
+      console.error(error);
+      replaceSession(session);
+      toast.error('The schedule could not be updated. Your local change was rolled back.');
+      return false;
+    } finally {
+      setScheduleBusy(false);
+    }
+  };
+
+  const handleMoveSessionOnBoard = async (
+    session: SessionWithRelations,
+    placement: ScheduledRoomPlacement
+  ) => {
+    await runScheduleMove(session, placement, {
+      rememberUndo: true,
+      successMessage: 'Session moved',
+    });
+  };
+
+  const handleResizeSessionOnBoard = async (
+    session: SessionWithRelations,
+    deltaMinutes: number
+  ) => {
+    if (!session.roomId) return;
+    await runScheduleMove(
+      session,
+      {
+        roomId: session.roomId,
+        startTime: session.startTime,
+        endTime: resizeEndTime(session.startTime, session.endTime, deltaMinutes),
+      },
+      { rememberUndo: true, successMessage: 'Session duration updated' }
+    );
+  };
+
+  const handleScheduleAcceptedTalk = async (
+    talk: AcceptedTalk,
+    placement: Pick<ScheduledRoomPlacement, 'roomId' | 'startTime'>
+  ) => {
+    setAcceptedTalks((current) => current.filter((item) => item.id !== talk.id));
+    setScheduleBusy(true);
+    try {
+      const result = await scheduleAcceptedTalkOnSchedule({
+        eventId: event.id,
+        submissionId: talk.id,
+        roomId: placement.roomId,
+        startTime: placement.startTime,
+      });
+      if (!result.ok) {
+        setAcceptedTalks((current) => [...current, talk]);
+        toast.error(result.error);
+        return;
+      }
+      setSessions((current) => [
+        ...current,
+        result.session as SessionWithRelations,
+      ]);
+      setUndoMove(null);
+      toast.success('Accepted talk added to the draft schedule');
+      result.warnings.forEach((warning) => toast.warning(warning));
+    } catch (error) {
+      console.error(error);
+      setAcceptedTalks((current) =>
+        current.some((item) => item.id === talk.id) ? current : [...current, talk]
+      );
+      toast.error('The accepted talk could not be scheduled.');
+    } finally {
+      setScheduleBusy(false);
+    }
+  };
+
+  const handleUndoMove = async () => {
+    if (!undoMove) return;
+    const current = sessions.find((session) => session.id === undoMove.sessionId);
+    if (!current || current.isPublished) {
+      setUndoMove(null);
+      toast.error('Only the latest unpublished schedule change can be undone.');
+      return;
+    }
+    const succeeded = await runScheduleMove(current, undoMove.before, {
+      rememberUndo: false,
+      successMessage: 'Schedule change undone',
+    });
+    if (succeeded) setUndoMove(null);
+  };
+
   return (
     <div className="space-y-8">
-      {/* Tabs/Navigation */}
-      <div className="flex gap-8 border-b border-gray-700">
-        <button className="pb-4 px-2 text-white font-medium border-b-2 border-blue-500">
-          Sessions
-        </button>
-        <button className="pb-4 px-2 text-gray-400 hover:text-white font-medium">
-          Tracks
-        </button>
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-gray-700">
+        <div className="flex gap-6" role="group" aria-label="Schedule editor view">
+          {(['board', 'list'] as const).map((item) => (
+            <button
+              key={item}
+              type="button"
+              aria-pressed={view === item}
+              onClick={() => setView(item)}
+              className={`border-b-2 px-2 pb-4 font-medium capitalize ${
+                view === item
+                  ? 'border-blue-500 text-white'
+                  : 'border-transparent text-gray-400 hover:text-white'
+              }`}
+            >
+              {item}
+            </button>
+          ))}
+        </div>
+        {undoMove && (
+          <button
+            type="button"
+            disabled={scheduleBusy}
+            onClick={handleUndoMove}
+            className="mb-2 rounded-lg border border-gray-600 px-3 py-2 text-sm font-medium text-gray-200 hover:bg-gray-800 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            Undo last draft change
+          </button>
+        )}
       </div>
 
       {/* Sessions View */}
@@ -240,29 +425,52 @@ export default function ScheduleBuilder({ event, allSessions }: ScheduleBuilderP
         {/* Controls */}
         <div className="flex gap-4 flex-wrap">
           <button
+            type="button"
+            disabled={scheduleBusy}
             onClick={() => setSessionModal({ open: true, mode: 'create' })}
-            className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-medium transition"
+            className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-medium transition disabled:cursor-not-allowed disabled:opacity-50"
           >
             + Add Session
           </button>
 
           <button
+            type="button"
+            disabled={scheduleBusy}
             onClick={handlePublishMultiple}
-            className="px-4 py-2 bg-green-600 hover:bg-green-700 text-white rounded-lg font-medium transition"
+            className="px-4 py-2 bg-green-600 hover:bg-green-700 text-white rounded-lg font-medium transition disabled:cursor-not-allowed disabled:opacity-50"
           >
             Publish All Unpublished
           </button>
 
           <button
+            type="button"
+            disabled={scheduleBusy}
             onClick={() => setTrackModal({ open: true, mode: 'create' })}
-            className="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-lg font-medium transition"
+            className="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-lg font-medium transition disabled:cursor-not-allowed disabled:opacity-50"
           >
-            + Manage Tracks
+            + Add Track
           </button>
         </div>
 
-        {/* Filters */}
-        <div className="flex gap-4 flex-wrap bg-gray-800 p-4 rounded-lg">
+        {view === 'board' && (
+          <ScheduleBoard
+            sessions={sessions}
+            rooms={rooms}
+            acceptedTalks={acceptedTalks}
+            eventStart={event.startDate}
+            eventEnd={event.endDate}
+            timeZone={event.timezone}
+            busy={scheduleBusy}
+            onMoveSession={handleMoveSessionOnBoard}
+            onScheduleAcceptedTalk={handleScheduleAcceptedTalk}
+            onResizeSession={handleResizeSessionOnBoard}
+          />
+        )}
+
+        {view === 'list' && (
+          <>
+          {/* Filters */}
+          <div className="flex gap-4 flex-wrap bg-gray-800 p-4 rounded-lg">
           <div>
             <label className="text-xs text-gray-400 block mb-1">Filter by Track</label>
             <select
@@ -312,10 +520,10 @@ export default function ScheduleBuilder({ event, allSessions }: ScheduleBuilderP
               )}
             </select>
           </div>
-        </div>
+          </div>
 
-        {/* Sessions List */}
-        <div className="space-y-3">
+          {/* Sessions List */}
+          <div className="space-y-3">
           {sortedSessions.length === 0 ? (
             <div className="bg-gray-800 rounded-lg p-8 text-center text-gray-400">
               No sessions found. Create your first session!
@@ -406,7 +614,9 @@ export default function ScheduleBuilder({ event, allSessions }: ScheduleBuilderP
               </div>
             ))
           )}
-        </div>
+          </div>
+          </>
+        )}
       </div>
 
       {/* Modals */}
