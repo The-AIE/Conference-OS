@@ -25,72 +25,79 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     },
   ];
 
-  // Published events and their public subpages
-  const events = await prisma.event.findMany({
-    where: { status: "PUBLISHED" },
-    select: {
-      slug: true,
-      updatedAt: true,
-      cfpOpen: true,
-      scholarshipOpen: true,
-      ticketSaleOpen: true,
-    },
-  });
-
-  const eventPages: MetadataRoute.Sitemap = events.flatMap((event) => {
-    const pages: MetadataRoute.Sitemap = [
-      {
-        url: `${baseUrl}/events/${event.slug}`,
-        lastModified: event.updatedAt,
-        changeFrequency: "weekly",
-        priority: 0.8,
+  try {
+    // Published events and their public subpages
+    const events = await prisma.event.findMany({
+      where: { status: "PUBLISHED" },
+      select: {
+        slug: true,
+        updatedAt: true,
+        cfpOpen: true,
+        scholarshipOpen: true,
+        ticketSaleOpen: true,
       },
-      {
-        url: `${baseUrl}/events/${event.slug}/schedule`,
-        lastModified: event.updatedAt,
-        changeFrequency: "daily",
-        priority: 0.7,
-      },
-      {
-        url: `${baseUrl}/events/${event.slug}/speakers`,
-        lastModified: event.updatedAt,
-        changeFrequency: "weekly",
-        priority: 0.7,
-      },
-    ];
+    });
 
-    if (event.ticketSaleOpen) {
-      pages.push({
-        url: `${baseUrl}/events/${event.slug}/tickets`,
-        lastModified: event.updatedAt,
-        changeFrequency: "daily",
-        priority: 0.8,
-      });
-    }
+    const eventPages: MetadataRoute.Sitemap = events.flatMap((event) => {
+      const pages: MetadataRoute.Sitemap = [
+        {
+          url: `${baseUrl}/events/${event.slug}`,
+          lastModified: event.updatedAt,
+          changeFrequency: "weekly",
+          priority: 0.8,
+        },
+        {
+          url: `${baseUrl}/events/${event.slug}/schedule`,
+          lastModified: event.updatedAt,
+          changeFrequency: "daily",
+          priority: 0.7,
+        },
+        {
+          url: `${baseUrl}/events/${event.slug}/speakers`,
+          lastModified: event.updatedAt,
+          changeFrequency: "weekly",
+          priority: 0.7,
+        },
+      ];
 
-    if (event.cfpOpen) {
-      pages.push({
-        url: `${baseUrl}/events/${event.slug}/cfp`,
-        lastModified: event.updatedAt,
-        changeFrequency: "weekly",
-        priority: 0.6,
-      });
-    }
+      if (event.ticketSaleOpen) {
+        pages.push({
+          url: `${baseUrl}/events/${event.slug}/tickets`,
+          lastModified: event.updatedAt,
+          changeFrequency: "daily",
+          priority: 0.8,
+        });
+      }
 
-    if (event.scholarshipOpen) {
-      pages.push({
-        url: `${baseUrl}/events/${event.slug}/scholarships`,
-        lastModified: event.updatedAt,
-        changeFrequency: "weekly",
-        priority: 0.5,
-      });
-    }
+      if (event.cfpOpen) {
+        pages.push({
+          url: `${baseUrl}/events/${event.slug}/cfp`,
+          lastModified: event.updatedAt,
+          changeFrequency: "weekly",
+          priority: 0.6,
+        });
+      }
 
-    // Networking directory isn't built yet (parked per architecture-notes.md
-    // Phase 0 recon) — no /networking route to list until it exists.
+      if (event.scholarshipOpen) {
+        pages.push({
+          url: `${baseUrl}/events/${event.slug}/scholarships`,
+          lastModified: event.updatedAt,
+          changeFrequency: "weekly",
+          priority: 0.5,
+        });
+      }
 
-    return pages;
-  });
+      // Networking directory isn't built yet (parked per architecture-notes.md
+      // Phase 0 recon) — no /networking route to list until it exists.
 
-  return [...staticPages, ...eventPages];
+      return pages;
+    });
+
+    return [...staticPages, ...eventPages];
+  } catch {
+    console.error(
+      "[sitemap] Database query failed; returning static routes only."
+    );
+    return staticPages;
+  }
 }

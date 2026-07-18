@@ -6,6 +6,8 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 
+export const dynamic = 'force-dynamic';
+
 // Backs the site-wide sticky countdown bar (StickyCountdownBar). Same
 // "next published event, soonest first" query as the homepage's nextEvent
 // lookup — kept as a tiny API route (rather than a server prop) because

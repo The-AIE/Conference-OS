@@ -24,7 +24,6 @@
 // Next's cache instead of a cold Neon round-trip every time.
 export const revalidate = 60;
 
-import { prisma } from '@/lib/db';
 import Link from 'next/link';
 import { format } from 'date-fns';
 import { Calendar, MapPin, Users, ArrowRight, Lightbulb, Handshake, GraduationCap, Zap, Globe, ArrowUpRight } from 'lucide-react';
@@ -40,6 +39,7 @@ import { SocialIcon } from '@/components/social-icon';
 import { pastSpeakers as portedPastSpeakers } from '@/lib/past-speakers-data';
 import { getCompanyLogoUrl } from '@/lib/company-logos';
 import { ATA_LOGO_URL } from '@/lib/brand';
+import { loadHomepageData } from '@/lib/homepage-data';
 
 // Literal, non-company placeholder strings that show up in real
 // speakerCompany data (e.g. a speaker who's a solo consultant, or a
@@ -123,34 +123,14 @@ const sessionTypePriority: Record<string, number> = {
 };
 
 export default async function Home() {
-  const [events, nextEvent, latestEventWithSessions, sponsors, speakerCompanyRows] = await Promise.all([
-    prisma.event.findMany({
-      where: { status: 'PUBLISHED' },
-      include: {
-        venue: true,
-        _count: { select: { registrations: true, sessions: true, tracks: true } },
-      },
-      orderBy: { startDate: 'asc' },
-    }),
-    prisma.event.findFirst({
-      where: { status: 'PUBLISHED', startDate: { gt: new Date() } },
-      orderBy: { startDate: 'asc' },
-      include: { venue: true },
-    }),
-    prisma.event.findFirst({
-      where: {
-        status: { in: ['PUBLISHED', 'COMPLETED'] },
-        sessions: { some: { isPublished: true, speakerName: { not: null } } },
-      },
-      orderBy: { startDate: 'desc' },
-    }),
-    prisma.sponsor.findMany({ select: { companyName: true, logoUrl: true } }),
-    prisma.session.findMany({
-      where: { isPublished: true, speakerCompany: { not: null } },
-      select: { speakerCompany: true },
-      distinct: ['speakerCompany'],
-    }),
-  ]);
+  const {
+    events,
+    nextEvent,
+    latestEventWithSessions,
+    sponsors,
+    speakerCompanyRows,
+    speakerSessions,
+  } = await loadHomepageData();
 
   // Company marquee: real sponsor + speaker-company names, minus literal
   // non-company placeholder strings, rendered with a real logo where we
@@ -184,10 +164,6 @@ export default async function Home() {
   // event with any published sessions."
   const upcomingSpeakers: PastSpeaker[] = [];
   if (nextEvent) {
-    const speakerSessions = await prisma.session.findMany({
-      where: { eventId: nextEvent.id, isPublished: true, speakerName: { not: null } },
-      select: { speakerName: true, speakerTitle: true, speakerCompany: true, speakerPhoto: true, sessionType: true },
-    });
     const sorted = [...speakerSessions].sort(
       (a, b) => (sessionTypePriority[a.sessionType] ?? 9) - (sessionTypePriority[b.sessionType] ?? 9)
     );
