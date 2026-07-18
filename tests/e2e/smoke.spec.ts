@@ -52,6 +52,6 @@ test('old /admin links redirect to /organizer', async ({ page }) => {
 });
 
 test('2026 archive renders sessions', async ({ page }) => {
-  await page.goto('/events/2026');
+  await page.goto('/events/all-things-ai-2026');
   await expect(page.getByText(/All Things AI 2026/i).first()).toBeVisible();
 });

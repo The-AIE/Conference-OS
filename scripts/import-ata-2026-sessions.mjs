@@ -1,0 +1,362 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+/*
+ * import-ata-2026-sessions.mjs
+ *
+ * Idempotent importer for the 64 real All Things AI 2026 sessions
+ * (sourced from allthingsai.org's sessions-data.ts) into the
+ * COMPLETED "all-things-ai-2026" event (Mar 23-24 2026) already
+ * present in conference-os. Upserts Session rows keyed on the unique
+ * Session.slug column, so re-running is always safe.
+ *
+ * SOURCE: reads ALL_SESSIONS_2026 directly out of allthingsai-org's
+ * sessions-data.ts (63 literal object entries across 14 concatenated
+ * per-block arrays) via a tsx subprocess (extract-ata-2026-source.mjs)
+ * — never hand-copied. If that sibling repo isn't present on this
+ * machine, falls back to the cached extraction checked in at
+ * prisma/seed-data/sessions-2026.json (kept in sync by the same
+ * extraction path; see that file's header).
+ *
+ * TARGET EVENT: this importer ONLY ever touches the event whose slug
+ * is exactly "all-things-ai-2026" (the COMPLETED Mar 23-24 2026
+ * event). It looks that event up and refuses to run if it isn't
+ * found — it never creates an event and never falls back to any
+ * other slug (in particular, it will never touch
+ * "all-things-ai-2027", the staged April 2027 event with its own 12
+ * sessions).
+ *
+ * FIELD MAPPING / JUDGMENT CALLS:
+ *   - day -> real event date: monday -> 2026-03-23, tuesday ->
+ *     2026-03-24. The per-record `date` string in the source data is
+ *     IGNORED — one record (building-agents-with-granite) carries a
+ *     stale "March 18, 2026" even though day="monday" says otherwise.
+ *     See scripts/ata-2026-mapping.mjs for the full rationale and
+ *     scripts/import-ata-2026-sessions.test.mjs for the regression
+ *     test pinning this behavior.
+ *   - time range -> startTime/endTime, always America/New_York
+ *     (-04:00, correct for both event days) — see
+ *     scripts/ata-2026-mapping.mjs.
+ *   - track -> Track rows are find-or-created on the target event by
+ *     (eventId, name); source track strings are used verbatim
+ *     (trimmed) as track names, matching how the source site already
+ *     presents them (session-format labels like "Keynote"/"Workshop"
+ *     alongside the six real content tracks).
+ *   - type -> SessionType: workshop->WORKSHOP, keynote->KEYNOTE,
+ *     session->TALK, deep-thoughts->TALK, demo->TALK,
+ *     lightning->LIGHTNING, social->NETWORKING. deep-thoughts and demo
+ *     both fold into TALK because the Prisma SessionType enum has no
+ *     DEMO/DEEP_THOUGHTS value. lightning/social are mapped for
+ *     forward-compatibility with the source type union even though 0
+ *     of the 64 current sessions use them.
+ *   - speakers[] -> one SessionSpeaker row per speaker (displayOrder =
+ *     array index), replaced wholesale on every update (cheap and
+ *     trivially idempotent for at-most-3-speaker sessions). speakers[0]
+ *     also populates the denormalized Session.speakerName/Title/
+ *     Company/Bio/Photo/Linkedin convenience fields (speakerName joins
+ *     every speaker's name with " & " when there's more than one).
+ *     JUDGMENT CALL: sessions-data.ts almost never carries
+ *     imageUrl/linkedinUrl on its embedded SessionSpeaker entries (see
+ *     recon: declared in the interface but "never used"), yet prod
+ *     already has real speaker headshots/LinkedIn URLs enriched in by
+ *     an earlier pass. So for imageUrl/linkedinUrl specifically, a
+ *     missing source value falls back to whatever is already on the
+ *     existing row/session instead of being nulled out — every other
+ *     re-run must not erase that enrichment. New sessions simply get
+ *     no photo/LinkedIn, matching the source exactly.
+ *   - tags, slideCount, slidesBaseUrl, recordingUrl -> copied as-is;
+ *     downloadUrl -> slidesUrl (falls back to slidesBaseUrl when a
+ *     session has slides but no direct download link).
+ *   - isPublished is always set to true (all 64 are archived, public
+ *     sessions from a COMPLETED event).
+ *   - Room is deliberately NOT touched by this importer — it isn't
+ *     part of the field mapping this script owns. On update, roomId is
+ *     simply omitted from the write so any existing value is left
+ *     alone; new sessions are created with no room.
+ *
+ * SAFETY: DATABASE_URL must be set explicitly by the caller (this
+ * script does not read .env files, per repo convention — local .env
+ * points at a different database than prod).
+ *
+ * Usage:
+ *   DATABASE_URL="<url>" node scripts/import-ata-2026-sessions.mjs --dry-run
+ *   DATABASE_URL="<url>" node scripts/import-ata-2026-sessions.mjs
+ *
+ * Optional: ATA_SOURCE_PATH=/custom/path/to/sessions-data.ts to
+ * override the default sibling-repo source location.
+ */
+
+import { PrismaClient } from '@prisma/client';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+import fs from 'node:fs';
+import {
+  mapSessionType,
+  normalizeTrack,
+  parseSessionTime,
+} from './ata-2026-mapping.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const isDryRun = process.argv.includes('--dry-run');
+
+const EVENT_SLUG = 'all-things-ai-2026';
+const FORBIDDEN_SLUG = 'all-things-ai-2027'; // staged 2027 event — never touch
+
+const DEFAULT_SOURCE_PATH =
+  '/Users/mrhinkle/allthingsai-org/client/src/lib/sessions-data.ts';
+const SOURCE_PATH = process.env.ATA_SOURCE_PATH || DEFAULT_SOURCE_PATH;
+const CACHE_PATH = path.join(__dirname, '..', 'prisma', 'seed-data', 'sessions-2026.json');
+const EXTRACT_SCRIPT = path.join(__dirname, 'extract-ata-2026-source.mjs');
+
+const prisma = new PrismaClient();
+
+function loadSourceSessions() {
+  if (fs.existsSync(SOURCE_PATH)) {
+    try {
+      const out = execFileSync('npx', ['tsx', EXTRACT_SCRIPT, SOURCE_PATH], {
+        encoding: 'utf8',
+        maxBuffer: 1024 * 1024 * 20,
+      });
+      const sessions = JSON.parse(out);
+      console.log(`Loaded ${sessions.length} sessions live from ${SOURCE_PATH}`);
+      return sessions;
+    } catch (err) {
+      console.warn(
+        `Live extraction from ${SOURCE_PATH} failed (${err.message.split('\n')[0]}); falling back to cached copy.`
+      );
+    }
+  } else {
+    console.warn(`Source repo not found at ${SOURCE_PATH}; falling back to cached copy.`);
+  }
+  const sessions = JSON.parse(fs.readFileSync(CACHE_PATH, 'utf8'));
+  console.log(`Loaded ${sessions.length} sessions from cached copy ${CACHE_PATH}`);
+  return sessions;
+}
+
+function sameArray(a, b) {
+  const x = a ?? [];
+  const y = b ?? [];
+  return x.length === y.length && x.every((v, i) => v === y[i]);
+}
+
+function sessionDiffers(existing, desired) {
+  return (
+    existing.title !== desired.title ||
+    (existing.description ?? null) !== (desired.description ?? null) ||
+    (existing.trackId ?? null) !== (desired.trackId ?? null) ||
+    (existing.speakerName ?? null) !== (desired.speakerName ?? null) ||
+    (existing.speakerTitle ?? null) !== (desired.speakerTitle ?? null) ||
+    (existing.speakerCompany ?? null) !== (desired.speakerCompany ?? null) ||
+    (existing.speakerBio ?? null) !== (desired.speakerBio ?? null) ||
+    (existing.speakerPhoto ?? null) !== (desired.speakerPhoto ?? null) ||
+    (existing.speakerLinkedin ?? null) !== (desired.speakerLinkedin ?? null) ||
+    existing.startTime.getTime() !== desired.startTime.getTime() ||
+    existing.endTime.getTime() !== desired.endTime.getTime() ||
+    existing.sessionType !== desired.sessionType ||
+    !sameArray(existing.tags, desired.tags) ||
+    (existing.slideCount ?? 0) !== (desired.slideCount ?? 0) ||
+    (existing.slidesBaseUrl ?? null) !== (desired.slidesBaseUrl ?? null) ||
+    (existing.slidesUrl ?? null) !== (desired.slidesUrl ?? null) ||
+    (existing.recordingUrl ?? null) !== (desired.recordingUrl ?? null) ||
+    existing.isPublished !== desired.isPublished
+  );
+}
+
+function speakersDiffer(existingRows, desiredRows) {
+  if (existingRows.length !== desiredRows.length) return true;
+  return existingRows.some((row, i) => {
+    const d = desiredRows[i];
+    return (
+      row.name !== d.name ||
+      (row.title ?? null) !== (d.title ?? null) ||
+      (row.company ?? null) !== (d.company ?? null) ||
+      (row.imageUrl ?? null) !== (d.imageUrl ?? null) ||
+      (row.linkedinUrl ?? null) !== (d.linkedinUrl ?? null) ||
+      (row.bio ?? null) !== (d.bio ?? null) ||
+      row.displayOrder !== d.displayOrder
+    );
+  });
+}
+
+async function main() {
+  let host = '(unknown host)';
+  try {
+    host = new URL(process.env.DATABASE_URL || '').hostname;
+  } catch {
+    /* surfaced by Prisma below */
+  }
+  console.log(
+    `Importing All Things AI 2026 sessions into ${host}${isDryRun ? ' [DRY RUN — no writes]' : ''}\n`
+  );
+
+  const sourceSessions = loadSourceSessions();
+  if (sourceSessions.length !== 64) {
+    console.warn(`⚠️  Expected 64 source sessions, found ${sourceSessions.length}.`);
+  }
+  const slugs = sourceSessions.map((s) => s.slug);
+  if (new Set(slugs).size !== slugs.length) {
+    throw new Error('Duplicate slugs found in source data — refusing to import.');
+  }
+
+  const event = await prisma.event.findUnique({ where: { slug: EVENT_SLUG } });
+  if (!event) {
+    throw new Error(
+      `Event with slug "${EVENT_SLUG}" not found. This importer only targets the ` +
+        `existing COMPLETED 2026 event and will never create one — verify prod state first.`
+    );
+  }
+  if (event.slug === FORBIDDEN_SLUG) {
+    // Can't actually happen given the findUnique above, but a hard
+    // stop here documents the invariant this script must never violate.
+    throw new Error(`Refusing to touch ${FORBIDDEN_SLUG}.`);
+  }
+  console.log(
+    `Target event: "${event.name}" (${event.id}), status=${event.status}, slug=${event.slug}\n`
+  );
+
+  // ── Tracks: find-or-create by (eventId, name) ──
+  const trackNames = [...new Set(sourceSessions.map((s) => normalizeTrack(s.track)))];
+  const trackIdByName = {};
+  let tracksCreated = 0;
+  for (const name of trackNames) {
+    const existing = await prisma.track.findFirst({ where: { eventId: event.id, name } });
+    if (existing) {
+      trackIdByName[name] = existing.id;
+      continue;
+    }
+    tracksCreated++;
+    console.log(`${isDryRun ? '[dry-run] would create' : '+ creating'} track "${name}"`);
+    if (!isDryRun) {
+      const created = await prisma.track.create({ data: { eventId: event.id, name } });
+      trackIdByName[name] = created.id;
+    }
+  }
+
+  // ── Sessions: upsert by slug ──
+  let created = 0;
+  let updated = 0;
+  let unchanged = 0;
+  const errors = [];
+
+  for (const sx of sourceSessions) {
+    try {
+      const { start, end } = parseSessionTime(sx.day, sx.time);
+      const trackName = normalizeTrack(sx.track);
+      const trackId = trackIdByName[trackName] ?? null;
+      const speakers = sx.speakers ?? [];
+      const primary = speakers[0];
+      const speakerNameJoined = speakers.map((sp) => sp.name).join(' & ') || null;
+
+      const existing = await prisma.session.findUnique({
+        where: { slug: sx.slug },
+        include: { speakers: { orderBy: { displayOrder: 'asc' } } },
+      });
+
+      const desired = {
+        title: sx.title,
+        description: sx.description ?? null,
+        trackId,
+        speakerName: speakerNameJoined,
+        speakerTitle: primary?.title ?? null,
+        speakerCompany: primary?.company ?? null,
+        speakerBio: primary?.bio ?? null,
+        // fall back to whatever is already there — see the
+        // "JUDGMENT CALL" note above the field-mapping docs
+        speakerPhoto: primary?.imageUrl ?? existing?.speakerPhoto ?? null,
+        speakerLinkedin: primary?.linkedinUrl ?? existing?.speakerLinkedin ?? null,
+        startTime: start,
+        endTime: end,
+        sessionType: mapSessionType(sx.type),
+        tags: sx.tags ?? [],
+        slideCount: sx.slideCount ?? 0,
+        slidesBaseUrl: sx.slidesBaseUrl ?? null,
+        slidesUrl: sx.downloadUrl ?? sx.slidesBaseUrl ?? null,
+        recordingUrl: sx.recordingUrl ?? null,
+        isPublished: true,
+      };
+      const desiredSpeakers = speakers.map((sp, i) => {
+        const existingRow = existing?.speakers?.[i];
+        return {
+          name: sp.name,
+          title: sp.title ?? null,
+          company: sp.company ?? null,
+          imageUrl: sp.imageUrl ?? existingRow?.imageUrl ?? null,
+          linkedinUrl: sp.linkedinUrl ?? existingRow?.linkedinUrl ?? null,
+          bio: sp.bio ?? null,
+          displayOrder: i,
+        };
+      });
+
+      if (!existing) {
+        created++;
+        console.log(`${isDryRun ? '[dry-run] would create' : '+ creating'} "${sx.title}" (${sx.slug})`);
+        if (!isDryRun) {
+          const saved = await prisma.session.create({
+            data: { ...desired, eventId: event.id, slug: sx.slug },
+          });
+          if (desiredSpeakers.length) {
+            await prisma.sessionSpeaker.createMany({
+              data: desiredSpeakers.map((sp) => ({ ...sp, sessionId: saved.id })),
+            });
+          }
+        }
+        continue;
+      }
+
+      const fieldsChanged = sessionDiffers(existing, desired);
+      const speakersChanged = speakersDiffer(existing.speakers, desiredSpeakers);
+      if (!fieldsChanged && !speakersChanged) {
+        unchanged++;
+        continue;
+      }
+
+      updated++;
+      const what = [fieldsChanged && 'fields', speakersChanged && 'speakers'].filter(Boolean).join('+');
+      console.log(`${isDryRun ? '[dry-run] would update' : '~ updating'} "${sx.title}" (${sx.slug}) [${what}]`);
+      if (!isDryRun) {
+        await prisma.session.update({ where: { id: existing.id }, data: desired });
+        if (speakersChanged) {
+          await prisma.sessionSpeaker.deleteMany({ where: { sessionId: existing.id } });
+          if (desiredSpeakers.length) {
+            await prisma.sessionSpeaker.createMany({
+              data: desiredSpeakers.map((sp) => ({ ...sp, sessionId: existing.id })),
+            });
+          }
+        }
+      }
+    } catch (err) {
+      errors.push(`${sx.slug}: ${err.message}`);
+    }
+  }
+
+  console.log(
+    `\nSessions: ${created} created, ${updated} updated, ${unchanged} unchanged ` +
+      `(of ${sourceSessions.length} source records). Tracks: ${tracksCreated} created.`
+  );
+
+  if (!isDryRun) {
+    const finalCount = await prisma.session.count({ where: { eventId: event.id } });
+    console.log(`Event "${EVENT_SLUG}" now has ${finalCount} sessions.`);
+  }
+
+  if (errors.length) {
+    console.error(`\n❌ ${errors.length} session(s) failed to map/import:`);
+    for (const e of errors) console.error(`   - ${e}`);
+    process.exitCode = 1;
+  } else {
+    console.log(isDryRun ? '\n✅ Dry run complete — no changes written.' : '\n✅ Import complete.');
+  }
+}
+
+main()
+  .catch((err) => {
+    console.error('❌ Import failed:', err);
+    process.exitCode = 1;
+  })
+  .finally(async () => {
+    await prisma.$disconnect();
+  });
