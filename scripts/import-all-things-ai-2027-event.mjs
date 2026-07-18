@@ -50,6 +50,9 @@
  * Deliberately does NOT copy TicketTypes, registrations, CFP
  * submissions, or FAQ items — out of scope for the verified defect
  * (event missing => 404 + absent from listing / mislinked listing).
+ * TicketTypes have their own narrower, dry-run-first importer at
+ * scripts/import-all-things-ai-2027-tickets.mjs so re-running this
+ * broader event import cannot overwrite production ticket settings.
  *
  * SAFETY: both SOURCE_DATABASE_URL and TARGET_DATABASE_URL must be
  * passed explicitly by the caller (no .env reading, no defaults) so
