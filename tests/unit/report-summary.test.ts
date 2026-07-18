@@ -1,0 +1,52 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import { describe, expect, it } from "vitest";
+import { applyReportFilters } from "@/lib/reports/request";
+import { summarizeReportRows } from "@/lib/reports/summary";
+
+describe("filtered report summaries", () => {
+  it("summarizes the filtered rows instead of the original result", () => {
+    const rows = [
+      {
+        __rowId: "1",
+        status: "CONFIRMED",
+        checkedIn: "Yes",
+        __isVendor: "No",
+      },
+      {
+        __rowId: "2",
+        status: "PENDING",
+        checkedIn: "No",
+        __isVendor: "Yes",
+      },
+    ];
+    const filtered = applyReportFilters(rows, { checkedIn: "Yes" });
+
+    expect(summarizeReportRows("attendees", filtered)).toEqual([
+      { label: "Matching registrations", value: 1 },
+      { label: "Confirmed / checked in", value: 1 },
+      { label: "Checked in", value: 1 },
+      { label: "Vendors", value: 0 },
+    ]);
+  });
+
+  it("labels ticket math as gross face value", () => {
+    expect(
+      summarizeReportRows("ticket-sales", [
+        {
+          __rowId: "ticket-1",
+          sold: 2,
+          __grossFaceValueCents: 50_000,
+        },
+      ])
+    ).toEqual([
+      { label: "Ticket types", value: 1 },
+      { label: "Tickets sold", value: 2 },
+      { label: "Gross face value", value: "$500" },
+    ]);
+  });
+});

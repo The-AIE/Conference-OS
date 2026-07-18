@@ -1,0 +1,105 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import { describe, expect, it } from "vitest";
+import {
+  applyReportFilters,
+  normalizeReportRequest,
+  parseReportRequest,
+  subsetReportColumns,
+} from "@/lib/reports/request";
+import { getReportMeta } from "@/lib/reports/catalog";
+
+describe("report request validation", () => {
+  it("rejects unknown reports, parameters, duplicate values, and columns", () => {
+    expect(normalizeReportRequest({ reportKey: "database-dump" })).toEqual({
+      ok: false,
+      error: "Unknown report",
+    });
+    expect(
+      parseReportRequest({ report: "attendees", includeSecrets: "true" })
+    ).toEqual({
+      ok: false,
+      error: "Report contains an unknown parameter",
+    });
+    expect(
+      parseReportRequest({ report: ["attendees", "vendors"] })
+    ).toEqual({
+      ok: false,
+      error: "Report parameters must be supplied once",
+    });
+    expect(
+      normalizeReportRequest({
+        reportKey: "attendees",
+        columns: ["email", "stripePaymentId"],
+      })
+    ).toEqual({
+      ok: false,
+      error: "Report contains an unknown column",
+    });
+  });
+
+  it("rejects forged filters and values", () => {
+    expect(
+      normalizeReportRequest({
+        reportKey: "vendors",
+        filters: { eventId: "another-event" },
+      })
+    ).toEqual({
+      ok: false,
+      error: "Report contains an unknown filter",
+    });
+    expect(
+      normalizeReportRequest({
+        reportKey: "attendees",
+        filters: { status: "DELETED" },
+      })
+    ).toEqual({
+      ok: false,
+      error: "Report contains an invalid filter value",
+    });
+  });
+
+  it("normalizes only catalog-owned columns and filter values", () => {
+    expect(
+      parseReportRequest({
+        report: "attendees",
+        cols: "email,firstName,email",
+        status: "CONFIRMED",
+        checkedIn: "Yes",
+      })
+    ).toEqual({
+      ok: true,
+      value: {
+        reportKey: "attendees",
+        columns: ["email", "firstName"],
+        filters: { status: "CONFIRMED", checkedIn: "Yes" },
+      },
+    });
+  });
+});
+
+describe("report row projection", () => {
+  const rows = [
+    { __rowId: "1", status: "CONFIRMED", checkedIn: "Yes" },
+    { __rowId: "2", status: "PENDING", checkedIn: "No" },
+  ];
+
+  it("applies the validated filter intersection", () => {
+    expect(
+      applyReportFilters(rows, { status: "CONFIRMED", checkedIn: "Yes" })
+    ).toEqual([rows[0]]);
+  });
+
+  it("keeps catalog order when selecting a safe column subset", () => {
+    const columns = getReportMeta("attendees")?.columns ?? [];
+    expect(
+      subsetReportColumns(columns, ["email", "firstName"]).map(
+        (column) => column.key
+      )
+    ).toEqual(["firstName", "email"]);
+  });
+});

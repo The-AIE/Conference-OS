@@ -1,0 +1,136 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import type { ReportRow, ReportSummaryStat } from "./types";
+
+const usd = (cents: number) =>
+  new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: "USD",
+    maximumFractionDigits: 0,
+  }).format(cents / 100);
+
+const count = (rows: ReportRow[], key: string, value: string) =>
+  rows.filter((row) => row[key] === value).length;
+
+const sum = (rows: ReportRow[], key: string) =>
+  rows.reduce(
+    (total, row) => total + (typeof row[key] === "number" ? row[key] : 0),
+    0
+  );
+
+/** Summaries are calculated after filtering so their labels match the table. */
+export function summarizeReportRows(
+  reportKey: string,
+  rows: ReportRow[]
+): ReportSummaryStat[] {
+  switch (reportKey) {
+    case "attendees":
+      return [
+        { label: "Matching registrations", value: rows.length },
+        {
+          label: "Confirmed / checked in",
+          value: rows.filter(
+            (row) =>
+              row.status === "CONFIRMED" || row.status === "CHECKED_IN"
+          ).length,
+        },
+        { label: "Checked in", value: count(rows, "checkedIn", "Yes") },
+        { label: "Vendors", value: count(rows, "__isVendor", "Yes") },
+      ];
+    case "ticket-sales":
+      return [
+        { label: "Ticket types", value: rows.length },
+        { label: "Tickets sold", value: sum(rows, "sold") },
+        {
+          label: "Gross face value",
+          value: usd(sum(rows, "__grossFaceValueCents")),
+        },
+      ];
+    case "sponsors":
+      return [
+        { label: "Matching sponsors", value: rows.length },
+        {
+          label: "Committed value",
+          value: usd(sum(rows, "__committedValueCents")),
+        },
+        { label: "Paid", value: count(rows, "paid", "Yes") },
+        {
+          label: "Outstanding",
+          value: usd(
+            rows.reduce(
+              (total, row) =>
+                total +
+                (row.paid !== "Yes" &&
+                typeof row.__committedValueCents === "number"
+                  ? row.__committedValueCents
+                  : 0),
+              0
+            )
+          ),
+        },
+      ];
+    case "speakers":
+      return [
+        {
+          label: "Speakers",
+          value: new Set(
+            rows.map((row) => String(row.speaker).trim().toLowerCase())
+          ).size,
+        },
+        { label: "Speaking slots", value: rows.length },
+        { label: "Published", value: count(rows, "published", "Yes") },
+      ];
+    case "scholarships":
+      return [
+        { label: "Matching applications", value: rows.length },
+        { label: "Approved", value: count(rows, "status", "APPROVED") },
+        { label: "Pending", value: count(rows, "status", "PENDING") },
+      ];
+    case "volunteers":
+      return [
+        { label: "Matching volunteers / staff", value: rows.length },
+        { label: "Checked in", value: count(rows, "checkedIn", "Yes") },
+      ];
+    case "vendors":
+      return [
+        { label: "Matching vendor registrations", value: rows.length },
+        {
+          label: "Companies",
+          value: new Set(
+            rows
+              .map((row) => String(row.company).trim().toLowerCase())
+              .filter(Boolean)
+          ).size,
+        },
+        { label: "Checked in", value: count(rows, "checkedIn", "Yes") },
+      ];
+    case "headcount": {
+      const registered = sum(rows, "registered");
+      const checkedIn = sum(rows, "checkedIn");
+      const rate =
+        registered > 0 ? Math.round((checkedIn / registered) * 100) : 0;
+      return [
+        { label: "Matching registered", value: registered },
+        { label: "Checked in", value: checkedIn },
+        { label: "Check-in rate", value: `${rate}%` },
+        {
+          label: "Vendors registered",
+          value: rows
+            .filter((row) => row.kind === "Vendor")
+            .reduce(
+              (total, row) =>
+                total +
+                (typeof row.registered === "number" ? row.registered : 0),
+              0
+            ),
+        },
+      ];
+    }
+    default:
+      return [{ label: "Matching rows", value: rows.length }];
+  }
+}

@@ -1,0 +1,230 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+/**
+ * Client-safe catalog of every predefined report: labels, columns, and the
+ * filters the custom report writer can offer. This file imports NO server
+ * code, so both the builder UI and the server providers share one source of
+ * truth for column keys (filters reference column keys directly).
+ */
+
+import type { ReportMeta } from "./types";
+
+const YES_NO = [
+  { value: "Yes", label: "Yes" },
+  { value: "No", label: "No" },
+];
+
+export const REPORT_CATALOG: ReportMeta[] = [
+  {
+    key: "attendees",
+    label: "Attendees",
+    description:
+      "Every registration with contact details, ticket type, status, and check-in.",
+    category: "Registration",
+    columns: [
+      { key: "firstName", label: "First Name" },
+      { key: "lastName", label: "Last Name" },
+      { key: "email", label: "Email" },
+      { key: "organization", label: "Organization" },
+      { key: "jobTitle", label: "Job Title" },
+      { key: "ticketType", label: "Ticket Type" },
+      { key: "status", label: "Status" },
+      { key: "checkedIn", label: "Checked In" },
+      { key: "checkInAt", label: "Check-in Time" },
+      { key: "registeredAt", label: "Registered" },
+    ],
+    filters: [
+      {
+        key: "status",
+        label: "Status",
+        options: [
+          { value: "CONFIRMED", label: "Confirmed" },
+          { value: "PENDING", label: "Pending" },
+          { value: "CHECKED_IN", label: "Checked in" },
+          { value: "CANCELLED", label: "Cancelled" },
+        ],
+      },
+      { key: "checkedIn", label: "Checked in?", options: YES_NO },
+    ],
+    containsPersonalData: true,
+  },
+  {
+    key: "ticket-sales",
+    label: "Ticket Sales",
+    description:
+      "Confirmed registrations and gross face value by ticket type.",
+    category: "Registration",
+    columns: [
+      { key: "ticketType", label: "Ticket Type" },
+      { key: "price", label: "Price", numeric: true },
+      { key: "sold", label: "Sold", numeric: true },
+      { key: "quantity", label: "Quantity", numeric: true },
+      { key: "remaining", label: "Remaining", numeric: true },
+      { key: "percentSold", label: "% Sold", numeric: true },
+      { key: "grossFaceValue", label: "Gross Face Value", numeric: true },
+    ],
+    filters: [],
+    note: "Gross face value is ticket list price multiplied by confirmed/checked-in registrations. It does not represent Stripe receipts and does not account for discounts, refunds, fees, or tax.",
+  },
+  {
+    key: "sponsors",
+    label: "Sponsors",
+    description:
+      "Committed sponsors with tier, value, payment status, booth, and contact.",
+    category: "Sponsors",
+    columns: [
+      { key: "company", label: "Company" },
+      { key: "tier", label: "Tier" },
+      { key: "value", label: "Value", numeric: true },
+      { key: "paid", label: "Paid" },
+      { key: "booth", label: "Booth" },
+      { key: "contactName", label: "Contact" },
+      { key: "contactEmail", label: "Contact Email" },
+      { key: "contactPhone", label: "Contact Phone" },
+      { key: "website", label: "Website" },
+    ],
+    filters: [{ key: "paid", label: "Paid?", options: YES_NO }],
+    containsPersonalData: true,
+  },
+  {
+    key: "speakers",
+    label: "Speakers",
+    description:
+      "Confirmed and scheduled speakers with their sessions, track, room, and contact.",
+    category: "Program",
+    columns: [
+      { key: "speaker", label: "Speaker" },
+      { key: "email", label: "Email" },
+      { key: "title", label: "Title" },
+      { key: "company", label: "Company" },
+      { key: "session", label: "Session" },
+      { key: "track", label: "Track" },
+      { key: "room", label: "Room" },
+      { key: "startTime", label: "Start" },
+      { key: "status", label: "Status" },
+      { key: "published", label: "Published" },
+    ],
+    filters: [{ key: "published", label: "Published?", options: YES_NO }],
+    containsPersonalData: true,
+  },
+  {
+    key: "scholarships",
+    label: "Scholarships",
+    description:
+      "Scholarship applications with category, status, and applicant details.",
+    category: "Scholarships",
+    columns: [
+      { key: "firstName", label: "First Name" },
+      { key: "lastName", label: "Last Name" },
+      { key: "email", label: "Email" },
+      { key: "organization", label: "Organization" },
+      { key: "category", label: "Category" },
+      { key: "status", label: "Status" },
+      { key: "careerSituation", label: "Career Situation" },
+      { key: "appliedAt", label: "Applied" },
+    ],
+    containsPersonalData: true,
+    filters: [
+      {
+        key: "status",
+        label: "Status",
+        options: [
+          { value: "PENDING", label: "Pending" },
+          { value: "APPROVED", label: "Approved" },
+          { value: "DENIED", label: "Denied" },
+          { value: "CODE_SENT", label: "Code sent" },
+          { value: "REGISTERED", label: "Registered" },
+        ],
+      },
+      {
+        key: "category",
+        label: "Category",
+        options: [
+          { value: "UNDERREPRESENTED_IN_TECH", label: "Underrepresented in tech" },
+          { value: "VETERAN", label: "Veteran" },
+          { value: "MILITARY_FAMILY", label: "Military family" },
+          { value: "STUDENT", label: "Student" },
+          { value: "CAREER_TRANSITION", label: "Career transition" },
+          { value: "NONPROFIT_PARTNER", label: "Nonprofit partner" },
+        ],
+      },
+    ],
+  },
+  {
+    key: "volunteers",
+    label: "Volunteers & Staff",
+    description:
+      "Volunteer and staff roster derived from comped and volunteer/staff ticket types.",
+    category: "Volunteers",
+    columns: [
+      { key: "firstName", label: "First Name" },
+      { key: "lastName", label: "Last Name" },
+      { key: "email", label: "Email" },
+      { key: "organization", label: "Organization" },
+      { key: "role", label: "Role / Ticket" },
+      { key: "status", label: "Status" },
+      { key: "checkedIn", label: "Checked In" },
+      { key: "checkInAt", label: "Check-in Time" },
+    ],
+    filters: [{ key: "checkedIn", label: "Checked in?", options: YES_NO }],
+    note: "Volunteers/staff are identified by comped tickets or ticket names matching volunteer, staff, crew, organizer, or team. Create a 'Volunteer' or 'Staff' ticket type to populate this cleanly.",
+    containsPersonalData: true,
+  },
+  {
+    key: "headcount",
+    label: "Headcount",
+    description:
+      "Registered vs. checked-in totals for every class, including vendor and virtual tickets. The accurate on-site headcount.",
+    category: "Operations",
+    columns: [
+      { key: "class", label: "Class / Ticket" },
+      { key: "kind", label: "Kind" },
+      { key: "registered", label: "Registered", numeric: true },
+      { key: "checkedIn", label: "Checked In", numeric: true },
+      { key: "notCheckedIn", label: "Not Checked In", numeric: true },
+      { key: "checkInRate", label: "Check-in Rate", numeric: true },
+    ],
+    filters: [
+      {
+        key: "kind",
+        label: "Kind",
+        options: [
+          { value: "Attendee", label: "Attendee" },
+          { value: "Vendor", label: "Vendor" },
+          { value: "Virtual", label: "Virtual" },
+        ],
+      },
+    ],
+    note: "Registered counts every non-cancelled registration; checked-in counts anyone with a check-in time. Vendors are included so headcounts are accurate.",
+  },
+  {
+    key: "vendors",
+    label: "Vendors",
+    description:
+      "Vendor and exhibitor roster from vendor-class tickets, with company, contact, and check-in status.",
+    category: "Vendors",
+    columns: [
+      { key: "company", label: "Company" },
+      { key: "firstName", label: "First Name" },
+      { key: "lastName", label: "Last Name" },
+      { key: "email", label: "Email" },
+      { key: "phone", label: "Phone" },
+      { key: "jobTitle", label: "Job Title" },
+      { key: "ticketType", label: "Ticket Type" },
+      { key: "status", label: "Status" },
+      { key: "checkedIn", label: "Checked In" },
+      { key: "checkInAt", label: "Check-in Time" },
+    ],
+    filters: [{ key: "checkedIn", label: "Checked in?", options: YES_NO }],
+    note: "Populated from ticket types flagged as Vendor / Exhibitor in the Tickets tab.",
+    containsPersonalData: true,
+  },
+];
+
+export function getReportMeta(key: string): ReportMeta | undefined {
+  return REPORT_CATALOG.find((r) => r.key === key);
+}

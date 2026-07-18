@@ -24,33 +24,32 @@ interface PromoterReport {
   reportType: string;
   periodStart: Date | null;
   periodEnd: Date | null;
-  generatedAt: Date;
+  generatedAt: string;
+  generatedAtLabel: string;
   sentAt: Date | null;
   token: string;
   reportData: Record<string, unknown> | null;
 }
 
-interface Registration {
-  id: string;
-  email: string;
-  firstName: string;
-  lastName: string;
-  createdAt: Date;
-  ticketType: {
-    name: string;
-  };
+interface RegistrationSummary {
+  total: number;
+  byTicketType: Array<{
+    id: string;
+    ticketType: string;
+    count: number;
+  }>;
 }
 
 interface ReportsDashboardProps {
   event: ReportEvent;
   reports: PromoterReport[];
-  registrations: Registration[];
+  registrationSummary: RegistrationSummary;
 }
 
 export default function ReportsDashboard({
   event,
   reports,
-  registrations,
+  registrationSummary,
 }: ReportsDashboardProps) {
   const [isLoading, setIsLoading] = useState(false);
   const [isSending, setIsSending] = useState<string | null>(null);
@@ -99,27 +98,24 @@ export default function ReportsDashboard({
     }
   };
 
-  const copyReportLink = (token: string) => {
-    const url = `${window.location.origin}/reports/${event.slug}/${token}`;
-    navigator.clipboard.writeText(url);
-    setSuccess("Report link copied to clipboard");
+  const copyReportLink = async (token: string) => {
+    const url = `${window.location.origin}/reports/${token}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      setSuccess("Report link copied to clipboard");
+    } catch {
+      setError("Unable to copy the report link");
+    }
   };
-
-  // Calculate registration stats by ticket type
-  const statsByTicket = registrations.reduce(
-    (acc, reg) => {
-      const ticketName = reg.ticketType.name;
-      acc[ticketName] = (acc[ticketName] || 0) + 1;
-      return acc;
-    },
-    {} as Record<string, number>
-  );
 
   return (
     <div className="space-y-6">
       {/* Alert Messages */}
       {error && (
-        <div className="rounded-lg bg-red-500/10 border border-red-500/20 p-4">
+        <div
+          className="rounded-lg bg-red-500/10 border border-red-500/20 p-4"
+          role="alert"
+        >
           <p className="text-red-400">{error}</p>
         </div>
       )}
@@ -139,13 +135,17 @@ export default function ReportsDashboard({
           action={handleGenerateReport}
           className="space-y-4"
         >
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             <div>
-              <label className="block text-sm font-medium text-gray-300 mb-2">
+              <label
+                className="block text-sm font-medium text-gray-300 mb-2"
+                htmlFor="promoter-report-name"
+              >
                 Promoter Name
               </label>
               <input
                 type="text"
+                id="promoter-report-name"
                 name="promoterName"
                 required
                 placeholder="Enter promoter name"
@@ -154,11 +154,15 @@ export default function ReportsDashboard({
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-gray-300 mb-2">
+              <label
+                className="block text-sm font-medium text-gray-300 mb-2"
+                htmlFor="promoter-report-email"
+              >
                 Promoter Email
               </label>
               <input
                 type="email"
+                id="promoter-report-email"
                 name="promoterEmail"
                 required
                 placeholder="promoter@example.com"
@@ -167,10 +171,14 @@ export default function ReportsDashboard({
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-gray-300 mb-2">
+              <label
+                className="block text-sm font-medium text-gray-300 mb-2"
+                htmlFor="promoter-report-type"
+              >
                 Report Type
               </label>
               <select
+                id="promoter-report-type"
                 name="reportType"
                 className="w-full px-3 py-2 rounded bg-slate-700 border border-slate-600 text-white focus:outline-none focus:border-blue-500"
               >
@@ -181,10 +189,14 @@ export default function ReportsDashboard({
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-gray-300 mb-2">
+              <label
+                className="block text-sm font-medium text-gray-300 mb-2"
+                htmlFor="promoter-report-period"
+              >
                 Period
               </label>
               <select
+                id="promoter-report-period"
                 name="period"
                 className="w-full px-3 py-2 rounded bg-slate-700 border border-slate-600 text-white focus:outline-none focus:border-blue-500"
               >
@@ -214,16 +226,16 @@ export default function ReportsDashboard({
           <div className="flex justify-between items-center py-2 border-b border-slate-700/50">
             <span className="text-gray-300">Total Registrations</span>
             <span className="text-xl font-bold text-white">
-              {registrations.length}
+              {registrationSummary.total}
             </span>
           </div>
 
-          {Object.entries(statsByTicket).map(([ticketName, count]) => (
+          {registrationSummary.byTicketType.map(({ id, ticketType, count }) => (
             <div
-              key={ticketName}
+              key={id}
               className="flex justify-between items-center py-2 text-gray-400"
             >
-              <span>{ticketName}</span>
+              <span>{ticketType}</span>
               <span className="font-medium text-white">{count}</span>
             </div>
           ))}
@@ -241,18 +253,19 @@ export default function ReportsDashboard({
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
+              <caption className="sr-only">Generated promoter reports</caption>
               <thead>
                 <tr className="border-b border-slate-700">
-                  <th className="text-left py-3 px-4 text-gray-400">
+                  <th className="text-left py-3 px-4 text-gray-400" scope="col">
                     Promoter
                   </th>
-                  <th className="text-left py-3 px-4 text-gray-400">Email</th>
-                  <th className="text-left py-3 px-4 text-gray-400">Type</th>
-                  <th className="text-left py-3 px-4 text-gray-400">
+                  <th className="text-left py-3 px-4 text-gray-400" scope="col">Email</th>
+                  <th className="text-left py-3 px-4 text-gray-400" scope="col">Type</th>
+                  <th className="text-left py-3 px-4 text-gray-400" scope="col">
                     Generated
                   </th>
-                  <th className="text-left py-3 px-4 text-gray-400">Status</th>
-                  <th className="text-left py-3 px-4 text-gray-400">Actions</th>
+                  <th className="text-left py-3 px-4 text-gray-400" scope="col">Status</th>
+                  <th className="text-left py-3 px-4 text-gray-400" scope="col">Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -273,7 +286,9 @@ export default function ReportsDashboard({
                       </span>
                     </td>
                     <td className="py-3 px-4 text-gray-400 text-xs">
-                      {new Date(report.generatedAt).toLocaleDateString()}
+                      <time dateTime={report.generatedAt}>
+                        {report.generatedAtLabel}
+                      </time>
                     </td>
                     <td className="py-3 px-4">
                       {report.sentAt ? (
@@ -293,6 +308,7 @@ export default function ReportsDashboard({
                             copyReportLink(report.token)
                           }
                           className="text-blue-400 hover:text-blue-300 text-xs font-medium"
+                          type="button"
                         >
                           Copy Link
                         </button>
@@ -303,6 +319,7 @@ export default function ReportsDashboard({
                             }
                             disabled={isSending === report.id}
                             className="text-green-400 hover:text-green-300 text-xs font-medium disabled:opacity-50"
+                            type="button"
                           >
                             {isSending === report.id ? "Sending..." : "Send"}
                           </button>
