@@ -26,6 +26,9 @@ test('ticketing lists preserve payment snapshots and separate code holds from co
 
   const unique = nanoid();
   const now = new Date('2026-07-19T16:00:00.000Z');
+  const snapshotCode = `SNAP-${unique}`;
+  const freeCode = `FREE-${unique}`;
+  const staleCode = `STALE-${unique}`;
   const event = await prisma.event.create({
     data: {
       name: `Ticketing lists ${unique}`,
@@ -36,13 +39,19 @@ test('ticketing lists preserve payment snapshots and separate code holds from co
         create: { name: 'Snapshot pass', price: 10_000, quantity: 50 },
       },
       discountCodes: {
-        create: { code: `SNAP-${unique}`, discountPercent: 20, maxUses: 20 },
+        create: [
+          { code: snapshotCode, discountPercent: 20, maxUses: 20 },
+          { code: freeCode, discountPercent: 100 },
+          { code: staleCode, discountPercent: 20 },
+        ],
       },
     },
     include: { ticketTypes: true, discountCodes: true },
   });
   const ticketType = event.ticketTypes[0];
-  const discount = event.discountCodes[0];
+  const discount = event.discountCodes.find((code) => code.code === snapshotCode)!;
+  const freeDiscount = event.discountCodes.find((code) => code.code === freeCode)!;
+  const staleDiscount = event.discountCodes.find((code) => code.code === staleCode)!;
 
   try {
     await prisma.registration.create({
@@ -63,6 +72,20 @@ test('ticketing lists preserve payment snapshots and separate code holds from co
       data: {
         eventId: event.id,
         ticketTypeId: ticketType.id,
+        discountCodeId: freeDiscount.id,
+        clerkUserId: `free-${unique}`,
+        firstName: 'Free',
+        lastName: 'Registration',
+        email: `free-${unique}@example.com`,
+        status: 'CONFIRMED',
+        stripePaymentId: `pi_free_${unique}`,
+        paidAmountCents: 0,
+      },
+    });
+    await prisma.registration.create({
+      data: {
+        eventId: event.id,
+        ticketTypeId: ticketType.id,
         discountCodeId: discount.id,
         clerkUserId: `legacy-${unique}`,
         firstName: 'Legacy',
@@ -72,6 +95,31 @@ test('ticketing lists preserve payment snapshots and separate code holds from co
         stripePaymentId: `pi_legacy_${unique}`,
         paidAmountCents: null,
       },
+    });
+    await prisma.registration.createMany({
+      data: [
+        {
+          eventId: event.id,
+          ticketTypeId: ticketType.id,
+          discountCodeId: staleDiscount.id,
+          clerkUserId: `stale-cancelled-${unique}`,
+          firstName: 'Stale',
+          lastName: 'Cancelled',
+          email: `stale-cancelled-${unique}@example.com`,
+          status: 'CANCELLED',
+        },
+        {
+          eventId: event.id,
+          ticketTypeId: ticketType.id,
+          discountCodeId: staleDiscount.id,
+          clerkUserId: `stale-expired-${unique}`,
+          firstName: 'Stale',
+          lastName: 'Expired',
+          email: `stale-expired-${unique}@example.com`,
+          status: 'PENDING',
+          inventoryExpiresAt: new Date(now.getTime() - 1),
+        },
+      ],
     });
 
     const invoiceOrder = await prisma.ticketOrder.create({
@@ -224,7 +272,13 @@ test('ticketing lists preserve payment snapshots and separate code holds from co
     const codes = await getDiscountCodePageWithClient(
       prisma,
       event.id,
-      { page: 1, sort: 'uses', direction: 'desc', search: '' },
+      {
+        page: 1,
+        sort: 'uses',
+        direction: 'desc',
+        search: '',
+        codeId: discount.id,
+      },
       now
     );
     expect(codes.rows).toEqual([
@@ -232,11 +286,55 @@ test('ticketing lists preserve payment snapshots and separate code holds from co
         id: discount.id,
         completedUseCount: 4,
         activeHoldCount: 2,
+        hasLinkedRecords: true,
         revenueCents: 22_500,
         revenueUnavailableCount: 1,
+        discountBasisUnavailableCount: 1,
         revenueForgoneLowerBoundCents: 5_625,
       }),
     ]);
+
+    const freeCodePage = await getDiscountCodePageWithClient(
+      prisma,
+      event.id,
+      {
+        page: 1,
+        sort: 'uses',
+        direction: 'desc',
+        search: '',
+        codeId: freeDiscount.id,
+      },
+      now
+    );
+    expect(freeCodePage.rows[0]).toEqual(
+      expect.objectContaining({
+        completedUseCount: 1,
+        revenueCents: 0,
+        revenueUnavailableCount: 0,
+        discountBasisUnavailableCount: 1,
+        revenueForgoneLowerBoundCents: 0,
+      })
+    );
+
+    const staleCodePage = await getDiscountCodePageWithClient(
+      prisma,
+      event.id,
+      {
+        page: 1,
+        sort: 'uses',
+        direction: 'desc',
+        search: '',
+        codeId: staleDiscount.id,
+      },
+      now
+    );
+    expect(staleCodePage.rows[0]).toEqual(
+      expect.objectContaining({
+        completedUseCount: 0,
+        activeHoldCount: 0,
+        hasLinkedRecords: true,
+      })
+    );
   } finally {
     await prisma.event.delete({ where: { id: event.id } });
   }

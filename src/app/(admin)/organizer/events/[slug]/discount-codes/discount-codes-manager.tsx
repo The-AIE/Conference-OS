@@ -234,13 +234,18 @@ export default function DiscountCodesManagerClient({
                   </span>
                   {code.revenueUnavailableCount > 0 && (
                     <span className="mt-1 block text-xs text-yellow-300">
-                      {code.revenueUnavailableCount.toLocaleString()} historical {code.revenueUnavailableCount === 1 ? 'amount' : 'amounts'} unavailable
+                      {code.revenueUnavailableCount.toLocaleString()} historical revenue {code.revenueUnavailableCount === 1 ? 'amount' : 'amounts'} unavailable
+                    </span>
+                  )}
+                  {code.discountBasisUnavailableCount > 0 && (
+                    <span className="mt-1 block text-xs text-yellow-300">
+                      {code.discountBasisUnavailableCount.toLocaleString()} discount {code.discountBasisUnavailableCount === 1 ? 'basis' : 'bases'} unavailable
                     </span>
                   )}
                 </td>
                 <td className="px-4 py-3 text-sm">{code.expiresAt ? new Date(code.expiresAt).toLocaleDateString() : '—'}</td>
                 <td className="px-4 py-3 text-sm">{new Date(code.createdAt).toLocaleDateString()}</td>
-                <td className="px-4 py-3"><button type="button" aria-label={`Delete ${code.code}`} onClick={() => removeCode(code.id)} disabled={isLoading || code.completedUseCount > 0 || code.activeHoldCount > 0} title={code.completedUseCount > 0 || code.activeHoldCount > 0 ? 'Codes with registrations or active holds cannot be deleted' : undefined} className="text-red-400 hover:text-red-300 disabled:text-gray-600"><Trash2 size={16} /></button></td>
+                <td className="px-4 py-3"><button type="button" aria-label={`Delete ${code.code}`} onClick={() => removeCode(code.id)} disabled={isLoading || code.hasLinkedRecords} title={code.hasLinkedRecords ? 'Codes linked to registrations, scholarship applications, or group orders cannot be deleted' : undefined} className="text-red-400 hover:text-red-300 disabled:text-gray-600"><Trash2 size={16} /></button></td>
               </tr>
             ))}
           </tbody>

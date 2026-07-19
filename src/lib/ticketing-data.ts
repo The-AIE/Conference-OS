@@ -42,8 +42,10 @@ export interface DiscountCodeListRow {
   createdAt: Date;
   completedUseCount: number;
   activeHoldCount: number;
+  hasLinkedRecords: boolean;
   revenueCents: number;
   revenueUnavailableCount: number;
+  discountBasisUnavailableCount: number;
   revenueForgoneLowerBoundCents: number;
 }
 
@@ -74,12 +76,14 @@ interface DiscountCodeRawRow
     | 'activeHoldCount'
     | 'revenueCents'
     | 'revenueUnavailableCount'
+    | 'discountBasisUnavailableCount'
     | 'revenueForgoneLowerBoundCents'
   > {
   completedUseCount: bigint;
   activeHoldCount: bigint;
   revenueCents: bigint;
   revenueUnavailableCount: bigint;
+  discountBasisUnavailableCount: bigint;
   revenueForgoneLowerBoundCents: bigint;
 }
 
@@ -242,7 +246,8 @@ export async function getDiscountCodePageWithClient(
         r."discountCodeId",
         (${registrationAmountSql})::integer AS "recordedAmountCents",
         dc."discountPercent",
-        dc."discountAmount"
+        dc."discountAmount",
+        dc."isScholarship"
       FROM "Registration" r
       INNER JOIN "DiscountCode" dc ON dc.id = r."discountCodeId"
       LEFT JOIN "TicketOrder" tor ON tor.id = r."ticketOrderId"
@@ -259,6 +264,15 @@ export async function getDiscountCodePageWithClient(
         COUNT(*) FILTER (
           WHERE cru."recordedAmountCents" IS NULL
         )::bigint AS "revenueUnavailableCount",
+        COUNT(*) FILTER (
+          WHERE cru."recordedAmountCents" IS NULL
+            OR cru."isScholarship" = TRUE
+            OR cru."discountPercent" >= 100
+            OR (
+              cru."discountAmount" > 0
+              AND cru."recordedAmountCents" = 0
+            )
+        )::bigint AS "discountBasisUnavailableCount",
         COALESCE(SUM(cru."recordedAmountCents"::bigint), 0)::bigint
           AS "revenueCents",
         COALESCE(SUM(
@@ -308,9 +322,31 @@ export async function getDiscountCodePageWithClient(
       dc."createdAt",
       COALESCE(du."completedUseCount", 0)::bigint AS "completedUseCount",
       COALESCE(adh."activeHoldCount", 0)::bigint AS "activeHoldCount",
+      (
+        EXISTS (
+          SELECT 1
+          FROM "Registration" linked_registration
+          WHERE linked_registration."eventId" = ${eventId}
+            AND linked_registration."discountCodeId" = dc.id
+        )
+        OR EXISTS (
+          SELECT 1
+          FROM "ScholarshipApplication" linked_scholarship
+          WHERE linked_scholarship."eventId" = ${eventId}
+            AND linked_scholarship."discountCodeId" = dc.id
+        )
+        OR EXISTS (
+          SELECT 1
+          FROM "GroupOrder" linked_group_order
+          WHERE linked_group_order."eventId" = ${eventId}
+            AND linked_group_order."discountCodeId" = dc.id
+        )
+      ) AS "hasLinkedRecords",
       COALESCE(du."revenueCents", 0)::bigint AS "revenueCents",
       COALESCE(du."revenueUnavailableCount", 0)::bigint
         AS "revenueUnavailableCount",
+      COALESCE(du."discountBasisUnavailableCount", 0)::bigint
+        AS "discountBasisUnavailableCount",
       COALESCE(du."revenueForgoneLowerBoundCents", 0)::bigint
         AS "revenueForgoneLowerBoundCents"
     FROM "DiscountCode" dc
@@ -330,6 +366,9 @@ export async function getDiscountCodePageWithClient(
     activeHoldCount: Number(row.activeHoldCount),
     revenueCents: Number(row.revenueCents),
     revenueUnavailableCount: Number(row.revenueUnavailableCount),
+    discountBasisUnavailableCount: Number(
+      row.discountBasisUnavailableCount
+    ),
     revenueForgoneLowerBoundCents: Number(
       row.revenueForgoneLowerBoundCents
     ),
