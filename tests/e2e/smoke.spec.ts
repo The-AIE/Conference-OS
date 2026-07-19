@@ -58,6 +58,22 @@ test('2026 archive renders sessions', async ({ page }) => {
   ).toBeVisible();
 });
 
+test('CFP supports a cold direct load and hydrates the proposal form', async ({ page }) => {
+  const pageErrors: Error[] = [];
+  page.on('pageerror', (error) => pageErrors.push(error));
+
+  const response = await page.goto('/events/all-things-ai-2027/cfp');
+  expect(response?.status()).toBe(200);
+  await expect(
+    page.getByRole('heading', { level: 1, name: 'Submit a Talk Proposal' })
+  ).toBeVisible();
+
+  const firstName = page.locator('input[name="firstName"]');
+  await firstName.fill('Cold Start');
+  await expect(firstName).toHaveValue('Cold Start');
+  expect(pageErrors).toEqual([]);
+});
+
 test('speaker directory supports direct navigation, source link, and missing events', async ({
   page,
 }) => {
