@@ -7,7 +7,7 @@ ALTER TABLE "Registration" ADD COLUMN "inventoryExpiresAt" TIMESTAMP(3),
 ADD COLUMN "stripeCheckoutSessionId" TEXT;
 
 -- CreateIndex
-CREATE UNIQUE INDEX "Registration_stripeCheckoutSessionId_key" ON "Registration"("stripeCheckoutSessionId");
+CREATE INDEX "Registration_stripeCheckoutSessionId_idx" ON "Registration"("stripeCheckoutSessionId");
 
 -- CreateIndex
 CREATE INDEX "Registration_eventId_status_idx" ON "Registration"("eventId", "status");
