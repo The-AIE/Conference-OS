@@ -71,6 +71,36 @@ export const REPORT_CATALOG: ReportMeta[] = [
     note: "Gross face value is ticket list price multiplied by confirmed/checked-in registrations. It does not represent Stripe receipts and does not account for discounts, refunds, fees, or tax.",
   },
   {
+    key: "marketing-attribution",
+    label: "Marketing Attribution",
+    description:
+      "Sold registrations and recorded ticket revenue by UTM source, medium, and campaign.",
+    category: "Marketing",
+    columns: [
+      { key: "touch", label: "Attribution Model" },
+      { key: "source", label: "Source" },
+      { key: "medium", label: "Medium" },
+      { key: "campaign", label: "Campaign" },
+      { key: "registrations", label: "Registrations", numeric: true },
+      { key: "revenue", label: "Revenue", numeric: true },
+      { key: "averageRevenue", label: "Revenue / Registration", numeric: true },
+    ],
+    filters: [
+      {
+        key: "touch",
+        label: "Attribution model",
+        options: [
+          { value: "First touch", label: "First touch" },
+          { value: "Last touch", label: "Last touch" },
+        ],
+      },
+      { key: "from", label: "Registered from", type: "date" },
+      { key: "to", label: "Registered through", type: "date" },
+    ],
+    note:
+      "Revenue includes paid Stripe registrations and paid invoices at their recorded discounted or per-seat price. Free, scholarship, and unverified manual registrations contribute $0. Refunds, fees, and tax are not subtracted because they are not stored on registrations.",
+  },
+  {
     key: "registration-answers",
     label: "Registration Answers",
     description: "Custom registration question answers with attendee and ticket context.",

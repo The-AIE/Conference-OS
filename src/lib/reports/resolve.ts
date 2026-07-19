@@ -10,6 +10,7 @@ import { getReportMeta } from "./catalog";
 import { REPORT_RUNNERS } from "./registry";
 import {
   applyReportFilters,
+  comparableReportFilters,
   normalizeReportRequest,
   subsetReportColumns,
 } from "./request";
@@ -79,7 +80,7 @@ export async function resolveReport(
   });
   const filtered = applyReportFilters(
     materialized.rows,
-    request.value.filters
+    comparableReportFilters(meta, request.value.filters)
   );
   const bounded = boundReportRows(filtered);
   const columns = subsetReportColumns(meta.columns, request.value.columns);

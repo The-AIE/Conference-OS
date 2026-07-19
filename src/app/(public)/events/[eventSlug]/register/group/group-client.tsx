@@ -8,6 +8,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { createGroupOrder, updateGroupSeat } from "./actions";
+import { utmTouchFromSearchParams } from "@/lib/marketing-attribution";
 
 type EventData = {
   id: string;
@@ -208,6 +209,9 @@ export default function GroupRegistrationClient({
             billingCompany: String(form.get("billingCompany") || ""),
             billingAddress: String(form.get("billingAddress") || ""),
             purchaseOrderNumber: String(form.get("purchaseOrderNumber") || ""),
+            attribution: utmTouchFromSearchParams(
+              new URLSearchParams(window.location.search),
+            ),
           });
           setLoading(false);
           if ("error" in result && result.error) return setError(result.error);

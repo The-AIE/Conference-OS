@@ -3,8 +3,19 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
-import { NextRequest } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
+import {
+  ATTRIBUTION_COOKIE_MAX_AGE,
+  ATTRIBUTION_FIRST_COOKIE,
+  ATTRIBUTION_LAST_COOKIE,
+  ATTRIBUTION_VISITOR_COOKIE,
+  decodeUtmTouch,
+  encodeUtmTouch,
+  hasUtmTouch,
+  normalizeUtmTouch,
+  pageViewUtmData,
+} from '@/lib/marketing-attribution';
 
 const BOT_RE =
   /bot|crawler|spider|crawling|facebookexternalhit|preview|headless|lighthouse|pingdom|uptime/i;
@@ -48,8 +59,9 @@ export async function POST(request: NextRequest) {
     }
 
     // Anonymous visitor id via cookie
-    const existing = request.cookies.get('cos_vid')?.value;
+    const existing = request.cookies.get(ATTRIBUTION_VISITOR_COOKIE)?.value;
     const visitorId = existing || crypto.randomUUID();
+    const currentTouch = normalizeUtmTouch(body.utm);
 
     await prisma.pageView.create({
       data: {
@@ -58,15 +70,38 @@ export async function POST(request: NextRequest) {
         referrer,
         referrerHost,
         visitorId,
+        ...pageViewUtmData(currentTouch),
         userAgent: userAgent.slice(0, 300) || null,
       },
     });
 
-    const res = new Response(null, { status: 204 });
+    const res = new NextResponse(null, { status: 204 });
+    const cookieOptions = {
+      httpOnly: true,
+      maxAge: ATTRIBUTION_COOKIE_MAX_AGE,
+      path: '/',
+      sameSite: 'lax' as const,
+      secure: request.nextUrl.protocol === 'https:',
+    };
     if (!existing) {
-      res.headers.set(
-        'Set-Cookie',
-        `cos_vid=${visitorId}; Path=/; Max-Age=31536000; SameSite=Lax`
+      res.cookies.set(ATTRIBUTION_VISITOR_COOKIE, visitorId, {
+        ...cookieOptions,
+        maxAge: 365 * 24 * 60 * 60,
+      });
+    }
+    if (hasUtmTouch(currentTouch)) {
+      const firstTouch =
+        decodeUtmTouch(request.cookies.get(ATTRIBUTION_FIRST_COOKIE)?.value) ??
+        currentTouch;
+      res.cookies.set(
+        ATTRIBUTION_FIRST_COOKIE,
+        encodeUtmTouch(firstTouch),
+        cookieOptions,
+      );
+      res.cookies.set(
+        ATTRIBUTION_LAST_COOKIE,
+        encodeUtmTouch(currentTouch),
+        cookieOptions,
       );
     }
     return res;

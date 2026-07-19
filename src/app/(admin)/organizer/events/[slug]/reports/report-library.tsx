@@ -20,6 +20,7 @@ interface ReportLibraryProps {
 
 const CATEGORY_ORDER: ReportCategory[] = [
   "Registration",
+  "Marketing",
   "Payments",
   "Operations",
   "Vendors",
@@ -187,21 +188,33 @@ export default function ReportLibrary({ slug }: ReportLibraryProps) {
                     >
                       {filter.label}
                     </label>
-                    <select
-                      className="rounded border border-slate-700 bg-slate-900 px-2 py-1.5 text-sm text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-                      id={id}
-                      onChange={(event) =>
-                        selectFilter(filter.key, event.target.value)
-                      }
-                      value={filters[filter.key] ?? ""}
-                    >
-                      <option value="">All</option>
-                      {filter.options.map((option) => (
-                        <option key={option.value} value={option.value}>
-                          {option.label}
-                        </option>
-                      ))}
-                    </select>
+                    {filter.type === "date" ? (
+                      <input
+                        className="rounded border border-slate-700 bg-slate-900 px-2 py-1.5 text-sm text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        id={id}
+                        onChange={(event) =>
+                          selectFilter(filter.key, event.target.value)
+                        }
+                        type="date"
+                        value={filters[filter.key] ?? ""}
+                      />
+                    ) : (
+                      <select
+                        className="rounded border border-slate-700 bg-slate-900 px-2 py-1.5 text-sm text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        id={id}
+                        onChange={(event) =>
+                          selectFilter(filter.key, event.target.value)
+                        }
+                        value={filters[filter.key] ?? ""}
+                      >
+                        <option value="">All</option>
+                        {filter.options?.map((option) => (
+                          <option key={option.value} value={option.value}>
+                            {option.label}
+                          </option>
+                        ))}
+                      </select>
+                    )}
                   </div>
                 );
               })}

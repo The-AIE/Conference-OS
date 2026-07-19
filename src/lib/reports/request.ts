@@ -7,6 +7,7 @@
 import { getReportMeta } from "./catalog";
 import type {
   ReportColumn,
+  ReportMeta,
   ReportRequestInput,
   ReportRequestResult,
   ReportRow,
@@ -21,6 +22,12 @@ function isStringRecord(value: unknown): value is Record<string, string> {
     !Array.isArray(value) &&
     Object.values(value).every((entry) => typeof entry === "string")
   );
+}
+
+function isIsoDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 }
 
 /** Validate every client-controlled report selector against the catalog. */
@@ -68,10 +75,17 @@ export function normalizeReportRequest(
     if (!definition) {
       return { ok: false, error: "Report contains an unknown filter" };
     }
-    if (!definition.options.some((option) => option.value === value)) {
+    if (definition.type === "date") {
+      if (!isIsoDate(value)) {
+        return { ok: false, error: "Report contains an invalid date filter" };
+      }
+    } else if (!definition.options?.some((option) => option.value === value)) {
       return { ok: false, error: "Report contains an invalid filter value" };
     }
     filters[key] = value;
+  }
+  if (filters.from && filters.to && filters.from > filters.to) {
+    return { ok: false, error: "Report date range is invalid" };
   }
 
   return {
@@ -82,6 +96,21 @@ export function normalizeReportRequest(
       filters: Object.keys(filters).length > 0 ? filters : undefined,
     },
   };
+}
+
+/** Date filters constrain source queries and are not comparable row cells. */
+export function comparableReportFilters(
+  meta: ReportMeta,
+  filters: Record<string, string> = {}
+): Record<string, string> {
+  const comparableKeys = new Set(
+    meta.filters
+      .filter((filter) => filter.type !== "date")
+      .map((filter) => filter.key)
+  );
+  return Object.fromEntries(
+    Object.entries(filters).filter(([key]) => comparableKeys.has(key))
+  );
 }
 
 /** Normalize a page/route search-parameter bag and reject duplicates. */

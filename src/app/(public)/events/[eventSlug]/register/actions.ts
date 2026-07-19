@@ -21,6 +21,8 @@ import {
   validateRegistrationAnswers,
   type RegistrationAnswerInput,
 } from '@/lib/registration-questions';
+import { registrationAttributionData } from '@/lib/marketing-attribution-server';
+import type { UtmTouchInput } from '@/lib/marketing-attribution';
 
 interface ValidateDiscountCodeInput {
   eventId: string;
@@ -37,6 +39,7 @@ interface CreateRegistrationInput {
   phone?: string;
   smsConsent?: boolean;
   answers?: RegistrationAnswerInput;
+  attribution?: UtmTouchInput;
 }
 
 interface RequestInvoiceInput extends CreateRegistrationInput {
@@ -221,6 +224,7 @@ export async function createRegistration(
       currentUser,
       `anon_${nanoid()}`
     );
+    const attribution = await registrationAttributionData(input.attribution);
     let registration: Registration;
     try {
       registration = await createRegistrationAndAnswers({
@@ -234,6 +238,7 @@ export async function createRegistration(
           email,
           ...smsPreferences.value,
           ...identity,
+          ...attribution,
           status: finalPrice === 0 ? 'CONFIRMED' : 'PENDING',
         },
       }, input.answers ?? {});
@@ -328,6 +333,8 @@ export async function requestInvoiceRegistration(
       };
     }
 
+    const attribution = await registrationAttributionData(input.attribution);
+
     const create = () => runInventoryTransaction(async (tx) => {
       const order = await tx.ticketOrder.create({
         data: {
@@ -377,6 +384,7 @@ export async function requestInvoiceRegistration(
           email,
           ...smsPreferences.value,
           ...identity,
+          ...attribution,
           status: 'PENDING',
           inventoryExpiresAt: dueAt,
         },

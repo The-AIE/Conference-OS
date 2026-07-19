@@ -1,0 +1,101 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+import { describe, expect, it } from "vitest";
+import {
+  ATTRIBUTION_FIRST_COOKIE,
+  ATTRIBUTION_LAST_COOKIE,
+  ATTRIBUTION_VISITOR_COOKIE,
+  UTM_VALUE_MAX_LENGTH,
+  decodeUtmTouch,
+  encodeUtmTouch,
+  normalizeUtmTouch,
+  registrationAttributionDataFromCookies,
+  utmTouchFromSearchParams,
+} from "@/lib/marketing-attribution";
+import {
+  attributionRegistrationRange,
+  eventDateBoundary,
+} from "@/lib/marketing-attribution-report";
+
+describe("marketing attribution capture", () => {
+  it("reads only bounded UTM fields from a landing URL", () => {
+    const params = new URLSearchParams({
+      utm_source: "  newsletter\u0000 ",
+      utm_medium: "email",
+      utm_campaign: "x".repeat(UTM_VALUE_MAX_LENGTH + 20),
+      email: "private@example.com",
+    });
+
+    expect(utmTouchFromSearchParams(params)).toEqual({
+      source: "newsletter",
+      medium: "email",
+      campaign: "x".repeat(UTM_VALUE_MAX_LENGTH),
+    });
+    expect(normalizeUtmTouch({ source: 42, term: "  builders  " })).toEqual({
+      term: "builders",
+    });
+  });
+
+  it("round-trips safe first-party cookie values and rejects malformed data", () => {
+    const encoded = encodeUtmTouch({
+      source: "The AIE newsletter",
+      medium: "email",
+      campaign: "2027 launch",
+    });
+    expect(decodeUtmTouch(encoded)).toEqual({
+      source: "The AIE newsletter",
+      medium: "email",
+      campaign: "2027 launch",
+    });
+    expect(decodeUtmTouch("%not-json")).toBeNull();
+    expect(decodeUtmTouch(encodeURIComponent(JSON.stringify([])))).toBeNull();
+  });
+
+  it("keeps first touch immutable while refreshing last touch", () => {
+    const cookies = new Map([
+      [
+        ATTRIBUTION_FIRST_COOKIE,
+        encodeUtmTouch({ source: "newsletter", medium: "email" }),
+      ],
+      [
+        ATTRIBUTION_LAST_COOKIE,
+        encodeUtmTouch({ source: "organic", medium: "search" }),
+      ],
+      [ATTRIBUTION_VISITOR_COOKIE, "visitor-123"],
+    ]);
+
+    expect(
+      registrationAttributionDataFromCookies(
+        (name) => cookies.get(name),
+        { source: "linkedin", medium: "social", campaign: "retarget" },
+      ),
+    ).toMatchObject({
+      attributionVisitorId: "visitor-123",
+      firstTouchUtmSource: "newsletter",
+      firstTouchUtmMedium: "email",
+      lastTouchUtmSource: "linkedin",
+      lastTouchUtmMedium: "social",
+      lastTouchUtmCampaign: "retarget",
+    });
+  });
+});
+
+describe("attribution report date boundaries", () => {
+  it("uses event-local inclusive calendar dates across DST", () => {
+    expect(
+      eventDateBoundary("2026-03-08", "America/New_York").toISOString(),
+    ).toBe("2026-03-08T05:00:00.000Z");
+    expect(
+      attributionRegistrationRange(
+        { from: "2026-03-08", to: "2026-03-08" },
+        "America/New_York",
+      ),
+    ).toEqual({
+      from: new Date("2026-03-08T05:00:00.000Z"),
+      through: new Date("2026-03-09T04:00:00.000Z"),
+    });
+  });
+});
