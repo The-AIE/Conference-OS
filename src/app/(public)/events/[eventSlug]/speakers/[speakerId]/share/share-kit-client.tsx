@@ -54,7 +54,7 @@ export default function ShareKitClient({
       <div>
         <h1 className="text-2xl font-bold text-gray-900">Your Speaker Kit</h1>
         <p className="text-sm text-gray-500 mt-1">
-          Share that you're speaking at {eventName}
+          Share that you&apos;re speaking at {eventName}
         </p>
       </div>
 
