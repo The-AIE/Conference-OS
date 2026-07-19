@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { SocialIcon } from "@/components/social-icon";
 import { slugify } from "@/lib/slug";
 import type { DirectorySpeaker } from "./page";
+import { PersonAvatar } from "@/components/person-avatar";
 
 type SortMode = "name" | "appearances";
 
@@ -91,24 +92,11 @@ export function SpeakerDirectoryClient({
           >
             {/* Photo and basic info */}
             <div className="flex items-start gap-4 sm:w-64 shrink-0">
-              {speaker.photo ? (
-                <img
-                  src={speaker.photo}
-                  alt={speaker.name}
-                  className="w-14 h-14 rounded-full object-cover ring-1 ring-foreground/10 shrink-0"
-                />
-              ) : (
-                <div className="w-14 h-14 rounded-full bg-muted flex items-center justify-center ring-1 ring-foreground/10 shrink-0">
-                  <span className="text-lg font-bold text-muted-foreground">
-                    {speaker.name
-                      .split(" ")
-                      .map((n) => n[0])
-                      .join("")
-                      .slice(0, 2)
-                      .toUpperCase()}
-                  </span>
-                </div>
-              )}
+              <PersonAvatar
+                name={speaker.name}
+                uploadedAvatarUrl={speaker.photo}
+                className="h-14 w-14 text-lg ring-1 ring-foreground/10"
+              />
               <div className="min-w-0">
                 <h3 className="font-semibold text-sm">{speaker.name}</h3>
                 {(speaker.jobTitle || speaker.organization) && (

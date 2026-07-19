@@ -15,6 +15,14 @@ export const profileInputSchema = z.object({
   workplace: z.string().trim().max(200).optional().or(z.literal("")),
   jobTitle: z.string().trim().max(200).optional().or(z.literal("")),
   bio: z.string().trim().max(2000).optional().or(z.literal("")),
+  avatarUrl: z
+    .string()
+    .trim()
+    .url("Please enter a valid URL")
+    .max(500)
+    .refine((value) => /^https?:\/\//i.test(value), "Profile photo must use HTTP or HTTPS")
+    .optional()
+    .or(z.literal("")),
   xHandle: z
     .string()
     .trim()

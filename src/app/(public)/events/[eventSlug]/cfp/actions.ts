@@ -7,7 +7,8 @@
 
 import { prisma } from '@/lib/db';
 import { sendEmail } from '@/lib/resend';
-import { requireAuth, requireAdmin, requireRole } from '@/lib/auth';
+import { getCurrentUser, requireAdmin, requireRole } from '@/lib/auth';
+import { resolveAvatarUrl } from '@/lib/person-avatar';
 import type { TalkFormat, TalkLevel, CfpStatus } from '@prisma/client';
 
 export interface CfpSubmissionData {
@@ -41,7 +42,7 @@ export async function submitCfpProposal(
   data: CfpSubmissionData
 ) {
   try {
-    const userId = await requireAuth().catch(() => null);
+    const currentUser = await getCurrentUser().catch(() => null);
 
     // Verify event exists and CFP is open
     const event = await prisma.event.findUnique({
@@ -79,12 +80,12 @@ export async function submitCfpProposal(
     const submission = await prisma.cfpSubmission.create({
       data: {
         eventId,
-        clerkUserId: userId || undefined,
+        clerkUserId: currentUser?.id || undefined,
         firstName: data.firstName,
         lastName: data.lastName,
         email: data.email,
         bio: data.bio,
-        photoUrl: data.photoUrl || null,
+        photoUrl: resolveAvatarUrl(data.photoUrl, currentUser?.imageUrl),
         organization: data.organization || null,
         jobTitle: data.jobTitle || null,
         linkedinUrl: data.linkedinUrl || null,
@@ -156,8 +157,7 @@ export async function submitCfpProposal(
 
 export async function updateCfpSubmissionStatus(
   submissionId: string,
-  status: string,
-  notes?: string
+  status: string
 ) {
   try {
     const adminId = await requireAdmin().catch(() => null);

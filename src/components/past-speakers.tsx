@@ -11,6 +11,7 @@
  */
 
 import Image from 'next/image';
+import { personInitials } from '@/lib/person-avatar';
 
 export interface PastSpeaker {
   name: string;
@@ -68,12 +69,7 @@ export function PastSpeakers({ speakers }: { speakers: PastSpeaker[] }) {
             />
           ) : (
             <div className="mb-3 flex h-16 w-16 items-center justify-center rounded-full bg-[#0055FF]/15 text-lg font-bold text-[#66AAFF] ring-2 ring-white/10 sm:h-20 sm:w-20">
-              {speaker.name
-                .split(' ')
-                .map((n) => n[0])
-                .join('')
-                .slice(0, 2)
-                .toUpperCase()}
+              {personInitials(speaker.name)}
             </div>
           )}
           <h3 className="text-sm font-semibold text-white">{speaker.name}</h3>

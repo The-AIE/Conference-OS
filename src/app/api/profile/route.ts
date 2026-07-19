@@ -7,6 +7,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { isClerkConfigured, getCurrentUser } from "@/lib/auth";
 import { parseProfileInput } from "@/lib/profile-validation";
+import { resolveAvatarUrl } from "@/lib/person-avatar";
 
 // Route Handler auth gate, matching requireAdminApi's fail-closed shape in
 // src/lib/auth.ts (503 unconfigured, 401 unauthenticated) but without a role
@@ -56,7 +57,8 @@ export async function GET() {
     ...profile,
     name: displayName(user),
     email: user.email ?? null,
-    imageUrl: user.imageUrl ?? null,
+    imageUrl: resolveAvatarUrl(profile.avatarUrl, user.imageUrl),
+    oauthImageUrl: user.imageUrl ?? null,
   });
 }
 
@@ -90,6 +92,7 @@ export async function PUT(req: NextRequest) {
     ...profile,
     name: displayName(user),
     email: user.email ?? null,
-    imageUrl: user.imageUrl ?? null,
+    imageUrl: resolveAvatarUrl(profile.avatarUrl, user.imageUrl),
+    oauthImageUrl: user.imageUrl ?? null,
   });
 }

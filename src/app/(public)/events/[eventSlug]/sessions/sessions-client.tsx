@@ -9,6 +9,7 @@ import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { slugify } from '@/lib/slug';
 import { Calendar, Clock, MapPin, Monitor, Play, Search } from 'lucide-react';
+import { PersonAvatar } from '@/components/person-avatar';
 
 interface TrackOpt {
   id: string;
@@ -174,12 +175,11 @@ export default function SessionsGalleryClient({
                   >
                     {/* Thumb */}
                     <div className="starfield relative flex h-36 items-end bg-space-900 p-4">
-                      {s.speakerPhoto && (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
-                          src={s.speakerPhoto}
-                          alt={s.speakerName || s.title}
-                          className="absolute right-4 top-4 h-14 w-14 rounded-full border-2 border-white/30 object-cover"
+                      {s.speakerName && (
+                        <PersonAvatar
+                          name={s.speakerName}
+                          uploadedAvatarUrl={s.speakerPhoto}
+                          className="absolute right-4 top-4 h-14 w-14 border-2 border-white/30 bg-white/10 text-sm text-white"
                         />
                       )}
                       <span className="line-clamp-2 pr-20 text-sm font-semibold text-white/90">

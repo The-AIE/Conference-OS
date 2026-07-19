@@ -6,6 +6,8 @@
  */
 
 import { prisma } from '@/lib/db';
+import { getCurrentUser } from '@/lib/auth';
+import { snapshotRegistrationIdentity } from '@/lib/person-avatar';
 import { parseRegistrationSmsPreferences } from '@/lib/registration-contact';
 import { DiscountCode, Registration } from '@prisma/client';
 import { nanoid } from 'nanoid';
@@ -153,6 +155,11 @@ export async function createRegistration(
 
     // Free tickets are confirmed immediately; paid tickets stay PENDING
     // until the Stripe webhook confirms payment.
+    const currentUser = await getCurrentUser().catch(() => null);
+    const identity = snapshotRegistrationIdentity(
+      currentUser,
+      `anon_${nanoid()}`
+    );
     const registration = await prisma.registration.create({
       data: {
         eventId: input.eventId,
@@ -162,7 +169,7 @@ export async function createRegistration(
         lastName,
         email,
         ...smsPreferences.value,
-        clerkUserId: `anon_${nanoid()}`,
+        ...identity,
         status: finalPrice === 0 ? 'CONFIRMED' : 'PENDING',
       },
     });

@@ -14,6 +14,7 @@ describe('parseProfileInput', () => {
       workplace: 'ConferenceOS',
       jobTitle: 'Engineer',
       bio: 'Building conference software.',
+      avatarUrl: 'https://images.example.com/avatar.jpg',
       xHandle: '@mrhinkle',
       linkedinUrl: 'https://linkedin.com/in/mrhinkle',
       githubUrl: 'https://github.com/mrhinkle',
@@ -26,6 +27,7 @@ describe('parseProfileInput', () => {
       // Leading @ is stripped from the handle.
       expect(result.data.xHandle).toBe('mrhinkle');
       expect(result.data.linkedinUrl).toBe('https://linkedin.com/in/mrhinkle');
+      expect(result.data.avatarUrl).toBe('https://images.example.com/avatar.jpg');
       expect(result.data.youtubeUrl).toBe('https://youtube.com/@mrhinkle');
     }
   });
@@ -51,6 +53,11 @@ describe('parseProfileInput', () => {
   it('rejects an invalid linkedinUrl', () => {
     const result = parseProfileInput({ linkedinUrl: 'not-a-url' });
     expect(result.success).toBe(false);
+  });
+
+  it('rejects an invalid avatarUrl', () => {
+    expect(parseProfileInput({ avatarUrl: 'not-an-image-url' }).success).toBe(false);
+    expect(parseProfileInput({ avatarUrl: 'javascript:alert(1)' }).success).toBe(false);
   });
 
   it('rejects an invalid githubUrl', () => {
