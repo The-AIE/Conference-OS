@@ -1,0 +1,68 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+import { NextRequest } from 'next/server';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+import { GET } from '../../src/app/api/docs/route';
+import HelpPage from '../../src/app/help/page';
+import { HelpDocument } from '../../src/components/help-document';
+import { HELP_GUIDES, readHelpGuide } from '../../src/lib/help-content';
+import { isPublicRouteFallback } from '../../src/middleware';
+
+describe('version-matched help corpus', () => {
+  it('has a unique, readable Markdown source for every required audience', async () => {
+    expect(HELP_GUIDES.map(({ slug }) => slug)).toEqual(
+      expect.arrayContaining(['organizer', 'attendee', 'speaker', 'sponsor', 'self-hosting'])
+    );
+    expect(new Set(HELP_GUIDES.map(({ slug }) => slug)).size).toBe(HELP_GUIDES.length);
+
+    for (const metadata of HELP_GUIDES) {
+      const guide = await readHelpGuide(metadata.slug);
+      expect(guide?.content).toMatch(/^#\s+\S/m);
+      expect(guide?.content.length).toBeGreaterThan(300);
+    }
+  });
+
+  it('renders the public help index without an authentication dependency', () => {
+    const result = HelpPage();
+    expect(result.type).toBe('main');
+    expect(isPublicRouteFallback('/help')).toBe(true);
+    expect(isPublicRouteFallback('/help/attendee')).toBe(true);
+    expect(isPublicRouteFallback('/dashboard/help')).toBe(false);
+  });
+
+  it('renders supported Markdown without treating source text as HTML', () => {
+    const html = renderToStaticMarkup(
+      createElement(HelpDocument, {
+        content: '# Safe guide\n\nUse **verified** `<script>alert(1)</script>` text.\n\n- One item',
+      })
+    );
+    expect(html).toContain('<h1');
+    expect(html).toContain('<strong');
+    expect(html).toContain('<ul');
+    expect(html).not.toContain('<script>');
+    expect(html).toContain('&lt;script&gt;');
+  });
+
+  it('serves a public JSON index at /api/docs', async () => {
+    const response = await GET(new NextRequest('http://localhost/api/docs'));
+    const body = await response.json();
+    expect(response.status).toBe(200);
+    expect(body.guides).toHaveLength(HELP_GUIDES.length);
+    expect(body.guides[0]).not.toHaveProperty('file');
+  });
+
+  it('serves one guide and rejects unknown guide names', async () => {
+    const response = await GET(new NextRequest('http://localhost/api/docs?guide=attendee'));
+    const body = await response.json();
+    expect(body.guide.slug).toBe('attendee');
+    expect(body.guide.content).toContain('# Attendee guide');
+
+    const missing = await GET(new NextRequest('http://localhost/api/docs?guide=../../secret'));
+    expect(missing.status).toBe(404);
+  });
+});

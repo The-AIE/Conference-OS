@@ -58,9 +58,8 @@ export const PUBLIC_ROUTE_PATTERNS = [
   "/events/:eventSlug/register/transfer/(.*)",
   "/events/:eventSlug/confirmation",
   "/events/:eventSlug/sponsors(.*)",
-  // Help routes — public dispatcher and general attendee help
-  "/help",
-  "/dashboard/help",
+  // Version-matched help index and guides.
+  "/help(.*)",
 ];
 
 // Check if Clerk is properly configured (not placeholder keys)
@@ -122,7 +121,7 @@ function compilePattern(pattern: string): RegExp {
 
 const PUBLIC_ROUTE_REGEXPS = PUBLIC_ROUTE_PATTERNS.map(compilePattern);
 
-function isPublicRouteFallback(pathname: string): boolean {
+export function isPublicRouteFallback(pathname: string): boolean {
   return PUBLIC_ROUTE_REGEXPS.some((re) => re.test(pathname));
 }
 
