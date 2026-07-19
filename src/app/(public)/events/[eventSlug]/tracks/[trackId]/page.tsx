@@ -17,8 +17,22 @@ interface Props {
 
 export async function generateMetadata({ params }: Props) {
   const { eventSlug, trackId } = await params;
-  const track = await prisma.track.findUnique({ where: { id: trackId } });
-  const event = await prisma.event.findUnique({ where: { slug: eventSlug } });
+  const event = await prisma.event.findUnique({
+    where: { slug: eventSlug },
+    select: { id: true, name: true, scheduleStatus: true, startDate: true, endDate: true },
+  });
+  if (!event) return {
+    title: 'Track',
+  };
+  if (!isSchedulePublished(event.scheduleStatus)) {
+    return {
+      title: 'Schedule Not Published',
+    };
+  }
+  const track = await prisma.track.findFirst({
+    where: { id: trackId, eventId: event.id },
+    select: { id: true, name: true },
+  });
   return {
     title: track && event ? `${track.name} — ${event.name}` : 'Track',
   };
@@ -27,29 +41,24 @@ export async function generateMetadata({ params }: Props) {
 export default async function TrackPage({ params }: Props) {
   const { eventSlug, trackId } = await params;
 
-  const [event, track] = await Promise.all([
-    prisma.event.findUnique({
-      where: { slug: eventSlug },
-      select: { name: true, scheduleStatus: true, timezone: true },
-    }),
-    prisma.track.findUnique({
-      where: { id: trackId },
-      include: {
-        sessions: {
-          where: { isPublished: true },
-          orderBy: { startTime: 'asc' },
-          include: { room: { select: { name: true } } },
-        },
-      },
-    }),
-  ]);
-
+  // Step 1: Load event first and validate it
+  const event = await prisma.event.findUnique({
+    where: { slug: eventSlug },
+    select: { id: true, name: true, slug: true, scheduleStatus: true, startDate: true, endDate: true, timezone: true },
+  });
   if (!event) notFound();
-  if (!track) notFound();
 
+  // Step 2: Check if schedule is published
   if (!isSchedulePublished(event.scheduleStatus)) {
     return <ScheduleComingSoon eventName={event.name} eventSlug={eventSlug} />;
   }
+
+  // Step 3: Load track scoped to this event only
+  const track = await prisma.track.findFirst({
+    where: { id: trackId, eventId: event.id },
+    select: { id: true, name: true, description: true, color: true, sessions: { where: { isPublished: true, eventId: event.id }, select: { id: true, title: true, sessionType: true, speakerName: true, speakerTitle: true, speakerCompany: true, speakerPhoto: true, description: true, startTime: true, endTime: true, room: { select: { name: true } } } } },
+  });
+  if (!track) notFound();
 
   const sessions = track.sessions;
 
