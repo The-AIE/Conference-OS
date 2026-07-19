@@ -1,0 +1,372 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+"use server";
+
+import { nanoid } from "nanoid";
+import { Prisma } from "@prisma/client";
+import { prisma } from "@/lib/db";
+import { sendEmail } from "@/lib/resend";
+import {
+  runInventoryTransaction,
+  createRegistrationInInventoryTransaction,
+  occupyingInventoryWhere,
+  TicketInventoryError,
+} from "../inventory";
+import {
+  validateRegistrationAnswers,
+  type RegistrationAnswerInput,
+} from "@/lib/registration-questions";
+import {
+  groupUnitPrice,
+  validateGroupOrderSize,
+} from "@/lib/group-registration";
+
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const DAY = 24 * 60 * 60 * 1000;
+
+export interface CreateGroupOrderInput {
+  requestKey: string;
+  eventId: string;
+  eventSlug: string;
+  ticketTypeId: string;
+  purchaserFirstName: string;
+  purchaserLastName: string;
+  purchaserEmail: string;
+  quantity: number;
+  discountCodeId?: string;
+  paymentMethod: "STRIPE" | "INVOICE";
+  claimExpiryDays: number;
+  billingCompany?: string;
+  billingAddress?: string;
+  purchaseOrderNumber?: string;
+}
+
+export async function createGroupOrder(input: CreateGroupOrderInput) {
+  try {
+    const firstName = input.purchaserFirstName.trim();
+    const lastName = input.purchaserLastName.trim();
+    const email = input.purchaserEmail.trim().toLowerCase();
+    if (!firstName || !lastName || !EMAIL.test(email))
+      return { error: "Enter a valid purchaser name and email" };
+    const sizeError = validateGroupOrderSize(
+      input.quantity,
+      input.claimExpiryDays,
+    );
+    if (sizeError) return { error: sizeError };
+    if (!input.requestKey || input.requestKey.length > 100)
+      return { error: "Invalid request key" };
+    if (
+      input.paymentMethod === "INVOICE" &&
+      (!input.billingCompany?.trim() || !input.billingAddress?.trim())
+    ) {
+      return { error: "Company and billing address are required for invoices" };
+    }
+
+    const existing = await prisma.groupOrder.findUnique({
+      where: { requestKey: input.requestKey },
+      select: { accessToken: true, eventId: true },
+    });
+    if (existing)
+      return existing.eventId === input.eventId
+        ? { data: { accessToken: existing.accessToken } }
+        : { error: "Request key already used" };
+
+    const now = new Date();
+    const ticket = await prisma.ticketType.findFirst({
+      where: { id: input.ticketTypeId, eventId: input.eventId },
+      select: { price: true, name: true },
+    });
+    if (!ticket) return { error: "Ticket type not found" };
+    const discount = input.discountCodeId
+      ? await prisma.discountCode.findFirst({
+          where: {
+            id: input.discountCodeId,
+            eventId: input.eventId,
+            OR: [{ expiresAt: null }, { expiresAt: { gte: now } }],
+          },
+          select: {
+            id: true,
+            discountPercent: true,
+            discountAmount: true,
+            maxUses: true,
+            _count: {
+              select: {
+                registrations: { where: occupyingInventoryWhere({}, now) },
+              },
+            },
+          },
+        })
+      : null;
+    if (input.discountCodeId && !discount)
+      return { error: "Discount code not found or expired" };
+    if (
+      discount?.maxUses &&
+      discount._count.registrations + input.quantity > discount.maxUses
+    )
+      return { error: "Discount code does not have enough uses remaining" };
+
+    const unitPriceCents = groupUnitPrice(ticket.price, discount);
+    const amountCents = unitPriceCents * input.quantity;
+    if (
+      input.paymentMethod === "STRIPE" &&
+      amountCents > 0 &&
+      !process.env.STRIPE_SECRET_KEY
+    ) {
+      return {
+        error:
+          "Card payment is not configured; choose invoice or contact the organizer",
+      };
+    }
+    const claimExpiresAt = new Date(
+      now.getTime() + input.claimExpiryDays * DAY,
+    );
+    const inventoryExpiresAt =
+      input.paymentMethod === "INVOICE"
+        ? new Date(now.getTime() + 30 * DAY)
+        : new Date(now.getTime() + DAY);
+
+    const result = await runInventoryTransaction(async (tx) => {
+      const groupOrder = await tx.groupOrder.create({
+        data: {
+          requestKey: input.requestKey,
+          eventId: input.eventId,
+          ticketTypeId: input.ticketTypeId,
+          purchaserFirstName: firstName,
+          purchaserLastName: lastName,
+          purchaserEmail: email,
+          quantity: input.quantity,
+          unitPriceCents,
+          amountCents,
+          paymentMethod: input.paymentMethod,
+          paymentStatus: amountCents === 0 ? "PAID" : "PENDING",
+          status: amountCents === 0 ? "ACTIVE" : "PENDING",
+          discountCodeId: discount?.id,
+          claimExpiresAt,
+        },
+      });
+      let ticketOrderId: string | undefined;
+      let invoiceToken: string | undefined;
+      if (input.paymentMethod === "INVOICE" && amountCents > 0) {
+        const invoiceNumber = `COS-${now.getUTCFullYear()}-${nanoid(10).toUpperCase()}`;
+        const ticketOrder = await tx.ticketOrder.create({
+          data: {
+            requestKey: `group:${input.requestKey}`,
+            eventId: input.eventId,
+            purchaserFirstName: firstName,
+            purchaserLastName: lastName,
+            purchaserEmail: email,
+            billingCompany: input.billingCompany!.trim(),
+            billingContactName: `${firstName} ${lastName}`,
+            billingEmail: email,
+            billingAddress: input.billingAddress!.trim(),
+            purchaseOrderNumber: input.purchaseOrderNumber?.trim() || null,
+            amountCents,
+            dueAt: inventoryExpiresAt,
+            invoice: {
+              create: {
+                number: invoiceNumber,
+                amountCents,
+                dueAt: inventoryExpiresAt,
+              },
+            },
+          },
+          include: { invoice: { select: { accessToken: true } } },
+        });
+        ticketOrderId = ticketOrder.id;
+        invoiceToken = ticketOrder.invoice!.accessToken;
+        await tx.groupOrder.update({
+          where: { id: groupOrder.id },
+          data: { ticketOrderId },
+        });
+      }
+      for (let index = 0; index < input.quantity; index += 1) {
+        const registration = await createRegistrationInInventoryTransaction(
+          tx,
+          {
+            requireTicketSalesOpen: true,
+            now,
+            data: {
+              eventId: input.eventId,
+              ticketTypeId: input.ticketTypeId,
+              ticketOrderId,
+              discountCodeId: discount?.id,
+              clerkUserId: `group_${groupOrder.id}_${index}`,
+              firstName: "Unclaimed",
+              lastName: `Seat ${index + 1}`,
+              email,
+              status: amountCents === 0 ? "GROUP_RESERVED" : "PENDING",
+              inventoryExpiresAt,
+            },
+          },
+        );
+        await tx.groupSeat.create({
+          data: {
+            groupOrderId: groupOrder.id,
+            registrationId: registration.id,
+          },
+        });
+      }
+      return { accessToken: groupOrder.accessToken, invoiceToken };
+    });
+    return { data: result };
+  } catch (error) {
+    if (
+      error instanceof Prisma.PrismaClientKnownRequestError &&
+      error.code === "P2002"
+    ) {
+      const existing = await prisma.groupOrder.findUnique({
+        where: { requestKey: input.requestKey },
+        select: { accessToken: true, eventId: true },
+      });
+      if (existing?.eventId === input.eventId)
+        return { data: { accessToken: existing.accessToken } };
+    }
+    if (error instanceof TicketInventoryError) return { error: error.message };
+    console.error(
+      "Error creating group order:",
+      error instanceof Error ? error.message : "unknown",
+    );
+    return { error: "Failed to create group order" };
+  }
+}
+
+export async function claimGroupSeat(
+  claimToken: string,
+  input: {
+    firstName: string;
+    lastName: string;
+    email: string;
+    answers?: RegistrationAnswerInput;
+  },
+) {
+  try {
+    const firstName = input.firstName.trim();
+    const lastName = input.lastName.trim();
+    const email = input.email.trim().toLowerCase();
+    if (!firstName || !lastName || !EMAIL.test(email))
+      return { error: "Enter a valid name and email" };
+    const result = await runInventoryTransaction(async (tx) => {
+      const seat = await tx.groupSeat.findUnique({
+        where: { claimToken },
+        include: { groupOrder: true },
+      });
+      if (!seat || !seat.registrationId) throw new Error("SEAT:Seat not found");
+      if (seat.revokedAt) throw new Error("SEAT:This claim link was revoked");
+      if (seat.claimedAt)
+        throw new Error("SEAT:This seat has already been claimed");
+      if (
+        seat.groupOrder.status !== "ACTIVE" ||
+        seat.groupOrder.paymentStatus !== "PAID"
+      )
+        throw new Error("SEAT:This group order is not ready for claims");
+      if (seat.groupOrder.claimExpiresAt <= new Date())
+        throw new Error("SEAT:This claim link has expired");
+      const questions = await tx.registrationQuestion.findMany({
+        where: { eventId: seat.groupOrder.eventId, active: true },
+        select: {
+          id: true,
+          label: true,
+          helpText: true,
+          type: true,
+          options: true,
+          required: true,
+          displayOrder: true,
+          ticketTypeIds: true,
+          conditionalQuestionId: true,
+          conditionalEquals: true,
+        },
+      });
+      const validation = validateRegistrationAnswers(
+        questions,
+        seat.groupOrder.ticketTypeId,
+        input.answers ?? {},
+      );
+      if (!validation.ok) throw new Error(`SEAT:${validation.error}`);
+      await tx.registration.update({
+        where: { id: seat.registrationId },
+        data: {
+          firstName,
+          lastName,
+          email,
+          clerkUserId: `group_claim_${seat.id}`,
+          status: "CONFIRMED",
+        },
+      });
+      if (validation.values.length)
+        await tx.registrationAnswer.createMany({
+          data: validation.values.map((answer) => ({
+            registrationId: seat.registrationId!,
+            questionId: answer.questionId,
+            value: answer.value,
+          })),
+        });
+      const claimed = await tx.groupSeat.updateMany({
+        where: { id: seat.id, claimedAt: null, revokedAt: null },
+        data: { claimedAt: new Date(), inviteEmail: email },
+      });
+      if (claimed.count !== 1)
+        throw new Error("SEAT:This seat changed while it was being claimed");
+      return {
+        registrationId: seat.registrationId,
+        eventId: seat.groupOrder.eventId,
+      };
+    });
+    return { data: result };
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith("SEAT:"))
+      return { error: error.message.slice(5) };
+    console.error(
+      "Error claiming group seat:",
+      error instanceof Error ? error.message : "unknown",
+    );
+    return { error: "Failed to claim seat" };
+  }
+}
+
+export async function updateGroupSeat(
+  accessToken: string,
+  seatId: string,
+  action: "revoke" | "restore" | "resend",
+  inviteEmail?: string,
+) {
+  const order = await prisma.groupOrder.findUnique({
+    where: { accessToken },
+    include: { event: { select: { slug: true, name: true } }, seats: true },
+  });
+  const seat = order?.seats.find((candidate) => candidate.id === seatId);
+  if (!order || !seat || seat.claimedAt || order.claimExpiresAt <= new Date())
+    return { error: "Seat cannot be changed" };
+  if (action === "revoke" || action === "restore") {
+    const changed = await prisma.groupSeat.updateMany({
+      where: {
+        id: seat.id,
+        groupOrderId: order.id,
+        claimedAt: null,
+        ...(action === "restore"
+          ? { revokedAt: { not: null } }
+          : { revokedAt: null }),
+      },
+      data: { revokedAt: action === "revoke" ? new Date() : null },
+    });
+    return changed.count === 1
+      ? { success: true }
+      : { error: "Seat changed before the request completed" };
+  }
+  const email = inviteEmail?.trim().toLowerCase();
+  if (!email || !EMAIL.test(email) || seat.revokedAt)
+    return { error: "Enter a valid email for an active seat" };
+  await prisma.groupSeat.update({
+    where: { id: seat.id },
+    data: { inviteEmail: email },
+  });
+  const url = `${process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000"}/events/${order.event.slug}/register/group/claim/${seat.claimToken}`;
+  const sent = await sendEmail({
+    to: email,
+    subject: `Claim your seat for ${order.event.name}`,
+    html: `<p>You have been invited to ${order.event.name}.</p><p><a href="${url}">Claim your conference seat</a></p>`,
+  });
+  return sent.success ? { success: true } : { error: sent.error };
+}

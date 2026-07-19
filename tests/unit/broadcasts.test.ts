@@ -47,7 +47,16 @@ describe('broadcast audience safety', () => {
     expect(buildRegistrationWhere('event_1', parsed.value)).toEqual({
       eventId: 'event_1',
       id: { in: ['reg_1', 'reg_2'] },
-      status: { not: 'CANCELLED' },
+      status: { in: ['PENDING', 'CONFIRMED', 'CHECKED_IN'] },
+    });
+  });
+
+  it('excludes unclaimed group reservations from default segments', () => {
+    const parsed = parseAudienceSelector({ mode: 'segment' });
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(buildRegistrationWhere('event_1', parsed.value).status).toEqual({
+      in: ['PENDING', 'CONFIRMED', 'CHECKED_IN'],
     });
   });
 

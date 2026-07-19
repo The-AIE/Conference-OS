@@ -513,6 +513,14 @@ export async function markInvoicePaid(invoiceId: string, eventId: string) {
         where: { id: invoice.ticketOrderId },
         data: { paymentStatus: 'PAID', paidAt: now },
       });
+      await tx.groupOrder.updateMany({
+        where: { ticketOrderId: invoice.ticketOrderId },
+        data: { paymentStatus: 'PAID', status: 'ACTIVE', paidAt: now },
+      });
+      await tx.registration.updateMany({
+        where: { ticketOrderId: invoice.ticketOrderId, groupSeat: { isNot: null } },
+        data: { status: 'GROUP_RESERVED' },
+      });
       return { slug: invoice.ticketOrder.event.slug, alreadyPaid: false };
     });
     revalidatePath(`/organizer/events/${result.slug}/tickets`);

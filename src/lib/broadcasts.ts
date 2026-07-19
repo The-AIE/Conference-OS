@@ -128,13 +128,13 @@ export function buildRegistrationWhere(
 
   if (audience.mode === 'individual') {
     where.id = { in: audience.individualIds };
-    where.status = { not: 'CANCELLED' };
+    where.status = { in: [...MESSAGEABLE_STATUSES] };
     return where;
   }
 
   where.status = audience.statuses.length
     ? { in: audience.statuses }
-    : { not: 'CANCELLED' };
+    : { in: [...MESSAGEABLE_STATUSES] };
 
   if (audience.ticketTypeIds.length) {
     where.ticketTypeId = { in: audience.ticketTypeIds };

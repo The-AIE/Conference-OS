@@ -74,6 +74,18 @@ describe('fail-closed authentication (BACKLOG B-1)', () => {
     expect(invoicePdfRes.status).toBe(200);
     expect(invoicePdfRes.headers.get('location')).toBeNull();
 
+    for (const path of [
+      '/events/test-event/register/group',
+      '/events/test-event/register/group/claim/token-123',
+      '/events/test-event/confirmation?registrationId=registration-123',
+    ]) {
+      const groupRegistrationRes = await middleware(
+        new NextRequest(new URL(`http://localhost${path}`))
+      );
+      expect(groupRegistrationRes.status).toBe(200);
+      expect(groupRegistrationRes.headers.get('location')).toBeNull();
+    }
+
     const { requireAdmin, requireAuth, getCurrentUser, isClerkConfigured } = await freshAuth();
     expect(isClerkConfigured).toBe(false);
     await expect(getCurrentUser()).resolves.toBeNull();

@@ -137,6 +137,7 @@ model Event {
   registrations       Registration[]
   ticketOrders        TicketOrder[]
   registrationQuestions RegistrationQuestion[]
+  groupOrders          GroupOrder[]
   discountCodes       DiscountCode[]
   speakerComms        SpeakerComm[]
   supportChats        SupportChat[]
@@ -223,6 +224,7 @@ model TicketType {
   espTagId      String?
   createdAt     DateTime       @default(now())
   registrations Registration[]
+  groupOrders    GroupOrder[]
   scholarshipApplications ScholarshipApplication[]
 }
 
@@ -265,6 +267,7 @@ model Registration {
   virtualRegistrations VirtualRegistration[]
   scholarshipApplication ScholarshipApplication?
   answers              RegistrationAnswer[]
+  groupSeat            GroupSeat?
 
   @@index([eventId, status])
   @@index([stripeCheckoutSessionId])
@@ -346,9 +349,67 @@ model TicketOrder {
   updatedAt             DateTime            @updatedAt
   registrations         Registration[]
   invoice               TicketInvoice?
+  groupOrder            GroupOrder?
 
   @@index([eventId, paymentStatus, dueAt])
   @@index([stripeInvoiceId])
+}
+
+model GroupOrder {
+  id                      String              @id @default(cuid())
+  requestKey              String              @unique
+  accessToken             String              @unique @default(cuid())
+  eventId                 String
+  event                   Event               @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  ticketTypeId            String
+  ticketType              TicketType          @relation(fields: [ticketTypeId], references: [id])
+  ticketOrderId           String?             @unique
+  ticketOrder             TicketOrder?        @relation(fields: [ticketOrderId], references: [id], onDelete: SetNull)
+  purchaserFirstName      String
+  purchaserLastName       String
+  purchaserEmail          String
+  quantity                Int
+  unitPriceCents          Int
+  amountCents             Int
+  currency                String              @default("usd")
+  paymentMethod           TicketPaymentMethod
+  paymentStatus           TicketPaymentStatus @default(PENDING)
+  status                  GroupOrderStatus    @default(PENDING)
+  discountCodeId          String?
+  discountCode            DiscountCode?       @relation(fields: [discountCodeId], references: [id])
+  stripeCheckoutSessionId String?             @unique
+  stripePaymentId         String?
+  claimExpiresAt          DateTime
+  paidAt                  DateTime?
+  createdAt               DateTime            @default(now())
+  updatedAt               DateTime            @updatedAt
+  seats                   GroupSeat[]
+
+  @@index([eventId, status, claimExpiresAt])
+  @@index([ticketTypeId, paymentStatus])
+}
+
+model GroupSeat {
+  id             String        @id @default(cuid())
+  groupOrderId   String
+  groupOrder     GroupOrder    @relation(fields: [groupOrderId], references: [id], onDelete: Cascade)
+  claimToken     String        @unique @default(cuid())
+  registrationId String?       @unique
+  registration   Registration? @relation(fields: [registrationId], references: [id], onDelete: SetNull)
+  inviteEmail    String?
+  claimedAt      DateTime?
+  revokedAt      DateTime?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  @@index([groupOrderId, claimedAt, revokedAt])
+}
+
+enum GroupOrderStatus {
+  PENDING
+  ACTIVE
+  CANCELLED
+  EXPIRED
 }
 
 model TicketInvoice {
@@ -390,6 +451,7 @@ enum TicketInvoiceStatus {
 
 enum RegistrationStatus {
   PENDING
+  GROUP_RESERVED
   CONFIRMED
   CANCELLED
   CHECKED_IN
@@ -409,6 +471,7 @@ model DiscountCode {
   createdAt       DateTime                 @default(now())
   registrations   Registration[]
   scholarships    ScholarshipApplication[]
+  groupOrders     GroupOrder[]
 }
 
 // ─── SCHOLARSHIP ──────────────────────────────────────────

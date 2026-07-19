@@ -11,7 +11,7 @@ const WEBHOOK_GRACE_MS = 10 * 60 * 1000;
 const LEGACY_PENDING_HOLD_MS = 45 * 60 * 1000;
 const MAX_SERIALIZATION_ATTEMPTS = 4;
 
-export const INVENTORY_SOLD_STATUSES = ['CONFIRMED', 'CHECKED_IN'] as const;
+export const INVENTORY_SOLD_STATUSES = ['GROUP_RESERVED', 'CONFIRMED', 'CHECKED_IN'] as const;
 
 export interface InventoryScope {
   eventId?: string;
