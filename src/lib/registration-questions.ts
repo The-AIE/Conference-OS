@@ -1,3 +1,9 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
 export type RegistrationAnswerValue = string | string[];
 export type RegistrationAnswerInput = Record<string, RegistrationAnswerValue>;
 
