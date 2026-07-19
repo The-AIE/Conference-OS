@@ -57,3 +57,27 @@ test('2026 archive renders sessions', async ({ page }) => {
     page.getByRole('heading', { level: 1, name: /All Things AI 2026/i })
   ).toBeVisible();
 });
+
+test('speaker directory supports direct navigation, source link, and missing events', async ({
+  page,
+}) => {
+  const directoryPath = '/events/all-things-ai-2027/speakers/directory';
+
+  const directResponse = await page.goto(directoryPath);
+  expect(directResponse?.status()).toBe(200);
+  await expect(
+    page.getByRole('heading', { level: 1, name: 'Speaker Directory' })
+  ).toBeVisible();
+
+  await page.goto('/events/all-things-ai-2027/speakers');
+  const directoryLink = page.getByRole('link', { name: 'View Speaker Directory' });
+  await expect(directoryLink).toHaveAttribute('href', directoryPath);
+  await directoryLink.click();
+  await expect(page).toHaveURL(new RegExp(`${directoryPath}$`));
+  await expect(
+    page.getByRole('heading', { level: 1, name: 'Speaker Directory' })
+  ).toBeVisible();
+
+  const missingResponse = await page.goto('/events/not-a-real-event/speakers/directory');
+  expect(missingResponse?.status()).toBe(404);
+});
