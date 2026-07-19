@@ -8,7 +8,8 @@ export const dynamic = 'force-dynamic';
 import { requireAdmin } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { notFound } from 'next/navigation';
-import TicketsManagerClient from './tickets-manager';
+import TicketTypesManagerClient from './ticket-types-manager';
+import { TicketingNav } from '../ticketing-ui';
 import {
   cleanupExpiredPendingRegistrations,
   getTicketInventoryCounts,
@@ -36,27 +37,12 @@ export default async function TicketsPage({ params }: TicketsPageProps) {
 
   const event = await prisma.event.findUnique({
     where: { slug },
-    include: {
+    select: {
+      id: true,
+      name: true,
       ticketTypes: {
         orderBy: { createdAt: 'asc' },
-      },
-      discountCodes: {
-        orderBy: { createdAt: 'desc' },
-      },
-      registrations: {
-        include: {
-          ticketType: true,
-          discountCode: true,
-        },
-        orderBy: { createdAt: 'desc' },
-      },
-      ticketOrders: {
-        where: { paymentMethod: 'INVOICE' },
-        include: { invoice: true, registrations: { select: { id: true } } },
-        orderBy: { createdAt: 'desc' },
-      },
-      registrationQuestions: {
-        orderBy: [{ displayOrder: 'asc' }, { createdAt: 'asc' }],
+        include: { _count: { select: { registrations: true } } },
       },
     },
   });
@@ -68,22 +54,27 @@ export default async function TicketsPage({ params }: TicketsPageProps) {
   const inventory = await getTicketInventoryCounts(event.ticketTypes, {
     eventId: event.id,
   });
-  const ticketTypes = event.ticketTypes.map((ticket) => ({
+  const ticketTypes = event.ticketTypes.map(({ _count, ...ticket }) => ({
     ...ticket,
+    hasRegistrations: _count.registrations > 0,
     sold: inventory.get(ticket.id)?.sold ?? 0,
     held: inventory.get(ticket.id)?.held ?? 0,
     remaining: inventory.get(ticket.id)?.remaining ?? ticket.quantity,
   }));
 
   return (
-    <TicketsManagerClient
-      event={event}
-      ticketTypes={ticketTypes}
-      registrations={event.registrations}
-      discountCodes={event.discountCodes}
-      invoiceOrders={event.ticketOrders}
-      stripeConfigured={Boolean(process.env.STRIPE_SECRET_KEY)}
-      registrationQuestions={event.registrationQuestions}
-    />
+    <div className="min-h-screen bg-gray-900 p-6 text-white">
+      <div className="mx-auto max-w-7xl">
+        <header className="mb-2">
+          <h1 className="text-4xl font-bold">{event.name}</h1>
+          <p className="text-gray-400">Ticketing</p>
+        </header>
+        <TicketingNav slug={slug} active="tickets" />
+        <TicketTypesManagerClient
+          event={{ id: event.id, name: event.name }}
+          ticketTypes={ticketTypes}
+        />
+      </div>
+    </div>
   );
 }

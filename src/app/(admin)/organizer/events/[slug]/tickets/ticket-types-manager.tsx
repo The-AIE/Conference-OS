@@ -1,0 +1,253 @@
+'use client';
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import { useState } from 'react';
+import type { TicketType } from '@prisma/client';
+import { Edit2, Plus, Trash2 } from 'lucide-react';
+import {
+  createTicketType,
+  deleteTicketType,
+  updateTicketType,
+} from './actions';
+
+type TicketTypeWithInventory = TicketType & {
+  sold: number;
+  held: number;
+  remaining: number;
+  hasRegistrations: boolean;
+};
+
+interface TicketFormData {
+  name: string;
+  description: string;
+  price: string;
+  quantity: string;
+  isVirtual: boolean;
+  isVendor: boolean;
+  saleStartsAt: string;
+  saleEndsAt: string;
+}
+
+const EMPTY_FORM: TicketFormData = {
+  name: '',
+  description: '',
+  price: '',
+  quantity: '',
+  isVirtual: false,
+  isVendor: false,
+  saleStartsAt: '',
+  saleEndsAt: '',
+};
+
+export default function TicketTypesManagerClient({
+  event,
+  ticketTypes: initialTicketTypes,
+}: {
+  event: { id: string; name: string };
+  ticketTypes: TicketTypeWithInventory[];
+}) {
+  const [ticketTypes, setTicketTypes] = useState(initialTicketTypes);
+  const [showForm, setShowForm] = useState(false);
+  const [editingTicket, setEditingTicket] = useState<TicketType | null>(null);
+  const [form, setForm] = useState<TicketFormData>(EMPTY_FORM);
+  const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const addTicket = () => {
+    setEditingTicket(null);
+    setForm(EMPTY_FORM);
+    setShowForm(true);
+  };
+
+  const editTicket = (ticket: TicketType) => {
+    setEditingTicket(ticket);
+    setForm({
+      name: ticket.name,
+      description: ticket.description ?? '',
+      price: (ticket.price / 100).toString(),
+      quantity: ticket.quantity.toString(),
+      isVirtual: ticket.isVirtual,
+      isVendor: ticket.isVendor === true,
+      saleStartsAt: ticket.saleStartsAt?.toISOString().split('T')[0] ?? '',
+      saleEndsAt: ticket.saleEndsAt?.toISOString().split('T')[0] ?? '',
+    });
+    setShowForm(true);
+  };
+
+  const submitTicket = async (event_: React.FormEvent) => {
+    event_.preventDefault();
+    setIsLoading(true);
+    setError(null);
+    const shared = {
+      name: form.name,
+      description: form.description || undefined,
+      price: Math.round(Number.parseFloat(form.price) * 100),
+      quantity: Number.parseInt(form.quantity, 10),
+      isVirtual: form.isVirtual,
+      isVendor: form.isVendor,
+      saleStartsAt: form.saleStartsAt ? new Date(form.saleStartsAt) : undefined,
+      saleEndsAt: form.saleEndsAt ? new Date(form.saleEndsAt) : undefined,
+    };
+
+    try {
+      if (editingTicket) {
+        const result = await updateTicketType({ id: editingTicket.id, ...shared });
+        if (result.error || !result.data) {
+          setError(result.error ?? 'Failed to update ticket type');
+        } else {
+          setTicketTypes((tickets) =>
+            tickets.map((ticket) =>
+              ticket.id === editingTicket.id
+                ? {
+                    ...result.data!,
+                    sold: ticket.sold,
+                    held: ticket.held,
+                    remaining: Math.max(
+                      0,
+                      result.data!.quantity - ticket.sold - ticket.held
+                    ),
+                    hasRegistrations: ticket.hasRegistrations,
+                  }
+                : ticket
+            )
+          );
+          setShowForm(false);
+        }
+      } else {
+        const result = await createTicketType({ eventId: event.id, ...shared });
+        if (result.error || !result.data) {
+          setError(result.error ?? 'Failed to create ticket type');
+        } else {
+          setTicketTypes((tickets) => [
+            ...tickets,
+            {
+              ...result.data!,
+              sold: 0,
+              held: 0,
+              remaining: result.data!.quantity,
+              hasRegistrations: false,
+            },
+          ]);
+          setShowForm(false);
+        }
+      }
+    } catch {
+      setError('Failed to save ticket type');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const removeTicket = async (ticketId: string) => {
+    if (!window.confirm('Are you sure? This cannot be undone.')) return;
+    setIsLoading(true);
+    setError(null);
+    try {
+      const result = await deleteTicketType(ticketId);
+      if (result.error) setError(result.error);
+      else setTicketTypes((tickets) => tickets.filter((ticket) => ticket.id !== ticketId));
+    } catch {
+      setError('Failed to delete ticket type');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  return (
+    <section>
+      <div className="mb-6 flex items-center justify-between gap-4">
+        <div>
+          <h2 className="text-2xl font-bold">Ticket types</h2>
+          <p className="text-sm text-gray-400">
+            Configure pricing, inventory, and sale windows.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={addTicket}
+          disabled={isLoading}
+          className="flex items-center gap-2 rounded bg-blue-600 px-4 py-2 hover:bg-blue-700 disabled:bg-gray-600"
+        >
+          <Plus size={20} /> Add ticket type
+        </button>
+      </div>
+
+      {error && (
+        <div role="alert" className="mb-6 rounded border border-red-700 bg-red-900 px-4 py-3 text-red-100">
+          {error}
+        </div>
+      )}
+
+      {showForm && (
+        <form onSubmit={submitTicket} className="mb-6 rounded-lg border border-gray-700 bg-gray-800 p-6">
+          <div className="mb-4 grid gap-4 md:grid-cols-2">
+            <label className="text-sm font-medium">
+              Name *
+              <input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="mt-2 w-full rounded border border-gray-600 bg-gray-700 px-3 py-2" />
+            </label>
+            <label className="text-sm font-medium">
+              Price (USD) *
+              <input required min="0" type="number" step="0.01" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} className="mt-2 w-full rounded border border-gray-600 bg-gray-700 px-3 py-2" />
+            </label>
+            <label className="text-sm font-medium">
+              Description
+              <input value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} className="mt-2 w-full rounded border border-gray-600 bg-gray-700 px-3 py-2" />
+            </label>
+            <label className="text-sm font-medium">
+              Quantity *
+              <input required min="0" type="number" value={form.quantity} onChange={(e) => setForm({ ...form, quantity: e.target.value })} className="mt-2 w-full rounded border border-gray-600 bg-gray-700 px-3 py-2" />
+            </label>
+            <label className="text-sm font-medium">
+              Sale starts
+              <input type="date" value={form.saleStartsAt} onChange={(e) => setForm({ ...form, saleStartsAt: e.target.value })} className="mt-2 w-full rounded border border-gray-600 bg-gray-700 px-3 py-2" />
+            </label>
+            <label className="text-sm font-medium">
+              Sale ends
+              <input type="date" value={form.saleEndsAt} onChange={(e) => setForm({ ...form, saleEndsAt: e.target.value })} className="mt-2 w-full rounded border border-gray-600 bg-gray-700 px-3 py-2" />
+            </label>
+          </div>
+          <div className="mb-6 flex flex-wrap gap-6">
+            <label className="text-sm font-medium"><input type="checkbox" checked={form.isVirtual} onChange={(e) => setForm({ ...form, isVirtual: e.target.checked })} className="mr-2" />Virtual ticket</label>
+            <label className="text-sm font-medium"><input type="checkbox" checked={form.isVendor} onChange={(e) => setForm({ ...form, isVendor: e.target.checked })} className="mr-2" />Vendor / exhibitor</label>
+          </div>
+          <div className="flex gap-2">
+            <button disabled={isLoading} className="rounded bg-blue-600 px-4 py-2 hover:bg-blue-700 disabled:bg-gray-600">
+              {editingTicket ? 'Update' : 'Create'} ticket type
+            </button>
+            <button type="button" onClick={() => setShowForm(false)} className="rounded bg-gray-700 px-4 py-2 hover:bg-gray-600">Cancel</button>
+          </div>
+        </form>
+      )}
+
+      {ticketTypes.length === 0 ? (
+        <p className="rounded border border-dashed border-gray-700 p-8 text-center text-gray-400">
+          No ticket types yet.
+        </p>
+      ) : (
+        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+          {ticketTypes.map((ticket) => (
+            <article key={ticket.id} className="rounded-lg border border-gray-700 bg-gray-800 p-4">
+              <h3 className="mb-2 text-lg font-semibold">{ticket.name}</h3>
+              <p className="mb-3 text-sm text-gray-400">{ticket.description}</p>
+              <div className="mb-4 space-y-1 text-sm">
+                <p>Price: ${(ticket.price / 100).toFixed(2)}</p>
+                <p>Available: {ticket.remaining} / {ticket.quantity}</p>
+                <p className="text-gray-400">Sold: {ticket.sold}{ticket.held > 0 ? ` · Checkout holds: ${ticket.held}` : ''}</p>
+                <p className="text-gray-400">{ticket.isVirtual ? 'Virtual' : 'In-person'}{ticket.isVendor ? ' · Vendor' : ''}</p>
+              </div>
+              {ticket.saleStartsAt && <p className="mb-1 text-xs text-gray-500">Sales open: {new Date(ticket.saleStartsAt).toLocaleDateString()}</p>}
+              <div className="mt-4 flex gap-2">
+                <button type="button" onClick={() => editTicket(ticket)} disabled={isLoading} className="flex flex-1 items-center justify-center gap-1 rounded bg-blue-600 px-3 py-1 text-sm hover:bg-blue-700"><Edit2 size={16} /> Edit</button>
+                <button type="button" onClick={() => removeTicket(ticket.id)} disabled={ticket.hasRegistrations || isLoading} title={ticket.hasRegistrations ? 'Ticket types with registrations cannot be deleted' : undefined} className="flex flex-1 items-center justify-center gap-1 rounded bg-red-600 px-3 py-1 text-sm hover:bg-red-700 disabled:bg-gray-600"><Trash2 size={16} /> Delete</button>
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
