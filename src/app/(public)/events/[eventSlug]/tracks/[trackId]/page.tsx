@@ -9,6 +9,8 @@ import Link from 'next/link';
 import { isSchedulePublished } from '@/lib/schedule-visibility';
 import { ScheduleComingSoon } from '@/components/schedule-coming-soon';
 import { tzTime } from '@/lib/format-time';
+import { PersonAvatar } from '@/components/person-avatar';
+import { getReadableTextColor } from '@/lib/theme';
 import { Clock, MapPin, Star, ArrowRight, Layers } from 'lucide-react';
 
 interface Props {
@@ -74,6 +76,7 @@ export default async function TrackPage({ params }: Props) {
   const rest = featured ? sessions.filter((s) => s.id !== featured.id) : sessions;
 
   const accentColor = track.color ?? '#6366f1';
+  const accentTextColor = getReadableTextColor(accentColor);
 
   return (
     <div className="min-h-screen bg-gray-50">
@@ -130,8 +133,8 @@ export default async function TrackPage({ params }: Props) {
                   {/* Session type badge */}
                   <div className="mb-4 flex items-center gap-3">
                     <span
-                      className="rounded-full px-3 py-1 text-xs font-semibold text-white"
-                      style={{ backgroundColor: accentColor }}
+                      className="rounded-full px-3 py-1 text-xs font-semibold"
+                      style={{ backgroundColor: accentColor, color: accentTextColor }}
                     >
                       {featured.sessionType.charAt(0) + featured.sessionType.slice(1).toLowerCase()}
                     </span>
@@ -146,21 +149,11 @@ export default async function TrackPage({ params }: Props) {
 
                   {featured.speakerName && (
                     <div className="mt-3 flex items-center gap-3">
-                      {featured.speakerPhoto ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
-                          src={featured.speakerPhoto}
-                          alt={featured.speakerName}
-                          className="size-9 rounded-full object-cover border-2 border-white shadow"
-                        />
-                      ) : (
-                        <div
-                          className="size-9 rounded-full flex items-center justify-center text-white text-sm font-bold shadow"
-                          style={{ backgroundColor: accentColor }}
-                        >
-                          {featured.speakerName.charAt(0).toUpperCase()}
-                        </div>
-                      )}
+                      <PersonAvatar
+                        name={featured.speakerName}
+                        uploadedAvatarUrl={featured.speakerPhoto}
+                        className="size-9 border-2 border-white text-sm shadow"
+                      />
                       <div>
                         <p className="text-sm font-semibold text-gray-800">{featured.speakerName}</p>
                         {(featured.speakerTitle || featured.speakerCompany) && (
@@ -217,8 +210,8 @@ export default async function TrackPage({ params }: Props) {
                     >
                       <div className="flex items-start justify-between gap-2">
                         <span
-                          className="mt-0.5 rounded-full px-2 py-0.5 text-xs font-medium text-white shrink-0"
-                          style={{ backgroundColor: accentColor }}
+                          className="mt-0.5 shrink-0 rounded-full px-2 py-0.5 text-xs font-medium"
+                          style={{ backgroundColor: accentColor, color: accentTextColor }}
                         >
                           {session.sessionType.charAt(0) + session.sessionType.slice(1).toLowerCase()}
                         </span>
