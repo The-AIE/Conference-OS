@@ -4,10 +4,12 @@
 
 `PageView` now records bounded source, medium, campaign, content, and term UTM
 labels alongside its anonymous visitor id. `Registration` stores optional
-first- and last-touch snapshots plus that same visitor id, allowing the report
+first- and last-touch snapshots, that same visitor id, and the immutable amount
+confirmed by Stripe for a paid single-ticket checkout. This allows the report
 engine to connect landing traffic to sold registrations without copying contact
-data into analytics rows. All 16 fields and three supporting indexes are
-additive; existing registrations remain valid and report as direct traffic.
+data into analytics rows or reconstructing revenue from editable ticket prices.
+All 17 fields and three supporting indexes are additive; existing registrations
+remain valid and report as direct traffic with unverified revenue counted as $0.
 
 ## Implemented: self-service ticket transfers (#136, 2026-07-19)
 

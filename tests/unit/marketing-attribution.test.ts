@@ -6,6 +6,7 @@
 import { describe, expect, it } from "vitest";
 import {
   ATTRIBUTION_FIRST_COOKIE,
+  ATTRIBUTION_COOKIE_MAX_LENGTH,
   ATTRIBUTION_LAST_COOKIE,
   ATTRIBUTION_VISITOR_COOKIE,
   UTM_VALUE_MAX_LENGTH,
@@ -52,6 +53,22 @@ describe("marketing attribution capture", () => {
     });
     expect(decodeUtmTouch("%not-json")).toBeNull();
     expect(decodeUtmTouch(encodeURIComponent(JSON.stringify([])))).toBeNull();
+  });
+
+  it("keeps international UTM cookies below the encoded browser limit", () => {
+    const encoded = encodeUtmTouch({
+      source: "源".repeat(UTM_VALUE_MAX_LENGTH),
+      medium: "媒".repeat(UTM_VALUE_MAX_LENGTH),
+      campaign: "会".repeat(UTM_VALUE_MAX_LENGTH),
+      content: "内".repeat(UTM_VALUE_MAX_LENGTH),
+      term: "語".repeat(UTM_VALUE_MAX_LENGTH),
+    });
+
+    expect(encoded.length).toBeLessThanOrEqual(ATTRIBUTION_COOKIE_MAX_LENGTH);
+    expect(decodeUtmTouch(encoded)).toMatchObject({
+      source: expect.stringMatching(/^源+$/),
+      campaign: expect.stringMatching(/^会+$/),
+    });
   });
 
   it("keeps first touch immutable while refreshing last touch", () => {

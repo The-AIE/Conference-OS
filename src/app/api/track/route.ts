@@ -62,7 +62,8 @@ export async function POST(request: NextRequest) {
     const existing = request.cookies.get(ATTRIBUTION_VISITOR_COOKIE)?.value;
     const visitorId = existing || crypto.randomUUID();
     const bodyTouch = normalizeUtmTouch(body.utm);
-    const currentTouch = hasUtmTouch(bodyTouch)
+    const hasCurrentTouch = hasUtmTouch(bodyTouch);
+    const currentTouch = hasCurrentTouch
       ? bodyTouch
       : decodeUtmTouch(request.cookies.get(ATTRIBUTION_LAST_COOKIE)?.value) ??
         {};
@@ -93,10 +94,12 @@ export async function POST(request: NextRequest) {
         maxAge: 365 * 24 * 60 * 60,
       });
     }
-    if (hasUtmTouch(currentTouch)) {
+    // A normal page-view POST may reuse the stored last touch for reporting,
+    // but only an actual UTM-bearing request starts a fresh 90-day window.
+    if (hasCurrentTouch) {
       const firstTouch =
         decodeUtmTouch(request.cookies.get(ATTRIBUTION_FIRST_COOKIE)?.value) ??
-        currentTouch;
+        bodyTouch;
       res.cookies.set(
         ATTRIBUTION_FIRST_COOKIE,
         encodeUtmTouch(firstTouch),
@@ -104,7 +107,7 @@ export async function POST(request: NextRequest) {
       );
       res.cookies.set(
         ATTRIBUTION_LAST_COOKIE,
-        encodeUtmTouch(currentTouch),
+        encodeUtmTouch(bodyTouch),
         cookieOptions,
       );
     }

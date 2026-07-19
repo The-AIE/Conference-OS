@@ -1,6 +1,7 @@
--- Add first- and last-touch registration attribution plus UTM context on the
--- existing anonymous page-view pipeline. Every column is nullable so this is
--- safe for production rows that predate attribution capture.
+-- Add first- and last-touch registration attribution, an immutable Stripe paid
+-- amount snapshot, and UTM context on the existing anonymous page-view
+-- pipeline. Every column is nullable so this is safe for production rows that
+-- predate attribution capture.
 ALTER TABLE "Registration"
   ADD COLUMN "attributionVisitorId" TEXT,
   ADD COLUMN "firstTouchUtmSource" TEXT,
@@ -12,7 +13,8 @@ ALTER TABLE "Registration"
   ADD COLUMN "lastTouchUtmMedium" TEXT,
   ADD COLUMN "lastTouchUtmCampaign" TEXT,
   ADD COLUMN "lastTouchUtmContent" TEXT,
-  ADD COLUMN "lastTouchUtmTerm" TEXT;
+  ADD COLUMN "lastTouchUtmTerm" TEXT,
+  ADD COLUMN "paidAmountCents" INTEGER;
 
 ALTER TABLE "PageView"
   ADD COLUMN "utmSource" TEXT,

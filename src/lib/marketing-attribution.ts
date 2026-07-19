@@ -8,6 +8,7 @@ export const ATTRIBUTION_FIRST_COOKIE = "cos_utm_first";
 export const ATTRIBUTION_LAST_COOKIE = "cos_utm_last";
 export const ATTRIBUTION_VISITOR_COOKIE = "cos_vid";
 export const ATTRIBUTION_COOKIE_MAX_AGE = 90 * 24 * 60 * 60;
+export const ATTRIBUTION_COOKIE_MAX_LENGTH = 3_800;
 export const UTM_VALUE_MAX_LENGTH = 120;
 
 export const UTM_KEYS = [
@@ -42,10 +43,13 @@ export interface RegistrationAttributionData {
 
 function cleanValue(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
-  const cleaned = value
+  const cleaned = Array.from(
+    value
     .replace(/[\u0000-\u001f\u007f]/g, "")
-    .trim()
-    .slice(0, UTM_VALUE_MAX_LENGTH);
+    .trim(),
+  )
+    .slice(0, UTM_VALUE_MAX_LENGTH)
+    .join("");
   return cleaned || undefined;
 }
 
@@ -72,11 +76,34 @@ export function utmTouchFromSearchParams(params: SearchParamReader): UtmTouch {
 }
 
 export function encodeUtmTouch(touch: UtmTouch): string {
-  return encodeURIComponent(JSON.stringify(normalizeUtmTouch(touch)));
+  const bounded = normalizeUtmTouch(touch);
+  let encoded = encodeURIComponent(JSON.stringify(bounded));
+
+  // Cookie limits apply after URI encoding. International campaign names can
+  // take several bytes per code point, so trim the longest encoded field until
+  // the complete value (plus room for cookie metadata) is safely below 4 KB.
+  while (encoded.length > ATTRIBUTION_COOKIE_MAX_LENGTH) {
+    const longest = UTM_KEYS.map((key) => [
+      key,
+      Array.from(bounded[key] ?? ""),
+    ] as const).sort(
+      ([, left], [, right]) =>
+        encodeURIComponent(right.join("")).length -
+        encodeURIComponent(left.join("")).length,
+    )[0];
+    if (!longest || longest[1].length === 0) break;
+    const [key, characters] = longest;
+    characters.pop();
+    if (characters.length > 0) bounded[key] = characters.join("");
+    else delete bounded[key];
+    encoded = encodeURIComponent(JSON.stringify(bounded));
+  }
+
+  return encoded;
 }
 
 export function decodeUtmTouch(value: string | null | undefined): UtmTouch | null {
-  if (!value || value.length > 4_096) return null;
+  if (!value || value.length > ATTRIBUTION_COOKIE_MAX_LENGTH) return null;
   try {
     const parsed = JSON.parse(decodeURIComponent(value));
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;

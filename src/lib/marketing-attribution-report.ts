@@ -134,20 +134,14 @@ export async function runMarketingAttributionReportWithClient(
       COUNT(*)::bigint AS "registrations",
       SUM((
         CASE
-          WHEN r."isScholarship" = true OR t."isScholarship" = true OR t."isComped" = true THEN 0
+          WHEN r."isScholarship" = true THEN 0
           WHEN gs."id" IS NOT NULL AND go."paymentStatus" = 'PAID' THEN go."unitPriceCents"
           WHEN r."ticketOrderId" IS NOT NULL AND o."paymentStatus" = 'PAID' THEN o."amountCents"
-          WHEN r."stripePaymentId" IS NOT NULL AND d."discountPercent" IS NOT NULL
-            THEN FLOOR(t."price" - (t."price" * d."discountPercent" / 100.0))
-          WHEN r."stripePaymentId" IS NOT NULL AND d."discountAmount" IS NOT NULL
-            THEN GREATEST(0, t."price" - d."discountAmount")
-          WHEN r."stripePaymentId" IS NOT NULL THEN t."price"
+          WHEN r."stripePaymentId" IS NOT NULL THEN COALESCE(r."paidAmountCents", 0)
           ELSE 0
         END
       )::bigint)::bigint AS "revenueCents"
     FROM "Registration" r
-    JOIN "TicketType" t ON t."id" = r."ticketTypeId"
-    LEFT JOIN "DiscountCode" d ON d."id" = r."discountCodeId"
     LEFT JOIN "TicketOrder" o ON o."id" = r."ticketOrderId"
     LEFT JOIN "GroupSeat" gs ON gs."registrationId" = r."id"
     LEFT JOIN "GroupOrder" go ON go."id" = gs."groupOrderId"

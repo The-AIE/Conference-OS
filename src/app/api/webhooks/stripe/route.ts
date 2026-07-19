@@ -18,6 +18,14 @@ function paymentIntentId(session: Stripe.Checkout.Session): string | null {
   return session.payment_intent?.id ?? null;
 }
 
+function paidAmountCents(session: Stripe.Checkout.Session): number {
+  const amount = session.amount_total;
+  if (!Number.isInteger(amount) || amount == null || amount < 0) {
+    throw new Error('Paid Checkout Session has no valid total amount');
+  }
+  return amount;
+}
+
 async function confirmPaidRegistration(session: Stripe.Checkout.Session) {
   const registrationId = session.metadata?.registrationId;
   const eventId = session.metadata?.eventId;
@@ -29,6 +37,7 @@ async function confirmPaidRegistration(session: Stripe.Checkout.Session) {
   if (!stripePaymentId) {
     throw new Error('Paid Checkout Session has no payment intent');
   }
+  const paidAmount = paidAmountCents(session);
 
   return runInventoryTransaction(async (tx) => {
     const registration = await tx.registration.findUnique({
@@ -38,6 +47,7 @@ async function confirmPaidRegistration(session: Stripe.Checkout.Session) {
         eventId: true,
         status: true,
         stripePaymentId: true,
+        paidAmountCents: true,
         stripeCheckoutSessionId: true,
         ticketTypeId: true,
         createdAt: true,
@@ -53,6 +63,18 @@ async function confirmPaidRegistration(session: Stripe.Checkout.Session) {
     if (registration.status === 'CONFIRMED') {
       if (registration.stripePaymentId !== stripePaymentId) {
         throw new Error('Registration was confirmed by a different payment');
+      }
+      if (
+        registration.paidAmountCents != null &&
+        registration.paidAmountCents !== paidAmount
+      ) {
+        throw new Error('Registration was confirmed with a different amount');
+      }
+      if (registration.paidAmountCents == null) {
+        return tx.registration.update({
+          where: { id: registration.id },
+          data: { paidAmountCents: paidAmount },
+        });
       }
       return registration;
     }
@@ -106,6 +128,7 @@ async function confirmPaidRegistration(session: Stripe.Checkout.Session) {
       data: {
         status: 'CONFIRMED',
         stripePaymentId,
+        paidAmountCents: paidAmount,
         stripeCheckoutSessionId: session.id,
         inventoryExpiresAt: null,
       },

@@ -273,6 +273,9 @@ model Registration {
   lastTouchUtmContent   String?
   lastTouchUtmTerm      String?
   stripePaymentId      String?
+  // Immutable gross amount confirmed by Stripe for a paid single-ticket
+  // Checkout Session. Nullable for registrations created before capture.
+  paidAmountCents       Int?
   // Paid registrations reserve inventory only until this deadline. Nullable
   // so existing registrations retain their historical status semantics.
   inventoryExpiresAt   DateTime?

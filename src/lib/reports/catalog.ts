@@ -89,6 +89,8 @@ export const REPORT_CATALOG: ReportMeta[] = [
       {
         key: "touch",
         label: "Attribution model",
+        defaultValue: "First touch",
+        omitAllOption: true,
         options: [
           { value: "First touch", label: "First touch" },
           { value: "Last touch", label: "Last touch" },

@@ -109,6 +109,10 @@ describe("report request validation", () => {
     ).toEqual({ ok: false, error: "Report date range is invalid" });
 
     const meta = getReportMeta("marketing-attribution")!;
+    expect(meta.filters.find((filter) => filter.key === "touch")).toMatchObject({
+      defaultValue: "First touch",
+      omitAllOption: true,
+    });
     expect(
       comparableReportFilters(meta, {
         touch: "First touch",

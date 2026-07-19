@@ -205,9 +205,11 @@ export default function ReportLibrary({ slug }: ReportLibraryProps) {
                         onChange={(event) =>
                           selectFilter(filter.key, event.target.value)
                         }
-                        value={filters[filter.key] ?? ""}
+                        value={
+                          filters[filter.key] ?? filter.defaultValue ?? ""
+                        }
                       >
-                        <option value="">All</option>
+                        {!filter.omitAllOption && <option value="">All</option>}
                         {filter.options?.map((option) => (
                           <option key={option.value} value={option.value}>
                             {option.label}
