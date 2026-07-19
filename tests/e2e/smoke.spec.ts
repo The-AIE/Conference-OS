@@ -11,6 +11,11 @@ import { test, expect } from '@playwright/test';
  * stabilize pass; swap to @axe-core/playwright when deps are unfrozen.
  */
 const AXE_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/axe-core/4.10.2/axe.min.js';
+const FAIL_CLOSED_PATHS = ['/sign-in', '/setup-required'];
+
+function expectFailClosedDestination(url: string) {
+  expect(FAIL_CLOSED_PATHS).toContain(new URL(url, 'http://conference-os.local').pathname);
+}
 
 async function expectNoCriticalA11yViolations(page: import('@playwright/test').Page) {
   await page.addScriptTag({ url: AXE_CDN });
@@ -33,22 +38,37 @@ test('org home renders with hero and no severe a11y violations', async ({ page }
   await expectNoCriticalA11yViolations(page);
 });
 
-test('organizer console requires authentication', async ({ page }) => {
-  const resp = await page.goto('/organizer');
-  expect([200, 307, 308, 401, 404]).toContain(resp?.status() ?? 0);
-  await expect(page).not.toHaveURL(/\/organizer$/); // must have redirected to sign-in (fail-closed)
+test('organizer console fails closed for anonymous visitors', async ({ page, request }) => {
+  const firstHop = await request.get('/organizer', { maxRedirects: 0 });
+  expect(firstHop.status()).toBe(307);
+  expectFailClosedDestination(firstHop.headers().location);
+
+  await page.goto('/organizer');
+  expectFailClosedDestination(page.url());
+  await expect(
+    page.getByRole('heading', { name: /sign in|setup required/i })
+  ).toBeVisible();
 });
 
-test('old /admin links redirect to /organizer', async ({ page }) => {
+test('old /admin links redirect through /organizer and still fail closed', async ({
+  page,
+  request,
+}) => {
   // Renamed 2026-07-17 (BACKLOG F-2) — old bookmarked/indexed /admin URLs
-  // must keep working, not 404. Unauthenticated in this CI run, so
-  // middleware's fail-closed gate intercepts before next.config's
-  // redirect ever runs (middleware is outermost in the pipeline) and
-  // sends this to /setup-required or sign-in -- either way it must NOT
-  // 404 and must NOT land on the old /admin path.
-  const resp = await page.goto('/admin');
-  expect([200, 307, 308, 401]).toContain(resp?.status() ?? 0);
-  await expect(page).not.toHaveURL(/\/admin$/);
+  // must keep working. Next config redirects execute before Proxy, so the
+  // first hop is the permanent rename and the organizer auth gate handles
+  // the second hop.
+  const firstHop = await request.get('/admin', { maxRedirects: 0 });
+  expect(firstHop.status()).toBe(308);
+  expect(new URL(firstHop.headers().location, 'http://conference-os.local').pathname).toBe(
+    '/organizer'
+  );
+
+  await page.goto('/admin');
+  expectFailClosedDestination(page.url());
+  await expect(
+    page.getByRole('heading', { name: /sign in|setup required/i })
+  ).toBeVisible();
 });
 
 test('2026 archive renders sessions', async ({ page }) => {
