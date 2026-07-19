@@ -5,11 +5,21 @@
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
-import { validateApiKey } from '@/lib/api-auth';
+import { validateApiKey, type ApiAuthResult } from '@/lib/api-auth';
+import { requireAdminApi } from '@/lib/auth';
+import { reconcileCheckInBatch, reconcileCheckInScan } from '@/lib/checkin-reconciliation';
+import {
+  MAX_CHECK_IN_BATCH_SIZE,
+  type CheckInScanResult,
+} from '@/lib/checkin-contract';
 
-interface CheckInRequest {
+interface LegacyCheckInRequest {
   qrCode?: string;
   registrationId?: string;
+}
+
+interface BatchCheckInRequest {
+  scans?: unknown[];
 }
 
 interface CheckInResponse {
@@ -27,123 +37,163 @@ interface CheckInResponse {
   };
 }
 
+type CheckInAuthorization =
+  | { kind: 'api_key'; auth: ApiAuthResult }
+  | { kind: 'organizer' }
+  | NextResponse;
+
+function isSameOrigin(request: NextRequest): boolean {
+  const origin = request.headers.get('origin');
+  if (!origin) return false;
+
+  try {
+    return new URL(origin).origin === request.nextUrl.origin;
+  } catch {
+    return false;
+  }
+}
+
+async function authorizePost(request: NextRequest): Promise<CheckInAuthorization> {
+  // An explicitly supplied Bearer header always takes the established API-key
+  // path. Invalid machine credentials must never fall through to a browser
+  // session, which would weaken the existing external API boundary.
+  if (request.headers.has('authorization')) {
+    const auth = await validateApiKey(request, 'checkin:write');
+    return auth instanceof NextResponse
+      ? auth
+      : { kind: 'api_key', auth };
+  }
+
+  // The organizer scanner uses its Clerk session. Route Handlers do not get
+  // Server Action origin checks automatically, so require same-origin before
+  // accepting the session cookie.
+  if (!isSameOrigin(request)) {
+    return NextResponse.json(
+      { success: false, message: 'Organizer check-in requests must be same-origin' },
+      { status: 403 }
+    );
+  }
+
+  const authError = await requireAdminApi();
+  return authError ?? { kind: 'organizer' };
+}
+
+function apiKeyCanAccessEvent(
+  authorization: Exclude<CheckInAuthorization, NextResponse>,
+  eventId: string
+): boolean {
+  return (
+    authorization.kind !== 'api_key' ||
+    authorization.auth.eventId === null ||
+    authorization.auth.eventId === eventId
+  );
+}
+
+function legacyResponse(result: CheckInScanResult): NextResponse<CheckInResponse> {
+  if (result.status === 'checked_in' || result.status === 'already_checked_in') {
+    return NextResponse.json(
+      {
+        success: true,
+        message: result.message,
+        data: result.attendee!,
+      },
+      { status: 200 }
+    );
+  }
+
+  const status = result.status === 'not_found' ? 404 : 400;
+  return NextResponse.json(
+    { success: false, message: result.message },
+    { status }
+  );
+}
+
 export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ slug: string }> }
-): Promise<NextResponse<CheckInResponse>> {
+): Promise<NextResponse> {
   try {
     const { slug } = await params;
-    const auth = await validateApiKey(request, 'checkin:write');
+    const authorization = await authorizePost(request);
+    if (authorization instanceof NextResponse) return authorization;
 
-    if (auth instanceof NextResponse) {
-      return auth as NextResponse<CheckInResponse>;
-    }
-
-    const body: CheckInRequest = await request.json();
-    const { qrCode, registrationId } = body;
-
-    if (!qrCode && !registrationId) {
-      return NextResponse.json(
-        { success: false, message: 'Either qrCode or registrationId is required' },
-        { status: 400 }
-      );
-    }
-
-    // Verify event exists
     const event = await prisma.event.findUnique({
       where: { slug },
       select: { id: true },
     });
-
     if (!event) {
       return NextResponse.json(
         { success: false, message: 'Event not found' },
         { status: 404 }
       );
     }
-
-    // Find registration
-    let registration;
-    if (qrCode) {
-      registration = await prisma.registration.findUnique({
-        where: { qrCode: qrCode.trim() },
-        include: { ticketType: { select: { name: true } } },
-      });
-    } else {
-      registration = await prisma.registration.findUnique({
-        where: { id: registrationId! },
-        include: { ticketType: { select: { name: true } } },
-      });
-    }
-
-    if (!registration) {
+    if (!apiKeyCanAccessEvent(authorization, event.id)) {
       return NextResponse.json(
-        { success: false, message: 'Registration not found' },
-        { status: 404 }
-      );
-    }
-
-    if (registration.eventId !== event.id) {
-      return NextResponse.json(
-        { success: false, message: 'Registration does not belong to this event' },
+        { success: false, message: 'API key is not authorized for this event' },
         { status: 403 }
       );
     }
 
-    if (registration.status === 'CANCELLED') {
+    let body: LegacyCheckInRequest & BatchCheckInRequest;
+    try {
+      body = (await request.json()) as LegacyCheckInRequest & BatchCheckInRequest;
+    } catch {
       return NextResponse.json(
-        { success: false, message: 'Cannot check in a cancelled registration' },
+        { success: false, message: 'Request body must be valid JSON' },
         { status: 400 }
       );
     }
 
-    if (registration.status === 'CHECKED_IN') {
+    if (body.scans !== undefined) {
+      if (
+        !Array.isArray(body.scans) ||
+        body.scans.length === 0 ||
+        body.scans.length > MAX_CHECK_IN_BATCH_SIZE
+      ) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: `scans must contain between 1 and ${MAX_CHECK_IN_BATCH_SIZE} items`,
+          },
+          { status: 400 }
+        );
+      }
+
+      const results = await reconcileCheckInBatch(event.id, body.scans);
       return NextResponse.json(
         {
           success: true,
-          message: 'Attendee already checked in',
           data: {
-            id: registration.id,
-            firstName: registration.firstName,
-            lastName: registration.lastName,
-            email: registration.email,
-            avatarUrl: registration.avatarUrl,
-            ticketTypeName: registration.ticketType.name,
-            status: registration.status,
-            checkInAt: registration.checkInAt?.toISOString() || '',
+            results,
+            summary: {
+              checkedIn: results.filter((result) => result.status === 'checked_in').length,
+              duplicates: results.filter(
+                (result) => result.status === 'already_checked_in'
+              ).length,
+              conflicts: results.filter((result) =>
+                ['conflict', 'not_found', 'invalid'].includes(result.status)
+              ).length,
+            },
           },
         },
         { status: 200 }
       );
     }
 
-    // Perform check-in
-    const updatedRegistration = await prisma.registration.update({
-      where: { id: registration.id },
-      data: {
-        checkInAt: new Date(),
-        status: 'CHECKED_IN',
-      },
-      include: { ticketType: { select: { name: true } } },
-    });
+    if (!body.qrCode && !body.registrationId) {
+      return NextResponse.json(
+        { success: false, message: 'Either qrCode or registrationId is required' },
+        { status: 400 }
+      );
+    }
 
-    return NextResponse.json(
-      {
-        success: true,
-        message: 'Attendee checked in successfully',
-        data: {
-          id: updatedRegistration.id,
-          firstName: updatedRegistration.firstName,
-          lastName: updatedRegistration.lastName,
-          email: updatedRegistration.email,
-          avatarUrl: updatedRegistration.avatarUrl,
-          ticketTypeName: updatedRegistration.ticketType.name,
-          status: updatedRegistration.status,
-          checkInAt: updatedRegistration.checkInAt?.toISOString() || '',
-        },
-      },
-      { status: 200 }
-    );
+    const result = await reconcileCheckInScan(event.id, {
+      clientScanId: 'single-request',
+      scannedAt: new Date().toISOString(),
+      qrCode: body.qrCode,
+      registrationId: body.registrationId,
+    });
+    return legacyResponse(result);
   } catch (error) {
     console.error('Check-in API error:', error);
     return NextResponse.json(
@@ -160,42 +210,34 @@ export async function GET(
   try {
     const { slug } = await params;
     const auth = await validateApiKey(request, 'checkin:write');
+    if (auth instanceof NextResponse) return auth;
 
-    if (auth instanceof NextResponse) {
-      return auth;
-    }
-
-    // Verify event exists
     const event = await prisma.event.findUnique({
       where: { slug },
       select: { id: true },
     });
-
     if (!event) {
       return NextResponse.json(
         { success: false, message: 'Event not found' },
         { status: 404 }
       );
     }
+    if (auth.eventId !== null && auth.eventId !== event.id) {
+      return NextResponse.json(
+        { success: false, message: 'API key is not authorized for this event' },
+        { status: 403 }
+      );
+    }
 
-    // Get check-in statistics
     const [total, checkedIn] = await Promise.all([
       prisma.registration.count({
-        where: {
-          eventId: event.id,
-          status: { not: 'CANCELLED' },
-        },
+        where: { eventId: event.id, status: { not: 'CANCELLED' } },
       }),
       prisma.registration.count({
-        where: {
-          eventId: event.id,
-          status: 'CHECKED_IN',
-        },
+        where: { eventId: event.id, status: 'CHECKED_IN' },
       }),
     ]);
-
     const remaining = total - checkedIn;
-    const percentage = total === 0 ? 0 : Math.round((checkedIn / total) * 100);
 
     return NextResponse.json(
       {
@@ -204,7 +246,7 @@ export async function GET(
           total,
           checkedIn,
           remaining,
-          percentage,
+          percentage: total === 0 ? 0 : Math.round((checkedIn / total) * 100),
         },
       },
       { status: 200 }

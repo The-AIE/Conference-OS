@@ -7,6 +7,7 @@
 
 import { prisma } from '@/lib/db';
 import { requireAdmin } from '@/lib/auth';
+import { reconcileCheckInScan } from '@/lib/checkin-reconciliation';
 
 export interface SearchResult {
   id: string;
@@ -76,34 +77,21 @@ export async function searchAttendees(
   }
 }
 
-export async function checkInAttendee(registrationId: string): Promise<void> {
+export async function checkInAttendee(
+  eventId: string,
+  registrationId: string
+): Promise<void> {
   await requireAdmin();
 
   try {
-    const registration = await prisma.registration.findUnique({
-      where: { id: registrationId },
-      select: { status: true },
+    const result = await reconcileCheckInScan(eventId, {
+      clientScanId: `organizer-${registrationId}`,
+      scannedAt: new Date().toISOString(),
+      registrationId,
     });
-
-    if (!registration) {
-      throw new Error('Registration not found');
+    if (result.status !== 'checked_in' && result.status !== 'already_checked_in') {
+      throw new Error(result.message);
     }
-
-    if (registration.status === 'CANCELLED') {
-      throw new Error('Cannot check in a cancelled registration');
-    }
-
-    if (registration.status === 'CHECKED_IN') {
-      throw new Error('This attendee is already checked in');
-    }
-
-    await prisma.registration.update({
-      where: { id: registrationId },
-      data: {
-        checkInAt: new Date(),
-        status: 'CHECKED_IN',
-      },
-    });
   } catch (error) {
     console.error('checkInAttendee error:', error);
     if (error instanceof Error) {
@@ -113,12 +101,15 @@ export async function checkInAttendee(registrationId: string): Promise<void> {
   }
 }
 
-export async function undoCheckIn(registrationId: string): Promise<void> {
+export async function undoCheckIn(
+  eventId: string,
+  registrationId: string
+): Promise<void> {
   await requireAdmin();
 
   try {
-    const registration = await prisma.registration.findUnique({
-      where: { id: registrationId },
+    const registration = await prisma.registration.findFirst({
+      where: { id: registrationId, eventId },
       select: { status: true },
     });
 
@@ -130,13 +121,16 @@ export async function undoCheckIn(registrationId: string): Promise<void> {
       throw new Error('This attendee is not checked in');
     }
 
-    await prisma.registration.update({
-      where: { id: registrationId },
+    const updated = await prisma.registration.updateMany({
+      where: { id: registrationId, eventId, status: 'CHECKED_IN' },
       data: {
         checkInAt: null,
         status: 'CONFIRMED',
       },
     });
+    if (updated.count !== 1) {
+      throw new Error('Registration changed before the check-in could be undone');
+    }
   } catch (error) {
     console.error('undoCheckIn error:', error);
     if (error instanceof Error) {
@@ -180,7 +174,10 @@ export async function getCheckInStats(eventId: string): Promise<CheckInStats> {
   }
 }
 
-export async function lookupByQrCode(qrCode: string): Promise<SearchResult | null> {
+export async function lookupByQrCode(
+  eventId: string,
+  qrCode: string
+): Promise<SearchResult | null> {
   await requireAdmin();
 
   if (!qrCode.trim()) {
@@ -188,8 +185,8 @@ export async function lookupByQrCode(qrCode: string): Promise<SearchResult | nul
   }
 
   try {
-    const registration = await prisma.registration.findUnique({
-      where: { qrCode: qrCode.trim() },
+    const registration = await prisma.registration.findFirst({
+      where: { eventId, qrCode: qrCode.trim() },
       include: {
         ticketType: {
           select: { name: true },
