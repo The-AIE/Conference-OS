@@ -63,4 +63,21 @@ describe("filtered report summaries", () => {
       { label: "Total value", value: "$750" },
     ]);
   });
+
+  it("summarizes attributed registrations and recorded revenue", () => {
+    expect(
+      summarizeReportRows("marketing-attribution", [
+        {
+          __rowId: "newsletter",
+          registrations: 40,
+          __revenueCents: 199_960,
+        },
+        { __rowId: "linkedin", registrations: 2, __revenueCents: 10_000 },
+      ]),
+    ).toEqual([
+      { label: "Attribution groups", value: 2 },
+      { label: "Sold registrations", value: 42 },
+      { label: "Recorded ticket revenue", value: "$2,099.60" },
+    ]);
+  });
 });

@@ -12,6 +12,7 @@
 
 export type ReportCategory =
   | "Registration"
+  | "Marketing"
   | "Payments"
   | "Sponsors"
   | "Program"
@@ -37,11 +38,16 @@ export interface ReportSummaryStat {
 
 /** A generic, serializable filter the custom report writer can render. */
 export interface ReportFilter {
-  /** Must match a column key on the report so filtering is a cell compare. */
+  /** Select filters match a column key; date filters are applied by runners. */
   key: string;
   label: string;
-  /** Discrete options; the empty value means "no filter". */
-  options: { value: string; label: string }[];
+  type?: "select" | "date";
+  /** Discrete select options; the empty value means "no filter". */
+  options?: { value: string; label: string }[];
+  /** Value represented when the caller has not submitted this filter yet. */
+  defaultValue?: string;
+  /** Hide the generic empty-value "All" choice when it has no real meaning. */
+  omitAllOption?: boolean;
 }
 
 /** Client-safe description of a report (no data, no DB access). */

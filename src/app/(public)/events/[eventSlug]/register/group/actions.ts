@@ -23,6 +23,8 @@ import {
   groupUnitPrice,
   validateGroupOrderSize,
 } from "@/lib/group-registration";
+import { registrationAttributionData } from "@/lib/marketing-attribution-server";
+import type { UtmTouchInput } from "@/lib/marketing-attribution";
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const DAY = 24 * 60 * 60 * 1000;
@@ -42,6 +44,7 @@ export interface CreateGroupOrderInput {
   billingCompany?: string;
   billingAddress?: string;
   purchaseOrderNumber?: string;
+  attribution?: UtmTouchInput;
 }
 
 export async function createGroupOrder(input: CreateGroupOrderInput) {
@@ -74,6 +77,7 @@ export async function createGroupOrder(input: CreateGroupOrderInput) {
         ? { data: { accessToken: existing.accessToken } }
         : { error: "Request key already used" };
 
+    const attribution = await registrationAttributionData(input.attribution);
     const now = new Date();
     const ticket = await prisma.ticketType.findFirst({
       where: { id: input.ticketTypeId, eventId: input.eventId },
@@ -197,6 +201,7 @@ export async function createGroupOrder(input: CreateGroupOrderInput) {
               firstName: "Unclaimed",
               lastName: `Seat ${index + 1}`,
               email,
+              ...attribution,
               status: amountCents === 0 ? "GROUP_RESERVED" : "PENDING",
               inventoryExpiresAt,
             },

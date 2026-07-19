@@ -13,6 +13,14 @@ const usd = (cents: number) =>
     maximumFractionDigits: 0,
   }).format(cents / 100);
 
+const usdPrecise = (cents: number) =>
+  new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: "USD",
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(cents / 100);
+
 const count = (rows: ReportRow[], key: string, value: string) =>
   rows.filter((row) => row[key] === value).length;
 
@@ -48,6 +56,15 @@ export function summarizeReportRows(
         {
           label: "Gross face value",
           value: usd(sum(rows, "__grossFaceValueCents")),
+        },
+      ];
+    case "marketing-attribution":
+      return [
+        { label: "Attribution groups", value: rows.length },
+        { label: "Sold registrations", value: sum(rows, "registrations") },
+        {
+          label: "Recorded ticket revenue",
+          value: usdPrecise(sum(rows, "__revenueCents")),
         },
       ];
     case "invoices":

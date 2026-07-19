@@ -258,7 +258,24 @@ model Registration {
   transferLinkSentAt    DateTime?
   transferredAt        DateTime?
   transferCount         Int?                  @default(0)
+  // First- and last-touch marketing attribution captured by the first-party
+  // page-view pipeline. Values are bounded before storage; visitor id links
+  // the registration to anonymous PageView rows without adding PII.
+  attributionVisitorId  String?
+  firstTouchUtmSource   String?
+  firstTouchUtmMedium   String?
+  firstTouchUtmCampaign String?
+  firstTouchUtmContent  String?
+  firstTouchUtmTerm     String?
+  lastTouchUtmSource    String?
+  lastTouchUtmMedium    String?
+  lastTouchUtmCampaign  String?
+  lastTouchUtmContent   String?
+  lastTouchUtmTerm      String?
   stripePaymentId      String?
+  // Immutable gross amount confirmed by Stripe for a paid single-ticket
+  // Checkout Session. Nullable for registrations created before capture.
+  paidAmountCents       Int?
   // Paid registrations reserve inventory only until this deadline. Nullable
   // so existing registrations retain their historical status semantics.
   inventoryExpiresAt   DateTime?
@@ -280,6 +297,8 @@ model Registration {
   @@index([transferTokenHash])
   @@index([stripeCheckoutSessionId])
   @@index([ticketOrderId])
+  @@index([eventId, createdAt])
+  @@index([eventId, firstTouchUtmSource, createdAt])
   @@index([ticketTypeId, status, inventoryExpiresAt])
 }
 
@@ -1246,10 +1265,16 @@ model PageView {
   referrer     String?
   referrerHost String?
   visitorId    String?
+  utmSource    String?
+  utmMedium    String?
+  utmCampaign  String?
+  utmContent   String?
+  utmTerm      String?
   userAgent    String?
   createdAt    DateTime @default(now())
 
   @@index([eventId, createdAt])
+  @@index([eventId, utmSource, createdAt])
   @@index([path])
   @@index([referrerHost])
 }

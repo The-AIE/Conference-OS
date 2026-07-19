@@ -21,6 +21,7 @@ import {
   type PublicRegistrationQuestion,
   type RegistrationAnswerInput,
 } from '@/lib/registration-questions';
+import { utmTouchFromSearchParams } from '@/lib/marketing-attribution';
 
 interface RegisterClientProps {
   event: Event;
@@ -175,6 +176,7 @@ export default function RegisterClient({
       phone: phone.trim() || undefined,
       smsConsent,
       answers,
+      attribution: utmTouchFromSearchParams(searchParams),
     };
     if (useInvoice) {
       const result = await requestInvoiceRegistration({

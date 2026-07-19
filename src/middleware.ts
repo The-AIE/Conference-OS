@@ -7,6 +7,16 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import type { ClerkMiddlewareAuth } from "@clerk/nextjs/server";
+import {
+  ATTRIBUTION_COOKIE_MAX_AGE,
+  ATTRIBUTION_FIRST_COOKIE,
+  ATTRIBUTION_LAST_COOKIE,
+  ATTRIBUTION_VISITOR_COOKIE,
+  decodeUtmTouch,
+  encodeUtmTouch,
+  hasUtmTouch,
+  utmTouchFromSearchParams,
+} from "@/lib/marketing-attribution";
 
 // Type-only import above is erased at compile time, so it's safe even when
 // Clerk isn't configured at runtime — the require() below is the real
@@ -113,9 +123,48 @@ function isPublicRouteFallback(pathname: string): boolean {
   return PUBLIC_ROUTE_REGEXPS.some((re) => re.test(pathname));
 }
 
-export default function middleware(req: NextRequest) {
+function captureMarketingAttribution(req: NextRequest, response: NextResponse) {
+  const currentTouch = utmTouchFromSearchParams(req.nextUrl.searchParams);
+  const isEventPage = req.nextUrl.pathname.startsWith("/events/");
+  if (!isEventPage && !hasUtmTouch(currentTouch)) return response;
+
+  const cookieOptions = {
+    httpOnly: true,
+    maxAge: ATTRIBUTION_COOKIE_MAX_AGE,
+    path: "/",
+    sameSite: "lax" as const,
+    secure: req.nextUrl.protocol === "https:",
+  };
+  const visitorId = req.cookies.get(ATTRIBUTION_VISITOR_COOKIE)?.value;
+  if (!visitorId) {
+    response.cookies.set(ATTRIBUTION_VISITOR_COOKIE, crypto.randomUUID(), {
+      ...cookieOptions,
+      maxAge: 365 * 24 * 60 * 60,
+    });
+  }
+
+  if (hasUtmTouch(currentTouch)) {
+    const firstTouch =
+      decodeUtmTouch(req.cookies.get(ATTRIBUTION_FIRST_COOKIE)?.value) ??
+      currentTouch;
+    response.cookies.set(
+      ATTRIBUTION_FIRST_COOKIE,
+      encodeUtmTouch(firstTouch),
+      cookieOptions,
+    );
+    response.cookies.set(
+      ATTRIBUTION_LAST_COOKIE,
+      encodeUtmTouch(currentTouch),
+      cookieOptions,
+    );
+  }
+
+  return response;
+}
+
+export default async function middleware(req: NextRequest) {
   if (clerkMw) {
-    return clerkMw(req);
+    return captureMarketingAttribution(req, (await clerkMw(req)) as NextResponse);
   }
 
   // Fail closed: Clerk isn't configured (or failed to init). Only the
@@ -123,7 +172,7 @@ export default function middleware(req: NextRequest) {
   // /organizer, /api/admin, portals, etc. — is redirected. Never a
   // passthrough.
   if (isPublicRouteFallback(req.nextUrl.pathname)) {
-    return NextResponse.next();
+    return captureMarketingAttribution(req, NextResponse.next());
   }
   return NextResponse.redirect(new URL("/setup-required", req.url));
 }

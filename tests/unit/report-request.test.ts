@@ -7,6 +7,7 @@
 import { describe, expect, it } from "vitest";
 import {
   applyReportFilters,
+  comparableReportFilters,
   normalizeReportRequest,
   parseReportRequest,
   subsetReportColumns,
@@ -79,6 +80,45 @@ describe("report request validation", () => {
         filters: { status: "CONFIRMED", checkedIn: "Yes" },
       },
     });
+  });
+
+  it("validates date filters and keeps them out of row-cell comparisons", () => {
+    expect(
+      normalizeReportRequest({
+        reportKey: "marketing-attribution",
+        filters: { from: "2026-07-01", to: "2026-07-31" },
+      }),
+    ).toEqual({
+      ok: true,
+      value: {
+        reportKey: "marketing-attribution",
+        filters: { from: "2026-07-01", to: "2026-07-31" },
+      },
+    });
+    expect(
+      normalizeReportRequest({
+        reportKey: "marketing-attribution",
+        filters: { from: "07/01/2026" },
+      }),
+    ).toEqual({ ok: false, error: "Report contains an invalid date filter" });
+    expect(
+      normalizeReportRequest({
+        reportKey: "marketing-attribution",
+        filters: { from: "2026-08-01", to: "2026-07-31" },
+      }),
+    ).toEqual({ ok: false, error: "Report date range is invalid" });
+
+    const meta = getReportMeta("marketing-attribution")!;
+    expect(meta.filters.find((filter) => filter.key === "touch")).toMatchObject({
+      defaultValue: "First touch",
+      omitAllOption: true,
+    });
+    expect(
+      comparableReportFilters(meta, {
+        touch: "First touch",
+        from: "2026-07-01",
+      }),
+    ).toEqual({ touch: "First touch" });
   });
 });
 

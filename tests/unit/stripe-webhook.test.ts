@@ -68,6 +68,7 @@ function completedEvent() {
       object: {
         id: 'cs_test_1',
         payment_status: 'paid',
+        amount_total: 12000,
         payment_intent: 'pi_test_1',
         metadata: {
           registrationId: 'registration-1',
@@ -86,6 +87,7 @@ function pendingRegistration(
     eventId: 'event-1',
     status: 'PENDING',
     stripePaymentId: null,
+    paidAmountCents: null,
     stripeCheckoutSessionId: 'cs_test_1',
     ticketTypeId: 'ticket-1',
     createdAt: new Date(),
@@ -105,6 +107,7 @@ describe('Stripe inventory webhook', () => {
         ...pendingRegistration(),
         status: 'CONFIRMED',
         stripePaymentId: 'pi_test_1',
+        paidAmountCents: 12000,
       });
     mocks.registrationUpdate.mockResolvedValue({
       id: 'registration-1',
@@ -122,10 +125,51 @@ describe('Stripe inventory webhook', () => {
       data: {
         status: 'CONFIRMED',
         stripePaymentId: 'pi_test_1',
+        paidAmountCents: 12000,
         stripeCheckoutSessionId: 'cs_test_1',
         inventoryExpiresAt: null,
       },
     });
+  });
+
+  it('backfills the paid amount on an exact confirmed-session replay', async () => {
+    mocks.constructEvent.mockReturnValue(completedEvent());
+    mocks.registrationFindUnique.mockResolvedValue({
+      ...pendingRegistration(),
+      status: 'CONFIRMED',
+      stripePaymentId: 'pi_test_1',
+      paidAmountCents: null,
+    });
+    mocks.registrationUpdate.mockResolvedValue({
+      id: 'registration-1',
+      status: 'CONFIRMED',
+      paidAmountCents: 12000,
+    });
+
+    const response = await POST(webhookRequest());
+
+    expect(response.status).toBe(200);
+    expect(mocks.registrationUpdate).toHaveBeenCalledWith({
+      where: { id: 'registration-1' },
+      data: { paidAmountCents: 12000 },
+    });
+  });
+
+  it('rejects a paid session without a trustworthy total amount', async () => {
+    mocks.constructEvent.mockReturnValue({
+      ...completedEvent(),
+      data: {
+        object: {
+          ...completedEvent().data.object,
+          amount_total: null,
+        },
+      },
+    });
+
+    const response = await POST(webhookRequest());
+
+    expect(response.status).toBe(500);
+    expect(mocks.registrationUpdate).not.toHaveBeenCalled();
   });
 
   it('releases only the registration linked to an expired session', async () => {

@@ -15,6 +15,7 @@ import { prisma } from "@/lib/db";
 import { tzDateTime } from "@/lib/format-time";
 import { boundReportRows } from "./rows";
 import { REPORT_EXPORT_LIMIT, type ReportRow } from "./types";
+import { runMarketingAttributionReport } from "@/lib/marketing-attribution-report-server";
 
 export interface RunnerContext {
   eventId: string;
@@ -544,6 +545,7 @@ const headcount: Runner = async ({ eventId, filters }) => {
 export const REPORT_RUNNERS: Record<string, Runner> = {
   attendees,
   "ticket-sales": ticketSales,
+  "marketing-attribution": runMarketingAttributionReport,
   "registration-answers": registrationAnswers,
   invoices,
   sponsors,
