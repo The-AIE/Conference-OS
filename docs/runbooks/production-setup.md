@@ -1,6 +1,6 @@
 # Runbook: Production Setup on Vercel (and any future install)
 
-Audience: a human operator **or an AI agent** standing up Conference OS from scratch. Follow top to bottom; every step is verifiable. Validate at any point with `npm run bootstrap` (add `-- --prod` to enforce production requirements). Variable reference: `.env.example`.
+Audience: a human operator **or an AI agent** standing up Conference OS from scratch. Follow top to bottom; every step is verifiable. Validate at any point with `npm run bootstrap` (add `-- --prod` to enforce production requirements, including live-mode Clerk and Stripe key prefixes). Variable reference: `.env.example`.
 
 Current known deployment: Vercel project `conference-os-vercel` (team `the-aie`), Neon Postgres (us-east-1). As of 2026-07-17 the production deployment is in ERROR state because the build is broken — complete BACKLOG S-1/S-2 before expecting a green deploy.
 
@@ -34,7 +34,7 @@ Thereafter, production only ever runs `npx prisma migrate deploy` (Vercel build 
 
 ## 3. Payments (Stripe)
 
-1. Live mode → copy `STRIPE_SECRET_KEY`.
+1. Live mode → copy `STRIPE_SECRET_KEY` (`sk_live_...`; test and restricted keys fail the production doctor).
 2. Developers → Webhooks → add endpoint `https://<domain>/api/webhooks/stripe`; subscribe to `checkout.session.completed` (+ refund events); copy `STRIPE_WEBHOOK_SECRET`.
 3. Test with Stripe CLI against a preview deploy before going live.
 
