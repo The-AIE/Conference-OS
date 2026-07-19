@@ -25,6 +25,7 @@ import {
 } from "@/lib/group-registration";
 import { registrationAttributionData } from "@/lib/marketing-attribution-server";
 import type { UtmTouchInput } from "@/lib/marketing-attribution";
+import { notifySlackRegistrationConfirmed } from "@/lib/integrations/slack-notifications";
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const DAY = 24 * 60 * 60 * 1000;
@@ -214,9 +215,25 @@ export async function createGroupOrder(input: CreateGroupOrderInput) {
           },
         });
       }
-      return { accessToken: groupOrder.accessToken, invoiceToken };
+      return {
+        groupOrderId: groupOrder.id,
+        accessToken: groupOrder.accessToken,
+        invoiceToken,
+      };
     });
-    return { data: result };
+    if (amountCents === 0) {
+      await notifySlackRegistrationConfirmed({
+        eventId: input.eventId,
+        sourceKey: `group-order:${result.groupOrderId}`,
+        registrationCount: input.quantity,
+      });
+    }
+    return {
+      data: {
+        accessToken: result.accessToken,
+        invoiceToken: result.invoiceToken,
+      },
+    };
   } catch (error) {
     if (
       error instanceof Prisma.PrismaClientKnownRequestError &&

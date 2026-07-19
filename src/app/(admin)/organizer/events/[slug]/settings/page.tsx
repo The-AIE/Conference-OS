@@ -8,6 +8,7 @@ export const dynamic = 'force-dynamic';
 import { requireAdmin } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { notFound } from 'next/navigation';
+import { toSlackSettingsDto } from '@/lib/integrations/slack';
 import SettingsPageClient from './settings-client';
 
 interface SettingsPageProps {
@@ -53,20 +54,29 @@ export default async function SettingsPage({ params }: SettingsPageProps) {
     notFound();
   }
 
-  const venues = await prisma.venue.findMany({
-    include: {
-      rooms: {
-        where: { isActive: true },
-        orderBy: { name: 'asc' },
+  const [venues, slackIntegration] = await Promise.all([
+    prisma.venue.findMany({
+      include: {
+        rooms: {
+          where: { isActive: true },
+          orderBy: { name: 'asc' },
+        },
       },
-    },
-    orderBy: { name: 'asc' },
-  });
+      orderBy: { name: 'asc' },
+    }),
+    // Never select webhookUrl in the render path. React receives only the
+    // redacted status DTO produced below.
+    prisma.slackIntegration.findUnique({
+      where: { eventId: event.id },
+      select: { enabled: true, triggers: true },
+    }),
+  ]);
 
   return (
     <SettingsPageClient
       event={event}
       venues={venues}
+      slackSettings={toSlackSettingsDto(slackIntegration)}
     />
   );
 }

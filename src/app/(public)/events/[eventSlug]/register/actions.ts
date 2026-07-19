@@ -23,6 +23,7 @@ import {
 } from '@/lib/registration-questions';
 import { registrationAttributionData } from '@/lib/marketing-attribution-server';
 import type { UtmTouchInput } from '@/lib/marketing-attribution';
+import { notifySlackRegistrationConfirmed } from '@/lib/integrations/slack-notifications';
 
 interface ValidateDiscountCodeInput {
   eventId: string;
@@ -247,6 +248,13 @@ export async function createRegistration(
         return { error: error.message };
       }
       throw error;
+    }
+
+    if (finalPrice === 0) {
+      await notifySlackRegistrationConfirmed({
+        eventId: registration.eventId,
+        sourceKey: `registration:${registration.id}`,
+      });
     }
 
     return { data: registration };

@@ -13,6 +13,9 @@ const mocks = vi.hoisted(() => ({
   registrationCount: vi.fn(),
   registrationUpdate: vi.fn(),
   registrationUpdateMany: vi.fn(),
+  groupOrderFindUnique: vi.fn(),
+  groupOrderUpdate: vi.fn(),
+  notifySlackRegistrationConfirmed: vi.fn(),
 }));
 
 vi.mock('@/lib/db', () => ({
@@ -30,6 +33,10 @@ vi.mock('@/lib/stripe', () => ({
   },
 }));
 
+vi.mock('@/lib/integrations/slack-notifications', () => ({
+  notifySlackRegistrationConfirmed: mocks.notifySlackRegistrationConfirmed,
+}));
+
 import { POST } from '@/app/api/webhooks/stripe/route';
 
 const originalWebhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
@@ -44,6 +51,10 @@ beforeEach(() => {
           findUnique: mocks.registrationFindUnique,
           count: mocks.registrationCount,
           update: mocks.registrationUpdate,
+        },
+        groupOrder: {
+          findUnique: mocks.groupOrderFindUnique,
+          update: mocks.groupOrderUpdate,
         },
       })
   );
@@ -79,6 +90,58 @@ function completedEvent() {
   };
 }
 
+function completedGroupEvent() {
+  return {
+    type: 'checkout.session.completed',
+    data: {
+      object: {
+        id: 'cs_group_1',
+        payment_status: 'paid',
+        amount_total: 24000,
+        payment_intent: 'pi_group_1',
+        metadata: {
+          groupOrderId: 'group-order-1',
+          eventId: 'event-1',
+        },
+      },
+    },
+  };
+}
+
+function pendingGroupOrder(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 'group-order-1',
+    eventId: 'event-1',
+    quantity: 2,
+    status: 'PENDING',
+    paymentStatus: 'PENDING',
+    stripePaymentId: null,
+    stripeCheckoutSessionId: 'cs_group_1',
+    event: { totalCapacity: 10 },
+    seats: [
+      {
+        registration: {
+          id: 'registration-1',
+          status: 'PENDING',
+          ticketTypeId: 'ticket-1',
+          inventoryExpiresAt: new Date(Date.now() + 10 * 60 * 1000),
+          ticketType: { name: 'General', quantity: 10 },
+        },
+      },
+      {
+        registration: {
+          id: 'registration-2',
+          status: 'PENDING',
+          ticketTypeId: 'ticket-1',
+          inventoryExpiresAt: new Date(Date.now() + 10 * 60 * 1000),
+          ticketType: { name: 'General', quantity: 10 },
+        },
+      },
+    ],
+    ...overrides,
+  };
+}
+
 function pendingRegistration(
   overrides: Record<string, unknown> = {}
 ) {
@@ -111,6 +174,7 @@ describe('Stripe inventory webhook', () => {
       });
     mocks.registrationUpdate.mockResolvedValue({
       id: 'registration-1',
+      eventId: 'event-1',
       status: 'CONFIRMED',
     });
 
@@ -130,6 +194,11 @@ describe('Stripe inventory webhook', () => {
         inventoryExpiresAt: null,
       },
     });
+    expect(mocks.notifySlackRegistrationConfirmed).toHaveBeenCalledTimes(1);
+    expect(mocks.notifySlackRegistrationConfirmed).toHaveBeenCalledWith({
+      eventId: 'event-1',
+      sourceKey: 'registration:registration-1',
+    });
   });
 
   it('backfills the paid amount on an exact confirmed-session replay', async () => {
@@ -142,6 +211,7 @@ describe('Stripe inventory webhook', () => {
     });
     mocks.registrationUpdate.mockResolvedValue({
       id: 'registration-1',
+      eventId: 'event-1',
       status: 'CONFIRMED',
       paidAmountCents: 12000,
     });
@@ -152,6 +222,41 @@ describe('Stripe inventory webhook', () => {
     expect(mocks.registrationUpdate).toHaveBeenCalledWith({
       where: { id: 'registration-1' },
       data: { paidAmountCents: 12000 },
+    });
+    expect(mocks.notifySlackRegistrationConfirmed).not.toHaveBeenCalled();
+  });
+
+  it('notifies once when a group order becomes paid and not on replay', async () => {
+    mocks.constructEvent.mockReturnValue(completedGroupEvent());
+    mocks.groupOrderFindUnique
+      .mockResolvedValueOnce(pendingGroupOrder())
+      .mockResolvedValueOnce(
+        pendingGroupOrder({
+          status: 'ACTIVE',
+          paymentStatus: 'PAID',
+          stripePaymentId: 'pi_group_1',
+        })
+      );
+    mocks.registrationUpdate.mockResolvedValue({});
+    mocks.groupOrderUpdate.mockResolvedValue(
+      pendingGroupOrder({
+        status: 'ACTIVE',
+        paymentStatus: 'PAID',
+        stripePaymentId: 'pi_group_1',
+      })
+    );
+
+    const first = await POST(webhookRequest());
+    const duplicate = await POST(webhookRequest());
+
+    expect(first.status).toBe(200);
+    expect(duplicate.status).toBe(200);
+    expect(mocks.groupOrderUpdate).toHaveBeenCalledTimes(1);
+    expect(mocks.notifySlackRegistrationConfirmed).toHaveBeenCalledTimes(1);
+    expect(mocks.notifySlackRegistrationConfirmed).toHaveBeenCalledWith({
+      eventId: 'event-1',
+      sourceKey: 'group-order:group-order-1',
+      registrationCount: 2,
     });
   });
 
@@ -242,6 +347,7 @@ describe('Stripe inventory webhook', () => {
       .mockResolvedValueOnce(0);
     mocks.registrationUpdate.mockResolvedValue({
       id: 'registration-1',
+      eventId: 'event-1',
       status: 'CONFIRMED',
     });
 

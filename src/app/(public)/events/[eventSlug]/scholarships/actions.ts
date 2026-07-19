@@ -10,6 +10,7 @@ import { requireAdmin } from '@/lib/auth';
 import { sendEmail } from '@/lib/resend';
 import { nanoid } from 'nanoid';
 import { z } from 'zod';
+import { notifySlackRegistrationConfirmed } from '@/lib/integrations/slack-notifications';
 
 const scholarshipFormSchema = z.object({
   firstName: z.string().min(2, 'First name must be at least 2 characters'),
@@ -198,6 +199,11 @@ async function approveApplication(
     to: application.email,
     subject: `Scholarship Approved: ${application.event.name}`,
     html: approvalHtml,
+  });
+
+  await notifySlackRegistrationConfirmed({
+    eventId: application.eventId,
+    sourceKey: `registration:${registration.id}`,
   });
 
   return { success: true };

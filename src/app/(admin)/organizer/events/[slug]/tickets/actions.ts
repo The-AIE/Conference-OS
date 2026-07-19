@@ -17,6 +17,7 @@ import {
   runInventoryTransaction,
   TicketInventoryError,
 } from '@/app/(public)/events/[eventSlug]/register/inventory';
+import { notifySlackRegistrationConfirmed } from '@/lib/integrations/slack-notifications';
 
 interface CreateTicketTypeInput {
   eventId: string;
@@ -464,7 +465,13 @@ export async function markInvoicePaid(invoiceId: string, eventId: string) {
       });
       if (!invoice) throw new Error('Invoice not found');
       if (invoice.status === 'PAID') {
-        return { slug: invoice.ticketOrder.event.slug, alreadyPaid: true };
+        return {
+          slug: invoice.ticketOrder.event.slug,
+          eventId,
+          ticketOrderId: invoice.ticketOrderId,
+          registrationCount: invoice.ticketOrder.registrations.length,
+          alreadyPaid: true,
+        };
       }
       if (invoice.status === 'VOID') throw new Error('Voided invoices cannot be paid');
 
@@ -521,8 +528,21 @@ export async function markInvoicePaid(invoiceId: string, eventId: string) {
         where: { ticketOrderId: invoice.ticketOrderId, groupSeat: { isNot: null } },
         data: { status: 'GROUP_RESERVED' },
       });
-      return { slug: invoice.ticketOrder.event.slug, alreadyPaid: false };
+      return {
+        slug: invoice.ticketOrder.event.slug,
+        eventId,
+        ticketOrderId: invoice.ticketOrderId,
+        registrationCount: invoice.ticketOrder.registrations.length,
+        alreadyPaid: false,
+      };
     });
+    if (!result.alreadyPaid && result.registrationCount > 0) {
+      await notifySlackRegistrationConfirmed({
+        eventId: result.eventId,
+        sourceKey: `ticket-order:${result.ticketOrderId}`,
+        registrationCount: result.registrationCount,
+      });
+    }
     revalidatePath(`/organizer/events/${result.slug}/tickets`);
     return { data: result };
   } catch (error) {

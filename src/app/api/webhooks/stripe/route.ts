@@ -12,6 +12,7 @@ import {
   occupyingInventoryWhere,
   runInventoryTransaction,
 } from '@/app/(public)/events/[eventSlug]/register/inventory';
+import { notifySlackRegistrationConfirmed } from '@/lib/integrations/slack-notifications';
 
 function paymentIntentId(session: Stripe.Checkout.Session): string | null {
   if (typeof session.payment_intent === 'string') return session.payment_intent;
@@ -71,12 +72,13 @@ async function confirmPaidRegistration(session: Stripe.Checkout.Session) {
         throw new Error('Registration was confirmed with a different amount');
       }
       if (registration.paidAmountCents == null) {
-        return tx.registration.update({
+        const updated = await tx.registration.update({
           where: { id: registration.id },
           data: { paidAmountCents: paidAmount },
         });
+        return { registration: updated, newlyConfirmed: false };
       }
-      return registration;
+      return { registration, newlyConfirmed: false };
     }
     if (registration.status !== 'PENDING') {
       throw new Error(
@@ -123,7 +125,7 @@ async function confirmPaidRegistration(session: Stripe.Checkout.Session) {
       }
     }
 
-    return tx.registration.update({
+    const updated = await tx.registration.update({
       where: { id: registration.id },
       data: {
         status: 'CONFIRMED',
@@ -133,6 +135,7 @@ async function confirmPaidRegistration(session: Stripe.Checkout.Session) {
         inventoryExpiresAt: null,
       },
     });
+    return { registration: updated, newlyConfirmed: true };
   });
 }
 
@@ -164,7 +167,7 @@ async function confirmPaidGroupOrder(session: Stripe.Checkout.Session) {
     if (!order || order.eventId !== eventId) throw new Error('Checkout Session does not match a group order');
     if (order.paymentStatus === 'PAID') {
       if (order.stripePaymentId !== stripePaymentId) throw new Error('Group order was paid by a different payment');
-      return order;
+      return { order, newlyConfirmed: false };
     }
     if (order.status !== 'PENDING' || (order.stripeCheckoutSessionId && order.stripeCheckoutSessionId !== session.id)) throw new Error('Group order cannot be confirmed');
     const now = new Date();
@@ -182,7 +185,8 @@ async function confirmPaidGroupOrder(session: Stripe.Checkout.Session) {
       }
       await tx.registration.update({ where: { id: registration.id }, data: { status: 'GROUP_RESERVED', stripePaymentId, stripeCheckoutSessionId: session.id, inventoryExpiresAt: null } });
     }
-    return tx.groupOrder.update({ where: { id: groupOrderId }, data: { status: 'ACTIVE', paymentStatus: 'PAID', stripePaymentId, stripeCheckoutSessionId: session.id, paidAt: new Date() } });
+    const updated = await tx.groupOrder.update({ where: { id: groupOrderId }, data: { status: 'ACTIVE', paymentStatus: 'PAID', stripePaymentId, stripeCheckoutSessionId: session.id, paidAt: new Date() } });
+    return { order: updated, newlyConfirmed: true };
   });
 }
 
@@ -224,7 +228,14 @@ export async function POST(request: NextRequest) {
 
       if (session.metadata?.groupOrderId) {
         if (session.payment_status !== 'paid') return NextResponse.json({ error: 'Payment not completed' }, { status: 400 });
-        await confirmPaidGroupOrder(session);
+        const confirmation = await confirmPaidGroupOrder(session);
+        if (confirmation.newlyConfirmed) {
+          await notifySlackRegistrationConfirmed({
+            eventId: confirmation.order.eventId,
+            sourceKey: `group-order:${confirmation.order.id}`,
+            registrationCount: confirmation.order.quantity,
+          });
+        }
         return NextResponse.json({ received: true });
       }
 
@@ -248,9 +259,15 @@ export async function POST(request: NextRequest) {
       }
 
       try {
-        const registration = await confirmPaidRegistration(session);
+        const confirmation = await confirmPaidRegistration(session);
 
-        console.log(`Registration ${registration.id} confirmed with payment`);
+        console.log(`Registration ${confirmation.registration.id} confirmed with payment`);
+        if (confirmation.newlyConfirmed) {
+          await notifySlackRegistrationConfirmed({
+            eventId: confirmation.registration.eventId,
+            sourceKey: `registration:${confirmation.registration.id}`,
+          });
+        }
       } catch (error) {
         console.error('Failed to update registration:', error);
         return NextResponse.json(

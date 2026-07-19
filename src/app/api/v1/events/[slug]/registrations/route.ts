@@ -5,6 +5,7 @@
  */
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/db";
+import { notifySlackRegistrationConfirmed } from "@/lib/integrations/slack-notifications";
 import {
   validateApiKey,
   apiResponse,
@@ -182,6 +183,17 @@ export async function POST(
         createdAt: true,
       },
     });
+
+    if (
+      registration.status === "GROUP_RESERVED" ||
+      registration.status === "CONFIRMED" ||
+      registration.status === "CHECKED_IN"
+    ) {
+      await notifySlackRegistrationConfirmed({
+        eventId: event.id,
+        sourceKey: `registration:${registration.id}`,
+      });
+    }
 
     return apiResponse(registration, { created: true });
   } catch (error) {

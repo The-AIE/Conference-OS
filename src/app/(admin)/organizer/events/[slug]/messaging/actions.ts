@@ -27,6 +27,7 @@ import {
 import { prisma } from '@/lib/db';
 import { sendEmail } from '@/lib/resend';
 import { isTwilioConfigured, normalizePhone, sendSms } from '@/lib/twilio';
+import { notifySlackAnnouncement } from '@/lib/integrations/slack-notifications';
 
 interface SendBroadcastInput {
   requestId: string;
@@ -349,6 +350,17 @@ export async function sendBroadcast(
       sentAt: new Date(),
     },
   });
+
+  if (summary.emailSent + summary.smsSent > 0) {
+    await notifySlackAnnouncement({
+      eventId: event.id,
+      eventName: event.name,
+      broadcastId: broadcast.id,
+      subject,
+      body,
+      audienceLabel,
+    });
+  }
 
   revalidatePath(`/organizer/events/${event.slug}/messaging`);
   return {

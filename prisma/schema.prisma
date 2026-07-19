@@ -153,6 +153,8 @@ model Event {
   boothSpaces         BoothSpace[]
   affiliateOrganizations AffiliateOrganization[]
   broadcasts          Broadcast[]
+  slackIntegration    SlackIntegration?
+  slackDeliveries     SlackDelivery[]
 }
 
 enum EventStatus {
@@ -1256,6 +1258,59 @@ model WebhookSubscription {
 }
 
 // ─── WEB ANALYTICS ────────────────────────────────────────
+
+/// Per-event Slack Incoming Webhook configuration. The webhook URL is a
+/// credential and must only be read by server-only integration code; settings
+/// surfaces receive a redacted DTO instead of this model.
+model SlackIntegration {
+  id         String          @id @default(cuid())
+  eventId    String          @unique
+  event      Event           @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  webhookUrl String
+  enabled    Boolean         @default(false)
+  triggers   SlackTrigger[]  @default([])
+  createdAt  DateTime        @default(now())
+  updatedAt  DateTime        @updatedAt
+  deliveries SlackDelivery[]
+
+  @@unique([id, eventId])
+}
+
+/// Secret-free delivery ledger. The event-scoped idempotency key atomically
+/// claims each domain occurrence so provider retries cannot duplicate posts.
+model SlackDelivery {
+  id             String              @id @default(cuid())
+  eventId        String
+  event          Event               @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  integrationId  String
+  integration    SlackIntegration    @relation(fields: [integrationId, eventId], references: [id, eventId], onDelete: Cascade)
+  trigger        SlackTrigger
+  idempotencyKey String
+  status         SlackDeliveryStatus @default(PENDING)
+  attempts       Int                 @default(1)
+  claimedAt      DateTime            @default(now())
+  sentAt         DateTime?
+  lastError      String?
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+
+  @@unique([eventId, idempotencyKey])
+  @@index([eventId, status, createdAt])
+}
+
+enum SlackTrigger {
+  ANNOUNCEMENT
+  NEW_REGISTRATION
+  CFP_SUBMISSION
+  TICKET_MILESTONE
+}
+
+enum SlackDeliveryStatus {
+  PENDING
+  SENT
+  FAILED
+  SKIPPED
+}
 
 model PageView {
   id           String   @id @default(cuid())

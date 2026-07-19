@@ -15,9 +15,11 @@ import PoliciesSection from './sections/policies';
 import BrandingSection from './sections/branding';
 import TrackingSection from './sections/tracking';
 import EspIntegrationSection from './sections/esp-integration';
+import SlackIntegrationSection from './sections/slack-integration';
 import AiAgentSection from './sections/ai-agent';
 import KnowledgeBaseSection from './sections/knowledge-base';
 import DangerZoneSection from './sections/danger-zone';
+import type { SlackSettingsDto } from '@/lib/integrations/slack';
 
 type EventWithRelations = Event & {
   venue: (Venue & { rooms: Room[] }) | null;
@@ -30,9 +32,10 @@ type EventWithRelations = Event & {
 interface SettingsPageClientProps {
   event: EventWithRelations;
   venues: (Venue & { rooms: Room[] })[];
+  slackSettings: SlackSettingsDto;
 }
 
-type SectionTab = 'event-details' | 'branding' | 'tracking' | 'venue-rooms' | 'tickets' | 'cfp' | 'policies' | 'esp' | 'agent' | 'knowledge' | 'danger-zone';
+type SectionTab = 'event-details' | 'branding' | 'tracking' | 'venue-rooms' | 'tickets' | 'cfp' | 'policies' | 'esp' | 'slack' | 'agent' | 'knowledge' | 'danger-zone';
 
 const SECTIONS: { id: SectionTab; label: string }[] = [
   { id: 'event-details', label: 'Event Details' },
@@ -43,12 +46,13 @@ const SECTIONS: { id: SectionTab; label: string }[] = [
   { id: 'cfp', label: 'CFP Config' },
   { id: 'policies', label: 'Policies' },
   { id: 'esp', label: 'ESP Integration' },
+  { id: 'slack', label: 'Slack' },
   { id: 'agent', label: 'AI Agent' },
   { id: 'knowledge', label: 'Knowledge Base' },
   { id: 'danger-zone', label: 'Danger Zone' },
 ];
 
-export default function SettingsPageClient({ event, venues }: SettingsPageClientProps) {
+export default function SettingsPageClient({ event, venues, slackSettings }: SettingsPageClientProps) {
   const [activeTab, setActiveTab] = useState<SectionTab>('event-details');
 
   return (
@@ -103,6 +107,12 @@ export default function SettingsPageClient({ event, venues }: SettingsPageClient
           )}
           {activeTab === 'esp' && (
             <EspIntegrationSection event={event} />
+          )}
+          {activeTab === 'slack' && (
+            <SlackIntegrationSection
+              eventId={event.id}
+              initialSettings={slackSettings}
+            />
           )}
           {activeTab === 'agent' && (
             <AiAgentSection event={event} />

@@ -10,6 +10,7 @@ import { sendEmail } from '@/lib/resend';
 import { getCurrentUser, requireAdmin, requireRole } from '@/lib/auth';
 import { resolveAvatarUrl } from '@/lib/person-avatar';
 import type { TalkFormat, TalkLevel, CfpStatus } from '@prisma/client';
+import { notifySlackCfpSubmission } from '@/lib/integrations/slack-notifications';
 
 export interface CfpSubmissionData {
   firstName: string;
@@ -137,6 +138,14 @@ export async function submitCfpProposal(
         status: 'SENT',
         sentAt: new Date(),
       },
+    });
+
+    await notifySlackCfpSubmission({
+      eventId,
+      eventName: event.name,
+      submissionId: submission.id,
+      talkTitle: submission.talkTitle,
+      talkFormat: submission.talkFormat,
     });
 
     return {

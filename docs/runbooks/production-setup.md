@@ -77,6 +77,9 @@ Thereafter, production only ever runs `npx prisma migrate deploy` (Vercel build 
 
 ## 8. Integrations (optional, feature-gated)
 
+- Slack Incoming Webhook: configured per event in **Settings → Slack**; no
+  environment variable required. Follow [the Slack integration runbook](./slack-integration.md)
+  to create, validate, test, replace, or revoke the saved webhook credential.
 - Beehiiv: `BEEHIIV_API_KEY`, `BEEHIIV_PUBLICATION_ID` (Kit/Mailchimp equivalents if used).
 - Monday.com: `MONDAY_API_TOKEN`, `MONDAY_BOARD_ID` (chatbot escalation tickets).
 - HubSpot lead sync: private app token with `crm.objects.contacts` write → `HUBSPOT_ACCESS_TOKEN`.

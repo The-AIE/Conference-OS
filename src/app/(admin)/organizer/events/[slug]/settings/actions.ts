@@ -8,7 +8,15 @@
 import { requireAdmin } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { revalidatePath } from 'next/cache';
-import { EventStatus, EspProvider } from '@prisma/client';
+import { EventStatus, EspProvider, type SlackTrigger } from '@prisma/client';
+import {
+  normalizeSlackWebhookUrl,
+  sendSlackMessage,
+  SLACK_TRIGGERS,
+  toSlackSettingsDto,
+  type SlackSettingsDto,
+} from '@/lib/integrations/slack';
+import { reachedTicketMilestones } from '@/lib/integrations/slack-notifications';
 
 export async function updateEventDetails(
   eventId: string,
@@ -343,6 +351,144 @@ export async function updateEspIntegration(
 
   revalidatePath(`/organizer/events/${updated.slug}/settings`);
   return updated;
+}
+
+export async function updateSlackIntegration(
+  eventId: string,
+  data: {
+    webhookUrl?: string;
+    enabled: boolean;
+    triggers: string[];
+  }
+): Promise<
+  | { success: true; settings: SlackSettingsDto }
+  | { success: false; error: string }
+> {
+  await requireAdmin();
+
+  if (!eventId || !Array.isArray(data.triggers)) {
+    return { success: false, error: 'Invalid Slack configuration' };
+  }
+  const triggers = [...new Set(data.triggers)].filter(
+    (trigger): trigger is SlackTrigger =>
+      SLACK_TRIGGERS.includes(trigger as (typeof SLACK_TRIGGERS)[number])
+  );
+  if (triggers.length !== data.triggers.length) {
+    return { success: false, error: 'Choose valid Slack notification triggers' };
+  }
+
+  const event = await prisma.event.findUnique({
+    where: { id: eventId },
+    select: {
+      id: true,
+      slug: true,
+      totalCapacity: true,
+      ticketTypes: { select: { quantity: true } },
+    },
+  });
+  if (!event) return { success: false, error: 'Event not found' };
+
+  const existing = await prisma.slackIntegration.findUnique({
+    where: { eventId },
+    select: { webhookUrl: true },
+  });
+  const suppliedUrl = data.webhookUrl?.trim() ?? '';
+  const webhookUrl = suppliedUrl
+    ? normalizeSlackWebhookUrl(suppliedUrl)
+    : existing?.webhookUrl ?? null;
+  if (!webhookUrl) {
+    return {
+      success: false,
+      error:
+        'Enter a valid Slack Incoming Webhook URL before saving this integration',
+    };
+  }
+
+  const saved = await prisma.$transaction(async (tx) => {
+    const integration = await tx.slackIntegration.upsert({
+      where: { eventId },
+      create: {
+        eventId,
+        webhookUrl,
+        enabled: data.enabled,
+        triggers,
+      },
+      update: {
+        ...(suppliedUrl ? { webhookUrl } : {}),
+        enabled: data.enabled,
+        triggers,
+      },
+      select: { id: true, enabled: true, triggers: true },
+    });
+
+    if (data.enabled && triggers.includes('TICKET_MILESTONE')) {
+      const confirmedCount = await tx.registration.count({
+        where: {
+          eventId,
+          status: { in: ['GROUP_RESERVED', 'CONFIRMED', 'CHECKED_IN'] },
+        },
+      });
+      const capacity =
+        event.totalCapacity && event.totalCapacity > 0
+          ? event.totalCapacity
+          : event.ticketTypes.reduce(
+              (total, ticketType) => total + Math.max(0, ticketType.quantity),
+              0
+            );
+      const historicalMilestones = reachedTicketMilestones({
+        confirmedCount,
+        capacity,
+      });
+      if (historicalMilestones.length > 0) {
+        const now = new Date();
+        await tx.slackDelivery.createMany({
+          data: historicalMilestones.map((percentage) => ({
+            eventId,
+            integrationId: integration.id,
+            trigger: 'TICKET_MILESTONE' as const,
+            idempotencyKey: `ticket-milestone:${percentage}`,
+            status: 'SKIPPED' as const,
+            claimedAt: now,
+          })),
+          skipDuplicates: true,
+        });
+      }
+    }
+
+    return integration;
+  });
+
+  revalidatePath(`/organizer/events/${event.slug}/settings`);
+  return { success: true, settings: toSlackSettingsDto(saved) };
+}
+
+export async function testSlackIntegration(
+  eventId: string
+): Promise<{ success: boolean; skipped?: boolean; error?: string }> {
+  await requireAdmin();
+
+  const event = await prisma.event.findUnique({
+    where: { id: eventId },
+    select: {
+      name: true,
+      slackIntegration: { select: { webhookUrl: true } },
+    },
+  });
+  if (!event) return { success: false, error: 'Event not found' };
+
+  const result = await sendSlackMessage({
+    webhookUrl: event.slackIntegration?.webhookUrl,
+    message: {
+      eventName: event.name,
+      title: 'ConferenceOS test message',
+      body: 'Slack is connected. Event notifications can be delivered here.',
+    },
+  });
+  return {
+    success: result.success,
+    skipped: result.skipped,
+    error: result.error,
+  };
 }
 
 export async function updateAiAgent(
