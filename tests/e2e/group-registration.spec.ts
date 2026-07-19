@@ -48,9 +48,11 @@ test("group seats reserve inventory and become attendees only when claimed", asy
     await page.getByLabel("Seats").fill("3");
     await page.getByRole("button", { name: "Create group order" }).click();
     await expect(page).toHaveURL(/register\/group\?order=/);
+    const accessToken = new URL(page.url()).searchParams.get("order");
+    expect(accessToken).toBeTruthy();
 
-    const order = await prisma.groupOrder.findFirst({
-      where: { eventId: event.id, purchaserEmail },
+    const order = await prisma.groupOrder.findUnique({
+      where: { accessToken: accessToken! },
       include: { seats: true },
     });
     expect(order).toMatchObject({ status: "ACTIVE", paymentStatus: "PAID" });
