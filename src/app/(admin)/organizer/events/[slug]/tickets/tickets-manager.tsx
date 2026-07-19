@@ -6,7 +6,7 @@
  */
 
 import { useState } from 'react';
-import { TicketType, Registration, DiscountCode, Event } from '@prisma/client';
+import { TicketType, Registration, DiscountCode, Event, TicketInvoice, TicketOrder } from '@prisma/client';
 import { Plus, Edit2, Trash2, Search } from 'lucide-react';
 import {
   createTicketType,
@@ -14,7 +14,8 @@ import {
   deleteTicketType,
   createDiscountCode,
   deleteDiscountCode,
-  listRegistrations,
+  markInvoicePaid,
+  sendInvoiceWithStripe,
 } from './actions';
 
 interface TicketsManagerClientProps {
@@ -27,6 +28,11 @@ interface TicketsManagerClientProps {
     discountCode: DiscountCode | null;
   })[];
   discountCodes: DiscountCode[];
+  invoiceOrders: Array<TicketOrder & {
+    invoice: TicketInvoice | null;
+    registrations: Array<{ id: string }>;
+  }>;
+  stripeConfigured: boolean;
 }
 
 interface TicketFormData {
@@ -53,10 +59,13 @@ export default function TicketsManagerClient({
   ticketTypes: initialTicketTypes,
   registrations: initialRegistrations,
   discountCodes: initialDiscountCodes,
+  invoiceOrders: initialInvoiceOrders,
+  stripeConfigured,
 }: TicketsManagerClientProps) {
   const [ticketTypes, setTicketTypes] = useState(initialTicketTypes);
-  const [registrations, setRegistrations] = useState(initialRegistrations);
+  const [registrations] = useState(initialRegistrations);
   const [discountCodes, setDiscountCodes] = useState(initialDiscountCodes);
+  const [invoiceOrders, setInvoiceOrders] = useState(initialInvoiceOrders);
   const [showTicketForm, setShowTicketForm] = useState(false);
   const [showDiscountForm, setShowDiscountForm] = useState(false);
   const [editingTicket, setEditingTicket] = useState<TicketType | null>(null);
@@ -188,7 +197,7 @@ export default function TicketsManagerClient({
           setShowTicketForm(false);
         }
       }
-    } catch (err) {
+    } catch {
       setError('Failed to save ticket type');
     } finally {
       setIsLoading(false);
@@ -208,7 +217,7 @@ export default function TicketsManagerClient({
       } else {
         setTicketTypes(ticketTypes.filter((t) => t.id !== ticketId));
       }
-    } catch (err) {
+    } catch {
       setError('Failed to delete ticket type');
     } finally {
       setIsLoading(false);
@@ -260,7 +269,7 @@ export default function TicketsManagerClient({
         });
         setShowDiscountForm(false);
       }
-    } catch (err) {
+    } catch {
       setError('Failed to create discount code');
     } finally {
       setIsLoading(false);
@@ -280,11 +289,45 @@ export default function TicketsManagerClient({
       } else {
         setDiscountCodes(discountCodes.filter((d) => d.id !== discountId));
       }
-    } catch (err) {
+    } catch {
       setError('Failed to delete discount code');
     } finally {
       setIsLoading(false);
     }
+  };
+
+  const handleMarkInvoicePaid = async (invoiceId: string) => {
+    setIsLoading(true);
+    setError(null);
+    const result = await markInvoicePaid(invoiceId, event.id);
+    if (result.error) {
+      setError(result.error);
+    } else {
+      const paidAt = new Date();
+      setInvoiceOrders((orders) => orders.map((order) =>
+        order.invoice?.id === invoiceId
+          ? { ...order, paymentStatus: 'PAID', paidAt, invoice: { ...order.invoice, status: 'PAID', paidAt } }
+          : order
+      ));
+    }
+    setIsLoading(false);
+  };
+
+  const handleSendStripeInvoice = async (invoiceId: string) => {
+    setIsLoading(true);
+    setError(null);
+    const result = await sendInvoiceWithStripe(invoiceId, event.id);
+    if (result.error) {
+      setError(result.error);
+    } else if (result.data) {
+      setInvoiceOrders((orders) => orders.map((order) =>
+        order.invoice?.id === invoiceId
+          ? { ...order, stripeInvoiceId: result.data!.stripeInvoiceId }
+          : order
+      ));
+      if (result.data.hostedInvoiceUrl) window.open(result.data.hostedInvoiceUrl, '_blank', 'noopener,noreferrer');
+    }
+    setIsLoading(false);
   };
 
   const filteredRegistrations = registrations.filter((reg) => {
@@ -703,6 +746,46 @@ export default function TicketsManagerClient({
               </tbody>
             </table>
           </div>
+        </section>
+
+        {/* Corporate invoices */}
+        <section className="mb-12">
+          <h2 className="mb-4 text-2xl font-bold">Corporate Invoices</h2>
+          <div className="overflow-x-auto">
+            <table className="w-full">
+              <thead><tr className="border-b border-gray-700">
+                <th className="px-4 py-3 text-left">Invoice</th>
+                <th className="px-4 py-3 text-left">Company</th>
+                <th className="px-4 py-3 text-left">Amount</th>
+                <th className="px-4 py-3 text-left">Due</th>
+                <th className="px-4 py-3 text-left">Status</th>
+                <th className="px-4 py-3 text-left">Actions</th>
+              </tr></thead>
+              <tbody>
+                {invoiceOrders.map((order) => order.invoice && (
+                  <tr key={order.id} className="border-b border-gray-700">
+                    <td className="px-4 py-3 font-mono text-sm">{order.invoice.number}</td>
+                    <td className="px-4 py-3">{order.billingCompany}</td>
+                    <td className="px-4 py-3">${(order.amountCents / 100).toFixed(2)}</td>
+                    <td className="px-4 py-3">{new Date(order.dueAt).toLocaleDateString()}</td>
+                    <td className="px-4 py-3">{order.invoice.status}</td>
+                    <td className="px-4 py-3">
+                      <div className="flex gap-3">
+                        <a className="text-blue-400 hover:text-blue-300" target="_blank" rel="noreferrer" href={`/api/invoices/${order.invoice.accessToken}/pdf`}>PDF</a>
+                        {order.invoice.status === 'OUTSTANDING' && (
+                          <button disabled={isLoading} onClick={() => handleMarkInvoicePaid(order.invoice!.id)} className="text-green-400 hover:text-green-300 disabled:text-gray-500">Mark paid</button>
+                        )}
+                        {stripeConfigured && order.invoice.status === 'OUTSTANDING' && !order.stripeInvoiceId && (
+                          <button disabled={isLoading} onClick={() => handleSendStripeInvoice(order.invoice!.id)} className="text-purple-400 hover:text-purple-300 disabled:text-gray-500">Send via Stripe</button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {invoiceOrders.length === 0 && <p className="text-sm text-gray-400">No invoice requests yet.</p>}
         </section>
 
         {/* Registrations Section */}

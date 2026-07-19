@@ -50,6 +50,11 @@ export default async function TicketsPage({ params }: TicketsPageProps) {
         },
         orderBy: { createdAt: 'desc' },
       },
+      ticketOrders: {
+        where: { paymentMethod: 'INVOICE' },
+        include: { invoice: true, registrations: { select: { id: true } } },
+        orderBy: { createdAt: 'desc' },
+      },
     },
   });
 
@@ -73,6 +78,8 @@ export default async function TicketsPage({ params }: TicketsPageProps) {
       ticketTypes={ticketTypes}
       registrations={event.registrations}
       discountCodes={event.discountCodes}
+      invoiceOrders={event.ticketOrders}
+      stripeConfigured={Boolean(process.env.STRIPE_SECRET_KEY)}
     />
   );
 }

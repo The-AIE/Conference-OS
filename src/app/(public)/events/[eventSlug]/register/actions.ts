@@ -9,10 +9,12 @@ import { prisma } from '@/lib/db';
 import { getCurrentUser } from '@/lib/auth';
 import { snapshotRegistrationIdentity } from '@/lib/person-avatar';
 import { parseRegistrationSmsPreferences } from '@/lib/registration-contact';
-import { DiscountCode, Registration } from '@prisma/client';
+import { DiscountCode, Prisma, Registration } from '@prisma/client';
 import {
+  createRegistrationInInventoryTransaction,
   createRegistrationWithInventory,
   occupyingInventoryWhere,
+  runInventoryTransaction,
   TicketInventoryError,
 } from './inventory';
 import { nanoid } from 'nanoid';
@@ -31,6 +33,31 @@ interface CreateRegistrationInput {
   email: string;
   phone?: string;
   smsConsent?: boolean;
+}
+
+interface RequestInvoiceInput extends CreateRegistrationInput {
+  requestKey: string;
+  billingCompany: string;
+  billingContactName: string;
+  billingEmail: string;
+  billingAddress: string;
+  purchaseOrderNumber?: string;
+  taxId?: string;
+}
+
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function discountedPrice(
+  price: number,
+  discount: Pick<DiscountCode, 'discountPercent' | 'discountAmount'> | null
+) {
+  if (discount?.discountPercent) {
+    return Math.floor(price - (price * discount.discountPercent) / 100);
+  }
+  if (discount?.discountAmount) {
+    return Math.max(0, price - discount.discountAmount);
+  }
+  return price;
 }
 
 export async function validateDiscountCode(
@@ -82,7 +109,7 @@ export async function createRegistration(
     const firstName = input.firstName?.trim();
     const lastName = input.lastName?.trim();
     const email = input.email?.trim().toLowerCase();
-    if (!firstName || !lastName || !email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    if (!firstName || !lastName || !email || !EMAIL.test(email)) {
       return { error: 'Enter a valid name and email address' };
     }
 
@@ -140,14 +167,7 @@ export async function createRegistration(
     }
 
     // Compute final price (after discount) to decide payment flow
-    let finalPrice = ticketType.price;
-    if (discountCode?.discountPercent) {
-      finalPrice = Math.floor(
-        finalPrice - (finalPrice * discountCode.discountPercent) / 100
-      );
-    } else if (discountCode?.discountAmount) {
-      finalPrice = Math.max(0, finalPrice - discountCode.discountAmount);
-    }
+    const finalPrice = discountedPrice(ticketType.price, discountCode);
 
     // Free tickets are confirmed immediately; paid tickets stay PENDING
     // until the Stripe webhook confirms payment.
@@ -183,5 +203,151 @@ export async function createRegistration(
   } catch (error) {
     console.error('Error creating registration:', error);
     return { error: 'Failed to create registration' };
+  }
+}
+
+export async function requestInvoiceRegistration(
+  input: RequestInvoiceInput
+): Promise<{ data?: { registrationId: string; invoiceToken: string }; error?: string }> {
+  try {
+    const firstName = input.firstName?.trim();
+    const lastName = input.lastName?.trim();
+    const email = input.email?.trim().toLowerCase();
+    const billingCompany = input.billingCompany?.trim();
+    const billingContactName = input.billingContactName?.trim();
+    const billingEmail = input.billingEmail?.trim().toLowerCase();
+    const billingAddress = input.billingAddress?.trim();
+    if (
+      !firstName || !lastName || !email || !EMAIL.test(email) ||
+      !billingCompany || !billingContactName || !billingEmail ||
+      !EMAIL.test(billingEmail) || !billingAddress ||
+      !/^[a-zA-Z0-9-]{16,80}$/.test(input.requestKey)
+    ) {
+      return { error: 'Complete all required attendee and billing fields' };
+    }
+
+    const smsPreferences = parseRegistrationSmsPreferences(input.phone, input.smsConsent);
+    if (!smsPreferences.ok) return { error: smsPreferences.error };
+
+    const [ticketType, discountCode] = await Promise.all([
+      prisma.ticketType.findFirst({
+        where: { id: input.ticketTypeId, eventId: input.eventId },
+        select: { price: true },
+      }),
+      input.discountCodeId
+        ? prisma.discountCode.findFirst({
+            where: { id: input.discountCodeId, eventId: input.eventId },
+            include: {
+              _count: {
+                select: {
+                  registrations: { where: occupyingInventoryWhere({}, new Date()) },
+                },
+              },
+            },
+          })
+        : Promise.resolve(null),
+    ]);
+    if (!ticketType) return { error: 'Ticket type not found' };
+    if (input.discountCodeId && !discountCode) return { error: 'Discount code not found' };
+    if (discountCode?.expiresAt && discountCode.expiresAt < new Date()) {
+      return { error: 'This discount code has expired' };
+    }
+    if (discountCode?.maxUses && discountCode._count.registrations >= discountCode.maxUses) {
+      return { error: 'This discount code has reached its usage limit' };
+    }
+
+    const amountCents = discountedPrice(ticketType.price, discountCode);
+    if (amountCents <= 0) {
+      return { error: 'Free registrations do not require an invoice' };
+    }
+
+    const now = new Date();
+    const dueAt = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
+    const currentUser = await getCurrentUser().catch(() => null);
+    const identity = snapshotRegistrationIdentity(currentUser, `anon_${nanoid()}`);
+    const invoiceNumber = `INV-${now.toISOString().slice(0, 10).replaceAll('-', '')}-${nanoid(8).toUpperCase()}`;
+
+    const existingOrder = await prisma.ticketOrder.findUnique({
+      where: { requestKey: input.requestKey },
+      include: { invoice: { select: { accessToken: true } }, registrations: { select: { id: true } } },
+    });
+    if (existingOrder?.invoice && existingOrder.eventId === input.eventId) {
+      return {
+        data: {
+          registrationId: existingOrder.registrations[0]?.id ?? '',
+          invoiceToken: existingOrder.invoice.accessToken,
+        },
+      };
+    }
+
+    const create = () => runInventoryTransaction(async (tx) => {
+      const order = await tx.ticketOrder.create({
+        data: {
+          requestKey: input.requestKey,
+          eventId: input.eventId,
+          purchaserFirstName: firstName,
+          purchaserLastName: lastName,
+          purchaserEmail: email,
+          billingCompany,
+          billingContactName,
+          billingEmail,
+          billingAddress,
+          purchaseOrderNumber: input.purchaseOrderNumber?.trim() || null,
+          taxId: input.taxId?.trim() || null,
+          amountCents,
+          dueAt,
+          invoice: {
+            create: { number: invoiceNumber, amountCents, dueAt },
+          },
+        },
+        include: { invoice: { select: { accessToken: true } } },
+      });
+      const registration = await createRegistrationInInventoryTransaction(tx, {
+        requireTicketSalesOpen: true,
+        now,
+        data: {
+          eventId: input.eventId,
+          ticketTypeId: input.ticketTypeId,
+          ticketOrderId: order.id,
+          discountCodeId: input.discountCodeId,
+          firstName,
+          lastName,
+          email,
+          ...smsPreferences.value,
+          ...identity,
+          status: 'PENDING',
+          inventoryExpiresAt: dueAt,
+        },
+      });
+      return { registrationId: registration.id, invoiceToken: order.invoice!.accessToken };
+    });
+
+    let result: { registrationId: string; invoiceToken: string };
+    try {
+      result = await create();
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        const existing = await prisma.ticketOrder.findUnique({
+          where: { requestKey: input.requestKey },
+          include: { invoice: { select: { accessToken: true } }, registrations: { select: { id: true } } },
+        });
+        if (existing?.invoice && existing.eventId === input.eventId) {
+          result = {
+            registrationId: existing.registrations[0]?.id ?? '',
+            invoiceToken: existing.invoice.accessToken,
+          };
+        } else {
+          throw error;
+        }
+      } else {
+        throw error;
+      }
+    }
+
+    return { data: result };
+  } catch (error) {
+    if (error instanceof TicketInventoryError) return { error: error.message };
+    console.error('Error requesting invoice:', error instanceof Error ? error.message : 'unknown');
+    return { error: 'Failed to request invoice' };
   }
 }

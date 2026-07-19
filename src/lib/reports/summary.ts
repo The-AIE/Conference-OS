@@ -50,6 +50,13 @@ export function summarizeReportRows(
           value: usd(sum(rows, "__grossFaceValueCents")),
         },
       ];
+    case "invoices":
+      return [
+        { label: "Matching invoices", value: rows.length },
+        { label: "Paid", value: count(rows, "status", "PAID") },
+        { label: "Outstanding", value: count(rows, "status", "OUTSTANDING") },
+        { label: "Total value", value: usd(sum(rows, "__amountCents")) },
+      ];
     case "sponsors":
       return [
         { label: "Matching sponsors", value: rows.length },
