@@ -253,7 +253,7 @@ model Registration {
   smsConsentSource     String?
   checkInAt            DateTime?
   qrCode               String                @unique @default(cuid())
-  transferTokenHash     String?               @unique
+  transferTokenHash     String?
   transferTokenExpiresAt DateTime?
   transferLinkSentAt    DateTime?
   transferredAt        DateTime?
@@ -277,6 +277,7 @@ model Registration {
   groupSeat            GroupSeat?
 
   @@index([eventId, status])
+  @@index([transferTokenHash])
   @@index([stripeCheckoutSessionId])
   @@index([ticketOrderId])
   @@index([ticketTypeId, status, inventoryExpiresAt])

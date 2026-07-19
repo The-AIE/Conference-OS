@@ -32,7 +32,7 @@ export default async function TransferPage({ params }: TransferPageProps) {
   if (!isTransferTokenShape(token)) notFound();
   const tokenHash = hashTransferToken(token);
 
-  const registration = await prisma.registration.findUnique({
+  const registration = await prisma.registration.findFirst({
     where: { transferTokenHash: tokenHash },
     include: {
       event: {

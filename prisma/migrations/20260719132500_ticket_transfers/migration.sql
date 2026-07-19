@@ -12,4 +12,4 @@ ADD COLUMN "transferredAt" TIMESTAMP(3),
 ADD COLUMN "transferCount" INTEGER DEFAULT 0;
 
 -- CreateIndex
-CREATE UNIQUE INDEX "Registration_transferTokenHash_key" ON "Registration"("transferTokenHash");
+CREATE INDEX "Registration_transferTokenHash_idx" ON "Registration"("transferTokenHash");

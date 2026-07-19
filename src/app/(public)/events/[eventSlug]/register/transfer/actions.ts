@@ -181,7 +181,7 @@ async function performTransfer(input: TransferTicketInput) {
       return await prisma.$transaction(
         async (tx) => {
           const now = new Date();
-          const registration = await tx.registration.findUnique({
+          const registration = await tx.registration.findFirst({
             where: { transferTokenHash: tokenHash },
             include: {
               event: {
