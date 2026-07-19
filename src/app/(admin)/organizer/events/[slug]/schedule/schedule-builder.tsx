@@ -375,6 +375,19 @@ export default function ScheduleBuilder({
     );
   };
 
+  const handleUnassignSessionOnBoard = async (session: SessionWithRelations) => {
+    if (!session.roomId) return;
+    await runScheduleMove(
+      session,
+      {
+        roomId: null,
+        startTime: session.startTime,
+        endTime: session.endTime,
+      },
+      { rememberUndo: true, successMessage: 'Session returned to the unassigned pool' }
+    );
+  };
+
   const handleScheduleAcceptedTalk = async (
     talk: AcceptedTalk,
     placement: Pick<ScheduledRoomPlacement, 'roomId' | 'startTime'>
@@ -508,6 +521,7 @@ export default function ScheduleBuilder({
             onMoveSession={handleMoveSessionOnBoard}
             onScheduleAcceptedTalk={handleScheduleAcceptedTalk}
             onResizeSession={handleResizeSessionOnBoard}
+            onUnassignSession={handleUnassignSessionOnBoard}
           />
         )}
 
