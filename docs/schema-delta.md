@@ -1,5 +1,13 @@
 # Schema Delta — SMS Engagement Suite + Agent-Native Foundations
 
+## Implemented: self-service ticket transfers (#136, 2026-07-19)
+
+`Event` gains an opt-in transfer gate and organizer-set cutoff. `Registration`
+stores only a SHA-256 bearer-token hash and expiry, a send-cooldown timestamp,
+and transfer history counters. A successful transfer rotates the QR credential
+and consumes the old link. All fields are additive and safely default transfers
+to disabled for existing events.
+
 ## Implemented: group registration and seat claims (#135, 2026-07-19)
 
 `GroupOrder` records an idempotent card or invoice purchase, bearer dashboard

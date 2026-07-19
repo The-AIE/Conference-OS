@@ -136,9 +136,19 @@ export async function updateEventTicketConfig(
   data: {
     totalCapacity: number | null;
     ticketSaleOpen: boolean;
+    ticketTransfersEnabled: boolean;
+    ticketTransferCutoffAt: Date | null;
   }
 ) {
   await requireAdmin();
+
+  if (
+    data.ticketTransfersEnabled &&
+    (!data.ticketTransferCutoffAt ||
+      Number.isNaN(data.ticketTransferCutoffAt.getTime()))
+  ) {
+    throw new Error('Set a valid ticket transfer cutoff before enabling transfers');
+  }
 
   const updated = await prisma.event.update({
     where: { id: eventId },
