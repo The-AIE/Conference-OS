@@ -78,6 +78,47 @@ test('2026 archive renders sessions', async ({ page }) => {
   ).toBeVisible();
 });
 
+test('schedule binds session detail on desktop and routes mobile with breadcrumbs', async ({
+  page,
+}) => {
+  await page.goto('/events/all-things-ai-2027/schedule');
+
+  const card = page.locator('[data-session-id]').first();
+  await expect(card).toBeVisible();
+  const sessionId = await card.getAttribute('data-session-id');
+  expect(sessionId).toBeTruthy();
+  const title = (await card.getByTestId('session-summary-title').first().textContent())?.trim();
+  expect(title).toBeTruthy();
+
+  const crossEventResponse = await page.request.get(
+    `/events/not-this-event/schedule/${sessionId}`
+  );
+  expect(crossEventResponse.status()).toBe(404);
+
+  const viewportWidth = page.viewportSize()?.width ?? 1280;
+  if (viewportWidth >= 768) {
+    await card.getByRole('button', { name: `View session details for ${title}` }).click();
+    const detail = card.getByTestId('session-detail');
+    await expect(detail.getByRole('heading', { name: title, exact: true })).toBeVisible();
+    await expect(
+      card.getByRole('button', { name: `Back to summary for ${title}` })
+    ).toBeVisible();
+    return;
+  }
+
+  await card.getByRole('link', { name: `View session details for ${title}` }).click();
+  await expect(page).toHaveURL(/\/events\/all-things-ai-2027\/schedule\/[^/?#]+$/);
+  await expect(page.getByRole('heading', { level: 1, name: title, exact: true })).toBeVisible();
+
+  const breadcrumb = page.getByRole('navigation', { name: 'Breadcrumb' });
+  await expect(breadcrumb.getByRole('link', { name: 'Schedule', exact: true })).toHaveAttribute(
+    'href',
+    '/events/all-things-ai-2027/schedule'
+  );
+  await expect(breadcrumb.locator('a[href*="#day-"]')).toBeVisible();
+  await expect(breadcrumb.locator('[aria-current="page"]')).toHaveText(title!);
+});
+
 test('CFP supports a cold direct load and hydrates the proposal form', async ({ page }) => {
   const pageErrors: Error[] = [];
   page.on('pageerror', (error) => pageErrors.push(error));

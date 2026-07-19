@@ -34,7 +34,7 @@ const PUBLIC_ROUTE_PATTERNS = [
   "/events",
   "/events/:eventSlug",
   "/events/:eventSlug/tickets",
-  "/events/:eventSlug/schedule",
+  "/events/:eventSlug/schedule(.*)",
   "/events/:eventSlug/sessions",
   "/events/:eventSlug/speakers",
   "/events/:eventSlug/speakers/directory",
