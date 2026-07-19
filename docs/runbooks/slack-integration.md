@@ -41,8 +41,13 @@ the new URL. Revoke a leaked URL in Slack, then replace it in ConferenceOS.
 Slack delivery is a best-effort side effect after the primary database change
 commits. A timeout or provider rejection never rolls back a registration, CFP
 submission, or broadcast. Provider failures are eligible for an atomic retry
-when the same idempotent producer is delivered again; successful and in-flight
-deliveries cannot be reclaimed.
+when the same idempotent producer is delivered again. A Stripe replay retries
+only an existing failed delivery; it never creates a historical notification
+that was absent because Slack was disabled at the original confirmation.
+Successful and in-flight deliveries cannot be reclaimed. If execution stops
+after Slack accepts a post but before ConferenceOS marks it sent, the ledger
+remains `PENDING` and blocks automatic retries. This deliberately favors
+at-most-once, best-effort delivery over risking a duplicate Slack post.
 
 ## Local test
 

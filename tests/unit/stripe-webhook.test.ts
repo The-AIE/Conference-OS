@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   groupOrderFindUnique: vi.fn(),
   groupOrderUpdate: vi.fn(),
   notifySlackRegistrationConfirmed: vi.fn(),
+  retryFailedSlackRegistrationConfirmation: vi.fn(),
 }));
 
 vi.mock('@/lib/db', () => ({
@@ -35,6 +36,8 @@ vi.mock('@/lib/stripe', () => ({
 
 vi.mock('@/lib/integrations/slack-notifications', () => ({
   notifySlackRegistrationConfirmed: mocks.notifySlackRegistrationConfirmed,
+  retryFailedSlackRegistrationConfirmation:
+    mocks.retryFailedSlackRegistrationConfirmation,
 }));
 
 import { POST } from '@/app/api/webhooks/stripe/route';
@@ -199,6 +202,15 @@ describe('Stripe inventory webhook', () => {
       eventId: 'event-1',
       sourceKey: 'registration:registration-1',
     });
+    expect(
+      mocks.retryFailedSlackRegistrationConfirmation
+    ).toHaveBeenCalledTimes(1);
+    expect(
+      mocks.retryFailedSlackRegistrationConfirmation
+    ).toHaveBeenCalledWith({
+      eventId: 'event-1',
+      sourceKey: 'registration:registration-1',
+    });
   });
 
   it('backfills the paid amount on an exact confirmed-session replay', async () => {
@@ -224,6 +236,12 @@ describe('Stripe inventory webhook', () => {
       data: { paidAmountCents: 12000 },
     });
     expect(mocks.notifySlackRegistrationConfirmed).not.toHaveBeenCalled();
+    expect(
+      mocks.retryFailedSlackRegistrationConfirmation
+    ).toHaveBeenCalledWith({
+      eventId: 'event-1',
+      sourceKey: 'registration:registration-1',
+    });
   });
 
   it('notifies once when a group order becomes paid and not on replay', async () => {
@@ -254,6 +272,16 @@ describe('Stripe inventory webhook', () => {
     expect(mocks.groupOrderUpdate).toHaveBeenCalledTimes(1);
     expect(mocks.notifySlackRegistrationConfirmed).toHaveBeenCalledTimes(1);
     expect(mocks.notifySlackRegistrationConfirmed).toHaveBeenCalledWith({
+      eventId: 'event-1',
+      sourceKey: 'group-order:group-order-1',
+      registrationCount: 2,
+    });
+    expect(
+      mocks.retryFailedSlackRegistrationConfirmation
+    ).toHaveBeenCalledTimes(1);
+    expect(
+      mocks.retryFailedSlackRegistrationConfirmation
+    ).toHaveBeenCalledWith({
       eventId: 'event-1',
       sourceKey: 'group-order:group-order-1',
       registrationCount: 2,

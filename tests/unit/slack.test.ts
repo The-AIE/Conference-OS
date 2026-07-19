@@ -15,6 +15,7 @@ import {
   claimSlackDelivery,
   crossedTicketMilestones,
   reachedTicketMilestones,
+  retryFailedSlackRegistrationConfirmation,
 } from '@/lib/integrations/slack-notifications';
 
 const WEBHOOK =
@@ -201,6 +202,37 @@ describe('Slack delivery idempotency', () => {
       retry: true,
     });
     expect(rows.get('event-1:announcement:broadcast-1')?.attempts).toBe(2);
+  });
+
+  it('retries only a recorded failed registration delivery', async () => {
+    const notify = vi.fn().mockResolvedValue(undefined);
+    const findStatus = vi
+      .fn()
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce('SENT')
+      .mockResolvedValueOnce('FAILED');
+    const dependencies = { findStatus, notify };
+    const input = {
+      eventId: 'event-1',
+      sourceKey: 'registration:registration-1',
+    };
+
+    await expect(
+      retryFailedSlackRegistrationConfirmation(input, dependencies)
+    ).resolves.toBe(false);
+    await expect(
+      retryFailedSlackRegistrationConfirmation(input, dependencies)
+    ).resolves.toBe(false);
+    await expect(
+      retryFailedSlackRegistrationConfirmation(input, dependencies)
+    ).resolves.toBe(true);
+
+    expect(findStatus).toHaveBeenCalledWith({
+      eventId: 'event-1',
+      idempotencyKey: 'new-registration:registration:registration-1',
+    });
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(notify).toHaveBeenCalledWith(input);
   });
 });
 

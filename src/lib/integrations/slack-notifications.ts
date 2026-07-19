@@ -371,3 +371,61 @@ export async function notifySlackRegistrationConfirmed(input: {
     // Best-effort side effect after the registration transaction commits.
   }
 }
+
+interface FailedRegistrationRetryDependencies {
+  findStatus(input: {
+    eventId: string;
+    idempotencyKey: string;
+  }): Promise<'FAILED' | 'PENDING' | 'SENT' | 'SKIPPED' | null>;
+  notify(input: {
+    eventId: string;
+    sourceKey: string;
+    registrationCount?: number;
+  }): Promise<void>;
+}
+
+/**
+ * An exact producer replay may retry a delivery that ConferenceOS already
+ * attempted and recorded as FAILED. An absent row means the original domain
+ * event happened while Slack was disabled, so replaying it later must not
+ * manufacture a historical notification.
+ */
+export async function retryFailedSlackRegistrationConfirmation(
+  input: {
+    eventId: string;
+    sourceKey: string;
+    registrationCount?: number;
+  },
+  dependencies?: FailedRegistrationRetryDependencies
+): Promise<boolean> {
+  try {
+    const idempotencyKey = `new-registration:${input.sourceKey}`;
+    const status = dependencies
+      ? await dependencies.findStatus({
+          eventId: input.eventId,
+          idempotencyKey,
+        })
+      : (
+          await prisma.slackDelivery.findUnique({
+            where: {
+              eventId_idempotencyKey: {
+                eventId: input.eventId,
+                idempotencyKey,
+              },
+            },
+            select: { status: true },
+          })
+        )?.status ?? null;
+    if (status !== 'FAILED') return false;
+
+    if (dependencies) {
+      await dependencies.notify(input);
+    } else {
+      await notifySlackRegistrationConfirmed(input);
+    }
+    return true;
+  } catch {
+    // Best-effort side effect after the payment transaction committed.
+    return false;
+  }
+}

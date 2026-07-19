@@ -12,7 +12,10 @@ import {
   occupyingInventoryWhere,
   runInventoryTransaction,
 } from '@/app/(public)/events/[eventSlug]/register/inventory';
-import { notifySlackRegistrationConfirmed } from '@/lib/integrations/slack-notifications';
+import {
+  notifySlackRegistrationConfirmed,
+  retryFailedSlackRegistrationConfirmation,
+} from '@/lib/integrations/slack-notifications';
 
 function paymentIntentId(session: Stripe.Checkout.Session): string | null {
   if (typeof session.payment_intent === 'string') return session.payment_intent;
@@ -235,6 +238,12 @@ export async function POST(request: NextRequest) {
             sourceKey: `group-order:${confirmation.order.id}`,
             registrationCount: confirmation.order.quantity,
           });
+        } else {
+          await retryFailedSlackRegistrationConfirmation({
+            eventId: confirmation.order.eventId,
+            sourceKey: `group-order:${confirmation.order.id}`,
+            registrationCount: confirmation.order.quantity,
+          });
         }
         return NextResponse.json({ received: true });
       }
@@ -264,6 +273,11 @@ export async function POST(request: NextRequest) {
         console.log(`Registration ${confirmation.registration.id} confirmed with payment`);
         if (confirmation.newlyConfirmed) {
           await notifySlackRegistrationConfirmed({
+            eventId: confirmation.registration.eventId,
+            sourceKey: `registration:${confirmation.registration.id}`,
+          });
+        } else {
+          await retryFailedSlackRegistrationConfirmation({
             eventId: confirmation.registration.eventId,
             sourceKey: `registration:${confirmation.registration.id}`,
           });
