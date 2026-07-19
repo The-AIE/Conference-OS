@@ -45,6 +45,7 @@ const PUBLIC_ROUTE_PATTERNS = [
   "/events/:eventSlug/watch(.*)",
   "/events/:eventSlug/register",
   "/events/:eventSlug/register/group(.*)",
+  "/events/:eventSlug/confirmation",
   "/events/:eventSlug/sponsors(.*)",
 ];
 

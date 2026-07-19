@@ -77,6 +77,7 @@ describe('fail-closed authentication (BACKLOG B-1)', () => {
     for (const path of [
       '/events/test-event/register/group',
       '/events/test-event/register/group/claim/token-123',
+      '/events/test-event/confirmation?registrationId=registration-123',
     ]) {
       const groupRegistrationRes = await middleware(
         new NextRequest(new URL(`http://localhost${path}`))
