@@ -3,7 +3,7 @@
     "collect": {
       "url": ["http://localhost:3000/", "http://localhost:3000/events/all-things-ai-2026"],
       "numberOfRuns": 5,
-      "settings": { "formFactor": "mobile", "screenEmulation": { "mobile": true, "width": 412, "height": 823, "deviceScaleFactor": 2.625 } }
+      "settings": { "chromeFlags": "--no-sandbox", "formFactor": "mobile", "screenEmulation": { "mobile": true, "width": 412, "height": 823, "deviceScaleFactor": 2.625 } }
     },
     "assert": {
       "assertions": {

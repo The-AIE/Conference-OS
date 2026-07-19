@@ -21,10 +21,12 @@ The workflow owns the production server lifecycle; `lighthouserc.json` must not
 start a second server on the same port. Before collection, CI requests both
 audited routes once to populate the Next.js ISR cache, pins Lighthouse to the
 Chromium revision installed by Playwright, and validates the checked-in config
-with `lhci healthcheck`. Each route is collected five times. Assertions retain
-LHCI's existing optimistic aggregation so one slow shared-runner sample cannot
-fail an otherwise compliant build; the performance floor remains 0.85 and the
-LCP warning budget remains 2.5 seconds.
+with `lhci healthcheck`. The pinned Linux browser uses `--no-sandbox` because
+GitHub's Ubuntu AppArmor policy disables the required user namespace; no other
+Chrome or Lighthouse throttling setting is changed. Each route is collected
+five times. Assertions retain LHCI's existing optimistic aggregation so one
+slow shared-runner sample cannot fail an otherwise compliant build; the
+performance floor remains 0.85 and the LCP warning budget remains 2.5 seconds.
 
 The five-run collection is the retry boundary. A rerun is legitimate only for
 a documented GitHub-hosted runner or network incident, such as a cancelled job,
