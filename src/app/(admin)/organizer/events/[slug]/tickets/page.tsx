@@ -55,6 +55,9 @@ export default async function TicketsPage({ params }: TicketsPageProps) {
         include: { invoice: true, registrations: { select: { id: true } } },
         orderBy: { createdAt: 'desc' },
       },
+      registrationQuestions: {
+        orderBy: [{ displayOrder: 'asc' }, { createdAt: 'asc' }],
+      },
     },
   });
 
@@ -80,6 +83,7 @@ export default async function TicketsPage({ params }: TicketsPageProps) {
       discountCodes={event.discountCodes}
       invoiceOrders={event.ticketOrders}
       stripeConfigured={Boolean(process.env.STRIPE_SECRET_KEY)}
+      registrationQuestions={event.registrationQuestions}
     />
   );
 }

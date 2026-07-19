@@ -12,12 +12,15 @@ import { parseRegistrationSmsPreferences } from '@/lib/registration-contact';
 import { DiscountCode, Prisma, Registration } from '@prisma/client';
 import {
   createRegistrationInInventoryTransaction,
-  createRegistrationWithInventory,
   occupyingInventoryWhere,
   runInventoryTransaction,
   TicketInventoryError,
 } from './inventory';
 import { nanoid } from 'nanoid';
+import {
+  validateRegistrationAnswers,
+  type RegistrationAnswerInput,
+} from '@/lib/registration-questions';
 
 interface ValidateDiscountCodeInput {
   eventId: string;
@@ -33,6 +36,7 @@ interface CreateRegistrationInput {
   email: string;
   phone?: string;
   smsConsent?: boolean;
+  answers?: RegistrationAnswerInput;
 }
 
 interface RequestInvoiceInput extends CreateRegistrationInput {
@@ -46,6 +50,47 @@ interface RequestInvoiceInput extends CreateRegistrationInput {
 }
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+async function createRegistrationAndAnswers(
+  input: Parameters<typeof createRegistrationInInventoryTransaction>[1],
+  answers: RegistrationAnswerInput
+) {
+  return runInventoryTransaction(async (tx) => {
+    const questions = await tx.registrationQuestion.findMany({
+      where: { eventId: input.data.eventId, active: true },
+      orderBy: [{ displayOrder: 'asc' }, { createdAt: 'asc' }],
+      select: {
+        id: true,
+        label: true,
+        helpText: true,
+        type: true,
+        options: true,
+        required: true,
+        displayOrder: true,
+        ticketTypeIds: true,
+        conditionalQuestionId: true,
+        conditionalEquals: true,
+      },
+    });
+    const validation = validateRegistrationAnswers(
+      questions,
+      input.data.ticketTypeId,
+      answers
+    );
+    if (!validation.ok) throw new Error(`REGISTRATION_ANSWERS:${validation.error}`);
+    const registration = await createRegistrationInInventoryTransaction(tx, input);
+    if (validation.values.length > 0) {
+      await tx.registrationAnswer.createMany({
+        data: validation.values.map((answer) => ({
+          registrationId: registration.id,
+          questionId: answer.questionId,
+          value: answer.value,
+        })),
+      });
+    }
+    return registration;
+  });
+}
 
 function discountedPrice(
   price: number,
@@ -178,7 +223,7 @@ export async function createRegistration(
     );
     let registration: Registration;
     try {
-      registration = await createRegistrationWithInventory({
+      registration = await createRegistrationAndAnswers({
         requireTicketSalesOpen: true,
         data: {
           eventId: input.eventId,
@@ -191,7 +236,7 @@ export async function createRegistration(
           ...identity,
           status: finalPrice === 0 ? 'CONFIRMED' : 'PENDING',
         },
-      });
+      }, input.answers ?? {});
     } catch (error) {
       if (error instanceof TicketInventoryError) {
         return { error: error.message };
@@ -201,6 +246,9 @@ export async function createRegistration(
 
     return { data: registration };
   } catch (error) {
+    if (error instanceof Error && error.message.startsWith('REGISTRATION_ANSWERS:')) {
+      return { error: error.message.slice('REGISTRATION_ANSWERS:'.length) };
+    }
     console.error('Error creating registration:', error);
     return { error: 'Failed to create registration' };
   }
@@ -302,6 +350,20 @@ export async function requestInvoiceRegistration(
         },
         include: { invoice: { select: { accessToken: true } } },
       });
+      const questions = await tx.registrationQuestion.findMany({
+        where: { eventId: input.eventId, active: true },
+        select: {
+          id: true, label: true, helpText: true, type: true, options: true,
+          required: true, displayOrder: true, ticketTypeIds: true,
+          conditionalQuestionId: true, conditionalEquals: true,
+        },
+      });
+      const validation = validateRegistrationAnswers(
+        questions,
+        input.ticketTypeId,
+        input.answers ?? {}
+      );
+      if (!validation.ok) throw new Error(`REGISTRATION_ANSWERS:${validation.error}`);
       const registration = await createRegistrationInInventoryTransaction(tx, {
         requireTicketSalesOpen: true,
         now,
@@ -319,6 +381,15 @@ export async function requestInvoiceRegistration(
           inventoryExpiresAt: dueAt,
         },
       });
+      if (validation.values.length > 0) {
+        await tx.registrationAnswer.createMany({
+          data: validation.values.map((answer) => ({
+            registrationId: registration.id,
+            questionId: answer.questionId,
+            value: answer.value,
+          })),
+        });
+      }
       return { registrationId: registration.id, invoiceToken: order.invoice!.accessToken };
     });
 
@@ -347,6 +418,9 @@ export async function requestInvoiceRegistration(
     return { data: result };
   } catch (error) {
     if (error instanceof TicketInventoryError) return { error: error.message };
+    if (error instanceof Error && error.message.startsWith('REGISTRATION_ANSWERS:')) {
+      return { error: error.message.slice('REGISTRATION_ANSWERS:'.length) };
+    }
     console.error('Error requesting invoice:', error instanceof Error ? error.message : 'unknown');
     return { error: 'Failed to request invoice' };
   }

@@ -1,5 +1,15 @@
 # Schema Delta — SMS Engagement Suite + Agent-Native Foundations
 
+## Implemented: custom registration questions (#1, 2026-07-19)
+
+`RegistrationQuestion` stores event-scoped question configuration, eight
+question types, ordered display, optional ticket targeting, and nested
+conditional visibility. `RegistrationAnswer` stores the validated JSON answer
+snapshot against a registration with one answer per question. Both models are
+additive; production continues to use the guarded schema push described in
+`docs/DEPLOYMENT.md`, while the matching migration is for CI and future clean
+environments only.
+
 Against `prisma/schema.prisma` @ 2026-07-17 (42 models/enums, no migrations dir). Names follow existing conventions: cuid ids, `createdAt`, event-scoped with `onDelete: Cascade`.
 
 ## A. Fix phantom models referenced by existing (untracked) code

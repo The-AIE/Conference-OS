@@ -6,7 +6,7 @@
  */
 
 import { useState } from 'react';
-import { TicketType, Registration, DiscountCode, Event, TicketInvoice, TicketOrder } from '@prisma/client';
+import { TicketType, Registration, DiscountCode, Event, TicketInvoice, TicketOrder, RegistrationQuestion, type RegistrationQuestionType } from '@prisma/client';
 import { Plus, Edit2, Trash2, Search } from 'lucide-react';
 import {
   createTicketType,
@@ -16,6 +16,8 @@ import {
   deleteDiscountCode,
   markInvoicePaid,
   sendInvoiceWithStripe,
+  saveRegistrationQuestion,
+  archiveRegistrationQuestion,
 } from './actions';
 
 interface TicketsManagerClientProps {
@@ -33,6 +35,7 @@ interface TicketsManagerClientProps {
     registrations: Array<{ id: string }>;
   }>;
   stripeConfigured: boolean;
+  registrationQuestions: RegistrationQuestion[];
 }
 
 interface TicketFormData {
@@ -61,11 +64,20 @@ export default function TicketsManagerClient({
   discountCodes: initialDiscountCodes,
   invoiceOrders: initialInvoiceOrders,
   stripeConfigured,
+  registrationQuestions: initialRegistrationQuestions,
 }: TicketsManagerClientProps) {
   const [ticketTypes, setTicketTypes] = useState(initialTicketTypes);
   const [registrations] = useState(initialRegistrations);
   const [discountCodes, setDiscountCodes] = useState(initialDiscountCodes);
   const [invoiceOrders, setInvoiceOrders] = useState(initialInvoiceOrders);
+  const [registrationQuestions, setRegistrationQuestions] = useState(initialRegistrationQuestions);
+  const [editingQuestion, setEditingQuestion] = useState<RegistrationQuestion | null>(null);
+  const [showQuestionForm, setShowQuestionForm] = useState(false);
+  const [questionForm, setQuestionForm] = useState({
+    label: '', helpText: '', type: 'TEXT' as RegistrationQuestionType,
+    options: '', required: false, active: true, displayOrder: '0',
+    ticketTypeIds: [] as string[], conditionalQuestionId: '', conditionalEquals: '',
+  });
   const [showTicketForm, setShowTicketForm] = useState(false);
   const [showDiscountForm, setShowDiscountForm] = useState(false);
   const [editingTicket, setEditingTicket] = useState<TicketType | null>(null);
@@ -330,6 +342,64 @@ export default function TicketsManagerClient({
     setIsLoading(false);
   };
 
+  const openQuestionForm = (question?: RegistrationQuestion) => {
+    setEditingQuestion(question ?? null);
+    setQuestionForm(question ? {
+      label: question.label,
+      helpText: question.helpText ?? '',
+      type: question.type,
+      options: question.options.join(', '),
+      required: question.required,
+      active: question.active,
+      displayOrder: String(question.displayOrder),
+      ticketTypeIds: question.ticketTypeIds,
+      conditionalQuestionId: question.conditionalQuestionId ?? '',
+      conditionalEquals: question.conditionalEquals ?? '',
+    } : {
+      label: '', helpText: '', type: 'TEXT', options: '', required: false,
+      active: true, displayOrder: String(registrationQuestions.length),
+      ticketTypeIds: [], conditionalQuestionId: '', conditionalEquals: '',
+    });
+    setShowQuestionForm(true);
+  };
+
+  const handleSaveQuestion = async (event_: React.FormEvent) => {
+    event_.preventDefault();
+    setIsLoading(true);
+    setError(null);
+    const result = await saveRegistrationQuestion({
+      id: editingQuestion?.id,
+      eventId: event.id,
+      label: questionForm.label,
+      helpText: questionForm.helpText || undefined,
+      type: questionForm.type,
+      options: questionForm.options.split(',').map((option) => option.trim()).filter(Boolean),
+      required: questionForm.required,
+      active: questionForm.active,
+      displayOrder: Number(questionForm.displayOrder),
+      ticketTypeIds: questionForm.ticketTypeIds,
+      conditionalQuestionId: questionForm.conditionalQuestionId || undefined,
+      conditionalEquals: questionForm.conditionalEquals || undefined,
+    });
+    if (result.error) setError(result.error);
+    else if (result.data) {
+      setRegistrationQuestions((questions) =>
+        [...questions.filter((question) => question.id !== result.data!.id), result.data!]
+          .sort((a, b) => a.displayOrder - b.displayOrder)
+      );
+      setShowQuestionForm(false);
+    }
+    setIsLoading(false);
+  };
+
+  const handleArchiveQuestion = async (id: string) => {
+    const result = await archiveRegistrationQuestion(id, event.id);
+    if (result.error) setError(result.error);
+    else setRegistrationQuestions((questions) => questions.map((question) =>
+      question.id === id ? { ...question, active: false } : question
+    ));
+  };
+
   const filteredRegistrations = registrations.filter((reg) => {
     const matchesSearch =
       reg.email.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -565,6 +635,43 @@ export default function TicketsManagerClient({
               </div>
             ))}
           </div>
+        </section>
+
+        <section className="mb-12">
+          <div className="mb-6 flex items-center justify-between">
+            <div>
+              <h2 className="text-2xl font-bold">Registration Questions</h2>
+              <p className="text-sm text-gray-400">Ask every attendee or target questions to selected ticket types.</p>
+            </div>
+            <button onClick={() => openQuestionForm()} disabled={isLoading} className="flex items-center gap-2 rounded bg-blue-600 px-4 py-2 hover:bg-blue-700"><Plus size={20} /> Add Question</button>
+          </div>
+          {showQuestionForm && (
+            <form onSubmit={handleSaveQuestion} className="mb-6 space-y-4 rounded-lg border border-gray-700 bg-gray-800 p-6">
+              <div className="grid gap-4 md:grid-cols-2">
+                <input aria-label="Question label" required maxLength={200} value={questionForm.label} onChange={(e) => setQuestionForm({ ...questionForm, label: e.target.value })} placeholder="Question label *" className="rounded border border-gray-600 bg-gray-700 px-3 py-2" />
+                <select aria-label="Question type" value={questionForm.type} onChange={(e) => setQuestionForm({ ...questionForm, type: e.target.value as RegistrationQuestionType })} className="rounded border border-gray-600 bg-gray-700 px-3 py-2">
+                  {['TEXT','TEXTAREA','SELECT','MULTISELECT','CHECKBOX','DATE','NUMBER','URL'].map((type) => <option key={type} value={type}>{type.toLowerCase()}</option>)}
+                </select>
+                <input aria-label="Question help text" maxLength={1000} value={questionForm.helpText} onChange={(e) => setQuestionForm({ ...questionForm, helpText: e.target.value })} placeholder="Help text" className="rounded border border-gray-600 bg-gray-700 px-3 py-2" />
+                <input aria-label="Question display order" type="number" min="0" required value={questionForm.displayOrder} onChange={(e) => setQuestionForm({ ...questionForm, displayOrder: e.target.value })} placeholder="Display order" className="rounded border border-gray-600 bg-gray-700 px-3 py-2" />
+              </div>
+              {(questionForm.type === 'SELECT' || questionForm.type === 'MULTISELECT') && <input aria-label="Question options" required value={questionForm.options} onChange={(e) => setQuestionForm({ ...questionForm, options: e.target.value })} placeholder="Options, separated by commas" className="w-full rounded border border-gray-600 bg-gray-700 px-3 py-2" />}
+              <fieldset>
+                <legend className="mb-2 text-sm font-medium">Ticket targeting (none = every ticket)</legend>
+                <div className="flex flex-wrap gap-4">{ticketTypes.map((ticket) => <label key={ticket.id} className="text-sm"><input type="checkbox" checked={questionForm.ticketTypeIds.includes(ticket.id)} onChange={(e) => setQuestionForm({ ...questionForm, ticketTypeIds: e.target.checked ? [...questionForm.ticketTypeIds, ticket.id] : questionForm.ticketTypeIds.filter((id) => id !== ticket.id) })} className="mr-2" />{ticket.name}</label>)}</div>
+              </fieldset>
+              <div className="grid gap-4 md:grid-cols-2">
+                <select aria-label="Conditional question" value={questionForm.conditionalQuestionId} onChange={(e) => setQuestionForm({ ...questionForm, conditionalQuestionId: e.target.value })} className="rounded border border-gray-600 bg-gray-700 px-3 py-2">
+                  <option value="">Always show</option>
+                  {registrationQuestions.filter((question) => question.id !== editingQuestion?.id).map((question) => <option key={question.id} value={question.id}>Show based on: {question.label}</option>)}
+                </select>
+                <input aria-label="Conditional answer" disabled={!questionForm.conditionalQuestionId} required={Boolean(questionForm.conditionalQuestionId)} maxLength={200} value={questionForm.conditionalEquals} onChange={(e) => setQuestionForm({ ...questionForm, conditionalEquals: e.target.value })} placeholder="Show when answer equals..." className="rounded border border-gray-600 bg-gray-700 px-3 py-2 disabled:opacity-50" />
+              </div>
+              <div className="flex gap-5"><label><input type="checkbox" checked={questionForm.required} onChange={(e) => setQuestionForm({ ...questionForm, required: e.target.checked })} className="mr-2" />Required</label><label><input type="checkbox" checked={questionForm.active} onChange={(e) => setQuestionForm({ ...questionForm, active: e.target.checked })} className="mr-2" />Active</label></div>
+              <div className="flex gap-2"><button disabled={isLoading} className="rounded bg-blue-600 px-4 py-2">Save Question</button><button type="button" onClick={() => setShowQuestionForm(false)} className="rounded bg-gray-700 px-4 py-2">Cancel</button></div>
+            </form>
+          )}
+          <div className="space-y-3">{registrationQuestions.map((question) => <div key={question.id} className="flex items-center justify-between rounded border border-gray-700 bg-gray-800 p-4"><div><p className="font-medium">{question.label}</p><p className="text-sm text-gray-400">{question.type.toLowerCase()} · order {question.displayOrder} · {question.required ? 'required' : 'optional'} · {question.active ? 'active' : 'archived'}</p></div><div className="flex gap-3"><button onClick={() => openQuestionForm(question)} className="text-blue-400">Edit</button>{question.active && <button onClick={() => handleArchiveQuestion(question.id)} className="text-red-400">Archive</button>}</div></div>)}</div>
         </section>
 
         {/* Discount Codes Section */}
