@@ -1,0 +1,121 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+export type RegistrationAnswerValue = string | string[];
+export type RegistrationAnswerInput = Record<string, RegistrationAnswerValue>;
+
+export interface PublicRegistrationQuestion {
+  id: string;
+  label: string;
+  helpText: string | null;
+  type: 'TEXT' | 'TEXTAREA' | 'SELECT' | 'MULTISELECT' | 'CHECKBOX' | 'DATE' | 'NUMBER' | 'URL';
+  options: string[];
+  required: boolean;
+  displayOrder: number;
+  ticketTypeIds: string[];
+  conditionalQuestionId: string | null;
+  conditionalEquals: string | null;
+}
+
+export function questionAppliesToTicket(
+  question: PublicRegistrationQuestion,
+  ticketTypeId: string
+) {
+  return question.ticketTypeIds.length === 0 || question.ticketTypeIds.includes(ticketTypeId);
+}
+
+export function isQuestionVisible(
+  question: PublicRegistrationQuestion,
+  answers: RegistrationAnswerInput,
+  questions: PublicRegistrationQuestion[] = [],
+  visited = new Set<string>()
+) {
+  if (!question.conditionalQuestionId) return true;
+  if (visited.has(question.id)) return false;
+  const parent = questions.find((candidate) => candidate.id === question.conditionalQuestionId);
+  if (parent) {
+    const nextVisited = new Set(visited).add(question.id);
+    if (!isQuestionVisible(parent, answers, questions, nextVisited)) return false;
+  }
+  const parentValue = answers[question.conditionalQuestionId];
+  const expected = question.conditionalEquals ?? '';
+  return Array.isArray(parentValue)
+    ? parentValue.includes(expected)
+    : String(parentValue ?? '') === expected;
+}
+
+function hasValue(
+  question: PublicRegistrationQuestion,
+  value: RegistrationAnswerValue | undefined
+) {
+  if (question.type === 'CHECKBOX' && question.required) return value === 'true';
+  return Array.isArray(value)
+    ? value.some((entry) => entry.trim().length > 0)
+    : typeof value === 'string' && value.trim().length > 0;
+}
+
+function isValidValue(
+  question: PublicRegistrationQuestion,
+  value: RegistrationAnswerValue
+) {
+  if (question.type === 'MULTISELECT') {
+    return Array.isArray(value) && value.length <= 50 &&
+      value.every((entry) => question.options.includes(entry));
+  }
+  if (Array.isArray(value)) return false;
+  const normalized = value.trim();
+  if (normalized.length > 4_000) return false;
+  if (question.type === 'SELECT') return question.options.includes(normalized);
+  if (question.type === 'CHECKBOX') return normalized === 'true' || normalized === 'false';
+  if (question.type === 'NUMBER') return normalized !== '' && Number.isFinite(Number(normalized));
+  if (question.type === 'DATE') {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(normalized)) return false;
+    const parsed = new Date(`${normalized}T00:00:00.000Z`);
+    return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === normalized;
+  }
+  if (question.type === 'URL') {
+    try {
+      const parsed = new URL(normalized);
+      return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+    } catch {
+      return false;
+    }
+  }
+  return normalized.length <= 4_000;
+}
+
+export type RegistrationAnswerValidation =
+  | { ok: true; values: Array<{ questionId: string; value: RegistrationAnswerValue }> }
+  | { ok: false; error: string };
+
+export function validateRegistrationAnswers(
+  questions: PublicRegistrationQuestion[],
+  ticketTypeId: string,
+  answers: RegistrationAnswerInput
+): RegistrationAnswerValidation {
+  const applicable = questions.filter((question) =>
+    questionAppliesToTicket(question, ticketTypeId)
+  );
+  const allowedIds = new Set(applicable.map((question) => question.id));
+  if (Object.keys(answers).some((questionId) => !allowedIds.has(questionId))) {
+    return { ok: false, error: 'Registration answers contain an unknown question' };
+  }
+
+  const values: Array<{ questionId: string; value: RegistrationAnswerValue }> = [];
+  for (const question of applicable) {
+    if (!isQuestionVisible(question, answers, applicable)) continue;
+    const value = answers[question.id];
+    if (!hasValue(question, value)) {
+      if (question.required) return { ok: false, error: `Answer “${question.label}”` };
+      continue;
+    }
+    if (!isValidValue(question, value!)) {
+      return { ok: false, error: `Enter a valid answer for “${question.label}”` };
+    }
+    values.push({ questionId: question.id, value: value! });
+  }
+  return { ok: true, values };
+}

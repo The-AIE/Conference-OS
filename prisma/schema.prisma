@@ -136,6 +136,7 @@ model Event {
   cfpSubmissions      CfpSubmission[]
   registrations       Registration[]
   ticketOrders        TicketOrder[]
+  registrationQuestions RegistrationQuestion[]
   discountCodes       DiscountCode[]
   speakerComms        SpeakerComm[]
   supportChats        SupportChat[]
@@ -263,11 +264,61 @@ model Registration {
   createdAt            DateTime              @default(now())
   virtualRegistrations VirtualRegistration[]
   scholarshipApplication ScholarshipApplication?
+  answers              RegistrationAnswer[]
 
   @@index([eventId, status])
   @@index([stripeCheckoutSessionId])
   @@index([ticketOrderId])
   @@index([ticketTypeId, status, inventoryExpiresAt])
+}
+
+model RegistrationQuestion {
+  id                    String                   @id @default(cuid())
+  eventId               String
+  event                 Event                    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  label                 String
+  helpText              String?
+  type                  RegistrationQuestionType
+  options               String[]                 @default([])
+  required              Boolean                  @default(false)
+  active                Boolean                  @default(true)
+  displayOrder          Int                      @default(0)
+  ticketTypeIds         String[]                 @default([])
+  conditionalQuestionId String?
+  conditionalQuestion   RegistrationQuestion?    @relation("RegistrationQuestionCondition", fields: [conditionalQuestionId], references: [id], onDelete: SetNull)
+  dependents            RegistrationQuestion[]   @relation("RegistrationQuestionCondition")
+  conditionalEquals     String?
+  createdAt             DateTime                 @default(now())
+  updatedAt             DateTime                 @updatedAt
+  answers               RegistrationAnswer[]
+
+  @@index([eventId, active, displayOrder])
+  @@index([conditionalQuestionId])
+}
+
+model RegistrationAnswer {
+  id             String               @id @default(cuid())
+  registrationId String
+  registration   Registration         @relation(fields: [registrationId], references: [id], onDelete: Cascade)
+  questionId     String
+  question       RegistrationQuestion @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  value          Json
+  createdAt      DateTime             @default(now())
+  updatedAt      DateTime             @updatedAt
+
+  @@unique([registrationId, questionId])
+  @@index([questionId])
+}
+
+enum RegistrationQuestionType {
+  TEXT
+  TEXTAREA
+  SELECT
+  MULTISELECT
+  CHECKBOX
+  DATE
+  NUMBER
+  URL
 }
 
 model TicketOrder {

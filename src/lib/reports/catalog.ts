@@ -71,6 +71,23 @@ export const REPORT_CATALOG: ReportMeta[] = [
     note: "Gross face value is ticket list price multiplied by confirmed/checked-in registrations. It does not represent Stripe receipts and does not account for discounts, refunds, fees, or tax.",
   },
   {
+    key: "registration-answers",
+    label: "Registration Answers",
+    description: "Custom registration question answers with attendee and ticket context.",
+    category: "Registration",
+    columns: [
+      { key: "firstName", label: "First Name" },
+      { key: "lastName", label: "Last Name" },
+      { key: "email", label: "Email" },
+      { key: "ticketType", label: "Ticket Type" },
+      { key: "question", label: "Question" },
+      { key: "answer", label: "Answer" },
+      { key: "answeredAt", label: "Answered" },
+    ],
+    filters: [],
+    containsPersonalData: true,
+  },
+  {
     key: "invoices",
     label: "Corporate Invoices",
     description: "Outstanding and paid corporate registration invoices.",

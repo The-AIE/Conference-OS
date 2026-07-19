@@ -65,6 +65,22 @@ export default async function RegisterPage({ params }: RegisterPageProps) {
           OR: [{ expiresAt: null }, { expiresAt: { gte: new Date() } }],
         },
       },
+      registrationQuestions: {
+        where: { active: true },
+        orderBy: [{ displayOrder: 'asc' }, { createdAt: 'asc' }],
+        select: {
+          id: true,
+          label: true,
+          helpText: true,
+          type: true,
+          options: true,
+          required: true,
+          displayOrder: true,
+          ticketTypeIds: true,
+          conditionalQuestionId: true,
+          conditionalEquals: true,
+        },
+      },
     },
   });
 
@@ -111,6 +127,7 @@ export default async function RegisterPage({ params }: RegisterPageProps) {
       event={event}
       ticketTypes={availableTicketTypes}
       discountCodes={event.discountCodes}
+      questions={event.registrationQuestions}
       registrationCount={occupied}
       totalCapacity={
         event.totalCapacity ??

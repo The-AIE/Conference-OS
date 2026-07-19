@@ -15,6 +15,12 @@ import {
   createRegistration,
   requestInvoiceRegistration,
 } from './actions';
+import {
+  isQuestionVisible,
+  questionAppliesToTicket,
+  type PublicRegistrationQuestion,
+  type RegistrationAnswerInput,
+} from '@/lib/registration-questions';
 
 interface RegisterClientProps {
   event: Event;
@@ -24,6 +30,7 @@ interface RegisterClientProps {
   discountCodes: DiscountCode[];
   registrationCount: number;
   totalCapacity: number;
+  questions: PublicRegistrationQuestion[];
 }
 
 export default function RegisterClient({
@@ -31,6 +38,7 @@ export default function RegisterClient({
   ticketTypes,
   registrationCount,
   totalCapacity,
+  questions,
 }: RegisterClientProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -54,6 +62,7 @@ export default function RegisterClient({
   const [purchaseOrderNumber, setPurchaseOrderNumber] = useState('');
   const [taxId, setTaxId] = useState('');
   const [invoiceRequestKey] = useState(() => crypto.randomUUID());
+  const [answers, setAnswers] = useState<RegistrationAnswerInput>({});
   const [error, setError] = useState(searchParams.get('error') || '');
   const [loading, setLoading] = useState(false);
   const [validatingCode, setValidatingCode] = useState(false);
@@ -165,6 +174,7 @@ export default function RegisterClient({
       email: email.trim(),
       phone: phone.trim() || undefined,
       smsConsent,
+      answers,
     };
     if (useInvoice) {
       const result = await requestInvoiceRegistration({
@@ -341,7 +351,10 @@ export default function RegisterClient({
                     name="ticket"
                     value={ticket.id}
                     checked={selectedTicketTypeId === ticket.id}
-                    onChange={(e) => setSelectedTicketTypeId(e.target.value)}
+                    onChange={(e) => {
+                      setSelectedTicketTypeId(e.target.value);
+                      setAnswers({});
+                    }}
                     className="mt-1"
                   />
                   <div className="flex-1">
@@ -364,6 +377,51 @@ export default function RegisterClient({
               ))}
             </div>
           </div>
+
+          {/* Registration questions */}
+          {questions.some((question) =>
+            questionAppliesToTicket(question, selectedTicketTypeId)
+          ) && (
+            <div>
+              <h2 className="mb-4 text-lg font-semibold text-gray-900">Registration questions</h2>
+              <div className="space-y-4">
+                {questions
+                  .filter((question) =>
+                    questionAppliesToTicket(question, selectedTicketTypeId) &&
+                    isQuestionVisible(question, answers, questions)
+                  )
+                  .map((question) => {
+                    const value = answers[question.id];
+                    const setValue = (next: string | string[]) =>
+                      setAnswers((current) => ({ ...current, [question.id]: next }));
+                    return (
+                      <div key={question.id}>
+                        <label htmlFor={`question-${question.id}`} className="mb-1 block text-sm font-medium text-gray-700">
+                          {question.label}{question.required ? ' *' : ''}
+                        </label>
+                        {question.helpText && <p className="mb-2 text-sm text-gray-500">{question.helpText}</p>}
+                        {question.type === 'TEXTAREA' ? (
+                          <textarea id={`question-${question.id}`} required={question.required} rows={3} value={typeof value === 'string' ? value : ''} onChange={(event) => setValue(event.target.value)} className="w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900" />
+                        ) : question.type === 'SELECT' ? (
+                          <select id={`question-${question.id}`} required={question.required} value={typeof value === 'string' ? value : ''} onChange={(event) => setValue(event.target.value)} className="w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900">
+                            <option value="">Select an option</option>
+                            {question.options.map((option) => <option key={option} value={option}>{option}</option>)}
+                          </select>
+                        ) : question.type === 'MULTISELECT' ? (
+                          <select id={`question-${question.id}`} multiple required={question.required} value={Array.isArray(value) ? value : []} onChange={(event) => setValue(Array.from(event.target.selectedOptions, (option) => option.value))} className="min-h-28 w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900">
+                            {question.options.map((option) => <option key={option} value={option}>{option}</option>)}
+                          </select>
+                        ) : question.type === 'CHECKBOX' ? (
+                          <input id={`question-${question.id}`} type="checkbox" required={question.required} checked={value === 'true'} onChange={(event) => setValue(String(event.target.checked))} className="h-4 w-4 rounded border-gray-300" />
+                        ) : (
+                          <input id={`question-${question.id}`} type={question.type === 'NUMBER' ? 'number' : question.type === 'DATE' ? 'date' : question.type === 'URL' ? 'url' : 'text'} required={question.required} value={typeof value === 'string' ? value : ''} onChange={(event) => setValue(event.target.value)} className="w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900" />
+                        )}
+                      </div>
+                    );
+                  })}
+              </div>
+            </div>
+          )}
 
           {/* Discount Code */}
           <div>
