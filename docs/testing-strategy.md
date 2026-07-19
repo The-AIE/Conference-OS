@@ -15,6 +15,53 @@ The harness ships in the repo (this doc describes what exists and what agents mu
 | Security | ZAP baseline + auth-matrix suite + IDOR sweep | Phase 9 | pre-ship + monthly | zero high findings |
 | Runtime | `/api/health` + `/organizer/health` (F-42) + bootstrap doctor | prod | continuous | alerting |
 
+## Lighthouse CI stability
+
+The workflow owns the production server lifecycle; `lighthouserc.json` must not
+start a second server on the same port. Before collection, CI requests both
+audited routes once to populate the Next.js ISR cache, pins Lighthouse to the
+Chromium revision installed by Playwright, and validates the checked-in config
+with `lhci healthcheck`. Each route is collected five times. Assertions retain
+LHCI's existing optimistic aggregation so one slow shared-runner sample cannot
+fail an otherwise compliant build; the performance floor remains 0.85 and the
+LCP warning budget remains 2.5 seconds.
+
+The five-run collection is the retry boundary. A rerun is legitimate only for
+a documented GitHub-hosted runner or network incident, such as a cancelled job,
+Chrome crash, or temporary report-upload failure. Do not rerun a completed
+collection merely because a budget failed. A completed failure with all five
+samples below a required budget needs a code or asset investigation, even when
+the pull request did not intentionally touch the audited pages.
+
+### 2026-07-19 calibration evidence
+
+Run `29669175759` measured the unchanged homepage at 0.57, 0.81, and 0.76.
+Its representative report showed an 11 ms server response but 4,322 ms of main
+thread work on a host with a 2,328.5 Lighthouse benchmark index. On the same
+commit locally, the three-run baseline scored 0.85–0.93 with 1,412–1,503 ms of
+main thread work and benchmark indexes of 2,787–2,837.5. The large CPU-work
+spread despite a fast server response identifies shared-runner CPU contention,
+not application startup, as the dominant false-negative source.
+
+The prior config also launched `npm run start` after CI had already started the
+app. The second process failed with `EADDRINUSE`, whose `listen` text matched
+LHCI's default ready pattern; LHCI therefore reported that failed process as a
+started server. Removing that command makes the workflow the single owner of
+server readiness.
+
+Three consecutive five-run collections after the harness change all passed the
+required budgets on both routes:
+
+| Collection | `/` performance range | 2026 event performance range |
+|---|---:|---:|
+| 1 | 0.80–0.89 | 0.91–0.94 |
+| 2 | 0.88–0.89 | 0.92–0.94 |
+| 3 | 0.89–0.99 | 0.91–0.94 |
+
+Collection 1's single 0.80 homepage sample demonstrates why a larger sample is
+needed. The other four samples passed the unchanged 0.85 floor, so LHCI's
+existing optimistic assertion correctly classified the collection as clean.
+
 ## What exists today (2026-07-17)
 
 - `vitest.config.ts`, `playwright.config.ts`, `lighthouserc.json`, `.github/workflows/ci.yml`

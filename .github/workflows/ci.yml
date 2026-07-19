@@ -65,8 +65,18 @@ jobs:
             test-results/
           if-no-files-found: warn
           retention-days: 14
+      - name: Warm Lighthouse routes
+        run: |
+          for route in / /events/all-things-ai-2026; do
+            curl --fail --silent --show-error --max-time 15 --output /dev/null "http://localhost:3000${route}"
+          done
+      - name: Pin Lighthouse browser to Playwright Chromium
+        run: |
+          echo "CHROME_PATH=$(node -e 'process.stdout.write(require("playwright").chromium.executablePath())')" >> "$GITHUB_ENV"
+      - name: Validate Lighthouse configuration
+        run: npx --no-install lhci healthcheck
       - name: Lighthouse CI (Core Web Vitals + a11y + SEO budgets)
-        run: npx --yes @lhci/cli autorun
+        run: npx --no-install lhci autorun
       - name: Server logs
         if: always()
         run: cat /tmp/server.log || true
