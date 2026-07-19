@@ -9,6 +9,10 @@ import { requireAdmin } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { notFound } from 'next/navigation';
 import TicketsManagerClient from './tickets-manager';
+import {
+  cleanupExpiredPendingRegistrations,
+  getTicketInventoryCounts,
+} from '@/app/(public)/events/[eventSlug]/register/inventory';
 
 interface TicketsPageProps {
   params: Promise<{
@@ -20,6 +24,15 @@ export default async function TicketsPage({ params }: TicketsPageProps) {
   await requireAdmin();
 
   const { slug } = await params;
+
+  const eventIdentity = await prisma.event.findUnique({
+    where: { slug },
+    select: { id: true },
+  });
+  if (!eventIdentity) {
+    notFound();
+  }
+  await cleanupExpiredPendingRegistrations({ eventId: eventIdentity.id });
 
   const event = await prisma.event.findUnique({
     where: { slug },
@@ -44,10 +57,20 @@ export default async function TicketsPage({ params }: TicketsPageProps) {
     notFound();
   }
 
+  const inventory = await getTicketInventoryCounts(event.ticketTypes, {
+    eventId: event.id,
+  });
+  const ticketTypes = event.ticketTypes.map((ticket) => ({
+    ...ticket,
+    sold: inventory.get(ticket.id)?.sold ?? 0,
+    held: inventory.get(ticket.id)?.held ?? 0,
+    remaining: inventory.get(ticket.id)?.remaining ?? ticket.quantity,
+  }));
+
   return (
     <TicketsManagerClient
       event={event}
-      ticketTypes={event.ticketTypes}
+      ticketTypes={ticketTypes}
       registrations={event.registrations}
       discountCodes={event.discountCodes}
     />

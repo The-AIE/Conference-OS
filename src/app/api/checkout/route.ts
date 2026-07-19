@@ -6,6 +6,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { stripe } from '@/lib/stripe';
+import {
+  checkoutExpiresAtFromReservation,
+  effectiveInventoryExpiresAt,
+  hasActiveInventoryReservation,
+} from '@/app/(public)/events/[eventSlug]/register/inventory';
+
+const STRIPE_MINIMUM_EXPIRY_MS = 30 * 60 * 1000;
 
 export async function GET(request: NextRequest) {
   const origin = new URL(request.url).origin;
@@ -14,7 +21,7 @@ export async function GET(request: NextRequest) {
   const slugForRedirect = searchParams.get('eventSlug') || '';
   const fail = (message: string) =>
     NextResponse.redirect(
-      `${appUrl}/${slugForRedirect}/register?error=${encodeURIComponent(message)}`
+      `${appUrl}/events/${slugForRedirect}/register?error=${encodeURIComponent(message)}`
     );
   try {
     const registrationId = searchParams.get('registrationId');
@@ -62,6 +69,38 @@ export async function GET(request: NextRequest) {
       return fail('This registration can no longer be paid. Please register again.');
     }
 
+    const now = new Date();
+    if (!hasActiveInventoryReservation(registration, now)) {
+      await prisma.registration.updateMany({
+        where: { id: registration.id, status: 'PENDING' },
+        data: { status: 'CANCELLED' },
+      });
+      return fail('Your reserved spot expired. Please register again.');
+    }
+
+    if (registration.stripeCheckoutSessionId) {
+      const existingSession = await stripe.checkout.sessions.retrieve(
+        registration.stripeCheckoutSessionId
+      );
+      if (existingSession.status === 'open' && existingSession.url) {
+        return NextResponse.redirect(existingSession.url);
+      }
+      if (
+        existingSession.status === 'complete' &&
+        existingSession.payment_status === 'paid'
+      ) {
+        return NextResponse.redirect(
+          `${appUrl}/events/${eventSlug}/confirmation?registrationId=${registration.id}`
+        );
+      }
+
+      await prisma.registration.updateMany({
+        where: { id: registration.id, status: 'PENDING' },
+        data: { status: 'CANCELLED' },
+      });
+      return fail('Your checkout session expired. Please register again.');
+    }
+
     // Calculate final price with discount
     let finalPrice = registration.ticketType.price;
     if (registration.discountCode) {
@@ -73,7 +112,19 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    // Create Stripe checkout session
+    const checkoutExpiresAt = checkoutExpiresAtFromReservation(
+      effectiveInventoryExpiresAt(registration)
+    );
+    if (checkoutExpiresAt.getTime() < now.getTime() + STRIPE_MINIMUM_EXPIRY_MS) {
+      await prisma.registration.updateMany({
+        where: { id: registration.id, status: 'PENDING' },
+        data: { status: 'CANCELLED' },
+      });
+      return fail('Your reserved spot expired. Please register again.');
+    }
+
+    // A stable expiration and idempotency key make retries return the same
+    // Checkout Session instead of opening a double-charge path.
     const session = await stripe.checkout.sessions.create({
       payment_method_types: ['card'],
       mode: 'payment',
@@ -95,12 +146,37 @@ export async function GET(request: NextRequest) {
         registrationId: registration.id,
         eventId: registration.eventId,
       },
+      payment_intent_data: {
+        metadata: {
+          registrationId: registration.id,
+          eventId: registration.eventId,
+        },
+      },
+      expires_at: Math.floor(checkoutExpiresAt.getTime() / 1000),
       success_url: `${appUrl}/events/${eventSlug}/confirmation?registrationId=${registration.id}`,
-      cancel_url: `${appUrl}/events/${eventSlug}/register?error=${encodeURIComponent('Checkout was cancelled. Your spot is held — try again when ready.')}`,
+      cancel_url: `${appUrl}/events/${eventSlug}/register?error=${encodeURIComponent('Checkout was cancelled. Your spot stays held until the checkout timer expires.')}`,
+    }, {
+      idempotencyKey: `conference-os-registration-${registration.id}`,
     });
 
     if (!session.url) {
       return fail('Could not start checkout. Please try again.');
+    }
+
+    const linked = await prisma.registration.updateMany({
+      where: {
+        id: registration.id,
+        status: 'PENDING',
+        OR: [
+          { stripeCheckoutSessionId: null },
+          { stripeCheckoutSessionId: session.id },
+        ],
+      },
+      data: { stripeCheckoutSessionId: session.id },
+    });
+    if (linked.count !== 1) {
+      await stripe.checkout.sessions.expire(session.id).catch(() => null);
+      return fail('This registration changed while checkout was opening. Please register again.');
     }
 
     return NextResponse.redirect(session.url);

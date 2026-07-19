@@ -10,6 +10,11 @@ import { getCurrentUser } from '@/lib/auth';
 import { snapshotRegistrationIdentity } from '@/lib/person-avatar';
 import { parseRegistrationSmsPreferences } from '@/lib/registration-contact';
 import { DiscountCode, Registration } from '@prisma/client';
+import {
+  createRegistrationWithInventory,
+  occupyingInventoryWhere,
+  TicketInventoryError,
+} from './inventory';
 import { nanoid } from 'nanoid';
 
 interface ValidateDiscountCodeInput {
@@ -39,7 +44,11 @@ export async function validateDiscountCode(
       },
       include: {
         _count: {
-          select: { registrations: true },
+          select: {
+            registrations: {
+              where: occupyingInventoryWhere({}, new Date()),
+            },
+          },
         },
       },
     });
@@ -85,28 +94,31 @@ export async function createRegistration(
       return { error: smsPreferences.error };
     }
 
-    // Verify ticket type exists and has availability
+    // Read pricing here for the payment decision. Capacity is checked again
+    // atomically inside createRegistrationWithInventory.
     const ticketType = await prisma.ticketType.findFirst({
       where: { id: input.ticketTypeId, eventId: input.eventId },
-      include: { registrations: true },
+      select: { price: true },
     });
 
     if (!ticketType) {
       return { error: 'Ticket type not found' };
     }
 
-    const sold = ticketType.registrations.length;
-    if (sold >= ticketType.quantity) {
-      return { error: 'This ticket type is sold out' };
-    }
-
     // Verify discount code if provided
+    let discountCode:
+      | (DiscountCode & { _count: { registrations: number } })
+      | null = null;
     if (input.discountCodeId) {
-      const discountCode = await prisma.discountCode.findFirst({
+      discountCode = await prisma.discountCode.findFirst({
         where: { id: input.discountCodeId, eventId: input.eventId },
         include: {
           _count: {
-            select: { registrations: true },
+            select: {
+              registrations: {
+                where: occupyingInventoryWhere({}, new Date()),
+              },
+            },
           },
         },
       });
@@ -127,30 +139,14 @@ export async function createRegistration(
       }
     }
 
-    // Verify event exists and ticket sales are open
-    const event = await prisma.event.findUnique({
-      where: { id: input.eventId },
-    });
-
-    if (!event) {
-      return { error: 'Event not found' };
-    }
-
-    if (!event.ticketSaleOpen) {
-      return { error: 'Ticket sales are not open for this event' };
-    }
-
     // Compute final price (after discount) to decide payment flow
     let finalPrice = ticketType.price;
-    if (input.discountCodeId) {
-      const dc = await prisma.discountCode.findFirst({
-        where: { id: input.discountCodeId, eventId: input.eventId },
-      });
-      if (dc?.discountPercent) {
-        finalPrice = Math.floor(finalPrice - (finalPrice * dc.discountPercent) / 100);
-      } else if (dc?.discountAmount) {
-        finalPrice = Math.max(0, finalPrice - dc.discountAmount);
-      }
+    if (discountCode?.discountPercent) {
+      finalPrice = Math.floor(
+        finalPrice - (finalPrice * discountCode.discountPercent) / 100
+      );
+    } else if (discountCode?.discountAmount) {
+      finalPrice = Math.max(0, finalPrice - discountCode.discountAmount);
     }
 
     // Free tickets are confirmed immediately; paid tickets stay PENDING
@@ -160,43 +156,32 @@ export async function createRegistration(
       currentUser,
       `anon_${nanoid()}`
     );
-    const registration = await prisma.registration.create({
-      data: {
-        eventId: input.eventId,
-        ticketTypeId: input.ticketTypeId,
-        discountCodeId: input.discountCodeId,
-        firstName,
-        lastName,
-        email,
-        ...smsPreferences.value,
-        ...identity,
-        status: finalPrice === 0 ? 'CONFIRMED' : 'PENDING',
-      },
-    });
+    let registration: Registration;
+    try {
+      registration = await createRegistrationWithInventory({
+        requireTicketSalesOpen: true,
+        data: {
+          eventId: input.eventId,
+          ticketTypeId: input.ticketTypeId,
+          discountCodeId: input.discountCodeId,
+          firstName,
+          lastName,
+          email,
+          ...smsPreferences.value,
+          ...identity,
+          status: finalPrice === 0 ? 'CONFIRMED' : 'PENDING',
+        },
+      });
+    } catch (error) {
+      if (error instanceof TicketInventoryError) {
+        return { error: error.message };
+      }
+      throw error;
+    }
 
     return { data: registration };
   } catch (error) {
     console.error('Error creating registration:', error);
     return { error: 'Failed to create registration' };
-  }
-}
-
-export async function confirmRegistration(
-  registrationId: string,
-  stripePaymentId: string
-): Promise<{ data?: Registration; error?: string }> {
-  try {
-    const registration = await prisma.registration.update({
-      where: { id: registrationId },
-      data: {
-        status: 'CONFIRMED',
-        stripePaymentId,
-      },
-    });
-
-    return { data: registration };
-  } catch (error) {
-    console.error('Error confirming registration:', error);
-    return { error: 'Failed to confirm registration' };
   }
 }

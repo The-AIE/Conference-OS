@@ -248,6 +248,10 @@ model Registration {
   checkInAt            DateTime?
   qrCode               String                @unique @default(cuid())
   stripePaymentId      String?
+  // Paid registrations reserve inventory only until this deadline. Nullable
+  // so existing registrations retain their historical status semantics.
+  inventoryExpiresAt   DateTime?
+  stripeCheckoutSessionId String?
   discountCodeId       String?
   discountCode         DiscountCode?         @relation(fields: [discountCodeId], references: [id])
   isScholarship        Boolean               @default(false)
@@ -256,6 +260,10 @@ model Registration {
   createdAt            DateTime              @default(now())
   virtualRegistrations VirtualRegistration[]
   scholarshipApplication ScholarshipApplication?
+
+  @@index([eventId, status])
+  @@index([stripeCheckoutSessionId])
+  @@index([ticketTypeId, status, inventoryExpiresAt])
 }
 
 enum RegistrationStatus {

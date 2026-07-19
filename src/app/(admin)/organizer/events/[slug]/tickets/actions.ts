@@ -9,6 +9,10 @@ import { prisma } from '@/lib/db';
 import { requireAdmin } from '@/lib/auth';
 import { revalidatePath } from 'next/cache';
 import type { Prisma, RegistrationStatus } from '@prisma/client';
+import {
+  cleanupExpiredPendingRegistrations,
+  getTicketInventoryCounts,
+} from '@/app/(public)/events/[eventSlug]/register/inventory';
 
 interface CreateTicketTypeInput {
   eventId: string;
@@ -99,19 +103,19 @@ export async function updateTicketType(input: UpdateTicketTypeInput) {
 
     const ticketType = await prisma.ticketType.findUnique({
       where: { id: input.id },
-      include: { registrations: true },
     });
 
     if (!ticketType) {
       return { error: 'Ticket type not found' };
     }
 
-    if (
-      input.quantity !== undefined &&
-      input.quantity < ticketType.registrations.length
-    ) {
+    const inventory = await getTicketInventoryCounts([ticketType], {
+      eventId: ticketType.eventId,
+    });
+    const occupied = inventory.get(ticketType.id)?.occupied ?? 0;
+    if (input.quantity !== undefined && input.quantity < occupied) {
       return {
-        error: `Cannot reduce quantity below ${ticketType.registrations.length} sold tickets`,
+        error: `Cannot reduce quantity below ${occupied} sold or reserved tickets`,
       };
     }
 
@@ -266,6 +270,8 @@ export async function listRegistrations(
 ) {
   try {
     await requireAdmin();
+
+    await cleanupExpiredPendingRegistrations({ eventId });
 
     const where: Prisma.RegistrationWhereInput = { event: { id: eventId } };
 

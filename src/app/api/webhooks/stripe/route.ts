@@ -7,6 +7,111 @@ import { NextRequest, NextResponse } from 'next/server';
 import Stripe from 'stripe';
 import { prisma } from '@/lib/db';
 import { stripe } from '@/lib/stripe';
+import {
+  hasActiveInventoryReservation,
+  occupyingInventoryWhere,
+  runInventoryTransaction,
+} from '@/app/(public)/events/[eventSlug]/register/inventory';
+
+function paymentIntentId(session: Stripe.Checkout.Session): string | null {
+  if (typeof session.payment_intent === 'string') return session.payment_intent;
+  return session.payment_intent?.id ?? null;
+}
+
+async function confirmPaidRegistration(session: Stripe.Checkout.Session) {
+  const registrationId = session.metadata?.registrationId;
+  const eventId = session.metadata?.eventId;
+  if (!registrationId || !eventId) {
+    throw new Error('Checkout session metadata is incomplete');
+  }
+
+  const stripePaymentId = paymentIntentId(session);
+  if (!stripePaymentId) {
+    throw new Error('Paid Checkout Session has no payment intent');
+  }
+
+  return runInventoryTransaction(async (tx) => {
+    const registration = await tx.registration.findUnique({
+      where: { id: registrationId },
+      select: {
+        id: true,
+        eventId: true,
+        status: true,
+        stripePaymentId: true,
+        stripeCheckoutSessionId: true,
+        ticketTypeId: true,
+        createdAt: true,
+        inventoryExpiresAt: true,
+        ticketType: { select: { quantity: true } },
+        event: { select: { totalCapacity: true } },
+      },
+    });
+
+    if (!registration || registration.eventId !== eventId) {
+      throw new Error('Checkout Session does not match a registration');
+    }
+    if (registration.status === 'CONFIRMED') {
+      if (registration.stripePaymentId !== stripePaymentId) {
+        throw new Error('Registration was confirmed by a different payment');
+      }
+      return registration;
+    }
+    if (registration.status !== 'PENDING') {
+      throw new Error(
+        `Cannot confirm registration in ${registration.status} status`
+      );
+    }
+    if (
+      registration.stripeCheckoutSessionId &&
+      registration.stripeCheckoutSessionId !== session.id
+    ) {
+      throw new Error('Registration is linked to a different Checkout Session');
+    }
+
+    // A delayed paid webhook may arrive after the grace-period hold stopped
+    // counting toward capacity. Re-check capacity inside this same SERIALIZABLE
+    // transaction before turning that expired row into a sold seat.
+    const now = new Date();
+    if (!hasActiveInventoryReservation(registration, now)) {
+      const [ticketOccupied, eventOccupied] = await Promise.all([
+        tx.registration.count({
+          where: occupyingInventoryWhere(
+            { ticketTypeId: registration.ticketTypeId },
+            now
+          ),
+        }),
+        registration.event.totalCapacity == null
+          ? Promise.resolve(0)
+          : tx.registration.count({
+              where: occupyingInventoryWhere(
+                { eventId: registration.eventId },
+                now
+              ),
+            }),
+      ]);
+
+      if (
+        ticketOccupied >= registration.ticketType.quantity ||
+        (registration.event.totalCapacity != null &&
+          eventOccupied >= registration.event.totalCapacity)
+      ) {
+        throw new Error(
+          'Paid registration arrived after its inventory was reassigned'
+        );
+      }
+    }
+
+    return tx.registration.update({
+      where: { id: registration.id },
+      data: {
+        status: 'CONFIRMED',
+        stripePaymentId,
+        stripeCheckoutSessionId: session.id,
+        inventoryExpiresAt: null,
+      },
+    });
+  });
+}
 
 export async function POST(request: NextRequest) {
   try {
@@ -44,10 +149,10 @@ export async function POST(request: NextRequest) {
     if (event.type === 'checkout.session.completed') {
       const session = event.data.object as Stripe.Checkout.Session;
 
-      if (!session.metadata?.registrationId) {
-        console.error('Missing registrationId in session metadata');
+      if (!session.metadata?.registrationId || !session.metadata.eventId) {
+        console.error('Missing registration metadata on Checkout Session');
         return NextResponse.json(
-          { error: 'Missing registrationId in session metadata' },
+          { error: 'Missing registration metadata' },
           { status: 400 }
         );
       }
@@ -63,15 +168,8 @@ export async function POST(request: NextRequest) {
         );
       }
 
-      // Update registration status to CONFIRMED
       try {
-        const registration = await prisma.registration.update({
-          where: { id: session.metadata.registrationId },
-          data: {
-            status: 'CONFIRMED',
-            stripePaymentId: session.payment_intent as string,
-          },
-        });
+        const registration = await confirmPaidRegistration(session);
 
         console.log(`Registration ${registration.id} confirmed with payment`);
       } catch (error) {
@@ -80,6 +178,27 @@ export async function POST(request: NextRequest) {
           { error: 'Failed to update registration' },
           { status: 500 }
         );
+      }
+    }
+
+    if (event.type === 'checkout.session.expired') {
+      const session = event.data.object as Stripe.Checkout.Session;
+      const registrationId = session.metadata?.registrationId;
+      if (registrationId) {
+        const cancelled = await prisma.registration.updateMany({
+          where: {
+            id: registrationId,
+            status: 'PENDING',
+            OR: [
+              { stripeCheckoutSessionId: session.id },
+              { stripeCheckoutSessionId: null },
+            ],
+          },
+          data: { status: 'CANCELLED' },
+        });
+        if (cancelled.count > 0) {
+          console.log(`Expired registration ${registrationId} released`);
+        }
       }
     }
 
@@ -92,21 +211,11 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ received: true });
       }
 
-      // Update registration status to PENDING (payment failed, allowing for retry)
-      try {
-        await prisma.registration.update({
-          where: { id: paymentIntent.metadata.registrationId },
-          data: {
-            status: 'PENDING',
-          },
-        });
-
-        console.log(
-          `Registration ${paymentIntent.metadata.registrationId} marked as failed`
-        );
-      } catch (error) {
-        console.error('Failed to update registration status:', error);
-      }
+      // The reservation stays PENDING until Checkout expires, allowing a card
+      // retry without reviving a cancelled or already-confirmed registration.
+      console.warn(
+        `Payment failed for registration ${paymentIntent.metadata.registrationId}`
+      );
     }
 
     return NextResponse.json({ received: true });
