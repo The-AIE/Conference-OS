@@ -13,6 +13,7 @@ export interface SearchResult {
   firstName: string;
   lastName: string;
   email: string;
+  avatarUrl: string | null;
   ticketTypeName: string;
   status: string;
   checkInAt: Date | null;
@@ -63,6 +64,7 @@ export async function searchAttendees(
       firstName: reg.firstName,
       lastName: reg.lastName,
       email: reg.email,
+      avatarUrl: reg.avatarUrl,
       ticketTypeName: reg.ticketType.name,
       status: reg.status,
       checkInAt: reg.checkInAt,
@@ -204,6 +206,7 @@ export async function lookupByQrCode(qrCode: string): Promise<SearchResult | nul
       firstName: registration.firstName,
       lastName: registration.lastName,
       email: registration.email,
+      avatarUrl: registration.avatarUrl,
       ticketTypeName: registration.ticketType.name,
       status: registration.status,
       checkInAt: registration.checkInAt,

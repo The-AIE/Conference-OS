@@ -15,12 +15,14 @@ import {
   lookupByQrCode,
 } from './actions';
 import { toast } from 'sonner';
+import { PersonAvatar } from '@/components/person-avatar';
 
 interface Attendee {
   id: string;
   firstName: string;
   lastName: string;
   email: string;
+  avatarUrl: string | null;
   ticketTypeName: string;
   status: string;
   checkInAt: Date | null;
@@ -82,7 +84,7 @@ export default function CheckInApp({ event }: CheckInAppProps) {
     }
   }, [event.id]);
 
-  const handleQrCodeInput = useCallback(async (e: React.KeyboardEvent<HTMLInputElement>) => {
+  const handleQrCodeInput = async (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key !== 'Enter') return;
 
     const code = qrInput.trim();
@@ -108,7 +110,7 @@ export default function CheckInApp({ event }: CheckInAppProps) {
     } finally {
       setIsSearching(false);
     }
-  }, [qrInput]);
+  };
 
   const handleCheckIn = async (attendeeId: string) => {
     try {
@@ -279,31 +281,38 @@ export default function CheckInApp({ event }: CheckInAppProps) {
                 key={attendee.id}
                 className="px-6 py-4 hover:bg-gray-700 transition flex items-center justify-between"
               >
-                <div className="flex-1">
-                  <p className="font-medium">
-                    {attendee.firstName} {attendee.lastName}
-                  </p>
-                  <p className="text-sm text-gray-400">{attendee.email}</p>
-                  <div className="flex gap-4 mt-2 text-sm">
-                    <span className="text-gray-400">
-                      {attendee.ticketTypeName}
-                    </span>
-                    <span
-                      className={`font-medium ${
-                        attendee.status === 'CHECKED_IN'
-                          ? 'text-green-400'
-                          : attendee.status === 'CANCELLED'
-                          ? 'text-red-400'
-                          : 'text-yellow-400'
-                      }`}
-                    >
-                      {attendee.status}
-                    </span>
-                    {attendee.checkInAt && (
+                <div className="flex min-w-0 flex-1 items-center gap-3">
+                  <PersonAvatar
+                    name={`${attendee.firstName} ${attendee.lastName}`}
+                    uploadedAvatarUrl={attendee.avatarUrl}
+                    className="h-11 w-11 bg-gray-700 text-sm text-gray-200"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="font-medium">
+                      {attendee.firstName} {attendee.lastName}
+                    </p>
+                    <p className="truncate text-sm text-gray-400">{attendee.email}</p>
+                    <div className="mt-2 flex flex-wrap gap-4 text-sm">
                       <span className="text-gray-400">
-                        {new Date(attendee.checkInAt).toLocaleTimeString()}
+                        {attendee.ticketTypeName}
                       </span>
-                    )}
+                      <span
+                        className={`font-medium ${
+                          attendee.status === 'CHECKED_IN'
+                            ? 'text-green-400'
+                            : attendee.status === 'CANCELLED'
+                            ? 'text-red-400'
+                            : 'text-yellow-400'
+                        }`}
+                      >
+                        {attendee.status}
+                      </span>
+                      {attendee.checkInAt && (
+                        <span className="text-gray-400">
+                          {new Date(attendee.checkInAt).toLocaleTimeString()}
+                        </span>
+                      )}
+                    </div>
                   </div>
                 </div>
                 <div className="flex gap-2">

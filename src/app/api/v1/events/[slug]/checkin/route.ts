@@ -5,7 +5,7 @@
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
-import { validateApiKey, apiResponse, apiError } from '@/lib/api-auth';
+import { validateApiKey } from '@/lib/api-auth';
 
 interface CheckInRequest {
   qrCode?: string;
@@ -20,6 +20,7 @@ interface CheckInResponse {
     firstName: string;
     lastName: string;
     email: string;
+    avatarUrl: string | null;
     ticketTypeName: string;
     status: string;
     checkInAt: string;
@@ -106,6 +107,7 @@ export async function POST(
             firstName: registration.firstName,
             lastName: registration.lastName,
             email: registration.email,
+            avatarUrl: registration.avatarUrl,
             ticketTypeName: registration.ticketType.name,
             status: registration.status,
             checkInAt: registration.checkInAt?.toISOString() || '',
@@ -134,6 +136,7 @@ export async function POST(
           firstName: updatedRegistration.firstName,
           lastName: updatedRegistration.lastName,
           email: updatedRegistration.email,
+          avatarUrl: updatedRegistration.avatarUrl,
           ticketTypeName: updatedRegistration.ticketType.name,
           status: updatedRegistration.status,
           checkInAt: updatedRegistration.checkInAt?.toISOString() || '',

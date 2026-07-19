@@ -8,6 +8,7 @@
 import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import Link from "next/link";
+import { PersonAvatar } from "@/components/person-avatar";
 
 export interface SpeakerCardProps {
   speakerName: string;
@@ -71,24 +72,11 @@ export function SpeakerCard({
           className="absolute inset-0 rounded-xl bg-card ring-1 ring-foreground/10 overflow-hidden flex flex-col items-center justify-center p-5 text-center"
           style={{ backfaceVisibility: "hidden" }}
         >
-          {speakerPhoto ? (
-            <img
-              src={speakerPhoto}
-              alt={speakerName}
-              className="w-20 h-20 sm:w-28 sm:h-28 rounded-full object-cover ring-2 ring-primary/20 mb-4"
-            />
-          ) : (
-            <div className="w-20 h-20 sm:w-28 sm:h-28 rounded-full bg-muted flex items-center justify-center mb-4 ring-2 ring-primary/20">
-              <span className="text-2xl sm:text-3xl font-bold text-muted-foreground">
-                {speakerName
-                  .split(" ")
-                  .map((n) => n[0])
-                  .join("")
-                  .slice(0, 2)
-                  .toUpperCase()}
-              </span>
-            </div>
-          )}
+          <PersonAvatar
+            name={speakerName}
+            uploadedAvatarUrl={speakerPhoto}
+            className="mb-4 h-20 w-20 text-2xl ring-2 ring-primary/20 sm:h-28 sm:w-28 sm:text-3xl"
+          />
           <h3 className="font-semibold text-sm leading-tight mb-1">{speakerName}</h3>
           {subtitle && (
             <p className="text-xs text-muted-foreground line-clamp-2">{subtitle}</p>

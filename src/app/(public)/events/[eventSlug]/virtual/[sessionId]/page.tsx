@@ -8,8 +8,8 @@ export const dynamic = 'force-dynamic';
 import { prisma } from '@/lib/db';
 import { notFound } from 'next/navigation';
 import { format } from 'date-fns';
-import { Lock } from 'lucide-react';
 import VirtualSessionClient from './virtual-session-client';
+import { PersonAvatar } from '@/components/person-avatar';
 
 interface VirtualSessionPageProps {
   params: Promise<{
@@ -106,11 +106,11 @@ export default async function VirtualSessionPage({ params }: VirtualSessionPageP
           <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
             {/* Speaker Info */}
             <div>
-              {session.speakerPhoto && (
-                <img
-                  src={session.speakerPhoto}
-                  alt={session.speakerName || 'Speaker'}
-                  className="w-24 h-24 rounded-full object-cover mb-4"
+              {session.speakerName && (
+                <PersonAvatar
+                  name={session.speakerName}
+                  uploadedAvatarUrl={session.speakerPhoto}
+                  className="mb-4 h-24 w-24 text-2xl"
                 />
               )}
               {session.speakerName && (

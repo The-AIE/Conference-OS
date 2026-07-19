@@ -9,6 +9,7 @@ import { Calendar, ExternalLink } from "lucide-react";
 import { requireAuth, getCurrentUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { ProfileForm } from "./profile-form";
+import { PersonAvatar } from "@/components/person-avatar";
 
 // requireAuth() is the fail-closed gate documented in src/lib/auth.ts: it
 // redirects to /setup-required when Clerk isn't configured, and to
@@ -46,14 +47,13 @@ export default async function ProfilePage() {
         My profile
       </p>
       <div className="mt-2 flex items-center gap-4">
-        {user?.imageUrl ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={user.imageUrl}
-            alt={name}
-            className="h-16 w-16 rounded-full border border-gray-200 object-cover"
-          />
-        ) : null}
+        <PersonAvatar
+          name={name}
+          uploadedAvatarUrl={profile.avatarUrl}
+          oauthAvatarUrl={user?.imageUrl}
+          loading="eager"
+          className="h-16 w-16 border border-gray-200 text-lg"
+        />
         <div>
           <h1 className="text-3xl font-bold tracking-tight text-gray-900">{name}</h1>
           {user?.email ? <p className="mt-1 text-gray-600">{user.email}</p> : null}
@@ -68,6 +68,7 @@ export default async function ProfilePage() {
             workplace: profile.workplace ?? "",
             jobTitle: profile.jobTitle ?? "",
             bio: profile.bio ?? "",
+            avatarUrl: profile.avatarUrl ?? "",
             xHandle: profile.xHandle ?? "",
             linkedinUrl: profile.linkedinUrl ?? "",
             githubUrl: profile.githubUrl ?? "",

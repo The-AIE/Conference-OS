@@ -225,6 +225,7 @@ model Registration {
   firstName            String
   lastName             String
   email                String
+  avatarUrl            String?
   organization         String?
   jobTitle             String?
   xHandle              String?

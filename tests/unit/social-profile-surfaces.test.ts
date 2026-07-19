@@ -20,6 +20,7 @@ describe("social profile surfaces", () => {
           workplace: "",
           jobTitle: "",
           bio: "",
+          avatarUrl: "",
           xHandle: "",
           linkedinUrl: "",
           githubUrl: "",
@@ -30,6 +31,7 @@ describe("social profile surfaces", () => {
     );
 
     expect(markup).toContain('name="youtubeUrl"');
+    expect(markup).toContain('name="avatarUrl"');
     expect(markup).toContain('value="https://youtube.com/@ada"');
   });
 
@@ -64,6 +66,8 @@ describe("social profile surfaces", () => {
     expect(markup).toContain('href="https://x.com/ada"');
     expect(markup).toContain('aria-label="Ada Lovelace on YouTube"');
     expect(markup).toContain('aria-label="Ada Lovelace&#x27;s website"');
+    expect(markup).toContain('aria-label="Ada Lovelace avatar"');
+    expect(markup).toContain('AL');
     expect(markup.match(/fill="currentColor"/g)).toHaveLength(4);
   });
 });

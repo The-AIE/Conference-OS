@@ -61,6 +61,7 @@ export async function GET(
           firstName: true,
           lastName: true,
           email: true,
+          avatarUrl: true,
           organization: true,
           jobTitle: true,
           xHandle: true,

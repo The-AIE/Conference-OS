@@ -12,6 +12,7 @@ export interface ProfileFormValues {
   workplace: string;
   jobTitle: string;
   bio: string;
+  avatarUrl: string;
   xHandle: string;
   linkedinUrl: string;
   githubUrl: string;
@@ -75,6 +76,23 @@ export function ProfileForm({ initialProfile }: ProfileFormProps) {
           {error}
         </div>
       )}
+
+      <div>
+        <label htmlFor="avatarUrl" className={labelClass}>Profile photo URL</label>
+        <input
+          id="avatarUrl"
+          name="avatarUrl"
+          type="url"
+          value={values.avatarUrl}
+          onChange={handleChange}
+          placeholder="https://example.com/your-photo.jpg"
+          className={inputClass}
+          disabled={isSaving}
+        />
+        <p className="mt-1 text-xs text-gray-500">
+          Leave blank to use the photo from your OAuth provider.
+        </p>
+      </div>
 
       <div className="grid gap-4 sm:grid-cols-2">
         <div>
