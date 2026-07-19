@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   registrationCreate: vi.fn(),
   registrationFindMany: vi.fn(),
   registrationCount: vi.fn(),
+  createRegistrationWithInventory: vi.fn(),
   notifySlackRegistrationConfirmed: vi.fn(),
 }));
 
@@ -38,12 +39,40 @@ vi.mock('@/lib/integrations/slack-notifications', () => ({
   notifySlackRegistrationConfirmed: mocks.notifySlackRegistrationConfirmed,
 }));
 
+vi.mock(
+  '@/app/(public)/events/[eventSlug]/register/inventory',
+  async (importOriginal) => {
+    const original = await importOriginal<
+      typeof import('@/app/(public)/events/[eventSlug]/register/inventory')
+    >();
+    return {
+      ...original,
+      createRegistrationWithInventory: mocks.createRegistrationWithInventory,
+    };
+  }
+);
+
 import {
   GET,
   POST,
 } from '@/app/api/v1/events/[slug]/registrations/route';
+import { TicketInventoryError } from '@/app/(public)/events/[eventSlug]/register/inventory';
 
-function request() {
+const createdRegistration = {
+  id: 'registration-1',
+  firstName: 'Ada',
+  lastName: 'Lovelace',
+  email: 'ada@example.com',
+  organization: null,
+  jobTitle: null,
+  qrCode: 'qr-1',
+  inventoryExpiresAt: null,
+  isScholarship: false,
+  status: 'CONFIRMED' as const,
+  createdAt: new Date('2026-07-19T12:00:00.000Z'),
+};
+
+function request(body: Record<string, unknown> = {}) {
   return new NextRequest(
     'http://localhost/api/v1/events/event-two/registrations',
     {
@@ -57,6 +86,7 @@ function request() {
         lastName: 'Lovelace',
         email: 'ada@example.com',
         ticketTypeId: 'ticket-2',
+        ...body,
       }),
     }
   );
@@ -66,6 +96,15 @@ describe('registrations API event authorization', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.eventFindUnique.mockResolvedValue({ id: 'event-2' });
+    mocks.ticketTypeFindUnique.mockResolvedValue({
+      id: 'ticket-2',
+      eventId: 'event-2',
+      name: 'General admission',
+    });
+    mocks.createRegistrationWithInventory.mockResolvedValue(
+      createdRegistration
+    );
+    mocks.registrationCreate.mockResolvedValue(createdRegistration);
   });
 
   it('blocks an event-scoped write key before creating or notifying another event', async () => {
@@ -105,5 +144,224 @@ describe('registrations API event authorization', () => {
     expect(response.status).toBe(403);
     expect(mocks.registrationFindMany).not.toHaveBeenCalled();
     expect(mocks.registrationCount).not.toHaveBeenCalled();
+  });
+
+  it('returns the pending inventory expiration in registration listings', async () => {
+    mocks.validateApiKey.mockResolvedValue({
+      keyId: 'key-1',
+      eventId: 'event-2',
+      scopes: ['registrations:read'],
+    });
+    mocks.registrationFindMany.mockResolvedValue([]);
+    mocks.registrationCount.mockResolvedValue(0);
+    const getRequest = new NextRequest(
+      'http://localhost/api/v1/events/event-two/registrations',
+      { headers: { authorization: 'Bearer event-two-key' } }
+    );
+
+    const response = await GET(getRequest, {
+      params: Promise.resolve({ slug: 'event-two' }),
+    });
+
+    expect(response.status).toBe(200);
+    expect(mocks.registrationFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        select: expect.objectContaining({ inventoryExpiresAt: true }),
+      })
+    );
+  });
+});
+
+describe('registrations API inventory enforcement', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.validateApiKey.mockResolvedValue({
+      keyId: 'key-1',
+      eventId: 'event-2',
+      scopes: ['registrations:write'],
+    });
+    mocks.eventFindUnique.mockResolvedValue({ id: 'event-2' });
+    mocks.ticketTypeFindUnique.mockResolvedValue({
+      id: 'ticket-2',
+      eventId: 'event-2',
+      name: 'General admission',
+    });
+    mocks.createRegistrationWithInventory.mockResolvedValue(
+      createdRegistration
+    );
+    mocks.registrationCreate.mockResolvedValue(createdRegistration);
+  });
+
+  it('routes the default CONFIRMED status through serializable inventory enforcement', async () => {
+    const response = await POST(request(), {
+      params: Promise.resolve({ slug: 'event-two' }),
+    });
+    const body = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(body.meta).toEqual({ created: true });
+    expect(body.data.ticketType).toEqual({
+      id: 'ticket-2',
+      name: 'General admission',
+    });
+    expect(mocks.createRegistrationWithInventory).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        eventId: 'event-2',
+        ticketTypeId: 'ticket-2',
+        status: 'CONFIRMED',
+      }),
+      requireTicketSalesOpen: false,
+    });
+    expect(mocks.registrationCreate).not.toHaveBeenCalled();
+    expect(mocks.notifySlackRegistrationConfirmed).toHaveBeenCalledWith({
+      eventId: 'event-2',
+      sourceKey: 'registration:registration-1',
+    });
+  });
+
+  it('creates PENDING registrations as capacity-bound temporary holds', async () => {
+    const inventoryExpiresAt = new Date('2026-07-19T12:45:00.000Z');
+    mocks.createRegistrationWithInventory.mockResolvedValue({
+      ...createdRegistration,
+      status: 'PENDING',
+      inventoryExpiresAt,
+    });
+
+    const response = await POST(request({ status: 'PENDING' }), {
+      params: Promise.resolve({ slug: 'event-two' }),
+    });
+    const body = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(body.data.inventoryExpiresAt).toBe(inventoryExpiresAt.toISOString());
+    expect(mocks.createRegistrationWithInventory).toHaveBeenCalledWith({
+      data: expect.objectContaining({ status: 'PENDING' }),
+      requireTicketSalesOpen: false,
+    });
+    expect(mocks.registrationCreate).not.toHaveBeenCalled();
+    expect(mocks.notifySlackRegistrationConfirmed).not.toHaveBeenCalled();
+  });
+
+  it('preserves CANCELLED as a non-inventory import', async () => {
+    mocks.registrationCreate.mockResolvedValue({
+      ...createdRegistration,
+      status: 'CANCELLED',
+    });
+
+    const response = await POST(request({ status: 'CANCELLED' }), {
+      params: Promise.resolve({ slug: 'event-two' }),
+    });
+
+    expect(response.status).toBe(200);
+    expect(mocks.registrationCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({ status: 'CANCELLED' }),
+    });
+    expect(mocks.createRegistrationWithInventory).not.toHaveBeenCalled();
+    expect(mocks.notifySlackRegistrationConfirmed).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['TICKET_SOLD_OUT', '"General admission" is sold out'],
+    ['EVENT_SOLD_OUT', 'This event has reached its total capacity'],
+  ] as const)(
+    'returns a machine-readable 409 for %s',
+    async (code, message) => {
+      mocks.createRegistrationWithInventory.mockRejectedValue(
+        new TicketInventoryError(code, message)
+      );
+
+      const response = await POST(request(), {
+        params: Promise.resolve({ slug: 'event-two' }),
+      });
+      const body = await response.json();
+
+      expect(response.status).toBe(409);
+      expect(body).toMatchObject({
+        success: false,
+        meta: { code },
+        error: message,
+      });
+      expect(mocks.registrationCreate).not.toHaveBeenCalled();
+      expect(mocks.notifySlackRegistrationConfirmed).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each([
+    { eventId: 'event-2', label: 'event-scoped' },
+    { eventId: null, label: 'global' },
+  ])('does not grant $label API keys a capacity override', async ({ eventId }) => {
+    mocks.validateApiKey.mockResolvedValue({
+      keyId: 'key-1',
+      eventId,
+      scopes: ['registrations:write'],
+    });
+
+    const response = await POST(request({ capacityOverride: true }), {
+      params: Promise.resolve({ slug: 'event-two' }),
+    });
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body.meta).toEqual({ code: 'CAPACITY_OVERRIDE_UNSUPPORTED' });
+    expect(mocks.ticketTypeFindUnique).not.toHaveBeenCalled();
+    expect(mocks.createRegistrationWithInventory).not.toHaveBeenCalled();
+    expect(mocks.registrationCreate).not.toHaveBeenCalled();
+  });
+
+  it('rejects an invalid status before any inventory lookup or write', async () => {
+    const response = await POST(request({ status: 'PAID' }), {
+      params: Promise.resolve({ slug: 'event-two' }),
+    });
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body.meta).toEqual({ code: 'INVALID_STATUS' });
+    expect(mocks.ticketTypeFindUnique).not.toHaveBeenCalled();
+    expect(mocks.createRegistrationWithInventory).not.toHaveBeenCalled();
+    expect(mocks.registrationCreate).not.toHaveBeenCalled();
+  });
+
+  it('rejects an explicit null status instead of creating confirmed inventory', async () => {
+    const response = await POST(request({ status: null }), {
+      params: Promise.resolve({ slug: 'event-two' }),
+    });
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body.meta).toEqual({ code: 'INVALID_STATUS' });
+    expect(mocks.ticketTypeFindUnique).not.toHaveBeenCalled();
+    expect(mocks.createRegistrationWithInventory).not.toHaveBeenCalled();
+    expect(mocks.registrationCreate).not.toHaveBeenCalled();
+  });
+
+  it.each(['GROUP_RESERVED', 'CHECKED_IN'])(
+    'requires the dedicated workflow for %s',
+    async (status) => {
+      const response = await POST(request({ status }), {
+        params: Promise.resolve({ slug: 'event-two' }),
+      });
+      const body = await response.json();
+
+      expect(response.status).toBe(400);
+      expect(body.meta).toEqual({ code: 'STATUS_REQUIRES_WORKFLOW' });
+      expect(mocks.ticketTypeFindUnique).not.toHaveBeenCalled();
+      expect(mocks.createRegistrationWithInventory).not.toHaveBeenCalled();
+      expect(mocks.registrationCreate).not.toHaveBeenCalled();
+      expect(mocks.notifySlackRegistrationConfirmed).not.toHaveBeenCalled();
+    }
+  );
+
+  it('asks clients to retry after exhausted serialization conflicts', async () => {
+    mocks.createRegistrationWithInventory.mockRejectedValue({ code: 'P2034' });
+
+    const response = await POST(request(), {
+      params: Promise.resolve({ slug: 'event-two' }),
+    });
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body.meta).toEqual({ code: 'INVENTORY_BUSY' });
+    expect(mocks.registrationCreate).not.toHaveBeenCalled();
+    expect(mocks.notifySlackRegistrationConfirmed).not.toHaveBeenCalled();
   });
 });

@@ -217,4 +217,46 @@ describe('serializable reservations', () => {
     );
     expect(tx.registration.create).not.toHaveBeenCalled();
   });
+
+  it('rejects a seat when total event capacity is full across ticket types', async () => {
+    const tx = {
+      registration: {
+        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
+        count: vi.fn().mockResolvedValueOnce(2).mockResolvedValueOnce(10),
+        create: vi.fn(),
+      },
+      ticketType: {
+        findFirst: vi.fn().mockResolvedValue({
+          id: 'ticket-2',
+          name: 'Community',
+          quantity: 5,
+          event: {
+            id: 'event-1',
+            ticketSaleOpen: false,
+            totalCapacity: 10,
+          },
+        }),
+      },
+    } as unknown as Prisma.TransactionClient;
+
+    await expect(
+      createRegistrationInInventoryTransaction(tx, {
+        requireTicketSalesOpen: false,
+        data: {
+          eventId: 'event-1',
+          ticketTypeId: 'ticket-2',
+          clerkUserId: 'user-3',
+          firstName: 'Katherine',
+          lastName: 'Johnson',
+          email: 'katherine@example.com',
+          status: 'CONFIRMED',
+        },
+      })
+    ).rejects.toEqual(
+      expect.objectContaining({
+        code: 'EVENT_SOLD_OUT',
+      })
+    );
+    expect(tx.registration.create).not.toHaveBeenCalled();
+  });
 });

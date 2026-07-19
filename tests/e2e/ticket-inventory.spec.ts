@@ -17,7 +17,7 @@ test.afterAll(async () => {
   await prisma.$disconnect();
 });
 
-test('PostgreSQL serializable transactions allow only one buyer to take the last seat', async ({}, testInfo) => {
+test('API registration inventory allows only one concurrent writer to take the last seat', async ({}, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop-chrome');
 
   const databaseUrl = process.env.DATABASE_URL;
@@ -52,7 +52,9 @@ test('PostgreSQL serializable transactions allow only one buyer to take the last
     const attempts = await Promise.allSettled(
       ['ada', 'grace'].map((buyer) =>
         createRegistrationWithInventoryClient(prisma, {
-          requireTicketSalesOpen: true,
+          // Match the administrative API contract: sales may be closed, but
+          // capacity is still enforced by the shared serializable service.
+          requireTicketSalesOpen: false,
           data: {
             eventId: event.id,
             ticketTypeId,
