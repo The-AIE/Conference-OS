@@ -44,7 +44,7 @@ Do not ship a schema change onto the shared prod DB (see #88/#89) before those a
 | Risk | Issue |
 |---|---|
 | Concurrency protocol adoption inconsistent — caused a schema clobber + cross-branch build break this week | #104 |
-| ~14 branches unmerged, `main` stale — long-lived divergence is what causes clobbering | #105 |
+| Long-lived branches can stale `main`; controlled by the live weekday merge-cadence report, exact-head gates, WIP brake, and branch-cleanup runbook | #105 |
 | Deprecated puce Vercel project + orphaned Neon DB still exist (git already disconnected) | #101 |
 
 ## The meta-risk
