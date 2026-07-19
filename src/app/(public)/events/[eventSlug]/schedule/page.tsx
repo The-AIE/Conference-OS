@@ -41,9 +41,22 @@ export default async function SchedulePage({ params }: SchedulePageProps) {
       },
       sessions: {
         where: { isPublished: true },
-        include: {
-          track: true,
-          room: true,
+        select: {
+          id: true,
+          title: true,
+          description: true,
+          speakerName: true,
+          speakerTitle: true,
+          speakerCompany: true,
+          sessionType: true,
+          startTime: true,
+          endTime: true,
+          track: {
+            select: { id: true, name: true, color: true },
+          },
+          room: {
+            select: { name: true },
+          },
         },
         orderBy: [
           { startTime: 'asc' },
@@ -60,8 +73,26 @@ export default async function SchedulePage({ params }: SchedulePageProps) {
   return (
     <ScheduleClient
       eventSlug={eventSlug}
-      tracks={event.tracks}
-      sessions={event.sessions}
+      tracks={event.tracks.map((track) => ({
+        id: track.id,
+        name: track.name,
+        color: track.color,
+      }))}
+      sessions={event.sessions.map((session) => ({
+        id: session.id,
+        title: session.title,
+        description: session.description,
+        speakerName: session.speakerName,
+        speakerTitle: session.speakerTitle,
+        speakerCompany: session.speakerCompany,
+        sessionType: session.sessionType,
+        startTime: session.startTime.toISOString(),
+        endTime: session.endTime.toISOString(),
+        roomName: session.room?.name ?? null,
+        trackId: session.track?.id ?? null,
+        trackName: session.track?.name ?? null,
+        trackColor: session.track?.color ?? null,
+      }))}
       timezone={event.timezone}
     />
   );

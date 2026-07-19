@@ -5,11 +5,16 @@
  * via any medium, is strictly prohibited.
  */
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import Link from 'next/link';
-import { tzTime } from '@/lib/format-time';
-import { slugify } from '@/lib/slug';
 import { Clock, MapPin } from 'lucide-react';
+import { tzTime } from '@/lib/format-time';
+import {
+  SessionDetail,
+  sessionDayKey,
+  sessionDayLabel,
+  type ScheduleSessionDetail,
+} from './session-detail';
 
 interface Track {
   id: string;
@@ -17,16 +22,8 @@ interface Track {
   color: string | null;
 }
 
-interface SessionItem {
-  id: string;
-  title: string;
-  speakerName: string | null;
-  startTime: Date;
-  endTime: Date;
-  room: {
-    name: string;
-  } | null;
-  track: Track | null;
+interface SessionItem extends ScheduleSessionDetail {
+  trackId: string | null;
 }
 
 interface ScheduleClientProps {
@@ -36,53 +33,99 @@ interface ScheduleClientProps {
   sessions: SessionItem[];
 }
 
-export default function ScheduleClient({ eventSlug, tracks, sessions, timezone }: ScheduleClientProps) {
+function SessionSummary({ session, timezone }: { session: SessionItem; timezone: string }) {
+  return (
+    <>
+      {session.trackName && (
+        <div className="mb-3 flex items-center gap-2">
+          <span
+            className="h-3 w-3 rounded-full"
+            style={{ backgroundColor: session.trackColor || '#3b82f6' }}
+          />
+          <span className="text-xs font-medium text-gray-600">{session.trackName}</span>
+        </div>
+      )}
+
+      <h3 data-testid="session-summary-title" className="mb-2 text-lg font-semibold leading-snug text-gray-900">
+        {session.title}
+      </h3>
+
+      {session.speakerName && (
+        <p className="mb-4 text-sm text-gray-600">by {session.speakerName}</p>
+      )}
+
+      <div className="space-y-2 border-t border-gray-100 pt-4">
+        <div className="flex items-center gap-2 text-sm text-gray-600">
+          <Clock className="h-4 w-4 shrink-0 text-gray-400" />
+          <span>
+            {tzTime(session.startTime, timezone)}–{tzTime(session.endTime, timezone)}
+          </span>
+        </div>
+        {session.roomName && (
+          <div className="flex items-center gap-2 text-sm text-gray-600">
+            <MapPin className="h-4 w-4 shrink-0 text-gray-400" />
+            <span>{session.roomName}</span>
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
+
+export default function ScheduleClient({
+  eventSlug,
+  tracks,
+  sessions,
+  timezone,
+}: ScheduleClientProps) {
   const [selectedTrackId, setSelectedTrackId] = useState<string | null>(null);
+  const [flippedSessionId, setFlippedSessionId] = useState<string | null>(null);
 
-  const filteredSessions = selectedTrackId
-    ? sessions.filter(
-        (session) => session.track?.id === selectedTrackId
-      )
-    : sessions;
-
-  const groupedByTime = filteredSessions.reduce(
-    (acc, session) => {
-      const timeSlot = tzTime(session.startTime, timezone);
-      if (!acc[timeSlot]) {
-        acc[timeSlot] = [];
-      }
-      acc[timeSlot].push(session);
-      return acc;
-    },
-    {} as Record<string, typeof sessions>
+  const filteredSessions = useMemo(
+    () =>
+      selectedTrackId
+        ? sessions.filter((session) => session.trackId === selectedTrackId)
+        : sessions,
+    [selectedTrackId, sessions]
   );
 
-  const sortedTimeSlots = Object.keys(groupedByTime).sort((a, b) => {
-    const timeA = new Date(`2000-01-01 ${a}`).getTime();
-    const timeB = new Date(`2000-01-01 ${b}`).getTime();
-    return timeA - timeB;
-  });
+  const dayGroups = useMemo(() => {
+    const groups = new Map<string, { key: string; label: string; sessions: SessionItem[] }>();
+    for (const session of filteredSessions) {
+      const key = sessionDayKey(session.startTime, timezone);
+      const existing = groups.get(key);
+      if (existing) existing.sessions.push(session);
+      else {
+        groups.set(key, {
+          key,
+          label: sessionDayLabel(session.startTime, timezone),
+          sessions: [session],
+        });
+      }
+    }
+    return Array.from(groups.values());
+  }, [filteredSessions, timezone]);
 
   return (
     <div className="min-h-screen bg-gray-50">
-      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-12">
-        <h1 className="text-4xl font-bold text-gray-900 mb-8">
-          Conference Schedule
-        </h1>
+      <div className="mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8">
+        <h1 className="mb-8 text-4xl font-bold text-gray-900">Conference Schedule</h1>
 
-        {/* Track Filter Buttons */}
         {tracks.length > 0 && (
           <div className="mb-8">
-            <p className="text-sm font-medium text-gray-700 mb-3">
-              Filter by Track:
-            </p>
+            <p className="mb-3 text-sm font-medium text-gray-700">Filter by Track:</p>
             <div className="flex flex-wrap gap-2">
               <button
-                onClick={() => setSelectedTrackId(null)}
-                className={`px-4 py-2 rounded-lg font-medium transition-colors ${
+                type="button"
+                aria-pressed={selectedTrackId === null}
+                onClick={() => {
+                  setSelectedTrackId(null);
+                  setFlippedSessionId(null);
+                }}
+                className={`rounded-lg px-4 py-2 font-medium transition-colors ${
                   selectedTrackId === null
                     ? 'bg-nebula-500 text-white'
-                    : 'bg-white border border-gray-300 text-gray-700 hover:bg-gray-50'
+                    : 'border border-gray-300 bg-white text-gray-700 hover:bg-gray-50'
                 }`}
               >
                 All Tracks
@@ -90,21 +133,21 @@ export default function ScheduleClient({ eventSlug, tracks, sessions, timezone }
               {tracks.map((track) => (
                 <button
                   key={track.id}
-                  onClick={() => setSelectedTrackId(track.id)}
-                  className={`px-4 py-2 rounded-lg font-medium transition-colors ${
+                  type="button"
+                  aria-pressed={selectedTrackId === track.id}
+                  onClick={() => {
+                    setSelectedTrackId(track.id);
+                    setFlippedSessionId(null);
+                  }}
+                  className={`rounded-lg px-4 py-2 font-medium transition-colors ${
                     selectedTrackId === track.id
                       ? 'text-white'
-                      : 'bg-white border text-gray-700 hover:bg-gray-50'
+                      : 'border bg-white text-gray-700 hover:bg-gray-50'
                   }`}
                   style={{
                     backgroundColor:
-                      selectedTrackId === track.id
-                        ? track.color || '#3b82f6'
-                        : 'white',
-                    borderColor:
-                      selectedTrackId === track.id
-                        ? 'transparent'
-                        : '#d1d5db',
+                      selectedTrackId === track.id ? track.color || '#3b82f6' : 'white',
+                    borderColor: selectedTrackId === track.id ? 'transparent' : '#d1d5db',
                   }}
                 >
                   {track.name}
@@ -114,82 +157,108 @@ export default function ScheduleClient({ eventSlug, tracks, sessions, timezone }
           </div>
         )}
 
-        {/* Schedule Grid */}
         {filteredSessions.length > 0 ? (
-          <div className="space-y-8">
-            {sortedTimeSlots.map((timeSlot) => (
-              <div key={timeSlot}>
-                <h2 className="text-2xl font-bold text-gray-900 mb-4 sticky top-0 bg-gray-50 py-2">
-                  {timeSlot}
-                </h2>
-                <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-                  {groupedByTime[timeSlot].map((session) => (
-                    <div
-                      key={session.id}
-                      id={`session-${session.id}`}
-                      className="scroll-mt-24 rounded-lg border border-gray-200 bg-white p-6 hover:shadow-lg transition-shadow"
-                    >
-                      {/* Track Badge */}
-                      {session.track && (
-                        <div className="flex items-center gap-2 mb-3">
-                          <div
-                            className="h-3 w-3 rounded-full"
-                            style={{
-                              backgroundColor:
-                                session.track.color || '#3b82f6',
-                            }}
-                          />
-                          <span className="text-xs font-medium text-gray-600">
-                            {session.track.name}
-                          </span>
-                        </div>
-                      )}
+          <div className="space-y-12">
+            {dayGroups.map((day) => {
+              const timeGroups = day.sessions.reduce<
+                Array<{ label: string; sessions: SessionItem[] }>
+              >((groups, session) => {
+                const label = tzTime(session.startTime, timezone);
+                const existing = groups.find((group) => group.label === label);
+                if (existing) existing.sessions.push(session);
+                else groups.push({ label, sessions: [session] });
+                return groups;
+              }, []);
 
-                      {/* Session Title — click into the full session detail (slides/recording) */}
-                      <Link
-                        href={`/events/${eventSlug}/sessions#session-${session.id}`}
-                        className="mb-2 block text-lg font-semibold leading-snug text-gray-900 hover:text-nebula-600 hover:underline"
-                      >
-                        {session.title}
-                      </Link>
-
-                      {/* Speaker Info — click into the presenter's profile */}
-                      {session.speakerName && (
-                        <p className="text-sm text-gray-600 mb-4">
-                          by{' '}
-                          <Link
-                            href={`/events/${eventSlug}/speakers/directory#${slugify(session.speakerName)}`}
-                            className="font-medium text-gray-700 hover:text-nebula-600 hover:underline"
-                          >
-                            {session.speakerName}
-                          </Link>
+              return (
+                <section key={day.key} id={`day-${day.key}`} className="scroll-mt-24">
+                  <h2 className="mb-6 text-2xl font-bold text-gray-900">{day.label}</h2>
+                  <div className="space-y-8">
+                    {timeGroups.map((time) => (
+                      <div key={time.label}>
+                        <p className="sticky top-0 z-10 mb-4 bg-gray-50 py-2 text-lg font-bold text-gray-900">
+                          {time.label}
                         </p>
-                      )}
+                        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+                          {time.sessions.map((session) => {
+                            const isFlipped = flippedSessionId === session.id;
+                            const detailHref = `/events/${eventSlug}/schedule/${session.id}`;
 
-                      {/* Meta Information */}
-                      <div className="space-y-2 pt-4 border-t border-gray-100">
-                        {/* Time */}
-                        <div className="flex items-center gap-2 text-sm text-gray-600">
-                          <Clock className="h-4 w-4 flex-shrink-0 text-gray-400" />
-                          <span>
-                            {tzTime(session.startTime, timezone)} -{' '}
-                            {tzTime(session.endTime, timezone)}
-                          </span>
+                            return (
+                              <article
+                                key={session.id}
+                                id={`session-${session.id}`}
+                                data-session-id={session.id}
+                                className="scroll-mt-24"
+                              >
+                                <div className="hidden [perspective:1200px] md:block">
+                                  <div
+                                    className={`grid transition-transform duration-500 motion-reduce:transition-none [transform-style:preserve-3d] ${
+                                      isFlipped ? '[transform:rotateY(180deg)]' : ''
+                                    }`}
+                                  >
+                                    <div
+                                      aria-hidden={isFlipped}
+                                      inert={isFlipped ? true : undefined}
+                                      className="col-start-1 row-start-1 rounded-lg border border-gray-200 bg-white p-6 shadow-sm [backface-visibility:hidden]"
+                                    >
+                                      <SessionSummary session={session} timezone={timezone} />
+                                      <button
+                                        type="button"
+                                        aria-expanded={isFlipped}
+                                        onClick={() => setFlippedSessionId(session.id)}
+                                        className="mt-5 w-full rounded-full border border-nebula-500 px-4 py-2 text-sm font-semibold text-nebula-700 hover:bg-nebula-50"
+                                        aria-label={`View session details for ${session.title}`}
+                                      >
+                                        View session details
+                                      </button>
+                                    </div>
+
+                                    <div
+                                      aria-hidden={!isFlipped}
+                                      inert={isFlipped ? undefined : true}
+                                      className="col-start-1 row-start-1 rounded-lg border border-nebula-200 bg-white p-6 shadow-md [backface-visibility:hidden] [transform:rotateY(180deg)]"
+                                    >
+                                      <SessionDetail
+                                        eventSlug={eventSlug}
+                                        session={session}
+                                        timezone={timezone}
+                                        headingLevel={3}
+                                        compact
+                                        showFullDetailLink
+                                      />
+                                      <button
+                                        type="button"
+                                        onClick={() => setFlippedSessionId(null)}
+                                        className="mt-4 text-sm font-semibold text-gray-600 hover:text-gray-900 hover:underline"
+                                        aria-label={`Back to summary for ${session.title}`}
+                                      >
+                                        Back to summary
+                                      </button>
+                                    </div>
+                                  </div>
+                                </div>
+
+                                <Link
+                                  href={detailHref}
+                                  aria-label={`View session details for ${session.title}`}
+                                  className="block rounded-lg border border-gray-200 bg-white p-5 shadow-sm transition-shadow hover:shadow-md md:hidden"
+                                >
+                                  <SessionSummary session={session} timezone={timezone} />
+                                  <span className="mt-4 inline-flex text-sm font-semibold text-nebula-700">
+                                    View session details
+                                  </span>
+                                </Link>
+                              </article>
+                            );
+                          })}
                         </div>
-
-                        {/* Room */}
-                        {session.room && (
-                          <div className="flex items-center gap-2 text-sm text-gray-600">
-                            <MapPin className="h-4 w-4 flex-shrink-0 text-gray-400" />
-                            <span>{session.room.name}</span>
-                          </div>
-                        )}
                       </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ))}
+                    ))}
+                  </div>
+                </section>
+              );
+            })}
           </div>
         ) : (
           <div className="rounded-lg border border-gray-200 bg-white p-12 text-center">

@@ -62,6 +62,12 @@ describe('fail-closed authentication (BACKLOG B-1)', () => {
     expect(publicRes.status).toBe(200);
     expect(publicRes.headers.get('location')).toBeNull();
 
+    const sessionDetailRes = await middleware(
+      new NextRequest(new URL('http://localhost/events/test-event/schedule/session-123'))
+    );
+    expect(sessionDetailRes.status).toBe(200);
+    expect(sessionDetailRes.headers.get('location')).toBeNull();
+
     const { requireAdmin, requireAuth, getCurrentUser, isClerkConfigured } = await freshAuth();
     expect(isClerkConfigured).toBe(false);
     await expect(getCurrentUser()).resolves.toBeNull();
