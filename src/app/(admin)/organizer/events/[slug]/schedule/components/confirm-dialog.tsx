@@ -6,6 +6,7 @@
  */
 
 import { AlertTriangle } from 'lucide-react';
+import { Dialog } from 'radix-ui';
 
 interface ConfirmDialogProps {
   open: boolean;
@@ -24,48 +25,52 @@ export default function ConfirmDialog({
   onCancel,
   isDangerous = true,
 }: ConfirmDialogProps) {
-  if (!open) return null;
-
   return (
-    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-      <div className="bg-gray-800 rounded-lg w-full max-w-md border border-gray-700">
-        <div className="p-6 space-y-4">
+    <Dialog.Root open={open} onOpenChange={(nextOpen) => !nextOpen && onCancel()}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/60 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0" />
+        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-lg border border-gray-700 bg-gray-800 shadow-2xl focus:outline-none">
+          <div className="space-y-4 p-6">
           <div className="flex items-start gap-3">
             {isDangerous && (
               <div className="flex-shrink-0">
-                <AlertTriangle className="w-6 h-6 text-red-500" />
+                <AlertTriangle aria-hidden="true" className="h-6 w-6 text-red-500" />
               </div>
             )}
             <div className="flex-1">
-              <h3 className="text-lg font-semibold text-white">
+              <Dialog.Title className="text-lg font-semibold text-white">
                 {title}
-              </h3>
-              <p className="mt-2 text-sm text-gray-400">
+              </Dialog.Title>
+              <Dialog.Description className="mt-2 text-sm text-gray-400">
                 {description}
-              </p>
+              </Dialog.Description>
             </div>
           </div>
 
           <div className="flex gap-3 justify-end pt-4 border-t border-gray-700">
+            <Dialog.Close asChild>
+              <button
+                type="button"
+                className="rounded-lg bg-gray-700 px-4 py-2 font-medium text-white transition hover:bg-gray-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+              >
+                Cancel
+              </button>
+            </Dialog.Close>
             <button
-              onClick={onCancel}
-              className="px-4 py-2 bg-gray-700 hover:bg-gray-600 text-white rounded-lg font-medium transition"
-            >
-              Cancel
-            </button>
-            <button
+              type="button"
               onClick={onConfirm}
-              className={`px-4 py-2 rounded-lg font-medium transition text-white ${
+              className={`rounded-lg px-4 py-2 font-medium text-white transition focus-visible:outline-none focus-visible:ring-2 ${
                 isDangerous
-                  ? 'bg-red-600 hover:bg-red-700'
-                  : 'bg-blue-600 hover:bg-blue-700'
+                  ? 'bg-red-600 hover:bg-red-700 focus-visible:ring-red-300'
+                  : 'bg-blue-600 hover:bg-blue-700 focus-visible:ring-blue-300'
               }`}
             >
               {isDangerous ? 'Delete' : 'Confirm'}
             </button>
           </div>
-        </div>
-      </div>
-    </div>
+          </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }

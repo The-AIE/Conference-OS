@@ -24,6 +24,7 @@ import SessionModal from './components/session-modal';
 import TrackModal from './components/track-modal';
 import ConfirmDialog from './components/confirm-dialog';
 import { ScheduleBoard } from './components/schedule-board';
+import { TracksManager } from './components/tracks-manager';
 import type { AcceptedTalk, ScheduleSession } from './schedule-types';
 import {
   resizeEndTime,
@@ -91,6 +92,7 @@ export default function ScheduleBuilder({
     mode: ModalMode;
     track?: Track;
   }>({ open: false, mode: 'create' });
+  const [tracksManagerOpen, setTracksManagerOpen] = useState(false);
 
   // Filters
   const [filterTrackId, setFilterTrackId] = useState<string | 'all'>('all');
@@ -117,6 +119,12 @@ export default function ScheduleBuilder({
   const sortedSessions = [...filteredSessions].sort(
     (a, b) => new Date(a.startTime).getTime() - new Date(b.startTime).getTime()
   );
+  const sessionCountByTrack = sessions.reduce<Record<string, number>>((counts, session) => {
+    if (session.trackId) {
+      counts[session.trackId] = (counts[session.trackId] ?? 0) + 1;
+    }
+    return counts;
+  }, {});
 
   // Handle session operations
   const handleCreateSession = async (data: Omit<Session, 'id' | 'eventId' | 'createdAt'>) => {
@@ -209,8 +217,9 @@ export default function ScheduleBuilder({
   const handleCreateTrack = async (data: Omit<Track, 'id' | 'eventId'>) => {
     try {
       const newTrack = await createTrack(event.id, data);
-      setTracks([...tracks, newTrack]);
+      setTracks((current) => [...current, newTrack]);
       setTrackModal({ open: false, mode: 'create' });
+      setTracksManagerOpen(true);
       toast.success('Track created successfully');
     } catch (error) {
       console.error(error);
@@ -220,9 +229,10 @@ export default function ScheduleBuilder({
 
   const handleUpdateTrack = async (trackId: string, data: Partial<Omit<Track, 'id' | 'eventId'>>) => {
     try {
-      const updated = await updateTrack(trackId, data);
-      setTracks(tracks.map((t) => (t.id === trackId ? updated : t)));
+      const updated = await updateTrack(event.id, trackId, data);
+      setTracks((current) => current.map((track) => (track.id === trackId ? updated : track)));
       setTrackModal({ open: false, mode: 'create' });
+      setTracksManagerOpen(true);
       toast.success('Track updated successfully');
     } catch (error) {
       console.error(error);
@@ -232,14 +242,39 @@ export default function ScheduleBuilder({
 
   const handleDeleteTrack = async (trackId: string) => {
     try {
-      await deleteTrack(trackId);
-      setTracks(tracks.filter((t) => t.id !== trackId));
+      await deleteTrack(event.id, trackId);
+      setTracks((current) => current.filter((track) => track.id !== trackId));
       setDeleteConfirm(null);
+      setTracksManagerOpen(true);
       toast.success('Track deleted successfully');
     } catch (error) {
       console.error(error);
-      toast.error('Failed to delete track');
+      setDeleteConfirm(null);
+      setTracksManagerOpen(true);
+      toast.error(error instanceof Error ? error.message : 'Failed to delete track');
     }
+  };
+
+  const closeTrackModal = () => {
+    setTrackModal({ open: false, mode: 'create' });
+    setTracksManagerOpen(true);
+  };
+
+  const requestTrackDeletion = (track: Track) => {
+    setTracksManagerOpen(false);
+    setDeleteConfirm({
+      open: true,
+      type: 'track',
+      id: track.id,
+      title: track.name,
+    });
+  };
+
+  const cancelDeletion = () => {
+    if (deleteConfirm?.type === 'track') {
+      setTracksManagerOpen(true);
+    }
+    setDeleteConfirm(null);
   };
 
   const replaceSession = (updated: SessionWithRelations) => {
@@ -445,10 +480,10 @@ export default function ScheduleBuilder({
           <button
             type="button"
             disabled={scheduleBusy}
-            onClick={() => setTrackModal({ open: true, mode: 'create' })}
+            onClick={() => setTracksManagerOpen(true)}
             className="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-lg font-medium transition disabled:cursor-not-allowed disabled:opacity-50"
           >
-            + Add Track
+            Manage tracks
           </button>
         </div>
 
@@ -636,9 +671,25 @@ export default function ScheduleBuilder({
         mode={trackModal.mode}
         track={trackModal.track}
         rooms={rooms}
-        onClose={() => setTrackModal({ open: false, mode: 'create' })}
+        onClose={closeTrackModal}
         onCreate={handleCreateTrack}
         onUpdate={handleUpdateTrack}
+      />
+
+      <TracksManager
+        open={tracksManagerOpen}
+        tracks={tracks}
+        sessionCountByTrack={sessionCountByTrack}
+        onClose={() => setTracksManagerOpen(false)}
+        onAddTrack={() => {
+          setTracksManagerOpen(false);
+          setTrackModal({ open: true, mode: 'create' });
+        }}
+        onEditTrack={(track) => {
+          setTracksManagerOpen(false);
+          setTrackModal({ open: true, mode: 'edit', track });
+        }}
+        onDeleteTrack={requestTrackDeletion}
       />
 
       <ConfirmDialog
@@ -652,7 +703,7 @@ export default function ScheduleBuilder({
             handleDeleteTrack(deleteConfirm.id);
           }
         }}
-        onCancel={() => setDeleteConfirm(null)}
+        onCancel={cancelDeletion}
       />
     </div>
   );
