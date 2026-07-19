@@ -14,6 +14,10 @@ import {
   getRegistrationAvailability,
   type RegistrationAvailability,
 } from './availability';
+import {
+  cleanupExpiredPendingRegistrations,
+  getTicketInventoryCounts,
+} from './inventory';
 
 interface RegisterPageProps {
   params: Promise<{
@@ -61,9 +65,6 @@ export default async function RegisterPage({ params }: RegisterPageProps) {
           OR: [{ expiresAt: null }, { expiresAt: { gte: new Date() } }],
         },
       },
-      _count: {
-        select: { registrations: true },
-      },
     },
   });
 
@@ -71,9 +72,28 @@ export default async function RegisterPage({ params }: RegisterPageProps) {
     notFound();
   }
 
+  await cleanupExpiredPendingRegistrations({ eventId: event.id }, now);
+  const inventory = await getTicketInventoryCounts(
+    event.ticketTypes,
+    { eventId: event.id },
+    now
+  );
+  const availableTicketTypes = event.ticketTypes
+    .map((ticket) => ({
+      ...ticket,
+      sold: inventory.get(ticket.id)?.sold ?? 0,
+      held: inventory.get(ticket.id)?.held ?? 0,
+      remaining: inventory.get(ticket.id)?.remaining ?? ticket.quantity,
+    }))
+    .filter((ticket) => ticket.remaining > 0);
+  const occupied = [...inventory.values()].reduce(
+    (total, count) => total + count.occupied,
+    0
+  );
+
   const availability = getRegistrationAvailability({
     ticketSaleOpen: event.ticketSaleOpen,
-    activeTicketTypeCount: event.ticketTypes.length,
+    activeTicketTypeCount: availableTicketTypes.length,
   });
 
   if (availability !== 'open') {
@@ -89,10 +109,13 @@ export default async function RegisterPage({ params }: RegisterPageProps) {
   return (
     <RegisterClient
       event={event}
-      ticketTypes={event.ticketTypes}
+      ticketTypes={availableTicketTypes}
       discountCodes={event.discountCodes}
-      registrationCount={event._count.registrations}
-      totalCapacity={event.totalCapacity || 0}
+      registrationCount={occupied}
+      totalCapacity={
+        event.totalCapacity ??
+        event.ticketTypes.reduce((total, ticket) => total + ticket.quantity, 0)
+      }
     />
   );
 }

@@ -19,7 +19,9 @@ import {
 
 interface TicketsManagerClientProps {
   event: Event;
-  ticketTypes: TicketType[];
+  ticketTypes: Array<
+    TicketType & { sold: number; held: number; remaining: number }
+  >;
   registrations: (Registration & {
     ticketType: TicketType;
     discountCode: DiscountCode | null;
@@ -140,7 +142,19 @@ export default function TicketsManagerClient({
           setError(result.error);
         } else {
           setTicketTypes(
-            ticketTypes.map((t) => (t.id === editingTicket.id ? result.data! : t))
+            ticketTypes.map((ticket) =>
+              ticket.id === editingTicket.id
+                ? {
+                    ...result.data!,
+                    sold: ticket.sold,
+                    held: ticket.held,
+                    remaining: Math.max(
+                      0,
+                      result.data!.quantity - ticket.sold - ticket.held
+                    ),
+                  }
+                : ticket
+            )
           );
           setShowTicketForm(false);
         }
@@ -162,7 +176,15 @@ export default function TicketsManagerClient({
         if (result.error) {
           setError(result.error);
         } else {
-          setTicketTypes([...ticketTypes, result.data!]);
+          setTicketTypes([
+            ...ticketTypes,
+            {
+              ...result.data!,
+              sold: 0,
+              held: 0,
+              remaining: result.data!.quantity,
+            },
+          ]);
           setShowTicketForm(false);
         }
       }
@@ -459,7 +481,11 @@ export default function TicketsManagerClient({
                 <div className="space-y-1 text-sm mb-4">
                   <p>Price: ${(ticket.price / 100).toFixed(2)}</p>
                   <p>
-                    Available: {ticket.quantity - ticket.sold} / {ticket.quantity}
+                    Available: {ticket.remaining} / {ticket.quantity}
+                  </p>
+                  <p className="text-gray-400">
+                    Sold: {ticket.sold}
+                    {ticket.held > 0 ? ` · Checkout holds: ${ticket.held}` : ''}
                   </p>
                   <p className="text-gray-400">
                     {ticket.isVirtual ? 'Virtual' : 'In-Person'}
@@ -483,7 +509,11 @@ export default function TicketsManagerClient({
                   </button>
                   <button
                     onClick={() => handleDeleteTicketType(ticket.id)}
-                    disabled={ticket.sold > 0 || isLoading}
+                    disabled={
+                      registrations.some(
+                        (registration) => registration.ticketTypeId === ticket.id
+                      ) || isLoading
+                    }
                     className="flex-1 bg-red-600 hover:bg-red-700 disabled:bg-gray-600 px-3 py-1 rounded text-sm flex items-center justify-center gap-1"
                   >
                     <Trash2 size={16} /> Delete

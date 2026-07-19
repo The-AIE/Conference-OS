@@ -1,0 +1,162 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { NextRequest } from 'next/server';
+
+const mocks = vi.hoisted(() => ({
+  constructEvent: vi.fn(),
+  transaction: vi.fn(),
+  registrationFindUnique: vi.fn(),
+  registrationUpdate: vi.fn(),
+  registrationUpdateMany: vi.fn(),
+}));
+
+vi.mock('@/lib/db', () => ({
+  prisma: {
+    $transaction: mocks.transaction,
+    registration: {
+      updateMany: mocks.registrationUpdateMany,
+    },
+  },
+}));
+
+vi.mock('@/lib/stripe', () => ({
+  stripe: {
+    webhooks: { constructEvent: mocks.constructEvent },
+  },
+}));
+
+import { POST } from '@/app/api/webhooks/stripe/route';
+
+const originalWebhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  process.env.STRIPE_WEBHOOK_SECRET = 'whsec_inventory';
+  mocks.transaction.mockImplementation(
+    async (operation: (tx: unknown) => Promise<unknown>) =>
+      operation({
+        registration: {
+          findUnique: mocks.registrationFindUnique,
+          update: mocks.registrationUpdate,
+        },
+      })
+  );
+});
+
+afterEach(() => {
+  process.env.STRIPE_WEBHOOK_SECRET = originalWebhookSecret;
+});
+
+function webhookRequest() {
+  return new NextRequest('http://localhost:3000/api/webhooks/stripe', {
+    method: 'POST',
+    body: '{}',
+    headers: { 'stripe-signature': 'test-signature' },
+  });
+}
+
+function completedEvent() {
+  return {
+    type: 'checkout.session.completed',
+    data: {
+      object: {
+        id: 'cs_test_1',
+        payment_status: 'paid',
+        payment_intent: 'pi_test_1',
+        metadata: {
+          registrationId: 'registration-1',
+          eventId: 'event-1',
+        },
+      },
+    },
+  };
+}
+
+describe('Stripe inventory webhook', () => {
+  it('confirms a paid registration once and accepts an exact duplicate', async () => {
+    mocks.constructEvent.mockReturnValue(completedEvent());
+    mocks.registrationFindUnique
+      .mockResolvedValueOnce({
+        id: 'registration-1',
+        eventId: 'event-1',
+        status: 'PENDING',
+        stripePaymentId: null,
+        stripeCheckoutSessionId: 'cs_test_1',
+      })
+      .mockResolvedValueOnce({
+        id: 'registration-1',
+        eventId: 'event-1',
+        status: 'CONFIRMED',
+        stripePaymentId: 'pi_test_1',
+        stripeCheckoutSessionId: 'cs_test_1',
+      });
+    mocks.registrationUpdate.mockResolvedValue({
+      id: 'registration-1',
+      status: 'CONFIRMED',
+    });
+
+    const first = await POST(webhookRequest());
+    const duplicate = await POST(webhookRequest());
+
+    expect(first.status).toBe(200);
+    expect(duplicate.status).toBe(200);
+    expect(mocks.registrationUpdate).toHaveBeenCalledTimes(1);
+    expect(mocks.registrationUpdate).toHaveBeenCalledWith({
+      where: { id: 'registration-1' },
+      data: {
+        status: 'CONFIRMED',
+        stripePaymentId: 'pi_test_1',
+        stripeCheckoutSessionId: 'cs_test_1',
+        inventoryExpiresAt: null,
+      },
+    });
+  });
+
+  it('releases only the registration linked to an expired session', async () => {
+    mocks.constructEvent.mockReturnValue({
+      type: 'checkout.session.expired',
+      data: {
+        object: {
+          id: 'cs_expired',
+          metadata: { registrationId: 'registration-1' },
+        },
+      },
+    });
+    mocks.registrationUpdateMany.mockResolvedValue({ count: 1 });
+
+    const response = await POST(webhookRequest());
+
+    expect(response.status).toBe(200);
+    expect(mocks.registrationUpdateMany).toHaveBeenCalledWith({
+      where: {
+        id: 'registration-1',
+        status: 'PENDING',
+        OR: [
+          { stripeCheckoutSessionId: 'cs_expired' },
+          { stripeCheckoutSessionId: null },
+        ],
+      },
+      data: { status: 'CANCELLED' },
+    });
+  });
+
+  it('does not revive a cancelled registration after a late payment event', async () => {
+    mocks.constructEvent.mockReturnValue(completedEvent());
+    mocks.registrationFindUnique.mockResolvedValue({
+      id: 'registration-1',
+      eventId: 'event-1',
+      status: 'CANCELLED',
+      stripePaymentId: null,
+      stripeCheckoutSessionId: 'cs_test_1',
+    });
+
+    const response = await POST(webhookRequest());
+
+    expect(response.status).toBe(500);
+    expect(mocks.registrationUpdate).not.toHaveBeenCalled();
+  });
+});

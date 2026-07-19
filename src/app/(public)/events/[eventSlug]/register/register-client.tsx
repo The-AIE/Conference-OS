@@ -17,7 +17,9 @@ import {
 
 interface RegisterClientProps {
   event: Event;
-  ticketTypes: TicketType[];
+  ticketTypes: Array<
+    TicketType & { sold: number; held: number; remaining: number }
+  >;
   discountCodes: DiscountCode[];
   registrationCount: number;
   totalCapacity: number;
@@ -308,7 +310,7 @@ export default function RegisterClient({
                     )}
                     <div className="flex items-center justify-between mt-2">
                       <p className="text-sm text-gray-500">
-                        {ticket.quantity} available
+                        {ticket.remaining} available
                       </p>
                       <p className="text-lg font-semibold text-gray-900">
                         ${(ticket.price / 100).toFixed(2)}
