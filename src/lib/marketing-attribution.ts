@@ -45,8 +45,8 @@ function cleanValue(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
   const cleaned = Array.from(
     value
-    .replace(/[\u0000-\u001f\u007f]/g, "")
-    .trim(),
+      .replace(/[\u0000-\u001f\u007f]/g, "")
+      .trim(),
   )
     .slice(0, UTM_VALUE_MAX_LENGTH)
     .join("");
@@ -75,28 +75,46 @@ export function utmTouchFromSearchParams(params: SearchParamReader): UtmTouch {
   );
 }
 
+function base64UrlEncode(value: string): string {
+  const bytes = new TextEncoder().encode(value);
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary)
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/g, "");
+}
+
+function base64UrlDecode(value: string): string {
+  const base64 = value.replace(/-/g, "+").replace(/_/g, "/");
+  const padded = base64.padEnd(Math.ceil(base64.length / 4) * 4, "=");
+  const binary = atob(padded);
+  const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
+  return new TextDecoder().decode(bytes);
+}
+
 export function encodeUtmTouch(touch: UtmTouch): string {
   const bounded = normalizeUtmTouch(touch);
-  let encoded = encodeURIComponent(JSON.stringify(bounded));
+  let encoded = base64UrlEncode(JSON.stringify(bounded));
 
-  // Cookie limits apply after URI encoding. International campaign names can
-  // take several bytes per code point, so trim the longest encoded field until
-  // the complete value (plus room for cookie metadata) is safely below 4 KB.
+  // Base64url avoids a second expansion when Next.js serializes the cookie.
+  // Still trim the longest UTF-8 field if future limits ever push the complete
+  // value beyond the reserved per-cookie budget.
   while (encoded.length > ATTRIBUTION_COOKIE_MAX_LENGTH) {
     const longest = UTM_KEYS.map((key) => [
       key,
       Array.from(bounded[key] ?? ""),
     ] as const).sort(
       ([, left], [, right]) =>
-        encodeURIComponent(right.join("")).length -
-        encodeURIComponent(left.join("")).length,
+        new TextEncoder().encode(right.join("")).length -
+        new TextEncoder().encode(left.join("")).length,
     )[0];
     if (!longest || longest[1].length === 0) break;
     const [key, characters] = longest;
     characters.pop();
     if (characters.length > 0) bounded[key] = characters.join("");
     else delete bounded[key];
-    encoded = encodeURIComponent(JSON.stringify(bounded));
+    encoded = base64UrlEncode(JSON.stringify(bounded));
   }
 
   return encoded;
@@ -105,7 +123,14 @@ export function encodeUtmTouch(touch: UtmTouch): string {
 export function decodeUtmTouch(value: string | null | undefined): UtmTouch | null {
   if (!value || value.length > ATTRIBUTION_COOKIE_MAX_LENGTH) return null;
   try {
-    const parsed = JSON.parse(decodeURIComponent(value));
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(base64UrlDecode(value));
+    } catch {
+      // Read the percent-encoded format from previews created before the
+      // base64url fix; newly written cookies always use the compact format.
+      parsed = JSON.parse(decodeURIComponent(value));
+    }
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
     const touch = normalizeUtmTouch(parsed as UtmTouchInput);
     return hasUtmTouch(touch) ? touch : null;

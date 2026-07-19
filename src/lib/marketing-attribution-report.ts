@@ -44,43 +44,45 @@ function nextDate(value: string): string {
     .slice(0, 10);
 }
 
-function offsetAt(instant: Date, timeZone: string): number {
-  const parts = new Intl.DateTimeFormat("en-US", {
+function localDateAt(
+  instant: number,
+  formatter: Intl.DateTimeFormat,
+): string {
+  const parts = formatter.formatToParts(new Date(instant));
+  const value = Object.fromEntries(
+    parts
+      .filter((part) => part.type !== "literal")
+      .map((part) => [part.type, part.value]),
+  );
+  return `${value.year}-${value.month}-${value.day}`;
+}
+
+/** Find the first real instant belonging to an event-local calendar date. */
+export function eventDateBoundary(value: string, timeZone: string): Date {
+  const [year, month, day] = dateParts(value);
+  const formatter = new Intl.DateTimeFormat("en-US", {
     timeZone,
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hourCycle: "h23",
-  }).formatToParts(instant);
-  const value = Object.fromEntries(
-    parts.filter((part) => part.type !== "literal").map((part) => [part.type, part.value]),
-  );
-  return (
-    Date.UTC(
-      Number(value.year),
-      Number(value.month) - 1,
-      Number(value.day),
-      Number(value.hour),
-      Number(value.minute),
-      Number(value.second),
-    ) - instant.getTime()
-  );
-}
+  });
+  const guess = Date.UTC(year, month - 1, day);
+  let low = guess - 48 * 60 * 60 * 1000;
+  let high = guess + 48 * 60 * 60 * 1000;
 
-/** Convert an event-local calendar midnight into the corresponding UTC instant. */
-export function eventDateBoundary(value: string, timeZone: string): Date {
-  const [year, month, day] = dateParts(value);
-  const wallClockUtc = Date.UTC(year, month - 1, day);
-  let instant = new Date(wallClockUtc);
-  // Re-evaluate once after shifting so DST changes near the requested date are
-  // resolved using the offset at the actual instant, not the UTC guess.
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    instant = new Date(wallClockUtc - offsetAt(instant, timeZone));
+  // Local dates are monotonic in this narrow window. Binary search finds the
+  // first instant at or after the requested date, including a 01:00 boundary
+  // when a midnight DST jump makes 00:00 nonexistent.
+  while (low < high) {
+    const midpoint = Math.floor((low + high) / 2);
+    if (localDateAt(midpoint, formatter) < value) low = midpoint + 1;
+    else high = midpoint;
   }
-  return instant;
+
+  if (localDateAt(low, formatter) !== value) {
+    throw new RangeError(`Calendar date ${value} does not exist in ${timeZone}`);
+  }
+  return new Date(low);
 }
 
 export function attributionRegistrationRange(

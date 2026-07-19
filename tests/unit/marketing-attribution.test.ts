@@ -4,6 +4,7 @@
  * via any medium, is strictly prohibited.
  */
 import { describe, expect, it } from "vitest";
+import { NextResponse } from "next/server";
 import {
   ATTRIBUTION_FIRST_COOKIE,
   ATTRIBUTION_COOKIE_MAX_LENGTH,
@@ -69,6 +70,17 @@ describe("marketing attribution capture", () => {
       source: expect.stringMatching(/^源+$/),
       campaign: expect.stringMatching(/^会+$/),
     });
+
+    const response = new NextResponse(null, { status: 204 });
+    response.cookies.set(ATTRIBUTION_LAST_COOKIE, encoded, {
+      httpOnly: true,
+      maxAge: 90 * 24 * 60 * 60,
+      path: "/",
+      sameSite: "lax",
+      secure: true,
+    });
+    const serialized = response.headers.get("set-cookie") ?? "";
+    expect(new TextEncoder().encode(serialized).length).toBeLessThan(4_096);
   });
 
   it("keeps first touch immutable while refreshing last touch", () => {
@@ -113,6 +125,33 @@ describe("attribution report date boundaries", () => {
     ).toEqual({
       from: new Date("2026-03-08T05:00:00.000Z"),
       through: new Date("2026-03-09T04:00:00.000Z"),
+    });
+  });
+
+  it("uses the first valid instant when DST skips local midnight", () => {
+    expect(
+      eventDateBoundary("2026-09-06", "America/Santiago").toISOString(),
+    ).toBe("2026-09-06T04:00:00.000Z");
+    expect(
+      attributionRegistrationRange(
+        { from: "2026-09-06", to: "2026-09-06" },
+        "America/Santiago",
+      ),
+    ).toEqual({
+      from: new Date("2026-09-06T04:00:00.000Z"),
+      through: new Date("2026-09-07T03:00:00.000Z"),
+    });
+  });
+
+  it("includes the repeated hour when DST falls back", () => {
+    expect(
+      attributionRegistrationRange(
+        { from: "2026-11-01", to: "2026-11-01" },
+        "America/New_York",
+      ),
+    ).toEqual({
+      from: new Date("2026-11-01T04:00:00.000Z"),
+      through: new Date("2026-11-02T05:00:00.000Z"),
     });
   });
 });
