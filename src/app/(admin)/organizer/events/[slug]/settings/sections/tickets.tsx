@@ -22,6 +22,14 @@ interface TicketsSectionProps {
   };
 }
 
+function toDateTimeLocal(value: Date | null): string {
+  if (!value) return '';
+  const date = new Date(value);
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000)
+    .toISOString()
+    .slice(0, 16);
+}
+
 export default function TicketsSection({ event }: TicketsSectionProps) {
   const [isLoading, setIsLoading] = useState(false);
   const [showCreateForm, setShowCreateForm] = useState(false);
@@ -31,6 +39,12 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
     event.totalCapacity?.toString() || ''
   );
   const [ticketSaleOpen, setTicketSaleOpen] = useState(event.ticketSaleOpen);
+  const [ticketTransfersEnabled, setTicketTransfersEnabled] = useState(
+    event.ticketTransfersEnabled ?? false,
+  );
+  const [ticketTransferCutoff, setTicketTransferCutoff] = useState(
+    toDateTimeLocal(event.ticketTransferCutoffAt),
+  );
 
   const [createForm, setCreateForm] = useState({
     name: '',
@@ -52,6 +66,10 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
       await updateEventTicketConfig(event.id, {
         totalCapacity: totalCapacity ? parseInt(totalCapacity) : null,
         ticketSaleOpen,
+        ticketTransfersEnabled,
+        ticketTransferCutoffAt: ticketTransferCutoff
+          ? new Date(ticketTransferCutoff)
+          : null,
       });
       toast.success('Ticket configuration updated');
     } catch (error) {
@@ -158,6 +176,48 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
               >
                 Ticket Sales Open
               </label>
+            </div>
+
+            <div className="border-t border-gray-700 pt-4">
+              <div className="flex items-center gap-3">
+                <input
+                  type="checkbox"
+                  id="ticketTransfersEnabled"
+                  checked={ticketTransfersEnabled}
+                  onChange={(event) => setTicketTransfersEnabled(event.target.checked)}
+                  className="rounded bg-gray-700 border border-gray-600 text-blue-600 focus:ring-blue-500"
+                />
+                <label
+                  htmlFor="ticketTransfersEnabled"
+                  className="text-sm font-medium text-gray-300"
+                >
+                  Allow attendee ticket transfers
+                </label>
+              </div>
+              <p className="ml-6 mt-1 text-xs text-gray-400">
+                Secure links change the attendee identity, rotate the QR code, and
+                stop working after check-in.
+              </p>
+            </div>
+
+            <div>
+              <label
+                htmlFor="ticketTransferCutoff"
+                className="block text-sm font-medium text-gray-300 mb-2"
+              >
+                Transfer cutoff
+              </label>
+              <input
+                id="ticketTransferCutoff"
+                type="datetime-local"
+                required={ticketTransfersEnabled}
+                value={ticketTransferCutoff}
+                onChange={(event) => setTicketTransferCutoff(event.target.value)}
+                className="w-full rounded-lg bg-gray-700 border border-gray-600 px-4 py-2 text-white focus:border-blue-500 focus:outline-none"
+              />
+              <p className="mt-1 text-xs text-gray-400">
+                The time is interpreted in your browser&apos;s local timezone.
+              </p>
             </div>
 
             <button

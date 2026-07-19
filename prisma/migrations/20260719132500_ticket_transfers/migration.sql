@@ -1,0 +1,15 @@
+-- AlterTable
+ALTER TABLE "Event"
+ADD COLUMN "ticketTransfersEnabled" BOOLEAN DEFAULT false,
+ADD COLUMN "ticketTransferCutoffAt" TIMESTAMP(3);
+
+-- AlterTable
+ALTER TABLE "Registration"
+ADD COLUMN "transferTokenHash" TEXT,
+ADD COLUMN "transferTokenExpiresAt" TIMESTAMP(3),
+ADD COLUMN "transferLinkSentAt" TIMESTAMP(3),
+ADD COLUMN "transferredAt" TIMESTAMP(3),
+ADD COLUMN "transferCount" INTEGER DEFAULT 0;
+
+-- CreateIndex
+CREATE INDEX "Registration_transferTokenHash_idx" ON "Registration"("transferTokenHash");

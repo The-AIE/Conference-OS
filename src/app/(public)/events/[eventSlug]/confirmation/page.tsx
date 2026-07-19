@@ -10,6 +10,7 @@ import { notFound } from 'next/navigation';
 import Link from 'next/link';
 import { format } from 'date-fns';
 import { CheckCircle, Calendar, MapPin, Ticket, Mail } from 'lucide-react';
+import RequestTransferLink from './request-transfer-link';
 
 interface ConfirmationPageProps {
   params: Promise<{
@@ -18,6 +19,10 @@ interface ConfirmationPageProps {
   searchParams: Promise<{
     registrationId?: string;
   }>;
+}
+
+function transferWindowIsOpen(cutoff: Date): boolean {
+  return cutoff.getTime() > Date.now();
 }
 
 export default async function ConfirmationPage({
@@ -89,6 +94,19 @@ export default async function ConfirmationPage({
 
   const finalPrice = Math.max(0, ticketPrice - discountAmount);
   const eventStartDate = format(registration.event.startDate, 'MMMM d, yyyy');
+  const transferCutoff = registration.event.ticketTransferCutoffAt;
+  const canRequestTransfer =
+    registration.event.ticketTransfersEnabled &&
+    transferCutoff &&
+    transferWindowIsOpen(transferCutoff) &&
+    !registration.checkInAt;
+  const transferCutoffLabel = canRequestTransfer
+    ? new Intl.DateTimeFormat('en-US', {
+        dateStyle: 'long',
+        timeStyle: 'short',
+        timeZone: registration.event.timezone,
+      }).format(transferCutoff)
+    : null;
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-nebula-50 to-rocket-50 flex items-center justify-center px-4 py-8">
@@ -249,6 +267,14 @@ export default async function ConfirmationPage({
             View Schedule
           </Link>
         </div>
+
+        {transferCutoffLabel && (
+          <RequestTransferLink
+            eventSlug={eventSlug}
+            registrationId={registration.id}
+            cutoffLabel={transferCutoffLabel}
+          />
+        )}
 
         {/* Help Text */}
         <div className="mt-12 text-center">

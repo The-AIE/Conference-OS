@@ -102,6 +102,8 @@ model Event {
   // organizers can decide the consolation offer without a code change.
   scholarshipDenialDiscountPercent Int?
   ticketSaleOpen      Boolean              @default(false)
+  ticketTransfersEnabled Boolean?          @default(false)
+  ticketTransferCutoffAt DateTime?
   codeOfConduct       String?
   refundPolicy        String?
   privacyPolicy       String?
@@ -251,6 +253,11 @@ model Registration {
   smsConsentSource     String?
   checkInAt            DateTime?
   qrCode               String                @unique @default(cuid())
+  transferTokenHash     String?
+  transferTokenExpiresAt DateTime?
+  transferLinkSentAt    DateTime?
+  transferredAt        DateTime?
+  transferCount         Int?                  @default(0)
   stripePaymentId      String?
   // Paid registrations reserve inventory only until this deadline. Nullable
   // so existing registrations retain their historical status semantics.
@@ -270,6 +277,7 @@ model Registration {
   groupSeat            GroupSeat?
 
   @@index([eventId, status])
+  @@index([transferTokenHash])
   @@index([stripeCheckoutSessionId])
   @@index([ticketOrderId])
   @@index([ticketTypeId, status, inventoryExpiresAt])
