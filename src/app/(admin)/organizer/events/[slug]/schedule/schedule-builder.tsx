@@ -25,6 +25,7 @@ import TrackModal from './components/track-modal';
 import ConfirmDialog from './components/confirm-dialog';
 import { ScheduleBoard } from './components/schedule-board';
 import { TracksManager } from './components/tracks-manager';
+import { SchedulePublishControl } from './components/schedule-publish-control';
 import type { AcceptedTalk, ScheduleSession } from './schedule-types';
 import {
   resizeEndTime,
@@ -47,6 +48,8 @@ interface ScheduleBuilderProps {
     startDate: string;
     endDate: string;
     timezone: string;
+    scheduleStatus: 'DRAFT' | 'PUBLISHED' | null;
+    schedulePublishedAt: string | null;
     // page.tsx only serializes each track's nested sessions, not the
     // track's own createdAt, so Track keeps its native Date field here.
     tracks: (Track & {
@@ -425,6 +428,12 @@ export default function ScheduleBuilder({
 
   return (
     <div className="space-y-8">
+      <SchedulePublishControl
+        eventId={event.id}
+        initialStatus={event.scheduleStatus}
+        initialPublishedAt={event.schedulePublishedAt}
+        publishedSessionCount={sessions.filter((session) => session.isPublished).length}
+      />
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-gray-700">
         <div className="flex gap-6" role="group" aria-label="Schedule editor view">
           {(['board', 'list'] as const).map((item) => (

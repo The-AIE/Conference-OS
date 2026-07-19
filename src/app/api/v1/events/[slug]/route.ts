@@ -6,6 +6,7 @@
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/db";
 import { validateApiKey, apiResponse, apiError } from "@/lib/api-auth";
+import { isSchedulePublished } from "@/lib/schedule-visibility";
 
 export async function GET(
   request: NextRequest,
@@ -42,6 +43,7 @@ export async function GET(
           },
         },
         sessions: {
+          where: { isPublished: true },
           select: {
             id: true,
             title: true,
@@ -72,7 +74,10 @@ export async function GET(
       return apiError("Event not found", 404);
     }
 
-    return apiResponse(event);
+    return apiResponse({
+      ...event,
+      sessions: isSchedulePublished(event.scheduleStatus) ? event.sessions : [],
+    });
   } catch (error) {
     console.error("GET /api/v1/events/[slug] error:", error);
     return apiError("Failed to fetch event", 500);

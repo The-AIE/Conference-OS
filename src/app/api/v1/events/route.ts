@@ -89,6 +89,7 @@ export async function POST(request: NextRequest) {
         description: description || null,
         startDate: new Date(startDate),
         endDate: new Date(endDate),
+        scheduleStatus: "DRAFT",
       },
       select: {
         id: true,

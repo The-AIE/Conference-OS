@@ -56,6 +56,7 @@ export async function createEvent(input: CreateEventInput): Promise<CreateEventR
         startDate: input.startDate,
         endDate: input.endDate,
         status: input.status,
+        scheduleStatus: 'DRAFT',
       },
     });
 

@@ -4,6 +4,7 @@
  * via any medium, is strictly prohibited.
  */
 import { prisma } from "@/lib/db";
+import { isSchedulePublished } from "@/lib/schedule-visibility";
 
 function databaseErrorCode(error: unknown) {
   if (typeof error !== "object" || error === null || !("code" in error)) {
@@ -40,6 +41,7 @@ export async function loadHomepageData() {
       prisma.event.findFirst({
         where: {
           status: { in: ["PUBLISHED", "COMPLETED"] },
+          OR: [{ scheduleStatus: null }, { scheduleStatus: "PUBLISHED" }],
           sessions: {
             some: { isPublished: true, speakerName: { not: null } },
           },
@@ -50,13 +52,17 @@ export async function loadHomepageData() {
         select: { companyName: true, logoUrl: true },
       }),
       prisma.session.findMany({
-        where: { isPublished: true, speakerCompany: { not: null } },
+        where: {
+          isPublished: true,
+          speakerCompany: { not: null },
+          event: { OR: [{ scheduleStatus: null }, { scheduleStatus: "PUBLISHED" }] },
+        },
         select: { speakerCompany: true },
         distinct: ["speakerCompany"],
       }),
     ]);
 
-    const speakerSessions = nextEvent
+    const speakerSessions = nextEvent && isSchedulePublished(nextEvent.scheduleStatus)
       ? await prisma.session.findMany({
           where: {
             eventId: nextEvent.id,
@@ -74,7 +80,11 @@ export async function loadHomepageData() {
       : [];
 
     return {
-      events,
+      events: events.map((event) =>
+        isSchedulePublished(event.scheduleStatus)
+          ? event
+          : { ...event, _count: { ...event._count, sessions: 0 } }
+      ),
       nextEvent,
       latestEventWithSessions,
       sponsors,

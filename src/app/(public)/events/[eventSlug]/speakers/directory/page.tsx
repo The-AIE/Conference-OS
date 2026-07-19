@@ -63,6 +63,7 @@ export default async function SpeakerDirectoryPage({
       isPublished: true,
       speakerName: { not: null },
       sessionType: { notIn: ["BREAK", "LUNCH", "NETWORKING"] },
+      event: { OR: [{ scheduleStatus: null }, { scheduleStatus: "PUBLISHED" }] },
     },
     include: {
       event: { select: { name: true, slug: true, startDate: true } },

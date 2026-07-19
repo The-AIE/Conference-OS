@@ -7,6 +7,8 @@ export const dynamic = 'force-dynamic';
 
 import { prisma } from '@/lib/db';
 import { notFound } from 'next/navigation';
+import { ScheduleComingSoon } from '@/components/schedule-coming-soon';
+import { isSchedulePublished } from '@/lib/schedule-visibility';
 import SessionsGalleryClient from './sessions-client';
 
 interface SessionsPageProps {
@@ -40,6 +42,10 @@ export default async function SessionsPage({ params }: SessionsPageProps) {
   });
 
   if (!event) notFound();
+
+  if (!isSchedulePublished(event.scheduleStatus)) {
+    return <ScheduleComingSoon eventName={event.name} eventSlug={eventSlug} />;
+  }
 
   return (
     <SessionsGalleryClient

@@ -6,6 +6,7 @@
 import { prisma } from "@/lib/db";
 import { notFound } from "next/navigation";
 import { RecapClient } from "./RecapClient";
+import { isSchedulePublished } from "@/lib/schedule-visibility";
 
 export default async function RecapPage({
   params,
@@ -23,11 +24,18 @@ export default async function RecapPage({
       startDate: true,
       endDate: true,
       status: true,
+      scheduleStatus: true,
       bannerUrl: true,
     },
   });
 
-  if (!event || event.status !== "COMPLETED") notFound();
+  if (
+    !event ||
+    event.status !== "COMPLETED" ||
+    !isSchedulePublished(event.scheduleStatus)
+  ) {
+    notFound();
+  }
 
   const highlightsOnly = searchParams.highlights === "true";
 
