@@ -61,7 +61,11 @@ export async function POST(request: NextRequest) {
     // Anonymous visitor id via cookie
     const existing = request.cookies.get(ATTRIBUTION_VISITOR_COOKIE)?.value;
     const visitorId = existing || crypto.randomUUID();
-    const currentTouch = normalizeUtmTouch(body.utm);
+    const bodyTouch = normalizeUtmTouch(body.utm);
+    const currentTouch = hasUtmTouch(bodyTouch)
+      ? bodyTouch
+      : decodeUtmTouch(request.cookies.get(ATTRIBUTION_LAST_COOKIE)?.value) ??
+        {};
 
     await prisma.pageView.create({
       data: {

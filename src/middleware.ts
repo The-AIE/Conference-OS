@@ -123,10 +123,11 @@ function isPublicRouteFallback(pathname: string): boolean {
   return PUBLIC_ROUTE_REGEXPS.some((re) => re.test(pathname));
 }
 
-function captureEventAttribution(req: NextRequest, response: NextResponse) {
-  if (!req.nextUrl.pathname.startsWith("/events/")) return response;
-
+function captureMarketingAttribution(req: NextRequest, response: NextResponse) {
   const currentTouch = utmTouchFromSearchParams(req.nextUrl.searchParams);
+  const isEventPage = req.nextUrl.pathname.startsWith("/events/");
+  if (!isEventPage && !hasUtmTouch(currentTouch)) return response;
+
   const cookieOptions = {
     httpOnly: true,
     maxAge: ATTRIBUTION_COOKIE_MAX_AGE,
@@ -163,7 +164,7 @@ function captureEventAttribution(req: NextRequest, response: NextResponse) {
 
 export default async function middleware(req: NextRequest) {
   if (clerkMw) {
-    return captureEventAttribution(req, (await clerkMw(req)) as NextResponse);
+    return captureMarketingAttribution(req, (await clerkMw(req)) as NextResponse);
   }
 
   // Fail closed: Clerk isn't configured (or failed to init). Only the
@@ -171,7 +172,7 @@ export default async function middleware(req: NextRequest) {
   // /organizer, /api/admin, portals, etc. — is redirected. Never a
   // passthrough.
   if (isPublicRouteFallback(req.nextUrl.pathname)) {
-    return captureEventAttribution(req, NextResponse.next());
+    return captureMarketingAttribution(req, NextResponse.next());
   }
   return NextResponse.redirect(new URL("/setup-required", req.url));
 }
