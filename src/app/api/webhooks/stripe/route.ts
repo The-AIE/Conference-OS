@@ -7,7 +7,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import Stripe from 'stripe';
 import { prisma } from '@/lib/db';
 import { stripe } from '@/lib/stripe';
-import { runInventoryTransaction } from '@/app/(public)/events/[eventSlug]/register/inventory';
+import {
+  hasActiveInventoryReservation,
+  occupyingInventoryWhere,
+  runInventoryTransaction,
+} from '@/app/(public)/events/[eventSlug]/register/inventory';
 
 function paymentIntentId(session: Stripe.Checkout.Session): string | null {
   if (typeof session.payment_intent === 'string') return session.payment_intent;
@@ -35,6 +39,11 @@ async function confirmPaidRegistration(session: Stripe.Checkout.Session) {
         status: true,
         stripePaymentId: true,
         stripeCheckoutSessionId: true,
+        ticketTypeId: true,
+        createdAt: true,
+        inventoryExpiresAt: true,
+        ticketType: { select: { quantity: true } },
+        event: { select: { totalCapacity: true } },
       },
     });
 
@@ -57,6 +66,39 @@ async function confirmPaidRegistration(session: Stripe.Checkout.Session) {
       registration.stripeCheckoutSessionId !== session.id
     ) {
       throw new Error('Registration is linked to a different Checkout Session');
+    }
+
+    // A delayed paid webhook may arrive after the grace-period hold stopped
+    // counting toward capacity. Re-check capacity inside this same SERIALIZABLE
+    // transaction before turning that expired row into a sold seat.
+    const now = new Date();
+    if (!hasActiveInventoryReservation(registration, now)) {
+      const [ticketOccupied, eventOccupied] = await Promise.all([
+        tx.registration.count({
+          where: occupyingInventoryWhere(
+            { ticketTypeId: registration.ticketTypeId },
+            now
+          ),
+        }),
+        registration.event.totalCapacity == null
+          ? Promise.resolve(0)
+          : tx.registration.count({
+              where: occupyingInventoryWhere(
+                { eventId: registration.eventId },
+                now
+              ),
+            }),
+      ]);
+
+      if (
+        ticketOccupied >= registration.ticketType.quantity ||
+        (registration.event.totalCapacity != null &&
+          eventOccupied >= registration.event.totalCapacity)
+      ) {
+        throw new Error(
+          'Paid registration arrived after its inventory was reassigned'
+        );
+      }
     }
 
     return tx.registration.update({

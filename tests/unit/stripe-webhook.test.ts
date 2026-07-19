@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   constructEvent: vi.fn(),
   transaction: vi.fn(),
   registrationFindUnique: vi.fn(),
+  registrationCount: vi.fn(),
   registrationUpdate: vi.fn(),
   registrationUpdateMany: vi.fn(),
 }));
@@ -41,6 +42,7 @@ beforeEach(() => {
       operation({
         registration: {
           findUnique: mocks.registrationFindUnique,
+          count: mocks.registrationCount,
           update: mocks.registrationUpdate,
         },
       })
@@ -76,23 +78,33 @@ function completedEvent() {
   };
 }
 
+function pendingRegistration(
+  overrides: Record<string, unknown> = {}
+) {
+  return {
+    id: 'registration-1',
+    eventId: 'event-1',
+    status: 'PENDING',
+    stripePaymentId: null,
+    stripeCheckoutSessionId: 'cs_test_1',
+    ticketTypeId: 'ticket-1',
+    createdAt: new Date(),
+    inventoryExpiresAt: new Date(Date.now() + 10 * 60 * 1000),
+    ticketType: { quantity: 1 },
+    event: { totalCapacity: 1 },
+    ...overrides,
+  };
+}
+
 describe('Stripe inventory webhook', () => {
   it('confirms a paid registration once and accepts an exact duplicate', async () => {
     mocks.constructEvent.mockReturnValue(completedEvent());
     mocks.registrationFindUnique
+      .mockResolvedValueOnce(pendingRegistration())
       .mockResolvedValueOnce({
-        id: 'registration-1',
-        eventId: 'event-1',
-        status: 'PENDING',
-        stripePaymentId: null,
-        stripeCheckoutSessionId: 'cs_test_1',
-      })
-      .mockResolvedValueOnce({
-        id: 'registration-1',
-        eventId: 'event-1',
+        ...pendingRegistration(),
         status: 'CONFIRMED',
         stripePaymentId: 'pi_test_1',
-        stripeCheckoutSessionId: 'cs_test_1',
       });
     mocks.registrationUpdate.mockResolvedValue({
       id: 'registration-1',
@@ -147,16 +159,51 @@ describe('Stripe inventory webhook', () => {
   it('does not revive a cancelled registration after a late payment event', async () => {
     mocks.constructEvent.mockReturnValue(completedEvent());
     mocks.registrationFindUnique.mockResolvedValue({
-      id: 'registration-1',
-      eventId: 'event-1',
+      ...pendingRegistration(),
       status: 'CANCELLED',
-      stripePaymentId: null,
-      stripeCheckoutSessionId: 'cs_test_1',
     });
 
     const response = await POST(webhookRequest());
 
     expect(response.status).toBe(500);
     expect(mocks.registrationUpdate).not.toHaveBeenCalled();
+  });
+
+  it('does not oversell when a paid webhook arrives after inventory was reassigned', async () => {
+    mocks.constructEvent.mockReturnValue(completedEvent());
+    mocks.registrationFindUnique.mockResolvedValue(
+      pendingRegistration({
+        inventoryExpiresAt: new Date(Date.now() - 1_000),
+      })
+    );
+    mocks.registrationCount
+      .mockResolvedValueOnce(1)
+      .mockResolvedValueOnce(1);
+
+    const response = await POST(webhookRequest());
+
+    expect(response.status).toBe(500);
+    expect(mocks.registrationUpdate).not.toHaveBeenCalled();
+  });
+
+  it('confirms a delayed payment when serialized capacity is still available', async () => {
+    mocks.constructEvent.mockReturnValue(completedEvent());
+    mocks.registrationFindUnique.mockResolvedValue(
+      pendingRegistration({
+        inventoryExpiresAt: new Date(Date.now() - 1_000),
+      })
+    );
+    mocks.registrationCount
+      .mockResolvedValueOnce(0)
+      .mockResolvedValueOnce(0);
+    mocks.registrationUpdate.mockResolvedValue({
+      id: 'registration-1',
+      status: 'CONFIRMED',
+    });
+
+    const response = await POST(webhookRequest());
+
+    expect(response.status).toBe(200);
+    expect(mocks.registrationUpdate).toHaveBeenCalledTimes(1);
   });
 });
