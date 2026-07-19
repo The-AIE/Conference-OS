@@ -75,6 +75,27 @@ test("classifies an exact-head green pull request as automated-gate ready", () =
   assert.match(result.reason, /automated exact-head gates/);
 });
 
+test("uses an in-progress CheckRun status when GitHub sends an empty conclusion", () => {
+  const result = classifyPullRequest(
+    pullRequest({
+      statusCheckRollup: successfulChecks()
+        .filter(
+          (check) =>
+            check.name !== "build-e2e" && check.name !== "Vercel Agent Review"
+        )
+        .map((check) =>
+          check.name === "quality"
+            ? { ...check, conclusion: "", status: "IN_PROGRESS" }
+            : check
+        ),
+    }),
+    NOW
+  );
+
+  assert.equal(result.queue, "waiting");
+  assert.match(result.reason, /still running/);
+});
+
 test("keeps missing issue mapping and failed checks out of the ready queue", () => {
   const noIssue = classifyPullRequest(
     pullRequest({ closingIssuesReferences: [] }),

@@ -96,7 +96,11 @@ function checkName(check) {
 }
 
 function checkState(check) {
-  return check.conclusion ?? check.state ?? check.status ?? "UNKNOWN";
+  return (
+    [check.conclusion, check.state, check.status].find(
+      (value) => typeof value === "string" && value.length > 0
+    ) ?? "UNKNOWN"
+  );
 }
 
 export function evaluateRequiredChecks(checks = []) {
@@ -151,14 +155,15 @@ export function classifyPullRequest(pr, now = new Date(), staleDays = 3) {
   } else if (checks.failed.length > 0) {
     queue = "attention";
     reason = `failed: ${checks.failed.map(({ label }) => label).join(", ")}`;
+  } else if (checks.pending) {
+    queue = "waiting";
+    reason = "required checks still running";
   } else if (checks.missing.length > 0) {
     queue = "attention";
     reason = `missing: ${checks.missing.map(({ label }) => label).join(", ")}`;
-  } else if (checks.pending || !clean) {
+  } else if (!clean) {
     queue = "waiting";
-    reason = checks.pending
-      ? "required checks still running"
-      : "GitHub mergeability is not clean yet";
+    reason = "GitHub mergeability is not clean yet";
   } else if (checks.success) {
     queue = "automated-ready";
     reason = "all automated exact-head gates are green";
