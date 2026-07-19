@@ -7,7 +7,14 @@
 
 import { useEffect, useRef } from 'react';
 import { useParams, usePathname } from 'next/navigation';
-import { utmTouchFromSearchParams } from '@/lib/marketing-attribution';
+
+const UTM_SEARCH_PARAMS = [
+  'utm_source',
+  'utm_medium',
+  'utm_campaign',
+  'utm_content',
+  'utm_term',
+] as const;
 
 export function AnalyticsTracker() {
   const pathname = usePathname();
@@ -16,27 +23,41 @@ export function AnalyticsTracker() {
 
   useEffect(() => {
     if (!pathname) return;
-    const utm = utmTouchFromSearchParams(
-      new URLSearchParams(window.location.search)
-    );
-    const trackingKey = `${pathname}:${JSON.stringify(utm)}`;
-    if (trackingKey === lastTracked.current) return;
-    lastTracked.current = trackingKey;
+    let cancelled = false;
 
-    const eventSlug = (params?.eventSlug as string) || null;
-    const payload = JSON.stringify({
-      path: pathname,
-      eventSlug,
-      referrer: document.referrer || null,
-      utm,
-    });
+    void (async () => {
+      const searchParams = new URLSearchParams(window.location.search);
+      const hasUtm = UTM_SEARCH_PARAMS.some((key) => searchParams.has(key));
+      const utm = hasUtm
+        ? (await import('@/lib/marketing-attribution')).utmTouchFromSearchParams(
+            searchParams
+          )
+        : {};
+      if (cancelled) return;
 
-    fetch('/api/track', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: payload,
-      keepalive: true,
-    }).catch(() => {});
+      const trackingKey = `${pathname}:${JSON.stringify(utm)}`;
+      if (trackingKey === lastTracked.current) return;
+      lastTracked.current = trackingKey;
+
+      const eventSlug = (params?.eventSlug as string) || null;
+      const payload = JSON.stringify({
+        path: pathname,
+        eventSlug,
+        referrer: document.referrer || null,
+        utm,
+      });
+
+      fetch('/api/track', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: payload,
+        keepalive: true,
+      }).catch(() => {});
+    })();
+
+    return () => {
+      cancelled = true;
+    };
   }, [pathname, params]);
 
   return null;
