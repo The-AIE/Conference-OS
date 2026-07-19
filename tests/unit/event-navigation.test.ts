@@ -1,22 +1,54 @@
-/**
+/** @vitest-environment jsdom
  * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
-import { createElement } from 'react';
+import { act, createElement } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  default as EventLayout,
   getFocusWrapTarget,
   NavContent,
   type NavItem,
 } from '../../src/app/(admin)/organizer/events/[slug]/layout';
+
+vi.mock('next/navigation', () => ({
+  useParams: () => ({ slug: 'demo' }),
+  usePathname: () => '/organizer/events/demo',
+}));
 
 function TestIcon(props: { className?: string; 'aria-hidden'?: boolean }) {
   return createElement('svg', props);
 }
 
 describe('event navigation', () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    vi.stubGlobal(
+      'requestAnimationFrame',
+      (callback: FrameRequestCallback) => window.setTimeout(() => callback(performance.now()), 0)
+    );
+    vi.stubGlobal('cancelAnimationFrame', (handle: number) => window.clearTimeout(handle));
+    (
+      globalThis as typeof globalThis & {
+        IS_REACT_ACT_ENVIRONMENT: boolean;
+      }
+    ).IS_REACT_ACT_ENVIRONMENT = true;
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    vi.unstubAllGlobals();
+  });
+
   it('preserves accessible link names and current-page state when collapsed', () => {
     const items: NavItem[] = [
       {
@@ -57,5 +89,75 @@ describe('event navigation', () => {
     expect(getFocusWrapTarget(1, 3, false)).toBeNull();
     expect(getFocusWrapTarget(1, 3, true)).toBeNull();
     expect(getFocusWrapTarget(0, 0, false)).toBeNull();
+  });
+
+  it('manages mobile keyboard focus and desktop disclosure state', async () => {
+    await act(async () => {
+      root.render(createElement(EventLayout, null, createElement('p', null, 'Event content')));
+    });
+
+    const openButton = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Open navigation"]'
+    );
+    expect(openButton).not.toBeNull();
+    expect(openButton?.getAttribute('aria-expanded')).toBe('false');
+    expect(openButton?.getAttribute('aria-controls')).toBe('event-mobile-navigation-dialog');
+    expect(container.querySelector('[role="dialog"]')).toBeNull();
+    expect(container.querySelector('main')).toBeNull();
+
+    openButton?.focus();
+    act(() => {
+      openButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await act(async () => {
+      await new Promise((resolve) => window.setTimeout(resolve, 0));
+    });
+
+    const dialog = container.querySelector<HTMLElement>('#event-mobile-navigation-dialog');
+    const closeButton = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Close navigation"]'
+    );
+    const mobileLinks = Array.from(
+      container.querySelectorAll<HTMLAnchorElement>('#event-mobile-navigation a')
+    );
+    expect(dialog?.getAttribute('aria-modal')).toBe('true');
+    expect(openButton?.getAttribute('aria-expanded')).toBe('true');
+    expect(document.activeElement).toBe(closeButton);
+
+    const lastLink = mobileLinks.at(-1);
+    lastLink?.focus();
+    act(() => {
+      dialog?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+    });
+    expect(document.activeElement).toBe(closeButton);
+
+    act(() => {
+      dialog?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true })
+      );
+    });
+    expect(document.activeElement).toBe(lastLink);
+
+    act(() => {
+      dialog?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(container.querySelector('[role="dialog"]')).toBeNull();
+    expect(openButton?.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(openButton);
+
+    const collapseButton = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Collapse navigation"]'
+    );
+    expect(collapseButton?.getAttribute('aria-expanded')).toBe('true');
+    act(() => {
+      collapseButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+
+    const expandButton = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Expand navigation"]'
+    );
+    expect(expandButton?.getAttribute('aria-expanded')).toBe('false');
+    expect(container.querySelector('#event-desktop-navigation a span')?.className).toBe('sr-only');
+    expect(container.querySelector('#event-desktop-navigation a[aria-current="page"]')).not.toBeNull();
   });
 });
