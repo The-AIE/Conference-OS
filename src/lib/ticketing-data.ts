@@ -3,10 +3,11 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
-import 'server-only';
-
-import { Prisma, type RegistrationStatus } from '@prisma/client';
-import { prisma } from '@/lib/db';
+import {
+  Prisma,
+  type PrismaClient,
+  type RegistrationStatus,
+} from '@prisma/client';
 import {
   DISCOUNT_CODE_PAGE_SIZE,
   REGISTRATION_PAGE_SIZE,
@@ -25,7 +26,7 @@ export interface RegistrationListRow {
   status: RegistrationStatus;
   discountCodeId: string | null;
   discountCode: string | null;
-  amountPaidCents: number;
+  amountPaidCents: number | null;
   createdAt: Date;
   checkInAt: Date | null;
 }
@@ -39,9 +40,11 @@ export interface DiscountCodeListRow {
   isScholarship: boolean;
   expiresAt: Date | null;
   createdAt: Date;
-  usageCount: number;
+  completedUseCount: number;
+  activeHoldCount: number;
   revenueCents: number;
-  revenueForgoneCents: number;
+  revenueUnavailableCount: number;
+  revenueForgoneLowerBoundCents: number;
 }
 
 export interface PaginatedResult<T> {
@@ -54,35 +57,31 @@ export interface PaginatedResult<T> {
 
 const registrationAmountSql = Prisma.sql`
   CASE
-    WHEN r."isScholarship" = TRUE
-      OR tt."isScholarship" = TRUE
-      OR tt."isComped" = TRUE THEN 0
+    WHEN r."isScholarship" = TRUE THEN 0
     WHEN gs.id IS NOT NULL AND go."paymentStatus"::text = 'PAID'
       THEN go."unitPriceCents"
     WHEN tor.id IS NOT NULL AND tor."paymentStatus"::text = 'PAID'
       THEN tor."amountCents"
-    WHEN r."stripePaymentId" IS NOT NULL THEN
-      CASE
-        WHEN dc."discountPercent" IS NOT NULL
-          THEN (tt.price * (100 - dc."discountPercent")) / 100
-        WHEN dc."discountAmount" IS NOT NULL
-          THEN GREATEST(0, tt.price - dc."discountAmount")
-        ELSE tt.price
-      END
-    ELSE 0
+    WHEN r."stripePaymentId" IS NOT NULL THEN r."paidAmountCents"
+    ELSE NULL
   END
 `;
 
-const discountedUnitSql = Prisma.sql`
-  CASE
-    WHEN gs.id IS NOT NULL THEN go."unitPriceCents"
-    WHEN dc."discountPercent" IS NOT NULL
-      THEN (tt.price * (100 - dc."discountPercent")) / 100
-    WHEN dc."discountAmount" IS NOT NULL
-      THEN GREATEST(0, tt.price - dc."discountAmount")
-    ELSE tt.price
-  END
-`;
+interface DiscountCodeRawRow
+  extends Omit<
+    DiscountCodeListRow,
+    | 'completedUseCount'
+    | 'activeHoldCount'
+    | 'revenueCents'
+    | 'revenueUnavailableCount'
+    | 'revenueForgoneLowerBoundCents'
+  > {
+  completedUseCount: bigint;
+  activeHoldCount: bigint;
+  revenueCents: bigint;
+  revenueUnavailableCount: bigint;
+  revenueForgoneLowerBoundCents: bigint;
+}
 
 function registrationOrder(query: RegistrationQuery): Prisma.Sql {
   const direction =
@@ -104,8 +103,8 @@ function registrationOrder(query: RegistrationQuery): Prisma.Sql {
 function discountCodeOrder(query: DiscountCodeQuery): Prisma.Sql {
   const column = {
     code: Prisma.sql`code`,
-    uses: Prisma.sql`"usageCount"`,
-    revenue: Prisma.sql`"revenueForgoneCents"`,
+    uses: Prisma.sql`"completedUseCount"`,
+    revenue: Prisma.sql`"revenueForgoneLowerBoundCents"`,
     expiry: Prisma.sql`"expiresAt"`,
     created: Prisma.sql`"createdAt"`,
   }[query.sort];
@@ -139,11 +138,12 @@ function registrationWhere(
   };
 }
 
-export async function getRegistrationPage(
+export async function getRegistrationPageWithClient(
+  client: PrismaClient,
   eventId: string,
   query: RegistrationQuery
 ): Promise<PaginatedResult<RegistrationListRow>> {
-  const total = await prisma.registration.count({
+  const total = await client.registration.count({
     where: registrationWhere(eventId, query),
   });
   const totalPages = pageCount(total, REGISTRATION_PAGE_SIZE);
@@ -166,7 +166,7 @@ export async function getRegistrationPage(
     : Prisma.empty;
   const orderBy = registrationOrder(query);
 
-  const rows = await prisma.$queryRaw<RegistrationListRow[]>(Prisma.sql`
+  const rows = await client.$queryRaw<RegistrationListRow[]>(Prisma.sql`
     WITH "RegistrationRows" AS (
       SELECT
         r.id,
@@ -208,9 +208,11 @@ export async function getRegistrationPage(
   };
 }
 
-export async function getDiscountCodePage(
+export async function getDiscountCodePageWithClient(
+  client: PrismaClient,
   eventId: string,
-  query: DiscountCodeQuery
+  query: DiscountCodeQuery,
+  now: Date = new Date()
 ): Promise<PaginatedResult<DiscountCodeListRow>> {
   const codeWhere: Prisma.DiscountCodeWhereInput = {
     eventId,
@@ -219,7 +221,7 @@ export async function getDiscountCodePage(
       ? { code: { contains: query.search, mode: 'insensitive' } }
       : {}),
   };
-  const total = await prisma.discountCode.count({ where: codeWhere });
+  const total = await client.discountCode.count({ where: codeWhere });
   const totalPages = pageCount(total, DISCOUNT_CODE_PAGE_SIZE);
   const page = Math.min(query.page, totalPages);
   const offset = (page - 1) * DISCOUNT_CODE_PAGE_SIZE;
@@ -230,31 +232,69 @@ export async function getDiscountCodePage(
     ? Prisma.sql`AND dc.code ILIKE ${`%${query.search}%`}`
     : Prisma.empty;
   const orderBy = discountCodeOrder(query);
+  // Mirrors inventory-core's compatibility window for pre-expiry-column
+  // PENDING registrations without relying on mutable ticket pricing.
+  const legacyHoldCutoff = new Date(now.getTime() - 45 * 60 * 1000);
 
-  const rows = await prisma.$queryRaw<DiscountCodeListRow[]>(Prisma.sql`
-    WITH "DiscountUsage" AS (
+  const rawRows = await client.$queryRaw<DiscountCodeRawRow[]>(Prisma.sql`
+    WITH "CompletedRegistrationUsage" AS (
       SELECT
         r."discountCodeId",
-        COUNT(*)::integer AS "usageCount",
-        COALESCE(SUM((${registrationAmountSql})::integer), 0)::integer
-          AS "revenueCents",
-        COALESCE(SUM(
-          CASE
-            WHEN r."isScholarship" = TRUE
-              OR tt."isScholarship" = TRUE
-              OR tt."isComped" = TRUE THEN 0
-            ELSE GREATEST(0, tt.price - (${discountedUnitSql})::integer)
-          END
-        ), 0)::integer AS "revenueForgoneCents"
+        (${registrationAmountSql})::integer AS "recordedAmountCents",
+        dc."discountPercent",
+        dc."discountAmount"
       FROM "Registration" r
-      INNER JOIN "TicketType" tt ON tt.id = r."ticketTypeId"
-      LEFT JOIN "DiscountCode" dc ON dc.id = r."discountCodeId"
+      INNER JOIN "DiscountCode" dc ON dc.id = r."discountCodeId"
       LEFT JOIN "TicketOrder" tor ON tor.id = r."ticketOrderId"
       LEFT JOIN "GroupSeat" gs ON gs."registrationId" = r.id
       LEFT JOIN "GroupOrder" go ON go.id = gs."groupOrderId"
       WHERE r."eventId" = ${eventId}
         AND r."discountCodeId" IS NOT NULL
         AND r.status::text IN ('GROUP_RESERVED', 'CONFIRMED', 'CHECKED_IN')
+    ),
+    "DiscountUsage" AS (
+      SELECT
+        cru."discountCodeId",
+        COUNT(*)::bigint AS "completedUseCount",
+        COUNT(*) FILTER (
+          WHERE cru."recordedAmountCents" IS NULL
+        )::bigint AS "revenueUnavailableCount",
+        COALESCE(SUM(cru."recordedAmountCents"::bigint), 0)::bigint
+          AS "revenueCents",
+        COALESCE(SUM(
+          CASE
+            WHEN cru."recordedAmountCents" IS NULL THEN 0
+            WHEN cru."discountPercent" > 0
+              AND cru."discountPercent" < 100 THEN
+              CEIL(
+                cru."recordedAmountCents"::numeric
+                * cru."discountPercent"
+                / (100 - cru."discountPercent")
+              )::bigint
+            WHEN cru."discountAmount" > 0
+              AND cru."recordedAmountCents" > 0 THEN
+              cru."discountAmount"::bigint
+            ELSE 0
+          END
+        ), 0)::bigint AS "revenueForgoneLowerBoundCents"
+      FROM "CompletedRegistrationUsage" cru
+      GROUP BY cru."discountCodeId"
+    ),
+    "ActiveDiscountHolds" AS (
+      SELECT
+        r."discountCodeId",
+        COUNT(*)::bigint AS "activeHoldCount"
+      FROM "Registration" r
+      WHERE r."eventId" = ${eventId}
+        AND r."discountCodeId" IS NOT NULL
+        AND r.status::text = 'PENDING'
+        AND (
+          r."inventoryExpiresAt" > ${now}
+          OR (
+            r."inventoryExpiresAt" IS NULL
+            AND r."createdAt" > ${legacyHoldCutoff}
+          )
+        )
       GROUP BY r."discountCodeId"
     )
     SELECT
@@ -266,12 +306,16 @@ export async function getDiscountCodePage(
       dc."isScholarship",
       dc."expiresAt",
       dc."createdAt",
-      COALESCE(du."usageCount", 0)::integer AS "usageCount",
-      COALESCE(du."revenueCents", 0)::integer AS "revenueCents",
-      COALESCE(du."revenueForgoneCents", 0)::integer
-        AS "revenueForgoneCents"
+      COALESCE(du."completedUseCount", 0)::bigint AS "completedUseCount",
+      COALESCE(adh."activeHoldCount", 0)::bigint AS "activeHoldCount",
+      COALESCE(du."revenueCents", 0)::bigint AS "revenueCents",
+      COALESCE(du."revenueUnavailableCount", 0)::bigint
+        AS "revenueUnavailableCount",
+      COALESCE(du."revenueForgoneLowerBoundCents", 0)::bigint
+        AS "revenueForgoneLowerBoundCents"
     FROM "DiscountCode" dc
     LEFT JOIN "DiscountUsage" du ON du."discountCodeId" = dc.id
+    LEFT JOIN "ActiveDiscountHolds" adh ON adh."discountCodeId" = dc.id
     WHERE dc."eventId" = ${eventId}
       ${idFilter}
       ${searchFilter}
@@ -279,6 +323,17 @@ export async function getDiscountCodePage(
     LIMIT ${DISCOUNT_CODE_PAGE_SIZE}
     OFFSET ${offset}
   `);
+
+  const rows = rawRows.map((row) => ({
+    ...row,
+    completedUseCount: Number(row.completedUseCount),
+    activeHoldCount: Number(row.activeHoldCount),
+    revenueCents: Number(row.revenueCents),
+    revenueUnavailableCount: Number(row.revenueUnavailableCount),
+    revenueForgoneLowerBoundCents: Number(
+      row.revenueForgoneLowerBoundCents
+    ),
+  }));
 
   return {
     rows,

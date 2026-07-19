@@ -8,7 +8,7 @@ export const dynamic = 'force-dynamic';
 import { notFound } from 'next/navigation';
 import { requireAdmin } from '@/lib/auth';
 import { prisma } from '@/lib/db';
-import { getDiscountCodePage } from '@/lib/ticketing-data';
+import { getDiscountCodePage } from '@/lib/ticketing-data-server';
 import {
   parseDiscountCodeQuery,
   type SearchParamsRecord,

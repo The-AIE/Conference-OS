@@ -6,6 +6,7 @@
  */
 
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import type {
   RegistrationQuestion,
@@ -84,6 +85,7 @@ export default function RegistrationsManagerClient({
   invoiceOrders: InvoiceOrder[];
   stripeConfigured: boolean;
 }) {
+  const router = useRouter();
   const [invoiceOrders, setInvoiceOrders] = useState(initialInvoiceOrders);
   const [questions, setQuestions] = useState(initialQuestions);
   const [editingQuestion, setEditingQuestion] =
@@ -126,6 +128,9 @@ export default function RegistrationsManagerClient({
             : order
         )
       );
+      // The registration table is server-derived from the immutable order
+      // snapshot, so refresh it after the payment status changes.
+      router.refresh();
     }
     setIsLoading(false);
   };
@@ -302,7 +307,18 @@ export default function RegistrationsManagerClient({
                   <td className="px-4 py-3 text-sm">{registration.email}</td>
                   <td className="px-4 py-3 text-sm">{registration.ticketName}</td>
                   <td className="px-4 py-3"><RegistrationStatusBadge status={registration.status} /></td>
-                  <td className="px-4 py-3 text-sm">{formatCurrency(registration.amountPaidCents)}</td>
+                  <td className="px-4 py-3 text-sm">
+                    {registration.amountPaidCents === null ? (
+                      <span
+                        className="text-gray-400"
+                        title="No immutable payment or order amount was recorded for this legacy registration"
+                      >
+                        Unavailable
+                      </span>
+                    ) : (
+                      formatCurrency(registration.amountPaidCents)
+                    )}
+                  </td>
                   <td className="px-4 py-3 text-sm">
                     {registration.discountCodeId && registration.discountCode ? (
                       <Link className="font-mono text-blue-400 hover:text-blue-300" href={`/organizer/events/${slug}/discount-codes?codeId=${encodeURIComponent(registration.discountCodeId)}`}>

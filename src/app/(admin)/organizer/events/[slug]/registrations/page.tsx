@@ -8,7 +8,7 @@ export const dynamic = 'force-dynamic';
 import { notFound } from 'next/navigation';
 import { requireAdmin } from '@/lib/auth';
 import { prisma } from '@/lib/db';
-import { getRegistrationPage } from '@/lib/ticketing-data';
+import { getRegistrationPage } from '@/lib/ticketing-data-server';
 import {
   parseRegistrationQuery,
   type SearchParamsRecord,

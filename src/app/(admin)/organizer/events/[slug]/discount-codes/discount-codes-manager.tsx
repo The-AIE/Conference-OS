@@ -121,7 +121,7 @@ export default function DiscountCodesManagerClient({
         <div>
           <h2 className="text-2xl font-bold">Discount codes</h2>
           <p className="text-sm text-gray-400">
-            Usage and revenue are derived from completed registrations, not the cached counter.
+            Completed uses and active checkout holds are shown separately. Revenue uses immutable payment and order snapshots; known discount is a lower bound because legacy and zero-dollar records can be unavailable.
           </p>
         </div>
         <button
@@ -210,13 +210,37 @@ export default function DiscountCodesManagerClient({
                 <td className="px-4 py-3">{code.discountPercent !== null ? `${code.discountPercent}%` : code.discountAmount !== null ? formatCurrency(code.discountAmount) : '—'}</td>
                 <td className="px-4 py-3">
                   <Link className="text-blue-400 hover:text-blue-300" href={`/organizer/events/${slug}/registrations?codeId=${encodeURIComponent(code.id)}`}>
-                    {code.usageCount.toLocaleString()}{code.maxUses !== null ? ` / ${code.maxUses.toLocaleString()}` : ''}
+                    {code.completedUseCount.toLocaleString()} completed
                   </Link>
+                  {code.activeHoldCount > 0 && (
+                    <span className="mt-1 block text-sm text-yellow-300">
+                      + {code.activeHoldCount.toLocaleString()} active {code.activeHoldCount === 1 ? 'hold' : 'holds'}
+                    </span>
+                  )}
+                  {code.maxUses !== null && (
+                    <span className="mt-1 block text-xs text-gray-400">
+                      {(
+                        code.completedUseCount + code.activeHoldCount
+                      ).toLocaleString()} / {code.maxUses.toLocaleString()} capacity
+                    </span>
+                  )}
                 </td>
-                <td className="px-4 py-3 text-sm"><span className="block">{formatCurrency(code.revenueCents)} revenue</span><span className="text-gray-400">{formatCurrency(code.revenueForgoneCents)} discounted</span></td>
+                <td className="px-4 py-3 text-sm">
+                  <span className="block">
+                    {formatCurrency(code.revenueCents)} recorded revenue
+                  </span>
+                  <span className="block text-gray-400">
+                    At least {formatCurrency(code.revenueForgoneLowerBoundCents)} discounted
+                  </span>
+                  {code.revenueUnavailableCount > 0 && (
+                    <span className="mt-1 block text-xs text-yellow-300">
+                      {code.revenueUnavailableCount.toLocaleString()} historical {code.revenueUnavailableCount === 1 ? 'amount' : 'amounts'} unavailable
+                    </span>
+                  )}
+                </td>
                 <td className="px-4 py-3 text-sm">{code.expiresAt ? new Date(code.expiresAt).toLocaleDateString() : '—'}</td>
                 <td className="px-4 py-3 text-sm">{new Date(code.createdAt).toLocaleDateString()}</td>
-                <td className="px-4 py-3"><button type="button" aria-label={`Delete ${code.code}`} onClick={() => removeCode(code.id)} disabled={isLoading || code.usageCount > 0} title={code.usageCount > 0 ? 'Codes with completed registrations cannot be deleted' : undefined} className="text-red-400 hover:text-red-300 disabled:text-gray-600"><Trash2 size={16} /></button></td>
+                <td className="px-4 py-3"><button type="button" aria-label={`Delete ${code.code}`} onClick={() => removeCode(code.id)} disabled={isLoading || code.completedUseCount > 0 || code.activeHoldCount > 0} title={code.completedUseCount > 0 || code.activeHoldCount > 0 ? 'Codes with registrations or active holds cannot be deleted' : undefined} className="text-red-400 hover:text-red-300 disabled:text-gray-600"><Trash2 size={16} /></button></td>
               </tr>
             ))}
           </tbody>
