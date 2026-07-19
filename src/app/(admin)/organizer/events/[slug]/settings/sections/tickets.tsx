@@ -40,7 +40,7 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
   );
   const [ticketSaleOpen, setTicketSaleOpen] = useState(event.ticketSaleOpen);
   const [ticketTransfersEnabled, setTicketTransfersEnabled] = useState(
-    event.ticketTransfersEnabled,
+    event.ticketTransfersEnabled ?? false,
   );
   const [ticketTransferCutoff, setTicketTransferCutoff] = useState(
     toDateTimeLocal(event.ticketTransferCutoffAt),

@@ -6,7 +6,8 @@
 stores only a SHA-256 bearer-token hash and expiry, a send-cooldown timestamp,
 and transfer history counters. A successful transfer rotates the QR credential
 and consumes the old link. All fields are additive and safely default transfers
-to disabled for existing events.
+to disabled for existing events; fields added to existing tables remain nullable
+to satisfy the production schema guard.
 
 ## Implemented: group registration and seat claims (#135, 2026-07-19)
 

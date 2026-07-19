@@ -88,7 +88,7 @@ export default async function TransferPage({ params }: TransferPageProps) {
     registration.transferTokenExpiresAt.getTime() <= now.getTime()
       ? 'This transfer link has expired'
       : transferUnavailableReason({
-          transfersEnabled: registration.event.ticketTransfersEnabled,
+          transfersEnabled: registration.event.ticketTransfersEnabled ?? false,
           cutoffAt: registration.event.ticketTransferCutoffAt,
           status: registration.status,
           checkInAt: registration.checkInAt,

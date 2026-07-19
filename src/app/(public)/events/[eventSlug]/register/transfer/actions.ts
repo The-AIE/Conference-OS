@@ -95,7 +95,7 @@ export async function requestTicketTransferLink(
     if (!registration) return { data: { message: GENERIC_LINK_MESSAGE } };
 
     const unavailable = transferUnavailableReason({
-      transfersEnabled: registration.event.ticketTransfersEnabled,
+      transfersEnabled: registration.event.ticketTransfersEnabled ?? false,
       cutoffAt: registration.event.ticketTransferCutoffAt,
       status: registration.status,
       checkInAt: registration.checkInAt,
@@ -206,7 +206,7 @@ async function performTransfer(input: TransferTicketInput) {
             throw new TransferError('This transfer link has expired');
           }
           const unavailable = transferUnavailableReason({
-            transfersEnabled: registration.event.ticketTransfersEnabled,
+            transfersEnabled: registration.event.ticketTransfersEnabled ?? false,
             cutoffAt: registration.event.ticketTransferCutoffAt,
             status: registration.status,
             checkInAt: registration.checkInAt,
@@ -246,7 +246,7 @@ async function performTransfer(input: TransferTicketInput) {
               transferTokenExpiresAt: next.expiresAt,
               transferLinkSentAt: now,
               transferredAt: now,
-              transferCount: { increment: 1 },
+              transferCount: (registration.transferCount ?? 0) + 1,
             },
           });
           if (updated.count !== 1) {
@@ -269,7 +269,7 @@ async function performTransfer(input: TransferTicketInput) {
                 lastNameChanged: registration.lastName !== newIdentity.lastName,
                 emailChanged: registration.email !== newIdentity.email,
                 ticketTypeId: registration.ticketTypeId,
-                transferCount: registration.transferCount + 1,
+                transferCount: (registration.transferCount ?? 0) + 1,
               },
             },
           });
