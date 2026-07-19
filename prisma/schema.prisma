@@ -79,6 +79,10 @@ model Event {
   linkedinUrl         String?
   hashtag             String?
   status              EventStatus          @default(DRAFT)
+  // Nullable for backward compatibility: legacy events predate the gate and
+  // remain publicly visible until an organizer explicitly changes the state.
+  scheduleStatus      ScheduleStatus?
+  schedulePublishedAt DateTime?
   timezone            String               @default("America/New_York")
   totalCapacity       Int?
   agentEnabled        Boolean              @default(true)
@@ -152,6 +156,11 @@ enum EventStatus {
   PUBLISHED
   CANCELLED
   COMPLETED
+}
+
+enum ScheduleStatus {
+  DRAFT
+  PUBLISHED
 }
 
 enum EventFormat {

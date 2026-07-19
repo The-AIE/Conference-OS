@@ -90,6 +90,24 @@ describe("loadHomepageData", () => {
     errorSpy.mockRestore();
   });
 
+  it("does not expose schedule counts or speakers for a draft schedule", async () => {
+    const draftEvent = {
+      id: "event-draft",
+      name: "Draft Event",
+      scheduleStatus: "DRAFT",
+      _count: { registrations: 10, sessions: 8, tracks: 2 },
+    };
+    mocks.eventFindMany.mockResolvedValue([draftEvent]);
+    mocks.eventFindFirst.mockResolvedValueOnce(draftEvent).mockResolvedValueOnce(null);
+    mocks.sessionFindMany.mockResolvedValueOnce([]);
+
+    const result = await loadHomepageData();
+
+    expect(result.events[0]._count.sessions).toBe(0);
+    expect(result.speakerSessions).toEqual([]);
+    expect(mocks.sessionFindMany).toHaveBeenCalledTimes(1);
+  });
+
   it("renders the static fallback when the upcoming-speaker query fails", async () => {
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     mocks.eventFindFirst

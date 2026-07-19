@@ -8,6 +8,7 @@ import { notFound } from "next/navigation";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { SpeakerCard } from "@/components/SpeakerCard";
+import { isSchedulePublished } from "@/lib/schedule-visibility";
 
 export async function generateMetadata({
   params,
@@ -58,9 +59,8 @@ export default async function SpeakersPage({
   if (!event) notFound();
 
   // Build a set of speaker names for the current event
-  const currentSpeakerNames = new Set(
-    event.sessions.map((s) => s.speakerName!.toLowerCase())
-  );
+  const publicSessions = isSchedulePublished(event.scheduleStatus) ? event.sessions : [];
+  const currentSpeakerNames = new Set(publicSessions.map((s) => s.speakerName!.toLowerCase()));
 
   // Find returning speakers: speakers who also appeared at past events
   const pastSessions = await prisma.session.findMany({
@@ -71,6 +71,7 @@ export default async function SpeakersPage({
       event: {
         slug: { not: eventSlug },
         endDate: { lt: event.startDate },
+        OR: [{ scheduleStatus: null }, { scheduleStatus: "PUBLISHED" }],
       },
     },
     include: {
@@ -96,13 +97,13 @@ export default async function SpeakersPage({
   }
 
   // Separate keynotes, regular speakers, and returning speakers
-  const keynotes = event.sessions.filter(
+  const keynotes = publicSessions.filter(
     (s) => s.sessionType === "KEYNOTE"
   );
-  const regularSpeakers = event.sessions.filter(
+  const regularSpeakers = publicSessions.filter(
     (s) => s.sessionType !== "KEYNOTE" && !pastAppearances.has(s.speakerName!.toLowerCase())
   );
-  const returningSpeakers = event.sessions.filter(
+  const returningSpeakers = publicSessions.filter(
     (s) => s.sessionType !== "KEYNOTE" && pastAppearances.has(s.speakerName!.toLowerCase())
   );
 

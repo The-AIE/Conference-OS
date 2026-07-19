@@ -10,6 +10,7 @@ import { notFound } from 'next/navigation';
 import { format } from 'date-fns';
 import VirtualSessionClient from './virtual-session-client';
 import { PersonAvatar } from '@/components/person-avatar';
+import { isSchedulePublished } from '@/lib/schedule-visibility';
 
 interface VirtualSessionPageProps {
   params: Promise<{
@@ -29,7 +30,11 @@ export async function generateMetadata({ params }: VirtualSessionPageProps) {
     },
   });
 
-  if (!session || session.event.slug !== eventSlug) {
+  if (
+    !session ||
+    session.event.slug !== eventSlug ||
+    !isSchedulePublished(session.event.scheduleStatus)
+  ) {
     return {
       title: 'Session Not Found',
     };
@@ -53,6 +58,7 @@ export default async function VirtualSessionPage({ params }: VirtualSessionPageP
           slug: true,
           name: true,
           eventFormat: true,
+          scheduleStatus: true,
         },
       },
       virtualSession: true,
@@ -61,7 +67,12 @@ export default async function VirtualSessionPage({ params }: VirtualSessionPageP
     },
   });
 
-  if (!session || session.event.slug !== eventSlug || !session.virtualSession) {
+  if (
+    !session ||
+    session.event.slug !== eventSlug ||
+    !session.virtualSession ||
+    !isSchedulePublished(session.event.scheduleStatus)
+  ) {
     notFound();
   }
 

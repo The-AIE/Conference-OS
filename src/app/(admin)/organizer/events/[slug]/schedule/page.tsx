@@ -92,6 +92,7 @@ export default async function SchedulePage({ params }: SchedulePageProps) {
     endDate: event.endDate.toISOString(),
     createdAt: event.createdAt.toISOString(),
     updatedAt: event.updatedAt.toISOString(),
+    schedulePublishedAt: event.schedulePublishedAt?.toISOString() ?? null,
     tracks: event.tracks.map((track) => ({
       ...track,
       sessions: track.sessions.map((session) => ({

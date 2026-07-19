@@ -100,6 +100,8 @@ async function main() {
         websiteUrl,
         venueId,
         status: 'COMPLETED',
+        scheduleStatus: 'PUBLISHED',
+        schedulePublishedAt: new Date(endDate),
       },
       create: {
         name,
@@ -110,6 +112,8 @@ async function main() {
         websiteUrl,
         venueId,
         status: 'COMPLETED',
+        scheduleStatus: 'PUBLISHED',
+        schedulePublishedAt: new Date(endDate),
       },
     });
   }

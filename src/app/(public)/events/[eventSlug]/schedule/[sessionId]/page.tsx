@@ -8,6 +8,7 @@ import { ChevronRight } from 'lucide-react';
 import { notFound } from 'next/navigation';
 import { cache } from 'react';
 import { prisma } from '@/lib/db';
+import { isSchedulePublished } from '@/lib/schedule-visibility';
 import {
   SessionDetail,
   sessionDayKey,
@@ -34,11 +35,11 @@ const sessionSelect = {
   endTime: true,
   room: { select: { name: true } },
   track: { select: { name: true, color: true } },
-  event: { select: { name: true, slug: true, timezone: true } },
+  event: { select: { name: true, slug: true, timezone: true, scheduleStatus: true } },
 } as const;
 
 const findPublishedSession = cache(async (eventSlug: string, sessionId: string) => {
-  return prisma.session.findFirst({
+  const session = await prisma.session.findFirst({
     where: {
       id: sessionId,
       isPublished: true,
@@ -46,6 +47,7 @@ const findPublishedSession = cache(async (eventSlug: string, sessionId: string) 
     },
     select: sessionSelect,
   });
+  return session && isSchedulePublished(session.event.scheduleStatus) ? session : null;
 });
 
 export async function generateMetadata({ params }: SessionPageProps) {

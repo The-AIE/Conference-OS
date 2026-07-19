@@ -15,6 +15,7 @@ import {
   MAX_INPUT_CHARS,
   MAX_MESSAGES_PER_SESSION,
 } from "@/lib/agent-guardrails";
+import { isSchedulePublished } from "@/lib/schedule-visibility";
 
 async function apiResponse(data: unknown, meta?: Record<string, unknown>) {
   return new Response(
@@ -84,6 +85,7 @@ export async function POST(request: NextRequest) {
         agentName: true,
         agentContext: true,
         supportEmail: true,
+        scheduleStatus: true,
         venue: {
           select: {
             id: true,
@@ -116,6 +118,7 @@ export async function POST(request: NextRequest) {
           },
         },
         sessions: {
+          where: { isPublished: true },
           select: {
             id: true,
             title: true,
@@ -257,7 +260,7 @@ export async function POST(request: NextRequest) {
       agentContext: event.agentContext,
       venue: event.venue,
       ticketTypes: event.ticketTypes,
-      sessions: event.sessions,
+      sessions: isSchedulePublished(event.scheduleStatus) ? event.sessions : [],
       faqItems: event.faqItems,
     });
 

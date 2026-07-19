@@ -19,6 +19,7 @@ import { Calendar, MapPin, Users, Clock } from 'lucide-react';
 import { EventWrapper } from './event-wrapper';
 import { SpaceHeroBg } from '@/components/space-hero-bg';
 import { SocialIcon } from '@/components/social-icon';
+import { isSchedulePublished } from '@/lib/schedule-visibility';
 
 interface EventPageProps {
   params: Promise<{
@@ -75,6 +76,7 @@ export default async function EventPage({ params }: EventPageProps) {
 
   const eventStartDate = format(event.startDate, 'MMMM d, yyyy');
   const eventEndDate = format(event.endDate, 'MMMM d, yyyy');
+  const scheduleIsPublished = isSchedulePublished(event.scheduleStatus);
   const dateRange =
     eventStartDate === eventEndDate
       ? eventStartDate
@@ -197,7 +199,7 @@ export default async function EventPage({ params }: EventPageProps) {
                 href={`/events/${eventSlug}/schedule`}
                 className="inline-flex items-center justify-center rounded-full border border-white/30 px-6 py-3 font-semibold text-white hover:bg-white/10 transition-colors"
               >
-                View Schedule
+                {scheduleIsPublished ? 'View Schedule' : 'Schedule coming soon'}
               </Link>
             </div>
 
@@ -277,7 +279,7 @@ export default async function EventPage({ params }: EventPageProps) {
       )}
 
       {/* Tracks Section */}
-      {event.tracks.length > 0 && (
+      {scheduleIsPublished && event.tracks.length > 0 && (
         <div className="bg-gray-50 py-16">
           <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
             <h2 className="text-3xl font-bold text-gray-900 mb-12">Conference Tracks</h2>
@@ -300,7 +302,7 @@ export default async function EventPage({ params }: EventPageProps) {
       )}
 
       {/* Featured Sessions */}
-      {event.sessions.length > 0 && (
+      {scheduleIsPublished && event.sessions.length > 0 && (
         <div className="py-16">
           <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
             <h2 className="text-3xl font-bold text-gray-900 mb-12">Featured Sessions</h2>

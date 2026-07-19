@@ -41,6 +41,8 @@ const acceptedTalkScheduleSchema = z.object({
   startTime: z.coerce.date(),
 });
 
+const scheduleStatusSchema = z.enum(['DRAFT', 'PUBLISHED']);
+
 function revalidateScheduleSurfaces(eventSlug: string) {
   revalidatePath(`/organizer/events/${eventSlug}/schedule`);
   revalidatePath(`/events/${eventSlug}/schedule`);
@@ -57,6 +59,40 @@ function scheduleActionError(error: unknown) {
     ok: false as const,
     code: 'UNKNOWN' as const,
     error: 'The schedule could not be updated. Try again.',
+  };
+}
+
+export async function setScheduleVisibility(eventId: string, input: unknown) {
+  await requireAdmin();
+  const parsedEventId = z.string().min(1).max(200).safeParse(eventId);
+  const parsedStatus = scheduleStatusSchema.safeParse(input);
+  if (!parsedEventId.success || !parsedStatus.success) {
+    return { ok: false as const, error: 'Choose a valid schedule status.' };
+  }
+
+  const event = await prisma.event.findUnique({
+    where: { id: parsedEventId.data },
+    select: { id: true, slug: true },
+  });
+  if (!event) {
+    return { ok: false as const, error: 'Event not found.' };
+  }
+
+  const publishedAt = parsedStatus.data === 'PUBLISHED' ? new Date() : null;
+  const updated = await prisma.event.update({
+    where: { id: event.id },
+    data: {
+      scheduleStatus: parsedStatus.data,
+      schedulePublishedAt: publishedAt,
+    },
+    select: { scheduleStatus: true, schedulePublishedAt: true },
+  });
+  revalidateScheduleSurfaces(event.slug);
+
+  return {
+    ok: true as const,
+    status: updated.scheduleStatus ?? parsedStatus.data,
+    publishedAt: updated.schedulePublishedAt?.toISOString() ?? null,
   };
 }
 
