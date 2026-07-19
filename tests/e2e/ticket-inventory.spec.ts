@@ -5,11 +5,17 @@
  */
 import { expect, test } from '@playwright/test';
 import { nanoid } from 'nanoid';
-import { prisma } from '@/lib/db';
+import { PrismaClient } from '@prisma/client';
 import {
-  createRegistrationWithInventory,
+  createRegistrationWithInventoryClient,
   TicketInventoryError,
-} from '@/app/(public)/events/[eventSlug]/register/inventory';
+} from '@/app/(public)/events/[eventSlug]/register/inventory-core';
+
+const prisma = new PrismaClient();
+
+test.afterAll(async () => {
+  await prisma.$disconnect();
+});
 
 test('PostgreSQL serializable transactions allow only one buyer to take the last seat', async ({}, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop-chrome');
@@ -45,7 +51,7 @@ test('PostgreSQL serializable transactions allow only one buyer to take the last
   try {
     const attempts = await Promise.allSettled(
       ['ada', 'grace'].map((buyer) =>
-        createRegistrationWithInventory({
+        createRegistrationWithInventoryClient(prisma, {
           requireTicketSalesOpen: true,
           data: {
             eventId: event.id,
@@ -60,7 +66,9 @@ test('PostgreSQL serializable transactions allow only one buyer to take the last
       )
     );
 
-    expect(attempts.filter((attempt) => attempt.status === 'fulfilled')).toHaveLength(1);
+    expect(
+      attempts.filter((attempt) => attempt.status === 'fulfilled')
+    ).toHaveLength(1);
     const rejected = attempts.find((attempt) => attempt.status === 'rejected');
     expect(rejected?.status).toBe('rejected');
     if (rejected?.status === 'rejected') {
