@@ -15,6 +15,11 @@ import {
   scheduleAcceptedTalk,
   ScheduleMutationError,
 } from '@/lib/schedule-service';
+import {
+  buildEventScopedTrackWhere,
+  roomBelongsToEventVenue,
+  trackDeletionBlocker,
+} from '@/lib/track-management';
 
 const schedulePlacementSchema = z.object({
   roomId: z.string().min(1).max(200),
@@ -328,6 +333,30 @@ export async function bulkPublishSessions(sessionIds: string[]) {
 
 // ─── TRACK ACTIONS ────────────────────────────────────────────────
 
+async function getTrackEvent(eventId: string, roomId?: string | null) {
+  const event = await prisma.event.findUnique({
+    where: { id: eventId },
+    select: { id: true, slug: true, venueId: true },
+  });
+
+  if (!event) {
+    throw new Error('Event not found');
+  }
+
+  if (roomId) {
+    const room = await prisma.room.findUnique({
+      where: { id: roomId },
+      select: { venueId: true },
+    });
+
+    if (!room || !roomBelongsToEventVenue(event.venueId, room.venueId)) {
+      throw new Error('The selected room does not belong to this event venue.');
+    }
+  }
+
+  return event;
+}
+
 export async function createTrack(
   eventId: string,
   data: {
@@ -338,6 +367,7 @@ export async function createTrack(
   }
 ) {
   await requireAdmin();
+  const event = await getTrackEvent(eventId, data.roomId);
 
   const track = await prisma.track.create({
     data: {
@@ -358,19 +388,13 @@ export async function createTrack(
     },
   });
 
-  const event = await prisma.event.findUnique({
-    where: { id: eventId },
-    select: { slug: true },
-  });
-
-  if (event) {
-    revalidatePath(`/organizer/events/${event.slug}/schedule`);
-  }
+  revalidatePath(`/organizer/events/${event.slug}/schedule`);
 
   return track;
 }
 
 export async function updateTrack(
+  eventId: string,
   trackId: string,
   data: Partial<{
     name: string;
@@ -380,10 +404,19 @@ export async function updateTrack(
   }>
 ) {
   await requireAdmin();
+  const event = await getTrackEvent(eventId, data.roomId);
 
-  const track = await prisma.track.update({
-    where: { id: trackId },
+  const updated = await prisma.track.updateMany({
+    where: buildEventScopedTrackWhere(eventId, trackId),
     data,
+  });
+
+  if (updated.count !== 1) {
+    throw new Error('Track not found for this event.');
+  }
+
+  const track = await prisma.track.findFirstOrThrow({
+    where: buildEventScopedTrackWhere(eventId, trackId),
     include: {
       room: true,
       sessions: {
@@ -395,55 +428,40 @@ export async function updateTrack(
     },
   });
 
-  // Get event for revalidation
-  const event = await prisma.event.findUnique({
-    where: { id: track.eventId },
-    select: { slug: true },
-  });
-
-  if (event) {
-    revalidatePath(`/organizer/events/${event.slug}/schedule`);
-  }
+  revalidatePath(`/organizer/events/${event.slug}/schedule`);
 
   return track;
 }
 
-export async function deleteTrack(trackId: string) {
+export async function deleteTrack(eventId: string, trackId: string) {
   await requireAdmin();
+  const event = await getTrackEvent(eventId);
 
-  // Get track info before deletion
-  const track = await prisma.track.findUnique({
-    where: { id: trackId },
+  const track = await prisma.track.findFirst({
+    where: buildEventScopedTrackWhere(eventId, trackId),
     select: {
-      eventId: true,
-      sessions: {
-        select: { id: true },
-      },
+      id: true,
+      _count: { select: { sessions: true } },
     },
   });
 
   if (!track) {
-    throw new Error('Track not found');
+    throw new Error('Track not found for this event.');
   }
 
-  // Check if track has sessions
-  if (track.sessions.length > 0) {
-    throw new Error('Cannot delete track with active sessions. Remove all sessions first.');
+  const deletionBlocker = trackDeletionBlocker(track._count.sessions);
+  if (deletionBlocker) {
+    throw new Error(deletionBlocker);
   }
 
-  const deleted = await prisma.track.delete({
-    where: { id: trackId },
+  const deleted = await prisma.track.deleteMany({
+    where: buildEventScopedTrackWhere(eventId, trackId),
   });
 
-  // Revalidate
-  const event = await prisma.event.findUnique({
-    where: { id: track.eventId },
-    select: { slug: true },
-  });
-
-  if (event) {
-    revalidatePath(`/organizer/events/${event.slug}/schedule`);
+  if (deleted.count !== 1) {
+    throw new Error('Track could not be deleted. Refresh and try again.');
   }
 
-  return deleted;
+  revalidatePath(`/organizer/events/${event.slug}/schedule`);
+  return { id: track.id };
 }
