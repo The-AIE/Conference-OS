@@ -1,0 +1,134 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+import { NextRequest, NextResponse } from "next/server";
+import { prisma } from "@/lib/db";
+import { stripe } from "@/lib/stripe";
+
+export async function GET(request: NextRequest) {
+  const url = new URL(request.url);
+  const eventSlug = url.searchParams.get("eventSlug") || "";
+  const accessToken = url.searchParams.get("order");
+  const appUrl = process.env.NEXT_PUBLIC_APP_URL || url.origin;
+  const fail = (message: string) =>
+    NextResponse.redirect(
+      `${appUrl}/events/${eventSlug}/register/group?error=${encodeURIComponent(message)}`,
+    );
+  try {
+    if (!accessToken || !process.env.STRIPE_SECRET_KEY)
+      return fail("Card payment is not configured");
+    const order = await prisma.groupOrder.findUnique({
+      where: { accessToken },
+      include: {
+        event: true,
+        ticketType: true,
+        seats: {
+          select: {
+            registration: {
+              select: { inventoryExpiresAt: true, status: true },
+            },
+          },
+        },
+      },
+    });
+    if (
+      !order ||
+      order.event.slug !== eventSlug ||
+      order.paymentMethod !== "STRIPE"
+    )
+      return fail("Group order not found");
+    if (order.paymentStatus === "PAID")
+      return NextResponse.redirect(
+        `${appUrl}/events/${eventSlug}/register/group?order=${accessToken}`,
+      );
+    if (order.status !== "PENDING")
+      return fail("This group order can no longer be paid");
+    const reservationDeadline = order.seats.reduce<Date | null>(
+      (earliest, seat) => {
+        const deadline = seat.registration?.inventoryExpiresAt ?? null;
+        return !deadline || (earliest && earliest <= deadline)
+          ? earliest
+          : deadline;
+      },
+      null,
+    );
+    if (
+      !reservationDeadline ||
+      reservationDeadline.getTime() < Date.now() + 30 * 60 * 1000 ||
+      order.seats.some(
+        (seat) =>
+          seat.registration?.status !== "PENDING" ||
+          !seat.registration.inventoryExpiresAt,
+      )
+    ) {
+      await prisma.$transaction([
+        prisma.registration.updateMany({
+          where: { groupSeat: { groupOrderId: order.id }, status: "PENDING" },
+          data: { status: "CANCELLED" },
+        }),
+        prisma.groupOrder.update({
+          where: { id: order.id },
+          data: { status: "EXPIRED", paymentStatus: "EXPIRED" },
+        }),
+      ]);
+      return fail("The group seat hold expired; create a new order");
+    }
+    if (order.stripeCheckoutSessionId) {
+      const existing = await stripe.checkout.sessions.retrieve(
+        order.stripeCheckoutSessionId,
+      );
+      if (existing.status === "open" && existing.url)
+        return NextResponse.redirect(existing.url);
+    }
+    const expiresAt = Math.floor(reservationDeadline.getTime() / 1000);
+    const session = await stripe.checkout.sessions.create(
+      {
+        mode: "payment",
+        payment_method_types: ["card"],
+        customer_email: order.purchaserEmail,
+        line_items: [
+          {
+            price_data: {
+              currency: order.currency,
+              product_data: {
+                name: `${order.quantity} × ${order.ticketType.name}`,
+              },
+              unit_amount: order.unitPriceCents,
+            },
+            quantity: order.quantity,
+          },
+        ],
+        metadata: { groupOrderId: order.id, eventId: order.eventId },
+        payment_intent_data: {
+          metadata: { groupOrderId: order.id, eventId: order.eventId },
+        },
+        expires_at: expiresAt,
+        success_url: `${appUrl}/events/${eventSlug}/register/group?order=${accessToken}`,
+        cancel_url: `${appUrl}/events/${eventSlug}/register/group?order=${accessToken}`,
+      },
+      { idempotencyKey: `conference-os-group-${order.id}` },
+    );
+    if (!session.url) return fail("Could not start group checkout");
+    const linked = await prisma.groupOrder.updateMany({
+      where: { id: order.id, status: "PENDING", stripeCheckoutSessionId: null },
+      data: { stripeCheckoutSessionId: session.id },
+    });
+    if (linked.count !== 1) {
+      await stripe.checkout.sessions.expire(session.id).catch(() => null);
+      return fail("Group order changed while checkout opened");
+    }
+    await prisma.registration.updateMany({
+      where: { groupSeat: { groupOrderId: order.id }, status: "PENDING" },
+      data: { stripeCheckoutSessionId: session.id },
+    });
+    return NextResponse.redirect(session.url);
+  } catch (error) {
+    console.error(
+      "Group checkout error:",
+      error instanceof Error ? error.message : "unknown",
+    );
+    return fail("Could not start group checkout");
+  }
+}

@@ -231,6 +231,9 @@ export default function RegisterClient({
         <div className="mb-8">
           <h1 className="text-3xl font-bold text-gray-900">{event.name}</h1>
           <p className="mt-2 text-gray-600">Register for this event</p>
+          <Link href={`/events/${event.slug}/register/group`} className="mt-3 inline-block text-sm font-semibold text-nebula-700 underline">
+            Buying two or more seats? Start a group order
+          </Link>
         </div>
 
         {/* Capacity Info */}

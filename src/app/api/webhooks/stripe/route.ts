@@ -113,6 +113,56 @@ async function confirmPaidRegistration(session: Stripe.Checkout.Session) {
   });
 }
 
+async function confirmPaidGroupOrder(session: Stripe.Checkout.Session) {
+  const groupOrderId = session.metadata?.groupOrderId;
+  const eventId = session.metadata?.eventId;
+  const stripePaymentId = paymentIntentId(session);
+  if (!groupOrderId || !eventId || !stripePaymentId) throw new Error('Group checkout metadata is incomplete');
+  return runInventoryTransaction(async (tx) => {
+    const order = await tx.groupOrder.findUnique({
+      where: { id: groupOrderId },
+      include: {
+        event: { select: { totalCapacity: true } },
+        seats: {
+          select: {
+            registration: {
+              select: {
+                id: true,
+                status: true,
+                ticketTypeId: true,
+                inventoryExpiresAt: true,
+                ticketType: { select: { name: true, quantity: true } },
+              },
+            },
+          },
+        },
+      },
+    });
+    if (!order || order.eventId !== eventId) throw new Error('Checkout Session does not match a group order');
+    if (order.paymentStatus === 'PAID') {
+      if (order.stripePaymentId !== stripePaymentId) throw new Error('Group order was paid by a different payment');
+      return order;
+    }
+    if (order.status !== 'PENDING' || (order.stripeCheckoutSessionId && order.stripeCheckoutSessionId !== session.id)) throw new Error('Group order cannot be confirmed');
+    const now = new Date();
+    for (const seat of order.seats) {
+      const registration = seat.registration;
+      if (!registration) throw new Error('Group seat has no inventory registration');
+      if (registration.status !== 'PENDING') throw new Error('Group seat is no longer awaiting payment');
+      if (!registration.inventoryExpiresAt || registration.inventoryExpiresAt <= now) {
+        const [ticketOccupied, eventOccupied] = await Promise.all([
+          tx.registration.count({ where: { ...occupyingInventoryWhere({ ticketTypeId: registration.ticketTypeId }, now), id: { not: registration.id } } }),
+          order.event.totalCapacity == null ? Promise.resolve(0) : tx.registration.count({ where: { ...occupyingInventoryWhere({ eventId }, now), id: { not: registration.id } } }),
+        ]);
+        if (ticketOccupied >= registration.ticketType.quantity) throw new Error(`"${registration.ticketType.name}" is sold out`);
+        if (order.event.totalCapacity != null && eventOccupied >= order.event.totalCapacity) throw new Error('Event capacity is full');
+      }
+      await tx.registration.update({ where: { id: registration.id }, data: { status: 'GROUP_RESERVED', stripePaymentId, stripeCheckoutSessionId: session.id, inventoryExpiresAt: null } });
+    }
+    return tx.groupOrder.update({ where: { id: groupOrderId }, data: { status: 'ACTIVE', paymentStatus: 'PAID', stripePaymentId, stripeCheckoutSessionId: session.id, paidAt: new Date() } });
+  });
+}
+
 export async function POST(request: NextRequest) {
   try {
     const body = await request.text();
@@ -149,6 +199,12 @@ export async function POST(request: NextRequest) {
     if (event.type === 'checkout.session.completed') {
       const session = event.data.object as Stripe.Checkout.Session;
 
+      if (session.metadata?.groupOrderId) {
+        if (session.payment_status !== 'paid') return NextResponse.json({ error: 'Payment not completed' }, { status: 400 });
+        await confirmPaidGroupOrder(session);
+        return NextResponse.json({ received: true });
+      }
+
       if (!session.metadata?.registrationId || !session.metadata.eventId) {
         console.error('Missing registration metadata on Checkout Session');
         return NextResponse.json(
@@ -183,6 +239,14 @@ export async function POST(request: NextRequest) {
 
     if (event.type === 'checkout.session.expired') {
       const session = event.data.object as Stripe.Checkout.Session;
+      const groupOrderId = session.metadata?.groupOrderId;
+      if (groupOrderId) {
+        await runInventoryTransaction(async (tx) => {
+          await tx.registration.updateMany({ where: { groupSeat: { groupOrderId }, status: 'PENDING' }, data: { status: 'CANCELLED' } });
+          await tx.groupOrder.updateMany({ where: { id: groupOrderId, status: 'PENDING' }, data: { status: 'EXPIRED', paymentStatus: 'EXPIRED' } });
+        });
+        return NextResponse.json({ received: true });
+      }
       const registrationId = session.metadata?.registrationId;
       if (registrationId) {
         const cancelled = await prisma.registration.updateMany({

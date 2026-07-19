@@ -1,5 +1,12 @@
 # Schema Delta — SMS Engagement Suite + Agent-Native Foundations
 
+## Implemented: group registration and seat claims (#135, 2026-07-19)
+
+`GroupOrder` records an idempotent card or invoice purchase, bearer dashboard
+token, pricing snapshot, payment state, and configurable claim deadline.
+`GroupSeat` links each reserved registration to a revocable single-seat claim
+token. The models, enum, indexes, and foreign keys are additive only.
+
 ## Implemented: custom registration questions (#1, 2026-07-19)
 
 `RegistrationQuestion` stores event-scoped question configuration, eight
