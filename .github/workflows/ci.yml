@@ -19,6 +19,8 @@ jobs:
         run: npm run lint
       - name: Unit + spec tests
         run: npx vitest run --reporter=verbose
+      - name: Repository script tests
+        run: node --test scripts/*.test.mjs
       - name: Dependency audit (fail on high)
         run: npm audit --audit-level=high
 

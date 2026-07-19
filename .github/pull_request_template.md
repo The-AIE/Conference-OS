@@ -1,0 +1,32 @@
+## Issue
+
+Closes #
+
+## Change
+
+- Describe the delivered outcome.
+
+## Risk and overlap
+
+- Tier: A / B / C
+- Active-work claim:
+- Overlapping open PRs or hot files: none / explain
+- Schema or production-data impact: none / explain
+
+## Exact-head verification
+
+- Head SHA:
+- [ ] `npx prisma generate`
+- [ ] `npx tsc --noEmit`
+- [ ] `npm run build`
+- [ ] Focused tests added/run where warranted
+- [ ] DCO, quality, and build-e2e checks are green
+- [ ] Canonical `conference-os-vercel` preview is READY and exercised
+- [ ] Vercel Agent Review passed on the SHA above
+- [ ] Independent Tier C review completed when required
+
+## After merge
+
+- [ ] Verify the exact merge commit is READY in Production
+- [ ] Remove the `docs/active-work.md` claim
+- [ ] Delete the merged task branch/worktree; preserve `wip/*` snapshots

@@ -1,0 +1,485 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import { execFile } from "node:child_process";
+import { writeFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import { resolve } from "node:path";
+import { promisify } from "node:util";
+
+const execFileAsync = promisify(execFile);
+
+export const REQUIRED_CHECKS = [
+  { key: "dco", label: "DCO", matches: (check) => checkName(check) === "DCO" },
+  {
+    key: "quality",
+    label: "quality",
+    matches: (check) => checkName(check) === "quality",
+  },
+  {
+    key: "build",
+    label: "build-e2e",
+    matches: (check) => checkName(check) === "build-e2e",
+  },
+  {
+    key: "preview",
+    label: "canonical Vercel preview",
+    matches: (check) => {
+      const name = checkName(check);
+      const url = check.targetUrl ?? check.detailsUrl ?? "";
+      return (
+        (name === "Vercel" || name === "Vercel – conference-os-vercel") &&
+        url.includes("/the-aie/conference-os-vercel/")
+      );
+    },
+  },
+  {
+    key: "agentReview",
+    label: "Vercel Agent Review",
+    matches: (check) => checkName(check) === "Vercel Agent Review",
+  },
+];
+
+const IGNORED_OVERLAP_FILES = new Set(["docs/active-work.md"]);
+const SUCCESS_STATES = new Set(["SUCCESS"]);
+const PENDING_STATES = new Set(["EXPECTED", "PENDING", "IN_PROGRESS", "QUEUED"]);
+
+function parseArguments(argv) {
+  const args = {
+    repo: process.env.GITHUB_REPOSITORY ?? "mrhinkle/conference-os",
+    output: null,
+    staleDays: 3,
+  };
+
+  for (let index = 0; index < argv.length; index += 1) {
+    const value = argv[index];
+    if (value === "--repo") {
+      args.repo = argv[index + 1];
+      index += 1;
+    } else if (value === "--output") {
+      args.output = argv[index + 1];
+      index += 1;
+    } else if (value === "--stale-days") {
+      args.staleDays = Number(argv[index + 1]);
+      index += 1;
+    } else if (value === "--help") {
+      args.help = true;
+    } else {
+      throw new Error(`Unknown argument: ${value}`);
+    }
+  }
+
+  if (!/^[^/\s]+\/[^/\s]+$/.test(args.repo)) {
+    throw new Error("--repo must be an owner/name repository identifier");
+  }
+  if (!Number.isFinite(args.staleDays) || args.staleDays <= 0) {
+    throw new Error("--stale-days must be a positive number");
+  }
+
+  return args;
+}
+
+async function ghJson(args) {
+  const { stdout } = await execFileAsync("gh", args, {
+    encoding: "utf8",
+    maxBuffer: 20 * 1024 * 1024,
+    env: process.env,
+  });
+  return JSON.parse(stdout);
+}
+
+function checkName(check) {
+  return check.name ?? check.context ?? "unknown";
+}
+
+function checkState(check) {
+  return check.conclusion ?? check.state ?? check.status ?? "UNKNOWN";
+}
+
+export function evaluateRequiredChecks(checks = []) {
+  const results = REQUIRED_CHECKS.map((required) => {
+    const matches = checks.filter((check) => required.matches(check));
+    if (matches.length === 0) {
+      return { ...required, state: "MISSING" };
+    }
+
+    const states = matches.map(checkState);
+    if (states.some((state) => PENDING_STATES.has(state))) {
+      return { ...required, state: "PENDING" };
+    }
+    if (states.every((state) => SUCCESS_STATES.has(state))) {
+      return { ...required, state: "SUCCESS" };
+    }
+    return { ...required, state: states.join(", ") };
+  });
+
+  return {
+    results,
+    success: results.every(({ state }) => state === "SUCCESS"),
+    pending: results.some(({ state }) => state === "PENDING"),
+    missing: results.filter(({ state }) => state === "MISSING"),
+    failed: results.filter(
+      ({ state }) => !["SUCCESS", "PENDING", "MISSING"].includes(state)
+    ),
+  };
+}
+
+export function classifyPullRequest(pr, now = new Date(), staleDays = 3) {
+  const checks = evaluateRequiredChecks(pr.statusCheckRollup);
+  const linkedIssues = pr.closingIssuesReferences ?? [];
+  const updatedAt = new Date(pr.updatedAt);
+  const ageDays = Math.floor((now.getTime() - updatedAt.getTime()) / 86_400_000);
+  const stale = ageDays >= staleDays;
+  const conflicting =
+    pr.mergeable === "CONFLICTING" || pr.mergeStateStatus === "DIRTY";
+  const clean = pr.mergeable === "MERGEABLE" && pr.mergeStateStatus === "CLEAN";
+
+  let queue;
+  let reason;
+  if (pr.isDraft) {
+    queue = "draft";
+    reason = "draft; finish or explicitly park";
+  } else if (linkedIssues.length === 0) {
+    queue = "attention";
+    reason = "no closing issue";
+  } else if (conflicting) {
+    queue = "attention";
+    reason = "conflicts with current main";
+  } else if (checks.failed.length > 0) {
+    queue = "attention";
+    reason = `failed: ${checks.failed.map(({ label }) => label).join(", ")}`;
+  } else if (checks.missing.length > 0) {
+    queue = "attention";
+    reason = `missing: ${checks.missing.map(({ label }) => label).join(", ")}`;
+  } else if (checks.pending || !clean) {
+    queue = "waiting";
+    reason = checks.pending
+      ? "required checks still running"
+      : "GitHub mergeability is not clean yet";
+  } else if (checks.success) {
+    queue = "automated-ready";
+    reason = "all automated exact-head gates are green";
+  } else {
+    queue = "attention";
+    reason = "gate state needs inspection";
+  }
+
+  return { ...pr, checks, ageDays, stale, queue, reason };
+}
+
+export function findPullRequestOverlaps(pullRequests) {
+  const overlaps = [];
+  for (let leftIndex = 0; leftIndex < pullRequests.length; leftIndex += 1) {
+    const left = pullRequests[leftIndex];
+    const leftFiles = new Set(
+      (left.files ?? [])
+        .map((file) => file.path ?? file)
+        .filter((path) => !IGNORED_OVERLAP_FILES.has(path))
+    );
+
+    for (
+      let rightIndex = leftIndex + 1;
+      rightIndex < pullRequests.length;
+      rightIndex += 1
+    ) {
+      const right = pullRequests[rightIndex];
+      const shared = (right.files ?? [])
+        .map((file) => file.path ?? file)
+        .filter((path) => leftFiles.has(path))
+        .sort();
+      if (shared.length > 0) {
+        overlaps.push({ left: left.number, right: right.number, shared });
+      }
+    }
+  }
+  return overlaps;
+}
+
+export function classifyBranch(branch, comparison, now = new Date(), staleDays = 7) {
+  const protectedBranch = branch.protected || ["main", "staging"].includes(branch.name);
+  const preservationBranch = branch.name.startsWith("wip/");
+  const headCommit = (comparison.commits ?? []).find(
+    (commit) => commit.sha === branch.commit.sha
+  );
+  const fallbackCommit = comparison.merge_base_commit;
+  const committedAt =
+    headCommit?.commit?.committer?.date ??
+    headCommit?.commit?.author?.date ??
+    fallbackCommit?.commit?.committer?.date ??
+    fallbackCommit?.commit?.author?.date ??
+    null;
+  const ageDays = committedAt
+    ? Math.floor((now.getTime() - new Date(committedAt).getTime()) / 86_400_000)
+    : null;
+
+  let disposition;
+  if (protectedBranch) {
+    disposition = "keep: protected/persistent branch";
+  } else if (preservationBranch) {
+    disposition = "keep: preservation snapshot; owner decision only";
+  } else if (comparison.ahead_by === 0) {
+    disposition = "delete candidate: fully contained in main";
+  } else if (ageDays !== null && ageDays >= staleDays) {
+    disposition = "owner decision: unmerged branch is stale";
+  } else {
+    disposition = "active/unmerged: open or link an issue before continuing";
+  }
+
+  return {
+    name: branch.name,
+    ahead: comparison.ahead_by,
+    behind: comparison.behind_by,
+    committedAt,
+    ageDays,
+    disposition,
+  };
+}
+
+function priorityFor(pr, issueMap) {
+  const labels = new Set(
+    (pr.closingIssuesReferences ?? []).flatMap((issue) =>
+      (issueMap.get(issue.number)?.labels ?? []).map((label) => label.name)
+    )
+  );
+  if (labels.has("blocks-launch")) return { rank: 0, label: "blocks-launch" };
+  if (labels.has("risk")) return { rank: 1, label: "risk" };
+  if (labels.has("compliance")) return { rank: 2, label: "compliance" };
+  return { rank: 3, label: "normal" };
+}
+
+function sortQueue(pullRequests, issueMap) {
+  return [...pullRequests].sort((left, right) => {
+    const priorityDelta = priorityFor(left, issueMap).rank - priorityFor(right, issueMap).rank;
+    if (priorityDelta !== 0) return priorityDelta;
+    return new Date(left.createdAt).getTime() - new Date(right.createdAt).getTime();
+  });
+}
+
+function markdownTable(headers, rows) {
+  if (rows.length === 0) return "_None._\n";
+  const header = `| ${headers.join(" | ")} |`;
+  const divider = `| ${headers.map(() => "---").join(" | ")} |`;
+  return `${header}\n${divider}\n${rows
+    .map((row) => `| ${row.join(" | ")} |`)
+    .join("\n")}\n`;
+}
+
+function escapeTable(value) {
+  return String(value).replaceAll("|", "\\|").replaceAll("\n", " ");
+}
+
+function prRows(pullRequests, issueMap) {
+  return pullRequests.map((pr) => [
+    `[#${pr.number}](${pr.url})`,
+    escapeTable(pr.title),
+    priorityFor(pr, issueMap).label,
+    `\`${pr.headRefOid.slice(0, 12)}\``,
+    pr.stale ? `${pr.ageDays}d **stale**` : `${pr.ageDays}d`,
+    escapeTable(pr.reason),
+  ]);
+}
+
+export function renderReport({
+  repo,
+  generatedAt,
+  pullRequests,
+  issueMap,
+  overlaps,
+  orphanBranches,
+}) {
+  const queues = {
+    automatedReady: sortQueue(
+      pullRequests.filter(({ queue }) => queue === "automated-ready"),
+      issueMap
+    ),
+    waiting: sortQueue(
+      pullRequests.filter(({ queue }) => queue === "waiting"),
+      issueMap
+    ),
+    attention: sortQueue(
+      pullRequests.filter(({ queue }) => queue === "attention"),
+      issueMap
+    ),
+    draft: sortQueue(
+      pullRequests.filter(({ queue }) => queue === "draft"),
+      issueMap
+    ),
+  };
+  const remoteBranches = orphanBranches.length + pullRequests.length + 1;
+
+  const lines = [
+    `# Merge cadence report: ${repo}`,
+    "",
+    `Generated ${generatedAt.toISOString()} from live GitHub state.`,
+    "",
+    `- Open PRs: **${pullRequests.length}** (${queues.draft.length} draft)`,
+    `- Automated-gate ready: **${queues.automatedReady.length}**`,
+    `- Waiting: **${queues.waiting.length}**`,
+    `- Needs attention: **${queues.attention.length}**`,
+    `- Remote branches represented in this report: **${remoteBranches}**`,
+    "",
+    "> Automated-gate ready is not approval to merge. The owner still reviews the exact head, overlap/Tier C evidence, and preview before merging.",
+    "",
+    "## 1. Automated-gate ready",
+    "",
+    markdownTable(
+      ["PR", "Title", "Priority", "Exact head", "Idle", "Why"],
+      prRows(queues.automatedReady, issueMap)
+    ).trimEnd(),
+    "",
+    "## 2. Waiting on GitHub/Vercel",
+    "",
+    markdownTable(
+      ["PR", "Title", "Priority", "Exact head", "Idle", "Why"],
+      prRows(queues.waiting, issueMap)
+    ).trimEnd(),
+    "",
+    "## 3. Needs attention",
+    "",
+    markdownTable(
+      ["PR", "Title", "Priority", "Exact head", "Idle", "Why"],
+      prRows(queues.attention, issueMap)
+    ).trimEnd(),
+    "",
+    "## 4. Draft intake",
+    "",
+    markdownTable(
+      ["PR", "Title", "Priority", "Exact head", "Idle", "Why"],
+      prRows(queues.draft, issueMap)
+    ).trimEnd(),
+    "",
+    "## Open-PR file overlaps",
+    "",
+    markdownTable(
+      ["PRs", "Shared files"],
+      overlaps.map(({ left, right, shared }) => [
+        `#${left} / #${right}`,
+        shared.map((path) => `\`${path}\``).join("<br>"),
+      ])
+    ).trimEnd(),
+    "",
+    "## Remote branches without an open PR",
+    "",
+    markdownTable(
+      ["Branch", "Ahead / behind main", "Tip age", "Disposition"],
+      orphanBranches.map((branch) => [
+        `\`${escapeTable(branch.name)}\``,
+        `${branch.ahead} / ${branch.behind}`,
+        branch.ageDays === null ? "unknown" : `${branch.ageDays}d`,
+        escapeTable(branch.disposition),
+      ])
+    ).trimEnd(),
+    "",
+    "Required automated checks: DCO, quality, build-e2e, the canonical `conference-os-vercel` preview, and Vercel Agent Review. See `docs/runbooks/merge-cadence.md` for the owner gate and cleanup protocol.",
+    "",
+  ];
+
+  return lines.join("\n");
+}
+
+async function collectReport(repo, staleDays) {
+  const prFields = [
+    "number",
+    "title",
+    "url",
+    "author",
+    "createdAt",
+    "updatedAt",
+    "isDraft",
+    "headRefName",
+    "headRefOid",
+    "mergeable",
+    "mergeStateStatus",
+    "closingIssuesReferences",
+    "statusCheckRollup",
+    "files",
+  ].join(",");
+  const [rawPullRequests, openIssues, branchPages] = await Promise.all([
+    ghJson([
+      "pr",
+      "list",
+      "--repo",
+      repo,
+      "--state",
+      "open",
+      "--limit",
+      "100",
+      "--json",
+      prFields,
+    ]),
+    ghJson([
+      "issue",
+      "list",
+      "--repo",
+      repo,
+      "--state",
+      "open",
+      "--limit",
+      "500",
+      "--json",
+      "number,title,labels",
+    ]),
+    ghJson([
+      "api",
+      "--paginate",
+      "--slurp",
+      `repos/${repo}/branches?per_page=100`,
+    ]),
+  ]);
+
+  const generatedAt = new Date();
+  const pullRequests = rawPullRequests.map((pr) =>
+    classifyPullRequest(pr, generatedAt, staleDays)
+  );
+  const issueMap = new Map(openIssues.map((issue) => [issue.number, issue]));
+  const openPrBranches = new Set(pullRequests.map(({ headRefName }) => headRefName));
+  const branches = branchPages.flat().filter(
+    ({ name }) => name !== "main" && !openPrBranches.has(name)
+  );
+  const orphanBranches = await Promise.all(
+    branches.map(async (branch) => {
+      const comparison = await ghJson([
+        "api",
+        `repos/${repo}/compare/main...${encodeURIComponent(branch.name)}`,
+      ]);
+      return classifyBranch(branch, comparison, generatedAt);
+    })
+  );
+  orphanBranches.sort((left, right) => left.name.localeCompare(right.name));
+
+  return {
+    repo,
+    generatedAt,
+    pullRequests,
+    issueMap,
+    overlaps: findPullRequestOverlaps(pullRequests),
+    orphanBranches,
+  };
+}
+
+async function main() {
+  const args = parseArguments(process.argv.slice(2));
+  if (args.help) {
+    console.log(
+      "Usage: node scripts/merge-cadence-report.mjs [--repo owner/name] [--output file] [--stale-days 3]"
+    );
+    return;
+  }
+
+  const report = renderReport(await collectReport(args.repo, args.staleDays));
+  if (args.output) {
+    await writeFile(args.output, report, "utf8");
+  } else {
+    process.stdout.write(report);
+  }
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((error) => {
+    console.error(error instanceof Error ? error.message : error);
+    process.exitCode = 1;
+  });
+}

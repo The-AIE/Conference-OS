@@ -1,0 +1,37 @@
+name: Merge cadence report
+
+on:
+  schedule:
+    - cron: "0 13 * * 1-5"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+
+concurrency:
+  group: merge-cadence-report
+  cancel-in-progress: true
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Test report classification
+        run: node --test scripts/merge-cadence-report.test.mjs
+      - name: Build live report
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/merge-cadence-report.mjs --output merge-cadence-report.md
+      - name: Publish workflow summary
+        run: cat merge-cadence-report.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload report
+        uses: actions/upload-artifact@v4
+        with:
+          name: merge-cadence-report-${{ github.run_id }}
+          path: merge-cadence-report.md
+          retention-days: 30
