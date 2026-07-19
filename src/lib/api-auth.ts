@@ -94,9 +94,18 @@ export function apiResponse(data: unknown, meta?: Record<string, unknown>) {
   });
 }
 
-export function apiError(message: string, status: number = 400) {
+export function apiError(
+  message: string,
+  status: number = 400,
+  code?: string
+) {
   return NextResponse.json(
-    { success: false, data: null, meta: null, error: message },
+    {
+      success: false,
+      data: null,
+      meta: code ? { code } : null,
+      error: message,
+    },
     { status }
   );
 }

@@ -134,7 +134,7 @@ export async function cleanupExpiredPendingRegistrationsWithClient(
   return result.count;
 }
 
-function isSerializationFailure(error: unknown): boolean {
+export function isInventorySerializationFailure(error: unknown): boolean {
   if (
     error instanceof Prisma.PrismaClientKnownRequestError &&
     error.code === 'P2034'
@@ -176,7 +176,7 @@ export async function runInventoryTransactionWithClient<T>(
       });
     } catch (error) {
       if (
-        !isSerializationFailure(error) ||
+        !isInventorySerializationFailure(error) ||
         attempt === MAX_SERIALIZATION_ATTEMPTS
       ) {
         throw error;

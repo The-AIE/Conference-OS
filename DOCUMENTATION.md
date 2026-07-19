@@ -1054,10 +1054,16 @@ Error responses:
 {
   "success": false,
   "data": null,
-  "meta": null,
+  "meta": {
+    "code": "MACHINE_READABLE_CODE"
+  },
   "error": "Human-readable error message"
 }
 ```
+
+`meta` remains `null` for endpoints that do not expose a machine-readable
+error code. Clients should use the HTTP status and `meta.code` when present;
+`error` is intended for people and may be reworded.
 
 ### Pagination, Sort & Filter
 
@@ -1127,9 +1133,45 @@ curl -H "Authorization: Bearer cos_abc123..." \
 Create a manual registration. **Scope:** `registrations:write`
 
 Required: `ticketTypeId`, `firstName`, `lastName`, `email`.
-Optional: `clerkUserId`, `organization`, `jobTitle`, `discountCodeId`.
+Optional: `clerkUserId`, `organization`, `jobTitle`, `xHandle`, `linkedinUrl`,
+`status`, `isScholarship`.
 
-Automatically increments `sold` count on the ticket type. Returns 400 if ticket type is sold out.
+`status` defaults to `CONFIRMED`. This endpoint accepts `PENDING`, `CONFIRMED`,
+or `CANCELLED`.
+
+- `PENDING` and `CONFIRMED` reserve inventory. The API checks both ticket-type
+  and total event capacity inside the same retrying serializable transaction
+  used by public registration.
+- `PENDING` is a temporary inventory hold with a server-managed expiration; it
+  is not a permanent import queue. POST and GET responses expose the expiration
+  as the ISO 8601 `inventoryExpiresAt` timestamp (`null` for other statuses).
+- `CANCELLED` can be imported without consuming inventory.
+- `GROUP_RESERVED` must be created through the group registration workflow so
+  its order and seat records stay linked. `CHECKED_IN` must be created through
+  the check-in endpoint so `checkin:write`, the status, and `checkInAt` remain
+  consistent.
+- API keys can create administrative registrations while public ticket sales
+  are closed, but neither event-scoped nor global keys can override capacity.
+  `capacityOverride` and `overrideCapacity` are rejected.
+
+Successful creation returns HTTP 200 with `meta.created: true`. Capacity and
+validation failures use these responses:
+
+| HTTP | `meta.code` | Meaning |
+|---|---|---|
+| 400 | `INVALID_REQUEST` | Required fields are absent or the body is not an object |
+| 400 | `INVALID_JSON` | Request body is malformed JSON |
+| 400 | `INVALID_STATUS` | `status` is not a supported registration status |
+| 400 | `STATUS_REQUIRES_WORKFLOW` | Status must be created through the group or check-in workflow |
+| 400 | `INVALID_TICKET_TYPE` or `TICKET_NOT_FOUND` | Ticket type does not belong to the event |
+| 400 | `CAPACITY_OVERRIDE_UNSUPPORTED` | A request attempted to override capacity |
+| 404 | `EVENT_NOT_FOUND` | Event slug does not exist |
+| 409 | `TICKET_SOLD_OUT` | Ticket-type capacity is exhausted |
+| 409 | `EVENT_SOLD_OUT` | Total event capacity is exhausted |
+| 503 | `INVENTORY_BUSY` | Concurrent inventory updates exhausted automatic retries; retry the request |
+
+Capacity is derived from active registrations and holds; there is no mutable
+ticket `sold` counter for API clients to update.
 
 ---
 

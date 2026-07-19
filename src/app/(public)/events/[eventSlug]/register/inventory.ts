@@ -24,6 +24,7 @@ export {
   hasActiveInventoryReservation,
   inventoryReservationExpiresAt,
   INVENTORY_SOLD_STATUSES,
+  isInventorySerializationFailure,
   occupyingInventoryWhere,
   TicketInventoryError,
   type CreateRegistrationWithInventoryInput,

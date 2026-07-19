@@ -4,14 +4,55 @@
  * via any medium, is strictly prohibited.
  */
 import { NextRequest } from "next/server";
+import { RegistrationStatus, type Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { notifySlackRegistrationConfirmed } from "@/lib/integrations/slack-notifications";
+import {
+  createRegistrationWithInventory,
+  isInventorySerializationFailure,
+  TicketInventoryError,
+} from "@/app/(public)/events/[eventSlug]/register/inventory";
 import {
   validateApiKey,
   apiResponse,
   apiError,
   paginationParams,
 } from "@/lib/api-auth";
+
+const INVENTORY_OCCUPYING_STATUSES = new Set<RegistrationStatus>([
+  RegistrationStatus.PENDING,
+  RegistrationStatus.CONFIRMED,
+]);
+
+const REGISTRATION_STATUSES_REQUIRING_DEDICATED_WORKFLOWS =
+  new Set<RegistrationStatus>([
+    RegistrationStatus.GROUP_RESERVED,
+    RegistrationStatus.CHECKED_IN,
+  ]);
+
+function isRegistrationStatus(value: unknown): value is RegistrationStatus {
+  return (
+    typeof value === "string" &&
+    Object.values(RegistrationStatus).includes(value as RegistrationStatus)
+  );
+}
+
+function hasUnsupportedCapacityOverride(body: Record<string, unknown>) {
+  return "capacityOverride" in body || "overrideCapacity" in body;
+}
+
+function inventoryErrorResponse(error: TicketInventoryError) {
+  switch (error.code) {
+    case "EVENT_NOT_FOUND":
+      return apiError(error.message, 404, error.code);
+    case "TICKET_SOLD_OUT":
+    case "EVENT_SOLD_OUT":
+    case "SALES_CLOSED":
+      return apiError(error.message, 409, error.code);
+    case "TICKET_NOT_FOUND":
+      return apiError("Invalid ticket type for this event", 400, error.code);
+  }
+}
 
 export async function GET(
   request: NextRequest,
@@ -35,7 +76,7 @@ export async function GET(
     });
 
     if (!event) {
-      return apiError("Event not found", 404);
+      return apiError("Event not found", 404, "EVENT_NOT_FOUND");
     }
     if (auth.eventId !== null && auth.eventId !== event.id) {
       return apiError("API key is not authorized for this event", 403);
@@ -73,6 +114,7 @@ export async function GET(
           checkInAt: true,
           qrCode: true,
           status: true,
+          inventoryExpiresAt: true,
           isScholarship: true,
           ticketType: {
             select: {
@@ -118,13 +160,34 @@ export async function POST(
     });
 
     if (!event) {
-      return apiError("Event not found", 404);
+      return apiError("Event not found", 404, "EVENT_NOT_FOUND");
     }
     if (auth.eventId !== null && auth.eventId !== event.id) {
       return apiError("API key is not authorized for this event", 403);
     }
 
-    const body = await request.json();
+    const parsedBody: unknown = await request.json();
+    if (
+      !parsedBody ||
+      typeof parsedBody !== "object" ||
+      Array.isArray(parsedBody)
+    ) {
+      return apiError(
+        "Request body must be a JSON object",
+        400,
+        "INVALID_REQUEST"
+      );
+    }
+
+    const body = parsedBody as Record<string, unknown>;
+    if (hasUnsupportedCapacityOverride(body)) {
+      return apiError(
+        "Capacity overrides are not supported by this endpoint",
+        400,
+        "CAPACITY_OVERRIDE_UNSUPPORTED"
+      );
+    }
+
     const {
       firstName,
       lastName,
@@ -139,73 +202,122 @@ export async function POST(
       clerkUserId,
     } = body;
 
-    if (!firstName || !lastName || !email || !ticketTypeId) {
+    if (
+      typeof firstName !== "string" ||
+      !firstName.trim() ||
+      typeof lastName !== "string" ||
+      !lastName.trim() ||
+      typeof email !== "string" ||
+      !email.trim() ||
+      typeof ticketTypeId !== "string" ||
+      !ticketTypeId
+    ) {
       return apiError(
-        "Missing required fields: firstName, lastName, email, ticketTypeId"
+        "Missing required fields: firstName, lastName, email, ticketTypeId",
+        400,
+        "INVALID_REQUEST"
+      );
+    }
+
+    const registrationStatus =
+      status === undefined ? RegistrationStatus.CONFIRMED : status;
+    if (!isRegistrationStatus(registrationStatus)) {
+      return apiError("Invalid registration status", 400, "INVALID_STATUS");
+    }
+    if (
+      REGISTRATION_STATUSES_REQUIRING_DEDICATED_WORKFLOWS.has(
+        registrationStatus
+      )
+    ) {
+      return apiError(
+        registrationStatus === RegistrationStatus.CHECKED_IN
+          ? "Use the check-in endpoint to create check-in state"
+          : "Use the group registration workflow to reserve group inventory",
+        400,
+        "STATUS_REQUIRES_WORKFLOW"
       );
     }
 
     // Verify ticket type exists and belongs to event
     const ticketType = await prisma.ticketType.findUnique({
       where: { id: ticketTypeId },
-      select: { eventId: true },
+      select: { id: true, eventId: true, name: true },
     });
 
     if (!ticketType || ticketType.eventId !== event.id) {
-      return apiError("Invalid ticket type for this event", 400);
+      return apiError(
+        "Invalid ticket type for this event",
+        400,
+        "INVALID_TICKET_TYPE"
+      );
     }
 
-    const registration = await prisma.registration.create({
-      data: {
-        eventId: event.id,
-        ticketTypeId,
-        clerkUserId: clerkUserId || email,
-        firstName,
-        lastName,
-        email,
-        organization: organization || null,
-        jobTitle: jobTitle || null,
-        xHandle: xHandle || null,
-        linkedinUrl: linkedinUrl || null,
-        status: status || "CONFIRMED",
-        isScholarship: isScholarship || false,
-      },
-      select: {
-        id: true,
-        firstName: true,
-        lastName: true,
-        email: true,
-        organization: true,
-        jobTitle: true,
-        status: true,
-        isScholarship: true,
-        qrCode: true,
-        ticketType: {
-          select: {
-            id: true,
-            name: true,
-          },
-        },
-        createdAt: true,
-      },
-    });
+    const registrationData: Prisma.RegistrationUncheckedCreateInput = {
+      eventId: event.id,
+      ticketTypeId,
+      clerkUserId:
+        typeof clerkUserId === "string" && clerkUserId ? clerkUserId : email,
+      firstName,
+      lastName,
+      email,
+      organization: typeof organization === "string" ? organization : null,
+      jobTitle: typeof jobTitle === "string" ? jobTitle : null,
+      xHandle: typeof xHandle === "string" ? xHandle : null,
+      linkedinUrl: typeof linkedinUrl === "string" ? linkedinUrl : null,
+      status: registrationStatus,
+      isScholarship: isScholarship === true,
+    };
 
-    if (
-      registration.status === "GROUP_RESERVED" ||
-      registration.status === "CONFIRMED" ||
-      registration.status === "CHECKED_IN"
-    ) {
+    const registration = INVENTORY_OCCUPYING_STATUSES.has(registrationStatus)
+      ? await createRegistrationWithInventory({
+          data: registrationData,
+          // API keys support administrative imports while public sales are closed,
+          // but they never bypass ticket or event capacity.
+          requireTicketSalesOpen: false,
+        })
+      : await prisma.registration.create({ data: registrationData });
+
+    if (registration.status === RegistrationStatus.CONFIRMED) {
       await notifySlackRegistrationConfirmed({
         eventId: event.id,
         sourceKey: `registration:${registration.id}`,
       });
     }
 
-    return apiResponse(registration, { created: true });
+    return apiResponse(
+      {
+        id: registration.id,
+        firstName: registration.firstName,
+        lastName: registration.lastName,
+        email: registration.email,
+        organization: registration.organization,
+        jobTitle: registration.jobTitle,
+        status: registration.status,
+        inventoryExpiresAt: registration.inventoryExpiresAt,
+        isScholarship: registration.isScholarship,
+        qrCode: registration.qrCode,
+        ticketType: {
+          id: ticketType.id,
+          name: ticketType.name,
+        },
+        createdAt: registration.createdAt,
+      },
+      { created: true }
+    );
   } catch (error) {
     console.error("POST /api/v1/events/[slug]/registrations error:", error);
     if (error instanceof SyntaxError) {
-      return apiError("Invalid JSON in request body", 400);
+      return apiError("Invalid JSON in request body", 400, "INVALID_JSON");
+    }
+    if (error instanceof TicketInventoryError) {
+      return inventoryErrorResponse(error);
+    }
+    if (isInventorySerializationFailure(error)) {
+      return apiError(
+        "Ticket inventory is busy; retry the request",
+        503,
+        "INVENTORY_BUSY"
+      );
     }
     return apiError("Failed to create registration", 500);
   }
