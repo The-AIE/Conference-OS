@@ -28,6 +28,7 @@ const PUBLIC_ROUTE_PATTERNS = [
   "/api/support/chat",
   "/api/track",
   "/api/public/(.*)",
+  "/api/invoices/:token/pdf",
   "/api/v1/(.*)",
   "/api/docs",
   "/reports/(.*)",

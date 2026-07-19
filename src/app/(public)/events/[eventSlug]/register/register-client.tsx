@@ -13,6 +13,7 @@ import { Event, TicketType, DiscountCode } from '@prisma/client';
 import {
   validateDiscountCode,
   createRegistration,
+  requestInvoiceRegistration,
 } from './actions';
 
 interface RegisterClientProps {
@@ -45,6 +46,14 @@ export default function RegisterClient({
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [smsConsent, setSmsConsent] = useState(false);
+  const [paymentMethod, setPaymentMethod] = useState<'card' | 'invoice'>('card');
+  const [billingCompany, setBillingCompany] = useState('');
+  const [billingContactName, setBillingContactName] = useState('');
+  const [billingEmail, setBillingEmail] = useState('');
+  const [billingAddress, setBillingAddress] = useState('');
+  const [purchaseOrderNumber, setPurchaseOrderNumber] = useState('');
+  const [taxId, setTaxId] = useState('');
+  const [invoiceRequestKey] = useState(() => crypto.randomUUID());
   const [error, setError] = useState(searchParams.get('error') || '');
   const [loading, setLoading] = useState(false);
   const [validatingCode, setValidatingCode] = useState(false);
@@ -111,6 +120,7 @@ export default function RegisterClient({
     e.preventDefault();
     setError('');
     setLoading(true);
+    const useInvoice = calculatePrice > 0 && paymentMethod === 'invoice';
 
     if (!firstName.trim() || !lastName.trim() || !email.trim()) {
       setError('Please fill in all required fields');
@@ -136,7 +146,17 @@ export default function RegisterClient({
       return;
     }
 
-    const result = await createRegistration({
+    if (
+      useInvoice &&
+      (!billingCompany.trim() || !billingContactName.trim() ||
+        !billingEmail.trim() || !billingAddress.trim())
+    ) {
+      setError('Please complete all required billing fields');
+      setLoading(false);
+      return;
+    }
+
+    const registrationInput = {
       eventId: event.id,
       ticketTypeId: selectedTicketType.id,
       discountCodeId: appliedDiscount?.id,
@@ -145,10 +165,33 @@ export default function RegisterClient({
       email: email.trim(),
       phone: phone.trim() || undefined,
       smsConsent,
-    });
+    };
+    if (useInvoice) {
+      const result = await requestInvoiceRegistration({
+          ...registrationInput,
+          requestKey: invoiceRequestKey,
+          billingCompany,
+          billingContactName,
+          billingEmail,
+          billingAddress,
+          purchaseOrderNumber: purchaseOrderNumber || undefined,
+          taxId: taxId || undefined,
+        });
+      setLoading(false);
+      if (result.error) {
+        setError(result.error);
+      } else if (result.data) {
+        const invoiceToken = result.data.invoiceToken;
+        setSuccessMessage('Invoice created. Opening your invoice...');
+        setTimeout(() => {
+          window.location.assign(`/api/invoices/${invoiceToken}/pdf`);
+        }, 700);
+      }
+      return;
+    }
 
+    const result = await createRegistration(registrationInput);
     setLoading(false);
-
     if (result.error) {
       setError(result.error);
     } else if (result.data) {
@@ -380,6 +423,39 @@ export default function RegisterClient({
             </div>
           </div>
 
+          {calculatePrice > 0 && (
+            <div>
+              <h2 className="text-lg font-semibold text-gray-900 mb-3">Payment method</h2>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="rounded-lg border border-gray-300 p-4 text-gray-900">
+                  <input type="radio" name="paymentMethod" checked={paymentMethod === 'card'} onChange={() => setPaymentMethod('card')} className="mr-2" />
+                  Pay by card
+                </label>
+                <label className="rounded-lg border border-gray-300 p-4 text-gray-900">
+                  <input type="radio" name="paymentMethod" checked={paymentMethod === 'invoice'} onChange={() => setPaymentMethod('invoice')} className="mr-2" />
+                  Request invoice
+                </label>
+              </div>
+            </div>
+          )}
+
+          {calculatePrice > 0 && paymentMethod === 'invoice' && (
+            <div className="space-y-4 rounded-lg border border-gray-200 p-4">
+              <div>
+                <h2 className="text-lg font-semibold text-gray-900">Billing details</h2>
+                <p className="text-sm text-gray-600">Your ticket is held until the invoice due date (30 days).</p>
+              </div>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <input aria-label="Company name" required value={billingCompany} onChange={(e) => setBillingCompany(e.target.value)} placeholder="Company name *" className="rounded-lg border border-gray-300 px-3 py-2 text-gray-900" />
+                <input aria-label="Billing contact" required value={billingContactName} onChange={(e) => setBillingContactName(e.target.value)} placeholder="Billing contact *" className="rounded-lg border border-gray-300 px-3 py-2 text-gray-900" />
+                <input aria-label="Billing email" required type="email" value={billingEmail} onChange={(e) => setBillingEmail(e.target.value)} placeholder="Billing email *" className="rounded-lg border border-gray-300 px-3 py-2 text-gray-900" />
+                <input aria-label="Purchase order number" value={purchaseOrderNumber} onChange={(e) => setPurchaseOrderNumber(e.target.value)} placeholder="PO number (optional)" className="rounded-lg border border-gray-300 px-3 py-2 text-gray-900" />
+                <input aria-label="Tax ID" value={taxId} onChange={(e) => setTaxId(e.target.value)} placeholder="Tax / VAT ID (optional)" className="rounded-lg border border-gray-300 px-3 py-2 text-gray-900" />
+              </div>
+              <textarea aria-label="Billing address" required value={billingAddress} onChange={(e) => setBillingAddress(e.target.value)} placeholder="Billing address *" rows={3} className="w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900" />
+            </div>
+          )}
+
           {/* Error Message */}
           {error && (
             <div className="flex items-start gap-3 rounded-lg bg-red-50 p-4 border border-red-200">
@@ -403,7 +479,7 @@ export default function RegisterClient({
             className="w-full rounded-lg bg-nebula-500 px-6 py-3 font-semibold text-white hover:bg-nebula-600 disabled:bg-gray-400 transition-colors flex items-center justify-center gap-2"
           >
             {loading && <Loader className="w-4 h-4 animate-spin" />}
-            {loading ? 'Processing...' : 'Proceed to Checkout'}
+            {loading ? 'Processing...' : paymentMethod === 'invoice' && calculatePrice > 0 ? 'Request Invoice' : 'Proceed to Checkout'}
           </button>
         </form>
       </div>

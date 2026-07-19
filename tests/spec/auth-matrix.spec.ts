@@ -68,6 +68,12 @@ describe('fail-closed authentication (BACKLOG B-1)', () => {
     expect(sessionDetailRes.status).toBe(200);
     expect(sessionDetailRes.headers.get('location')).toBeNull();
 
+    const invoicePdfRes = await middleware(
+      new NextRequest(new URL('http://localhost/api/invoices/token-123/pdf'))
+    );
+    expect(invoicePdfRes.status).toBe(200);
+    expect(invoicePdfRes.headers.get('location')).toBeNull();
+
     const { requireAdmin, requireAuth, getCurrentUser, isClerkConfigured } = await freshAuth();
     expect(isClerkConfigured).toBe(false);
     await expect(getCurrentUser()).resolves.toBeNull();

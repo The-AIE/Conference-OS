@@ -142,6 +142,32 @@ const ticketSales: Runner = async ({ eventId }) => {
   );
 };
 
+const invoices: Runner = async ({ eventId, timezone, filters }) => {
+  const list = await prisma.ticketInvoice.findMany({
+    where: {
+      ticketOrder: { eventId },
+      ...(filters.status ? { status: filters.status as 'OUTSTANDING' | 'PAID' | 'VOID' } : {}),
+    },
+    orderBy: [{ issuedAt: 'desc' }, { id: 'desc' }],
+    take: QUERY_LIMIT,
+    include: { ticketOrder: true },
+  });
+  return finalize(list.map((invoice) => ({
+    __rowId: invoice.id,
+    __amountCents: invoice.amountCents,
+    invoice: invoice.number,
+    company: invoice.ticketOrder.billingCompany,
+    contact: invoice.ticketOrder.billingContactName,
+    email: invoice.ticketOrder.billingEmail,
+    purchaseOrder: invoice.ticketOrder.purchaseOrderNumber ?? '',
+    amount: usd(invoice.amountCents),
+    status: invoice.status,
+    issuedAt: dt(invoice.issuedAt, timezone),
+    dueAt: dt(invoice.dueAt, timezone),
+    paidAt: dt(invoice.paidAt, timezone),
+  })), list.length > REPORT_EXPORT_LIMIT);
+};
+
 const sponsors: Runner = async ({ eventId, filters }) => {
   const list = await prisma.eventSponsor.findMany({
     where: {
@@ -489,6 +515,7 @@ const headcount: Runner = async ({ eventId, filters }) => {
 export const REPORT_RUNNERS: Record<string, Runner> = {
   attendees,
   "ticket-sales": ticketSales,
+  invoices,
   sponsors,
   speakers,
   scholarships,

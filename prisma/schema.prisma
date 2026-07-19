@@ -135,6 +135,7 @@ model Event {
   sponsors            EventSponsor[]
   cfpSubmissions      CfpSubmission[]
   registrations       Registration[]
+  ticketOrders        TicketOrder[]
   discountCodes       DiscountCode[]
   speakerComms        SpeakerComm[]
   supportChats        SupportChat[]
@@ -252,6 +253,8 @@ model Registration {
   // so existing registrations retain their historical status semantics.
   inventoryExpiresAt   DateTime?
   stripeCheckoutSessionId String?
+  ticketOrderId        String?
+  ticketOrder          TicketOrder?          @relation(fields: [ticketOrderId], references: [id])
   discountCodeId       String?
   discountCode         DiscountCode?         @relation(fields: [discountCodeId], references: [id])
   isScholarship        Boolean               @default(false)
@@ -263,7 +266,75 @@ model Registration {
 
   @@index([eventId, status])
   @@index([stripeCheckoutSessionId])
+  @@index([ticketOrderId])
   @@index([ticketTypeId, status, inventoryExpiresAt])
+}
+
+model TicketOrder {
+  id                    String              @id @default(cuid())
+  requestKey            String              @unique
+  eventId               String
+  event                 Event               @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  purchaserFirstName    String
+  purchaserLastName     String
+  purchaserEmail        String
+  billingCompany        String
+  billingContactName    String
+  billingEmail          String
+  billingAddress        String
+  purchaseOrderNumber   String?
+  taxId                 String?
+  amountCents           Int
+  currency              String              @default("usd")
+  paymentMethod         TicketPaymentMethod @default(INVOICE)
+  paymentStatus         TicketPaymentStatus @default(PENDING)
+  dueAt                 DateTime
+  paidAt                DateTime?
+  stripeInvoiceId       String?
+  createdAt             DateTime            @default(now())
+  updatedAt             DateTime            @updatedAt
+  registrations         Registration[]
+  invoice               TicketInvoice?
+
+  @@index([eventId, paymentStatus, dueAt])
+  @@index([stripeInvoiceId])
+}
+
+model TicketInvoice {
+  id            String              @id @default(cuid())
+  ticketOrderId String              @unique
+  ticketOrder   TicketOrder         @relation(fields: [ticketOrderId], references: [id], onDelete: Cascade)
+  number        String              @unique
+  accessToken   String              @unique @default(cuid())
+  status        TicketInvoiceStatus @default(OUTSTANDING)
+  amountCents   Int
+  currency      String              @default("usd")
+  issuedAt      DateTime            @default(now())
+  dueAt         DateTime
+  paidAt        DateTime?
+  voidedAt      DateTime?
+  createdAt     DateTime            @default(now())
+  updatedAt     DateTime            @updatedAt
+
+  @@index([status, dueAt])
+}
+
+enum TicketPaymentMethod {
+  INVOICE
+  STRIPE
+}
+
+enum TicketPaymentStatus {
+  PENDING
+  PAID
+  CANCELLED
+  EXPIRED
+}
+
+enum TicketInvoiceStatus {
+  OUTSTANDING
+  PAID
+  VOID
 }
 
 enum RegistrationStatus {

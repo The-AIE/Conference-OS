@@ -49,4 +49,18 @@ describe("filtered report summaries", () => {
       { label: "Gross face value", value: "$500" },
     ]);
   });
+
+  it("summarizes paid and outstanding invoice value", () => {
+    expect(
+      summarizeReportRows("invoices", [
+        { __rowId: "1", status: "OUTSTANDING", __amountCents: 50_000 },
+        { __rowId: "2", status: "PAID", __amountCents: 25_000 },
+      ])
+    ).toEqual([
+      { label: "Matching invoices", value: 2 },
+      { label: "Paid", value: 1 },
+      { label: "Outstanding", value: 1 },
+      { label: "Total value", value: "$750" },
+    ]);
+  });
 });
