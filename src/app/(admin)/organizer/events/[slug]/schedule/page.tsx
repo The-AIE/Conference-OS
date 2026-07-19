@@ -47,6 +47,23 @@ export default async function SchedulePage({ params }: SchedulePageProps) {
         },
         orderBy: { startTime: 'asc' },
       },
+      cfpSubmissions: {
+        where: {
+          status: { in: ['ACCEPTED', 'CONFIRMED'] },
+          sessionId: null,
+        },
+        select: {
+          id: true,
+          talkTitle: true,
+          talkAbstract: true,
+          talkFormat: true,
+          trackPreference: true,
+          firstName: true,
+          lastName: true,
+          status: true,
+        },
+        orderBy: [{ status: 'asc' }, { talkTitle: 'asc' }],
+      },
       venue: {
         include: {
           rooms: {
@@ -101,6 +118,7 @@ export default async function SchedulePage({ params }: SchedulePageProps) {
 
       <ScheduleBuilder
         event={serializedEvent}
+        acceptedTalks={event.cfpSubmissions}
         allSessions={allSessions.map((session) => ({
           ...session,
           startTime: session.startTime.toISOString(),

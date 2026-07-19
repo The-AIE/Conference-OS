@@ -1,0 +1,128 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import { describe, expect, it } from 'vitest';
+import {
+  buildScheduleChangeEvents,
+  durationForTalkFormat,
+  evaluateSchedulePlacement,
+  moveEndTime,
+  resizeEndTime,
+  scheduleDateKey,
+  sessionTypeForTalkFormat,
+  zonedScheduleTime,
+} from '@/lib/schedule-editor';
+
+const room = {
+  id: 'room_main',
+  name: 'Main Hall',
+  capacity: 100,
+  roomType: 'MAIN_STAGE' as const,
+};
+
+const session = {
+  id: 'session_one',
+  roomId: 'room_main',
+  startTime: '2027-04-08T14:00:00.000Z',
+  endTime: '2027-04-08T15:00:00.000Z',
+  speakerName: 'Ada Lovelace',
+  sessionType: 'KEYNOTE' as const,
+  capacityOverride: 150,
+};
+
+describe('schedule placement guards', () => {
+  it('hard-blocks room overlaps but returns capacity and room-fit warnings', () => {
+    const candidate = {
+      ...session,
+      id: 'session_two',
+      roomId: null,
+      speakerName: 'Grace Hopper',
+      sessionType: 'WORKSHOP' as const,
+    };
+    const result = evaluateSchedulePlacement(
+      candidate,
+      {
+        roomId: room.id,
+        startTime: '2027-04-08T14:30:00.000Z',
+        endTime: '2027-04-08T15:30:00.000Z',
+      },
+      [session],
+      [room]
+    );
+
+    expect(result.blocked).toBe(true);
+    expect(result.errors).toContain(
+      'That room already has a session in this time slot.'
+    );
+    expect(result.warnings).toEqual([
+      'Expected capacity (150) exceeds Main Hall (100).',
+      'workshop sessions are not a typical fit for Main Hall.',
+    ]);
+  });
+
+  it('warns when the same speaker overlaps in a different room', () => {
+    const result = evaluateSchedulePlacement(
+      { ...session, id: 'session_two', roomId: null },
+      {
+        roomId: 'room_breakout',
+        startTime: '2027-04-08T14:30:00.000Z',
+        endTime: '2027-04-08T15:30:00.000Z',
+      },
+      [session],
+      [room, { ...room, id: 'room_breakout', name: 'Breakout' }]
+    );
+
+    expect(result.blocked).toBe(false);
+    expect(result.warnings).toContain(
+      'This speaker is already scheduled in an overlapping slot.'
+    );
+  });
+});
+
+describe('schedule timing helpers', () => {
+  it('preserves duration when moving and snaps resize changes to 15 minutes', () => {
+    expect(
+      moveEndTime(
+        '2027-04-08T16:00:00.000Z',
+        session.startTime,
+        session.endTime
+      ).toISOString()
+    ).toBe('2027-04-08T17:00:00.000Z');
+    expect(resizeEndTime(session.startTime, session.endTime, -22).toISOString()).toBe(
+      '2027-04-08T14:45:00.000Z'
+    );
+  });
+
+  it('maps CFP formats and published change event names deterministically', () => {
+    expect(durationForTalkFormat('WORKSHOP')).toBe(90);
+    expect(sessionTypeForTalkFormat('SESSION')).toBe('TALK');
+    expect(
+      buildScheduleChangeEvents(
+        {
+          roomId: 'room_a',
+          startTime: session.startTime,
+          endTime: session.endTime,
+        },
+        {
+          roomId: 'room_b',
+          startTime: '2027-04-08T15:00:00.000Z',
+          endTime: '2027-04-08T16:00:00.000Z',
+        }
+      )
+    ).toEqual(['session.room_changed', 'session.time_changed']);
+  });
+
+  it('converts event-local grid slots through daylight-saving offsets', () => {
+    const instant = zonedScheduleTime(
+      '2027-04-08',
+      9,
+      30,
+      'America/New_York'
+    );
+    expect(instant.toISOString()).toBe('2027-04-08T13:30:00.000Z');
+    expect(scheduleDateKey(instant, 'America/New_York')).toBe('2027-04-08');
+  });
+});
