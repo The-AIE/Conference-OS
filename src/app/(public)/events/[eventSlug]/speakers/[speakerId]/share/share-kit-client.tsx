@@ -6,7 +6,7 @@
  */
 
 import { useState } from 'react';
-import { Check, Copy, Download, Twitter, Linkedin, Link2 } from 'lucide-react';
+import { Check, Copy, Download, XIcon, Share2, Link2 } from 'lucide-react';
 
 interface ShareKitClientProps {
   sessionId: string;
@@ -89,7 +89,7 @@ export default function ShareKitClient({
       {/* X / Twitter */}
       <CopyBlock
         label="X / Twitter"
-        icon={<Twitter className="size-4" />}
+        icon={<XIcon className="size-4" />}
         text={twitterText}
         id="twitter"
         copied={copied}
@@ -109,7 +109,7 @@ export default function ShareKitClient({
       {/* LinkedIn */}
       <CopyBlock
         label="LinkedIn"
-        icon={<Linkedin className="size-4" />}
+        icon={<Share2 className="size-4" />}
         text={linkedinText}
         id="linkedin"
         copied={copied}
