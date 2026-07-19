@@ -50,27 +50,27 @@ export default async function SpeakerHelpPage() {
         <h2 className="text-lg font-semibold text-foreground">Your Portal</h2>
         <div className="grid gap-3 sm:grid-cols-2">
           <PortalCard
-            href="/speaker"
+            href="#"
             icon={<User className="size-4" />}
-            title="Speaker Dashboard"
+            title="Speaker Dashboard (coming soon)"
             desc="Your accepted sessions, bio, headshot, and travel details"
           />
           <PortalCard
-            href="/speaker"
+            href="#"
             icon={<Upload className="size-4" />}
-            title="Upload Slides"
+            title="Upload Slides (coming soon)"
             desc="Submit your slide deck before the deadline"
           />
           <PortalCard
-            href="/speaker"
+            href="#"
             icon={<Calendar className="size-4" />}
-            title="Your Schedule"
+            title="Your Schedule (coming soon)"
             desc="Session times, rooms, and AV requirements"
           />
           <PortalCard
-            href="/speaker"
+            href="#"
             icon={<Mail className="size-4" />}
-            title="Communications"
+            title="Communications (coming soon)"
             desc="Logistics emails and deadline reminders from the organizer"
           />
         </div>

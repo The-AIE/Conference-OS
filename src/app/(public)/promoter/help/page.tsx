@@ -47,15 +47,15 @@ export default async function PromoterHelpPage() {
         <h2 className="text-lg font-semibold text-foreground">Your Tools</h2>
         <div className="grid gap-3 sm:grid-cols-2">
           <PortalCard
-            href="/reports"
+            href="#"
             icon={<TrendingUp className="size-4" />}
-            title="Analytics Reports"
+            title="Analytics Reports (coming soon)"
             desc="Traffic, registrations, and engagement data"
           />
           <PortalCard
-            href="/reports"
+            href="#"
             icon={<Download className="size-4" />}
-            title="Export Data"
+            title="Export Data (coming soon)"
             desc="Download reports as CSV for external use"
           />
         </div>

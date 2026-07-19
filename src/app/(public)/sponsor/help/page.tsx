@@ -48,21 +48,21 @@ export default async function SponsorHelpPage() {
         <h2 className="text-lg font-semibold text-foreground">Your Portal</h2>
         <div className="grid gap-3 sm:grid-cols-2">
           <PortalCard
-            href="/sponsor"
+            href="#"
             icon={<UploadCloud className="size-4" />}
-            title="Upload Assets"
+            title="Upload Assets (coming soon)"
             desc="Logo, booth graphics, and promotional materials"
           />
           <PortalCard
-            href="/sponsor"
+            href="#"
             icon={<Image className="size-4" />}
-            title="Booth Details"
+            title="Booth Details (coming soon)"
             desc="Booth location, size, and setup instructions"
           />
           <PortalCard
-            href="/sponsor"
+            href="#"
             icon={<Users className="size-4" />}
-            title="Lead Scans"
+            title="Lead Scans (coming soon)"
             desc="Attendees who visited your booth or scanned your QR"
           />
         </div>

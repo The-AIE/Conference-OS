@@ -3,7 +3,6 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
-import Link from 'next/link';
 import { Card, CardContent } from '@/components/ui/card';
 import {
   HelpCircle,
@@ -11,7 +10,6 @@ import {
   Calendar,
   Mic2,
   QrCode,
-  ArrowRight,
   User,
 } from 'lucide-react';
 
@@ -113,24 +111,16 @@ export default function AttendeeHelpPage() {
       <section className="space-y-3">
         <h2 className="text-lg font-semibold text-foreground">Are You a Speaker or Sponsor?</h2>
         <div className="grid gap-3 sm:grid-cols-2">
-          <Link
-            href="/speaker/help"
-            className="flex items-center justify-between rounded-lg border bg-card p-4 hover:bg-muted/50 transition-colors group"
-          >
-            <span className="text-sm font-medium text-foreground group-hover:text-primary transition-colors">
-              Speaker Guide →
+          <div className="flex items-center justify-between rounded-lg border bg-card p-4">
+            <span className="text-sm font-medium text-foreground">
+              Speaker Guide <span className="text-xs text-muted-foreground">(coming soon)</span>
             </span>
-            <ArrowRight className="size-4 text-muted-foreground group-hover:text-primary transition-colors" />
-          </Link>
-          <Link
-            href="/sponsor/help"
-            className="flex items-center justify-between rounded-lg border bg-card p-4 hover:bg-muted/50 transition-colors group"
-          >
-            <span className="text-sm font-medium text-foreground group-hover:text-primary transition-colors">
-              Sponsor Guide →
+          </div>
+          <div className="flex items-center justify-between rounded-lg border bg-card p-4">
+            <span className="text-sm font-medium text-foreground">
+              Sponsor Guide <span className="text-xs text-muted-foreground">(coming soon)</span>
             </span>
-            <ArrowRight className="size-4 text-muted-foreground group-hover:text-primary transition-colors" />
-          </Link>
+          </div>
         </div>
       </section>
     </div>

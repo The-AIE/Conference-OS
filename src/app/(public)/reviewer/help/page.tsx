@@ -48,15 +48,15 @@ export default async function ReviewerHelpPage() {
         <h2 className="text-lg font-semibold text-foreground">Your Tools</h2>
         <div className="grid gap-3 sm:grid-cols-2">
           <PortalCard
-            href="/reviewer"
+            href="#"
             icon={<Eye className="size-4" />}
-            title="Review Queue"
+            title="Review Queue (coming soon)"
             desc="Blind submissions assigned to you for scoring"
           />
           <PortalCard
-            href="/reviewer"
+            href="#"
             icon={<Star className="size-4" />}
-            title="Scoring Criteria"
+            title="Scoring Criteria (coming soon)"
             desc="Relevance, clarity, credibility, and overall score"
           />
         </div>
