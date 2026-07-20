@@ -250,7 +250,7 @@ export function ReviewQueueContent({ slug, submissions }: ReviewContentProps) {
           {/* Relevance */}
           <div>
             <div className="flex items-center justify-between mb-2">
-              <label className="block text-sm font-medium text-gray-300">
+              <label htmlFor="score-relevance" className="block text-sm font-medium text-gray-300">
                 Relevance to Conference
               </label>
               <span className="text-sm font-semibold text-blue-400">
@@ -258,6 +258,8 @@ export function ReviewQueueContent({ slug, submissions }: ReviewContentProps) {
               </span>
             </div>
             <input
+              id="score-relevance"
+              aria-describedby="score-relevance-help"
               type="range"
               min="1"
               max="5"
@@ -267,7 +269,7 @@ export function ReviewQueueContent({ slug, submissions }: ReviewContentProps) {
               }
               className="w-full h-2 bg-gray-700 rounded-lg appearance-none cursor-pointer accent-blue-600"
             />
-            <p className="text-xs text-gray-400 mt-1">
+            <p id="score-relevance-help" className="text-xs text-gray-400 mt-1">
               How relevant is this talk to our conference themes?
             </p>
           </div>
@@ -275,7 +277,7 @@ export function ReviewQueueContent({ slug, submissions }: ReviewContentProps) {
           {/* Clarity */}
           <div>
             <div className="flex items-center justify-between mb-2">
-              <label className="block text-sm font-medium text-gray-300">
+              <label htmlFor="score-clarity" className="block text-sm font-medium text-gray-300">
                 Clarity of Proposal
               </label>
               <span className="text-sm font-semibold text-blue-400">
@@ -283,6 +285,8 @@ export function ReviewQueueContent({ slug, submissions }: ReviewContentProps) {
               </span>
             </div>
             <input
+              id="score-clarity"
+              aria-describedby="score-clarity-help"
               type="range"
               min="1"
               max="5"
@@ -292,7 +296,7 @@ export function ReviewQueueContent({ slug, submissions }: ReviewContentProps) {
               }
               className="w-full h-2 bg-gray-700 rounded-lg appearance-none cursor-pointer accent-blue-600"
             />
-            <p className="text-xs text-gray-400 mt-1">
+            <p id="score-clarity-help" className="text-xs text-gray-400 mt-1">
               How clear and well-written is the proposal?
             </p>
           </div>
@@ -300,7 +304,7 @@ export function ReviewQueueContent({ slug, submissions }: ReviewContentProps) {
           {/* Speaker Credibility */}
           <div>
             <div className="flex items-center justify-between mb-2">
-              <label className="block text-sm font-medium text-gray-300">
+              <label htmlFor="score-speaker-credibility" className="block text-sm font-medium text-gray-300">
                 Speaker Credibility
               </label>
               <span className="text-sm font-semibold text-blue-400">
@@ -308,6 +312,8 @@ export function ReviewQueueContent({ slug, submissions }: ReviewContentProps) {
               </span>
             </div>
             <input
+              id="score-speaker-credibility"
+              aria-describedby="score-speaker-credibility-help"
               type="range"
               min="1"
               max="5"
@@ -317,7 +323,7 @@ export function ReviewQueueContent({ slug, submissions }: ReviewContentProps) {
               }
               className="w-full h-2 bg-gray-700 rounded-lg appearance-none cursor-pointer accent-blue-600"
             />
-            <p className="text-xs text-gray-400 mt-1">
+            <p id="score-speaker-credibility-help" className="text-xs text-gray-400 mt-1">
               Based on their experience and credibility in this area
             </p>
           </div>
@@ -325,7 +331,7 @@ export function ReviewQueueContent({ slug, submissions }: ReviewContentProps) {
           {/* Overall Score */}
           <div>
             <div className="flex items-center justify-between mb-2">
-              <label className="block text-sm font-medium text-gray-300">
+              <label htmlFor="score-overall" className="block text-sm font-medium text-gray-300">
                 Overall Score
               </label>
               <span className="text-sm font-semibold text-blue-400">
@@ -333,6 +339,8 @@ export function ReviewQueueContent({ slug, submissions }: ReviewContentProps) {
               </span>
             </div>
             <input
+              id="score-overall"
+              aria-describedby="score-overall-help"
               type="range"
               min="1"
               max="5"
@@ -342,7 +350,7 @@ export function ReviewQueueContent({ slug, submissions }: ReviewContentProps) {
               }
               className="w-full h-2 bg-gray-700 rounded-lg appearance-none cursor-pointer accent-blue-600"
             />
-            <p className="text-xs text-gray-400 mt-1">
+            <p id="score-overall-help" className="text-xs text-gray-400 mt-1">
               Your overall recommendation for this talk
             </p>
           </div>

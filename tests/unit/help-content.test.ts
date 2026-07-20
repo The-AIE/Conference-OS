@@ -16,7 +16,15 @@ import { HELP_GUIDES, readHelpGuide } from '../../src/lib/help-content';
 describe('version-matched help corpus', () => {
   it('has a unique, readable Markdown source for every required audience', async () => {
     expect(HELP_GUIDES.map(({ slug }) => slug)).toEqual(
-      expect.arrayContaining(['organizer', 'attendee', 'speaker', 'sponsor', 'self-hosting'])
+      expect.arrayContaining([
+        'organizer',
+        'attendee',
+        'speaker',
+        'sponsor',
+        'reviewer',
+        'promoter',
+        'self-hosting',
+      ])
     );
     expect(new Set(HELP_GUIDES.map(({ slug }) => slug)).size).toBe(HELP_GUIDES.length);
 
@@ -56,6 +64,7 @@ describe('version-matched help corpus', () => {
     expect(html).toContain('<ul');
     expect(html).not.toContain('<script>');
     expect(html).toContain('&lt;script&gt;');
+    expect(html).toContain('id="safe-guide"');
   });
 
   it('serves a public JSON index at /api/docs', async () => {
@@ -73,6 +82,31 @@ describe('version-matched help corpus', () => {
     expect(body.guide.content).toContain('# Attendee guide');
 
     const missing = await GET(new NextRequest('http://localhost/api/docs?guide=../../secret'));
+    expect(missing.status).toBe(404);
+  });
+
+  it.each([
+    ['event-sponsorship', '/help/organizer#sponsorship', '## Sponsorship'],
+    ['public-scholarships', '/help/attendee#scholarships', '## Scholarships'],
+    ['public-recap', '/help/attendee#event-recap', '## Event recap'],
+    ['attendee-report', '/help/organizer#shared-reports', '## Shared reports'],
+    ['reviewer-portal', '/help/reviewer#reviewer-overview', '## Reviewer overview'],
+    ['promoter-portal', '/help/promoter#promoter-overview', '## Promoter overview'],
+  ])('serves only the allowlisted Markdown section for %s', async (feature, href, heading) => {
+    const response = await GET(new NextRequest(`http://localhost/api/docs?feature=${feature}`));
+    const body = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(body.help.feature).toBe(feature);
+    expect(body.help.href).toBe(href);
+    expect(body.help.content).toContain(heading);
+    expect(body.help.content.match(/^##\s+/gm)).toHaveLength(1);
+  });
+
+  it('rejects unknown contextual feature identifiers', async () => {
+    const missing = await GET(
+      new NextRequest('http://localhost/api/docs?feature=../../organizer')
+    );
     expect(missing.status).toBe(404);
   });
 });

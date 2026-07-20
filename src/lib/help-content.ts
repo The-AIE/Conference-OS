@@ -50,6 +50,20 @@ export const HELP_GUIDES = [
     file: 'sponsor.md',
   },
   {
+    slug: 'reviewer',
+    title: 'Reviewer guide',
+    audience: 'CFP reviewers',
+    summary: 'Use the current reviewer entry point and score proposals without overstating the portal.',
+    file: 'reviewer.md',
+  },
+  {
+    slug: 'promoter',
+    title: 'Promoter guide',
+    audience: 'Event promoters',
+    summary: 'Use the current promoter entry point and handle shared event reports safely.',
+    file: 'promoter.md',
+  },
+  {
     slug: 'self-hosting',
     title: 'Self-hosting guide',
     audience: 'Deployment operators',

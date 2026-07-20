@@ -8,6 +8,7 @@
 import { ReactNode, useState, useEffect } from 'react';
 import Link from 'next/link';
 import { ConditionalUserButton } from '@/components/clerk-provider-wrapper';
+import { ContextualHelpPanel } from '@/components/contextual-help-panel';
 import { Menu, X, Rocket } from 'lucide-react';
 import { useParams } from 'next/navigation';
 import { AnalyticsTracker } from '@/components/analytics-tracker';
@@ -84,7 +85,7 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
                   <div className="flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br from-nebula-500 to-rocket-400">
                     <Rocket className="h-4 w-4 text-white" />
                   </div>
-                  <span className="hidden sm:inline text-lg font-bold tracking-tight text-white">
+                  <span className="hidden lg:inline text-lg font-bold tracking-tight text-white">
                     {currentBrand?.name || 'Conference'}
                   </span>
                 </>
@@ -114,6 +115,7 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
 
             {/* Right side actions */}
             <div className="flex items-center gap-4">
+              <ContextualHelpPanel />
               <ConditionalUserButton />
               {eventSlug && (
                 <button

@@ -22,6 +22,7 @@ Public event routes use `/events/<event-slug>`. Always test that URL in a signed
 ## Registration and event day
 
 - Registrations are managed inside the event workspace. Capacity and ticket availability must be checked before changing inventory.
+- Ticket sale windows are optional. A missing start makes a ticket available as soon as event sales are open; a missing end leaves it available until another availability rule closes it.
 - Stripe checkout is available only when valid Stripe configuration is present. Do not advertise live payments on an installation that still uses test or placeholder keys.
 - Use **Check-in** for attendee lookup and QR scanning. The checked-in state is the attendance record used by attendance-dependent features.
 - Use reports and exports only for the event you are operating, and handle attendee data according to your privacy and retention policy.
@@ -29,6 +30,14 @@ Public event routes use `/events/<event-slug>`. Always test that URL in a signed
 ## Messaging and integrations
 
 Email, SMS, AI, ESP, Slack, and webinar integrations are optional. Their controls may appear while the corresponding environment variables are unset; an unset integration must degrade safely instead of being presented as active.
+
+## Sponsorship
+
+Use the event sponsorship workspace to manage sponsor tiers, organizations, public assets, offers, and virtual-booth information. Review every public logo, link, description, and benefit before publishing it. Sponsor access is organizer-provisioned, and private contracts or internal notes must not be exposed on public sponsor pages.
+
+## Shared reports
+
+A tokenized report link grants access to the report without an organizer sign-in. Treat the URL like a bearer credential: share it only with the intended recipient, do not place it in public channels, and revoke or replace the link if it is exposed. The report remains scoped to the event that created it.
 
 ## Before publishing
 

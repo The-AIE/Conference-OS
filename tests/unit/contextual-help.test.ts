@@ -1,0 +1,153 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+import { describe, expect, it } from 'vitest';
+import { readFile } from 'node:fs/promises';
+import {
+  extractHelpSection,
+  getContextualHelp,
+  getContextualHelpByFeature,
+  helpHeadingId,
+} from '../../src/lib/contextual-help';
+
+describe('contextual help registry', () => {
+  it.each([
+    ['/organizer/events', 'organizer-setup'],
+    ['/organizer/events/new', 'organizer-setup'],
+    ['/organizer/events/demo', 'event-workspace'],
+    ['/organizer/events/demo/schedule', 'event-program'],
+    ['/organizer/events/demo/registrations/123', 'event-operations'],
+    ['/organizer/events/demo/messaging', 'event-integrations'],
+    ['/organizer/events/demo/sponsorship', 'event-sponsorship'],
+    ['/organizer/events/demo/traffic', 'event-readiness'],
+    ['/events/demo', 'public-event'],
+    ['/events/demo/register/group', 'public-registration'],
+    ['/events/demo/schedule/session-1', 'public-program'],
+    ['/events/demo/recap', 'public-recap'],
+    ['/events/demo/scholarships/apply', 'public-scholarships'],
+    ['/events/demo/cfp', 'public-cfp'],
+    ['/events/demo/speakers', 'public-speakers'],
+    ['/events/demo/sponsors/sponsor-1', 'public-sponsors'],
+    ['/speaker', 'speaker-portal'],
+    ['/sponsor/example', 'sponsor-portal'],
+    ['/reviewer', 'reviewer-portal'],
+    ['/promoter', 'promoter-portal'],
+    ['/profile', 'attendee-account'],
+    ['/reports/report-token', 'attendee-report'],
+  ])('maps %s to %s', (pathname, feature) => {
+    expect(getContextualHelp(pathname)?.feature).toBe(feature);
+  });
+
+  it.each([
+    '/',
+    '/help',
+    '/help/attendee',
+    '/setup',
+    '/setup-required',
+    '/sign-in',
+  ])('omits help on non-operational route %s', (pathname) => {
+    expect(getContextualHelp(pathname)).toBeNull();
+  });
+
+  it('keeps reviewer and promoter help limited to their exact role homes', () => {
+    expect(getContextualHelp('/reviewer/assignments')).toBeNull();
+    expect(getContextualHelp('/promoter/reports')).toBeNull();
+  });
+
+  it('normalizes query strings, fragments, and trailing slashes', () => {
+    expect(getContextualHelp('/events/demo/schedule/?day=2#morning')?.feature).toBe(
+      'public-program'
+    );
+  });
+
+  it('allows only registered feature identifiers', () => {
+    expect(getContextualHelpByFeature('event-program')?.guide).toBe('organizer');
+    expect(getContextualHelpByFeature('../../organizer')).toBeNull();
+    expect(getContextualHelpByFeature('unknown')).toBeNull();
+  });
+
+  it('uses dedicated sections for distinct public workflows', () => {
+    expect(getContextualHelp('/events/demo/scholarships')?.section).toBe('scholarships');
+    expect(getContextualHelp('/events/demo/recap')?.section).toBe('event-recap');
+    expect(getContextualHelp('/reports/report-token')).toMatchObject({
+      guide: 'organizer',
+      section: 'shared-reports',
+    });
+  });
+
+  it('keeps required inline hints programmatically associated with their fields', async () => {
+    const [ticketManager, ticketSettings, cfpReview] = await Promise.all([
+      readFile(
+        'src/app/(admin)/organizer/events/[slug]/tickets/ticket-types-manager.tsx',
+        'utf8'
+      ),
+      readFile(
+        'src/app/(admin)/organizer/events/[slug]/settings/sections/tickets.tsx',
+        'utf8'
+      ),
+      readFile(
+        'src/app/(admin)/organizer/events/[slug]/cfp/review/review-content.tsx',
+        'utf8'
+      ),
+    ]);
+
+    expect(ticketManager.match(/aria-describedby="ticket-sale-window-help"/g)).toHaveLength(2);
+    expect(ticketManager).toContain('id="ticket-sale-window-help"');
+    expect(ticketSettings.match(/aria-describedby="new-ticket-sale-window-help"/g)).toHaveLength(
+      2
+    );
+    expect(ticketSettings).toContain('id="new-ticket-sale-window-help"');
+    for (const field of ['starts', 'ends']) {
+      expect(ticketSettings).toContain(`htmlFor="new-ticket-sale-${field}-at"`);
+      expect(ticketSettings).toContain(`id="new-ticket-sale-${field}-at"`);
+    }
+
+    for (const field of ['relevance', 'clarity', 'speaker-credibility', 'overall']) {
+      expect(cfpReview).toContain(`htmlFor="score-${field}"`);
+      expect(cfpReview).toContain(`aria-describedby="score-${field}-help"`);
+      expect(cfpReview).toContain(`id="score-${field}-help"`);
+    }
+  });
+});
+
+describe('contextual help sections', () => {
+  const markdown = [
+    '# Guide',
+    '',
+    'Introduction.',
+    '',
+    '## Start an event',
+    '',
+    'First paragraph.',
+    '',
+    '### Detail',
+    '',
+    'Nested detail.',
+    '',
+    '## Before publishing',
+    '',
+    'Final paragraph.',
+  ].join('\n');
+
+  it('creates stable, URL-safe heading identifiers', () => {
+    expect(helpHeadingId('Scope — give the agent the least it needs')).toBe(
+      'scope-give-the-agent-the-least-it-needs'
+    );
+    expect(helpHeadingId('Using **AI** and `APIs`')).toBe('using-ai-and-apis');
+  });
+
+  it('extracts one exact section including nested headings', () => {
+    expect(extractHelpSection(markdown, 'start-an-event')).toBe(
+      ['## Start an event', '', 'First paragraph.', '', '### Detail', '', 'Nested detail.'].join(
+        '\n'
+      )
+    );
+  });
+
+  it('does not fall back to a similarly named or unknown section', () => {
+    expect(extractHelpSection(markdown, 'start')).toBeNull();
+    expect(extractHelpSection(markdown, '../../secret')).toBeNull();
+  });
+});

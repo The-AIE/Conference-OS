@@ -4,6 +4,7 @@
  * via any medium, is strictly prohibited.
  */
 import { Fragment, type ReactNode } from 'react';
+import { helpHeadingId } from '@/lib/contextual-help';
 
 function renderInline(text: string, keyPrefix: string): ReactNode[] {
   return text.split(/(`[^`]+`|\*\*[^*]+\*\*)/g).filter(Boolean).map((part, index) => {
@@ -32,13 +33,14 @@ export function HelpDocument({ content }: { content: string }) {
     const heading = /^(#{1,3})\s+(.+)$/.exec(line);
     if (heading) {
       const children = renderInline(heading[2], `heading-${index}`);
+      const id = helpHeadingId(heading[2]);
       blocks.push(
         heading[1].length === 1 ? (
-          <h1 key={index} className="font-heading text-3xl font-bold tracking-tight">{children}</h1>
+          <h1 id={id} key={index} className="font-heading text-3xl font-bold tracking-tight">{children}</h1>
         ) : heading[1].length === 2 ? (
-          <h2 key={index} className="font-heading pt-5 text-xl font-semibold">{children}</h2>
+          <h2 id={id} key={index} className="scroll-mt-6 font-heading pt-5 text-xl font-semibold">{children}</h2>
         ) : (
-          <h3 key={index} className="pt-3 text-base font-semibold">{children}</h3>
+          <h3 id={id} key={index} className="scroll-mt-6 pt-3 text-base font-semibold">{children}</h3>
         )
       );
       index += 1;
