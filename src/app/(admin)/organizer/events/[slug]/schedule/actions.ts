@@ -8,7 +8,7 @@
 import { requireAdmin } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { revalidatePath } from 'next/cache';
-import type { SessionType } from '@prisma/client';
+import type { Prisma, SessionType } from '@prisma/client';
 import { z } from 'zod';
 import {
   moveScheduledSession,
@@ -20,6 +20,7 @@ import {
   roomBelongsToEventVenue,
   trackDeletionBlocker,
 } from '@/lib/track-management';
+import { normalizeSessionRecordingUrl } from '@/lib/session-recording';
 
 const schedulePlacementSchema = z.object({
   roomId: z.string().min(1).max(200),
@@ -42,11 +43,13 @@ const acceptedTalkScheduleSchema = z.object({
 });
 
 const scheduleStatusSchema = z.enum(['DRAFT', 'PUBLISHED']);
+const scheduleIdentifierSchema = z.string().min(1).max(200);
 
 function revalidateScheduleSurfaces(eventSlug: string) {
   revalidatePath(`/organizer/events/${eventSlug}/schedule`);
   revalidatePath(`/events/${eventSlug}/schedule`);
   revalidatePath(`/events/${eventSlug}/sessions`);
+  revalidatePath(`/events/${eventSlug}/recap`);
   revalidatePath(`/api/v1/events/${eventSlug}`);
 }
 
@@ -152,6 +155,8 @@ export async function createSession(
     title: string;
     description?: string | null;
     speakerName?: string | null;
+    speakerTitle?: string | null;
+    speakerCompany?: string | null;
     speakerBio?: string | null;
     speakerPhoto?: string | null;
     speakerXHandle?: string | null;
@@ -168,26 +173,30 @@ export async function createSession(
   }
 ) {
   await requireAdmin();
+  const parsedEventId = scheduleIdentifierSchema.parse(eventId);
+  const recordingUrl = normalizeSessionRecordingUrl(data.recordingUrl);
 
   const session = await prisma.session.create({
     data: {
-      eventId,
+      eventId: parsedEventId,
       title: data.title,
-      description: data.description || null,
-      speakerName: data.speakerName || null,
-      speakerBio: data.speakerBio || null,
-      speakerPhoto: data.speakerPhoto || null,
-      speakerXHandle: data.speakerXHandle || null,
-      speakerLinkedin: data.speakerLinkedin || null,
+      description: data.description ?? null,
+      speakerName: data.speakerName ?? null,
+      speakerTitle: data.speakerTitle ?? null,
+      speakerCompany: data.speakerCompany ?? null,
+      speakerBio: data.speakerBio ?? null,
+      speakerPhoto: data.speakerPhoto ?? null,
+      speakerXHandle: data.speakerXHandle ?? null,
+      speakerLinkedin: data.speakerLinkedin ?? null,
       startTime: new Date(data.startTime),
       endTime: new Date(data.endTime),
-      capacityOverride: data.capacityOverride || null,
+      capacityOverride: data.capacityOverride ?? null,
       sessionType: data.sessionType,
-      trackId: data.trackId || null,
-      roomId: data.roomId || null,
-      slidesUrl: data.slidesUrl || null,
-      recordingUrl: data.recordingUrl || null,
-      isPublished: data.isPublished || false,
+      trackId: data.trackId ?? null,
+      roomId: data.roomId ?? null,
+      slidesUrl: data.slidesUrl ?? null,
+      recordingUrl,
+      isPublished: data.isPublished ?? false,
     },
     include: {
       track: true,
@@ -196,23 +205,26 @@ export async function createSession(
   });
 
   const event = await prisma.event.findUnique({
-    where: { id: eventId },
+    where: { id: parsedEventId },
     select: { slug: true },
   });
 
   if (event) {
-    revalidatePath(`/organizer/events/${event.slug}/schedule`);
+    revalidateScheduleSurfaces(event.slug);
   }
 
   return session;
 }
 
 export async function updateSession(
+  eventId: string,
   sessionId: string,
   data: Partial<{
     title: string;
     description: string | null;
     speakerName: string | null;
+    speakerTitle: string | null;
+    speakerCompany: string | null;
     speakerBio: string | null;
     speakerPhoto: string | null;
     speakerXHandle: string | null;
@@ -229,34 +241,54 @@ export async function updateSession(
   }>
 ) {
   await requireAdmin();
+  const parsedEventId = scheduleIdentifierSchema.parse(eventId);
+  const parsedSessionId = scheduleIdentifierSchema.parse(sessionId);
+  const updateData: Prisma.SessionUncheckedUpdateManyInput = {};
 
-  // Convert date strings to Date objects if needed
-  const updateData: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(data)) {
-    if ((key === 'startTime' || key === 'endTime') && typeof value === 'string') {
-      updateData[key] = new Date(value);
-    } else {
-      updateData[key] = value;
-    }
+  if (data.title !== undefined) updateData.title = data.title;
+  if (data.description !== undefined) updateData.description = data.description;
+  if (data.speakerName !== undefined) updateData.speakerName = data.speakerName;
+  if (data.speakerTitle !== undefined) updateData.speakerTitle = data.speakerTitle;
+  if (data.speakerCompany !== undefined) updateData.speakerCompany = data.speakerCompany;
+  if (data.speakerBio !== undefined) updateData.speakerBio = data.speakerBio;
+  if (data.speakerPhoto !== undefined) updateData.speakerPhoto = data.speakerPhoto;
+  if (data.speakerXHandle !== undefined) updateData.speakerXHandle = data.speakerXHandle;
+  if (data.speakerLinkedin !== undefined) updateData.speakerLinkedin = data.speakerLinkedin;
+  if (data.startTime !== undefined) updateData.startTime = new Date(data.startTime);
+  if (data.endTime !== undefined) updateData.endTime = new Date(data.endTime);
+  if (data.capacityOverride !== undefined) updateData.capacityOverride = data.capacityOverride;
+  if (data.sessionType !== undefined) updateData.sessionType = data.sessionType;
+  if (data.trackId !== undefined) updateData.trackId = data.trackId;
+  if (data.roomId !== undefined) updateData.roomId = data.roomId;
+  if (data.slidesUrl !== undefined) updateData.slidesUrl = data.slidesUrl;
+  if (data.recordingUrl !== undefined) {
+    updateData.recordingUrl = normalizeSessionRecordingUrl(data.recordingUrl);
+  }
+  if (data.isPublished !== undefined) updateData.isPublished = data.isPublished;
+
+  const updated = await prisma.session.updateMany({
+    where: { id: parsedSessionId, eventId: parsedEventId },
+    data: updateData,
+  });
+  if (updated.count !== 1) {
+    throw new Error('Session not found for this event.');
   }
 
-  const session = await prisma.session.update({
-    where: { id: sessionId },
-    data: updateData,
+  const session = await prisma.session.findFirstOrThrow({
+    where: { id: parsedSessionId, eventId: parsedEventId },
     include: {
       track: true,
       room: true,
     },
   });
 
-  // Get event slug for revalidation
-  const event = await prisma.event.findFirst({
-    where: { sessions: { some: { id: sessionId } } },
+  const event = await prisma.event.findUnique({
+    where: { id: parsedEventId },
     select: { slug: true },
   });
 
   if (event) {
-    revalidatePath(`/organizer/events/${event.slug}/schedule`);
+    revalidateScheduleSurfaces(event.slug);
   }
 
   return session;

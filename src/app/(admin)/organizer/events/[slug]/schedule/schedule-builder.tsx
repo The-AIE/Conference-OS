@@ -157,7 +157,7 @@ export default function ScheduleBuilder({
     data: Partial<Omit<Session, 'id' | 'eventId' | 'createdAt'>>
   ) => {
     try {
-      const updated = await updateSession(sessionId, data);
+      const updated = await updateSession(event.id, sessionId, data);
       setSessions(
         sessions.map((s) =>
           s.id === sessionId
