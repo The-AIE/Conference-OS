@@ -35,11 +35,11 @@ const isProd = process.argv.includes('--prod') || appEnv === 'production';
 const isStaging = process.argv.includes('--staging') || appEnv === 'staging';
 
 const CHECKS: Check[] = [
-  { key: 'DATABASE_URL', level: 'required', hint: 'Neon pooled connection string. Dev and prod MUST be separate branches/databases.',
+  { key: 'DATABASE_URL', level: 'required', hint: 'Neon pooled connection string. Dev currently shares Production; never seed or reset it. Issue #88 tracks isolation.',
     validate: v => v.startsWith('postgres') ? null : 'not a postgres:// URL' },
   { key: 'NEXT_PUBLIC_APP_URL', level: 'required', hint: 'Canonical deployment URL, no trailing slash.',
     validate: v => v.startsWith('http') && !v.endsWith('/') ? null : 'must start with http(s) and have no trailing slash' },
-  { key: 'NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY', level: 'required-prod', hint: 'Clerk dashboard → API Keys. Without real keys the app runs in demo mode where EVERYONE IS ADMIN.',
+  { key: 'NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY', level: 'required-prod', hint: 'Clerk dashboard → API Keys. Without configured keys, protected routes fail closed to /setup-required.',
     validate: v => v.startsWith(isProd ? 'pk_live_' : 'pk_') ? null : isProd ? 'production key must start with pk_live_' : 'should start with pk_' },
   { key: 'CLERK_SECRET_KEY', level: 'required-prod', hint: 'Clerk dashboard → API Keys.',
     validate: v => v.startsWith(isProd ? 'sk_live_' : 'sk_') ? null : isProd ? 'production key must start with sk_live_' : 'should start with sk_' },
@@ -119,7 +119,9 @@ rows.forEach(r => console.log(r));
       console.log('\n✓ Database reachable');
       const events = await prisma.event.count().catch(() => null);
       if (events === null) {
-        console.log('△ Schema not applied — run: npx prisma migrate deploy   (or `npx prisma db push` pre-baseline)');
+        console.log(isProd
+          ? '△ Schema not applied — stop and reconcile production migration history under #89; do not run migrate deploy.'
+          : '△ Schema not applied — use the documented migration path only after confirming this is an isolated non-production database.');
       } else {
         console.log(`✓ Schema present (${events} event${events === 1 ? '' : 's'})`);
         if (events === 0) console.log('○ Empty database — seed sample data with: npm run seed   (DEV ONLY — the seeder wipes all data)');
@@ -149,7 +151,7 @@ rows.forEach(r => console.log(r));
   }
   const clerkOk = process.env.CLERK_SECRET_KEY && !PLACEHOLDER.test(process.env.CLERK_SECRET_KEY);
   if (!clerkOk) {
-    console.log('⚠ Clerk not configured → app runs in DEMO MODE: all admin pages are open to everyone. Do not expose this deployment publicly.');
+    console.log('⚠ Clerk not configured → protected routes fail closed to /setup-required. Configure Clerk before authenticated use.');
   }
   if (process.env.TWILIO_ACCOUNT_SID && isProd) {
     console.log('○ Twilio set — confirm A2P 10DLC brand & campaign are APPROVED, or US SMS will not deliver reliably.');

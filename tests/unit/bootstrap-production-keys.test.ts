@@ -81,4 +81,13 @@ describe('bootstrap production key validation', () => {
     expectStatus(output, 'CLERK_SECRET_KEY', '✓');
     expectStatus(output, 'STRIPE_SECRET_KEY', '✓');
   });
+
+  it('reports the fail-closed behavior when Clerk is unconfigured', () => {
+    const output = runDoctor([], {});
+
+    expect(output).toContain(
+      'Clerk not configured → protected routes fail closed to /setup-required',
+    );
+    expect(output).not.toContain('all admin pages are open to everyone');
+  });
 });

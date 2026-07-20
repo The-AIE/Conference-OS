@@ -2,7 +2,7 @@
 
 Audience: a human operator **or an AI agent** standing up Conference OS from scratch. Follow top to bottom; every step is verifiable. Validate at any point with `npm run bootstrap` (add `-- --prod` to enforce production requirements, including live-mode Clerk and Stripe key prefixes). Variable reference: `.env.example`.
 
-Current known deployment: Vercel project `conference-os-vercel` (team `the-aie`), Neon Postgres (us-east-1). As of 2026-07-17 the production deployment is in ERROR state because the build is broken — complete BACKLOG S-1/S-2 before expecting a green deploy.
+Current known deployment: Vercel project `conference-os-vercel` (team `the-aie`), Neon Postgres (us-east-1). It is the canonical live demo and auto-deploys `main`. See [DEPLOYMENT.md](../DEPLOYMENT.md) for the authoritative environment and maturity status.
 
 ## 0. Prerequisites
 
@@ -10,26 +10,26 @@ Accounts: Vercel (Pro recommended — cron + faster builds), Neon, Clerk, Stripe
 
 ## 1. Database (Neon)
 
-Project: `quiet-dust-32833531` (`neon-aquamarine-mountain`, team `the-aie`, region `aws-us-east-1`). Branches (done 2026-07-17, NEXT.md 1.3):
+Project: `quiet-dust-32833531` (`neon-aquamarine-mountain`, team `the-aie`, region `aws-us-east-1`).
 
-- `main` (`br-hidden-smoke-amb9efx6`, host `ep-noisy-wildflower-amb4t05z-pooler...`) — **production**. This is what `.env`'s `conferenceos_*` Vercel-pulled vars and the live Vercel deployment point at. Never point local dev at this branch; `prisma/seed.ts` refuses to run against it (host-match guard, `SEED_FORCE=1` to override).
-- `dev` (`br-lingering-voice-am37y81a`, host `ep-cold-base-amn573h6-pooler...`) — local development. This is what the committed local `.env`/`.env.local` `DATABASE_URL` point at. Baselined + seeded from here; safe to reset/reseed freely.
-- `staging` — not yet created (NEXT.md 1.7).
+- `main` (`br-hidden-smoke-amb9efx6`, host `ep-noisy-wildflower-amb4t05z-pooler...`) is **production**.
+- Development currently shares the same production Neon endpoint. Treat local database access as production access: never reset or seed it. Issue #88 tracks restoring real isolation.
+- Staging must use its own environment-scoped Neon branch. Confirm the deployed `DATABASE_URL` before using it; do not infer isolation from a branch name.
 
 To get a branch's pooled connection string: `neonctl connection-string --project-id quiet-dust-32833531 --branch <name> --database-name neondb --pooled`.
 
-Baseline migration: `prisma/migrations/20260717023105_baseline/` was generated from the `dev` branch (2026-07-17) and is committed. Production has never run a Prisma migration — its schema was applied by hand/`db push` before this baseline existed, so before pointing `prisma migrate deploy` at `main` for the first time, either (a) run `prisma migrate resolve --applied 20260717023105_baseline` against `main` first (since its schema already matches — verify with `prisma migrate diff` before trusting this), or (b) treat this as a one-time manual verification step, not an automatic `migrate deploy` in CI, until that's confirmed. Don't skip this — running `migrate deploy` blind against a schema Prisma doesn't think has any migration history could error or, worse, attempt to reapply CREATE TABLE statements.
+Production migration history is not reconciled with `prisma/migrations/`. Until issue #89 resolves that history, do not run `prisma migrate deploy` against production.
 
-Thereafter, production only ever runs `npx prisma migrate deploy` (Vercel build command: `prisma generate && prisma migrate deploy && next build`); local dev keeps using `prisma migrate dev`.
+The canonical Vercel build runs `node scripts/build.mjs`. It performs a read-only schema diff, rejects destructive, required-field, or unknown SQL, and applies only approved additive drift with `prisma db push --skip-generate` before building. Do not bypass that guard.
 
-⚠ `npm run seed` **deletes all data** in every table it touches — dev/staging branches only, never production (BACKLOG B-5; enforced by the guard in `prisma/seed.ts`, not just convention).
+⚠ `npm run seed` **deletes all data** in every table it touches. Run it only against a verified isolated non-production database. The current Development URL shares Production, so it is not safe to seed (BACKLOG B-5; also guarded in `prisma/seed.ts`).
 
 ## 2. Auth (Clerk)
 
 1. Create application → enable OAuth providers: Google, Microsoft, GitHub, LinkedIn (F-8).
 2. Copy `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` (pk_live_) + `CLERK_SECRET_KEY` (sk_live_).
 3. Add production domain to Clerk allowed origins.
-4. ⚠ Until BACKLOG S-1 lands, missing/placeholder keys = demo mode = **everyone is admin**. Never deploy publicly without real keys.
+4. Missing or placeholder keys fail closed to `/setup-required`; protected routes do not become public. Configure a matched live key pair before authenticated production use.
 5. Grant yourself admin: Clerk dashboard → user → public metadata → `{"role": "admin"}`.
 
 ## 3. Payments (Stripe)
@@ -88,7 +88,7 @@ Thereafter, production only ever runs `npx prisma migrate deploy` (Vercel build 
 ## 9. Vercel project configuration
 
 1. Project → Settings → Environment Variables: enter everything from `.env.example` (Production scope; put test keys in Preview scope). Never commit secrets.
-2. Build command: `prisma generate && prisma migrate deploy && next build`.
+2. Build command: `node scripts/build.mjs` (the guarded schema-diff path; do not replace it with `prisma migrate deploy` until #89 is resolved).
 3. Domains: attach the real domain; set `NEXT_PUBLIC_APP_URL` to match.
 4. Enable Vercel Speed Insights (RUM) + set up Lighthouse CI budgets in GitHub Actions (BACKLOG S-6).
 5. Deploy. Verify: `/` renders, `/organizer` requires sign-in, Stripe webhook test event returns 200.
@@ -119,7 +119,7 @@ Three environments, one promotion path:
 | | development | staging | production |
 |---|---|---|---|
 | Where | local | dedicated Vercel deployment (or `staging` branch env scope) | Vercel production |
-| DB | Neon `dev` branch | Neon `staging` branch | Neon `production` branch |
+| DB | currently shares Production (unsafe; #88) | isolated Neon branch required; verify scope before use | canonical Neon Production branch |
 | `NEXT_PUBLIC_APP_ENV` | development | staging | production |
 | Stripe | sk_test_ | sk_test_ | sk_live_ |
 | Twilio | test credentials / magic numbers | test credentials | live + A2P campaign |
