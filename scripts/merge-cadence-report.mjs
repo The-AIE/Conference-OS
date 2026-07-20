@@ -52,6 +52,7 @@ export const REQUIRED_CHECKS = [
 ];
 
 const IGNORED_OVERLAP_FILES = new Set(["docs/active-work.md"]);
+const REQUIRED_ACTION_CHECK_NAMES = new Set(["DCO", "quality", "build-e2e"]);
 const SUCCESS_STATES = new Set(["SUCCESS"]);
 const PENDING_STATES = new Set(["EXPECTED", "PENDING", "IN_PROGRESS", "QUEUED"]);
 
@@ -179,9 +180,20 @@ export function attachWorkflowProvenance(
         !run ||
         !job ||
         String(job.id) !== reference.jobId ||
-        String(job.run_id) !== reference.runId
+        String(job.run_id) !== reference.runId ||
+        typeof run.path !== "string" ||
+        run.path.length === 0 ||
+        typeof run.event !== "string" ||
+        run.event.length === 0 ||
+        typeof run.head_sha !== "string" ||
+        run.head_sha.length === 0 ||
+        typeof job.name !== "string" ||
+        job.name.length === 0
       ) {
-        return isRepositoryActionsUrl(check.detailsUrl, repo)
+        const provenanceMustBeVerified =
+          isRepositoryActionsUrl(check.detailsUrl, repo) ||
+          REQUIRED_ACTION_CHECK_NAMES.has(checkName(check));
+        return provenanceMustBeVerified
           ? {
               ...check,
               workflowProvenanceError:

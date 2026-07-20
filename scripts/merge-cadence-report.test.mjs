@@ -251,6 +251,10 @@ test("attaches immutable workflow provenance only from this repository", () => {
   assert.equal(enriched[0].statusCheckRollup[0].workflowJobId, "456");
   assert.equal(enriched[0].statusCheckRollup[0].conclusion, "FAILURE");
   assert.equal(enriched[0].statusCheckRollup[1].workflowPath, undefined);
+  assert.match(
+    enriched[0].statusCheckRollup[1].workflowProvenanceError,
+    /could not be verified/
+  );
 });
 
 test("uses the Actions job result instead of a forged check alias", () => {
@@ -365,6 +369,72 @@ test("fails closed when a newer Actions check has unresolved provenance", () => 
 
   assert.equal(result.success, false);
   assert.deepEqual(result.failed.map(({ key }) => key), ["actionsProvenance"]);
+});
+
+test("fails closed on required checks with missing Actions provenance fields", () => {
+  const cases = [
+    {
+      label: "missing details URL",
+      newerCheck: { detailsUrl: undefined },
+    },
+    { label: "missing workflow path", run: { path: undefined } },
+    { label: "missing workflow event", run: { event: undefined } },
+    { label: "missing workflow head", run: { head_sha: undefined } },
+    { label: "missing job name", job: { name: undefined } },
+  ];
+
+  for (const testCase of cases) {
+    const newerCheck = {
+      name: "quality",
+      status: "COMPLETED",
+      conclusion: "FAILURE",
+      startedAt: "2026-07-19T15:00:00Z",
+      detailsUrl:
+        "https://github.com/mrhinkle/conference-os/actions/runs/789/job/999",
+      ...testCase.newerCheck,
+    };
+    const enriched = attachWorkflowProvenance(
+      [pullRequest({ statusCheckRollup: [newerCheck] })],
+      "mrhinkle/conference-os",
+      new Map([
+        [
+          "789",
+          {
+            path: ".github/workflows/ci.yml",
+            event: "pull_request",
+            head_sha: HEAD_SHA,
+            ...testCase.run,
+          },
+        ],
+      ]),
+      new Map([
+        [
+          "999",
+          {
+            id: 999,
+            run_id: 789,
+            name: "quality",
+            status: "completed",
+            conclusion: "failure",
+            started_at: "2026-07-19T15:00:00Z",
+            completed_at: "2026-07-19T15:01:00Z",
+            ...testCase.job,
+          },
+        ],
+      ])
+    );
+    const result = evaluateRequiredChecks(
+      [...successfulChecks(), ...enriched[0].statusCheckRollup],
+      HEAD_SHA
+    );
+
+    assert.equal(result.success, false, testCase.label);
+    assert.deepEqual(
+      result.failed.map(({ key }) => key),
+      ["actionsProvenance"],
+      testCase.label
+    );
+  }
 });
 
 test("keeps missing issue mapping and failed checks out of the ready queue", () => {
