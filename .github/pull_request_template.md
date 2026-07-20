@@ -9,7 +9,8 @@ Closes #
 ## Risk and overlap
 
 - Tier: A / B / C
-- Active-work claim:
+- Active-work claim: <exact-claim-slug>
+- Isolation: dedicated worktree / isolated hosted checkout (choose one)
 - Overlapping open PRs or hot files: none / explain
 - Schema or production-data impact: none / explain
 
