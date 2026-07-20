@@ -5,40 +5,49 @@
  * via any medium, is strictly prohibited.
  */
 
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, RotateCcw, X } from 'lucide-react';
 import type { ScheduleLintFinding } from '@/lib/schedule-lint';
 
 interface ScheduleLintPanelProps {
   findings: readonly ScheduleLintFinding[];
-  revision: string;
 }
 
-interface DismissalState {
-  revision: string;
-  ids: Set<string>;
-}
-
-const EMPTY_DISMISSED_IDS = new Set<string>();
-
-export function ScheduleLintPanel({ findings, revision }: ScheduleLintPanelProps) {
-  const [dismissal, setDismissal] = useState<DismissalState>({
-    revision,
-    ids: new Set(),
-  });
-  const dismissedIds = dismissal.revision === revision ? dismissal.ids : EMPTY_DISMISSED_IDS;
+export function ScheduleLintPanel({ findings }: ScheduleLintPanelProps) {
+  const [dismissedIds, setDismissedIds] = useState<Set<string>>(() => new Set());
+  const dismissButtonRefs = useRef(new Map<string, HTMLButtonElement>());
+  const statusRef = useRef<HTMLParagraphElement>(null);
+  const pendingFocusRef = useRef<{ findingId: string | null } | null>(null);
   const visibleFindings = findings.filter((finding) => !dismissedIds.has(finding.id));
 
+  useLayoutEffect(() => {
+    const pendingFocus = pendingFocusRef.current;
+    if (!pendingFocus) return;
+
+    pendingFocusRef.current = null;
+    const target = pendingFocus.findingId
+      ? dismissButtonRefs.current.get(pendingFocus.findingId)
+      : statusRef.current;
+    target?.focus();
+  }, [dismissedIds]);
+
   const dismiss = (findingId: string) => {
-    setDismissal((current) => {
-      const ids = current.revision === revision ? new Set(current.ids) : new Set<string>();
+    const findingIndex = visibleFindings.findIndex((finding) => finding.id === findingId);
+    pendingFocusRef.current = {
+      findingId:
+        visibleFindings[findingIndex + 1]?.id ??
+        visibleFindings[findingIndex - 1]?.id ??
+        null,
+    };
+    setDismissedIds((current) => {
+      const ids = new Set(current);
       ids.add(findingId);
-      return { revision, ids };
+      return ids;
     });
   };
 
   const restoreDismissed = () => {
-    setDismissal({ revision, ids: new Set() });
+    setDismissedIds(new Set());
   };
 
   return (
@@ -65,7 +74,12 @@ export function ScheduleLintPanel({ findings, revision }: ScheduleLintPanelProps
         </div>
 
         <div className="flex items-center gap-3">
-          <p aria-live="polite" className="text-sm font-medium text-gray-200">
+          <p
+            ref={statusRef}
+            role="status"
+            tabIndex={-1}
+            className="text-sm font-medium text-gray-200 outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+          >
             {visibleFindings.length} visible of {findings.length}
           </p>
           {dismissedIds.size > 0 && (
@@ -109,6 +123,10 @@ export function ScheduleLintPanel({ findings, revision }: ScheduleLintPanelProps
                 <p className="mt-1 text-sm">{finding.message}</p>
               </div>
               <button
+                ref={(node) => {
+                  if (node) dismissButtonRefs.current.set(finding.id, node);
+                  else dismissButtonRefs.current.delete(finding.id);
+                }}
                 type="button"
                 onClick={() => dismiss(finding.id)}
                 aria-label={`Dismiss ${finding.code} finding for ${finding.sessionTitles.join(' and ')}`}

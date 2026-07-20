@@ -129,6 +129,36 @@ describe('full-schedule lint', () => {
     ]);
   });
 
+  it('normalizes Unicode and collapses Unicode whitespace across speaker sources', () => {
+    const left = session({
+      id: 'unicode-left',
+      title: 'Unicode left',
+      speakerName: ' Jose\u0301\u00a0\u2003Lovelace ',
+      trackId: null,
+    });
+    const right = session({
+      id: 'unicode-right',
+      title: 'Unicode right',
+      roomId: 'room-second',
+      trackId: null,
+      speakerName: 'Different Person',
+      speakers: [{ id: 'speaker-jose', name: ' JOS\u00c9\tLOVELACE ' }],
+      startTime: '2027-04-08T14:30:00.000Z',
+      endTime: '2027-04-08T15:30:00.000Z',
+    });
+
+    const findings = lintSchedule({
+      ...input([left, right]),
+      rooms: [room, { id: 'room-second', name: 'Second Hall', capacity: 100 }],
+    });
+
+    expect(findings.filter((finding) => finding.code === 'speaker-overlap')).toEqual([
+      expect.objectContaining({
+        id: 'speaker-overlap:unicode-left:unicode-right:jos%C3%A9%20lovelace',
+      }),
+    ]);
+  });
+
   it('does not turn stale foreign room or track IDs into event-local pair findings', () => {
     const left = session({
       id: 'stale-left',

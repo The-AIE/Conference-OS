@@ -5,7 +5,7 @@
  */
 
 import type { SessionType } from '@prisma/client';
-import { hasTimeOverlap, normalizeSpeakerName } from '@/lib/schedule-editor';
+import { hasTimeOverlap } from '@/lib/schedule-editor';
 
 type ScheduleTime = string | Date | null | undefined;
 
@@ -96,6 +96,10 @@ function displayTitle(session: ScheduleLintSession): string {
   return session.title.trim() || 'Untitled session';
 }
 
+function normalizeLintSpeakerName(value: string | null | undefined): string {
+  return value?.normalize('NFKC').replace(/\s+/gu, ' ').trim().toLocaleLowerCase('en-US') ?? '';
+}
+
 function pairKey(left: ScheduleLintSession, right: ScheduleLintSession): string {
   return [left.id, right.id].sort((a, b) => a.localeCompare(b)).join(':');
 }
@@ -113,7 +117,7 @@ function pairDetails(left: ScheduleLintSession, right: ScheduleLintSession) {
 
 function normalizedSpeakers(session: ScheduleLintSession): string[] {
   const speakers = [session.speakerName, ...(session.speakers ?? []).map((speaker) => speaker.name)]
-    .map(normalizeSpeakerName)
+    .map(normalizeLintSpeakerName)
     .filter(Boolean);
   return [...new Set(speakers)].sort((a, b) => a.localeCompare(b));
 }
@@ -124,7 +128,9 @@ function speakerDisplayName(normalized: string, sessions: readonly ScheduleLintS
       session.speakerName,
       ...(session.speakers ?? []).map((speaker) => speaker.name),
     ];
-    const match = candidates.find((candidate) => normalizeSpeakerName(candidate) === normalized);
+    const match = candidates.find(
+      (candidate) => normalizeLintSpeakerName(candidate) === normalized
+    );
     if (match?.trim()) return match.trim();
   }
   return normalized;

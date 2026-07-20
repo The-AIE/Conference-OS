@@ -461,7 +461,7 @@ export default function ScheduleBuilder({
         initialPublishedAt={event.schedulePublishedAt}
         publishedSessionCount={sessions.filter((session) => session.isPublished).length}
       />
-      <ScheduleLintPanel findings={lintFindings} revision={lintRevision} />
+      <ScheduleLintPanel key={lintRevision} findings={lintFindings} />
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-gray-700">
         <div className="flex gap-6" role="group" aria-label="Schedule editor view">
           {(['board', 'list'] as const).map((item) => (
