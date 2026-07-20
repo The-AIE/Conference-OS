@@ -5,7 +5,7 @@
  * via any medium, is strictly prohibited.
  */
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Session, Track, Room, SessionType } from '@prisma/client';
 import { toast } from 'sonner';
 import {
@@ -26,12 +26,14 @@ import ConfirmDialog from './components/confirm-dialog';
 import { ScheduleBoard } from './components/schedule-board';
 import { TracksManager } from './components/tracks-manager';
 import { SchedulePublishControl } from './components/schedule-publish-control';
+import { ScheduleLintPanel } from './components/schedule-lint-panel';
 import type { AcceptedTalk, ScheduleSession } from './schedule-types';
 import {
   resizeEndTime,
   type SchedulePlacement,
   type ScheduledRoomPlacement,
 } from '@/lib/schedule-editor';
+import { lintSchedule, scheduleLintRevision } from '@/lib/schedule-lint';
 
 // page.tsx serializes Date fields to ISO strings before passing initial
 // props across the client boundary, but sessions/tracks created or updated
@@ -128,6 +130,14 @@ export default function ScheduleBuilder({
     }
     return counts;
   }, {});
+  const lintFindings = useMemo(
+    () => lintSchedule({ eventId: event.id, sessions, rooms, tracks }),
+    [event.id, rooms, sessions, tracks]
+  );
+  const lintRevision = useMemo(
+    () => scheduleLintRevision({ eventId: event.id, sessions, rooms, tracks }),
+    [event.id, rooms, sessions, tracks]
+  );
 
   // Handle session operations
   const handleCreateSession = async (data: Omit<Session, 'id' | 'eventId' | 'createdAt'>) => {
@@ -282,7 +292,11 @@ export default function ScheduleBuilder({
 
   const replaceSession = (updated: SessionWithRelations) => {
     setSessions((current) =>
-      current.map((session) => (session.id === updated.id ? updated : session))
+      current.map((session) =>
+        session.id === updated.id
+          ? { ...updated, speakers: updated.speakers ?? session.speakers }
+          : session
+      )
     );
   };
 
@@ -447,6 +461,7 @@ export default function ScheduleBuilder({
         initialPublishedAt={event.schedulePublishedAt}
         publishedSessionCount={sessions.filter((session) => session.isPublished).length}
       />
+      <ScheduleLintPanel findings={lintFindings} revision={lintRevision} />
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-gray-700">
         <div className="flex gap-6" role="group" aria-label="Schedule editor view">
           {(['board', 'list'] as const).map((item) => (

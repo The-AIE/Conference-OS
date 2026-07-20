@@ -1,0 +1,184 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import { describe, expect, it } from 'vitest';
+import {
+  lintSchedule,
+  scheduleLintRevision,
+  type ScheduleLintInput,
+  type ScheduleLintSession,
+} from '@/lib/schedule-lint';
+
+const room = { id: 'room-main', name: 'Main Hall', capacity: 100 };
+const track = { id: 'track-ai', eventId: 'event-one', name: 'Applied AI' };
+
+function session(
+  overrides: Partial<ScheduleLintSession> & Pick<ScheduleLintSession, 'id' | 'title'>
+): ScheduleLintSession {
+  return {
+    eventId: 'event-one',
+    roomId: room.id,
+    trackId: track.id,
+    startTime: '2027-04-08T14:00:00.000Z',
+    endTime: '2027-04-08T15:00:00.000Z',
+    speakerName: 'Ada Lovelace',
+    speakers: [],
+    sessionType: 'TALK',
+    capacityOverride: null,
+    ...overrides,
+  };
+}
+
+function input(sessions: ScheduleLintSession[]): ScheduleLintInput {
+  return {
+    eventId: 'event-one',
+    sessions,
+    rooms: [room],
+    tracks: [track],
+  };
+}
+
+describe('full-schedule lint', () => {
+  it('finds event-local conflicts and missing data with stable, deduplicated output', () => {
+    const alpha = session({
+      id: 'session-alpha',
+      title: 'Alpha',
+      capacityOverride: 150,
+      speakers: [
+        { id: 'speaker-ada', name: 'ADA LOVELACE' },
+        { id: 'speaker-grace', name: 'Grace Hopper' },
+      ],
+    });
+    const beta = session({
+      id: 'session-beta',
+      title: 'Beta',
+      startTime: '2027-04-08T14:30:00.000Z',
+      endTime: '2027-04-08T15:30:00.000Z',
+      speakerName: ' ada lovelace ',
+      speakers: [{ id: 'speaker-grace-two', name: ' grace hopper ' }],
+    });
+    const adjacent = session({
+      id: 'session-adjacent',
+      title: 'Adjacent',
+      startTime: '2027-04-08T15:30:00.000Z',
+      endTime: '2027-04-08T16:00:00.000Z',
+      speakerName: 'Lin Chen',
+    });
+    const incomplete = session({
+      id: 'session-incomplete',
+      title: '   ',
+      roomId: null,
+      trackId: null,
+      startTime: 'not-a-date',
+      endTime: null,
+      speakerName: null,
+    });
+    const otherEvent = session({
+      id: 'session-other-event',
+      eventId: 'event-two',
+      title: 'Other event collision',
+      speakerName: 'Ada Lovelace',
+    });
+
+    const first = lintSchedule(input([beta, incomplete, otherEvent, adjacent, alpha]));
+    const second = lintSchedule(input([alpha, adjacent, otherEvent, incomplete, beta]));
+
+    expect(second).toEqual(first);
+    expect(first).toHaveLength(9);
+    expect(first.map((finding) => finding.id)).toEqual([
+      'room-overlap:session-alpha:session-beta',
+      'invalid-time:session-incomplete',
+      'room-capacity:session-alpha:room-main',
+      'speaker-overlap:session-alpha:session-beta:ada%20lovelace',
+      'speaker-overlap:session-alpha:session-beta:grace%20hopper',
+      'track-audience-overlap:session-alpha:session-beta',
+      'missing-room:session-incomplete',
+      'missing-speaker:session-incomplete',
+      'missing-title:session-incomplete',
+    ]);
+    expect(first.find((finding) => finding.code === 'track-audience-overlap')?.message).toContain(
+      'not measured popularity'
+    );
+    expect(first.some((finding) => finding.sessionIds.includes(otherEvent.id))).toBe(false);
+    expect(
+      first.some(
+        (finding) =>
+          finding.sessionIds.includes(beta.id) && finding.sessionIds.includes(adjacent.id)
+      )
+    ).toBe(false);
+  });
+
+  it('requires speakers only for speaker-led session types', () => {
+    const talk = session({ id: 'talk', title: 'Talk', speakerName: null });
+    const breakSession = session({
+      id: 'break',
+      title: 'Break',
+      speakerName: null,
+      sessionType: 'BREAK',
+      startTime: '2027-04-08T16:00:00.000Z',
+      endTime: '2027-04-08T16:15:00.000Z',
+    });
+
+    const findings = lintSchedule(input([talk, breakSession]));
+
+    expect(findings.filter((finding) => finding.code === 'missing-speaker')).toEqual([
+      expect.objectContaining({ sessionIds: ['talk'] }),
+    ]);
+  });
+
+  it('does not turn stale foreign room or track IDs into event-local pair findings', () => {
+    const left = session({
+      id: 'stale-left',
+      title: 'Stale left',
+      roomId: 'room-foreign',
+      trackId: 'track-foreign',
+      speakerName: 'Left Speaker',
+    });
+    const right = session({
+      id: 'stale-right',
+      title: 'Stale right',
+      roomId: 'room-foreign',
+      trackId: 'track-foreign',
+      speakerName: 'Right Speaker',
+      startTime: '2027-04-08T14:30:00.000Z',
+      endTime: '2027-04-08T15:30:00.000Z',
+    });
+    const findings = lintSchedule({
+      ...input([left, right]),
+      tracks: [track, { id: 'track-foreign', eventId: 'event-two', name: 'Foreign' }],
+    });
+
+    expect(findings.filter((finding) => finding.code === 'missing-room')).toHaveLength(2);
+    expect(findings.some((finding) => finding.code === 'room-overlap')).toBe(false);
+    expect(findings.some((finding) => finding.code === 'track-audience-overlap')).toBe(false);
+  });
+
+  it('changes the dismissal revision only when relevant event-local schedule data changes', () => {
+    const alpha = session({ id: 'session-alpha', title: 'Alpha' });
+    const beta = session({
+      id: 'session-beta',
+      title: 'Beta',
+      startTime: new Date('2027-04-08T15:00:00.000Z'),
+      endTime: new Date('2027-04-08T16:00:00.000Z'),
+    });
+    const base = input([alpha, beta]);
+
+    expect(scheduleLintRevision(input([beta, alpha]))).toBe(scheduleLintRevision(base));
+    expect(
+      scheduleLintRevision({
+        ...base,
+        sessions: [
+          alpha,
+          { ...beta, eventId: 'event-two', title: 'Ignored other-event edit' },
+          beta,
+        ],
+      })
+    ).toBe(scheduleLintRevision(base));
+    expect(
+      scheduleLintRevision(input([alpha, { ...beta, startTime: '2027-04-08T15:15:00.000Z' }]))
+    ).not.toBe(scheduleLintRevision(base));
+  });
+});
