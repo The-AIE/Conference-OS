@@ -13,16 +13,23 @@ import { promisify } from "node:util";
 const execFileAsync = promisify(execFile);
 
 export const REQUIRED_CHECKS = [
-  { key: "dco", label: "DCO", matches: (check) => checkName(check) === "DCO" },
+  {
+    key: "dco",
+    label: "DCO",
+    matches: (check) =>
+      checkName(check) === "DCO" && check.workflowName === "DCO",
+  },
   {
     key: "quality",
     label: "quality",
-    matches: (check) => checkName(check) === "quality",
+    matches: (check) =>
+      checkName(check) === "quality" && check.workflowName === "CI",
   },
   {
     key: "build",
     label: "build-e2e",
-    matches: (check) => checkName(check) === "build-e2e",
+    matches: (check) =>
+      checkName(check) === "build-e2e" && check.workflowName === "CI",
   },
   {
     key: "preview",
@@ -120,10 +127,16 @@ export function evaluateRequiredChecks(checks = []) {
     }
 
     const latestTimestamp = Math.max(...matches.map(checkTimestamp));
+    const withoutTimestamp = matches.filter(
+      (check) => checkTimestamp(check) === 0
+    );
+    const latestTimestamped = matches.filter(
+      (check) => checkTimestamp(check) === latestTimestamp
+    );
     const applicable =
       latestTimestamp > 0
-        ? matches.filter((check) => checkTimestamp(check) === latestTimestamp)
-        : [matches.at(-1)];
+        ? [...withoutTimestamp, ...latestTimestamped]
+        : matches;
     const states = applicable.map(checkState);
     if (states.some((state) => PENDING_STATES.has(state))) {
       return { ...required, state: "PENDING" };

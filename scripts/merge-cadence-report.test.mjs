@@ -19,9 +19,24 @@ const NOW = new Date("2026-07-19T16:00:00Z");
 
 function successfulChecks() {
   return [
-    { name: "DCO", status: "COMPLETED", conclusion: "SUCCESS" },
-    { name: "quality", status: "COMPLETED", conclusion: "SUCCESS" },
-    { name: "build-e2e", status: "COMPLETED", conclusion: "SUCCESS" },
+    {
+      name: "DCO",
+      workflowName: "DCO",
+      status: "COMPLETED",
+      conclusion: "SUCCESS",
+    },
+    {
+      name: "quality",
+      workflowName: "CI",
+      status: "COMPLETED",
+      conclusion: "SUCCESS",
+    },
+    {
+      name: "build-e2e",
+      workflowName: "CI",
+      status: "COMPLETED",
+      conclusion: "SUCCESS",
+    },
     {
       context: "Vercel",
       state: "SUCCESS",
@@ -90,16 +105,18 @@ test("uses an in-progress CheckRun status when GitHub sends an empty conclusion"
 });
 
 test("uses the latest same-name run instead of a superseded failure", () => {
-  const checks = successfulChecks();
+  const checks = successfulChecks().filter((check) => check.name !== "quality");
   checks.push(
     {
       name: "quality",
+      workflowName: "CI",
       status: "COMPLETED",
       conclusion: "FAILURE",
       startedAt: "2026-07-19T14:00:00Z",
     },
     {
       name: "quality",
+      workflowName: "CI",
       status: "COMPLETED",
       conclusion: "SUCCESS",
       startedAt: "2026-07-19T15:00:00Z",
@@ -110,6 +127,55 @@ test("uses the latest same-name run instead of a superseded failure", () => {
 
   assert.equal(result.success, true);
   assert.equal(result.failed.length, 0);
+});
+
+test("does not hide an un-timestamped pending run behind an older success", () => {
+  const checks = successfulChecks().filter((check) => check.name !== "quality");
+  checks.push(
+    {
+      name: "quality",
+      workflowName: "CI",
+      status: "COMPLETED",
+      conclusion: "SUCCESS",
+      startedAt: "2026-07-19T14:00:00Z",
+    },
+    {
+      name: "quality",
+      workflowName: "CI",
+      status: "IN_PROGRESS",
+      conclusion: "",
+    }
+  );
+
+  const result = evaluateRequiredChecks(checks);
+
+  assert.equal(result.success, false);
+  assert.equal(result.pending, true);
+});
+
+test("ignores a same-name success from an unrelated workflow", () => {
+  const checks = successfulChecks().filter((check) => check.name !== "quality");
+  checks.push(
+    {
+      name: "quality",
+      workflowName: "CI",
+      status: "COMPLETED",
+      conclusion: "FAILURE",
+      startedAt: "2026-07-19T14:00:00Z",
+    },
+    {
+      name: "quality",
+      workflowName: "Shadow CI",
+      status: "COMPLETED",
+      conclusion: "SUCCESS",
+      startedAt: "2026-07-19T15:00:00Z",
+    }
+  );
+
+  const result = evaluateRequiredChecks(checks);
+
+  assert.equal(result.success, false);
+  assert.deepEqual(result.failed.map(({ key }) => key), ["quality"]);
 });
 
 test("keeps missing issue mapping and failed checks out of the ready queue", () => {
