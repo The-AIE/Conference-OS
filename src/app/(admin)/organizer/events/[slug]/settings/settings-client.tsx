@@ -33,6 +33,7 @@ interface SettingsPageClientProps {
   event: EventWithRelations;
   venues: (Venue & { rooms: Room[] })[];
   slackSettings: SlackSettingsDto;
+  initialTab?: string;
 }
 
 type SectionTab = 'event-details' | 'branding' | 'tracking' | 'venue-rooms' | 'tickets' | 'cfp' | 'policies' | 'esp' | 'slack' | 'agent' | 'knowledge' | 'danger-zone';
@@ -52,8 +53,14 @@ const SECTIONS: { id: SectionTab; label: string }[] = [
   { id: 'danger-zone', label: 'Danger Zone' },
 ];
 
-export default function SettingsPageClient({ event, venues, slackSettings }: SettingsPageClientProps) {
-  const [activeTab, setActiveTab] = useState<SectionTab>('event-details');
+function isSectionTab(value: string | undefined): value is SectionTab {
+  return SECTIONS.some((section) => section.id === value);
+}
+
+export default function SettingsPageClient({ event, venues, slackSettings, initialTab }: SettingsPageClientProps) {
+  const [activeTab, setActiveTab] = useState<SectionTab>(
+    isSectionTab(initialTab) ? initialTab : 'event-details',
+  );
 
   return (
     <div>

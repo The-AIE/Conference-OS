@@ -1,0 +1,347 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import "server-only";
+
+export const INTEGRATION_CATEGORIES = [
+  "Authentication",
+  "Payments",
+  "Communications",
+  "ESP & Community",
+  "Media & AI",
+] as const;
+
+export type IntegrationCategory = (typeof INTEGRATION_CATEGORIES)[number];
+export type IntegrationStatus = "not_configured" | "connected" | "error";
+export type IntegrationCapabilityMode = "deployment" | "in_app" | "unavailable";
+
+export interface IntegrationCapabilityDto {
+  mode: IntegrationCapabilityMode;
+  label: string;
+  href?: string;
+}
+
+export interface IntegrationCardDto {
+  id: string;
+  name: string;
+  category: IntegrationCategory;
+  description: string;
+  status: IntegrationStatus;
+  statusLabel: "Not configured" | "Connected" | "Error";
+  statusDetail: string;
+  requiredEnv: string[];
+  missingEnv: string[];
+  enabledForEvent: boolean | null;
+  capabilities: {
+    configure: IntegrationCapabilityDto;
+    test: IntegrationCapabilityDto;
+    toggle: IntegrationCapabilityDto;
+  };
+}
+
+export interface IntegrationEventSnapshot {
+  espEnabled: boolean;
+  espProvider: string | null;
+  espListId: string | null;
+  agentEnabled: boolean;
+  slackConfigured: boolean;
+  slackEnabled: boolean;
+}
+
+type Environment = Readonly<Record<string, string | undefined>>;
+type RequirementGroup = readonly string[];
+
+interface ConfigurationState {
+  status: IntegrationStatus;
+  requiredEnv: string[];
+  missingEnv: string[];
+}
+
+const PLACEHOLDER_PATTERN =
+  /(?:placeholder|replace[-_ ]?me|change[-_ ]?me|xxx|your[-_ ])/i;
+
+function hasRawValue(env: Environment, name: string): boolean {
+  return Boolean(env[name]?.trim());
+}
+
+function hasUsableValue(env: Environment, name: string): boolean {
+  const value = env[name]?.trim();
+  return Boolean(value && !PLACEHOLDER_PATTERN.test(value));
+}
+
+function requirementLabel(group: RequirementGroup): string {
+  return group.join(" or ");
+}
+
+function evaluateConfiguration(
+  env: Environment,
+  groups: readonly RequirementGroup[],
+): ConfigurationState {
+  const requiredEnv = groups.map(requirementLabel);
+  const anyValue = groups.some((group) =>
+    group.some((name) => hasRawValue(env, name)),
+  );
+  if (!anyValue) {
+    return { status: "not_configured", requiredEnv, missingEnv: requiredEnv };
+  }
+
+  const missingEnv = groups
+    .filter((group) => !group.some((name) => hasUsableValue(env, name)))
+    .map(requirementLabel);
+
+  return {
+    status: missingEnv.length === 0 ? "connected" : "error",
+    requiredEnv,
+    missingEnv,
+  };
+}
+
+function statusLabel(
+  status: IntegrationStatus,
+): IntegrationCardDto["statusLabel"] {
+  if (status === "connected") return "Connected";
+  if (status === "error") return "Error";
+  return "Not configured";
+}
+
+function deploymentCapability(
+  label = "Manage in deployment",
+): IntegrationCapabilityDto {
+  return { mode: "deployment", label };
+}
+
+function unavailableCapability(label: string): IntegrationCapabilityDto {
+  return { mode: "unavailable", label };
+}
+
+function inAppCapability(
+  label: string,
+  href: string,
+): IntegrationCapabilityDto {
+  return { mode: "in_app", label, href };
+}
+
+function envCard({
+  id,
+  name,
+  category,
+  description,
+  groups,
+  env,
+  enabledForEvent = null,
+  configure,
+  test = unavailableCapability("No in-app test"),
+  toggle = unavailableCapability("Deployment managed"),
+}: {
+  id: string;
+  name: string;
+  category: IntegrationCategory;
+  description: string;
+  groups: readonly RequirementGroup[];
+  env: Environment;
+  enabledForEvent?: boolean | null;
+  configure?: IntegrationCapabilityDto;
+  test?: IntegrationCapabilityDto;
+  toggle?: IntegrationCapabilityDto;
+}): IntegrationCardDto {
+  const state = evaluateConfiguration(env, groups);
+  const statusDetail =
+    state.status === "connected"
+      ? "Required configuration is detected. Remote connectivity has not been tested."
+      : state.status === "error"
+        ? "Configuration is incomplete or contains a placeholder value."
+        : "No configuration is detected.";
+
+  return {
+    id,
+    name,
+    category,
+    description,
+    status: state.status,
+    statusLabel: statusLabel(state.status),
+    statusDetail,
+    requiredEnv: state.requiredEnv,
+    missingEnv: state.missingEnv,
+    enabledForEvent,
+    capabilities: {
+      configure: configure ?? deploymentCapability(),
+      test,
+      toggle,
+    },
+  };
+}
+
+function withEventEspState(
+  card: IntegrationCardDto,
+  provider: string,
+  event: IntegrationEventSnapshot,
+): IntegrationCardDto {
+  const selected = event.espProvider === provider;
+  const enabledForEvent = selected && event.espEnabled;
+  const eventIncomplete = enabledForEvent && !event.espListId?.trim();
+  const status = eventIncomplete ? "error" : card.status;
+  const eventDetail = selected
+    ? enabledForEvent
+      ? " This provider is enabled for the event."
+      : " This provider is selected but paused for the event."
+    : " This provider is not selected for the event.";
+
+  return {
+    ...card,
+    status,
+    statusLabel: statusLabel(status),
+    statusDetail: eventIncomplete
+      ? "The event is enabled for this provider but its list ID is missing."
+      : `${card.statusDetail}${eventDetail}`,
+    enabledForEvent,
+  };
+}
+
+export function buildIntegrationCatalog({
+  eventSlug,
+  event,
+  env = process.env,
+}: {
+  eventSlug: string;
+  event: IntegrationEventSnapshot;
+  env?: Environment;
+}): IntegrationCardDto[] {
+  const settingsHref = `/organizer/events/${eventSlug}/settings`;
+  const slackSettingsHref = `${settingsHref}?tab=slack`;
+  const agentSettingsHref = `${settingsHref}?tab=agent`;
+  const espHref = `/organizer/events/${eventSlug}/esp`;
+
+  const beehiiv = withEventEspState(
+    envCard({
+      id: "beehiiv",
+      name: "Beehiiv",
+      category: "ESP & Community",
+      description: "Synchronize event contacts with a Beehiiv publication.",
+      groups: [["BEEHIIV_API_KEY"], ["BEEHIIV_PUBLICATION_ID"]],
+      env,
+      configure: inAppCapability("Configure event ESP", espHref),
+      toggle: inAppCapability("Manage event toggle", espHref),
+    }),
+    "BEEHIIV",
+    event,
+  );
+  const kit = withEventEspState(
+    envCard({
+      id: "kit",
+      name: "Kit",
+      category: "ESP & Community",
+      description: "Synchronize event contacts with Kit.",
+      groups: [["KIT_API_KEY"]],
+      env,
+      configure: inAppCapability("Configure event ESP", espHref),
+      toggle: inAppCapability("Manage event toggle", espHref),
+    }),
+    "KIT",
+    event,
+  );
+  const mailchimp = withEventEspState(
+    envCard({
+      id: "mailchimp",
+      name: "Mailchimp",
+      category: "ESP & Community",
+      description: "Synchronize event contacts with a Mailchimp audience.",
+      groups: [
+        ["MAILCHIMP_API_KEY"],
+        ["MAILCHIMP_SERVER_PREFIX"],
+        ["MAILCHIMP_LIST_ID"],
+      ],
+      env,
+      configure: inAppCapability("Configure event ESP", espHref),
+      toggle: inAppCapability("Manage event toggle", espHref),
+    }),
+    "MAILCHIMP",
+    event,
+  );
+
+  const slackStatus: IntegrationStatus = event.slackConfigured
+    ? "connected"
+    : "not_configured";
+  const slack: IntegrationCardDto = {
+    id: "slack",
+    name: "Slack",
+    category: "Communications",
+    description:
+      "Send selected event notifications through a saved Slack incoming webhook.",
+    status: slackStatus,
+    statusLabel: statusLabel(slackStatus),
+    statusDetail: event.slackConfigured
+      ? `A saved webhook is configured. Event delivery is ${event.slackEnabled ? "enabled" : "paused"}.`
+      : "No event webhook is configured.",
+    requiredEnv: [],
+    missingEnv: [],
+    enabledForEvent: event.slackConfigured && event.slackEnabled,
+    capabilities: {
+      configure: inAppCapability("Configure Slack", slackSettingsHref),
+      test: inAppCapability("Test in settings", slackSettingsHref),
+      toggle: inAppCapability("Manage event toggle", slackSettingsHref),
+    },
+  };
+
+  return [
+    envCard({
+      id: "clerk",
+      name: "Clerk",
+      category: "Authentication",
+      description:
+        "Protect organizer and account routes with Clerk authentication.",
+      groups: [["CLERK_SECRET_KEY"], ["NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY"]],
+      env,
+      configure: deploymentCapability(),
+    }),
+    envCard({
+      id: "stripe",
+      name: "Stripe",
+      category: "Payments",
+      description: "Process ticket payments and verify Stripe webhook events.",
+      groups: [["STRIPE_SECRET_KEY"], ["STRIPE_WEBHOOK_SECRET"]],
+      env,
+    }),
+    envCard({
+      id: "resend",
+      name: "Resend",
+      category: "Communications",
+      description: "Deliver transactional and organizer-authored email.",
+      groups: [["RESEND_API_KEY"]],
+      env,
+    }),
+    envCard({
+      id: "twilio",
+      name: "Twilio",
+      category: "Communications",
+      description: "Deliver optional SMS messages with a configured sender.",
+      groups: [
+        ["TWILIO_ACCOUNT_SID"],
+        ["TWILIO_AUTH_TOKEN"],
+        [
+          "TWILIO_MESSAGING_SERVICE_SID",
+          "TWILIO_PHONE_NUMBER",
+          "TWILIO_FROM_NUMBER",
+        ],
+      ],
+      env,
+    }),
+    slack,
+    beehiiv,
+    kit,
+    mailchimp,
+    envCard({
+      id: "anthropic",
+      name: "Anthropic",
+      category: "Media & AI",
+      description:
+        "Power the optional event help agent when an API key is configured.",
+      groups: [["ANTHROPIC_API_KEY"]],
+      env,
+      enabledForEvent: event.agentEnabled,
+      toggle: inAppCapability("Manage event agent", agentSettingsHref),
+    }),
+  ];
+}
