@@ -1,0 +1,203 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => ({
+  requireAdmin: vi.fn(),
+  getCurrentUser: vi.fn(),
+  eventFindFirst: vi.fn(),
+  ticketTypeFindMany: vi.fn(),
+  registrationFindMany: vi.fn(),
+  broadcastCreate: vi.fn(),
+  broadcastFindFirst: vi.fn(),
+  broadcastUpdate: vi.fn(),
+  broadcastRecipientCreateMany: vi.fn(),
+  broadcastRecipientUpdateMany: vi.fn(),
+  sendEmail: vi.fn(),
+  notifySlackAnnouncement: vi.fn(),
+}));
+
+vi.mock('@/lib/auth', () => ({
+  requireAdmin: mocks.requireAdmin,
+  getCurrentUser: mocks.getCurrentUser,
+}));
+
+vi.mock('@/lib/db', () => ({
+  prisma: {
+    event: { findFirst: mocks.eventFindFirst },
+    ticketType: { findMany: mocks.ticketTypeFindMany },
+    registration: { findMany: mocks.registrationFindMany },
+    broadcast: {
+      create: mocks.broadcastCreate,
+      findFirst: mocks.broadcastFindFirst,
+      update: mocks.broadcastUpdate,
+    },
+    broadcastRecipient: {
+      createMany: mocks.broadcastRecipientCreateMany,
+      updateMany: mocks.broadcastRecipientUpdateMany,
+    },
+  },
+}));
+
+vi.mock('@/lib/resend', () => ({
+  sendEmail: mocks.sendEmail,
+}));
+
+vi.mock('@/lib/twilio', () => ({
+  isTwilioConfigured: vi.fn(() => false),
+  normalizePhone: vi.fn(() => null),
+  sendSms: vi.fn(),
+}));
+
+vi.mock('@/lib/integrations/slack-notifications', () => ({
+  notifySlackAnnouncement: mocks.notifySlackAnnouncement,
+}));
+
+vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
+
+import {
+  sendBroadcast,
+  sendTestBroadcast,
+} from '@/app/(admin)/organizer/events/[slug]/messaging/actions';
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.requireAdmin.mockResolvedValue('admin_1');
+  mocks.getCurrentUser.mockResolvedValue({
+    id: 'admin_1',
+    email: 'admin@example.com',
+  });
+  mocks.eventFindFirst.mockResolvedValue({
+    id: 'event_1',
+    name: 'All Things AI',
+    slug: 'all-things-ai',
+  });
+  mocks.ticketTypeFindMany.mockResolvedValue([]);
+  mocks.registrationFindMany.mockResolvedValue([]);
+  mocks.broadcastCreate.mockResolvedValue({ id: 'broadcast_1' });
+  mocks.broadcastFindFirst.mockResolvedValue(null);
+  mocks.broadcastUpdate.mockResolvedValue({});
+  mocks.broadcastRecipientCreateMany.mockResolvedValue({ count: 0 });
+  mocks.broadcastRecipientUpdateMany.mockResolvedValue({ count: 1 });
+  mocks.notifySlackAnnouncement.mockResolvedValue({ success: true });
+  mocks.sendEmail.mockResolvedValue({ success: true });
+});
+
+describe('messaging test delivery', () => {
+  it('authorizes first and resolves the destination from the current admin', async () => {
+    const result = await sendTestBroadcast({
+      eventId: 'event_1',
+      slug: 'all-things-ai',
+      subject: 'Doors open',
+      body:
+        '<p onclick="alert(1)">Hello <strong>team</strong></p>' +
+        '<script>alert(1)</script>',
+      bodyFormat: 'html',
+      to: 'attacker@example.com',
+    } as Parameters<typeof sendTestBroadcast>[0] & { to: string });
+
+    expect(result).toEqual({ success: true });
+    expect(mocks.requireAdmin).toHaveBeenCalledOnce();
+    expect(mocks.sendEmail).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: 'admin@example.com',
+        subject: '[Test] Doors open',
+        text: 'Hello team',
+      })
+    );
+    const providerInput = mocks.sendEmail.mock.calls[0]?.[0];
+    expect(providerInput.html).toContain('<p>Hello <strong>team</strong></p>');
+    expect(providerInput.html).not.toMatch(/onclick|script/iu);
+  });
+
+  it('fails closed when the signed-in account has no email address', async () => {
+    mocks.getCurrentUser.mockResolvedValue({ id: 'admin_1' });
+
+    await expect(
+      sendTestBroadcast({
+        eventId: 'event_1',
+        slug: 'all-things-ai',
+        subject: 'Doors open',
+        body: '<p>Hello</p>',
+        bodyFormat: 'html',
+      })
+    ).resolves.toEqual({
+      success: false,
+      error: 'Your account does not have an email address',
+    });
+    expect(mocks.sendEmail).not.toHaveBeenCalled();
+  });
+
+  it('validates event ownership before calling the provider', async () => {
+    mocks.eventFindFirst.mockResolvedValue(null);
+
+    await expect(
+      sendTestBroadcast({
+        eventId: 'event_other',
+        slug: 'all-things-ai',
+        subject: 'Doors open',
+        body: '<p>Hello</p>',
+        bodyFormat: 'html',
+      })
+    ).resolves.toEqual({ success: false, error: 'Event not found' });
+    expect(mocks.eventFindFirst).toHaveBeenCalledWith({
+      where: { id: 'event_other', slug: 'all-things-ai' },
+      select: { name: true },
+    });
+    expect(mocks.sendEmail).not.toHaveBeenCalled();
+  });
+});
+
+describe('rich broadcast delivery', () => {
+  it('stores sanitized HTML and sends only derived text to plain channels', async () => {
+    mocks.registrationFindMany.mockResolvedValue([
+      {
+        id: 'registration_1',
+        firstName: 'Ada',
+        lastName: 'Lovelace',
+        email: 'ada@example.com',
+        phone: null,
+        smsConsent: false,
+      },
+    ]);
+
+    await expect(
+      sendBroadcast({
+        requestId: '9a9e8fb4-5e31-4df1-b88f-86de77e4e0ea',
+        eventId: 'event_1',
+        slug: 'all-things-ai',
+        channel: 'EMAIL',
+        subject: 'Event update',
+        body:
+          '<h2>Doors open</h2><p onclick="bad()">Hello <strong>Ada</strong></p>' +
+          '<script>alert(1)</script>',
+        bodyFormat: 'html',
+        audience: { mode: 'segment' },
+      })
+    ).resolves.toEqual(
+      expect.objectContaining({
+        success: true,
+        recipientCount: 1,
+        emailSent: 1,
+      })
+    );
+
+    const stored = mocks.broadcastCreate.mock.calls[0]?.[0].data.body;
+    expect(stored).toBe(
+      '<h2>Doors open</h2><p>Hello <strong>Ada</strong></p>'
+    );
+    expect(mocks.sendEmail).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: 'ada@example.com',
+        text: 'Doors open\n\nHello Ada',
+      })
+    );
+    expect(mocks.notifySlackAnnouncement).toHaveBeenCalledWith(
+      expect.objectContaining({ body: 'Doors open\n\nHello Ada' })
+    );
+  });
+});

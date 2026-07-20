@@ -97,9 +97,16 @@ export async function getCurrentUser() {
   const { currentUser } = await import("@clerk/nextjs/server");
   const user = await currentUser();
   if (!user) return null;
+  const primaryEmail = user.emailAddresses.find(
+    (emailAddress) => emailAddress.id === user.primaryEmailAddressId
+  );
+  const verifiedPrimaryEmail =
+    primaryEmail?.verification?.status === "verified"
+      ? primaryEmail.emailAddress
+      : undefined;
   return {
     id: user.id,
-    email: user.emailAddresses[0]?.emailAddress,
+    email: verifiedPrimaryEmail,
     firstName: user.firstName,
     lastName: user.lastName,
     imageUrl: user.imageUrl,

@@ -17,14 +17,17 @@ import {
   parseAudienceSelector,
   safeEmailFromName,
   summarizeDeliveryOutcomes,
-  toEmailHtml,
-  toSmsText,
   validateAudienceOwnership,
   type AudienceSelector,
   type BroadcastChannel,
   type DeliveryOutcome,
 } from '@/lib/broadcasts';
 import { prisma } from '@/lib/db';
+import {
+  normalizeEmailSubject,
+  prepareEmailContent,
+  type EmailBodyFormat,
+} from '@/lib/email-content';
 import { sendEmail } from '@/lib/resend';
 import { isTwilioConfigured, normalizePhone, sendSms } from '@/lib/twilio';
 import { notifySlackAnnouncement } from '@/lib/integrations/slack-notifications';
@@ -36,8 +39,17 @@ interface SendBroadcastInput {
   channel: BroadcastChannel;
   subject?: string;
   body: string;
+  bodyFormat?: EmailBodyFormat;
   smsBody?: string;
   audience: unknown;
+}
+
+interface SendTestBroadcastInput {
+  eventId: string;
+  slug: string;
+  subject: string;
+  body: string;
+  bodyFormat?: EmailBodyFormat;
 }
 
 export interface SendBroadcastResult {
@@ -128,17 +140,29 @@ export async function sendBroadcast(
     return { success: false, error: 'Choose a valid delivery channel' };
   }
 
-  const body = typeof input.body === 'string' ? input.body.trim() : '';
-  const subject =
-    typeof input.subject === 'string' ? input.subject.trim() : '';
-  const requestedSmsBody =
-    typeof input.smsBody === 'string' ? input.smsBody.trim() : '';
   const wantsEmail = input.channel === 'EMAIL' || input.channel === 'BOTH';
   const wantsSms = input.channel === 'SMS' || input.channel === 'BOTH';
-
-  if (!body || body.length > 20_000) {
-    return { success: false, error: 'Message body must be 1 to 20,000 characters' };
+  const bodyFormat = input.bodyFormat ?? 'plain';
+  if (bodyFormat !== 'plain' && bodyFormat !== 'html') {
+    return { success: false, error: 'Choose a valid email body format' };
   }
+  const content = prepareEmailContent(
+    input.body,
+    wantsEmail ? bodyFormat : 'plain'
+  );
+  if (!content.ok) return { success: false, error: content.error };
+
+  const subject = normalizeEmailSubject(input.subject);
+  const requestedSmsBody =
+    typeof input.smsBody === 'string' ? input.smsBody.trim() : '';
+  const smsOverride = requestedSmsBody
+    ? prepareEmailContent(requestedSmsBody, 'plain')
+    : null;
+  if (smsOverride && !smsOverride.ok) {
+    return { success: false, error: smsOverride.error };
+  }
+  const requestedSmsText = smsOverride?.ok ? smsOverride.text : '';
+
   if (wantsEmail && (!subject || subject.length > 200)) {
     return { success: false, error: 'Email subject must be 1 to 200 characters' };
   }
@@ -158,7 +182,7 @@ export async function sendBroadcast(
   }
   const smsText = formatSmsMessage(
     event.name,
-    requestedSmsBody || toSmsText(body)
+    requestedSmsText || content.text
   );
   if (wantsSms && smsText.length > 1_600) {
     return {
@@ -226,8 +250,8 @@ export async function sendBroadcast(
         eventId: event.id,
         channel: input.channel,
         subject: wantsEmail ? subject : null,
-        body,
-        smsBody: requestedSmsBody || null,
+        body: wantsEmail ? content.storageBody : content.text,
+        smsBody: requestedSmsText || null,
         audience: audience as unknown as Prisma.InputJsonValue,
         audienceLabel,
         recipientCount: recipients.length,
@@ -288,7 +312,6 @@ export async function sendBroadcast(
   }
   await prisma.broadcastRecipient.createMany({ data: pendingRows });
 
-  const html = toEmailHtml(body);
   const fromName = safeEmailFromName(event.name) || 'Conference OS';
   const from = `"${fromName}" <noreply@conferenceos.app>`;
   const outcomes: DeliveryOutcome[] = [];
@@ -304,7 +327,8 @@ export async function sendBroadcast(
               const result = await sendEmail({
                 to: recipient.email,
                 subject,
-                html,
+                html: content.html,
+                text: content.text,
                 from,
               });
               await markRecipient(
@@ -357,7 +381,7 @@ export async function sendBroadcast(
       eventName: event.name,
       broadcastId: broadcast.id,
       subject,
-      body,
+      body: content.text,
       audienceLabel,
     });
   }
@@ -375,4 +399,54 @@ export async function sendBroadcast(
     failed: summary.failed,
     smsSkippedUnconfigured: wantsSms && !isTwilioConfigured(),
   };
+}
+
+export async function sendTestBroadcast(
+  input: SendTestBroadcastInput
+): Promise<{ success: boolean; error?: string }> {
+  await requireAdmin();
+  const user = await getCurrentUser();
+  const destination = user?.email?.trim();
+  if (!destination) {
+    return { success: false, error: 'Your account does not have an email address' };
+  }
+  if (
+    !input ||
+    typeof input !== 'object' ||
+    typeof input.eventId !== 'string' ||
+    !input.eventId ||
+    typeof input.slug !== 'string' ||
+    !input.slug
+  ) {
+    return { success: false, error: 'Choose a valid event' };
+  }
+
+  const bodyFormat = input.bodyFormat ?? 'plain';
+  if (bodyFormat !== 'plain' && bodyFormat !== 'html') {
+    return { success: false, error: 'Choose a valid email body format' };
+  }
+  const subject = normalizeEmailSubject(input.subject);
+  if (!subject || subject.length > 200) {
+    return { success: false, error: 'Email subject must be 1 to 200 characters' };
+  }
+  const content = prepareEmailContent(input.body, bodyFormat);
+  if (!content.ok) return { success: false, error: content.error };
+
+  const event = await prisma.event.findFirst({
+    where: { id: input.eventId, slug: input.slug },
+    select: { name: true },
+  });
+  if (!event) return { success: false, error: 'Event not found' };
+
+  const fromName = safeEmailFromName(event.name) || 'Conference OS';
+  const result = await sendEmail({
+    to: destination,
+    subject: `[Test] ${subject}`.slice(0, 200),
+    html: content.html,
+    text: content.text,
+    from: `"${fromName}" <noreply@conferenceos.app>`,
+  });
+  return result.success
+    ? { success: true }
+    : { success: false, error: result.error || 'Test email could not be sent' };
 }

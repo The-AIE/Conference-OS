@@ -53,6 +53,7 @@ describe('Resend email adapter', () => {
         to: 'attendee@example.com',
         subject: 'Event update',
         html: '<p>Update</p>',
+        text: 'Update',
         idempotencyKey: 'cfp-confirmation-request-1',
       })
     ).resolves.toEqual({ success: true, data: { id: 'email-1' } });
@@ -61,6 +62,8 @@ describe('Resend email adapter', () => {
       expect.objectContaining({
         to: 'attendee@example.com',
         subject: 'Event update',
+        html: '<p>Update</p>',
+        text: 'Update',
       }),
       { idempotencyKey: 'cfp-confirmation-request-1' }
     );

@@ -115,6 +115,60 @@ describe('fail-closed authentication (BACKLOG B-1)', () => {
       digest: expect.stringContaining('NEXT_REDIRECT;replace;/setup-required'),
     });
   });
+
+  test('current user selects only the verified primary email address', async () => {
+    process.env.CLERK_SECRET_KEY = 'sk_test_real';
+    process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY = 'pk_test_real';
+    const currentUser = vi.fn().mockResolvedValue({
+      id: 'user_1',
+      primaryEmailAddressId: 'email_primary',
+      emailAddresses: [
+        {
+          id: 'email_secondary',
+          emailAddress: 'old@example.com',
+          verification: { status: 'verified' },
+        },
+        {
+          id: 'email_primary',
+          emailAddress: 'primary@example.com',
+          verification: { status: 'verified' },
+        },
+      ],
+      firstName: 'Ada',
+      lastName: 'Lovelace',
+      imageUrl: 'https://example.com/ada.png',
+      publicMetadata: { role: 'admin' },
+    });
+    vi.doMock('@clerk/nextjs/server', () => ({ currentUser }));
+
+    const { getCurrentUser } = await freshAuth();
+    await expect(getCurrentUser()).resolves.toMatchObject({
+      id: 'user_1',
+      email: 'primary@example.com',
+    });
+
+    currentUser.mockResolvedValue({
+      id: 'user_1',
+      primaryEmailAddressId: 'email_primary',
+      emailAddresses: [
+        {
+          id: 'email_primary',
+          emailAddress: 'unverified@example.com',
+          verification: { status: 'unverified' },
+        },
+      ],
+      firstName: 'Ada',
+      lastName: 'Lovelace',
+      imageUrl: 'https://example.com/ada.png',
+      publicMetadata: { role: 'admin' },
+    });
+    await expect(getCurrentUser()).resolves.toMatchObject({
+      id: 'user_1',
+      email: undefined,
+    });
+
+    vi.doUnmock('@clerk/nextjs/server');
+  });
 });
 
 describe('role matrix on /organizer', () => {
