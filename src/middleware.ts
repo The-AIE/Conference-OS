@@ -58,8 +58,9 @@ export const PUBLIC_ROUTE_PATTERNS = [
   "/events/:eventSlug/register/transfer/(.*)",
   "/events/:eventSlug/confirmation",
   "/events/:eventSlug/sponsors(.*)",
-  // Version-matched help index and guides.
-  "/help(.*)",
+  // Version-matched help index and one registry-bound guide segment.
+  "/help",
+  "/help/:guide",
 ];
 
 // Check if Clerk is properly configured (not placeholder keys)

@@ -4,7 +4,7 @@ Each ConferenceOS event has public pages under `/events/<event-slug>`. The organ
 
 ## Find event information
 
-The event home page links to the public schedule, speakers, sponsors, policies, scholarships, and registration surfaces that the organizer has enabled. A draft schedule is intentionally hidden and displays a coming-soon message.
+Available public paths include `/events/<event-slug>/schedule`, `/events/<event-slug>/speakers`, `/events/<event-slug>/sponsors`, `/events/<event-slug>/policies`, `/events/<event-slug>/scholarships`, and `/events/<event-slug>/register`. The event page or header may expose only the surfaces that the organizer has enabled. A draft schedule is intentionally hidden and displays a coming-soon message.
 
 ## Register
 
@@ -25,4 +25,4 @@ Follow the organizer's instructions for event-day check-in. Staff may scan a reg
 
 ## Get help
 
-Refund, transfer, accessibility, venue, and event-policy decisions belong to the organizer. Use the contact information on the event site or in your confirmation message; ConferenceOS does not impose one policy for every event.
+Refund, transfer, accessibility, venue, and event-policy decisions belong to the organizer. If the organizer provides contact information on the event site or in a confirmation message, use that channel; ConferenceOS does not impose one policy for every event.

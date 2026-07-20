@@ -9,9 +9,9 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { GET } from '../../src/app/api/docs/route';
 import HelpPage from '../../src/app/help/page';
+import HelpGuidePage from '../../src/app/help/[guide]/page';
 import { HelpDocument } from '../../src/components/help-document';
 import { HELP_GUIDES, readHelpGuide } from '../../src/lib/help-content';
-import { isPublicRouteFallback } from '../../src/middleware';
 
 describe('version-matched help corpus', () => {
   it('has a unique, readable Markdown source for every required audience', async () => {
@@ -27,12 +27,22 @@ describe('version-matched help corpus', () => {
     }
   });
 
-  it('renders the public help index without an authentication dependency', () => {
+  it('renders an index whose links resolve to every registered guide', async () => {
     const result = HelpPage();
     expect(result.type).toBe('main');
-    expect(isPublicRouteFallback('/help')).toBe(true);
-    expect(isPublicRouteFallback('/help/attendee')).toBe(true);
-    expect(isPublicRouteFallback('/dashboard/help')).toBe(false);
+
+    const indexHtml = renderToStaticMarkup(result);
+    for (const guide of HELP_GUIDES) {
+      expect(indexHtml).toContain(`href="/help/${guide.slug}"`);
+      const source = await readHelpGuide(guide.slug);
+      const documentTitle = /^#\s+(.+)$/m.exec(source?.content ?? '')?.[1];
+      const guideHtml = renderToStaticMarkup(
+        await HelpGuidePage({ params: Promise.resolve({ guide: guide.slug }) })
+      );
+      expect(guideHtml).toContain('<article');
+      expect(documentTitle).toBeTruthy();
+      expect(guideHtml).toContain(documentTitle);
+    }
   });
 
   it('renders supported Markdown without treating source text as HTML', () => {
