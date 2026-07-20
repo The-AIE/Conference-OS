@@ -28,19 +28,37 @@ const navItems = (eventSlug: string) => [
 
 export default function PublicLayout({ children }: PublicLayoutProps) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [brand, setBrand] = useState<{ name: string; logoUrl: string | null } | null>(null);
+  const [brand, setBrand] = useState<{
+    eventSlug: string;
+    name: string;
+    logoUrl: string | null;
+  } | null>(null);
   const params = useParams();
   const eventSlug = (params?.eventSlug as string) || '';
 
   useEffect(() => {
     if (!eventSlug) return;
-    fetch(`/api/public/brand?slug=${encodeURIComponent(eventSlug)}`)
+
+    const controller = new AbortController();
+    let ignore = false;
+
+    fetch(`/api/public/brand?slug=${encodeURIComponent(eventSlug)}`, {
+      signal: controller.signal,
+    })
       .then((r) => (r.ok ? r.json() : null))
-      .then((d) => d && setBrand(d))
+      .then((d) => {
+        if (!ignore && d) setBrand({ ...d, eventSlug });
+      })
       .catch(() => {});
+
+    return () => {
+      ignore = true;
+      controller.abort();
+    };
   }, [eventSlug]);
 
-  const items = navItems(eventSlug);
+  const currentBrand = brand?.eventSlug === eventSlug ? brand : null;
+  const items = eventSlug ? navItems(eventSlug) : [];
 
   return (
     <div className="ata-theme flex min-h-screen flex-col bg-white">
@@ -50,15 +68,15 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
           <div className="flex h-16 items-center justify-between">
             {/* Logo/Title */}
             <Link
-              href={`/events/${eventSlug}`}
+              href={eventSlug ? `/events/${eventSlug}` : '/events'}
               className="flex min-h-11 items-center gap-2"
-              aria-label={brand?.name || 'Conference'}
+              aria-label={currentBrand?.name || 'Conference'}
             >
-              {brand?.logoUrl ? (
+              {currentBrand?.logoUrl ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
-                  src={brand.logoUrl}
-                  alt={brand.name}
+                  src={currentBrand.logoUrl}
+                  alt={currentBrand.name}
                   className="h-8 w-auto"
                 />
               ) : (
@@ -67,52 +85,56 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
                     <Rocket className="h-4 w-4 text-white" />
                   </div>
                   <span className="hidden sm:inline text-lg font-bold tracking-tight text-white">
-                    {brand?.name || 'Conference'}
+                    {currentBrand?.name || 'Conference'}
                   </span>
                 </>
               )}
             </Link>
 
             {/* Desktop Navigation */}
-            <nav aria-label="Event navigation" className="hidden md:flex items-center gap-1">
-              {items.map((item) => (
+            {eventSlug && (
+              <nav aria-label="Event navigation" className="hidden md:flex items-center gap-1">
+                {items.map((item) => (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    className="rounded-md px-3 py-2 text-sm font-medium text-gray-300 transition-colors hover:bg-white/10 hover:text-white"
+                  >
+                    {item.label}
+                  </Link>
+                ))}
                 <Link
-                  key={item.href}
-                  href={item.href}
-                  className="rounded-md px-3 py-2 text-sm font-medium text-gray-300 transition-colors hover:bg-white/10 hover:text-white"
+                  href={`/events/${eventSlug}/register`}
+                  className="ml-2 rounded-full bg-[#0055FF] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#0044CC]"
                 >
-                  {item.label}
+                  Register
                 </Link>
-              ))}
-              <Link
-                href={`/events/${eventSlug}/register`}
-                className="ml-2 rounded-full bg-[#0055FF] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#0044CC]"
-              >
-                Register
-              </Link>
-            </nav>
+              </nav>
+            )}
 
             {/* Right side actions */}
             <div className="flex items-center gap-4">
               <ConditionalUserButton />
-              <button
-                onClick={() => setSidebarOpen(!sidebarOpen)}
-                className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md text-gray-300 hover:bg-white/10 hover:text-white md:hidden"
-                aria-label="Toggle navigation menu"
-                aria-expanded={sidebarOpen}
-                aria-controls="event-mobile-navigation"
-              >
-                {sidebarOpen ? (
-                  <X className="h-6 w-6" />
-                ) : (
-                  <Menu className="h-6 w-6" />
-                )}
-              </button>
+              {eventSlug && (
+                <button
+                  onClick={() => setSidebarOpen(!sidebarOpen)}
+                  className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md text-gray-300 hover:bg-white/10 hover:text-white md:hidden"
+                  aria-label="Toggle navigation menu"
+                  aria-expanded={sidebarOpen}
+                  aria-controls="event-mobile-navigation"
+                >
+                  {sidebarOpen ? (
+                    <X className="h-6 w-6" />
+                  ) : (
+                    <Menu className="h-6 w-6" />
+                  )}
+                </button>
+              )}
             </div>
           </div>
 
           {/* Mobile Navigation */}
-          {sidebarOpen && (
+          {eventSlug && sidebarOpen && (
             <nav
               id="event-mobile-navigation"
               aria-label="Event navigation mobile"
@@ -145,14 +167,8 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
           <div className="flex flex-col items-center gap-3 text-center text-sm text-gray-400">
             {eventSlug && (
               <div className="flex flex-wrap justify-center gap-x-6 gap-y-2">
-                <Link href={`/events/${eventSlug}/policies/terms-of-service`} className="hover:text-white">
-                  Terms of Service
-                </Link>
-                <Link href={`/events/${eventSlug}/policies/privacy-policy`} className="hover:text-white">
-                  Privacy Policy
-                </Link>
                 <Link href={`/events/${eventSlug}/policies`} className="hover:text-white">
-                  All Policies
+                  Event Policies
                 </Link>
               </div>
             )}

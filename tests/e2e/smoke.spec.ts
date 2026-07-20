@@ -71,6 +71,33 @@ test('old /admin links redirect through /organizer and still fail closed', async
   ).toBeVisible();
 });
 
+test('legacy event ticket links redirect permanently to registration', async ({
+  request,
+}) => {
+  const response = await request.get('/events/all-things-ai-2027/tickets', {
+    maxRedirects: 0,
+  });
+  expect(response.status()).toBe(308);
+  expect(
+    new URL(response.headers().location, 'http://conference-os.local').pathname
+  ).toBe('/events/all-things-ai-2027/register');
+});
+
+test('public branding is cleared when client navigation leaves an event', async ({ page }) => {
+  await page.goto('/events');
+
+  const headerBrand = page.locator('header').getByRole('link').first();
+  await expect(headerBrand).toHaveAttribute('aria-label', 'Conference');
+
+  await page.locator('a[href="/events/all-things-ai-2027"]').first().click();
+  await expect(page).toHaveURL(/\/events\/all-things-ai-2027$/);
+  await expect(headerBrand).not.toHaveAttribute('aria-label', 'Conference');
+
+  await page.goBack();
+  await expect(page).toHaveURL(/\/events$/);
+  await expect(headerBrand).toHaveAttribute('aria-label', 'Conference');
+});
+
 test('2026 archive renders sessions', async ({ page }) => {
   await page.goto('/events/all-things-ai-2026');
   await expect(

@@ -62,7 +62,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 
       if (event.ticketSaleOpen) {
         pages.push({
-          url: `${baseUrl}/events/${event.slug}/tickets`,
+          url: `${baseUrl}/events/${event.slug}/register`,
           lastModified: event.updatedAt,
           changeFrequency: "daily",
           priority: 0.8,
