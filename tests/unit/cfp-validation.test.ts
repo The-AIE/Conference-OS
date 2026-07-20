@@ -11,6 +11,8 @@ import {
   cfpEventIdSchema,
   cfpRequestIdSchema,
   cfpSubmissionSchema,
+  createCfpRequestId,
+  matchesCfpRequestId,
 } from '@/lib/cfp-validation';
 
 const validProposal = {
@@ -98,10 +100,19 @@ describe('shared CFP validation', () => {
     expect(cfpEventIdSchema.safeParse('x'.repeat(201)).success).toBe(false);
   });
 
-  it('accepts only UUID submission request identifiers', () => {
-    expect(cfpRequestIdSchema.parse('9b3f3d92-e4ca-4f03-8a9a-2f8b7f489f22')).toBe(
+  it('binds the full normalized payload to a nonce-backed request ID', async () => {
+    const parsed = cfpSubmissionSchema.parse(validProposal);
+    const requestId = await createCfpRequestId(
+      'event-1',
+      parsed,
       '9b3f3d92-e4ca-4f03-8a9a-2f8b7f489f22'
     );
+
+    expect(cfpRequestIdSchema.parse(requestId)).toBe(requestId);
+    await expect(matchesCfpRequestId(requestId, 'event-1', parsed)).resolves.toBe(true);
+    await expect(
+      matchesCfpRequestId(requestId, 'event-1', { ...parsed, firstName: 'Grace' })
+    ).resolves.toBe(false);
     expect(cfpRequestIdSchema.safeParse('reused-or-guessable').success).toBe(false);
   });
 
@@ -117,7 +128,8 @@ describe('shared CFP validation', () => {
 
     expect(form).toContain("cfpSubmissionSchema");
     expect(form).toContain("from '@/lib/cfp-validation'");
-    expect(form).toContain('useState(() => crypto.randomUUID())');
+    expect(form).toContain('const [requestNonce] = useState(() => crypto.randomUUID())');
+    expect(form).toContain('createCfpRequestId(');
     expect(form).toContain('submitCfpProposal(event.id, requestId, data)');
     expect(form).not.toContain('const cfpFormSchema =');
     expect(action).toContain("cfpSubmissionSchema");

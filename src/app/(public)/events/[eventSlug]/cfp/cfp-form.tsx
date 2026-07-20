@@ -11,6 +11,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { format } from 'date-fns';
 import { CheckCircle, ArrowRight } from 'lucide-react';
 import {
+  createCfpRequestId,
   cfpSubmissionSchema,
   type CfpSubmissionFormInput,
 } from '@/lib/cfp-validation';
@@ -31,7 +32,7 @@ export default function CfpForm({ event }: { event: CfpFormEvent }) {
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [submitSuccess, setSubmitSuccess] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
-  const [requestId] = useState(() => crypto.randomUUID());
+  const [requestNonce] = useState(() => crypto.randomUUID());
 
   const {
     register,
@@ -46,6 +47,11 @@ export default function CfpForm({ event }: { event: CfpFormEvent }) {
   const onSubmit = async (data: CfpSubmissionFormInput) => {
     setSubmitError(null);
     try {
+      const requestId = await createCfpRequestId(
+        event.id,
+        cfpSubmissionSchema.parse(data),
+        requestNonce
+      );
       const result = await submitCfpProposal(event.id, requestId, data);
 
       if (result.success) {

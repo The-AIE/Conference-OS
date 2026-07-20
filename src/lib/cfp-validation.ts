@@ -14,7 +14,13 @@ export const cfpEventIdSchema = z
   .min(1, 'Choose a valid event')
   .max(200, 'Choose a valid event');
 
-export const cfpRequestIdSchema = z.string().uuid('Invalid submission request');
+const CFP_REQUEST_ID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.[0-9a-f]{64}$/i;
+
+export const cfpRequestIdSchema = z
+  .string()
+  .max(101, 'Invalid submission request')
+  .regex(CFP_REQUEST_ID_PATTERN, 'Invalid submission request');
 
 const requiredText = (minimum: number, maximum: number, message: string) =>
   z.string().trim().min(minimum, message).max(maximum, message);
@@ -109,3 +115,35 @@ export const cfpSubmissionSchema = z
 
 export type CfpSubmissionData = z.infer<typeof cfpSubmissionSchema>;
 export type CfpSubmissionFormInput = z.input<typeof cfpSubmissionSchema>;
+
+async function cfpPayloadDigest(
+  eventId: string,
+  data: CfpSubmissionData
+): Promise<string> {
+  const payload = new TextEncoder().encode(JSON.stringify([eventId, data]));
+  const digest = await crypto.subtle.digest('SHA-256', payload);
+  return Array.from(new Uint8Array(digest), (byte) =>
+    byte.toString(16).padStart(2, '0')
+  ).join('');
+}
+
+export async function createCfpRequestId(
+  eventId: string,
+  data: CfpSubmissionData,
+  nonce = crypto.randomUUID()
+): Promise<string> {
+  const parsedNonce = z.string().uuid().parse(nonce);
+  return `${parsedNonce}.${await cfpPayloadDigest(eventId, data)}`;
+}
+
+export async function matchesCfpRequestId(
+  requestId: string,
+  eventId: string,
+  data: CfpSubmissionData
+): Promise<boolean> {
+  const parsed = cfpRequestIdSchema.safeParse(requestId);
+  if (!parsed.success) return false;
+  const separator = parsed.data.indexOf('.');
+  const nonce = parsed.data.slice(0, separator);
+  return parsed.data === (await createCfpRequestId(eventId, data, nonce));
+}

@@ -9,14 +9,17 @@ import { prisma } from '@/lib/db';
 import { sendEmail } from '@/lib/resend';
 import { getCurrentUser, requireAdmin, requireRole } from '@/lib/auth';
 import { resolveAvatarUrl } from '@/lib/person-avatar';
-import type { CfpStatus } from '@prisma/client';
+import type { CfpStatus, CommStatus } from '@prisma/client';
 import { notifySlackCfpSubmission } from '@/lib/integrations/slack-notifications';
 import {
   cfpEventIdSchema,
   cfpRequestIdSchema,
   cfpSubmissionSchema,
+  matchesCfpRequestId,
 } from '@/lib/cfp-validation';
 import { escapeHtml } from '@/lib/safe-html';
+
+const RETRYABLE_CONFIRMATION_STATUSES: CommStatus[] = ['PENDING', 'FAILED'];
 
 function hasPrismaCode(error: unknown, code: string): boolean {
   return (
@@ -51,8 +54,34 @@ export async function submitCfpProposal(
     }
 
     const input = parsedData.data;
+    if (
+      !(await matchesCfpRequestId(
+        parsedRequestId.data,
+        parsedEventId.data,
+        input
+      ))
+    ) {
+      return { success: false, error: 'Check the highlighted proposal fields and try again' };
+    }
 
-    // Verify event exists and CFP is open
+    // Recognize a committed replay before applying mutable CFP eligibility.
+    // The request ID digest covers the full normalized payload, so a changed
+    // proposal cannot reuse an existing submission identity.
+    let submission = await prisma.cfpSubmission.findUnique({
+      where: { id: parsedRequestId.data },
+      select: {
+        id: true,
+        eventId: true,
+        firstName: true,
+        lastName: true,
+        email: true,
+        talkTitle: true,
+        talkFormat: true,
+        talkLevel: true,
+      },
+    });
+
+    // Verify the event still exists for both new requests and replays.
     const event = await prisma.event.findUnique({
       where: { id: parsedEventId.data },
       select: {
@@ -71,103 +100,97 @@ export async function submitCfpProposal(
       };
     }
 
-    if (!event.cfpOpen) {
-      return {
-        success: false,
-        error: 'CFP is not currently open for this event',
-      };
+    if (submission && submission.eventId !== event.id) {
+      return { success: false, error: 'Check the highlighted proposal fields and try again' };
     }
 
-    if (event.cfpCloseDate && new Date() > event.cfpCloseDate) {
-      return {
-        success: false,
-        error: 'CFP submission deadline has passed',
-      };
-    }
-
-    const preferredTrack = input.trackPreference
-      ? event.tracks.find((track) => track.id === input.trackPreference)
-      : null;
-    if (input.trackPreference && !preferredTrack) {
-      return { success: false, error: 'Choose a track from this event' };
-    }
-
-    const currentUser = await getCurrentUser().catch(() => null);
-
-    // The browser keeps this UUID stable across double-clicks and retries. Using
-    // it as the primary key makes proposal creation atomic without a new schema
-    // field or a check-then-create race.
-    let submission;
-    try {
-      submission = await prisma.cfpSubmission.create({
-        data: {
-          id: parsedRequestId.data,
-          eventId: event.id,
-          clerkUserId: currentUser?.id || undefined,
-          firstName: input.firstName,
-          lastName: input.lastName,
-          email: input.email,
-          bio: input.bio,
-          photoUrl: resolveAvatarUrl(input.photoUrl, currentUser?.imageUrl),
-          organization: input.organization || null,
-          jobTitle: input.jobTitle || null,
-          linkedinUrl: input.linkedinUrl || null,
-          xHandle: input.xHandle || null,
-          youtubeUrl: input.youtubeUrl || null,
-          websiteUrl: input.websiteUrl || null,
-          talkTitle: input.talkTitle,
-          talkAbstract: input.talkAbstract,
-          talkFormat: input.talkFormat,
-          talkLevel: input.talkLevel,
-          trackPreference: preferredTrack?.name || null,
-          slidesUrl: input.slidesUrl || null,
-          videoUrl: input.videoUrl || null,
-          speakerNotes: input.speakerNotes || null,
-          travelNeeds: input.travelNeeds,
-          travelDetails: input.travelDetails || null,
-          avNeeds: input.avNeeds || null,
-          shirtSize: input.shirtSize || null,
-          status: 'SUBMITTED',
-        },
-      });
-    } catch (error) {
-      if (!hasPrismaCode(error, 'P2002')) throw error;
-
-      const existing = await prisma.cfpSubmission.findUnique({
-        where: { id: parsedRequestId.data },
-        select: {
-          id: true,
-          eventId: true,
-          email: true,
-          talkTitle: true,
-          talkAbstract: true,
-          talkFormat: true,
-          talkLevel: true,
-        },
-      });
-      if (
-        !existing ||
-        existing.eventId !== event.id ||
-        existing.email !== input.email ||
-        existing.talkTitle !== input.talkTitle ||
-        existing.talkAbstract !== input.talkAbstract ||
-        existing.talkFormat !== input.talkFormat ||
-        existing.talkLevel !== input.talkLevel
-      ) {
-        throw error;
+    if (!submission) {
+      if (!event.cfpOpen) {
+        return {
+          success: false,
+          error: 'CFP is not currently open for this event',
+        };
       }
-      submission = existing;
+
+      if (event.cfpCloseDate && new Date() > event.cfpCloseDate) {
+        return {
+          success: false,
+          error: 'CFP submission deadline has passed',
+        };
+      }
+
+      const preferredTrack = input.trackPreference
+        ? event.tracks.find((track) => track.id === input.trackPreference)
+        : null;
+      if (input.trackPreference && !preferredTrack) {
+        return { success: false, error: 'Choose a track from this event' };
+      }
+
+      const currentUser = await getCurrentUser().catch(() => null);
+
+      // The payload-bound request ID is also the primary key, so concurrent
+      // double-clicks resolve through the database's atomic uniqueness check.
+      try {
+        submission = await prisma.cfpSubmission.create({
+          data: {
+            id: parsedRequestId.data,
+            eventId: event.id,
+            clerkUserId: currentUser?.id || undefined,
+            firstName: input.firstName,
+            lastName: input.lastName,
+            email: input.email,
+            bio: input.bio,
+            photoUrl: resolveAvatarUrl(input.photoUrl, currentUser?.imageUrl),
+            organization: input.organization || null,
+            jobTitle: input.jobTitle || null,
+            linkedinUrl: input.linkedinUrl || null,
+            xHandle: input.xHandle || null,
+            youtubeUrl: input.youtubeUrl || null,
+            websiteUrl: input.websiteUrl || null,
+            talkTitle: input.talkTitle,
+            talkAbstract: input.talkAbstract,
+            talkFormat: input.talkFormat,
+            talkLevel: input.talkLevel,
+            trackPreference: preferredTrack?.name || null,
+            slidesUrl: input.slidesUrl || null,
+            videoUrl: input.videoUrl || null,
+            speakerNotes: input.speakerNotes || null,
+            travelNeeds: input.travelNeeds,
+            travelDetails: input.travelDetails || null,
+            avNeeds: input.avNeeds || null,
+            shirtSize: input.shirtSize || null,
+            status: 'SUBMITTED',
+          },
+        });
+      } catch (error) {
+        if (!hasPrismaCode(error, 'P2002')) throw error;
+
+        submission = await prisma.cfpSubmission.findUnique({
+          where: { id: parsedRequestId.data },
+          select: {
+            id: true,
+            eventId: true,
+            firstName: true,
+            lastName: true,
+            email: true,
+            talkTitle: true,
+            talkFormat: true,
+            talkLevel: true,
+          },
+        });
+        if (!submission || submission.eventId !== event.id) throw error;
+      }
     }
 
     // Send confirmation email to speaker
     const headerEventName = toEmailHeaderText(event.name);
     const emailSubject = `CFP Submission Received - ${headerEventName}`;
     const emailValues = {
-      firstName: escapeHtml(input.firstName),
+      firstName: escapeHtml(submission.firstName),
       eventName: escapeHtml(event.name),
-      talkTitle: escapeHtml(input.talkTitle),
-      talkFormat: escapeHtml(input.talkFormat),
-      talkLevel: escapeHtml(input.talkLevel),
+      talkTitle: escapeHtml(submission.talkTitle),
+      talkFormat: escapeHtml(submission.talkFormat),
+      talkLevel: escapeHtml(submission.talkLevel),
     };
     const emailHtml = `
         <h2>Thank you for your submission!</h2>
@@ -180,7 +203,7 @@ export async function submitCfpProposal(
         <p>Best regards,<br/>The ${emailValues.eventName} Team</p>
       `;
     const confirmationCommId = `cfp-received-${submission.id}`;
-    let confirmationStatus: string | null = null;
+    let confirmationStatus: CommStatus | null = null;
 
     try {
       const comm = await prisma.speakerComm.create({
@@ -188,11 +211,11 @@ export async function submitCfpProposal(
           id: confirmationCommId,
           eventId: event.id,
           cfpSubmissionId: submission.id,
-          recipientEmail: input.email,
-          recipientName: `${input.firstName} ${input.lastName}`,
+          recipientEmail: submission.email,
+          recipientName: `${submission.firstName} ${submission.lastName}`,
           commType: 'CFP_RECEIVED',
           subject: emailSubject,
-          body: `Confirmation email pending for ${input.email}`,
+          body: `Confirmation email pending for ${submission.email}`,
           status: 'PENDING',
         },
       });
@@ -211,7 +234,6 @@ export async function submitCfpProposal(
           ) {
             confirmationStatus = comm.status;
           } else {
-            confirmationStatus = 'SENT';
             console.error('CFP confirmation delivery key collision');
           }
         } catch (lookupError) {
@@ -222,11 +244,14 @@ export async function submitCfpProposal(
       }
     }
 
-    if (confirmationStatus !== 'SENT') {
+    if (
+      confirmationStatus &&
+      RETRYABLE_CONFIRMATION_STATUSES.includes(confirmationStatus)
+    ) {
       let delivery: Awaited<ReturnType<typeof sendEmail>>;
       try {
         delivery = await sendEmail({
-          to: input.email,
+          to: submission.email,
           subject: emailSubject,
           html: emailHtml,
           idempotencyKey: `cfp-confirmation-${submission.id}`,
@@ -238,17 +263,19 @@ export async function submitCfpProposal(
 
       try {
         await prisma.speakerComm.updateMany({
-          where: { id: confirmationCommId, status: { not: 'SENT' } },
+          where: delivery.success
+            ? { id: confirmationCommId, status: { in: RETRYABLE_CONFIRMATION_STATUSES } }
+            : { id: confirmationCommId, status: confirmationStatus },
           data: delivery.success
             ? {
                 status: 'SENT',
                 sentAt: new Date(),
-                body: `Confirmation email sent to ${input.email}`,
+                body: `Confirmation email sent to ${submission.email}`,
               }
             : {
                 status: 'FAILED',
                 sentAt: null,
-                body: `Confirmation email delivery failed for ${input.email}`,
+                body: `Confirmation email delivery failed for ${submission.email}`,
               },
         });
       } catch (error) {

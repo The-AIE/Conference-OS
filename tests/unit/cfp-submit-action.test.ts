@@ -5,6 +5,7 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { cfpSubmissionSchema, createCfpRequestId } from '@/lib/cfp-validation';
 
 const mocks = vi.hoisted(() => ({
   getCurrentUser: vi.fn(),
@@ -60,11 +61,31 @@ const validProposal = {
   trackPreference: 'track-ai',
   travelNeeds: false,
 };
-const REQUEST_ID = '9b3f3d92-e4ca-4f03-8a9a-2f8b7f489f22';
+const REQUEST_NONCE = '9b3f3d92-e4ca-4f03-8a9a-2f8b7f489f22';
+let requestId: string;
+
+function storedSubmission(overrides: Record<string, unknown> = {}) {
+  return {
+    id: requestId,
+    eventId: 'event-1',
+    firstName: validProposal.firstName,
+    lastName: validProposal.lastName,
+    email: validProposal.email,
+    talkTitle: validProposal.talkTitle,
+    talkFormat: validProposal.talkFormat,
+    talkLevel: validProposal.talkLevel,
+    ...overrides,
+  };
+}
 
 describe('submitCfpProposal input boundary', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.clearAllMocks();
+    requestId = await createCfpRequestId(
+      'event-1',
+      cfpSubmissionSchema.parse(validProposal),
+      REQUEST_NONCE
+    );
     mocks.getCurrentUser.mockResolvedValue(null);
     mocks.eventFindUnique.mockResolvedValue({
       id: 'event-1',
@@ -91,7 +112,7 @@ describe('submitCfpProposal input boundary', () => {
     ['unsafe URL', { ...validProposal, websiteUrl: 'javascript:alert(1)' }],
     ['invalid enum', { ...validProposal, talkFormat: 'WEBINAR' }],
   ])('rejects %s before any database or provider call', async (_name, proposal) => {
-    await expect(submitCfpProposal('event-1', REQUEST_ID, proposal)).resolves.toEqual({
+    await expect(submitCfpProposal('event-1', requestId, proposal)).resolves.toEqual({
       success: false,
       error: 'Check the highlighted proposal fields and try again',
     });
@@ -105,7 +126,7 @@ describe('submitCfpProposal input boundary', () => {
   });
 
   it('rejects an invalid event identifier before any database or provider call', async () => {
-    await expect(submitCfpProposal('', REQUEST_ID, validProposal)).resolves.toEqual({
+    await expect(submitCfpProposal('', requestId, validProposal)).resolves.toEqual({
       success: false,
       error: 'Check the highlighted proposal fields and try again',
     });
@@ -128,12 +149,14 @@ describe('submitCfpProposal input boundary', () => {
   });
 
   it('rejects a track from another event before writes or provider calls', async () => {
+    const proposal = { ...validProposal, trackPreference: 'track-foreign' };
+    const foreignRequestId = await createCfpRequestId(
+      'event-1',
+      cfpSubmissionSchema.parse(proposal),
+      REQUEST_NONCE
+    );
     await expect(
-      submitCfpProposal(
-        'event-1',
-        REQUEST_ID,
-        { ...validProposal, trackPreference: 'track-foreign' }
-      )
+      submitCfpProposal('event-1', foreignRequestId, proposal)
     ).resolves.toEqual({ success: false, error: 'Choose a track from this event' });
 
     expect(mocks.eventFindUnique).toHaveBeenCalledWith(
@@ -173,7 +196,7 @@ describe('submitCfpProposal input boundary', () => {
   ])('rejects a %s before identity, writes, or notifications', async (_name, event, error) => {
     mocks.eventFindUnique.mockResolvedValue(event);
 
-    await expect(submitCfpProposal('event-1', REQUEST_ID, validProposal)).resolves.toEqual({
+    await expect(submitCfpProposal('event-1', requestId, validProposal)).resolves.toEqual({
       success: false,
       error,
     });
@@ -199,20 +222,25 @@ describe('submitCfpProposal input boundary', () => {
       talkTitle: 'A <script>alert("x")</script> talk',
       websiteUrl: ' https://example.com ',
     };
+    requestId = await createCfpRequestId(
+      'event-1',
+      cfpSubmissionSchema.parse(proposal),
+      REQUEST_NONCE
+    );
 
-    const result = await submitCfpProposal(' event-1 ', REQUEST_ID, proposal);
+    const result = await submitCfpProposal(' event-1 ', requestId, proposal);
 
     expect(result).toEqual({
       success: true,
       data: {
-        submissionId: REQUEST_ID,
+        submissionId: requestId,
         message: 'Your CFP submission has been received successfully',
       },
     });
     expect(mocks.cfpSubmissionCreate).toHaveBeenCalledWith({
       data: expect.objectContaining({
         eventId: 'event-1',
-        id: REQUEST_ID,
+        id: requestId,
         firstName: '<Ada & "Grace">',
         websiteUrl: 'https://example.com/',
         trackPreference: 'AI & Society',
@@ -221,81 +249,99 @@ describe('submitCfpProposal input boundary', () => {
 
     const email = mocks.sendEmail.mock.calls[0][0];
     expect(email.to).toBe('ada@example.com');
-    expect(email.idempotencyKey).toBe(`cfp-confirmation-${REQUEST_ID}`);
+    expect(email.idempotencyKey).toBe(`cfp-confirmation-${requestId}`);
     expect(email.html).toContain('&lt;Ada &amp; &quot;Grace&quot;&gt;');
     expect(email.html).toContain('A &lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; talk');
     expect(email.html).toContain('&lt;Cosmic &amp; Co&gt;');
     expect(email.html).not.toContain('<script>');
     expect(mocks.speakerCommCreate).toHaveBeenCalledOnce();
     expect(mocks.speakerCommUpdateMany).toHaveBeenCalledWith({
-      where: { id: `cfp-received-${REQUEST_ID}`, status: { not: 'SENT' } },
+      where: {
+        id: `cfp-received-${requestId}`,
+        status: { in: ['PENDING', 'FAILED'] },
+      },
       data: expect.objectContaining({ status: 'SENT', sentAt: expect.any(Date) }),
     });
     expect(mocks.notifySlackCfpSubmission).toHaveBeenCalledWith({
       eventId: 'event-1',
       eventName: '<Cosmic & Co>',
-      submissionId: REQUEST_ID,
+      submissionId: requestId,
       talkTitle: 'A <script>alert("x")</script> talk',
       talkFormat: 'SESSION',
     });
   });
 
-  it('reuses the stable submission and delivery claims on an exact replay', async () => {
+  it('replays a committed submission after the CFP closes and its track is removed', async () => {
     const duplicate = Object.assign(new Error('duplicate'), { code: 'P2002' });
-    mocks.cfpSubmissionCreate.mockRejectedValue(duplicate);
-    mocks.cfpSubmissionFindUnique.mockResolvedValue({
-      id: REQUEST_ID,
-      eventId: 'event-1',
-      email: validProposal.email,
-      talkTitle: validProposal.talkTitle,
-      talkAbstract: validProposal.talkAbstract,
-      talkFormat: validProposal.talkFormat,
-      talkLevel: validProposal.talkLevel,
+    mocks.cfpSubmissionFindUnique.mockResolvedValue(storedSubmission());
+    mocks.eventFindUnique.mockResolvedValue({
+      id: 'event-1',
+      name: 'Cosmic 2027',
+      cfpOpen: false,
+      cfpCloseDate: new Date('2020-01-01T00:00:00.000Z'),
+      tracks: [],
     });
     mocks.speakerCommCreate.mockRejectedValue(duplicate);
     mocks.speakerCommFindUnique.mockResolvedValue({
       eventId: 'event-1',
-      cfpSubmissionId: REQUEST_ID,
+      cfpSubmissionId: requestId,
       status: 'SENT',
     });
 
     await expect(
-      submitCfpProposal('event-1', REQUEST_ID, validProposal)
+      submitCfpProposal('event-1', requestId, validProposal)
     ).resolves.toEqual({
       success: true,
       data: {
-        submissionId: REQUEST_ID,
+        submissionId: requestId,
         message: 'Your CFP submission has been received successfully',
       },
     });
 
     expect(mocks.sendEmail).not.toHaveBeenCalled();
     expect(mocks.speakerCommUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.getCurrentUser).not.toHaveBeenCalled();
+    expect(mocks.cfpSubmissionCreate).not.toHaveBeenCalled();
     expect(mocks.notifySlackCfpSubmission).toHaveBeenCalledWith(
-      expect.objectContaining({ submissionId: REQUEST_ID })
+      expect.objectContaining({ submissionId: requestId })
     );
   });
 
-  it('rejects a duplicate request ID with a different proposal fingerprint', async () => {
+  it('resolves a concurrent create race to the same payload-bound submission', async () => {
+    mocks.cfpSubmissionFindUnique
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(storedSubmission());
     mocks.cfpSubmissionCreate.mockRejectedValue(
       Object.assign(new Error('duplicate'), { code: 'P2002' })
     );
-    mocks.cfpSubmissionFindUnique.mockResolvedValue({
-      id: REQUEST_ID,
-      eventId: 'event-1',
-      email: 'other@example.com',
-      talkTitle: validProposal.talkTitle,
-      talkAbstract: validProposal.talkAbstract,
-      talkFormat: validProposal.talkFormat,
-      talkLevel: validProposal.talkLevel,
-    });
+    mocks.speakerCommCreate.mockResolvedValue({ status: 'PENDING' });
 
     await expect(
-      submitCfpProposal('event-1', REQUEST_ID, validProposal)
+      submitCfpProposal('event-1', requestId, validProposal)
+    ).resolves.toEqual({
+      success: true,
+      data: {
+        submissionId: requestId,
+        message: 'Your CFP submission has been received successfully',
+      },
+    });
+    expect(mocks.sendEmail).toHaveBeenCalledWith(
+      expect.objectContaining({ idempotencyKey: `cfp-confirmation-${requestId}` })
+    );
+  });
+
+  it('rejects a changed payload that reuses a prior request ID', async () => {
+    const changedProposal = { ...validProposal, firstName: 'Grace' };
+
+    await expect(
+      submitCfpProposal('event-1', requestId, changedProposal)
     ).resolves.toEqual({
       success: false,
-      error: 'An error occurred while submitting your proposal. Please try again.',
+      error: 'Check the highlighted proposal fields and try again',
     });
+    expect(mocks.cfpSubmissionFindUnique).not.toHaveBeenCalled();
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
+    expect(mocks.cfpSubmissionCreate).not.toHaveBeenCalled();
     expect(mocks.speakerCommCreate).not.toHaveBeenCalled();
     expect(mocks.sendEmail).not.toHaveBeenCalled();
     expect(mocks.notifySlackCfpSubmission).not.toHaveBeenCalled();
@@ -305,21 +351,61 @@ describe('submitCfpProposal input boundary', () => {
     mocks.sendEmail.mockResolvedValue({ success: false, error: 'provider failed' });
 
     await expect(
-      submitCfpProposal('event-1', REQUEST_ID, validProposal)
+      submitCfpProposal('event-1', requestId, validProposal)
     ).resolves.toEqual({
       success: true,
       data: {
-        submissionId: REQUEST_ID,
+        submissionId: requestId,
         message: 'Your CFP submission has been received successfully',
       },
     });
     expect(mocks.speakerCommUpdateMany).toHaveBeenCalledWith({
-      where: { id: `cfp-received-${REQUEST_ID}`, status: { not: 'SENT' } },
+      where: { id: `cfp-received-${requestId}`, status: 'PENDING' },
       data: {
         status: 'FAILED',
         sentAt: null,
         body: 'Confirmation email delivery failed for ada@example.com',
       },
+    });
+  });
+
+  it.each(['DELIVERED', 'OPENED', 'CLICKED', 'BOUNCED', 'SCHEDULED'])(
+    'does not resend or downgrade a %s confirmation',
+    async (status) => {
+      const duplicate = Object.assign(new Error('duplicate'), { code: 'P2002' });
+      mocks.cfpSubmissionFindUnique.mockResolvedValue(storedSubmission());
+      mocks.speakerCommCreate.mockRejectedValue(duplicate);
+      mocks.speakerCommFindUnique.mockResolvedValue({
+        eventId: 'event-1',
+        cfpSubmissionId: requestId,
+        status,
+      });
+
+      await expect(
+        submitCfpProposal('event-1', requestId, validProposal)
+      ).resolves.toEqual({
+        success: true,
+        data: {
+          submissionId: requestId,
+          message: 'Your CFP submission has been received successfully',
+        },
+      });
+      expect(mocks.sendEmail).not.toHaveBeenCalled();
+      expect(mocks.speakerCommUpdateMany).not.toHaveBeenCalled();
+    }
+  );
+
+  it('does not downgrade a confirmation that advances during provider delivery', async () => {
+    mocks.speakerCommUpdateMany.mockResolvedValue({ count: 0 });
+
+    await submitCfpProposal('event-1', requestId, validProposal);
+
+    expect(mocks.speakerCommUpdateMany).toHaveBeenCalledWith({
+      where: {
+        id: `cfp-received-${requestId}`,
+        status: { in: ['PENDING', 'FAILED'] },
+      },
+      data: expect.objectContaining({ status: 'SENT' }),
     });
   });
 
@@ -332,7 +418,7 @@ describe('submitCfpProposal input boundary', () => {
       tracks: [{ id: 'track-ai', name: 'AI & Society' }],
     });
 
-    await submitCfpProposal('event-1', REQUEST_ID, validProposal);
+    await submitCfpProposal('event-1', requestId, validProposal);
 
     const subject = mocks.sendEmail.mock.calls[0][0].subject;
     const loggedSubject = mocks.speakerCommCreate.mock.calls[0][0].data.subject;
