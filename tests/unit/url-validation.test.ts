@@ -85,6 +85,20 @@ describe('shared HTTP(S) URL validation', () => {
       HttpUrlValidationError
     );
 
+    const paddedHttp = `${' '.repeat(DEFAULT_HTTP_URL_MAX_LENGTH)}https://example.com`;
+    const paddedRtmp = `rtmp://stream.example/live${' '.repeat(
+      DEFAULT_HTTP_URL_MAX_LENGTH
+    )}`;
+    expect(() => normalizeOptionalHttpUrl(paddedHttp)).toThrow(
+      /characters or fewer/
+    );
+    expect(() => normalizeOptionalRtmpUrl(paddedRtmp)).toThrow(
+      /characters or fewer/
+    );
+    expect(httpUrlSchema().safeParse(paddedHttp).success).toBe(false);
+    expect(optionalHttpUrlSchema().safeParse(paddedHttp).success).toBe(false);
+    expect(httpUrlOrEmptySchema().safeParse(paddedHttp).success).toBe(false);
+
     const canonicallyExpanded = `https://example.com/${'é'.repeat(400)}`;
     expect(canonicallyExpanded.length).toBeLessThan(DEFAULT_HTTP_URL_MAX_LENGTH);
     expect(() => normalizeOptionalHttpUrl(canonicallyExpanded)).toThrow(

@@ -71,14 +71,14 @@ export function normalizeOptionalHttpUrl(
   if (typeof value !== 'string') {
     throw new HttpUrlValidationError(`${label} must be a web address.`);
   }
-
-  const trimmed = value.trim();
-  if (!trimmed) return null;
-  if (trimmed.length > maxLength) {
+  if (value.length > maxLength) {
     throw new HttpUrlValidationError(
       `${label} must be ${maxLength.toLocaleString()} characters or fewer.`
     );
   }
+
+  const trimmed = value.trim();
+  if (!trimmed) return null;
   if (/[\s\u0000-\u001f\u007f-\u009f]/u.test(trimmed)) {
     throw new HttpUrlValidationError(
       `${label} cannot contain whitespace or control characters.`
@@ -131,14 +131,14 @@ export function normalizeOptionalRtmpUrl(
   if (typeof value !== 'string') {
     throw new HttpUrlValidationError(`${label} must be a streaming address.`);
   }
-
-  const trimmed = value.trim();
-  if (!trimmed) return null;
-  if (trimmed.length > maxLength) {
+  if (value.length > maxLength) {
     throw new HttpUrlValidationError(
       `${label} must be ${maxLength.toLocaleString()} characters or fewer.`
     );
   }
+
+  const trimmed = value.trim();
+  if (!trimmed) return null;
   if (/[\s\u0000-\u001f\u007f-\u009f]/u.test(trimmed)) {
     throw new HttpUrlValidationError(
       `${label} cannot contain whitespace or control characters.`
