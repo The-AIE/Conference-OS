@@ -14,6 +14,19 @@
 | **Event Lifecycle** | Full lifecycle management: Draft → Coming Soon → Published → Completed → Cancelled |
 | **Responsive Design** | Mobile-first, fully responsive on all screen sizes (375px–1440px+) |
 | **Dark Mode Ready** | Supports light/dark color schemes via Tailwind CSS |
+| **Contextual Help** | Route-aware, accessible help panels reuse the version-matched guides in `docs/user/` across organizer, attendee, speaker, and sponsor features |
+
+---
+
+## Contextual Help Coverage
+
+- [x] Organizer event setup, venue, and event-list pages
+- [x] Event settings, readiness, program/CFP, registration/event-day, messaging/integration, sponsorship, and reporting feature groups
+- [x] Public event information, policies, registration, scholarships, schedule/session, speaker/CFP, and sponsor feature groups
+- [x] Attendee profile/event discovery plus operational speaker and sponsor portals
+- [x] Always-visible field hints for CFP scoring, ticket sale windows, and broadcast audiences
+- [x] Stable guide anchors, keyboard focus containment, Escape dismissal, focus restoration, loading/error announcements, and full-guide links
+- [x] Auth, setup, marketing, help-library, and under-construction role-stub routes intentionally omit the trigger because they have no operational feature context
 
 ---
 

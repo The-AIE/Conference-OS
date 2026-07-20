@@ -105,6 +105,27 @@ test('2026 archive renders sessions', async ({ page }) => {
   ).toBeVisible();
 });
 
+test('public contextual help opens the matching guide section accessibly', async ({ page }) => {
+  await page.goto('/events/all-things-ai-2027/schedule');
+
+  const trigger = page.getByRole('button', { name: 'Open schedule and session help' });
+  await expect(trigger).toBeVisible();
+  await trigger.click();
+
+  const dialog = page.getByRole('dialog', { name: 'Schedule and session help' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole('heading', { name: 'Use the schedule' })).toBeVisible();
+  await expect(dialog.getByRole('link', { name: 'Open the full guide' })).toHaveAttribute(
+    'href',
+    '/help/attendee#use-the-schedule'
+  );
+  await expectNoCriticalA11yViolations(page);
+
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(trigger).toBeFocused();
+});
+
 test('schedule binds session detail on desktop and routes mobile with breadcrumbs', async ({
   page,
 }) => {

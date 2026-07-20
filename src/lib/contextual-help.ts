@@ -1,0 +1,243 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+export type ContextualHelpGuide =
+  | 'organizer'
+  | 'attendee'
+  | 'speaker'
+  | 'sponsor'
+  | 'self-hosting'
+  | 'using-agents';
+
+export interface ContextualHelpEntry {
+  feature: string;
+  title: string;
+  guide: ContextualHelpGuide;
+  section: string;
+}
+
+interface ContextualHelpRoute {
+  entry: ContextualHelpEntry;
+  matches: (pathname: string) => boolean;
+}
+
+function route(pattern: RegExp, entry: ContextualHelpEntry): ContextualHelpRoute {
+  return {
+    entry,
+    matches: (pathname) => pattern.test(pathname),
+  };
+}
+
+/**
+ * Keep the most-specific routes first. The registry intentionally covers the
+ * shared feature families rather than individual event slugs or record IDs.
+ */
+const CONTEXTUAL_HELP_ROUTES: readonly ContextualHelpRoute[] = [
+  route(/^\/organizer\/(?:events(?:\/new)?|venues)$/, {
+    feature: 'organizer-setup',
+    title: 'Event setup help',
+    guide: 'organizer',
+    section: 'start-an-event',
+  }),
+  route(/^\/organizer\/events\/[^/]+\/settings(?:\/|$)/, {
+    feature: 'event-settings',
+    title: 'Event settings help',
+    guide: 'organizer',
+    section: 'before-publishing',
+  }),
+  route(/^\/organizer\/events\/[^/]+\/(?:schedule|cfp|reviews)(?:\/|$)/, {
+    feature: 'event-program',
+    title: 'Program and CFP help',
+    guide: 'organizer',
+    section: 'build-and-publish-the-program',
+  }),
+  route(
+    /^\/organizer\/events\/[^/]+\/(?:tickets|registrations|discount-codes|checkin|reports|scholarships)(?:\/|$)/,
+    {
+      feature: 'event-operations',
+      title: 'Registration and event-day help',
+      guide: 'organizer',
+      section: 'registration-and-event-day',
+    }
+  ),
+  route(
+    /^\/organizer\/events\/[^/]+\/(?:messaging|esp|virtual)(?:\/|$)/,
+    {
+      feature: 'event-integrations',
+      title: 'Messaging and integrations help',
+      guide: 'organizer',
+      section: 'messaging-and-integrations',
+    }
+  ),
+  route(/^\/organizer\/events\/[^/]+\/sponsorship(?:\/|$)/, {
+    feature: 'event-sponsorship',
+    title: 'Sponsorship help',
+    guide: 'organizer',
+    section: 'sponsorship',
+  }),
+  route(/^\/organizer\/events\/[^/]+\/(?:analytics|traffic)(?:\/|$)/, {
+    feature: 'event-readiness',
+    title: 'Event readiness help',
+    guide: 'organizer',
+    section: 'before-publishing',
+  }),
+  route(/^\/organizer\/events\/[^/]+$/, {
+    feature: 'event-workspace',
+    title: 'Event workspace help',
+    guide: 'organizer',
+    section: 'before-publishing',
+  }),
+  route(/^\/organizer\/api-docs(?:\/|$)/, {
+    feature: 'organizer-api',
+    title: 'Agent and API help',
+    guide: 'using-agents',
+    section: 'scope-give-the-agent-the-least-it-needs',
+  }),
+  route(/^\/organizer(?:\/|$)/, {
+    feature: 'organizer',
+    title: 'Organizer help',
+    guide: 'organizer',
+    section: 'start-an-event',
+  }),
+  route(/^\/events\/[^/]+\/cfp(?:\/|$)/, {
+    feature: 'public-cfp',
+    title: 'Proposal submission help',
+    guide: 'speaker',
+    section: 'submit-a-proposal',
+  }),
+  route(/^\/events\/[^/]+\/speakers(?:\/|$)/, {
+    feature: 'public-speakers',
+    title: 'Speaker information help',
+    guide: 'speaker',
+    section: 'published-sessions',
+  }),
+  route(/^\/events\/[^/]+\/sponsors(?:\/|$)/, {
+    feature: 'public-sponsors',
+    title: 'Sponsor information help',
+    guide: 'sponsor',
+    section: 'public-sponsor-information',
+  }),
+  route(/^\/events\/[^/]+\/(?:register|confirmation)(?:\/|$)/, {
+    feature: 'public-registration',
+    title: 'Registration help',
+    guide: 'attendee',
+    section: 'register',
+  }),
+  route(/^\/events\/[^/]+\/(?:schedule|sessions|tracks|virtual)(?:\/|$)/, {
+    feature: 'public-program',
+    title: 'Schedule and session help',
+    guide: 'attendee',
+    section: 'use-the-schedule',
+  }),
+  route(/^\/events\/[^/]+\/recap(?:\/|$)/, {
+    feature: 'public-recap',
+    title: 'Event recap help',
+    guide: 'attendee',
+    section: 'event-recap',
+  }),
+  route(/^\/events\/[^/]+\/scholarships(?:\/|$)/, {
+    feature: 'public-scholarships',
+    title: 'Scholarship application help',
+    guide: 'attendee',
+    section: 'scholarships',
+  }),
+  route(/^\/events\/[^/]+\/policies(?:\/|$)/, {
+    feature: 'public-event-support',
+    title: 'Event support help',
+    guide: 'attendee',
+    section: 'get-help',
+  }),
+  route(/^\/events\/[^/]+(?:\/|$)/, {
+    feature: 'public-event',
+    title: 'Event information help',
+    guide: 'attendee',
+    section: 'find-event-information',
+  }),
+  route(/^\/speaker(?:\/|$)/, {
+    feature: 'speaker-portal',
+    title: 'Speaker portal help',
+    guide: 'speaker',
+    section: 'after-submission',
+  }),
+  route(/^\/sponsor(?:\/|$)/, {
+    feature: 'sponsor-portal',
+    title: 'Sponsor portal help',
+    guide: 'sponsor',
+    section: 'sponsor-access',
+  }),
+  route(/^\/profile(?:\/|$)/, {
+    feature: 'attendee-account',
+    title: 'Attendee account help',
+    guide: 'attendee',
+    section: 'profile-and-account',
+  }),
+  route(/^\/reports\/[^/]+(?:\/|$)/, {
+    feature: 'attendee-report',
+    title: 'Shared report help',
+    guide: 'organizer',
+    section: 'shared-reports',
+  }),
+  route(/^\/(?:events|dashboard)(?:\/|$)/, {
+    feature: 'attendee-events',
+    title: 'Finding an event help',
+    guide: 'attendee',
+    section: 'find-event-information',
+  }),
+];
+
+function normalizePathname(pathname: string): string {
+  const withoutQuery = pathname.split(/[?#]/, 1)[0] || '/';
+  if (withoutQuery === '/') return withoutQuery;
+  return withoutQuery.replace(/\/+$/, '');
+}
+
+export function getContextualHelp(pathname: string): ContextualHelpEntry | null {
+  const normalized = normalizePathname(pathname);
+  const match = CONTEXTUAL_HELP_ROUTES.find((entry) => entry.matches(normalized));
+  return match?.entry ?? null;
+}
+
+export function getContextualHelpByFeature(feature: string): ContextualHelpEntry | null {
+  return CONTEXTUAL_HELP_ROUTES.find((routeEntry) => routeEntry.entry.feature === feature)?.entry ?? null;
+}
+
+export function helpHeadingId(heading: string): string {
+  return heading
+    .replace(/[`*_]/g, '')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '');
+}
+
+export function extractHelpSection(markdown: string, section: string): string | null {
+  const lines = markdown.trim().split('\n');
+  let start = -1;
+  let headingLevel = 0;
+
+  for (let index = 0; index < lines.length; index += 1) {
+    const heading = /^(#{1,3})\s+(.+)$/.exec(lines[index].trim());
+    if (heading && helpHeadingId(heading[2]) === section) {
+      start = index;
+      headingLevel = heading[1].length;
+      break;
+    }
+  }
+
+  if (start === -1) return null;
+
+  let end = lines.length;
+  for (let index = start + 1; index < lines.length; index += 1) {
+    const heading = /^(#{1,3})\s+/.exec(lines[index].trim());
+    if (heading && heading[1].length <= headingLevel) {
+      end = index;
+      break;
+    }
+  }
+
+  return lines.slice(start, end).join('\n').trim();
+}

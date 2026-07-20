@@ -371,10 +371,15 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
 
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-medium text-gray-300 mb-1">
+                  <label
+                    htmlFor="new-ticket-sale-starts-at"
+                    className="block text-xs font-medium text-gray-300 mb-1"
+                  >
                     Sale Starts
                   </label>
                   <input
+                    id="new-ticket-sale-starts-at"
+                    aria-describedby="new-ticket-sale-window-help"
                     type="datetime-local"
                     value={createForm.saleStartsAt}
                     onChange={(e) =>
@@ -387,10 +392,15 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-gray-300 mb-1">
+                  <label
+                    htmlFor="new-ticket-sale-ends-at"
+                    className="block text-xs font-medium text-gray-300 mb-1"
+                  >
                     Sale Ends
                   </label>
                   <input
+                    id="new-ticket-sale-ends-at"
+                    aria-describedby="new-ticket-sale-window-help"
                     type="datetime-local"
                     value={createForm.saleEndsAt}
                     onChange={(e) =>
@@ -403,6 +413,11 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
                   />
                 </div>
               </div>
+              <p id="new-ticket-sale-window-help" className="text-xs text-gray-400">
+                Optional. Times use your browser&apos;s local timezone. Leave the start
+                blank to make this ticket available as soon as event ticket sales open;
+                leave the end blank to keep it available until event ticket sales close.
+              </p>
 
               <div className="flex gap-2">
                 <button

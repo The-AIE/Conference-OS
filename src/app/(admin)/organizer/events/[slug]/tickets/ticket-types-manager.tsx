@@ -203,12 +203,17 @@ export default function TicketTypesManagerClient({
             </label>
             <label className="text-sm font-medium">
               Sale starts
-              <input type="date" value={form.saleStartsAt} onChange={(e) => setForm({ ...form, saleStartsAt: e.target.value })} className="mt-2 w-full rounded border border-gray-600 bg-gray-700 px-3 py-2" />
+              <input aria-describedby="ticket-sale-window-help" type="date" value={form.saleStartsAt} onChange={(e) => setForm({ ...form, saleStartsAt: e.target.value })} className="mt-2 w-full rounded border border-gray-600 bg-gray-700 px-3 py-2" />
             </label>
             <label className="text-sm font-medium">
               Sale ends
-              <input type="date" value={form.saleEndsAt} onChange={(e) => setForm({ ...form, saleEndsAt: e.target.value })} className="mt-2 w-full rounded border border-gray-600 bg-gray-700 px-3 py-2" />
+              <input aria-describedby="ticket-sale-window-help" type="date" value={form.saleEndsAt} onChange={(e) => setForm({ ...form, saleEndsAt: e.target.value })} className="mt-2 w-full rounded border border-gray-600 bg-gray-700 px-3 py-2" />
             </label>
+            <p id="ticket-sale-window-help" className="text-xs text-gray-400 md:col-span-2">
+              Optional. Leave the start blank to make this ticket available as soon as
+              event ticket sales open; leave the end blank to keep it available until
+              event ticket sales close.
+            </p>
           </div>
           <div className="mb-6 flex flex-wrap gap-6">
             <label className="text-sm font-medium"><input type="checkbox" checked={form.isVirtual} onChange={(e) => setForm({ ...form, isVirtual: e.target.checked })} className="mr-2" />Virtual ticket</label>

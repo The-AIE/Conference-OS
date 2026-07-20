@@ -8,6 +8,7 @@
 import { ReactNode } from 'react';
 import Link from 'next/link';
 import { ConditionalUserButton } from '@/components/clerk-provider-wrapper';
+import { ContextualHelpPanel } from '@/components/contextual-help-panel';
 import {
   Calendar,
   MapPin,
@@ -78,6 +79,7 @@ export default function AdminLayout({ children }: AdminLayoutProps) {
           </button>
           <div className="flex-1" />
           <div className="flex items-center gap-4">
+            <ContextualHelpPanel />
             <ConditionalUserButton />
           </div>
         </header>

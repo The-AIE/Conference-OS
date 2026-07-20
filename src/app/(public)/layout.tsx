@@ -8,6 +8,7 @@
 import { ReactNode, useState, useEffect } from 'react';
 import Link from 'next/link';
 import { ConditionalUserButton } from '@/components/clerk-provider-wrapper';
+import { ContextualHelpPanel } from '@/components/contextual-help-panel';
 import { Menu, X, Rocket } from 'lucide-react';
 import { useParams } from 'next/navigation';
 import { AnalyticsTracker } from '@/components/analytics-tracker';
@@ -114,6 +115,7 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
 
             {/* Right side actions */}
             <div className="flex items-center gap-4">
+              <ContextualHelpPanel />
               <ConditionalUserButton />
               {eventSlug && (
                 <button
