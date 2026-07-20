@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  attachWorkflowProvenance,
   classifyBranch,
   classifyPullRequest,
   evaluateRequiredChecks,
@@ -16,24 +17,31 @@ import {
 } from "./merge-cadence-report.mjs";
 
 const NOW = new Date("2026-07-19T16:00:00Z");
+const HEAD_SHA = "a".repeat(40);
 
 function successfulChecks() {
   return [
     {
       name: "DCO",
-      workflowName: "DCO",
+      workflowPath: ".github/workflows/dco.yml",
+      workflowEvent: "pull_request",
+      workflowHeadSha: HEAD_SHA,
       status: "COMPLETED",
       conclusion: "SUCCESS",
     },
     {
       name: "quality",
-      workflowName: "CI",
+      workflowPath: ".github/workflows/ci.yml",
+      workflowEvent: "pull_request",
+      workflowHeadSha: HEAD_SHA,
       status: "COMPLETED",
       conclusion: "SUCCESS",
     },
     {
       name: "build-e2e",
-      workflowName: "CI",
+      workflowPath: ".github/workflows/ci.yml",
+      workflowEvent: "pull_request",
+      workflowHeadSha: HEAD_SHA,
       status: "COMPLETED",
       conclusion: "SUCCESS",
     },
@@ -55,7 +63,7 @@ function pullRequest(overrides = {}) {
     updatedAt: "2026-07-19T15:00:00Z",
     isDraft: false,
     headRefName: "docs/105-merge-cadence",
-    headRefOid: "a".repeat(40),
+    headRefOid: HEAD_SHA,
     mergeable: "MERGEABLE",
     mergeStateStatus: "CLEAN",
     closingIssuesReferences: [{ number: 105 }],
@@ -109,14 +117,18 @@ test("uses the latest same-name run instead of a superseded failure", () => {
   checks.push(
     {
       name: "quality",
-      workflowName: "CI",
+      workflowPath: ".github/workflows/ci.yml",
+      workflowEvent: "pull_request",
+      workflowHeadSha: HEAD_SHA,
       status: "COMPLETED",
       conclusion: "FAILURE",
       startedAt: "2026-07-19T14:00:00Z",
     },
     {
       name: "quality",
-      workflowName: "CI",
+      workflowPath: ".github/workflows/ci.yml",
+      workflowEvent: "pull_request",
+      workflowHeadSha: HEAD_SHA,
       status: "COMPLETED",
       conclusion: "SUCCESS",
       startedAt: "2026-07-19T15:00:00Z",
@@ -134,14 +146,18 @@ test("does not hide an un-timestamped pending run behind an older success", () =
   checks.push(
     {
       name: "quality",
-      workflowName: "CI",
+      workflowPath: ".github/workflows/ci.yml",
+      workflowEvent: "pull_request",
+      workflowHeadSha: HEAD_SHA,
       status: "COMPLETED",
       conclusion: "SUCCESS",
       startedAt: "2026-07-19T14:00:00Z",
     },
     {
       name: "quality",
-      workflowName: "CI",
+      workflowPath: ".github/workflows/ci.yml",
+      workflowEvent: "pull_request",
+      workflowHeadSha: HEAD_SHA,
       status: "IN_PROGRESS",
       conclusion: "",
     }
@@ -153,19 +169,23 @@ test("does not hide an un-timestamped pending run behind an older success", () =
   assert.equal(result.pending, true);
 });
 
-test("ignores a same-name success from an unrelated workflow", () => {
+test("ignores a same-name success from a different workflow path", () => {
   const checks = successfulChecks().filter((check) => check.name !== "quality");
   checks.push(
     {
       name: "quality",
-      workflowName: "CI",
+      workflowPath: ".github/workflows/ci.yml",
+      workflowEvent: "pull_request",
+      workflowHeadSha: HEAD_SHA,
       status: "COMPLETED",
       conclusion: "FAILURE",
       startedAt: "2026-07-19T14:00:00Z",
     },
     {
       name: "quality",
-      workflowName: "Shadow CI",
+      workflowPath: ".github/workflows/shadow-ci.yml",
+      workflowEvent: "pull_request",
+      workflowHeadSha: HEAD_SHA,
       status: "COMPLETED",
       conclusion: "SUCCESS",
       startedAt: "2026-07-19T15:00:00Z",
@@ -176,6 +196,45 @@ test("ignores a same-name success from an unrelated workflow", () => {
 
   assert.equal(result.success, false);
   assert.deepEqual(result.failed.map(({ key }) => key), ["quality"]);
+});
+
+test("attaches immutable workflow provenance only from this repository", () => {
+  const pullRequests = [
+    pullRequest({
+      statusCheckRollup: [
+        {
+          name: "quality",
+          detailsUrl:
+            "https://github.com/mrhinkle/conference-os/actions/runs/123/job/456",
+        },
+        {
+          name: "quality",
+          detailsUrl: "https://github.com/other/repo/actions/runs/123/job/456",
+        },
+      ],
+    }),
+  ];
+  const enriched = attachWorkflowProvenance(
+    pullRequests,
+    "mrhinkle/conference-os",
+    new Map([
+      [
+        "123",
+        {
+          path: ".github/workflows/ci.yml",
+          event: "pull_request",
+          head_sha: HEAD_SHA,
+        },
+      ],
+    ])
+  );
+
+  assert.equal(
+    enriched[0].statusCheckRollup[0].workflowPath,
+    ".github/workflows/ci.yml"
+  );
+  assert.equal(enriched[0].statusCheckRollup[0].workflowHeadSha, HEAD_SHA);
+  assert.equal(enriched[0].statusCheckRollup[1].workflowPath, undefined);
 });
 
 test("keeps missing issue mapping and failed checks out of the ready queue", () => {

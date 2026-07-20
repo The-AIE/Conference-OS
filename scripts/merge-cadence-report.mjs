@@ -17,19 +17,25 @@ export const REQUIRED_CHECKS = [
     key: "dco",
     label: "DCO",
     matches: (check) =>
-      checkName(check) === "DCO" && check.workflowName === "DCO",
+      checkName(check) === "DCO" &&
+      check.workflowPath === ".github/workflows/dco.yml" &&
+      check.workflowEvent === "pull_request",
   },
   {
     key: "quality",
     label: "quality",
     matches: (check) =>
-      checkName(check) === "quality" && check.workflowName === "CI",
+      checkName(check) === "quality" &&
+      check.workflowPath === ".github/workflows/ci.yml" &&
+      check.workflowEvent === "pull_request",
   },
   {
     key: "build",
     label: "build-e2e",
     matches: (check) =>
-      checkName(check) === "build-e2e" && check.workflowName === "CI",
+      checkName(check) === "build-e2e" &&
+      check.workflowPath === ".github/workflows/ci.yml" &&
+      check.workflowEvent === "pull_request",
   },
   {
     key: "preview",
@@ -119,9 +125,48 @@ function checkTimestamp(check) {
   return 0;
 }
 
-export function evaluateRequiredChecks(checks = []) {
+function actionsRunId(detailsUrl, repo) {
+  if (typeof detailsUrl !== "string" || detailsUrl.length === 0) return null;
+  try {
+    const url = new URL(detailsUrl);
+    const prefix = `/${repo}/actions/runs/`;
+    if (url.hostname !== "github.com" || !url.pathname.startsWith(prefix)) {
+      return null;
+    }
+    const runId = url.pathname.slice(prefix.length).split("/")[0];
+    return /^\d+$/.test(runId) ? runId : null;
+  } catch {
+    return null;
+  }
+}
+
+export function attachWorkflowProvenance(pullRequests, repo, workflowRuns) {
+  return pullRequests.map((pr) => ({
+    ...pr,
+    statusCheckRollup: (pr.statusCheckRollup ?? []).map((check) => {
+      const runId = actionsRunId(check.detailsUrl, repo);
+      const run = runId ? workflowRuns.get(runId) : null;
+      if (!run) return check;
+      return {
+        ...check,
+        workflowRunId: runId,
+        workflowPath: run.path,
+        workflowEvent: run.event,
+        workflowHeadSha: run.head_sha,
+      };
+    }),
+  }));
+}
+
+export function evaluateRequiredChecks(checks = [], expectedHead = null) {
   const results = REQUIRED_CHECKS.map((required) => {
-    const matches = checks.filter((check) => required.matches(check));
+    const matches = checks.filter(
+      (check) =>
+        required.matches(check) &&
+        (required.key === "preview" ||
+          expectedHead === null ||
+          check.workflowHeadSha === expectedHead)
+    );
     if (matches.length === 0) {
       return { ...required, state: "MISSING" };
     }
@@ -159,7 +204,7 @@ export function evaluateRequiredChecks(checks = []) {
 }
 
 export function classifyPullRequest(pr, now = new Date(), staleDays = 3) {
-  const checks = evaluateRequiredChecks(pr.statusCheckRollup);
+  const checks = evaluateRequiredChecks(pr.statusCheckRollup, pr.headRefOid);
   const linkedIssues = pr.closingIssuesReferences ?? [];
   const updatedAt = new Date(pr.updatedAt);
   const ageDays = Math.floor((now.getTime() - updatedAt.getTime()) / 86_400_000);
@@ -463,7 +508,34 @@ async function collectReport(repo, staleDays) {
   ]);
 
   const generatedAt = new Date();
-  const pullRequests = rawPullRequests.map((pr) =>
+  const runIds = new Set(
+    rawPullRequests.flatMap((pr) =>
+      (pr.statusCheckRollup ?? [])
+        .map((check) => actionsRunId(check.detailsUrl, repo))
+        .filter(Boolean)
+    )
+  );
+  const workflowRunEntries = await Promise.all(
+    [...runIds].map(async (runId) => {
+      try {
+        return [
+          runId,
+          await ghJson(["api", `repos/${repo}/actions/runs/${runId}`]),
+        ];
+      } catch {
+        return [runId, null];
+      }
+    })
+  );
+  const workflowRuns = new Map(
+    workflowRunEntries.filter(([, run]) => run !== null)
+  );
+  const pullRequestsWithProvenance = attachWorkflowProvenance(
+    rawPullRequests,
+    repo,
+    workflowRuns
+  );
+  const pullRequests = pullRequestsWithProvenance.map((pr) =>
     classifyPullRequest(pr, generatedAt, staleDays)
   );
   const issueMap = new Map(openIssues.map((issue) => [issue.number, issue]));
