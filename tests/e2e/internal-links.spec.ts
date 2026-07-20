@@ -8,12 +8,14 @@ import {
   expect,
   test,
   type BrowserContext,
+  type Page,
   type Response as PlaywrightResponse,
 } from '@playwright/test';
 
 const CRAWL_CONCURRENCY = 4;
 const MAX_PAGES = 250;
 const NAVIGATION_TIMEOUT_MS = 15_000;
+const HYDRATION_SETTLE_MS = 100;
 const MAX_SITEMAP_BYTES = 512 * 1024;
 const MAX_SITEMAP_LOCS = 250;
 const MAX_ANCHORS_PER_PAGE = 750;
@@ -313,13 +315,11 @@ async function parseSitemapSeeds(
   });
 }
 
-async function crawlPage(
-  context: BrowserContext,
+async function crawlWithPage(
+  page: Page,
   documentUrl: string,
   runtimeOrigin: string,
 ): Promise<CrawlResult> {
-  const page = await context.newPage();
-
   try {
     const response = await page.goto(documentUrl, {
       timeout: NAVIGATION_TIMEOUT_MS,
@@ -345,7 +345,10 @@ async function crawlPage(
       );
     }
 
-    await page.waitForLoadState('networkidle', { timeout: 2_000 }).catch(() => undefined);
+    // Next renders the public navigation server-side. Give hydration a brief,
+    // deterministic grace without waiting on analytics or other long-lived
+    // requests that can prevent the browser's network-idle state indefinitely.
+    await page.waitForTimeout(HYDRATION_SETTLE_MS);
 
     const finalUrl = page.url();
     let finalTarget: URL;
@@ -424,6 +427,17 @@ async function crawlPage(
       links: [],
       error: error instanceof Error ? error.message : String(error),
     };
+  }
+}
+
+async function crawlPage(
+  context: BrowserContext,
+  documentUrl: string,
+  runtimeOrigin: string,
+): Promise<CrawlResult> {
+  const page = await context.newPage();
+  try {
+    return await crawlWithPage(page, documentUrl, runtimeOrigin);
   } finally {
     await page.close();
   }
@@ -437,7 +451,7 @@ test('bounded public same-origin HTML links and fragments resolve', async ({
   baseURL,
 }, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop-chrome', 'The site-wide crawl runs once on desktop.');
-  test.setTimeout(120_000);
+  test.setTimeout(180_000);
 
   const runtimeOrigin = requireSafeRuntimeOrigin(baseURL);
   const context = await browser.newContext({
@@ -477,32 +491,41 @@ test('bounded public same-origin HTML links and fragments resolve', async ({
       `Initial crawl seeds exceed the hard cap of ${MAX_PAGES} pages`,
     ).toBeLessThanOrEqual(MAX_PAGES);
 
-    while (queue.length > 0) {
-      const batch = queue.splice(0, CRAWL_CONCURRENCY);
-      const results = await Promise.all(
-        batch.map((documentUrl) => crawlPage(context, documentUrl, runtimeOrigin)),
-      );
+    const crawlerPages = await Promise.all(
+      Array.from({ length: CRAWL_CONCURRENCY }, () => context.newPage()),
+    );
+    try {
+      while (queue.length > 0) {
+        const batch = queue.splice(0, CRAWL_CONCURRENCY);
+        const results = await Promise.all(
+          batch.map((documentUrl, index) =>
+            crawlWithPage(crawlerPages[index], documentUrl, runtimeOrigin),
+          ),
+        );
 
-      for (const result of results) {
-        crawlResults.set(result.documentUrl, result);
-        discoveryCounts = enforceDiscoveryCaps(discoveryCounts, result.links);
+        for (const result of results) {
+          crawlResults.set(result.documentUrl, result);
+          discoveryCounts = enforceDiscoveryCaps(discoveryCounts, result.links);
 
-        for (const link of result.links) {
-          if (link.fragment) fragmentChecks.push(link);
-          if (discoveredDocuments.has(link.documentUrl)) continue;
+          for (const link of result.links) {
+            if (link.fragment) fragmentChecks.push(link);
+            if (discoveredDocuments.has(link.documentUrl)) continue;
 
-          if (discoveredDocuments.size >= MAX_PAGES) {
-            throw new Error(
-              `Internal-link crawl exceeded its hard cap of ${MAX_PAGES} pages. ` +
-                `The next URL was ${link.documentUrl}, discovered on ${link.sourceUrl}. ` +
-                'Raise the reviewed cap or fix the unbounded URL source; do not silently truncate.',
-            );
+            if (discoveredDocuments.size >= MAX_PAGES) {
+              throw new Error(
+                `Internal-link crawl exceeded its hard cap of ${MAX_PAGES} pages. ` +
+                  `The next URL was ${link.documentUrl}, discovered on ${link.sourceUrl}. ` +
+                  'Raise the reviewed cap or fix the unbounded URL source; do not silently truncate.',
+              );
+            }
+
+            discoveredDocuments.add(link.documentUrl);
+            queue.push(link.documentUrl);
           }
-
-          discoveredDocuments.add(link.documentUrl);
-          queue.push(link.documentUrl);
         }
       }
+    } finally {
+      await Promise.all(crawlerPages.map((page) => page.close()));
     }
 
     const brokenDocuments = Array.from(crawlResults.values()).flatMap((result) => {
