@@ -9,7 +9,8 @@ import { useMemo, useRef, useState } from 'react';
 import { Mail, MessageSquare, Users, Send, Search, AlertTriangle, CheckCircle2 } from 'lucide-react';
 import { toast } from 'sonner';
 import type { BroadcastChannel, CheckedInFilter } from '@/lib/broadcasts';
-import { sendBroadcast } from './actions';
+import RichTextEditor from '@/components/messaging/rich-text-editor';
+import { sendBroadcast, sendTestBroadcast } from './actions';
 
 interface TicketTypeLite {
   id: string;
@@ -56,6 +57,10 @@ const STATUS_OPTIONS = [
   { value: 'PENDING', label: 'Pending' },
 ];
 
+function hasMeaningfulMessageText(value: string): boolean {
+  return value.replace(/[\s\p{Default_Ignorable_Code_Point}]/gu, '').length > 0;
+}
+
 export default function MessagingClient({
   event,
   ticketTypes,
@@ -74,10 +79,13 @@ export default function MessagingClient({
   const [individualIds, setIndividualIds] = useState<Set<string>>(new Set());
   const [search, setSearch] = useState('');
   const [subject, setSubject] = useState('');
-  const [body, setBody] = useState('');
+  const [emailBodyHtml, setEmailBodyHtml] = useState('');
+  const [emailBodyText, setEmailBodyText] = useState('');
   const [smsBody, setSmsBody] = useState('');
   const [sending, setSending] = useState(false);
+  const [sendingTest, setSendingTest] = useState(false);
   const sendLock = useRef(false);
+  const testLock = useRef(false);
   const requestIdRef = useRef<string | null>(null);
 
   const wantsSms = channel === 'SMS' || channel === 'BOTH';
@@ -151,8 +159,13 @@ export default function MessagingClient({
       toast.error('No recipients match this audience');
       return;
     }
-    if (!body.trim()) {
+    const messageText = wantsEmail ? emailBodyText : smsBody;
+    if (!hasMeaningfulMessageText(messageText)) {
       toast.error('Write a message first');
+      return;
+    }
+    if (messageText.length > 20_000) {
+      toast.error('Message body must be 20,000 text characters or fewer');
       return;
     }
     if (wantsEmail && !subject.trim()) {
@@ -179,8 +192,9 @@ export default function MessagingClient({
         slug: event.slug,
         channel,
         subject: subject.trim() || undefined,
-        body,
-        smsBody: smsBody.trim() || undefined,
+        body: wantsEmail ? emailBodyHtml : smsBody,
+        bodyFormat: wantsEmail ? 'html' : 'plain',
+        smsBody: wantsEmail && wantsSms ? smsBody.trim() || undefined : undefined,
         audience: {
           mode,
           ticketTypeIds: mode === 'segment' ? ticketTypeIds : undefined,
@@ -198,7 +212,8 @@ export default function MessagingClient({
         if (res.smsSkippedUnconfigured)
           toast.error('SMS was requested but Twilio is not configured.');
         setSubject('');
-        setBody('');
+        setEmailBodyHtml('');
+        setEmailBodyText('');
         setSmsBody('');
       } else {
         toast.error(res.error || 'Send failed');
@@ -208,6 +223,41 @@ export default function MessagingClient({
     } finally {
       sendLock.current = false;
       setSending(false);
+    }
+  }
+
+  async function handleSendTest() {
+    if (testLock.current) return;
+    if (!subject.trim()) {
+      toast.error('Add a subject for the email');
+      return;
+    }
+    if (!hasMeaningfulMessageText(emailBodyText)) {
+      toast.error('Write an email message first');
+      return;
+    }
+    if (emailBodyText.length > 20_000) {
+      toast.error('Message body must be 20,000 text characters or fewer');
+      return;
+    }
+
+    testLock.current = true;
+    setSendingTest(true);
+    try {
+      const result = await sendTestBroadcast({
+        eventId: event.id,
+        slug: event.slug,
+        subject,
+        body: emailBodyHtml,
+        bodyFormat: 'html',
+      });
+      if (result.success) toast.success('Test email sent to your account');
+      else toast.error(result.error || 'Test email failed');
+    } catch {
+      toast.error('Test email failed');
+    } finally {
+      testLock.current = false;
+      setSendingTest(false);
     }
   }
 
@@ -470,50 +520,73 @@ export default function MessagingClient({
                   />
                 </div>
               )}
-              <div>
-                <label
-                  htmlFor="broadcast-body"
-                  className="block text-sm text-gray-300 mb-1"
-                >
-                  {wantsEmail ? 'Message (email body)' : 'Message'}
-                </label>
-                <textarea
-                  id="broadcast-body"
-                  value={body}
-                  onChange={(e) => setBody(e.target.value)}
-                  rows={8}
-                  className="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  placeholder="Write your message. Plain text will be formatted as a clean email."
-                />
-              </div>
+              {wantsEmail && (
+                <div>
+                  <label
+                    htmlFor="broadcast-body"
+                    className="block text-sm text-gray-300 mb-1"
+                  >
+                    Message (email body)
+                  </label>
+                  <RichTextEditor
+                    value={emailBodyHtml}
+                    onChange={(html, text) => {
+                      setEmailBodyHtml(html);
+                      setEmailBodyText(text);
+                    }}
+                    disabled={sending || sendingTest}
+                  />
+                </div>
+              )}
               {wantsSms && (
                 <div>
                   <label
                     htmlFor="broadcast-sms-body"
                     className="block text-sm text-gray-300 mb-1"
                   >
-                    SMS text{' '}
-                    <span className="text-gray-500">
-                      (optional — defaults to the message above, {smsBody.length} chars)
-                    </span>
+                    {wantsEmail ? (
+                      <>
+                        SMS text{' '}
+                        <span className="text-gray-500">
+                          (optional — defaults to the email text, {smsBody.length}{' '}
+                          chars)
+                        </span>
+                      </>
+                    ) : (
+                      <>Message ({smsBody.length} chars)</>
+                    )}
                   </label>
                   <textarea
                     id="broadcast-sms-body"
                     value={smsBody}
                     onChange={(e) => setSmsBody(e.target.value)}
-                    rows={3}
+                    rows={wantsEmail ? 3 : 8}
                     className="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                    placeholder="Short version for text. Keep it under ~320 characters."
+                    placeholder={
+                      wantsEmail
+                        ? 'Short version for text. Keep it under ~320 characters.'
+                        : 'Write the plain-text message.'
+                    }
                   />
                   <p className="mt-1 text-xs text-gray-500">
                     The event name and Reply STOP instructions are added automatically.
                   </p>
                 </div>
               )}
+              {wantsEmail && (
+                <button
+                  type="button"
+                  onClick={handleSendTest}
+                  disabled={sending || sendingTest || !emailEnabled}
+                  className="w-full rounded-lg border border-blue-500 px-4 py-2.5 text-sm font-medium text-blue-200 transition hover:bg-blue-950 disabled:cursor-not-allowed disabled:border-gray-600 disabled:text-gray-500"
+                >
+                  {sendingTest ? 'Sending test...' : 'Send test to myself'}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handleSend}
-                disabled={sending || !channelEnabled}
+                disabled={sending || sendingTest || !channelEnabled}
                 className="w-full flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 disabled:bg-gray-600 rounded-lg px-4 py-3 font-medium transition"
               >
                 <Send className="h-4 w-4" />

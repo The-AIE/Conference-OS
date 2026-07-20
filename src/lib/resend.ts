@@ -13,12 +13,14 @@ export async function sendEmail({
   to,
   subject,
   html,
+  text,
   from,
   idempotencyKey,
 }: {
   to: string;
   subject: string;
   html: string;
+  text?: string;
   from?: string;
   idempotencyKey?: string;
 }) {
@@ -38,6 +40,7 @@ export async function sendEmail({
         to,
         subject,
         html,
+        ...(text ? { text } : {}),
       },
       { idempotencyKey }
     );
