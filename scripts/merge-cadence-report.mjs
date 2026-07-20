@@ -36,11 +36,6 @@ export const REQUIRED_CHECKS = [
       );
     },
   },
-  {
-    key: "agentReview",
-    label: "Vercel Agent Review",
-    matches: (check) => checkName(check) === "Vercel Agent Review",
-  },
 ];
 
 const IGNORED_OVERLAP_FILES = new Set(["docs/active-work.md"]);
@@ -103,6 +98,20 @@ function checkState(check) {
   );
 }
 
+function checkTimestamp(check) {
+  for (const value of [
+    check.startedAt,
+    check.createdAt,
+    check.completedAt,
+    check.updatedAt,
+  ]) {
+    if (typeof value !== "string" || value.length === 0) continue;
+    const timestamp = Date.parse(value);
+    if (Number.isFinite(timestamp)) return timestamp;
+  }
+  return 0;
+}
+
 export function evaluateRequiredChecks(checks = []) {
   const results = REQUIRED_CHECKS.map((required) => {
     const matches = checks.filter((check) => required.matches(check));
@@ -110,7 +119,12 @@ export function evaluateRequiredChecks(checks = []) {
       return { ...required, state: "MISSING" };
     }
 
-    const states = matches.map(checkState);
+    const latestTimestamp = Math.max(...matches.map(checkTimestamp));
+    const applicable =
+      latestTimestamp > 0
+        ? matches.filter((check) => checkTimestamp(check) === latestTimestamp)
+        : [matches.at(-1)];
+    const states = applicable.map(checkState);
     if (states.some((state) => PENDING_STATES.has(state))) {
       return { ...required, state: "PENDING" };
     }
@@ -326,7 +340,7 @@ export function renderReport({
     `- Needs attention: **${queues.attention.length}**`,
     `- Remote branches represented in this report: **${remoteBranches}**`,
     "",
-    "> Automated-gate ready is not approval to merge. The owner still reviews the exact head, overlap/Tier C evidence, and preview before merging.",
+    "> Automated-gate ready means the machine checks passed; it is not approval to merge. The owner still verifies the separate exact-head review gate, overlap/Tier C evidence, and preview before merging.",
     "",
     "## 1. Automated-gate ready",
     "",
@@ -378,7 +392,7 @@ export function renderReport({
       ])
     ).trimEnd(),
     "",
-    "Required automated checks: DCO, quality, build-e2e, the canonical `conference-os-vercel` preview, and Vercel Agent Review. See `docs/runbooks/merge-cadence.md` for the owner gate and cleanup protocol.",
+    "Required automated checks: DCO, quality, build-e2e, and the canonical `conference-os-vercel` preview. The separate exact-head review gate requires Vercel Agent Review or the documented independent Codex replacement. See `docs/runbooks/merge-cadence.md` for the owner gate and cleanup protocol.",
     "",
   ];
 

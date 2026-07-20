@@ -12,6 +12,7 @@ import {
   classifyPullRequest,
   evaluateRequiredChecks,
   findPullRequestOverlaps,
+  renderReport,
 } from "./merge-cadence-report.mjs";
 
 const NOW = new Date("2026-07-19T16:00:00Z");
@@ -26,11 +27,6 @@ function successfulChecks() {
       state: "SUCCESS",
       targetUrl:
         "https://vercel.com/the-aie/conference-os-vercel/example-deployment",
-    },
-    {
-      name: "Vercel Agent Review",
-      status: "COMPLETED",
-      conclusion: "SUCCESS",
     },
   ];
 }
@@ -79,10 +75,7 @@ test("uses an in-progress CheckRun status when GitHub sends an empty conclusion"
   const result = classifyPullRequest(
     pullRequest({
       statusCheckRollup: successfulChecks()
-        .filter(
-          (check) =>
-            check.name !== "build-e2e" && check.name !== "Vercel Agent Review"
-        )
+        .filter((check) => check.name !== "build-e2e")
         .map((check) =>
           check.name === "quality"
             ? { ...check, conclusion: "", status: "IN_PROGRESS" }
@@ -94,6 +87,29 @@ test("uses an in-progress CheckRun status when GitHub sends an empty conclusion"
 
   assert.equal(result.queue, "waiting");
   assert.match(result.reason, /still running/);
+});
+
+test("uses the latest same-name run instead of a superseded failure", () => {
+  const checks = successfulChecks();
+  checks.push(
+    {
+      name: "quality",
+      status: "COMPLETED",
+      conclusion: "FAILURE",
+      startedAt: "2026-07-19T14:00:00Z",
+    },
+    {
+      name: "quality",
+      status: "COMPLETED",
+      conclusion: "SUCCESS",
+      startedAt: "2026-07-19T15:00:00Z",
+    }
+  );
+
+  const result = evaluateRequiredChecks(checks);
+
+  assert.equal(result.success, true);
+  assert.equal(result.failed.length, 0);
 });
 
 test("keeps missing issue mapping and failed checks out of the ready queue", () => {
@@ -114,6 +130,20 @@ test("keeps missing issue mapping and failed checks out of the ready queue", () 
   assert.match(noIssue.reason, /closing issue/);
   assert.equal(failed.queue, "attention");
   assert.match(failed.reason, /quality/);
+});
+
+test("keeps exact-head review separate from automated readiness", () => {
+  const report = renderReport({
+    repo: "mrhinkle/conference-os",
+    generatedAt: NOW,
+    pullRequests: [classifyPullRequest(pullRequest(), NOW)],
+    issueMap: new Map([[105, { labels: [] }]]),
+    overlaps: [],
+    orphanBranches: [],
+  });
+
+  assert.match(report, /machine checks passed; it is not approval to merge/);
+  assert.match(report, /Vercel Agent Review or the documented independent Codex replacement/);
 });
 
 test("reports functional file overlap but ignores claim bookkeeping", () => {

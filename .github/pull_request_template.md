@@ -23,8 +23,10 @@ Closes #
 - [ ] Focused tests added/run where warranted
 - [ ] DCO, quality, and build-e2e checks are green
 - [ ] Canonical `conference-os-vercel` preview is READY and exercised
-- [ ] Vercel Agent Review passed on the SHA above
-- [ ] Independent Tier C review completed when required
+- [ ] Exact-head review gate passed: Vercel Agent, or the documented additional Codex gate reviewer (`CODEX REVIEW RESULT`)
+- Gate provider/reviewer identity and result URL:
+- [ ] Separate correctness/adversarial review completed by a different reviewer; Tier C domain review also completed when required
+- Correctness/adversarial reviewer identity and result URL:
 
 ## After merge
 
