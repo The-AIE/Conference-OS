@@ -124,7 +124,7 @@ export default function ScheduleClient({
                 }}
                 className={`rounded-lg px-4 py-2 font-medium transition-colors ${
                   selectedTrackId === null
-                    ? 'bg-nebula-500 text-white'
+                    ? 'bg-nebula-700 text-white'
                     : 'border border-gray-300 bg-white text-gray-700 hover:bg-gray-50'
                 }`}
               >
