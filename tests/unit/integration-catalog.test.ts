@@ -1,0 +1,164 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import { describe, expect, it } from "vitest";
+import {
+  buildIntegrationCatalog,
+  type IntegrationEventSnapshot,
+} from "@/lib/integrations/catalog";
+
+const event: IntegrationEventSnapshot = {
+  espEnabled: false,
+  espProvider: null,
+  espListId: null,
+  agentEnabled: true,
+  slackConfigured: false,
+  slackEnabled: false,
+};
+
+function card(
+  id: string,
+  env: Record<string, string | undefined> = {},
+  snapshot = event,
+) {
+  const result = buildIntegrationCatalog({
+    eventSlug: "demo",
+    event: snapshot,
+    env,
+  }).find((entry) => entry.id === id);
+  expect(result).toBeDefined();
+  return result!;
+}
+
+describe("integration catalog", () => {
+  it("distinguishes absent, partial, placeholder, and complete configuration", () => {
+    expect(card("clerk").status).toBe("not_configured");
+    expect(card("clerk", { CLERK_SECRET_KEY: "secret" }).status).toBe("error");
+    expect(
+      card("clerk", {
+        CLERK_SECRET_KEY: "replace-me",
+        NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_test_real",
+      }).status,
+    ).toBe("error");
+    expect(
+      card("clerk", {
+        CLERK_SECRET_KEY: "sk_test_real",
+        NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_test_real",
+      }).status,
+    ).toBe("connected");
+  });
+
+  it("accepts any supported Twilio sender without weakening the required credentials", () => {
+    const base = {
+      TWILIO_ACCOUNT_SID: "account",
+      TWILIO_AUTH_TOKEN: "token",
+    };
+    expect(card("twilio", base).status).toBe("error");
+    expect(
+      card("twilio", { ...base, TWILIO_MESSAGING_SERVICE_SID: "service" })
+        .status,
+    ).toBe("connected");
+    expect(
+      card("twilio", { ...base, TWILIO_PHONE_NUMBER: "+15551234567" }).status,
+    ).toBe("connected");
+    expect(
+      card("twilio", { ...base, TWILIO_FROM_NUMBER: "+15557654321" }).status,
+    ).toBe("connected");
+  });
+
+  it("reports event ESP inconsistency and exposes only honest deep-link capabilities", () => {
+    const selected = {
+      ...event,
+      espEnabled: true,
+      espProvider: "BEEHIIV",
+      espListId: null,
+    };
+    expect(
+      card(
+        "beehiiv",
+        {
+          BEEHIIV_API_KEY: "api-secret",
+          BEEHIIV_PUBLICATION_ID: "publication",
+        },
+        selected,
+      ).status,
+    ).toBe("error");
+
+    const ready = card(
+      "beehiiv",
+      { BEEHIIV_API_KEY: "api-secret", BEEHIIV_PUBLICATION_ID: "publication" },
+      { ...selected, espListId: "event-list" },
+    );
+    expect(ready.status).toBe("connected");
+    expect(ready.enabledForEvent).toBe(true);
+    expect(ready.capabilities.configure).toEqual({
+      mode: "in_app",
+      label: "Configure event ESP",
+      href: "/organizer/events/demo/esp",
+    });
+    expect(ready.capabilities.test.mode).toBe("unavailable");
+  });
+
+  it("derives Slack status without accepting or returning a webhook value", () => {
+    const slack = card(
+      "slack",
+      {},
+      { ...event, slackConfigured: true, slackEnabled: false },
+    );
+    expect(slack.status).toBe("connected");
+    expect(slack.enabledForEvent).toBe(false);
+    expect(slack.statusDetail).toContain("paused");
+    expect(slack.capabilities.test.href).toBe(
+      "/organizer/events/demo/settings",
+    );
+  });
+
+  it("never serializes injected credential values into the secret-free DTOs", () => {
+    const secrets = {
+      CLERK_SECRET_KEY: "canary-clerk-secret",
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "canary-clerk-public",
+      RESEND_API_KEY: "canary-resend-secret",
+      ANTHROPIC_API_KEY: "canary-anthropic-secret",
+    };
+    const serialized = JSON.stringify(
+      buildIntegrationCatalog({ eventSlug: "demo", event, env: secrets }),
+    );
+
+    for (const secret of Object.values(secrets)) {
+      expect(serialized).not.toContain(secret);
+    }
+    expect(serialized).toContain("RESEND_API_KEY");
+    expect(serialized).toContain("ANTHROPIC_API_KEY");
+  });
+
+  it("keeps output ordering and category names stable for the admin grid", () => {
+    const catalog = buildIntegrationCatalog({
+      eventSlug: "demo",
+      event,
+      env: {},
+    });
+    expect(catalog.map(({ id }) => id)).toEqual([
+      "clerk",
+      "stripe",
+      "resend",
+      "twilio",
+      "slack",
+      "beehiiv",
+      "kit",
+      "mailchimp",
+      "anthropic",
+    ]);
+    expect(new Set(catalog.map(({ category }) => category))).toEqual(
+      new Set([
+        "Authentication",
+        "Payments",
+        "Communications",
+        "ESP & Community",
+        "Media & AI",
+      ]),
+    );
+  });
+});

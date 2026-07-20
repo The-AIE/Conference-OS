@@ -23,6 +23,7 @@ import {
   ClipboardList,
   Award,
   MessageSquare,
+  Plug,
   ChevronLeft,
   ChevronRight,
   Menu,
@@ -216,6 +217,12 @@ export default function EventLayout({ children }: EventLayoutProps) {
       href: `/organizer/events/${slug}/virtual`,
       icon: Radio,
       isActive: isActive('/virtual'),
+    },
+    {
+      name: 'Integrations',
+      href: `/organizer/events/${slug}/integrations`,
+      icon: Plug,
+      isActive: isActive('/integrations'),
     },
     {
       name: 'Settings',
