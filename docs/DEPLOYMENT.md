@@ -12,8 +12,61 @@ Single source of truth for where ConferenceOS deploys. Verified from the live Ve
 ## Production database: Neon endpoint `ep-noisy-wildflower-amb4t05z` (db `neondb`)
 
 - This is `conference-os-vercel`'s Production `DATABASE_URL`.
-- ⚠️ **Dev and prod currently share this same Neon branch.** The local dev `.env` points at the same endpoint, so there is no isolation yet — a bad migration or a `seed` run can hit "production." Isolating dev onto its own Neon branch is open work (backlog B-3). Until then, treat every schema change as touching prod (see `docs/concurrent-agents.md` + the `cos-schema` skill).
+- Production is the only environment allowed to receive this endpoint through
+  the canonical `DATABASE_URL`. Do not copy it into Preview, Development, or a
+  local `.env`.
+- The unprefixed `DATABASE_URL` is the only canonical application database
+  variable. Legacy `conferenceos_*` credentials from the Production Neon
+  integration are project-scoped to Production only; never substitute
+  `conferenceos_DATABASE_URL` or `conferenceos_POSTGRES_URL` in nonproduction.
+  The integration's owner-only **Allowed Environments → Production only**
+  control **must** be enabled and its credentials rotated under open
+  blocks-launch issue #229. Until then, reverify the legacy aliases after any
+  resource reconnect or rotation.
 - Production's Prisma `_prisma_migrations` table has never been reconciled with `prisma/migrations/` — `prisma migrate deploy` against prod is unsafe until that reconciliation is done. Schema currently ships via `prisma db push` inside the Vercel build.
+
+## Preview and Development database: `conference-os-nonprod`
+
+- Issue #88 moved Vercel Preview and Development to a dedicated Neon resource
+  named `conference-os-nonprod`. Its project and endpoint are distinct from the
+  Production project and endpoint.
+- The resource connection is scoped to Preview and Development. The canonical
+  `DATABASE_URL` in both scopes points at this nonproduction target. The default
+  Preview value and the live `staging`, `stabilize/queue-1-2026-07-17`,
+  `design/homepage-events-2026-07-17`, and active issue-#88 branch overrides were
+  cut over. Each named override was redeployed after legacy Production aliases
+  were removed from nonproduction; a separate unoverridden canary verifies the
+  default Preview value.
+- Before cutover, the isolated database replayed all 21 committed migrations,
+  produced an empty Prisma schema diff, passed bootstrap, test, typecheck, lint,
+  and build verification, and was seeded with nonproduction fixtures. This does
+  not make arbitrary resets or seeds safe: verify the target is
+  `conference-os-nonprod` immediately before any destructive nonproduction
+  operation, and never set `SEED_FORCE` casually.
+- Local development is isolated only when it consumes the Vercel Development
+  configuration (or an independently verified nonproduction URL). A stale local
+  `.env` can still be dangerous; never infer safety from the filename.
+
+### Issue #88 predecessor cleanup and recovery
+
+- No predecessor database credential is retained in Preview or Development.
+  Exact-head review found the Development predecessor matched Production, while
+  the former Preview and sensitive `staging` predecessors were not approved
+  nonproduction targets. All `ISSUE88_ROLLBACK_DATABASE_URL` and
+  `ISSUE88_PRESERVED_DATABASE_URL` variables were removed from nonproduction.
+  The sensitive sentinel variable and its inert
+  `ops/issue-88-rollback-staging` branch were also deleted.
+- A database credential that matches Production or cannot be proven to be an
+  approved nonproduction resource is not a rollback asset; retaining it in a
+  nonproduction scope defeats the isolation boundary. Do not recreate these
+  handles, copy Production credentials, or restore an unverified endpoint.
+- Incident recovery means provisioning or selecting an approved nonproduction
+  target, suspending nonproduction writes and seeding, and obtaining exact-scope
+  review. Its endpoint fingerprint must differ from Production and match the
+  approved resource inventory before redeployment. Redeploy the same source
+  revision and repeat the identity check before traffic resumes. Never alter the
+  Production-scoped variable. Block/correct the deployment and reopen #88 if
+  any Preview or Development scope ever points at Production.
 
 ## Schema apply during Vercel builds
 
