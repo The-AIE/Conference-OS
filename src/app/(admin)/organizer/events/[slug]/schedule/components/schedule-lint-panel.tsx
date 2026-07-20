@@ -47,6 +47,9 @@ export function ScheduleLintPanel({ findings }: ScheduleLintPanelProps) {
   };
 
   const restoreDismissed = () => {
+    pendingFocusRef.current = {
+      findingId: findings.find((finding) => dismissedIds.has(finding.id))?.id ?? null,
+    };
     setDismissedIds(new Set());
   };
 

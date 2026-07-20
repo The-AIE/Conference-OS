@@ -94,9 +94,10 @@ describe('schedule lint panel', () => {
 
     const restore = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
       (button) => button.textContent?.includes('Restore dismissed')
-    );
-    act(() => restore?.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+    ) ?? null;
+    activate(restore);
     expect(container.querySelectorAll('[data-finding-id]')).toHaveLength(2);
+    expect(document.activeElement).toBe(dismissButton(findings[0]));
   });
 
   it('does not revive old dismissals when a keyed revision changes from A to B to A', async () => {
