@@ -65,6 +65,37 @@ function scheduleActionError(error: unknown) {
   };
 }
 
+async function validateSessionRelations(
+  eventId: string,
+  relations: { trackId?: string | null; roomId?: string | null }
+) {
+  if (relations.trackId) {
+    const track = await prisma.track.findFirst({
+      where: buildEventScopedTrackWhere(eventId, relations.trackId),
+      select: { id: true },
+    });
+    if (!track) {
+      throw new Error('The selected track does not belong to this event.');
+    }
+  }
+
+  if (relations.roomId) {
+    const [event, room] = await Promise.all([
+      prisma.event.findUnique({
+        where: { id: eventId },
+        select: { venueId: true },
+      }),
+      prisma.room.findUnique({
+        where: { id: relations.roomId },
+        select: { venueId: true },
+      }),
+    ]);
+    if (!event || !room || !roomBelongsToEventVenue(event.venueId, room.venueId)) {
+      throw new Error('The selected room does not belong to this event venue.');
+    }
+  }
+}
+
 export async function setScheduleVisibility(eventId: string, input: unknown) {
   await requireAdmin();
   const parsedEventId = z.string().min(1).max(200).safeParse(eventId);
@@ -175,6 +206,10 @@ export async function createSession(
   await requireAdmin();
   const parsedEventId = scheduleIdentifierSchema.parse(eventId);
   const recordingUrl = normalizeSessionRecordingUrl(data.recordingUrl);
+  await validateSessionRelations(parsedEventId, {
+    trackId: data.trackId,
+    roomId: data.roomId,
+  });
 
   const session = await prisma.session.create({
     data: {
@@ -265,6 +300,11 @@ export async function updateSession(
     updateData.recordingUrl = normalizeSessionRecordingUrl(data.recordingUrl);
   }
   if (data.isPublished !== undefined) updateData.isPublished = data.isPublished;
+
+  await validateSessionRelations(parsedEventId, {
+    trackId: data.trackId,
+    roomId: data.roomId,
+  });
 
   const updated = await prisma.session.updateMany({
     where: { id: parsedSessionId, eventId: parsedEventId },

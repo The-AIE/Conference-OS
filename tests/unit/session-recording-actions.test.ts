@@ -12,6 +12,8 @@ const mocks = vi.hoisted(() => ({
   sessionUpdateMany: vi.fn(),
   sessionFindFirstOrThrow: vi.fn(),
   eventFindUnique: vi.fn(),
+  trackFindFirst: vi.fn(),
+  roomFindUnique: vi.fn(),
   revalidatePath: vi.fn(),
 }));
 
@@ -24,6 +26,8 @@ vi.mock('@/lib/db', () => ({
       findFirstOrThrow: mocks.sessionFindFirstOrThrow,
     },
     event: { findUnique: mocks.eventFindUnique },
+    track: { findFirst: mocks.trackFindFirst },
+    room: { findUnique: mocks.roomFindUnique },
   },
 }));
 vi.mock('next/cache', () => ({ revalidatePath: mocks.revalidatePath }));
@@ -48,7 +52,12 @@ describe('session recording actions', () => {
     mocks.sessionCreate.mockResolvedValue({ id: 'session-1' });
     mocks.sessionUpdateMany.mockResolvedValue({ count: 1 });
     mocks.sessionFindFirstOrThrow.mockResolvedValue({ id: 'session-1' });
-    mocks.eventFindUnique.mockResolvedValue({ slug: 'cosmic-2027' });
+    mocks.eventFindUnique.mockImplementation(
+      ({ select }: { select: Record<string, boolean> }) =>
+        Promise.resolve('venueId' in select ? { venueId: 'venue-1' } : { slug: 'cosmic-2027' })
+    );
+    mocks.trackFindFirst.mockResolvedValue({ id: 'track-1' });
+    mocks.roomFindUnique.mockResolvedValue({ venueId: 'venue-1' });
   });
 
   it('authenticates before creating and stores a normalized recording URL', async () => {
@@ -112,6 +121,60 @@ describe('session recording actions', () => {
     expect(update.data).not.toHaveProperty('eventId');
     expect(update.data).not.toHaveProperty('id');
     expect(update.data).not.toHaveProperty('createdAt');
+  });
+
+  it('accepts only track and room relations owned by the selected event', async () => {
+    await updateSession('event-1', 'session-1', {
+      trackId: 'track-1',
+      roomId: 'room-1',
+    });
+
+    expect(mocks.trackFindFirst).toHaveBeenCalledWith({
+      where: { id: 'track-1', eventId: 'event-1' },
+      select: { id: true },
+    });
+    expect(mocks.roomFindUnique).toHaveBeenCalledWith({
+      where: { id: 'room-1' },
+      select: { venueId: true },
+    });
+    expect(mocks.sessionUpdateMany).toHaveBeenCalledWith({
+      where: { id: 'session-1', eventId: 'event-1' },
+      data: { trackId: 'track-1', roomId: 'room-1' },
+    });
+  });
+
+  it.each([
+    [
+      'create',
+      () => createSession('event-1', { ...createInput, trackId: 'track-foreign' }),
+    ],
+    [
+      'update',
+      () => updateSession('event-1', 'session-1', { trackId: 'track-foreign' }),
+    ],
+  ])('rejects a foreign track on %s before any session write', async (_name, action) => {
+    mocks.trackFindFirst.mockResolvedValue(null);
+
+    await expect(action()).rejects.toThrow('track does not belong to this event');
+    expect(mocks.sessionCreate).not.toHaveBeenCalled();
+    expect(mocks.sessionUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      'create',
+      () => createSession('event-1', { ...createInput, roomId: 'room-foreign' }),
+    ],
+    [
+      'update',
+      () => updateSession('event-1', 'session-1', { roomId: 'room-foreign' }),
+    ],
+  ])('rejects a foreign room on %s before any session write', async (_name, action) => {
+    mocks.roomFindUnique.mockResolvedValue({ venueId: 'venue-other' });
+
+    await expect(action()).rejects.toThrow('room does not belong to this event venue');
+    expect(mocks.sessionCreate).not.toHaveBeenCalled();
+    expect(mocks.sessionUpdateMany).not.toHaveBeenCalled();
   });
 
   it.each([

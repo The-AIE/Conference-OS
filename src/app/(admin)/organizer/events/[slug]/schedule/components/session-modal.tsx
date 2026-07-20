@@ -457,10 +457,14 @@ export default function SessionModal({
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-gray-300 mb-2">
+                <label
+                  htmlFor="recordingUrl"
+                  className="block text-sm font-medium text-gray-300 mb-2"
+                >
                   Recording URL
                 </label>
                 <input
+                  id="recordingUrl"
                   type="url"
                   name="recordingUrl"
                   value={formData.recordingUrl}

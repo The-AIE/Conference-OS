@@ -49,6 +49,7 @@ describe('session recording field', () => {
     expect(input?.type).toBe('url');
     expect(input?.maxLength).toBe(2048);
     expect(input?.getAttribute('aria-describedby')).toBe('recording-url-help');
+    expect(input?.labels?.item(0)?.textContent).toContain('Recording URL');
 
     const guidance = container.querySelector('#recording-url-help');
     expect(guidance?.textContent).toContain('HTTP(S)');
