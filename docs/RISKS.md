@@ -21,7 +21,7 @@ for taking real registrations/payments.
 
 | Control | Issue |
 |---|---|
-| Preview and Development now use the separate `conference-os-nonprod` Neon resource; legacy Production aliases are removed from both scopes, Production data was not changed, and encrypted predecessor handles are retained for the observation window | #88 |
+| Preview and Development now use the separate `conference-os-nonprod` Neon resource; legacy Production aliases and all unsafe/unverified predecessor credentials are removed from both scopes, while Production's canonical database and data were not changed | #88 |
 
 ## High — data integrity, security, deliverability, reliability
 

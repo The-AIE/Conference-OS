@@ -47,29 +47,26 @@ Single source of truth for where ConferenceOS deploys. Verified from the live Ve
   configuration (or an independently verified nonproduction URL). A stale local
   `.env` can still be dangerous; never infer safety from the filename.
 
-### Issue #88 predecessor handles and observation window
+### Issue #88 predecessor cleanup and recovery
 
-- The former Development and Preview values remain encrypted in
-  `ISSUE88_ROLLBACK_DATABASE_URL` or `ISSUE88_PRESERVED_DATABASE_URL` as scoped
-  predecessor handles. The former sensitive `staging` value is preserved on the
-  inert `ops/issue-88-rollback-staging` branch because Vercel cannot reveal or
-  rename a sensitive value in place. Never deploy that branch; it exists only
-  to retain the encrypted predecessor.
-- These values are not known-safe rollback targets. The Development predecessor
-  is the Production endpoint, the default Preview predecessor is distinct but
-  otherwise unverified, and the former sensitive staging value cannot be read
-  locally. Do not expose, copy, decrypt, or use them for normal development.
-- Never restore a predecessor that matches Production or cannot be proven to be
-  nonproduction; owner approval alone is insufficient. Emergency restoration
-  requires suspended nonproduction writes and seeding, exact-scope review, and
-  a candidate endpoint fingerprint that both differs from Production and
-  matches an approved nonproduction resource before redeployment. Redeploy the
-  same source revision and repeat the identity check before traffic resumes.
-  Never alter the Production-scoped variable. Block/correct the deployment and
-  reopen #88 if any Preview or Development scope ever points at Production.
-- Retain the predecessor handles through an observation window. Remove them only
-  in a separately reviewed cleanup after every active Preview branch and the
-  Development workflow have been reverified.
+- No predecessor database credential is retained in Preview or Development.
+  Exact-head review found the Development predecessor matched Production, while
+  the former Preview and sensitive `staging` predecessors were not approved
+  nonproduction targets. All `ISSUE88_ROLLBACK_DATABASE_URL` and
+  `ISSUE88_PRESERVED_DATABASE_URL` variables were removed from nonproduction.
+  The sensitive sentinel variable and its inert
+  `ops/issue-88-rollback-staging` branch were also deleted.
+- A database credential that matches Production or cannot be proven to be an
+  approved nonproduction resource is not a rollback asset; retaining it in a
+  nonproduction scope defeats the isolation boundary. Do not recreate these
+  handles, copy Production credentials, or restore an unverified endpoint.
+- Incident recovery means provisioning or selecting an approved nonproduction
+  target, suspending nonproduction writes and seeding, and obtaining exact-scope
+  review. Its endpoint fingerprint must differ from Production and match the
+  approved resource inventory before redeployment. Redeploy the same source
+  revision and repeat the identity check before traffic resumes. Never alter the
+  Production-scoped variable. Block/correct the deployment and reopen #88 if
+  any Preview or Development scope ever points at Production.
 
 ## Schema apply during Vercel builds
 

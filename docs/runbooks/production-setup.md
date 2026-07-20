@@ -53,25 +53,24 @@ the Development/Production sharing hazard, but the seed remains destructive to
 the shared nonproduction fixtures and `prisma/seed.ts` still refuses the known
 Production host unless an operator explicitly bypasses the guard.
 
-### Nonproduction predecessor handles
+### Nonproduction predecessor cleanup and recovery
 
-The issue-#88 cutover kept encrypted, environment-scoped predecessor handles named
-`ISSUE88_ROLLBACK_DATABASE_URL` or `ISSUE88_PRESERVED_DATABASE_URL`. The former
-sensitive staging value is preserved on `ops/issue-88-rollback-staging`; never
-deploy that branch because it exists only to retain the encrypted predecessor.
-Treat all predecessor handles as secrets and not as known-safe targets: the
-Development predecessor is Production, the default Preview predecessor is
-otherwise unverified, and the staging value cannot be inspected locally.
-Never restore a predecessor that matches Production or cannot be proven to be
-nonproduction; owner approval alone is insufficient. Emergency restoration
-requires suspended nonproduction writes and seeding, exact-scope review, and a
-candidate endpoint fingerprint that both differs from Production and matches an
-approved nonproduction resource before redeployment. Redeploy the same source
-revision and repeat the identity check before traffic resumes. It must not edit
-the Production-scoped `DATABASE_URL`; block/correct the deployment and reopen
-#88 if any Preview or Development scope points at Production. Keep the handles
-through the observation window, then remove them in a separately reviewed
-cleanup.
+The issue-#88 cutover does not retain predecessor database credentials in
+Preview or Development. Exact-head review found the Development predecessor was
+Production and the other Preview/staging predecessors were unverified. All
+`ISSUE88_ROLLBACK_DATABASE_URL` and `ISSUE88_PRESERVED_DATABASE_URL` variables,
+the sensitive sentinel variable, and `ops/issue-88-rollback-staging` were
+deleted. Do not recreate them: a Production-matching or unverified credential in
+nonproduction defeats the isolation boundary even if operators are told not to
+use it.
+
+Emergency recovery requires provisioning or selecting an approved
+nonproduction resource, suspending writes and seeding, and exact-scope review.
+Its endpoint fingerprint must differ from Production and match the approved
+resource inventory before redeployment. Redeploy the same source revision and
+repeat the identity check before traffic resumes. It must not edit the
+Production-scoped `DATABASE_URL`; block/correct the deployment and reopen #88 if
+any Preview or Development scope points at Production.
 
 The unprefixed `DATABASE_URL` is canonical. Legacy `conferenceos_*` credentials
 from the Production resource are project-scoped to Production only and must

@@ -85,5 +85,5 @@ through the guarded Vercel build, and Production migration history remains
 unreconciled under #89. The old `conference-os` (puce) project is a deprecated
 duplicate; its git integration was disconnected 2026-07-18. Full details,
 caveats (test Clerk / placeholder Stripe, unreconciled Production migrations),
-and the nonproduction predecessor-handle safety procedure:
+and the nonproduction credential-removal and recovery procedure:
 **`docs/DEPLOYMENT.md`**.
