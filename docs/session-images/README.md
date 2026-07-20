@@ -39,8 +39,8 @@ This foundation does not add a gallery picker or persist an assignment, and it
 does not close #63. The full feature needs a dedicated asset model and a
 nullable Session relation; it must not reuse `Session.slidesBaseUrl`, which is
 the real slide-deck base path. That schema and the provider/storage pipeline
-remain deferred until #88 isolates development from production and #89
-reconciles production migration history.
+remain deferred until #89 reconciles Production migration history. Issue #88
+has already isolated Preview and Development from Production.
 
 The public session starfield remains the fallback until an approved, owned
 16:9 image asset is available.

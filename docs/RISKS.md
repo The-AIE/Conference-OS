@@ -2,17 +2,26 @@
 
 Known blind spots, risks, and usability gaps for ConferenceOS, each mapped to a tracking issue. Compiled 2026-07-18 from the QA report, the backlog, the live infra config, and observed dev-workflow behavior. Filter issues by the `risk` and `blocks-launch` labels.
 
-Do not ship a schema change onto the shared prod DB (see #88/#89) before those are fixed. Treat `blocks-launch` items as gates for taking real registrations/payments.
+Issue #88 isolated Preview and Development from Production. Schema changes still
+reach Production through the guarded Vercel build, and issue #89 still blocks
+direct Production migration deployment. Treat `blocks-launch` items as gates
+for taking real registrations/payments.
 
 ## Blocks a real (money-taking) launch
 
 | Risk | Issue |
 |---|---|
-| Dev and prod share ONE Neon branch — no isolation; a bad migration/seed/script hits live data | #88 |
 | Prod migrations never reconciled; schema ships via `prisma db push` — no history, no rollback, can drop data | #89 |
+| Legacy Production Neon resource still allows all environment connections; current project aliases are Production-only, but an Owner must lock the resource and rotate credentials | #229 |
 | No tested backups/restore (Neon PITR + drill) | #90 |
 | Stripe is a placeholder key + webhook secret unset — can't take real payments | #92 |
 | Checkout compliance: clickwrap Terms of Sale, consent logging, FTC all-in pricing, Stripe Tax | #20 (existing) |
+
+## Resolved controls
+
+| Control | Issue |
+|---|---|
+| Preview and Development now use the separate `conference-os-nonprod` Neon resource; legacy Production aliases are removed from both scopes, Production data was not changed, and encrypted predecessor handles are retained for the observation window | #88 |
 
 ## High — data integrity, security, deliverability, reliability
 
@@ -49,4 +58,9 @@ Do not ship a schema change onto the shared prod DB (see #88/#89) before those a
 
 ## The meta-risk
 
-Most of these are *known* (they live in `BACKLOG.md` and the QA report). The gap isn't awareness — it's that there was no owned, prioritized register separating "blocks launch" from "later," and no brake stopping a schema change from hitting the shared prod DB before #88/#89 land. This file + the `blocks-launch` label are that register; the brake is enforcing `cos-schema` / `cos-review` on anything touching `prisma/schema.prisma`.
+Most of these are *known* (they live in `BACKLOG.md` and the QA report). The gap
+isn't awareness — it is maintaining an owned, prioritized register separating
+"blocks launch" from "later." Environment isolation under #88 removed one
+failure mode, while the guarded build and exact schema review remain the brake
+on changes touching `prisma/schema.prisma` until #89 reconciles Production
+migration history.

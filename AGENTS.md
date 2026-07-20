@@ -57,13 +57,14 @@ Canonical checkout:
    point. `npm run build` before merging to `main`. Before pushing:
    `git fetch && git rebase origin/main`. Merge small units fast (PR or
    fast-forward); never force-push `main`. Then remove worktree + claim row.
-5. **The database is a singleton.** `vercel.json` runs `scripts/build.mjs`,
-   which diffs the deployment's environment-scoped `DATABASE_URL`, rejects
-   destructive/unknown SQL and required fields on existing tables, then runs
-   `prisma db push --skip-generate` only for approved additive drift. Merging
-   schema to `main` IS a prod schema apply — serialize changes and drift-check
-   first (`docs/agent-harness.md`). Local `npm run build` never applies schema.
-   No ad-hoc prod data mutation outside a claimed, logged task.
+5. **Databases are environment-scoped; Production schema applies serialize.**
+   `vercel.json` runs `scripts/build.mjs`, which diffs the deployment's scoped
+   `DATABASE_URL`, rejects destructive/unknown SQL and required fields on
+   existing tables, then runs `prisma db push --skip-generate` only for approved
+   additive drift. Merging schema to `main` IS a Production schema apply —
+   serialize changes and drift-check first (`docs/agent-harness.md`). Local
+   `npm run build` never applies schema. No ad-hoc Production data mutation
+   outside a claimed, logged task.
 
 **Cloud Cowork sessions:** never run git through the mounted folder
 (`device_bash`) — the FUSE mount breaks git lock cleanup, leaves
@@ -76,8 +77,13 @@ path. `.fuse_hidden*` files are mount artifacts: never commit them
 
 Production is the **`conference-os-vercel`** Vercel project (team the-aie), domain
 `conference-os-vercel.vercel.app`, auto-deploying `main`. Production DB is Neon
-endpoint `ep-noisy-wildflower-amb4t05z` (`neondb`) — which **dev currently shares**,
-so treat every schema change as touching prod. The old `conference-os` (puce)
-project is a deprecated duplicate; its git integration was disconnected 2026-07-18.
-Full details, caveats (test Clerk / placeholder Stripe, unreconciled prod
-migrations): **`docs/DEPLOYMENT.md`**.
+endpoint `ep-noisy-wildflower-amb4t05z` (`neondb`). Vercel Preview and
+Development use the separate `conference-os-nonprod` Neon resource; never copy
+the Production URL into either scope or infer a local URL is safe without
+verifying its environment. A merged schema change can still apply to Production
+through the guarded Vercel build, and Production migration history remains
+unreconciled under #89. The old `conference-os` (puce) project is a deprecated
+duplicate; its git integration was disconnected 2026-07-18. Full details,
+caveats (test Clerk / placeholder Stripe, unreconciled Production migrations),
+and the nonproduction predecessor-handle safety procedure:
+**`docs/DEPLOYMENT.md`**.

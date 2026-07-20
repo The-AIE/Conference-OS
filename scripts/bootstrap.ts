@@ -64,7 +64,7 @@ function hasValidKey(
 }
 
 const CHECKS: Check[] = [
-  { key: 'DATABASE_URL', level: 'required', hint: 'Neon pooled connection string. Dev currently shares Production; never seed or reset it. Issue #88 tracks isolation.',
+  { key: 'DATABASE_URL', level: 'required', hint: 'Neon pooled connection string. Preview/Development must use a verified nonproduction target; never seed or reset Production.',
     validate: v => v.startsWith('postgres') ? null : 'not a postgres:// URL' },
   { key: 'NEXT_PUBLIC_APP_URL', level: 'required', hint: 'Canonical deployment URL, no trailing slash.',
     validate: v => v.startsWith('http') && !v.endsWith('/') ? null : 'must start with http(s) and have no trailing slash' },
@@ -172,7 +172,7 @@ rows.forEach(r => console.log(r));
   if (isStaging) {
     if (process.env.STRIPE_SECRET_KEY?.startsWith('sk_live')) console.log('⚠ STAGING is using a LIVE Stripe key — use sk_test_ on staging.');
     if (process.env.DATABASE_URL === process.env.PRODUCTION_DATABASE_URL || process.env.DATABASE_URL?.includes('production'))
-      console.log('⚠ STAGING appears to point at the production database. Staging must use its own Neon branch.');
+      console.log('⚠ STAGING appears to point at the production database. Staging must use a verified Production-isolated nonproduction database.');
   }
   if (isProd && process.env.STRIPE_SECRET_KEY?.startsWith('sk_test')) console.log('⚠ PRODUCTION is using a TEST Stripe key.');
   if (!isProd && process.env.DATABASE_URL?.includes('prod')) {

@@ -13,8 +13,16 @@ Accounts: Vercel (Pro recommended — cron + faster builds), Neon, Clerk, Stripe
 Project: `quiet-dust-32833531` (`neon-aquamarine-mountain`, team `the-aie`, region `aws-us-east-1`).
 
 - `main` (`br-hidden-smoke-amb9efx6`, host `ep-noisy-wildflower-amb4t05z-pooler...`) is **production**.
-- Development currently shares the same production Neon endpoint. Treat local database access as production access: never reset or seed it. Issue #88 tracks restoring real isolation.
-- Staging must use its own environment-scoped Neon branch. Confirm the deployed `DATABASE_URL` before using it; do not infer isolation from a branch name.
+- Vercel Preview and Development use the separate `conference-os-nonprod` Neon
+  resource. Its canonical `DATABASE_URL` is scoped only to those environments;
+  Production remains on `main` above.
+- Default Preview plus the active `staging`, `stabilize/queue-1-2026-07-17`,
+  and `design/homepage-events-2026-07-17` overrides use that isolated resource.
+  Confirm the deployed `DATABASE_URL` identity before using it; do not infer
+  isolation from a branch name.
+- Local development must pull the Development-scoped environment or use another
+  independently verified nonproduction database. A stale `.env` is not proof of
+  isolation.
 
 To get a branch's pooled connection string: `neonctl connection-string --project-id quiet-dust-32833531 --branch <name> --database-name neondb --pooled`.
 
@@ -39,7 +47,39 @@ instead of using `prisma db push` to make the check green. This clean-replay
 gate does not reconcile Production migration history by itself, so the
 Production restrictions below remain in force until #89 is fully completed.
 
-⚠ `npm run seed` **deletes all data** in every table it touches. Run it only against a verified isolated non-production database. The current Development URL shares Production, so it is not safe to seed (BACKLOG B-5; also guarded in `prisma/seed.ts`).
+⚠ `npm run seed` **deletes all data** in every table it touches. Run it only
+against a freshly verified isolated nonproduction database. Issue #88 removed
+the Development/Production sharing hazard, but the seed remains destructive to
+the shared nonproduction fixtures and `prisma/seed.ts` still refuses the known
+Production host unless an operator explicitly bypasses the guard.
+
+### Nonproduction predecessor handles
+
+The issue-#88 cutover kept encrypted, environment-scoped predecessor handles named
+`ISSUE88_ROLLBACK_DATABASE_URL` or `ISSUE88_PRESERVED_DATABASE_URL`. The former
+sensitive staging value is preserved on `ops/issue-88-rollback-staging`; never
+deploy that branch because it exists only to retain the encrypted predecessor.
+Treat all predecessor handles as secrets and not as known-safe targets: the
+Development predecessor is Production, the default Preview predecessor is
+otherwise unverified, and the staging value cannot be inspected locally.
+Never restore a predecessor that matches Production or cannot be proven to be
+nonproduction; owner approval alone is insufficient. Emergency restoration
+requires suspended nonproduction writes and seeding, exact-scope review, and a
+candidate endpoint fingerprint that both differs from Production and matches an
+approved nonproduction resource before redeployment. Redeploy the same source
+revision and repeat the identity check before traffic resumes. It must not edit
+the Production-scoped `DATABASE_URL`; block/correct the deployment and reopen
+#88 if any Preview or Development scope points at Production. Keep the handles
+through the observation window, then remove them in a separately reviewed
+cleanup.
+
+The unprefixed `DATABASE_URL` is canonical. Legacy `conferenceos_*` credentials
+from the Production resource are project-scoped to Production only and must
+never be substituted in Preview or Development. A Vercel team Owner must also
+set the legacy resource's **Allowed Environments** setting to **Production
+environment only**, rotate those credentials, and then reverify all three
+environment scopes. That resource-level hardening remains a blocks-launch item
+under #229.
 
 ## 2. Auth (Clerk)
 
@@ -136,12 +176,12 @@ Three environments, one promotion path:
 | | development | staging | production |
 |---|---|---|---|
 | Where | local | dedicated Vercel deployment (or `staging` branch env scope) | Vercel production |
-| DB | currently shares Production (unsafe; #88) | isolated Neon branch required; verify scope before use | canonical Neon Production branch |
+| DB | Production-isolated shared `conference-os-nonprod` resource; verify scope before use | Production-isolated shared `conference-os-nonprod` resource; verify branch override | canonical Neon Production branch |
 | `NEXT_PUBLIC_APP_ENV` | development | staging | production |
 | Stripe | sk_test_ | sk_test_ | sk_live_ |
 | Twilio | test credentials / magic numbers | test credentials | live + A2P campaign |
 | Clerk | dev instance | staging instance | production instance |
-| Seeding | FORBIDDEN until #88 isolates Development | only after isolated DB scope is verified | NEVER |
+| Seeding | only after isolated DB identity is verified; destructive to shared fixtures | only after isolated DB identity is verified; destructive to shared fixtures | NEVER |
 | Robots | n/a | noindex + banner | indexed |
 
 Rules: promotion is always the same git commit deployed upward — data never copies from staging to production; secrets never share across environments; every release candidate gets its E2E + Lighthouse run against staging before the production deploy. Verify any environment with `npm run bootstrap` (`--staging` / `--prod`).
