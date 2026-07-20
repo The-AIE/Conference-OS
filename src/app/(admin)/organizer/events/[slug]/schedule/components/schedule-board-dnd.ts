@@ -6,7 +6,7 @@
 
 import type { KeyboardCoordinateGetter } from '@dnd-kit/core';
 
-export const SLOT_HEIGHT = 32;
+export const SLOT_HEIGHT = 44;
 export const ROOM_WIDTH = 232;
 
 export type ScheduleDragData =

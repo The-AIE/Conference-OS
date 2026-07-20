@@ -59,7 +59,7 @@ export function ScheduleCard({
       <button
         type="button"
         style={{ touchAction: 'none' }}
-        className="block w-full cursor-grab pr-16 text-left focus:outline-none focus:ring-2 focus:ring-blue-400 active:cursor-grabbing"
+        className="block w-full cursor-grab pr-20 text-left focus:outline-none focus:ring-2 focus:ring-blue-400 active:cursor-grabbing"
         aria-label={`Move ${session.title}, ${formatScheduleTime(session.startTime, timeZone)} to ${formatScheduleTime(session.endTime, timeZone)}`}
         {...listeners}
         {...attributes}

@@ -7,6 +7,7 @@ import { act, createElement, Fragment, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import ScheduleBuilder from '../../src/app/(admin)/organizer/events/[slug]/schedule/schedule-builder';
+import { SLOT_HEIGHT } from '../../src/app/(admin)/organizer/events/[slug]/schedule/components/schedule-board-dnd';
 
 const actionMocks = vi.hoisted(() => ({
   createSession: vi.fn(),
@@ -81,7 +82,7 @@ const sessionBase = {
   speakerXHandle: null,
   speakerLinkedin: null,
   startTime: '2027-04-08T14:00:00.000Z',
-  endTime: '2027-04-08T15:00:00.000Z',
+  endTime: '2027-04-08T14:15:00.000Z',
   capacityOverride: null,
   sessionType: 'TALK' as const,
   tags: [],
@@ -106,8 +107,8 @@ const secondAssignedSession = {
   ...sessionBase,
   id: 'session_second',
   title: 'Second assigned session',
-  startTime: '2027-04-08T15:00:00.000Z',
-  endTime: '2027-04-08T16:00:00.000Z',
+  startTime: '2027-04-08T14:15:00.000Z',
+  endTime: '2027-04-08T14:30:00.000Z',
   roomId: room.id,
   room,
 };
@@ -207,7 +208,18 @@ describe('schedule unassign action', () => {
     expect(remove?.className).toContain('min-w-11');
     expect(remove?.getAttribute('aria-roledescription')).toBeNull();
     expect(button(container, 'Remove Already unassigned from schedule')).toBeNull();
-    expect(button(container, 'Move Assigned session, 2:00 PM to 3:00 PM')).not.toBe(remove);
+    expect(button(container, 'Move Assigned session, 2:00 PM to 2:15 PM')).not.toBe(remove);
+
+    const firstCard = remove?.closest<HTMLElement>('article');
+    const secondCard = button(container, 'Remove Second assigned session from schedule')?.closest<HTMLElement>(
+      'article'
+    );
+    expect(SLOT_HEIGHT).toBeGreaterThanOrEqual(44);
+    expect(Number.parseFloat(firstCard?.style.height ?? '0')).toBeGreaterThanOrEqual(44);
+    expect(
+      Number.parseFloat(firstCard?.style.top ?? '0') +
+        Number.parseFloat(firstCard?.style.height ?? '0')
+    ).toBeLessThanOrEqual(Number.parseFloat(secondCard?.style.top ?? '0'));
 
     act(() => {
       remove?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
