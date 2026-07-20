@@ -68,6 +68,58 @@ Single source of truth for where ConferenceOS deploys. Verified from the live Ve
   Production-scoped variable. Block/correct the deployment and reopen #88 if
   any Preview or Development scope ever points at Production.
 
+### Preview authentication and protected-journey verification
+
+Issue #216 tracks the repeatable Clerk verification for protected Preview
+journeys. This is a nonproduction test procedure, not authorization to inspect
+or change Production authentication, customer identities, or data.
+
+- Configure a matched Clerk **development** publishable/secret key pair in
+  Vercel Preview only. Both keys must come from the same development instance;
+  never mix instances, copy Production keys, or print key values in terminal
+  output, deployment logs, screenshots, issue comments, or review evidence.
+  Production Clerk variables remain untouched. Because #229 remains open,
+  also confirm that no Production-only legacy integration credential is
+  reachable from the Preview deployment.
+- Use a dedicated, clearly named non-customer test identity. Grant its admin
+  role only in the nonproduction Clerk instance and nonproduction application
+  data. Use a separate non-admin test identity when verifying denial behavior;
+  never reuse a customer or Production identity.
+- Exercise the canonical `conference-os-vercel` Preview deployment for one
+  recorded, exact source SHA. Before any authenticated write, perform a
+  read-only database identity check that proves the deployment uses the
+  issue-#88 `conference-os-nonprod` target and differs from Production. An
+  unknown, ambiguous, or Production-matching target is an immediate stop.
+- Record the sanitized pre-fix result that demonstrates missing Preview Clerk
+  configuration and `/setup-required` as the baseline evidence. Never retain a
+  credential-bearing immutable deployment solely to keep that baseline live:
+  delete the deployment after recording the source SHA and route outcome, then
+  verify its removal. If a repeatable live baseline is required, recreate it
+  from a sanitized nonproduction branch with placeholder Clerk values and zero
+  Production-only legacy aliases. Do not relabel the pre-fix result as a pass;
+  produce a new exact-SHA deployment after adding or changing environment
+  variables.
+- Verify `/sign-in` and `/sign-up`, a signed-out redirect from a protected
+  route, non-admin denial when the changed authorization path makes that
+  feasible, and the intended admin-only protected journey. Record routes,
+  outcomes, deployment identity, and source SHA without recording tokens,
+  cookies, credentials, private data, or internal identity values.
+- If headless verification needs a temporary Vercel protection bypass, create
+  a task-specific bypass only for the run. Cleanup belongs in a `finally`-style
+  path that revokes it on success, assertion failure, timeout, or interruption;
+  a post-run read must assert that the temporary bypass is absent. Never store
+  its value in the repository, logs, comments, screenshots, or test artifacts.
+- For a save journey, read the exact nonproduction fixture and its original
+  value first, write only a harmless unique test marker, reload to prove the
+  save, and restore the original value in a guaranteed cleanup path. The
+  restore must be guarded so it proceeds only while the current value still
+  equals that marker, then read back the fixture to prove restoration. A failed
+  restore stops the merge lane until the nonproduction fixture is repaired.
+- Any code push, Clerk/Vercel environment change, database-target change, or
+  deployment-alias change invalidates the affected evidence. Redeploy the new
+  exact SHA and repeat the identity, route, authorization, cleanup, and fixture
+  assertions before using the result as a merge gate.
+
 ## Schema apply during Vercel builds
 
 - The checked-in `vercel.json` overrides the dashboard Build Command with `node scripts/build.mjs`. This is the reviewable source of truth for Preview and Production builds.
