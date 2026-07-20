@@ -43,7 +43,7 @@ describe("sitemap", () => {
       "https://conference-os.com/events/all-things-ai-2027",
       "https://conference-os.com/events/all-things-ai-2027/schedule",
       "https://conference-os.com/events/all-things-ai-2027/speakers",
-      "https://conference-os.com/events/all-things-ai-2027/tickets",
+      "https://conference-os.com/events/all-things-ai-2027/register",
       "https://conference-os.com/events/all-things-ai-2027/cfp",
     ]);
   });

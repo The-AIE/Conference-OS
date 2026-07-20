@@ -27,6 +27,11 @@ const nextConfig: NextConfig = {
     return [
       { source: "/admin", destination: "/organizer", permanent: true },
       { source: "/admin/:path*", destination: "/organizer/:path*", permanent: true },
+      {
+        source: "/events/:eventSlug/tickets",
+        destination: "/events/:eventSlug/register",
+        permanent: true,
+      },
     ];
   },
 
