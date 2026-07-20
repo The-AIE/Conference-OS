@@ -4,7 +4,13 @@
  * via any medium, is strictly prohibited.
  */
 
-export const MAX_SESSION_RECORDING_URL_LENGTH = 2048;
+import {
+  DEFAULT_HTTP_URL_MAX_LENGTH,
+  HttpUrlValidationError,
+  normalizeOptionalHttpUrl,
+} from '@/lib/url-validation';
+
+export const MAX_SESSION_RECORDING_URL_LENGTH = DEFAULT_HTTP_URL_MAX_LENGTH;
 
 export class SessionRecordingUrlError extends Error {
   constructor(message: string) {
@@ -14,35 +20,15 @@ export class SessionRecordingUrlError extends Error {
 }
 
 export function normalizeSessionRecordingUrl(value: unknown): string | null {
-  if (value === null || value === undefined) return null;
-  if (typeof value !== 'string') {
-    throw new SessionRecordingUrlError('Recording URL must be a web address.');
-  }
-
-  const trimmed = value.trim();
-  if (!trimmed) return null;
-  if (trimmed.length > MAX_SESSION_RECORDING_URL_LENGTH) {
-    throw new SessionRecordingUrlError('Recording URL must be 2,048 characters or fewer.');
-  }
-
-  let parsed: URL;
   try {
-    parsed = new URL(trimmed);
-  } catch {
-    throw new SessionRecordingUrlError('Recording URL must be a valid HTTP(S) address.');
+    return normalizeOptionalHttpUrl(value, {
+      label: 'Recording URL',
+      maxLength: MAX_SESSION_RECORDING_URL_LENGTH,
+    });
+  } catch (error) {
+    if (error instanceof HttpUrlValidationError) {
+      throw new SessionRecordingUrlError(error.message);
+    }
+    throw error;
   }
-
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new SessionRecordingUrlError('Recording URL must use HTTP or HTTPS.');
-  }
-  if (parsed.username || parsed.password) {
-    throw new SessionRecordingUrlError('Recording URL cannot contain credentials.');
-  }
-
-  const normalized = parsed.toString();
-  if (normalized.length > MAX_SESSION_RECORDING_URL_LENGTH) {
-    throw new SessionRecordingUrlError('Recording URL must be 2,048 characters or fewer.');
-  }
-
-  return normalized;
 }

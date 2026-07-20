@@ -8,6 +8,10 @@
 import { prisma } from '@/lib/db';
 import { requireAdmin } from '@/lib/auth';
 import { WebinarProvider, VirtualSessionStatus } from '@prisma/client';
+import {
+  normalizeOptionalHttpUrl,
+  normalizeOptionalRtmpUrl,
+} from '@/lib/url-validation';
 
 export interface CreateVirtualSessionData {
   provider: WebinarProvider;
@@ -18,6 +22,7 @@ export interface CreateVirtualSessionData {
   streamUrl?: string;
   youtubeVideoId?: string;
   youtubeStreamKey?: string;
+  recordingUrl?: string;
 }
 
 export interface UpdateVirtualSessionData {
@@ -52,6 +57,24 @@ export async function createVirtualSession(
   try {
     await requireAdmin();
 
+    const validatedUrls = {
+      joinUrl: normalizeOptionalHttpUrl(data.joinUrl, {
+        label: 'Attendee join URL',
+      }),
+      hostUrl: normalizeOptionalHttpUrl(data.hostUrl, {
+        label: 'Host URL',
+      }),
+      registrationUrl: normalizeOptionalHttpUrl(data.registrationUrl, {
+        label: 'Registration URL',
+      }),
+      streamUrl: normalizeOptionalRtmpUrl(data.streamUrl, {
+        label: 'Stream URL',
+      }),
+      recordingUrl: normalizeOptionalHttpUrl(data.recordingUrl, {
+        label: 'Virtual session recording URL',
+      }),
+    };
+
     // Verify session exists
     const session = await prisma.session.findUnique({
       where: { id: sessionId },
@@ -70,13 +93,14 @@ export async function createVirtualSession(
       data: {
         sessionId,
         provider: data.provider,
-        joinUrl: data.joinUrl || null,
-        hostUrl: data.hostUrl || null,
-        registrationUrl: data.registrationUrl || null,
+        joinUrl: validatedUrls.joinUrl,
+        hostUrl: validatedUrls.hostUrl,
+        registrationUrl: validatedUrls.registrationUrl,
         streamKey: data.streamKey || null,
-        streamUrl: data.streamUrl || null,
+        streamUrl: validatedUrls.streamUrl,
         youtubeVideoId: data.youtubeVideoId || null,
         youtubeStreamKey: data.youtubeStreamKey || null,
+        recordingUrl: validatedUrls.recordingUrl,
         status: VirtualSessionStatus.SCHEDULED,
       },
       include: {
@@ -102,6 +126,34 @@ export async function updateVirtualSession(
   try {
     await requireAdmin();
 
+    const validatedUrls = {
+      ...(data.joinUrl !== undefined && {
+        joinUrl: normalizeOptionalHttpUrl(data.joinUrl, {
+          label: 'Attendee join URL',
+        }),
+      }),
+      ...(data.hostUrl !== undefined && {
+        hostUrl: normalizeOptionalHttpUrl(data.hostUrl, {
+          label: 'Host URL',
+        }),
+      }),
+      ...(data.registrationUrl !== undefined && {
+        registrationUrl: normalizeOptionalHttpUrl(data.registrationUrl, {
+          label: 'Registration URL',
+        }),
+      }),
+      ...(data.streamUrl !== undefined && {
+        streamUrl: normalizeOptionalRtmpUrl(data.streamUrl, {
+          label: 'Stream URL',
+        }),
+      }),
+      ...(data.recordingUrl !== undefined && {
+        recordingUrl: normalizeOptionalHttpUrl(data.recordingUrl, {
+          label: 'Virtual session recording URL',
+        }),
+      }),
+    };
+
     // Verify virtual session exists
     const virtualSession = await prisma.virtualSession.findUnique({
       where: { id: virtualSessionId },
@@ -115,14 +167,10 @@ export async function updateVirtualSession(
       where: { id: virtualSessionId },
       data: {
         ...(data.provider && { provider: data.provider }),
-        ...(data.joinUrl !== undefined && { joinUrl: data.joinUrl }),
-        ...(data.hostUrl !== undefined && { hostUrl: data.hostUrl }),
-        ...(data.registrationUrl !== undefined && { registrationUrl: data.registrationUrl }),
+        ...validatedUrls,
         ...(data.streamKey !== undefined && { streamKey: data.streamKey }),
-        ...(data.streamUrl !== undefined && { streamUrl: data.streamUrl }),
         ...(data.youtubeVideoId !== undefined && { youtubeVideoId: data.youtubeVideoId }),
         ...(data.youtubeStreamKey !== undefined && { youtubeStreamKey: data.youtubeStreamKey }),
-        ...(data.recordingUrl !== undefined && { recordingUrl: data.recordingUrl }),
         ...(data.attendeeCount !== undefined && { attendeeCount: data.attendeeCount }),
         ...(data.peakConcurrent !== undefined && { peakConcurrent: data.peakConcurrent }),
         ...(data.avgWatchTime !== undefined && { avgWatchTime: data.avgWatchTime }),

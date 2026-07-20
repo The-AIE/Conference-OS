@@ -8,6 +8,7 @@
 import { requireAdmin } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { Venue, Room } from '@prisma/client';
+import { normalizeOptionalHttpUrl } from '@/lib/url-validation';
 
 interface VenueWithRooms extends Venue {
   rooms: Room[];
@@ -105,14 +106,21 @@ export async function createVenue(input: CreateVenueInput): Promise<ActionResult
         state: input.state,
         zip: input.zip,
         country: input.country || 'USA',
-        website: input.website,
-        mapUrl: input.mapUrl,
+        website: normalizeOptionalHttpUrl(input.website, {
+          label: 'Venue website',
+        }),
+        mapUrl: normalizeOptionalHttpUrl(input.mapUrl, {
+          label: 'Venue map URL',
+        }),
         parkingInfo: input.parkingInfo,
         accessibilityInfo: input.accessibilityInfo,
         wifiNetwork: input.wifiNetwork,
         wifiPassword: input.wifiPassword,
         emergencyContact: input.emergencyContact,
-        floorPlanUrl: input.floorPlanUrl,
+        floorPlanUrl: normalizeOptionalHttpUrl(input.floorPlanUrl, {
+          label: 'Venue floor plan URL',
+          kind: 'image',
+        }),
       },
     });
 
@@ -143,14 +151,27 @@ export async function updateVenue(input: UpdateVenueInput): Promise<ActionResult
         state: input.state,
         zip: input.zip,
         country: input.country || 'USA',
-        website: input.website,
-        mapUrl: input.mapUrl,
+        ...(input.website !== undefined && {
+          website: normalizeOptionalHttpUrl(input.website, {
+            label: 'Venue website',
+          }),
+        }),
+        ...(input.mapUrl !== undefined && {
+          mapUrl: normalizeOptionalHttpUrl(input.mapUrl, {
+            label: 'Venue map URL',
+          }),
+        }),
         parkingInfo: input.parkingInfo,
         accessibilityInfo: input.accessibilityInfo,
         wifiNetwork: input.wifiNetwork,
         wifiPassword: input.wifiPassword,
         emergencyContact: input.emergencyContact,
-        floorPlanUrl: input.floorPlanUrl,
+        ...(input.floorPlanUrl !== undefined && {
+          floorPlanUrl: normalizeOptionalHttpUrl(input.floorPlanUrl, {
+            label: 'Venue floor plan URL',
+            kind: 'image',
+          }),
+        }),
       },
     });
 

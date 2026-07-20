@@ -14,6 +14,12 @@
 import { prisma } from "@/lib/db";
 import { z } from "zod";
 import { Prisma } from "@prisma/client";
+import {
+  HttpUrlValidationError,
+  httpUrlSchema,
+  normalizeOptionalHttpUrl,
+  optionalHttpUrlSchema,
+} from "@/lib/url-validation";
 
 export const MAX_OFFERS_PER_BOOTH = 3;
 export const BOOTH_HOLD_MINUTES = 30;
@@ -63,29 +69,50 @@ export const boothBulkInputSchema = z.object({
 export const virtualBoothInputSchema = z.object({
   headline: z.string().max(160).optional().nullable(),
   body: z.string().max(10000).optional().nullable(),
-  videoUrl: z.string().url().optional().nullable().or(z.literal("")),
+  videoUrl: optionalHttpUrlSchema("Virtual booth video URL"),
   isPublished: z.boolean().default(true),
 });
 
 export const offerInputSchema = z.object({
   title: z.string().min(1).max(120),
   description: z.string().max(1000).optional().nullable(),
-  url: z.string().url(),
+  url: httpUrlSchema("Offer URL"),
   ctaLabel: z.string().min(1).max(40).default("Learn more"),
 });
 
 export const assetInputSchema = z.object({
   kind: z.enum(["IMAGE", "VIDEO", "PDF", "LINK"]).default("IMAGE"),
   title: z.string().max(120).optional().nullable(),
-  url: z.string().url(),
+  url: z.string(),
+}).transform((data, context) => {
+  try {
+    const url = normalizeOptionalHttpUrl(data.url, {
+      label: "Asset URL",
+      kind: data.kind === "IMAGE" ? "image" : "link",
+    });
+    if (!url) {
+      context.addIssue({ code: "custom", message: "Asset URL is required." });
+      return z.NEVER;
+    }
+    return { ...data, url };
+  } catch (error) {
+    context.addIssue({
+      code: "custom",
+      message:
+        error instanceof HttpUrlValidationError
+          ? error.message
+          : "Asset URL must be a valid HTTP(S) address.",
+    });
+    return z.NEVER;
+  }
 });
 
 export const sponsorSignupSchema = z.object({
   companyName: z.string().min(1).max(120),
-  website: z.string().url().optional().nullable().or(z.literal("")),
+  website: optionalHttpUrlSchema("Sponsor website"),
   contactName: z.string().min(1).max(120),
   contactEmail: z.string().email(),
-  logoUrl: z.string().url().optional().nullable().or(z.literal("")),
+  logoUrl: optionalHttpUrlSchema("Sponsor logo URL", 2_048, "image"),
   description: z.string().max(2000).optional().nullable(),
   tierId: z.string().min(1),
 });

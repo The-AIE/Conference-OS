@@ -125,6 +125,25 @@ describe('submitCfpProposal input boundary', () => {
     expect(mocks.notifySlackCfpSubmission).not.toHaveBeenCalled();
   });
 
+  it('rejects an unsafe identity-provider avatar before persisting it', async () => {
+    mocks.getCurrentUser.mockResolvedValue({
+      id: 'user-1',
+      imageUrl: 'javascript:alert(1)',
+    });
+    mocks.resolveAvatarUrl.mockReturnValue('javascript:alert(1)');
+
+    await expect(
+      submitCfpProposal('event-1', requestId, validProposal)
+    ).resolves.toEqual({
+      success: false,
+      error: 'An error occurred while submitting your proposal. Please try again.',
+    });
+
+    expect(mocks.cfpSubmissionCreate).not.toHaveBeenCalled();
+    expect(mocks.speakerCommCreate).not.toHaveBeenCalled();
+    expect(mocks.sendEmail).not.toHaveBeenCalled();
+  });
+
   it('rejects an invalid event identifier before any database or provider call', async () => {
     await expect(submitCfpProposal('', requestId, validProposal)).resolves.toEqual({
       success: false,

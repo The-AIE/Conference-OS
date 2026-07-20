@@ -65,6 +65,9 @@ describe('session recording actions', () => {
       ...createInput,
       speakerTitle: 'Founder',
       speakerCompany: 'Analytical Engines',
+      speakerPhoto: ' https://images.example.com/ada.jpg ',
+      speakerLinkedin: 'https://linkedin.example/ada',
+      slidesUrl: ' https://slides.example/opening ',
     });
 
     expect(mocks.requireAdmin.mock.invocationCallOrder[0]).toBeLessThan(
@@ -77,9 +80,22 @@ describe('session recording actions', () => {
           recordingUrl: 'https://example.com/opening',
           speakerTitle: 'Founder',
           speakerCompany: 'Analytical Engines',
+          speakerPhoto: 'https://images.example.com/ada.jpg',
+          speakerLinkedin: 'https://linkedin.example/ada',
+          slidesUrl: 'https://slides.example/opening',
         }),
       })
     );
+  });
+
+  it.each([
+    ['speaker photo', { speakerPhoto: 'data:image/png;base64,abc' }],
+    ['speaker LinkedIn', { speakerLinkedin: 'javascript:alert(1)' }],
+    ['slides', { slidesUrl: 'file:///tmp/slides.pdf' }],
+  ])('rejects an unsafe %s before updating the session', async (_name, data) => {
+    await expect(updateSession('event-1', 'session-1', data)).rejects.toThrow();
+    expect(mocks.sessionUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.sessionFindFirstOrThrow).not.toHaveBeenCalled();
   });
 
   it.each([

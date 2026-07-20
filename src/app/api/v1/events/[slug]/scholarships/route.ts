@@ -11,6 +11,10 @@ import {
   apiError,
   paginationParams,
 } from "@/lib/api-auth";
+import {
+  HttpUrlValidationError,
+  normalizeOptionalHttpUrl,
+} from "@/lib/url-validation";
 
 export async function GET(
   request: NextRequest,
@@ -152,7 +156,9 @@ export async function POST(
         categoryDetail: categoryDetail || null,
         careerSituation,
         whyAttending,
-        linkedinUrl: linkedinUrl || null,
+        linkedinUrl: normalizeOptionalHttpUrl(linkedinUrl, {
+          label: "LinkedIn URL",
+        }),
         xHandle: xHandle || null,
         referredBy: referredBy || null,
         status: "PENDING",
@@ -173,6 +179,9 @@ export async function POST(
     console.error("POST /api/v1/events/[slug]/scholarships error:", error);
     if (error instanceof SyntaxError) {
       return apiError("Invalid JSON in request body", 400);
+    }
+    if (error instanceof HttpUrlValidationError) {
+      return apiError(error.message, 400);
     }
     return apiError("Failed to create scholarship application", 500);
   }

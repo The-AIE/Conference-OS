@@ -132,7 +132,7 @@ export async function saveVirtualBoothAction(eventSponsorId: string, input: Virt
     await sponsorship.upsertVirtualBooth(eventSponsorId, {
       headline: input.headline ?? null,
       body: input.body ?? null,
-      videoUrl: input.videoUrl ?? null,
+      videoUrl: input.videoUrl ?? '',
       isPublished: input.isPublished ?? true,
     });
     refresh(eventSponsorId, es.event.slug);

@@ -55,6 +55,10 @@ describe('parseProfileInput', () => {
     expect(result.success).toBe(false);
   });
 
+  it('rejects an overlong whitespace-only URL clear', () => {
+    expect(parseProfileInput({ linkedinUrl: ' '.repeat(301) }).success).toBe(false);
+  });
+
   it('rejects an invalid avatarUrl', () => {
     expect(parseProfileInput({ avatarUrl: 'not-an-image-url' }).success).toBe(false);
     expect(parseProfileInput({ avatarUrl: 'javascript:alert(1)' }).success).toBe(false);

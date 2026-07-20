@@ -17,6 +17,7 @@ import {
   type SlackSettingsDto,
 } from '@/lib/integrations/slack';
 import { reachedTicketMilestones } from '@/lib/integrations/slack-notifications';
+import { normalizeOptionalHttpUrl } from '@/lib/url-validation';
 
 export async function updateEventDetails(
   eventId: string,
@@ -36,9 +37,29 @@ export async function updateEventDetails(
 ) {
   await requireAdmin();
 
+  const validatedData = {
+    name: data.name,
+    slug: data.slug,
+    description: data.description,
+    startDate: data.startDate,
+    endDate: data.endDate,
+    status: data.status,
+    bannerUrl: normalizeOptionalHttpUrl(data.bannerUrl, {
+      label: 'Banner URL',
+      kind: 'image',
+    }),
+    websiteUrl: normalizeOptionalHttpUrl(data.websiteUrl, {
+      label: 'Event website URL',
+    }),
+    linkedinUrl: normalizeOptionalHttpUrl(data.linkedinUrl, {
+      label: 'LinkedIn URL',
+    }),
+    xHandle: data.xHandle,
+    hashtag: data.hashtag,
+  };
   const updated = await prisma.event.update({
     where: { id: eventId },
-    data,
+    data: validatedData,
   });
 
   revalidatePath(`/organizer/events/${data.slug}/settings`);
@@ -160,7 +181,12 @@ export async function updateEventTicketConfig(
 
   const updated = await prisma.event.update({
     where: { id: eventId },
-    data,
+    data: {
+      totalCapacity: data.totalCapacity,
+      ticketSaleOpen: data.ticketSaleOpen,
+      ticketTransfersEnabled: data.ticketTransfersEnabled,
+      ticketTransferCutoffAt: data.ticketTransferCutoffAt,
+    },
   });
 
   revalidatePath(`/organizer/events/${updated.slug}/settings`);
@@ -179,7 +205,11 @@ export async function updateCfpConfig(
 
   const updated = await prisma.event.update({
     where: { id: eventId },
-    data,
+    data: {
+      cfpOpen: data.cfpOpen,
+      cfpCloseDate: data.cfpCloseDate,
+      scholarshipOpen: data.scholarshipOpen,
+    },
   });
 
   revalidatePath(`/organizer/events/${updated.slug}/settings`);
@@ -264,7 +294,14 @@ export async function updatePolicies(
 
   const updated = await prisma.event.update({
     where: { id: eventId },
-    data,
+    data: {
+      termsOfService: data.termsOfService,
+      codeOfConduct: data.codeOfConduct,
+      refundPolicy: data.refundPolicy,
+      privacyPolicy: data.privacyPolicy,
+      photoPolicy: data.photoPolicy,
+      accessibilityPolicy: data.accessibilityPolicy,
+    },
   });
 
   revalidatePath(`/organizer/events/${updated.slug}/settings`);
@@ -346,7 +383,11 @@ export async function updateEspIntegration(
 
   const updated = await prisma.event.update({
     where: { id: eventId },
-    data,
+    data: {
+      espProvider: data.espProvider,
+      espListId: data.espListId,
+      espEnabled: data.espEnabled,
+    },
   });
 
   revalidatePath(`/organizer/events/${updated.slug}/settings`);
@@ -506,7 +547,17 @@ export async function updateAiAgent(
 
   const updated = await prisma.event.update({
     where: { id: eventId },
-    data,
+    data: {
+      agentEnabled: data.agentEnabled,
+      agentName: data.agentName,
+      agentContext: data.agentContext,
+      agentGreeting: data.agentGreeting,
+      agentAvatarUrl: normalizeOptionalHttpUrl(data.agentAvatarUrl, {
+        label: 'Agent avatar URL',
+        kind: 'image',
+      }),
+      supportEmail: data.supportEmail,
+    },
   });
 
   revalidatePath(`/organizer/events/${updated.slug}/settings`);
@@ -538,7 +589,17 @@ export async function updateBranding(
 
   const updated = await prisma.event.update({
     where: { id: eventId },
-    data,
+    data: {
+      themePrimaryColor: data.themePrimaryColor,
+      themeAccentColor: data.themeAccentColor,
+      themeDarkBg: data.themeDarkBg,
+      themeFont: data.themeFont,
+      themeButtonStyle: data.themeButtonStyle,
+      logoUrl: normalizeOptionalHttpUrl(data.logoUrl, {
+        label: 'Event logo URL',
+        kind: 'image',
+      }),
+    },
   });
 
   revalidatePath(`/organizer/events/${updated.slug}/settings`);
@@ -559,7 +620,12 @@ export async function updateTracking(
 
   const updated = await prisma.event.update({
     where: { id: eventId },
-    data,
+    data: {
+      gaMeasurementId: data.gaMeasurementId,
+      metaPixelId: data.metaPixelId,
+      linkedinPartnerId: data.linkedinPartnerId,
+      customHeadScripts: data.customHeadScripts,
+    },
   });
 
   revalidatePath(`/organizer/events/${updated.slug}/settings`);

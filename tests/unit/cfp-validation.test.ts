@@ -92,6 +92,12 @@ describe('shared CFP validation', () => {
     expect(
       cfpSubmissionSchema.safeParse({ ...validProposal, websiteUrl: canonicallyExpanded }).success
     ).toBe(false);
+    expect(
+      cfpSubmissionSchema.safeParse({
+        ...validProposal,
+        websiteUrl: ' '.repeat(CFP_URL_MAX_LENGTH + 1),
+      }).success
+    ).toBe(false);
   });
 
   it('bounds and trims the event identifier', () => {

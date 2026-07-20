@@ -11,6 +11,7 @@ import { sendEmail } from '@/lib/resend';
 import { nanoid } from 'nanoid';
 import { z } from 'zod';
 import { notifySlackRegistrationConfirmed } from '@/lib/integrations/slack-notifications';
+import { httpUrlOrEmptySchema } from '@/lib/url-validation';
 
 const scholarshipFormSchema = z.object({
   firstName: z.string().min(2, 'First name must be at least 2 characters'),
@@ -35,7 +36,7 @@ const scholarshipFormSchema = z.object({
     .string()
     .min(50, 'Please provide at least 50 characters')
     .max(1000, 'Please keep this under 1000 characters'),
-  linkedinUrl: z.string().url('Please enter a valid URL').optional().or(z.literal('')),
+  linkedinUrl: httpUrlOrEmptySchema('LinkedIn URL'),
   xHandle: z.string().optional(),
   referredBy: z.string().optional(),
 });

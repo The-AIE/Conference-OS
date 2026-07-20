@@ -4,25 +4,18 @@
  * via any medium, is strictly prohibited.
  */
 import { z } from "zod";
+import { httpUrlOrEmptySchema } from "@/lib/url-validation";
 
 // PUT /api/profile payload. Every field is optional/nullable — a partial
 // save (e.g. just city+state) must not fail validation. Empty string is
-// treated as "clear this field" (matches the scholarship application form's
-// convention: z.string().url().optional().or(z.literal(''))).
+// treated as "clear this field" so an organizer can remove a stored link.
 export const profileInputSchema = z.object({
   city: z.string().trim().max(120).optional().or(z.literal("")),
   state: z.string().trim().max(120).optional().or(z.literal("")),
   workplace: z.string().trim().max(200).optional().or(z.literal("")),
   jobTitle: z.string().trim().max(200).optional().or(z.literal("")),
   bio: z.string().trim().max(2000).optional().or(z.literal("")),
-  avatarUrl: z
-    .string()
-    .trim()
-    .url("Please enter a valid URL")
-    .max(500)
-    .refine((value) => /^https?:\/\//i.test(value), "Profile photo must use HTTP or HTTPS")
-    .optional()
-    .or(z.literal("")),
+  avatarUrl: httpUrlOrEmptySchema("Profile photo", 500, "image"),
   xHandle: z
     .string()
     .trim()
@@ -30,10 +23,10 @@ export const profileInputSchema = z.object({
     .optional()
     .or(z.literal(""))
     .transform((v) => (v ? v.replace(/^@/, "") : v)),
-  linkedinUrl: z.string().trim().url("Please enter a valid URL").max(300).optional().or(z.literal("")),
-  githubUrl: z.string().trim().url("Please enter a valid URL").max(300).optional().or(z.literal("")),
-  youtubeUrl: z.string().trim().url("Please enter a valid URL").max(300).optional().or(z.literal("")),
-  websiteUrl: z.string().trim().url("Please enter a valid URL").max(300).optional().or(z.literal("")),
+  linkedinUrl: httpUrlOrEmptySchema("LinkedIn URL", 300),
+  githubUrl: httpUrlOrEmptySchema("GitHub URL", 300),
+  youtubeUrl: httpUrlOrEmptySchema("YouTube URL", 300),
+  websiteUrl: httpUrlOrEmptySchema("Website URL", 300),
 });
 
 export type ProfileInput = z.infer<typeof profileInputSchema>;
