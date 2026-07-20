@@ -149,6 +149,19 @@ function actionsJobReference(detailsUrl, repo) {
   }
 }
 
+function isRepositoryActionsUrl(detailsUrl, repo) {
+  if (typeof detailsUrl !== "string" || detailsUrl.length === 0) return false;
+  try {
+    const url = new URL(detailsUrl);
+    return (
+      url.hostname === "github.com" &&
+      url.pathname.startsWith(`/${repo}/actions/`)
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function attachWorkflowProvenance(
   pullRequests,
   repo,
@@ -168,7 +181,13 @@ export function attachWorkflowProvenance(
         String(job.id) !== reference.jobId ||
         String(job.run_id) !== reference.runId
       ) {
-        return check;
+        return isRepositoryActionsUrl(check.detailsUrl, repo)
+          ? {
+              ...check,
+              workflowProvenanceError:
+                "GitHub Actions run/job provenance could not be verified",
+            }
+          : check;
       }
       return {
         ...check,
@@ -224,6 +243,13 @@ export function evaluateRequiredChecks(checks = [], expectedHead = null) {
     }
     return { ...required, state: states.join(", ") };
   });
+  if (checks.some((check) => check.workflowProvenanceError)) {
+    results.push({
+      key: "actionsProvenance",
+      label: "Actions workflow provenance",
+      state: "UNVERIFIED",
+    });
+  }
 
   return {
     results,
@@ -568,11 +594,13 @@ async function collectReport(repo, staleDays) {
     Promise.all(
       [...runIds].map(async (runId) => {
         try {
-          const response = await ghJson([
+          const pages = await ghJson([
             "api",
+            "--paginate",
+            "--slurp",
             `repos/${repo}/actions/runs/${runId}/jobs?filter=all&per_page=100`,
           ]);
-          return response.jobs ?? [];
+          return pages.flatMap((page) => page.jobs ?? []);
         } catch {
           return [];
         }

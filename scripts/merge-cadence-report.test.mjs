@@ -306,6 +306,67 @@ test("uses the Actions job result instead of a forged check alias", () => {
   assert.deepEqual(result.failed.map(({ key }) => key), ["quality"]);
 });
 
+test("fails closed when a newer Actions check has unresolved provenance", () => {
+  const checks = successfulChecks().filter((check) => check.name !== "quality");
+  const enriched = attachWorkflowProvenance(
+    [
+      pullRequest({
+        statusCheckRollup: [
+          {
+            name: "quality",
+            status: "COMPLETED",
+            conclusion: "SUCCESS",
+            startedAt: "2026-07-19T14:00:00Z",
+            detailsUrl:
+              "https://github.com/mrhinkle/conference-os/actions/runs/123/job/456",
+          },
+          {
+            name: "quality",
+            status: "COMPLETED",
+            conclusion: "FAILURE",
+            startedAt: "2026-07-19T15:00:00Z",
+            detailsUrl:
+              "https://github.com/mrhinkle/conference-os/actions/runs/789/job/999",
+          },
+        ],
+      }),
+    ],
+    "mrhinkle/conference-os",
+    new Map([
+      [
+        "123",
+        {
+          path: ".github/workflows/ci.yml",
+          event: "pull_request",
+          head_sha: HEAD_SHA,
+        },
+      ],
+    ]),
+    new Map([
+      [
+        "456",
+        {
+          id: 456,
+          run_id: 123,
+          name: "quality",
+          status: "completed",
+          conclusion: "success",
+          started_at: "2026-07-19T14:00:00Z",
+          completed_at: "2026-07-19T14:01:00Z",
+        },
+      ],
+    ])
+  );
+
+  const result = evaluateRequiredChecks(
+    [...checks, ...enriched[0].statusCheckRollup],
+    HEAD_SHA
+  );
+
+  assert.equal(result.success, false);
+  assert.deepEqual(result.failed.map(({ key }) => key), ["actionsProvenance"]);
+});
+
 test("keeps missing issue mapping and failed checks out of the ready queue", () => {
   const noIssue = classifyPullRequest(
     pullRequest({ closingIssuesReferences: [] }),
