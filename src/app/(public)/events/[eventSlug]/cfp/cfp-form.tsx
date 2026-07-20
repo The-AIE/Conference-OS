@@ -8,38 +8,13 @@
 import { useState } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { z } from 'zod';
 import { format } from 'date-fns';
 import { CheckCircle, ArrowRight } from 'lucide-react';
+import {
+  cfpSubmissionSchema,
+  type CfpSubmissionFormInput,
+} from '@/lib/cfp-validation';
 import { submitCfpProposal } from './actions';
-
-const cfpFormSchema = z.object({
-  firstName: z.string().min(1, 'First name is required'),
-  lastName: z.string().min(1, 'Last name is required'),
-  email: z.string().email('Valid email is required'),
-  bio: z.string().min(50, 'Bio must be at least 50 characters'),
-  organization: z.string().optional(),
-  jobTitle: z.string().optional(),
-  linkedinUrl: z.string().url('Valid LinkedIn URL').optional().or(z.literal('')),
-  xHandle: z.string().optional(),
-  youtubeUrl: z.string().url('Valid YouTube URL').optional().or(z.literal('')),
-  websiteUrl: z.string().url('Valid website URL').optional().or(z.literal('')),
-  photoUrl: z.string().url('Valid photo URL').optional().or(z.literal('')),
-  talkTitle: z.string().min(5, 'Talk title must be at least 5 characters'),
-  talkAbstract: z.string().min(100, 'Abstract must be at least 100 characters'),
-  talkFormat: z.enum(['SESSION', 'KEYNOTE', 'WORKSHOP', 'LIGHTNING', 'PANEL']),
-  talkLevel: z.enum(['BEGINNER', 'INTERMEDIATE', 'ADVANCED', 'ALL_LEVELS']),
-  trackPreference: z.string().optional(),
-  slidesUrl: z.string().url('Valid slides URL').optional().or(z.literal('')),
-  videoUrl: z.string().url('Valid video URL').optional().or(z.literal('')),
-  speakerNotes: z.string().optional(),
-  travelNeeds: z.boolean().default(false),
-  travelDetails: z.string().optional(),
-  avNeeds: z.string().optional(),
-  shirtSize: z.enum(['XS', 'S', 'M', 'L', 'XL', 'XXL']).optional(),
-});
-
-type CfpFormData = z.infer<typeof cfpFormSchema>;
 
 export interface CfpFormEvent {
   id: string;
@@ -62,12 +37,12 @@ export default function CfpForm({ event }: { event: CfpFormEvent }) {
     handleSubmit,
     control,
     formState: { errors, isSubmitting },
-  } = useForm<CfpFormData>({
+  } = useForm<CfpSubmissionFormInput>({
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    resolver: zodResolver(cfpFormSchema) as any,
+    resolver: zodResolver(cfpSubmissionSchema) as any,
   });
 
-  const onSubmit = async (data: CfpFormData) => {
+  const onSubmit = async (data: CfpSubmissionFormInput) => {
     setSubmitError(null);
     try {
       const result = await submitCfpProposal(event.id, data);

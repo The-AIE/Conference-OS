@@ -9,50 +9,33 @@ import { prisma } from '@/lib/db';
 import { sendEmail } from '@/lib/resend';
 import { getCurrentUser, requireAdmin, requireRole } from '@/lib/auth';
 import { resolveAvatarUrl } from '@/lib/person-avatar';
-import type { TalkFormat, TalkLevel, CfpStatus } from '@prisma/client';
+import type { CfpStatus } from '@prisma/client';
 import { notifySlackCfpSubmission } from '@/lib/integrations/slack-notifications';
-
-export interface CfpSubmissionData {
-  firstName: string;
-  lastName: string;
-  email: string;
-  bio: string;
-  photoUrl?: string;
-  organization?: string;
-  jobTitle?: string;
-  linkedinUrl?: string;
-  xHandle?: string;
-  youtubeUrl?: string;
-  websiteUrl?: string;
-  talkTitle: string;
-  talkAbstract: string;
-  talkFormat: 'KEYNOTE' | 'SESSION' | 'LIGHTNING' | 'WORKSHOP' | 'PANEL';
-  talkLevel: 'BEGINNER' | 'INTERMEDIATE' | 'ADVANCED' | 'ALL_LEVELS';
-  trackPreference?: string;
-  slidesUrl?: string;
-  videoUrl?: string;
-  speakerNotes?: string;
-  travelNeeds: boolean;
-  travelDetails?: string;
-  avNeeds?: string;
-  shirtSize?: string;
-}
+import { cfpEventIdSchema, cfpSubmissionSchema } from '@/lib/cfp-validation';
+import { escapeHtml } from '@/lib/safe-html';
 
 export async function submitCfpProposal(
-  eventId: string,
-  data: CfpSubmissionData
+  eventId: unknown,
+  data: unknown
 ) {
   try {
-    const currentUser = await getCurrentUser().catch(() => null);
+    const parsedEventId = cfpEventIdSchema.safeParse(eventId);
+    const parsedData = cfpSubmissionSchema.safeParse(data);
+    if (!parsedEventId.success || !parsedData.success) {
+      return { success: false, error: 'Check the highlighted proposal fields and try again' };
+    }
+
+    const input = parsedData.data;
 
     // Verify event exists and CFP is open
     const event = await prisma.event.findUnique({
-      where: { id: eventId },
+      where: { id: parsedEventId.data },
       select: {
         id: true,
         name: true,
         cfpOpen: true,
         cfpCloseDate: true,
+        tracks: { select: { id: true, name: true } },
       },
     });
 
@@ -77,71 +60,87 @@ export async function submitCfpProposal(
       };
     }
 
+    const preferredTrack = input.trackPreference
+      ? event.tracks.find((track) => track.id === input.trackPreference)
+      : null;
+    if (input.trackPreference && !preferredTrack) {
+      return { success: false, error: 'Choose a track from this event' };
+    }
+
+    const currentUser = await getCurrentUser().catch(() => null);
+
     // Create CFP submission
     const submission = await prisma.cfpSubmission.create({
       data: {
-        eventId,
+        eventId: event.id,
         clerkUserId: currentUser?.id || undefined,
-        firstName: data.firstName,
-        lastName: data.lastName,
-        email: data.email,
-        bio: data.bio,
-        photoUrl: resolveAvatarUrl(data.photoUrl, currentUser?.imageUrl),
-        organization: data.organization || null,
-        jobTitle: data.jobTitle || null,
-        linkedinUrl: data.linkedinUrl || null,
-        xHandle: data.xHandle || null,
-        youtubeUrl: data.youtubeUrl || null,
-        websiteUrl: data.websiteUrl || null,
-        talkTitle: data.talkTitle,
-        talkAbstract: data.talkAbstract,
-        talkFormat: data.talkFormat as TalkFormat,
-        talkLevel: data.talkLevel as TalkLevel,
-        trackPreference: data.trackPreference || null,
-        slidesUrl: data.slidesUrl || null,
-        videoUrl: data.videoUrl || null,
-        speakerNotes: data.speakerNotes || null,
-        travelNeeds: data.travelNeeds,
-        travelDetails: data.travelDetails || null,
-        avNeeds: data.avNeeds || null,
-        shirtSize: data.shirtSize || null,
+        firstName: input.firstName,
+        lastName: input.lastName,
+        email: input.email,
+        bio: input.bio,
+        photoUrl: resolveAvatarUrl(input.photoUrl, currentUser?.imageUrl),
+        organization: input.organization || null,
+        jobTitle: input.jobTitle || null,
+        linkedinUrl: input.linkedinUrl || null,
+        xHandle: input.xHandle || null,
+        youtubeUrl: input.youtubeUrl || null,
+        websiteUrl: input.websiteUrl || null,
+        talkTitle: input.talkTitle,
+        talkAbstract: input.talkAbstract,
+        talkFormat: input.talkFormat,
+        talkLevel: input.talkLevel,
+        trackPreference: preferredTrack?.name || null,
+        slidesUrl: input.slidesUrl || null,
+        videoUrl: input.videoUrl || null,
+        speakerNotes: input.speakerNotes || null,
+        travelNeeds: input.travelNeeds,
+        travelDetails: input.travelDetails || null,
+        avNeeds: input.avNeeds || null,
+        shirtSize: input.shirtSize || null,
         status: 'SUBMITTED',
       },
     });
 
     // Send confirmation email to speaker
+    const emailValues = {
+      firstName: escapeHtml(input.firstName),
+      eventName: escapeHtml(event.name),
+      talkTitle: escapeHtml(input.talkTitle),
+      talkFormat: escapeHtml(input.talkFormat),
+      talkLevel: escapeHtml(input.talkLevel),
+    };
     await sendEmail({
-      to: data.email,
+      to: input.email,
       subject: `CFP Submission Received - ${event.name}`,
       html: `
         <h2>Thank you for your submission!</h2>
-        <p>Hi ${data.firstName},</p>
-        <p>We've received your talk proposal for ${event.name}. Our review team will evaluate your submission and get back to you within 2-3 weeks.</p>
-        <p><strong>Talk Title:</strong> ${data.talkTitle}</p>
-        <p><strong>Format:</strong> ${data.talkFormat}</p>
-        <p><strong>Experience Level:</strong> ${data.talkLevel}</p>
+        <p>Hi ${emailValues.firstName},</p>
+        <p>We've received your talk proposal for ${emailValues.eventName}. Our review team will evaluate your submission and get back to you within 2-3 weeks.</p>
+        <p><strong>Talk Title:</strong> ${emailValues.talkTitle}</p>
+        <p><strong>Format:</strong> ${emailValues.talkFormat}</p>
+        <p><strong>Experience Level:</strong> ${emailValues.talkLevel}</p>
         <p>We appreciate you taking the time to share your ideas with us!</p>
-        <p>Best regards,<br/>The ${event.name} Team</p>
+        <p>Best regards,<br/>The ${emailValues.eventName} Team</p>
       `,
     });
 
     // Create speaker comms log entry
     await prisma.speakerComm.create({
       data: {
-        eventId,
+        eventId: event.id,
         cfpSubmissionId: submission.id,
-        recipientEmail: data.email,
-        recipientName: `${data.firstName} ${data.lastName}`,
+        recipientEmail: input.email,
+        recipientName: `${input.firstName} ${input.lastName}`,
         commType: 'CFP_RECEIVED',
         subject: `CFP Submission Received - ${event.name}`,
-        body: `Confirmation email sent to ${data.email}`,
+        body: `Confirmation email sent to ${input.email}`,
         status: 'SENT',
         sentAt: new Date(),
       },
     });
 
     await notifySlackCfpSubmission({
-      eventId,
+      eventId: event.id,
       eventName: event.name,
       submissionId: submission.id,
       talkTitle: submission.talkTitle,
