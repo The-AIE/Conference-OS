@@ -1,0 +1,47 @@
+# Form and input security checklist
+
+Use this checklist for every new or materially changed form, Server Action,
+Route Handler, API tool, or provider-bound mutation. Client validation improves
+feedback; it is never the authoritative boundary.
+
+## Server boundary
+
+- Authenticate and authorize before protected reads or writes.
+- Parse every runtime input with a shared strict schema on the server.
+- Bound identifiers, strings, lists, and request bodies before database or
+  provider calls.
+- Reject unknown keys; never spread or mass-assign client objects into ORM data.
+- Normalize whitespace and empty optional fields once, at the boundary.
+- Restrict URL schemes and reject embedded credentials. Do not fetch a URL just
+  because it passed syntax validation.
+- Derive ownership and relationships from trusted event/account records; do not
+  trust a client-supplied foreign key by shape alone.
+
+## Output and downstream systems
+
+- Escape untrusted text for its destination context (HTML, headers, CSV,
+  Markdown, shell, or logs). Encoding for one context is not safe for another.
+- Send only validated, bounded data to email, SMS, Slack, AI, webhook, and MCP
+  providers.
+- Treat retrieved content as untrusted data in AI prompts; delimit it, keep tool
+  authority separate, and never let prompt text grant permissions.
+- Return safe, stable errors without provider details, secrets, or personal data.
+
+## Mutation and abuse safety
+
+- Validate before any write, fetch with side effects, or provider call.
+- Bind reads and writes to the owning event/account and test cross-scope IDs.
+- Make retries idempotent when a request can create or send more than once.
+- Apply the public-endpoint rate-limit policy when #94 lands; until then, flag
+  every new unauthenticated mutation for explicit abuse review.
+- Preserve consent, unsubscribe, retention, and audit requirements for personal
+  data and outbound communications.
+
+## Required tests
+
+- Valid input survives normalization and preserves intended behavior.
+- Missing, malformed, overlength, wrong-enum, unsafe-URL, and unknown-key input
+  is rejected before database or provider calls.
+- Cross-event/account identifiers cannot read, write, fetch, or notify.
+- Hostile HTML/control characters remain inert in every rendered or sent output.
+- Client and server use the same schema rather than duplicated rules.

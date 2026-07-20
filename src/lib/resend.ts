@@ -14,11 +14,13 @@ export async function sendEmail({
   subject,
   html,
   from,
+  idempotencyKey,
 }: {
   to: string;
   subject: string;
   html: string;
   from?: string;
+  idempotencyKey?: string;
 }) {
   const apiKey = process.env.RESEND_API_KEY?.trim();
   if (!apiKey) {
@@ -30,12 +32,15 @@ export async function sendEmail({
   }
 
   try {
-    const result = await new Resend(apiKey).emails.send({
-      from: from || 'Conference OS <noreply@conferenceos.app>',
-      to,
-      subject,
-      html,
-    });
+    const result = await new Resend(apiKey).emails.send(
+      {
+        from: from || 'Conference OS <noreply@conferenceos.app>',
+        to,
+        subject,
+        html,
+      },
+      { idempotencyKey }
+    );
     if (result.error) {
       console.error('Resend rejected email delivery:', result.error.name);
       return {

@@ -1,0 +1,138 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import {
+  CFP_URL_MAX_LENGTH,
+  cfpEventIdSchema,
+  cfpRequestIdSchema,
+  cfpSubmissionSchema,
+  createCfpRequestId,
+  matchesCfpRequestId,
+} from '@/lib/cfp-validation';
+
+const validProposal = {
+  firstName: ' Ada ',
+  lastName: ' Lovelace ',
+  email: ' ada@example.com ',
+  bio: 'B'.repeat(50),
+  talkTitle: 'Computing beyond arithmetic',
+  talkAbstract: 'A'.repeat(100),
+  talkFormat: 'SESSION' as const,
+  talkLevel: 'ALL_LEVELS' as const,
+  trackPreference: 'track-ai',
+  travelNeeds: false,
+};
+
+describe('shared CFP validation', () => {
+  it('trims and normalizes valid client/server input', () => {
+    const parsed = cfpSubmissionSchema.parse({
+      ...validProposal,
+      organization: '   ',
+      websiteUrl: ' https://example.com ',
+      linkedinUrl: '',
+    });
+
+    expect(parsed).toEqual(
+      expect.objectContaining({
+        firstName: 'Ada',
+        lastName: 'Lovelace',
+        email: 'ada@example.com',
+        organization: undefined,
+        websiteUrl: 'https://example.com/',
+        linkedinUrl: undefined,
+      })
+    );
+  });
+
+  it.each([
+    ['unknown key', { unexpectedAdminFlag: true }],
+    ['short bio', { bio: 'too short' }],
+    ['long first name', { firstName: 'x'.repeat(101) }],
+    ['short title', { talkTitle: 'no' }],
+    ['long abstract', { talkAbstract: 'x'.repeat(20_001) }],
+    ['invalid format', { talkFormat: 'WEBINAR' }],
+    ['invalid level', { talkLevel: 'EXPERT' }],
+    ['invalid shirt size', { shirtSize: 'XXXL' }],
+  ])('rejects bounded or enum-invalid data: %s', (_name, override) => {
+    expect(cfpSubmissionSchema.safeParse({ ...validProposal, ...override }).success).toBe(false);
+  });
+
+  it.each([
+    'ftp://example.com/file',
+    'data:text/plain,hello',
+    'javascript:alert(1)',
+    '/relative/path',
+    'https://',
+    'https://user:password@example.com/watch',
+  ])('rejects an unsafe or malformed URL without throwing: %s', (websiteUrl) => {
+    expect(() => cfpSubmissionSchema.safeParse({ ...validProposal, websiteUrl })).not.toThrow();
+    expect(cfpSubmissionSchema.safeParse({ ...validProposal, websiteUrl }).success).toBe(false);
+  });
+
+  it('bounds both URL input and canonical output', () => {
+    const prefix = 'https://example.com/';
+    const boundary = prefix + 'a'.repeat(CFP_URL_MAX_LENGTH - prefix.length);
+    expect(cfpSubmissionSchema.safeParse({ ...validProposal, websiteUrl: boundary }).success).toBe(
+      true
+    );
+    expect(
+      cfpSubmissionSchema.safeParse({
+        ...validProposal,
+        websiteUrl: `${prefix}${'a'.repeat(CFP_URL_MAX_LENGTH)}`,
+      }).success
+    ).toBe(false);
+
+    const canonicallyExpanded = `${prefix}${'é'.repeat(400)}`;
+    expect(canonicallyExpanded.length).toBeLessThan(CFP_URL_MAX_LENGTH);
+    expect(
+      cfpSubmissionSchema.safeParse({ ...validProposal, websiteUrl: canonicallyExpanded }).success
+    ).toBe(false);
+  });
+
+  it('bounds and trims the event identifier', () => {
+    expect(cfpEventIdSchema.parse(' event-1 ')).toBe('event-1');
+    expect(cfpEventIdSchema.safeParse('').success).toBe(false);
+    expect(cfpEventIdSchema.safeParse('x'.repeat(201)).success).toBe(false);
+  });
+
+  it('binds the full normalized payload to a nonce-backed request ID', async () => {
+    const parsed = cfpSubmissionSchema.parse(validProposal);
+    const requestId = await createCfpRequestId(
+      'event-1',
+      parsed,
+      '9b3f3d92-e4ca-4f03-8a9a-2f8b7f489f22'
+    );
+
+    expect(cfpRequestIdSchema.parse(requestId)).toBe(requestId);
+    await expect(matchesCfpRequestId(requestId, 'event-1', parsed)).resolves.toBe(true);
+    await expect(
+      matchesCfpRequestId(requestId, 'event-1', { ...parsed, firstName: 'Grace' })
+    ).resolves.toBe(false);
+    expect(cfpRequestIdSchema.safeParse('reused-or-guessable').success).toBe(false);
+  });
+
+  it('wires the same schema into the client form and server action', () => {
+    const form = readFileSync(
+      'src/app/(public)/events/[eventSlug]/cfp/cfp-form.tsx',
+      'utf8'
+    );
+    const action = readFileSync(
+      'src/app/(public)/events/[eventSlug]/cfp/actions.ts',
+      'utf8'
+    );
+
+    expect(form).toContain("cfpSubmissionSchema");
+    expect(form).toContain("from '@/lib/cfp-validation'");
+    expect(form).toContain('const [requestNonce] = useState(() => crypto.randomUUID())');
+    expect(form).toContain('createCfpRequestId(');
+    expect(form).toContain('submitCfpProposal(event.id, requestId, data)');
+    expect(form).not.toContain('const cfpFormSchema =');
+    expect(action).toContain("cfpSubmissionSchema");
+    expect(action).toContain("from '@/lib/cfp-validation'");
+  });
+});

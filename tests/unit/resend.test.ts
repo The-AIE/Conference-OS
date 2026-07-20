@@ -4,10 +4,23 @@
  * via any medium, is strictly prohibited.
  */
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => ({ send: vi.fn() }));
+
+vi.mock('resend', () => ({
+  Resend: class {
+    emails = { send: mocks.send };
+  },
+}));
+
 import { isResendConfigured, sendEmail } from '@/lib/resend';
 
 const originalApiKey = process.env.RESEND_API_KEY;
+
+beforeEach(() => {
+  mocks.send.mockReset();
+});
 
 afterEach(() => {
   if (originalApiKey === undefined) delete process.env.RESEND_API_KEY;
@@ -29,5 +42,27 @@ describe('Resend email adapter', () => {
       skipped: true,
       error: 'Resend not configured',
     });
+  });
+
+  it('forwards a caller-provided idempotency key to Resend', async () => {
+    process.env.RESEND_API_KEY = 'test-key';
+    mocks.send.mockResolvedValue({ data: { id: 'email-1' }, error: null });
+
+    await expect(
+      sendEmail({
+        to: 'attendee@example.com',
+        subject: 'Event update',
+        html: '<p>Update</p>',
+        idempotencyKey: 'cfp-confirmation-request-1',
+      })
+    ).resolves.toEqual({ success: true, data: { id: 'email-1' } });
+
+    expect(mocks.send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: 'attendee@example.com',
+        subject: 'Event update',
+      }),
+      { idempotencyKey: 'cfp-confirmation-request-1' }
+    );
   });
 });
