@@ -1,0 +1,232 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => ({
+  requireAdmin: vi.fn(),
+  sessionCreate: vi.fn(),
+  sessionUpdateMany: vi.fn(),
+  sessionFindFirstOrThrow: vi.fn(),
+  eventFindUnique: vi.fn(),
+  trackFindFirst: vi.fn(),
+  roomFindUnique: vi.fn(),
+  revalidatePath: vi.fn(),
+}));
+
+vi.mock('@/lib/auth', () => ({ requireAdmin: mocks.requireAdmin }));
+vi.mock('@/lib/db', () => ({
+  prisma: {
+    session: {
+      create: mocks.sessionCreate,
+      updateMany: mocks.sessionUpdateMany,
+      findFirstOrThrow: mocks.sessionFindFirstOrThrow,
+    },
+    event: { findUnique: mocks.eventFindUnique },
+    track: { findFirst: mocks.trackFindFirst },
+    room: { findUnique: mocks.roomFindUnique },
+  },
+}));
+vi.mock('next/cache', () => ({ revalidatePath: mocks.revalidatePath }));
+
+import {
+  createSession,
+  updateSession,
+} from '../../src/app/(admin)/organizer/events/[slug]/schedule/actions';
+
+const createInput = {
+  title: 'Opening keynote',
+  startTime: '2027-04-08T14:00:00.000Z',
+  endTime: '2027-04-08T15:00:00.000Z',
+  sessionType: 'KEYNOTE' as const,
+  recordingUrl: ' https://example.com/opening ',
+};
+
+describe('session recording actions', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.requireAdmin.mockResolvedValue('admin-1');
+    mocks.sessionCreate.mockResolvedValue({ id: 'session-1' });
+    mocks.sessionUpdateMany.mockResolvedValue({ count: 1 });
+    mocks.sessionFindFirstOrThrow.mockResolvedValue({ id: 'session-1' });
+    mocks.eventFindUnique.mockImplementation(
+      ({ select }: { select: Record<string, boolean> }) =>
+        Promise.resolve('venueId' in select ? { venueId: 'venue-1' } : { slug: 'cosmic-2027' })
+    );
+    mocks.trackFindFirst.mockResolvedValue({ id: 'track-1' });
+    mocks.roomFindUnique.mockResolvedValue({ venueId: 'venue-1' });
+  });
+
+  it('authenticates before creating and stores a normalized recording URL', async () => {
+    await createSession('event-1', {
+      ...createInput,
+      speakerTitle: 'Founder',
+      speakerCompany: 'Analytical Engines',
+    });
+
+    expect(mocks.requireAdmin.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.sessionCreate.mock.invocationCallOrder[0]
+    );
+    expect(mocks.sessionCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          eventId: 'event-1',
+          recordingUrl: 'https://example.com/opening',
+          speakerTitle: 'Founder',
+          speakerCompany: 'Analytical Engines',
+        }),
+      })
+    );
+  });
+
+  it.each([
+    ['attach', ' https://example.com/new ', 'https://example.com/new'],
+    ['replace', 'http://media.example.com/replacement', 'http://media.example.com/replacement'],
+    ['clear blank', '', null],
+    ['clear null', null, null],
+  ])('%s binds the update to its event and stores the expected value', async (_name, value, expected) => {
+    await updateSession('event-1', 'session-1', { recordingUrl: value });
+
+    expect(mocks.sessionUpdateMany).toHaveBeenCalledWith({
+      where: { id: 'session-1', eventId: 'event-1' },
+      data: { recordingUrl: expected },
+    });
+    expect(mocks.sessionFindFirstOrThrow).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: 'session-1', eventId: 'event-1' } })
+    );
+  });
+
+  it('uses an explicit update allowlist and ignores injected identity fields', async () => {
+    const runtimeData = {
+      title: 'Updated title',
+      speakerTitle: 'CTO',
+      speakerCompany: 'ConferenceOS',
+      eventId: 'event-other',
+      id: 'session-other',
+      createdAt: new Date(0),
+    } as Parameters<typeof updateSession>[2] & Record<string, unknown>;
+
+    await updateSession('event-1', 'session-1', runtimeData);
+
+    const update = mocks.sessionUpdateMany.mock.calls[0][0];
+    expect(update.where).toEqual({ id: 'session-1', eventId: 'event-1' });
+    expect(update.data).toEqual({
+      title: 'Updated title',
+      speakerTitle: 'CTO',
+      speakerCompany: 'ConferenceOS',
+    });
+    expect(update.data).not.toHaveProperty('eventId');
+    expect(update.data).not.toHaveProperty('id');
+    expect(update.data).not.toHaveProperty('createdAt');
+  });
+
+  it('accepts only track and room relations owned by the selected event', async () => {
+    await updateSession('event-1', 'session-1', {
+      trackId: 'track-1',
+      roomId: 'room-1',
+    });
+
+    expect(mocks.trackFindFirst).toHaveBeenCalledWith({
+      where: { id: 'track-1', eventId: 'event-1' },
+      select: { id: true },
+    });
+    expect(mocks.roomFindUnique).toHaveBeenCalledWith({
+      where: { id: 'room-1' },
+      select: { venueId: true },
+    });
+    expect(mocks.sessionUpdateMany).toHaveBeenCalledWith({
+      where: { id: 'session-1', eventId: 'event-1' },
+      data: { trackId: 'track-1', roomId: 'room-1' },
+    });
+  });
+
+  it.each([
+    [
+      'create',
+      () => createSession('event-1', { ...createInput, trackId: 'track-foreign' }),
+    ],
+    [
+      'update',
+      () => updateSession('event-1', 'session-1', { trackId: 'track-foreign' }),
+    ],
+  ])('rejects a foreign track on %s before any session write', async (_name, action) => {
+    mocks.trackFindFirst.mockResolvedValue(null);
+
+    await expect(action()).rejects.toThrow('track does not belong to this event');
+    expect(mocks.sessionCreate).not.toHaveBeenCalled();
+    expect(mocks.sessionUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      'create',
+      () => createSession('event-1', { ...createInput, roomId: 'room-foreign' }),
+    ],
+    [
+      'update',
+      () => updateSession('event-1', 'session-1', { roomId: 'room-foreign' }),
+    ],
+  ])('rejects a foreign room on %s before any session write', async (_name, action) => {
+    mocks.roomFindUnique.mockResolvedValue({ venueId: 'venue-other' });
+
+    await expect(action()).rejects.toThrow('room does not belong to this event venue');
+    expect(mocks.sessionCreate).not.toHaveBeenCalled();
+    expect(mocks.sessionUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['create', () => createSession('event-1', { ...createInput, recordingUrl: 'javascript:alert(1)' })],
+    ['update', () => updateSession('event-1', 'session-1', { recordingUrl: 'ftp://example.com' })],
+    ['bad event ID', () => updateSession('', 'session-1', { recordingUrl: null })],
+    ['bad session ID', () => updateSession('event-1', 'x'.repeat(201), { recordingUrl: null })],
+  ])('rejects %s before any session write', async (_name, action) => {
+    await expect(action()).rejects.toThrow();
+    expect(mocks.sessionCreate).not.toHaveBeenCalled();
+    expect(mocks.sessionUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.sessionFindFirstOrThrow).not.toHaveBeenCalled();
+    expect(mocks.revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it('does not fetch or revalidate when the session is outside the event', async () => {
+    mocks.sessionUpdateMany.mockResolvedValue({ count: 0 });
+
+    await expect(
+      updateSession('event-1', 'session-other', { recordingUrl: 'https://example.com/watch' })
+    ).rejects.toThrow('Session not found for this event.');
+
+    expect(mocks.sessionFindFirstOrThrow).not.toHaveBeenCalled();
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
+    expect(mocks.revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it('authenticates before updates and revalidates every recording consumer', async () => {
+    await updateSession('event-1', 'session-1', { recordingUrl: null });
+
+    expect(mocks.requireAdmin.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.sessionUpdateMany.mock.invocationCallOrder[0]
+    );
+    expect(mocks.revalidatePath.mock.calls.map(([path]) => path)).toEqual([
+      '/organizer/events/cosmic-2027/schedule',
+      '/events/cosmic-2027/schedule',
+      '/events/cosmic-2027/sessions',
+      '/events/cosmic-2027/recap',
+      '/api/v1/events/cosmic-2027',
+    ]);
+  });
+
+  it('does not write when authentication fails', async () => {
+    mocks.requireAdmin.mockRejectedValue(new Error('Unauthorized'));
+
+    await expect(
+      updateSession('event-1', 'session-1', { recordingUrl: 'https://example.com/watch' })
+    ).rejects.toThrow('Unauthorized');
+
+    expect(mocks.sessionUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.sessionFindFirstOrThrow).not.toHaveBeenCalled();
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
+    expect(mocks.revalidatePath).not.toHaveBeenCalled();
+  });
+});
