@@ -27,7 +27,7 @@ type ClerkMiddlewareFn = (req: NextRequest) => Response | Promise<Response>;
 // Clerk's route matcher when Clerk is configured, and by the manual
 // fallback matcher below when it isn't — so "what's public" can't drift
 // between the two code paths.
-const PUBLIC_ROUTE_PATTERNS = [
+export const PUBLIC_ROUTE_PATTERNS = [
   "/",
   "/setup-required",
   "/robots.txt",
@@ -58,6 +58,9 @@ const PUBLIC_ROUTE_PATTERNS = [
   "/events/:eventSlug/register/transfer/(.*)",
   "/events/:eventSlug/confirmation",
   "/events/:eventSlug/sponsors(.*)",
+  // Version-matched help index and one registry-bound guide segment.
+  "/help",
+  "/help/:guide",
 ];
 
 // Check if Clerk is properly configured (not placeholder keys)
@@ -119,7 +122,7 @@ function compilePattern(pattern: string): RegExp {
 
 const PUBLIC_ROUTE_REGEXPS = PUBLIC_ROUTE_PATTERNS.map(compilePattern);
 
-function isPublicRouteFallback(pathname: string): boolean {
+export function isPublicRouteFallback(pathname: string): boolean {
   return PUBLIC_ROUTE_REGEXPS.some((re) => re.test(pathname));
 }
 
