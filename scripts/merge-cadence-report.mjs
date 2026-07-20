@@ -13,37 +13,39 @@ import { promisify } from "node:util";
 const execFileAsync = promisify(execFile);
 
 export const REQUIRED_CHECKS = [
-  { key: "dco", label: "DCO", matches: (check) => checkName(check) === "DCO" },
+  {
+    key: "dco",
+    label: "DCO",
+    matches: (check) =>
+      checkName(check) === "DCO" &&
+      check.workflowPath === ".github/workflows/dco.yml" &&
+      check.workflowEvent === "pull_request",
+  },
   {
     key: "quality",
     label: "quality",
-    matches: (check) => checkName(check) === "quality",
+    matches: (check) =>
+      checkName(check) === "quality" &&
+      check.workflowPath === ".github/workflows/ci.yml" &&
+      check.workflowEvent === "pull_request",
   },
   {
     key: "build",
     label: "build-e2e",
-    matches: (check) => checkName(check) === "build-e2e",
+    matches: (check) =>
+      checkName(check) === "build-e2e" &&
+      check.workflowPath === ".github/workflows/ci.yml" &&
+      check.workflowEvent === "pull_request",
   },
   {
     key: "preview",
     label: "canonical Vercel preview",
-    matches: (check) => {
-      const name = checkName(check);
-      const url = check.targetUrl ?? check.detailsUrl ?? "";
-      return (
-        (name === "Vercel" || name === "Vercel – conference-os-vercel") &&
-        url.includes("/the-aie/conference-os-vercel/")
-      );
-    },
-  },
-  {
-    key: "agentReview",
-    label: "Vercel Agent Review",
-    matches: (check) => checkName(check) === "Vercel Agent Review",
+    matches: (check) => isCanonicalVercelPreview(check),
   },
 ];
 
 const IGNORED_OVERLAP_FILES = new Set(["docs/active-work.md"]);
+const REQUIRED_ACTION_CHECK_NAMES = new Set(["DCO", "quality", "build-e2e"]);
 const SUCCESS_STATES = new Set(["SUCCESS"]);
 const PENDING_STATES = new Set(["EXPECTED", "PENDING", "IN_PROGRESS", "QUEUED"]);
 
@@ -95,6 +97,28 @@ function checkName(check) {
   return check.name ?? check.context ?? "unknown";
 }
 
+function isCanonicalVercelPreview(check) {
+  const name = checkName(check);
+  if (name !== "Vercel" && name !== "Vercel – conference-os-vercel") {
+    return false;
+  }
+  try {
+    const url = new URL(check.targetUrl ?? check.detailsUrl ?? "");
+    return (
+      url.origin === "https://vercel.com" &&
+      url.username === "" &&
+      url.password === "" &&
+      url.search === "" &&
+      url.hash === "" &&
+      /^\/the-aie\/conference-os-vercel\/[A-Za-z0-9_-]+\/?$/.test(
+        url.pathname
+      )
+    );
+  } catch {
+    return false;
+  }
+}
+
 function checkState(check) {
   return (
     [check.conclusion, check.state, check.status].find(
@@ -103,14 +127,141 @@ function checkState(check) {
   );
 }
 
-export function evaluateRequiredChecks(checks = []) {
+function checkTimestamp(check) {
+  for (const value of [
+    check.startedAt,
+    check.createdAt,
+    check.completedAt,
+    check.updatedAt,
+  ]) {
+    if (typeof value !== "string" || value.length === 0) continue;
+    const timestamp = Date.parse(value);
+    if (Number.isFinite(timestamp)) return timestamp;
+  }
+  return 0;
+}
+
+function actionsJobReference(detailsUrl, repo) {
+  if (typeof detailsUrl !== "string" || detailsUrl.length === 0) return null;
+  try {
+    const url = new URL(detailsUrl);
+    const prefix = `/${repo}/actions/runs/`;
+    if (url.hostname !== "github.com" || !url.pathname.startsWith(prefix)) {
+      return null;
+    }
+    const [runId, jobSegment, jobId] = url.pathname
+      .slice(prefix.length)
+      .split("/");
+    if (
+      !/^\d+$/.test(runId) ||
+      jobSegment !== "job" ||
+      !/^\d+$/.test(jobId)
+    ) {
+      return null;
+    }
+    return { runId, jobId };
+  } catch {
+    return null;
+  }
+}
+
+function isRepositoryActionsUrl(detailsUrl, repo) {
+  if (typeof detailsUrl !== "string" || detailsUrl.length === 0) return false;
+  try {
+    const url = new URL(detailsUrl);
+    return (
+      url.hostname === "github.com" &&
+      url.pathname.startsWith(`/${repo}/actions/`)
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function attachWorkflowProvenance(
+  pullRequests,
+  repo,
+  workflowRuns,
+  workflowJobs
+) {
+  return pullRequests.map((pr) => ({
+    ...pr,
+    statusCheckRollup: (pr.statusCheckRollup ?? []).map((check) => {
+      const reference = actionsJobReference(check.detailsUrl, repo);
+      const run = reference ? workflowRuns.get(reference.runId) : null;
+      const job = reference ? workflowJobs.get(reference.jobId) : null;
+      if (
+        !reference ||
+        !run ||
+        !job ||
+        String(job.id) !== reference.jobId ||
+        String(job.run_id) !== reference.runId ||
+        typeof run.path !== "string" ||
+        run.path.length === 0 ||
+        typeof run.event !== "string" ||
+        run.event.length === 0 ||
+        typeof run.head_sha !== "string" ||
+        run.head_sha.length === 0 ||
+        typeof job.name !== "string" ||
+        job.name.length === 0
+      ) {
+        const provenanceMustBeVerified =
+          isRepositoryActionsUrl(check.detailsUrl, repo) ||
+          REQUIRED_ACTION_CHECK_NAMES.has(checkName(check));
+        return provenanceMustBeVerified
+          ? {
+              ...check,
+              workflowProvenanceError:
+                "GitHub Actions run/job provenance could not be verified",
+            }
+          : check;
+      }
+      return {
+        ...check,
+        name: job.name,
+        status:
+          typeof job.status === "string" ? job.status.toUpperCase() : "UNKNOWN",
+        conclusion:
+          typeof job.conclusion === "string"
+            ? job.conclusion.toUpperCase()
+            : "",
+        startedAt: job.started_at ?? "",
+        completedAt: job.completed_at ?? "",
+        workflowRunId: reference.runId,
+        workflowJobId: reference.jobId,
+        workflowPath: run.path,
+        workflowEvent: run.event,
+        workflowHeadSha: run.head_sha,
+      };
+    }),
+  }));
+}
+
+export function evaluateRequiredChecks(checks = [], expectedHead = null) {
   const results = REQUIRED_CHECKS.map((required) => {
-    const matches = checks.filter((check) => required.matches(check));
+    const matches = checks.filter(
+      (check) =>
+        required.matches(check) &&
+        (required.key === "preview" ||
+          expectedHead === null ||
+          check.workflowHeadSha === expectedHead)
+    );
     if (matches.length === 0) {
       return { ...required, state: "MISSING" };
     }
 
-    const states = matches.map(checkState);
+    const latestTimestamp = Math.max(...matches.map(checkTimestamp));
+    const withoutTimestamp = matches.filter(
+      (check) => checkTimestamp(check) === 0
+    );
+    const latestTimestamped = matches.filter(
+      (check) => checkTimestamp(check) === latestTimestamp
+    );
+    const applicable =
+      latestTimestamp > 0
+        ? [...withoutTimestamp, ...latestTimestamped]
+        : matches;
+    const states = applicable.map(checkState);
     if (states.some((state) => PENDING_STATES.has(state))) {
       return { ...required, state: "PENDING" };
     }
@@ -119,6 +270,13 @@ export function evaluateRequiredChecks(checks = []) {
     }
     return { ...required, state: states.join(", ") };
   });
+  if (checks.some((check) => check.workflowProvenanceError)) {
+    results.push({
+      key: "actionsProvenance",
+      label: "Actions workflow provenance",
+      state: "UNVERIFIED",
+    });
+  }
 
   return {
     results,
@@ -132,7 +290,7 @@ export function evaluateRequiredChecks(checks = []) {
 }
 
 export function classifyPullRequest(pr, now = new Date(), staleDays = 3) {
-  const checks = evaluateRequiredChecks(pr.statusCheckRollup);
+  const checks = evaluateRequiredChecks(pr.statusCheckRollup, pr.headRefOid);
   const linkedIssues = pr.closingIssuesReferences ?? [];
   const updatedAt = new Date(pr.updatedAt);
   const ageDays = Math.floor((now.getTime() - updatedAt.getTime()) / 86_400_000);
@@ -326,7 +484,7 @@ export function renderReport({
     `- Needs attention: **${queues.attention.length}**`,
     `- Remote branches represented in this report: **${remoteBranches}**`,
     "",
-    "> Automated-gate ready is not approval to merge. The owner still reviews the exact head, overlap/Tier C evidence, and preview before merging.",
+    "> Automated-gate ready means the machine checks passed; it is not approval to merge. The owner still verifies the separate exact-head review gate, overlap/Tier C evidence, and preview before merging.",
     "",
     "## 1. Automated-gate ready",
     "",
@@ -378,7 +536,7 @@ export function renderReport({
       ])
     ).trimEnd(),
     "",
-    "Required automated checks: DCO, quality, build-e2e, the canonical `conference-os-vercel` preview, and Vercel Agent Review. See `docs/runbooks/merge-cadence.md` for the owner gate and cleanup protocol.",
+    "Required automated checks: DCO, quality, build-e2e, and the canonical `conference-os-vercel` preview. The separate exact-head review gate requires Vercel Agent Review or the documented independent Codex replacement. See `docs/runbooks/merge-cadence.md` for the owner gate and cleanup protocol.",
     "",
   ];
 
@@ -436,7 +594,59 @@ async function collectReport(repo, staleDays) {
   ]);
 
   const generatedAt = new Date();
-  const pullRequests = rawPullRequests.map((pr) =>
+  const jobReferences = new Map(
+    rawPullRequests.flatMap((pr) =>
+      (pr.statusCheckRollup ?? [])
+        .map((check) => actionsJobReference(check.detailsUrl, repo))
+        .filter(Boolean)
+        .map((reference) => [reference.jobId, reference])
+    )
+  );
+  const runIds = new Set(
+    [...jobReferences.values()].map(({ runId }) => runId)
+  );
+  const [workflowRunEntries, workflowJobPages] = await Promise.all([
+    Promise.all(
+    [...runIds].map(async (runId) => {
+      try {
+        return [
+          runId,
+          await ghJson(["api", `repos/${repo}/actions/runs/${runId}`]),
+        ];
+      } catch {
+        return [runId, null];
+      }
+    })
+    ),
+    Promise.all(
+      [...runIds].map(async (runId) => {
+        try {
+          const pages = await ghJson([
+            "api",
+            "--paginate",
+            "--slurp",
+            `repos/${repo}/actions/runs/${runId}/jobs?filter=all&per_page=100`,
+          ]);
+          return pages.flatMap((page) => page.jobs ?? []);
+        } catch {
+          return [];
+        }
+      })
+    ),
+  ]);
+  const workflowRuns = new Map(
+    workflowRunEntries.filter(([, run]) => run !== null)
+  );
+  const workflowJobs = new Map(
+    workflowJobPages.flat().map((job) => [String(job.id), job])
+  );
+  const pullRequestsWithProvenance = attachWorkflowProvenance(
+    rawPullRequests,
+    repo,
+    workflowRuns,
+    workflowJobs
+  );
+  const pullRequests = pullRequestsWithProvenance.map((pr) =>
     classifyPullRequest(pr, generatedAt, staleDays)
   );
   const issueMap = new Map(openIssues.map((issue) => [issue.number, issue]));
