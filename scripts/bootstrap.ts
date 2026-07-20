@@ -30,9 +30,38 @@ interface Check {
 }
 
 const PLACEHOLDER = /placeholder|changeme|xxx|your[-_]/i;
-const appEnv = process.env.NEXT_PUBLIC_APP_ENV ?? (process.env.VERCEL_ENV === 'production' ? 'production' : 'development');
-const isProd = process.argv.includes('--prod') || appEnv === 'production';
-const isStaging = process.argv.includes('--staging') || appEnv === 'staging';
+const isProd = process.argv.includes('--prod')
+  || process.env.VERCEL_ENV === 'production'
+  || process.env.NEXT_PUBLIC_APP_ENV === 'production';
+const isStaging = !isProd && (
+  process.argv.includes('--staging')
+  || process.env.NEXT_PUBLIC_APP_ENV === 'staging'
+);
+
+function validateKeyPrefix(
+  value: string,
+  defaultPrefix: string,
+  productionPrefix: string,
+) {
+  const requiredPrefix = isProd ? productionPrefix : defaultPrefix;
+  if (value.startsWith(requiredPrefix)) return null;
+  return isProd
+    ? `production key must start with ${productionPrefix}`
+    : `should start with ${defaultPrefix}`;
+}
+
+function hasValidKey(
+  value: string | undefined,
+  defaultPrefix: string,
+  productionPrefix: string,
+) {
+  return Boolean(
+    value
+    && value.trim()
+    && !PLACEHOLDER.test(value)
+    && !validateKeyPrefix(value, defaultPrefix, productionPrefix),
+  );
+}
 
 const CHECKS: Check[] = [
   { key: 'DATABASE_URL', level: 'required', hint: 'Neon pooled connection string. Dev currently shares Production; never seed or reset it. Issue #88 tracks isolation.',
@@ -40,11 +69,11 @@ const CHECKS: Check[] = [
   { key: 'NEXT_PUBLIC_APP_URL', level: 'required', hint: 'Canonical deployment URL, no trailing slash.',
     validate: v => v.startsWith('http') && !v.endsWith('/') ? null : 'must start with http(s) and have no trailing slash' },
   { key: 'NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY', level: 'required-prod', hint: 'Clerk dashboard → API Keys. Without configured keys, protected routes fail closed to /setup-required.',
-    validate: v => v.startsWith(isProd ? 'pk_live_' : 'pk_') ? null : isProd ? 'production key must start with pk_live_' : 'should start with pk_' },
+    validate: v => validateKeyPrefix(v, 'pk_', 'pk_live_') },
   { key: 'CLERK_SECRET_KEY', level: 'required-prod', hint: 'Clerk dashboard → API Keys.',
-    validate: v => v.startsWith(isProd ? 'sk_live_' : 'sk_') ? null : isProd ? 'production key must start with sk_live_' : 'should start with sk_' },
+    validate: v => validateKeyPrefix(v, 'sk_', 'sk_live_') },
   { key: 'STRIPE_SECRET_KEY', level: 'required-prod', hint: 'Stripe dashboard → Developers → API keys. Use sk_live_ in production.',
-    validate: v => v.startsWith(isProd ? 'sk_live_' : 'sk_') ? null : isProd ? 'production key must start with sk_live_' : 'should start with sk_' },
+    validate: v => validateKeyPrefix(v, 'sk_', 'sk_live_') },
   { key: 'STRIPE_WEBHOOK_SECRET', level: 'required-prod', hint: 'Create webhook endpoint for /api/webhooks/stripe, copy signing secret (whsec_...).',
     validate: v => v.startsWith('whsec_') ? null : 'should start with whsec_' },
   { key: 'RESEND_API_KEY', level: 'required-prod', hint: 'resend.com → API Keys; verify sending domain first.',
@@ -149,9 +178,13 @@ rows.forEach(r => console.log(r));
   if (!isProd && process.env.DATABASE_URL?.includes('prod')) {
     console.log('⚠ DATABASE_URL looks like production while running in dev mode. NEVER run `npm run seed` against production — it deletes everything.');
   }
-  const clerkOk = process.env.CLERK_SECRET_KEY && !PLACEHOLDER.test(process.env.CLERK_SECRET_KEY);
+  const clerkOk = hasValidKey(
+    process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY,
+    'pk_',
+    'pk_live_',
+  ) && hasValidKey(process.env.CLERK_SECRET_KEY, 'sk_', 'sk_live_');
   if (!clerkOk) {
-    console.log('⚠ Clerk not configured → protected routes fail closed to /setup-required. Configure Clerk before authenticated use.');
+    console.log('⚠ Clerk not fully configured → protected routes fail closed to /setup-required. Configure a valid matched key pair before authenticated use.');
   }
   if (process.env.TWILIO_ACCOUNT_SID && isProd) {
     console.log('○ Twilio set — confirm A2P 10DLC brand & campaign are APPROVED, or US SMS will not deliver reliably.');

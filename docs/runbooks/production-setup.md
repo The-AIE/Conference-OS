@@ -124,7 +124,7 @@ Three environments, one promotion path:
 | Stripe | sk_test_ | sk_test_ | sk_live_ |
 | Twilio | test credentials / magic numbers | test credentials | live + A2P campaign |
 | Clerk | dev instance | staging instance | production instance |
-| Seeding | yes | yes | NEVER |
+| Seeding | FORBIDDEN until #88 isolates Development | only after isolated DB scope is verified | NEVER |
 | Robots | n/a | noindex + banner | indexed |
 
 Rules: promotion is always the same git commit deployed upward — data never copies from staging to production; secrets never share across environments; every release candidate gets its E2E + Lighthouse run against staging before the production deploy. Verify any environment with `npm run bootstrap` (`--staging` / `--prod`).

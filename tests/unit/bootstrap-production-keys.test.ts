@@ -70,6 +70,32 @@ describe('bootstrap production key validation', () => {
     expect(output).toContain(`production key must start with ${prefix}`);
   });
 
+  it.each([
+    ['--prod beats --staging', ['--prod', '--staging'], {}],
+    [
+      'VERCEL_ENV=production beats staging app mode',
+      ['--staging'],
+      { VERCEL_ENV: 'production', NEXT_PUBLIC_APP_ENV: 'staging' },
+    ],
+    [
+      'production app mode beats --staging',
+      ['--staging'],
+      { NEXT_PUBLIC_APP_ENV: 'production' },
+    ],
+  ])('%s', (_label, args, environment) => {
+    const output = runDoctor(args, {
+      ...environment,
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: 'pk_test_unit_value',
+      CLERK_SECRET_KEY: 'sk_test_unit_value',
+      STRIPE_SECRET_KEY: 'sk_test_unit_value',
+    });
+
+    expect(output).toContain('mode: PRODUCTION');
+    expectStatus(output, 'NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY', '✗ INVALID');
+    expectStatus(output, 'CLERK_SECRET_KEY', '✗ INVALID');
+    expectStatus(output, 'STRIPE_SECRET_KEY', '✗ INVALID');
+  });
+
   it('preserves test-key acceptance outside production', () => {
     const output = runDoctor(['--staging'], {
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: 'pk_test_unit_value',
@@ -86,8 +112,53 @@ describe('bootstrap production key validation', () => {
     const output = runDoctor([], {});
 
     expect(output).toContain(
-      'Clerk not configured → protected routes fail closed to /setup-required',
+      'Clerk not fully configured → protected routes fail closed to /setup-required',
     );
     expect(output).not.toContain('all admin pages are open to everyone');
+  });
+
+  it.each([
+    [
+      'the secret key is missing',
+      { NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: 'pk_test_unit_value' },
+    ],
+    [
+      'the publishable key is missing',
+      { CLERK_SECRET_KEY: 'sk_test_unit_value' },
+    ],
+  ])('reports fail-closed behavior when %s', (_label, keys) => {
+    const output = runDoctor([], keys);
+
+    expect(output).toContain('Clerk not fully configured');
+  });
+
+  it.each([
+    [
+      'the publishable key has an invalid prefix',
+      {
+        NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: 'invalid_key',
+        CLERK_SECRET_KEY: 'sk_test_unit_value',
+      },
+    ],
+    [
+      'the secret key has an invalid prefix',
+      {
+        NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: 'pk_test_unit_value',
+        CLERK_SECRET_KEY: 'invalid_key',
+      },
+    ],
+  ])('reports fail-closed behavior when %s', (_label, keys) => {
+    const output = runDoctor([], keys);
+
+    expect(output).toContain('Clerk not fully configured');
+  });
+
+  it('does not warn when both Clerk keys are valid for the mode', () => {
+    const output = runDoctor([], {
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: 'pk_test_unit_value',
+      CLERK_SECRET_KEY: 'sk_test_unit_value',
+    });
+
+    expect(output).not.toContain('Clerk not fully configured');
   });
 });
