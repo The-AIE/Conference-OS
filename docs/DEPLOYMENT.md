@@ -90,10 +90,15 @@ or change Production authentication, customer identities, or data.
   read-only database identity check that proves the deployment uses the
   issue-#88 `conference-os-nonprod` target and differs from Production. An
   unknown, ambiguous, or Production-matching target is an immediate stop.
-- Retain the immutable pre-fix deployment result that demonstrates missing
-  Preview Clerk configuration and `/setup-required` as the baseline evidence.
-  Do not relabel that deployment as a passing result; produce a new exact-SHA
-  deployment after adding or changing environment variables.
+- Record the sanitized pre-fix result that demonstrates missing Preview Clerk
+  configuration and `/setup-required` as the baseline evidence. Never retain a
+  credential-bearing immutable deployment solely to keep that baseline live:
+  delete the deployment after recording the source SHA and route outcome, then
+  verify its removal. If a repeatable live baseline is required, recreate it
+  from a sanitized nonproduction branch with placeholder Clerk values and zero
+  Production-only legacy aliases. Do not relabel the pre-fix result as a pass;
+  produce a new exact-SHA deployment after adding or changing environment
+  variables.
 - Verify `/sign-in` and `/sign-up`, a signed-out redirect from a protected
   route, non-admin denial when the changed authorization path makes that
   feasible, and the intended admin-only protected journey. Record routes,
