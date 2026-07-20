@@ -31,6 +31,10 @@ export default async function SchedulePage({ params }: SchedulePageProps) {
             include: {
               room: true,
               track: true,
+              speakers: {
+                select: { id: true, name: true },
+                orderBy: [{ displayOrder: 'asc' }, { id: 'asc' }],
+              },
             },
             orderBy: { startTime: 'asc' },
           },
@@ -44,6 +48,10 @@ export default async function SchedulePage({ params }: SchedulePageProps) {
         include: {
           room: true,
           track: true,
+          speakers: {
+            select: { id: true, name: true },
+            orderBy: [{ displayOrder: 'asc' }, { id: 'asc' }],
+          },
         },
         orderBy: { startTime: 'asc' },
       },
