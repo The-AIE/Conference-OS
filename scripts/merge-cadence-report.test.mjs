@@ -80,6 +80,19 @@ test("requires the canonical preview and ignores the deprecated Vercel project",
     state: "SUCCESS",
     targetUrl: "https://vercel.com/the-aie/conference-os/deprecated-deployment",
   });
+  checks.push(
+    {
+      context: "Vercel",
+      state: "SUCCESS",
+      targetUrl:
+        "https://evil.example/the-aie/conference-os-vercel/fake-deployment",
+    },
+    {
+      context: "Vercel",
+      state: "SUCCESS",
+      targetUrl: "prefix/the-aie/conference-os-vercel/fake-deployment",
+    }
+  );
 
   const result = evaluateRequiredChecks(checks);
 

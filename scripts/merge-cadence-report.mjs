@@ -40,14 +40,7 @@ export const REQUIRED_CHECKS = [
   {
     key: "preview",
     label: "canonical Vercel preview",
-    matches: (check) => {
-      const name = checkName(check);
-      const url = check.targetUrl ?? check.detailsUrl ?? "";
-      return (
-        (name === "Vercel" || name === "Vercel – conference-os-vercel") &&
-        url.includes("/the-aie/conference-os-vercel/")
-      );
-    },
+    matches: (check) => isCanonicalVercelPreview(check),
   },
 ];
 
@@ -102,6 +95,23 @@ async function ghJson(args) {
 
 function checkName(check) {
   return check.name ?? check.context ?? "unknown";
+}
+
+function isCanonicalVercelPreview(check) {
+  const name = checkName(check);
+  if (name !== "Vercel" && name !== "Vercel – conference-os-vercel") {
+    return false;
+  }
+  try {
+    const url = new URL(check.targetUrl ?? check.detailsUrl ?? "");
+    return (
+      url.protocol === "https:" &&
+      url.hostname === "vercel.com" &&
+      /^\/the-aie\/conference-os-vercel\/[^/]+\/?$/.test(url.pathname)
+    );
+  } catch {
+    return false;
+  }
 }
 
 function checkState(check) {
