@@ -49,6 +49,8 @@ jobs:
       - run: npm ci
       - run: npx prisma generate
       - run: npx prisma migrate deploy   # baseline landed in S-3; CI's postgres is always fresh
+      - name: Verify migration replay matches Prisma schema
+        run: npx prisma migrate diff --from-schema-datasource prisma/schema.prisma --to-schema-datamodel prisma/schema.prisma --exit-code
       - run: npm run seed
       - run: npm run build
       - name: Boot app

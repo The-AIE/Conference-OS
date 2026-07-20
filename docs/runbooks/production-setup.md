@@ -22,6 +22,23 @@ Production migration history is not reconciled with `prisma/migrations/`. Until 
 
 The canonical Vercel build runs `node scripts/build.mjs`. It performs a read-only schema diff, rejects destructive, required-field, or unknown SQL, and applies only approved additive drift with `prisma db push --skip-generate` before building. Do not bypass that guard.
 
+Every pull request must also prove that a clean database can be reproduced from
+the committed migration history. CI runs the following immediately after
+`prisma migrate deploy` and before seeding:
+
+```bash
+npx prisma migrate diff \
+  --from-schema-datasource prisma/schema.prisma \
+  --to-schema-datamodel prisma/schema.prisma \
+  --exit-code
+```
+
+Exit code `0` with no diff is required. Exit code `2` means the replayed
+database and `prisma/schema.prisma` differ; add or repair a forward migration
+instead of using `prisma db push` to make the check green. This clean-replay
+gate does not reconcile Production migration history by itself, so the
+Production restrictions below remain in force until #89 is fully completed.
+
 ⚠ `npm run seed` **deletes all data** in every table it touches. Run it only against a verified isolated non-production database. The current Development URL shares Production, so it is not safe to seed (BACKLOG B-5; also guarded in `prisma/seed.ts`).
 
 ## 2. Auth (Clerk)
