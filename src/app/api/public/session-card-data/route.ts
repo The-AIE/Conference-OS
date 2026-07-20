@@ -4,10 +4,11 @@
  * via any medium, is strictly prohibited.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { prisma } from '@/lib/db';
+import { findPublicSpeakerSessionUncached } from '@/lib/public-speaker-session';
+import { isPublicShareIdentifier } from '@/lib/speaker-share';
 
 /**
- * GET /api/public/session-card-data?sessionId=<id>
+ * GET /api/public/session-card-data?eventSlug=<slug>&sessionId=<id>
  *
  * Lightweight public endpoint used by the edge OG image route
  * (/api/og/speaker-card) which cannot import Prisma directly.
@@ -18,38 +19,37 @@ import { prisma } from '@/lib/db';
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const sessionId = searchParams.get('sessionId');
+  const eventSlug = searchParams.get('eventSlug');
 
-  if (!sessionId) {
-    return NextResponse.json({ error: 'sessionId required' }, { status: 400 });
+  if (!isPublicShareIdentifier(eventSlug) || !isPublicShareIdentifier(sessionId)) {
+    return NextResponse.json(
+      { error: 'valid eventSlug and sessionId are required' },
+      { status: 400 },
+    );
   }
 
-  const session = await prisma.session.findUnique({
-    where: { id: sessionId, isPublished: true },
-    select: {
-      title: true,
-      sessionType: true,
-      speakerName: true,
-      speakerTitle: true,
-      speakerCompany: true,
-      speakerPhoto: true,
-      startTime: true,
-      event: { select: { name: true, slug: true } },
-    },
-  });
+  const session = await findPublicSpeakerSessionUncached(eventSlug, sessionId);
 
   if (!session) {
     return NextResponse.json({ error: 'Session not found' }, { status: 404 });
   }
 
-  return NextResponse.json({
-    title: session.title,
-    sessionType: session.sessionType,
-    speakerName: session.speakerName,
-    speakerTitle: session.speakerTitle,
-    speakerCompany: session.speakerCompany,
-    speakerPhoto: session.speakerPhoto,
-    startTime: session.startTime?.toISOString() ?? null,
-    eventName: session.event.name,
-    eventSlug: session.event.slug,
-  });
+  return NextResponse.json(
+    {
+      title: session.title,
+      sessionType: session.sessionType,
+      speakerName: session.speakerName,
+      speakerTitle: session.speakerTitle,
+      speakerCompany: session.speakerCompany,
+      startTime: session.startTime?.toISOString() ?? null,
+      eventName: session.event.name,
+      eventSlug: session.event.slug,
+      eventTimezone: session.event.timezone,
+    },
+    {
+      headers: {
+        'Cache-Control': 'no-store',
+      },
+    },
+  );
 }

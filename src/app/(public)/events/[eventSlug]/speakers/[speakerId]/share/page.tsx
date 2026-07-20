@@ -3,8 +3,16 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
-import { prisma } from '@/lib/db';
 import { notFound } from 'next/navigation';
+import type { Metadata } from 'next';
+import { findPublicSpeakerSession } from '@/lib/public-speaker-session';
+import {
+  buildSpeakerShareUrls,
+  configuredPublicOrigin,
+  formatEventDate,
+  normalizeHashtag,
+  normalizeXHandle,
+} from '@/lib/speaker-share';
 import ShareKitClient from './share-kit-client';
 
 /**
@@ -21,73 +29,63 @@ interface Props {
   params: Promise<{ eventSlug: string; speakerId: string }>;
 }
 
-export async function generateMetadata({ params }: Props) {
+export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { eventSlug, speakerId } = await params;
-
-  const session = await prisma.session.findUnique({
-    where: { id: speakerId, isPublished: true },
-    select: {
-      title: true,
-      speakerName: true,
-      event: { select: { name: true } },
-    },
-  });
+  const session = await findPublicSpeakerSession(eventSlug, speakerId);
 
   if (!session) return { title: 'Speaker Kit' };
 
-  const baseUrl = process.env.NEXT_PUBLIC_APP_URL ?? 'https://conference-os-vercel.vercel.app';
-  const cardUrl = `${baseUrl}/api/og/speaker-card?sessionId=${speakerId}`;
+  const origin = configuredPublicOrigin(process.env.NEXT_PUBLIC_APP_URL);
+  const urls = buildSpeakerShareUrls(origin, session.event.slug, session.id);
+  const speakerName = session.speakerName ?? 'Speaker';
 
-  return {
-    title: `${session.speakerName ?? 'Speaker'} — ${session.event.name}`,
-    description: `${session.speakerName} is speaking at ${session.event.name}: "${session.title}"`,
+  const metadata: Metadata = {
+    title: `${speakerName} — ${session.event.name}`,
+    description: `${speakerName} is speaking at ${session.event.name}: "${session.title}"`,
     openGraph: {
-      title: `${session.speakerName} is speaking at ${session.event.name}`,
+      title: `${speakerName} is speaking at ${session.event.name}`,
       description: session.title,
-      images: [{ url: cardUrl, width: 1200, height: 630, alt: `${session.speakerName} speaker card` }],
     },
     twitter: {
       card: 'summary_large_image',
-      title: `${session.speakerName} is speaking at ${session.event.name}`,
+      title: `${speakerName} is speaking at ${session.event.name}`,
       description: session.title,
-      images: [cardUrl],
     },
   };
+
+  if (origin) {
+    metadata.alternates = { canonical: urls.canonicalSession };
+    metadata.openGraph = {
+      ...metadata.openGraph,
+      images: [{ url: urls.cardImage, width: 1200, height: 630, alt: `${speakerName} speaker card` }],
+    };
+    metadata.twitter = { ...metadata.twitter, images: [urls.cardImage] };
+  }
+
+  return metadata;
 }
 
 export default async function SpeakerSharePage({ params }: Props) {
   const { eventSlug, speakerId } = await params;
-
-  const session = await prisma.session.findUnique({
-    where: { id: speakerId, isPublished: true },
-    select: {
-      id: true,
-      title: true,
-      sessionType: true,
-      speakerName: true,
-      speakerXHandle: true,
-      startTime: true,
-      event: { select: { name: true, slug: true, hashtag: true, xHandle: true } },
-    },
-  });
+  const session = await findPublicSpeakerSession(eventSlug, speakerId);
 
   if (!session) notFound();
 
-  const baseUrl = process.env.NEXT_PUBLIC_APP_URL ?? 'https://conference-os-vercel.vercel.app';
-  const cardUrl = `${baseUrl}/api/og/speaker-card?sessionId=${session.id}`;
-  const eventUrl = baseUrl;
-  const scheduleUrl = `${baseUrl}/events/${eventSlug}/schedule`;
-
-  const hashtag = session.event.hashtag ? `#${session.event.hashtag}` : '';
-  const eventHandle = session.event.xHandle ? `@${session.event.xHandle}` : session.event.name;
-  const speakerHandle = session.speakerXHandle ? `@${session.speakerXHandle}` : (session.speakerName ?? 'I');
+  const origin = configuredPublicOrigin(process.env.NEXT_PUBLIC_APP_URL);
+  const urls = buildSpeakerShareUrls(origin, session.event.slug, session.id);
+  const hashtag = normalizeHashtag(session.event.hashtag);
+  const eventHandle = normalizeXHandle(session.event.xHandle) ?? session.event.name;
+  const speakerHandle = normalizeXHandle(session.speakerXHandle);
+  const speakerName = session.speakerName ?? 'Speaker';
+  const eventDate = formatEventDate(session.startTime, session.event.timezone);
 
   const twitterText = [
-    `${speakerHandle === 'I' ? "I'm" : `${speakerHandle} is`} speaking at ${eventHandle}!`,
+    `${speakerHandle ? `${speakerHandle} is` : "I'm"} speaking at ${eventHandle}!`,
     ``,
     `"${session.title}"`,
+    eventDate,
     ``,
-    scheduleUrl,
+    urls.x,
     hashtag,
   ]
     .filter(Boolean)
@@ -98,8 +96,9 @@ export default async function SpeakerSharePage({ params }: Props) {
     `Excited to be speaking at ${session.event.name}!`,
     ``,
     `My session: "${session.title}"`,
+    eventDate,
     ``,
-    `Check out the full schedule: ${scheduleUrl}`,
+    `Session details: ${urls.linkedin}`,
     hashtag,
   ]
     .filter(Boolean)
@@ -109,12 +108,15 @@ export default async function SpeakerSharePage({ params }: Props) {
   return (
     <ShareKitClient
       sessionId={session.id}
-      eventSlug={eventSlug}
-      speakerName={session.speakerName ?? 'Speaker'}
+      speakerName={speakerName}
       talkTitle={session.title}
       eventName={session.event.name}
-      eventUrl={eventUrl}
-      cardImageUrl={cardUrl}
+      eventDate={eventDate}
+      canonicalSessionUrl={urls.canonicalSession}
+      cardImageUrl={urls.cardImage}
+      linkedInShareUrl={urls.linkedin}
+      directShareUrl={urls.direct}
+      embedShareUrl={urls.embed}
       twitterText={twitterText}
       linkedinText={linkedinText}
     />

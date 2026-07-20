@@ -1,0 +1,339 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+import type { ReactElement } from 'react';
+import { NextRequest } from 'next/server';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => ({
+  sessionFindFirst: vi.fn(),
+  fetch: vi.fn(),
+}));
+
+vi.mock('@/lib/db', () => ({
+  prisma: { session: { findFirst: mocks.sessionFindFirst } },
+}));
+
+vi.mock('next/og', () => ({
+  ImageResponse: class extends Response {
+    constructor() {
+      super('rendered-image', {
+        status: 200,
+        headers: { 'Content-Type': 'image/png' },
+      });
+    }
+  },
+}));
+
+import SpeakerSharePage, {
+  generateMetadata,
+} from '../../src/app/(public)/events/[eventSlug]/speakers/[speakerId]/share/page';
+import { GET as getSessionCardData } from '../../src/app/api/public/session-card-data/route';
+import { GET as getSpeakerCard } from '../../src/app/api/og/speaker-card/route';
+import {
+  buildSpeakerEmbedCode,
+  buildSpeakerShareUrls,
+  configuredPublicOrigin,
+  formatEventDate,
+  normalizeHashtag,
+  normalizeXHandle,
+} from '@/lib/speaker-share';
+
+const ENV_SNAPSHOT = { ...process.env };
+
+function restoreEnv() {
+  for (const key of Object.keys(process.env)) {
+    if (!(key in ENV_SNAPSHOT)) delete process.env[key];
+  }
+  Object.assign(process.env, ENV_SNAPSHOT);
+}
+
+function publishedSession(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 'session-one',
+    title: 'Safe AI Systems',
+    sessionType: 'TALK',
+    speakerName: 'Ada Lovelace',
+    speakerTitle: 'Engineer',
+    speakerCompany: 'Analytical Engines',
+    speakerXHandle: '@@ada_lovelace',
+    startTime: new Date('2026-01-01T01:30:00.000Z'),
+    event: {
+      name: 'All Things AI',
+      slug: 'event-one',
+      hashtag: '##AllThingsAI',
+      xHandle: '@@AllThingsAI',
+      timezone: 'America/New_York',
+      scheduleStatus: 'PUBLISHED',
+    },
+    ...overrides,
+  };
+}
+
+describe('speaker share helpers', () => {
+  it('accepts only an explicit, clean HTTP(S) configured origin', () => {
+    expect(configuredPublicOrigin('https://events.example/')).toBe('https://events.example');
+    expect(configuredPublicOrigin('http://localhost:3000')).toBe('http://localhost:3000');
+    expect(configuredPublicOrigin('https://events.example/base')).toBeNull();
+    expect(configuredPublicOrigin('https://user:pass@events.example')).toBeNull();
+    expect(configuredPublicOrigin('javascript:alert(1)')).toBeNull();
+  });
+
+  it('builds event-scoped card URLs and channel-specific UTM links', () => {
+    const urls = buildSpeakerShareUrls('https://events.example', 'event-one', 'session-one');
+    expect(urls.cardImage).toBe(
+      'https://events.example/api/og/speaker-card?eventSlug=event-one&sessionId=session-one',
+    );
+    expect(new URL(urls.x).searchParams.get('utm_source')).toBe('x');
+    expect(new URL(urls.linkedin).searchParams.get('utm_source')).toBe('linkedin');
+    expect(new URL(urls.direct).searchParams.get('utm_source')).toBe('speaker_kit');
+    expect(new URL(urls.embed).searchParams.get('utm_source')).toBe('speaker_embed');
+    expect(new URL(urls.x).pathname).toBe('/events/event-one/schedule/session-one');
+  });
+
+  it('normalizes stored handle prefixes and formats in the event timezone', () => {
+    expect(normalizeXHandle('@@AllThingsAI')).toBe('@AllThingsAI');
+    expect(normalizeXHandle('https://x.com/ada_lovelace')).toBe('@ada_lovelace');
+    expect(normalizeHashtag('###AllThingsAI')).toBe('#AllThingsAI');
+    expect(formatEventDate('2026-01-01T01:30:00.000Z', 'America/New_York')).toBe(
+      'Wednesday, December 31, 2025',
+    );
+  });
+
+  it('escapes every dynamic embed attribute, including URLs and apostrophes', () => {
+    const embed = buildSpeakerEmbedCode({
+      href: 'https://events.example/session?a=1&b="two"',
+      imageSrc: 'https://events.example/card?name=O\'Neil&kind=speaker',
+      speakerName: 'Ada "Danger" O\'Neil <script>',
+      eventName: 'AI & Friends',
+    });
+    expect(embed).toContain('a=1&amp;b=&quot;two&quot;');
+    expect(embed).toContain('name=O&#39;Neil&amp;kind=speaker');
+    expect(embed).toContain('Ada &quot;Danger&quot; O&#39;Neil &lt;script&gt; speaking at AI &amp; Friends');
+    expect(embed).not.toContain('<script>');
+  });
+});
+
+describe('public session-card data route', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it.each([
+    'http://localhost/api/public/session-card-data',
+    'http://localhost/api/public/session-card-data?sessionId=session-one',
+    'http://localhost/api/public/session-card-data?eventSlug=event-one',
+  ])('requires both valid route identifiers: %s', async (url) => {
+    const response = await getSessionCardData(new NextRequest(url));
+    expect(response.status).toBe(400);
+    expect(mocks.sessionFindFirst).not.toHaveBeenCalled();
+  });
+
+  it('binds the session to its event and returns only published card fields', async () => {
+    mocks.sessionFindFirst.mockResolvedValue(publishedSession());
+    const response = await getSessionCardData(
+      new NextRequest(
+        'http://localhost/api/public/session-card-data?eventSlug=event-one&sessionId=session-one',
+      ),
+    );
+    const body = (await response.json()) as Record<string, unknown>;
+
+    expect(response.status).toBe(200);
+    expect(mocks.sessionFindFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          id: 'session-one',
+          isPublished: true,
+          speakerName: { not: null },
+          event: { slug: 'event-one' },
+        },
+      }),
+    );
+    expect(body.eventSlug).toBe('event-one');
+    expect(body.eventTimezone).toBe('America/New_York');
+    expect(body).not.toHaveProperty('speakerPhoto');
+  });
+
+  it('returns 404 for a draft schedule even when the session row exists', async () => {
+    mocks.sessionFindFirst.mockResolvedValue(
+      publishedSession({
+        event: { ...publishedSession().event, scheduleStatus: 'DRAFT' },
+      }),
+    );
+    const response = await getSessionCardData(
+      new NextRequest(
+        'http://localhost/api/public/session-card-data?eventSlug=event-one&sessionId=session-one',
+      ),
+    );
+    expect(response.status).toBe(404);
+  });
+
+  it('returns 404 when the event-scoped database lookup has no match', async () => {
+    mocks.sessionFindFirst.mockResolvedValue(null);
+    const response = await getSessionCardData(
+      new NextRequest(
+        'http://localhost/api/public/session-card-data?eventSlug=event-two&sessionId=session-one',
+      ),
+    );
+    expect(response.status).toBe(404);
+  });
+});
+
+describe('speaker share page and metadata', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    process.env.NEXT_PUBLIC_APP_URL = 'https://self-hosted.example/';
+  });
+
+  afterEach(restoreEnv);
+
+  it('renders event-bound links, normalized copy, timezone date, and per-channel UTM', async () => {
+    mocks.sessionFindFirst.mockResolvedValue(publishedSession());
+    const result = (await SpeakerSharePage({
+      params: Promise.resolve({ eventSlug: 'event-one', speakerId: 'session-one' }),
+    })) as ReactElement<Record<string, unknown>>;
+
+    expect(result.props.cardImageUrl).toBe(
+      'https://self-hosted.example/api/og/speaker-card?eventSlug=event-one&sessionId=session-one',
+    );
+    expect(result.props.canonicalSessionUrl).toBe(
+      'https://self-hosted.example/events/event-one/schedule/session-one',
+    );
+    expect(result.props.twitterText).toContain('@ada_lovelace is speaking at @AllThingsAI!');
+    expect(result.props.twitterText).toContain('utm_source=x');
+    expect(result.props.linkedinText).toContain('utm_source=linkedin');
+    expect(result.props.eventDate).toBe('Wednesday, December 31, 2025');
+  });
+
+  it('uses the same scoped loader and event-bound OG route in metadata', async () => {
+    mocks.sessionFindFirst.mockResolvedValue(publishedSession());
+    const metadata = await generateMetadata({
+      params: Promise.resolve({ eventSlug: 'event-one', speakerId: 'session-one' }),
+    });
+    const openGraph = metadata.openGraph as {
+      images: Array<{ url: string }>;
+    };
+
+    expect(openGraph.images[0]?.url).toContain('eventSlug=event-one&sessionId=session-one');
+    expect(metadata.alternates).toEqual({
+      canonical: 'https://self-hosted.example/events/event-one/schedule/session-one',
+    });
+    expect(mocks.sessionFindFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: expect.objectContaining({ event: { slug: 'event-one' } }) }),
+    );
+  });
+
+  it('404s the page for a draft schedule', async () => {
+    mocks.sessionFindFirst.mockResolvedValue(
+      publishedSession({
+        id: 'draft-session',
+        event: { ...publishedSession().event, scheduleStatus: 'DRAFT' },
+      }),
+    );
+    await expect(
+      SpeakerSharePage({
+        params: Promise.resolve({ eventSlug: 'event-one', speakerId: 'draft-session' }),
+      }),
+    ).rejects.toMatchObject({ digest: 'NEXT_HTTP_ERROR_FALLBACK;404' });
+  });
+});
+
+describe('speaker OG route', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.stubGlobal('fetch', mocks.fetch);
+  });
+
+  afterEach(() => {
+    restoreEnv();
+    vi.unstubAllGlobals();
+  });
+
+  it('requires eventSlug and sessionId before making a server-side request', async () => {
+    process.env.NEXT_PUBLIC_APP_URL = 'https://self-hosted.example';
+    const response = await getSpeakerCard(
+      new NextRequest('https://attacker.invalid/api/og/speaker-card?sessionId=session-one'),
+    );
+    expect(response.status).toBe(400);
+    expect(mocks.fetch).not.toHaveBeenCalled();
+  });
+
+  it('self-fetches only the configured origin and never a speaker photo URL', async () => {
+    process.env.NEXT_PUBLIC_APP_URL = 'https://self-hosted.example';
+    mocks.fetch.mockResolvedValue(
+      Response.json({
+        speakerName: 'Ada Lovelace',
+        speakerTitle: 'Engineer',
+        speakerCompany: 'Analytical Engines',
+        speakerPhoto: 'https://untrusted.invalid/photo.jpg',
+        title: 'Safe AI Systems',
+        sessionType: 'TALK',
+        startTime: '2026-01-01T01:30:00.000Z',
+        eventName: 'All Things AI',
+        eventSlug: 'event-one',
+        eventTimezone: 'America/New_York',
+      }),
+    );
+
+    const response = await getSpeakerCard(
+      new NextRequest(
+        'https://attacker.invalid/api/og/speaker-card?eventSlug=event-one&sessionId=session-one',
+      ),
+    );
+    const target = String(mocks.fetch.mock.calls[0]?.[0]);
+
+    expect(response.status).toBe(200);
+    expect(mocks.fetch).toHaveBeenCalledTimes(1);
+    expect(target).toBe(
+      'https://self-hosted.example/api/public/session-card-data?eventSlug=event-one&sessionId=session-one',
+    );
+    expect(target).not.toContain('untrusted.invalid');
+  });
+
+  it('fails safely when no valid application origin is configured', async () => {
+    process.env.NEXT_PUBLIC_APP_URL = 'file:///tmp/conference-os';
+    const response = await getSpeakerCard(
+      new NextRequest(
+        'https://request-host.example/api/og/speaker-card?eventSlug=event-one&sessionId=session-one',
+      ),
+    );
+    expect(response.status).toBe(503);
+    expect(mocks.fetch).not.toHaveBeenCalled();
+  });
+});
+
+describe('speaker share middleware exposure', () => {
+  afterEach(restoreEnv);
+
+  it('allows only the exact share surfaces while Clerk is unavailable', async () => {
+    delete process.env.CLERK_SECRET_KEY;
+    delete process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
+    vi.resetModules();
+    const [{ default: middleware }, { NextRequest: FreshNextRequest }] = await Promise.all([
+      import('../../src/middleware'),
+      import('next/server'),
+    ]);
+
+    const share = await middleware(
+      new FreshNextRequest('http://localhost/events/event-one/speakers/session-one/share'),
+    );
+    const og = await middleware(
+      new FreshNextRequest(
+        'http://localhost/api/og/speaker-card?eventSlug=event-one&sessionId=session-one',
+      ),
+    );
+    const adjacentOg = await middleware(
+      new FreshNextRequest('http://localhost/api/og/private-card'),
+    );
+    const adjacentShare = await middleware(
+      new FreshNextRequest('http://localhost/events/event-one/speakers/session-one/share/private'),
+    );
+
+    expect(share.status).toBe(200);
+    expect(og.status).toBe(200);
+    expect(adjacentOg.status).toBe(307);
+    expect(adjacentShare.status).toBe(307);
+  });
+});

@@ -6,28 +6,36 @@
  */
 
 import { useState } from 'react';
-import { Check, Copy, Download, XIcon, Share2, Link2 } from 'lucide-react';
+import { Check, Copy, Download, Link2 } from 'lucide-react';
+import { SocialIcon } from '@/components/social-icon';
+import { buildSpeakerEmbedCode } from '@/lib/speaker-share';
 
 interface ShareKitClientProps {
   sessionId: string;
-  eventSlug: string;
   speakerName: string;
   talkTitle: string;
   eventName: string;
-  eventUrl: string;
+  eventDate: string | null;
+  canonicalSessionUrl: string;
   cardImageUrl: string;
+  linkedInShareUrl: string;
+  directShareUrl: string;
+  embedShareUrl: string;
   twitterText: string;
   linkedinText: string;
 }
 
 export default function ShareKitClient({
   sessionId,
-  eventSlug,
   speakerName,
   talkTitle,
   eventName,
-  eventUrl,
+  eventDate,
+  canonicalSessionUrl,
   cardImageUrl,
+  linkedInShareUrl,
+  directShareUrl,
+  embedShareUrl,
   twitterText,
   linkedinText,
 }: ShareKitClientProps) {
@@ -43,10 +51,12 @@ export default function ShareKitClient({
     }
   };
 
-  const shareUrl = `${eventUrl}/events/${eventSlug}/schedule`;
-  const embedCode = `<a href="${shareUrl}" target="_blank" rel="noopener">
-  <img src="${cardImageUrl}" alt="${speakerName} speaking at ${eventName}" width="600" />
-</a>`;
+  const embedCode = buildSpeakerEmbedCode({
+    href: embedShareUrl,
+    imageSrc: cardImageUrl,
+    speakerName,
+    eventName,
+  });
 
   return (
     <div className="space-y-8 max-w-2xl mx-auto px-4 py-10">
@@ -56,6 +66,14 @@ export default function ShareKitClient({
         <p className="text-sm text-gray-500 mt-1">
           Share that you&apos;re speaking at {eventName}
         </p>
+        <p className="mt-2 text-sm font-medium text-gray-700">{talkTitle}</p>
+        {eventDate && <p className="mt-1 text-sm text-gray-500">{eventDate}</p>}
+        <a
+          href={canonicalSessionUrl}
+          className="mt-3 inline-flex text-sm font-semibold text-nebula-700 hover:underline"
+        >
+          View your public session →
+        </a>
       </div>
 
       {/* Card preview */}
@@ -89,7 +107,7 @@ export default function ShareKitClient({
       {/* X / Twitter */}
       <CopyBlock
         label="X / Twitter"
-        icon={<XIcon className="size-4" />}
+        icon={<SocialIcon platform="x" className="size-4" />}
         text={twitterText}
         id="twitter"
         copied={copied}
@@ -109,14 +127,14 @@ export default function ShareKitClient({
       {/* LinkedIn */}
       <CopyBlock
         label="LinkedIn"
-        icon={<Share2 className="size-4" />}
+        icon={<SocialIcon platform="linkedin" className="size-4" />}
         text={linkedinText}
         id="linkedin"
         copied={copied}
         onCopy={copy}
         extra={
           <a
-            href={`https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(shareUrl)}`}
+            href={`https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(linkedInShareUrl)}`}
             target="_blank"
             rel="noopener noreferrer"
             className="text-xs text-blue-600 hover:underline"
@@ -128,9 +146,9 @@ export default function ShareKitClient({
 
       {/* Direct link */}
       <CopyBlock
-        label="Direct link to schedule"
+        label="Direct link to your session"
         icon={<Link2 className="size-4" />}
-        text={shareUrl}
+        text={directShareUrl}
         id="link"
         copied={copied}
         onCopy={copy}

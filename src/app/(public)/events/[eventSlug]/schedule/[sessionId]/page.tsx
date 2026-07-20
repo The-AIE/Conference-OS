@@ -129,12 +129,22 @@ export default async function ScheduleSessionPage({ params }: SessionPageProps) 
           />
         </article>
 
-        <Link
-          href={scheduleHref}
-          className="mt-6 inline-flex text-sm font-semibold text-nebula-700 hover:underline"
-        >
-          ← Back to the full schedule
-        </Link>
+        <div className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-3">
+          <Link
+            href={scheduleHref}
+            className="inline-flex text-sm font-semibold text-nebula-700 hover:underline"
+          >
+            ← Back to the full schedule
+          </Link>
+          {session.speakerName && (
+            <Link
+              href={`/events/${session.event.slug}/speakers/${session.id}/share`}
+              className="inline-flex text-sm font-semibold text-nebula-700 hover:underline"
+            >
+              Speaker share kit →
+            </Link>
+          )}
+        </div>
       </div>
     </main>
   );

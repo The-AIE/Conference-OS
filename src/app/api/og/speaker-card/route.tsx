@@ -5,75 +5,79 @@
  */
 import { ImageResponse } from 'next/og';
 import { NextRequest } from 'next/server';
-import { prisma } from '@/lib/db';
+import {
+  configuredPublicOrigin,
+  formatEventDate,
+  isPublicShareIdentifier,
+  speakerInitials,
+} from '@/lib/speaker-share';
 
 export const runtime = 'edge';
 
 /**
- * GET /api/og/speaker-card?sessionId=<id>
+ * GET /api/og/speaker-card?eventSlug=<slug>&sessionId=<id>
  *
  * Generates a 1200×630 OG image for a speaker's "I'm speaking at" social
  * share card. Uses @vercel/og (built into next/og) — no extra package needed.
  *
  * Query params:
+ *   eventSlug  — required; binds the card to its owning event
  *   sessionId  — required; the Session.id
- *
- * Falls back gracefully to a minimal card if the session or speaker data
- * is missing.
  */
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
+  const eventSlug = searchParams.get('eventSlug');
   const sessionId = searchParams.get('sessionId');
 
-  if (!sessionId) {
-    return new Response('sessionId is required', { status: 400 });
+  if (!isPublicShareIdentifier(eventSlug) || !isPublicShareIdentifier(sessionId)) {
+    return new Response('valid eventSlug and sessionId are required', { status: 400 });
   }
 
-  // Edge runtime can't use Prisma — fetch from our own public API instead
-  const baseUrl = req.nextUrl.origin;
-  const apiRes = await fetch(
-    `${baseUrl}/api/public/session-card-data?sessionId=${encodeURIComponent(sessionId)}`,
-    { next: { revalidate: 300 } }
-  );
+  const configuredOrigin = configuredPublicOrigin(process.env.NEXT_PUBLIC_APP_URL);
+  if (!configuredOrigin) {
+    return new Response('Speaker card origin is not configured', { status: 503 });
+  }
+
+  // Edge runtime cannot use Prisma. Fetch only the explicitly configured app
+  // origin; never trust the request Host header as an SSRF destination.
+  const dataUrl = new URL('/api/public/session-card-data', configuredOrigin);
+  dataUrl.searchParams.set('eventSlug', eventSlug);
+  dataUrl.searchParams.set('sessionId', sessionId);
+  const apiRes = await fetch(dataUrl, { cache: 'no-store' });
 
   interface SessionCardData {
     speakerName: string | null;
     speakerTitle: string | null;
     speakerCompany: string | null;
-    speakerPhoto: string | null;
     title: string;
     sessionType: string;
     startTime: string | null;
     eventName: string;
     eventSlug: string;
+    eventTimezone: string;
   }
 
-  let data: SessionCardData | null = null;
-  if (apiRes.ok) {
-    data = await apiRes.json();
+  if (!apiRes.ok) {
+    return new Response('Speaker card data unavailable', {
+      status: apiRes.status === 404 ? 404 : 502,
+    });
   }
 
-  const speakerName = data?.speakerName ?? 'Speaker';
-  const speakerTitle = [data?.speakerTitle, data?.speakerCompany]
+  const data = (await apiRes.json()) as SessionCardData;
+  if (data.eventSlug !== eventSlug) {
+    return new Response('Speaker card data unavailable', { status: 404 });
+  }
+
+  const speakerName = data.speakerName ?? 'Speaker';
+  const speakerTitle = [data.speakerTitle, data.speakerCompany]
     .filter(Boolean)
     .join(' · ') || '';
-  const talkTitle = data?.title ?? 'Session';
-  const eventName = data?.eventName ?? 'ConferenceOS Event';
-  const sessionType = data?.sessionType ?? 'TALK';
-
-  // Format date string
-  let dateStr = '';
-  if (data?.startTime) {
-    try {
-      dateStr = new Date(data.startTime).toLocaleDateString('en-US', {
-        month: 'long',
-        day: 'numeric',
-        year: 'numeric',
-      });
-    } catch {
-      dateStr = '';
-    }
-  }
+  const talkTitle = data.title;
+  const eventName = data.eventName;
+  const sessionType = data.sessionType;
+  const dateStr = formatEventDate(data.startTime, data.eventTimezone);
+  const initials = speakerInitials(speakerName);
+  const displayHost = new URL(configuredOrigin).host;
 
   const badgeColors: Record<string, string> = {
     KEYNOTE: '#f59e0b',
@@ -197,7 +201,7 @@ export async function GET(req: NextRequest) {
               fontSize: talkTitle.length > 60 ? '32px' : '42px',
               fontWeight: 800,
               lineHeight: 1.15,
-              maxWidth: data?.speakerPhoto ? '700px' : '1000px',
+              maxWidth: '1000px',
               marginBottom: '36px',
             }}
           >
@@ -206,20 +210,24 @@ export async function GET(req: NextRequest) {
 
           {/* Speaker info */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '20px', marginTop: 'auto' }}>
-            {data?.speakerPhoto && (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={data.speakerPhoto}
-                width={80}
-                height={80}
-                style={{
-                  borderRadius: '50%',
-                  objectFit: 'cover',
-                  border: `3px solid ${badgeColor}`,
-                }}
-                alt={speakerName}
-              />
-            )}
+            <div
+              aria-label={speakerName}
+              style={{
+                width: '80px',
+                height: '80px',
+                borderRadius: '50%',
+                border: `3px solid ${badgeColor}`,
+                background: 'rgba(255,255,255,0.1)',
+                color: 'white',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                fontSize: '28px',
+                fontWeight: 800,
+              }}
+            >
+              {initials}
+            </div>
             <div style={{ display: 'flex', flexDirection: 'column' }}>
               <span style={{ color: 'white', fontSize: '24px', fontWeight: 700 }}>
                 {speakerName}
@@ -248,7 +256,7 @@ export async function GET(req: NextRequest) {
             Powered by ConferenceOS
           </span>
           <span style={{ color: 'rgba(255,255,255,0.3)', fontSize: '13px' }}>
-            conference-os-vercel.vercel.app
+            {displayHost}
           </span>
         </div>
       </div>
