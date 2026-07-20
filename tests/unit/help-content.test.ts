@@ -16,7 +16,15 @@ import { HELP_GUIDES, readHelpGuide } from '../../src/lib/help-content';
 describe('version-matched help corpus', () => {
   it('has a unique, readable Markdown source for every required audience', async () => {
     expect(HELP_GUIDES.map(({ slug }) => slug)).toEqual(
-      expect.arrayContaining(['organizer', 'attendee', 'speaker', 'sponsor', 'self-hosting'])
+      expect.arrayContaining([
+        'organizer',
+        'attendee',
+        'speaker',
+        'sponsor',
+        'reviewer',
+        'promoter',
+        'self-hosting',
+      ])
     );
     expect(new Set(HELP_GUIDES.map(({ slug }) => slug)).size).toBe(HELP_GUIDES.length);
 
@@ -82,6 +90,8 @@ describe('version-matched help corpus', () => {
     ['public-scholarships', '/help/attendee#scholarships', '## Scholarships'],
     ['public-recap', '/help/attendee#event-recap', '## Event recap'],
     ['attendee-report', '/help/organizer#shared-reports', '## Shared reports'],
+    ['reviewer-portal', '/help/reviewer#reviewer-overview', '## Reviewer overview'],
+    ['promoter-portal', '/help/promoter#promoter-overview', '## Promoter overview'],
   ])('serves only the allowlisted Markdown section for %s', async (feature, href, heading) => {
     const response = await GET(new NextRequest(`http://localhost/api/docs?feature=${feature}`));
     const body = await response.json();

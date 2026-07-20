@@ -9,6 +9,8 @@ export type ContextualHelpGuide =
   | 'attendee'
   | 'speaker'
   | 'sponsor'
+  | 'reviewer'
+  | 'promoter'
   | 'self-hosting'
   | 'using-agents';
 
@@ -167,6 +169,18 @@ const CONTEXTUAL_HELP_ROUTES: readonly ContextualHelpRoute[] = [
     title: 'Sponsor portal help',
     guide: 'sponsor',
     section: 'sponsor-access',
+  }),
+  route(/^\/reviewer$/, {
+    feature: 'reviewer-portal',
+    title: 'Reviewer portal help',
+    guide: 'reviewer',
+    section: 'reviewer-overview',
+  }),
+  route(/^\/promoter$/, {
+    feature: 'promoter-portal',
+    title: 'Promoter portal help',
+    guide: 'promoter',
+    section: 'promoter-overview',
   }),
   route(/^\/profile(?:\/|$)/, {
     feature: 'attendee-account',

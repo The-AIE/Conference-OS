@@ -32,6 +32,8 @@ describe('contextual help registry', () => {
     ['/events/demo/sponsors/sponsor-1', 'public-sponsors'],
     ['/speaker', 'speaker-portal'],
     ['/sponsor/example', 'sponsor-portal'],
+    ['/reviewer', 'reviewer-portal'],
+    ['/promoter', 'promoter-portal'],
     ['/profile', 'attendee-account'],
     ['/reports/report-token', 'attendee-report'],
   ])('maps %s to %s', (pathname, feature) => {
@@ -45,10 +47,13 @@ describe('contextual help registry', () => {
     '/setup',
     '/setup-required',
     '/sign-in',
-    '/reviewer',
-    '/promoter',
   ])('omits help on non-operational route %s', (pathname) => {
     expect(getContextualHelp(pathname)).toBeNull();
+  });
+
+  it('keeps reviewer and promoter help limited to their exact role homes', () => {
+    expect(getContextualHelp('/reviewer/assignments')).toBeNull();
+    expect(getContextualHelp('/promoter/reports')).toBeNull();
   });
 
   it('normalizes query strings, fragments, and trailing slashes', () => {
