@@ -172,6 +172,14 @@ describe('shared HTTP(S) URL validation', () => {
     'rtmp://stream.internal/live',
     'rtmp://single-label/live',
     'rtmp://127.0.0.1/live',
+    'rtmp://127.1/live',
+    'rtmp://127.0.1/live',
+    'rtmp://10.1/live',
+    'rtmp://192.168.1/live',
+    'rtmp://0177.1/live',
+    'rtmp://0300.0250.1.1/live',
+    'rtmp://0x7f.1/live',
+    'rtmp://0xc0.0xa8.1.1/live',
     'rtmp://[::1]/live',
   ])('rejects a non-public RTMP hostname: %s', (input) => {
     expect(() => normalizeOptionalRtmpUrl(input)).toThrow(/public DNS hostname/);

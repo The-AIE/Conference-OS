@@ -208,6 +208,10 @@ describe('URL save action boundaries', () => {
       { streamUrl: 'rtmps:user:secret@stream.example.com/live' },
     ],
     ['private ingest endpoint', { streamUrl: 'rtmp://127.0.0.1/live' }],
+    ['shorthand loopback ingest endpoint', { streamUrl: 'rtmp://127.1/live' }],
+    ['abbreviated private ingest endpoint', { streamUrl: 'rtmp://192.168.1/live' }],
+    ['octal loopback ingest endpoint', { streamUrl: 'rtmp://0177.1/live' }],
+    ['hex loopback ingest endpoint', { streamUrl: 'rtmp://0x7f.1/live' }],
     ['credential-bearing recording', { recordingUrl: 'https://user:secret@example.com' }],
   ])('rejects %s before reading or writing virtual-session data', async (_name, data) => {
     await expect(updateVirtualSession('virtual-1', data)).rejects.toThrow();
@@ -215,13 +219,19 @@ describe('URL save action boundaries', () => {
     expect(mocks.virtualSessionUpdate).not.toHaveBeenCalled();
   });
 
-  it('rejects a hostless RTMP endpoint before creating virtual-session data', async () => {
+  it.each([
+    ['hostless endpoint', 'rtmp://'],
+    ['shorthand loopback endpoint', 'rtmp://127.1/live'],
+    ['abbreviated private endpoint', 'rtmp://192.168.1/live'],
+    ['octal loopback endpoint', 'rtmp://0177.1/live'],
+    ['hex loopback endpoint', 'rtmp://0x7f.1/live'],
+  ])('rejects a %s before creating virtual-session data', async (_name, streamUrl) => {
     await expect(
       createVirtualSession('session-1', {
         provider: 'CUSTOM_RTMP',
-        streamUrl: 'rtmp://',
+        streamUrl,
       })
-    ).rejects.toThrow(/public hostname/);
+    ).rejects.toThrow(/public (?:DNS )?hostname/);
     expect(mocks.sessionFindUnique).not.toHaveBeenCalled();
     expect(mocks.virtualSessionCreate).not.toHaveBeenCalled();
   });

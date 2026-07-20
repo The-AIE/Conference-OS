@@ -30,11 +30,15 @@ function normalizePublicHostname(url: URL, label: string) {
   const isForbiddenName = forbiddenSuffixes.some(
     (suffix) => hostname === suffix || hostname.endsWith(`.${suffix}`)
   );
+  const labels = hostname.split('.');
+  const isIpv4AddressCandidate =
+    labels.length <= 4 &&
+    labels.every((part) => /^(?:0x[0-9a-f]+|[0-9]+)$/u.test(part));
   const isIpLiteral =
     /^\d{1,3}(?:\.\d{1,3}){3}$/u.test(hostname) ||
+    isIpv4AddressCandidate ||
     hostname.includes(':') ||
     hostname.startsWith('[');
-  const labels = hostname.split('.');
   const isDnsName =
     labels.length >= 2 &&
     hostname.length <= 253 &&
