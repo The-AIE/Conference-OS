@@ -150,9 +150,15 @@ export function normalizeOptionalRtmpUrl(
   if (url.protocol !== 'rtmp:' && url.protocol !== 'rtmps:') {
     throw new HttpUrlValidationError(`${label} must use RTMP or RTMPS.`);
   }
+  if (!url.hostname) {
+    throw new HttpUrlValidationError(
+      `${label} must be a valid RTMP(S) address with a public hostname.`
+    );
+  }
   if (url.username || url.password) {
     throw new HttpUrlValidationError(`${label} cannot contain credentials.`);
   }
+  normalizePublicHostname(url, label);
   const normalized = url.toString();
   if (normalized.length > maxLength) {
     throw new HttpUrlValidationError(

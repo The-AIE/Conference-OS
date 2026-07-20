@@ -136,6 +136,13 @@ describe('shared HTTP(S) URL validation', () => {
     expect(normalizeOptionalRtmpUrl(' rtmps://stream.example.com/live ')).toBe(
       'rtmps://stream.example.com/live'
     );
+    expect(
+      normalizeOptionalRtmpUrl(
+        'rtmps://Stream.Example.COM.:8443/live/application?token=example#primary'
+      )
+    ).toBe(
+      'rtmps://stream.example.com:8443/live/application?token=example#primary'
+    );
     expect(normalizeOptionalRtmpUrl('')).toBeNull();
     expect(() => normalizeOptionalRtmpUrl('rtmp://stream.example/live key')).toThrow(
       /whitespace/
@@ -146,5 +153,27 @@ describe('shared HTTP(S) URL validation', () => {
     expect(() =>
       normalizeOptionalRtmpUrl('rtmp://user:secret@stream.example.com/live')
     ).toThrow(/credentials/);
+  });
+
+  it.each([
+    'rtmp://',
+    'rtmp:live',
+    'rtmp:/live',
+    'rtmp:///live',
+    'rtmps:live',
+    'rtmp:user:secret@stream.example.com/live',
+    'rtmps:user@stream.example.com/live',
+  ])('rejects an opaque or hostless RTMP endpoint: %s', (input) => {
+    expect(() => normalizeOptionalRtmpUrl(input)).toThrow(/public hostname/);
+  });
+
+  it.each([
+    'rtmp://localhost/live',
+    'rtmp://stream.internal/live',
+    'rtmp://single-label/live',
+    'rtmp://127.0.0.1/live',
+    'rtmp://[::1]/live',
+  ])('rejects a non-public RTMP hostname: %s', (input) => {
+    expect(() => normalizeOptionalRtmpUrl(input)).toThrow(/public DNS hostname/);
   });
 });

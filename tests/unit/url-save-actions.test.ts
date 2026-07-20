@@ -201,10 +201,28 @@ describe('URL save action boundaries', () => {
   it.each([
     ['unsafe join link', { joinUrl: 'javascript:alert(1)' }],
     ['HTTP ingest endpoint', { streamUrl: 'https://stream.example/live' }],
+    ['hostless ingest endpoint', { streamUrl: 'rtmp://' }],
+    ['opaque ingest endpoint', { streamUrl: 'rtmp:live' }],
+    [
+      'opaque credential-looking ingest endpoint',
+      { streamUrl: 'rtmps:user:secret@stream.example.com/live' },
+    ],
+    ['private ingest endpoint', { streamUrl: 'rtmp://127.0.0.1/live' }],
     ['credential-bearing recording', { recordingUrl: 'https://user:secret@example.com' }],
   ])('rejects %s before reading or writing virtual-session data', async (_name, data) => {
     await expect(updateVirtualSession('virtual-1', data)).rejects.toThrow();
     expect(mocks.virtualSessionFindUnique).not.toHaveBeenCalled();
     expect(mocks.virtualSessionUpdate).not.toHaveBeenCalled();
+  });
+
+  it('rejects a hostless RTMP endpoint before creating virtual-session data', async () => {
+    await expect(
+      createVirtualSession('session-1', {
+        provider: 'CUSTOM_RTMP',
+        streamUrl: 'rtmp://',
+      })
+    ).rejects.toThrow(/public hostname/);
+    expect(mocks.sessionFindUnique).not.toHaveBeenCalled();
+    expect(mocks.virtualSessionCreate).not.toHaveBeenCalled();
   });
 });
