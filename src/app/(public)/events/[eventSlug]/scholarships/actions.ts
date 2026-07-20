@@ -7,6 +7,7 @@
 
 import { prisma } from '@/lib/db';
 import { requireAdmin } from '@/lib/auth';
+import { assertNotDemoEventBySlug } from '@/lib/demo-mode-guard';
 import { sendEmail } from '@/lib/resend';
 import { nanoid } from 'nanoid';
 import { z } from 'zod';
@@ -47,6 +48,10 @@ export async function submitScholarshipApplication(
   eventSlug: string,
   data: ScholarshipFormData
 ): Promise<{ success: boolean; error?: string }> {
+  // Demo Mode: reject all mutations against demo-enabled events.
+  // Placed before the try/catch so the DemoModeMutationError propagates directly.
+  await assertNotDemoEventBySlug(eventSlug);
+
   try {
     const validatedData = scholarshipFormSchema.parse(data);
 

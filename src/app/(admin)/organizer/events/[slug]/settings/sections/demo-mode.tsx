@@ -83,7 +83,7 @@ export default function DemoModeSection({ event }: DemoModeSectionProps) {
               <li>Demo Mode is persona simulation only — it never impersonates real Clerk sessions or roles.</li>
               <li>The <code>?demo</code> query flag changes UI only; it never grants authentication or access.</li>
               <li>Every demo read passes through a server-side allowlist/projection with redacted fields.</li>
-              <li>Server Actions and API routes reject all mutations when a demo persona is active.</li>
+              <li>Server Actions and API routes reject all mutations when the event has Demo Mode enabled — the guard reads the database flag, not any client-supplied parameter.</li>
               <li>Demo role selection is event-scoped — no cross-event data leakage.</li>
             </ul>
           </div>

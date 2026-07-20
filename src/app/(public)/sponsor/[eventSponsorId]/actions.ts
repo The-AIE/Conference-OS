@@ -7,6 +7,7 @@
 
 import { getCurrentUser } from '@/lib/auth';
 import { prisma } from '@/lib/db';
+import { assertNotDemoEvent } from '@/lib/demo-mode-guard';
 import { revalidatePath } from 'next/cache';
 import * as sponsorship from '@/lib/services/sponsorship';
 
@@ -33,9 +34,15 @@ async function authorize(eventSponsorId: string) {
 
   const es = await prisma.eventSponsor.findUnique({
     where: { id: eventSponsorId },
-    include: { sponsor: true, event: { select: { slug: true } }, tier: true },
+    include: { sponsor: true, event: { select: { id: true, slug: true } }, tier: true },
   });
   if (!es) throw new Error('Sponsorship not found.');
+
+  // Demo Mode: reject all mutations against demo-enabled events.
+  // Admin users are allowed through — they are managing, not demoing.
+  if (user.role !== 'admin') {
+    await assertNotDemoEvent(es.event.id);
+  }
 
   if (user.role === 'admin') return { user, es };
 

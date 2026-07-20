@@ -5,6 +5,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
+import { checkDemoEventBySlug } from "@/lib/demo-mode-guard";
 import { auth } from "@clerk/nextjs/server";
 
 // GET - list approved reviews for a session
@@ -47,6 +48,12 @@ export async function POST(
 
   const event = await prisma.event.findUnique({ where: { slug } });
   if (!event) return NextResponse.json({ error: "Event not found" }, { status: 404 });
+
+  // Demo Mode: reject all mutations against demo-enabled events.
+  const demoCheck = await checkDemoEventBySlug(slug);
+  if (demoCheck.rejected) {
+    return NextResponse.json({ error: demoCheck.message }, { status: demoCheck.status });
+  }
 
   // Verify session exists and belongs to this event
   const session = await prisma.session.findFirst({

@@ -14,9 +14,17 @@
  * - Every demo read passes through `projectEventForDemoRole()` which returns
  *   only explicitly allowlisted, redacted fields. No raw Prisma objects
  *   reach the demo client.
- * - All mutations are rejected server-side via `rejectIfDemoMode()`, which
- *   wraps every Server Action and API route. Disabled buttons alone are
- *   insufficient.
+ * - All mutations are rejected server-side via the guard in
+ *   `./demo-mode-guard.ts` (`assertNotDemoEvent` / `assertNotDemoEventBySlug` /
+ *   `checkDemoEvent` / `checkDemoEventBySlug`), which reads the event's
+ *   `demoMode` column directly from the database — NOT any client-supplied
+ *   parameter. This makes the guard unforggeable: an attacker cannot craft a
+ *   POST or Server Action that bypasses it, because the server checks the DB
+ *   flag, not the request body or query string. The guard is wired into every
+ *   public-facing mutation endpoint (Server Actions and API routes).
+ *   Admin Server Actions gated by `requireAdmin()` and API routes gated by
+ *   `validateApiKey()` are exempt because demo visitors cannot obtain Clerk
+ *   admin sessions or API keys. Disabled buttons alone are insufficient.
  * - Demo role selection is event-scoped. Cross-event isolation is enforced
  *   by requiring an `eventSlug` on every projection call.
  */
@@ -228,11 +236,16 @@ export function projectEventForDemoRole(
 // ─── Mutation rejection ──────────────────────────────────
 
 /**
- * Server-side guard. Call this at the top of every Server Action and API
- * route that performs a mutation. If a demo role is active (passed via the
- * `demoRole` param from the request), the mutation is rejected with a 403.
+ * @deprecated This function is retained for backward compatibility with
+ * existing tests but is NOT the authoritative mutation guard. The real
+ * server-side enforcement lives in `./demo-mode-guard.ts` — it reads the
+ * event's `demoMode` column from the database, not any client-supplied
+ * parameter, making it unforggeable. This function relied on a client-supplied
+ * `demoRole` param which could be omitted or forged, so it was never wired
+ * into production code.
  *
- * This is the authoritative rejection — disabled buttons are cosmetic only.
+ * See `assertNotDemoEvent` / `assertNotDemoEventBySlug` / `checkDemoEvent` /
+ * `checkDemoEventBySlug` in `./demo-mode-guard.ts` for the active guard.
  */
 export function rejectIfDemoMode(
   demoRole: DemoRole | null
@@ -272,7 +285,7 @@ export function extractDemoRoleFromRequest(input: {
 /**
  * localStorage key for persisting the selected demo role within a session.
  * This is CLIENT-SIDE ONLY — never sent to the server as auth, never in a
- * cookie. The server re-validates via `extractDemoRoleFromRequest` on every
- * call.
+ * cookie. The server enforces demo mode via the DB-flag guard in
+ * `./demo-mode-guard.ts`, not via this client-side state.
  */
 export const DEMO_ROLE_STORAGE_KEY = 'cos-demo-role';

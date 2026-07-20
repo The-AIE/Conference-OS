@@ -9,6 +9,7 @@ import { headers } from 'next/headers';
 import { nanoid } from 'nanoid';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db';
+import { assertNotDemoEventBySlug } from '@/lib/demo-mode-guard';
 import { sendEmail } from '@/lib/resend';
 import {
   auditFingerprint,
@@ -76,6 +77,10 @@ export async function requestTicketTransferLink(
   if (!validIdentifier(input.registrationId) || !validIdentifier(input.eventSlug)) {
     return { data: { message: GENERIC_LINK_MESSAGE } };
   }
+
+  // Demo Mode: reject all mutations against demo-enabled events.
+  // Placed before the try/catch so the DemoModeMutationError propagates directly.
+  await assertNotDemoEventBySlug(input.eventSlug);
 
   try {
     const now = new Date();
@@ -310,6 +315,10 @@ export async function transferTicket(
   if (!validIdentifier(input.eventSlug) || !isTransferTokenShape(input.token)) {
     return { error: 'This transfer link is invalid or has expired' };
   }
+
+  // Demo Mode: reject all mutations against demo-enabled events.
+  // Placed before the try/catch so the DemoModeMutationError propagates directly.
+  await assertNotDemoEventBySlug(input.eventSlug);
 
   try {
     const origin = await getRequestOrigin();
