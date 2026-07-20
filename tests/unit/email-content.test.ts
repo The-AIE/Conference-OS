@@ -113,6 +113,49 @@ describe('email content preparation', () => {
     ).toEqual({ ok: false, error: 'Message markup is too large' });
   });
 
+  it('accepts formatting-heavy TipTap markup up to the visible-text limit', () => {
+    const result = prepareEmailContent(
+      '<p><strong>a</strong></p>'.repeat(MAX_EMAIL_TEXT_LENGTH),
+      'html'
+    );
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.storageBody).toContain('<strong>a</strong>');
+    expect(result.text.replace(/\s/gu, '')).toHaveLength(MAX_EMAIL_TEXT_LENGTH);
+  });
+
+  it('does not let structural padding truncate visible-text validation', () => {
+    expect(
+      prepareEmailContent(
+        '<hr>'.repeat(6_000) + '<p>a</p>'.repeat(MAX_EMAIL_TEXT_LENGTH + 1),
+        'html'
+      )
+    ).toEqual({
+      ok: false,
+      error: 'Message body must be 1 to 20,000 text characters',
+    });
+  });
+
+  it('rejects structures above the complete-conversion node budget', () => {
+    expect(
+      prepareEmailContent('<hr>'.repeat(50_001) + '<p>a</p>', 'html')
+    ).toEqual({ ok: false, error: 'Message structure is too complex' });
+  });
+
+  it('counts interleaved text nodes without converter truncation', () => {
+    expect(
+      prepareEmailContent(
+        '<hr> '.repeat(10_001) +
+          '<hr>a'.repeat(MAX_EMAIL_TEXT_LENGTH + 1),
+        'html'
+      )
+    ).toEqual({
+      ok: false,
+      error: 'Message body must be 1 to 20,000 text characters',
+    });
+  });
+
   it('counts visible text rather than link, list, or rule formatting', () => {
     const visibleText = 'a'.repeat(MAX_EMAIL_TEXT_LENGTH - 10);
     const result = prepareEmailContent(

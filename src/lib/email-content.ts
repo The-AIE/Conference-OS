@@ -10,8 +10,16 @@ import sanitizeHtml from 'sanitize-html';
 import { toEmailHtml } from '@/lib/broadcasts';
 
 export const MAX_EMAIL_TEXT_LENGTH = 20_000;
-export const MAX_EMAIL_HTML_INPUT_LENGTH = 50_000;
+// Keep a separate, bounded parser ceiling without making markup bytes the
+// product-facing character limit. A valid 20,000-character TipTap document
+// can contain hundreds of kilobytes of structural and formatting markup.
+export const MAX_EMAIL_HTML_INPUT_LENGTH = 1_000_000;
 export const MAX_EMAIL_LINK_LENGTH = 2_048;
+
+const MAX_EMAIL_ELEMENT_COUNT = 50_000;
+// An element can be separated from each adjacent element by a text node. With
+// the element cap above, no parent can have more than 2N + 1 child nodes.
+const MAX_EMAIL_CHILD_NODES = MAX_EMAIL_ELEMENT_COUNT * 2 + 2;
 
 export type EmailBodyFormat = 'plain' | 'html';
 
@@ -116,6 +124,10 @@ function sanitizeRichHtml(value: string): string {
   }).trim();
 }
 
+function countHtmlElements(value: string): number {
+  return value.match(/<(?!\/)[a-z][^>]*>/giu)?.length ?? 0;
+}
+
 function normalizeText(value: string): string {
   return value
     .replace(/\r\n?/g, '\n')
@@ -138,7 +150,7 @@ function textFromRichHtml(html: string): string {
       limits: {
         maxInputLength: MAX_EMAIL_HTML_INPUT_LENGTH,
         maxDepth: 25,
-        maxChildNodes: 10_000,
+        maxChildNodes: MAX_EMAIL_CHILD_NODES,
       },
       selectors: [
         { selector: 'a', options: { hideLinkHrefIfSameAsText: true } },
@@ -160,7 +172,7 @@ function visibleTextFromRichHtml(html: string): string {
       limits: {
         maxInputLength: MAX_EMAIL_HTML_INPUT_LENGTH,
         maxDepth: 25,
-        maxChildNodes: 10_000,
+        maxChildNodes: MAX_EMAIL_CHILD_NODES,
       },
       selectors: [
         { selector: 'a', options: { ignoreHref: true } },
@@ -217,6 +229,9 @@ export function prepareEmailContent(
   const storageBody = sanitizeRichHtml(value);
   if (storageBody.length > MAX_EMAIL_HTML_INPUT_LENGTH) {
     return { ok: false, error: 'Sanitized message markup is too large' };
+  }
+  if (countHtmlElements(storageBody) > MAX_EMAIL_ELEMENT_COUNT) {
+    return { ok: false, error: 'Message structure is too complex' };
   }
   const visibleText = visibleTextFromRichHtml(storageBody);
   const text = textFromRichHtml(storageBody);
