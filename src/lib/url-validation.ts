@@ -211,7 +211,9 @@ export function optionalHttpUrlSchema(
     (value) =>
       value === null ||
       value === undefined ||
-      (typeof value === 'string' && value.trim() === '')
+      (typeof value === 'string' &&
+        value.length <= maxLength &&
+        value.trim() === '')
         ? undefined
         : value,
     httpUrlSchema(label, maxLength, kind).optional()
@@ -230,7 +232,6 @@ export function httpUrlOrEmptySchema(
   return z
     .string()
     .transform((value, context) => {
-      if (!value.trim()) return '';
       try {
         return normalizeOptionalHttpUrl(value, { label, maxLength, kind }) ?? '';
       } catch (error) {

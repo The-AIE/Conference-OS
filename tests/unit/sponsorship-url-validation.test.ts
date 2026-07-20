@@ -63,4 +63,10 @@ describe('sponsorship URL schemas', () => {
       }).url
     ).toBe('http://downloads.example.com/guide');
   });
+
+  it('rejects an overlong whitespace-only optional URL', () => {
+    expect(
+      virtualBoothInputSchema.safeParse({ videoUrl: ' '.repeat(2_049) }).success
+    ).toBe(false);
+  });
 });

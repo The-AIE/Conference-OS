@@ -99,6 +99,14 @@ describe('shared HTTP(S) URL validation', () => {
     expect(optionalHttpUrlSchema().safeParse(paddedHttp).success).toBe(false);
     expect(httpUrlOrEmptySchema().safeParse(paddedHttp).success).toBe(false);
 
+    const boundedBlank = ' '.repeat(DEFAULT_HTTP_URL_MAX_LENGTH);
+    const overlongBlank = `${boundedBlank} `;
+    expect(optionalHttpUrlSchema().parse(boundedBlank)).toBeUndefined();
+    expect(httpUrlOrEmptySchema().parse(boundedBlank)).toBe('');
+    expect(httpUrlSchema().safeParse(overlongBlank).success).toBe(false);
+    expect(optionalHttpUrlSchema().safeParse(overlongBlank).success).toBe(false);
+    expect(httpUrlOrEmptySchema().safeParse(overlongBlank).success).toBe(false);
+
     const canonicallyExpanded = `https://example.com/${'é'.repeat(400)}`;
     expect(canonicallyExpanded.length).toBeLessThan(DEFAULT_HTTP_URL_MAX_LENGTH);
     expect(() => normalizeOptionalHttpUrl(canonicallyExpanded)).toThrow(
