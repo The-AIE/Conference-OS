@@ -29,6 +29,9 @@ authoritative ownership and contribution terms.
    tracked in issue #108.
 
 Fresh agents must also read `docs/CODEX-HANDOFF.md` before mutating the repo.
+For model routing, bounded worker context, checkpoint testing, and token/cost
+controls, follow `docs/runbooks/agent-efficiency.md`. That runbook changes how
+work reaches the gate; it does not weaken the gate.
 
 ## Running multiple concurrent sessions/agents against this repo
 

@@ -17,6 +17,13 @@ The harness ships in the repo (this doc describes what exists and what agents mu
 
 ## Lighthouse CI stability
 
+During the local edit loop, run focused tests for the changed behavior. Do not
+run Lighthouse or repeat authenticated browser setup after every edit or local
+commit. Run the complete hosted ladder once the branch has a stable,
+review-ready exact head. A later push or relevant Preview environment change
+invalidates that evidence and requires a new exact-head run. These checkpoints
+save time; they do not change the final merge requirements.
+
 The workflow owns the production server lifecycle; `lighthouserc.json` must not
 start a second server on the same port. Before collection, CI requests both
 audited routes once to populate the Next.js ISR cache, pins Lighthouse to the
@@ -91,6 +98,9 @@ See `docs/runbooks/agent-qa-playbook.md` for the full loop. Short version:
 
 - **Implementers (Tier A/B):** receive the spec suite + exact file list; must end with `npx vitest run` green and todo-count reduced. Cheap models are fine because the tests define done.
 - **Reviewer agents (Tier C):** every branch gets (1) a correctness review against the spec suite, (2) an adversarial verify pass (try to construct a failing input), (3) a security lens on any endpoint touched (auth matrix rows for it exist?).
-- **Browser verification:** Playwright headless in CI; interactively, an agent with browser tools (Claude in Chrome / Playwright MCP) walks the attendee journey against seeded data and screenshots each step for human review.
+- **Browser verification:** Playwright headless in CI; interactively, an agent
+  walks the changed journey once on the stable canonical Preview exact head.
+  Capture only evidence allowed by the route's privacy/security boundary; never
+  capture auth tickets, cookies, credentials, or customer/Production data.
 - **Continuous:** GitHub Actions runs the whole ladder on every PR; Lighthouse budgets stop CWV/a11y/SEO regressions (the About page and all public pages ride these budgets); `npm audit` fails on high; ZAP baseline scheduled weekly in Phase 9+.
 - **Runtime:** `/organizer/health` (F-42) is the deployed twin of `npm run bootstrap` — connectivity + queue depth + webhook failure rates, with alerting so "bulletproof" survives contact with production.
