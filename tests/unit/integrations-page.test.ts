@@ -43,17 +43,17 @@ const safeCard = {
     configure: {
       mode: "in_app",
       label: "Configure Slack",
-      href: "/organizer/events/demo/settings",
+      href: "/organizer/events/demo/settings?tab=slack",
     },
     test: {
       mode: "in_app",
       label: "Test in settings",
-      href: "/organizer/events/demo/settings",
+      href: "/organizer/events/demo/settings?tab=slack",
     },
     toggle: {
       mode: "in_app",
       label: "Manage event toggle",
-      href: "/organizer/events/demo/settings",
+      href: "/organizer/events/demo/settings?tab=slack",
     },
   },
 };
@@ -101,7 +101,7 @@ describe("integrations page", () => {
     expect(markup).toContain("limited to platform administrators");
     expect(markup).toContain("Credentials stay in deployment");
     expect(markup).toContain("Slack status: Connected");
-    expect(markup).toContain("/organizer/events/demo/settings");
+    expect(markup).toContain("/organizer/events/demo/settings?tab=slack");
   });
 
   it("stops before database or configuration access when authorization fails", async () => {

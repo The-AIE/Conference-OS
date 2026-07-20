@@ -15,10 +15,15 @@ interface SettingsPageProps {
   params: Promise<{
     slug: string;
   }>;
+  searchParams?: Promise<{
+    tab?: string | string[];
+  }>;
 }
 
-export default async function SettingsPage({ params }: SettingsPageProps) {
+export default async function SettingsPage({ params, searchParams }: SettingsPageProps) {
   const { slug } = await params;
+  const requestedTab = (await searchParams)?.tab;
+  const initialTab = Array.isArray(requestedTab) ? requestedTab[0] : requestedTab;
   await requireAdmin();
 
   const event = await prisma.event.findUnique({
@@ -77,6 +82,7 @@ export default async function SettingsPage({ params }: SettingsPageProps) {
       event={event}
       venues={venues}
       slackSettings={toSlackSettingsDto(slackIntegration)}
+      initialTab={initialTab}
     />
   );
 }

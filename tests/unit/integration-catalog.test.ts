@@ -49,6 +49,12 @@ describe("integration catalog", () => {
         NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_test_real",
       }).status,
     ).toBe("connected");
+    expect(
+      card("clerk", {
+        CLERK_SECRET_KEY: "xxx",
+        NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "xxx",
+      }).status,
+    ).toBe("error");
   });
 
   it("accepts any supported Twilio sender without weakening the required credentials", () => {
@@ -112,7 +118,10 @@ describe("integration catalog", () => {
     expect(slack.enabledForEvent).toBe(false);
     expect(slack.statusDetail).toContain("paused");
     expect(slack.capabilities.test.href).toBe(
-      "/organizer/events/demo/settings",
+      "/organizer/events/demo/settings?tab=slack",
+    );
+    expect(card("anthropic").capabilities.toggle.href).toBe(
+      "/organizer/events/demo/settings?tab=agent",
     );
   });
 

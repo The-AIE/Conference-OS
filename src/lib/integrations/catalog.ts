@@ -61,7 +61,7 @@ interface ConfigurationState {
 }
 
 const PLACEHOLDER_PATTERN =
-  /(?:placeholder|replace[-_ ]?me|change[-_ ]?me|your[-_ ])/i;
+  /(?:placeholder|replace[-_ ]?me|change[-_ ]?me|xxx|your[-_ ])/i;
 
 function hasRawValue(env: Environment, name: string): boolean {
   return Boolean(env[name]?.trim());
@@ -210,6 +210,8 @@ export function buildIntegrationCatalog({
   env?: Environment;
 }): IntegrationCardDto[] {
   const settingsHref = `/organizer/events/${eventSlug}/settings`;
+  const slackSettingsHref = `${settingsHref}?tab=slack`;
+  const agentSettingsHref = `${settingsHref}?tab=agent`;
   const espHref = `/organizer/events/${eventSlug}/esp`;
 
   const beehiiv = withEventEspState(
@@ -277,9 +279,9 @@ export function buildIntegrationCatalog({
     missingEnv: [],
     enabledForEvent: event.slackConfigured && event.slackEnabled,
     capabilities: {
-      configure: inAppCapability("Configure Slack", settingsHref),
-      test: inAppCapability("Test in settings", settingsHref),
-      toggle: inAppCapability("Manage event toggle", settingsHref),
+      configure: inAppCapability("Configure Slack", slackSettingsHref),
+      test: inAppCapability("Test in settings", slackSettingsHref),
+      toggle: inAppCapability("Manage event toggle", slackSettingsHref),
     },
   };
 
@@ -339,7 +341,7 @@ export function buildIntegrationCatalog({
       groups: [["ANTHROPIC_API_KEY"]],
       env,
       enabledForEvent: event.agentEnabled,
-      toggle: inAppCapability("Manage event agent", settingsHref),
+      toggle: inAppCapability("Manage event agent", agentSettingsHref),
     }),
   ];
 }
