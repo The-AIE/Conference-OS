@@ -61,6 +61,7 @@ interface ScheduleBoardProps {
     placement: Pick<ScheduledRoomPlacement, 'roomId' | 'startTime'>
   ) => Promise<void>;
   onResizeSession: (session: ScheduleSession, deltaMinutes: number) => Promise<void>;
+  onUnassignSession: (session: ScheduleSession) => Promise<void>;
 }
 
 function eventDateKeys(
@@ -142,6 +143,7 @@ export function ScheduleBoard({
   onMoveSession,
   onScheduleAcceptedTalk,
   onResizeSession,
+  onUnassignSession,
 }: ScheduleBoardProps) {
   const days = eventDateKeys(eventStart, eventEnd, timeZone, sessions);
   const [selectedDay, setSelectedDay] = useState(days[0]);
@@ -295,7 +297,7 @@ export function ScheduleBoard({
         setHoverGuard(null);
       }}
     >
-      <div className="space-y-4">
+      <div className="space-y-4" aria-busy={busy}>
         <div className="flex flex-wrap gap-2" role="group" aria-label="Schedule day">
           {days.map((day) => (
             <button
@@ -443,6 +445,7 @@ export function ScheduleBoard({
                           height={height}
                           timeZone={timeZone}
                           disabled={busy}
+                          onUnassign={onUnassignSession}
                         />
                       );
                     })}
