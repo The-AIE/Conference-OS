@@ -13,6 +13,10 @@ import {
   sessionTypeForTalkFormat,
   type SchedulePlacement,
 } from '@/lib/schedule-editor';
+import {
+  HttpUrlValidationError,
+  normalizeOptionalHttpUrl,
+} from '@/lib/url-validation';
 
 export type ScheduleMutationCode =
   | 'CONFLICT'
@@ -312,6 +316,23 @@ export async function scheduleAcceptedTalk(
           select: { id: true },
         })
       : null;
+    let speakerPhoto: string | null;
+    let speakerLinkedin: string | null;
+    try {
+      speakerPhoto = normalizeOptionalHttpUrl(submission.photoUrl, {
+        label: 'Speaker photo URL',
+        kind: 'image',
+      });
+      speakerLinkedin = normalizeOptionalHttpUrl(submission.linkedinUrl, {
+        label: 'Speaker LinkedIn URL',
+      });
+    } catch (error) {
+      if (error instanceof HttpUrlValidationError) {
+        throw new ScheduleMutationError('INVALID_PLACEMENT', error.message);
+      }
+      throw error;
+    }
+
     const created = await tx.session.create({
       data: {
         eventId: input.eventId,
@@ -321,9 +342,9 @@ export async function scheduleAcceptedTalk(
         speakerTitle: submission.jobTitle,
         speakerCompany: submission.organization,
         speakerBio: submission.bio,
-        speakerPhoto: submission.photoUrl,
+        speakerPhoto,
         speakerXHandle: submission.xHandle,
-        speakerLinkedin: submission.linkedinUrl,
+        speakerLinkedin,
         sessionType: sessionType as SessionType,
         trackId: preferredTrack?.id ?? null,
         roomId: input.roomId,

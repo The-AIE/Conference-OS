@@ -18,6 +18,7 @@ import {
   matchesCfpRequestId,
 } from '@/lib/cfp-validation';
 import { escapeHtml } from '@/lib/safe-html';
+import { normalizeOptionalHttpUrl } from '@/lib/url-validation';
 
 const RETRYABLE_CONFIRMATION_STATUSES: CommStatus[] = ['PENDING', 'FAILED'];
 
@@ -140,7 +141,10 @@ export async function submitCfpProposal(
             lastName: input.lastName,
             email: input.email,
             bio: input.bio,
-            photoUrl: resolveAvatarUrl(input.photoUrl, currentUser?.imageUrl),
+            photoUrl: normalizeOptionalHttpUrl(
+              resolveAvatarUrl(input.photoUrl, currentUser?.imageUrl),
+              { label: 'Photo URL', kind: 'image' }
+            ),
             organization: input.organization || null,
             jobTitle: input.jobTitle || null,
             linkedinUrl: input.linkedinUrl || null,

@@ -1,0 +1,210 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => ({
+  requireAdmin: vi.fn(),
+  revalidatePath: vi.fn(),
+  eventUpdate: vi.fn(),
+  venueCreate: vi.fn(),
+  venueUpdate: vi.fn(),
+  sessionFindUnique: vi.fn(),
+  virtualSessionFindUnique: vi.fn(),
+  virtualSessionCreate: vi.fn(),
+  virtualSessionUpdate: vi.fn(),
+}));
+
+vi.mock('@/lib/auth', () => ({ requireAdmin: mocks.requireAdmin }));
+vi.mock('next/cache', () => ({ revalidatePath: mocks.revalidatePath }));
+vi.mock('@/lib/db', () => ({
+  prisma: {
+    event: { update: mocks.eventUpdate },
+    venue: {
+      create: mocks.venueCreate,
+      update: mocks.venueUpdate,
+    },
+    session: { findUnique: mocks.sessionFindUnique },
+    virtualSession: {
+      findUnique: mocks.virtualSessionFindUnique,
+      create: mocks.virtualSessionCreate,
+      update: mocks.virtualSessionUpdate,
+    },
+  },
+}));
+vi.mock('@/lib/integrations/slack', () => ({
+  normalizeSlackWebhookUrl: vi.fn(),
+  sendSlackMessage: vi.fn(),
+  SLACK_TRIGGERS: [],
+  toSlackSettingsDto: vi.fn(),
+}));
+vi.mock('@/lib/integrations/slack-notifications', () => ({
+  reachedTicketMilestones: vi.fn(() => []),
+}));
+
+import {
+  updateAiAgent,
+  updateBranding,
+  updateEventDetails,
+} from '@/app/(admin)/organizer/events/[slug]/settings/actions';
+import {
+  createVenue,
+  updateVenue,
+} from '@/app/(admin)/organizer/venues/actions';
+import {
+  createVirtualSession,
+  updateVirtualSession,
+} from '@/app/(admin)/organizer/events/[slug]/virtual/actions';
+
+const venueInput = {
+  name: 'Convention Center',
+  address: '1 Main Street',
+  city: 'Raleigh',
+  state: 'NC',
+  zip: '27601',
+  country: 'USA',
+};
+
+describe('URL save action boundaries', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.requireAdmin.mockResolvedValue('admin-1');
+    mocks.eventUpdate.mockImplementation(({ data }) =>
+      Promise.resolve({ id: 'event-1', slug: 'cosmic-2027', ...data })
+    );
+    mocks.venueCreate.mockResolvedValue({ id: 'venue-1' });
+    mocks.venueUpdate.mockResolvedValue({ id: 'venue-1' });
+    mocks.sessionFindUnique.mockResolvedValue({ id: 'session-1', virtualSession: null });
+    mocks.virtualSessionFindUnique.mockResolvedValue({ id: 'virtual-1' });
+    mocks.virtualSessionCreate.mockResolvedValue({ id: 'virtual-1' });
+    mocks.virtualSessionUpdate.mockResolvedValue({ id: 'virtual-1' });
+  });
+
+  it('normalizes every editable event link before saving', async () => {
+    await updateEventDetails('event-1', {
+      name: 'Cosmic',
+      slug: 'cosmic-2027',
+      description: null,
+      startDate: new Date('2027-04-08T12:00:00.000Z'),
+      endDate: new Date('2027-04-09T20:00:00.000Z'),
+      status: 'DRAFT',
+      bannerUrl: ' https://images.example.com/banner.png ',
+      websiteUrl: 'https://example.com',
+      xHandle: null,
+      linkedinUrl: ' https://linkedin.example/company/conference-os ',
+      hashtag: null,
+      logoUrl: 'javascript:alert(1)',
+    } as Parameters<typeof updateEventDetails>[1] & { logoUrl: string });
+    await updateAiAgent('event-1', {
+      agentEnabled: true,
+      agentName: 'Aiden',
+      agentContext: null,
+      agentGreeting: null,
+      agentAvatarUrl: 'https://images.example.com/agent.png',
+      supportEmail: null,
+    });
+    await updateBranding('event-1', {
+      logoUrl: ' https://images.example.com/logo.svg ',
+      themePrimaryColor: null,
+      themeAccentColor: null,
+      themeDarkBg: null,
+      themeFont: null,
+      themeButtonStyle: null,
+    });
+
+    expect(mocks.eventUpdate.mock.calls[0]?.[0].data).toEqual(
+      expect.objectContaining({
+        bannerUrl: 'https://images.example.com/banner.png',
+        websiteUrl: 'https://example.com/',
+        linkedinUrl: 'https://linkedin.example/company/conference-os',
+      })
+    );
+    expect(mocks.eventUpdate.mock.calls[0]?.[0].data).not.toHaveProperty('logoUrl');
+    expect(mocks.eventUpdate.mock.calls[1]?.[0].data.agentAvatarUrl).toBe(
+      'https://images.example.com/agent.png'
+    );
+    expect(mocks.eventUpdate.mock.calls[2]?.[0].data.logoUrl).toBe(
+      'https://images.example.com/logo.svg'
+    );
+  });
+
+  it('rejects an unsafe event link before Prisma is called', async () => {
+    await expect(
+      updateEventDetails('event-1', {
+        name: 'Cosmic',
+        slug: 'cosmic-2027',
+        description: null,
+        startDate: new Date('2027-04-08T12:00:00.000Z'),
+        endDate: new Date('2027-04-09T20:00:00.000Z'),
+        status: 'DRAFT',
+        bannerUrl: 'javascript:alert(1)',
+        websiteUrl: null,
+        xHandle: null,
+        linkedinUrl: null,
+        hashtag: null,
+      })
+    ).rejects.toThrow(/must use HTTPS/);
+    expect(mocks.eventUpdate).not.toHaveBeenCalled();
+  });
+
+  it('normalizes venue links and returns validation errors without writing', async () => {
+    await expect(
+      createVenue({
+        ...venueInput,
+        website: ' https://venue.example ',
+        mapUrl: 'https://maps.example/venue',
+        floorPlanUrl: ' https://venue.example/floor-one.png ',
+      })
+    ).resolves.toEqual({ success: true, venueId: 'venue-1' });
+    expect(mocks.venueCreate.mock.calls[0]?.[0].data).toEqual(
+      expect.objectContaining({
+        website: 'https://venue.example/',
+        mapUrl: 'https://maps.example/venue',
+        floorPlanUrl: 'https://venue.example/floor-one.png',
+      })
+    );
+
+    vi.clearAllMocks();
+    mocks.requireAdmin.mockResolvedValue('admin-1');
+    const result = await updateVenue({
+      id: 'venue-1',
+      ...venueInput,
+      mapUrl: 'data:text/html,unsafe',
+    });
+    expect(result).toEqual({
+      success: false,
+      error: 'Venue map URL must use HTTP or HTTPS.',
+    });
+    expect(mocks.venueUpdate).not.toHaveBeenCalled();
+  });
+
+  it('preserves RTMP transport URLs while normalizing virtual-session links', async () => {
+    await createVirtualSession('session-1', {
+      provider: 'CUSTOM_RTMP',
+      joinUrl: ' https://watch.example/session ',
+      streamUrl: ' rtmps://stream.example/live ',
+      recordingUrl: 'https://recordings.example/session',
+    });
+
+    expect(mocks.virtualSessionCreate.mock.calls[0]?.[0].data).toEqual(
+      expect.objectContaining({
+        joinUrl: 'https://watch.example/session',
+        streamUrl: 'rtmps://stream.example/live',
+        recordingUrl: 'https://recordings.example/session',
+      })
+    );
+  });
+
+  it.each([
+    ['unsafe join link', { joinUrl: 'javascript:alert(1)' }],
+    ['HTTP ingest endpoint', { streamUrl: 'https://stream.example/live' }],
+    ['credential-bearing recording', { recordingUrl: 'https://user:secret@example.com' }],
+  ])('rejects %s before reading or writing virtual-session data', async (_name, data) => {
+    await expect(updateVirtualSession('virtual-1', data)).rejects.toThrow();
+    expect(mocks.virtualSessionFindUnique).not.toHaveBeenCalled();
+    expect(mocks.virtualSessionUpdate).not.toHaveBeenCalled();
+  });
+});

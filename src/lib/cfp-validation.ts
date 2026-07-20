@@ -5,6 +5,7 @@
  */
 
 import { z } from 'zod';
+import { optionalHttpUrlSchema } from '@/lib/url-validation';
 
 export const CFP_URL_MAX_LENGTH = 2_048;
 
@@ -39,48 +40,6 @@ const optionalEnum = <T extends readonly [string, ...string[]]>(values: T) =>
     z.enum(values).optional()
   );
 
-const optionalHttpUrl = (label: string) =>
-  z.preprocess(
-    (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
-    z
-      .string()
-      .trim()
-      .max(CFP_URL_MAX_LENGTH, `${label} must be ${CFP_URL_MAX_LENGTH} characters or fewer`)
-      .transform((value, context) => {
-        let url: URL;
-        try {
-          url = new URL(value);
-        } catch {
-          context.addIssue({ code: 'custom', message: `${label} must be a valid HTTP(S) URL` });
-          return z.NEVER;
-        }
-
-        if (
-          (url.protocol !== 'http:' && url.protocol !== 'https:') ||
-          url.username ||
-          url.password
-        ) {
-          context.addIssue({
-            code: 'custom',
-            message: `${label} must be an HTTP(S) URL without credentials`,
-          });
-          return z.NEVER;
-        }
-
-        const normalized = url.toString();
-        if (normalized.length > CFP_URL_MAX_LENGTH) {
-          context.addIssue({
-            code: 'custom',
-            message: `${label} must be ${CFP_URL_MAX_LENGTH} characters or fewer after normalization`,
-          });
-          return z.NEVER;
-        }
-
-        return normalized;
-      })
-      .optional()
-  );
-
 export const cfpSubmissionSchema = z
   .object({
     firstName: requiredText(1, 100, 'First name is required and must be 100 characters or fewer'),
@@ -91,20 +50,20 @@ export const cfpSubmissionSchema = z
       .max(254, 'Email must be 254 characters or fewer')
       .email('Valid email is required'),
     bio: requiredText(50, 10_000, 'Bio must be 50 to 10,000 characters'),
-    photoUrl: optionalHttpUrl('Photo URL'),
+    photoUrl: optionalHttpUrlSchema('Photo URL', CFP_URL_MAX_LENGTH, 'image'),
     organization: optionalText(200),
     jobTitle: optionalText(200),
-    linkedinUrl: optionalHttpUrl('LinkedIn URL'),
+    linkedinUrl: optionalHttpUrlSchema('LinkedIn URL', CFP_URL_MAX_LENGTH),
     xHandle: optionalText(100),
-    youtubeUrl: optionalHttpUrl('YouTube URL'),
-    websiteUrl: optionalHttpUrl('Website URL'),
+    youtubeUrl: optionalHttpUrlSchema('YouTube URL', CFP_URL_MAX_LENGTH),
+    websiteUrl: optionalHttpUrlSchema('Website URL', CFP_URL_MAX_LENGTH),
     talkTitle: requiredText(5, 200, 'Talk title must be 5 to 200 characters'),
     talkAbstract: requiredText(100, 20_000, 'Abstract must be 100 to 20,000 characters'),
     talkFormat: z.enum(['KEYNOTE', 'SESSION', 'LIGHTNING', 'WORKSHOP', 'PANEL']),
     talkLevel: z.enum(['BEGINNER', 'INTERMEDIATE', 'ADVANCED', 'ALL_LEVELS']),
     trackPreference: optionalText(200),
-    slidesUrl: optionalHttpUrl('Slides URL'),
-    videoUrl: optionalHttpUrl('Video URL'),
+    slidesUrl: optionalHttpUrlSchema('Slides URL', CFP_URL_MAX_LENGTH),
+    videoUrl: optionalHttpUrlSchema('Video URL', CFP_URL_MAX_LENGTH),
     speakerNotes: optionalText(5_000),
     travelNeeds: z.boolean().default(false),
     travelDetails: optionalText(5_000),

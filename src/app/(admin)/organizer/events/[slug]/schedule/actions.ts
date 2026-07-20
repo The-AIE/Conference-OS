@@ -21,6 +21,7 @@ import {
   trackDeletionBlocker,
 } from '@/lib/track-management';
 import { normalizeSessionRecordingUrl } from '@/lib/session-recording';
+import { normalizeOptionalHttpUrl } from '@/lib/url-validation';
 
 const schedulePlacementSchema = z.object({
   roomId: z.string().min(1).max(200),
@@ -205,6 +206,16 @@ export async function createSession(
 ) {
   await requireAdmin();
   const parsedEventId = scheduleIdentifierSchema.parse(eventId);
+  const speakerPhoto = normalizeOptionalHttpUrl(data.speakerPhoto, {
+    label: 'Speaker photo URL',
+    kind: 'image',
+  });
+  const speakerLinkedin = normalizeOptionalHttpUrl(data.speakerLinkedin, {
+    label: 'Speaker LinkedIn URL',
+  });
+  const slidesUrl = normalizeOptionalHttpUrl(data.slidesUrl, {
+    label: 'Slides URL',
+  });
   const recordingUrl = normalizeSessionRecordingUrl(data.recordingUrl);
   await validateSessionRelations(parsedEventId, {
     trackId: data.trackId,
@@ -220,16 +231,16 @@ export async function createSession(
       speakerTitle: data.speakerTitle ?? null,
       speakerCompany: data.speakerCompany ?? null,
       speakerBio: data.speakerBio ?? null,
-      speakerPhoto: data.speakerPhoto ?? null,
+      speakerPhoto,
       speakerXHandle: data.speakerXHandle ?? null,
-      speakerLinkedin: data.speakerLinkedin ?? null,
+      speakerLinkedin,
       startTime: new Date(data.startTime),
       endTime: new Date(data.endTime),
       capacityOverride: data.capacityOverride ?? null,
       sessionType: data.sessionType,
       trackId: data.trackId ?? null,
       roomId: data.roomId ?? null,
-      slidesUrl: data.slidesUrl ?? null,
+      slidesUrl,
       recordingUrl,
       isPublished: data.isPublished ?? false,
     },
@@ -286,16 +297,29 @@ export async function updateSession(
   if (data.speakerTitle !== undefined) updateData.speakerTitle = data.speakerTitle;
   if (data.speakerCompany !== undefined) updateData.speakerCompany = data.speakerCompany;
   if (data.speakerBio !== undefined) updateData.speakerBio = data.speakerBio;
-  if (data.speakerPhoto !== undefined) updateData.speakerPhoto = data.speakerPhoto;
+  if (data.speakerPhoto !== undefined) {
+    updateData.speakerPhoto = normalizeOptionalHttpUrl(data.speakerPhoto, {
+      label: 'Speaker photo URL',
+      kind: 'image',
+    });
+  }
   if (data.speakerXHandle !== undefined) updateData.speakerXHandle = data.speakerXHandle;
-  if (data.speakerLinkedin !== undefined) updateData.speakerLinkedin = data.speakerLinkedin;
+  if (data.speakerLinkedin !== undefined) {
+    updateData.speakerLinkedin = normalizeOptionalHttpUrl(data.speakerLinkedin, {
+      label: 'Speaker LinkedIn URL',
+    });
+  }
   if (data.startTime !== undefined) updateData.startTime = new Date(data.startTime);
   if (data.endTime !== undefined) updateData.endTime = new Date(data.endTime);
   if (data.capacityOverride !== undefined) updateData.capacityOverride = data.capacityOverride;
   if (data.sessionType !== undefined) updateData.sessionType = data.sessionType;
   if (data.trackId !== undefined) updateData.trackId = data.trackId;
   if (data.roomId !== undefined) updateData.roomId = data.roomId;
-  if (data.slidesUrl !== undefined) updateData.slidesUrl = data.slidesUrl;
+  if (data.slidesUrl !== undefined) {
+    updateData.slidesUrl = normalizeOptionalHttpUrl(data.slidesUrl, {
+      label: 'Slides URL',
+    });
+  }
   if (data.recordingUrl !== undefined) {
     updateData.recordingUrl = normalizeSessionRecordingUrl(data.recordingUrl);
   }
