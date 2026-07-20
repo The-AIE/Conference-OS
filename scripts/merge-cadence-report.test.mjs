@@ -91,6 +91,36 @@ test("requires the canonical preview and ignores the deprecated Vercel project",
       context: "Vercel",
       state: "SUCCESS",
       targetUrl: "prefix/the-aie/conference-os-vercel/fake-deployment",
+    },
+    {
+      context: "Vercel",
+      state: "SUCCESS",
+      targetUrl:
+        "https://vercel.com:444/the-aie/conference-os-vercel/fake-deployment",
+    },
+    {
+      context: "Vercel",
+      state: "SUCCESS",
+      targetUrl:
+        "https://user:pass@vercel.com/the-aie/conference-os-vercel/fake-deployment",
+    },
+    {
+      context: "Vercel",
+      state: "SUCCESS",
+      targetUrl:
+        "https://vercel.com/the-aie/conference-os-vercel/fake%2Fdeployment",
+    },
+    {
+      context: "Vercel",
+      state: "SUCCESS",
+      targetUrl:
+        "https://vercel.com/the-aie/conference-os-vercel/fake-deployment?redirect=evil",
+    },
+    {
+      context: "Vercel",
+      state: "SUCCESS",
+      targetUrl:
+        "https://vercel.com/the-aie/conference-os-vercel/fake-deployment#spoof",
     }
   );
 

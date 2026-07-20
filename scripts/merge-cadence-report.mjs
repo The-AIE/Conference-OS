@@ -105,9 +105,14 @@ function isCanonicalVercelPreview(check) {
   try {
     const url = new URL(check.targetUrl ?? check.detailsUrl ?? "");
     return (
-      url.protocol === "https:" &&
-      url.hostname === "vercel.com" &&
-      /^\/the-aie\/conference-os-vercel\/[^/]+\/?$/.test(url.pathname)
+      url.origin === "https://vercel.com" &&
+      url.username === "" &&
+      url.password === "" &&
+      url.search === "" &&
+      url.hash === "" &&
+      /^\/the-aie\/conference-os-vercel\/[A-Za-z0-9_-]+\/?$/.test(
+        url.pathname
+      )
     );
   } catch {
     return false;
