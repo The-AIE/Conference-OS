@@ -151,20 +151,26 @@ export async function updateVenue(input: UpdateVenueInput): Promise<ActionResult
         state: input.state,
         zip: input.zip,
         country: input.country || 'USA',
-        website: normalizeOptionalHttpUrl(input.website, {
-          label: 'Venue website',
+        ...(input.website !== undefined && {
+          website: normalizeOptionalHttpUrl(input.website, {
+            label: 'Venue website',
+          }),
         }),
-        mapUrl: normalizeOptionalHttpUrl(input.mapUrl, {
-          label: 'Venue map URL',
+        ...(input.mapUrl !== undefined && {
+          mapUrl: normalizeOptionalHttpUrl(input.mapUrl, {
+            label: 'Venue map URL',
+          }),
         }),
         parkingInfo: input.parkingInfo,
         accessibilityInfo: input.accessibilityInfo,
         wifiNetwork: input.wifiNetwork,
         wifiPassword: input.wifiPassword,
         emergencyContact: input.emergencyContact,
-        floorPlanUrl: normalizeOptionalHttpUrl(input.floorPlanUrl, {
-          label: 'Venue floor plan URL',
-          kind: 'image',
+        ...(input.floorPlanUrl !== undefined && {
+          floorPlanUrl: normalizeOptionalHttpUrl(input.floorPlanUrl, {
+            label: 'Venue floor plan URL',
+            kind: 'image',
+          }),
         }),
       },
     });

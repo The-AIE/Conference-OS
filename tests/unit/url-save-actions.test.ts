@@ -181,6 +181,20 @@ describe('URL save action boundaries', () => {
     expect(mocks.venueUpdate).not.toHaveBeenCalled();
   });
 
+  it('preserves omitted venue URL fields during a partial update', async () => {
+    await expect(
+      updateVenue({
+        id: 'venue-1',
+        ...venueInput,
+      })
+    ).resolves.toEqual({ success: true });
+
+    const data = mocks.venueUpdate.mock.calls[0]?.[0].data;
+    expect(data).not.toHaveProperty('website');
+    expect(data).not.toHaveProperty('mapUrl');
+    expect(data).not.toHaveProperty('floorPlanUrl');
+  });
+
   it('preserves RTMP transport URLs while normalizing virtual-session links', async () => {
     await createVirtualSession('session-1', {
       provider: 'CUSTOM_RTMP',
