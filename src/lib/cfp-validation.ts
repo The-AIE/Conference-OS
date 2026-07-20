@@ -14,6 +14,8 @@ export const cfpEventIdSchema = z
   .min(1, 'Choose a valid event')
   .max(200, 'Choose a valid event');
 
+export const cfpRequestIdSchema = z.string().uuid('Invalid submission request');
+
 const requiredText = (minimum: number, maximum: number, message: string) =>
   z.string().trim().min(minimum, message).max(maximum, message);
 

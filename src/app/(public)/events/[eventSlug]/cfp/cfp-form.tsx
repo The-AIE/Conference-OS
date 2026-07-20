@@ -31,6 +31,7 @@ export default function CfpForm({ event }: { event: CfpFormEvent }) {
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [submitSuccess, setSubmitSuccess] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [requestId] = useState(() => crypto.randomUUID());
 
   const {
     register,
@@ -45,7 +46,7 @@ export default function CfpForm({ event }: { event: CfpFormEvent }) {
   const onSubmit = async (data: CfpSubmissionFormInput) => {
     setSubmitError(null);
     try {
-      const result = await submitCfpProposal(event.id, data);
+      const result = await submitCfpProposal(event.id, requestId, data);
 
       if (result.success) {
         setSubmitSuccess(true);

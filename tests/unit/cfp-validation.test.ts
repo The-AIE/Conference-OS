@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest';
 import {
   CFP_URL_MAX_LENGTH,
   cfpEventIdSchema,
+  cfpRequestIdSchema,
   cfpSubmissionSchema,
 } from '@/lib/cfp-validation';
 
@@ -97,6 +98,13 @@ describe('shared CFP validation', () => {
     expect(cfpEventIdSchema.safeParse('x'.repeat(201)).success).toBe(false);
   });
 
+  it('accepts only UUID submission request identifiers', () => {
+    expect(cfpRequestIdSchema.parse('9b3f3d92-e4ca-4f03-8a9a-2f8b7f489f22')).toBe(
+      '9b3f3d92-e4ca-4f03-8a9a-2f8b7f489f22'
+    );
+    expect(cfpRequestIdSchema.safeParse('reused-or-guessable').success).toBe(false);
+  });
+
   it('wires the same schema into the client form and server action', () => {
     const form = readFileSync(
       'src/app/(public)/events/[eventSlug]/cfp/cfp-form.tsx',
@@ -109,6 +117,8 @@ describe('shared CFP validation', () => {
 
     expect(form).toContain("cfpSubmissionSchema");
     expect(form).toContain("from '@/lib/cfp-validation'");
+    expect(form).toContain('useState(() => crypto.randomUUID())');
+    expect(form).toContain('submitCfpProposal(event.id, requestId, data)');
     expect(form).not.toContain('const cfpFormSchema =');
     expect(action).toContain("cfpSubmissionSchema");
     expect(action).toContain("from '@/lib/cfp-validation'");
