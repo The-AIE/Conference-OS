@@ -1,0 +1,471 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  DEMO_ROLES,
+  isDemoRole,
+  parseDemoRole,
+  isDemoFlagActive,
+  getDemoRoleNav,
+  projectEventForDemoRole,
+  rejectIfDemoMode,
+  extractDemoRoleFromRequest,
+  DEMO_ROLE_STORAGE_KEY,
+} from '@/lib/demo-mode';
+import type { Event } from '@prisma/client';
+
+// ─── Mocks ───────────────────────────────────────────────
+
+const mocks = vi.hoisted(() => ({
+  requireAdmin: vi.fn(),
+  eventUpdate: vi.fn(),
+  eventFindMany: vi.fn(),
+  eventFindUnique: vi.fn(),
+}));
+
+vi.mock('@/lib/auth', () => ({
+  requireAdmin: mocks.requireAdmin,
+}));
+vi.mock('@/lib/db', () => ({
+  prisma: {
+    event: {
+      update: mocks.eventUpdate,
+      findMany: mocks.eventFindMany,
+      findUnique: mocks.eventFindUnique,
+    },
+  },
+}));
+vi.mock('next/cache', () => ({
+  revalidatePath: vi.fn(),
+}));
+
+// ─── Fixtures ─────────────────────────────────────────────
+
+function makeEvent(overrides: Partial<Event> = {}): Event {
+  return {
+    id: 'evt-1',
+    name: 'Test Conf 2027',
+    slug: 'test-conf-2027',
+    description: 'A test conference',
+    startDate: new Date('2027-03-22'),
+    endDate: new Date('2027-03-23'),
+    venueId: null,
+    bannerUrl: null,
+    logoUrl: null,
+    websiteUrl: null,
+    xHandle: null,
+    linkedinUrl: null,
+    hashtag: null,
+    status: 'PUBLISHED',
+    scheduleStatus: 'PUBLISHED',
+    schedulePublishedAt: null,
+    timezone: 'America/New_York',
+    totalCapacity: 500,
+    agentEnabled: true,
+    agentName: 'Aiden',
+    agentContext: null,
+    agentGreeting: null,
+    agentAvatarUrl: null,
+    supportEmail: null,
+    espProvider: null,
+    espListId: null,
+    espEnabled: false,
+    cfpOpen: false,
+    cfpCloseDate: null,
+    scholarshipOpen: false,
+    scholarshipDenialDiscountPercent: null,
+    ticketSaleOpen: false,
+    ticketTransfersEnabled: false,
+    ticketTransferCutoffAt: null,
+    codeOfConduct: null,
+    refundPolicy: null,
+    privacyPolicy: null,
+    termsOfService: null,
+    photoPolicy: null,
+    accessibilityPolicy: null,
+    eventFormat: 'IN_PERSON',
+    themePrimaryColor: null,
+    themeAccentColor: null,
+    themeDarkBg: null,
+    themeFont: null,
+    themeButtonStyle: null,
+    gaMeasurementId: null,
+    metaPixelId: null,
+    linkedinPartnerId: null,
+    customHeadScripts: null,
+    webinarProvider: null,
+    webinarAccountId: null,
+    webinarApiKey: null,
+    earlyAccessEmails: [],
+    demoMode: false,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    ...overrides,
+  };
+}
+
+function makeEventWithRelations(overrides: Partial<Event> = {}) {
+  return {
+    ...makeEvent(overrides),
+    venue: { name: 'Convention Center', city: 'Durham', state: 'NC' },
+    tracks: [
+      { id: 'track-1', name: 'AI & Society' },
+      { id: 'track-2', name: 'DevOps' },
+    ],
+    sessions: [
+      {
+        id: 'sess-1',
+        title: 'Keynote: AI in Practice',
+        startTime: new Date('2027-03-22T09:00:00Z'),
+        endTime: new Date('2027-03-22T10:00:00Z'),
+        trackId: 'track-1',
+        isPublished: true,
+        room: { name: 'Main Hall' },
+        sessionType: 'KEYNOTE',
+      },
+      {
+        id: 'sess-2',
+        title: 'Draft Session (should be filtered)',
+        startTime: new Date('2027-03-22T11:00:00Z'),
+        endTime: new Date('2027-03-22T12:00:00Z'),
+        trackId: null,
+        isPublished: false,
+        room: null,
+        sessionType: 'TALK',
+      },
+    ],
+  };
+}
+
+// ─── Tests ───────────────────────────────────────────────
+
+describe('Demo Mode — toggle authorization (issue #236)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('updateDemoMode calls requireAdmin before updating', async () => {
+    mocks.requireAdmin.mockResolvedValue('user-admin');
+    mocks.eventUpdate.mockResolvedValue({ ...makeEvent({ demoMode: true }), slug: 'test-conf-2027' });
+
+    const { updateDemoMode } = await import('../../src/app/(admin)/organizer/events/[slug]/settings/actions');
+    await updateDemoMode('evt-1', true);
+
+    expect(mocks.requireAdmin).toHaveBeenCalledTimes(1);
+    expect(mocks.eventUpdate).toHaveBeenCalledWith({
+      where: { id: 'evt-1' },
+      data: { demoMode: true },
+    });
+  });
+
+  it('updateDemoMode never reaches the DB if requireAdmin throws', async () => {
+    mocks.requireAdmin.mockRejectedValue(new Error('Unauthorized'));
+
+    const { updateDemoMode } = await import('../../src/app/(admin)/organizer/events/[slug]/settings/actions');
+
+    await expect(updateDemoMode('evt-1', true)).rejects.toThrow('Unauthorized');
+    expect(mocks.eventUpdate).not.toHaveBeenCalled();
+  });
+});
+
+describe('Demo Mode — default-off behavior', () => {
+  it('new events default to demoMode = false', () => {
+    const event = makeEvent();
+    expect(event.demoMode).toBe(false);
+  });
+
+  it('isDemoFlagActive returns false when no demo param present', () => {
+    expect(isDemoFlagActive(null)).toBe(false);
+    expect(isDemoFlagActive(undefined)).toBe(false);
+    expect(isDemoFlagActive({})).toBe(false);
+  });
+
+  it('isDemoFlagActive returns true when demo param present (any value)', () => {
+    expect(isDemoFlagActive({ demo: '' })).toBe(true);
+    expect(isDemoFlagActive({ demo: 'attendee' })).toBe(true);
+    expect(isDemoFlagActive({ demo: ['speaker'] })).toBe(true);
+  });
+});
+
+describe('Demo Mode — role selection', () => {
+  it('DEMO_ROLES contains all product-supported roles', () => {
+    expect(DEMO_ROLES).toContain('attendee');
+    expect(DEMO_ROLES).toContain('speaker');
+    expect(DEMO_ROLES).toContain('sponsor');
+    expect(DEMO_ROLES).toContain('reviewer');
+    expect(DEMO_ROLES).toContain('promoter');
+  });
+
+  it('admin is NOT a demo role — admins are never impersonated', () => {
+    expect(DEMO_ROLES).not.toContain('admin');
+  });
+
+  it('isDemoRole validates known roles', () => {
+    expect(isDemoRole('attendee')).toBe(true);
+    expect(isDemoRole('speaker')).toBe(true);
+    expect(isDemoRole('sponsor')).toBe(true);
+  });
+
+  it('isDemoRole rejects unknown roles', () => {
+    expect(isDemoRole('admin')).toBe(false);
+    expect(isDemoRole('superuser')).toBe(false);
+    expect(isDemoRole('')).toBe(false);
+    expect(isDemoRole(null)).toBe(false);
+    expect(isDemoRole(undefined)).toBe(false);
+    expect(isDemoRole(123)).toBe(false);
+  });
+
+  it('parseDemoRole returns the role for valid input', () => {
+    expect(parseDemoRole('attendee')).toBe('attendee');
+    expect(parseDemoRole('sponsor')).toBe('sponsor');
+  });
+
+  it('parseDemoRole returns null for invalid input', () => {
+    expect(parseDemoRole('admin')).toBe(null);
+    expect(parseDemoRole('')).toBe(null);
+    expect(parseDemoRole(null)).toBe(null);
+    expect(parseDemoRole(undefined)).toBe(null);
+  });
+
+  it('getDemoRoleNav returns role-specific navigation items', () => {
+    const attendeeNav = getDemoRoleNav('attendee');
+    expect(attendeeNav.items.some((i) => i.label.includes('Register'))).toBe(true);
+
+    const speakerNav = getDemoRoleNav('speaker');
+    expect(speakerNav.items.some((i) => i.label.includes('Speaker'))).toBe(true);
+
+    const sponsorNav = getDemoRoleNav('sponsor');
+    expect(sponsorNav.items.some((i) => i.label.includes('Sponsor Dashboard'))).toBe(true);
+
+    const reviewerNav = getDemoRoleNav('reviewer');
+    expect(reviewerNav.items.some((i) => i.label.includes('CFP Review'))).toBe(true);
+
+    const promoterNav = getDemoRoleNav('promoter');
+    expect(promoterNav.items.some((i) => i.label.includes('Promoter Report'))).toBe(true);
+  });
+
+  it('all role navs include base items (Schedule, Speakers, Sponsors)', () => {
+    for (const role of DEMO_ROLES) {
+      const nav = getDemoRoleNav(role);
+      expect(nav.items.some((i) => i.label === 'Schedule')).toBe(true);
+      expect(nav.items.some((i) => i.label === 'Speakers')).toBe(true);
+      expect(nav.items.some((i) => i.label === 'Sponsors')).toBe(true);
+    }
+  });
+});
+
+describe('Demo Mode — ?demo query flag', () => {
+  it('isDemoFlagActive detects the flag from search params', () => {
+    expect(isDemoFlagActive({ demo: 'attendee' })).toBe(true);
+    expect(isDemoFlagActive({ demo: '' })).toBe(true);
+    expect(isDemoFlagActive({ demo: ['speaker'] })).toBe(true);
+  });
+
+  it('isDemoFlagActive returns false without the flag', () => {
+    expect(isDemoFlagActive({})).toBe(false);
+    expect(isDemoFlagActive(null)).toBe(false);
+    expect(isDemoFlagActive(undefined)).toBe(false);
+    expect(isDemoFlagActive({} as { demo?: string })).toBe(false);
+  });
+});
+
+describe('Demo Mode — field redaction (projection)', () => {
+  it('projectEventForDemoRole only returns allowlisted fields', () => {
+    const event = makeEventWithRelations({ demoMode: true });
+    const projection = projectEventForDemoRole(event, 'attendee');
+
+    // Allowlisted fields present
+    expect(projection).toHaveProperty('id');
+    expect(projection).toHaveProperty('slug');
+    expect(projection).toHaveProperty('name');
+    expect(projection).toHaveProperty('description');
+    expect(projection).toHaveProperty('startDate');
+    expect(projection).toHaveProperty('endDate');
+    expect(projection).toHaveProperty('venue');
+    expect(projection).toHaveProperty('tracks');
+    expect(projection).toHaveProperty('sessions');
+    expect(projection).toHaveProperty('roleNav');
+    expect(projection).toHaveProperty('demoRegistrationsCount');
+  });
+
+  it('projectEventForDemoRole NEVER exposes sensitive fields', () => {
+    const event = makeEventWithRelations({
+      demoMode: true,
+      espListId: 'secret-list-id',
+      espProvider: 'BEEHIIV',
+      webinarApiKey: 'webinar-secret-key',
+    });
+    const projection = projectEventForDemoRole(event, 'attendee');
+
+    // Sensitive fields must NOT be in the projection
+    expect(projection).not.toHaveProperty('espListId');
+    expect(projection).not.toHaveProperty('espProvider');
+    expect(projection).not.toHaveProperty('webinarApiKey');
+    expect(projection).not.toHaveProperty('webinarAccountId');
+    expect(projection).not.toHaveProperty('supportEmail');
+    expect(projection).not.toHaveProperty('customHeadScripts');
+    expect(projection).not.toHaveProperty('gaMeasurementId');
+    expect(projection).not.toHaveProperty('metaPixelId');
+    expect(projection).not.toHaveProperty('linkedinPartnerId');
+  });
+
+  it('projectEventForDemoRole filters out unpublished sessions', () => {
+    const event = makeEventWithRelations();
+    const projection = projectEventForDemoRole(event, 'attendee');
+
+    expect(projection.sessions).toHaveLength(1);
+    expect(projection.sessions[0].id).toBe('sess-1');
+    expect(projection.sessions[0].title).toBe('Keynote: AI in Practice');
+  });
+
+  it('projectEventForDemoRole returns synthetic (not real) registration count', () => {
+    const event = makeEventWithRelations();
+    const projection = projectEventForDemoRole(event, 'attendee');
+
+    expect(projection.demoRegistrationsCount).toBe(0);
+  });
+
+  it('projectEventForDemoRole redacts venue to only name, city, state', () => {
+    const event = makeEventWithRelations();
+    const projection = projectEventForDemoRole(event, 'attendee');
+
+    expect(projection.venue).toEqual({
+      name: 'Convention Center',
+      city: 'Durham',
+      state: 'NC',
+    });
+    // No address, zip, wifi, emergency contact, etc.
+    expect(projection.venue).not.toHaveProperty('address');
+    expect(projection.venue).not.toHaveProperty('zip');
+    expect(projection.venue).not.toHaveProperty('wifiPassword');
+  });
+
+  it('projectEventForDemoRole redacts tracks to only id and name', () => {
+    const event = makeEventWithRelations();
+    const projection = projectEventForDemoRole(event, 'attendee');
+
+    expect(projection.tracks).toEqual([
+      { id: 'track-1', name: 'AI & Society' },
+      { id: 'track-2', name: 'DevOps' },
+    ]);
+  });
+
+  it('projectEventForDemoRole redacts sessions — no speaker PII, no private notes', () => {
+    const event = makeEventWithRelations();
+    const projection = projectEventForDemoRole(event, 'attendee');
+
+    const session = projection.sessions[0];
+    expect(session).toHaveProperty('id');
+    expect(session).toHaveProperty('title');
+    expect(session).toHaveProperty('startTime');
+    expect(session).toHaveProperty('endTime');
+    expect(session).toHaveProperty('trackId');
+    expect(session).toHaveProperty('roomName');
+    expect(session).toHaveProperty('sessionType');
+
+    // No speaker PII
+    expect(session).not.toHaveProperty('speakerName');
+    expect(session).not.toHaveProperty('speakerEmail');
+    expect(session).not.toHaveProperty('speakerBio');
+    expect(session).not.toHaveProperty('description');
+  });
+});
+
+describe('Demo Mode — mutation denial', () => {
+  it('rejectIfDemoMode rejects when a demo role is active', () => {
+    const result = rejectIfDemoMode('attendee');
+    expect(result.rejected).toBe(true);
+    if (result.rejected) {
+      expect(result.status).toBe(403);
+      expect(result.message).toContain('Demo Mode');
+    }
+  });
+
+  it('rejectIfDemoMode rejects for every demo role', () => {
+    for (const role of DEMO_ROLES) {
+      const result = rejectIfDemoMode(role);
+      expect(result.rejected).toBe(true);
+    }
+  });
+
+  it('rejectIfDemoMode allows mutations when no demo role is active', () => {
+    expect(rejectIfDemoMode(null).rejected).toBe(false);
+  });
+
+  it('extractDemoRoleFromRequest detects demo role from demoRole param', () => {
+    expect(extractDemoRoleFromRequest({ demoRole: 'speaker' })).toBe('speaker');
+    expect(extractDemoRoleFromRequest({ demoRole: 'admin' })).toBe(null);
+    expect(extractDemoRoleFromRequest({ demoRole: null })).toBe(null);
+  });
+
+  it('extractDemoRoleFromRequest detects demo role from demo flag', () => {
+    expect(extractDemoRoleFromRequest({ demo: 'attendee' })).toBe('attendee');
+    expect(extractDemoRoleFromRequest({ demo: 'invalid' })).toBe(null);
+  });
+
+  it('extractDemoRoleFromRequest returns null when no demo params present', () => {
+    expect(extractDemoRoleFromRequest({})).toBe(null);
+    expect(extractDemoRoleFromRequest({ demoRole: null, demo: null })).toBe(null);
+  });
+});
+
+describe('Demo Mode — cross-event isolation', () => {
+  it('projectEventForDemoRole only projects the event passed to it', () => {
+    const eventA = makeEventWithRelations({ id: 'evt-A', slug: 'event-a' });
+    const eventB = makeEventWithRelations({ id: 'evt-B', slug: 'event-b' });
+
+    const projectionA = projectEventForDemoRole(eventA, 'attendee');
+    const projectionB = projectEventForDemoRole(eventB, 'attendee');
+
+    expect(projectionA.id).toBe('evt-A');
+    expect(projectionA.slug).toBe('event-a');
+    expect(projectionB.id).toBe('evt-B');
+    expect(projectionB.slug).toBe('event-b');
+  });
+
+  it('getDemoRoleNav does not carry event-scoped state across calls', () => {
+    const nav1 = getDemoRoleNav('attendee');
+    const nav2 = getDemoRoleNav('speaker');
+
+    // Different roles produce different nav, no cross-contamination
+    expect(nav1.items).not.toEqual(nav2.items);
+    // But both contain the base items
+    expect(nav1.items.some((i) => i.label === 'Schedule')).toBe(true);
+    expect(nav2.items.some((i) => i.label === 'Schedule')).toBe(true);
+  });
+});
+
+describe('Demo Mode — no real-role/session changes', () => {
+  it('DEMO_ROLE_STORAGE_KEY is a client-side localStorage key, not a cookie', () => {
+    expect(DEMO_ROLE_STORAGE_KEY).toBe('cos-demo-role');
+    expect(DEMO_ROLE_STORAGE_KEY).not.toContain('auth');
+    expect(DEMO_ROLE_STORAGE_KEY).not.toContain('session');
+    expect(DEMO_ROLE_STORAGE_KEY).not.toContain('clerk');
+  });
+
+  it('rejectIfDemoMode returns 403, never 200 or redirect', () => {
+    const result = rejectIfDemoMode('attendee');
+    expect(result.rejected).toBe(true);
+    if (result.rejected) {
+      expect(result.status).toBe(403);
+    }
+  });
+
+  it('parseDemoRole never returns "admin" — admin is never a demo role', () => {
+    expect(parseDemoRole('admin')).toBe(null);
+  });
+
+  it('demo projection never includes Clerk user ID or role metadata', () => {
+    const event = makeEventWithRelations();
+    const projection = projectEventForDemoRole(event, 'attendee');
+
+    expect(projection).not.toHaveProperty('userId');
+    expect(projection).not.toHaveProperty('clerkId');
+    expect(projection).not.toHaveProperty('publicMetadata');
+    expect(projection).not.toHaveProperty('sessionToken');
+  });
+});

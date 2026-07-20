@@ -60,6 +60,9 @@ export const PUBLIC_ROUTE_PATTERNS = [
   "/events/:eventSlug/register/transfer/(.*)",
   "/events/:eventSlug/confirmation",
   "/events/:eventSlug/sponsors(.*)",
+  // Demo Mode: /?demo and /events/:slug?demo=ROLE are query-param only,
+  // no separate route needed — the demo flag is handled in the page
+  // components, not middleware. Listed here for documentation.
   // Version-matched help index and one registry-bound guide segment.
   "/help",
   "/help/:guide",

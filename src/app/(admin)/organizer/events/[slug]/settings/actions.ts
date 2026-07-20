@@ -698,3 +698,17 @@ export async function deleteFaqItem(faqItemId: string) {
   revalidatePath(`/organizer/events/${faqItem.event.slug}/settings`);
   return faqItem;
 }
+
+export async function updateDemoMode(eventId: string, demoMode: boolean) {
+  await requireAdmin();
+
+  const updated = await prisma.event.update({
+    where: { id: eventId },
+    data: { demoMode },
+  });
+
+  revalidatePath(`/organizer/events/${updated.slug}/settings`);
+  revalidatePath(`/`);
+  revalidatePath(`/events/${updated.slug}`);
+  return updated;
+}

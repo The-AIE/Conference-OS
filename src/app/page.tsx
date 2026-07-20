@@ -40,6 +40,9 @@ import { pastSpeakers as portedPastSpeakers } from '@/lib/past-speakers-data';
 import { getCompanyLogoUrl } from '@/lib/company-logos';
 import { ATA_LOGO_URL } from '@/lib/brand';
 import { loadHomepageData } from '@/lib/homepage-data';
+import { isDemoFlagActive } from '@/lib/demo-mode';
+import { getDemoEnabledEvents } from '@/lib/demo-mode-server';
+import { DemoDiscovery } from '@/components/demo-discovery';
 
 // Literal, non-company placeholder strings that show up in real
 // speakerCompany data (e.g. a speaker who's a solo consultant, or a
@@ -122,7 +125,7 @@ const sessionTypePriority: Record<string, number> = {
   WORKSHOP: 4,
 };
 
-export default async function Home() {
+export default async function Home({ searchParams }: { searchParams?: { demo?: string | string[] } }) {
   const {
     events,
     nextEvent,
@@ -131,6 +134,12 @@ export default async function Home() {
     speakerCompanyRows,
     speakerSessions,
   } = await loadHomepageData();
+
+  // Demo Mode discovery: when ?demo is present, show only explicitly
+  // demo-enabled events in a discovery modal. The flag is UI-only — it
+  // never grants auth or access.
+  const demoActive = isDemoFlagActive(searchParams ?? null);
+  const demoEvents = demoActive ? await getDemoEnabledEvents() : [];
 
   // Company marquee: real sponsor + speaker-company names, minus literal
   // non-company placeholder strings, rendered with a real logo where we
@@ -178,6 +187,19 @@ export default async function Home() {
 
   return (
     <div className="ata-theme min-h-screen bg-space-900">
+      {/* Demo Mode discovery modal — shown only when ?demo is present */}
+      {demoActive && (
+        <DemoDiscovery
+          events={demoEvents.map((e: { id: string; slug: string; name: string; description: string | null; startDate: Date; endDate: Date }) => ({
+            id: e.id,
+            slug: e.slug,
+            name: e.name,
+            description: e.description,
+            startDate: e.startDate.toISOString(),
+            endDate: e.endDate.toISOString(),
+          }))}
+        />
+      )}
       {/* Hero — real allthingsai.org copy: headline, "Produced by" badge,
           newsletter form as the primary CTA, real social-proof line. */}
       <header id="subscribe" className="relative flex min-h-screen items-center justify-center overflow-hidden" style={{ backgroundColor: '#0B1426' }}>

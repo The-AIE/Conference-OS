@@ -19,6 +19,7 @@ import SlackIntegrationSection from './sections/slack-integration';
 import AiAgentSection from './sections/ai-agent';
 import KnowledgeBaseSection from './sections/knowledge-base';
 import DangerZoneSection from './sections/danger-zone';
+import DemoModeSection from './sections/demo-mode';
 import type { SlackSettingsDto } from '@/lib/integrations/slack';
 
 type EventWithRelations = Event & {
@@ -36,7 +37,7 @@ interface SettingsPageClientProps {
   initialTab?: string;
 }
 
-type SectionTab = 'event-details' | 'branding' | 'tracking' | 'venue-rooms' | 'tickets' | 'cfp' | 'policies' | 'esp' | 'slack' | 'agent' | 'knowledge' | 'danger-zone';
+type SectionTab = 'event-details' | 'branding' | 'tracking' | 'venue-rooms' | 'tickets' | 'cfp' | 'policies' | 'esp' | 'slack' | 'agent' | 'knowledge' | 'demo-mode' | 'danger-zone';
 
 const SECTIONS: { id: SectionTab; label: string }[] = [
   { id: 'event-details', label: 'Event Details' },
@@ -50,6 +51,7 @@ const SECTIONS: { id: SectionTab; label: string }[] = [
   { id: 'slack', label: 'Slack' },
   { id: 'agent', label: 'AI Agent' },
   { id: 'knowledge', label: 'Knowledge Base' },
+  { id: 'demo-mode', label: 'Demo Mode' },
   { id: 'danger-zone', label: 'Danger Zone' },
 ];
 
@@ -126,6 +128,9 @@ export default function SettingsPageClient({ event, venues, slackSettings, initi
           )}
           {activeTab === 'knowledge' && (
             <KnowledgeBaseSection eventId={event.id} faqItems={event.faqItems} />
+          )}
+          {activeTab === 'demo-mode' && (
+            <DemoModeSection event={event} />
           )}
           {activeTab === 'danger-zone' && (
             <DangerZoneSection event={event} />
