@@ -226,6 +226,20 @@ test("attaches immutable workflow provenance only from this repository", () => {
           head_sha: HEAD_SHA,
         },
       ],
+    ]),
+    new Map([
+      [
+        "456",
+        {
+          id: 456,
+          run_id: 123,
+          name: "quality",
+          status: "completed",
+          conclusion: "failure",
+          started_at: "2026-07-19T15:00:00Z",
+          completed_at: "2026-07-19T15:01:00Z",
+        },
+      ],
     ])
   );
 
@@ -234,7 +248,62 @@ test("attaches immutable workflow provenance only from this repository", () => {
     ".github/workflows/ci.yml"
   );
   assert.equal(enriched[0].statusCheckRollup[0].workflowHeadSha, HEAD_SHA);
+  assert.equal(enriched[0].statusCheckRollup[0].workflowJobId, "456");
+  assert.equal(enriched[0].statusCheckRollup[0].conclusion, "FAILURE");
   assert.equal(enriched[0].statusCheckRollup[1].workflowPath, undefined);
+});
+
+test("uses the Actions job result instead of a forged check alias", () => {
+  const pullRequests = [
+    pullRequest({
+      statusCheckRollup: [
+        {
+          name: "quality",
+          status: "COMPLETED",
+          conclusion: "SUCCESS",
+          startedAt: "2026-07-19T16:00:00Z",
+          detailsUrl:
+            "https://github.com/mrhinkle/conference-os/actions/runs/123/job/456",
+        },
+      ],
+    }),
+  ];
+  const enriched = attachWorkflowProvenance(
+    pullRequests,
+    "mrhinkle/conference-os",
+    new Map([
+      [
+        "123",
+        {
+          path: ".github/workflows/ci.yml",
+          event: "pull_request",
+          head_sha: HEAD_SHA,
+        },
+      ],
+    ]),
+    new Map([
+      [
+        "456",
+        {
+          id: 456,
+          run_id: 123,
+          name: "quality",
+          status: "completed",
+          conclusion: "failure",
+          started_at: "2026-07-19T14:00:00Z",
+          completed_at: "2026-07-19T14:01:00Z",
+        },
+      ],
+    ])
+  );
+
+  const result = evaluateRequiredChecks(
+    [...successfulChecks().filter((check) => check.name !== "quality"), ...enriched[0].statusCheckRollup],
+    HEAD_SHA
+  );
+
+  assert.equal(result.success, false);
+  assert.deepEqual(result.failed.map(({ key }) => key), ["quality"]);
 });
 
 test("keeps missing issue mapping and failed checks out of the ready queue", () => {

@@ -125,7 +125,7 @@ function checkTimestamp(check) {
   return 0;
 }
 
-function actionsRunId(detailsUrl, repo) {
+function actionsJobReference(detailsUrl, repo) {
   if (typeof detailsUrl !== "string" || detailsUrl.length === 0) return null;
   try {
     const url = new URL(detailsUrl);
@@ -133,23 +133,56 @@ function actionsRunId(detailsUrl, repo) {
     if (url.hostname !== "github.com" || !url.pathname.startsWith(prefix)) {
       return null;
     }
-    const runId = url.pathname.slice(prefix.length).split("/")[0];
-    return /^\d+$/.test(runId) ? runId : null;
+    const [runId, jobSegment, jobId] = url.pathname
+      .slice(prefix.length)
+      .split("/");
+    if (
+      !/^\d+$/.test(runId) ||
+      jobSegment !== "job" ||
+      !/^\d+$/.test(jobId)
+    ) {
+      return null;
+    }
+    return { runId, jobId };
   } catch {
     return null;
   }
 }
 
-export function attachWorkflowProvenance(pullRequests, repo, workflowRuns) {
+export function attachWorkflowProvenance(
+  pullRequests,
+  repo,
+  workflowRuns,
+  workflowJobs
+) {
   return pullRequests.map((pr) => ({
     ...pr,
     statusCheckRollup: (pr.statusCheckRollup ?? []).map((check) => {
-      const runId = actionsRunId(check.detailsUrl, repo);
-      const run = runId ? workflowRuns.get(runId) : null;
-      if (!run) return check;
+      const reference = actionsJobReference(check.detailsUrl, repo);
+      const run = reference ? workflowRuns.get(reference.runId) : null;
+      const job = reference ? workflowJobs.get(reference.jobId) : null;
+      if (
+        !reference ||
+        !run ||
+        !job ||
+        String(job.id) !== reference.jobId ||
+        String(job.run_id) !== reference.runId
+      ) {
+        return check;
+      }
       return {
         ...check,
-        workflowRunId: runId,
+        name: job.name,
+        status:
+          typeof job.status === "string" ? job.status.toUpperCase() : "UNKNOWN",
+        conclusion:
+          typeof job.conclusion === "string"
+            ? job.conclusion.toUpperCase()
+            : "",
+        startedAt: job.started_at ?? "",
+        completedAt: job.completed_at ?? "",
+        workflowRunId: reference.runId,
+        workflowJobId: reference.jobId,
         workflowPath: run.path,
         workflowEvent: run.event,
         workflowHeadSha: run.head_sha,
@@ -508,14 +541,19 @@ async function collectReport(repo, staleDays) {
   ]);
 
   const generatedAt = new Date();
-  const runIds = new Set(
+  const jobReferences = new Map(
     rawPullRequests.flatMap((pr) =>
       (pr.statusCheckRollup ?? [])
-        .map((check) => actionsRunId(check.detailsUrl, repo))
+        .map((check) => actionsJobReference(check.detailsUrl, repo))
         .filter(Boolean)
+        .map((reference) => [reference.jobId, reference])
     )
   );
-  const workflowRunEntries = await Promise.all(
+  const runIds = new Set(
+    [...jobReferences.values()].map(({ runId }) => runId)
+  );
+  const [workflowRunEntries, workflowJobPages] = await Promise.all([
+    Promise.all(
     [...runIds].map(async (runId) => {
       try {
         return [
@@ -526,14 +564,32 @@ async function collectReport(repo, staleDays) {
         return [runId, null];
       }
     })
-  );
+    ),
+    Promise.all(
+      [...runIds].map(async (runId) => {
+        try {
+          const response = await ghJson([
+            "api",
+            `repos/${repo}/actions/runs/${runId}/jobs?filter=all&per_page=100`,
+          ]);
+          return response.jobs ?? [];
+        } catch {
+          return [];
+        }
+      })
+    ),
+  ]);
   const workflowRuns = new Map(
     workflowRunEntries.filter(([, run]) => run !== null)
+  );
+  const workflowJobs = new Map(
+    workflowJobPages.flat().map((job) => [String(job.id), job])
   );
   const pullRequestsWithProvenance = attachWorkflowProvenance(
     rawPullRequests,
     repo,
-    workflowRuns
+    workflowRuns,
+    workflowJobs
   );
   const pullRequests = pullRequestsWithProvenance.map((pr) =>
     classifyPullRequest(pr, generatedAt, staleDays)
