@@ -62,6 +62,10 @@ describe('fail-closed authentication (BACKLOG B-1)', () => {
     expect(publicRes.status).toBe(200);
     expect(publicRes.headers.get('location')).toBeNull();
 
+    const demoShortcutRes = await middleware(new NextRequest(new URL('http://localhost/?demo')));
+    expect(demoShortcutRes.status).toBe(307);
+    expect(demoShortcutRes.headers.get('location')).toBe('http://localhost/?demo=1');
+
     const sessionDetailRes = await middleware(
       new NextRequest(new URL('http://localhost/events/test-event/schedule/session-123'))
     );

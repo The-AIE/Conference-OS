@@ -38,6 +38,12 @@ test('org home renders with hero and no severe a11y violations', async ({ page }
   await expectNoCriticalA11yViolations(page);
 });
 
+test('org home renders Demo Mode discovery when ?demo is present', async ({ page }) => {
+  await page.goto('/?demo');
+  await expect(page.getByRole('heading', { name: 'Demo Mode' })).toBeVisible();
+  await expect(page.getByText(/read-only persona simulation/i)).toBeVisible();
+});
+
 test('organizer console fails closed for anonymous visitors', async ({ page, request }) => {
   const firstHop = await request.get('/organizer', { maxRedirects: 0 });
   expect(firstHop.status()).toBe(307);

@@ -27,7 +27,7 @@ interface DemoDiscoveryProps {
 export function DemoDiscovery({ events }: DemoDiscoveryProps) {
   const [dismissed, setDismissed] = useState(false);
 
-  if (dismissed || events.length === 0) {
+  if (dismissed) {
     return null;
   }
 
@@ -54,7 +54,12 @@ export function DemoDiscovery({ events }: DemoDiscoveryProps) {
         </p>
 
         <div className="space-y-3">
-          {events.map((event) => (
+          {events.length === 0 ? (
+            <p className="rounded-lg border border-gray-700 bg-gray-800/50 p-4 text-sm text-gray-300">
+              No events are currently available in Demo Mode. An event owner or
+              admin can enable one from its event settings.
+            </p>
+          ) : events.map((event) => (
             <Link
               key={event.id}
               href={`/events/${event.slug}?demo=attendee`}

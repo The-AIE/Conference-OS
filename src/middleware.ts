@@ -171,6 +171,19 @@ function captureMarketingAttribution(req: NextRequest, response: NextResponse) {
 }
 
 export default async function middleware(req: NextRequest) {
+  // Next.js 16 drops a valueless query key from the Page `searchParams`
+  // object. Preserve the documented `/?demo` shorthand by normalizing it
+  // to an explicit UI-only value before the request reaches the homepage.
+  if (
+    req.nextUrl.pathname === "/" &&
+    req.nextUrl.searchParams.has("demo") &&
+    req.nextUrl.searchParams.get("demo") === ""
+  ) {
+    const normalizedUrl = req.nextUrl.clone();
+    normalizedUrl.searchParams.set("demo", "1");
+    return NextResponse.redirect(normalizedUrl);
+  }
+
   if (clerkMw) {
     return captureMarketingAttribution(req, (await clerkMw(req)) as NextResponse);
   }

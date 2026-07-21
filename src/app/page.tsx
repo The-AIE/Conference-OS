@@ -125,7 +125,11 @@ const sessionTypePriority: Record<string, number> = {
   WORKSHOP: 4,
 };
 
-export default async function Home({ searchParams }: { searchParams?: { demo?: string | string[] } }) {
+export default async function Home({
+  searchParams,
+}: {
+  searchParams?: Promise<{ demo?: string | string[] }>;
+}) {
   const {
     events,
     nextEvent,
@@ -138,7 +142,8 @@ export default async function Home({ searchParams }: { searchParams?: { demo?: s
   // Demo Mode discovery: when ?demo is present, show only explicitly
   // demo-enabled events in a discovery modal. The flag is UI-only — it
   // never grants auth or access.
-  const demoActive = isDemoFlagActive(searchParams ?? null);
+  const resolvedSearchParams = await searchParams;
+  const demoActive = isDemoFlagActive(resolvedSearchParams ?? null);
   const demoEvents = demoActive ? await getDemoEnabledEvents() : [];
 
   // Company marquee: real sponsor + speaker-company names, minus literal
