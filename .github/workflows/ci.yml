@@ -30,8 +30,8 @@ jobs:
         run: npx vitest run --reporter=verbose
       - name: Repository script tests
         run: node --test scripts/*.test.mjs
-      - name: Dependency audit (fail on high)
-        run: npm audit --audit-level=high
+      - name: Dependency audit (fail on high, documented allowlist)
+        run: node scripts/audit-check.mjs
 
   build-e2e:
     runs-on: ubuntu-latest
