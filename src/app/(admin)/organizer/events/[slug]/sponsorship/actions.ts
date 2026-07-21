@@ -26,6 +26,7 @@ function refresh(slug: string) {
   revalidatePath(`/organizer/events/${slug}/sponsorship`);
   revalidatePath(`/events/${slug}/sponsors`);
   revalidatePath(`/events/${slug}/sponsors/prospectus`);
+  revalidatePath(`/events/${slug}/sponsors/prospectus/pdf`);
 }
 
 // ─── Levels ───────────────────────────────────────────────
@@ -310,6 +311,41 @@ export async function setBenefitStatusAction(
     await requireAdmin();
     const user = await getCurrentUser();
     await sponsorship.setBenefitStatus({ eventSponsorId, benefitId, completed, byUserId: user?.id });
+    refresh(slug);
+    return { success: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+// ─── Inventory / revenue tracker ──────────────────────────
+
+export async function setInventoryCommitmentAction(
+  slug: string,
+  eventId: string,
+  itemKind: 'TIER' | 'ADDON',
+  itemId: string,
+  committed: number
+): Promise<ActionResult> {
+  try {
+    await requireAdmin();
+    const user = await getCurrentUser();
+    await sponsorship.setInventoryCommitment(eventId, itemKind, itemId, committed, user?.id);
+    refresh(slug);
+    return { success: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function setProspectusAvailabilityAction(
+  slug: string,
+  eventId: string,
+  visible: boolean
+): Promise<ActionResult> {
+  try {
+    await requireAdmin();
+    await sponsorship.setProspectusAvailabilityVisible(eventId, visible);
     refresh(slug);
     return { success: true };
   } catch (error) {

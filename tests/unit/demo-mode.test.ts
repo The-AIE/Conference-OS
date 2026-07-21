@@ -102,6 +102,7 @@ function makeEvent(overrides: Partial<Event> = {}): Event {
     webinarApiKey: null,
     earlyAccessEmails: [],
     demoMode: false,
+    showProspectusAvailability: false,
     createdAt: new Date(),
     updatedAt: new Date(),
     ...overrides,

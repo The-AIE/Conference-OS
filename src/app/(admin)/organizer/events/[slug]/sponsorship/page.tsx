@@ -7,6 +7,7 @@ export const dynamic = 'force-dynamic';
 
 import { requireAdmin } from '@/lib/auth';
 import { prisma } from '@/lib/db';
+import { getSponsorshipInventory } from '@/lib/services/sponsorship';
 import { notFound } from 'next/navigation';
 import SponsorshipManager from './sponsorship-manager';
 
@@ -59,6 +60,8 @@ export default async function SponsorshipPage({ params }: SponsorshipPageProps) 
     notFound();
   }
 
+  const inventory = await getSponsorshipInventory(event.id);
+
   return (
     <SponsorshipManager
       eventId={event.id}
@@ -67,6 +70,9 @@ export default async function SponsorshipPage({ params }: SponsorshipPageProps) 
       addOns={event.sponsorAddOns}
       booths={event.boothSpaces}
       eventSponsors={event.sponsors}
+      inventoryItems={inventory.items}
+      inventoryKpis={inventory.kpis}
+      showProspectusAvailability={event.showProspectusAvailability === true}
     />
   );
 }

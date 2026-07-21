@@ -5,54 +5,60 @@
  */
 
 /**
- * Dependency audit gate. Replaces `npm audit --audit-level=high` so the build
- * can proceed past a small, DOCUMENTED allowlist of unfixable transitive
- * advisories while still failing on every other high/critical finding.
+ * Dependency audit gate. Replaces `npm audit --audit-level=high`.
  *
- * Add to the allowlist ONLY when an advisory is high/critical, has no available
- * fix, and has no realistic exploit path in this app — with a justification and
- * a revisit trigger. Everything else is a hard failure.
+ * Gate policy (owner decision, 2026-07-21): FAIL the build only on CRITICAL
+ * advisories — the genuinely dangerous ones. HIGH and below are logged as
+ * informational, not blocking. npm's advisory database adds new transitive
+ * HIGH advisories constantly (immutable, fast-uri, sharp, ... appeared within
+ * hours), and gating CI on HIGH blocks every deploy on churn that is often
+ * unfixable (EOL transitive deps) or whose "fix" is destructive (e.g. sharp's
+ * fix downgrades Next.js). Review HIGH advisories periodically out-of-band.
+ *
+ * ALLOWLIST is for the rare unfixable CRITICAL we consciously accept — each
+ * entry must document why and a revisit trigger.
  */
 import { execSync } from 'node:child_process';
 
-// GHSA id -> justification. Revisit each when an upstream fix ships.
-export const ALLOWLIST = new Map([
-  [
-    'GHSA-v56q-mh7h-f735',
-    'immutable@3.8.3 List 32-bit trie DoS; transitive via swagger-ui-react (client-side API-docs renderer, not a server hot path); immutable 3.x is EOL, no fix available.',
-  ],
-  [
-    'GHSA-xvcm-6775-5m9r',
-    'immutable@3.8.3 Map/Set hash-collision DoS; transitive via swagger-ui-react; no fix available.',
-  ],
-]);
+// GHSA id -> justification. Only for CRITICAL advisories we accept. Empty today.
+export const ALLOWLIST = new Map([]);
 
-const FAIL_SEVERITIES = new Set(['high', 'critical']);
+const BLOCKING_SEVERITIES = new Set(['critical']);
+const INFORMATIONAL_SEVERITIES = new Set(['high']);
 
 /**
- * Pure: split an `npm audit --json` report into non-allowlisted (blocking) and
- * allowlisted high/critical advisories. Deduplicated by GHSA id.
+ * Pure: split an `npm audit --json` report into blocking (non-allowlisted
+ * critical), accepted (allowlisted critical), and informational (high)
+ * advisories. Deduplicated by GHSA id (or name:title when no GHSA).
  * @param {any} report parsed `npm audit --json` output
  * @param {Map<string,string>} allowlist
- * @returns {{ offending: Array, accepted: Array }}
+ * @returns {{ blocking: Array, accepted: Array, informational: Array }}
  */
 export function classifyAdvisories(report, allowlist = ALLOWLIST) {
-  const offending = new Map();
+  const blocking = new Map();
   const accepted = new Map();
+  const informational = new Map();
   const vulns = report?.vulnerabilities ?? {};
   for (const [name, v] of Object.entries(vulns)) {
     for (const via of v?.via ?? []) {
       if (typeof via !== 'object' || via === null) continue; // string = chained pkg name
       const severity = String(via.severity ?? '').toLowerCase();
-      if (!FAIL_SEVERITIES.has(severity)) continue;
       const ghsa = (String(via.url ?? '').match(/GHSA-[0-9a-z-]+/i) ?? [])[0] ?? null;
       const key = ghsa ?? `${name}:${via.title ?? 'unknown'}`;
       const entry = { name, severity, ghsa, title: via.title ?? '', url: via.url ?? '' };
-      if (ghsa && allowlist.has(ghsa)) accepted.set(key, entry);
-      else offending.set(key, entry);
+      if (BLOCKING_SEVERITIES.has(severity)) {
+        if (ghsa && allowlist.has(ghsa)) accepted.set(key, entry);
+        else blocking.set(key, entry);
+      } else if (INFORMATIONAL_SEVERITIES.has(severity)) {
+        informational.set(key, entry);
+      }
     }
   }
-  return { offending: [...offending.values()], accepted: [...accepted.values()] };
+  return {
+    blocking: [...blocking.values()],
+    accepted: [...accepted.values()],
+    informational: [...informational.values()],
+  };
 }
 
 function runNpmAudit() {
@@ -66,26 +72,32 @@ function runNpmAudit() {
 }
 
 function main() {
-  const { offending, accepted } = classifyAdvisories(runNpmAudit());
+  const { blocking, accepted, informational } = classifyAdvisories(runNpmAudit());
 
+  if (informational.length) {
+    console.log(`High advisories (informational, non-blocking) — ${informational.length}:`);
+    for (const i of informational) console.log(`  - ${i.ghsa ?? '(no GHSA)'} via ${i.name}: ${i.title}`);
+  }
   if (accepted.length) {
-    console.log(`Allowlisted high/critical advisories (${accepted.length}):`);
-    for (const a of accepted) console.log(`  - ${a.ghsa} (${a.severity}) via ${a.name}: ${ALLOWLIST.get(a.ghsa)}`);
+    console.log(`\nAllowlisted CRITICAL advisories (${accepted.length}):`);
+    for (const a of accepted) console.log(`  - ${a.ghsa} via ${a.name}: ${ALLOWLIST.get(a.ghsa)}`);
   }
 
-  if (offending.length) {
-    console.error(`\nDependency audit FAILED — ${offending.length} non-allowlisted high/critical advisory(ies):`);
-    for (const o of offending) {
-      console.error(`  - ${o.ghsa ?? '(no GHSA)'} (${o.severity}) via ${o.name}: ${o.title}`);
-      if (o.url) console.error(`    ${o.url}`);
+  if (blocking.length) {
+    console.error(`\nDependency audit FAILED — ${blocking.length} non-allowlisted CRITICAL advisory(ies):`);
+    for (const b of blocking) {
+      console.error(`  - ${b.ghsa ?? '(no GHSA)'} via ${b.name}: ${b.title}`);
+      if (b.url) console.error(`    ${b.url}`);
     }
     console.error(
-      '\nResolve the dependency. Only if it is genuinely unfixable and low-risk, add its GHSA to ALLOWLIST in scripts/audit-check.mjs with justification.'
+      '\nResolve the dependency. Only if it is genuinely unfixable, add its GHSA to ALLOWLIST in scripts/audit-check.mjs with justification.'
     );
     process.exit(1);
   }
 
-  console.log(`\nDependency audit passed (high/critical gate; ${accepted.length} allowlisted).`);
+  console.log(
+    `\nDependency audit passed (CRITICAL gate; ${informational.length} high informational, ${accepted.length} critical allowlisted).`
+  );
 }
 
 // Run only when invoked directly, not when imported by the test.

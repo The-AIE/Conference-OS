@@ -135,6 +135,10 @@ model Event {
   // (scripts/schema-diff-guard.mjs rejects NOT NULL columns on existing
   // tables). `demoMode = true` is the only "on" state; null/false = off.
   demoMode             Boolean?             @default(false)
+  // Public prospectus availability labels (issue #241). Default OFF so
+  // "X of Y available" / Sold out is hidden until an organizer enables it.
+  // Nullable + default to satisfy the additive-only schema guard.
+  showProspectusAvailability Boolean?       @default(false)
   createdAt           DateTime             @default(now())
   updatedAt           DateTime             @updatedAt
 
@@ -163,6 +167,7 @@ model Event {
   broadcasts          Broadcast[]
   slackIntegration    SlackIntegration?
   slackDeliveries     SlackDelivery[]
+  inventoryCommitments SponsorInventoryCommitment[]
 }
 
 enum EventStatus {
@@ -885,6 +890,28 @@ model SponsorAddOn {
   displayOrder Int                 @default(0)
   isActive     Boolean             @default(true)
   purchases    EventSponsorAddOn[]
+}
+
+enum SponsorInventoryItemKind {
+  TIER
+  ADDON
+}
+
+/// Organizer forecast/pipeline: how many of each sellable item (tier or
+/// add-on) the organizer has committed. Distinct from actual EventSponsor
+/// signups; drives the inventory/revenue tracker.
+model SponsorInventoryCommitment {
+  id        String                   @id @default(cuid())
+  eventId   String
+  event     Event                    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  itemKind  SponsorInventoryItemKind
+  itemId    String // SponsorTier.id when TIER, SponsorAddOn.id when ADDON
+  committed Int                      @default(0)
+  updatedAt DateTime                 @updatedAt
+  updatedBy String? // clerk user id
+
+  @@unique([eventId, itemKind, itemId])
+  @@index([eventId])
 }
 
 model EventSponsorAddOn {

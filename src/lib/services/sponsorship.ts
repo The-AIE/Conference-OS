@@ -117,6 +117,223 @@ export const sponsorSignupSchema = z.object({
   tierId: z.string().min(1),
 });
 
+export const inventoryCommitmentInputSchema = z.object({
+  itemKind: z.enum(["TIER", "ADDON"]),
+  itemId: z.string().min(1),
+  committed: z.number().int().min(0),
+});
+
+// ─── Inventory / revenue tracker (pure math + DB) ─────────
+
+export type InventoryItemKind = "TIER" | "ADDON";
+
+/** Raw sellable row before revenue fields are derived. */
+export type InventoryItemSource = {
+  itemKind: InventoryItemKind;
+  itemId: string;
+  name: string;
+  /** Price in cents. 0 = comped (Community Partner); contributes $0 revenue. */
+  price: number;
+  /** null = open/uncapped inventory. */
+  capacity: number | null;
+  committed: number;
+};
+
+export type InventoryItem = InventoryItemSource & {
+  remaining: number | null;
+  committedRevenue: number;
+  potentialRevenue: number | null;
+  pctSold: number | null;
+};
+
+export type InventoryKpis = {
+  totalCommittedRevenue: number;
+  totalPotentialRevenue: number;
+  remainingOpportunity: number;
+  /** null when there is no potential revenue base (all open/comped). */
+  soldThroughPct: number | null;
+};
+
+/**
+ * Pure: derive remaining, revenue, and % sold for one inventory line.
+ * Comped (price === 0) items always have $0 revenue; open capacity keeps
+ * remaining/potential/pctSold as null.
+ */
+export function computeInventoryItem(source: InventoryItemSource): InventoryItem {
+  const committed = Math.max(0, Math.floor(source.committed));
+  const price = Math.max(0, Math.floor(source.price));
+  const capacity = source.capacity == null ? null : Math.max(0, Math.floor(source.capacity));
+  const remaining = capacity == null ? null : Math.max(0, capacity - committed);
+  const committedRevenue = price * committed;
+  // Spec: potentialRevenue is null when capacity is open; otherwise price×capacity
+  // (comped price 0 → $0 potential, still included on the row).
+  const potentialRevenue = capacity == null ? null : price * capacity;
+  const pctSold = capacity == null || capacity === 0 ? null : committed / capacity;
+  return {
+    itemKind: source.itemKind,
+    itemId: source.itemId,
+    name: source.name,
+    price,
+    capacity,
+    committed,
+    remaining,
+    committedRevenue,
+    potentialRevenue,
+    pctSold,
+  };
+}
+
+/**
+ * Pure KPI rollup. Comped (price === 0) contribute $0 and are excluded from
+ * sold-through revenue math. Open/uncapped items (capacity null) contribute
+ * committed $ when price > 0 but do not add to potential.
+ */
+export function computeInventoryKpis(items: InventoryItem[]): InventoryKpis {
+  let totalCommittedRevenue = 0;
+  let totalPotentialRevenue = 0;
+  let cappedCommittedRevenue = 0;
+
+  for (const item of items) {
+    // Comped: price 0 → committedRevenue is already 0; skip sold-through base.
+    if (item.price === 0) continue;
+    totalCommittedRevenue += item.committedRevenue;
+    if (item.capacity != null && item.potentialRevenue != null) {
+      totalPotentialRevenue += item.potentialRevenue;
+      cappedCommittedRevenue += item.committedRevenue;
+    }
+  }
+
+  const remainingOpportunity = Math.max(0, totalPotentialRevenue - cappedCommittedRevenue);
+  const soldThroughPct =
+    totalPotentialRevenue > 0 ? cappedCommittedRevenue / totalPotentialRevenue : null;
+
+  return {
+    totalCommittedRevenue,
+    totalPotentialRevenue,
+    remainingOpportunity,
+    soldThroughPct,
+  };
+}
+
+/** Pure: build inventory rows + KPIs from sources (no DB). */
+export function buildInventorySnapshot(sources: InventoryItemSource[]): {
+  items: InventoryItem[];
+  kpis: InventoryKpis;
+} {
+  const items = sources.map(computeInventoryItem);
+  return { items, kpis: computeInventoryKpis(items) };
+}
+
+/**
+ * Load LEVEL tiers + active add-ons with organizer commitments and live KPIs.
+ * ORGANIZING tiers are excluded. Comped (price 0) appear with $0 revenue.
+ */
+export async function getSponsorshipInventory(eventId: string) {
+  const [tiers, addOns, commitments] = await Promise.all([
+    prisma.sponsorTier.findMany({
+      where: { eventId, kind: "LEVEL" },
+      orderBy: { displayOrder: "asc" },
+      select: { id: true, name: true, price: true, maxSponsors: true },
+    }),
+    prisma.sponsorAddOn.findMany({
+      where: { eventId, isActive: true },
+      orderBy: { displayOrder: "asc" },
+      select: { id: true, name: true, price: true, inventory: true },
+    }),
+    prisma.sponsorInventoryCommitment.findMany({
+      where: { eventId },
+      select: { itemKind: true, itemId: true, committed: true },
+    }),
+  ]);
+
+  const committedByKey = new Map(
+    commitments.map((c) => [`${c.itemKind}:${c.itemId}`, c.committed] as const)
+  );
+
+  const sources: InventoryItemSource[] = [
+    ...tiers.map((t) => ({
+      itemKind: "TIER" as const,
+      itemId: t.id,
+      name: t.name,
+      price: t.price,
+      capacity: t.maxSponsors,
+      committed: committedByKey.get(`TIER:${t.id}`) ?? 0,
+    })),
+    ...addOns.map((a) => ({
+      itemKind: "ADDON" as const,
+      itemId: a.id,
+      name: a.name,
+      price: a.price,
+      capacity: a.inventory,
+      committed: committedByKey.get(`ADDON:${a.id}`) ?? 0,
+    })),
+  ];
+
+  return buildInventorySnapshot(sources);
+}
+
+/**
+ * Upsert committed count for one tier or add-on. Returns the recomputed item.
+ */
+export async function setInventoryCommitment(
+  eventId: string,
+  itemKind: InventoryItemKind,
+  itemId: string,
+  committed: number,
+  userId?: string | null
+): Promise<InventoryItem> {
+  const data = inventoryCommitmentInputSchema.parse({ itemKind, itemId, committed });
+
+  if (data.itemKind === "TIER") {
+    const tier = await prisma.sponsorTier.findFirst({
+      where: { id: data.itemId, eventId, kind: "LEVEL" },
+    });
+    if (!tier) throw new Error("Sponsorship level not found for this event.");
+  } else {
+    const addOn = await prisma.sponsorAddOn.findFirst({
+      where: { id: data.itemId, eventId },
+    });
+    if (!addOn) throw new Error("Add-on not found for this event.");
+  }
+
+  await prisma.sponsorInventoryCommitment.upsert({
+    where: {
+      eventId_itemKind_itemId: {
+        eventId,
+        itemKind: data.itemKind,
+        itemId: data.itemId,
+      },
+    },
+    create: {
+      eventId,
+      itemKind: data.itemKind,
+      itemId: data.itemId,
+      committed: data.committed,
+      updatedBy: userId ?? null,
+    },
+    update: {
+      committed: data.committed,
+      updatedBy: userId ?? null,
+    },
+  });
+
+  const snapshot = await getSponsorshipInventory(eventId);
+  const item = snapshot.items.find(
+    (i) => i.itemKind === data.itemKind && i.itemId === data.itemId
+  );
+  if (!item) throw new Error("Inventory item missing after commit.");
+  return item;
+}
+
+/** Flip the public prospectus availability labels (default OFF). */
+export async function setProspectusAvailabilityVisible(eventId: string, visible: boolean) {
+  return prisma.event.update({
+    where: { id: eventId },
+    data: { showProspectusAvailability: visible },
+    select: { id: true, showProspectusAvailability: true },
+  });
+}
+
 // ─── Sponsorship levels (tiers) ───────────────────────────
 
 export async function createTier(eventId: string, input: z.infer<typeof tierInputSchema>) {

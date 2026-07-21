@@ -5,9 +5,10 @@
  */
 import { prisma } from "@/lib/db";
 import { boothAvailability } from "@/lib/services/sponsorship";
+import { buildBenefitMatrix } from "@/lib/prospectus-pdf";
 import { notFound } from "next/navigation";
 import Link from "next/link";
-import { Check, Mail, Store } from "lucide-react";
+import { Check, Download, Mail, Store } from "lucide-react";
 
 export async function generateMetadata({
   params,
@@ -28,6 +29,20 @@ export async function generateMetadata({
 
 const dollars = (cents: number) =>
   (cents / 100).toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
+
+function availabilityLabel(opts: {
+  max: number | null | undefined;
+  sold: number;
+  openLabel?: string;
+}) {
+  const { max, sold, openLabel = "Availability open" } = opts;
+  if (max == null) return { text: openLabel, soldOut: false, onlyN: null as number | null };
+  const remaining = max - sold;
+  if (remaining <= 0) return { text: "Sold out", soldOut: true, onlyN: null };
+  if (remaining === 1) return { text: "Only 1 left", soldOut: false, onlyN: 1 };
+  if (remaining <= 2) return { text: `Only ${remaining} left`, soldOut: false, onlyN: remaining };
+  return { text: `${remaining} of ${max} available`, soldOut: false, onlyN: remaining };
+}
 
 export default async function ProspectusPage({
   params,
@@ -60,6 +75,8 @@ export default async function ProspectusPage({
   const organizing = event.sponsorTiers.filter((t) => t.kind === "ORGANIZING");
   const booths = await boothAvailability(event.id);
   const contactEmail = event.supportEmail;
+  const showAvailability = event.showProspectusAvailability === true;
+  const { benefitNames, matrix } = buildBenefitMatrix(levels);
 
   return (
     <div className="container mx-auto max-w-6xl px-4 py-12">
@@ -70,14 +87,22 @@ export default async function ProspectusPage({
           Put your brand in front of the businesses building with AI — on stage, on the expo floor, in email
           mailings to an audience of 80,000+, and in your own virtual booth on the event site.
         </p>
-        {contactEmail && (
+        <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+          {contactEmail && (
+            <a
+              href={`mailto:${contactEmail}?subject=${encodeURIComponent(`Sponsoring ${event.name}`)}`}
+              className="inline-flex items-center gap-2 rounded-md bg-primary px-5 py-2.5 text-sm font-semibold text-primary-foreground transition-opacity hover:opacity-90"
+            >
+              <Mail className="h-4 w-4" /> Talk to us about sponsoring
+            </a>
+          )}
           <a
-            href={`mailto:${contactEmail}?subject=${encodeURIComponent(`Sponsoring ${event.name}`)}`}
-            className="mt-6 inline-flex items-center gap-2 rounded-md bg-primary px-5 py-2.5 text-sm font-semibold text-primary-foreground transition-opacity hover:opacity-90"
+            href={`/events/${eventSlug}/sponsors/prospectus/pdf`}
+            className="inline-flex items-center gap-2 rounded-md border border-border bg-card px-5 py-2.5 text-sm font-semibold transition-colors hover:bg-muted"
           >
-            <Mail className="h-4 w-4" /> Talk to us about sponsoring
+            <Download className="h-4 w-4" /> Download PDF
           </a>
-        )}
+        </div>
       </div>
 
       {levels.length === 0 ? (
@@ -85,8 +110,10 @@ export default async function ProspectusPage({
       ) : (
         <div className="grid grid-cols-1 gap-6 md:grid-cols-3">
           {levels.map((tier) => {
-            const soldOut = tier.maxSponsors != null && tier._count.eventSponsors >= tier.maxSponsors;
-            const remaining = tier.maxSponsors != null ? tier.maxSponsors - tier._count.eventSponsors : null;
+            const avail = availabilityLabel({
+              max: tier.maxSponsors,
+              sold: tier._count.eventSponsors,
+            });
             return (
               <div
                 key={tier.id}
@@ -96,15 +123,15 @@ export default async function ProspectusPage({
               >
                 <h2 className="text-xl font-bold">{tier.name}</h2>
                 <p className="mt-1 text-2xl font-bold text-primary">{dollars(tier.price)}</p>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  {soldOut ? (
-                    <span className="font-semibold text-orange-500">Sold out</span>
-                  ) : tier.maxSponsors != null ? (
-                    `${remaining} of ${tier.maxSponsors} available`
-                  ) : (
-                    "Availability open"
-                  )}
-                </p>
+                {showAvailability && (
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    {avail.soldOut ? (
+                      <span className="font-semibold text-orange-500">Sold out</span>
+                    ) : (
+                      avail.text
+                    )}
+                  </p>
+                )}
                 {tier.description && <p className="mt-3 text-sm text-muted-foreground">{tier.description}</p>}
                 <ul className="mt-4 flex-1 space-y-2.5">
                   {tier.benefitItems.map((b) => (
@@ -120,7 +147,7 @@ export default async function ProspectusPage({
                     </li>
                   ))}
                 </ul>
-                {contactEmail && !soldOut && (
+                {contactEmail && !(showAvailability && avail.soldOut) && (
                   <a
                     href={`mailto:${contactEmail}?subject=${encodeURIComponent(`${tier.name} sponsorship — ${event.name}`)}`}
                     className="mt-6 rounded-md border border-primary px-4 py-2 text-center text-sm font-semibold text-primary transition-colors hover:bg-primary hover:text-primary-foreground"
@@ -134,6 +161,49 @@ export default async function ProspectusPage({
         </div>
       )}
 
+      {levels.length > 0 && benefitNames.length > 0 && (
+        <section className="mt-16">
+          <h2 className="mb-2 text-center text-xl font-bold">Benefits by level</h2>
+          <p className="mx-auto mb-6 max-w-2xl text-center text-sm text-muted-foreground">
+            Compare what each sponsorship level includes. Scroll horizontally on smaller screens.
+          </p>
+          <div className="overflow-x-auto rounded-xl border border-border">
+            <table className="min-w-full border-collapse text-sm">
+              <thead>
+                <tr className="border-b border-border bg-muted/40">
+                  <th className="sticky left-0 z-10 bg-muted/40 px-4 py-3 text-left font-semibold">Benefit</th>
+                  {levels.map((tier) => (
+                    <th key={tier.id} className="whitespace-nowrap px-4 py-3 text-center font-semibold">
+                      <div>{tier.name}</div>
+                      <div className="text-xs font-normal text-muted-foreground">{dollars(tier.price)}</div>
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {benefitNames.map((name) => (
+                  <tr key={name} className="border-b border-border last:border-0">
+                    <td className="sticky left-0 z-10 bg-card px-4 py-2.5 font-medium">{name}</td>
+                    {levels.map((tier) => {
+                      const cell = matrix[tier.name]?.[name] ?? "—";
+                      return (
+                        <td key={tier.id} className="px-4 py-2.5 text-center text-muted-foreground">
+                          {cell === "✓" ? (
+                            <Check className="mx-auto h-4 w-4 text-primary" aria-label="Included" />
+                          ) : (
+                            cell
+                          )}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
       {event.sponsorAddOns.length > 0 && (
         <section className="mt-16">
           <h2 className="mb-2 text-center text-xl font-bold">Add-On Sponsorships</h2>
@@ -142,7 +212,10 @@ export default async function ProspectusPage({
           </p>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {event.sponsorAddOns.map((a) => {
-              const soldOut = a._count.purchases >= a.inventory;
+              const avail = availabilityLabel({
+                max: a.inventory,
+                sold: a._count.purchases,
+              });
               return (
                 <div key={a.id} className="rounded-xl border border-border bg-card p-5">
                   <div className="flex items-center justify-between gap-2">
@@ -150,15 +223,15 @@ export default async function ProspectusPage({
                     <span className="font-semibold text-primary">{dollars(a.price)}</span>
                   </div>
                   {a.description && <p className="mt-1 text-sm text-muted-foreground">{a.description}</p>}
-                  <p className="mt-2 text-xs">
-                    {soldOut ? (
-                      <span className="font-semibold text-orange-500">Sold out</span>
-                    ) : (
-                      <span className="text-muted-foreground">
-                        {a.inventory - a._count.purchases} of {a.inventory} available
-                      </span>
-                    )}
-                  </p>
+                  {showAvailability && (
+                    <p className="mt-2 text-xs">
+                      {avail.soldOut ? (
+                        <span className="font-semibold text-orange-500">Sold out</span>
+                      ) : (
+                        <span className="text-muted-foreground">{avail.text}</span>
+                      )}
+                    </p>
+                  )}
                 </div>
               );
             })}

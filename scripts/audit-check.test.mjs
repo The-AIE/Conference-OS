@@ -6,29 +6,31 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { classifyAdvisories, ALLOWLIST } from './audit-check.mjs';
+import { classifyAdvisories } from './audit-check.mjs';
 
-const immutableReport = {
-  vulnerabilities: {
-    immutable: {
-      severity: 'high',
-      via: [
-        { severity: 'high', title: 'List DoS', url: 'https://github.com/advisories/GHSA-v56q-mh7h-f735' },
-        { severity: 'high', title: 'Map/Set DoS', url: 'https://github.com/advisories/GHSA-xvcm-6775-5m9r' },
-      ],
+test('high advisories are informational, never blocking', () => {
+  const report = {
+    vulnerabilities: {
+      immutable: {
+        severity: 'high',
+        via: [
+          { severity: 'high', title: 'List DoS', url: 'https://github.com/advisories/GHSA-v56q-mh7h-f735' },
+          { severity: 'high', title: 'Map/Set DoS', url: 'https://github.com/advisories/GHSA-xvcm-6775-5m9r' },
+        ],
+      },
+      'fast-uri': {
+        severity: 'high',
+        via: [{ severity: 'high', title: 'host confusion', url: 'https://github.com/advisories/GHSA-v2hh-gcrm-f6hx' }],
+      },
+      'swagger-ui-react': { severity: 'high', via: ['immutable'] }, // chained string, ignored
     },
-    'swagger-ui-react': { severity: 'high', via: ['immutable'] }, // chained: string, ignored
-  },
-};
-
-test('allowlisted immutable advisories are accepted, none blocking', () => {
-  const { offending, accepted } = classifyAdvisories(immutableReport);
-  assert.equal(offending.length, 0);
-  assert.equal(accepted.length, 2);
-  assert.ok(accepted.every((a) => ALLOWLIST.has(a.ghsa)));
+  };
+  const { blocking, informational } = classifyAdvisories(report);
+  assert.equal(blocking.length, 0);
+  assert.equal(informational.length, 3);
 });
 
-test('a non-allowlisted high advisory blocks', () => {
+test('a critical advisory blocks', () => {
   const report = {
     vulnerabilities: {
       'evil-pkg': {
@@ -37,12 +39,38 @@ test('a non-allowlisted high advisory blocks', () => {
       },
     },
   };
-  const { offending } = classifyAdvisories(report);
-  assert.equal(offending.length, 1);
-  assert.equal(offending[0].ghsa, 'GHSA-aaaa-bbbb-cccc');
+  const { blocking } = classifyAdvisories(report);
+  assert.equal(blocking.length, 1);
+  assert.equal(blocking[0].ghsa, 'GHSA-aaaa-bbbb-cccc');
 });
 
-test('moderate/low advisories are ignored by the high/critical gate', () => {
+test('an allowlisted critical is accepted, not blocking', () => {
+  const allowlist = new Map([['GHSA-crit-1234-5678', 'accepted critical for test']]);
+  const report = {
+    vulnerabilities: {
+      'crit-pkg': {
+        severity: 'critical',
+        via: [{ severity: 'critical', title: 'x', url: 'https://github.com/advisories/GHSA-crit-1234-5678' }],
+      },
+    },
+  };
+  const { blocking, accepted } = classifyAdvisories(report, allowlist);
+  assert.equal(blocking.length, 0);
+  assert.equal(accepted.length, 1);
+});
+
+test('a critical with no GHSA url still blocks', () => {
+  const report = {
+    vulnerabilities: {
+      'mystery-pkg': { severity: 'critical', via: [{ severity: 'critical', title: 'unknown', source: 12345 }] },
+    },
+  };
+  const { blocking } = classifyAdvisories(report);
+  assert.equal(blocking.length, 1);
+  assert.equal(blocking[0].ghsa, null);
+});
+
+test('moderate/low advisories are ignored entirely', () => {
   const report = {
     vulnerabilities: {
       'meh-pkg': {
@@ -51,24 +79,14 @@ test('moderate/low advisories are ignored by the high/critical gate', () => {
       },
     },
   };
-  const { offending, accepted } = classifyAdvisories(report);
-  assert.equal(offending.length, 0);
+  const { blocking, accepted, informational } = classifyAdvisories(report);
+  assert.equal(blocking.length, 0);
   assert.equal(accepted.length, 0);
-});
-
-test('a high advisory with no GHSA url still blocks (never silently accepted)', () => {
-  const report = {
-    vulnerabilities: {
-      'mystery-pkg': { severity: 'high', via: [{ severity: 'high', title: 'unknown', source: 12345 }] },
-    },
-  };
-  const { offending } = classifyAdvisories(report);
-  assert.equal(offending.length, 1);
-  assert.equal(offending[0].ghsa, null);
+  assert.equal(informational.length, 0);
 });
 
 test('an empty report passes clean', () => {
-  const { offending, accepted } = classifyAdvisories({ vulnerabilities: {} });
-  assert.equal(offending.length, 0);
-  assert.equal(accepted.length, 0);
+  const { blocking, informational } = classifyAdvisories({ vulnerabilities: {} });
+  assert.equal(blocking.length, 0);
+  assert.equal(informational.length, 0);
 });
