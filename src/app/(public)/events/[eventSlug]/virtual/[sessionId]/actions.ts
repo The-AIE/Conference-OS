@@ -6,6 +6,7 @@
  */
 
 import { prisma } from '@/lib/db';
+import { assertNotDemoEvent } from '@/lib/demo-mode-guard';
 import { VirtualSessionStatus } from '@prisma/client';
 
 export interface RegisterVirtualSessionData {
@@ -19,6 +20,17 @@ export async function registerForVirtualSession(
   virtualSessionId: string,
   data: RegisterVirtualSessionData
 ) {
+  // Demo Mode: resolve the event for this virtual session and reject if
+  // demo-enabled. Uses the server-side DB flag, not any client-supplied param.
+  // Placed before the try/catch so the DemoModeMutationError propagates directly.
+  const virtualSession = await prisma.virtualSession.findUnique({
+    where: { id: virtualSessionId },
+    select: { session: { select: { eventId: true } } },
+  });
+  if (virtualSession?.session?.eventId) {
+    await assertNotDemoEvent(virtualSession.session.eventId);
+  }
+
   try {
     // Check if registration already exists
     const existingReg = await prisma.virtualRegistration.findFirst({

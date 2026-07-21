@@ -20,11 +20,14 @@ import { EventWrapper } from './event-wrapper';
 import { SpaceHeroBg } from '@/components/space-hero-bg';
 import { SocialIcon } from '@/components/social-icon';
 import { isSchedulePublished } from '@/lib/schedule-visibility';
+import { isDemoRole, parseDemoRole, projectEventForDemoRole, getDemoRoleNav } from '@/lib/demo-mode';
+import { DemoRoleSelector } from '@/components/demo-discovery';
 
 interface EventPageProps {
   params: Promise<{
     eventSlug: string;
   }>;
+  searchParams?: Promise<{ demo?: string | string[] }>;
 }
 
 export async function generateMetadata({ params }: EventPageProps) {
@@ -45,8 +48,11 @@ export async function generateMetadata({ params }: EventPageProps) {
   };
 }
 
-export default async function EventPage({ params }: EventPageProps) {
+export default async function EventPage({ params, searchParams }: EventPageProps) {
   const { eventSlug } = await params;
+  const resolvedSearchParams = await searchParams;
+  const demoRoleParam = resolvedSearchParams?.demo;
+  const demoRole = typeof demoRoleParam === 'string' ? demoRoleParam : Array.isArray(demoRoleParam) ? demoRoleParam[0] : null;
 
   const event = await prisma.event.findUnique({
     where: { slug: eventSlug },
@@ -82,6 +88,17 @@ export default async function EventPage({ params }: EventPageProps) {
       ? eventStartDate
       : `${eventStartDate} – ${eventEndDate}`;
 
+  // Demo Mode: if the event has demoMode ON, show the role selector banner.
+  // The demoRole is validated server-side; only valid roles pass through.
+  const validDemoRole = event.demoMode ? parseDemoRole(demoRole) : null;
+  const showDemoBanner = event.demoMode;
+
+  // When a demo role is active, project the event through the allowlist.
+  // This ensures only redacted, safe fields are used for demo rendering.
+  const demoProjection = validDemoRole
+    ? projectEventForDemoRole(event, validDemoRole)
+    : null;
+
   return (
     <EventWrapper
       eventSlug={eventSlug}
@@ -91,6 +108,9 @@ export default async function EventPage({ params }: EventPageProps) {
       agentAvatarUrl={event.agentAvatarUrl}
       supportEmail={event.supportEmail}
     >
+      {showDemoBanner && (
+        <DemoRoleSelector eventSlug={eventSlug} currentRole={validDemoRole} />
+      )}
       <div className="ata-theme flex flex-col">
       {/* Hero Section */}
       {event.bannerUrl && (
@@ -357,6 +377,42 @@ export default async function EventPage({ params }: EventPageProps) {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Demo Mode: role-specific read-only preview panel */}
+      {demoProjection && (
+        <section className="border-y border-yellow-500/20 bg-yellow-950/10">
+          <div className="mx-auto max-w-7xl px-4 py-8">
+            <div className="flex items-center gap-2 mb-4">
+              <h3 className="text-lg font-semibold text-yellow-200">
+                Previewing as: <span className="capitalize">{validDemoRole}</span>
+              </h3>
+              <span className="rounded-full bg-yellow-500/20 px-2 py-0.5 text-xs text-yellow-300">
+                Read-Only
+              </span>
+            </div>
+            <p className="text-sm text-yellow-100/60 mb-4">
+              This is a persona simulation showing the navigation and views
+              available to this role. All actions are disabled — mutations are
+              rejected server-side.
+            </p>
+            <div className="flex flex-wrap gap-3">
+              {demoProjection.roleNav.items.map((item) => (
+                <span
+                  key={item.href}
+                  className="rounded-lg border border-yellow-500/30 bg-yellow-900/20 px-4 py-2 text-sm text-yellow-100"
+                >
+                  {item.label}
+                </span>
+              ))}
+            </div>
+            <div className="mt-4 text-xs text-yellow-100/40">
+              Showing {demoProjection.sessions.length} published sessions.
+              Sensitive data (PII, credentials, integrations, billing) is
+              redacted from this preview.
+            </div>
+          </div>
+        </section>
       )}
     </div>
     </EventWrapper>

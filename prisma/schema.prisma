@@ -127,6 +127,14 @@ model Event {
   // "Coming soon" waitlist (api/events/[eventSlug]/notify) — real feature
   // wired into the create-event status dropdown, just missing schema.
   earlyAccessEmails   String[]             @default([])
+  // Demo Mode (issue #236): when true, visitors can select any supported
+  // event role and view a read-only persona simulation. Default OFF (null =
+  // demo disabled); only an admin can toggle it. The demo projection layer
+  // (src/lib/demo-mode.ts) controls what data is visible — this flag alone
+  // grants no access. Nullable to satisfy the additive-only schema guard
+  // (scripts/schema-diff-guard.mjs rejects NOT NULL columns on existing
+  // tables). `demoMode = true` is the only "on" state; null/false = off.
+  demoMode             Boolean?             @default(false)
   createdAt           DateTime             @default(now())
   updatedAt           DateTime             @updatedAt
 

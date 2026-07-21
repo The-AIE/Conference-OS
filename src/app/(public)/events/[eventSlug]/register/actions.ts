@@ -7,6 +7,7 @@
 
 import { prisma } from '@/lib/db';
 import { getCurrentUser } from '@/lib/auth';
+import { assertNotDemoEvent } from '@/lib/demo-mode-guard';
 import { snapshotRegistrationIdentity } from '@/lib/person-avatar';
 import { parseRegistrationSmsPreferences } from '@/lib/registration-contact';
 import { DiscountCode, Prisma, Registration } from '@prisma/client';
@@ -154,6 +155,12 @@ export async function validateDiscountCode(
 export async function createRegistration(
   input: CreateRegistrationInput
 ): Promise<{ data?: Registration; error?: string }> {
+  // Demo Mode: reject all mutations against demo-enabled events before any
+  // DB write. The check reads the server-side `demoMode` flag — not any
+  // client-supplied parameter — so it cannot be forged. Placed before the
+  // try/catch so the DemoModeMutationError propagates directly.
+  await assertNotDemoEvent(input.eventId);
+
   try {
     const firstName = input.firstName?.trim();
     const lastName = input.lastName?.trim();
@@ -270,6 +277,9 @@ export async function createRegistration(
 export async function requestInvoiceRegistration(
   input: RequestInvoiceInput
 ): Promise<{ data?: { registrationId: string; invoiceToken: string }; error?: string }> {
+  // Demo Mode: reject all mutations against demo-enabled events.
+  await assertNotDemoEvent(input.eventId);
+
   try {
     const firstName = input.firstName?.trim();
     const lastName = input.lastName?.trim();

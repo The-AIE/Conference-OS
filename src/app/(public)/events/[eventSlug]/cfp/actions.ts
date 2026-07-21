@@ -8,6 +8,7 @@
 import { prisma } from '@/lib/db';
 import { sendEmail } from '@/lib/resend';
 import { getCurrentUser, requireAdmin, requireRole } from '@/lib/auth';
+import { assertNotDemoEvent, DemoModeMutationError } from '@/lib/demo-mode-guard';
 import { resolveAvatarUrl } from '@/lib/person-avatar';
 import type { CfpStatus, CommStatus } from '@prisma/client';
 import { notifySlackCfpSubmission } from '@/lib/integrations/slack-notifications';
@@ -100,6 +101,10 @@ export async function submitCfpProposal(
         error: 'Event not found',
       };
     }
+
+    // Demo Mode: reject all mutations against demo-enabled events.
+    // Uses the server-side DB flag, not any client-supplied parameter.
+    await assertNotDemoEvent(event.id);
 
     if (submission && submission.eventId !== event.id) {
       return { success: false, error: 'Check the highlighted proposal fields and try again' };
@@ -307,6 +312,8 @@ export async function submitCfpProposal(
       },
     };
   } catch (error) {
+    // Let Demo Mode rejection propagate — callers need the 403, not a generic error.
+    if (error instanceof DemoModeMutationError) throw error;
     console.error('Error submitting CFP proposal:', error);
     return {
       success: false,
