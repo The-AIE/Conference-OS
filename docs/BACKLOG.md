@@ -96,9 +96,9 @@ Tier A = cheap/Haiku-class (well-specified mechanical work, tests define done) �
 | R-5 | HIGH | AI session summaries/transcripts/highlight clips | Recap pages become year-round content engine |
 | R-6 | HIGH | ~~Check-in kiosk + on-demand badge printing~~ → promoted to F-28 | 5-min vs 45-min entry line at 1–2k scale |
 | R-7 | HIGH | ~~Group/corporate registration~~ → promoted to F-31 | Business audience buys in teams |
-| R-8 | MED | Gamification passport / leaderboard (sellable to sponsors) | Booth traffic driver |
+| R-8 | MED | Gamification passport / leaderboard (sellable to sponsors) → karma+badges layer in Milestone 3 Jupiter (#54, #244, #245, #247, 2026-07-21); passport/leaderboard still open | Booth traffic driver |
 | R-9 | MED | Run-of-show + volunteer/staff shift management | Makes us the day-of OS |
-| R-10 | MED | Referral/ambassador tracked links (speakers as channel) | Near-free revenue lift |
+| R-10 | MED | ~~Referral/ambassador tracked links (speakers as channel)~~ → Milestone 3 Jupiter #246 (2026-07-21) | Near-free revenue lift |
 | R-11 | MED | ~~CoC incident reporting~~ → promoted to F-33 (w/ staff group-text alerts) | Community credibility; rides existing rails |
 | R-12 | MED | Organizer-side schedule conflict engine (speaker clashes, double-booking) | Classic failure prevented |
 | R-13 | MED | Live captioning integration | Accessibility + EAA/ADA expectations |
