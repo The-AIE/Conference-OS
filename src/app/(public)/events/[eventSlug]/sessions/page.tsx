@@ -36,7 +36,11 @@ export default async function SessionsPage({ params }: SessionsPageProps) {
       tracks: { orderBy: { name: 'asc' } },
       sessions: {
         where: { isPublished: true },
-        include: { track: true, room: true },
+        include: {
+          track: true,
+          room: true,
+          virtualSession: { select: { id: true } },
+        },
         orderBy: { startTime: 'asc' },
       },
     },
@@ -73,6 +77,7 @@ export default async function SessionsPage({ params }: SessionsPageProps) {
         trackName: s.track?.name ?? null,
         trackColor: s.track?.color ?? null,
         roomName: s.room?.name ?? null,
+        hasVirtualSession: !!s.virtualSession,
       }))}
     />
   );

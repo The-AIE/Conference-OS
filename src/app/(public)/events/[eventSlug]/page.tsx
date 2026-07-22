@@ -15,7 +15,7 @@ import Link from 'next/link';
 import { format } from 'date-fns';
 import { tzDateTime } from '@/lib/format-time';
 import { getReadableTextColor } from '@/lib/theme';
-import { Calendar, MapPin, Users, Clock } from 'lucide-react';
+import { Calendar, MapPin, Users, Clock, Video } from 'lucide-react';
 import { EventWrapper } from './event-wrapper';
 import { SpaceHeroBg } from '@/components/space-hero-bg';
 import { SocialIcon } from '@/components/social-icon';
@@ -70,7 +70,11 @@ export default async function EventPage({ params, searchParams }: EventPageProps
       },
       sessions: {
         where: { isPublished: true },
-        include: { track: true, room: true },
+        include: {
+          track: true,
+          room: true,
+          virtualSession: { select: { id: true } },
+        },
         take: 6,
         orderBy: { startTime: 'asc' },
       },
@@ -355,6 +359,15 @@ export default async function EventPage({ params, searchParams }: EventPageProps
                       )}
                       {session.description && (
                         <p className="text-gray-600 text-sm">{session.description}</p>
+                      )}
+                      {session.virtualSession && (
+                        <Link
+                          href={`/events/${eventSlug}/virtual/${session.id}`}
+                          className="mt-3 inline-flex items-center gap-1.5 text-sm font-semibold text-rocket-600 hover:text-rocket-700"
+                        >
+                          <Video className="h-4 w-4" />
+                          Join virtually
+                        </Link>
                       )}
                     </div>
                     <div className="text-right">

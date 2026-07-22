@@ -60,6 +60,9 @@ export default async function SchedulePage({ params }: SchedulePageProps) {
           room: {
             select: { name: true },
           },
+          virtualSession: {
+            select: { id: true },
+          },
         },
         orderBy: [
           { startTime: 'asc' },
@@ -108,6 +111,7 @@ export default async function SchedulePage({ params }: SchedulePageProps) {
         trackId: session.track?.id ?? null,
         trackName: session.track?.name ?? null,
         trackColor: session.track?.color ?? null,
+        hasVirtualSession: !!session.virtualSession,
       }))}
       timezone={event.timezone}
     />

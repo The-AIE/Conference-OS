@@ -17,6 +17,7 @@ import {
   type Event,
 } from '@prisma/client';
 import { PlayCircle, Share2, Check, AlertCircle, ExternalLink } from 'lucide-react';
+import { toast } from 'sonner';
 import { registerForVirtualSession, getVirtualSessionStatus } from './actions';
 import {
   getWebinarProviderLabel,
@@ -191,44 +192,45 @@ export default function VirtualSessionClient({
               <div className="p-4 bg-green-50 border border-green-200 rounded-lg flex gap-3">
                 <Check className="h-5 w-5 text-green-600 flex-shrink-0" />
                 <div>
-                  <p className="text-green-800 font-medium">Registration confirmed</p>
+                  <p className="text-green-800 font-medium">You&apos;re registered</p>
                   <p className="text-sm text-green-700">
                     {isSessionEnded
                       ? 'Thank you for joining this session.'
-                      : 'You will receive a calendar invite with the join link.'}
+                      : joinLink
+                        ? 'Your join link is on this page — bookmark it or share it with your team.'
+                        : 'You\'re registered. Join details will appear on this page when available.'}
                   </p>
                 </div>
               </div>
 
-              {isSessionLive && joinLink && (
+              {!isSessionEnded && joinLink && (
                 <a
                   href={joinLink}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="w-full inline-flex items-center justify-center gap-2 bg-rocket-500 text-white px-6 py-3 rounded-lg font-semibold hover:bg-rocket-600 transition-colors"
+                  className={`w-full inline-flex items-center justify-center gap-2 px-6 py-3 rounded-lg font-semibold transition-colors ${
+                    isSessionLive
+                      ? 'bg-rocket-500 text-white hover:bg-rocket-600'
+                      : 'border border-nebula-300 text-nebula-700 hover:bg-nebula-50'
+                  }`}
                 >
-                  <PlayCircle className="h-5 w-5" />
-                  Join Session Now
+                  {isSessionLive ? (
+                    <PlayCircle className="h-5 w-5" />
+                  ) : (
+                    <ExternalLink className="h-5 w-5" />
+                  )}
+                  {isSessionLive
+                    ? 'Join Session Now'
+                    : isExternalRegistrationProvider
+                      ? `Open ${getWebinarProviderLabel(virtualSession.provider)}`
+                      : 'Your join link'}
                 </a>
               )}
 
               {isSessionLive && !joinLink && (
                 <p className="text-sm text-gray-600">
-                  Join details are not available yet. Check back shortly or use the link
-                  from your confirmation email.
+                  Join details are not available yet. Check back on this page shortly.
                 </p>
-              )}
-
-              {isSessionUpcoming && joinLink && isExternalRegistrationProvider && (
-                <a
-                  href={joinLink}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="w-full inline-flex items-center justify-center gap-2 border border-nebula-300 text-nebula-700 px-6 py-3 rounded-lg font-semibold hover:bg-nebula-50 transition-colors"
-                >
-                  <ExternalLink className="h-5 w-5" />
-                  Open {getWebinarProviderLabel(virtualSession.provider)}
-                </a>
               )}
 
               {isSessionUpcoming && (
@@ -355,7 +357,7 @@ export default function VirtualSessionClient({
               </button>
 
               <p className="text-sm text-gray-600 text-center">
-                We&apos;ll send you a calendar invite with the join link before the session starts.
+                After you register, your join link stays on this page — no email invite is sent.
               </p>
             </form>
           )}
@@ -400,13 +402,28 @@ export default function VirtualSessionClient({
       {/* Share */}
       <div className="mt-8 pt-8 border-t border-gray-200">
         <button
-          onClick={() => {
-            if (navigator.share) {
-              navigator.share({
-                title: session.title,
-                text: `Join me for ${session.title} at ${session.event.name}`,
-                url: window.location.href,
-              });
+          type="button"
+          onClick={async () => {
+            const url = window.location.href;
+            const shareData = {
+              title: session.title,
+              text: `Join me for ${session.title} at ${session.event.name}`,
+              url,
+            };
+            try {
+              if (typeof navigator.share === 'function') {
+                await navigator.share(shareData);
+                return;
+              }
+            } catch (err) {
+              // User cancelled native share — don't fall through to clipboard noise.
+              if (err instanceof DOMException && err.name === 'AbortError') return;
+            }
+            try {
+              await navigator.clipboard.writeText(url);
+              toast.success('Link copied to clipboard');
+            } catch {
+              toast.error('Could not copy link — copy the URL from the address bar');
             }
           }}
           className="inline-flex items-center gap-2 text-nebula-600 hover:text-nebula-700 font-medium"

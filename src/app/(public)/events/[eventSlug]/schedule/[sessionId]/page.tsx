@@ -35,6 +35,7 @@ const sessionSelect = {
   endTime: true,
   room: { select: { name: true } },
   track: { select: { name: true, color: true } },
+  virtualSession: { select: { id: true } },
   event: { select: { name: true, slug: true, timezone: true, scheduleStatus: true } },
 } as const;
 
@@ -77,6 +78,7 @@ export default async function ScheduleSessionPage({ params }: SessionPageProps) 
     roomName: session.room?.name ?? null,
     trackName: session.track?.name ?? null,
     trackColor: session.track?.color ?? null,
+    hasVirtualSession: !!session.virtualSession,
   };
   const dayKey = sessionDayKey(detail.startTime, session.event.timezone);
   const dayLabel = sessionDayLabel(detail.startTime, session.event.timezone);

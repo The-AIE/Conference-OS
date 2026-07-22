@@ -24,8 +24,9 @@ export default async function VirtualPage({ params }: VirtualPageProps) {
   const event = await prisma.event.findUnique({
     where: { slug },
     include: {
+      // Include drafts/unpublished so organizers can configure virtual
+      // sessions before publishing the schedule entry.
       sessions: {
-        where: { isPublished: true },
         include: {
           virtualSession: true,
           room: true,

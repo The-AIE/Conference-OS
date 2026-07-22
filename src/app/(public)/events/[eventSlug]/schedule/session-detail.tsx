@@ -4,7 +4,7 @@
  * via any medium, is strictly prohibited.
  */
 import Link from 'next/link';
-import { CalendarDays, Clock, MapPin, UserRound } from 'lucide-react';
+import { CalendarDays, Clock, MapPin, UserRound, Video } from 'lucide-react';
 import { slugify } from '@/lib/slug';
 import { tzTime } from '@/lib/format-time';
 
@@ -21,6 +21,8 @@ export interface ScheduleSessionDetail {
   roomName: string | null;
   trackName: string | null;
   trackColor: string | null;
+  /** True when a VirtualSession row exists for this session. */
+  hasVirtualSession?: boolean;
 }
 
 interface SessionDetailProps {
@@ -135,14 +137,25 @@ export function SessionDetail({
         </p>
       )}
 
-      {showFullDetailLink && (
-        <Link
-          href={`/events/${eventSlug}/schedule/${session.id}`}
-          className="inline-flex rounded-full bg-nebula-500 px-4 py-2 text-sm font-semibold text-white hover:bg-nebula-600"
-        >
-          Open full session page
-        </Link>
-      )}
+      <div className="flex flex-wrap gap-2">
+        {session.hasVirtualSession && (
+          <Link
+            href={`/events/${eventSlug}/virtual/${session.id}`}
+            className="inline-flex items-center gap-1.5 rounded-full bg-rocket-500 px-4 py-2 text-sm font-semibold text-white hover:bg-rocket-600"
+          >
+            <Video className="h-4 w-4" />
+            Join virtually
+          </Link>
+        )}
+        {showFullDetailLink && (
+          <Link
+            href={`/events/${eventSlug}/schedule/${session.id}`}
+            className="inline-flex rounded-full bg-nebula-500 px-4 py-2 text-sm font-semibold text-white hover:bg-nebula-600"
+          >
+            Open full session page
+          </Link>
+        )}
+      </div>
     </div>
   );
 }

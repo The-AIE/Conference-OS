@@ -7,7 +7,7 @@
 
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
-import { Clock, MapPin } from 'lucide-react';
+import { Clock, MapPin, Video } from 'lucide-react';
 import { tzTime } from '@/lib/format-time';
 import {
   SessionDetail,
@@ -33,7 +33,15 @@ interface ScheduleClientProps {
   sessions: SessionItem[];
 }
 
-function SessionSummary({ session, timezone }: { session: SessionItem; timezone: string }) {
+function SessionSummary({
+  session,
+  timezone,
+  eventSlug,
+}: {
+  session: SessionItem;
+  timezone: string;
+  eventSlug: string;
+}) {
   return (
     <>
       {session.trackName && (
@@ -65,6 +73,18 @@ function SessionSummary({ session, timezone }: { session: SessionItem; timezone:
           <div className="flex items-center gap-2 text-sm text-gray-600">
             <MapPin className="h-4 w-4 shrink-0 text-gray-400" />
             <span>{session.roomName}</span>
+          </div>
+        )}
+        {session.hasVirtualSession && (
+          <div className="flex items-center gap-2 text-sm text-rocket-700">
+            <Video className="h-4 w-4 shrink-0" />
+            <Link
+              href={`/events/${eventSlug}/virtual/${session.id}`}
+              className="font-medium hover:underline"
+              onClick={(e) => e.stopPropagation()}
+            >
+              Virtual session
+            </Link>
           </div>
         )}
       </div>
@@ -202,7 +222,11 @@ export default function ScheduleClient({
                                       inert={isFlipped ? true : undefined}
                                       className="col-start-1 row-start-1 rounded-lg border border-gray-200 bg-white p-6 shadow-sm [backface-visibility:hidden]"
                                     >
-                                      <SessionSummary session={session} timezone={timezone} />
+                                      <SessionSummary
+                                        session={session}
+                                        timezone={timezone}
+                                        eventSlug={eventSlug}
+                                      />
                                       <button
                                         type="button"
                                         aria-expanded={isFlipped}
@@ -239,16 +263,20 @@ export default function ScheduleClient({
                                   </div>
                                 </div>
 
-                                <Link
-                                  href={detailHref}
-                                  aria-label={`View session details for ${session.title}`}
-                                  className="block rounded-lg border border-gray-200 bg-white p-5 shadow-sm transition-shadow hover:shadow-md md:hidden"
-                                >
-                                  <SessionSummary session={session} timezone={timezone} />
-                                  <span className="mt-4 inline-flex text-sm font-semibold text-nebula-700">
+                                <div className="rounded-lg border border-gray-200 bg-white p-5 shadow-sm transition-shadow hover:shadow-md md:hidden">
+                                  <SessionSummary
+                                    session={session}
+                                    timezone={timezone}
+                                    eventSlug={eventSlug}
+                                  />
+                                  <Link
+                                    href={detailHref}
+                                    aria-label={`View session details for ${session.title}`}
+                                    className="mt-4 inline-flex text-sm font-semibold text-nebula-700"
+                                  >
                                     View session details
-                                  </span>
-                                </Link>
+                                  </Link>
+                                </div>
                               </article>
                             );
                           })}

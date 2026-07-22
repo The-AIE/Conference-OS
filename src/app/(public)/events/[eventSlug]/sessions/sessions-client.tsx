@@ -8,7 +8,7 @@
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { slugify } from '@/lib/slug';
-import { Calendar, Clock, MapPin, Monitor, Play, Search } from 'lucide-react';
+import { Calendar, Clock, MapPin, Monitor, Play, Search, Video } from 'lucide-react';
 import { PersonAvatar } from '@/components/person-avatar';
 
 interface TrackOpt {
@@ -32,6 +32,7 @@ interface SessionCard {
   trackName: string | null;
   trackColor: string | null;
   roomName: string | null;
+  hasVirtualSession?: boolean;
 }
 
 interface Props {
@@ -208,6 +209,11 @@ export default function SessionsGalleryClient({
                             <Play className="h-3 w-3" /> Recording
                           </span>
                         )}
+                        {s.hasVirtualSession && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-purple-50 px-2.5 py-0.5 text-xs font-medium text-purple-700">
+                            <Video className="h-3 w-3" /> Virtual
+                          </span>
+                        )}
                       </div>
 
                       <h3 className="mb-1 font-semibold text-gray-900">{s.title}</h3>
@@ -246,8 +252,8 @@ export default function SessionsGalleryClient({
                         )}
                       </div>
 
-                      {(s.slidesUrl || s.recordingUrl) && (
-                        <div className="mt-4 flex gap-2 border-t border-gray-100 pt-3">
+                      {(s.slidesUrl || s.recordingUrl || s.hasVirtualSession) && (
+                        <div className="mt-4 flex flex-wrap gap-2 border-t border-gray-100 pt-3">
                           {s.slidesUrl && (
                             <a
                               href={s.slidesUrl}
@@ -267,6 +273,14 @@ export default function SessionsGalleryClient({
                             >
                               Watch
                             </a>
+                          )}
+                          {s.hasVirtualSession && (
+                            <Link
+                              href={`/events/${eventSlug}/virtual/${s.id}`}
+                              className="flex-1 rounded-full bg-purple-600 px-3 py-1.5 text-center text-xs font-semibold text-white hover:bg-purple-700"
+                            >
+                              Join virtually
+                            </Link>
                           )}
                         </div>
                       )}

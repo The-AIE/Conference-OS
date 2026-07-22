@@ -11,7 +11,6 @@ import {
   Plus,
   Edit2,
   Trash2,
-  Copy,
   Eye,
   Users,
   Zap,
@@ -23,8 +22,8 @@ import {
   createVirtualSession,
   updateVirtualSession,
   updateVirtualSessionStatus,
+  deleteVirtualSession,
   getVirtualRegistrations,
-  recordAttendance,
 } from './actions';
 import type { WebinarProvider, VirtualSessionStatus } from '@prisma/client';
 import { getWebinarProviderLabel } from '@/lib/webinar-providers';
@@ -37,6 +36,7 @@ interface VirtualManager {
   event: {
     id: string;
     name: string;
+    slug: string;
     eventFormat: string;
     webinarProvider?: WebinarProvider | null;
     webinarAccountId?: string | null;
@@ -48,6 +48,7 @@ interface VirtualManager {
       startTime: string;
       endTime: string;
       description?: string | null;
+      isPublished?: boolean;
       room?: { name: string } | null;
       track?: { name: string; color?: string | null } | null;
       virtualSession?: {
@@ -222,6 +223,27 @@ export default function VirtualManagerComponent({ event }: VirtualManager) {
     }
   };
 
+  const handleDeleteVirtualSession = async (
+    virtualSessionId: string,
+    sessionTitle: string
+  ) => {
+    const confirmed = window.confirm(
+      `Delete virtual config for “${sessionTitle}”? Registrations for this virtual session will also be removed. This cannot be undone.`
+    );
+    if (!confirmed) return;
+
+    setIsLoading(true);
+    try {
+      await deleteVirtualSession(virtualSessionId);
+      window.location.reload();
+    } catch (error) {
+      console.error('Error deleting virtual session:', error);
+      alert('Failed to delete virtual session');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
   const getStatusColor = (status: string) => {
     switch (status) {
       case 'SCHEDULED':
@@ -267,13 +289,19 @@ export default function VirtualManagerComponent({ event }: VirtualManager) {
         {virtualSessions.length === 0 ? (
           <div className="text-center py-8">
             <p className="text-gray-400 mb-4">No virtual sessions configured yet</p>
-            <button
-              onClick={() => handleCreateVirtualSession(nonVirtualSessions[0]?.id || '')}
-              className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-white hover:bg-blue-700 transition-colors"
-            >
-              <Plus className="h-4 w-4" />
-              Create Virtual Session
-            </button>
+            {nonVirtualSessions[0]?.id ? (
+              <button
+                onClick={() => handleCreateVirtualSession(nonVirtualSessions[0].id)}
+                className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-white hover:bg-blue-700 transition-colors"
+              >
+                <Plus className="h-4 w-4" />
+                Create Virtual Session
+              </button>
+            ) : (
+              <p className="text-sm text-gray-500">
+                Add a session to this event first, then configure it as virtual here.
+              </p>
+            )}
           </div>
         ) : (
           <div className="space-y-4">
@@ -284,7 +312,7 @@ export default function VirtualManagerComponent({ event }: VirtualManager) {
               >
                 <div className="flex items-start justify-between gap-4">
                   <div className="flex-1">
-                    <div className="flex items-center gap-3 mb-2">
+                    <div className="flex items-center gap-3 mb-2 flex-wrap">
                       <h3 className="text-lg font-semibold text-white">{session.title}</h3>
                       <span
                         className={`inline-block px-2 py-1 rounded text-xs font-semibold ${getProviderColor(
@@ -300,6 +328,11 @@ export default function VirtualManagerComponent({ event }: VirtualManager) {
                       >
                         {session.virtualSession!.status}
                       </span>
+                      {session.isPublished === false && (
+                        <span className="inline-block px-2 py-1 rounded text-xs font-semibold bg-gray-600 text-gray-200">
+                          Draft
+                        </span>
+                      )}
                     </div>
                     {session.speakerName && (
                       <p className="text-sm text-gray-300">Speaker: {session.speakerName}</p>
@@ -445,6 +478,32 @@ export default function VirtualManagerComponent({ event }: VirtualManager) {
                     >
                       <Edit2 className="h-4 w-4" />
                       <span className="hidden sm:inline">Edit</span>
+                    </button>
+
+                    <a
+                      href={`/events/${event.slug}/virtual/${session.id}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex items-center gap-2 rounded-lg bg-gray-600 px-3 py-2 text-sm font-medium text-white hover:bg-gray-500 transition-colors"
+                      title="Open public virtual session page"
+                    >
+                      <Eye className="h-4 w-4" />
+                      <span className="hidden sm:inline">Public</span>
+                    </a>
+
+                    <button
+                      onClick={() =>
+                        handleDeleteVirtualSession(
+                          session.virtualSession!.id,
+                          session.title
+                        )
+                      }
+                      disabled={isLoading}
+                      className="flex items-center gap-2 rounded-lg bg-red-700 px-3 py-2 text-sm font-medium text-white hover:bg-red-600 transition-colors disabled:opacity-50"
+                      title="Delete virtual session config"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                      <span className="hidden sm:inline">Delete</span>
                     </button>
                   </div>
                 </div>
