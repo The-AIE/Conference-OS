@@ -173,6 +173,9 @@ model Event {
   revenueTargets      RevenueTarget[]
   volunteerNeeds      VolunteerNeed[]
   volunteerSignups    VolunteerSignup[]
+  eventType           EventType             @default(CONFERENCE) // #117
+  sessionSignups      SessionSignup[]       // #138
+  sponsorCompTickets  SponsorCompTicket[]   // #139
 }
 
 enum EventStatus {
@@ -307,6 +310,14 @@ model Registration {
   discountCodeId       String?
   discountCode         DiscountCode?         @relation(fields: [discountCodeId], references: [id])
   isScholarship        Boolean               @default(false)
+  // #290: email/phone verification at registration. Nullable — existing rows
+  // stay unverified-null; tokens/codes stored hashed with an expiry.
+  emailVerifiedAt      DateTime?
+  emailVerifyTokenHash String?
+  emailVerifyExpiresAt DateTime?
+  phoneVerifiedAt      DateTime?
+  phoneVerifyCodeHash  String?
+  phoneVerifyExpiresAt DateTime?
   espSynced            Boolean               @default(false)
   status               RegistrationStatus    @default(CONFIRMED)
   createdAt            DateTime              @default(now())
@@ -791,6 +802,7 @@ model Session {
   virtualSession   VirtualSession?
   reviews          SessionReview[]
   speakers         SessionSpeaker[]
+  signups          SessionSignup[] // #138
   createdAt        DateTime        @default(now())
 }
 
@@ -1057,6 +1069,7 @@ model EventSponsor {
   addOns          EventSponsorAddOn[]
   booths          BoothSpace[]
   virtualBooth    VirtualBooth?
+  compTickets     SponsorCompTicket[]    // #139
 }
 
 // ─── ESP INTEGRATION ──────────────────────────────────────
@@ -1624,4 +1637,69 @@ model VenueBooth {
 
   @@unique([layoutId, boothNumber])
   @@index([layoutId])
+}
+
+// ─── VENUS TRANCHE 1 (additive) ───────────────────────────
+
+/// #117: event category/type, distinct from EventFormat (in-person/virtual).
+enum EventType {
+  CONFERENCE
+  VIRTUAL
+  DINNER
+  COHORT
+  DESTINATION
+}
+
+/// #138: attendee sign-ups for a session with capacity + waitlist. Capacity
+/// comes from Session.capacityOverride (or room). WAITLISTED when full.
+model SessionSignup {
+  id             String              @id @default(cuid())
+  sessionId      String
+  session        Session             @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  eventId        String
+  event          Event               @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  registrationId String?
+  clerkUserId    String?
+  name           String
+  email          String
+  status         SessionSignupStatus @default(SIGNED_UP)
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+
+  @@index([sessionId, status])
+  @@index([eventId])
+}
+
+enum SessionSignupStatus {
+  SIGNED_UP
+  WAITLISTED
+  CANCELLED
+}
+
+/// #139: comp tickets a sponsor allocates + distributes via claim links,
+/// separate from paid registrations. Claim token stored hashed.
+model SponsorCompTicket {
+  id                      String           @id @default(cuid())
+  eventSponsorId          String
+  eventSponsor            EventSponsor     @relation(fields: [eventSponsorId], references: [id], onDelete: Cascade)
+  eventId                 String
+  event                   Event            @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  ticketTypeId            String?
+  claimTokenHash          String           @unique
+  claimTokenExpiresAt     DateTime?
+  claimedByEmail          String?
+  claimedByRegistrationId String?
+  status                  CompTicketStatus @default(ALLOCATED)
+  createdAt               DateTime         @default(now())
+  updatedAt               DateTime         @updatedAt
+
+  @@index([eventSponsorId])
+  @@index([eventId, status])
+}
+
+enum CompTicketStatus {
+  ALLOCATED
+  SENT
+  CLAIMED
+  REVOKED
 }
