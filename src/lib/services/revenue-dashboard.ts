@@ -16,6 +16,8 @@ import { prisma } from "@/lib/db";
 import { z } from "zod";
 import {
   buildRevenueDashboard,
+  paidOrderCashAsOfWhere,
+  singleRegistrationCashAsOfWhere,
   ticketTypeStreamKey,
   SPONSORSHIP_STREAM_KEY,
   TICKETS_STREAM_KEY,
@@ -59,6 +61,9 @@ export async function setRevenueTarget(
  * type + paid group orders grouped by type. Order-level invoice revenue has
  * no per-type amount; the core layer surfaces it as an "Other / invoiced"
  * residual against the event-level total from getTicketRevenue.
+ *
+ * As-of uses cash-collected dates: paidAt on group orders; createdAt proxy
+ * on single registrations (no Registration.paidAt — see #262 helpers).
  */
 async function getTicketTypeActuals(
   eventId: string,
@@ -73,7 +78,7 @@ async function getTicketTypeActuals(
         stripePaymentId: { not: null },
         ticketOrderId: null,
         paidAmountCents: { not: null },
-        ...(asOf ? { createdAt: { lte: asOf } } : {}),
+        ...singleRegistrationCashAsOfWhere(asOf),
       },
       _sum: { paidAmountCents: true },
     }),
@@ -83,7 +88,7 @@ async function getTicketTypeActuals(
         eventId,
         paymentStatus: "PAID",
         ticketOrderId: null,
-        ...(asOf ? { paidAt: { lte: asOf } } : {}),
+        ...paidOrderCashAsOfWhere(asOf),
       },
       _sum: { amountCents: true },
     }),
@@ -102,9 +107,10 @@ async function getTicketTypeActuals(
 }
 
 /**
- * Assemble the dashboard. When asOf is set, collected ticket revenue is
- * cut off at that date (registration createdAt / order paidAt); the
- * sponsorship pipeline and expense budgets are always current-state.
+ * Assemble the dashboard. When asOf is set, collected ticket revenue is cut
+ * off at cash-collected dates (order paidAt; single-registration createdAt
+ * proxy — see revenue-dashboard-core helpers); sponsorship pipeline and
+ * expense budgets are always current-state.
  */
 export async function getRevenueDashboard(
   eventId: string,

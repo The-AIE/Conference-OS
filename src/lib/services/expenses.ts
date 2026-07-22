@@ -20,6 +20,10 @@ import {
   type ExpenseSummary,
   type PnlStatement,
 } from "@/lib/expenses-core";
+import {
+  paidOrderCashAsOfWhere,
+  singleRegistrationCashAsOfWhere,
+} from "@/lib/revenue-dashboard-core";
 import { getSponsorshipInventory } from "@/lib/services/sponsorship";
 
 // ─── Zod schemas ──────────────────────────────────────────
@@ -138,8 +142,9 @@ export async function getSponsorshipRevenue(eventId: string) {
  * (invoiced/corporate), and paid group orders not yet linked to an order —
  * mirroring the amount semantics in src/lib/ticketing-data.ts without
  * double-counting order-linked registrations. Optional asOf cuts collected
- * revenue off at a date (registration createdAt / order paidAt) for the
- * revenue dashboard's date filter; plan is always current-state.
+ * revenue off at cash-collected dates (see singleRegistrationCashAsOfWhere /
+ * paidOrderCashAsOfWhere in revenue-dashboard-core); plan is always
+ * current-state.
  */
 export async function getTicketRevenue(eventId: string, asOf?: Date) {
   const [types, singles, orders, groupOrders] = await Promise.all([
@@ -154,7 +159,7 @@ export async function getTicketRevenue(eventId: string, asOf?: Date) {
         stripePaymentId: { not: null },
         ticketOrderId: null,
         paidAmountCents: { not: null },
-        ...(asOf ? { createdAt: { lte: asOf } } : {}),
+        ...singleRegistrationCashAsOfWhere(asOf),
       },
       _sum: { paidAmountCents: true },
     }),
@@ -162,7 +167,7 @@ export async function getTicketRevenue(eventId: string, asOf?: Date) {
       where: {
         eventId,
         paymentStatus: "PAID",
-        ...(asOf ? { paidAt: { lte: asOf } } : {}),
+        ...paidOrderCashAsOfWhere(asOf),
       },
       _sum: { amountCents: true },
     }),
@@ -171,7 +176,7 @@ export async function getTicketRevenue(eventId: string, asOf?: Date) {
         eventId,
         paymentStatus: "PAID",
         ticketOrderId: null,
-        ...(asOf ? { paidAt: { lte: asOf } } : {}),
+        ...paidOrderCashAsOfWhere(asOf),
       },
       _sum: { amountCents: true },
     }),

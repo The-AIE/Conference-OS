@@ -12,6 +12,10 @@
  * Series semantics: Actual = committed/collected, Plan = derived forecast
  * (sponsorship pipeline, ticket price × capacity), Target = organizer goal
  * (persisted RevenueTarget rows).
+ *
+ * As-of cash cutoff (#262): TicketOrder / GroupOrder filter on paidAt (true
+ * collection date). Registration has no paidAt/confirmedAt — see
+ * singleRegistrationCashAsOfWhere for the documented proxy (no schema change).
  */
 
 export const SPONSORSHIP_STREAM_KEY = "sponsorship";
@@ -20,6 +24,41 @@ export const OTHER_TICKETS_STREAM_KEY = "tickets-other";
 
 export function ticketTypeStreamKey(ticketTypeId: string): string {
   return `ticket-type:${ticketTypeId}`;
+}
+
+/**
+ * Prisma where fragment for as-of on paid *single* registrations.
+ *
+ * Registration has no paidAt / confirmedAt field (schema change deferred in
+ * #262). Best available proxy: `createdAt`. Paid singles in revenue queries
+ * already require stripePaymentId + paidAmountCents; the row is written at
+ * Stripe Checkout start and payment usually completes in the same session, so
+ * createdAt is the closest local timestamp to cash-collected without a schema
+ * change. Prefer paidAt via paidOrderCashAsOfWhere for TicketOrder / GroupOrder.
+ */
+export function singleRegistrationCashAsOfWhere(
+  asOf?: Date
+): { createdAt: { lte: Date } } | Record<string, never> {
+  if (!asOf) return {};
+  return { createdAt: { lte: asOf } };
+}
+
+/**
+ * Prisma where fragment for as-of on entities that store a real paidAt
+ * (TicketOrder, GroupOrder, TicketInvoice).
+ */
+export function paidOrderCashAsOfWhere(
+  asOf?: Date
+): { paidAt: { lte: Date } } | Record<string, never> {
+  if (!asOf) return {};
+  return { paidAt: { lte: asOf } };
+}
+
+/** True when a stream has a positive organizer goal (covers goal % math). */
+export function streamHasPositiveTarget(
+  targetCents: number | null | undefined
+): boolean {
+  return targetCents != null && targetCents > 0;
 }
 
 export interface StreamSource {
@@ -121,17 +160,41 @@ export function buildRevenueDashboard(
     );
   }
 
+  // Total target display: sum of non-null stream targets (missing = 0 for the
+  // stored goal total). %-to-goal must NOT use full actual over that partial
+  // sum — that inflates progress when only some streams have goals (#262).
   const anyTarget =
     sponsorship.targetCents != null || tickets.targetCents != null;
-  const totals = deriveSeries({
+  const totalTargetCents = anyTarget
+    ? (sponsorship.targetCents ?? 0) + (tickets.targetCents ?? 0)
+    : null;
+  // Denominator/numerator for %: only streams the target actually covers
+  // (positive goal). Uncovered stream actuals are excluded from the ratio.
+  const coveredStreams = [sponsorship, tickets].filter((s) =>
+    streamHasPositiveTarget(s.targetCents)
+  );
+  const coveredTargetCents = coveredStreams.reduce(
+    (sum, s) => sum + (s.targetCents as number),
+    0
+  );
+  const coveredActualCents = coveredStreams.reduce(
+    (sum, s) => sum + s.actualCents,
+    0
+  );
+
+  const fullActualCents = sponsorship.actualCents + tickets.actualCents;
+  const fullPlanCents = sponsorship.planCents + tickets.planCents;
+  const totals: StreamSeries = {
     key: "total",
     label: "Total revenue",
-    planCents: sponsorship.planCents + tickets.planCents,
-    actualCents: sponsorship.actualCents + tickets.actualCents,
-    targetCents: anyTarget
-      ? (sponsorship.targetCents ?? 0) + (tickets.targetCents ?? 0)
-      : null,
-  });
+    planCents: fullPlanCents,
+    actualCents: fullActualCents,
+    targetCents: totalTargetCents,
+    pctToTarget:
+      coveredTargetCents > 0 ? coveredActualCents / coveredTargetCents : null,
+    pctToPlan: fullPlanCents > 0 ? fullActualCents / fullPlanCents : null,
+    varianceToPlanCents: fullActualCents - fullPlanCents,
+  };
 
   const net = {
     planCents: totals.planCents - input.expenses.budgetedCents,

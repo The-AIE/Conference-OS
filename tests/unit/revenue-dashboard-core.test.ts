@@ -8,6 +8,9 @@ import { describe, expect, it } from 'vitest';
 import {
   buildRevenueDashboard,
   buildRevenueCsv,
+  paidOrderCashAsOfWhere,
+  singleRegistrationCashAsOfWhere,
+  streamHasPositiveTarget,
   ticketTypeStreamKey,
   type RevenueDashboardInput,
 } from '../../src/lib/revenue-dashboard-core';
@@ -39,6 +42,33 @@ function baseInput(
   };
 }
 
+describe('as-of cash date helpers (#262)', () => {
+  const cutoff = new Date('2026-06-15T23:59:59.999Z');
+
+  it('uses createdAt proxy for single registrations (no Registration.paidAt)', () => {
+    expect(singleRegistrationCashAsOfWhere(undefined)).toEqual({});
+    expect(singleRegistrationCashAsOfWhere(cutoff)).toEqual({
+      createdAt: { lte: cutoff },
+    });
+    // Must not invent a paidAt filter on Registration — field does not exist.
+    expect(singleRegistrationCashAsOfWhere(cutoff)).not.toHaveProperty('paidAt');
+  });
+
+  it('uses real paidAt for TicketOrder / GroupOrder cash cutoff', () => {
+    expect(paidOrderCashAsOfWhere(undefined)).toEqual({});
+    expect(paidOrderCashAsOfWhere(cutoff)).toEqual({
+      paidAt: { lte: cutoff },
+    });
+    expect(paidOrderCashAsOfWhere(cutoff)).not.toHaveProperty('createdAt');
+  });
+
+  it('streamHasPositiveTarget treats null/0 as uncovered', () => {
+    expect(streamHasPositiveTarget(null)).toBe(false);
+    expect(streamHasPositiveTarget(0)).toBe(false);
+    expect(streamHasPositiveTarget(1)).toBe(true);
+  });
+});
+
 describe('buildRevenueDashboard', () => {
   it('derives per-stream actual/plan/target with % to target and plan', () => {
     const d = buildRevenueDashboard(baseInput());
@@ -55,6 +85,49 @@ describe('buildRevenueDashboard', () => {
     expect(d.totals.planCents).toBe(227_000_000);
     expect(d.totals.targetCents).toBe(230_000_000);
     expect(d.totals.pctToTarget).toBeCloseTo(70_000_000 / 230_000_000, 6);
+  });
+
+  it('does not inflate %-to-goal when only one stream has a target', () => {
+    // Sponsorship goal only: total actual still includes tickets, but % uses
+    // covered streams only (sponsorship actual ÷ sponsorship target).
+    const d = buildRevenueDashboard(
+      baseInput({
+        sponsorship: {
+          planCents: 77_000_000,
+          actualCents: 30_000_000,
+          targetCents: 80_000_000,
+        },
+        tickets: {
+          planCents: 150_000_000,
+          actualCents: 40_000_000,
+          targetCents: null,
+        },
+      })
+    );
+    expect(d.totals.actualCents).toBe(70_000_000);
+    expect(d.totals.targetCents).toBe(80_000_000);
+    // Old bug: 70M / 80M = 87.5% (tickets actual inflated the ratio).
+    expect(d.totals.pctToTarget).toBeCloseTo(30_000_000 / 80_000_000, 6);
+    expect(d.totals.pctToTarget).not.toBeCloseTo(70_000_000 / 80_000_000, 6);
+  });
+
+  it('covers only positive targets when the other stream is zeroed', () => {
+    const d = buildRevenueDashboard(
+      baseInput({
+        sponsorship: {
+          planCents: 10_000_000,
+          actualCents: 5_000_000,
+          targetCents: 10_000_000,
+        },
+        tickets: {
+          planCents: 20_000_000,
+          actualCents: 15_000_000,
+          targetCents: 0,
+        },
+      })
+    );
+    expect(d.totals.targetCents).toBe(10_000_000);
+    expect(d.totals.pctToTarget).toBeCloseTo(5_000_000 / 10_000_000, 6);
   });
 
   it('leaves total target null when no stream has a target', () => {
@@ -126,6 +199,7 @@ describe('buildRevenueDashboard', () => {
     );
     expect(d.streams[0].pctToTarget).toBeNull();
     expect(d.streams[1].pctToTarget).toBeNull();
+    expect(d.totals.pctToTarget).toBeNull();
   });
 });
 
