@@ -58,9 +58,12 @@ export function TracksManager({
 
           <div className="space-y-4 p-6">
             {tracks.length === 0 ? (
-              <div className="rounded-lg border border-dashed border-gray-600 p-8 text-center">
+              <div
+                role="status"
+                className="rounded-xl border border-dashed border-gray-600 bg-gray-900/40 px-6 py-8 text-center"
+              >
                 <p className="font-medium text-white">No tracks yet</p>
-                <p className="mt-1 text-sm text-gray-400">
+                <p className="mx-auto mt-1 max-w-md text-sm text-gray-400">
                   Create a track to group sessions by topic or room.
                 </p>
               </div>

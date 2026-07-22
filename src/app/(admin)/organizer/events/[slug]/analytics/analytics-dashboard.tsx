@@ -15,6 +15,7 @@ import {
 } from './actions';
 import { formatUsd } from '@/lib/expenses-core';
 import { toast } from 'sonner';
+import { EmptyState, ErrorBanner, LoadingBlock } from '@/components/organizer';
 
 interface RegistrationData {
   status: string;
@@ -87,16 +88,20 @@ function BudgetPnlCard({
       </div>
 
       {!hasExpenseLines ? (
-        <p className="text-sm text-gray-400">
-          No budget lines or revenue yet.{' '}
-          <Link
-            href={`/organizer/events/${slug}/expenses`}
-            className="text-blue-400 hover:text-blue-300"
-          >
-            Seed the Budget tab
-          </Link>{' '}
-          to track expenses and P&amp;L.
-        </p>
+        <EmptyState
+          size="sm"
+          className="border-gray-600 bg-gray-900/40"
+          title="No budget or revenue yet"
+          description="Seed the Budget tab to track expenses and P&L against plan."
+          action={
+            <Link
+              href={`/organizer/events/${slug}/expenses`}
+              className="inline-flex rounded-lg bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+            >
+              Open Budget
+            </Link>
+          }
+        />
       ) : (
         <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
           <div>
@@ -185,37 +190,41 @@ export default function AnalyticsDashboard({
 }: AnalyticsDashboardProps) {
   const [analytics, setAnalytics] = useState<AnalyticsData | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
+    let cancelled = false;
     const loadAnalytics = async () => {
       try {
         const data = await getAnalyticsData(event.id);
+        if (cancelled) return;
         setAnalytics(data);
+        setLoadError(null);
       } catch (error) {
         console.error('Failed to load analytics:', error);
+        if (cancelled) return;
+        setLoadError('Failed to load analytics data');
         toast.error('Failed to load analytics data');
       } finally {
-        setIsLoading(false);
+        if (!cancelled) setIsLoading(false);
       }
     };
 
+    setIsLoading(true);
     loadAnalytics();
     const interval = setInterval(loadAnalytics, 60000); // Auto-refresh every 60 seconds
-    return () => clearInterval(interval);
-  }, [event.id]);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, [event.id, reloadKey]);
 
   if (isLoading) {
     return (
       <div className="space-y-8">
         <BudgetPnlCard slug={event.slug} pnl={pnl} />
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-          {[...Array(4)].map((_, i) => (
-            <div key={i} className="bg-gray-800 rounded-lg p-6 animate-pulse">
-              <div className="h-8 bg-gray-700 rounded w-24 mb-2"></div>
-              <div className="h-6 bg-gray-700 rounded w-16"></div>
-            </div>
-          ))}
-        </div>
+        <LoadingBlock variant="skeleton-cards" count={4} label="Loading analytics" />
       </div>
     );
   }
@@ -224,9 +233,21 @@ export default function AnalyticsDashboard({
     return (
       <div className="space-y-8">
         <BudgetPnlCard slug={event.slug} pnl={pnl} />
-        <div className="bg-gray-800 rounded-lg p-6 text-center text-gray-400">
-          Unable to load analytics data
-        </div>
+        <ErrorBanner
+          message={loadError ?? 'Unable to load analytics data'}
+          action={
+            <button
+              type="button"
+              onClick={() => {
+                setLoadError(null);
+                setReloadKey((k) => k + 1);
+              }}
+              className="rounded-lg bg-red-800/60 px-3 py-1.5 text-sm font-medium text-red-50 hover:bg-red-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-300"
+            >
+              Retry
+            </button>
+          }
+        />
       </div>
     );
   }
@@ -287,7 +308,20 @@ export default function AnalyticsDashboard({
                 </div>
               ))
             ) : (
-              <p className="text-gray-400">No registration data available</p>
+              <EmptyState
+                size="sm"
+                className="border-gray-600 bg-transparent"
+                title="No registrations yet"
+                description="Timeline fills in as people register."
+                action={
+                  <Link
+                    href={`/organizer/events/${event.slug}/tickets`}
+                    className="text-sm font-medium text-blue-400 hover:text-blue-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 rounded"
+                  >
+                    Set up tickets →
+                  </Link>
+                }
+              />
             )}
           </div>
         </div>
@@ -314,7 +348,12 @@ export default function AnalyticsDashboard({
                 </div>
               ))
             ) : (
-              <p className="text-gray-400">No ticket type data available</p>
+              <EmptyState
+                size="sm"
+                className="border-gray-600 bg-transparent"
+                title="No ticket type breakdown yet"
+                description="Breakdown appears once registrations land."
+              />
             )}
           </div>
         </div>
@@ -357,7 +396,14 @@ export default function AnalyticsDashboard({
               );
             })
           ) : (
-            <p className="text-gray-400 col-span-full">No status data available</p>
+            <div className="col-span-full">
+              <EmptyState
+                size="sm"
+                className="border-gray-600 bg-transparent"
+                title="No status data yet"
+                description="Statuses update as registrations move through the funnel."
+              />
+            </div>
           )}
         </div>
       </div>

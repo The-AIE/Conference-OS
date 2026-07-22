@@ -14,6 +14,8 @@ import {
   updateTicketType,
 } from './actions';
 import { toDateInputValue } from '@/lib/optional-date';
+import { EmptyState, ErrorBanner } from '@/components/organizer';
+import LoadingSpinner from '@/components/loading-spinner';
 
 type TicketTypeWithInventory = TicketType & {
   sold: number;
@@ -160,12 +162,15 @@ export default function TicketTypesManagerClient({
     }
   };
 
+  const focusRing =
+    'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 focus-visible:ring-offset-2 focus-visible:ring-offset-gray-900';
+
   return (
-    <section>
-      <div className="mb-6 flex items-center justify-between gap-4">
+    <section className="space-y-6">
+      <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h2 className="text-2xl font-bold">Ticket types</h2>
-          <p className="text-sm text-gray-400">
+          <h2 className="text-2xl font-bold tracking-tight">Ticket types</h2>
+          <p className="mt-1 text-sm text-gray-400">
             Configure pricing, inventory, and sale windows.
           </p>
         </div>
@@ -173,44 +178,82 @@ export default function TicketTypesManagerClient({
           type="button"
           onClick={addTicket}
           disabled={isLoading}
-          className="flex items-center gap-2 rounded bg-blue-600 px-4 py-2 hover:bg-blue-700 disabled:bg-gray-600"
+          className={`inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium hover:bg-blue-700 disabled:bg-gray-600 ${focusRing}`}
         >
-          <Plus size={20} /> Add ticket type
+          <Plus size={18} aria-hidden="true" /> Add ticket type
         </button>
       </div>
 
-      {error && (
-        <div role="alert" className="mb-6 rounded border border-red-700 bg-red-900 px-4 py-3 text-red-100">
-          {error}
-        </div>
-      )}
+      {error ? (
+        <ErrorBanner message={error} onDismiss={() => setError(null)} className="mb-0" />
+      ) : null}
 
       {showForm && (
-        <form onSubmit={submitTicket} className="mb-6 rounded-lg border border-gray-700 bg-gray-800 p-6">
+        <form
+          onSubmit={submitTicket}
+          className="rounded-xl border border-gray-700 bg-gray-800 p-6"
+          aria-busy={isLoading}
+        >
           <div className="mb-4 grid gap-4 md:grid-cols-2">
             <label className="text-sm font-medium">
               Name *
-              <input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="mt-2 w-full rounded border border-gray-600 bg-gray-700 px-3 py-2" />
+              <input
+                required
+                value={form.name}
+                onChange={(e) => setForm({ ...form, name: e.target.value })}
+                className={`mt-2 w-full rounded border border-gray-600 bg-gray-700 px-3 py-2 ${focusRing}`}
+              />
             </label>
             <label className="text-sm font-medium">
               Price (USD) *
-              <input required min="0" type="number" step="0.01" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} className="mt-2 w-full rounded border border-gray-600 bg-gray-700 px-3 py-2" />
+              <input
+                required
+                min="0"
+                type="number"
+                step="0.01"
+                value={form.price}
+                onChange={(e) => setForm({ ...form, price: e.target.value })}
+                className={`mt-2 w-full rounded border border-gray-600 bg-gray-700 px-3 py-2 ${focusRing}`}
+              />
             </label>
             <label className="text-sm font-medium">
               Description
-              <input value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} className="mt-2 w-full rounded border border-gray-600 bg-gray-700 px-3 py-2" />
+              <input
+                value={form.description}
+                onChange={(e) => setForm({ ...form, description: e.target.value })}
+                className={`mt-2 w-full rounded border border-gray-600 bg-gray-700 px-3 py-2 ${focusRing}`}
+              />
             </label>
             <label className="text-sm font-medium">
               Quantity *
-              <input required min="0" type="number" value={form.quantity} onChange={(e) => setForm({ ...form, quantity: e.target.value })} className="mt-2 w-full rounded border border-gray-600 bg-gray-700 px-3 py-2" />
+              <input
+                required
+                min="0"
+                type="number"
+                value={form.quantity}
+                onChange={(e) => setForm({ ...form, quantity: e.target.value })}
+                className={`mt-2 w-full rounded border border-gray-600 bg-gray-700 px-3 py-2 ${focusRing}`}
+              />
             </label>
             <label className="text-sm font-medium">
               Sale starts
-              <input aria-describedby="ticket-sale-window-help" type="date" value={form.saleStartsAt} onChange={(e) => setForm({ ...form, saleStartsAt: e.target.value })} className="mt-2 w-full rounded border border-gray-600 bg-gray-700 px-3 py-2" />
+              <input
+                aria-describedby="ticket-sale-window-help"
+                type="date"
+                value={form.saleStartsAt}
+                onChange={(e) => setForm({ ...form, saleStartsAt: e.target.value })}
+                className={`mt-2 w-full rounded border border-gray-600 bg-gray-700 px-3 py-2 ${focusRing}`}
+              />
             </label>
             <label className="text-sm font-medium">
               Sale ends
-              <input aria-describedby="ticket-sale-window-help" type="date" value={form.saleEndsAt} onChange={(e) => setForm({ ...form, saleEndsAt: e.target.value })} className="mt-2 w-full rounded border border-gray-600 bg-gray-700 px-3 py-2" />
+              <input
+                aria-describedby="ticket-sale-window-help"
+                type="date"
+                value={form.saleEndsAt}
+                onChange={(e) => setForm({ ...form, saleEndsAt: e.target.value })}
+                className={`mt-2 w-full rounded border border-gray-600 bg-gray-700 px-3 py-2 ${focusRing}`}
+              />
             </label>
             <p id="ticket-sale-window-help" className="text-xs text-gray-400 md:col-span-2">
               Optional. Leave the start blank to make this ticket available as soon as
@@ -219,38 +262,112 @@ export default function TicketTypesManagerClient({
             </p>
           </div>
           <div className="mb-6 flex flex-wrap gap-6">
-            <label className="text-sm font-medium"><input type="checkbox" checked={form.isVirtual} onChange={(e) => setForm({ ...form, isVirtual: e.target.checked })} className="mr-2" />Virtual ticket</label>
-            <label className="text-sm font-medium"><input type="checkbox" checked={form.isVendor} onChange={(e) => setForm({ ...form, isVendor: e.target.checked })} className="mr-2" />Vendor / exhibitor</label>
+            <label className="text-sm font-medium">
+              <input
+                type="checkbox"
+                checked={form.isVirtual}
+                onChange={(e) => setForm({ ...form, isVirtual: e.target.checked })}
+                className="mr-2"
+              />
+              Virtual ticket
+            </label>
+            <label className="text-sm font-medium">
+              <input
+                type="checkbox"
+                checked={form.isVendor}
+                onChange={(e) => setForm({ ...form, isVendor: e.target.checked })}
+                className="mr-2"
+              />
+              Vendor / exhibitor
+            </label>
           </div>
-          <div className="flex gap-2">
-            <button disabled={isLoading} className="rounded bg-blue-600 px-4 py-2 hover:bg-blue-700 disabled:bg-gray-600">
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="submit"
+              disabled={isLoading}
+              className={`inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium hover:bg-blue-700 disabled:bg-gray-600 ${focusRing}`}
+            >
+              {isLoading ? <LoadingSpinner className="h-4 w-4" label="Saving ticket type" /> : null}
               {editingTicket ? 'Update' : 'Create'} ticket type
             </button>
-            <button type="button" onClick={() => setShowForm(false)} className="rounded bg-gray-700 px-4 py-2 hover:bg-gray-600">Cancel</button>
+            <button
+              type="button"
+              onClick={() => setShowForm(false)}
+              className={`rounded-lg bg-gray-700 px-4 py-2 text-sm hover:bg-gray-600 ${focusRing}`}
+            >
+              Cancel
+            </button>
           </div>
         </form>
       )}
 
       {ticketTypes.length === 0 ? (
-        <p className="rounded border border-dashed border-gray-700 p-8 text-center text-gray-400">
-          No ticket types yet.
-        </p>
+        <EmptyState
+          title="No ticket types yet"
+          description="Create Early Bird, General Admission, or Vendor passes so registration can go live."
+          action={
+            !showForm ? (
+              <button
+                type="button"
+                onClick={addTicket}
+                disabled={isLoading}
+                className={`inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium hover:bg-blue-700 disabled:bg-gray-600 ${focusRing}`}
+              >
+                <Plus size={18} aria-hidden="true" /> Add ticket type
+              </button>
+            ) : null
+          }
+        />
       ) : (
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
           {ticketTypes.map((ticket) => (
-            <article key={ticket.id} className="rounded-lg border border-gray-700 bg-gray-800 p-4">
+            <article
+              key={ticket.id}
+              className="rounded-xl border border-gray-700 bg-gray-800 p-5"
+            >
               <h3 className="mb-2 text-lg font-semibold">{ticket.name}</h3>
               <p className="mb-3 text-sm text-gray-400">{ticket.description}</p>
               <div className="mb-4 space-y-1 text-sm">
                 <p>Price: ${(ticket.price / 100).toFixed(2)}</p>
-                <p>Available: {ticket.remaining} / {ticket.quantity}</p>
-                <p className="text-gray-400">Sold: {ticket.sold}{ticket.held > 0 ? ` · Checkout holds: ${ticket.held}` : ''}</p>
-                <p className="text-gray-400">{ticket.isVirtual ? 'Virtual' : 'In-person'}{ticket.isVendor ? ' · Vendor' : ''}</p>
+                <p>
+                  Available: {ticket.remaining} / {ticket.quantity}
+                </p>
+                <p className="text-gray-400">
+                  Sold: {ticket.sold}
+                  {ticket.held > 0 ? ` · Checkout holds: ${ticket.held}` : ''}
+                </p>
+                <p className="text-gray-400">
+                  {ticket.isVirtual ? 'Virtual' : 'In-person'}
+                  {ticket.isVendor ? ' · Vendor' : ''}
+                </p>
               </div>
-              {ticket.saleStartsAt && <p className="mb-1 text-xs text-gray-500">Sales open: {new Date(ticket.saleStartsAt).toLocaleDateString()}</p>}
+              {ticket.saleStartsAt && (
+                <p className="mb-1 text-xs text-gray-500">
+                  Sales open: {new Date(ticket.saleStartsAt).toLocaleDateString()}
+                </p>
+              )}
               <div className="mt-4 flex gap-2">
-                <button type="button" onClick={() => editTicket(ticket)} disabled={isLoading} className="flex flex-1 items-center justify-center gap-1 rounded bg-blue-600 px-3 py-1 text-sm hover:bg-blue-700"><Edit2 size={16} /> Edit</button>
-                <button type="button" onClick={() => removeTicket(ticket.id)} disabled={ticket.hasRegistrations || isLoading} title={ticket.hasRegistrations ? 'Ticket types with registrations cannot be deleted' : undefined} className="flex flex-1 items-center justify-center gap-1 rounded bg-red-600 px-3 py-1 text-sm hover:bg-red-700 disabled:bg-gray-600"><Trash2 size={16} /> Delete</button>
+                <button
+                  type="button"
+                  onClick={() => editTicket(ticket)}
+                  disabled={isLoading}
+                  className={`flex flex-1 items-center justify-center gap-1 rounded-lg bg-blue-600 px-3 py-1.5 text-sm hover:bg-blue-700 disabled:opacity-50 ${focusRing}`}
+                >
+                  <Edit2 size={16} aria-hidden="true" /> Edit
+                </button>
+                <button
+                  type="button"
+                  onClick={() => removeTicket(ticket.id)}
+                  disabled={ticket.hasRegistrations || isLoading}
+                  title={
+                    ticket.hasRegistrations
+                      ? 'Ticket types with registrations cannot be deleted'
+                      : undefined
+                  }
+                  className={`flex flex-1 items-center justify-center gap-1 rounded-lg bg-red-600 px-3 py-1.5 text-sm hover:bg-red-700 disabled:bg-gray-600 ${focusRing}`}
+                >
+                  <Trash2 size={16} aria-hidden="true" /> Delete
+                </button>
               </div>
             </article>
           ))}

@@ -120,10 +120,13 @@ export default async function SchedulePage({ params }: SchedulePageProps) {
 
   return (
     <div>
-      <div className="mb-8">
-        <h1 className="text-3xl font-bold text-white">{event.name}</h1>
-        <p className="mt-2 text-gray-400">Manage event schedule and sessions</p>
-      </div>
+      <header className="mb-8">
+        <p className="text-sm font-medium text-gray-400">{event.name}</p>
+        <h1 className="mt-1 text-3xl font-bold tracking-tight text-white">Schedule</h1>
+        <p className="mt-2 text-sm text-gray-400">
+          Build tracks, place sessions, and publish the public agenda.
+        </p>
+      </header>
 
       <ScheduleBuilder
         event={serializedEvent}

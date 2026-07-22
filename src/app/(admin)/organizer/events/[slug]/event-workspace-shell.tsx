@@ -46,10 +46,10 @@ export function NavContent({
             href={item.href}
             onClick={onItemClick}
             aria-current={item.isActive ? 'page' : undefined}
-            className={`flex min-h-11 items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors ${
+            className={`flex min-h-11 items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 ${
               item.isActive
                 ? 'bg-blue-600/20 text-blue-400'
-                : 'text-gray-400 hover:text-gray-200 hover:bg-gray-800'
+                : 'text-gray-400 hover:bg-gray-800 hover:text-gray-200'
             }`}
             title={collapsed ? item.name : undefined}
           >

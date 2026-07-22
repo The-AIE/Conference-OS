@@ -65,9 +65,12 @@ export default async function TicketsPage({ params }: TicketsPageProps) {
   return (
     <div className="min-h-screen bg-gray-900 p-6 text-white">
       <div className="mx-auto max-w-7xl">
-        <header className="mb-2">
-          <h1 className="text-4xl font-bold">{event.name}</h1>
-          <p className="text-gray-400">Ticketing</p>
+        <header className="mb-6">
+          <p className="text-sm font-medium text-gray-400">Ticketing</p>
+          <h1 className="mt-1 text-3xl font-bold tracking-tight">{event.name}</h1>
+          <p className="mt-2 text-sm text-gray-400">
+            Manage ticket types, pricing, and inventory for this event.
+          </p>
         </header>
         <TicketingNav slug={slug} active="tickets" />
         <TicketTypesManagerClient

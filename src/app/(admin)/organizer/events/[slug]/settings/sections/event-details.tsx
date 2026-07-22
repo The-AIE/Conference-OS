@@ -145,37 +145,55 @@ export default function EventDetailsSection({ event }: EventDetailsSectionProps)
         </div>
 
         <div>
-          <label className="block text-sm font-medium text-gray-300 mb-2">Description</label>
+          <label
+            htmlFor="event-settings-description"
+            className="mb-2 block text-sm font-medium text-gray-300"
+          >
+            Description
+          </label>
           <textarea
+            id="event-settings-description"
             name="description"
             value={formData.description}
             onChange={handleChange}
             rows={4}
-            className="w-full rounded-lg bg-gray-700 border border-gray-600 px-4 py-2 text-white placeholder-gray-400 focus:border-blue-500 focus:outline-none"
+            className="w-full rounded-lg border border-gray-600 bg-gray-700 px-4 py-2 text-white placeholder-gray-400 focus:border-blue-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
           />
         </div>
 
-        <div className="grid grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div>
-            <label className="block text-sm font-medium text-gray-300 mb-2">Start Date</label>
+            <label
+              htmlFor="event-settings-start-date"
+              className="mb-2 block text-sm font-medium text-gray-300"
+            >
+              Start Date
+            </label>
             <input
+              id="event-settings-start-date"
               type="date"
               name="startDate"
               value={formData.startDate}
               onChange={handleChange}
               required
-              className="w-full rounded-lg bg-gray-700 border border-gray-600 px-4 py-2 text-white placeholder-gray-400 focus:border-blue-500 focus:outline-none"
+              className="w-full rounded-lg border border-gray-600 bg-gray-700 px-4 py-2 text-white placeholder-gray-400 focus:border-blue-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
             />
           </div>
           <div>
-            <label className="block text-sm font-medium text-gray-300 mb-2">End Date</label>
+            <label
+              htmlFor="event-settings-end-date"
+              className="mb-2 block text-sm font-medium text-gray-300"
+            >
+              End Date
+            </label>
             <input
+              id="event-settings-end-date"
               type="date"
               name="endDate"
               value={formData.endDate}
               onChange={handleChange}
               required
-              className="w-full rounded-lg bg-gray-700 border border-gray-600 px-4 py-2 text-white placeholder-gray-400 focus:border-blue-500 focus:outline-none"
+              className="w-full rounded-lg border border-gray-600 bg-gray-700 px-4 py-2 text-white placeholder-gray-400 focus:border-blue-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
             />
           </div>
         </div>
@@ -256,63 +274,93 @@ export default function EventDetailsSection({ event }: EventDetailsSectionProps)
         </div>
 
         <div>
-          <label className="block text-sm font-medium text-gray-300 mb-2">Banner URL</label>
+          <label
+            htmlFor="event-settings-banner-url"
+            className="mb-2 block text-sm font-medium text-gray-300"
+          >
+            Banner URL
+          </label>
           <input
+            id="event-settings-banner-url"
             type="url"
             name="bannerUrl"
             value={formData.bannerUrl}
             onChange={handleChange}
             placeholder="https://example.com/banner.jpg"
-            className="w-full rounded-lg bg-gray-700 border border-gray-600 px-4 py-2 text-white placeholder-gray-400 focus:border-blue-500 focus:outline-none"
+            className="w-full rounded-lg border border-gray-600 bg-gray-700 px-4 py-2 text-white placeholder-gray-400 focus:border-blue-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
           />
         </div>
 
         <div>
-          <label className="block text-sm font-medium text-gray-300 mb-2">Website URL</label>
+          <label
+            htmlFor="event-settings-website-url"
+            className="mb-2 block text-sm font-medium text-gray-300"
+          >
+            Website URL
+          </label>
           <input
+            id="event-settings-website-url"
             type="url"
             name="websiteUrl"
             value={formData.websiteUrl}
             onChange={handleChange}
             placeholder="https://example.com"
-            className="w-full rounded-lg bg-gray-700 border border-gray-600 px-4 py-2 text-white placeholder-gray-400 focus:border-blue-500 focus:outline-none"
+            className="w-full rounded-lg border border-gray-600 bg-gray-700 px-4 py-2 text-white placeholder-gray-400 focus:border-blue-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
           />
         </div>
 
-        <div className="grid grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div>
-            <label className="block text-sm font-medium text-gray-300 mb-2">X Handle</label>
+            <label
+              htmlFor="event-settings-x-handle"
+              className="mb-2 block text-sm font-medium text-gray-300"
+            >
+              X Handle
+            </label>
             <input
+              id="event-settings-x-handle"
               type="text"
               name="xHandle"
               value={formData.xHandle}
               onChange={handleChange}
               placeholder="@handle"
-              className="w-full rounded-lg bg-gray-700 border border-gray-600 px-4 py-2 text-white placeholder-gray-400 focus:border-blue-500 focus:outline-none"
+              className="w-full rounded-lg border border-gray-600 bg-gray-700 px-4 py-2 text-white placeholder-gray-400 focus:border-blue-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
             />
           </div>
           <div>
-            <label className="block text-sm font-medium text-gray-300 mb-2">LinkedIn URL</label>
+            <label
+              htmlFor="event-settings-linkedin-url"
+              className="mb-2 block text-sm font-medium text-gray-300"
+            >
+              LinkedIn URL
+            </label>
             <input
+              id="event-settings-linkedin-url"
               type="url"
               name="linkedinUrl"
               value={formData.linkedinUrl}
               onChange={handleChange}
               placeholder="https://linkedin.com/company/..."
-              className="w-full rounded-lg bg-gray-700 border border-gray-600 px-4 py-2 text-white placeholder-gray-400 focus:border-blue-500 focus:outline-none"
+              className="w-full rounded-lg border border-gray-600 bg-gray-700 px-4 py-2 text-white placeholder-gray-400 focus:border-blue-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
             />
           </div>
         </div>
 
         <div>
-          <label className="block text-sm font-medium text-gray-300 mb-2">Hashtag</label>
+          <label
+            htmlFor="event-settings-hashtag"
+            className="mb-2 block text-sm font-medium text-gray-300"
+          >
+            Hashtag
+          </label>
           <input
+            id="event-settings-hashtag"
             type="text"
             name="hashtag"
             value={formData.hashtag}
             onChange={handleChange}
             placeholder="#eventname"
-            className="w-full rounded-lg bg-gray-700 border border-gray-600 px-4 py-2 text-white placeholder-gray-400 focus:border-blue-500 focus:outline-none"
+            className="w-full rounded-lg border border-gray-600 bg-gray-700 px-4 py-2 text-white placeholder-gray-400 focus:border-blue-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
           />
         </div>
 
@@ -320,9 +368,10 @@ export default function EventDetailsSection({ event }: EventDetailsSectionProps)
           <button
             type="submit"
             disabled={isLoading}
-            className="flex-1 rounded-lg bg-blue-600 px-6 py-2 font-medium text-white hover:bg-blue-700 disabled:opacity-50 transition-colors"
+            aria-busy={isLoading}
+            className="flex-1 rounded-lg bg-blue-600 px-6 py-2 font-medium text-white transition-colors hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 disabled:opacity-50"
           >
-            {isLoading ? 'Saving...' : 'Save Changes'}
+            {isLoading ? 'Saving…' : 'Save Changes'}
           </button>
         </div>
       </form>

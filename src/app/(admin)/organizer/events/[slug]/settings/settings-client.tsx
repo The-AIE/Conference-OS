@@ -66,20 +66,25 @@ export default function SettingsPageClient({ event, venues, slackSettings, initi
 
   return (
     <div>
-      <div className="mb-8">
-        <h1 className="text-3xl font-bold text-white">{event.name}</h1>
-        <p className="mt-2 text-gray-400">Manage event settings and configuration</p>
-      </div>
+      <header className="mb-8">
+        <p className="text-sm font-medium text-gray-400">{event.name}</p>
+        <h1 className="mt-1 text-3xl font-bold tracking-tight text-white">Settings</h1>
+        <p className="mt-2 text-sm text-gray-400">
+          Event details, branding, integrations, and program configuration.
+        </p>
+      </header>
 
-      <div className="flex gap-8">
+      <div className="flex flex-col gap-8 lg:flex-row">
         {/* Sidebar Navigation */}
-        <aside className="w-48 flex-shrink-0">
-          <nav className="space-y-1">
+        <aside className="w-full shrink-0 lg:w-48">
+          <nav className="space-y-1" aria-label="Settings sections">
             {SECTIONS.map((section) => (
               <button
                 key={section.id}
+                type="button"
                 onClick={() => setActiveTab(section.id)}
-                className={`w-full text-left px-4 py-2 rounded-md text-sm font-medium transition-colors ${
+                aria-current={activeTab === section.id ? 'page' : undefined}
+                className={`w-full rounded-md px-4 py-2 text-left text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 ${
                   activeTab === section.id
                     ? 'bg-blue-600 text-white'
                     : 'text-gray-300 hover:bg-gray-700 hover:text-white'
@@ -92,7 +97,7 @@ export default function SettingsPageClient({ event, venues, slackSettings, initi
         </aside>
 
         {/* Main Content */}
-        <main className="flex-1 min-h-screen">
+        <main className="min-h-screen min-w-0 flex-1">
           {activeTab === 'event-details' && (
             <EventDetailsSection event={event} />
           )}

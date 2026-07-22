@@ -52,6 +52,7 @@ import {
   BenefitInput,
   AddOnInput,
 } from './actions';
+import { EmptyState, ErrorBanner } from '@/components/organizer';
 
 type TierFull = SponsorTier & {
   benefitItems: SponsorBenefit[];
@@ -150,45 +151,46 @@ export default function SponsorshipManager({
   ];
 
   return (
-    <div>
-      <div className="flex items-center justify-between mb-6">
-        <div>
-          <h1 className="text-2xl font-bold text-white">Sponsorship</h1>
-          <p className="text-sm text-gray-400 mt-1">
-            Build the prospectus: levels, benefits, add-on sponsorships, and booth inventory.{' '}
-            <a href={`/events/${slug}/sponsors/prospectus`} target="_blank" className="text-blue-400 hover:underline">
-              View public prospectus →
-            </a>
-          </p>
-        </div>
-      </div>
+    <div className="space-y-6">
+      <header>
+        <h1 className="text-3xl font-bold tracking-tight text-white">Sponsorship</h1>
+        <p className="mt-2 text-sm text-gray-400">
+          Build the prospectus: levels, benefits, add-on sponsorships, and booth inventory.{' '}
+          <a
+            href={`/events/${slug}/sponsors/prospectus`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-blue-400 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 rounded"
+          >
+            View public prospectus →
+          </a>
+        </p>
+      </header>
 
-      <div className="flex flex-wrap gap-2 mb-6">
+      <div className="flex flex-wrap gap-2" role="tablist" aria-label="Sponsorship sections">
         {tabs.map((t) => {
           const Icon = t.icon;
           return (
             <button
               key={t.key}
+              type="button"
+              role="tab"
+              aria-selected={tab === t.key}
               onClick={() => setTab(t.key)}
-              className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
+              className={`flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 ${
                 tab === t.key ? 'bg-blue-600 text-white' : 'bg-gray-800 text-gray-300 hover:bg-gray-700'
               }`}
             >
-              <Icon className="h-4 w-4" />
+              <Icon className="h-4 w-4" aria-hidden="true" />
               {t.label}
             </button>
           );
         })}
       </div>
 
-      {error && (
-        <div className="mb-4 rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-300 flex items-center justify-between">
-          <span>{error}</span>
-          <button onClick={() => setError(null)}>
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-      )}
+      {error ? (
+        <ErrorBanner message={error} onDismiss={() => setError(null)} className="mb-0" />
+      ) : null}
 
       {tab === 'levels' && (
         <LevelsTab eventId={eventId} slug={slug} tiers={tiers} addOns={addOns} run={run} isPending={isPending} />
@@ -415,9 +417,19 @@ function LevelsTab({
       )}
 
       {tiers.length === 0 && !showForm && (
-        <div className="rounded-xl border border-dashed border-gray-700 p-10 text-center text-gray-400">
-          No sponsorship levels yet. Add Presenting, Gold, Silver — or run the prospectus seed script.
-        </div>
+        <EmptyState
+          title="No sponsorship levels yet"
+          description="Add Presenting, Gold, Silver — or run the prospectus seed script."
+          action={
+            <button
+              type="button"
+              onClick={openCreate}
+              className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" /> Add level
+            </button>
+          }
+        />
       )}
 
       {tiers.map((tier) => (
@@ -447,11 +459,23 @@ function LevelsTab({
               </div>
             </div>
             <div className="flex gap-2 shrink-0">
-              <button onClick={() => openEdit(tier)} className="rounded p-2 text-gray-400 hover:bg-gray-700 hover:text-white" title="Edit level">
-                <Edit2 className="h-4 w-4" />
+              <button
+                type="button"
+                onClick={() => openEdit(tier)}
+                className="rounded p-2 text-gray-400 hover:bg-gray-700 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+                title="Edit level"
+                aria-label={`Edit level ${tier.name}`}
+              >
+                <Edit2 className="h-4 w-4" aria-hidden="true" />
               </button>
-              <button onClick={() => run(() => deleteTierAction(slug, tier.id))} className="rounded p-2 text-gray-400 hover:bg-gray-700 hover:text-red-400" title="Delete level">
-                <Trash2 className="h-4 w-4" />
+              <button
+                type="button"
+                onClick={() => run(() => deleteTierAction(slug, tier.id))}
+                className="rounded p-2 text-gray-400 hover:bg-gray-700 hover:text-red-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+                title="Delete level"
+                aria-label={`Delete level ${tier.name}`}
+              >
+                <Trash2 className="h-4 w-4" aria-hidden="true" />
               </button>
             </div>
           </div>
@@ -814,9 +838,23 @@ function AddOnsTab({
         })}
       </div>
       {addOns.length === 0 && !showForm && (
-        <div className="rounded-xl border border-dashed border-gray-700 p-10 text-center text-gray-400">
-          No add-ons yet. Typical set: Day 1 & Day 2 reception, badge, t-shirt, Tuesday lunch.
-        </div>
+        <EmptyState
+          title="No add-ons yet"
+          description="Typical set: Day 1 & Day 2 reception, badge, t-shirt, Tuesday lunch."
+          action={
+            <button
+              type="button"
+              onClick={() => {
+                setEditing(null);
+                setForm(emptyAddOnForm);
+                setShowForm(true);
+              }}
+              className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" /> Add add-on
+            </button>
+          }
+        />
       )}
     </div>
   );
@@ -1222,18 +1260,40 @@ function BoothsTab({
                     <div className="truncate text-[10px] opacity-80">
                       {b.eventSponsor ? b.eventSponsor.sponsor.companyName : st === 'BLOCKED' ? 'blocked' : st.toLowerCase()}
                     </div>
-                    <div className="absolute inset-0 hidden group-hover:flex items-center justify-center gap-1 rounded-lg bg-gray-900/90">
+                    <div className="absolute inset-0 hidden group-hover:flex items-center justify-center gap-1 rounded-lg bg-gray-900/90 group-focus-within:flex">
                       {st === 'ASSIGNED' || st === 'HELD' ? (
-                        <button onClick={() => run(() => releaseBoothAction(slug, b.id))} title="Release" className="p-1 text-yellow-300 hover:text-yellow-200">
-                          <Unlock className="h-3.5 w-3.5" />
+                        <button
+                          type="button"
+                          onClick={() => run(() => releaseBoothAction(slug, b.id))}
+                          title="Release"
+                          aria-label={`Release booth ${b.boothNumber}`}
+                          className="rounded p-1 text-yellow-300 hover:text-yellow-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-yellow-300"
+                        >
+                          <Unlock className="h-3.5 w-3.5" aria-hidden="true" />
                         </button>
                       ) : (
                         <>
-                          <button onClick={() => run(() => blockBoothAction(slug, b.id, st !== 'BLOCKED'))} title={st === 'BLOCKED' ? 'Unblock' : 'Block'} className="p-1 text-gray-300 hover:text-white">
-                            <Ban className="h-3.5 w-3.5" />
+                          <button
+                            type="button"
+                            onClick={() => run(() => blockBoothAction(slug, b.id, st !== 'BLOCKED'))}
+                            title={st === 'BLOCKED' ? 'Unblock' : 'Block'}
+                            aria-label={
+                              st === 'BLOCKED'
+                                ? `Unblock booth ${b.boothNumber}`
+                                : `Block booth ${b.boothNumber}`
+                            }
+                            className="rounded p-1 text-gray-300 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+                          >
+                            <Ban className="h-3.5 w-3.5" aria-hidden="true" />
                           </button>
-                          <button onClick={() => run(() => deleteBoothAction(slug, b.id))} title="Delete" className="p-1 text-gray-300 hover:text-red-400">
-                            <Trash2 className="h-3.5 w-3.5" />
+                          <button
+                            type="button"
+                            onClick={() => run(() => deleteBoothAction(slug, b.id))}
+                            title="Delete"
+                            aria-label={`Delete booth ${b.boothNumber}`}
+                            className="rounded p-1 text-gray-300 hover:text-red-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                           </button>
                         </>
                       )}
@@ -1247,9 +1307,19 @@ function BoothsTab({
       })}
 
       {booths.length === 0 && !showForm && (
-        <div className="rounded-xl border border-dashed border-gray-700 p-10 text-center text-gray-400">
-          No booth inventory yet. Add a block of 10×10s and 10×12s to set your limits.
-        </div>
+        <EmptyState
+          title="No booth inventory yet"
+          description="Add a block of 10×10s and 10×12s to set floor limits."
+          action={
+            <button
+              type="button"
+              onClick={() => setShowForm(true)}
+              className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" /> Add booths
+            </button>
+          }
+        />
       )}
     </div>
   );
@@ -1505,7 +1575,19 @@ function SponsorsTab({
       })}
 
       {eventSponsors.length === 0 && !showForm && (
-        <div className="rounded-xl border border-dashed border-gray-700 p-10 text-center text-gray-400">No sponsors yet.</div>
+        <EmptyState
+          title="No sponsors yet"
+          description="Add sold packages once a company commits to a level."
+          action={
+            <button
+              type="button"
+              onClick={() => setShowForm(true)}
+              className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" /> Add sponsor
+            </button>
+          }
+        />
       )}
     </div>
   );

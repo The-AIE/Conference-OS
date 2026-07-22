@@ -34,6 +34,7 @@ import {
   type ScheduledRoomPlacement,
 } from '@/lib/schedule-editor';
 import { lintSchedule, scheduleLintRevision } from '@/lib/schedule-lint';
+import { EmptyState } from '@/components/organizer';
 
 // page.tsx serializes Date fields to ISO strings before passing initial
 // props across the client boundary, but sessions/tracks created or updated
@@ -614,9 +615,19 @@ export default function ScheduleBuilder({
           {/* Sessions List */}
           <div className="space-y-3">
           {sortedSessions.length === 0 ? (
-            <div className="bg-gray-800 rounded-lg p-8 text-center text-gray-400">
-              No sessions found. Create your first session!
-            </div>
+            <EmptyState
+              title="No sessions yet"
+              description="Create a session or drag an accepted talk onto the board to start building the agenda."
+              action={
+                <button
+                  type="button"
+                  onClick={() => setSessionModal({ open: true, mode: 'create' })}
+                  className="inline-flex rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+                >
+                  Create session
+                </button>
+              }
+            />
           ) : (
             sortedSessions.map((session) => (
               <div

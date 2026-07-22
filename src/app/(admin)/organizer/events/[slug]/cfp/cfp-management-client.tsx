@@ -22,6 +22,7 @@ import {
 } from '@/app/(public)/events/[eventSlug]/cfp/actions';
 import { escapeCsvField } from '@/lib/reports/csv';
 import Link from 'next/link';
+import { EmptyState, StatusBanner } from '@/components/organizer';
 
 export interface CfpSubmissionWithScores {
   id: string;
@@ -491,23 +492,29 @@ export default function CfpManagementClient({
     filteredSubmissions.length > 0 &&
     filteredSubmissions.every((s) => selectedSubmissions.has(s.id));
 
+  const focusRing =
+    'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 focus-visible:ring-offset-2 focus-visible:ring-offset-gray-900';
+
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <header className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h1 className="text-3xl font-bold text-white">CFP Submissions</h1>
-          <p className="text-gray-400 mt-2">
+          <h1 className="text-3xl font-bold tracking-tight text-white">CFP Submissions</h1>
+          <p className="mt-2 text-sm text-gray-400">
             {filteredSubmissions.length} submission
             {filteredSubmissions.length !== 1 ? 's' : ''}
+            {submissions.length !== filteredSubmissions.length
+              ? ` (of ${submissions.length} total)`
+              : ''}
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <button
             type="button"
             onClick={handleExport}
-            className="inline-flex items-center gap-2 px-4 py-2 bg-gray-700 hover:bg-gray-600 text-white rounded-lg transition-colors"
+            className={`inline-flex items-center gap-2 rounded-lg bg-gray-700 px-4 py-2 text-white transition-colors hover:bg-gray-600 ${focusRing}`}
           >
-            <Download className="h-4 w-4" />
+            <Download className="h-4 w-4" aria-hidden="true" />
             Export
             {selectedSubmissions.size > 0
               ? ` (${selectedSubmissions.size})`
@@ -515,25 +522,21 @@ export default function CfpManagementClient({
           </button>
           <Link
             href={`/organizer/events/${slug}/cfp/review`}
-            className="inline-flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition-colors"
+            className={`inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-white transition-colors hover:bg-blue-700 ${focusRing}`}
           >
             Review Queue
           </Link>
         </div>
-      </div>
+      </header>
 
-      {banner && (
-        <div
-          role="alert"
-          className={`rounded-lg p-4 text-sm ${
-            banner.type === 'success'
-              ? 'bg-green-900/30 border border-green-700 text-green-200'
-              : 'bg-red-900/30 border border-red-700 text-red-200'
-          }`}
-        >
-          {banner.message}
-        </div>
-      )}
+      {banner ? (
+        <StatusBanner
+          variant={banner.type === 'success' ? 'success' : 'error'}
+          message={banner.message}
+          onDismiss={() => setBanner(null)}
+          className="mb-0"
+        />
+      ) : null}
 
       {/* Filters */}
       <div className="flex gap-4 flex-wrap bg-gray-800 p-4 rounded-lg">
@@ -790,9 +793,36 @@ export default function CfpManagementClient({
       </div>
 
       {filteredSubmissions.length === 0 && (
-        <div className="text-center py-12">
-          <p className="text-gray-400">No submissions found</p>
-        </div>
+        <EmptyState
+          title={
+            submissions.length === 0
+              ? 'No CFP submissions yet'
+              : 'No submissions match these filters'
+          }
+          description={
+            submissions.length === 0
+              ? 'When speakers submit talks, they will show up here for review and scoring.'
+              : 'Try clearing filters or choosing a different status.'
+          }
+          action={
+            submissions.length === 0 ? (
+              <Link
+                href={`/organizer/events/${slug}/settings?tab=cfp`}
+                className={`inline-flex rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-500 ${focusRing}`}
+              >
+                Configure CFP
+              </Link>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setStatusFilter('ALL')}
+                className={`inline-flex rounded-lg bg-gray-700 px-4 py-2 text-sm font-medium text-white hover:bg-gray-600 ${focusRing}`}
+              >
+                Clear status filter
+              </button>
+            )
+          }
+        />
       )}
     </div>
   );

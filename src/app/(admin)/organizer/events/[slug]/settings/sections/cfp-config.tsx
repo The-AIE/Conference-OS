@@ -293,7 +293,15 @@ export default function CfpConfigSection({ event }: CfpConfigSectionProps) {
           )}
 
           {event.tracks.length === 0 ? (
-            <p className="text-gray-400">No tracks yet</p>
+            <div
+              role="status"
+              className="rounded-xl border border-dashed border-gray-600 bg-gray-900/40 px-4 py-6 text-center"
+            >
+              <p className="text-sm font-medium text-white">No tracks yet</p>
+              <p className="mt-1 text-xs text-gray-400">
+                Create a track so speakers can pick a topic preference.
+              </p>
+            </div>
           ) : (
             <div className="space-y-3">
               {event.tracks.map((track) => (

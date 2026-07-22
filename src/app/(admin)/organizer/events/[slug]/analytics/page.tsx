@@ -44,11 +44,14 @@ export default async function AnalyticsPage({ params }: AnalyticsPageProps) {
 
   return (
     <div className="min-h-screen bg-gray-900 text-white">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        <div className="mb-8">
-          <h1 className="text-3xl font-bold tracking-tight">Event Analytics</h1>
-          <p className="text-gray-400 mt-2">{event.name}</p>
-        </div>
+      <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+        <header className="mb-8">
+          <p className="text-sm font-medium text-gray-400">{event.name}</p>
+          <h1 className="mt-1 text-3xl font-bold tracking-tight">Analytics</h1>
+          <p className="mt-2 text-sm text-gray-400">
+            Registration trends, check-in rate, and budget snapshot.
+          </p>
+        </header>
         <AnalyticsDashboard event={event} pnl={pnl} />
       </div>
     </div>

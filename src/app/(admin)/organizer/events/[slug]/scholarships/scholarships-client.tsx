@@ -16,6 +16,7 @@ import {
   updateScholarshipDenialDiscountPercent,
 } from '@/app/(public)/events/[eventSlug]/scholarships/actions';
 import { FieldHelp, fieldHelpDescribedById } from '@/components/field-help';
+import { EmptyState, ErrorBanner, StatusBanner } from '@/components/organizer';
 
 interface ScholarshipApplication {
   id: string;
@@ -459,14 +460,17 @@ export default function ScholarshipManagementClient({
     <div className="min-h-screen bg-gradient-to-b from-slate-50 to-white dark:from-slate-950 dark:to-slate-900 py-12 px-4 sm:px-6 lg:px-8">
       <div className="max-w-7xl mx-auto">
         {/* Header */}
-        <div className="mb-8">
-          <h1 className="text-3xl font-bold text-slate-900 dark:text-white mb-2">
-            Scholarship Management
-          </h1>
-          <p className="text-slate-600 dark:text-slate-400">
-            Manage scholarship applications for {eventName}
+        <header className="mb-8">
+          <p className="text-sm font-medium text-slate-500 dark:text-slate-400">
+            {eventName}
           </p>
-        </div>
+          <h1 className="mt-1 text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
+            Scholarships
+          </h1>
+          <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
+            Review applications, assign affiliate orgs, and issue ticket codes.
+          </p>
+        </header>
 
         {/* Stats */}
         <div className="grid md:grid-cols-4 gap-4 mb-8">
@@ -491,17 +495,21 @@ export default function ScholarshipManagementClient({
         </div>
 
         {/* Alerts */}
-        {error && (
-          <div className="mb-6 p-4 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-900 rounded-lg">
-            <p className="text-red-700 dark:text-red-200 text-sm font-medium">{error}</p>
-          </div>
-        )}
-
-        {success && (
-          <div className="mb-6 p-4 bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-900 rounded-lg">
-            <p className="text-green-700 dark:text-green-200 text-sm font-medium">{success}</p>
-          </div>
-        )}
+        {error ? (
+          <ErrorBanner
+            message={error}
+            onDismiss={() => setError(null)}
+            className="mb-6 border-red-200 bg-red-50 text-red-800 dark:border-red-900 dark:bg-red-900/20 dark:text-red-200"
+          />
+        ) : null}
+        {success ? (
+          <StatusBanner
+            variant="success"
+            message={success}
+            onDismiss={() => setSuccess(null)}
+            className="mb-6"
+          />
+        ) : null}
 
         {/* Program settings: affiliate orgs + denial discount */}
         <div className="bg-white dark:bg-slate-800 rounded-lg shadow-md p-6 mb-6 border border-slate-200 dark:border-slate-700">
@@ -600,9 +608,12 @@ export default function ScholarshipManagementClient({
               )}
 
               {orgs.length === 0 ? (
-                <p className="text-sm text-slate-500 dark:text-slate-400">
-                  No affiliate organizations yet.
-                </p>
+                <EmptyState
+                  size="sm"
+                  className="border-slate-300 bg-slate-50 dark:border-slate-600 dark:bg-slate-900/40"
+                  title="No affiliate organizations yet"
+                  description="Add partner orgs to track quotas and referrals."
+                />
               ) : (
                 <ul className="space-y-1.5">
                   {orgs.map((org) => (
@@ -827,8 +838,21 @@ export default function ScholarshipManagementClient({
               <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
                 {applications.length === 0 ? (
                   <tr>
-                    <td colSpan={9} className="px-6 py-8 text-center text-slate-600 dark:text-slate-400">
-                      No applications found
+                    <td colSpan={9} className="px-6 py-10">
+                      <EmptyState
+                        size="sm"
+                        className="border-slate-300 bg-transparent dark:border-slate-600"
+                        title={
+                          stats.total === 0
+                            ? 'No scholarship applications yet'
+                            : 'No applications match these filters'
+                        }
+                        description={
+                          stats.total === 0
+                            ? 'Applications appear here once people apply through the public form.'
+                            : 'Try a different status or category filter.'
+                        }
+                      />
                     </td>
                   </tr>
                 ) : (
