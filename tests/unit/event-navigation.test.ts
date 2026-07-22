@@ -8,11 +8,11 @@ import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  default as EventLayout,
+  default as EventWorkspaceShell,
   getFocusWrapTarget,
   NavContent,
   type NavItem,
-} from '../../src/app/(admin)/organizer/events/[slug]/layout';
+} from '../../src/app/(admin)/organizer/events/[slug]/event-workspace-shell';
 
 vi.mock('next/navigation', () => ({
   useParams: () => ({ slug: 'demo' }),
@@ -93,7 +93,13 @@ describe('event navigation', () => {
 
   it('manages mobile keyboard focus and desktop disclosure state', async () => {
     await act(async () => {
-      root.render(createElement(EventLayout, null, createElement('p', null, 'Event content')));
+      root.render(
+        createElement(EventWorkspaceShell, {
+          eventName: 'Demo Conference',
+          eventSlug: 'demo',
+          children: createElement('p', null, 'Event content'),
+        })
+      );
     });
 
     const openButton = container.querySelector<HTMLButtonElement>(
@@ -123,6 +129,8 @@ describe('event navigation', () => {
     expect(dialog?.getAttribute('aria-modal')).toBe('true');
     expect(openButton?.getAttribute('aria-expanded')).toBe('true');
     expect(document.activeElement).toBe(closeButton);
+    expect(dialog?.textContent).toContain('All events');
+    expect(dialog?.textContent).toContain('Demo Conference');
 
     const lastLink = mobileLinks.at(-1);
     lastLink?.focus();
@@ -164,5 +172,24 @@ describe('event navigation', () => {
         'a[href="/organizer/events/demo/integrations"]'
       )?.textContent
     ).toContain('Integrations');
+  });
+
+  it('labels the event workspace and links back to the sitewide events list', async () => {
+    await act(async () => {
+      root.render(
+        createElement(EventWorkspaceShell, {
+          eventName: 'All Things AI',
+          eventSlug: 'all-things-ai',
+          children: createElement('p', null, 'Event content'),
+        })
+      );
+    });
+
+    const backLinks = Array.from(
+      container.querySelectorAll<HTMLAnchorElement>('a[href="/organizer/events"]')
+    );
+    expect(backLinks.length).toBeGreaterThan(0);
+    expect(container.textContent).toContain('All Things AI');
+    expect(container.textContent).toContain('Event workspace');
   });
 });

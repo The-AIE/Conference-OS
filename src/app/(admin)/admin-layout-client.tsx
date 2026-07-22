@@ -5,100 +5,150 @@
  * via any medium, is strictly prohibited.
  */
 
-import { ReactNode } from 'react';
+import { ReactNode, useState } from 'react';
 import Link from 'next/link';
+import { usePathname } from 'next/navigation';
 import { ConditionalUserButton } from '@/components/clerk-provider-wrapper';
 import { ContextualHelpPanel } from '@/components/contextual-help-panel';
 import {
-  Calendar,
-  MapPin,
-  BookOpen,
-  Menu,
-  X,
-} from 'lucide-react';
-import { useState } from 'react';
+  isEventWorkspacePath,
+  isSiteNavItemActive,
+  SITE_ADMIN_NAV,
+} from '@/lib/admin-site-nav';
+import { BookOpen, Calendar, MapPin, Menu, Settings, X } from 'lucide-react';
 
 interface AdminLayoutProps {
   children: ReactNode;
 }
 
-const navItems = [
-  { href: '/organizer/events', label: 'Events', icon: Calendar },
-  { href: '/organizer/venues', label: 'Venues', icon: MapPin },
-  { href: '/organizer/docs', label: 'API Docs', icon: BookOpen },
-];
+const NAV_ICONS = {
+  Events: Calendar,
+  Venues: MapPin,
+  'API Docs': BookOpen,
+  'Site Admin': Settings,
+} as const;
 
 export default function AdminLayout({ children }: AdminLayoutProps) {
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const pathname = usePathname() ?? '';
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const inEventWorkspace = isEventWorkspacePath(pathname);
 
   return (
-    <div className="flex h-screen bg-gray-900 text-gray-100">
-      {/* Sidebar */}
-      <aside
-        className={`fixed inset-y-0 left-0 z-40 w-64 bg-gray-800 border-r border-gray-700 transform transition-transform duration-200 ease-in-out lg:static lg:translate-x-0 ${
-          sidebarOpen ? 'translate-x-0' : '-translate-x-full'
-        }`}
-      >
-        <div className="flex h-16 items-center justify-between px-6 border-b border-gray-700">
-          <h1 className="text-lg font-bold text-white">Conference OS</h1>
+    <div className="flex min-h-screen flex-col bg-gray-900 text-gray-100">
+      {/* Sitewide horizontal top menu (#274) */}
+      <header className="sticky top-0 z-40 border-b border-gray-700 bg-gray-800">
+        <div className="flex h-14 items-center gap-3 px-4 sm:px-6">
           <button
-            onClick={() => setSidebarOpen(false)}
-            className="lg:hidden rounded-md text-gray-400 hover:text-gray-300"
+            type="button"
+            className="flex min-h-11 min-w-11 items-center justify-center rounded-md text-gray-400 hover:text-gray-200 md:hidden"
+            onClick={() => setMobileOpen((open) => !open)}
+            aria-label={mobileOpen ? 'Close site navigation' : 'Open site navigation'}
+            aria-expanded={mobileOpen}
+            aria-controls="sitewide-admin-nav-mobile"
           >
-            <X className="h-6 w-6" />
+            {mobileOpen ? (
+              <X className="h-5 w-5" aria-hidden={true} />
+            ) : (
+              <Menu className="h-5 w-5" aria-hidden={true} />
+            )}
           </button>
-        </div>
 
-        <nav className="space-y-1 px-3 py-4">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                className="group flex items-center rounded-md px-3 py-2 text-sm font-medium text-gray-300 hover:bg-gray-700 hover:text-white transition-colors"
-                onClick={() => setSidebarOpen(false)}
-              >
-                <Icon className="mr-3 h-5 w-5 flex-shrink-0" />
-                {item.label}
-              </Link>
-            );
-          })}
-        </nav>
-      </aside>
-
-      {/* Main content */}
-      <div className="flex flex-1 flex-col">
-        {/* Top bar */}
-        <header className="flex h-16 items-center justify-between border-b border-gray-700 bg-gray-800 px-6">
-          <button
-            onClick={() => setSidebarOpen(!sidebarOpen)}
-            className="lg:hidden rounded-md text-gray-400 hover:text-gray-300"
+          <Link
+            href="/organizer/events"
+            className="shrink-0 text-base font-bold text-white hover:text-blue-300"
           >
-            <Menu className="h-6 w-6" />
-          </button>
-          <div className="flex-1" />
-          <div className="flex items-center gap-4">
+            Conference OS
+          </Link>
+
+          <nav
+            aria-label="Site administration"
+            className="hidden min-w-0 flex-1 items-center gap-1 md:flex"
+          >
+            {SITE_ADMIN_NAV.map((item) => {
+              const active = isSiteNavItemActive(pathname, item);
+              const Icon = NAV_ICONS[item.label as keyof typeof NAV_ICONS];
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  aria-current={active ? 'page' : undefined}
+                  className={`inline-flex min-h-11 items-center gap-2 rounded-md px-3 py-2 text-sm font-medium transition-colors ${
+                    active
+                      ? 'bg-gray-700 text-white'
+                      : 'text-gray-300 hover:bg-gray-700/70 hover:text-white'
+                  }`}
+                >
+                  {Icon ? <Icon className="h-4 w-4 shrink-0" aria-hidden={true} /> : null}
+                  {item.label}
+                </Link>
+              );
+            })}
+          </nav>
+
+          <div className="ml-auto flex items-center gap-3">
+            {inEventWorkspace ? (
+              <span className="hidden text-xs font-medium uppercase tracking-wide text-gray-500 sm:inline">
+                Event workspace
+              </span>
+            ) : (
+              <span className="hidden text-xs font-medium uppercase tracking-wide text-gray-500 sm:inline">
+                Site admin
+              </span>
+            )}
             <ContextualHelpPanel />
+            {/* Shared role-aware account menu from #307 */}
             <ConditionalUserButton />
           </div>
-        </header>
+        </div>
 
-        {/* Page content */}
-        <main className="flex-1 overflow-auto bg-gray-900">
-          <div className="px-6 py-8">
-            {children}
-          </div>
-        </main>
-      </div>
+        {/* Mobile sitewide nav panel */}
+        {mobileOpen ? (
+          <nav
+            id="sitewide-admin-nav-mobile"
+            aria-label="Site administration"
+            className="border-t border-gray-700 px-3 py-2 md:hidden"
+          >
+            <ul className="flex flex-col gap-1">
+              {SITE_ADMIN_NAV.map((item) => {
+                const active = isSiteNavItemActive(pathname, item);
+                const Icon = NAV_ICONS[item.label as keyof typeof NAV_ICONS];
+                return (
+                  <li key={item.href}>
+                    <Link
+                      href={item.href}
+                      aria-current={active ? 'page' : undefined}
+                      onClick={() => setMobileOpen(false)}
+                      className={`flex min-h-11 items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors ${
+                        active
+                          ? 'bg-gray-700 text-white'
+                          : 'text-gray-300 hover:bg-gray-700/70 hover:text-white'
+                      }`}
+                    >
+                      {Icon ? (
+                        <Icon className="h-4 w-4 shrink-0" aria-hidden={true} />
+                      ) : null}
+                      {item.label}
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          </nav>
+        ) : null}
+      </header>
 
-      {/* Overlay for mobile */}
-      {sidebarOpen && (
+      {/* Page content — event workspaces bring their own sidebar via events/[slug]/layout */}
+      <main className="flex min-h-0 flex-1 flex-col overflow-auto bg-gray-900">
         <div
-          className="fixed inset-0 z-30 bg-black/50 lg:hidden"
-          onClick={() => setSidebarOpen(false)}
-        />
-      )}
+          className={
+            inEventWorkspace
+              ? 'flex min-h-full flex-1 flex-col'
+              : 'flex-1 px-4 py-8 sm:px-6'
+          }
+        >
+          {children}
+        </div>
+      </main>
     </div>
   );
 }

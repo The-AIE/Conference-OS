@@ -1,0 +1,59 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+import { describe, expect, it } from 'vitest';
+import { readFile } from 'node:fs/promises';
+import {
+  isEventWorkspacePath,
+  isSiteNavItemActive,
+  SITE_ADMIN_NAV,
+} from '../../src/lib/admin-site-nav';
+
+describe('sitewide admin nav (#274)', () => {
+  it('exposes Events, Venues, API Docs, and Site Admin in order', () => {
+    expect(SITE_ADMIN_NAV.map((item) => item.label)).toEqual([
+      'Events',
+      'Venues',
+      'API Docs',
+      'Site Admin',
+    ]);
+    expect(SITE_ADMIN_NAV.map((item) => item.href)).toEqual([
+      '/organizer/events',
+      '/organizer/venues',
+      '/organizer/docs',
+      '/organizer/admin',
+    ]);
+  });
+
+  it('marks prefix-matched sections active', () => {
+    const events = SITE_ADMIN_NAV[0];
+    const admin = SITE_ADMIN_NAV[3];
+    expect(isSiteNavItemActive('/organizer/events', events)).toBe(true);
+    expect(isSiteNavItemActive('/organizer/events/demo/schedule', events)).toBe(true);
+    expect(isSiteNavItemActive('/organizer/venues', events)).toBe(false);
+    expect(isSiteNavItemActive('/organizer/admin', admin)).toBe(true);
+    expect(isSiteNavItemActive('/organizer/admin/users', admin)).toBe(true);
+    expect(isSiteNavItemActive('/organizer/docs', admin)).toBe(false);
+  });
+
+  it('detects event workspace paths without treating list/new as workspace', () => {
+    expect(isEventWorkspacePath('/organizer/events')).toBe(false);
+    expect(isEventWorkspacePath('/organizer/events/')).toBe(false);
+    expect(isEventWorkspacePath('/organizer/events/new')).toBe(false);
+    expect(isEventWorkspacePath('/organizer/events/demo')).toBe(true);
+    expect(isEventWorkspacePath('/organizer/events/demo/schedule')).toBe(true);
+    expect(isEventWorkspacePath('/organizer/venues')).toBe(false);
+    expect(isEventWorkspacePath('/organizer/admin')).toBe(false);
+  });
+
+  it('keeps the horizontal top-nav chrome in admin-layout-client', async () => {
+    const layoutSource = await readFile('src/app/(admin)/admin-layout-client.tsx', 'utf8');
+    expect(layoutSource).toContain("aria-label=\"Site administration\"");
+    expect(layoutSource).toContain('SITE_ADMIN_NAV');
+    expect(layoutSource).toContain('ConditionalUserButton');
+    // Sitewide chrome is a top header, not the old left sidebar shell.
+    expect(layoutSource).not.toContain('fixed inset-y-0 left-0 z-40 w-64');
+  });
+});

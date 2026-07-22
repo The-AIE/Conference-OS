@@ -98,6 +98,12 @@ const CONTEXTUAL_HELP_ROUTES: readonly ContextualHelpRoute[] = [
     guide: 'using-agents',
     section: 'scope-give-the-agent-the-least-it-needs',
   }),
+  route(/^\/organizer\/admin(?:\/|$)/, {
+    feature: 'site-admin',
+    title: 'Site administration help',
+    guide: 'organizer',
+    section: 'start-an-event',
+  }),
   route(/^\/organizer(?:\/|$)/, {
     feature: 'organizer',
     title: 'Organizer help',

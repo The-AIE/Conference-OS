@@ -1,0 +1,136 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+export const dynamic = 'force-dynamic';
+
+import Link from 'next/link';
+import { requireAdmin } from '@/lib/auth';
+import {
+  Building2,
+  Calendar,
+  MapPin,
+  Palette,
+  Plug,
+  Users,
+} from 'lucide-react';
+
+/**
+ * Whole-site Administration landing (#274).
+ * Scaffold entry for org/site-level tools. Individual tools are follow-ups;
+ * access remains admin-gated until RBAC #233 refines site vs event roles.
+ */
+export default async function SiteAdminPage() {
+  await requireAdmin();
+
+  const futureAreas = [
+    {
+      title: 'Organization profile',
+      description: 'Org name, contact, and default timezone for new events.',
+      icon: Building2,
+      status: 'Planned',
+    },
+    {
+      title: 'Users & roles',
+      description: 'Invite organizers and assign site vs event privileges.',
+      icon: Users,
+      status: 'Follow-up · #233',
+    },
+    {
+      title: 'Global integrations',
+      description: 'ESP, Slack, and other connections shared across events.',
+      icon: Plug,
+      status: 'Planned',
+    },
+    {
+      title: 'Default branding',
+      description: 'Sitewide logo, colors, and email chrome defaults.',
+      icon: Palette,
+      status: 'Planned',
+    },
+  ] as const;
+
+  return (
+    <div>
+      <div className="mb-8">
+        <p className="text-xs font-semibold uppercase tracking-wide text-blue-400">
+          Site administration
+        </p>
+        <h1 className="mt-1 text-3xl font-bold text-white">Administration</h1>
+        <p className="mt-2 max-w-2xl text-gray-400">
+          Manage Conference OS across every event — distinct from a single
+          event&apos;s organizer workspace. Event-specific settings stay under
+          each event&apos;s sidebar.
+        </p>
+      </div>
+
+      <section aria-labelledby="site-admin-now-heading" className="mb-10">
+        <h2
+          id="site-admin-now-heading"
+          className="mb-3 text-sm font-semibold uppercase tracking-wide text-gray-400"
+        >
+          Available now
+        </h2>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Link
+            href="/organizer/events"
+            className="flex gap-4 rounded-lg border border-gray-700 bg-gray-800 p-5 transition-colors hover:border-blue-600/50 hover:bg-gray-800/80"
+          >
+            <Calendar className="h-6 w-6 shrink-0 text-blue-400" aria-hidden={true} />
+            <div>
+              <h3 className="font-semibold text-white">Events</h3>
+              <p className="mt-1 text-sm text-gray-400">
+                Create and open event workspaces for schedule, tickets, CFP, and
+                more.
+              </p>
+            </div>
+          </Link>
+          <Link
+            href="/organizer/venues"
+            className="flex gap-4 rounded-lg border border-gray-700 bg-gray-800 p-5 transition-colors hover:border-blue-600/50 hover:bg-gray-800/80"
+          >
+            <MapPin className="h-6 w-6 shrink-0 text-blue-400" aria-hidden={true} />
+            <div>
+              <h3 className="font-semibold text-white">Venues</h3>
+              <p className="mt-1 text-sm text-gray-400">
+                Shared venue and room inventory used across events.
+              </p>
+            </div>
+          </Link>
+        </div>
+      </section>
+
+      <section aria-labelledby="site-admin-planned-heading">
+        <h2
+          id="site-admin-planned-heading"
+          className="mb-3 text-sm font-semibold uppercase tracking-wide text-gray-400"
+        >
+          Coming next
+        </h2>
+        <ul className="grid gap-4 sm:grid-cols-2">
+          {futureAreas.map((area) => {
+            const Icon = area.icon;
+            return (
+              <li
+                key={area.title}
+                className="flex gap-4 rounded-lg border border-dashed border-gray-700 bg-gray-900/40 p-5"
+              >
+                <Icon className="h-6 w-6 shrink-0 text-gray-500" aria-hidden={true} />
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="font-semibold text-gray-200">{area.title}</h3>
+                    <span className="rounded-full bg-gray-800 px-2 py-0.5 text-xs text-gray-400">
+                      {area.status}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-sm text-gray-500">{area.description}</p>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      </section>
+    </div>
+  );
+}

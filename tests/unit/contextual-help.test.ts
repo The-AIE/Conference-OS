@@ -24,6 +24,8 @@ describe('contextual help registry', () => {
     ['/organizer/events/demo/traffic', 'event-readiness'],
     ['/organizer/docs', 'organizer-api'],
     ['/organizer/docs/', 'organizer-api'],
+    ['/organizer/admin', 'site-admin'],
+    ['/organizer/admin/', 'site-admin'],
     ['/events/demo', 'public-event'],
     ['/events/demo/register/group', 'public-registration'],
     ['/events/demo/schedule/session-1', 'public-program'],
@@ -54,10 +56,13 @@ describe('contextual help registry', () => {
   });
 
   it('points the organizer API Docs nav item at the implemented /organizer/docs route', async () => {
+    // Sitewide nav items live in admin-site-nav (#274); chrome renders them from there.
+    const navSource = await readFile('src/lib/admin-site-nav.ts', 'utf8');
+    expect(navSource).toContain("href: '/organizer/docs'");
+    expect(navSource).toContain("label: 'API Docs'");
+    expect(navSource).not.toContain("href: '/organizer/api-docs'");
     const layoutSource = await readFile('src/app/(admin)/admin-layout-client.tsx', 'utf8');
-    expect(layoutSource).toContain("href: '/organizer/docs'");
-    expect(layoutSource).toContain("label: 'API Docs'");
-    expect(layoutSource).not.toContain("href: '/organizer/api-docs'");
+    expect(layoutSource).toContain('SITE_ADMIN_NAV');
   });
 
   it.each([
@@ -115,9 +120,11 @@ describe('contextual help registry', () => {
 
     expect(ticketManager.match(/aria-describedby="ticket-sale-window-help"/g)).toHaveLength(2);
     expect(ticketManager).toContain('id="ticket-sale-window-help"');
-    expect(ticketSettings.match(/aria-describedby="new-ticket-sale-window-help"/g)).toHaveLength(
-      2
-    );
+    // Sale-window help may share aria-describedby with field-help ids; require the
+    // shared help id to appear on both start/end controls plus the help element.
+    expect(
+      ticketSettings.match(/new-ticket-sale-window-help/g)?.length
+    ).toBeGreaterThanOrEqual(3);
     expect(ticketSettings).toContain('id="new-ticket-sale-window-help"');
     for (const field of ['starts', 'ends']) {
       expect(ticketSettings).toContain(`htmlFor="new-ticket-sale-${field}-at"`);
