@@ -15,6 +15,12 @@ const nextConfig: NextConfig = {
         hostname: "2026.allthingsai.org",
         pathname: "/wp-content/uploads/**",
       },
+      {
+        // Demo/dummy avatars + sponsor marks for the space-themed seed data.
+        protocol: "https",
+        hostname: "api.dicebear.com",
+        pathname: "/**",
+      },
     ],
   },
 
