@@ -4,6 +4,7 @@
  * via any medium, is strictly prohibited.
  */
 
+import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -22,13 +23,14 @@ vi.mock("@/lib/db", () => ({
 }));
 vi.mock("next/navigation", () => ({ notFound: mocks.notFound }));
 vi.mock("@/lib/integrations/catalog", () => ({
-  INTEGRATION_CATEGORIES: ["Communications"],
   buildIntegrationCatalog: mocks.buildIntegrationCatalog,
 }));
 
 import IntegrationsPage from "../../src/app/(admin)/organizer/events/[slug]/integrations/page";
+import IntegrationsInventory from "../../src/app/(admin)/organizer/events/[slug]/integrations/integrations-inventory";
+import type { IntegrationCardDto } from "../../src/lib/integrations/catalog-shared";
 
-const safeCard = {
+const safeCard: IntegrationCardDto = {
   id: "slack",
   name: "Slack",
   category: "Communications",
@@ -56,6 +58,49 @@ const safeCard = {
       href: "/organizer/events/demo/settings?tab=slack",
     },
   },
+};
+
+const envCard: IntegrationCardDto = {
+  id: "beehiiv",
+  name: "Beehiiv",
+  category: "ESP & Community",
+  description: "Synchronize event contacts with a Beehiiv publication.",
+  status: "not_configured",
+  statusLabel: "Not configured",
+  statusDetail: "No configuration is detected.",
+  requiredEnv: ["BEEHIIV_API_KEY", "BEEHIIV_PUBLICATION_ID"],
+  missingEnv: ["BEEHIIV_API_KEY", "BEEHIIV_PUBLICATION_ID"],
+  enabledForEvent: false,
+  capabilities: {
+    configure: {
+      mode: "in_app",
+      label: "Configure event ESP",
+      href: "/organizer/events/demo/esp",
+    },
+    test: { mode: "unavailable", label: "No in-app test" },
+    toggle: {
+      mode: "in_app",
+      label: "Manage event toggle",
+      href: "/organizer/events/demo/esp",
+    },
+  },
+};
+
+const mailchimpCard: IntegrationCardDto = {
+  ...envCard,
+  id: "mailchimp",
+  name: "Mailchimp",
+  description: "Synchronize event contacts with a Mailchimp audience.",
+  requiredEnv: [
+    "MAILCHIMP_API_KEY",
+    "MAILCHIMP_SERVER_PREFIX",
+    "MAILCHIMP_LIST_ID",
+  ],
+  missingEnv: [
+    "MAILCHIMP_API_KEY",
+    "MAILCHIMP_SERVER_PREFIX",
+    "MAILCHIMP_LIST_ID",
+  ],
 };
 
 describe("integrations page", () => {
@@ -100,6 +145,9 @@ describe("integrations page", () => {
     );
     expect(markup).toContain("limited to platform administrators");
     expect(markup).toContain("Credentials stay in deployment");
+    expect(markup).toContain("Communications");
+    expect(markup).toContain("1 connected");
+    // Sole visible category expands so Configure/Test links stay reachable.
     expect(markup).toContain("Slack status: Connected");
     expect(markup).toContain("/organizer/events/demo/settings?tab=slack");
   });
@@ -121,5 +169,58 @@ describe("integrations page", () => {
       IntegrationsPage({ params: Promise.resolve({ slug: "missing" }) }),
     ).rejects.toThrow("NEXT_NOT_FOUND");
     expect(mocks.buildIntegrationCatalog).not.toHaveBeenCalled();
+  });
+});
+
+describe("integrations inventory declutter", () => {
+  it("renders category tabs, search, and status pills without dumping env vars", () => {
+    const markup = renderToStaticMarkup(
+      createElement(IntegrationsInventory, {
+        integrations: [safeCard, envCard, mailchimpCard],
+      }),
+    );
+
+    expect(markup).toContain('role="tablist"');
+    expect(markup).toContain("Search integrations");
+    expect(markup).toContain("Filter by name, status, or variable");
+    expect(markup).toContain("ESP &amp; Community");
+    expect(markup).toContain("Communications");
+    expect(markup).toContain("Beehiiv status: Not configured");
+    expect(markup).toContain("Mailchimp status: Not configured");
+    // Communications is collapsed by default (progressive disclosure) when ESP is open.
+    expect(markup).toContain("1 connected");
+    expect(markup).not.toContain("Slack status: Connected");
+    expect(markup).toContain("Deployment variables");
+    // Env var names live behind a closed <details> expander (progressive disclosure).
+    expect(markup).toMatch(/<details[\s\S]*BEEHIIV_API_KEY/);
+    expect(markup).not.toMatch(/<details open[\s\S]*BEEHIIV_API_KEY/);
+  });
+
+  it("keeps F-18 ESP priority order Beehiiv then Mailchimp in the default open section", () => {
+    const markup = renderToStaticMarkup(
+      createElement(IntegrationsInventory, {
+        integrations: [mailchimpCard, envCard],
+      }),
+    );
+
+    const beehiivIndex = markup.indexOf("Beehiiv");
+    const mailchimpIndex = markup.indexOf("Mailchimp");
+    expect(beehiivIndex).toBeGreaterThan(-1);
+    expect(mailchimpIndex).toBeGreaterThan(-1);
+    expect(beehiivIndex).toBeLessThan(mailchimpIndex);
+  });
+
+  it("defaults ESP & Community open while collapsing other categories", () => {
+    const markup = renderToStaticMarkup(
+      createElement(IntegrationsInventory, {
+        integrations: [safeCard, envCard],
+      }),
+    );
+
+    // ESP section includes Beehiiv card content when open by default.
+    expect(markup).toContain("Synchronize event contacts with a Beehiiv");
+    // Communications (Slack) starts collapsed under progressive disclosure.
+    expect(markup).toContain("Communications");
+    expect(markup).not.toContain("Event notifications");
   });
 });

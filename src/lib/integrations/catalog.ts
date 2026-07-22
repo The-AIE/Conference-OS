@@ -6,50 +6,25 @@
 
 import "server-only";
 
-export const INTEGRATION_CATEGORIES = [
-  "Authentication",
-  "Payments",
-  "Communications",
-  "ESP & Community",
-  "Media & AI",
-] as const;
+export {
+  DEFAULT_OPEN_INTEGRATION_CATEGORIES,
+  INTEGRATION_CATEGORIES,
+  INTEGRATION_DISPLAY_PRIORITY,
+  type IntegrationCapabilityDto,
+  type IntegrationCapabilityMode,
+  type IntegrationCardDto,
+  type IntegrationCategory,
+  type IntegrationEventSnapshot,
+  type IntegrationStatus,
+} from "./catalog-shared";
 
-export type IntegrationCategory = (typeof INTEGRATION_CATEGORIES)[number];
-export type IntegrationStatus = "not_configured" | "connected" | "error";
-export type IntegrationCapabilityMode = "deployment" | "in_app" | "unavailable";
-
-export interface IntegrationCapabilityDto {
-  mode: IntegrationCapabilityMode;
-  label: string;
-  href?: string;
-}
-
-export interface IntegrationCardDto {
-  id: string;
-  name: string;
-  category: IntegrationCategory;
-  description: string;
-  status: IntegrationStatus;
-  statusLabel: "Not configured" | "Connected" | "Error";
-  statusDetail: string;
-  requiredEnv: string[];
-  missingEnv: string[];
-  enabledForEvent: boolean | null;
-  capabilities: {
-    configure: IntegrationCapabilityDto;
-    test: IntegrationCapabilityDto;
-    toggle: IntegrationCapabilityDto;
-  };
-}
-
-export interface IntegrationEventSnapshot {
-  espEnabled: boolean;
-  espProvider: string | null;
-  espListId: string | null;
-  agentEnabled: boolean;
-  slackConfigured: boolean;
-  slackEnabled: boolean;
-}
+import type {
+  IntegrationCapabilityDto,
+  IntegrationCardDto,
+  IntegrationCategory,
+  IntegrationEventSnapshot,
+  IntegrationStatus,
+} from "./catalog-shared";
 
 type Environment = Readonly<Record<string, string | undefined>>;
 type RequirementGroup = readonly string[];
@@ -285,6 +260,8 @@ export function buildIntegrationCatalog({
     },
   };
 
+  // F-18 display priority within ESP & Community: Beehiiv → Mailchimp → Kit.
+  // Monday.com is tracked for a later provider addition and is not listed yet.
   return [
     envCard({
       id: "clerk",
@@ -330,8 +307,8 @@ export function buildIntegrationCatalog({
     }),
     slack,
     beehiiv,
-    kit,
     mailchimp,
+    kit,
     envCard({
       id: "anthropic",
       name: "Anthropic",

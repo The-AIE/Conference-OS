@@ -149,6 +149,7 @@ describe("integration catalog", () => {
       event,
       env: {},
     });
+    // F-18 ESP priority: Beehiiv → Mailchimp → Kit (Monday.com not shipped yet).
     expect(catalog.map(({ id }) => id)).toEqual([
       "clerk",
       "stripe",
@@ -156,8 +157,8 @@ describe("integration catalog", () => {
       "twilio",
       "slack",
       "beehiiv",
-      "kit",
       "mailchimp",
+      "kit",
       "anthropic",
     ]);
     expect(new Set(catalog.map(({ category }) => category))).toEqual(
