@@ -1,0 +1,85 @@
+# Releasing ConferenceOS
+
+Lightweight release process (the near-term scope of #293). Full "core as a
+versioned dependency" extraction is deliberately deferred until we run more
+than one independent live deployment.
+
+## Branch model
+
+| Branch | Deploys to | Purpose |
+|---|---|---|
+| `main` | **Staging / Preview** (Vercel) | Integration. Every merge auto-deploys to staging. |
+| `release` | **Production** (Vercel Production Branch) | Prod only ever deploys from here. Advanced deliberately. |
+
+> **Vercel setting:** Project → Settings → Git → **Production Branch = `release`**.
+> With this set, merging to `main` no longer touches production — it deploys a
+> staging build. Production changes only when `release` moves.
+
+## Versioning
+
+Semver. `0.x` through beta, **`1.0` at GA** (after the launch-blockers — prod
+Clerk keys #120, domain #99, deliverability #97, backups #90, EULA #107, GDPR
+#140 — and payments/Mars). Keep `package.json` `version` in sync with the tag.
+
+- `0.1.0` — first tagged baseline (Mercury features + Venus foundations).
+- Minor bump per milestone (`0.2` Venus, …); patch bump per hotfix.
+
+## Cut a release (normal path)
+
+1. Pick a reviewed, green `main` commit (`SHA`).
+2. Fast-forward `release` to it and tag:
+   ```bash
+   git fetch origin
+   git checkout release && git merge --ff-only <SHA>
+   git push origin release
+   git tag -a vX.Y.Z -m "vX.Y.Z — <summary>" <SHA>
+   git push origin vX.Y.Z
+   ```
+3. Pushing the tag triggers `.github/workflows/release.yml` → a GitHub Release
+   with generated notes. Vercel deploys `release` to production.
+4. Bump `package.json` `version` on `main` to the next dev version.
+
+> `release` must only ever **fast-forward** from `main` (or take hotfix commits,
+> below). Never force-push it.
+
+## Hotfix during a live event
+
+Ship a fix to production **without** dragging in unfinished `main` work:
+
+1. Branch from the production tag:
+   ```bash
+   git checkout -b hotfix/vX.Y.(Z+1) vX.Y.Z
+   ```
+2. Make the smallest safe fix. Tier C (money/consent/auth/security/schema) still
+   gets cos-review. **Schema stays additive-only during an event** (never drop/
+   rename/narrow — old and new code must both tolerate the DB).
+3. Green gate (`prisma generate && tsc --noEmit && npm run build` + tests).
+4. Merge into `release`, tag the patch, push:
+   ```bash
+   git checkout release && git merge --no-ff hotfix/vX.Y.(Z+1)
+   git push origin release
+   git tag -a vX.Y.(Z+1) -m "vX.Y.(Z+1) — hotfix: <what>" && git push origin vX.Y.(Z+1)
+   ```
+5. **Forward-port**: merge/cherry-pick the fix back into `main` so it isn't lost
+   in the next release.
+
+## Freeze window (live event in progress)
+
+- Stop promoting `main` → `release`. Only **hotfixes** flow to production.
+- No non-additive schema. Additive migrations apply via the #89 guarded pipeline
+  (additive-diff guard + post-deploy zero-drift verify).
+- Confirm a recent Neon PITR backup exists before the event (#90).
+
+## Rollback
+
+- **Instant:** Vercel → Deployments → promote the previous production deployment.
+- **By tag:** re-point `release` to the previous tag and push (only if no
+  destructive migration ran in between — our migrations are additive, so old code
+  tolerates the newer schema; data written by the rolled-back version remains).
+- Never resolves by editing prod data directly.
+
+## Notes
+
+- Production DB applies migrations via `prisma migrate deploy` (post-#89) with the
+  additive guard + post-verify in `scripts/build.mjs`.
+- Prod = Neon `quiet-dust-32833531`; staging/preview = `late-bird-18331789`.
