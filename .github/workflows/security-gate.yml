@@ -1,0 +1,49 @@
+name: Security gate
+
+# Release security gate (see docs/RELEASING.md). Runs on PRs into main/release,
+# on pushes to release, and is called by the Release workflow before the GitHub
+# Release is created. Hard-fails on CRITICAL dependency CVEs and on leaked
+# secrets; reports high dependency CVEs and OSV findings (to be enforced once
+# the pre-existing highs — incl. an unfixable sharp/libvips transitive CVE — are
+# remediated).
+
+on:
+  pull_request:
+    branches: [main, release]
+  push:
+    branches: [release]
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  dependencies:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+      - name: Dependency CVE gate (fail on critical; report high)
+        run: bash scripts/security-gate.sh
+      - name: OSV-Scanner (report)
+        continue-on-error: true
+        uses: google/osv-scanner-action/osv-scanner-action@v2.2.4
+        with:
+          scan-args: |-
+            --lockfile=package-lock.json
+
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Secret scan (gitleaks)
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

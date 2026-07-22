@@ -42,6 +42,22 @@ Clerk keys #120, domain #99, deliverability #97, backups #90, EULA #107, GDPR
 > `release` must only ever **fast-forward** from `main` (or take hotfix commits,
 > below). Never force-push it.
 
+## Security gate (every release)
+
+Every release passes a hard security gate before the GitHub Release is created.
+
+- **CI (enforced):** `.github/workflows/security-gate.yml` runs on PRs into
+  `main`/`release`, on pushes to `release`, and is called by `release.yml` as a
+  `needs:` — **the GitHub Release is not created if it fails.** It hard-fails on
+  **critical** dependency CVEs (`npm audit`) and on **leaked secrets** (gitleaks),
+  and reports **high** dependency CVEs + OSV-Scanner findings.
+- **Local (before cutting):** run `npm run security:gate` (⇒ `scripts/security-gate.sh`).
+- **Tightening:** `high` and OSV are report-only until the pre-existing high
+  findings — including an unfixable transitive `sharp`/libvips CVE — are
+  remediated. Once cleared, set `AUDIT_FAIL_LEVEL=high` to enforce highs too.
+- **Not a fit — CVE-bench:** `ruvnet/CVE-bench` is an AI-agent *patching benchmark*
+  (SWE-bench for security), not a scanner of this app; it cannot gate a release.
+
 ## Hotfix during a live event
 
 Ship a fix to production **without** dragging in unfinished `main` work:

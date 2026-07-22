@@ -21,7 +21,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
-    "test:lh": "lhci autorun"
+    "test:lh": "lhci autorun",
+    "security:gate": "bash scripts/security-gate.sh"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"
