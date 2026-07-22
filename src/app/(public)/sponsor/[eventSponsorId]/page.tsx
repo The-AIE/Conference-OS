@@ -12,6 +12,8 @@ import {
   listBoothsForSponsor,
   activeBoothFor,
   getEffectiveBenefitsForEventSponsor,
+  getCompTicketUsage,
+  resolveCompAllotment,
 } from "@/lib/services/sponsorship";
 import { shapeCompPasses } from "@/lib/sponsor-comp-passes";
 import { notFound, redirect } from "next/navigation";
@@ -101,34 +103,33 @@ export default async function SponsorshipDetailPage({ params }: PageProps) {
         .filter((id): id is string => Boolean(id))
     ),
   ];
-  const ticketTypeIds = [
-    ...new Set(
-      rawPasses
-        .map((t) => t.ticketTypeId)
-        .filter((id): id is string => Boolean(id))
-    ),
-  ];
 
-  const [registrations, ticketTypes] = await Promise.all([
+  const [registrations, eventTicketTypes, compUsage] = await Promise.all([
     registrationIds.length > 0
       ? prisma.registration.findMany({
           where: { id: { in: registrationIds } },
           select: { id: true, firstName: true, lastName: true },
         })
       : Promise.resolve([] as Array<{ id: string; firstName: string; lastName: string }>),
-    ticketTypeIds.length > 0
-      ? prisma.ticketType.findMany({
-          where: { id: { in: ticketTypeIds } },
-          select: { id: true, name: true },
-        })
-      : Promise.resolve([] as Array<{ id: string; name: string }>),
+    prisma.ticketType.findMany({
+      where: { eventId: es.eventId },
+      orderBy: [{ price: "asc" }, { name: "asc" }],
+      select: { id: true, name: true, isComped: true, price: true },
+    }),
+    getCompTicketUsage(es.id),
   ]);
 
   const registrationNames = new Map(
     registrations.map((r) => [r.id, `${r.firstName} ${r.lastName}`.trim()])
   );
-  const ticketTypeNames = new Map(ticketTypes.map((t) => [t.id, t.name]));
+  const ticketTypeNames = new Map(eventTicketTypes.map((t) => [t.id, t.name]));
   const passesPanel = shapeCompPasses(rawPasses, registrationNames, ticketTypeNames);
+
+  // Allotment: tier.ticketsIncluded, overridable via customBenefits.
+  const allotment = resolveCompAllotment({
+    tierTicketsIncluded: es.tier.ticketsIncluded,
+    customBenefits: es.customBenefits,
+  });
 
   return (
     <SponsorDashboard
@@ -138,6 +139,17 @@ export default async function SponsorshipDetailPage({ params }: PageProps) {
       addOns={es.event.sponsorAddOns}
       effectiveBenefits={effectiveBenefits}
       passesPanel={passesPanel}
+      compUsage={{
+        allotment,
+        claimed: compUsage.claimed,
+        open: compUsage.open,
+        remaining: compUsage.remaining,
+        used: compUsage.used,
+        summaryLabel: compUsage.summaryLabel,
+        tierTicketsIncluded: compUsage.tierTicketsIncluded,
+        overrideAllotment: compUsage.overrideAllotment,
+      }}
+      ticketTypes={eventTicketTypes}
     />
   );
 }

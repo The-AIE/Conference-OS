@@ -48,6 +48,8 @@ import {
   setBenefitStatusAction,
   setInventoryCommitmentAction,
   setProspectusAvailabilityAction,
+  setCompAllotmentOverrideAction,
+  allocateCompTicketsAction,
   TierInput,
   BenefitInput,
   AddOnInput,
@@ -76,6 +78,24 @@ type EventSponsorFull = EventSponsor & {
   virtualBooth: (VirtualBooth & { offers: VirtualBoothOffer[]; assets: VirtualBoothAsset[] }) | null;
 };
 
+type CompUsageView = {
+  allotment: number;
+  claimed: number;
+  open: number;
+  remaining: number;
+  used: number;
+  summaryLabel: string;
+  tierTicketsIncluded: number;
+  overrideAllotment: number | null;
+};
+
+type TicketTypeOption = {
+  id: string;
+  name: string;
+  isComped: boolean;
+  price: number;
+};
+
 interface Props {
   eventId: string;
   slug: string;
@@ -86,6 +106,8 @@ interface Props {
   inventoryItems: InventoryItem[];
   inventoryKpis: InventoryKpis;
   showProspectusAvailability: boolean;
+  compUsageBySponsor: Record<string, CompUsageView>;
+  ticketTypes: TicketTypeOption[];
 }
 
 const dollars = (cents: number) =>
@@ -124,6 +146,8 @@ export default function SponsorshipManager({
   inventoryItems,
   inventoryKpis,
   showProspectusAvailability,
+  compUsageBySponsor,
+  ticketTypes,
 }: Props) {
   const router = useRouter();
   const [tab, setTab] = useState<'levels' | 'addons' | 'booths' | 'sponsors' | 'tracker'>('levels');
@@ -198,7 +222,17 @@ export default function SponsorshipManager({
       {tab === 'addons' && <AddOnsTab eventId={eventId} slug={slug} addOns={addOns} run={run} isPending={isPending} />}
       {tab === 'booths' && <BoothsTab eventId={eventId} slug={slug} booths={booths} run={run} isPending={isPending} />}
       {tab === 'sponsors' && (
-        <SponsorsTab eventId={eventId} slug={slug} tiers={tiers} addOns={addOns} eventSponsors={eventSponsors} run={run} isPending={isPending} />
+        <SponsorsTab
+          eventId={eventId}
+          slug={slug}
+          tiers={tiers}
+          addOns={addOns}
+          eventSponsors={eventSponsors}
+          compUsageBySponsor={compUsageBySponsor}
+          ticketTypes={ticketTypes}
+          run={run}
+          isPending={isPending}
+        />
       )}
       {tab === 'tracker' && (
         <TrackerTab
@@ -1333,6 +1367,8 @@ function SponsorsTab({
   tiers,
   addOns,
   eventSponsors,
+  compUsageBySponsor,
+  ticketTypes,
   run,
   isPending,
 }: {
@@ -1341,12 +1377,21 @@ function SponsorsTab({
   tiers: TierFull[];
   addOns: AddOnFull[];
   eventSponsors: EventSponsorFull[];
+  compUsageBySponsor: Record<string, CompUsageView>;
+  ticketTypes: TicketTypeOption[];
   run: (fn: () => Promise<{ success: boolean; error?: string }>) => void;
   isPending: boolean;
 }) {
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState(emptySponsorForm);
   const [expanded, setExpanded] = useState<string | null>(null);
+  const [allotmentDrafts, setAllotmentDrafts] = useState<Record<string, string>>({});
+  const [allocateDrafts, setAllocateDrafts] = useState<
+    Record<string, { ticketTypeId: string; count: string; expiryDays: string }>
+  >({});
+  const [freshLinksBySponsor, setFreshLinksBySponsor] = useState<
+    Record<string, Array<{ id: string; claimUrl: string }>>
+  >({});
 
   // Event-wide benefit catalog for add-on-granted entitlement union (#285).
   const eventBenefits = useMemo(
@@ -1464,6 +1509,15 @@ function SponsorsTab({
                   {es.addOns.length > 0 && (
                     <span className="text-xs text-gray-400">Add-ons: {es.addOns.map((p) => p.addOn.name).join(', ')}</span>
                   )}
+                  {(() => {
+                    const usage = compUsageBySponsor[es.id];
+                    if (!usage) return null;
+                    return (
+                      <span className="text-xs text-violet-300">
+                        Comps: {usage.claimed}/{usage.allotment} claimed · {usage.remaining} left
+                      </span>
+                    );
+                  })()}
                 </div>
                 <p className="text-xs text-gray-500 mt-1">
                   {es.sponsor.contactName} · {es.sponsor.contactEmail}
@@ -1567,6 +1621,201 @@ function SponsorsTab({
                         : 'Not set up yet — the sponsor builds this in their portal.'}
                     </p>
                   </div>
+                  {/* Comp tickets (#139) */}
+                  {(() => {
+                    const usage = compUsageBySponsor[es.id] ?? {
+                      allotment: es.tier.ticketsIncluded,
+                      claimed: 0,
+                      open: 0,
+                      remaining: es.tier.ticketsIncluded,
+                      used: 0,
+                      summaryLabel: 'No comp allotment',
+                      tierTicketsIncluded: es.tier.ticketsIncluded,
+                      overrideAllotment: null as number | null,
+                    };
+                    const draft =
+                      allocateDrafts[es.id] ?? {
+                        ticketTypeId:
+                          ticketTypes.find((t) => t.isComped)?.id || ticketTypes[0]?.id || '',
+                        count: '1',
+                        expiryDays: '30',
+                      };
+                    const allotmentDraft =
+                      allotmentDrafts[es.id] ??
+                      String(
+                        usage.overrideAllotment != null
+                          ? usage.overrideAllotment
+                          : usage.tierTicketsIncluded
+                      );
+                    const fresh = freshLinksBySponsor[es.id] || [];
+                    return (
+                      <div className="rounded-lg border border-violet-500/30 bg-violet-500/5 p-3 space-y-3">
+                        <div>
+                          <h4 className="text-sm font-medium text-violet-200 mb-1">
+                            Comp passes
+                          </h4>
+                          <p className="text-xs text-gray-400">{usage.summaryLabel}</p>
+                          <p className="text-[11px] text-gray-500 mt-0.5">
+                            Tier default {usage.tierTicketsIncluded}
+                            {usage.overrideAllotment != null
+                              ? ` · override ${usage.overrideAllotment}`
+                              : ''}
+                            {' · '}
+                            {usage.claimed} claimed · {usage.open} open · {usage.remaining} remaining
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-end gap-2">
+                          <div>
+                            <label className="block text-[11px] text-gray-400 mb-0.5">
+                              Allotment override
+                            </label>
+                            <input
+                              type="number"
+                              min={0}
+                              value={allotmentDraft}
+                              onChange={(e) =>
+                                setAllotmentDrafts((prev) => ({
+                                  ...prev,
+                                  [es.id]: e.target.value,
+                                }))
+                              }
+                              className={inputClass + ' w-24'}
+                            />
+                          </div>
+                          <button
+                            type="button"
+                            disabled={isPending}
+                            onClick={() => {
+                              const n = parseInt(allotmentDraft, 10);
+                              if (!Number.isFinite(n) || n < 0) return;
+                              run(() => setCompAllotmentOverrideAction(slug, es.id, n));
+                            }}
+                            className="rounded-lg bg-violet-600 px-3 py-2 text-xs font-medium text-white hover:bg-violet-500 disabled:opacity-50"
+                          >
+                            Save override
+                          </button>
+                          {usage.overrideAllotment != null && (
+                            <button
+                              type="button"
+                              disabled={isPending}
+                              onClick={() =>
+                                run(() => setCompAllotmentOverrideAction(slug, es.id, null))
+                              }
+                              className="rounded-lg bg-gray-700 px-3 py-2 text-xs text-gray-300 hover:bg-gray-600 disabled:opacity-50"
+                            >
+                              Clear override
+                            </button>
+                          )}
+                        </div>
+                        {usage.remaining > 0 && ticketTypes.length > 0 && (
+                          <div className="space-y-2 border-t border-gray-700 pt-3">
+                            <p className="text-[11px] text-gray-400">
+                              Generate claim links (raw token shown once)
+                            </p>
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                              <select
+                                value={draft.ticketTypeId}
+                                onChange={(e) =>
+                                  setAllocateDrafts((prev) => ({
+                                    ...prev,
+                                    [es.id]: { ...draft, ticketTypeId: e.target.value },
+                                  }))
+                                }
+                                className={inputClass}
+                              >
+                                {ticketTypes.map((t) => (
+                                  <option key={t.id} value={t.id}>
+                                    {t.name}
+                                    {t.isComped ? ' (comp)' : ''}
+                                  </option>
+                                ))}
+                              </select>
+                              <input
+                                type="number"
+                                min={1}
+                                max={usage.remaining}
+                                value={draft.count}
+                                onChange={(e) =>
+                                  setAllocateDrafts((prev) => ({
+                                    ...prev,
+                                    [es.id]: { ...draft, count: e.target.value },
+                                  }))
+                                }
+                                className={inputClass}
+                                placeholder="Count"
+                              />
+                              <input
+                                type="number"
+                                min={0}
+                                value={draft.expiryDays}
+                                onChange={(e) =>
+                                  setAllocateDrafts((prev) => ({
+                                    ...prev,
+                                    [es.id]: { ...draft, expiryDays: e.target.value },
+                                  }))
+                                }
+                                className={inputClass}
+                                placeholder="Expiry days"
+                              />
+                            </div>
+                            <button
+                              type="button"
+                              disabled={isPending}
+                              onClick={() => {
+                                const count = parseInt(draft.count || '0', 10);
+                                const expiryDays = draft.expiryDays.trim()
+                                  ? parseInt(draft.expiryDays, 10)
+                                  : null;
+                                if (!draft.ticketTypeId || !Number.isFinite(count) || count < 1)
+                                  return;
+                                // Capture fresh links before run() refreshes
+                                void (async () => {
+                                  const result = await allocateCompTicketsAction(slug, es.id, {
+                                    ticketTypeId: draft.ticketTypeId,
+                                    count,
+                                    expiryDays:
+                                      expiryDays != null &&
+                                      Number.isFinite(expiryDays) &&
+                                      expiryDays > 0
+                                        ? expiryDays
+                                        : null,
+                                  });
+                                  if (result.success && result.seats) {
+                                    setFreshLinksBySponsor((prev) => ({
+                                      ...prev,
+                                      [es.id]: result.seats!.map((s) => ({
+                                        id: s.id,
+                                        claimUrl: s.claimUrl,
+                                      })),
+                                    }));
+                                  }
+                                  run(async () =>
+                                    result.success
+                                      ? { success: true }
+                                      : { success: false, error: result.error }
+                                  );
+                                })();
+                              }}
+                              className="rounded-lg bg-blue-600 px-3 py-2 text-xs font-medium text-white hover:bg-blue-500 disabled:opacity-50"
+                            >
+                              Generate links
+                            </button>
+                          </div>
+                        )}
+                        {fresh.length > 0 && (
+                          <ul className="space-y-1">
+                            {fresh.map((link) => (
+                              <li key={link.id}>
+                                <code className="block break-all rounded bg-gray-900 px-2 py-1 text-[10px] text-emerald-300">
+                                  {link.claimUrl}
+                                </code>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
               </div>
             )}

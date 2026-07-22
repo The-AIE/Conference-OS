@@ -49,6 +49,8 @@ import {
   deleteOfferAction,
   addAssetAction,
   deleteAssetAction,
+  allocateCompTicketsAction,
+  revokeCompTicketAction,
 } from './actions';
 
 type EventSponsorFull = EventSponsor & {
@@ -71,6 +73,24 @@ type AddOnWithPurchases = SponsorAddOn & { purchases: EventSponsorAddOn[] };
 
 type PickableBooth = BoothSpace & { isFree: boolean };
 
+type CompUsageView = {
+  allotment: number;
+  claimed: number;
+  open: number;
+  remaining: number;
+  used: number;
+  summaryLabel: string;
+  tierTicketsIncluded: number;
+  overrideAllotment: number | null;
+};
+
+type TicketTypeOption = {
+  id: string;
+  name: string;
+  isComped: boolean;
+  price: number;
+};
+
 interface Props {
   eventSponsor: EventSponsorFull;
   myBooth: BoothSpace | null;
@@ -83,6 +103,9 @@ interface Props {
    * Never render this on the public booth page.
    */
   passesPanel: CompPassesPanel;
+  /** Allotment + claimed/remaining (#139). */
+  compUsage: CompUsageView;
+  ticketTypes: TicketTypeOption[];
 }
 
 const dollars = (cents: number) =>
@@ -95,10 +118,21 @@ export default function SponsorDashboard({
   addOns,
   effectiveBenefits,
   passesPanel,
+  compUsage,
+  ticketTypes,
 }: Props) {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
+  const [freshLinks, setFreshLinks] = useState<
+    Array<{ id: string; claimUrl: string }>
+  >([]);
+  const [allocateCount, setAllocateCount] = useState('1');
+  const [allocateTicketTypeId, setAllocateTicketTypeId] = useState(
+    () => ticketTypes.find((t) => t.isComped)?.id || ticketTypes[0]?.id || ''
+  );
+  const [allocateExpiryDays, setAllocateExpiryDays] = useState('30');
+  const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const run = (fn: () => Promise<{ success: boolean; error?: string }>) => {
     setError(null);
@@ -106,6 +140,40 @@ export default function SponsorDashboard({
       const result = await fn();
       if (!result.success) setError(result.error || 'Something went wrong');
       else router.refresh();
+    });
+  };
+
+  const generateLinks = () => {
+    setError(null);
+    const count = parseInt(allocateCount || '0', 10);
+    if (!allocateTicketTypeId) {
+      setError('Choose a ticket type for the complimentary passes.');
+      return;
+    }
+    if (!Number.isFinite(count) || count < 1) {
+      setError('Enter how many claim links to generate (at least 1).');
+      return;
+    }
+    const expiryDays = allocateExpiryDays.trim()
+      ? parseInt(allocateExpiryDays, 10)
+      : null;
+    startTransition(async () => {
+      const result = await allocateCompTicketsAction(es.id, {
+        ticketTypeId: allocateTicketTypeId,
+        count,
+        expiryDays:
+          expiryDays != null && Number.isFinite(expiryDays) && expiryDays > 0
+            ? expiryDays
+            : null,
+      });
+      if (!result.success) {
+        setError(result.error || 'Could not generate claim links');
+        return;
+      }
+      setFreshLinks(
+        (result.seats || []).map((s) => ({ id: s.id, claimUrl: s.claimUrl }))
+      );
+      router.refresh();
     });
   };
 
@@ -346,13 +414,108 @@ export default function SponsorDashboard({
                 <Ticket className="h-4 w-4 text-[#0055FF]" /> Registered passes
               </h3>
               <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-medium text-blue-800">
-                {passesPanel.summaryLabel}
+                {compUsage.summaryLabel}
               </span>
             </div>
+            <p className="mt-2 text-xs text-gray-500">
+              Allotment {compUsage.allotment}
+              {compUsage.overrideAllotment != null
+                ? ` (organizer override; tier default ${compUsage.tierTicketsIncluded})`
+                : ` from ${es.tier.name} tier`}
+              {' · '}
+              {compUsage.claimed} claimed · {compUsage.open} open links · {compUsage.remaining} remaining
+            </p>
+
+            {/* Generate claim links */}
+            {compUsage.remaining > 0 && ticketTypes.length > 0 && (
+              <div className="mt-4 space-y-2 rounded-md border border-blue-100 bg-blue-50/60 p-3">
+                <p className="text-xs font-medium text-gray-800">Generate claim links</p>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  <select
+                    value={allocateTicketTypeId}
+                    onChange={(e) => setAllocateTicketTypeId(e.target.value)}
+                    className="rounded-md border border-gray-300 bg-white px-2 py-1.5 text-sm text-gray-900"
+                    aria-label="Ticket type for complimentary passes"
+                  >
+                    {ticketTypes.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name}
+                        {t.isComped ? ' (comp)' : ''}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="number"
+                    min={1}
+                    max={compUsage.remaining}
+                    value={allocateCount}
+                    onChange={(e) => setAllocateCount(e.target.value)}
+                    className="rounded-md border border-gray-300 bg-white px-2 py-1.5 text-sm text-gray-900"
+                    aria-label="Number of claim links"
+                    placeholder="Count"
+                  />
+                  <input
+                    type="number"
+                    min={0}
+                    value={allocateExpiryDays}
+                    onChange={(e) => setAllocateExpiryDays(e.target.value)}
+                    className="rounded-md border border-gray-300 bg-white px-2 py-1.5 text-sm text-gray-900"
+                    aria-label="Link expiry in days (optional)"
+                    placeholder="Expiry days"
+                  />
+                </div>
+                <button
+                  type="button"
+                  disabled={isPending}
+                  onClick={generateLinks}
+                  className="rounded-md bg-[#0055FF] px-3 py-1.5 text-sm font-semibold text-white hover:bg-[#0044CC] disabled:opacity-50"
+                >
+                  Generate {allocateCount || '1'} link
+                  {parseInt(allocateCount || '1', 10) === 1 ? '' : 's'}
+                </button>
+                <p className="text-[11px] text-gray-500">
+                  Each link can be claimed once. Share privately with booth staff or guests. Leave expiry empty
+                  for no expiry, or set days from now (default 30).
+                </p>
+              </div>
+            )}
+
+            {freshLinks.length > 0 && (
+              <div className="mt-4 rounded-md border border-emerald-200 bg-emerald-50 p-3">
+                <p className="text-xs font-medium text-emerald-900">
+                  New claim links (copy now — shown only once)
+                </p>
+                <ul className="mt-2 space-y-2">
+                  {freshLinks.map((link) => (
+                    <li key={link.id} className="flex items-start gap-2">
+                      <code className="min-w-0 flex-1 break-all rounded bg-white px-2 py-1 text-[11px] text-gray-800">
+                        {link.claimUrl}
+                      </code>
+                      <button
+                        type="button"
+                        className="shrink-0 rounded border border-emerald-300 bg-white px-2 py-1 text-xs font-medium text-emerald-800"
+                        onClick={async () => {
+                          try {
+                            await navigator.clipboard.writeText(link.claimUrl);
+                            setCopiedId(link.id);
+                          } catch {
+                            setError('Could not copy to clipboard');
+                          }
+                        }}
+                      >
+                        {copiedId === link.id ? 'Copied' : 'Copy'}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
             {passesPanel.rows.length === 0 ? (
               <p className="mt-4 text-sm text-gray-500">
-                No complimentary passes have been allocated for this sponsorship yet. When the organizer assigns
-                passes, they will show up here with claim status.
+                {compUsage.allotment === 0
+                  ? 'This sponsorship has no complimentary-pass allotment yet. Ask the organizer to set tickets on your tier or override the allotment.'
+                  : 'No claim links generated yet. Use Generate above to create seats within your allotment.'}
               </p>
             ) : (
               <ul className="mt-4 divide-y divide-gray-100">
@@ -371,7 +534,19 @@ export default function SponsorDashboard({
                         <p className="text-xs text-gray-500">Not yet claimed</p>
                       )}
                     </div>
-                    <PassStatusBadge status={pass.status} />
+                    <div className="flex shrink-0 items-center gap-2">
+                      <PassStatusBadge status={pass.status} />
+                      {(pass.status === 'ALLOCATED' || pass.status === 'SENT') && (
+                        <button
+                          type="button"
+                          disabled={isPending}
+                          onClick={() => run(() => revokeCompTicketAction(es.id, pass.id))}
+                          className="text-xs text-red-600 hover:underline disabled:opacity-50"
+                        >
+                          Revoke
+                        </button>
+                      )}
+                    </div>
                   </li>
                 ))}
               </ul>

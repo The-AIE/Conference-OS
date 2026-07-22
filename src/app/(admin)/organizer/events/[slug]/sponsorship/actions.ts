@@ -427,3 +427,82 @@ export async function setProspectusAvailabilityAction(
     return fail(error);
   }
 }
+
+// ─── Comp tickets (#139) ──────────────────────────────────
+
+/**
+ * Override this EventSponsor's comp allotment (stored in customBenefits).
+ * Pass null to clear and use tier.ticketsIncluded.
+ */
+export async function setCompAllotmentOverrideAction(
+  slug: string,
+  eventSponsorId: string,
+  allotment: number | null
+): Promise<ActionResult> {
+  try {
+    await requireAdmin();
+    await sponsorship.setCompTicketAllotmentOverride(eventSponsorId, allotment);
+    refresh(slug);
+    return { success: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export interface OrganizerAllocateCompResult extends ActionResult {
+  seats?: Array<{
+    id: string;
+    claimToken: string;
+    claimPath: string;
+    claimUrl: string;
+  }>;
+  remaining?: number;
+}
+
+export async function allocateCompTicketsAction(
+  slug: string,
+  eventSponsorId: string,
+  input: { ticketTypeId: string; count: number; expiryDays?: number | null }
+): Promise<OrganizerAllocateCompResult> {
+  try {
+    await requireAdmin();
+    let expiresAt: Date | null = null;
+    if (input.expiryDays != null && input.expiryDays > 0) {
+      expiresAt = new Date(Date.now() + input.expiryDays * 24 * 60 * 60 * 1000);
+    }
+    const result = await sponsorship.allocateCompTickets({
+      eventSponsorId,
+      ticketTypeId: input.ticketTypeId,
+      count: input.count,
+      expiresAt,
+    });
+    refresh(slug);
+    return {
+      success: true,
+      seats: result.seats.map((s) => ({
+        id: s.id,
+        claimToken: s.claimToken,
+        claimPath: s.claimPath,
+        claimUrl: s.claimUrl,
+      })),
+      remaining: result.usage.remaining,
+    };
+  } catch (error) {
+    const failed = fail(error);
+    return { success: false, error: failed.error };
+  }
+}
+
+export async function revokeCompTicketAction(
+  slug: string,
+  compTicketId: string
+): Promise<ActionResult> {
+  try {
+    await requireAdmin();
+    await sponsorship.revokeCompTicket(compTicketId);
+    refresh(slug);
+    return { success: true };
+  } catch (error) {
+    return fail(error);
+  }
+}

@@ -7,7 +7,10 @@ export const dynamic = 'force-dynamic';
 
 import { requireAdminOrDemoEvent } from '@/lib/auth';
 import { prisma } from '@/lib/db';
-import { getSponsorshipInventory } from '@/lib/services/sponsorship';
+import {
+  getSponsorshipInventory,
+  getCompTicketUsageByEvent,
+} from '@/lib/services/sponsorship';
 import { notFound } from 'next/navigation';
 import SponsorshipManager from './sponsorship-manager';
 
@@ -59,7 +62,41 @@ export default async function SponsorshipPage({ params }: SponsorshipPageProps) 
     notFound();
   }
 
-  const inventory = await getSponsorshipInventory(event.id);
+  const [inventory, compUsageMap, ticketTypes] = await Promise.all([
+    getSponsorshipInventory(event.id),
+    getCompTicketUsageByEvent(event.id),
+    prisma.ticketType.findMany({
+      where: { eventId: event.id },
+      orderBy: [{ price: 'asc' }, { name: 'asc' }],
+      select: { id: true, name: true, isComped: true, price: true },
+    }),
+  ]);
+
+  const compUsage: Record<
+    string,
+    {
+      allotment: number;
+      claimed: number;
+      open: number;
+      remaining: number;
+      used: number;
+      summaryLabel: string;
+      tierTicketsIncluded: number;
+      overrideAllotment: number | null;
+    }
+  > = {};
+  for (const [id, usage] of compUsageMap) {
+    compUsage[id] = {
+      allotment: usage.allotment,
+      claimed: usage.claimed,
+      open: usage.open,
+      remaining: usage.remaining,
+      used: usage.used,
+      summaryLabel: usage.summaryLabel,
+      tierTicketsIncluded: usage.tierTicketsIncluded,
+      overrideAllotment: usage.overrideAllotment,
+    };
+  }
 
   return (
     <SponsorshipManager
@@ -71,6 +108,9 @@ export default async function SponsorshipPage({ params }: SponsorshipPageProps) 
       eventSponsors={event.sponsors}
       inventoryItems={inventory.items}
       inventoryKpis={inventory.kpis}
-      showProspectusAvailability={event.showProspectusAvailability === true}/>
+      showProspectusAvailability={event.showProspectusAvailability === true}
+      compUsageBySponsor={compUsage}
+      ticketTypes={ticketTypes}
+    />
   );
 }

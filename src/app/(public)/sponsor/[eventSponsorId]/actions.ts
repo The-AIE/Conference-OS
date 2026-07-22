@@ -219,3 +219,94 @@ export async function deleteAssetAction(eventSponsorId: string, assetId: string)
     return fail(error);
   }
 }
+
+// ─── Comp tickets (#139) ──────────────────────────────────
+
+export interface AllocateCompTicketsResult extends ActionResult {
+  seats?: Array<{
+    id: string;
+    claimToken: string;
+    claimPath: string;
+    claimUrl: string;
+  }>;
+  remaining?: number;
+}
+
+/**
+ * Sponsor (or admin) generates claim links within allotment for this
+ * EventSponsor. Raw tokens returned once for copy/share.
+ */
+export async function allocateCompTicketsAction(
+  eventSponsorId: string,
+  input: { ticketTypeId: string; count: number; expiryDays?: number | null }
+): Promise<AllocateCompTicketsResult> {
+  try {
+    const { es } = await authorize(eventSponsorId);
+    let expiresAt: Date | null = null;
+    if (input.expiryDays != null && input.expiryDays > 0) {
+      expiresAt = new Date(Date.now() + input.expiryDays * 24 * 60 * 60 * 1000);
+    }
+    const result = await sponsorship.allocateCompTickets({
+      eventSponsorId,
+      ticketTypeId: input.ticketTypeId,
+      count: input.count,
+      expiresAt,
+    });
+    refresh(eventSponsorId, es.event.slug);
+    return {
+      success: true,
+      seats: result.seats.map((s) => ({
+        id: s.id,
+        claimToken: s.claimToken,
+        claimPath: s.claimPath,
+        claimUrl: s.claimUrl,
+      })),
+      remaining: result.usage.remaining,
+    };
+  } catch (error) {
+    const failed = fail(error);
+    return { success: false, error: failed.error };
+  }
+}
+
+export async function revokeCompTicketAction(
+  eventSponsorId: string,
+  compTicketId: string
+): Promise<ActionResult> {
+  try {
+    const { es } = await authorize(eventSponsorId);
+    const seat = await prisma.sponsorCompTicket.findUnique({
+      where: { id: compTicketId },
+      select: { eventSponsorId: true },
+    });
+    if (!seat || seat.eventSponsorId !== eventSponsorId) {
+      throw new Error('Pass not found for this sponsorship.');
+    }
+    await sponsorship.revokeCompTicket(compTicketId);
+    refresh(eventSponsorId, es.event.slug);
+    return { success: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function markCompTicketSentAction(
+  eventSponsorId: string,
+  compTicketId: string
+): Promise<ActionResult> {
+  try {
+    const { es } = await authorize(eventSponsorId);
+    const seat = await prisma.sponsorCompTicket.findUnique({
+      where: { id: compTicketId },
+      select: { eventSponsorId: true },
+    });
+    if (!seat || seat.eventSponsorId !== eventSponsorId) {
+      throw new Error('Pass not found for this sponsorship.');
+    }
+    await sponsorship.markCompTicketSent(compTicketId);
+    refresh(eventSponsorId, es.event.slug);
+    return { success: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
