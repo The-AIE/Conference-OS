@@ -96,12 +96,18 @@ export interface BenefitInput {
   description: string;
   quantity?: number | null;
   displayOrder?: number;
+  /** SponsorAddOn ids that also grant this benefit when purchased (#285). */
+  alsoGrantedByAddOnIds?: string[];
 }
 
 export async function createBenefitAction(slug: string, tierId: string, input: BenefitInput): Promise<ActionResult> {
   try {
     await requireAdmin();
-    await sponsorship.createBenefit(tierId, { displayOrder: 0, ...input });
+    await sponsorship.createBenefit(tierId, {
+      displayOrder: 0,
+      alsoGrantedByAddOnIds: [],
+      ...input,
+    });
     refresh(slug);
     return { success: true };
   } catch (error) {

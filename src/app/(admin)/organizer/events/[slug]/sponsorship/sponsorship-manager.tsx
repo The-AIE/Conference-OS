@@ -5,8 +5,9 @@
  * via any medium, is strictly prohibited.
  */
 
-import { useEffect, useState, useTransition } from 'react';
+import { useEffect, useMemo, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
+import { Dialog } from 'radix-ui';
 import {
   SponsorTier,
   SponsorBenefit,
@@ -22,6 +23,7 @@ import {
 } from '@prisma/client';
 import { Plus, Trash2, Edit2, Check, X, Award, Gift, Store, Building2, CheckSquare, Square, Ban, Unlock, BarChart3 } from 'lucide-react';
 import type { InventoryItem, InventoryKpis } from '@/lib/services/sponsorship';
+import { computeEffectiveBenefits } from '@/lib/sponsorship-effective-benefits';
 import {
   createTierAction,
   updateTierAction,
@@ -98,7 +100,13 @@ const emptyTierForm = {
   emailMailings: '0',
 };
 
-const emptyBenefitForm = { name: '', description: '', quantity: '' };
+const emptyBenefitForm = {
+  name: '',
+  description: '',
+  quantity: '',
+  displayOrder: '0',
+  alsoGrantedByAddOnIds: [] as string[],
+};
 const emptyAddOnForm = { name: '', description: '', price: '', inventory: '1' };
 const emptyBoothForm = { sizeLabel: '10x10', prefix: '', startNumber: '101', count: '10', price: '' };
 const emptySponsorForm = { companyName: '', contactName: '', contactEmail: '', website: '', tierId: '' };
@@ -180,7 +188,9 @@ export default function SponsorshipManager({
         </div>
       )}
 
-      {tab === 'levels' && <LevelsTab eventId={eventId} slug={slug} tiers={tiers} run={run} isPending={isPending} />}
+      {tab === 'levels' && (
+        <LevelsTab eventId={eventId} slug={slug} tiers={tiers} addOns={addOns} run={run} isPending={isPending} />
+      )}
       {tab === 'addons' && <AddOnsTab eventId={eventId} slug={slug} addOns={addOns} run={run} isPending={isPending} />}
       {tab === 'booths' && <BoothsTab eventId={eventId} slug={slug} booths={booths} run={run} isPending={isPending} />}
       {tab === 'sponsors' && (
@@ -207,21 +217,26 @@ function LevelsTab({
   eventId,
   slug,
   tiers,
+  addOns,
   run,
   isPending,
 }: {
   eventId: string;
   slug: string;
   tiers: TierFull[];
+  addOns: AddOnFull[];
   run: (fn: () => Promise<{ success: boolean; error?: string }>) => void;
   isPending: boolean;
 }) {
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState<TierFull | null>(null);
   const [form, setForm] = useState(emptyTierForm);
-  const [benefitFormFor, setBenefitFormFor] = useState<string | null>(null);
+  const [benefitDialogOpen, setBenefitDialogOpen] = useState(false);
+  const [benefitTierId, setBenefitTierId] = useState<string | null>(null);
   const [editingBenefit, setEditingBenefit] = useState<SponsorBenefit | null>(null);
   const [benefitForm, setBenefitForm] = useState(emptyBenefitForm);
+
+  const addOnNameById = useMemo(() => new Map(addOns.map((a) => [a.id, a.name])), [addOns]);
 
   const openCreate = () => {
     setEditing(null);
@@ -245,6 +260,34 @@ function LevelsTab({
     setShowForm(true);
   };
 
+  const openCreateBenefit = (tierId: string) => {
+    setBenefitTierId(tierId);
+    setEditingBenefit(null);
+    const nextOrder = tiers.find((t) => t.id === tierId)?.benefitItems.length ?? 0;
+    setBenefitForm({ ...emptyBenefitForm, displayOrder: String(nextOrder) });
+    setBenefitDialogOpen(true);
+  };
+
+  const openEditBenefit = (tierId: string, b: SponsorBenefit) => {
+    setBenefitTierId(tierId);
+    setEditingBenefit(b);
+    setBenefitForm({
+      name: b.name,
+      description: b.description,
+      quantity: b.quantity?.toString() || '',
+      displayOrder: String(b.displayOrder ?? 0),
+      alsoGrantedByAddOnIds: [...(b.alsoGrantedByAddOnIds ?? [])],
+    });
+    setBenefitDialogOpen(true);
+  };
+
+  const closeBenefitDialog = () => {
+    setBenefitDialogOpen(false);
+    setBenefitTierId(null);
+    setEditingBenefit(null);
+    setBenefitForm(emptyBenefitForm);
+  };
+
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     const input: TierInput = {
@@ -266,25 +309,38 @@ function LevelsTab({
     setShowForm(false);
   };
 
-  const submitBenefit = (e: React.FormEvent, tierId: string) => {
+  const submitBenefit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!benefitTierId) return;
     const input: BenefitInput = {
       name: benefitForm.name,
       description: benefitForm.description,
       quantity: benefitForm.quantity ? parseInt(benefitForm.quantity, 10) : null,
+      displayOrder: parseInt(benefitForm.displayOrder || '0', 10) || 0,
+      alsoGrantedByAddOnIds: benefitForm.alsoGrantedByAddOnIds,
     };
     run(() =>
       editingBenefit
         ? updateBenefitAction(slug, editingBenefit.id, input)
-        : createBenefitAction(slug, tierId, input)
+        : createBenefitAction(slug, benefitTierId, input)
     );
-    setBenefitFormFor(null);
-    setEditingBenefit(null);
-    setBenefitForm(emptyBenefitForm);
+    closeBenefitDialog();
+  };
+
+  const toggleAddOnGrant = (addOnId: string) => {
+    setBenefitForm((prev) => {
+      const has = prev.alsoGrantedByAddOnIds.includes(addOnId);
+      return {
+        ...prev,
+        alsoGrantedByAddOnIds: has
+          ? prev.alsoGrantedByAddOnIds.filter((id) => id !== addOnId)
+          : [...prev.alsoGrantedByAddOnIds, addOnId],
+      };
+    });
   };
 
   const inputClass =
-    'w-full rounded-lg border border-gray-600 bg-gray-800 px-3 py-2 text-sm text-white placeholder-gray-500 focus:border-blue-500 focus:outline-none';
+    'w-full rounded-lg border border-gray-600 bg-gray-800 px-3 py-2 text-sm text-white placeholder-gray-500 focus:border-blue-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400';
 
   return (
     <div className="space-y-4">
@@ -402,12 +458,9 @@ function LevelsTab({
             <div className="flex items-center justify-between mb-2">
               <h4 className="text-sm font-medium text-gray-300">Benefits</h4>
               <button
-                onClick={() => {
-                  setBenefitFormFor(tier.id);
-                  setEditingBenefit(null);
-                  setBenefitForm(emptyBenefitForm);
-                }}
-                className="flex items-center gap-1 text-xs text-blue-400 hover:text-blue-300"
+                type="button"
+                onClick={() => openCreateBenefit(tier.id)}
+                className="flex items-center gap-1 text-xs text-blue-400 hover:text-blue-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 rounded"
               >
                 <Plus className="h-3 w-3" /> Add benefit
               </button>
@@ -416,62 +469,226 @@ function LevelsTab({
             {tier.benefitItems.length === 0 && <p className="text-xs text-gray-500">No benefits listed yet.</p>}
 
             <ul className="space-y-1">
-              {tier.benefitItems.map((b) => (
-                <li key={b.id} className="flex items-start justify-between gap-2 rounded-lg px-3 py-2 hover:bg-gray-700/40 group">
-                  <div>
-                    <span className="text-sm text-white">
-                      {b.name}
-                      {b.quantity ? <span className="text-gray-400"> × {b.quantity}</span> : null}
-                    </span>
-                    <p className="text-xs text-gray-400">{b.description}</p>
-                  </div>
-                  <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
-                    <button
-                      onClick={() => {
-                        setBenefitFormFor(tier.id);
-                        setEditingBenefit(b);
-                        setBenefitForm({ name: b.name, description: b.description, quantity: b.quantity?.toString() || '' });
-                      }}
-                      className="rounded p-1 text-gray-400 hover:text-white"
-                    >
-                      <Edit2 className="h-3 w-3" />
-                    </button>
-                    <button onClick={() => run(() => deleteBenefitAction(slug, b.id))} className="rounded p-1 text-gray-400 hover:text-red-400">
-                      <Trash2 className="h-3 w-3" />
-                    </button>
-                  </div>
-                </li>
-              ))}
+              {tier.benefitItems.map((b) => {
+                const grantNames = (b.alsoGrantedByAddOnIds ?? [])
+                  .map((id) => addOnNameById.get(id))
+                  .filter(Boolean) as string[];
+                return (
+                  <li key={b.id} className="flex items-start justify-between gap-2 rounded-lg px-3 py-2 hover:bg-gray-700/40 group">
+                    <div>
+                      <span className="text-sm text-white">
+                        {b.name}
+                        {b.quantity ? <span className="text-gray-400"> × {b.quantity}</span> : null}
+                      </span>
+                      <p className="text-xs text-gray-400">{b.description}</p>
+                      {grantNames.length > 0 && (
+                        <p className="mt-0.5 text-[11px] text-amber-300/90">
+                          Also granted by add-on: {grantNames.join(', ')}
+                        </p>
+                      )}
+                    </div>
+                    <div className="flex gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => openEditBenefit(tier.id, b)}
+                        className="rounded p-1 text-gray-400 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+                        aria-label={`Edit benefit ${b.name}`}
+                      >
+                        <Edit2 className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => run(() => deleteBenefitAction(slug, b.id))}
+                        className="rounded p-1 text-gray-400 hover:text-red-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400"
+                        aria-label={`Delete benefit ${b.name}`}
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    </div>
+                  </li>
+                );
+              })}
             </ul>
-
-            {benefitFormFor === tier.id && (
-              <form onSubmit={(e) => submitBenefit(e, tier.id)} className="mt-3 rounded-lg border border-gray-700 bg-gray-900/60 p-3 space-y-2">
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
-                  <input required value={benefitForm.name} onChange={(e) => setBenefitForm({ ...benefitForm, name: e.target.value })} className={inputClass} placeholder="Benefit name (e.g. Email mailing)" />
-                  <input type="number" min="1" value={benefitForm.quantity} onChange={(e) => setBenefitForm({ ...benefitForm, quantity: e.target.value })} className={inputClass} placeholder="Qty (optional)" />
-                  <div className="flex gap-2">
-                    <button type="submit" disabled={isPending} className="rounded-lg bg-blue-600 px-3 py-2 text-sm text-white hover:bg-blue-500 disabled:opacity-50">
-                      {editingBenefit ? 'Save' : 'Add'}
-                    </button>
-                    <button type="button" onClick={() => setBenefitFormFor(null)} className="rounded-lg bg-gray-700 px-3 py-2 text-sm text-gray-300">
-                      Cancel
-                    </button>
-                  </div>
-                </div>
-                <textarea
-                  required
-                  value={benefitForm.description}
-                  onChange={(e) => setBenefitForm({ ...benefitForm, description: e.target.value })}
-                  className={inputClass}
-                  rows={2}
-                  placeholder="Description shown on the prospectus and in the sponsor's checklist"
-                />
-              </form>
-            )}
           </div>
         </div>
       ))}
+
+      <BenefitDialog
+        open={benefitDialogOpen}
+        onOpenChange={(open) => {
+          if (!open) closeBenefitDialog();
+          else setBenefitDialogOpen(true);
+        }}
+        editing={!!editingBenefit}
+        form={benefitForm}
+        setForm={setBenefitForm}
+        addOns={addOns}
+        onToggleAddOn={toggleAddOnGrant}
+        onSubmit={submitBenefit}
+        isPending={isPending}
+        inputClass={inputClass}
+      />
     </div>
+  );
+}
+
+/** Accessible add/edit benefit dialog with add-on multi-select (#285). */
+function BenefitDialog({
+  open,
+  onOpenChange,
+  editing,
+  form,
+  setForm,
+  addOns,
+  onToggleAddOn,
+  onSubmit,
+  isPending,
+  inputClass,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  editing: boolean;
+  form: typeof emptyBenefitForm;
+  setForm: React.Dispatch<React.SetStateAction<typeof emptyBenefitForm>>;
+  addOns: AddOnFull[];
+  onToggleAddOn: (addOnId: string) => void;
+  onSubmit: (e: React.FormEvent) => void;
+  isPending: boolean;
+  inputClass: string;
+}) {
+  return (
+    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/60 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0" />
+        <Dialog.Content
+          className="fixed left-1/2 top-1/2 z-50 w-[calc(100%-2rem)] max-w-lg max-h-[min(90vh,720px)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl border border-gray-700 bg-gray-800 shadow-2xl focus:outline-none"
+          aria-describedby="benefit-dialog-desc"
+        >
+          <form onSubmit={onSubmit} className="space-y-4 p-6">
+            <div>
+              <Dialog.Title className="text-lg font-semibold text-white">
+                {editing ? 'Edit benefit' : 'Add benefit'}
+              </Dialog.Title>
+              <Dialog.Description id="benefit-dialog-desc" className="mt-1 text-sm text-gray-400">
+                Shown on the public prospectus for this level and in the sponsor fulfillment checklist.
+                Optionally grant the same benefit when a sponsor purchases selected add-ons.
+              </Dialog.Description>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label htmlFor="benefit-name" className="block text-xs text-gray-400 mb-1">
+                  Name *
+                </label>
+                <input
+                  id="benefit-name"
+                  required
+                  value={form.name}
+                  onChange={(e) => setForm({ ...form, name: e.target.value })}
+                  className={inputClass}
+                  placeholder="Email mailing"
+                  autoFocus
+                />
+              </div>
+              <div>
+                <label htmlFor="benefit-description" className="block text-xs text-gray-400 mb-1">
+                  Description *
+                </label>
+                <textarea
+                  id="benefit-description"
+                  required
+                  value={form.description}
+                  onChange={(e) => setForm({ ...form, description: e.target.value })}
+                  className={inputClass}
+                  rows={3}
+                  placeholder="Description shown on the prospectus and in the sponsor's checklist"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="benefit-quantity" className="block text-xs text-gray-400 mb-1">
+                    Quantity (optional)
+                  </label>
+                  <input
+                    id="benefit-quantity"
+                    type="number"
+                    min="1"
+                    value={form.quantity}
+                    onChange={(e) => setForm({ ...form, quantity: e.target.value })}
+                    className={inputClass}
+                    placeholder="e.g. 3"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="benefit-display-order" className="block text-xs text-gray-400 mb-1">
+                    Display order
+                  </label>
+                  <input
+                    id="benefit-display-order"
+                    type="number"
+                    value={form.displayOrder}
+                    onChange={(e) => setForm({ ...form, displayOrder: e.target.value })}
+                    className={inputClass}
+                  />
+                </div>
+              </div>
+
+              <fieldset className="rounded-lg border border-gray-700 p-3">
+                <legend className="px-1 text-xs font-medium text-gray-300">
+                  Also granted by add-on purchase
+                </legend>
+                <p className="mb-2 text-[11px] text-gray-500">
+                  Sponsors who purchase a selected add-on receive this benefit even if they are not on this level.
+                </p>
+                {addOns.length === 0 ? (
+                  <p className="text-xs text-gray-500">No add-ons defined for this event yet.</p>
+                ) : (
+                  <ul className="max-h-40 space-y-1.5 overflow-y-auto" role="group" aria-label="Add-ons that also grant this benefit">
+                    {addOns.map((a) => {
+                      const checked = form.alsoGrantedByAddOnIds.includes(a.id);
+                      return (
+                        <li key={a.id}>
+                          <label className="flex cursor-pointer items-start gap-2 rounded-md px-2 py-1.5 text-sm text-gray-200 hover:bg-gray-700/50">
+                            <input
+                              type="checkbox"
+                              className="mt-0.5 rounded border-gray-500 bg-gray-900 text-blue-500 focus-visible:ring-2 focus-visible:ring-blue-400"
+                              checked={checked}
+                              onChange={() => onToggleAddOn(a.id)}
+                            />
+                            <span>
+                              <span className="font-medium text-white">{a.name}</span>
+                              <span className="ml-1 text-xs text-gray-500">{dollars(a.price)}</span>
+                            </span>
+                          </label>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </fieldset>
+            </div>
+
+            <div className="flex justify-end gap-2 border-t border-gray-700 pt-4">
+              <Dialog.Close asChild>
+                <button
+                  type="button"
+                  className="rounded-lg bg-gray-700 px-4 py-2 text-sm font-medium text-gray-200 hover:bg-gray-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+                >
+                  Cancel
+                </button>
+              </Dialog.Close>
+              <button
+                type="submit"
+                disabled={isPending}
+                className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-500 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+              >
+                {editing ? 'Save benefit' : 'Add benefit'}
+              </button>
+            </div>
+          </form>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }
 
@@ -775,6 +992,23 @@ function SponsorsTab({
   const [form, setForm] = useState(emptySponsorForm);
   const [expanded, setExpanded] = useState<string | null>(null);
 
+  // Event-wide benefit catalog for add-on-granted entitlement union (#285).
+  const eventBenefits = useMemo(
+    () =>
+      tiers.flatMap((t) =>
+        t.benefitItems.map((b) => ({
+          id: b.id,
+          tierId: b.tierId,
+          name: b.name,
+          description: b.description,
+          quantity: b.quantity,
+          displayOrder: b.displayOrder,
+          alsoGrantedByAddOnIds: b.alsoGrantedByAddOnIds ?? [],
+        }))
+      ),
+    [tiers]
+  );
+
   const inputClass =
     'w-full rounded-lg border border-gray-600 bg-gray-800 px-3 py-2 text-sm text-white placeholder-gray-500 focus:border-blue-500 focus:outline-none';
 
@@ -834,8 +1068,22 @@ function SponsorsTab({
 
       {eventSponsors.map((es) => {
         const statusByBenefit = new Map(es.benefitStatuses.map((s) => [s.benefitId, s]));
-        const done = es.tier.benefitItems.filter((b) => statusByBenefit.get(b.id)?.completed).length;
-        const total = es.tier.benefitItems.length;
+        const tierBenefits = es.tier.benefitItems.map((b) => ({
+          id: b.id,
+          tierId: b.tierId,
+          name: b.name,
+          description: b.description,
+          quantity: b.quantity,
+          displayOrder: b.displayOrder,
+          alsoGrantedByAddOnIds: b.alsoGrantedByAddOnIds ?? [],
+        }));
+        const effectiveBenefits = computeEffectiveBenefits(
+          tierBenefits,
+          eventBenefits,
+          es.addOns.map((p) => p.addOnId)
+        );
+        const done = effectiveBenefits.filter((b) => statusByBenefit.get(b.id)?.completed).length;
+        const total = effectiveBenefits.length;
         const availableAddOns = addOns.filter(
           (a) => a.isActive && !es.addOns.some((p) => p.addOnId === a.id) && a.purchases.length < a.inventory
         );
@@ -883,11 +1131,14 @@ function SponsorsTab({
               <div className="mt-4 border-t border-gray-700 pt-4 grid grid-cols-1 lg:grid-cols-2 gap-6">
                 <div>
                   <h4 className="text-sm font-medium text-gray-300 mb-2">Benefit checklist</h4>
-                  {es.tier.benefitItems.length === 0 && <p className="text-xs text-gray-500">This level has no benefits defined.</p>}
+                  {effectiveBenefits.length === 0 && (
+                    <p className="text-xs text-gray-500">No benefits from this level or purchased add-ons.</p>
+                  )}
                   <ul className="space-y-1">
-                    {es.tier.benefitItems.map((b) => {
+                    {effectiveBenefits.map((b) => {
                       const st = statusByBenefit.get(b.id);
                       const completed = !!st?.completed;
+                      const fromAddOnOnly = !es.tier.benefitItems.some((tb) => tb.id === b.id);
                       return (
                         <li key={b.id}>
                           <button
@@ -906,6 +1157,9 @@ function SponsorsTab({
                                 {b.quantity ? ` × ${b.quantity}` : ''}
                               </span>
                               <span className="block text-xs text-gray-500">{b.description}</span>
+                              {fromAddOnOnly && (
+                                <span className="block text-[11px] text-amber-300/90">Via add-on purchase</span>
+                              )}
                             </span>
                           </button>
                         </li>

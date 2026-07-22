@@ -33,6 +33,7 @@ import {
   Clock,
   X,
 } from 'lucide-react';
+import type { EffectiveBenefitSource } from '@/lib/sponsorship-effective-benefits';
 import {
   toggleBenefitAction,
   holdBoothAction,
@@ -71,12 +72,20 @@ interface Props {
   myBooth: BoothSpace | null;
   pickableBooths: PickableBooth[];
   addOns: AddOnWithPurchases[];
+  /** Tier ∪ add-on-granted entitlements (#285). */
+  effectiveBenefits: EffectiveBenefitSource[];
 }
 
 const dollars = (cents: number) =>
   (cents / 100).toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
 
-export default function SponsorDashboard({ eventSponsor: es, myBooth, pickableBooths, addOns }: Props) {
+export default function SponsorDashboard({
+  eventSponsor: es,
+  myBooth,
+  pickableBooths,
+  addOns,
+  effectiveBenefits,
+}: Props) {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
@@ -91,7 +100,8 @@ export default function SponsorDashboard({ eventSponsor: es, myBooth, pickableBo
   };
 
   const statusByBenefit = new Map(es.benefitStatuses.map((s) => [s.benefitId, s]));
-  const done = es.tier.benefitItems.filter((b) => statusByBenefit.get(b.id)?.completed).length;
+  const tierBenefitIds = new Set(es.tier.benefitItems.map((b) => b.id));
+  const done = effectiveBenefits.filter((b) => statusByBenefit.get(b.id)?.completed).length;
 
   const inputClass =
     'w-full rounded-md border border-gray-300 px-3 py-2 text-sm text-gray-900 placeholder-gray-400 focus:border-[#0055FF] focus:outline-none';
@@ -111,7 +121,7 @@ export default function SponsorDashboard({ eventSponsor: es, myBooth, pickableBo
         )}
       </div>
       <p className="mt-1 text-sm text-gray-600">
-        {es.sponsor.companyName} · benefits used: {done}/{es.tier.benefitItems.length}
+        {es.sponsor.companyName} · benefits used: {done}/{effectiveBenefits.length}
         {myBooth ? ` · booth ${myBooth.boothNumber} (${myBooth.sizeLabel})` : ''}
       </p>
 
@@ -130,15 +140,17 @@ export default function SponsorDashboard({ eventSponsor: es, myBooth, pickableBo
           <CheckSquare className="h-5 w-5 text-[#0055FF]" /> Your benefits
         </h2>
         <p className="mt-1 text-sm text-gray-600">
-          Everything included in your {es.tier.name} sponsorship. Check items off as you use them so both you and the
+          Everything included in your {es.tier.name} sponsorship
+          {es.addOns.length > 0 ? ' and purchased add-ons' : ''}. Check items off as you use them so both you and the
           organizing team can see what&apos;s left on the table.
         </p>
         <ul className="mt-4 divide-y divide-gray-100 rounded-lg border border-gray-200">
-          {es.tier.benefitItems.length === 0 && (
+          {effectiveBenefits.length === 0 && (
             <li className="px-4 py-6 text-sm text-gray-500">Benefit details are being finalized — check back soon.</li>
           )}
-          {es.tier.benefitItems.map((b) => {
+          {effectiveBenefits.map((b) => {
             const completed = !!statusByBenefit.get(b.id)?.completed;
+            const fromAddOnOnly = !tierBenefitIds.has(b.id);
             return (
               <li key={b.id}>
                 <button
@@ -157,6 +169,9 @@ export default function SponsorDashboard({ eventSponsor: es, myBooth, pickableBo
                       {b.quantity ? ` × ${b.quantity}` : ''}
                     </span>
                     <span className="block text-sm text-gray-600">{b.description}</span>
+                    {fromAddOnOnly && (
+                      <span className="mt-0.5 block text-xs font-medium text-amber-700">Via add-on purchase</span>
+                    )}
                   </span>
                 </button>
               </li>

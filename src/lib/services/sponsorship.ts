@@ -20,6 +20,12 @@ import {
   normalizeOptionalHttpUrl,
   optionalHttpUrlSchema,
 } from "@/lib/url-validation";
+import { computeEffectiveBenefits } from "@/lib/sponsorship-effective-benefits";
+
+export {
+  computeEffectiveBenefits,
+  type EffectiveBenefitSource,
+} from "@/lib/sponsorship-effective-benefits";
 
 export const MAX_OFFERS_PER_BOOTH = 3;
 export const BOOTH_HOLD_MINUTES = 30;
@@ -46,6 +52,8 @@ export const benefitInputSchema = z.object({
   description: z.string().min(1).max(2000),
   quantity: z.number().int().min(1).nullable().optional(),
   displayOrder: z.number().int().default(0),
+  /** SponsorAddOn ids that also grant this benefit when purchased (#285). */
+  alsoGrantedByAddOnIds: z.array(z.string().min(1)).default([]),
 });
 
 export const addOnInputSchema = z.object({
@@ -362,13 +370,39 @@ export async function deleteTier(tierId: string) {
 
 // ─── Benefits ─────────────────────────────────────────────
 
+async function assertAddOnsOnEvent(eventId: string | null | undefined, addOnIds: string[]) {
+  if (addOnIds.length === 0) return;
+  if (!eventId) {
+    throw new Error("Cannot grant benefits via add-on on a global (non-event) tier.");
+  }
+  const found = await prisma.sponsorAddOn.findMany({
+    where: { id: { in: addOnIds }, eventId },
+    select: { id: true },
+  });
+  if (found.length !== addOnIds.length) {
+    throw new Error("One or more add-ons are not part of this event.");
+  }
+}
+
 export async function createBenefit(tierId: string, input: z.infer<typeof benefitInputSchema>) {
   const data = benefitInputSchema.parse(input);
+  const tier = await prisma.sponsorTier.findUniqueOrThrow({
+    where: { id: tierId },
+    select: { eventId: true },
+  });
+  await assertAddOnsOnEvent(tier.eventId, data.alsoGrantedByAddOnIds);
   return prisma.sponsorBenefit.create({ data: { ...data, tierId } });
 }
 
 export async function updateBenefit(benefitId: string, input: Partial<z.infer<typeof benefitInputSchema>>) {
   const data = benefitInputSchema.partial().parse(input);
+  if (data.alsoGrantedByAddOnIds !== undefined) {
+    const existing = await prisma.sponsorBenefit.findUniqueOrThrow({
+      where: { id: benefitId },
+      include: { tier: { select: { eventId: true } } },
+    });
+    await assertAddOnsOnEvent(existing.tier.eventId, data.alsoGrantedByAddOnIds);
+  }
   return prisma.sponsorBenefit.update({ where: { id: benefitId }, data });
 }
 
@@ -377,8 +411,77 @@ export async function deleteBenefit(benefitId: string) {
 }
 
 /**
+ * Ensure SponsorBenefitStatus rows exist for every benefit in the effective
+ * union (tier ∪ add-on-granted). Creates missing rows with completed=false;
+ * does not delete orphan rows for benefits no longer in the set.
+ */
+export async function ensureBenefitStatusRows(eventSponsorId: string, benefitIds: string[]) {
+  if (benefitIds.length === 0) return [];
+  const existing = await prisma.sponsorBenefitStatus.findMany({
+    where: { eventSponsorId, benefitId: { in: benefitIds } },
+    select: { benefitId: true },
+  });
+  const have = new Set(existing.map((r) => r.benefitId));
+  const missing = benefitIds.filter((id) => !have.has(id));
+  if (missing.length > 0) {
+    await prisma.sponsorBenefitStatus.createMany({
+      data: missing.map((benefitId) => ({
+        eventSponsorId,
+        benefitId,
+        completed: false,
+      })),
+      skipDuplicates: true,
+    });
+  }
+  return prisma.sponsorBenefitStatus.findMany({
+    where: { eventSponsorId, benefitId: { in: benefitIds } },
+  });
+}
+
+/**
+ * Load effective benefits (tier ∪ purchased-add-on grants) for one EventSponsor
+ * and ensure fulfillment checklist rows exist for that union.
+ */
+export async function getEffectiveBenefitsForEventSponsor(eventSponsorId: string) {
+  const es = await prisma.eventSponsor.findUniqueOrThrow({
+    where: { id: eventSponsorId },
+    include: {
+      tier: {
+        include: {
+          benefitItems: { orderBy: { displayOrder: "asc" } },
+        },
+      },
+      addOns: { select: { addOnId: true } },
+    },
+  });
+
+  // Event-scoped benefits (candidates for add-on grants). Benefits live under
+  // tiers; we scan all tiers for this event. Global tiers (eventId null) are
+  // only included when they are the sponsor's own tier (already in tierBenefits).
+  const eventTiers = await prisma.sponsorTier.findMany({
+    where: { eventId: es.eventId },
+    include: { benefitItems: { orderBy: { displayOrder: "asc" } } },
+  });
+  const eventBenefits = eventTiers.flatMap((t) => t.benefitItems);
+
+  const effective = computeEffectiveBenefits(
+    es.tier.benefitItems,
+    eventBenefits,
+    es.addOns.map((a) => a.addOnId)
+  );
+
+  const statuses = await ensureBenefitStatusRows(
+    eventSponsorId,
+    effective.map((b) => b.id)
+  );
+
+  return { benefits: effective, statuses, eventSponsor: es };
+}
+
+/**
  * Sponsor/organizer checklist toggle: has this sponsor taken advantage of
- * the benefit yet? Upserts the status row.
+ * the benefit yet? Upserts the status row. Benefit must be in the effective
+ * union (tier or add-on-granted) for this sponsor.
  */
 export async function setBenefitStatus(opts: {
   eventSponsorId: string;
@@ -388,6 +491,14 @@ export async function setBenefitStatus(opts: {
   notes?: string | null;
 }) {
   const { eventSponsorId, benefitId, completed, byUserId, notes } = opts;
+
+  // Money-adjacent: only allow checklist rows for benefits the sponsor is
+  // entitled to (tier ∪ purchased add-on grants).
+  const { benefits } = await getEffectiveBenefitsForEventSponsor(eventSponsorId);
+  if (!benefits.some((b) => b.id === benefitId)) {
+    throw new Error("This benefit is not part of the sponsor's entitlements.");
+  }
+
   return prisma.sponsorBenefitStatus.upsert({
     where: { eventSponsorId_benefitId: { eventSponsorId, benefitId } },
     create: {
@@ -432,7 +543,7 @@ export async function deleteAddOn(addOnId: string) {
  * purchases and refuses when the inventory limit is hit.
  */
 export async function purchaseAddOn(eventSponsorId: string, addOnId: string) {
-  return prisma.$transaction(async (tx) => {
+  const purchase = await prisma.$transaction(async (tx) => {
     const addOn = await tx.sponsorAddOn.findUniqueOrThrow({ where: { id: addOnId } });
     if (!addOn.isActive) throw new Error("This add-on is no longer available.");
     const taken = await tx.eventSponsorAddOn.count({ where: { addOnId } });
@@ -441,6 +552,10 @@ export async function purchaseAddOn(eventSponsorId: string, addOnId: string) {
     }
     return tx.eventSponsorAddOn.create({ data: { eventSponsorId, addOnId } });
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+
+  // Refresh fulfillment checklist so add-on-granted benefits appear immediately.
+  await getEffectiveBenefitsForEventSponsor(eventSponsorId);
+  return purchase;
 }
 
 export async function removeAddOnPurchase(eventSponsorId: string, addOnId: string) {

@@ -7,7 +7,12 @@ export const dynamic = "force-dynamic";
 
 import { requireAuth, getCurrentUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
-import { sponsorForUser, listBoothsForSponsor, activeBoothFor } from "@/lib/services/sponsorship";
+import {
+  sponsorForUser,
+  listBoothsForSponsor,
+  activeBoothFor,
+  getEffectiveBenefitsForEventSponsor,
+} from "@/lib/services/sponsorship";
 import { notFound, redirect } from "next/navigation";
 import SponsorDashboard from "./sponsor-dashboard";
 
@@ -70,13 +75,17 @@ export default async function SponsorshipDetailPage({ params }: PageProps) {
 
   const pickableBooths = await listBoothsForSponsor(es.id);
   const myBooth = activeBoothFor(es.booths) ?? null;
+  // Ensure checklist status rows exist for tier ∪ add-on-granted union (#285).
+  const { benefits: effectiveBenefits, statuses: effectiveStatuses } =
+    await getEffectiveBenefitsForEventSponsor(es.id);
 
   return (
     <SponsorDashboard
-      eventSponsor={es}
+      eventSponsor={{ ...es, benefitStatuses: effectiveStatuses }}
       myBooth={myBooth}
       pickableBooths={pickableBooths}
       addOns={es.event.sponsorAddOns}
+      effectiveBenefits={effectiveBenefits}
     />
   );
 }
