@@ -1,0 +1,176 @@
+'use server';
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import { revalidatePath } from 'next/cache';
+import { ReviewStatus } from '@prisma/client';
+import { requireAdmin } from '@/lib/auth';
+import { prisma } from '@/lib/db';
+import { clampRating, isReviewIconKey } from '@/lib/review-icons';
+import { normalizeOptionalHttpUrl } from '@/lib/url-validation';
+
+function revalidateReviewSurfaces(eventSlug?: string | null) {
+  revalidatePath('/organizer/reviews');
+  if (eventSlug) {
+    revalidatePath(`/events/${eventSlug}`);
+    revalidatePath(`/organizer/events/${eventSlug}/settings`);
+  }
+}
+
+export async function setTestimonialStatus(
+  testimonialId: string,
+  status: ReviewStatus
+) {
+  await requireAdmin();
+  if (!['PENDING', 'APPROVED', 'REJECTED'].includes(status)) {
+    throw new Error('Invalid review status');
+  }
+  const updated = await prisma.eventTestimonial.update({
+    where: { id: testimonialId },
+    data: { status },
+    include: { event: { select: { slug: true } } },
+  });
+  revalidateReviewSurfaces(updated.event.slug);
+  return { success: true as const };
+}
+
+export async function toggleTestimonialHighlight(testimonialId: string) {
+  await requireAdmin();
+  const existing = await prisma.eventTestimonial.findUnique({
+    where: { id: testimonialId },
+    select: { isHighlighted: true, event: { select: { slug: true } } },
+  });
+  if (!existing) throw new Error('Testimonial not found');
+
+  await prisma.eventTestimonial.update({
+    where: { id: testimonialId },
+    data: { isHighlighted: !existing.isHighlighted },
+  });
+  revalidateReviewSurfaces(existing.event.slug);
+  return { success: true as const, isHighlighted: !existing.isHighlighted };
+}
+
+export async function deleteTestimonial(testimonialId: string) {
+  await requireAdmin();
+  const existing = await prisma.eventTestimonial.findUnique({
+    where: { id: testimonialId },
+    select: { event: { select: { slug: true } } },
+  });
+  if (!existing) throw new Error('Testimonial not found');
+
+  await prisma.eventTestimonial.delete({ where: { id: testimonialId } });
+  revalidateReviewSurfaces(existing.event.slug);
+  return { success: true as const };
+}
+
+export type TestimonialInput = {
+  authorName: string;
+  authorRole?: string | null;
+  authorTitle?: string | null;
+  avatarUrl?: string | null;
+  quote: string;
+  rating?: number | null;
+  mediaUrl?: string | null;
+  mediaType?: string | null;
+  isHighlighted?: boolean;
+  status?: ReviewStatus;
+  source?: string | null;
+};
+
+function normalizeTestimonialData(data: TestimonialInput) {
+  const authorName = data.authorName?.trim();
+  const quote = data.quote?.trim();
+  if (!authorName) throw new Error('Author name is required');
+  if (!quote) throw new Error('Quote is required');
+
+  const rating =
+    data.rating == null || data.rating === ('' as unknown as number)
+      ? null
+      : clampRating(Number(data.rating));
+
+  let mediaType = data.mediaType?.trim() || null;
+  if (mediaType && mediaType !== 'video' && mediaType !== 'image') {
+    throw new Error('Media type must be video or image');
+  }
+
+  const avatarUrl = normalizeOptionalHttpUrl(data.avatarUrl ?? null, {
+    label: 'Avatar URL',
+    kind: 'image',
+  });
+  const mediaUrl = normalizeOptionalHttpUrl(data.mediaUrl ?? null, {
+    label: 'Media URL',
+  });
+  if (!mediaUrl) mediaType = null;
+
+  return {
+    authorName,
+    authorRole: data.authorRole?.trim() || null,
+    authorTitle: data.authorTitle?.trim() || null,
+    avatarUrl,
+    quote,
+    rating,
+    mediaUrl,
+    mediaType,
+    isHighlighted: Boolean(data.isHighlighted),
+    status: data.status ?? ReviewStatus.APPROVED,
+    source: data.source?.trim() || null,
+  };
+}
+
+export async function createEventTestimonial(
+  eventId: string,
+  data: TestimonialInput
+) {
+  await requireAdmin();
+  const event = await prisma.event.findUnique({
+    where: { id: eventId },
+    select: { id: true, slug: true },
+  });
+  if (!event) throw new Error('Event not found');
+
+  const normalized = normalizeTestimonialData(data);
+  const created = await prisma.eventTestimonial.create({
+    data: { eventId: event.id, ...normalized },
+  });
+  revalidateReviewSurfaces(event.slug);
+  return { success: true as const, id: created.id };
+}
+
+export async function updateEventTestimonial(
+  testimonialId: string,
+  data: TestimonialInput
+) {
+  await requireAdmin();
+  const existing = await prisma.eventTestimonial.findUnique({
+    where: { id: testimonialId },
+    select: { id: true, event: { select: { slug: true } } },
+  });
+  if (!existing) throw new Error('Testimonial not found');
+
+  const normalized = normalizeTestimonialData(data);
+  await prisma.eventTestimonial.update({
+    where: { id: testimonialId },
+    data: normalized,
+  });
+  revalidateReviewSurfaces(existing.event.slug);
+  return { success: true as const };
+}
+
+export async function updateEventReviewIcon(
+  eventId: string,
+  reviewIcon: string
+) {
+  await requireAdmin();
+  if (!isReviewIconKey(reviewIcon)) {
+    throw new Error('Invalid review icon');
+  }
+  const updated = await prisma.event.update({
+    where: { id: eventId },
+    data: { reviewIcon },
+  });
+  revalidateReviewSurfaces(updated.slug);
+  return { success: true as const, reviewIcon: updated.reviewIcon };
+}

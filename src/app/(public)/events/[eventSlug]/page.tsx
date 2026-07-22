@@ -30,6 +30,11 @@ import {
   getEventTypeLabel,
   getEventTypePresentation,
 } from '@/lib/event-type';
+import {
+  loadCrossEventHighlightedTestimonials,
+  loadEventApprovedTestimonials,
+} from '@/lib/testimonials';
+import { TestimonialsSection } from '@/components/testimonials-section';
 
 const FEATURED_SPEAKER_LIMIT = 8;
 const NON_SPEAKER_SESSION_TYPES = new Set(['BREAK', 'LUNCH', 'NETWORKING']);
@@ -151,6 +156,11 @@ export default async function EventPage({ params, searchParams }: EventPageProps
   if (!event) {
     notFound();
   }
+
+  const [localTestimonials, crossEventTestimonials] = await Promise.all([
+    loadEventApprovedTestimonials(event.id),
+    loadCrossEventHighlightedTestimonials({ excludeEventId: event.id }),
+  ]);
 
   const eventStartDate = format(event.startDate, 'MMMM d, yyyy');
   const eventEndDate = format(event.endDate, 'MMMM d, yyyy');
@@ -621,6 +631,14 @@ export default async function EventPage({ params, searchParams }: EventPageProps
           </div>
         </div>
       )}
+
+      {/* Social proof — local APPROVED testimonials + cross-event highlights */}
+      <TestimonialsSection
+        local={localTestimonials}
+        crossEvent={crossEventTestimonials}
+        reviewIcon={event.reviewIcon}
+        eventSlug={eventSlug}
+      />
 
       {/* Demo Mode: role-specific read-only preview panel */}
       {demoProjection && (

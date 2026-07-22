@@ -6,7 +6,16 @@
  */
 
 import { useState } from 'react';
-import { Event, Venue, Room, TicketType, Track, EventPolicy, FaqItem } from '@prisma/client';
+import {
+  Event,
+  EventTestimonial,
+  Venue,
+  Room,
+  TicketType,
+  Track,
+  EventPolicy,
+  FaqItem,
+} from '@prisma/client';
 import EventDetailsSection from './sections/event-details';
 import VenueAndRoomsSection from './sections/venue-and-rooms';
 import TicketsSection from './sections/tickets';
@@ -18,6 +27,7 @@ import EspIntegrationSection from './sections/esp-integration';
 import SlackIntegrationSection from './sections/slack-integration';
 import AiAgentSection from './sections/ai-agent';
 import KnowledgeBaseSection from './sections/knowledge-base';
+import ReviewsSection from './sections/reviews';
 import DangerZoneSection from './sections/danger-zone';
 import DemoModeSection from './sections/demo-mode';
 import type { SlackSettingsDto } from '@/lib/integrations/slack';
@@ -34,10 +44,25 @@ interface SettingsPageClientProps {
   event: EventWithRelations;
   venues: (Venue & { rooms: Room[] })[];
   slackSettings: SlackSettingsDto;
+  testimonials: EventTestimonial[];
   initialTab?: string;
 }
 
-type SectionTab = 'event-details' | 'branding' | 'tracking' | 'venue-rooms' | 'tickets' | 'cfp' | 'policies' | 'esp' | 'slack' | 'agent' | 'knowledge' | 'demo-mode' | 'danger-zone';
+type SectionTab =
+  | 'event-details'
+  | 'branding'
+  | 'tracking'
+  | 'venue-rooms'
+  | 'tickets'
+  | 'cfp'
+  | 'policies'
+  | 'esp'
+  | 'slack'
+  | 'agent'
+  | 'knowledge'
+  | 'reviews'
+  | 'demo-mode'
+  | 'danger-zone';
 
 const SECTIONS: { id: SectionTab; label: string }[] = [
   { id: 'event-details', label: 'Event Details' },
@@ -51,6 +76,7 @@ const SECTIONS: { id: SectionTab; label: string }[] = [
   { id: 'slack', label: 'Slack' },
   { id: 'agent', label: 'AI Agent' },
   { id: 'knowledge', label: 'Knowledge Base' },
+  { id: 'reviews', label: 'Reviews' },
   { id: 'demo-mode', label: 'Demo Mode' },
   { id: 'danger-zone', label: 'Danger Zone' },
 ];
@@ -59,7 +85,13 @@ function isSectionTab(value: string | undefined): value is SectionTab {
   return SECTIONS.some((section) => section.id === value);
 }
 
-export default function SettingsPageClient({ event, venues, slackSettings, initialTab }: SettingsPageClientProps) {
+export default function SettingsPageClient({
+  event,
+  venues,
+  slackSettings,
+  testimonials,
+  initialTab,
+}: SettingsPageClientProps) {
   const [activeTab, setActiveTab] = useState<SectionTab>(
     isSectionTab(initialTab) ? initialTab : 'event-details',
   );
@@ -133,6 +165,9 @@ export default function SettingsPageClient({ event, venues, slackSettings, initi
           )}
           {activeTab === 'knowledge' && (
             <KnowledgeBaseSection eventId={event.id} faqItems={event.faqItems} />
+          )}
+          {activeTab === 'reviews' && (
+            <ReviewsSection event={event} testimonials={testimonials} />
           )}
           {activeTab === 'demo-mode' && (
             <DemoModeSection event={event} />

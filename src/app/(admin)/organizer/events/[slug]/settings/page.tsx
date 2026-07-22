@@ -58,7 +58,7 @@ export default async function SettingsPage({ params, searchParams }: SettingsPag
     notFound();
   }
 
-  const [venues, slackIntegration] = await Promise.all([
+  const [venues, slackIntegration, testimonials] = await Promise.all([
     prisma.venue.findMany({
       include: {
         rooms: {
@@ -74,6 +74,10 @@ export default async function SettingsPage({ params, searchParams }: SettingsPag
       where: { eventId: event.id },
       select: { enabled: true, triggers: true },
     }),
+    prisma.eventTestimonial.findMany({
+      where: { eventId: event.id },
+      orderBy: [{ isHighlighted: 'desc' }, { createdAt: 'desc' }],
+    }),
   ]);
 
   return (
@@ -81,6 +85,8 @@ export default async function SettingsPage({ params, searchParams }: SettingsPag
       event={event}
       venues={venues}
       slackSettings={toSlackSettingsDto(slackIntegration)}
-      initialTab={initialTab}/>
+      testimonials={testimonials}
+      initialTab={initialTab}
+    />
   );
 }

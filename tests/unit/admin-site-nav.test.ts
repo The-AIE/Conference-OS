@@ -12,16 +12,18 @@ import {
 } from '../../src/lib/admin-site-nav';
 
 describe('sitewide admin nav (#274)', () => {
-  it('exposes Events, Venues, API Docs, and Site Admin in order', () => {
+  it('exposes Events, Venues, Reviews, API Docs, and Site Admin in order', () => {
     expect(SITE_ADMIN_NAV.map((item) => item.label)).toEqual([
       'Events',
       'Venues',
+      'Reviews',
       'API Docs',
       'Site Admin',
     ]);
     expect(SITE_ADMIN_NAV.map((item) => item.href)).toEqual([
       '/organizer/events',
       '/organizer/venues',
+      '/organizer/reviews',
       '/organizer/docs',
       '/organizer/admin',
     ]);
@@ -29,10 +31,12 @@ describe('sitewide admin nav (#274)', () => {
 
   it('marks prefix-matched sections active', () => {
     const events = SITE_ADMIN_NAV[0];
-    const admin = SITE_ADMIN_NAV[3];
+    const reviews = SITE_ADMIN_NAV[2];
+    const admin = SITE_ADMIN_NAV[4];
     expect(isSiteNavItemActive('/organizer/events', events)).toBe(true);
     expect(isSiteNavItemActive('/organizer/events/demo/schedule', events)).toBe(true);
     expect(isSiteNavItemActive('/organizer/venues', events)).toBe(false);
+    expect(isSiteNavItemActive('/organizer/reviews', reviews)).toBe(true);
     expect(isSiteNavItemActive('/organizer/admin', admin)).toBe(true);
     expect(isSiteNavItemActive('/organizer/admin/users', admin)).toBe(true);
     expect(isSiteNavItemActive('/organizer/docs', admin)).toBe(false);
