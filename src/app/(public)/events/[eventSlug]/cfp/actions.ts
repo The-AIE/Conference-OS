@@ -7,7 +7,8 @@
 
 import { prisma } from '@/lib/db';
 import { sendEmail } from '@/lib/resend';
-import { getCurrentUser, requireAdmin, requireRole } from '@/lib/auth';
+import { getCurrentUser, requireAdmin } from '@/lib/auth';
+import { getEventCfpReviewerAccess } from '@/lib/cfp-reviewer-access';
 import { assertNotDemoEvent, DemoModeMutationError } from '@/lib/demo-mode-guard';
 import { resolveAvatarUrl } from '@/lib/person-avatar';
 import type { CfpStatus, CommStatus } from '@prisma/client';
@@ -484,6 +485,18 @@ export async function bulkUpdateCfpSubmissionStatus(
   }
 }
 
+function clampScore(value: unknown): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null;
+  const n = Math.round(value);
+  if (n < 1 || n > 5) return null;
+  return n;
+}
+
+/**
+ * Submit or update the caller's own CfpScore for a submission.
+ * Allowed for event-assigned reviewers and admins only. Never changes CfpStatus.
+ * Blind review: each reviewer only writes their own row (@@unique submission+reviewer).
+ */
 export async function scoreCfpSubmission(
   submissionId: string,
   scores: {
@@ -495,52 +508,68 @@ export async function scoreCfpSubmission(
   }
 ) {
   try {
-    // Reviewer-appropriate check: requireRole('reviewer') also permits
-    // admins (see requireRole in src/lib/auth.ts), matching the pattern
-    // used by src/app/(public)/reviewer/page.tsx.
-    const userId = await requireRole('reviewer').catch(() => null);
+    if (!submissionId) {
+      return { success: false, error: 'Submission not found' };
+    }
 
-    if (!userId) {
+    const relevance = clampScore(scores?.relevance);
+    const clarity = clampScore(scores?.clarity);
+    const speakerCred = clampScore(scores?.speakerCred);
+    const overall = clampScore(scores?.overall);
+    if (
+      relevance === null ||
+      clarity === null ||
+      speakerCred === null ||
+      overall === null
+    ) {
+      return { success: false, error: 'Scores must be integers from 1 to 5' };
+    }
+
+    const submission = await prisma.cfpSubmission.findUnique({
+      where: { id: submissionId },
+      select: { id: true, eventId: true },
+    });
+    if (!submission) {
+      return { success: false, error: 'Submission not found' };
+    }
+
+    // Event-scoped gate: assigned reviewer or admin. Does NOT grant status changes.
+    const access = await getEventCfpReviewerAccess(submission.eventId);
+    if (!access) {
       return { success: false, error: 'Unauthorized' };
     }
 
-    // Check if reviewer already scored this submission
-    const existingScore = await prisma.cfpScore.findUnique({
+    const reviewerClerkId = access.clerkUserId;
+    const notes =
+      typeof scores.notes === 'string' && scores.notes.trim()
+        ? scores.notes.trim().slice(0, 4000)
+        : null;
+
+    // Upsert own score only — never touch other reviewers' rows or CfpStatus.
+    const score = await prisma.cfpScore.upsert({
       where: {
         submissionId_reviewerClerkId: {
-          submissionId,
-          reviewerClerkId: userId,
+          submissionId: submission.id,
+          reviewerClerkId,
         },
       },
+      create: {
+        submissionId: submission.id,
+        reviewerClerkId,
+        relevance,
+        clarity,
+        speakerCred,
+        overall,
+        notes,
+      },
+      update: {
+        relevance,
+        clarity,
+        speakerCred,
+        overall,
+        notes,
+      },
     });
-
-    let score;
-    if (existingScore) {
-      // Update existing score
-      score = await prisma.cfpScore.update({
-        where: { id: existingScore.id },
-        data: {
-          relevance: scores.relevance,
-          clarity: scores.clarity,
-          speakerCred: scores.speakerCred,
-          overall: scores.overall,
-          notes: scores.notes || null,
-        },
-      });
-    } else {
-      // Create new score
-      score = await prisma.cfpScore.create({
-        data: {
-          submissionId,
-          reviewerClerkId: userId,
-          relevance: scores.relevance,
-          clarity: scores.clarity,
-          speakerCred: scores.speakerCred,
-          overall: scores.overall,
-          notes: scores.notes || null,
-        },
-      });
-    }
 
     return { success: true, data: score };
   } catch (error) {

@@ -23,6 +23,21 @@ import {
 import { escapeCsvField } from '@/lib/reports/csv';
 import Link from 'next/link';
 import { EmptyState, StatusBanner } from '@/components/organizer';
+import {
+  ReviewersSection,
+  type CfpReviewerRow,
+} from './reviewers-section';
+
+export interface CfpScoreAggregate {
+  id: string;
+  reviewerClerkId?: string;
+  relevance: number;
+  clarity: number;
+  speakerCred: number;
+  overall: number;
+  notes?: string | null;
+  createdAt?: Date | string;
+}
 
 export interface CfpSubmissionWithScores {
   id: string;
@@ -47,18 +62,15 @@ export interface CfpSubmissionWithScores {
   shirtSize: string | null;
   status: string;
   createdAt: Date | string;
-  scores: {
-    id: string;
-    relevance: number;
-    clarity: number;
-    speakerCred: number;
-    overall: number;
-  }[];
+  scores: CfpScoreAggregate[];
 }
 
 interface CfpManagementClientProps {
   slug: string;
+  eventId: string;
   submissions: CfpSubmissionWithScores[];
+  reviewers: CfpReviewerRow[];
+  readOnly?: boolean;
 }
 
 const STATUS_OPTIONS = [
@@ -137,6 +149,15 @@ function downloadCfpCsv(subs: CfpSubmissionWithScores[], slug: string, suffix = 
   URL.revokeObjectURL(url);
 }
 
+/** Average overall score across reviewers (null when none). */
+export function averageOverallScore(
+  scores: CfpScoreAggregate[]
+): number | null {
+  if (!scores.length) return null;
+  const sum = scores.reduce((acc, s) => acc + s.overall, 0);
+  return sum / scores.length;
+}
+
 export function CfpSubmissionDetail({
   submission,
 }: {
@@ -149,6 +170,8 @@ export function CfpSubmissionDetail({
       return String(submission.createdAt);
     }
   })();
+
+  const avgOverall = averageOverallScore(submission.scores);
 
   return (
     <div
@@ -218,6 +241,64 @@ export function CfpSubmissionDetail({
       <DetailEssay label="Abstract" value={submission.talkAbstract} />
       <DetailEssay label="Bio" value={submission.bio} />
       <DetailEssay label="Speaker notes" value={submission.speakerNotes} />
+
+      {/* Organizer-only aggregate: avg overall, count, and individual reviews */}
+      <div
+        className="rounded-md border border-gray-600 bg-gray-900/50 p-4 space-y-3"
+        data-testid={`cfp-score-aggregate-${submission.id}`}
+      >
+        <div className="flex flex-wrap items-baseline gap-4">
+          <h3 className="text-sm font-semibold text-white">Review scores</h3>
+          {avgOverall !== null ? (
+            <>
+              <p className="text-sm text-gray-300">
+                Avg overall:{' '}
+                <span className="font-semibold text-white">
+                  {avgOverall.toFixed(1)}
+                </span>
+                /5
+              </p>
+              <p className="text-sm text-gray-400">
+                {submission.scores.length} reviewer
+                {submission.scores.length === 1 ? '' : 's'}
+              </p>
+            </>
+          ) : (
+            <p className="text-sm text-gray-500">No scores yet</p>
+          )}
+        </div>
+        {submission.scores.length > 0 && (
+          <ul className="space-y-2">
+            {submission.scores.map((sc, idx) => (
+              <li
+                key={sc.id}
+                className="rounded border border-gray-700 bg-gray-800/60 px-3 py-2"
+                data-testid={`cfp-score-row-${sc.id}`}
+              >
+                <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-gray-300">
+                  <span className="font-medium text-gray-200">
+                    Reviewer {idx + 1}
+                    {sc.reviewerClerkId
+                      ? ` · …${sc.reviewerClerkId.slice(-6)}`
+                      : ''}
+                  </span>
+                  <span>Overall {sc.overall}/5</span>
+                  <span>Relevance {sc.relevance}</span>
+                  <span>Clarity {sc.clarity}</span>
+                  <span>Speaker cred {sc.speakerCred}</span>
+                </div>
+                {sc.notes ? (
+                  <p className="mt-1 text-sm text-gray-400 whitespace-pre-wrap">
+                    {sc.notes}
+                  </p>
+                ) : (
+                  <p className="mt-1 text-xs text-gray-500">No notes</p>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
     </div>
   );
 }
@@ -267,7 +348,10 @@ function DetailEssay({
 
 export default function CfpManagementClient({
   slug,
+  eventId,
   submissions,
+  reviewers,
+  readOnly = false,
 }: CfpManagementClientProps) {
   // Optimistic status updates keyed by submission id — merged into the
   // server-provided `submissions` prop rather than forked into separate
@@ -537,6 +621,13 @@ export default function CfpManagementClient({
           className="mb-0"
         />
       ) : null}
+
+      <ReviewersSection
+        slug={slug}
+        eventId={eventId}
+        reviewers={reviewers}
+        readOnly={readOnly}
+      />
 
       {/* Filters */}
       <div className="flex gap-4 flex-wrap bg-gray-800 p-4 rounded-lg">

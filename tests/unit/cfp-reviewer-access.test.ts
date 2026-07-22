@@ -1,0 +1,193 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const SNAPSHOT_ENV = { ...process.env };
+
+function restoreEnv() {
+  for (const key of Object.keys(process.env)) {
+    if (!(key in SNAPSHOT_ENV)) delete process.env[key];
+  }
+  Object.assign(process.env, SNAPSHOT_ENV);
+}
+
+const mocks = {
+  auth: vi.fn(),
+  currentUser: vi.fn(),
+  findFirst: vi.fn(),
+  update: vi.fn(),
+};
+
+vi.mock('@clerk/nextjs/server', () => ({
+  auth: mocks.auth,
+  currentUser: mocks.currentUser,
+}));
+
+vi.mock('@/lib/db', () => ({
+  prisma: {
+    cfpReviewer: {
+      findFirst: mocks.findFirst,
+      update: mocks.update,
+    },
+  },
+}));
+
+async function freshAccess() {
+  vi.resetModules();
+  return import('../../src/lib/cfp-reviewer-access');
+}
+
+function verifiedUser(
+  id: string,
+  email: string,
+  role?: string
+) {
+  return {
+    id,
+    publicMetadata: role ? { role } : {},
+    primaryEmailAddressId: 'em_1',
+    emailAddresses: [
+      {
+        id: 'em_1',
+        emailAddress: email,
+        verification: { status: 'verified' },
+      },
+    ],
+  };
+}
+
+describe('getEventCfpReviewerAccess', () => {
+  beforeEach(() => {
+    restoreEnv();
+    mocks.auth.mockReset();
+    mocks.currentUser.mockReset();
+    mocks.findFirst.mockReset();
+    mocks.update.mockReset();
+    process.env.CLERK_SECRET_KEY = 'sk_test_live_configured_key';
+    process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY = 'pk_test_live_configured_key';
+    mocks.update.mockResolvedValue({});
+  });
+
+  afterEach(() => {
+    restoreEnv();
+    vi.clearAllMocks();
+  });
+
+  it('returns admin when publicMetadata.role is admin', async () => {
+    mocks.auth.mockResolvedValue({ userId: 'user_admin' });
+    mocks.currentUser.mockResolvedValue(
+      verifiedUser('user_admin', 'admin@example.com', 'admin')
+    );
+
+    const { getEventCfpReviewerAccess } = await freshAccess();
+    await expect(getEventCfpReviewerAccess('event_1')).resolves.toEqual({
+      role: 'admin',
+      clerkUserId: 'user_admin',
+    });
+    expect(mocks.findFirst).not.toHaveBeenCalled();
+  });
+
+  it('returns reviewer when assigned by clerkUserId (ACTIVE)', async () => {
+    mocks.auth.mockResolvedValue({ userId: 'user_rev' });
+    mocks.currentUser.mockResolvedValue(
+      verifiedUser('user_rev', 'rev@example.com')
+    );
+    mocks.findFirst.mockResolvedValue({
+      id: 'cr_1',
+      clerkUserId: 'user_rev',
+      status: 'ACTIVE',
+    });
+
+    const { getEventCfpReviewerAccess } = await freshAccess();
+    await expect(getEventCfpReviewerAccess('event_1')).resolves.toEqual({
+      role: 'reviewer',
+      clerkUserId: 'user_rev',
+      reviewerId: 'cr_1',
+    });
+    expect(mocks.update).not.toHaveBeenCalled();
+  });
+
+  it('returns reviewer and auto-links when assigned by verified email (unlinked)', async () => {
+    mocks.auth.mockResolvedValue({ userId: 'user_new' });
+    mocks.currentUser.mockResolvedValue(
+      verifiedUser('user_new', 'invited@example.com')
+    );
+    mocks.findFirst.mockResolvedValue({
+      id: 'cr_invite',
+      clerkUserId: null,
+      status: 'INVITED',
+    });
+
+    const { getEventCfpReviewerAccess } = await freshAccess();
+    await expect(getEventCfpReviewerAccess('event_1')).resolves.toEqual({
+      role: 'reviewer',
+      clerkUserId: 'user_new',
+      reviewerId: 'cr_invite',
+    });
+    expect(mocks.update).toHaveBeenCalledWith({
+      where: { id: 'cr_invite' },
+      data: { clerkUserId: 'user_new', status: 'ACTIVE' },
+    });
+  });
+
+  it('returns null when assignment is REMOVED (status != REMOVED filter)', async () => {
+    mocks.auth.mockResolvedValue({ userId: 'user_rev' });
+    mocks.currentUser.mockResolvedValue(
+      verifiedUser('user_rev', 'rev@example.com')
+    );
+    // Query excludes REMOVED — findFirst returns null.
+    mocks.findFirst.mockResolvedValue(null);
+
+    const { getEventCfpReviewerAccess } = await freshAccess();
+    await expect(getEventCfpReviewerAccess('event_1')).resolves.toBeNull();
+    expect(mocks.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          eventId: 'event_1',
+          status: { not: 'REMOVED' },
+        }),
+      })
+    );
+  });
+
+  it('returns null when user is unassigned', async () => {
+    mocks.auth.mockResolvedValue({ userId: 'user_stranger' });
+    mocks.currentUser.mockResolvedValue(
+      verifiedUser('user_stranger', 'stranger@example.com')
+    );
+    mocks.findFirst.mockResolvedValue(null);
+
+    const { getEventCfpReviewerAccess } = await freshAccess();
+    await expect(getEventCfpReviewerAccess('event_1')).resolves.toBeNull();
+  });
+
+  it('returns null when logged out', async () => {
+    mocks.auth.mockResolvedValue({ userId: null });
+
+    const { getEventCfpReviewerAccess } = await freshAccess();
+    await expect(getEventCfpReviewerAccess('event_1')).resolves.toBeNull();
+    expect(mocks.currentUser).not.toHaveBeenCalled();
+    expect(mocks.findFirst).not.toHaveBeenCalled();
+  });
+
+  it('returns null when Clerk is not configured', async () => {
+    process.env.CLERK_SECRET_KEY = 'placeholder';
+    process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY = 'placeholder';
+
+    const { getEventCfpReviewerAccess } = await freshAccess();
+    await expect(getEventCfpReviewerAccess('event_1')).resolves.toBeNull();
+  });
+});
+
+describe('normalizeCfpReviewerEmail', () => {
+  it('trims and lowercases', async () => {
+    const { normalizeCfpReviewerEmail } = await freshAccess();
+    expect(normalizeCfpReviewerEmail('  Ada@Example.COM ')).toBe(
+      'ada@example.com'
+    );
+  });
+});

@@ -9,6 +9,7 @@ import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  averageOverallScore,
   buildCfpSubmissionsCsv,
   CfpSubmissionDetail,
   type CfpSubmissionWithScores,
@@ -143,6 +144,46 @@ describe('CfpSubmissionDetail', () => {
     expect(text).toContain(submission.talkTitle);
     expect(text).toContain('From DC');
   });
+
+  it('shows aggregate avg overall, reviewer count, and individual review notes', async () => {
+    const submission = sampleSubmission({
+      scores: [
+        {
+          id: 'sc1',
+          reviewerClerkId: 'user_a',
+          relevance: 4,
+          clarity: 5,
+          speakerCred: 5,
+          overall: 5,
+          notes: 'Excellent abstract',
+        },
+        {
+          id: 'sc2',
+          reviewerClerkId: 'user_b',
+          relevance: 3,
+          clarity: 3,
+          speakerCred: 4,
+          overall: 3,
+          notes: 'Needs tighter scope',
+        },
+      ],
+    });
+
+    await act(async () => {
+      root.render(createElement(CfpSubmissionDetail, { submission }));
+    });
+
+    expect(averageOverallScore(submission.scores)).toBe(4);
+    const text = container.textContent || '';
+    expect(text).toContain('Avg overall');
+    expect(text).toContain('4.0');
+    expect(text).toContain('2 reviewers');
+    expect(text).toContain('Excellent abstract');
+    expect(text).toContain('Needs tighter scope');
+    expect(
+      container.querySelector('[data-testid="cfp-score-aggregate-sub_1"]')
+    ).not.toBeNull();
+  });
 });
 
 describe('hydrateReviewForm', () => {
@@ -211,11 +252,20 @@ describe('CFP control wiring (source contracts)', () => {
     expect(source).toContain('savingIds');
   });
 
-  it('CFP page loads abstract and detail fields', () => {
+  it('CFP page loads abstract, detail fields, scores with notes, and reviewers', () => {
     const source = readFileSync(join(root, PAGE_PATH), 'utf8');
     expect(source).toContain('talkAbstract: true');
     expect(source).toContain('bio: true');
     expect(source).toContain('speakerNotes: true');
+    expect(source).toContain('reviewerClerkId: true');
+    expect(source).toContain('notes: true');
+    expect(source).toContain('cfpReviewer.findMany');
+  });
+
+  it('management client mounts Reviewers section', () => {
+    const source = readFileSync(join(root, CLIENT_PATH), 'utf8');
+    expect(source).toContain('ReviewersSection');
+    expect(source).toContain('cfp-score-aggregate');
   });
 
   it('review page filters scores to the current reviewer', () => {
@@ -235,9 +285,15 @@ describe('CFP control wiring (source contracts)', () => {
     );
   });
 
-  it('actions expose bulk status update', () => {
+  it('actions expose bulk status update and keep status changes requireAdmin', () => {
     const source = readFileSync(join(root, ACTIONS_PATH), 'utf8');
     expect(source).toContain('export async function bulkUpdateCfpSubmissionStatus');
     expect(source).toContain('Invalid status');
+    expect(source).toContain('export async function updateCfpSubmissionStatus');
+    // Status mutations must stay admin-gated; scoring uses event access helper.
+    expect(source).toMatch(
+      /updateCfpSubmissionStatus[\s\S]*?requireAdmin\(\)/
+    );
+    expect(source).toContain('getEventCfpReviewerAccess');
   });
 });
