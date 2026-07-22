@@ -112,12 +112,20 @@ export default async function EventsPage() {
                     </span>
                   </td>
                   <td className="px-6 py-4 text-sm">
-                    <Link
-                      href={`/organizer/events/${event.slug}/settings`}
-                      className="text-blue-400 hover:text-blue-300 transition-colors"
-                    >
-                      Settings
-                    </Link>
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                      <Link
+                        href={`/organizer/events/${event.slug}`}
+                        className="font-medium text-blue-400 hover:text-blue-300 transition-colors"
+                      >
+                        Manage
+                      </Link>
+                      <Link
+                        href={`/organizer/events/${event.slug}/settings`}
+                        className="text-gray-400 hover:text-gray-200 transition-colors"
+                      >
+                        Settings
+                      </Link>
+                    </div>
                   </td>
                 </tr>
               ))}

@@ -21,6 +21,7 @@ const EXPECTED: Array<{ name: string; segment: string; isRoot?: boolean }> = [
   { name: 'Schedule', segment: 'schedule' },
   { name: 'Tickets', segment: 'tickets' },
   { name: 'CFP', segment: 'cfp' },
+  { name: 'Session Reviews', segment: 'reviews' },
   { name: 'Scholarships', segment: 'scholarships' },
   { name: 'Sponsors', segment: 'sponsorship' },
   { name: 'Budget', segment: 'expenses' },
@@ -82,6 +83,8 @@ describe('organizer nav registry', () => {
     const base = '/organizer/events/my-event';
     const overview = sorted.find((r) => r.name === 'Overview')!;
     const schedule = sorted.find((r) => r.name === 'Schedule')!;
+    const tickets = sorted.find((r) => r.name === 'Tickets')!;
+    const reviews = sorted.find((r) => r.name === 'Session Reviews')!;
     const budget = sorted.find((r) => r.name === 'Budget')!;
 
     // Overview: active on exact base and on /analytics, not on a sibling tab.
@@ -93,5 +96,15 @@ describe('organizer nav registry', () => {
     expect(computeActive(schedule, `${base}/schedule`, base)).toBe(true);
     expect(computeActive(schedule, `${base}/tickets`, base)).toBe(false);
     expect(computeActive(budget, `${base}/expenses`, base)).toBe(true);
+
+    // Tickets stays active on sibling ticketing routes (registrations, discount codes).
+    expect(computeActive(tickets, `${base}/tickets`, base)).toBe(true);
+    expect(computeActive(tickets, `${base}/registrations`, base)).toBe(true);
+    expect(computeActive(tickets, `${base}/discount-codes`, base)).toBe(true);
+    expect(computeActive(tickets, `${base}/schedule`, base)).toBe(false);
+
+    // Session Reviews is a first-class sidebar tab.
+    expect(computeActive(reviews, `${base}/reviews`, base)).toBe(true);
+    expect(computeActive(reviews, `${base}/cfp`, base)).toBe(false);
   });
 });
