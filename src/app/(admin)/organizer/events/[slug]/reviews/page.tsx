@@ -11,12 +11,13 @@ import { ReviewsClient } from "./reviews-client";
 export default async function ReviewsPage({
   params,
 }: {
-  params: { slug: string };
+  params: Promise<{ slug: string }>;
 }) {
   await requireAdmin();
 
+  const { slug } = await params;
   const event = await prisma.event.findUnique({
-    where: { slug: params.slug },
+    where: { slug },
     select: { id: true, name: true, slug: true },
   });
   if (!event) notFound();
