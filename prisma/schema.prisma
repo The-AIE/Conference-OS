@@ -184,6 +184,7 @@ model Event {
   eventReviews           EventReview[]
   integrations           EventIntegration[]
   vendors                Vendor[]
+  pageConfig             EventPageConfig?
 }
 
 enum EventStatus {
@@ -1843,4 +1844,26 @@ model Vendor {
   updatedAt        DateTime      @updatedAt
 
   @@index([eventId])
+}
+
+/// #318: Per-event public-page configuration. Everything is optional — the
+/// public renderer falls back to a polished default built from event data for
+/// anything unset, so an unconfigured event never renders a broken page.
+/// `sections` is an ordered list of {key, visible} controlling section order +
+/// visibility; the rest are hero/about/branding overrides. Additive.
+model EventPageConfig {
+  id           String   @id @default(cuid())
+  eventId      String   @unique
+  event        Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  sections     Json? // ordered [{ "key": "hero", "visible": true }, ...]; null = default order/visibility
+  heroHeadline String?
+  heroSubhead  String?
+  heroCtaLabel String?
+  heroCtaHref  String?
+  aboutBody    String? // rich-text/markdown intro block
+  logoUrl      String?
+  heroImageUrl String?
+  accentColor  String? // organizer-chosen accent; run through getReadableTextColor for AA
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
 }
