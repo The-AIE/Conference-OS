@@ -17,10 +17,8 @@ import {
 import {
   DEFAULT_OPEN_INTEGRATION_CATEGORIES,
   INTEGRATION_CATEGORIES,
-  INTEGRATION_DISPLAY_PRIORITY,
   type IntegrationCapabilityDto,
   type IntegrationCardDto,
-  type IntegrationCategory,
   type IntegrationStatus,
 } from "@/lib/integrations/catalog-shared";
 import {
@@ -28,6 +26,11 @@ import {
   getIntegrationEnvStatusMessage,
   type IntegrationConfigField,
 } from "@/lib/integrations/config-fields";
+import {
+  buildIntegrationSections,
+  filterIntegrations,
+  type IntegrationCategoryFilter,
+} from "@/lib/integrations/inventory-grouping";
 import {
   saveEventIntegrationConfigAction,
   setEventIntegrationEnabledAction,
@@ -49,31 +52,8 @@ const inputClass =
   "mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-sm text-white placeholder:text-gray-500 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500";
 const labelClass = "block text-xs font-medium text-gray-300";
 
-type CategoryFilter = "all" | IntegrationCategory;
-
 function categoryDomId(category: string): string {
   return `category-${category.replaceAll(/[^a-z]+/gi, "-").toLowerCase()}`;
-}
-
-function sortByDisplayPriority(a: IntegrationCardDto, b: IntegrationCardDto) {
-  const aRank = INTEGRATION_DISPLAY_PRIORITY[a.id] ?? 1000;
-  const bRank = INTEGRATION_DISPLAY_PRIORITY[b.id] ?? 1000;
-  if (aRank !== bRank) return aRank - bRank;
-  return a.name.localeCompare(b.name);
-}
-
-function matchesQuery(integration: IntegrationCardDto, query: string): boolean {
-  if (!query) return true;
-  const haystack = [
-    integration.name,
-    integration.description,
-    integration.category,
-    integration.statusLabel,
-    ...integration.requiredEnv,
-  ]
-    .join(" ")
-    .toLowerCase();
-  return haystack.includes(query);
 }
 
 function CapabilityValue({
@@ -421,12 +401,15 @@ function IntegrationCard({
         </div>
       </div>
 
-      <p
-        className="mt-2 line-clamp-2 text-xs leading-5 text-gray-500"
-        title={integration.statusDetail}
-      >
-        {integration.statusDetail}
-      </p>
+      {/* Verbose status copy + env vars live under Details (progressive disclosure). */}
+      {envCount === 0 && integration.statusDetail ? (
+        <p
+          className="mt-2 line-clamp-2 text-xs leading-5 text-gray-500"
+          title={integration.statusDetail}
+        >
+          {integration.statusDetail}
+        </p>
+      ) : null}
 
       {integration.enabledForEvent !== null && (
         <p className="mt-2 text-[11px] font-medium uppercase tracking-wide text-gray-500">
@@ -442,20 +425,29 @@ function IntegrationCard({
       )}
 
       {toggleError ? (
-        <p className="mt-2 text-xs text-red-300">{toggleError}</p>
+        <p className="mt-2 text-xs text-red-300" role="alert">
+          {toggleError}
+        </p>
       ) : null}
 
       {envCount > 0 && (
         <details className="group mt-3 rounded-lg border border-gray-800 bg-gray-950/60">
-          <summary className="cursor-pointer list-none px-3 py-2 text-xs font-medium text-gray-400 marker:content-none [&::-webkit-details-marker]:hidden">
-            <span className="inline-flex items-center gap-2">
+          <summary
+            className="cursor-pointer list-none px-3 py-2 text-xs font-medium text-gray-400 marker:content-none focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/70 focus-visible:ring-inset [&::-webkit-details-marker]:hidden"
+            aria-label={`${integration.name} details: ${envCount} deployment variables${missingCount > 0 ? `, ${missingCount} needed` : ""}`}
+          >
+            <span className="inline-flex flex-wrap items-center gap-2">
               <span
                 className="text-gray-600 transition-transform group-open:rotate-90"
                 aria-hidden
               >
                 ▸
               </span>
-              Deployment variables
+              <span>Details</span>
+              <span className="text-gray-600" aria-hidden>
+                ·
+              </span>
+              <span>Deployment variables</span>
               <span className="rounded-full bg-gray-800 px-1.5 py-0.5 text-[10px] tabular-nums text-gray-400">
                 {envCount}
               </span>
@@ -464,16 +456,21 @@ function IntegrationCard({
               ) : null}
             </span>
           </summary>
-          <ul className="space-y-1 border-t border-gray-800 px-3 py-2 text-xs text-gray-300">
-            {integration.requiredEnv.map((name) => (
-              <li key={name} className="flex flex-wrap items-center gap-2">
-                <code className="rounded bg-gray-900 px-1 py-0.5">{name}</code>
-                {integration.missingEnv.includes(name) ? (
-                  <span className="text-amber-300">needed</span>
-                ) : null}
-              </li>
-            ))}
-          </ul>
+          <div className="border-t border-gray-800 px-3 py-2">
+            <p className="mb-2 text-[11px] leading-4 text-gray-500">
+              {integration.statusDetail}
+            </p>
+            <ul className="space-y-1 text-xs text-gray-300">
+              {integration.requiredEnv.map((name) => (
+                <li key={name} className="flex flex-wrap items-center gap-2">
+                  <code className="rounded bg-gray-900 px-1 py-0.5">{name}</code>
+                  {integration.missingEnv.includes(name) ? (
+                    <span className="text-amber-300">needed</span>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          </div>
         </details>
       )}
 
@@ -543,7 +540,8 @@ export default function IntegrationsInventory({
   configMap?: Record<string, Record<string, string>>;
 }) {
   const [query, setQuery] = useState("");
-  const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>("all");
+  const [categoryFilter, setCategoryFilter] =
+    useState<IntegrationCategoryFilter>("all");
   const [openCategories, setOpenCategories] = useState<Set<string>>(() =>
     defaultOpenSet(integrations),
   );
@@ -556,29 +554,23 @@ export default function IntegrationsInventory({
 
   const normalizedQuery = query.trim().toLowerCase();
 
-  const filtered = useMemo(() => {
-    return integrations
-      .filter((integration) => {
-        if (
-          categoryFilter !== "all" &&
-          integration.category !== categoryFilter
-        ) {
-          return false;
-        }
-        return matchesQuery(integration, normalizedQuery);
-      })
-      .slice()
-      .sort(sortByDisplayPriority);
-  }, [integrations, categoryFilter, normalizedQuery]);
+  const filtered = useMemo(
+    () =>
+      filterIntegrations(integrations, {
+        categoryFilter,
+        query: normalizedQuery,
+      }),
+    [integrations, categoryFilter, normalizedQuery],
+  );
 
-  const sections = useMemo(() => {
-    return INTEGRATION_CATEGORIES.map((category) => {
-      const entries = filtered
-        .filter((integration) => integration.category === category)
-        .sort(sortByDisplayPriority);
-      return { category, entries };
-    }).filter((section) => section.entries.length > 0);
-  }, [filtered]);
+  const sections = useMemo(
+    () =>
+      buildIntegrationSections(integrations, {
+        categoryFilter,
+        query: normalizedQuery,
+      }),
+    [integrations, categoryFilter, normalizedQuery],
+  );
 
   const totalVisible = filtered.length;
 
@@ -699,9 +691,10 @@ export default function IntegrationsInventory({
                 </h2>
                 <button
                   type="button"
-                  className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-gray-900/60"
+                  className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-gray-900/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/70 focus-visible:ring-inset disabled:cursor-default"
                   aria-expanded={open}
                   aria-controls={`${sectionId}-panel`}
+                  aria-label={`${category}, ${entries.length} integration${entries.length === 1 ? "" : "s"}${open ? ", expanded" : ", collapsed"}`}
                   onClick={() => {
                     if (categoryFilter === "all") toggleCategory(category);
                   }}

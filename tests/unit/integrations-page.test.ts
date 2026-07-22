@@ -247,10 +247,18 @@ describe("integrations inventory declutter", () => {
     // Slack + Resend both report connected in this fixture.
     expect(markup).toContain("2 connected");
     expect(markup).not.toContain("Slack status: Connected");
+    expect(markup).toContain("Details");
     expect(markup).toContain("Deployment variables");
-    // Env var names live behind a closed <details> expander (progressive disclosure).
+    // Env var names + verbose status live behind a closed <details> expander.
     expect(markup).toMatch(/<details[\s\S]*BEEHIIV_API_KEY/);
     expect(markup).not.toMatch(/<details open[\s\S]*BEEHIIV_API_KEY/);
+    // Status detail is nested under Details, not a always-visible card paragraph.
+    expect(markup).toMatch(
+      /<details[\s\S]*No configuration is detected\.[\s\S]*<\/details>/,
+    );
+    expect(markup).not.toMatch(
+      /line-clamp-2 text-xs leading-5 text-gray-500" title="No configuration is detected\."/,
+    );
     // Every card exposes Configure + switch; secrets never appear as inputs.
     expect(markup).toContain("Configure");
     expect(markup).toContain('role="switch"');
