@@ -6,6 +6,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { HELP_GUIDES, readHelpGuide } from '@/lib/help-content';
 import { extractHelpSection, getContextualHelpByFeature } from '@/lib/contextual-help';
+import { getMcpCapabilityManifest } from '@/lib/mcp-server';
 
 function publicMetadata(guide: (typeof HELP_GUIDES)[number]) {
   return {
@@ -19,6 +20,16 @@ function publicMetadata(guide: (typeof HELP_GUIDES)[number]) {
 export async function GET(request: NextRequest) {
   const feature = request.nextUrl.searchParams.get('feature');
   const slug = request.nextUrl.searchParams.get('guide');
+  const manifest = request.nextUrl.searchParams.get('manifest');
+
+  // Agent-consumable MCP capability manifest (issue #278 / F-25).
+  if (manifest === 'mcp') {
+    return NextResponse.json(getMcpCapabilityManifest(), {
+      headers: {
+        'Cache-Control': 'public, max-age=60',
+      },
+    });
+  }
 
   if (feature) {
     const context = getContextualHelpByFeature(feature);
@@ -51,6 +62,12 @@ export async function GET(request: NextRequest) {
         href: `/help/${guide.slug}`,
         apiHref: `/api/docs?guide=${guide.slug}`,
       })),
+      mcpCapabilities: {
+        href: '/organizer/docs',
+        apiHref: '/api/docs?manifest=mcp',
+        description:
+          'MCP tool capability manifest generated from the live server registry.',
+      },
     });
   }
 

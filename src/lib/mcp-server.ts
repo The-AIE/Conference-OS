@@ -5,6 +5,14 @@
  */
 import { prisma } from "./db";
 import type { Prisma } from "@prisma/client";
+import {
+  describeMcpAcl,
+  isDeniedMcpTool,
+  MCP_READ_ONLY_ACL,
+  type McpAccessMode,
+  type McpPermission,
+  type McpToolAcl,
+} from "./mcp-acl";
 
 // ─── JSON-RPC Types ──────────────────────────────────────
 
@@ -22,9 +30,29 @@ interface JsonRpcResponse {
   error?: { code: number; message: string; data?: unknown };
 }
 
-// ─── MCP Tool Definitions ────────────────────────────────
+// ─── MCP Tool Definitions (single source of truth) ───────
 
-export const MCP_TOOLS = [
+export interface McpInputSchema {
+  type: "object";
+  properties: Record<string, { type: string; description?: string }>;
+  required?: string[];
+}
+
+/**
+ * Full registry entry: protocol fields (name, description, inputSchema) plus
+ * docs/ACL metadata used by listMcpCapabilities. tools/list strips extras.
+ */
+export interface McpToolDefinition {
+  name: string;
+  description: string;
+  inputSchema: McpInputSchema;
+  /** What the tool returns / how it behaves — for humans and agents. */
+  behaviorSummary: string;
+  /** Access control attached at the registry (not a parallel list). */
+  acl: McpToolAcl;
+}
+
+export const MCP_TOOLS: readonly McpToolDefinition[] = [
   {
     name: "get_event_info",
     description: "Returns event details including name, dates, venue, format, and status",
@@ -35,6 +63,9 @@ export const MCP_TOOLS = [
       },
       required: ["eventId"],
     },
+    behaviorSummary:
+      "Returns the event record: id, name, slug, description, start/end dates, status, format, capacity, website, and social handles. Errors if the event is missing.",
+    acl: MCP_READ_ONLY_ACL,
   },
   {
     name: "list_sessions",
@@ -48,6 +79,9 @@ export const MCP_TOOLS = [
       },
       required: ["eventId"],
     },
+    behaviorSummary:
+      "Lists published sessions for the event (title, description, speaker, times, type, room, track). Optional trackId and ISO date filters narrow the set. Ordered by start time.",
+    acl: MCP_READ_ONLY_ACL,
   },
   {
     name: "list_speakers",
@@ -59,6 +93,9 @@ export const MCP_TOOLS = [
       },
       required: ["eventId"],
     },
+    behaviorSummary:
+      "Derives a deduplicated speaker list from published sessions with a speaker name: bio, photo, social links, and the sessions each person is on.",
+    acl: MCP_READ_ONLY_ACL,
   },
   {
     name: "get_registration_status",
@@ -71,6 +108,9 @@ export const MCP_TOOLS = [
       },
       required: ["eventId", "email"],
     },
+    behaviorSummary:
+      "Looks up one registration by eventId + email. Returns registered:false when none match; otherwise status, name, ticket type, check-in flag, and registeredAt. Narrow PII — one email at a time.",
+    acl: MCP_READ_ONLY_ACL,
   },
   {
     name: "search_faq",
@@ -83,6 +123,9 @@ export const MCP_TOOLS = [
       },
       required: ["eventId"],
     },
+    behaviorSummary:
+      "Returns published FAQ items for the event (question, answer, category). When query is provided, filters case-insensitively on question and answer. Ordered by displayOrder.",
+    acl: MCP_READ_ONLY_ACL,
   },
   {
     name: "get_venue_info",
@@ -94,6 +137,9 @@ export const MCP_TOOLS = [
       },
       required: ["eventId"],
     },
+    behaviorSummary:
+      "Returns the event's venue: address, map, parking, accessibility, wifi, emergency contact, floor plan, and active rooms. Errors if no venue is configured.",
+    acl: MCP_READ_ONLY_ACL,
   },
   {
     name: "list_sponsors",
@@ -105,8 +151,97 @@ export const MCP_TOOLS = [
       },
       required: ["eventId"],
     },
+    behaviorSummary:
+      "Lists event sponsors ordered by tier display order: company name, website, logo, description, and tier name.",
+    acl: MCP_READ_ONLY_ACL,
   },
-];
+] as const;
+
+/** Protocol-shaped tool list for MCP tools/list (no docs/ACL extras). */
+export function toProtocolTools(
+  tools: readonly McpToolDefinition[] = MCP_TOOLS
+): Array<{ name: string; description: string; inputSchema: McpInputSchema }> {
+  return tools
+    .filter((tool) => !isDeniedMcpTool(tool.name))
+    .map(({ name, description, inputSchema }) => ({
+      name,
+      description,
+      inputSchema,
+    }));
+}
+
+// ─── Capability reference (docs + agent manifest) ────────
+
+export interface McpCapability {
+  name: string;
+  description: string;
+  inputSchema: McpInputSchema;
+  /** Output/behavior summary for operators and agents. */
+  behaviorSummary: string;
+  access: McpAccessMode;
+  requiredPermission: McpPermission;
+  /** Planned minimum role (documented; enforcement lands with B17). */
+  minRole: McpToolAcl["minRole"];
+  /** Single-line ACL summary suitable for UI. */
+  aclSummary: string;
+}
+
+/**
+ * Lists every MCP tool from the live registry with ACL and behavior metadata.
+ * Single source of truth: derived from MCP_TOOLS, not a parallel hand list.
+ */
+export function listMcpCapabilities(
+  tools: readonly McpToolDefinition[] = MCP_TOOLS
+): McpCapability[] {
+  return tools
+    .filter((tool) => !isDeniedMcpTool(tool.name))
+    .map((tool) => ({
+      name: tool.name,
+      description: tool.description,
+      inputSchema: tool.inputSchema,
+      behaviorSummary: tool.behaviorSummary,
+      access: tool.acl.access,
+      requiredPermission: tool.acl.requiredPermission,
+      minRole: tool.acl.minRole,
+      aclSummary: describeMcpAcl(tool.acl),
+    }));
+}
+
+/** Capabilities grouped for UI (read tools first, then write). */
+export function groupMcpCapabilitiesByAccess(
+  capabilities: McpCapability[] = listMcpCapabilities()
+): { read: McpCapability[]; write: McpCapability[] } {
+  const read: McpCapability[] = [];
+  const write: McpCapability[] = [];
+  for (const cap of capabilities) {
+    if (cap.access === "write") write.push(cap);
+    else read.push(cap);
+  }
+  return { read, write };
+}
+
+/** Machine-readable capability manifest for agents. */
+export function getMcpCapabilityManifest() {
+  const tools = listMcpCapabilities();
+  const grouped = groupMcpCapabilitiesByAccess(tools);
+  return {
+    name: "Conference OS MCP Server",
+    version: "1.0.0",
+    endpoint: "/api/mcp",
+    auth: {
+      type: "bearer",
+      requiredScope: "mcp" as const,
+      notes:
+        "Authenticate with Authorization: Bearer <api-key>. Keys may be event-scoped; when set, eventId is forced to the key's event.",
+    },
+    accessModes: {
+      read: grouped.read.length,
+      write: grouped.write.length,
+    },
+    tools,
+    generatedFrom: "MCP_TOOLS registry in src/lib/mcp-server.ts",
+  };
+}
 
 // ─── Request Validation ──────────────────────────────────
 
@@ -385,7 +520,7 @@ export async function handleMcpRequest(
     return {
       jsonrpc: "2.0",
       id,
-      result: { tools: MCP_TOOLS },
+      result: { tools: toProtocolTools() },
     };
   }
 
