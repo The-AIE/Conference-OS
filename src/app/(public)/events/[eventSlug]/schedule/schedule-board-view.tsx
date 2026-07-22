@@ -11,7 +11,6 @@ import { Clock, MapPin, Video } from 'lucide-react';
 import { tzTime } from '@/lib/format-time';
 import { scheduleDateKey, zonedScheduleTime } from '@/lib/schedule-editor';
 import {
-  SCHEDULE_BOARD_COLUMN_WIDTH,
   SCHEDULE_BOARD_SLOT_HEIGHT,
   SCHEDULE_BOARD_TIME_AXIS_WIDTH,
   SCHEDULE_SLOT_MINUTES,
@@ -168,12 +167,13 @@ export function ScheduleBoardView({
         </h2>
       )}
 
-      {/* Horizontal scroll container — prevents page-level overflow on mobile */}
-      <div className="max-w-full overflow-x-auto overscroll-x-contain rounded-lg border border-gray-200 bg-white shadow-sm">
+      {/* Fluid board — track columns share the container width and shrink to
+          fit, so it adapts to the page/embed size with no horizontal scroll. */}
+      <div className="w-full max-w-full rounded-lg border border-gray-200 bg-white shadow-sm">
         <div
-          className="grid min-w-max"
+          className="grid w-full"
           style={{
-            gridTemplateColumns: `${SCHEDULE_BOARD_TIME_AXIS_WIDTH}px repeat(${columns.length}, minmax(${SCHEDULE_BOARD_COLUMN_WIDTH}px, 1fr))`,
+            gridTemplateColumns: `${SCHEDULE_BOARD_TIME_AXIS_WIDTH}px repeat(${columns.length}, minmax(0, 1fr))`,
           }}
           role="grid"
           aria-label="Visual schedule by track"
@@ -301,10 +301,6 @@ export function ScheduleBoardView({
           ))}
         </div>
       </div>
-
-      <p className="text-xs text-gray-500 md:hidden">
-        Swipe sideways to see more tracks.
-      </p>
     </div>
   );
 }
