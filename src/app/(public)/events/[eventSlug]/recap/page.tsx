@@ -12,11 +12,13 @@ export default async function RecapPage({
   params,
   searchParams,
 }: {
-  params: { eventSlug: string };
-  searchParams: { highlights?: string };
+  params: Promise<{ eventSlug: string }>;
+  searchParams: Promise<{ highlights?: string }>;
 }) {
+  const { eventSlug } = await params;
+  const { highlights } = await searchParams;
   const event = await prisma.event.findUnique({
-    where: { slug: params.eventSlug },
+    where: { slug: eventSlug },
     select: {
       id: true,
       name: true,
@@ -37,7 +39,7 @@ export default async function RecapPage({
     notFound();
   }
 
-  const highlightsOnly = searchParams.highlights === "true";
+  const highlightsOnly = highlights === "true";
 
   // Get sessions with reviews
   const sessions = await prisma.session.findMany({
