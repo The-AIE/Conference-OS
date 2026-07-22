@@ -5,8 +5,9 @@
  * via any medium, is strictly prohibited.
  */
 
-import { useState } from 'react';
+import { Fragment, useState, type ReactNode } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { ChevronDown, ChevronRight } from 'lucide-react';
 import {
   updateScholarshipStatus,
   bulkUpdateStatus,
@@ -98,6 +99,114 @@ const STATUS_COLORS = {
   REGISTERED: 'bg-purple-100 dark:bg-purple-900/20 text-purple-800 dark:text-purple-200',
 };
 
+/** Read-only full application body — essays, contact, category, notes. */
+export function ScholarshipApplicationDetail({
+  app,
+}: {
+  app: ScholarshipApplication;
+}) {
+  const categoryLabel =
+    CATEGORIES[app.category as keyof typeof CATEGORIES] || app.category;
+  const submittedAt = (() => {
+    try {
+      return new Date(app.createdAt).toLocaleString();
+    } catch {
+      return String(app.createdAt);
+    }
+  })();
+
+  return (
+    <div
+      className="space-y-4 text-sm text-slate-700 dark:text-slate-300"
+      data-testid={`scholarship-detail-${app.id}`}
+    >
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <DetailField label="Phone" value={app.phone} />
+        <DetailField
+          label="LinkedIn"
+          value={
+            app.linkedinUrl ? (
+              <a
+                href={app.linkedinUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-blue-600 dark:text-blue-400 underline break-all"
+              >
+                {app.linkedinUrl}
+              </a>
+            ) : null
+          }
+        />
+        <DetailField
+          label="X / Twitter"
+          value={app.xHandle ? `@${app.xHandle.replace(/^@/, '')}` : null}
+        />
+        <DetailField label="Category" value={categoryLabel} />
+        <DetailField label="Category detail" value={app.categoryDetail} />
+        <DetailField label="Organization" value={app.organization} />
+        <DetailField label="Referred by" value={app.referredBy} />
+        <DetailField label="Submitted" value={submittedAt} />
+        <DetailField label="Reviewed by" value={app.reviewedBy} />
+      </div>
+
+      <DetailEssay label="Career situation" value={app.careerSituation} />
+      <DetailEssay label="Why attending" value={app.whyAttending} />
+      <DetailEssay label="Review notes" value={app.reviewNotes} />
+    </div>
+  );
+}
+
+function DetailField({
+  label,
+  value,
+}: {
+  label: string;
+  value: ReactNode;
+}) {
+  const empty =
+    value === null ||
+    value === undefined ||
+    (typeof value === 'string' && value.trim() === '');
+  return (
+    <div>
+      <p className="text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
+        {label}
+      </p>
+      <div className="mt-1 text-slate-900 dark:text-white break-words">
+        {empty ? (
+          <span className="text-slate-400 dark:text-slate-500">—</span>
+        ) : (
+          value
+        )}
+      </div>
+    </div>
+  );
+}
+
+function DetailEssay({
+  label,
+  value,
+}: {
+  label: string;
+  value: string | null;
+}) {
+  const empty = !value || value.trim() === '';
+  return (
+    <div>
+      <p className="text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
+        {label}
+      </p>
+      <div className="mt-1 whitespace-pre-wrap rounded-md border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900/40 px-3 py-2 text-slate-900 dark:text-white">
+        {empty ? (
+          <span className="text-slate-400 dark:text-slate-500">—</span>
+        ) : (
+          value
+        )}
+      </div>
+    </div>
+  );
+}
+
 export default function ScholarshipManagementClient({
   eventId,
   eventName,
@@ -114,6 +223,7 @@ export default function ScholarshipManagementClient({
   const router = useRouter();
   const searchParams = useSearchParams();
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -175,6 +285,18 @@ export default function ScholarshipManagementClient({
       newSet.add(id);
     }
     setSelectedIds(newSet);
+  };
+
+  const toggleExpanded = (id: string) => {
+    setExpandedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
   };
 
   const handleStatusUpdate = async (id: string, status: 'APPROVED' | 'DENIED') => {
@@ -713,108 +835,165 @@ export default function ScholarshipManagementClient({
                     </td>
                   </tr>
                 ) : (
-                  applications.map((app) => (
-                    <tr key={app.id} className="hover:bg-slate-50 dark:hover:bg-slate-700/50">
-                      <td className="px-6 py-4">
-                        <input
-                          type="checkbox"
-                          checked={selectedIds.has(app.id)}
-                          onChange={() => handleSelectOne(app.id)}
-                          className="rounded"
-                        />
-                      </td>
-                      <td className="px-6 py-4 text-sm font-medium text-slate-900 dark:text-white">
-                        {app.firstName} {app.lastName}
-                      </td>
-                      <td className="px-6 py-4 text-sm text-slate-600 dark:text-slate-400">
-                        {app.email}
-                      </td>
-                      <td className="px-6 py-4 text-sm text-slate-600 dark:text-slate-400">
-                        {CATEGORIES[app.category as keyof typeof CATEGORIES] || app.category}
-                      </td>
-                      <td className="px-6 py-4 text-sm text-slate-600 dark:text-slate-400">
-                        {app.organization}
-                      </td>
-                      <td className="px-6 py-4 text-sm">
-                        {app.status === 'PENDING' ? (
-                          <select
-                            value={rowAffiliateId[app.id] ?? app.affiliateOrganizationId ?? ''}
-                            onChange={(e) => handleAffiliateChange(app.id, e.target.value)}
-                            className="px-2 py-1 text-xs border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white"
-                          >
-                            <option value="">None</option>
-                            {orgs.map((org) => (
-                              <option key={org.id} value={org.id}>
-                                {org.name}
-                              </option>
-                            ))}
-                          </select>
-                        ) : (
-                          <span className="text-slate-600 dark:text-slate-400">
-                            {orgName(app.affiliateOrganizationId)}
-                          </span>
-                        )}
-                      </td>
-                      <td className="px-6 py-4 text-sm">
-                        {app.status === 'PENDING' ? (
-                          <select
-                            value={rowTicketTypeId[app.id] ?? ''}
-                            onChange={(e) =>
-                              setRowTicketTypeId((prev) => ({ ...prev, [app.id]: e.target.value }))
-                            }
-                            className="px-2 py-1 text-xs border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white"
-                          >
-                            <option value="">Select…</option>
-                            {ticketTypes.map((t) => (
-                              <option key={t.id} value={t.id} disabled={t.available <= 0}>
-                                {t.name} ({t.available} left)
-                              </option>
-                            ))}
-                          </select>
-                        ) : (
-                          <span className="text-slate-600 dark:text-slate-400">
-                            {ticketPoolName(app.approvedTicketTypeId)}
-                          </span>
-                        )}
-                      </td>
-                      <td className="px-6 py-4 text-sm">
-                        <span
-                          className={`px-3 py-1 rounded-full text-xs font-medium ${
-                            STATUS_COLORS[app.status as keyof typeof STATUS_COLORS] ||
-                            'bg-slate-100 dark:bg-slate-700 text-slate-800 dark:text-slate-200'
+                  applications.map((app) => {
+                    const isExpanded = expandedIds.has(app.id);
+                    const detailId = `scholarship-detail-panel-${app.id}`;
+                    return (
+                      <Fragment key={app.id}>
+                        <tr
+                          className={`hover:bg-slate-50 dark:hover:bg-slate-700/50 ${
+                            isExpanded ? 'bg-slate-50 dark:bg-slate-700/30' : ''
                           }`}
                         >
-                          {app.status}
-                        </span>
-                        {app.status === 'DENIED' && app.discountCodeId && (
-                          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                            Discount code sent
-                          </p>
-                        )}
-                      </td>
-                      <td className="px-6 py-4 text-sm space-x-2">
-                        {app.status === 'PENDING' && (
-                          <>
+                          <td className="px-6 py-4">
+                            <input
+                              type="checkbox"
+                              checked={selectedIds.has(app.id)}
+                              onChange={() => handleSelectOne(app.id)}
+                              className="rounded"
+                            />
+                          </td>
+                          <td className="px-6 py-4 text-sm font-medium text-slate-900 dark:text-white">
                             <button
-                              onClick={() => handleStatusUpdate(app.id, 'APPROVED')}
-                              disabled={isLoading || !rowTicketTypeId[app.id]}
-                              title={!rowTicketTypeId[app.id] ? 'Pick a ticket pool first' : undefined}
-                              className="px-3 py-1 bg-green-600 hover:bg-green-700 disabled:bg-slate-400 text-white text-xs font-medium rounded transition-colors"
+                              type="button"
+                              onClick={() => toggleExpanded(app.id)}
+                              aria-expanded={isExpanded}
+                              aria-controls={detailId}
+                              className="inline-flex items-center gap-1.5 text-left hover:text-blue-600 dark:hover:text-blue-400"
                             >
-                              Approve
+                              {isExpanded ? (
+                                <ChevronDown className="h-4 w-4 shrink-0" aria-hidden={true} />
+                              ) : (
+                                <ChevronRight className="h-4 w-4 shrink-0" aria-hidden={true} />
+                              )}
+                              <span>
+                                {app.firstName} {app.lastName}
+                              </span>
                             </button>
-                            <button
-                              onClick={() => handleStatusUpdate(app.id, 'DENIED')}
-                              disabled={isLoading}
-                              className="px-3 py-1 bg-red-600 hover:bg-red-700 disabled:bg-slate-400 text-white text-xs font-medium rounded transition-colors"
+                          </td>
+                          <td className="px-6 py-4 text-sm text-slate-600 dark:text-slate-400">
+                            {app.email}
+                          </td>
+                          <td className="px-6 py-4 text-sm text-slate-600 dark:text-slate-400">
+                            {CATEGORIES[app.category as keyof typeof CATEGORIES] || app.category}
+                          </td>
+                          <td className="px-6 py-4 text-sm text-slate-600 dark:text-slate-400">
+                            {app.organization}
+                          </td>
+                          <td className="px-6 py-4 text-sm">
+                            {app.status === 'PENDING' ? (
+                              <select
+                                value={rowAffiliateId[app.id] ?? app.affiliateOrganizationId ?? ''}
+                                onChange={(e) => handleAffiliateChange(app.id, e.target.value)}
+                                className="px-2 py-1 text-xs border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white"
+                              >
+                                <option value="">None</option>
+                                {orgs.map((org) => (
+                                  <option key={org.id} value={org.id}>
+                                    {org.name}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : (
+                              <span className="text-slate-600 dark:text-slate-400">
+                                {orgName(app.affiliateOrganizationId)}
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-6 py-4 text-sm">
+                            {app.status === 'PENDING' ? (
+                              <select
+                                value={rowTicketTypeId[app.id] ?? ''}
+                                onChange={(e) =>
+                                  setRowTicketTypeId((prev) => ({
+                                    ...prev,
+                                    [app.id]: e.target.value,
+                                  }))
+                                }
+                                className="px-2 py-1 text-xs border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white"
+                              >
+                                <option value="">Select…</option>
+                                {ticketTypes.map((t) => (
+                                  <option key={t.id} value={t.id} disabled={t.available <= 0}>
+                                    {t.name} ({t.available} left)
+                                  </option>
+                                ))}
+                              </select>
+                            ) : (
+                              <span className="text-slate-600 dark:text-slate-400">
+                                {ticketPoolName(app.approvedTicketTypeId)}
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-6 py-4 text-sm">
+                            <span
+                              className={`px-3 py-1 rounded-full text-xs font-medium ${
+                                STATUS_COLORS[app.status as keyof typeof STATUS_COLORS] ||
+                                'bg-slate-100 dark:bg-slate-700 text-slate-800 dark:text-slate-200'
+                              }`}
                             >
-                              Deny
-                            </button>
-                          </>
+                              {app.status}
+                            </span>
+                            {app.status === 'DENIED' && app.discountCodeId && (
+                              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                                Discount code sent
+                              </p>
+                            )}
+                          </td>
+                          <td className="px-6 py-4 text-sm">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => toggleExpanded(app.id)}
+                                aria-expanded={isExpanded}
+                                aria-controls={detailId}
+                                className="px-3 py-1 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 text-xs font-medium rounded transition-colors"
+                              >
+                                {isExpanded ? 'Hide' : 'View'}
+                              </button>
+                              {app.status === 'PENDING' && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleStatusUpdate(app.id, 'APPROVED')}
+                                    disabled={isLoading || !rowTicketTypeId[app.id]}
+                                    title={
+                                      !rowTicketTypeId[app.id]
+                                        ? 'Pick a ticket pool first'
+                                        : undefined
+                                    }
+                                    className="px-3 py-1 bg-green-600 hover:bg-green-700 disabled:bg-slate-400 text-white text-xs font-medium rounded transition-colors"
+                                  >
+                                    Approve
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleStatusUpdate(app.id, 'DENIED')}
+                                    disabled={isLoading}
+                                    className="px-3 py-1 bg-red-600 hover:bg-red-700 disabled:bg-slate-400 text-white text-xs font-medium rounded transition-colors"
+                                  >
+                                    Deny
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                        {isExpanded && (
+                          <tr className="bg-slate-50/80 dark:bg-slate-900/40">
+                            <td colSpan={9} className="px-6 py-4" id={detailId}>
+                              <div className="rounded-lg border border-slate-200 dark:border-slate-600 bg-slate-100/60 dark:bg-slate-800/60 p-4">
+                                <p className="mb-3 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                                  Application details
+                                </p>
+                                <ScholarshipApplicationDetail app={app} />
+                              </div>
+                            </td>
+                          </tr>
                         )}
-                      </td>
-                    </tr>
-                  ))
+                      </Fragment>
+                    );
+                  })
                 )}
               </tbody>
             </table>
