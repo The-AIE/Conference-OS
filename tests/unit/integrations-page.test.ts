@@ -30,6 +30,15 @@ vi.mock("@/lib/integrations/catalog", () => ({
   buildIntegrationCatalog: mocks.buildIntegrationCatalog,
 }));
 
+// Client inventory imports server actions; stub them for static render.
+vi.mock(
+  "../../src/app/(admin)/organizer/events/[slug]/integrations/actions",
+  () => ({
+    setEventIntegrationEnabledAction: vi.fn(),
+    saveEventIntegrationConfigAction: vi.fn(),
+  }),
+);
+
 import IntegrationsPage from "../../src/app/(admin)/organizer/events/[slug]/integrations/page";
 import IntegrationsInventory from "../../src/app/(admin)/organizer/events/[slug]/integrations/integrations-inventory";
 import type { IntegrationCardDto } from "../../src/lib/integrations/catalog-shared";
@@ -107,6 +116,24 @@ const mailchimpCard: IntegrationCardDto = {
   ],
 };
 
+const resendCard: IntegrationCardDto = {
+  id: "resend",
+  name: "Resend",
+  category: "Communications",
+  description: "Deliver transactional and organizer-authored email.",
+  status: "connected",
+  statusLabel: "Connected",
+  statusDetail: "Required configuration is detected.",
+  requiredEnv: ["RESEND_API_KEY"],
+  missingEnv: [],
+  enabledForEvent: null,
+  capabilities: {
+    configure: { mode: "deployment", label: "Manage in deployment" },
+    test: { mode: "unavailable", label: "No in-app test" },
+    toggle: { mode: "unavailable", label: "Deployment managed" },
+  },
+};
+
 describe("integrations page", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -116,6 +143,7 @@ describe("integrations page", () => {
       readOnly: false,
     });
     mocks.eventFindUnique.mockResolvedValue({
+      id: "event_1",
       name: "Demo Event",
       slug: "demo",
       espEnabled: false,
@@ -123,6 +151,13 @@ describe("integrations page", () => {
       espListId: null,
       agentEnabled: true,
       slackIntegration: { enabled: true },
+      integrations: [
+        {
+          integrationId: "resend",
+          enabled: true,
+          config: { fromEmail: "events@example.com" },
+        },
+      ],
     });
     mocks.buildIntegrationCatalog.mockReturnValue([safeCard]);
   });
@@ -139,6 +174,7 @@ describe("integrations page", () => {
     expect(mocks.eventFindUnique).toHaveBeenCalledWith({
       where: { slug: "demo" },
       select: {
+        id: true,
         name: true,
         slug: true,
         espEnabled: true,
@@ -146,6 +182,13 @@ describe("integrations page", () => {
         espListId: true,
         agentEnabled: true,
         slackIntegration: { select: { enabled: true } },
+        integrations: {
+          select: {
+            integrationId: true,
+            enabled: true,
+            config: true,
+          },
+        },
       },
     });
     expect(JSON.stringify(mocks.eventFindUnique.mock.calls)).not.toMatch(
@@ -158,6 +201,8 @@ describe("integrations page", () => {
     // Sole visible category expands so Configure/Test links stay reachable.
     expect(markup).toContain("Slack status: Connected");
     expect(markup).toContain("/organizer/events/demo/settings?tab=slack");
+    expect(markup).toContain("Configure");
+    expect(markup).toContain('role="switch"');
   });
 
   it("stops before database or configuration access when authorization fails", async () => {
@@ -181,10 +226,13 @@ describe("integrations page", () => {
 });
 
 describe("integrations inventory declutter", () => {
-  it("renders category tabs, search, and status pills without dumping env vars", () => {
+  it("renders category tabs, search, toggles, and configure without dumping env vars", () => {
     const markup = renderToStaticMarkup(
       createElement(IntegrationsInventory, {
-        integrations: [safeCard, envCard, mailchimpCard],
+        eventSlug: "demo",
+        integrations: [safeCard, envCard, mailchimpCard, resendCard],
+        enabledMap: { resend: true, slack: false },
+        configMap: { resend: { fromEmail: "events@example.com" } },
       }),
     );
 
@@ -196,17 +244,25 @@ describe("integrations inventory declutter", () => {
     expect(markup).toContain("Beehiiv status: Not configured");
     expect(markup).toContain("Mailchimp status: Not configured");
     // Communications is collapsed by default (progressive disclosure) when ESP is open.
-    expect(markup).toContain("1 connected");
+    // Slack + Resend both report connected in this fixture.
+    expect(markup).toContain("2 connected");
     expect(markup).not.toContain("Slack status: Connected");
     expect(markup).toContain("Deployment variables");
     // Env var names live behind a closed <details> expander (progressive disclosure).
     expect(markup).toMatch(/<details[\s\S]*BEEHIIV_API_KEY/);
     expect(markup).not.toMatch(/<details open[\s\S]*BEEHIIV_API_KEY/);
+    // Every card exposes Configure + switch; secrets never appear as inputs.
+    expect(markup).toContain("Configure");
+    expect(markup).toContain('role="switch"');
+    expect(markup).not.toMatch(/type="password"/i);
+    expect(markup).not.toContain("sk_live_");
+    expect(markup).not.toContain('name="apiKey"');
   });
 
   it("keeps F-18 ESP priority order Beehiiv then Mailchimp in the default open section", () => {
     const markup = renderToStaticMarkup(
       createElement(IntegrationsInventory, {
+        eventSlug: "demo",
         integrations: [mailchimpCard, envCard],
       }),
     );
@@ -221,6 +277,7 @@ describe("integrations inventory declutter", () => {
   it("defaults ESP & Community open while collapsing other categories", () => {
     const markup = renderToStaticMarkup(
       createElement(IntegrationsInventory, {
+        eventSlug: "demo",
         integrations: [safeCard, envCard],
       }),
     );

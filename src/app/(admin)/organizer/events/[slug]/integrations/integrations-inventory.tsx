@@ -7,7 +7,13 @@
  */
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import {
+  useId,
+  useMemo,
+  useState,
+  useTransition,
+  type FormEvent,
+} from "react";
 import {
   DEFAULT_OPEN_INTEGRATION_CATEGORIES,
   INTEGRATION_CATEGORIES,
@@ -17,6 +23,15 @@ import {
   type IntegrationCategory,
   type IntegrationStatus,
 } from "@/lib/integrations/catalog-shared";
+import {
+  getConfigFieldsForIntegration,
+  getIntegrationEnvStatusMessage,
+  type IntegrationConfigField,
+} from "@/lib/integrations/config-fields";
+import {
+  saveEventIntegrationConfigAction,
+  setEventIntegrationEnabledAction,
+} from "./actions";
 
 const STATUS_STYLES: Record<IntegrationStatus, string> = {
   connected: "border-emerald-500/50 bg-emerald-500/15 text-emerald-200",
@@ -29,6 +44,10 @@ const STATUS_DOT: Record<IntegrationStatus, string> = {
   error: "bg-amber-400",
   not_configured: "bg-gray-500",
 };
+
+const inputClass =
+  "mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-sm text-white placeholder:text-gray-500 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500";
+const labelClass = "block text-xs font-medium text-gray-300";
 
 type CategoryFilter = "all" | IntegrationCategory;
 
@@ -103,15 +122,277 @@ function StatusPill({
   );
 }
 
-function IntegrationCard({ integration }: { integration: IntegrationCardDto }) {
-  const capabilities = [
-    ["Configure", integration.capabilities.configure],
+function EnabledToggle({
+  integrationId,
+  name,
+  enabled,
+  pending,
+  onToggle,
+}: {
+  integrationId: string;
+  name: string;
+  enabled: boolean;
+  pending: boolean;
+  onToggle: (next: boolean) => void;
+}) {
+  const switchId = useId();
+  return (
+    <div className="flex items-center gap-2">
+      <span
+        className={`text-[11px] font-semibold uppercase tracking-wide ${
+          enabled ? "text-emerald-300" : "text-gray-500"
+        }`}
+      >
+        {enabled ? "On" : "Off"}
+      </span>
+      <button
+        id={switchId}
+        type="button"
+        role="switch"
+        aria-checked={enabled}
+        aria-label={`${name} event integration ${enabled ? "enabled" : "disabled"}`}
+        disabled={pending}
+        data-integration-id={integrationId}
+        onClick={() => onToggle(!enabled)}
+        className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/80 focus-visible:ring-offset-2 focus-visible:ring-offset-gray-900 disabled:cursor-wait disabled:opacity-60 ${
+          enabled
+            ? "border-emerald-400/70 bg-emerald-500"
+            : "border-gray-600 bg-gray-700"
+        }`}
+      >
+        <span
+          aria-hidden
+          className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+            enabled ? "translate-x-6" : "translate-x-1"
+          }`}
+        />
+      </button>
+    </div>
+  );
+}
+
+function ConfigModal({
+  integration,
+  initialConfig,
+  eventSlug,
+  onClose,
+  onSaved,
+}: {
+  integration: IntegrationCardDto;
+  initialConfig: Record<string, string>;
+  eventSlug: string;
+  onClose: () => void;
+  onSaved: (config: Record<string, string>) => void;
+}) {
+  const titleId = useId();
+  const fields = getConfigFieldsForIntegration(integration.id);
+  const [values, setValues] = useState<Record<string, string>>(() => {
+    const next: Record<string, string> = {};
+    for (const field of fields) {
+      next[field.key] = initialConfig[field.key] ?? "";
+    }
+    return next;
+  });
+  const [error, setError] = useState<string | null>(null);
+  const [pending, startTransition] = useTransition();
+
+  const envStatus = getIntegrationEnvStatusMessage(
+    integration.id,
+    integration.requiredEnv,
+  );
+
+  function setField(key: string, value: string) {
+    setValues((prev) => ({ ...prev, [key]: value }));
+  }
+
+  function handleSubmit(event: FormEvent) {
+    event.preventDefault();
+    setError(null);
+    startTransition(async () => {
+      // Only send allowlisted field keys from the registry — never invent secret inputs.
+      const payload: Record<string, string> = {};
+      for (const field of fields) {
+        payload[field.key] = values[field.key] ?? "";
+      }
+      const result = await saveEventIntegrationConfigAction(
+        eventSlug,
+        integration.id,
+        payload,
+      );
+      if (!result.success) {
+        setError(result.error ?? "Failed to save configuration");
+        return;
+      }
+      onSaved(result.config ?? payload);
+      onClose();
+    });
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-0 sm:items-center sm:p-4"
+      role="presentation"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-t-xl border border-gray-700 bg-gray-900 shadow-xl sm:rounded-xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between border-b border-gray-800 p-4 sm:p-5">
+          <div className="min-w-0">
+            <h2 id={titleId} className="text-lg font-semibold text-white">
+              Configure {integration.name}
+            </h2>
+            <p className="mt-1 text-xs text-gray-500">
+              Non-secret event settings only. Secrets stay in the environment.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg p-1 text-gray-400 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+            aria-label="Close configuration"
+          >
+            <span aria-hidden className="text-xl leading-none">
+              ×
+            </span>
+          </button>
+        </div>
+
+        <form className="space-y-4 p-4 sm:p-5" onSubmit={handleSubmit}>
+          <div className="rounded-lg border border-gray-800 bg-gray-950/70 px-3 py-2.5 text-xs leading-5 text-gray-400">
+            <p className="font-medium text-gray-300">Environment credentials</p>
+            <p className="mt-1">{envStatus}</p>
+          </div>
+
+          {fields.map((field) => (
+            <ConfigFieldInput
+              key={field.key}
+              field={field}
+              integrationId={integration.id}
+              value={values[field.key] ?? ""}
+              onChange={(value) => setField(field.key, value)}
+            />
+          ))}
+
+          {error ? (
+            <p className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-200">
+              {error}
+            </p>
+          ) : null}
+
+          <div className="flex flex-wrap items-center justify-end gap-2 border-t border-gray-800 pt-4">
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={pending}
+              className="rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-sm font-medium text-gray-300 hover:border-gray-600 hover:text-white disabled:opacity-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={pending}
+              className="rounded-lg border border-blue-500/50 bg-blue-500/20 px-3 py-2 text-sm font-semibold text-blue-100 hover:bg-blue-500/30 disabled:opacity-50"
+            >
+              {pending ? "Saving…" : "Save configuration"}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+function ConfigFieldInput({
+  field,
+  integrationId,
+  value,
+  onChange,
+}: {
+  field: IntegrationConfigField;
+  integrationId: string;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  const fieldId = `${integrationId}-${field.key}`;
+  return (
+    <div>
+      <label htmlFor={fieldId} className={labelClass}>
+        {field.label}
+      </label>
+      <input
+        id={fieldId}
+        name={field.key}
+        type={field.type ?? "text"}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        placeholder={field.placeholder}
+        autoComplete={field.autoComplete ?? "off"}
+        className={inputClass}
+      />
+      {field.helpText ? (
+        <p className="mt-1 text-xs text-gray-500">{field.helpText}</p>
+      ) : null}
+    </div>
+  );
+}
+
+function IntegrationCard({
+  integration,
+  eventSlug,
+  enabled,
+  config,
+  onEnabledChange,
+  onConfigChange,
+}: {
+  integration: IntegrationCardDto;
+  eventSlug: string;
+  enabled: boolean;
+  config: Record<string, string>;
+  onEnabledChange: (integrationId: string, enabled: boolean) => void;
+  onConfigChange: (
+    integrationId: string,
+    config: Record<string, string>,
+  ) => void;
+}) {
+  const [configOpen, setConfigOpen] = useState(false);
+  const [toggleError, setToggleError] = useState<string | null>(null);
+  const [togglePending, startToggle] = useTransition();
+
+  const secondaryCapabilities = [
     ["Test", integration.capabilities.test],
-    ["Toggle", integration.capabilities.toggle],
   ] as const;
+
+  // Keep useful deep links (ESP / Slack settings) as secondary when present.
+  const deepLink =
+    integration.capabilities.configure.mode === "in_app" &&
+    integration.capabilities.configure.href
+      ? integration.capabilities.configure
+      : null;
 
   const missingCount = integration.missingEnv.length;
   const envCount = integration.requiredEnv.length;
+
+  function handleToggle(next: boolean) {
+    setToggleError(null);
+    // Optimistic UI; roll back on failure.
+    onEnabledChange(integration.id, next);
+    startToggle(async () => {
+      const result = await setEventIntegrationEnabledAction(
+        eventSlug,
+        integration.id,
+        next,
+      );
+      if (!result.success) {
+        onEnabledChange(integration.id, !next);
+        setToggleError(result.error ?? "Failed to update");
+      }
+    });
+  }
 
   return (
     <article className="flex flex-col rounded-xl border border-gray-700/90 bg-gray-900 p-4 shadow-sm">
@@ -124,11 +405,20 @@ function IntegrationCard({ integration }: { integration: IntegrationCardDto }) {
             {integration.description}
           </p>
         </div>
-        <StatusPill
-          name={integration.name}
-          status={integration.status}
-          statusLabel={integration.statusLabel}
-        />
+        <div className="flex shrink-0 flex-col items-end gap-2">
+          <StatusPill
+            name={integration.name}
+            status={integration.status}
+            statusLabel={integration.statusLabel}
+          />
+          <EnabledToggle
+            integrationId={integration.id}
+            name={integration.name}
+            enabled={enabled}
+            pending={togglePending}
+            onToggle={handleToggle}
+          />
+        </div>
       </div>
 
       <p
@@ -140,7 +430,7 @@ function IntegrationCard({ integration }: { integration: IntegrationCardDto }) {
 
       {integration.enabledForEvent !== null && (
         <p className="mt-2 text-[11px] font-medium uppercase tracking-wide text-gray-500">
-          Event:{" "}
+          Provider event flag:{" "}
           <span
             className={
               integration.enabledForEvent ? "text-emerald-300" : "text-gray-400"
@@ -150,6 +440,10 @@ function IntegrationCard({ integration }: { integration: IntegrationCardDto }) {
           </span>
         </p>
       )}
+
+      {toggleError ? (
+        <p className="mt-2 text-xs text-red-300">{toggleError}</p>
+      ) : null}
 
       {envCount > 0 && (
         <details className="group mt-3 rounded-lg border border-gray-800 bg-gray-950/60">
@@ -166,9 +460,7 @@ function IntegrationCard({ integration }: { integration: IntegrationCardDto }) {
                 {envCount}
               </span>
               {missingCount > 0 ? (
-                <span className="text-amber-300">
-                  {missingCount} needed
-                </span>
+                <span className="text-amber-300">{missingCount} needed</span>
               ) : null}
             </span>
           </summary>
@@ -186,7 +478,27 @@ function IntegrationCard({ integration }: { integration: IntegrationCardDto }) {
       )}
 
       <dl className="mt-auto flex flex-wrap gap-2 border-t border-gray-800 pt-3">
-        {capabilities.map(([label, capability]) => (
+        <div className="flex flex-col gap-1">
+          <dt className="sr-only">Configure</dt>
+          <dd>
+            <button
+              type="button"
+              onClick={() => setConfigOpen(true)}
+              className="rounded-md border border-blue-500/40 bg-blue-500/10 px-2 py-1 text-xs font-medium text-blue-200 transition-colors hover:border-blue-400/60 hover:bg-blue-500/20 hover:text-blue-100"
+            >
+              Configure
+            </button>
+          </dd>
+        </div>
+        {deepLink ? (
+          <div className="flex flex-col gap-1">
+            <dt className="sr-only">Open settings</dt>
+            <dd>
+              <CapabilityValue capability={deepLink} />
+            </dd>
+          </div>
+        ) : null}
+        {secondaryCapabilities.map(([label, capability]) => (
           <div key={label} className="flex flex-col gap-1">
             <dt className="sr-only">{label}</dt>
             <dd>
@@ -195,6 +507,16 @@ function IntegrationCard({ integration }: { integration: IntegrationCardDto }) {
           </div>
         ))}
       </dl>
+
+      {configOpen ? (
+        <ConfigModal
+          integration={integration}
+          initialConfig={config}
+          eventSlug={eventSlug}
+          onClose={() => setConfigOpen(false)}
+          onSaved={(next) => onConfigChange(integration.id, next)}
+        />
+      ) : null}
     </article>
   );
 }
@@ -210,15 +532,27 @@ function defaultOpenSet(integrations: IntegrationCardDto[]): Set<string> {
 }
 
 export default function IntegrationsInventory({
+  eventSlug,
   integrations,
+  enabledMap = {},
+  configMap = {},
 }: {
+  eventSlug: string;
   integrations: IntegrationCardDto[];
+  enabledMap?: Record<string, boolean>;
+  configMap?: Record<string, Record<string, string>>;
 }) {
   const [query, setQuery] = useState("");
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>("all");
   const [openCategories, setOpenCategories] = useState<Set<string>>(() =>
     defaultOpenSet(integrations),
   );
+  const [localEnabled, setLocalEnabled] = useState<Record<string, boolean>>(
+    () => ({ ...enabledMap }),
+  );
+  const [localConfig, setLocalConfig] = useState<
+    Record<string, Record<string, string>>
+  >(() => ({ ...configMap }));
 
   const normalizedQuery = query.trim().toLowerCase();
 
@@ -262,6 +596,17 @@ export default function IntegrationsInventory({
     if (categoryFilter !== "all") return true;
     if (sections.length === 1) return true;
     return openCategories.has(category);
+  }
+
+  function handleEnabledChange(integrationId: string, enabled: boolean) {
+    setLocalEnabled((prev) => ({ ...prev, [integrationId]: enabled }));
+  }
+
+  function handleConfigChange(
+    integrationId: string,
+    config: Record<string, string>,
+  ) {
+    setLocalConfig((prev) => ({ ...prev, [integrationId]: config }));
   }
 
   return (
@@ -402,6 +747,11 @@ export default function IntegrationsInventory({
                         <IntegrationCard
                           key={integration.id}
                           integration={integration}
+                          eventSlug={eventSlug}
+                          enabled={localEnabled[integration.id] === true}
+                          config={localConfig[integration.id] ?? {}}
+                          onEnabledChange={handleEnabledChange}
+                          onConfigChange={handleConfigChange}
                         />
                       ))}
                     </div>

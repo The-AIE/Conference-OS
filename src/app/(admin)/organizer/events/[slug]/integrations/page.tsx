@@ -10,6 +10,7 @@ import { notFound } from "next/navigation";
 import { requireAdminOrDemoEvent } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { buildIntegrationCatalog } from "@/lib/integrations/catalog";
+import { parseStoredIntegrationConfig } from "@/lib/integrations/config-fields";
 import IntegrationsInventory from "./integrations-inventory";
 
 interface IntegrationsPageProps {
@@ -25,6 +26,7 @@ export default async function IntegrationsPage({
   const event = await prisma.event.findUnique({
     where: { slug },
     select: {
+      id: true,
       name: true,
       slug: true,
       espEnabled: true,
@@ -36,10 +38,24 @@ export default async function IntegrationsPage({
         // serialize the webhook credential on this render path.
         select: { enabled: true },
       },
+      integrations: {
+        select: {
+          integrationId: true,
+          enabled: true,
+          config: true,
+        },
+      },
     },
   });
 
   if (!event) notFound();
+
+  const enabledMap: Record<string, boolean> = {};
+  const configMap: Record<string, Record<string, string>> = {};
+  for (const row of event.integrations) {
+    enabledMap[row.integrationId] = row.enabled;
+    configMap[row.integrationId] = parseStoredIntegrationConfig(row.config);
+  }
 
   const integrations = buildIntegrationCatalog({
     eventSlug: event.slug,
@@ -61,21 +77,27 @@ export default async function IntegrationsPage({
         </p>
         <h1 className="mt-2 text-3xl font-bold text-white">Integrations</h1>
         <p className="mt-3 max-w-3xl text-gray-400">
-          See which shipped services are configured and open their existing
-          event controls. Connected means required configuration was detected;
-          it does not claim a live provider test succeeded.
+          Enable services per event and open non-secret configuration. Connected
+          means required deployment configuration was detected; it does not claim
+          a live provider test succeeded. API keys and tokens stay in the
+          environment — never on this form.
         </p>
       </header>
 
       <aside className="mt-6 rounded-xl border border-blue-500/30 bg-blue-500/10 p-4 text-sm leading-6 text-blue-100">
-        This read-only inventory is limited to platform administrators.
-        Event-role access remains unavailable until scoped authorization is
-        implemented. Credentials stay in deployment or provider settings; this
-        page displays variable names and redacted state only, never secret
-        values, and never contacts providers while rendering.
+        This inventory is limited to platform administrators. Event-role access
+        remains unavailable until scoped authorization is implemented.
+        Credentials stay in deployment or provider settings; this page displays
+        variable names and redacted state only, never secret values, and never
+        contacts providers while rendering.
       </aside>
 
-      <IntegrationsInventory integrations={integrations}/>
+      <IntegrationsInventory
+        eventSlug={event.slug}
+        integrations={integrations}
+        enabledMap={enabledMap}
+        configMap={configMap}
+      />
     </div>
   );
 }
