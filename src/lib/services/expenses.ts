@@ -137,9 +137,11 @@ export async function getSponsorshipRevenue(eventId: string) {
  * (immutable Stripe-confirmed paidAmountCents), paid ticket orders
  * (invoiced/corporate), and paid group orders not yet linked to an order —
  * mirroring the amount semantics in src/lib/ticketing-data.ts without
- * double-counting order-linked registrations.
+ * double-counting order-linked registrations. Optional asOf cuts collected
+ * revenue off at a date (registration createdAt / order paidAt) for the
+ * revenue dashboard's date filter; plan is always current-state.
  */
-export async function getTicketRevenue(eventId: string) {
+export async function getTicketRevenue(eventId: string, asOf?: Date) {
   const [types, singles, orders, groupOrders] = await Promise.all([
     prisma.ticketType.findMany({
       where: { eventId, isScholarship: false, isComped: false },
@@ -152,15 +154,25 @@ export async function getTicketRevenue(eventId: string) {
         stripePaymentId: { not: null },
         ticketOrderId: null,
         paidAmountCents: { not: null },
+        ...(asOf ? { createdAt: { lte: asOf } } : {}),
       },
       _sum: { paidAmountCents: true },
     }),
     prisma.ticketOrder.aggregate({
-      where: { eventId, paymentStatus: "PAID" },
+      where: {
+        eventId,
+        paymentStatus: "PAID",
+        ...(asOf ? { paidAt: { lte: asOf } } : {}),
+      },
       _sum: { amountCents: true },
     }),
     prisma.groupOrder.aggregate({
-      where: { eventId, paymentStatus: "PAID", ticketOrderId: null },
+      where: {
+        eventId,
+        paymentStatus: "PAID",
+        ticketOrderId: null,
+        ...(asOf ? { paidAt: { lte: asOf } } : {}),
+      },
       _sum: { amountCents: true },
     }),
   ]);

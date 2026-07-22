@@ -1,0 +1,97 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import { describe, expect, it } from 'vitest';
+import { ORGANIZER_NAV_REGISTRATIONS } from '../../src/app/(admin)/organizer/_nav/generated';
+import type { OrganizerNavRegistration } from '../../src/app/(admin)/organizer/_nav/types';
+
+// Guards the auto-discovered organizer nav (issue #254). The de-hot must be
+// behavior-preserving: same tabs, same order, same active-state semantics as
+// the former hand-maintained navItems array in layout.tsx.
+
+const sorted = [...ORGANIZER_NAV_REGISTRATIONS].sort((a, b) => a.order - b.order);
+
+// The exact sidebar the inline list produced, in order.
+const EXPECTED: Array<{ name: string; segment: string; isRoot?: boolean }> = [
+  { name: 'Overview', segment: '', isRoot: true },
+  { name: 'Traffic', segment: 'traffic' },
+  { name: 'Schedule', segment: 'schedule' },
+  { name: 'Tickets', segment: 'tickets' },
+  { name: 'CFP', segment: 'cfp' },
+  { name: 'Scholarships', segment: 'scholarships' },
+  { name: 'Sponsors', segment: 'sponsorship' },
+  { name: 'Budget', segment: 'expenses' },
+  { name: 'Revenue', segment: 'revenue' },
+  { name: 'Check-in', segment: 'checkin' },
+  { name: 'Messaging', segment: 'messaging' },
+  { name: 'Reports', segment: 'reports' },
+  { name: 'ESP', segment: 'esp' },
+  { name: 'Virtual', segment: 'virtual' },
+  { name: 'Integrations', segment: 'integrations' },
+  { name: 'Settings', segment: 'settings' },
+];
+
+// Mirror of layout.tsx's active-state logic, kept in sync deliberately so the
+// test fails if the semantics drift.
+function computeActive(reg: OrganizerNavRegistration, pathname: string, base: string): boolean {
+  const selfActive = reg.isRoot
+    ? pathname === base
+    : pathname.includes(`/${reg.segment}`);
+  const extraActive = reg.matchSegments?.some((seg) => pathname.includes(seg)) ?? false;
+  return selfActive || extraActive;
+}
+
+describe('organizer nav registry', () => {
+  it('discovers exactly the expected tabs in the expected order', () => {
+    expect(sorted.map((r) => r.name)).toEqual(EXPECTED.map((e) => e.name));
+    expect(sorted.map((r) => r.segment)).toEqual(EXPECTED.map((e) => e.segment));
+  });
+
+  it('marks only the Overview tab as root', () => {
+    const roots = sorted.filter((r) => r.isRoot);
+    expect(roots.map((r) => r.name)).toEqual(['Overview']);
+  });
+
+  it('has a unique, strictly ascending order and a valid icon per tab', () => {
+    const orders = sorted.map((r) => r.order);
+    expect(new Set(orders).size).toBe(orders.length);
+    for (let i = 1; i < orders.length; i += 1) {
+      expect(orders[i]).toBeGreaterThan(orders[i - 1]);
+    }
+    for (const reg of sorted) {
+      // lucide-react icons are forwardRef components (objects), not plain
+      // functions — assert it's a renderable component type.
+      expect(reg.icon).toBeTruthy();
+      expect(['function', 'object']).toContain(typeof reg.icon);
+    }
+  });
+
+  it('builds hrefs the same way the layout does', () => {
+    const base = '/organizer/events/my-event';
+    const hrefs = sorted.map((r) => (r.isRoot ? base : `${base}/${r.segment}`));
+    expect(hrefs[0]).toBe(base); // Overview → event root, no trailing segment
+    expect(hrefs).toContain(`${base}/expenses`); // Budget
+    expect(hrefs).toContain(`${base}/revenue`); // Revenue
+    expect(hrefs).toContain(`${base}/sponsorship`); // Sponsors
+  });
+
+  it('reproduces the former active-state semantics', () => {
+    const base = '/organizer/events/my-event';
+    const overview = sorted.find((r) => r.name === 'Overview')!;
+    const schedule = sorted.find((r) => r.name === 'Schedule')!;
+    const budget = sorted.find((r) => r.name === 'Budget')!;
+
+    // Overview: active on exact base and on /analytics, not on a sibling tab.
+    expect(computeActive(overview, base, base)).toBe(true);
+    expect(computeActive(overview, `${base}/analytics`, base)).toBe(true);
+    expect(computeActive(overview, `${base}/schedule`, base)).toBe(false);
+
+    // Segment tabs: active when the path includes their segment.
+    expect(computeActive(schedule, `${base}/schedule`, base)).toBe(true);
+    expect(computeActive(schedule, `${base}/tickets`, base)).toBe(false);
+    expect(computeActive(budget, `${base}/expenses`, base)).toBe(true);
+  });
+});

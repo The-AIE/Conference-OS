@@ -169,6 +169,7 @@ model Event {
   slackDeliveries     SlackDelivery[]
   inventoryCommitments SponsorInventoryCommitment[]
   expenseCategories   ExpenseCategory[]
+  revenueTargets      RevenueTarget[]
 }
 
 enum EventStatus {
@@ -1513,4 +1514,24 @@ model ExpenseItem {
   updatedAt     DateTime        @updatedAt
 
   @@index([categoryId])
+}
+
+// ─── REVENUE TARGETS (issue #243) ─────────────────────────
+
+/// Organizer revenue goal per stream for the revenue-vs-plan-vs-target
+/// dashboard. streamKey is "sponsorship", "tickets", or
+/// "ticket-type:<TicketType.id>"; plan and actual are derived live from the
+/// sponsorship tracker, ticketing, and expense tracker — only the goal
+/// persists here.
+model RevenueTarget {
+  id          String   @id @default(cuid())
+  eventId     String
+  event       Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  streamKey   String
+  targetCents Int      @default(0)
+  updatedAt   DateTime @updatedAt
+  updatedBy   String? // clerk user id
+
+  @@unique([eventId, streamKey])
+  @@index([eventId])
 }

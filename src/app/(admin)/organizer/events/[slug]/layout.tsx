@@ -9,26 +9,10 @@ import Link from 'next/link';
 import { useParams, usePathname } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import type { ComponentType, KeyboardEvent, ReactNode } from 'react';
-import {
-  Settings,
-  Calendar,
-  Radio,
-  LayoutDashboard,
-  Ticket,
-  FileText,
-  GraduationCap,
-  QrCode,
-  Globe,
-  Mail,
-  ClipboardList,
-  Award,
-  Wallet,
-  MessageSquare,
-  Plug,
-  ChevronLeft,
-  ChevronRight,
-  Menu,
-} from 'lucide-react';
+import { ChevronLeft, ChevronRight, Menu } from 'lucide-react';
+// Tabs are auto-discovered from src/app/(admin)/organizer/_nav/*.nav.ts (issue
+// #254). Adding an organizer tab is a one-file drop there — never an edit here.
+import { ORGANIZER_NAV_REGISTRATIONS } from '@/app/(admin)/organizer/_nav/generated';
 
 export interface NavItem {
   name: string;
@@ -144,100 +128,27 @@ export default function EventLayout({ children }: EventLayoutProps) {
     }
   };
 
-  const isActive = (path: string) => pathname.includes(path);
+  const eventBase = `/organizer/events/${slug}`;
 
-  const navItems: NavItem[] = [
-    {
-      name: 'Overview',
-      href: `/organizer/events/${slug}`,
-      icon: LayoutDashboard,
-      isActive: pathname === `/organizer/events/${slug}` || isActive('/analytics'),
-    },
-    {
-      name: 'Traffic',
-      href: `/organizer/events/${slug}/traffic`,
-      icon: Globe,
-      isActive: isActive('/traffic'),
-    },
-    {
-      name: 'Schedule',
-      href: `/organizer/events/${slug}/schedule`,
-      icon: Calendar,
-      isActive: isActive('/schedule'),
-    },
-    {
-      name: 'Tickets',
-      href: `/organizer/events/${slug}/tickets`,
-      icon: Ticket,
-      isActive: isActive('/tickets'),
-    },
-    {
-      name: 'CFP',
-      href: `/organizer/events/${slug}/cfp`,
-      icon: FileText,
-      isActive: isActive('/cfp'),
-    },
-    {
-      name: 'Scholarships',
-      href: `/organizer/events/${slug}/scholarships`,
-      icon: GraduationCap,
-      isActive: isActive('/scholarships'),
-    },
-    {
-      name: 'Sponsors',
-      href: `/organizer/events/${slug}/sponsorship`,
-      icon: Award,
-      isActive: isActive('/sponsorship'),
-    },
-    {
-      name: 'Budget',
-      href: `/organizer/events/${slug}/expenses`,
-      icon: Wallet,
-      isActive: isActive('/expenses'),
-    },
-    {
-      name: 'Check-in',
-      href: `/organizer/events/${slug}/checkin`,
-      icon: QrCode,
-      isActive: isActive('/checkin'),
-    },
-    {
-      name: 'Messaging',
-      href: `/organizer/events/${slug}/messaging`,
-      icon: MessageSquare,
-      isActive: isActive('/messaging'),
-    },
-    {
-      name: 'Reports',
-      href: `/organizer/events/${slug}/reports`,
-      icon: ClipboardList,
-      isActive: isActive('/reports'),
-    },
-    {
-      name: 'ESP',
-      href: `/organizer/events/${slug}/esp`,
-      icon: Mail,
-      isActive: isActive('/esp'),
-    },
-    {
-      name: 'Virtual',
-      href: `/organizer/events/${slug}/virtual`,
-      icon: Radio,
-      isActive: isActive('/virtual'),
-    },
-    {
-      name: 'Integrations',
-      href: `/organizer/events/${slug}/integrations`,
-      icon: Plug,
-      isActive: isActive('/integrations'),
-    },
-    {
-      name: 'Settings',
-      href: `/organizer/events/${slug}/settings`,
-      icon: Settings,
-      isActive: isActive('/settings'),
-    },
-  ];
+  // Build the sidebar from the auto-discovered registry, sorted by each tab's
+  // `order`. Active-state semantics are unchanged from the former inline list:
+  // a tab lights up when the path includes `/<segment>` (or, for the root
+  // Overview tab, on an exact base match) plus any declared matchSegments.
+  const navItems: NavItem[] = [...ORGANIZER_NAV_REGISTRATIONS]
+    .sort((a, b) => a.order - b.order)
+    .map((reg) => {
+      const selfActive = reg.isRoot
+        ? pathname === eventBase
+        : pathname.includes(`/${reg.segment}`);
+      const extraActive =
+        reg.matchSegments?.some((seg) => pathname.includes(seg)) ?? false;
+      return {
+        name: reg.name,
+        href: reg.isRoot ? eventBase : `${eventBase}/${reg.segment}`,
+        icon: reg.icon,
+        isActive: selfActive || extraActive,
+      };
+    });
 
   return (
     <div className="flex min-h-full">
