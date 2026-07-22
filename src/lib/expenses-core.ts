@@ -10,11 +10,27 @@
  * the reports registry, and unit tests. All money is integer cents.
  */
 
+export interface ExpenseVendorSummary {
+  id: string;
+  name: string;
+  contactName?: string | null;
+  contactEmail?: string | null;
+  contactPhone?: string | null;
+  website?: string | null;
+  quoteAmountCents?: number | null;
+  quoteReference?: string | null;
+  quoteUrl?: string | null;
+}
+
 export interface ExpenseLine {
   id: string;
   categoryId: string;
   description: string;
+  /** Legacy free-text vendor name; kept for back-compat. */
   vendor: string | null;
+  /** Optional structured Vendor link (#362). */
+  vendorId?: string | null;
+  vendorRecord?: ExpenseVendorSummary | null;
   budgetedCents: number;
   /** null = not yet incurred (distinct from "came in at $0"). */
   actualCents: number | null;

@@ -26,6 +26,7 @@ const EXPECTED: Array<{ name: string; segment: string; isRoot?: boolean }> = [
   { name: 'Volunteers', segment: 'volunteers' },
   { name: 'Sponsors', segment: 'sponsorship' },
   { name: 'Budget', segment: 'expenses' },
+  { name: 'Vendors', segment: 'vendors' },
   { name: 'Revenue', segment: 'revenue' },
   { name: 'Check-in', segment: 'checkin' },
   { name: 'Messaging', segment: 'messaging' },
@@ -76,6 +77,7 @@ describe('organizer nav registry', () => {
     const hrefs = sorted.map((r) => (r.isRoot ? base : `${base}/${r.segment}`));
     expect(hrefs[0]).toBe(base); // Overview → event root, no trailing segment
     expect(hrefs).toContain(`${base}/expenses`); // Budget
+    expect(hrefs).toContain(`${base}/vendors`); // Vendors
     expect(hrefs).toContain(`${base}/revenue`); // Revenue
     expect(hrefs).toContain(`${base}/sponsorship`); // Sponsors
   });

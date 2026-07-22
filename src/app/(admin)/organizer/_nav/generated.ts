@@ -25,6 +25,7 @@ import settings from './settings.nav';
 import sponsors from './sponsors.nav';
 import tickets from './tickets.nav';
 import traffic from './traffic.nav';
+import vendors from './vendors.nav';
 import virtual from './virtual.nav';
 import volunteers from './volunteers.nav';
 
@@ -47,6 +48,7 @@ export const ORGANIZER_NAV_REGISTRATIONS: OrganizerNavRegistration[] = [
   sponsors,
   tickets,
   traffic,
+  vendors,
   virtual,
   volunteers,
 ];

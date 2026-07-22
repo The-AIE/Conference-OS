@@ -28,15 +28,31 @@ export default async function ExpensesPage({ params }: ExpensesPageProps) {
     notFound();
   }
 
-  const [board, pnl] = await Promise.all([
+  const [board, pnl, vendors] = await Promise.all([
     getExpenseBoard(event.id),
     getEventPnl(event.id),
+    prisma.vendor.findMany({
+      where: { eventId: event.id },
+      orderBy: [{ name: 'asc' }],
+      select: {
+        id: true,
+        name: true,
+        contactName: true,
+        contactEmail: true,
+        contactPhone: true,
+        website: true,
+        quoteAmountCents: true,
+        quoteReference: true,
+        quoteUrl: true,
+      },
+    }),
   ]);
 
   return (
     <ExpensesManager
       eventId={event.id}
       slug={event.slug}
+      vendors={vendors}
       categories={board.categories.map((category) => ({
         id: category.id,
         name: category.name,
@@ -47,6 +63,20 @@ export default async function ExpensesPage({ params }: ExpensesPageProps) {
           categoryId: item.categoryId,
           description: item.description,
           vendor: item.vendor,
+          vendorId: item.vendorId ?? null,
+          vendorRecord: item.vendorRecord
+            ? {
+                id: item.vendorRecord.id,
+                name: item.vendorRecord.name,
+                contactName: item.vendorRecord.contactName ?? null,
+                contactEmail: item.vendorRecord.contactEmail ?? null,
+                contactPhone: item.vendorRecord.contactPhone ?? null,
+                website: item.vendorRecord.website ?? null,
+                quoteAmountCents: item.vendorRecord.quoteAmountCents ?? null,
+                quoteReference: item.vendorRecord.quoteReference ?? null,
+                quoteUrl: item.vendorRecord.quoteUrl ?? null,
+              }
+            : null,
           budgetedCents: item.budgetedCents,
           actualCents: item.actualCents,
           paid: item.paid,

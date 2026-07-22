@@ -14,6 +14,8 @@ import {
   Wallet,
   ChevronDown,
   ChevronRight,
+  ExternalLink,
+  Info,
   X,
 } from 'lucide-react';
 import {
@@ -22,6 +24,7 @@ import {
   formatUsd,
   type PnlStatement,
 } from '@/lib/expenses-core';
+import { resolveExpenseVendorName } from '@/lib/vendors-core';
 import {
   createExpenseCategoryAction,
   updateExpenseCategoryAction,
@@ -32,11 +35,37 @@ import {
   type ExpenseItemFormInput,
 } from './actions';
 
+interface VendorOption {
+  id: string;
+  name: string;
+  contactName: string | null;
+  contactEmail: string | null;
+  contactPhone: string | null;
+  website: string | null;
+  quoteAmountCents: number | null;
+  quoteReference: string | null;
+  quoteUrl: string | null;
+}
+
+interface VendorRecordSummary {
+  id: string;
+  name: string;
+  contactName: string | null;
+  contactEmail: string | null;
+  contactPhone: string | null;
+  website: string | null;
+  quoteAmountCents: number | null;
+  quoteReference: string | null;
+  quoteUrl: string | null;
+}
+
 interface ItemRow {
   id: string;
   categoryId: string;
   description: string;
   vendor: string | null;
+  vendorId: string | null;
+  vendorRecord: VendorRecordSummary | null;
   budgetedCents: number;
   actualCents: number | null;
   paid: boolean;
@@ -58,6 +87,7 @@ interface Props {
   eventId: string;
   slug: string;
   categories: CategoryRow[];
+  vendors: VendorOption[];
   pnl: PnlStatement;
 }
 
@@ -79,7 +109,13 @@ const cellInput =
   'w-full rounded border border-transparent bg-transparent px-2 py-1.5 text-sm text-gray-200 hover:border-gray-700 focus:border-blue-500 focus:bg-gray-900 focus:outline-none';
 const moneyInput = `${cellInput} text-right tabular-nums`;
 
-export default function ExpensesManager({ eventId, slug, categories, pnl }: Props) {
+export default function ExpensesManager({
+  eventId,
+  slug,
+  categories,
+  vendors,
+  pnl,
+}: Props) {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
@@ -200,7 +236,8 @@ export default function ExpensesManager({ eventId, slug, categories, pnl }: Prop
           <thead>
             <tr className="border-b border-gray-700 text-left text-xs text-gray-400">
               <th className="px-4 py-3 font-medium min-w-56">Description</th>
-              <th className="px-4 py-3 font-medium min-w-36">Vendor</th>
+              <th className="px-4 py-3 font-medium min-w-44">Vendor</th>
+              <th className="px-4 py-3 font-medium text-right w-28">Quoted</th>
               <th className="px-4 py-3 font-medium text-right w-28">Budgeted</th>
               <th className="px-4 py-3 font-medium text-right w-28">Actual</th>
               <th className="px-4 py-3 font-medium text-right w-28">Variance</th>
@@ -222,6 +259,7 @@ export default function ExpensesManager({ eventId, slug, categories, pnl }: Prop
                   key={category.id}
                   slug={slug}
                   category={category}
+                  vendors={vendors}
                   subtotal={subtotal}
                   collapsed={isCollapsed}
                   onToggle={() =>
@@ -239,7 +277,7 @@ export default function ExpensesManager({ eventId, slug, categories, pnl }: Prop
           </tbody>
           <tfoot>
             <tr className="border-t-2 border-gray-600 bg-gray-900/60 font-semibold text-white">
-              <td className="px-4 py-3" colSpan={2}>
+              <td className="px-4 py-3" colSpan={3}>
                 Total
               </td>
               <td className="px-4 py-3 text-right tabular-nums">
@@ -273,9 +311,12 @@ export default function ExpensesManager({ eventId, slug, categories, pnl }: Prop
       </div>
 
       <p className="text-xs text-gray-500">
-        Amounts are USD. Variance = actual − budgeted over lines with an actual
-        recorded (red = over budget). Unpaid tracks actuals not yet paid plus
-        budgeted amounts not yet incurred.
+        Amounts are USD. <strong className="font-medium text-gray-400">Quoted</strong>{' '}
+        comes from the linked vendor quote;{' '}
+        <strong className="font-medium text-gray-400">Actual</strong> is what was
+        incurred on this line. Variance = actual − budgeted over lines with an
+        actual recorded (red = over budget). Unpaid tracks actuals not yet paid
+        plus budgeted amounts not yet incurred.
       </p>
     </div>
   );
@@ -286,6 +327,7 @@ export default function ExpensesManager({ eventId, slug, categories, pnl }: Prop
 interface CategorySectionProps {
   slug: string;
   category: CategoryRow;
+  vendors: VendorOption[];
   subtotal?: {
     budgetedCents: number;
     actualCents: number;
@@ -301,6 +343,7 @@ interface CategorySectionProps {
 function CategorySection({
   slug,
   category,
+  vendors,
   subtotal,
   collapsed,
   onToggle,
@@ -320,7 +363,7 @@ function CategorySection({
   return (
     <>
       <tr className="border-b border-gray-700 bg-gray-900/40">
-        <td className="px-2 py-2" colSpan={2}>
+        <td className="px-2 py-2" colSpan={3}>
           <div className="flex items-center gap-1">
             <button
               type="button"
@@ -409,6 +452,7 @@ function CategorySection({
             key={item.id}
             slug={slug}
             item={item}
+            vendors={vendors}
             isPending={isPending}
             run={run}
             saveItemField={saveItemField}
@@ -423,13 +467,22 @@ function CategorySection({
 interface ItemRowViewProps {
   slug: string;
   item: ItemRow;
+  vendors: VendorOption[];
   isPending: boolean;
   run: (fn: () => Promise<{ success: boolean; error?: string }>) => void;
   saveItemField: (itemId: string, input: Partial<ExpenseItemFormInput>) => void;
 }
 
-function ItemRowView({ slug, item, isPending, run, saveItemField }: ItemRowViewProps) {
+function ItemRowView({
+  slug,
+  item,
+  vendors,
+  isPending,
+  run,
+  saveItemField,
+}: ItemRowViewProps) {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [showVendorDetails, setShowVendorDetails] = useState(false);
 
   const draft = (field: string, fallback: string) => drafts[field] ?? fallback;
   const setDraft = (field: string, value: string) =>
@@ -475,6 +528,12 @@ function ItemRowView({ slug, item, isPending, run, saveItemField }: ItemRowViewP
     if (e.key === 'Enter') e.currentTarget.blur();
   };
 
+  const displayName = resolveExpenseVendorName(item);
+  const linkedVendor =
+    item.vendorRecord ??
+    (item.vendorId ? vendors.find((v) => v.id === item.vendorId) ?? null : null);
+  const quotedCents = linkedVendor?.quoteAmountCents ?? null;
+
   return (
     <tr className="border-b border-gray-800 last:border-0 hover:bg-gray-800/40">
       <td className="px-4 py-1">
@@ -488,15 +547,147 @@ function ItemRowView({ slug, item, isPending, run, saveItemField }: ItemRowViewP
         />
       </td>
       <td className="px-4 py-1">
-        <input
-          value={draft('vendor', item.vendor ?? '')}
-          onChange={(e) => setDraft('vendor', e.target.value)}
-          onBlur={() => saveText('vendor', item.vendor ?? '')}
-          onKeyDown={blurOnEnter}
-          placeholder="—"
-          className={cellInput}
-          aria-label={`Vendor for ${item.description}`}
-        />
+        <div className="space-y-1">
+          <div className="flex items-center gap-1">
+            <select
+              value={item.vendorId ?? ''}
+              disabled={isPending}
+              onChange={(e) => {
+                const next = e.target.value || null;
+                const selected = next
+                  ? vendors.find((v) => v.id === next)
+                  : null;
+                // Keep legacy free-text in sync when linking a structured vendor;
+                // do not clear it when unlinking.
+                saveItemField(item.id, {
+                  vendorId: next,
+                  ...(selected ? { vendor: selected.name } : {}),
+                });
+              }}
+              className={`${cellInput} min-w-0 flex-1`}
+              aria-label={`Linked vendor for ${item.description}`}
+            >
+              <option value="">No linked vendor</option>
+              {vendors.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.name}
+                </option>
+              ))}
+            </select>
+            {linkedVendor && (
+              <div className="relative shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setShowVendorDetails((v) => !v)}
+                  className="flex h-8 w-8 items-center justify-center rounded text-gray-400 hover:text-blue-400"
+                  aria-label={`Vendor details for ${linkedVendor.name}`}
+                  aria-expanded={showVendorDetails}
+                >
+                  <Info className="h-3.5 w-3.5" aria-hidden={true} />
+                </button>
+                {showVendorDetails && (
+                  <div
+                    className="absolute right-0 z-20 mt-1 w-64 rounded-lg border border-gray-600 bg-gray-900 p-3 text-xs text-gray-300 shadow-xl"
+                    role="dialog"
+                    aria-label={`${linkedVendor.name} contact and quote`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <p className="font-semibold text-white">{linkedVendor.name}</p>
+                      <button
+                        type="button"
+                        onClick={() => setShowVendorDetails(false)}
+                        className="text-gray-500 hover:text-gray-300"
+                        aria-label="Close vendor details"
+                      >
+                        <X className="h-3.5 w-3.5" aria-hidden={true} />
+                      </button>
+                    </div>
+                    <dl className="mt-2 space-y-1">
+                      {linkedVendor.contactName && (
+                        <div>
+                          <dt className="text-gray-500">Contact</dt>
+                          <dd>{linkedVendor.contactName}</dd>
+                        </div>
+                      )}
+                      {linkedVendor.contactEmail && (
+                        <div>
+                          <dt className="text-gray-500">Email</dt>
+                          <dd>
+                            <a
+                              href={`mailto:${linkedVendor.contactEmail}`}
+                              className="text-blue-400 hover:text-blue-300"
+                            >
+                              {linkedVendor.contactEmail}
+                            </a>
+                          </dd>
+                        </div>
+                      )}
+                      {linkedVendor.contactPhone && (
+                        <div>
+                          <dt className="text-gray-500">Phone</dt>
+                          <dd>{linkedVendor.contactPhone}</dd>
+                        </div>
+                      )}
+                      {linkedVendor.quoteAmountCents != null && (
+                        <div>
+                          <dt className="text-gray-500">Quoted</dt>
+                          <dd className="tabular-nums">
+                            {formatUsd(linkedVendor.quoteAmountCents)}
+                          </dd>
+                        </div>
+                      )}
+                      {linkedVendor.quoteReference && (
+                        <div>
+                          <dt className="text-gray-500">Quote ref</dt>
+                          <dd>{linkedVendor.quoteReference}</dd>
+                        </div>
+                      )}
+                    </dl>
+                    <div className="mt-2 flex flex-wrap gap-2 border-t border-gray-700 pt-2">
+                      <a
+                        href={`/organizer/events/${slug}/vendors`}
+                        className="inline-flex items-center gap-1 text-blue-400 hover:text-blue-300"
+                      >
+                        Manage vendors
+                        <ExternalLink className="h-3 w-3" aria-hidden={true} />
+                      </a>
+                      {linkedVendor.quoteUrl && (
+                        <a
+                          href={linkedVendor.quoteUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-blue-400 hover:text-blue-300"
+                        >
+                          Quote doc
+                          <ExternalLink className="h-3 w-3" aria-hidden={true} />
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+          {/* Legacy free-text remains editable and is still written on save. */}
+          <input
+            value={draft('vendor', item.vendor ?? '')}
+            onChange={(e) => setDraft('vendor', e.target.value)}
+            onBlur={() => saveText('vendor', item.vendor ?? '')}
+            onKeyDown={blurOnEnter}
+            placeholder={displayName && item.vendorId ? displayName : 'Free-text vendor'}
+            className={`${cellInput} text-xs text-gray-400`}
+            aria-label={`Legacy free-text vendor for ${item.description}`}
+          />
+        </div>
+      </td>
+      <td className="px-4 py-1 text-right text-sm tabular-nums text-gray-400">
+        {quotedCents != null ? (
+          <span title="Vendor quote (distinct from Actual)">
+            {formatUsd(quotedCents)}
+          </span>
+        ) : (
+          <span className="text-gray-600">—</span>
+        )}
       </td>
       <td className="px-4 py-1">
         <input

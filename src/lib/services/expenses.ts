@@ -37,6 +37,8 @@ export const expenseCategoryInputSchema = z.object({
 export const expenseItemInputSchema = z.object({
   description: z.string().trim().min(1).max(200),
   vendor: z.string().max(120).optional().nullable(),
+  /** Optional link to structured Vendor (#362). Null clears the link. */
+  vendorId: z.string().min(1).max(64).nullable().optional(),
   budgetedCents: z.number().int().min(0).max(1_000_000_000).default(0),
   actualCents: z.number().int().min(0).max(1_000_000_000).nullable().optional(),
   paid: z.boolean().default(false),
@@ -102,7 +104,24 @@ export async function getExpenseBoard(eventId: string): Promise<{
     where: { eventId },
     orderBy: [{ displayOrder: "asc" }, { createdAt: "asc" }],
     include: {
-      items: { orderBy: [{ displayOrder: "asc" }, { createdAt: "asc" }] },
+      items: {
+        orderBy: [{ displayOrder: "asc" }, { createdAt: "asc" }],
+        include: {
+          vendorRecord: {
+            select: {
+              id: true,
+              name: true,
+              contactName: true,
+              contactEmail: true,
+              contactPhone: true,
+              website: true,
+              quoteAmountCents: true,
+              quoteReference: true,
+              quoteUrl: true,
+            },
+          },
+        },
+      },
     },
   });
   return { categories, summary: computeExpenseSummary(categories) };
