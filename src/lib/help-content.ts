@@ -5,8 +5,23 @@
  */
 import 'server-only';
 
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
+
+/**
+ * Canonical user-guide corpus for the in-app ConferenceOS manual (`/help`).
+ *
+ * Website sync (issue #275 / F-25): **out of scope as a pipeline in this
+ * change.** When a future website publish step is built, use this export path:
+ *
+ * - **Source of truth:** `docs/user/*.md` files registered in `HELP_GUIDES`
+ * - **Machine-readable index:** `GET /api/docs` (JSON guide list; `?guide=`
+ *   for full markdown; `?feature=` for a contextual section)
+ * - **Human manual:** `/help` (index + TOC) and `/help/[slug]` (rendered guide)
+ *
+ * Sync direction when implemented: **repo docs → ConferenceOS website**
+ * (not the reverse). Do not invent a second copy of these guides on the site.
+ */
 
 export interface HelpGuideMetadata {
   slug: string;
@@ -85,10 +100,27 @@ export function getHelpGuideMetadata(slug: string): HelpGuideMetadata | null {
   return HELP_GUIDES.find((guide) => guide.slug === slug) ?? null;
 }
 
+function userDocsDir(): string {
+  return path.join(process.cwd(), 'docs', 'user');
+}
+
 export async function readHelpGuide(slug: string): Promise<HelpGuide | null> {
   const guide = getHelpGuideMetadata(slug);
   if (!guide) return null;
 
-  const content = await readFile(path.join(process.cwd(), 'docs', 'user', guide.file), 'utf8');
+  const content = await readFile(path.join(userDocsDir(), guide.file), 'utf8');
   return { ...guide, content };
+}
+
+/**
+ * Files under `docs/user/*.md` that are not registered in `HELP_GUIDES`.
+ * Used as a coverage guard so new guides stay linked from the central manual.
+ */
+export async function listUnregisteredUserGuideFiles(): Promise<string[]> {
+  const registered = new Set<string>(HELP_GUIDES.map((guide) => guide.file));
+  const entries = await readdir(userDocsDir());
+  return entries
+    .filter((name) => name.endsWith('.md'))
+    .filter((name) => !registered.has(name))
+    .sort();
 }

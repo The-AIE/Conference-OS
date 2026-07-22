@@ -113,7 +113,7 @@ describe('FieldHelp component', () => {
     expect(document.activeElement).toBe(trigger);
   });
 
-  it('Learn more dispatches the contextual-help open event with learnMoreKey', async () => {
+  it('Learn more deep-links to the manual and dispatches the contextual-help open event', async () => {
     const received: OpenContextualHelpDetail[] = [];
     const listener = (event: Event) => {
       received.push((event as CustomEvent<OpenContextualHelpDetail>).detail ?? {});
@@ -136,13 +136,18 @@ describe('FieldHelp component', () => {
       trigger?.click();
     });
 
-    const learnMore = container.querySelector<HTMLButtonElement>(
-      '[role="tooltip"] button'
+    const learnMore = container.querySelector<HTMLAnchorElement>(
+      '[role="tooltip"] a[href]'
     );
     expect(learnMore?.textContent).toBe('Learn more');
+    expect(learnMore?.getAttribute('href')).toBe(
+      '/help/organizer#build-and-publish-the-program'
+    );
 
     await act(async () => {
-      learnMore?.click();
+      learnMore?.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, cancelable: true })
+      );
     });
 
     expect(received).toEqual([{ feature: 'event-program' }]);

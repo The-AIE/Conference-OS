@@ -11,10 +11,14 @@ import {
   FIELD_HELP_HINT_MAX_LENGTH,
   fieldHelpDescribedById,
   getFieldHelp,
+  getFieldHelpLearnMoreHref,
   isFieldHelpKey,
   listFieldHelpEntries,
 } from '../../src/lib/field-help';
-import { getContextualHelpByFeature } from '../../src/lib/contextual-help';
+import {
+  getContextualHelpByFeature,
+  getManualHrefForFeature,
+} from '../../src/lib/contextual-help';
 
 const repoRoot = join(__dirname, '../..');
 
@@ -35,8 +39,24 @@ describe('field help registry', () => {
       if (entry.learnMoreKey !== undefined) {
         expect(entry.learnMoreKey.length).toBeGreaterThan(0);
         expect(getContextualHelpByFeature(entry.learnMoreKey)).not.toBeNull();
+        const manualHref = getManualHrefForFeature(entry.learnMoreKey);
+        expect(manualHref).toMatch(/^\/help\/[a-z0-9-]+#[a-z0-9-]+$/);
+        expect(getFieldHelpLearnMoreHref(key)).toBe(manualHref);
       }
     }
+  });
+
+  it('resolves known learnMore keys to manual deep-links', () => {
+    expect(getFieldHelpLearnMoreHref('event-settings.name')).toBe(
+      '/help/organizer#before-publishing'
+    );
+    expect(getFieldHelpLearnMoreHref('event-settings.cfpOpen')).toBe(
+      '/help/organizer#build-and-publish-the-program'
+    );
+    expect(getFieldHelpLearnMoreHref('register.email')).toBe(
+      '/help/attendee#register'
+    );
+    expect(getFieldHelpLearnMoreHref('event-settings.unknown-field')).toBeNull();
   });
 
   it('looks up known keys and rejects unknown ones', () => {

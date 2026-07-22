@@ -7,8 +7,10 @@ import { describe, expect, it } from 'vitest';
 import { readFile } from 'node:fs/promises';
 import {
   extractHelpSection,
+  extractHelpTableOfContents,
   getContextualHelp,
   getContextualHelpByFeature,
+  getManualHrefForFeature,
   helpHeadingId,
 } from '../../src/lib/contextual-help';
 
@@ -163,6 +165,25 @@ describe('contextual help sections', () => {
       'scope-give-the-agent-the-least-it-needs'
     );
     expect(helpHeadingId('Using **AI** and `APIs`')).toBe('using-ai-and-apis');
+  });
+
+  it('builds a table of contents matching heading anchors', () => {
+    expect(extractHelpTableOfContents(markdown)).toEqual([
+      { level: 1, title: 'Guide', id: 'guide' },
+      { level: 2, title: 'Start an event', id: 'start-an-event' },
+      { level: 3, title: 'Detail', id: 'detail' },
+      { level: 2, title: 'Before publishing', id: 'before-publishing' },
+    ]);
+  });
+
+  it('resolves feature ids to central manual deep-links', () => {
+    expect(getManualHrefForFeature('event-settings')).toBe(
+      '/help/organizer#before-publishing'
+    );
+    expect(getManualHrefForFeature('public-registration')).toBe(
+      '/help/attendee#register'
+    );
+    expect(getManualHrefForFeature('not-a-feature')).toBeNull();
   });
 
   it('extracts one exact section including nested headings', () => {

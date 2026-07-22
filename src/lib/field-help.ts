@@ -11,10 +11,13 @@
  * Adding help for a field = adding one entry here; components only render
  * `<FieldHelp fieldKey="..." />` and wire `aria-describedby`.
  *
- * `learnMoreKey` is a feature id from `getContextualHelpByFeature` so "Learn
- * more" reuses the existing contextual-help panel (#219) instead of a second
- * docs surface.
+ * `learnMoreKey` is a feature id from `getContextualHelpByFeature`. "Learn
+ * more" deep-links into the central manual at
+ * `/help/{guide}#{section}` (via `getFieldHelpLearnMoreHref`) and also opens
+ * the existing contextual-help panel (#219) for in-context reading.
  */
+
+import { getManualHrefForFeature } from '@/lib/contextual-help';
 
 export const FIELD_HELP_HINT_MAX_LENGTH = 150;
 
@@ -22,8 +25,8 @@ export interface FieldHelpEntry {
   /** Short progressive-disclosure hint (plain active language, ≤ ~150 chars). */
   hint: string;
   /**
-   * Optional deep-link into the route/feature help panel
-   * (`getContextualHelpByFeature` feature id).
+   * Optional feature id from the contextual-help route registry. Resolves to a
+   * manual deep-link (`/help/{guide}#{section}`) and the in-app help panel.
    */
   learnMoreKey?: string;
 }
@@ -206,6 +209,16 @@ export function isFieldHelpKey(key: string): key is FieldHelpKey {
 export function getFieldHelp(key: string): FieldHelpEntry | null {
   if (!isFieldHelpKey(key)) return null;
   return FIELD_HELP[key];
+}
+
+/**
+ * Manual deep-link for a field's "Learn more" target, or null when the field
+ * has no `learnMoreKey` or the feature is not in the contextual-help registry.
+ */
+export function getFieldHelpLearnMoreHref(fieldKey: string): string | null {
+  const entry = getFieldHelp(fieldKey);
+  if (!entry?.learnMoreKey) return null;
+  return getManualHrefForFeature(entry.learnMoreKey);
 }
 
 /** Stable DOM id for `aria-describedby` on the associated control. */

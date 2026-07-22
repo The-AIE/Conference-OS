@@ -252,6 +252,41 @@ export function helpHeadingId(heading: string): string {
     .replace(/^-|-$/g, '');
 }
 
+/** Deep-link into the central in-app manual for a contextual feature id. */
+export function getManualHrefForFeature(feature: string): string | null {
+  const entry = getContextualHelpByFeature(feature);
+  if (!entry) return null;
+  return `/help/${entry.guide}#${entry.section}`;
+}
+
+export interface HelpTocEntry {
+  level: 1 | 2 | 3;
+  /** Plain heading text (inline markdown markers stripped). */
+  title: string;
+  id: string;
+}
+
+/**
+ * Build a table of contents from user-guide markdown headings (`#`–`###`).
+ * Ids match `HelpDocument` anchors via `helpHeadingId`.
+ */
+export function extractHelpTableOfContents(markdown: string): HelpTocEntry[] {
+  const entries: HelpTocEntry[] = [];
+  for (const rawLine of markdown.trim().split('\n')) {
+    const heading = /^(#{1,3})\s+(.+)$/.exec(rawLine.trim());
+    if (!heading) continue;
+    const level = heading[1].length as 1 | 2 | 3;
+    const title = heading[2].replace(/[`*_]/g, '').trim();
+    if (!title) continue;
+    entries.push({
+      level,
+      title,
+      id: helpHeadingId(heading[2]),
+    });
+  }
+  return entries;
+}
+
 export function extractHelpSection(markdown: string, section: string): string | null {
   const lines = markdown.trim().split('\n');
   let start = -1;

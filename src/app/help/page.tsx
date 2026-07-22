@@ -5,14 +5,25 @@
  */
 import Link from 'next/link';
 import { BookOpen, ArrowRight } from 'lucide-react';
-import { HELP_GUIDES } from '@/lib/help-content';
+import { HelpTableOfContents } from '@/components/help-toc';
+import { extractHelpTableOfContents } from '@/lib/contextual-help';
+import { HELP_GUIDES, readHelpGuide } from '@/lib/help-content';
 
 export const metadata = {
-  title: 'Help — ConferenceOS',
-  description: 'Version-matched guides for ConferenceOS users and operators.',
+  title: 'Manual — ConferenceOS',
+  description:
+    'Version-matched ConferenceOS manual: organizer, attendee, speaker, sponsor, and operator guides.',
 };
 
-export default function HelpPage() {
+export default async function HelpPage() {
+  const guides = await Promise.all(
+    HELP_GUIDES.map(async (meta) => {
+      const guide = await readHelpGuide(meta.slug);
+      const toc = guide ? extractHelpTableOfContents(guide.content) : [];
+      return { ...meta, toc };
+    })
+  );
+
   return (
     <main className="mx-auto max-w-5xl px-4 py-12 sm:px-6 lg:px-8">
       <div className="mb-10 flex items-start gap-4">
@@ -20,27 +31,67 @@ export default function HelpPage() {
           <BookOpen className="size-5 text-primary-foreground" aria-hidden="true" />
         </div>
         <div>
-          <h1 className="font-heading text-3xl font-bold tracking-tight text-foreground">ConferenceOS help</h1>
+          <h1 className="font-heading text-3xl font-bold tracking-tight text-foreground">
+            ConferenceOS manual
+          </h1>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">
-            These guides ship with this version of ConferenceOS. Choose the guide that matches what you are doing.
+            These guides ship with this version of ConferenceOS. Pick a guide, jump to a section from
+            the table of contents, or open the full page for the complete manual chapter.
           </p>
         </div>
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-2">
-        {HELP_GUIDES.map((guide) => (
-          <Link
+      <nav aria-label="Manual chapters" className="mb-10">
+        <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+          Chapters
+        </p>
+        <ol className="mt-3 flex flex-wrap gap-2">
+          {guides.map((guide) => (
+            <li key={guide.slug}>
+              <a
+                href={`#guide-${guide.slug}`}
+                className="inline-flex min-h-9 items-center rounded-full border bg-card px-3 text-sm text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              >
+                {guide.title}
+              </a>
+            </li>
+          ))}
+        </ol>
+      </nav>
+
+      <div className="grid gap-6">
+        {guides.map((guide) => (
+          <section
             key={guide.slug}
-            href={`/help/${guide.slug}`}
-            className="group flex min-h-36 flex-col rounded-xl border bg-card p-5 shadow-sm transition hover:border-primary/40 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            id={`guide-${guide.slug}`}
+            className="scroll-mt-6 rounded-xl border bg-card p-5 shadow-sm"
           >
-            <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{guide.audience}</p>
-            <h2 className="mt-2 text-lg font-semibold text-foreground">{guide.title}</h2>
-            <p className="mt-2 flex-1 text-sm leading-6 text-muted-foreground">{guide.summary}</p>
-            <span className="mt-4 flex items-center gap-1 text-sm font-medium text-primary">
-              Read guide <ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
-            </span>
-          </Link>
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                  {guide.audience}
+                </p>
+                <h2 className="mt-1 font-heading text-xl font-semibold text-foreground">
+                  {guide.title}
+                </h2>
+                <p className="mt-2 text-sm leading-6 text-muted-foreground">{guide.summary}</p>
+              </div>
+              <Link
+                href={`/help/${guide.slug}`}
+                className="inline-flex min-h-11 shrink-0 items-center gap-1 text-sm font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              >
+                Open full guide
+                <ArrowRight className="size-4" aria-hidden="true" />
+              </Link>
+            </div>
+            <HelpTableOfContents
+              entries={guide.toc}
+              baseHref={`/help/${guide.slug}`}
+              levels={[2, 3]}
+              label="In this guide"
+              className="mt-4 border-dashed bg-transparent"
+            />
+          </section>
         ))}
       </div>
     </main>

@@ -18,6 +18,7 @@ import {
 import {
   fieldHelpDescribedById,
   getFieldHelp,
+  getFieldHelpLearnMoreHref,
 } from '@/lib/field-help';
 import { requestOpenContextualHelp } from '@/lib/contextual-help';
 
@@ -34,7 +35,8 @@ export interface FieldHelpProps {
  * focus, hover, or click (not hover-only). A stable description element is
  * always in the DOM so callers can wire
  * `aria-describedby={fieldHelpDescribedById(fieldKey)}` on the control.
- * Esc dismisses; "Learn more" opens the existing contextual help panel when
+ * Esc dismisses; "Learn more" deep-links into the central manual
+ * (`/help/{guide}#{section}`) and opens the contextual help panel when
  * `learnMoreKey` is set.
  */
 export function FieldHelp({ fieldKey, label, className }: FieldHelpProps) {
@@ -124,8 +126,13 @@ export function FieldHelp({ fieldKey, label, className }: FieldHelpProps) {
     }
   };
 
-  const handleLearnMore = () => {
+  const learnMoreHref = getFieldHelpLearnMoreHref(fieldKey);
+
+  const handleLearnMore = (event: ReactMouseEvent<HTMLAnchorElement>) => {
     if (!entry.learnMoreKey) return;
+    // Keep the form context: open the panel in-place. The real href remains a
+    // manual deep-link for open-in-new-tab, middle-click, and no-JS.
+    event.preventDefault();
     requestOpenContextualHelp(entry.learnMoreKey);
     close();
   };
@@ -176,15 +183,15 @@ export function FieldHelp({ fieldKey, label, className }: FieldHelpProps) {
           className="absolute left-0 top-full z-40 mt-1 w-64 rounded-md border border-gray-600 bg-gray-900 p-3 text-left text-xs leading-relaxed text-gray-200 shadow-lg"
         >
           <span>{entry.hint}</span>
-          {entry.learnMoreKey ? (
+          {learnMoreHref ? (
             <span className="mt-2 block">
-              <button
-                type="button"
+              <a
+                href={learnMoreHref}
                 className="text-xs font-semibold text-blue-400 underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
                 onClick={handleLearnMore}
               >
                 Learn more
-              </button>
+              </a>
             </span>
           ) : null}
         </span>

@@ -11,7 +11,12 @@ import { GET } from '../../src/app/api/docs/route';
 import HelpPage from '../../src/app/help/page';
 import HelpGuidePage from '../../src/app/help/[guide]/page';
 import { HelpDocument } from '../../src/components/help-document';
-import { HELP_GUIDES, readHelpGuide } from '../../src/lib/help-content';
+import {
+  HELP_GUIDES,
+  listUnregisteredUserGuideFiles,
+  readHelpGuide,
+} from '../../src/lib/help-content';
+import { extractHelpTableOfContents } from '../../src/lib/contextual-help';
 
 describe('version-matched help corpus', () => {
   it('has a unique, readable Markdown source for every required audience', async () => {
@@ -35,19 +40,32 @@ describe('version-matched help corpus', () => {
     }
   });
 
-  it('renders an index whose links resolve to every registered guide', async () => {
-    const result = HelpPage();
+  it('registers every docs/user/*.md file in the central manual index', async () => {
+    expect(await listUnregisteredUserGuideFiles()).toEqual([]);
+  });
+
+  it('renders an index whose links resolve to every registered guide with a TOC', async () => {
+    const result = await HelpPage();
     expect(result.type).toBe('main');
 
     const indexHtml = renderToStaticMarkup(result);
+    expect(indexHtml).toContain('ConferenceOS manual');
+    expect(indexHtml).toContain('Manual chapters');
     for (const guide of HELP_GUIDES) {
       expect(indexHtml).toContain(`href="/help/${guide.slug}"`);
+      expect(indexHtml).toContain(`id="guide-${guide.slug}"`);
       const source = await readHelpGuide(guide.slug);
+      const toc = extractHelpTableOfContents(source?.content ?? '');
+      const section = toc.find((entry) => entry.level === 2);
+      if (section) {
+        expect(indexHtml).toContain(`href="/help/${guide.slug}#${section.id}"`);
+      }
       const documentTitle = /^#\s+(.+)$/m.exec(source?.content ?? '')?.[1];
       const guideHtml = renderToStaticMarkup(
         await HelpGuidePage({ params: Promise.resolve({ guide: guide.slug }) })
       );
       expect(guideHtml).toContain('<article');
+      expect(guideHtml).toContain('On this page');
       expect(documentTitle).toBeTruthy();
       expect(guideHtml).toContain(documentTitle);
     }
