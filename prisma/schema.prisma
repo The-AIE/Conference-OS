@@ -170,6 +170,8 @@ model Event {
   inventoryCommitments SponsorInventoryCommitment[]
   expenseCategories   ExpenseCategory[]
   revenueTargets      RevenueTarget[]
+  volunteerNeeds      VolunteerNeed[]
+  volunteerSignups    VolunteerSignup[]
 }
 
 enum EventStatus {
@@ -1536,4 +1538,51 @@ model RevenueTarget {
 
   @@unique([eventId, streamKey])
   @@index([eventId])
+}
+
+// Volunteer sign-up + organizer-defined needs (#29). Additive; no existing
+// columns changed. A need is an event-scoped role/task an organizer opens for
+// volunteers; a signup is a person volunteering for one need.
+model VolunteerNeed {
+  id           String            @id @default(cuid())
+  eventId      String
+  event        Event             @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  title        String
+  description  String?
+  slotsNeeded  Int? // target count; null = open-ended
+  location     String?
+  startTime    DateTime?
+  endTime      DateTime?
+  displayOrder Int               @default(0)
+  isPublished  Boolean           @default(true)
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+  signups      VolunteerSignup[]
+
+  @@index([eventId])
+}
+
+model VolunteerSignup {
+  id          String                @id @default(cuid())
+  needId      String
+  need        VolunteerNeed         @relation(fields: [needId], references: [id], onDelete: Cascade)
+  eventId     String
+  event       Event                 @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  name        String
+  email       String
+  phone       String?
+  clerkUserId String?
+  notes       String?
+  status      VolunteerSignupStatus @default(SIGNED_UP)
+  createdAt   DateTime              @default(now())
+  updatedAt   DateTime              @updatedAt
+
+  @@index([eventId])
+  @@index([needId])
+}
+
+enum VolunteerSignupStatus {
+  SIGNED_UP
+  CONFIRMED
+  CANCELLED
 }
