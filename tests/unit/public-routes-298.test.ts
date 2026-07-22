@@ -23,6 +23,9 @@ describe("public route allowlist (#298)", () => {
     `/events/${slug}/policies/code-of-conduct`,
     // Volunteer sign-up is public (issue #29).
     `/events/${slug}/volunteers`,
+    // Site-wide speaker directory + retired event-scoped redirect target.
+    `/speakers`,
+    `/events/${slug}/speakers/directory`,
     // Guest checkout must not be bounced to sign-in mid-purchase.
     `/api/checkout`,
     `/api/checkout/group`,

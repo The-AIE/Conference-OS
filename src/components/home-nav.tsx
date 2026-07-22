@@ -5,7 +5,7 @@
  */
 
 /*
- * HomeNav: minimal public landing-page nav — Events, News, About, Contact,
+ * HomeNav: minimal public landing-page nav — Events, Speakers, News, About, Contact,
  * plus restrained ConferenceOS product attribution and an auth slot
  * (HomeNavAuth) that shows "Log In" / "Sign Up" links to
  * the Clerk-backed /sign-in and /sign-up flows when signed out, or a
@@ -20,6 +20,7 @@ import { HomeNavMobile } from './home-nav-mobile';
 
 const navLinks = [
   { label: 'Events', href: '/events' },
+  { label: 'Speakers', href: '/speakers' },
   { label: 'News', href: 'https://news.allthingsai.org', external: true },
   { label: 'About', href: '#about' },
   { label: 'Contact', href: 'mailto:info@allthingsai.org', external: true },

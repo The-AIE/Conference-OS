@@ -12,7 +12,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { SocialIcon } from "@/components/social-icon";
 import { slugify } from "@/lib/slug";
-import type { DirectorySpeaker } from "./page";
+import type { DirectorySpeaker } from "@/lib/speaker-directory";
 import { PersonAvatar } from "@/components/person-avatar";
 
 type SortMode = "name" | "appearances";
@@ -21,6 +21,7 @@ export function SpeakerDirectoryClient({
   speakers,
 }: {
   speakers: DirectorySpeaker[];
+  /** @deprecated Unused; kept optional so call sites can drop it gradually. */
   currentEventSlug?: string;
 }) {
   const [query, setQuery] = useState("");
@@ -82,7 +83,7 @@ export function SpeakerDirectoryClient({
         {filtered.length} speaker{filtered.length !== 1 ? "s" : ""} found
       </p>
 
-      {/* Speaker list */}
+      {/* Speaker list — id={slugify(name)} keeps #anchor deep links working */}
       <div className="space-y-4 max-w-4xl mx-auto">
         {filtered.map((speaker) => (
           <div

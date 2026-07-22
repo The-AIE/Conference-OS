@@ -93,7 +93,7 @@ export function SessionDetail({
           <UserRound className="mt-0.5 h-5 w-5 shrink-0 text-gray-400" />
           <div>
             <Link
-              href={`/events/${eventSlug}/speakers/directory#${slugify(session.speakerName)}`}
+              href={`/speakers#${slugify(session.speakerName)}`}
               className="font-semibold text-gray-900 hover:text-nebula-600 hover:underline"
             >
               {session.speakerName}

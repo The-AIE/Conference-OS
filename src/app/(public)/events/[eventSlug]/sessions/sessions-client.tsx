@@ -220,7 +220,7 @@ export default function SessionsGalleryClient({
                       {s.speakerName && (
                         <p className="mb-1 text-sm text-gray-600">
                           <Link
-                            href={`/events/${eventSlug}/speakers/directory#${slugify(s.speakerName)}`}
+                            href={`/speakers#${slugify(s.speakerName)}`}
                             className="font-medium hover:text-nebula-600 hover:underline"
                           >
                             {s.speakerName}

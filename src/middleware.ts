@@ -52,10 +52,13 @@ export const PUBLIC_ROUTE_PATTERNS = [
   "/events/:eventSlug/tickets",
   "/events/:eventSlug/schedule(.*)",
   "/events/:eventSlug/sessions",
+  // Site-wide speaker directory (not event-scoped).
+  "/speakers",
   // Public event content that was previously bounced to sign-in (#298).
   "/events/:eventSlug/tracks(.*)",
   "/events/:eventSlug/recap(.*)",
   "/events/:eventSlug/speakers",
+  // Retired event-scoped directory redirects to /speakers; keep public.
   "/events/:eventSlug/speakers/directory",
   "/events/:eventSlug/speakers/:speakerId/share",
   "/events/:eventSlug/cfp",

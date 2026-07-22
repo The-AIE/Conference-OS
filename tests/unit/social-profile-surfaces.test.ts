@@ -7,8 +7,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { ProfileForm } from "../../src/app/(public)/profile/profile-form";
-import { SpeakerDirectoryClient } from "../../src/app/(public)/events/[eventSlug]/speakers/directory/SpeakerDirectoryClient";
-import type { DirectorySpeaker } from "../../src/app/(public)/events/[eventSlug]/speakers/directory/page";
+import { SpeakerDirectoryClient } from "../../src/components/speaker-directory-client";
+import type { DirectorySpeaker } from "../../src/lib/speaker-directory";
 
 describe("social profile surfaces", () => {
   it("renders the YouTube field in the attendee profile form", () => {

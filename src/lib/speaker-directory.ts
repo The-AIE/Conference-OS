@@ -1,0 +1,166 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import { prisma } from "@/lib/db";
+
+/**
+ * Site-wide speaker directory: one card per speaker across all published
+ * events, deduped by lowercase name. Org/title/photo/socials prefer the
+ * first non-null cfpSubmission (or session photo) encountered while
+ * walking sessions newest-first.
+ */
+
+export interface DirectoryTalk {
+  sessionId: string;
+  title: string;
+  year: number;
+  eventName: string;
+  eventSlug: string;
+  sessionType: string;
+}
+
+export interface DirectorySpeaker {
+  name: string;
+  photo: string | null;
+  organization: string | null;
+  jobTitle: string | null;
+  linkedinUrl: string | null;
+  xHandle: string | null;
+  youtubeUrl: string | null;
+  websiteUrl: string | null;
+  talks: DirectoryTalk[];
+  totalAppearances: number;
+}
+
+/** Minimal session shape required to build the directory (testable). */
+export interface DirectorySessionInput {
+  id: string;
+  title: string;
+  speakerName: string | null;
+  speakerPhoto: string | null;
+  sessionType: string;
+  event: {
+    name: string;
+    slug: string;
+    startDate: Date;
+  };
+  cfpSubmission: {
+    organization: string | null;
+    jobTitle: string | null;
+    photoUrl: string | null;
+    linkedinUrl: string | null;
+    xHandle: string | null;
+    youtubeUrl: string | null;
+    websiteUrl: string | null;
+  } | null;
+}
+
+/**
+ * Group published sessions into directory speakers, deduped by lowercase
+ * name. Sessions should already be ordered newest-first so the first
+ * non-null photo/org/title/social wins as "current" profile data.
+ */
+export function buildDirectorySpeakers(
+  sessions: DirectorySessionInput[]
+): DirectorySpeaker[] {
+  const speakerMap = new Map<string, DirectorySpeaker>();
+
+  for (const session of sessions) {
+    if (!session.speakerName) continue;
+    const key = session.speakerName.toLowerCase();
+
+    if (!speakerMap.has(key)) {
+      speakerMap.set(key, {
+        name: session.speakerName,
+        photo:
+          session.speakerPhoto ?? session.cfpSubmission?.photoUrl ?? null,
+        organization: session.cfpSubmission?.organization ?? null,
+        jobTitle: session.cfpSubmission?.jobTitle ?? null,
+        linkedinUrl: session.cfpSubmission?.linkedinUrl ?? null,
+        xHandle: session.cfpSubmission?.xHandle ?? null,
+        youtubeUrl: session.cfpSubmission?.youtubeUrl ?? null,
+        websiteUrl: session.cfpSubmission?.websiteUrl ?? null,
+        talks: [],
+        totalAppearances: 0,
+      });
+    }
+
+    const speaker = speakerMap.get(key)!;
+    if (
+      !speaker.photo &&
+      (session.speakerPhoto || session.cfpSubmission?.photoUrl)
+    ) {
+      speaker.photo =
+        session.speakerPhoto ?? session.cfpSubmission?.photoUrl ?? null;
+    }
+    if (!speaker.organization && session.cfpSubmission?.organization) {
+      speaker.organization = session.cfpSubmission.organization;
+    }
+    if (!speaker.jobTitle && session.cfpSubmission?.jobTitle) {
+      speaker.jobTitle = session.cfpSubmission.jobTitle;
+    }
+    if (!speaker.linkedinUrl && session.cfpSubmission?.linkedinUrl) {
+      speaker.linkedinUrl = session.cfpSubmission.linkedinUrl;
+    }
+    if (!speaker.xHandle && session.cfpSubmission?.xHandle) {
+      speaker.xHandle = session.cfpSubmission.xHandle;
+    }
+    if (!speaker.youtubeUrl && session.cfpSubmission?.youtubeUrl) {
+      speaker.youtubeUrl = session.cfpSubmission.youtubeUrl;
+    }
+    if (!speaker.websiteUrl && session.cfpSubmission?.websiteUrl) {
+      speaker.websiteUrl = session.cfpSubmission.websiteUrl;
+    }
+
+    speaker.talks.push({
+      sessionId: session.id,
+      title: session.title,
+      year: session.event.startDate.getFullYear(),
+      eventName: session.event.name,
+      eventSlug: session.event.slug,
+      sessionType: session.sessionType,
+    });
+    speaker.totalAppearances++;
+  }
+
+  return Array.from(speakerMap.values()).sort((a, b) =>
+    a.name.localeCompare(b.name)
+  );
+}
+
+/**
+ * Fetch every published speaker session across all events whose schedule
+ * is public (null scheduleStatus treated as published for legacy rows).
+ */
+export async function fetchAllPublishedSpeakerSessions(): Promise<
+  DirectorySessionInput[]
+> {
+  return prisma.session.findMany({
+    where: {
+      isPublished: true,
+      speakerName: { not: null },
+      sessionType: { notIn: ["BREAK", "LUNCH", "NETWORKING"] },
+      event: {
+        OR: [{ scheduleStatus: null }, { scheduleStatus: "PUBLISHED" }],
+      },
+    },
+    include: {
+      event: { select: { name: true, slug: true, startDate: true } },
+      cfpSubmission: {
+        select: {
+          organization: true,
+          jobTitle: true,
+          photoUrl: true,
+          linkedinUrl: true,
+          xHandle: true,
+          youtubeUrl: true,
+          websiteUrl: true,
+        },
+      },
+    },
+    orderBy: { startTime: "desc" },
+  });
+}
