@@ -26,6 +26,7 @@ import sponsors from './sponsors.nav';
 import tickets from './tickets.nav';
 import traffic from './traffic.nav';
 import virtual from './virtual.nav';
+import volunteers from './volunteers.nav';
 
 // Order in the sidebar is decided by each registration's `order` field,
 // applied where this array is consumed — not by position here.
@@ -47,4 +48,5 @@ export const ORGANIZER_NAV_REGISTRATIONS: OrganizerNavRegistration[] = [
   tickets,
   traffic,
   virtual,
+  volunteers,
 ];

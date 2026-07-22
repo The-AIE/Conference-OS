@@ -1,0 +1,126 @@
+'use server';
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import { revalidatePath } from 'next/cache';
+import { getCurrentUser } from '@/lib/auth';
+import { prisma } from '@/lib/db';
+import { assertNotDemoEventBySlug } from '@/lib/demo-mode-guard';
+import {
+  countActiveSignups,
+  isNeedFull,
+  parseVolunteerSignupInput,
+  type VolunteerSignupInput,
+} from '@/lib/volunteers-core';
+
+interface SignupResult {
+  success: boolean;
+  error?: string;
+  id?: string;
+}
+
+/**
+ * Public volunteer sign-up. Binds the need to the event resolved from
+ * `eventSlug` so callers cannot write into another event's needs.
+ */
+export async function submitVolunteerSignup(
+  eventSlug: string,
+  input: VolunteerSignupInput
+): Promise<SignupResult> {
+  try {
+    await assertNotDemoEventBySlug(eventSlug);
+
+    const parsed = parseVolunteerSignupInput(input);
+    if (!parsed.ok) {
+      return { success: false, error: parsed.error };
+    }
+
+    const event = await prisma.event.findUnique({
+      where: { slug: eventSlug },
+      select: { id: true, slug: true, name: true },
+    });
+    if (!event) {
+      return { success: false, error: 'Event not found' };
+    }
+
+    const need = await prisma.volunteerNeed.findFirst({
+      where: {
+        id: parsed.value.needId,
+        eventId: event.id,
+        isPublished: true,
+      },
+      select: {
+        id: true,
+        eventId: true,
+        slotsNeeded: true,
+        title: true,
+        signups: {
+          where: { status: { in: ['SIGNED_UP', 'CONFIRMED'] } },
+          select: { status: true },
+        },
+      },
+    });
+
+    if (!need) {
+      return {
+        success: false,
+        error: 'That volunteer need is not available for sign-up.',
+      };
+    }
+
+    const activeCount = countActiveSignups(need.signups);
+    if (isNeedFull(activeCount, need.slotsNeeded)) {
+      return {
+        success: false,
+        error: `"${need.title}" is already full. Please choose another need.`,
+      };
+    }
+
+    // Soft de-dupe: same email still signed up or confirmed for this need.
+    const existing = await prisma.volunteerSignup.findFirst({
+      where: {
+        needId: need.id,
+        eventId: event.id,
+        email: parsed.value.email,
+        status: { in: ['SIGNED_UP', 'CONFIRMED'] },
+      },
+      select: { id: true },
+    });
+    if (existing) {
+      return {
+        success: false,
+        error: 'You are already signed up for this volunteer need.',
+      };
+    }
+
+    const user = await getCurrentUser();
+
+    const signup = await prisma.volunteerSignup.create({
+      data: {
+        needId: need.id,
+        eventId: event.id,
+        name: parsed.value.name,
+        email: parsed.value.email,
+        phone: parsed.value.phone,
+        notes: parsed.value.notes,
+        clerkUserId: user?.id ?? null,
+        status: 'SIGNED_UP',
+      },
+      select: { id: true },
+    });
+
+    revalidatePath(`/events/${event.slug}/volunteers`);
+    revalidatePath(`/organizer/events/${event.slug}/volunteers`);
+
+    return { success: true, id: signup.id };
+  } catch (error) {
+    console.error('submitVolunteerSignup failed:', error);
+    return {
+      success: false,
+      error: 'Failed to submit sign-up. Please try again.',
+    };
+  }
+}

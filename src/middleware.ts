@@ -60,6 +60,9 @@ export const PUBLIC_ROUTE_PATTERNS = [
   "/events/:eventSlug/speakers/:speakerId/share",
   "/events/:eventSlug/cfp",
   "/events/:eventSlug/scholarships(.*)",
+  // Public volunteer sign-up (issue #29). Guests can list published needs
+  // and submit without signing in.
+  "/events/:eventSlug/volunteers(.*)",
   // Policies index + detail. The index was uncovered (only the `/(.*)`
   // detail matched), so the footer "Event Policies" link 404'd/bounced
   // for signed-out visitors. See #298.

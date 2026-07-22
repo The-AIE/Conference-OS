@@ -21,6 +21,8 @@ describe("public route allowlist (#298)", () => {
     // making the footer "Event Policies" link a dead/gated link.
     `/events/${slug}/policies`,
     `/events/${slug}/policies/code-of-conduct`,
+    // Volunteer sign-up is public (issue #29).
+    `/events/${slug}/volunteers`,
     // Guest checkout must not be bounced to sign-in mid-purchase.
     `/api/checkout`,
     `/api/checkout/group`,

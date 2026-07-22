@@ -80,7 +80,10 @@ export default async function EventPage({ params, searchParams }: EventPageProps
         orderBy: { startTime: 'asc' },
       },
       _count: {
-        select: { registrations: true },
+        select: {
+          registrations: true,
+          volunteerNeeds: { where: { isPublished: true } },
+        },
       },
     },
   });
@@ -92,6 +95,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
   const eventStartDate = format(event.startDate, 'MMMM d, yyyy');
   const eventEndDate = format(event.endDate, 'MMMM d, yyyy');
   const scheduleIsPublished = isSchedulePublished(event.scheduleStatus);
+  const hasPublishedVolunteerNeeds = event._count.volunteerNeeds > 0;
   const capacityAvailability = event.totalCapacity
     ? getCapacityAvailabilityMessage({
         capacity: event.totalCapacity,
@@ -240,6 +244,14 @@ export default async function EventPage({ params, searchParams }: EventPageProps
                   className="inline-flex items-center justify-center rounded-full bg-rocket-700 px-6 py-3 font-semibold text-white hover:bg-rocket-800 transition-colors"
                 >
                   Apply for Scholarship
+                </Link>
+              )}
+              {hasPublishedVolunteerNeeds && (
+                <Link
+                  href={`/events/${eventSlug}/volunteers`}
+                  className="inline-flex items-center justify-center rounded-full bg-rocket-700 px-6 py-3 font-semibold text-white hover:bg-rocket-800 transition-colors"
+                >
+                  Volunteer
                 </Link>
               )}
               <Link
