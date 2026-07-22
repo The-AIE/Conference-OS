@@ -54,7 +54,7 @@ Status: 🔴 open · 🟡 in progress · 🟢 done · ⚪ parked
 | F-21 | P2 | 🔴 | Staff notes on all profiles (internal, append-only) | §T |
 | F-22 | P2 | 🔴 | Dietary preferences at registration + catering report (sensitive PII handling) | §T |
 | F-23 | P2 | 🔴 | Booth-picking map for sponsors (draw inventory on expo plan, tier-filtered, transactional holds) | §V |
-| F-24 | P1 | 🔴 | In-app help for all settings/fields (docs-as-data → tooltips + docs + agent context) | — |
+| F-24 | P1 | 🟡 | In-app help for all settings/fields (docs-as-data → tooltips + docs + agent context) | #265 (2026-07-22) |
 | F-25 | P1 | 🔴 | Agent-operable docs: runbooks per admin task, llms.txt, .md endpoints, MCP write-tools w/ dry-run | — |
 | F-26 | P2 | 🔴 | Policies management in /organizer; footer renders from EventPolicy + built-ins | exists |
 | F-27 | P2 | 🔴 | Venue maps (attendee-facing, pinch-zoom) + room→map links | §F |
