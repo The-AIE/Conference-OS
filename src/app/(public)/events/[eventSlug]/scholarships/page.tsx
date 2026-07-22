@@ -8,6 +8,16 @@ export const dynamic = 'force-dynamic';
 import { prisma } from '@/lib/db';
 import { notFound } from 'next/navigation';
 import Link from 'next/link';
+import {
+  Users,
+  Medal,
+  HeartHandshake,
+  GraduationCap,
+  Repeat,
+  HandHeart,
+  CheckCircle2,
+  type LucideIcon,
+} from 'lucide-react';
 
 interface ScholarshipPageProps {
   params: Promise<{
@@ -15,30 +25,39 @@ interface ScholarshipPageProps {
   }>;
 }
 
-const SCHOLARSHIP_CATEGORIES = {
+const SCHOLARSHIP_CATEGORIES: Record<
+  string,
+  { title: string; description: string; Icon: LucideIcon }
+> = {
   UNDERREPRESENTED_IN_TECH: {
     title: 'Underrepresented in Tech',
     description: 'For individuals from groups underrepresented in technology including women, BIPOC, LGBTQ+, and people with disabilities.',
+    Icon: Users,
   },
   VETERAN: {
     title: 'Veteran',
     description: 'For military veterans transitioning to tech careers or looking to deepen their technical expertise.',
+    Icon: Medal,
   },
   MILITARY_FAMILY: {
     title: 'Military Family',
     description: 'For active duty, reserve, and military family members seeking professional development in technology.',
+    Icon: HeartHandshake,
   },
   STUDENT: {
     title: 'Student',
     description: 'For high school, undergraduate, and graduate students pursuing technology education.',
+    Icon: GraduationCap,
   },
   CAREER_TRANSITION: {
     title: 'Career Transition',
     description: 'For professionals transitioning into technology from other industries.',
+    Icon: Repeat,
   },
   NONPROFIT_PARTNER: {
     title: 'Nonprofit Partner',
     description: 'For employees of nonprofit organizations and social impact organizations.',
+    Icon: HandHeart,
   },
 };
 
@@ -100,19 +119,25 @@ export default async function ScholarshipPage({ params }: ScholarshipPageProps) 
 
         {/* Scholarship Categories Grid */}
         <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {Object.entries(SCHOLARSHIP_CATEGORIES).map(([key, category]) => (
-            <div
-              key={key}
-              className="bg-white dark:bg-slate-800 rounded-lg shadow-md hover:shadow-lg transition-shadow p-6 border border-slate-200 dark:border-slate-700"
-            >
-              <h3 className="text-lg font-semibold text-slate-900 dark:text-white mb-3">
-                {category.title}
-              </h3>
-              <p className="text-slate-600 dark:text-slate-300 text-sm leading-relaxed">
-                {category.description}
-              </p>
-            </div>
-          ))}
+          {Object.entries(SCHOLARSHIP_CATEGORIES).map(([key, category]) => {
+            const Icon = category.Icon;
+            return (
+              <div
+                key={key}
+                className="bg-white dark:bg-slate-800 rounded-lg shadow-md hover:shadow-lg transition-shadow p-6 border border-slate-200 dark:border-slate-700"
+              >
+                <div className="mb-4 inline-flex h-12 w-12 items-center justify-center rounded-lg bg-nebula-50 text-nebula-600 dark:bg-nebula-500/10 dark:text-nebula-400">
+                  <Icon className="h-6 w-6" aria-hidden="true" />
+                </div>
+                <h3 className="text-lg font-semibold text-slate-900 dark:text-white mb-3">
+                  {category.title}
+                </h3>
+                <p className="text-slate-600 dark:text-slate-300 text-sm leading-relaxed">
+                  {category.description}
+                </p>
+              </div>
+            );
+          })}
         </div>
 
         {/* Additional Info Section */}
@@ -122,19 +147,19 @@ export default async function ScholarshipPage({ params }: ScholarshipPageProps) 
           </h2>
           <ul className="grid md:grid-cols-2 gap-4 text-slate-700 dark:text-slate-300">
             <li className="flex items-start">
-              <span className="text-nebula-600 dark:text-blue-400 font-bold mr-3">✓</span>
+              <CheckCircle2 className="h-5 w-5 text-nebula-600 dark:text-blue-400 mr-3 shrink-0 mt-0.5" aria-hidden="true" />
               <span>Free admission to the full conference</span>
             </li>
             <li className="flex items-start">
-              <span className="text-nebula-600 dark:text-blue-400 font-bold mr-3">✓</span>
+              <CheckCircle2 className="h-5 w-5 text-nebula-600 dark:text-blue-400 mr-3 shrink-0 mt-0.5" aria-hidden="true" />
               <span>Access to all sessions and workshops</span>
             </li>
             <li className="flex items-start">
-              <span className="text-nebula-600 dark:text-blue-400 font-bold mr-3">✓</span>
+              <CheckCircle2 className="h-5 w-5 text-nebula-600 dark:text-blue-400 mr-3 shrink-0 mt-0.5" aria-hidden="true" />
               <span>Networking opportunities with industry professionals</span>
             </li>
             <li className="flex items-start">
-              <span className="text-nebula-600 dark:text-blue-400 font-bold mr-3">✓</span>
+              <CheckCircle2 className="h-5 w-5 text-nebula-600 dark:text-blue-400 mr-3 shrink-0 mt-0.5" aria-hidden="true" />
               <span>Included meals and refreshments</span>
             </li>
           </ul>
