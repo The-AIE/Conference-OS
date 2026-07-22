@@ -15,6 +15,10 @@
  * is original and fictional — no real brands, products, people, or trademarked
  * characters/franchises (including no Warner Bros / Looney Tunes imagery).
  *
+ * Populates: tracks, sessions/speakers, tickets, iconic 14-sponsor lineup,
+ * expenses, registrations, scholarships, volunteers, session signups,
+ * CFP submissions (+ scores on UNDER_REVIEW), and session reviews.
+ *
  * HARD SAFETY
  * ───────────
  * - Only ever creates/populates the event with slug `ai-space-jam`.
@@ -29,8 +33,11 @@
 
 import {
   PrismaClient,
+  type CfpStatus,
   type ScholarshipCategory,
   type SessionType,
+  type TalkFormat,
+  type TalkLevel,
 } from "@prisma/client";
 
 const EVENT_SLUG = "ai-space-jam" as const;
@@ -711,7 +718,7 @@ const TIERS: TierSeed[] = [
     description:
       "Title-level association with AI Space Jam — keynote co-branding, top billing, priority expo placement.",
     price: 7_500_000, // $75,000
-    maxSponsors: 1,
+    maxSponsors: 2,
     logoSize: "large",
     boothIncluded: true,
     boothSizeOptions: ["20x10"],
@@ -749,7 +756,7 @@ const TIERS: TierSeed[] = [
     name: "Gold",
     description: "Premium visibility, keynote or featured talk, large booth package.",
     price: 4_000_000, // $40,000
-    maxSponsors: 3,
+    maxSponsors: 4,
     logoSize: "medium",
     boothIncluded: true,
     boothSizeOptions: ["20x10", "10x10"],
@@ -855,12 +862,14 @@ type SponsorSeed = {
   boothNumber?: string;
 };
 
+/** Iconic 14-sponsor demo lineup (fictional / copyright-safe). */
 const SPONSORS: SponsorSeed[] = [
+  // Presenting (2)
   {
     companyName: "Mars Colonization Project",
     website: "https://example.com/mars-colonization-project",
     description:
-      "Fictional research collective exploring long-duration habitat ops — and how agent swarms keep the colony (and the conference) on schedule.",
+      "Habitat ops for the long haul — agent swarms that keep colonies (and conferences) on the clock when gravity is optional.",
     contactName: "Cmdr. Quasar Lune",
     contactEmail: "quasar@mars-colonization.demo",
     xHandle: "@MarsColonyDemo",
@@ -869,99 +878,455 @@ const SPONSORS: SponsorSeed[] = [
     boothNumber: "P1",
   },
   {
-    companyName: "Stellar Dynamics",
-    website: "https://example.com/stellar-dynamics",
-    description: "Autonomy stacks for events that prefer to run themselves.",
-    contactName: "Zeno Pulsar",
-    contactEmail: "zeno@stellar-dynamics.demo",
-    xHandle: "@StellarDynamics",
+    companyName: "Helios Dynamics",
+    website: "https://example.com/helios-dynamics",
+    description:
+      "Power systems and solar-grade reliability for live stages that cannot go dark mid-keynote.",
+    contactName: "Sol Helios",
+    contactEmail: "sol@helios-dynamics.demo",
+    xHandle: "@HeliosDynamics",
+    tierName: "Presenting",
+    paid: true,
+    boothNumber: "P2",
+  },
+  // Gold (4)
+  {
+    companyName: "Kepler Intelligence",
+    website: "https://example.com/kepler-intelligence",
+    description:
+      "Decision intelligence for operators who need answers before the queue turns into a black hole.",
+    contactName: "Kira Kepler",
+    contactEmail: "kira@kepler-intelligence.demo",
+    xHandle: "@KeplerIntel",
     tierName: "Gold",
     paid: true,
     boothNumber: "G1",
   },
   {
-    companyName: "Nebula Compute",
-    website: "https://example.com/nebula-compute",
-    description: "Scheduling agents and edge inference for venue-constrained Wi-Fi.",
-    contactName: "Mira Quill",
-    contactEmail: "mira@nebula-compute.demo",
-    xHandle: "@NebulaCompute",
+    companyName: "Zenith Aerospace",
+    website: "https://example.com/zenith-aerospace",
+    description:
+      "Aerospace-grade telemetry stacks that treat venue Wi-Fi like deep space: delayed, lossy, and still mission-critical.",
+    contactName: "Zed Apex",
+    contactEmail: "zed@zenith-aerospace.demo",
+    xHandle: "@ZenithAero",
     tierName: "Gold",
     paid: true,
     boothNumber: "G2",
   },
   {
-    companyName: "Apollo Ventures",
-    website: "https://example.com/apollo-ventures",
-    description: "Early-stage capital for unsexy event-ops AI infrastructure.",
-    contactName: "Atlas Rinn",
-    contactEmail: "atlas@apollo-ventures.demo",
-    xHandle: "@ApolloVentures",
+    companyName: "Nova Foundry",
+    website: "https://example.com/nova-foundry",
+    description:
+      "Prototype-to-floor foundry for event agents — weld the demo to something that survives day-of heat.",
+    contactName: "Nia Forge",
+    contactEmail: "nia@nova-foundry.demo",
+    xHandle: "@NovaFoundry",
     tierName: "Gold",
     paid: true,
     boothNumber: "G3",
   },
   {
-    companyName: "Cosmos Cloud",
-    website: "https://example.com/cosmos-cloud",
-    description: "Live-event data platforms that tolerate latency and drama.",
-    contactName: "Juno Drift",
-    contactEmail: "juno@cosmos-cloud.demo",
+    companyName: "Parsec Ventures",
+    website: "https://example.com/parsec-ventures",
+    description:
+      "Early capital for the unsexy glue of agent-run events: inventory, check-in, and ops tools that never make keynotes.",
+    contactName: "Atlas Rinn",
+    contactEmail: "atlas@parsec-ventures.demo",
+    xHandle: "@ParsecVentures",
+    tierName: "Gold",
+    paid: true,
+    boothNumber: "G4",
+  },
+  // Silver (5)
+  {
+    companyName: "Cygnus Robotics",
+    website: "https://example.com/cygnus-robotics",
+    description:
+      "Friendly floor robots that move crates, not conversations — and know when to freeze for a human.",
+    contactName: "Cyra Swan",
+    contactEmail: "cyra@cygnus-robotics.demo",
+    xHandle: "@CygnusRobotics",
     tierName: "Silver",
     paid: true,
     boothNumber: "S1",
   },
   {
-    companyName: "Orbital Freight Co",
-    website: "https://example.com/orbital-freight",
-    description: "Booth crates, badge stock, and logistics agents for expo floors.",
-    contactName: "Orion Vale",
-    contactEmail: "orion@orbital-freight.demo",
-    xHandle: "@OrbitalFreight",
+    companyName: "Aether Compute",
+    website: "https://example.com/aether-compute",
+    description:
+      "Edge compute for venues where the cloud is a rumor and the keynote starts in four minutes.",
+    contactName: "Aeon Drift",
+    contactEmail: "aeon@aether-compute.demo",
+    xHandle: "@AetherCompute",
     tierName: "Silver",
     paid: true,
     boothNumber: "S2",
   },
   {
-    companyName: "Aether Ops",
-    website: "https://example.com/aether-ops",
-    description: "Reliability tooling for operators who sleep occasionally.",
-    contactName: "Rio Celeste",
-    contactEmail: "rio@aether-ops.demo",
+    companyName: "Redshift Research",
+    website: "https://example.com/redshift-research",
+    description:
+      "Applied research lab studying agent coordination under time pressure, stage lights, and catering delays.",
+    contactName: "Rex Shift",
+    contactEmail: "rex@redshift-research.demo",
     tierName: "Silver",
-    paid: false,
+    paid: true,
     boothNumber: "S3",
   },
+  {
+    companyName: "Meridian Space Systems",
+    website: "https://example.com/meridian-space-systems",
+    description:
+      "Navigation and wayfinding systems for campuses that feel like small moons — and expo halls that feel bigger.",
+    contactName: "Mira Meridian",
+    contactEmail: "mira@meridian-space.demo",
+    xHandle: "@MeridianSpace",
+    tierName: "Silver",
+    paid: false,
+    boothNumber: "S4",
+  },
+  {
+    companyName: "Orbital Freight Co",
+    website: "https://example.com/orbital-freight",
+    description:
+      "Booth crates, badge stock, and logistics agents that renegotiate when the loading dock lies.",
+    contactName: "Orion Vale",
+    contactEmail: "orion@orbital-freight.demo",
+    xHandle: "@OrbitalFreight",
+    tierName: "Silver",
+    paid: true,
+    boothNumber: "S5",
+  },
+  // Community (3)
   {
     companyName: "Andromeda Galaxy Chamber of Commerce",
     website: "https://example.com/andromeda-chamber",
     description:
-      "Fictional chamber promoting interstellar small business — and community partners who believe agents should still say please.",
+      "Community partners who believe agents should still say please — and small businesses deserve a booth on the main drag.",
     contactName: "Dr. Nova Helix",
     contactEmail: "nova@andromeda-chamber.demo",
     tierName: "Community",
     paid: true,
   },
   {
-    companyName: "Outer Commons Institute",
-    website: "https://example.com/outer-commons",
-    description: "Policy and ethics research for AI that runs live events.",
-    contactName: "Dr. Nova Helix",
-    contactEmail: "ethics@outer-commons.demo",
+    companyName: "The Europa Institute",
+    website: "https://example.com/europa-institute",
+    description:
+      "Ice-moon ethics and education nonprofit bringing consent curricula for autonomous guest systems.",
+    contactName: "Prof. Comet Ashford",
+    contactEmail: "comet@europa-institute.demo",
     tierName: "Community",
     paid: true,
   },
   {
-    companyName: "Ringside Analytics",
-    website: "https://example.com/ringside",
-    description: "Event retrospectives that become decisions, not binders.",
-    contactName: "Titan Brooks",
-    contactEmail: "titan@ringside.demo",
-    xHandle: "@RingsideAI",
-    tierName: "Silver",
+    companyName: "Starbound Collective",
+    website: "https://example.com/starbound-collective",
+    description:
+      "Open community of builders shipping polite agents for meetups, workshops, and neighborhood science nights.",
+    contactName: "Lyra Kest",
+    contactEmail: "lyra@starbound-collective.demo",
+    xHandle: "@StarboundCollab",
+    tierName: "Community",
     paid: true,
-    boothNumber: "S4",
   },
+];
+
+// ─── CFP submissions (fictional alien proposers) ───────────
+
+type CfpSeed = {
+  firstName: string;
+  lastName: string;
+  email: string;
+  bio: string;
+  organization: string;
+  jobTitle: string;
+  talkTitle: string;
+  talkAbstract: string;
+  talkFormat: TalkFormat;
+  talkLevel: TalkLevel;
+  trackPreference?: string;
+  status: CfpStatus;
+  /** When true, link to a unique real session (ACCEPTED/CONFIRMED only). */
+  linkSession?: boolean;
+};
+
+const CFP_SUBMISSIONS: CfpSeed[] = [
+  // SUBMITTED (3)
+  {
+    firstName: "Zyx",
+    lastName: "Of-Proximal-Centauri",
+    email: "zyx.ofpc@demo.space",
+    bio: "Former docking-bay dispatcher who taught agents to apologize in seven dialects of queue-speak.",
+    organization: "Proximal Transit Guild",
+    jobTitle: "Chief Queue Whisperer",
+    talkTitle: "Queue Physics for Agents That Hate Waiting",
+    talkAbstract:
+      "A practical tour of badge lines, virtual waitlists, and how bounded agents keep fairness without inventing new physics mid-check-in.",
+    talkFormat: "SESSION",
+    talkLevel: "INTERMEDIATE",
+    trackPreference: "Agentic Operations",
+    status: "SUBMITTED",
+  },
+  {
+    firstName: "Blip",
+    lastName: "Vorr",
+    email: "blip.vorr@demo.space",
+    bio: "Built three concierge bots that only ever said 'interesting' until a human rewrote the tone sheet.",
+    organization: "Soft Signal Labs",
+    jobTitle: "Tone Systems Lead",
+    talkTitle: "When Your Concierge Agent Sounds Like a FAQ PDF",
+    talkAbstract:
+      "Tone, latency, and escalation: designing guest-facing agents that stay useful when the venue Wi-Fi is a rumor.",
+    talkFormat: "SESSION",
+    talkLevel: "BEGINNER",
+    trackPreference: "Robo-Concierge",
+    status: "SUBMITTED",
+  },
+  {
+    firstName: "Krell",
+    lastName: "Motes",
+    email: "krell.motes@demo.space",
+    bio: "Logistics researcher from the dust rings; specializes in crate telemetry that does not lie about truck ETAs.",
+    organization: "Ring Dust Analytics",
+    jobTitle: "Principal Logistics Scientist",
+    talkTitle: "Crate Telemetry Lies and How Agents Cope",
+    talkAbstract:
+      "How to train logistics agents on noisy dock data without freezing the expo floor when a sensor goes theatrical.",
+    talkFormat: "LIGHTNING",
+    talkLevel: "ADVANCED",
+    trackPreference: "Autonomous Logistics",
+    status: "SUBMITTED",
+  },
+  // UNDER_REVIEW (3) — each gets 2 CfpScore rows
+  {
+    firstName: "Plix",
+    lastName: "Andari",
+    email: "plix.andari@demo.space",
+    bio: "Ethics officer for a swarm that once booked the same keynote twelve times and still thinks it was helpful.",
+    organization: "Outer Commons Institute",
+    jobTitle: "Swarm Ethics Officer",
+    talkTitle: "Consent Windows for Agents That Outlive the Badge",
+    talkAbstract:
+      "Retention, deletion, and dual-use data after the conference ends — with patterns that organizers can actually ship.",
+    talkFormat: "SESSION",
+    talkLevel: "INTERMEDIATE",
+    trackPreference: "Astro-Ethics",
+    status: "UNDER_REVIEW",
+  },
+  {
+    firstName: "Glib",
+    lastName: "Tesser",
+    email: "glib.tesser@demo.space",
+    bio: "Startup founder who shipped a scheduling agent that solved conflicts by inventing rooms that did not exist.",
+    organization: "Foldspace Startups",
+    jobTitle: "Founder",
+    talkTitle: "Pitching Event Agents Without the Rocket Emoji (Again)",
+    talkAbstract:
+      "Narrative discipline for founders: how to sell hard ops infrastructure when investors want full autonomy by Q3.",
+    talkFormat: "SESSION",
+    talkLevel: "BEGINNER",
+    trackPreference: "Launchpad (Startups)",
+    status: "UNDER_REVIEW",
+  },
+  {
+    firstName: "Nyx",
+    lastName: "Orbital",
+    email: "nyx.orbital@demo.space",
+    bio: "Mission-control UI designer who believes every dashboard should admit when it is guessing.",
+    organization: "Signal Glass Co",
+    jobTitle: "Principal UX for Ops",
+    talkTitle: "Dashboards That Admit Uncertainty at 3 a.m.",
+    talkAbstract:
+      "Design patterns for ops consoles that surface confidence intervals instead of false certainty during load-in.",
+    talkFormat: "LIGHTNING",
+    talkLevel: "ALL_LEVELS",
+    trackPreference: "Mission Control (Ops)",
+    status: "UNDER_REVIEW",
+  },
+  // ACCEPTED (3) — linked to real sessions
+  {
+    firstName: "Vrum",
+    lastName: "Skell",
+    email: "vrum.skell@demo.space",
+    bio: "Ran multi-agent check-in for a moonbase summit; still carries a paper kill switch on a lanyard.",
+    organization: "Orbit Desk Systems",
+    jobTitle: "Agent Fleet Lead",
+    talkTitle: "Kill Switches That Humans Can Actually Reach",
+    talkAbstract:
+      "Emergency stops, freeze modes, and authority design so staff can pause a swarm without freezing the whole show.",
+    talkFormat: "LIGHTNING",
+    talkLevel: "INTERMEDIATE",
+    trackPreference: "Agentic Operations",
+    status: "ACCEPTED",
+    linkSession: true,
+  },
+  {
+    firstName: "Sela",
+    lastName: "Quorr",
+    email: "sela.quorr@demo.space",
+    bio: "Workshop facilitator from the ice belt; teaches freight anomaly hunting with synthetic floor data.",
+    organization: "Meridian Space Systems",
+    jobTitle: "Logistics Workshop Lead",
+    talkTitle: "Day-Of Logistics Anomaly Hunting Lab",
+    talkAbstract:
+      "Hands-on anomaly features, delay-tolerant labels, and how to brief a show caller with three minutes of air.",
+    talkFormat: "WORKSHOP",
+    talkLevel: "ADVANCED",
+    trackPreference: "Autonomous Logistics",
+    status: "ACCEPTED",
+    linkSession: true,
+  },
+  {
+    firstName: "Tov",
+    lastName: "Lumen",
+    email: "tov.lumen@demo.space",
+    bio: "Panelist-for-hire who debates authority latency when agents outrun the Approve button.",
+    organization: "Horizon Event Corps",
+    jobTitle: "Ops Debate Host",
+    talkTitle: "Who Approves When the Agent Is Faster?",
+    talkAbstract:
+      "A structured panel brief on authority, latency, and when a human must still tap Approve mid-keynote.",
+    talkFormat: "PANEL",
+    talkLevel: "ALL_LEVELS",
+    trackPreference: "Agentic Operations",
+    status: "ACCEPTED",
+    linkSession: true,
+  },
+  // DECLINED (2)
+  {
+    firstName: "Bloop",
+    lastName: "Farr",
+    email: "bloop.farr@demo.space",
+    bio: "Claims to have invented fully autonomous conferences; evidence is mostly concept art.",
+    organization: "Hyperclaim Ventures",
+    jobTitle: "Visionary-in-Residence",
+    talkTitle: "Fully Autonomous Conferences by Next Tuesday",
+    talkAbstract:
+      "A speculative roadmap that skips kill switches, consent, and the catering dependency graph. Declined for scientific reasons.",
+    talkFormat: "KEYNOTE",
+    talkLevel: "BEGINNER",
+    trackPreference: "Launchpad (Startups)",
+    status: "DECLINED",
+  },
+  {
+    firstName: "Mox",
+    lastName: "Greeble",
+    email: "mox.greeble@demo.space",
+    bio: "Sells surveillance cosplay as personalization; repeatedly uninvited from polite agent forums.",
+    organization: "Shadow Badge Inc",
+    jobTitle: "Growth Hacker",
+    talkTitle: "Track Every Attendee Forever (For Their Own Good)",
+    talkAbstract:
+      "Proposal rejected: attendee profiling without consent windows or deletion paths.",
+    talkFormat: "SESSION",
+    talkLevel: "INTERMEDIATE",
+    trackPreference: "Astro-Ethics",
+    status: "DECLINED",
+  },
+  // WAITLISTED (2)
+  {
+    firstName: "Iri",
+    lastName: "Nimbus",
+    email: "iri.nimbus@demo.space",
+    bio: "Solid intermediate talk on badge-stock forecasting; waitlisted pending a slot.",
+    organization: "Ringside Analytics",
+    jobTitle: "Inventory Modeling Lead",
+    talkTitle: "Badge Stock That Forecasts Itself",
+    talkAbstract:
+      "Predicting printer jams, lanyard shortages, and the moment you need another roll of PVC — without panic buying.",
+    talkFormat: "LIGHTNING",
+    talkLevel: "INTERMEDIATE",
+    trackPreference: "Autonomous Logistics",
+    status: "WAITLISTED",
+  },
+  {
+    firstName: "Paxx",
+    lastName: "Corona",
+    email: "paxx.corona@demo.space",
+    bio: "Strong workshop outline on concierge handoffs; waitlisted for Day 2 capacity.",
+    organization: "Robo-Concierge Labs",
+    jobTitle: "Experience Systems PM",
+    talkTitle: "Design a Robo-Concierge Handoff (Waitlisted)",
+    talkAbstract:
+      "Guest intents, escalation trees, and human veto points — solid fit, limited workshop slots.",
+    talkFormat: "WORKSHOP",
+    talkLevel: "ALL_LEVELS",
+    trackPreference: "Robo-Concierge",
+    status: "WAITLISTED",
+  },
+  // CONFIRMED (3) — linked to real sessions
+  {
+    firstName: "Hel",
+    lastName: "Vanta",
+    email: "hel.vanta@demo.space",
+    bio: "Confirmed keynote opener; designs multi-agent stacks that still page humans for judgment calls.",
+    organization: "Orbit Desk Systems",
+    jobTitle: "Chief Agent Architect",
+    talkTitle: "Let the Agents Run Check-In (Confirmed)",
+    talkAbstract:
+      "Bounded agents for badge print, queue balance, and VIP exceptions — trade-offs, not sci-fi varnish.",
+    talkFormat: "KEYNOTE",
+    talkLevel: "ALL_LEVELS",
+    trackPreference: "Agentic Operations",
+    status: "CONFIRMED",
+    linkSession: true,
+  },
+  {
+    firstName: "Rin",
+    lastName: "Solari",
+    email: "rin.solari@demo.space",
+    bio: "Confirmed day-two guest-experience keynote; insists every agent needs an override staff can find in the dark.",
+    organization: "Mission Control Events",
+    jobTitle: "Flight Director, Live Events",
+    talkTitle: "Polite Agents, Hard SLAs (Confirmed)",
+    talkAbstract:
+      "Training, tone, and override design so guest-experience agents stay useful under pressure.",
+    talkFormat: "KEYNOTE",
+    talkLevel: "ALL_LEVELS",
+    trackPreference: "Robo-Concierge",
+    status: "CONFIRMED",
+    linkSession: true,
+  },
+  {
+    firstName: "Quill",
+    lastName: "Apex",
+    email: "quill.apex@demo.space",
+    bio: "Confirmed ops talk on swarm supervision; formerly three radios and a spreadsheet.",
+    organization: "Mission Control Events",
+    jobTitle: "Swarm Ops Lead",
+    talkTitle: "Mission Control for Agent Swarms (Confirmed)",
+    talkAbstract:
+      "Multi-fault day-of scenarios and how agent fleets should escalate — not narrate — under pressure.",
+    talkFormat: "SESSION",
+    talkLevel: "ADVANCED",
+    trackPreference: "Mission Control (Ops)",
+    status: "CONFIRMED",
+    linkSession: true,
+  },
+];
+
+/** Attendee-style comments for session reviews (demo). */
+const REVIEW_COMMENTS = [
+  "Packed room, clear demos, and practical takeaways I can use on Monday.",
+  "Best ops talk I've heard — honest about failure modes, not just slides.",
+  "Loved the kill-switch section. Finally, AI content with adult supervision.",
+  "Panel was sharp; moderators kept the sci-fi under control.",
+  "Workshop pace was perfect. Left with a scaffold and a healthier fear of unbounded tools.",
+  "Speaker made complex agent coordination feel like good event production.",
+  "Would attend a longer version. The Wi-Fi horror stories alone were worth it.",
+  "Highlights: consent windows and deletion paths. Ethics that ships.",
+];
+
+const REVIEW_ATTENDEES = [
+  "Aria Kepler",
+  "Finn Apogee",
+  "Cyra Valles",
+  "Pip Nova",
+  "Jax Helix",
+  "Remy Drift",
+  "Sable Orbit",
+  "Tessa Quark",
 ];
 
 // ─── Tickets ───────────────────────────────────────────────
@@ -1574,11 +1939,28 @@ async function clearEventChildren(
     })
   ).map((s) => s.id);
   if (sessionIds.length > 0) {
+    // Session reviews are session-scoped; clear before sessions go away.
+    const delReviews = await prisma.sessionReview.deleteMany({
+      where: { sessionId: { in: sessionIds } },
+    });
+    console.log(`   sessionReview: ${delReviews.count}`);
+
+    // Unlink CFPs from sessions (sessionId is unique + restrict on Session delete).
     await prisma.cfpSubmission.updateMany({
       where: { eventId, sessionId: { in: sessionIds } },
       data: { sessionId: null },
     });
+  } else {
+    console.log("   sessionReview: 0");
   }
+
+  // Speaker comms may reference CfpSubmission; clear event-scoped first.
+  const delComms = await prisma.speakerComm.deleteMany({ where: { eventId } });
+  console.log(`   speakerComm: ${delComms.count}`);
+
+  // CfpScore cascades from CfpSubmission.
+  const delCfps = await prisma.cfpSubmission.deleteMany({ where: { eventId } });
+  console.log(`   cfpSubmission (+scores cascade): ${delCfps.count}`);
 
   const delSessions = await prisma.session.deleteMany({ where: { eventId } });
   console.log(`   session (+speakers cascade): ${delSessions.count}`);
@@ -1815,6 +2197,7 @@ async function main() {
     // ═══════════════════════════════════════════════════════
     console.log("\n Speakers & sessions…");
     const workshopSessionIds: string[] = [];
+    const allSessionIds: string[] = [];
     let sessionCount = 0;
     let speakerRowCount = 0;
     const trackNames = TRACKS.map((t) => t.name);
@@ -1875,6 +2258,7 @@ async function main() {
         },
       });
       sessionCount += 1;
+      allSessionIds.push(session.id);
       if (blueprint.sessionType === "WORKSHOP") {
         workshopSessionIds.push(session.id);
       }
@@ -1922,6 +2306,134 @@ async function main() {
         `Expected exactly 3 WORKSHOP sessions, got ${workshopSessionIds.length}`
       );
     }
+
+    // ═══════════════════════════════════════════════════════
+    // INSERT — CFP submissions (+ scores on UNDER_REVIEW)
+    // ═══════════════════════════════════════════════════════
+    console.log("\n📋 CFP submissions…");
+    const linkableSessionIds = [...allSessionIds];
+    let cfpLinked = 0;
+    let cfpScoreCount = 0;
+    for (const c of CFP_SUBMISSIONS) {
+      let sessionId: string | null = null;
+      if (c.linkSession) {
+        sessionId = linkableSessionIds.shift() ?? null;
+        if (!sessionId) {
+          throw new Error(
+            `CFP '${c.talkTitle}' requested session link but no sessions remain`
+          );
+        }
+        cfpLinked += 1;
+      }
+
+      const fullName = `${c.firstName} ${c.lastName}`;
+      const submission = await prisma.cfpSubmission.create({
+        data: {
+          eventId,
+          firstName: c.firstName,
+          lastName: c.lastName,
+          email: c.email,
+          bio: c.bio,
+          photoUrl: speakerPhotoUrl(fullName),
+          organization: c.organization,
+          jobTitle: c.jobTitle,
+          talkTitle: c.talkTitle,
+          talkAbstract: c.talkAbstract,
+          talkFormat: c.talkFormat,
+          talkLevel: c.talkLevel,
+          trackPreference: c.trackPreference ?? null,
+          status: c.status,
+          sessionId,
+        },
+      });
+
+      if (c.status === "UNDER_REVIEW") {
+        const scorePairs: Array<{
+          reviewerClerkId: string;
+          relevance: number;
+          clarity: number;
+          speakerCred: number;
+          overall: number;
+          notes: string;
+        }> = [
+          {
+            reviewerClerkId: "demo-reviewer-1",
+            relevance: 4,
+            clarity: 5,
+            speakerCred: 4,
+            overall: 4,
+            notes: "Strong ops angle; abstract is concrete.",
+          },
+          {
+            reviewerClerkId: "demo-reviewer-2",
+            relevance: 5,
+            clarity: 3,
+            speakerCred: 4,
+            overall: 4,
+            notes: "Relevant to track; tighten the opening claim.",
+          },
+        ];
+        // Mild variation per submission so scores aren't identical clones.
+        const salt = c.firstName.length % 2;
+        for (const s of scorePairs) {
+          await prisma.cfpScore.create({
+            data: {
+              submissionId: submission.id,
+              reviewerClerkId: s.reviewerClerkId,
+              relevance: Math.min(5, s.relevance + salt),
+              clarity: Math.max(3, s.clarity - salt),
+              speakerCred: s.speakerCred,
+              overall: s.overall,
+              notes: s.notes,
+            },
+          });
+          cfpScoreCount += 1;
+        }
+      }
+      console.log(
+        `   + [${c.status}] ${fullName}: ${c.talkTitle}${sessionId ? " → session" : ""}`
+      );
+    }
+    console.log(
+      `   cfp submissions: ${CFP_SUBMISSIONS.length} (linked: ${cfpLinked}, scores: ${cfpScoreCount})`
+    );
+
+    // ═══════════════════════════════════════════════════════
+    // INSERT — session reviews (~2/3 of sessions, 2–4 each)
+    // ═══════════════════════════════════════════════════════
+    console.log("\n⭐ Session reviews…");
+    let reviewCount = 0;
+    let sessionsWithReviews = 0;
+    const reviewTargetCount = Math.floor((allSessionIds.length * 2) / 3);
+    for (let i = 0; i < reviewTargetCount; i++) {
+      const sessionId = allSessionIds[i]!;
+      // 2–4 reviews per covered session (deterministic from index).
+      const n = 2 + (i % 3);
+      sessionsWithReviews += 1;
+      for (let r = 0; r < n; r++) {
+        const rating = 4 + ((i + r) % 2); // 4 or 5
+        const comment =
+          REVIEW_COMMENTS[(i * 3 + r) % REVIEW_COMMENTS.length]!;
+        const attendeeName =
+          REVIEW_ATTENDEES[(i + r) % REVIEW_ATTENDEES.length]!;
+        const isHighlighted = r === 0 && i % 4 === 0;
+        await prisma.sessionReview.create({
+          data: {
+            sessionId,
+            rating,
+            comment,
+            attendeeName,
+            status: "APPROVED",
+            source: "WEB",
+            isHighlighted,
+          },
+        });
+        reviewCount += 1;
+      }
+    }
+    console.log(
+      `   session reviews: ${reviewCount} across ${sessionsWithReviews}/${allSessionIds.length} sessions`
+    );
 
     // ═══════════════════════════════════════════════════════
     // INSERT — ticket types + discount codes
@@ -2020,7 +2532,8 @@ async function main() {
 
       const logoUrl = sponsorLogoUrl(s.companyName);
 
-      // Reuse global Sponsor by company name when present; never delete globals
+      // Reuse global Sponsor by company name when present; never delete globals.
+      // Refresh description + logo so reseed picks up the iconic marketing copy.
       let sponsor = await prisma.sponsor.findFirst({
         where: { companyName: s.companyName },
       });
@@ -2036,10 +2549,17 @@ async function main() {
             logoUrl,
           },
         });
-      } else if (!sponsor.logoUrl) {
+      } else {
         sponsor = await prisma.sponsor.update({
           where: { id: sponsor.id },
-          data: { logoUrl },
+          data: {
+            website: s.website,
+            description: s.description,
+            contactName: s.contactName,
+            contactEmail: s.contactEmail,
+            xHandle: s.xHandle ?? null,
+            logoUrl,
+          },
         });
       }
 
@@ -2228,6 +2748,14 @@ async function main() {
       _count: { _all: true },
     });
 
+    const cfpCount = await prisma.cfpSubmission.count({ where: { eventId } });
+    const cfpScoreTotal = await prisma.cfpScore.count({
+      where: { submission: { eventId } },
+    });
+    const reviewTotal = await prisma.sessionReview.count({
+      where: { session: { eventId } },
+    });
+
     console.log("\n════════════════════════════════════════");
     console.log("✨ AI Space Jam sample seed complete (event-scoped)");
     console.log(`   event: ${EVENT_SLUG} (${eventId})`);
@@ -2236,6 +2764,8 @@ async function main() {
     console.log(`   sessions per trackId: ${JSON.stringify(trackCounts)}`);
     console.log(`   ticket types: ${TICKET_TYPES.length}`);
     console.log(`   sponsors: ${SPONSORS.length}`);
+    console.log(`   cfp submissions: ${cfpCount} (scores: ${cfpScoreTotal})`);
+    console.log(`   session reviews: ${reviewTotal}`);
     console.log(`   expense categories: ${EXPENSES.length}`);
     console.log(`   registrations: ${REGISTRATIONS.length}`);
     console.log(`   scholarships: ${SCHOLARSHIPS.length}`);
