@@ -8,6 +8,8 @@
 import { requireAdmin, getCurrentUser } from '@/lib/auth';
 import { revalidatePath } from 'next/cache';
 import * as sponsorship from '@/lib/services/sponsorship';
+import * as venueBoothLayouts from '@/lib/services/venue-booth-layout';
+import { prisma } from '@/lib/db';
 
 interface ActionResult {
   success: boolean;
@@ -253,6 +255,73 @@ export async function blockBoothAction(slug: string, boothId: string, blocked: b
     await sponsorship.updateBooth(boothId, { status: blocked ? 'BLOCKED' : 'AVAILABLE' });
     refresh(slug);
     return { success: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+/** Venue layouts available to import for this event (must share the event's venue). */
+export async function getVenueLayoutsForEventAction(
+  eventId: string
+): Promise<
+  ActionResult & {
+    layouts?: Awaited<ReturnType<typeof venueBoothLayouts.listLayoutsForVenue>>;
+    venueName?: string | null;
+  }
+> {
+  try {
+    await requireAdmin();
+    const event = await prisma.event.findUnique({
+      where: { id: eventId },
+      select: {
+        venueId: true,
+        venue: { select: { id: true, name: true } },
+      },
+    });
+    if (!event) return { success: false, error: 'Event not found' };
+    if (!event.venueId || !event.venue) {
+      return {
+        success: true,
+        layouts: [],
+        venueName: null,
+        error: undefined,
+      };
+    }
+    const layouts = await venueBoothLayouts.listLayoutsForVenue(event.venueId);
+    return { success: true, layouts, venueName: event.venue.name };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function instantiateVenueBoothsAction(
+  slug: string,
+  eventId: string,
+  layoutId: string,
+  venueBoothIds: string[]
+): Promise<
+  ActionResult & {
+    createdCount?: number;
+    skippedAlreadyInstantiated?: string[];
+  }
+> {
+  try {
+    await requireAdmin();
+    if (!layoutId) return { success: false, error: 'Select a venue layout.' };
+    if (!venueBoothIds.length) {
+      return { success: false, error: 'Select at least one booth to import.' };
+    }
+    const result = await venueBoothLayouts.instantiateVenueBoothsForEvent({
+      eventId,
+      layoutId,
+      venueBoothIds,
+    });
+    refresh(slug);
+    return {
+      success: true,
+      createdCount: result.createdCount,
+      skippedAlreadyInstantiated: result.skippedAlreadyInstantiated,
+    };
   } catch (error) {
     return fail(error);
   }

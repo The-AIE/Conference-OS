@@ -6,20 +6,21 @@
  */
 
 import { useState, useEffect } from 'react';
-import { requireAdmin } from '@/lib/auth';
 import { Plus, ChevronDown, ChevronUp, Edit2, Trash2, X } from 'lucide-react';
 import { VenueForm } from './venue-form';
 import { RoomForm } from './room-form';
-import { useAsyncEffect } from '@/lib/hooks/use-async-effect';
+import { BoothLayoutSection } from './booth-layout-section';
 import { Venue, Room } from '@prisma/client';
 import {
   deleteVenue,
   deleteRoom,
   getVenues,
+  type VenueLayoutWithBooths,
 } from './actions';
 
 interface VenueWithRooms extends Venue {
   rooms: Room[];
+  boothLayouts: VenueLayoutWithBooths[];
 }
 
 export default function VenuesPage() {
@@ -177,13 +178,14 @@ export default function VenuesPage() {
                   </div>
                 </div>
 
-                {/* Rooms List */}
+                {/* Rooms + booth layouts */}
                 {isExpanded && (
                   <div className="border-t border-gray-700 bg-gray-900 p-4">
-                    <div className="mb-4">
+                    <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                      <h4 className="text-sm font-semibold text-white">Rooms</h4>
                       <button
                         onClick={() => setShowNewRoomForm(venue.id)}
-                        className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-3 py-2 text-sm font-medium text-white hover:bg-blue-700 transition-colors"
+                        className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-3 py-2 text-sm font-medium text-white hover:bg-blue-700 transition-colors focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 focus:ring-offset-gray-900"
                       >
                         <Plus className="h-4 w-4" />
                         Add Room
@@ -226,6 +228,12 @@ export default function VenuesPage() {
                         ))}
                       </div>
                     )}
+
+                    <BoothLayoutSection
+                      venueId={venue.id}
+                      layouts={venue.boothLayouts ?? []}
+                      onChanged={loadVenues}
+                    />
                   </div>
                 )}
               </div>

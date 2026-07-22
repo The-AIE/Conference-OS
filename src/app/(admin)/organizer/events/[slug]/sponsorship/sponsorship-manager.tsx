@@ -21,7 +21,7 @@ import {
   VirtualBoothOffer,
   VirtualBoothAsset,
 } from '@prisma/client';
-import { Plus, Trash2, Edit2, Check, X, Award, Gift, Store, Building2, CheckSquare, Square, Ban, Unlock, BarChart3 } from 'lucide-react';
+import { Plus, Trash2, Edit2, Check, X, Award, Gift, Store, Building2, CheckSquare, Square, Ban, Unlock, BarChart3, Map as MapIcon } from 'lucide-react';
 import type { InventoryItem, InventoryKpis } from '@/lib/services/sponsorship';
 import { computeEffectiveBenefits } from '@/lib/sponsorship-effective-benefits';
 import {
@@ -40,6 +40,8 @@ import {
   deleteBoothAction,
   releaseBoothAction,
   blockBoothAction,
+  getVenueLayoutsForEventAction,
+  instantiateVenueBoothsAction,
   addSponsorAction,
   setSponsorPaidAction,
   removeSponsorAction,
@@ -822,6 +824,17 @@ function AddOnsTab({
 
 // ─── Booths ────────────────────────────────────────────────
 
+type VenueLayoutOption = {
+  id: string;
+  name: string;
+  floorPlanUrl: string | null;
+  booths: {
+    id: string;
+    boothNumber: string;
+    sizeLabel: string;
+  }[];
+};
+
 function BoothsTab({
   eventId,
   slug,
@@ -837,6 +850,14 @@ function BoothsTab({
 }) {
   const [form, setForm] = useState(emptyBoothForm);
   const [showForm, setShowForm] = useState(false);
+  const [showImport, setShowImport] = useState(false);
+  const [importLoading, setImportLoading] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
+  const [importInfo, setImportInfo] = useState<string | null>(null);
+  const [venueName, setVenueName] = useState<string | null>(null);
+  const [layouts, setLayouts] = useState<VenueLayoutOption[]>([]);
+  const [selectedLayoutId, setSelectedLayoutId] = useState('');
+  const [selectedBoothIds, setSelectedBoothIds] = useState<Set<string>>(new Set());
 
   const inputClass =
     'w-full rounded-lg border border-gray-600 bg-gray-800 px-3 py-2 text-sm text-white placeholder-gray-500 focus:border-blue-500 focus:outline-none';
@@ -853,6 +874,96 @@ function BoothsTab({
       })
     );
     setShowForm(false);
+  };
+
+  const openImport = async () => {
+    setShowImport(true);
+    setImportError(null);
+    setImportInfo(null);
+    setImportLoading(true);
+    try {
+      const result = await getVenueLayoutsForEventAction(eventId);
+      if (!result.success) {
+        setImportError(result.error || 'Failed to load venue layouts');
+        setLayouts([]);
+        return;
+      }
+      setVenueName(result.venueName ?? null);
+      const next = (result.layouts ?? []).map((l) => ({
+        id: l.id,
+        name: l.name,
+        floorPlanUrl: l.floorPlanUrl,
+        booths: l.booths.map((b) => ({
+          id: b.id,
+          boothNumber: b.boothNumber,
+          sizeLabel: b.sizeLabel,
+        })),
+      }));
+      setLayouts(next);
+      const first = next[0];
+      if (first) {
+        setSelectedLayoutId(first.id);
+        setSelectedBoothIds(new Set(first.booths.map((b) => b.id)));
+      } else {
+        setSelectedLayoutId('');
+        setSelectedBoothIds(new Set());
+      }
+    } catch (err) {
+      setImportError(err instanceof Error ? err.message : 'Failed to load venue layouts');
+    } finally {
+      setImportLoading(false);
+    }
+  };
+
+  const selectedLayout = layouts.find((l) => l.id === selectedLayoutId) ?? null;
+  const existingNumbers = useMemo(
+    () => new Set(booths.map((b) => b.boothNumber)),
+    [booths]
+  );
+
+  const selectLayout = (layoutId: string) => {
+    setSelectedLayoutId(layoutId);
+    const layout = layouts.find((l) => l.id === layoutId);
+    setSelectedBoothIds(new Set(layout?.booths.map((b) => b.id) ?? []));
+  };
+
+  const toggleBooth = (id: string) => {
+    setSelectedBoothIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const submitImport = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedLayoutId || selectedBoothIds.size === 0) {
+      setImportError('Select a layout and at least one booth.');
+      return;
+    }
+    setImportError(null);
+    setImportInfo(null);
+    run(async () => {
+      const result = await instantiateVenueBoothsAction(
+        slug,
+        eventId,
+        selectedLayoutId,
+        [...selectedBoothIds]
+      );
+      if (result.success) {
+        const skipped = result.skippedAlreadyInstantiated?.length ?? 0;
+        setImportInfo(
+          `Imported ${result.createdCount ?? 0} booth${
+            (result.createdCount ?? 0) === 1 ? '' : 's'
+          }${skipped ? ` (${skipped} already on this event skipped)` : ''}.`
+        );
+        if ((result.createdCount ?? 0) > 0) {
+          setShowImport(false);
+        }
+      }
+      return result;
+    });
   };
 
   const now = new Date();
@@ -872,14 +983,189 @@ function BoothsTab({
 
   return (
     <div className="space-y-4">
-      <div className="flex justify-between items-center">
+      <div className="flex flex-col gap-3 sm:flex-row sm:justify-between sm:items-start">
         <p className="text-sm text-gray-400">
-          Booth inventory sets the limit on physical booths. Sponsors pick from what&apos;s available in their portal (30-minute hold, then confirm).
+          Booth inventory sets the limit on physical booths. Sponsors pick from what&apos;s available in their portal (30-minute hold, then confirm). Import a venue layout to reuse floor-plan geometry without redrawing.
         </p>
-        <button onClick={() => setShowForm(true)} className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-500 shrink-0">
-          <Plus className="h-4 w-4" /> Add booths
-        </button>
+        <div className="flex flex-wrap gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => void openImport()}
+            className="flex items-center gap-2 rounded-lg border border-gray-600 bg-gray-800 px-4 py-2 text-sm font-medium text-white hover:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
+          >
+            <MapIcon className="h-4 w-4" aria-hidden />
+            Import from venue
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowForm(true)}
+            className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500"
+          >
+            <Plus className="h-4 w-4" /> Add booths
+          </button>
+        </div>
       </div>
+
+      {importInfo && (
+        <div
+          role="status"
+          className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-200"
+        >
+          {importInfo}
+        </div>
+      )}
+
+      {showImport && (
+        <form
+          onSubmit={submitImport}
+          className="rounded-xl border border-gray-700 bg-gray-800/60 p-5 space-y-4"
+          aria-labelledby="import-venue-layout-heading"
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <h3 id="import-venue-layout-heading" className="font-semibold text-white">
+                Import from venue layout
+              </h3>
+              <p className="text-xs text-gray-400 mt-1">
+                {venueName
+                  ? `Venue: ${venueName}. Select which template booths become sellable on this event.`
+                  : 'This event has no venue assigned — assign a venue first, then define booth layouts under Organizer → Venues.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowImport(false)}
+              className="rounded p-1 text-gray-400 hover:text-white"
+              aria-label="Close import panel"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          {importLoading ? (
+            <p className="text-sm text-gray-400">Loading layouts…</p>
+          ) : layouts.length === 0 ? (
+            <p className="text-sm text-gray-400">
+              No venue booth layouts found. Create them under{' '}
+              <a href="/organizer/venues" className="text-blue-400 hover:underline">
+                Venues → Booth Layout
+              </a>
+              .
+            </p>
+          ) : (
+            <>
+              <div>
+                <label htmlFor="import-layout" className="block text-xs text-gray-400 mb-1">
+                  Layout / level
+                </label>
+                <select
+                  id="import-layout"
+                  value={selectedLayoutId}
+                  onChange={(e) => selectLayout(e.target.value)}
+                  className={inputClass}
+                >
+                  {layouts.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {l.name} ({l.booths.length} booths)
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {selectedLayout && (
+                <fieldset>
+                  <legend className="text-xs text-gray-400 mb-2">
+                    Booths to make sellable
+                  </legend>
+                  <div className="mb-2 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      className="text-xs text-blue-400 hover:underline"
+                      onClick={() =>
+                        setSelectedBoothIds(
+                          new Set(selectedLayout.booths.map((b) => b.id))
+                        )
+                      }
+                    >
+                      Select all
+                    </button>
+                    <button
+                      type="button"
+                      className="text-xs text-blue-400 hover:underline"
+                      onClick={() => setSelectedBoothIds(new Set())}
+                    >
+                      Clear
+                    </button>
+                    <button
+                      type="button"
+                      className="text-xs text-blue-400 hover:underline"
+                      onClick={() =>
+                        setSelectedBoothIds(
+                          new Set(
+                            selectedLayout.booths
+                              .filter((b) => !existingNumbers.has(b.boothNumber))
+                              .map((b) => b.id)
+                          )
+                        )
+                      }
+                    >
+                      Select not yet imported
+                    </button>
+                  </div>
+                  <ul className="max-h-56 overflow-y-auto rounded-lg border border-gray-700 divide-y divide-gray-800">
+                    {selectedLayout.booths.map((b) => {
+                      const already = existingNumbers.has(b.boothNumber);
+                      const checked = selectedBoothIds.has(b.id);
+                      return (
+                        <li key={b.id}>
+                          <label className="flex items-center gap-3 px-3 py-2 text-sm cursor-pointer hover:bg-gray-800/80">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => toggleBooth(b.id)}
+                              className="rounded border-gray-600 bg-gray-900 text-blue-500 focus:ring-blue-500"
+                            />
+                            <span className="font-medium text-white">{b.boothNumber}</span>
+                            <span className="text-gray-400">{b.sizeLabel}</span>
+                            {already && (
+                              <span className="ml-auto text-[10px] uppercase tracking-wide text-amber-300/90">
+                                already on event
+                              </span>
+                            )}
+                          </label>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </fieldset>
+              )}
+
+              {importError && (
+                <p role="alert" className="text-sm text-red-300">
+                  {importError}
+                </p>
+              )}
+
+              <div className="flex gap-2">
+                <button
+                  type="submit"
+                  disabled={isPending || selectedBoothIds.size === 0}
+                  className="rounded-lg bg-blue-600 px-4 py-2 text-sm text-white hover:bg-blue-500 disabled:opacity-50"
+                >
+                  Import selected
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowImport(false)}
+                  className="rounded-lg bg-gray-700 px-4 py-2 text-sm text-gray-300"
+                >
+                  Cancel
+                </button>
+              </div>
+            </>
+          )}
+        </form>
+      )}
 
       {showForm && (
         <form onSubmit={submit} className="rounded-xl border border-gray-700 bg-gray-800/60 p-5 space-y-3">

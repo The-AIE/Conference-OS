@@ -67,8 +67,18 @@ async function main() {
   await prisma.apiKey.deleteMany();
   await prisma.eventPolicy.deleteMany();
   await prisma.event.deleteMany();
+  await prisma.boothSpace.deleteMany().catch(() => undefined);
+  await prisma.venueBooth.deleteMany().catch(() => undefined);
+  await prisma.venueBoothLayout.deleteMany().catch(() => undefined);
   await prisma.room.deleteMany();
   await prisma.venue.deleteMany();
+
+  // RCC floor plans shipped under public/venues/raleigh-convention-center/
+  // (Ballroom Level + Main Level). Exact per-booth map coordinates are NOT in
+  // the repo yet — seed uses a representative grid; import real geometry later.
+  const RCC_BALLROOM_FLOOR =
+    '/venues/raleigh-convention-center/ballroom-level.webp';
+  const RCC_MAIN_FLOOR = '/venues/raleigh-convention-center/main-level.webp';
 
   // ─── VENUE ──────────────────────────────────────────────
   const venue = await prisma.venue.create({
@@ -86,7 +96,16 @@ async function main() {
       wifiNetwork: 'AllThingsAI-2027',
       wifiPassword: 'AI@Raleigh2027!',
       emergencyContact: 'RCC Security: (919) 996-8500',
+      floorPlanUrl: RCC_BALLROOM_FLOOR,
+      floorPlanUrls: [RCC_BALLROOM_FLOOR, RCC_MAIN_FLOOR],
     },
+  });
+
+  // ─── RCC VENUE BOOTH LAYOUTS (#276) ─────────────────────
+  // Idempotent helper also usable against an existing RCC venue row.
+  await seedRccBoothLayouts(prisma, venue.id, {
+    ballroomFloorPlanUrl: RCC_BALLROOM_FLOOR,
+    mainFloorPlanUrl: RCC_MAIN_FLOOR,
   });
 
   // ─── ROOMS ──────────────────────────────────────────────
@@ -757,10 +776,123 @@ async function main() {
   console.log('✅ Seed complete!');
   console.log(`   Archive: All Things AI 2026 (slug: all-things-ai-2026) — ${speakers2026.length} speakers, ${archiveCount} sessions, 8 rooms at Durham Convention Center`);
   console.log('   Event: All Things AI 2027 (slug: all-things-ai-2027)');
-  console.log('   Venue: Raleigh Convention Center (5 rooms)');
+  console.log('   Venue: Raleigh Convention Center (5 rooms + Ballroom/Main booth layouts)');
   console.log('   3 tracks, 4 ticket types, 12 sessions (2027 placeholder schedule)');
   console.log('   3 sponsors, 5 CFP submissions, 4 scholarship apps');
   console.log('   10 registrations, 3 discount codes, 6 FAQs');
+  console.log(
+    '   NOTE: RCC booth geometry is a representative grid — real coordinates need importing.'
+  );
+}
+
+/**
+ * Upsert Ballroom Level + Main Level VenueBoothLayout rows and a representative
+ * booth set for the Raleigh Convention Center. Safe to re-run (keyed by layout
+ * name + boothNumber). Geometry is approximate placeholders — the floor-plan
+ * images are real assets under public/venues/raleigh-convention-center/.
+ */
+async function seedRccBoothLayouts(
+  db: PrismaClient,
+  venueId: string,
+  urls: { ballroomFloorPlanUrl: string; mainFloorPlanUrl: string }
+) {
+  type Spec = {
+    name: string;
+    floorPlanUrl: string;
+    displayOrder: number;
+    prefix: string;
+    count: number;
+    cols: number;
+  };
+
+  const specs: Spec[] = [
+    {
+      name: 'Ballroom Level',
+      floorPlanUrl: urls.ballroomFloorPlanUrl,
+      displayOrder: 0,
+      prefix: 'B',
+      count: 20,
+      cols: 10,
+    },
+    {
+      name: 'Main Level',
+      floorPlanUrl: urls.mainFloorPlanUrl,
+      displayOrder: 1,
+      prefix: 'M',
+      count: 30,
+      cols: 10,
+    },
+  ];
+
+  for (const spec of specs) {
+    let layout = await db.venueBoothLayout.findFirst({
+      where: { venueId, name: spec.name },
+    });
+    if (!layout) {
+      layout = await db.venueBoothLayout.create({
+        data: {
+          venueId,
+          name: spec.name,
+          floorPlanUrl: spec.floorPlanUrl,
+          displayOrder: spec.displayOrder,
+        },
+      });
+    } else if (layout.floorPlanUrl !== spec.floorPlanUrl) {
+      layout = await db.venueBoothLayout.update({
+        where: { id: layout.id },
+        data: {
+          floorPlanUrl: spec.floorPlanUrl,
+          displayOrder: spec.displayOrder,
+        },
+      });
+    }
+
+    // Representative grid: ~4%×3% booths in two rows (Ballroom) or three (Main).
+    const cellW = 8;
+    const cellH = 6;
+    const startX = 8;
+    const startY = 18;
+    const gapX = 1;
+    const gapY = 4;
+
+    for (let i = 0; i < spec.count; i++) {
+      const boothNumber = `${spec.prefix}-${String(101 + i)}`;
+      const col = i % spec.cols;
+      const row = Math.floor(i / spec.cols);
+      const geometry = {
+        x: startX + col * (cellW + gapX),
+        y: startY + row * (cellH + gapY),
+        w: cellW,
+        h: cellH,
+      };
+      const sizeLabel = i % 7 === 0 ? '10x12' : '10x10';
+
+      const existing = await db.venueBooth.findUnique({
+        where: {
+          layoutId_boothNumber: { layoutId: layout.id, boothNumber },
+        },
+      });
+      if (existing) {
+        // Keep organizer edits on re-seed of a non-wipe path; only fill blanks.
+        if (existing.geometry == null) {
+          await db.venueBooth.update({
+            where: { id: existing.id },
+            data: { geometry, sizeLabel: existing.sizeLabel || sizeLabel },
+          });
+        }
+        continue;
+      }
+      await db.venueBooth.create({
+        data: {
+          layoutId: layout.id,
+          boothNumber,
+          sizeLabel,
+          geometry,
+          displayOrder: i,
+        },
+      });
+    }
+  }
 }
 
 main()
