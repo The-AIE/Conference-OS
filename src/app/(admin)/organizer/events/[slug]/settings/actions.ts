@@ -8,7 +8,12 @@
 import { requireAdmin } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { revalidatePath } from 'next/cache';
-import { EventStatus, EspProvider, type SlackTrigger } from '@prisma/client';
+import {
+  EventFormat,
+  EventStatus,
+  EspProvider,
+  type SlackTrigger,
+} from '@prisma/client';
 import {
   normalizeSlackWebhookUrl,
   sendSlackMessage,
@@ -28,6 +33,8 @@ export async function updateEventDetails(
     startDate: Date;
     endDate: Date;
     status: EventStatus;
+    eventFormat: EventFormat;
+    timezone: string;
     bannerUrl: string | null;
     websiteUrl: string | null;
     xHandle: string | null;
@@ -37,6 +44,11 @@ export async function updateEventDetails(
 ) {
   await requireAdmin();
 
+  const timezone = data.timezone?.trim();
+  if (!timezone) {
+    throw new Error('Timezone is required');
+  }
+
   const validatedData = {
     name: data.name,
     slug: data.slug,
@@ -44,6 +56,8 @@ export async function updateEventDetails(
     startDate: data.startDate,
     endDate: data.endDate,
     status: data.status,
+    eventFormat: data.eventFormat,
+    timezone,
     bannerUrl: normalizeOptionalHttpUrl(data.bannerUrl, {
       label: 'Banner URL',
       kind: 'image',

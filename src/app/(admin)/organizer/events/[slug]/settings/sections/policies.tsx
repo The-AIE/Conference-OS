@@ -6,11 +6,11 @@
  */
 
 import { useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { Event, EventPolicy } from '@prisma/client';
 import {
   updatePolicies,
   createCustomPolicy,
-  updateCustomPolicy,
   deleteCustomPolicy,
 } from '../actions';
 import { toast } from 'sonner';
@@ -32,6 +32,7 @@ const builtInPolicies = [
 ];
 
 export default function PoliciesSection({ event }: PoliciesSectionProps) {
+  const router = useRouter();
   const [isLoading, setIsLoading] = useState(false);
   const [showCreateCustomPolicy, setShowCreateCustomPolicy] = useState(false);
 
@@ -90,6 +91,7 @@ export default function PoliciesSection({ event }: PoliciesSectionProps) {
         displayOrder: event.customPolicies.length + 2,
       });
       setShowCreateCustomPolicy(false);
+      router.refresh();
     } catch (error) {
       toast.error('Failed to create custom policy');
       console.error(error);
@@ -105,6 +107,7 @@ export default function PoliciesSection({ event }: PoliciesSectionProps) {
     try {
       await deleteCustomPolicy(id);
       toast.success('Custom policy deleted');
+      router.refresh();
     } catch (error) {
       toast.error('Failed to delete custom policy');
       console.error(error);

@@ -91,6 +91,8 @@ describe('URL save action boundaries', () => {
       startDate: new Date('2027-04-08T12:00:00.000Z'),
       endDate: new Date('2027-04-09T20:00:00.000Z'),
       status: 'DRAFT',
+      eventFormat: 'IN_PERSON',
+      timezone: 'America/New_York',
       bannerUrl: ' https://images.example.com/banner.png ',
       websiteUrl: 'https://example.com',
       xHandle: null,
@@ -140,6 +142,8 @@ describe('URL save action boundaries', () => {
         startDate: new Date('2027-04-08T12:00:00.000Z'),
         endDate: new Date('2027-04-09T20:00:00.000Z'),
         status: 'DRAFT',
+        eventFormat: 'IN_PERSON',
+        timezone: 'America/New_York',
         bannerUrl: 'javascript:alert(1)',
         websiteUrl: null,
         xHandle: null,
@@ -147,6 +151,54 @@ describe('URL save action boundaries', () => {
         hashtag: null,
       })
     ).rejects.toThrow(/must use HTTPS/);
+    expect(mocks.eventUpdate).not.toHaveBeenCalled();
+  });
+
+  it('persists eventFormat and timezone from event details', async () => {
+    await updateEventDetails('event-1', {
+      name: 'Cosmic',
+      slug: 'cosmic-2027',
+      description: null,
+      startDate: new Date('2027-04-08T12:00:00.000Z'),
+      endDate: new Date('2027-04-09T20:00:00.000Z'),
+      status: 'PUBLISHED',
+      eventFormat: 'HYBRID',
+      timezone: 'America/Los_Angeles',
+      bannerUrl: null,
+      websiteUrl: null,
+      xHandle: null,
+      linkedinUrl: null,
+      hashtag: null,
+    });
+
+    expect(mocks.eventUpdate).toHaveBeenCalledWith({
+      where: { id: 'event-1' },
+      data: expect.objectContaining({
+        eventFormat: 'HYBRID',
+        timezone: 'America/Los_Angeles',
+        status: 'PUBLISHED',
+      }),
+    });
+  });
+
+  it('rejects empty timezone before Prisma is called', async () => {
+    await expect(
+      updateEventDetails('event-1', {
+        name: 'Cosmic',
+        slug: 'cosmic-2027',
+        description: null,
+        startDate: new Date('2027-04-08T12:00:00.000Z'),
+        endDate: new Date('2027-04-09T20:00:00.000Z'),
+        status: 'DRAFT',
+        eventFormat: 'IN_PERSON',
+        timezone: '   ',
+        bannerUrl: null,
+        websiteUrl: null,
+        xHandle: null,
+        linkedinUrl: null,
+        hashtag: null,
+      })
+    ).rejects.toThrow(/Timezone is required/);
     expect(mocks.eventUpdate).not.toHaveBeenCalled();
   });
 

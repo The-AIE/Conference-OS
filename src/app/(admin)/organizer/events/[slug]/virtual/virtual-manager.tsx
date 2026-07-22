@@ -110,35 +110,85 @@ export default function VirtualManagerComponent({ event }: VirtualManager) {
   const virtualSessions = event.sessions.filter((s) => s.virtualSession);
   const nonVirtualSessions = event.sessions.filter((s) => !s.virtualSession);
 
+  const emptyForm = (): typeof formData => ({
+    provider: 'ZOOM',
+    joinUrl: '',
+    hostUrl: '',
+    registrationUrl: '',
+    streamKey: '',
+    streamUrl: '',
+    youtubeVideoId: '',
+    youtubeStreamKey: '',
+    recordingUrl: '',
+  });
+
   const handleCreateVirtualSession = async (sessionId: string) => {
     setSelectedSessionForCreate(sessionId);
+    setEditingVirtualId(null);
+    setFormData(emptyForm());
+    setShowCreateModal(true);
+  };
+
+  const handleEditVirtualSession = (virtualSessionId: string) => {
+    const session = virtualSessions.find(
+      (s) => s.virtualSession?.id === virtualSessionId
+    );
+    const vs = session?.virtualSession;
+    if (!vs) return;
+
+    setEditingVirtualId(virtualSessionId);
+    setSelectedSessionForCreate(null);
     setFormData({
-      provider: 'ZOOM',
-      joinUrl: '',
-      hostUrl: '',
-      registrationUrl: '',
-      streamKey: '',
-      streamUrl: '',
-      youtubeVideoId: '',
-      youtubeStreamKey: '',
-      recordingUrl: '',
+      provider: (vs.provider as WebinarProvider) || 'ZOOM',
+      joinUrl: vs.joinUrl || '',
+      hostUrl: vs.hostUrl || '',
+      registrationUrl: vs.registrationUrl || '',
+      streamKey: vs.streamKey || '',
+      streamUrl: vs.streamUrl || '',
+      youtubeVideoId: vs.youtubeVideoId || '',
+      youtubeStreamKey: vs.youtubeStreamKey || '',
+      recordingUrl: vs.recordingUrl || '',
     });
     setShowCreateModal(true);
   };
 
+  const handleCloseModal = () => {
+    setShowCreateModal(false);
+    setSelectedSessionForCreate(null);
+    setEditingVirtualId(null);
+    setFormData(emptyForm());
+  };
+
   const handleSaveVirtualSession = async () => {
-    if (!selectedSessionForCreate) return;
+    if (!selectedSessionForCreate && !editingVirtualId) return;
 
     setIsLoading(true);
     try {
-      await createVirtualSession(selectedSessionForCreate, formData);
-      setShowCreateModal(false);
-      setSelectedSessionForCreate(null);
+      if (editingVirtualId) {
+        await updateVirtualSession(editingVirtualId, {
+          provider: formData.provider,
+          joinUrl: formData.joinUrl || null,
+          hostUrl: formData.hostUrl || null,
+          registrationUrl: formData.registrationUrl || null,
+          streamKey: formData.streamKey || null,
+          streamUrl: formData.streamUrl || null,
+          youtubeVideoId: formData.youtubeVideoId || null,
+          youtubeStreamKey: formData.youtubeStreamKey || null,
+          recordingUrl: formData.recordingUrl || null,
+        });
+      } else if (selectedSessionForCreate) {
+        await createVirtualSession(selectedSessionForCreate, formData);
+      }
+      handleCloseModal();
       // Refresh page to show new data
       window.location.reload();
     } catch (error) {
-      console.error('Error creating virtual session:', error);
-      alert('Failed to create virtual session');
+      console.error('Error saving virtual session:', error);
+      alert(
+        editingVirtualId
+          ? 'Failed to update virtual session'
+          : 'Failed to create virtual session'
+      );
     } finally {
       setIsLoading(false);
     }
@@ -387,7 +437,9 @@ export default function VirtualManagerComponent({ event }: VirtualManager) {
                     </div>
 
                     <button
-                      onClick={() => setEditingVirtualId(session.virtualSession!.id)}
+                      onClick={() =>
+                        handleEditVirtualSession(session.virtualSession!.id)
+                      }
                       className="flex items-center gap-2 rounded-lg bg-blue-600 px-3 py-2 text-sm font-medium text-white hover:bg-blue-700 transition-colors"
                       title="Edit virtual session"
                     >
@@ -436,13 +488,15 @@ export default function VirtualManagerComponent({ event }: VirtualManager) {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
           <div className="relative w-full max-w-2xl rounded-lg bg-gray-800 p-8 max-h-[90vh] overflow-y-auto">
             <button
-              onClick={() => setShowCreateModal(false)}
+              onClick={handleCloseModal}
               className="absolute right-4 top-4 rounded-lg p-2 text-gray-400 hover:bg-gray-700"
             >
               <X className="h-6 w-6" />
             </button>
 
-            <h2 className="text-2xl font-bold text-white mb-6">Create Virtual Session</h2>
+            <h2 className="text-2xl font-bold text-white mb-6">
+              {editingVirtualId ? 'Edit Virtual Session' : 'Create Virtual Session'}
+            </h2>
 
             <div className="space-y-6">
               {/* Provider Selection */}
@@ -668,10 +722,14 @@ export default function VirtualManagerComponent({ event }: VirtualManager) {
                   className="flex-1 flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-6 py-3 font-semibold text-white hover:bg-blue-700 transition-colors disabled:opacity-50"
                 >
                   <Save className="h-4 w-4" />
-                  {isLoading ? 'Saving...' : 'Create Virtual Session'}
+                  {isLoading
+                    ? 'Saving...'
+                    : editingVirtualId
+                      ? 'Save Changes'
+                      : 'Create Virtual Session'}
                 </button>
                 <button
-                  onClick={() => setShowCreateModal(false)}
+                  onClick={handleCloseModal}
                   className="flex-1 rounded-lg border border-gray-600 px-6 py-3 font-semibold text-gray-300 hover:bg-gray-700 transition-colors"
                 >
                   Cancel

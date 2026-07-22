@@ -6,7 +6,7 @@
  */
 
 import { useState } from 'react';
-import { Room } from '@prisma/client';
+import { Room, type RoomType } from '@prisma/client';
 import { createRoom, updateRoom } from './actions';
 
 interface RoomFormProps {
@@ -16,15 +16,16 @@ interface RoomFormProps {
   onCancel: () => void;
 }
 
-const ROOM_TYPES = [
-  'CONFERENCE',
+// Must match prisma RoomType enum exactly.
+const ROOM_TYPES: RoomType[] = [
+  'MAIN_STAGE',
   'BREAKOUT',
+  'WORKSHOP',
   'KEYNOTE',
   'EXPO',
-  'WORKSHOP',
-  'LOUNGE',
-  'DINING',
-  'OTHER',
+  'NETWORKING',
+  'GREEN_ROOM',
+  'REGISTRATION',
 ];
 
 const AV_EQUIPMENT_OPTIONS = [
@@ -41,7 +42,7 @@ const AV_EQUIPMENT_OPTIONS = [
 export function RoomForm({ venueId, room, onSuccess, onCancel }: RoomFormProps) {
   const [formData, setFormData] = useState({
     name: room?.name || '',
-    roomType: room?.roomType || 'CONFERENCE',
+    roomType: room?.roomType || 'BREAKOUT',
     capacity: room?.capacity || 0,
     softCapacity: room?.softCapacity || undefined,
     floor: room?.floor || '',
@@ -162,7 +163,12 @@ export function RoomForm({ venueId, room, onSuccess, onCancel }: RoomFormProps) 
           <select
             id="roomType"
             value={formData.roomType}
-            onChange={(e) => setFormData((prev) => ({ ...prev, roomType: e.target.value }))}
+            onChange={(e) =>
+              setFormData((prev) => ({
+                ...prev,
+                roomType: e.target.value as RoomType,
+              }))
+            }
             className="mt-2 w-full rounded-lg border border-gray-600 bg-gray-700 px-4 py-2 text-white focus:border-blue-500 focus:outline-none"
             disabled={isLoading}
           >

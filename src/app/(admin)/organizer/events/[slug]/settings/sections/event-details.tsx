@@ -6,8 +6,7 @@
  */
 
 import { useState } from 'react';
-import { Event } from '@prisma/client';
-import { EventStatus } from '@prisma/client';
+import { Event, EventFormat, EventStatus } from '@prisma/client';
 import { FieldHelp, fieldHelpDescribedById } from '@/components/field-help';
 import { updateEventDetails } from '../actions';
 import { toast } from 'sonner';
@@ -18,9 +17,28 @@ interface EventDetailsSectionProps {
 
 const statusOptions: { value: EventStatus; label: string }[] = [
   { value: 'DRAFT', label: 'Draft' },
+  { value: 'COMING_SOON', label: 'Coming Soon' },
   { value: 'PUBLISHED', label: 'Published' },
   { value: 'CANCELLED', label: 'Cancelled' },
   { value: 'COMPLETED', label: 'Completed' },
+];
+
+const formatOptions: { value: EventFormat; label: string }[] = [
+  { value: 'IN_PERSON', label: 'In Person' },
+  { value: 'VIRTUAL', label: 'Virtual' },
+  { value: 'HYBRID', label: 'Hybrid' },
+];
+
+// Common IANA zones used by US/CA events; free-text still accepted via datalist.
+const TIMEZONE_SUGGESTIONS = [
+  'America/New_York',
+  'America/Chicago',
+  'America/Denver',
+  'America/Los_Angeles',
+  'America/Phoenix',
+  'America/Toronto',
+  'America/Vancouver',
+  'UTC',
 ];
 
 export default function EventDetailsSection({ event }: EventDetailsSectionProps) {
@@ -32,6 +50,8 @@ export default function EventDetailsSection({ event }: EventDetailsSectionProps)
     startDate: event.startDate.toISOString().split('T')[0],
     endDate: event.endDate.toISOString().split('T')[0],
     status: event.status,
+    eventFormat: event.eventFormat,
+    timezone: event.timezone || 'America/New_York',
     bannerUrl: event.bannerUrl || '',
     websiteUrl: event.websiteUrl || '',
     xHandle: event.xHandle || '',
@@ -59,6 +79,8 @@ export default function EventDetailsSection({ event }: EventDetailsSectionProps)
         startDate: new Date(formData.startDate),
         endDate: new Date(formData.endDate),
         status: formData.status as EventStatus,
+        eventFormat: formData.eventFormat as EventFormat,
+        timezone: formData.timezone,
         bannerUrl: formData.bannerUrl || null,
         websiteUrl: formData.websiteUrl || null,
         xHandle: formData.xHandle || null,
@@ -67,7 +89,9 @@ export default function EventDetailsSection({ event }: EventDetailsSectionProps)
       });
       toast.success('Event details updated successfully');
     } catch (error) {
-      toast.error('Failed to update event details');
+      toast.error(
+        error instanceof Error ? error.message : 'Failed to update event details'
+      );
       console.error(error);
     } finally {
       setIsLoading(false);
@@ -156,28 +180,79 @@ export default function EventDetailsSection({ event }: EventDetailsSectionProps)
           </div>
         </div>
 
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label
+              htmlFor="event-settings-status"
+              className="mb-2 flex items-center gap-1.5 text-sm font-medium text-gray-300"
+            >
+              Status
+              <FieldHelp fieldKey="event-settings.status" label="Status" />
+            </label>
+            <select
+              id="event-settings-status"
+              name="status"
+              value={formData.status}
+              onChange={handleChange}
+              aria-describedby={fieldHelpDescribedById('event-settings.status')}
+              className="w-full rounded-lg bg-gray-700 border border-gray-600 px-4 py-2 text-white focus:border-blue-500 focus:outline-none"
+            >
+              {statusOptions.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label
+              htmlFor="event-settings-format"
+              className="mb-2 block text-sm font-medium text-gray-300"
+            >
+              Event format
+            </label>
+            <select
+              id="event-settings-format"
+              name="eventFormat"
+              value={formData.eventFormat}
+              onChange={handleChange}
+              className="w-full rounded-lg bg-gray-700 border border-gray-600 px-4 py-2 text-white focus:border-blue-500 focus:outline-none"
+            >
+              {formatOptions.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
         <div>
           <label
-            htmlFor="event-settings-status"
-            className="mb-2 flex items-center gap-1.5 text-sm font-medium text-gray-300"
+            htmlFor="event-settings-timezone"
+            className="mb-2 block text-sm font-medium text-gray-300"
           >
-            Status
-            <FieldHelp fieldKey="event-settings.status" label="Status" />
+            Timezone
           </label>
-          <select
-            id="event-settings-status"
-            name="status"
-            value={formData.status}
+          <input
+            id="event-settings-timezone"
+            type="text"
+            name="timezone"
+            list="event-timezone-suggestions"
+            value={formData.timezone}
             onChange={handleChange}
-            aria-describedby={fieldHelpDescribedById('event-settings.status')}
-            className="w-full rounded-lg bg-gray-700 border border-gray-600 px-4 py-2 text-white focus:border-blue-500 focus:outline-none"
-          >
-            {statusOptions.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
+            required
+            placeholder="America/New_York"
+            className="w-full rounded-lg bg-gray-700 border border-gray-600 px-4 py-2 text-white placeholder-gray-400 focus:border-blue-500 focus:outline-none"
+          />
+          <datalist id="event-timezone-suggestions">
+            {TIMEZONE_SUGGESTIONS.map((tz) => (
+              <option key={tz} value={tz} />
             ))}
-          </select>
+          </datalist>
+          <p className="text-xs text-gray-400 mt-1">
+            IANA timezone used for public schedule times and report exports
+          </p>
         </div>
 
         <div>

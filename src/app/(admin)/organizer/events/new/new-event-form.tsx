@@ -9,7 +9,7 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
-import type { EventStatus } from "@prisma/client";
+import type { EventFormat, EventStatus } from "@prisma/client";
 import { createEvent } from "./actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -56,6 +56,7 @@ export function NewEventForm({ venues }: { venues: Venue[] }) {
   async function handleSubmit(formData: FormData) {
     startTransition(async () => {
       try {
+        const venueIdRaw = formData.get("venueId");
         const result = await createEvent({
           name: formData.get("name") as string,
           slug: formData.get("slug") as string,
@@ -63,6 +64,12 @@ export function NewEventForm({ venues }: { venues: Venue[] }) {
           startDate: new Date(formData.get("startDate") as string),
           endDate: new Date(formData.get("endDate") as string),
           status: (formData.get("status") as EventStatus) || "DRAFT",
+          eventFormat:
+            (formData.get("eventFormat") as EventFormat) || "IN_PERSON",
+          venueId:
+            typeof venueIdRaw === "string" && venueIdRaw.length > 0
+              ? venueIdRaw
+              : null,
         });
         if (result.success) {
           toast.success("Event created successfully");

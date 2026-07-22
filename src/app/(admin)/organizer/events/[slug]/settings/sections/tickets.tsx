@@ -6,11 +6,11 @@
  */
 
 import { useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { Event, TicketType } from '@prisma/client';
 import { FieldHelp, fieldHelpDescribedById } from '@/components/field-help';
 import {
   createTicketType,
-  updateTicketType,
   deleteTicketType,
   updateEventTicketConfig,
 } from '../actions';
@@ -32,9 +32,9 @@ function toDateTimeLocal(value: Date | null): string {
 }
 
 export default function TicketsSection({ event }: TicketsSectionProps) {
+  const router = useRouter();
   const [isLoading, setIsLoading] = useState(false);
   const [showCreateForm, setShowCreateForm] = useState(false);
-  const [editingId, setEditingId] = useState<string | null>(null);
 
   const [totalCapacity, setTotalCapacity] = useState(
     event.totalCapacity?.toString() || ''
@@ -58,8 +58,6 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
     saleStartsAt: '',
     saleEndsAt: '',
   });
-
-  const [editForm, setEditForm] = useState<Partial<TicketType> | null>(null);
 
   const handleSaveConfig = async () => {
     setIsLoading(true);
@@ -115,6 +113,7 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
         saleEndsAt: '',
       });
       setShowCreateForm(false);
+      router.refresh();
     } catch (error) {
       toast.error('Failed to create ticket type');
       console.error(error);
@@ -130,6 +129,7 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
     try {
       await deleteTicketType(id);
       toast.success('Ticket type deleted');
+      router.refresh();
     } catch (error) {
       toast.error('Failed to delete ticket type');
       console.error(error);

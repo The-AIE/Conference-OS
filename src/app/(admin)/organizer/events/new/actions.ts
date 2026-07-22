@@ -7,7 +7,7 @@
 
 import { requireAdmin } from '@/lib/auth';
 import { prisma } from '@/lib/db';
-import { EventStatus } from '@prisma/client';
+import { EventFormat, EventStatus } from '@prisma/client';
 
 interface CreateEventInput {
   name: string;
@@ -16,6 +16,9 @@ interface CreateEventInput {
   startDate: Date;
   endDate: Date;
   status: EventStatus;
+  eventFormat?: EventFormat;
+  venueId?: string | null;
+  timezone?: string;
 }
 
 interface CreateEventResult {
@@ -23,6 +26,8 @@ interface CreateEventResult {
   eventId?: string;
   error?: string;
 }
+
+const EVENT_FORMATS: EventFormat[] = ['IN_PERSON', 'VIRTUAL', 'HYBRID'];
 
 export async function createEvent(input: CreateEventInput): Promise<CreateEventResult> {
   try {
@@ -36,6 +41,22 @@ export async function createEvent(input: CreateEventInput): Promise<CreateEventR
 
     if (input.startDate >= input.endDate) {
       return { success: false, error: 'End date must be after start date' };
+    }
+
+    const eventFormat =
+      input.eventFormat && EVENT_FORMATS.includes(input.eventFormat)
+        ? input.eventFormat
+        : 'IN_PERSON';
+
+    const venueId = input.venueId?.trim() || null;
+    if (venueId) {
+      const venue = await prisma.venue.findUnique({
+        where: { id: venueId },
+        select: { id: true },
+      });
+      if (!venue) {
+        return { success: false, error: 'Selected venue was not found' };
+      }
     }
 
     // Check if slug is unique
@@ -56,6 +77,9 @@ export async function createEvent(input: CreateEventInput): Promise<CreateEventR
         startDate: input.startDate,
         endDate: input.endDate,
         status: input.status,
+        eventFormat,
+        venueId,
+        timezone: input.timezone?.trim() || 'America/New_York',
         scheduleStatus: 'DRAFT',
       },
     });

@@ -6,12 +6,12 @@
  */
 
 import { useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { Event, Track, Room } from '@prisma/client';
 import { FieldHelp, fieldHelpDescribedById } from '@/components/field-help';
 import {
   updateCfpConfig,
   createTrack,
-  updateTrack,
   deleteTrack,
 } from '../actions';
 import { toast } from 'sonner';
@@ -24,6 +24,7 @@ interface CfpConfigSectionProps {
 }
 
 export default function CfpConfigSection({ event }: CfpConfigSectionProps) {
+  const router = useRouter();
   const [isLoading, setIsLoading] = useState(false);
   const [cfpOpen, setCfpOpen] = useState(event.cfpOpen);
   const [scholarshipOpen, setScholarshipOpen] = useState(event.scholarshipOpen);
@@ -73,6 +74,7 @@ export default function CfpConfigSection({ event }: CfpConfigSectionProps) {
         color: '#3b82f6',
       });
       setShowCreateTrack(false);
+      router.refresh();
     } catch (error) {
       toast.error('Failed to create track');
       console.error(error);
@@ -88,6 +90,7 @@ export default function CfpConfigSection({ event }: CfpConfigSectionProps) {
     try {
       await deleteTrack(id);
       toast.success('Track deleted');
+      router.refresh();
     } catch (error) {
       toast.error('Failed to delete track');
       console.error(error);
