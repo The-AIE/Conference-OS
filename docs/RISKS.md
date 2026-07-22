@@ -2,16 +2,18 @@
 
 Known blind spots, risks, and usability gaps for ConferenceOS, each mapped to a tracking issue. Compiled 2026-07-18 from the QA report, the backlog, the live infra config, and observed dev-workflow behavior. Filter issues by the `risk` and `blocks-launch` labels.
 
-Issue #88 isolated Preview and Development from Production. Schema changes still
-reach Production through the guarded Vercel build, and issue #89 still blocks
-direct Production migration deployment. Treat `blocks-launch` items as gates
-for taking real registrations/payments.
+Issue #88 isolated Preview and Development from Production. Schema changes reach
+Production through the guarded Vercel build. Production's `_prisma_migrations`
+was reconciled on 2026-07-22 (issue #89) via a verified `migrate resolve
+--applied` walk; the build cutover from `db push` to `migrate deploy` — which
+gives real history + rollback — is in review. Treat `blocks-launch` items as
+gates for taking real registrations/payments.
 
 ## Blocks a real (money-taking) launch
 
 | Risk | Issue |
 |---|---|
-| Prod migrations never reconciled; schema ships via `prisma db push` — no history, no rollback, can drop data | #89 |
+| Prod migrations reconciled 2026-07-22 (verified `resolve --applied` walk); `build.mjs` cutover from `db push` to `migrate deploy` is in review — full history + rollback lands when it merges | #89 |
 | Legacy Production Neon resource still allows all environment connections; current project aliases are Production-only, but an Owner must lock the resource and rotate credentials | #229 |
 | No tested backups/restore (Neon PITR + drill) | #90 |
 | Stripe is a placeholder key + webhook secret unset — can't take real payments | #92 |
@@ -62,5 +64,6 @@ Most of these are *known* (they live in `BACKLOG.md` and the QA report). The gap
 isn't awareness — it is maintaining an owned, prioritized register separating
 "blocks launch" from "later." Environment isolation under #88 removed one
 failure mode, while the guarded build and exact schema review remain the brake
-on changes touching `prisma/schema.prisma` until #89 reconciles Production
-migration history.
+on changes touching `prisma/schema.prisma`. #89 reconciled Production migration
+history on 2026-07-22; once its `migrate deploy` cutover merges, schema changes
+ship with real migration history and rollback rather than `db push`.

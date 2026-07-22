@@ -148,28 +148,46 @@ async function main() {
   }
 
   if (inspection.approved.length === 0) {
-    console.log("[schema] Database already matches prisma/schema.prisma.");
+    console.log(
+      "[schema] Database already matches prisma/schema.prisma; running migrate deploy to apply any unrecorded migrations."
+    );
   } else {
     console.log(
-      `[schema] Approved ${inspection.approved.length} additive statement(s): ${summarizeApprovedOperations(inspection.approved)}.`
+      `[schema] ${inspection.approved.length} pending additive change(s): ${summarizeApprovedOperations(inspection.approved)}.`
     );
-    const pushResult = await run(
-      prismaExecutable,
-      ["db", "push", "--skip-generate"],
-      databaseUrl
-    );
-    printCommandOutput(pushResult);
-
-    const verification = inspectSchemaDiff(
-      (await readSchemaDiff(databaseUrl)).stdout
-    );
-    if (verification.approved.length > 0 || verification.rejected.length > 0) {
-      throw new Error(
-        "[schema] Schema apply returned success, but the database still differs from prisma/schema.prisma."
-      );
-    }
-    console.log("[schema] Additive schema apply completed.");
   }
+
+  // Apply committed migrations with full history + rollback (issue #89).
+  // Production's `_prisma_migrations` was reconciled on 2026-07-22 via a
+  // verified `migrate resolve --applied` walk (rehearsed on a COW clone of
+  // prod first), so `migrate deploy` now applies cleanly — replacing the
+  // historical `db push --skip-generate`, which left no migration history and
+  // no rollback. The additive gate above still refuses any non-additive drift
+  // before we apply; the post-verify below confirms the database matches
+  // prisma/schema.prisma afterward. Never reintroduce `db push` here.
+  const deployResult = await retryTransientDatabaseOperation(
+    () => run(prismaExecutable, ["migrate", "deploy"], databaseUrl),
+    {
+      onRetry: ({ nextAttempt, maxAttempts, delayMs }) => {
+        console.warn(
+          `[schema] Database connection unavailable; retrying migrate deploy in ${delayMs / 1_000}s (attempt ${nextAttempt}/${maxAttempts}).`
+        );
+      },
+    }
+  );
+  printCommandOutput(deployResult);
+
+  const verification = inspectSchemaDiff(
+    (await readSchemaDiff(databaseUrl)).stdout
+  );
+  if (verification.approved.length > 0 || verification.rejected.length > 0) {
+    throw new Error(
+      "[schema] migrate deploy completed, but the database still differs from prisma/schema.prisma. A migration may be missing for a schema change — add it and redeploy."
+    );
+  }
+  console.log(
+    "[schema] Migrations applied via migrate deploy; database matches prisma/schema.prisma."
+  );
 
   console.log("[build] Starting Next.js production build.");
   const buildResult = await run(
