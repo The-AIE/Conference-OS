@@ -23,6 +23,8 @@ describe("public route allowlist (#298)", () => {
     `/events/${slug}/policies/code-of-conduct`,
     // Volunteer sign-up is public (issue #29).
     `/events/${slug}/volunteers`,
+    // Venue details + floor maps (event landing restructure).
+    `/events/${slug}/venue`,
     // Site-wide speaker directory + retired event-scoped redirect target.
     `/speakers`,
     `/events/${slug}/speakers/directory`,

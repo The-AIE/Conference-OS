@@ -19,6 +19,7 @@ import { Calendar, MapPin, Users, Clock, Video } from 'lucide-react';
 import { EventWrapper } from './event-wrapper';
 import { SpaceHeroBg } from '@/components/space-hero-bg';
 import { SocialIcon } from '@/components/social-icon';
+import { PersonAvatar } from '@/components/person-avatar';
 import { isSchedulePublished } from '@/lib/schedule-visibility';
 import { isSessionWithinEventWindow } from '@/lib/schedule-editor';
 import { isDemoRole, parseDemoRole, projectEventForDemoRole, getDemoRoleNav } from '@/lib/demo-mode';
@@ -29,6 +30,55 @@ import {
   getEventTypeLabel,
   getEventTypePresentation,
 } from '@/lib/event-type';
+
+const FEATURED_SPEAKER_LIMIT = 8;
+const NON_SPEAKER_SESSION_TYPES = new Set(['BREAK', 'LUNCH', 'NETWORKING']);
+
+type SpeakerSourceSession = {
+  speakerName: string | null;
+  speakerPhoto: string | null;
+  speakerTitle: string | null;
+  speakerCompany: string | null;
+  sessionType: string;
+};
+
+/** Prefer keynotes, dedupe by speaker name, fill to ~6–8 cards. */
+function pickFeaturedSpeakers(
+  sessions: SpeakerSourceSession[],
+  limit = FEATURED_SPEAKER_LIMIT
+) {
+  const ranked = [...sessions].sort((a, b) => {
+    const aKey = a.sessionType === 'KEYNOTE' ? 0 : 1;
+    const bKey = b.sessionType === 'KEYNOTE' ? 0 : 1;
+    return aKey - bKey;
+  });
+
+  const seen = new Set<string>();
+  const featured: {
+    name: string;
+    photo: string | null;
+    title: string | null;
+    company: string | null;
+  }[] = [];
+
+  for (const session of ranked) {
+    const name = session.speakerName?.trim();
+    if (!name) continue;
+    if (NON_SPEAKER_SESSION_TYPES.has(session.sessionType)) continue;
+    const key = name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    featured.push({
+      name,
+      photo: session.speakerPhoto,
+      title: session.speakerTitle,
+      company: session.speakerCompany,
+    });
+    if (featured.length >= limit) break;
+  }
+
+  return featured;
+}
 
 interface EventPageProps {
   params: Promise<{
@@ -81,8 +131,13 @@ export default async function EventPage({ params, searchParams }: EventPageProps
           room: true,
           virtualSession: { select: { id: true } },
         },
-        take: 6,
         orderBy: { startTime: 'asc' },
+      },
+      sponsors: {
+        include: {
+          sponsor: true,
+          tier: true,
+        },
       },
       _count: {
         select: {
@@ -110,14 +165,30 @@ export default async function EventPage({ params, searchParams }: EventPageProps
     : null;
   // Hide sessions that fall outside the event window so public visitors never
   // see a featured talk dated the day before (or after) the event.
-  const featuredSessions = event.sessions.filter((session) =>
-    isSessionWithinEventWindow(
-      session.startTime,
-      session.endTime,
-      event.startDate,
-      event.endDate
+  const featuredSessions = event.sessions
+    .filter((session) =>
+      isSessionWithinEventWindow(
+        session.startTime,
+        session.endTime,
+        event.startDate,
+        event.endDate
+      )
     )
-  );
+    .slice(0, 6);
+  const featuredSpeakers = scheduleIsPublished
+    ? pickFeaturedSpeakers(event.sessions)
+    : [];
+
+  // Sponsors ordered by tier (ORGANIZING first, then displayOrder), then company.
+  const sponsorsByTier = [...event.sponsors].sort((a, b) => {
+    if (a.tier.kind !== b.tier.kind) {
+      return a.tier.kind === 'ORGANIZING' ? -1 : 1;
+    }
+    if (a.tier.displayOrder !== b.tier.displayOrder) {
+      return a.tier.displayOrder - b.tier.displayOrder;
+    }
+    return a.sponsor.companyName.localeCompare(b.sponsor.companyName);
+  });
   const dateRange =
     eventStartDate === eventEndDate
       ? eventStartDate
@@ -316,40 +387,145 @@ export default async function EventPage({ params, searchParams }: EventPageProps
         </div>
       </div>
 
-      {/* Venue Maps Section */}
-      {event.venue && event.venue.floorPlanUrls.length > 0 && (
-        <div className="bg-white py-16">
+      {/* Venue summary → full details + floor maps on /venue */}
+      {event.venue && (
+        <div className="bg-white py-12">
           <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-            <h2 className="text-3xl font-bold text-gray-900 mb-2">Venue Maps</h2>
-            <p className="text-gray-600 mb-8">
-              {event.venue.name} — {event.venue.address}, {event.venue.city}, {event.venue.state}
-            </p>
-            <div className="grid grid-cols-1 gap-8 md:grid-cols-2">
-              {event.venue.floorPlanUrls.map((url) => {
-                const label = url
-                  .split('/')
-                  .pop()
-                  ?.replace(/\.[a-z0-9]+$/i, '')
-                  .replace(/-/g, ' ')
-                  .replace(/\b\w/g, (c) => c.toUpperCase());
-                return (
-                  <a
-                    key={url}
-                    href={url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="block rounded-lg border border-gray-200 overflow-hidden hover:shadow-lg transition-shadow"
-                  >
-                    <img src={url} alt={`${label} floor plan`} className="w-full h-auto" />
-                    <p className="text-sm font-medium text-gray-700 px-4 py-3 border-t border-gray-100">
-                      {label}
-                    </p>
-                  </a>
-                );
-              })}
+            <div className="flex flex-col gap-4 rounded-xl border border-gray-200 bg-gray-50 p-6 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-start gap-3">
+                <MapPin
+                  className="mt-0.5 h-6 w-6 shrink-0 text-nebula-600"
+                  aria-hidden="true"
+                />
+                <div>
+                  <h2 className="text-xl font-semibold text-gray-900">
+                    {event.venue.name}
+                  </h2>
+                  <p className="text-gray-600">
+                    {event.venue.city}, {event.venue.state}
+                  </p>
+                </div>
+              </div>
+              <Link
+                href={`/events/${eventSlug}/venue`}
+                className="inline-flex min-h-11 items-center justify-center rounded-full border border-nebula-600 px-5 py-2.5 text-sm font-semibold text-nebula-700 transition-colors hover:bg-nebula-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-nebula-600"
+              >
+                View venue & floor maps →
+              </Link>
             </div>
           </div>
         </div>
+      )}
+
+      {/* Featured Speakers — keynotes first, deduped by name */}
+      {scheduleIsPublished && featuredSpeakers.length > 0 && (
+        <section
+          className="bg-gray-50 py-16"
+          aria-labelledby="featured-speakers-heading"
+        >
+          <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+            <div className="mb-10 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+              <h2
+                id="featured-speakers-heading"
+                className="text-3xl font-bold text-gray-900"
+              >
+                Featured Speakers
+              </h2>
+              <Link
+                href={`/events/${eventSlug}/speakers`}
+                className="inline-flex min-h-11 items-center text-sm font-semibold text-nebula-600 hover:text-nebula-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-nebula-600"
+              >
+                See all speakers →
+              </Link>
+            </div>
+            <ul className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-4">
+              {featuredSpeakers.map((speaker) => {
+                const subtitle = [speaker.title, speaker.company]
+                  .filter(Boolean)
+                  .join(' · ');
+                return (
+                  <li key={speaker.name}>
+                    <article className="flex h-full flex-col items-center rounded-xl border border-gray-200 bg-white p-5 text-center shadow-sm">
+                      <PersonAvatar
+                        name={speaker.name}
+                        uploadedAvatarUrl={speaker.photo}
+                        className="mb-3 h-20 w-20 text-xl ring-2 ring-nebula-100 sm:h-24 sm:w-24 sm:text-2xl"
+                      />
+                      <h3 className="text-sm font-semibold text-gray-900 sm:text-base">
+                        {speaker.name}
+                      </h3>
+                      {subtitle ? (
+                        <p className="mt-1 line-clamp-2 text-xs text-gray-600 sm:text-sm">
+                          {subtitle}
+                        </p>
+                      ) : null}
+                    </article>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        </section>
+      )}
+
+      {/* Sponsor scroller — logos only; page itself must not overflow-x */}
+      {sponsorsByTier.length > 0 && (
+        <section
+          className="bg-white py-16"
+          aria-labelledby="sponsors-heading"
+        >
+          <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+            <div className="mb-8 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+              <h2
+                id="sponsors-heading"
+                className="text-3xl font-bold text-gray-900"
+              >
+                Our Sponsors
+              </h2>
+              <Link
+                href={`/events/${eventSlug}/sponsors`}
+                className="inline-flex min-h-11 items-center text-sm font-semibold text-nebula-600 hover:text-nebula-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-nebula-600"
+              >
+                Our sponsors →
+              </Link>
+            </div>
+            <div
+              className="overflow-x-auto overscroll-x-contain pb-2 [-ms-overflow-style:none] [scrollbar-width:thin]"
+              role="region"
+              aria-label="Sponsor logos"
+              tabIndex={0}
+            >
+              <ul className="flex w-max min-w-full items-center gap-6 px-1">
+                {sponsorsByTier.map((es) => {
+                  const logo = es.logoUrl || es.sponsor.logoUrl;
+                  const href = `/events/${eventSlug}/sponsors/${es.id}`;
+                  return (
+                    <li key={es.id} className="shrink-0">
+                      <Link
+                        href={href}
+                        className="flex h-24 w-40 items-center justify-center rounded-lg border border-gray-200 bg-gray-50 px-4 py-3 transition-shadow hover:shadow-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-nebula-600"
+                        title={es.sponsor.companyName}
+                      >
+                        {logo ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={logo}
+                            alt={es.sponsor.companyName}
+                            className="max-h-14 w-auto max-w-full object-contain"
+                          />
+                        ) : (
+                          <span className="text-center text-sm font-semibold text-gray-700">
+                            {es.sponsor.companyName}
+                          </span>
+                        )}
+                      </Link>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          </div>
+        </section>
       )}
 
       {/* Tracks Section — hidden for types that don't use multi-track agendas (#117) */}

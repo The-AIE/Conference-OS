@@ -50,6 +50,7 @@ export const PUBLIC_ROUTE_PATTERNS = [
   "/events",
   "/events/:eventSlug",
   "/events/:eventSlug/tickets",
+  "/events/:eventSlug/venue",
   "/events/:eventSlug/schedule(.*)",
   "/events/:eventSlug/sessions",
   // Site-wide speaker directory (not event-scoped).
