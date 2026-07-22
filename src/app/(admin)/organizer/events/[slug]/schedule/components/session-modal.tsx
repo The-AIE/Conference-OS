@@ -8,6 +8,7 @@
 import { useState, useEffect } from 'react';
 import { Session, Track, Room, SessionType } from '@prisma/client';
 import { X } from 'lucide-react';
+import SessionImagePicker from './session-image-picker';
 
 // Matches schedule-builder.tsx: initial sessions come from page.tsx with
 // ISO string dates, sessions created/updated via server actions come back
@@ -70,6 +71,8 @@ export default function SessionModal({
     roomId: '',
     slidesUrl: '',
     recordingUrl: '',
+    // Feature image is stored in slidesBaseUrl until a dedicated field lands
+    featureImageUrl: '',
     isPublished: false,
     capacityOverride: '',
   });
@@ -94,6 +97,7 @@ export default function SessionModal({
         roomId: session.roomId || '',
         slidesUrl: session.slidesUrl || '',
         recordingUrl: session.recordingUrl || '',
+        featureImageUrl: session.slidesBaseUrl || '',
         isPublished: session.isPublished,
         capacityOverride: session.capacityOverride?.toString() || '',
       });
@@ -115,6 +119,7 @@ export default function SessionModal({
         roomId: '',
         slidesUrl: '',
         recordingUrl: '',
+        featureImageUrl: '',
         isPublished: false,
         capacityOverride: '',
       });
@@ -154,13 +159,14 @@ export default function SessionModal({
         roomId: formData.roomId || null,
         slidesUrl: formData.slidesUrl || null,
         recordingUrl: formData.recordingUrl || null,
+        // Store feature image in slidesBaseUrl until schema gets a dedicated field
+        slidesBaseUrl: formData.featureImageUrl || null,
         isPublished: formData.isPublished,
         capacityOverride: formData.capacityOverride ? parseInt(formData.capacityOverride) : null,
       };
 
       if (mode === 'create') {
-        // New Session fields not yet exposed in this modal; create with defaults.
-        await onCreate({ ...data, slug: null, tags: [], slideCount: 0, slidesBaseUrl: null });
+        await onCreate({ ...data, slug: null, tags: [], slideCount: 0 });
       } else if (session) {
         await onUpdate(session.id, data);
       }
@@ -214,6 +220,22 @@ export default function SessionModal({
               rows={4}
               className="w-full rounded-lg bg-gray-700 border border-gray-600 px-4 py-2 text-white placeholder-gray-400 focus:border-blue-500 focus:outline-none"
               placeholder="Session description"
+            />
+          </div>
+
+          {/* Feature Image — AI gallery picker */}
+          <div className="border-t border-gray-700 pt-6">
+            <h3 className="text-lg font-semibold text-white mb-1">Feature Image</h3>
+            <p className="text-xs text-gray-400 mb-3">
+              Used as the session card cover on the public schedule and track pages.
+              {mode === 'create' && (
+                <span className="text-purple-400"> Save the session first to unlock AI suggestions.</span>
+              )}
+            </p>
+            <SessionImagePicker
+              sessionId={mode === 'edit' ? session?.id : undefined}
+              value={formData.featureImageUrl}
+              onChange={(url) => setFormData((prev) => ({ ...prev, featureImageUrl: url }))}
             />
           </div>
 

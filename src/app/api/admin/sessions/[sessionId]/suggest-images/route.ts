@@ -1,0 +1,114 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+import { NextRequest, NextResponse } from 'next/server';
+import { requireAdmin } from '@/lib/auth';
+import { prisma } from '@/lib/db';
+import Anthropic from '@anthropic-ai/sdk';
+
+/**
+ * POST /api/admin/sessions/[sessionId]/suggest-images
+ *
+ * Uses Claude to derive 6 keyword-rich search terms from the session
+ * title + description, then maps them to Unsplash Source URLs
+ * (https://source.unsplash.com/featured/?{keyword}) which resolve to
+ * real royalty-free photos with zero additional API key required.
+ *
+ * Falls back to deterministic Lorem Picsum URLs when ANTHROPIC_API_KEY
+ * is absent, so the picker always renders something useful.
+ *
+ * Response: { images: Array<{ url: string; alt: string; keyword: string }> }
+ */
+
+interface SuggestedImage {
+  url: string;
+  alt: string;
+  keyword: string;
+}
+
+// Deterministic fallback — Picsum seeded by a simple string hash
+function hashCode(s: string): number {
+  let h = 0;
+  for (let i = 0; i < s.length; i++) {
+    h = (Math.imul(31, h) + s.charCodeAt(i)) | 0;
+  }
+  return Math.abs(h);
+}
+
+function fallbackImages(title: string): SuggestedImage[] {
+  const base = hashCode(title);
+  const keywords = ['conference', 'technology', 'speaker', 'presentation', 'team', 'innovation'];
+  return keywords.map((kw, i) => ({
+    url: `https://picsum.photos/seed/${base + i}/800/450`,
+    alt: `${kw} photo`,
+    keyword: kw,
+  }));
+}
+
+export async function POST(
+  req: NextRequest,
+  { params }: { params: Promise<{ sessionId: string }> }
+) {
+  await requireAdmin();
+
+  const { sessionId } = await params;
+
+  const session = await prisma.session.findUnique({
+    where: { id: sessionId },
+    select: { title: true, description: true, sessionType: true, tags: true },
+  });
+
+  if (!session) {
+    return NextResponse.json({ error: 'Session not found' }, { status: 404 });
+  }
+
+  const apiKey = process.env.ANTHROPIC_API_KEY;
+
+  if (!apiKey) {
+    // Graceful degradation: return deterministic Picsum images
+    return NextResponse.json({ images: fallbackImages(session.title) });
+  }
+
+  try {
+    const client = new Anthropic({ apiKey });
+
+    const prompt = `You are helping an event organizer find a feature image for a conference session.
+
+Session title: ${session.title}
+Session type: ${session.sessionType}
+${session.description ? `Description: ${session.description.slice(0, 300)}` : ''}
+${session.tags?.length ? `Tags: ${session.tags.join(', ')}` : ''}
+
+Generate exactly 6 short, specific Unsplash search keywords (2-3 words each) that would find visually compelling, professional, on-topic images for this session. Return ONLY a JSON array of strings, nothing else. Example: ["machine learning","neural network","data visualization","AI chip","cloud computing","tech conference"]`;
+
+    const message = await client.messages.create({
+      model: 'claude-3-haiku-20240307',
+      max_tokens: 200,
+      messages: [{ role: 'user', content: prompt }],
+    });
+
+    const content = message.content[0];
+    if (content.type !== 'text') throw new Error('Unexpected response type');
+
+    // Parse the JSON array from Claude's response
+    const jsonMatch = content.text.match(/\[[\s\S]*\]/);
+    if (!jsonMatch) throw new Error('No JSON array in response');
+
+    const keywords: string[] = JSON.parse(jsonMatch[0]);
+    if (!Array.isArray(keywords) || keywords.length === 0) throw new Error('Empty keyword array');
+
+    const images: SuggestedImage[] = keywords.slice(0, 6).map((kw) => ({
+      // Unsplash Source: free, no API key, redirects to a relevant photo
+      url: `https://source.unsplash.com/featured/800x450/?${encodeURIComponent(kw.replace(/\s+/g, ','))}`,
+      alt: kw,
+      keyword: kw,
+    }));
+
+    return NextResponse.json({ images });
+  } catch (err) {
+    console.error('Image suggestion failed, using fallback:', err);
+    return NextResponse.json({ images: fallbackImages(session.title) });
+  }
+}
