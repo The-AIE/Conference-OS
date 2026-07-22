@@ -28,6 +28,7 @@ model Venue {
   floorPlanUrls     String[] @default([])
   rooms             Room[]
   events            Event[]
+  boothLayouts      VenueBoothLayout[]
   createdAt         DateTime @default(now())
 }
 
@@ -955,6 +956,9 @@ model BoothSpace {
   heldUntil      DateTime?
   price          Int? // optional upcharge, cents
   notes          String?
+  // #276: when this event booth was instantiated from a venue-level template
+  // booth, this points back to it (provenance). Null = drawn ad-hoc.
+  sourceVenueBoothId String?
   createdAt      DateTime      @default(now())
 
   @@unique([eventId, boothNumber])
@@ -1589,4 +1593,35 @@ enum VolunteerSignupStatus {
   SIGNED_UP
   CONFIRMED
   CANCELLED
+}
+
+// Venue-level reusable expo booth layout (#276). Define the floor plan +
+// booth positions ONCE per venue (e.g. a level/hall); events instantiate the
+// booths into event-scoped BoothSpace inventory. Additive; no existing
+// columns changed.
+model VenueBoothLayout {
+  id           String       @id @default(cuid())
+  venueId      String
+  venue        Venue        @relation(fields: [venueId], references: [id], onDelete: Cascade)
+  name         String // e.g. "Ballroom Level", "Main Level"
+  floorPlanUrl String? // expo floor-plan image for this layout
+  displayOrder Int          @default(0)
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+  booths       VenueBooth[]
+
+  @@index([venueId])
+}
+
+model VenueBooth {
+  id           String           @id @default(cuid())
+  layoutId     String
+  layout       VenueBoothLayout @relation(fields: [layoutId], references: [id], onDelete: Cascade)
+  boothNumber  String
+  sizeLabel    String // "10x10" | "10x12"
+  geometry     Json? // {x,y,w,h} percentage coords on the floor-plan image
+  displayOrder Int              @default(0)
+
+  @@unique([layoutId, boothNumber])
+  @@index([layoutId])
 }
