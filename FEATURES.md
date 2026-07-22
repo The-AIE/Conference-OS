@@ -22,6 +22,7 @@
 
 - [x] Organizer event setup, venue, and event-list pages
 - [x] Event settings, readiness, program/CFP, registration/event-day, messaging/integration, sponsorship, and reporting feature groups
+- [x] Organizer docs/API help on the implemented `/organizer/docs` route (not the dead `/organizer/api-docs` path)
 - [x] Public event information, policies, registration, scholarships, schedule/session, speaker/CFP, and sponsor feature groups
 - [x] Attendee profile/event discovery, speaker and sponsor route families, and exact reviewer and promoter role-home guidance
 - [x] Always-visible field hints for CFP scoring, ticket sale windows, and broadcast audiences

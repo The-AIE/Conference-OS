@@ -22,6 +22,8 @@ describe('contextual help registry', () => {
     ['/organizer/events/demo/messaging', 'event-integrations'],
     ['/organizer/events/demo/sponsorship', 'event-sponsorship'],
     ['/organizer/events/demo/traffic', 'event-readiness'],
+    ['/organizer/docs', 'organizer-api'],
+    ['/organizer/docs/', 'organizer-api'],
     ['/events/demo', 'public-event'],
     ['/events/demo/register/group', 'public-registration'],
     ['/events/demo/schedule/session-1', 'public-program'],
@@ -38,6 +40,24 @@ describe('contextual help registry', () => {
     ['/reports/report-token', 'attendee-report'],
   ])('maps %s to %s', (pathname, feature) => {
     expect(getContextualHelp(pathname)?.feature).toBe(feature);
+  });
+
+  it('maps the real organizer docs route to agent/API help, not the dead api-docs path', () => {
+    expect(getContextualHelp('/organizer/docs')).toMatchObject({
+      feature: 'organizer-api',
+      guide: 'using-agents',
+      section: 'scope-give-the-agent-the-least-it-needs',
+    });
+    // Dead / invented paths must not gain the dedicated organizer-api entry.
+    expect(getContextualHelp('/organizer/api-docs')?.feature).not.toBe('organizer-api');
+    expect(getContextualHelp('/organizer/api-docs-invented')?.feature).not.toBe('organizer-api');
+  });
+
+  it('points the organizer API Docs nav item at the implemented /organizer/docs route', async () => {
+    const layoutSource = await readFile('src/app/(admin)/admin-layout-client.tsx', 'utf8');
+    expect(layoutSource).toContain("href: '/organizer/docs'");
+    expect(layoutSource).toContain("label: 'API Docs'");
+    expect(layoutSource).not.toContain("href: '/organizer/api-docs'");
   });
 
   it.each([

@@ -92,7 +92,7 @@ const CONTEXTUAL_HELP_ROUTES: readonly ContextualHelpRoute[] = [
     guide: 'organizer',
     section: 'before-publishing',
   }),
-  route(/^\/organizer\/api-docs(?:\/|$)/, {
+  route(/^\/organizer\/docs(?:\/|$)/, {
     feature: 'organizer-api',
     title: 'Agent and API help',
     guide: 'using-agents',
