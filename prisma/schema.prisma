@@ -149,6 +149,7 @@ model Event {
   tracks                 Track[]
   sponsors               EventSponsor[]
   cfpSubmissions         CfpSubmission[]
+  cfpReviewers           CfpReviewer[]
   registrations          Registration[]
   ticketOrders           TicketOrder[]
   registrationQuestions  RegistrationQuestion[]
@@ -1770,4 +1771,26 @@ model EventIntegration {
 
   @@unique([eventId, integrationId])
   @@index([eventId])
+}
+
+/// A person an organizer has added as a CFP reviewer for an event. Reviewers
+/// may score submissions (CfpScore) but CANNOT approve talks — approval
+/// (status → ACCEPTED/DECLINED) stays organizer/admin-only. Additive.
+/// `email` is the assignment key (a reviewer can be invited before signing in);
+/// `clerkUserId` links once they authenticate with that email.
+model CfpReviewer {
+  id               String   @id @default(cuid())
+  eventId          String
+  event            Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  email            String
+  clerkUserId      String?
+  name             String?
+  status           String   @default("INVITED") // "INVITED" | "ACTIVE" | "REMOVED"
+  invitedByClerkId String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@unique([eventId, email])
+  @@index([eventId])
+  @@index([clerkUserId])
 }
