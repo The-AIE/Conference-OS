@@ -202,13 +202,18 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
                   id="ticketTransfersEnabled"
                   checked={ticketTransfersEnabled}
                   onChange={(event) => setTicketTransfersEnabled(event.target.checked)}
+                  aria-describedby={fieldHelpDescribedById('tickets.transfersEnabled')}
                   className="rounded bg-gray-700 border border-gray-600 text-blue-600 focus:ring-blue-500"
                 />
                 <label
                   htmlFor="ticketTransfersEnabled"
-                  className="text-sm font-medium text-gray-300"
+                  className="inline-flex items-center gap-1.5 text-sm font-medium text-gray-300"
                 >
                   Allow attendee ticket transfers
+                  <FieldHelp
+                    fieldKey="tickets.transfersEnabled"
+                    label="Allow attendee ticket transfers"
+                  />
                 </label>
               </div>
               <p className="ml-6 mt-1 text-xs text-gray-400">
@@ -220,9 +225,13 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
             <div>
               <label
                 htmlFor="ticketTransferCutoff"
-                className="block text-sm font-medium text-gray-300 mb-2"
+                className="mb-2 flex items-center gap-1.5 text-sm font-medium text-gray-300"
               >
                 Transfer cutoff
+                <FieldHelp
+                  fieldKey="tickets.transferCutoff"
+                  label="Transfer cutoff"
+                />
               </label>
               <input
                 id="ticketTransferCutoff"
@@ -230,6 +239,7 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
                 required={ticketTransfersEnabled}
                 value={ticketTransferCutoff}
                 onChange={(event) => setTicketTransferCutoff(event.target.value)}
+                aria-describedby={fieldHelpDescribedById('tickets.transferCutoff')}
                 className="w-full rounded-lg bg-gray-700 border border-gray-600 px-4 py-2 text-white focus:border-blue-500 focus:outline-none"
               />
               <p className="mt-1 text-xs text-gray-400">
@@ -271,10 +281,15 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
             >
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-medium text-gray-300 mb-1">
+                  <label
+                    htmlFor="new-ticket-name"
+                    className="mb-1 flex items-center gap-1.5 text-xs font-medium text-gray-300"
+                  >
                     Name
+                    <FieldHelp fieldKey="tickets.name" label="Name" />
                   </label>
                   <input
+                    id="new-ticket-name"
                     type="text"
                     required
                     value={createForm.name}
@@ -282,14 +297,20 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
                       setCreateForm({ ...createForm, name: e.target.value })
                     }
                     placeholder="e.g., Early Bird"
+                    aria-describedby={fieldHelpDescribedById('tickets.name')}
                     className="w-full rounded bg-gray-600 border border-gray-500 px-3 py-1 text-sm text-white placeholder-gray-400 focus:border-blue-500 focus:outline-none"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-gray-300 mb-1">
+                  <label
+                    htmlFor="new-ticket-price"
+                    className="mb-1 flex items-center gap-1.5 text-xs font-medium text-gray-300"
+                  >
                     Price
+                    <FieldHelp fieldKey="tickets.price" label="Price" />
                   </label>
                   <input
+                    id="new-ticket-price"
                     type="number"
                     step="0.01"
                     value={createForm.price}
@@ -299,16 +320,22 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
                         price: parseFloat(e.target.value) || 0,
                       })
                     }
+                    aria-describedby={fieldHelpDescribedById('tickets.price')}
                     className="w-full rounded bg-gray-600 border border-gray-500 px-3 py-1 text-sm text-white focus:border-blue-500 focus:outline-none"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-gray-300 mb-1">
+                <label
+                  htmlFor="new-ticket-description"
+                  className="mb-1 flex items-center gap-1.5 text-xs font-medium text-gray-300"
+                >
                   Description
+                  <FieldHelp fieldKey="tickets.description" label="Description" />
                 </label>
                 <input
+                  id="new-ticket-description"
                   type="text"
                   value={createForm.description}
                   onChange={(e) =>
@@ -318,16 +345,22 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
                     })
                   }
                   placeholder="Optional description"
+                  aria-describedby={fieldHelpDescribedById('tickets.description')}
                   className="w-full rounded bg-gray-600 border border-gray-500 px-3 py-1 text-sm text-white placeholder-gray-400 focus:border-blue-500 focus:outline-none"
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-medium text-gray-300 mb-1">
+                  <label
+                    htmlFor="new-ticket-quantity"
+                    className="mb-1 flex items-center gap-1.5 text-xs font-medium text-gray-300"
+                  >
                     Quantity
+                    <FieldHelp fieldKey="tickets.quantity" label="Quantity" />
                   </label>
                   <input
+                    id="new-ticket-quantity"
                     type="number"
                     value={createForm.quantity}
                     onChange={(e) =>
@@ -336,6 +369,7 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
                         quantity: parseInt(e.target.value),
                       })
                     }
+                    aria-describedby={fieldHelpDescribedById('tickets.quantity')}
                     className="w-full rounded bg-gray-600 border border-gray-500 px-3 py-1 text-sm text-white focus:border-blue-500 focus:outline-none"
                   />
                 </div>
@@ -352,9 +386,16 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
                         isScholarship: e.target.checked,
                       })
                     }
+                    aria-describedby={fieldHelpDescribedById('tickets.isScholarship')}
                     className="rounded bg-gray-600 border border-gray-500"
                   />
-                  <span className="text-xs text-gray-300">Scholarship Ticket</span>
+                  <span className="inline-flex items-center gap-1.5 text-xs text-gray-300">
+                    Scholarship Ticket
+                    <FieldHelp
+                      fieldKey="tickets.isScholarship"
+                      label="Scholarship Ticket"
+                    />
+                  </span>
                 </label>
                 <label className="flex items-center gap-2 cursor-pointer">
                   <input
@@ -366,9 +407,13 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
                         isComped: e.target.checked,
                       })
                     }
+                    aria-describedby={fieldHelpDescribedById('tickets.isComped')}
                     className="rounded bg-gray-600 border border-gray-500"
                   />
-                  <span className="text-xs text-gray-300">Comped Ticket</span>
+                  <span className="inline-flex items-center gap-1.5 text-xs text-gray-300">
+                    Comped Ticket
+                    <FieldHelp fieldKey="tickets.isComped" label="Comped Ticket" />
+                  </span>
                 </label>
                 <label className="flex items-center gap-2 cursor-pointer">
                   <input
@@ -380,9 +425,13 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
                         isVirtual: e.target.checked,
                       })
                     }
+                    aria-describedby={fieldHelpDescribedById('tickets.isVirtual')}
                     className="rounded bg-gray-600 border border-gray-500"
                   />
-                  <span className="text-xs text-gray-300">Virtual Ticket</span>
+                  <span className="inline-flex items-center gap-1.5 text-xs text-gray-300">
+                    Virtual Ticket
+                    <FieldHelp fieldKey="tickets.isVirtual" label="Virtual Ticket" />
+                  </span>
                 </label>
               </div>
 
@@ -390,13 +439,14 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
                 <div>
                   <label
                     htmlFor="new-ticket-sale-starts-at"
-                    className="block text-xs font-medium text-gray-300 mb-1"
+                    className="mb-1 flex items-center gap-1.5 text-xs font-medium text-gray-300"
                   >
                     Sale Starts
+                    <FieldHelp fieldKey="tickets.saleStartsAt" label="Sale Starts" />
                   </label>
                   <input
                     id="new-ticket-sale-starts-at"
-                    aria-describedby="new-ticket-sale-window-help"
+                    aria-describedby={`${fieldHelpDescribedById('tickets.saleStartsAt')} new-ticket-sale-window-help`}
                     type="datetime-local"
                     value={createForm.saleStartsAt}
                     onChange={(e) =>
@@ -411,13 +461,14 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
                 <div>
                   <label
                     htmlFor="new-ticket-sale-ends-at"
-                    className="block text-xs font-medium text-gray-300 mb-1"
+                    className="mb-1 flex items-center gap-1.5 text-xs font-medium text-gray-300"
                   >
                     Sale Ends
+                    <FieldHelp fieldKey="tickets.saleEndsAt" label="Sale Ends" />
                   </label>
                   <input
                     id="new-ticket-sale-ends-at"
-                    aria-describedby="new-ticket-sale-window-help"
+                    aria-describedby={`${fieldHelpDescribedById('tickets.saleEndsAt')} new-ticket-sale-window-help`}
                     type="datetime-local"
                     value={createForm.saleEndsAt}
                     onChange={(e) =>

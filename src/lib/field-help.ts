@@ -29,10 +29,12 @@ export interface FieldHelpEntry {
 }
 
 /**
- * Registry of field help. Phase 1 covers organizer Event Settings proof fields;
- * phases 2–3 expand coverage across remaining forms.
+ * Registry of field help. Phase 1: Event Settings proof fields. Phase 2: tickets
+ * create, CFP config, scholarships config, and public register. Phase 3 expands
+ * remaining forms.
  */
 export const FIELD_HELP = {
+  // --- Phase 1: event settings ---
   'event-settings.name': {
     hint: 'Public name shown on the event site, tickets, and emails. Keep it short and recognizable.',
     learnMoreKey: 'event-settings',
@@ -61,9 +63,137 @@ export const FIELD_HELP = {
     hint: 'Last day you accept proposals. Show this date on the CFP page so speakers plan ahead.',
     learnMoreKey: 'event-program',
   },
+  'event-settings.scholarshipOpen': {
+    hint: 'When on, people can apply for scholarships on the public site. Turn off to stop new applications.',
+    learnMoreKey: 'event-operations',
+  },
   'event-settings.supportEmail': {
     hint: 'Fallback contact when the AI agent is off or escalates. Visitors see this email for help.',
     learnMoreKey: 'organizer-api',
+  },
+
+  // --- Phase 2: ticket type create (settings → Tickets) ---
+  'tickets.name': {
+    hint: 'Buyer-facing name for this ticket (for example Early Bird). Keep it clear on the register page.',
+    learnMoreKey: 'event-operations',
+  },
+  'tickets.price': {
+    hint: 'Price in dollars. Use 0 for free, scholarship, or comped tickets. Stored as cents after save.',
+    learnMoreKey: 'event-operations',
+  },
+  'tickets.description': {
+    hint: 'Optional short blurb under the ticket name so buyers know what is included.',
+    learnMoreKey: 'event-operations',
+  },
+  'tickets.quantity': {
+    hint: 'How many of this type you can sell. Sales stop when this pool is gone or capacity is full.',
+    learnMoreKey: 'event-operations',
+  },
+  'tickets.isScholarship': {
+    hint: 'Marks this type for approved scholarship recipients. Usually free and not sold publicly.',
+    learnMoreKey: 'event-operations',
+  },
+  'tickets.isComped': {
+    hint: 'Complimentary seat for speakers, staff, or partners. Usually free and assigned manually.',
+    learnMoreKey: 'event-operations',
+  },
+  'tickets.isVirtual': {
+    hint: 'Online-only access. Use when this ticket does not include an in-person seat.',
+    learnMoreKey: 'event-operations',
+  },
+  'tickets.saleStartsAt': {
+    hint: 'Optional local start for this type. Leave blank to sell as soon as event ticket sales open.',
+    learnMoreKey: 'event-operations',
+  },
+  'tickets.saleEndsAt': {
+    hint: 'Optional local end for this type. Leave blank to keep selling until event ticket sales close.',
+    learnMoreKey: 'event-operations',
+  },
+  'tickets.transfersEnabled': {
+    hint: 'Lets buyers transfer a ticket before check-in. Transfers rotate the QR and change attendee identity.',
+    learnMoreKey: 'event-operations',
+  },
+  'tickets.transferCutoff': {
+    hint: 'Last time transfers are allowed (your local timezone). Required when transfers are on.',
+    learnMoreKey: 'event-operations',
+  },
+
+  // --- Phase 2: CFP config tracks ---
+  'cfp-config.trackName': {
+    hint: 'Label for this program track (for example Backend or Product). Speakers pick it when submitting.',
+    learnMoreKey: 'event-program',
+  },
+  'cfp-config.trackDescription': {
+    hint: 'Optional one-line summary so submitters know which talks fit this track.',
+    learnMoreKey: 'event-program',
+  },
+  'cfp-config.trackColor': {
+    hint: 'Color used on the schedule board and public program so tracks are easy to scan.',
+    learnMoreKey: 'event-program',
+  },
+
+  // --- Phase 2: scholarships config ---
+  'scholarships.orgName': {
+    hint: 'Partner organization that gets a reserved scholarship quota (for example a nonprofit sponsor).',
+    learnMoreKey: 'event-operations',
+  },
+  'scholarships.orgQuota': {
+    hint: 'Max approved scholarships counted against this affiliate. Approvals stop when the quota is full.',
+    learnMoreKey: 'event-operations',
+  },
+  'scholarships.orgContactEmail': {
+    hint: 'Optional contact for the partner. Used when you need to confirm quota or share outcomes.',
+    learnMoreKey: 'event-operations',
+  },
+  'scholarships.denialDiscountPercent': {
+    hint: 'If set, denied applicants get a one-time percent-off code. Leave blank for a plain denial.',
+    learnMoreKey: 'event-operations',
+  },
+  'scholarships.filterStatus': {
+    hint: 'Show only applications in this review state so you can work a focused queue.',
+    learnMoreKey: 'event-operations',
+  },
+  'scholarships.filterCategory': {
+    hint: 'Filter by applicant category (student, veteran, and so on) to review similar cases together.',
+    learnMoreKey: 'event-operations',
+  },
+  'scholarships.bulkTicketType': {
+    hint: 'Ticket pool used when you approve many applications at once. Required before bulk approve.',
+    learnMoreKey: 'event-operations',
+  },
+
+  // --- Phase 2: public register ---
+  'register.firstName': {
+    hint: 'First name printed on your badge and confirmation. Use the name you go by at the event.',
+    learnMoreKey: 'public-registration',
+  },
+  'register.lastName': {
+    hint: 'Last name for your ticket and check-in. Must match the person attending.',
+    learnMoreKey: 'public-registration',
+  },
+  'register.email': {
+    hint: 'Where we send your ticket, receipt, and event updates. Double-check for typos.',
+    learnMoreKey: 'public-registration',
+  },
+  'register.phone': {
+    hint: 'Optional mobile number for text updates. Required only if you opt in to SMS below.',
+    learnMoreKey: 'public-registration',
+  },
+  'register.smsConsent': {
+    hint: 'Optional texts for event reminders. Not required to buy a ticket. Reply STOP anytime to opt out.',
+    learnMoreKey: 'public-registration',
+  },
+  'register.ticketType': {
+    hint: 'Choose the ticket that matches how you will attend. Availability updates as seats sell.',
+    learnMoreKey: 'public-registration',
+  },
+  'register.discountCode': {
+    hint: 'If you have a promo or scholarship code, enter it here and click Apply before checkout.',
+    learnMoreKey: 'public-registration',
+  },
+  'register.paymentMethod': {
+    hint: 'Pay by card now, or request an invoice if your company needs a PO and later payment.',
+    learnMoreKey: 'public-registration',
   },
 } as const satisfies Record<string, FieldHelpEntry>;
 

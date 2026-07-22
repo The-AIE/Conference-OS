@@ -22,6 +22,7 @@ import {
   type RegistrationAnswerInput,
 } from '@/lib/registration-questions';
 import { utmTouchFromSearchParams } from '@/lib/marketing-attribution';
+import { FieldHelp, fieldHelpDescribedById } from '@/components/field-help';
 
 interface RegisterClientProps {
   event: Event;
@@ -255,26 +256,38 @@ export default function RegisterClient({
             </h2>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
+                <label
+                  htmlFor="register-first-name"
+                  className="mb-1 flex items-center gap-1.5 text-sm font-medium text-gray-700"
+                >
                   First Name *
+                  <FieldHelp fieldKey="register.firstName" label="First Name" />
                 </label>
                 <input
+                  id="register-first-name"
                   type="text"
                   value={firstName}
                   onChange={(e) => setFirstName(e.target.value)}
+                  aria-describedby={fieldHelpDescribedById('register.firstName')}
                   className="w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900 placeholder-gray-500 focus:border-nebula-500 focus:outline-none focus:ring-1 focus:ring-nebula-500"
                   placeholder="John"
                   required
                 />
               </div>
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
+                <label
+                  htmlFor="register-last-name"
+                  className="mb-1 flex items-center gap-1.5 text-sm font-medium text-gray-700"
+                >
                   Last Name *
+                  <FieldHelp fieldKey="register.lastName" label="Last Name" />
                 </label>
                 <input
+                  id="register-last-name"
                   type="text"
                   value={lastName}
                   onChange={(e) => setLastName(e.target.value)}
+                  aria-describedby={fieldHelpDescribedById('register.lastName')}
                   className="w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900 placeholder-gray-500 focus:border-nebula-500 focus:outline-none focus:ring-1 focus:ring-nebula-500"
                   placeholder="Doe"
                   required
@@ -282,13 +295,19 @@ export default function RegisterClient({
               </div>
             </div>
             <div className="mt-4">
-              <label className="block text-sm font-medium text-gray-700 mb-1">
+              <label
+                htmlFor="register-email"
+                className="mb-1 flex items-center gap-1.5 text-sm font-medium text-gray-700"
+              >
                 Email *
+                <FieldHelp fieldKey="register.email" label="Email" />
               </label>
               <input
+                id="register-email"
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
+                aria-describedby={fieldHelpDescribedById('register.email')}
                 className="w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900 placeholder-gray-500 focus:border-nebula-500 focus:outline-none focus:ring-1 focus:ring-nebula-500"
                 placeholder="john@example.com"
                 required
@@ -297,9 +316,10 @@ export default function RegisterClient({
             <div className="mt-4">
               <label
                 htmlFor="registration-phone"
-                className="block text-sm font-medium text-gray-700 mb-1"
+                className="mb-1 flex items-center gap-1.5 text-sm font-medium text-gray-700"
               >
                 Mobile Phone (optional)
+                <FieldHelp fieldKey="register.phone" label="Mobile Phone" />
               </label>
               <input
                 id="registration-phone"
@@ -308,6 +328,7 @@ export default function RegisterClient({
                 maxLength={32}
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
+                aria-describedby={fieldHelpDescribedById('register.phone')}
                 className="w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900 placeholder-gray-500 focus:border-nebula-500 focus:outline-none focus:ring-1 focus:ring-nebula-500"
                 placeholder="(555) 123-4567"
               />
@@ -317,9 +338,15 @@ export default function RegisterClient({
                 type="checkbox"
                 checked={smsConsent}
                 onChange={(e) => setSmsConsent(e.target.checked)}
+                aria-describedby={fieldHelpDescribedById('register.smsConsent')}
                 className="mt-0.5 rounded"
               />
               <span>
+                <span className="inline-flex items-center gap-1.5">
+                  SMS updates
+                  <FieldHelp fieldKey="register.smsConsent" label="SMS consent" />
+                </span>
+                {' — '}
                 By checking this box, I agree to receive recurring automated
                 event updates and reminders from {event.name} at the number
                 above. Consent is not a condition of purchase. Message frequency
@@ -338,10 +365,15 @@ export default function RegisterClient({
 
           {/* Ticket Selection */}
           <div>
-            <h2 className="text-lg font-semibold text-gray-900 mb-4">
+            <h2 className="mb-4 flex items-center gap-1.5 text-lg font-semibold text-gray-900">
               Select Ticket
+              <FieldHelp fieldKey="register.ticketType" label="Select Ticket" />
             </h2>
-            <div className="space-y-2">
+            <div
+              className="space-y-2"
+              role="radiogroup"
+              aria-describedby={fieldHelpDescribedById('register.ticketType')}
+            >
               {ticketTypes.map((ticket) => (
                 <label
                   key={ticket.id}
@@ -430,16 +462,19 @@ export default function RegisterClient({
 
           {/* Discount Code */}
           <div>
-            <h2 className="text-lg font-semibold text-gray-900 mb-4">
+            <h2 className="mb-4 flex items-center gap-1.5 text-lg font-semibold text-gray-900">
               Discount Code (Optional)
+              <FieldHelp fieldKey="register.discountCode" label="Discount Code" />
             </h2>
             <div className="flex gap-2">
               <input
+                id="register-discount-code"
                 type="text"
                 value={discountCode}
                 onChange={(e) => setDiscountCode(e.target.value.toUpperCase())}
                 placeholder="Enter discount code"
                 disabled={appliedDiscount !== null || validatingCode}
+                aria-describedby={fieldHelpDescribedById('register.discountCode')}
                 className="flex-1 rounded-lg border border-gray-300 px-3 py-2 text-gray-900 placeholder-gray-500 focus:border-nebula-500 focus:outline-none focus:ring-1 focus:ring-nebula-500 disabled:bg-gray-100"
               />
               {appliedDiscount ? (
@@ -488,8 +523,15 @@ export default function RegisterClient({
 
           {calculatePrice > 0 && (
             <div>
-              <h2 className="text-lg font-semibold text-gray-900 mb-3">Payment method</h2>
-              <div className="grid gap-3 sm:grid-cols-2">
+              <h2 className="mb-3 flex items-center gap-1.5 text-lg font-semibold text-gray-900">
+                Payment method
+                <FieldHelp fieldKey="register.paymentMethod" label="Payment method" />
+              </h2>
+              <div
+                className="grid gap-3 sm:grid-cols-2"
+                role="radiogroup"
+                aria-describedby={fieldHelpDescribedById('register.paymentMethod')}
+              >
                 <label className="rounded-lg border border-gray-300 p-4 text-gray-900">
                   <input type="radio" name="paymentMethod" checked={paymentMethod === 'card'} onChange={() => setPaymentMethod('card')} className="mr-2" />
                   Pay by card

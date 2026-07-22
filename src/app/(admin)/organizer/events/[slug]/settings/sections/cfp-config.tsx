@@ -136,13 +136,18 @@ export default function CfpConfigSection({ event }: CfpConfigSectionProps) {
                 id="scholarshipOpen"
                 checked={scholarshipOpen}
                 onChange={(e) => setScholarshipOpen(e.target.checked)}
+                aria-describedby={fieldHelpDescribedById('event-settings.scholarshipOpen')}
                 className="rounded bg-gray-700 border border-gray-600 text-blue-600 focus:ring-blue-500"
               />
               <label
                 htmlFor="scholarshipOpen"
-                className="text-sm font-medium text-gray-300"
+                className="inline-flex items-center gap-1.5 text-sm font-medium text-gray-300"
               >
                 Scholarship Applications Open
+                <FieldHelp
+                  fieldKey="event-settings.scholarshipOpen"
+                  label="Scholarship Applications Open"
+                />
               </label>
             </div>
 
@@ -200,10 +205,15 @@ export default function CfpConfigSection({ event }: CfpConfigSectionProps) {
               className="mb-6 rounded-lg bg-gray-700 p-4 space-y-4"
             >
               <div>
-                <label className="block text-xs font-medium text-gray-300 mb-1">
+                <label
+                  htmlFor="cfp-track-name"
+                  className="mb-1 flex items-center gap-1.5 text-xs font-medium text-gray-300"
+                >
                   Track Name
+                  <FieldHelp fieldKey="cfp-config.trackName" label="Track Name" />
                 </label>
                 <input
+                  id="cfp-track-name"
                   type="text"
                   required
                   value={trackForm.name}
@@ -211,15 +221,24 @@ export default function CfpConfigSection({ event }: CfpConfigSectionProps) {
                     setTrackForm({ ...trackForm, name: e.target.value })
                   }
                   placeholder="e.g., Backend, Frontend"
+                  aria-describedby={fieldHelpDescribedById('cfp-config.trackName')}
                   className="w-full rounded bg-gray-600 border border-gray-500 px-3 py-1 text-sm text-white placeholder-gray-400 focus:border-blue-500 focus:outline-none"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-gray-300 mb-1">
+                <label
+                  htmlFor="cfp-track-description"
+                  className="mb-1 flex items-center gap-1.5 text-xs font-medium text-gray-300"
+                >
                   Description
+                  <FieldHelp
+                    fieldKey="cfp-config.trackDescription"
+                    label="Description"
+                  />
                 </label>
                 <input
+                  id="cfp-track-description"
                   type="text"
                   value={trackForm.description}
                   onChange={(e) =>
@@ -229,20 +248,27 @@ export default function CfpConfigSection({ event }: CfpConfigSectionProps) {
                     })
                   }
                   placeholder="Optional description"
+                  aria-describedby={fieldHelpDescribedById('cfp-config.trackDescription')}
                   className="w-full rounded bg-gray-600 border border-gray-500 px-3 py-1 text-sm text-white placeholder-gray-400 focus:border-blue-500 focus:outline-none"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-gray-300 mb-1">
+                <label
+                  htmlFor="cfp-track-color"
+                  className="mb-1 flex items-center gap-1.5 text-xs font-medium text-gray-300"
+                >
                   Color
+                  <FieldHelp fieldKey="cfp-config.trackColor" label="Color" />
                 </label>
                 <input
+                  id="cfp-track-color"
                   type="color"
                   value={trackForm.color}
                   onChange={(e) =>
                     setTrackForm({ ...trackForm, color: e.target.value })
                   }
+                  aria-describedby={fieldHelpDescribedById('cfp-config.trackColor')}
                   className="w-full rounded bg-gray-600 border border-gray-500 h-10 cursor-pointer"
                 />
               </div>

@@ -14,6 +14,7 @@ import {
   createAffiliateOrganization,
   updateScholarshipDenialDiscountPercent,
 } from '@/app/(public)/events/[eventSlug]/scholarships/actions';
+import { FieldHelp, fieldHelpDescribedById } from '@/components/field-help';
 
 interface ScholarshipApplication {
   id: string;
@@ -403,29 +404,68 @@ export default function ScholarshipManagementClient({
 
               {showNewOrgForm && (
                 <div className="mb-3 p-3 bg-slate-50 dark:bg-slate-700/50 rounded-lg space-y-2">
-                  <input
-                    type="text"
-                    placeholder="Organization name"
-                    value={newOrgName}
-                    onChange={(e) => setNewOrgName(e.target.value)}
-                    className="w-full px-3 py-1.5 text-sm border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white"
-                  />
+                  <div>
+                    <label
+                      htmlFor="scholarship-org-name"
+                      className="mb-1 flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-300"
+                    >
+                      Organization name
+                      <FieldHelp
+                        fieldKey="scholarships.orgName"
+                        label="Organization name"
+                      />
+                    </label>
+                    <input
+                      id="scholarship-org-name"
+                      type="text"
+                      placeholder="Organization name"
+                      value={newOrgName}
+                      onChange={(e) => setNewOrgName(e.target.value)}
+                      aria-describedby={fieldHelpDescribedById('scholarships.orgName')}
+                      className="w-full px-3 py-1.5 text-sm border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white"
+                    />
+                  </div>
                   <div className="flex gap-2">
-                    <input
-                      type="number"
-                      min={0}
-                      placeholder="Quota"
-                      value={newOrgQuota}
-                      onChange={(e) => setNewOrgQuota(e.target.value)}
-                      className="w-24 px-3 py-1.5 text-sm border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white"
-                    />
-                    <input
-                      type="email"
-                      placeholder="Contact email (optional)"
-                      value={newOrgContactEmail}
-                      onChange={(e) => setNewOrgContactEmail(e.target.value)}
-                      className="flex-1 px-3 py-1.5 text-sm border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white"
-                    />
+                    <div>
+                      <label
+                        htmlFor="scholarship-org-quota"
+                        className="mb-1 flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-300"
+                      >
+                        Quota
+                        <FieldHelp fieldKey="scholarships.orgQuota" label="Quota" />
+                      </label>
+                      <input
+                        id="scholarship-org-quota"
+                        type="number"
+                        min={0}
+                        placeholder="Quota"
+                        value={newOrgQuota}
+                        onChange={(e) => setNewOrgQuota(e.target.value)}
+                        aria-describedby={fieldHelpDescribedById('scholarships.orgQuota')}
+                        className="w-24 px-3 py-1.5 text-sm border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white"
+                      />
+                    </div>
+                    <div className="flex-1">
+                      <label
+                        htmlFor="scholarship-org-contact"
+                        className="mb-1 flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-300"
+                      >
+                        Contact email
+                        <FieldHelp
+                          fieldKey="scholarships.orgContactEmail"
+                          label="Contact email"
+                        />
+                      </label>
+                      <input
+                        id="scholarship-org-contact"
+                        type="email"
+                        placeholder="Contact email (optional)"
+                        value={newOrgContactEmail}
+                        onChange={(e) => setNewOrgContactEmail(e.target.value)}
+                        aria-describedby={fieldHelpDescribedById('scholarships.orgContactEmail')}
+                        className="w-full px-3 py-1.5 text-sm border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-900 dark:text-white"
+                      />
+                    </div>
                   </div>
                   <button
                     onClick={handleCreateOrg}
@@ -466,8 +506,12 @@ export default function ScholarshipManagementClient({
 
             {/* Denial discount code */}
             <div>
-              <h3 className="text-sm font-medium text-slate-900 dark:text-white mb-2">
+              <h3 className="mb-2 flex items-center gap-1.5 text-sm font-medium text-slate-900 dark:text-white">
                 Denial Discount Code
+                <FieldHelp
+                  fieldKey="scholarships.denialDiscountPercent"
+                  label="Denial Discount Code"
+                />
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400 mb-3">
                 When set, every applicant who is denied automatically gets a single-use discount
@@ -476,12 +520,14 @@ export default function ScholarshipManagementClient({
               </p>
               <div className="flex items-center gap-2">
                 <input
+                  id="scholarship-denial-discount"
                   type="number"
                   min={0}
                   max={100}
                   placeholder="e.g. 20"
                   value={denialDiscountPercent}
                   onChange={(e) => setDenialDiscountPercent(e.target.value)}
+                  aria-describedby={fieldHelpDescribedById('scholarships.denialDiscountPercent')}
                   className="w-28 px-3 py-2 text-sm border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white"
                 />
                 <span className="text-sm text-slate-600 dark:text-slate-400">% off</span>
@@ -501,12 +547,18 @@ export default function ScholarshipManagementClient({
         <div className="bg-white dark:bg-slate-800 rounded-lg shadow-md p-6 mb-6 border border-slate-200 dark:border-slate-700">
           <div className="grid md:grid-cols-3 gap-4 mb-4">
             <div>
-              <label className="block text-sm font-medium text-slate-900 dark:text-white mb-2">
+              <label
+                htmlFor="scholarship-filter-status"
+                className="mb-2 flex items-center gap-1.5 text-sm font-medium text-slate-900 dark:text-white"
+              >
                 Status
+                <FieldHelp fieldKey="scholarships.filterStatus" label="Status" />
               </label>
               <select
+                id="scholarship-filter-status"
                 value={currentFilters.status}
                 onChange={(e) => handleFilterChange('status', e.target.value)}
+                aria-describedby={fieldHelpDescribedById('scholarships.filterStatus')}
                 className="w-full px-3 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white"
               >
                 <option value="ALL">All Statuses</option>
@@ -517,12 +569,18 @@ export default function ScholarshipManagementClient({
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-slate-900 dark:text-white mb-2">
+              <label
+                htmlFor="scholarship-filter-category"
+                className="mb-2 flex items-center gap-1.5 text-sm font-medium text-slate-900 dark:text-white"
+              >
                 Category
+                <FieldHelp fieldKey="scholarships.filterCategory" label="Category" />
               </label>
               <select
+                id="scholarship-filter-category"
                 value={currentFilters.category}
                 onChange={(e) => handleFilterChange('category', e.target.value)}
+                aria-describedby={fieldHelpDescribedById('scholarships.filterCategory')}
                 className="w-full px-3 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white"
               >
                 <option value="ALL">All Categories</option>
@@ -560,9 +618,21 @@ export default function ScholarshipManagementClient({
               <p className="text-sm text-slate-600 dark:text-slate-400">
                 {selectedIds.size} selected
               </p>
+              <label
+                htmlFor="scholarship-bulk-ticket-type"
+                className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-300"
+              >
+                Ticket pool
+                <FieldHelp
+                  fieldKey="scholarships.bulkTicketType"
+                  label="Ticket pool"
+                />
+              </label>
               <select
+                id="scholarship-bulk-ticket-type"
                 value={bulkTicketTypeId}
                 onChange={(e) => setBulkTicketTypeId(e.target.value)}
+                aria-describedby={fieldHelpDescribedById('scholarships.bulkTicketType')}
                 className="px-3 py-2 text-sm border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white"
               >
                 <option value="">Approve as… (ticket pool)</option>
