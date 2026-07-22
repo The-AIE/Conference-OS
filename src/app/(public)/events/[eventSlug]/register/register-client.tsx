@@ -23,6 +23,10 @@ import {
 } from '@/lib/registration-questions';
 import { utmTouchFromSearchParams } from '@/lib/marketing-attribution';
 import { FieldHelp, fieldHelpDescribedById } from '@/components/field-help';
+import {
+  formatTicketRemainingLabel,
+  getCapacityAvailabilityMessage,
+} from '@/lib/public-availability-messaging';
 
 interface RegisterClientProps {
   event: Event;
@@ -73,7 +77,10 @@ export default function RegisterClient({
   const selectedTicketType = ticketTypes.find(
     (t) => t.id === selectedTicketTypeId
   );
-  const spotsRemaining = totalCapacity - registrationCount;
+  const capacityAvailability = getCapacityAvailabilityMessage({
+    capacity: totalCapacity,
+    occupied: registrationCount,
+  });
 
   const calculatePrice = useMemo(() => {
     if (!selectedTicketType) return 0;
@@ -239,11 +246,26 @@ export default function RegisterClient({
           </Link>
         </div>
 
-        {/* Capacity Info */}
-        <div className="mb-6 rounded-lg bg-nebula-50 p-4 border border-nebula-200">
-          <p className="text-sm text-nebula-900">
-            <span className="font-semibold">{spotsRemaining}</span> spots
-            remaining out of {totalCapacity} total capacity
+        {/* Capacity — honest states only (no fake scarcity / N of N) */}
+        <div
+          className={
+            capacityAvailability.state === 'sold-out'
+              ? 'mb-6 rounded-lg border border-red-200 bg-red-50 p-4'
+              : capacityAvailability.state === 'limited'
+                ? 'mb-6 rounded-lg border border-amber-200 bg-amber-50 p-4'
+                : 'mb-6 rounded-lg border border-nebula-200 bg-nebula-50 p-4'
+          }
+        >
+          <p
+            className={
+              capacityAvailability.state === 'sold-out'
+                ? 'text-sm font-semibold text-red-900'
+                : capacityAvailability.state === 'limited'
+                  ? 'text-sm font-semibold text-amber-950'
+                  : 'text-sm font-semibold text-nebula-900'
+            }
+          >
+            {capacityAvailability.message}
           </p>
         </div>
 
@@ -374,44 +396,54 @@ export default function RegisterClient({
               role="radiogroup"
               aria-describedby={fieldHelpDescribedById('register.ticketType')}
             >
-              {ticketTypes.map((ticket) => (
-                <label
-                  key={ticket.id}
-                  className={`flex items-start gap-3 p-4 rounded-lg border cursor-pointer transition-colors ${
-                    selectedTicketTypeId === ticket.id
-                      ? 'border-nebula-500 bg-nebula-50'
-                      : 'border-gray-300 bg-white hover:border-gray-400'
-                  }`}
-                >
-                  <input
-                    type="radio"
-                    name="ticket"
-                    value={ticket.id}
-                    checked={selectedTicketTypeId === ticket.id}
-                    onChange={(e) => {
-                      setSelectedTicketTypeId(e.target.value);
-                      setAnswers({});
-                    }}
-                    className="mt-1"
-                  />
-                  <div className="flex-1">
-                    <p className="font-medium text-gray-900">{ticket.name}</p>
-                    {ticket.description && (
-                      <p className="text-sm text-gray-600 mt-1">
-                        {ticket.description}
-                      </p>
-                    )}
-                    <div className="flex items-center justify-between mt-2">
-                      <p className="text-sm text-gray-500">
-                        {ticket.remaining} available
-                      </p>
-                      <p className="text-lg font-semibold text-gray-900">
-                        ${(ticket.price / 100).toFixed(2)}
-                      </p>
+              {ticketTypes.map((ticket) => {
+                const remainingLabel = formatTicketRemainingLabel({
+                  remaining: ticket.remaining,
+                  quantity: ticket.quantity,
+                });
+                return (
+                  <label
+                    key={ticket.id}
+                    className={`flex items-start gap-3 p-4 rounded-lg border cursor-pointer transition-colors ${
+                      selectedTicketTypeId === ticket.id
+                        ? 'border-nebula-500 bg-nebula-50'
+                        : 'border-gray-300 bg-white hover:border-gray-400'
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="ticket"
+                      value={ticket.id}
+                      checked={selectedTicketTypeId === ticket.id}
+                      onChange={(e) => {
+                        setSelectedTicketTypeId(e.target.value);
+                        setAnswers({});
+                      }}
+                      className="mt-1"
+                    />
+                    <div className="flex-1">
+                      <p className="font-medium text-gray-900">{ticket.name}</p>
+                      {ticket.description && (
+                        <p className="text-sm text-gray-600 mt-1">
+                          {ticket.description}
+                        </p>
+                      )}
+                      <div className="mt-2 flex items-center justify-between gap-3">
+                        {remainingLabel ? (
+                          <p className="text-sm font-medium text-amber-800">
+                            {remainingLabel}
+                          </p>
+                        ) : (
+                          <span className="sr-only">Available</span>
+                        )}
+                        <p className="text-lg font-semibold text-gray-900">
+                          ${(ticket.price / 100).toFixed(2)}
+                        </p>
+                      </div>
                     </div>
-                  </div>
-                </label>
-              ))}
+                  </label>
+                );
+              })}
             </div>
           </div>
 

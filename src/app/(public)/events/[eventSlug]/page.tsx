@@ -23,6 +23,7 @@ import { isSchedulePublished } from '@/lib/schedule-visibility';
 import { isSessionWithinEventWindow } from '@/lib/schedule-editor';
 import { isDemoRole, parseDemoRole, projectEventForDemoRole, getDemoRoleNav } from '@/lib/demo-mode';
 import { DemoRoleSelector } from '@/components/demo-discovery';
+import { getCapacityAvailabilityMessage } from '@/lib/public-availability-messaging';
 
 interface EventPageProps {
   params: Promise<{
@@ -78,6 +79,9 @@ export default async function EventPage({ params, searchParams }: EventPageProps
         take: 6,
         orderBy: { startTime: 'asc' },
       },
+      _count: {
+        select: { registrations: true },
+      },
     },
   });
 
@@ -88,6 +92,12 @@ export default async function EventPage({ params, searchParams }: EventPageProps
   const eventStartDate = format(event.startDate, 'MMMM d, yyyy');
   const eventEndDate = format(event.endDate, 'MMMM d, yyyy');
   const scheduleIsPublished = isSchedulePublished(event.scheduleStatus);
+  const capacityAvailability = event.totalCapacity
+    ? getCapacityAvailabilityMessage({
+        capacity: event.totalCapacity,
+        occupied: event._count.registrations,
+      })
+    : null;
   // Hide sessions that fall outside the event window so public visitors never
   // see a featured talk dated the day before (or after) the event.
   const featuredSessions = event.sessions.filter((session) =>
@@ -172,18 +182,18 @@ export default async function EventPage({ params, searchParams }: EventPageProps
                 </div>
               )}
 
-              {/* Capacity */}
-              {event.totalCapacity && (
+              {/* Availability — honest states only (no raw N of N / empty demand) */}
+              {capacityAvailability ? (
                 <div className="flex items-start gap-3">
                   <Users className="h-6 w-6 text-nebula-400 flex-shrink-0 mt-1" />
                   <div>
-                    <p className="text-sm font-medium text-gray-400">Capacity</p>
+                    <p className="text-sm font-medium text-gray-400">Registration</p>
                     <p className="text-lg font-semibold text-white">
-                      {event.totalCapacity} attendees
+                      {capacityAvailability.message}
                     </p>
                   </div>
                 </div>
-              )}
+              ) : null}
 
               {/* Format */}
               <div className="flex items-start gap-3">

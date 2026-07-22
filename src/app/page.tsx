@@ -38,6 +38,7 @@ import { EventSummaryChart } from '@/components/event-summary-chart';
 import { SocialIcon } from '@/components/social-icon';
 import { pastSpeakers as portedPastSpeakers } from '@/lib/past-speakers-data';
 import { getCompanyLogoUrl } from '@/lib/company-logos';
+import { formatEventCardStatsLine } from '@/lib/public-availability-messaging';
 import { ATA_LOGO_URL } from '@/lib/brand';
 import { loadHomepageData } from '@/lib/homepage-data';
 import { isDemoFlagActive } from '@/lib/demo-mode';
@@ -468,7 +469,11 @@ export default async function Home({
                       )}
                       <div className="flex items-center gap-2 text-sm text-gray-400">
                         <Users className="h-4 w-4 text-nebula-400" />
-                        {event._count.registrations} registered · {event._count.sessions} sessions · {event._count.tracks} tracks
+                        {formatEventCardStatsLine({
+                          registered: event._count.registrations,
+                          sessions: event._count.sessions,
+                          tracks: event._count.tracks,
+                        })}
                       </div>
                     </div>
                     <div className="mt-4 inline-flex items-center gap-1 text-sm font-medium text-nebula-300 transition-all group-hover:gap-2">

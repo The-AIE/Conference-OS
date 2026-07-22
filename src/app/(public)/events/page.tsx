@@ -11,6 +11,7 @@ import { format } from 'date-fns';
 import { Calendar, MapPin, Users, ArrowRight, Archive, ExternalLink } from 'lucide-react';
 import { ATA_LOGO_URL } from '@/lib/brand';
 import { fetchDisplayMeetupEvents, MEETUP_GROUP_URL } from '@/lib/meetup';
+import { formatEventCardStatsLine } from '@/lib/public-availability-messaging';
 
 export const metadata = {
   title: 'Events — ConferenceOS',
@@ -96,7 +97,11 @@ export default async function EventsIndexPage() {
           {!isPreplatformImport && (
             <div className="flex items-center gap-2 text-sm text-gray-400">
               <Users className="h-4 w-4 text-nebula-400" />
-              {event._count.registrations} registered · {event._count.sessions} sessions · {event._count.tracks} tracks
+              {formatEventCardStatsLine({
+                registered: event._count.registrations,
+                sessions: event._count.sessions,
+                tracks: event._count.tracks,
+              })}
             </div>
           )}
         </div>
