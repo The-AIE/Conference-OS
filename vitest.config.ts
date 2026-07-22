@@ -1,6 +1,17 @@
 import { defineConfig } from 'vitest/config';
 import path from 'path';
 
+// React 19 ships `act` only in its development build (react.production.js has no
+// `act` export). Component tests that `import { act } from 'react'` therefore
+// throw "act is not a function" whenever the test runner inherits
+// NODE_ENV=production — which happens in agent harnesses and any CI/shell that
+// exports it. Tests must exercise React's development build, so pin the runner
+// to a non-production NODE_ENV before Vite and React resolve which build to load.
+if (process.env.NODE_ENV === 'production') {
+  // Next.js augments ProcessEnv.NODE_ENV as readonly, so assign through a cast.
+  (process.env as { NODE_ENV: string }).NODE_ENV = 'test';
+}
+
 export default defineConfig({
   resolve: {
     alias: {
