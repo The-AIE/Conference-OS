@@ -97,9 +97,11 @@ function classifyAlterTable(statement) {
 
   for (const clause of clauses) {
     if (/^ADD\s+COLUMN\b/i.test(clause)) {
-      // Existing tables may receive only optional fields. Required fields,
-      // even with a default, violate the repository's additive-only contract.
-      if (/\bNOT\s+NULL\b/i.test(clause)) {
+      // Optional columns are always additive. A NOT NULL column is additive
+      // ONLY when a DEFAULT backfills existing rows — `ADD COLUMN x T NOT NULL
+      // DEFAULT y` is safe (Postgres fills existing rows); a bare NOT NULL add
+      // would fail on a non-empty table, so it stays rejected.
+      if (/\bNOT\s+NULL\b/i.test(clause) && !/\bDEFAULT\b/i.test(clause)) {
         return null;
       }
       continue;

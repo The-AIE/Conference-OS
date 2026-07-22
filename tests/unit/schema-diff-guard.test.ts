@@ -76,9 +76,18 @@ describe("schema diff guard", () => {
     expect(result.rejected).toHaveLength(1);
   });
 
-  it("rejects required fields added to an existing table", () => {
+  it("approves a NOT NULL column that has a DEFAULT (backfills existing rows)", () => {
     const result = inspectSchemaDiff(
       'ALTER TABLE "Event" ADD COLUMN "required" TEXT NOT NULL DEFAULT \'x\';'
+    );
+
+    expect(result.safe).toBe(true);
+    expect(result.rejected).toHaveLength(0);
+  });
+
+  it("rejects a NOT NULL column with no default (would fail on existing rows)", () => {
+    const result = inspectSchemaDiff(
+      'ALTER TABLE "Event" ADD COLUMN "required" TEXT NOT NULL;'
     );
 
     expect(result.safe).toBe(false);

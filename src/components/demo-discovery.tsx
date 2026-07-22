@@ -182,9 +182,15 @@ export function DemoRoleSelector({
               onChange={(e) => handleRoleChange(e.target.value)}
               className="rounded-md border border-yellow-500/40 bg-yellow-950/40 px-3 py-1.5 text-sm text-yellow-100 focus:border-yellow-400 focus:outline-none"
             >
-              <option value="">Choose a role…</option>
+              <option value="" className="bg-gray-900 text-gray-100">
+                Choose a role…
+              </option>
               {roles.map((r) => (
-                <option key={r.value} value={r.value}>
+                <option
+                  key={r.value}
+                  value={r.value}
+                  className="bg-gray-900 text-gray-100"
+                >
                   {r.label}
                 </option>
               ))}
