@@ -1,0 +1,2 @@
+ALTER TYPE "WebinarProvider" ADD VALUE 'WEBINARJAM';
+ALTER TYPE "WebinarProvider" ADD VALUE 'BEEHIIV';

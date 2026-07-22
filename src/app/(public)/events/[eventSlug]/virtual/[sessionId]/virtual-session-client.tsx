@@ -16,8 +16,13 @@ import {
   type Room,
   type Event,
 } from '@prisma/client';
-import { PlayCircle, Share2, Check, AlertCircle } from 'lucide-react';
+import { PlayCircle, Share2, Check, AlertCircle, ExternalLink } from 'lucide-react';
 import { registerForVirtualSession, getVirtualSessionStatus } from './actions';
+import {
+  getWebinarProviderLabel,
+  resolveVirtualSessionJoinUrl,
+  resolveVirtualSessionRegistrationUrl,
+} from '@/lib/webinar-providers';
 
 // page.tsx serializes Date fields to ISO strings before passing this
 // session across the client boundary.
@@ -117,28 +122,11 @@ export default function VirtualSessionClient({
     }
   };
 
-  const getJoinLink = () => {
-    if (virtualSession.joinUrl) return virtualSession.joinUrl;
-    if (virtualSession.registrationUrl) return virtualSession.registrationUrl;
-    if (virtualSession.youtubeVideoId) {
-      return `https://www.youtube.com/watch?v=${virtualSession.youtubeVideoId}`;
-    }
-    if (virtualSession.streamUrl) return virtualSession.streamUrl;
-    return null;
-  };
-
-  const getProviderLabel = (provider: WebinarProvider) => {
-    const labels: Record<WebinarProvider, string> = {
-      [WebinarProvider.LIVESTORM]: 'Livestorm',
-      [WebinarProvider.ZOOM]: 'Zoom',
-      [WebinarProvider.YOUTUBE_LIVE]: 'YouTube Live',
-      [WebinarProvider.STREAMYARD]: 'StreamYard',
-      [WebinarProvider.CUSTOM_RTMP]: 'Custom Stream',
-    };
-    return labels[provider] || provider;
-  };
-
-  const joinLink = getJoinLink();
+  const joinLink = resolveVirtualSessionJoinUrl(virtualSession);
+  const registrationLink = resolveVirtualSessionRegistrationUrl(virtualSession);
+  const isExternalRegistrationProvider =
+    virtualSession.provider === WebinarProvider.WEBINARJAM ||
+    virtualSession.provider === WebinarProvider.BEEHIIV;
   const statusColor = {
     [VirtualSessionStatus.SCHEDULED]: 'bg-nebula-100 text-nebula-800',
     [VirtualSessionStatus.LIVE]: 'bg-green-100 text-green-800',
@@ -191,7 +179,7 @@ export default function VirtualSessionClient({
       <div className="mb-8 p-4 bg-nebula-50 border border-nebula-200 rounded-lg">
         <p className="text-sm font-medium text-gray-600">Hosted on</p>
         <p className="text-lg font-semibold text-gray-900">
-          {getProviderLabel(virtualSession.provider)}
+          {getWebinarProviderLabel(virtualSession.provider)}
         </p>
       </div>
 
@@ -224,12 +212,74 @@ export default function VirtualSessionClient({
                 </a>
               )}
 
+              {isSessionLive && !joinLink && (
+                <p className="text-sm text-gray-600">
+                  Join details are not available yet. Check back shortly or use the link
+                  from your confirmation email.
+                </p>
+              )}
+
+              {isSessionUpcoming && joinLink && isExternalRegistrationProvider && (
+                <a
+                  href={joinLink}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full inline-flex items-center justify-center gap-2 border border-nebula-300 text-nebula-700 px-6 py-3 rounded-lg font-semibold hover:bg-nebula-50 transition-colors"
+                >
+                  <ExternalLink className="h-5 w-5" />
+                  Open {getWebinarProviderLabel(virtualSession.provider)}
+                </a>
+              )}
+
               {isSessionUpcoming && (
                 <p className="text-sm text-gray-600">
                   This session starts on {format(sessionStart, 'MMMM d')} at{' '}
                   {format(sessionStart, 'h:mm a')}
                 </p>
               )}
+            </div>
+          ) : isExternalRegistrationProvider && (registrationLink || joinLink) ? (
+            <div className="space-y-4">
+              <p className="text-sm text-gray-700">
+                Register and join this session on{' '}
+                {getWebinarProviderLabel(virtualSession.provider)}.
+              </p>
+              {(registrationLink || joinLink) && (
+                <a
+                  href={(registrationLink || joinLink)!}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full inline-flex items-center justify-center gap-2 bg-nebula-500 text-white px-6 py-3 rounded-lg font-semibold hover:bg-nebula-600 transition-colors"
+                >
+                  <ExternalLink className="h-5 w-5" />
+                  {virtualSession.provider === WebinarProvider.BEEHIIV
+                    ? 'Open Beehiiv Webinar'
+                    : registrationLink
+                      ? 'Register on WebinarJam'
+                      : 'Open WebinarJam Room'}
+                </a>
+              )}
+              {isSessionLive &&
+                joinLink &&
+                registrationLink &&
+                joinLink !== registrationLink && (
+                <a
+                  href={joinLink}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full inline-flex items-center justify-center gap-2 bg-rocket-500 text-white px-6 py-3 rounded-lg font-semibold hover:bg-rocket-600 transition-colors"
+                >
+                  <PlayCircle className="h-5 w-5" />
+                  Join Live Room
+                </a>
+              )}
+            </div>
+          ) : isExternalRegistrationProvider ? (
+            <div className="p-4 bg-gray-50 border border-gray-200 rounded-lg">
+              <p className="text-sm text-gray-700">
+                Join and registration links for{' '}
+                {getWebinarProviderLabel(virtualSession.provider)} have not been set yet.
+              </p>
             </div>
           ) : (
             <form onSubmit={handleRegister} className="space-y-6">

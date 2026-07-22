@@ -27,6 +27,7 @@ import {
   recordAttendance,
 } from './actions';
 import type { WebinarProvider, VirtualSessionStatus } from '@prisma/client';
+import { getWebinarProviderLabel } from '@/lib/webinar-providers';
 
 type VirtualRegistrationRow = Awaited<
   ReturnType<typeof getVirtualRegistrations>
@@ -198,6 +199,10 @@ export default function VirtualManagerComponent({ event }: VirtualManager) {
         return 'bg-orange-500';
       case 'CUSTOM_RTMP':
         return 'bg-green-500';
+      case 'WEBINARJAM':
+        return 'bg-indigo-500';
+      case 'BEEHIIV':
+        return 'bg-teal-500';
       default:
         return 'bg-gray-500';
     }
@@ -236,7 +241,7 @@ export default function VirtualManagerComponent({ event }: VirtualManager) {
                           session.virtualSession!.provider
                         )} text-white`}
                       >
-                        {session.virtualSession!.provider}
+                        {getWebinarProviderLabel(session.virtualSession!.provider)}
                       </span>
                       <span
                         className={`inline-block px-2 py-1 rounded text-xs font-semibold ${getStatusColor(
@@ -452,16 +457,91 @@ export default function VirtualManagerComponent({ event }: VirtualManager) {
                   }
                   className="w-full rounded-lg bg-gray-700 border border-gray-600 text-white px-4 py-2"
                 >
-                  <option>ZOOM</option>
-                  <option>LIVESTORM</option>
-                  <option>YOUTUBE_LIVE</option>
-                  <option>STREAMYARD</option>
-                  <option>CUSTOM_RTMP</option>
+                  <option value="ZOOM">Zoom</option>
+                  <option value="LIVESTORM">Livestorm</option>
+                  <option value="YOUTUBE_LIVE">YouTube Live</option>
+                  <option value="STREAMYARD">StreamYard</option>
+                  <option value="CUSTOM_RTMP">Custom Stream</option>
+                  <option value="WEBINARJAM">WebinarJam</option>
+                  <option value="BEEHIIV">Beehiiv Webinars</option>
                 </select>
               </div>
 
               {/* URLs and Keys based on Provider */}
-              {['ZOOM', 'LIVESTORM'].includes(formData.provider) && (
+              {formData.provider === 'BEEHIIV' && (
+                <>
+                  <div>
+                    <label className="block text-sm font-medium text-gray-300 mb-2">
+                      Webinar / Registration Page URL
+                    </label>
+                    <input
+                      type="url"
+                      value={formData.registrationUrl}
+                      onChange={(e) =>
+                        setFormData({
+                          ...formData,
+                          registrationUrl: e.target.value,
+                          joinUrl: e.target.value,
+                        })
+                      }
+                      className="w-full rounded-lg bg-gray-700 border border-gray-600 text-white px-4 py-2"
+                      placeholder="https://..."
+                    />
+                    <p className="mt-1 text-xs text-gray-400">
+                      Beehiiv webinar page attendees use to register or join.
+                    </p>
+                  </div>
+                </>
+              )}
+
+              {formData.provider === 'WEBINARJAM' && (
+                <>
+                  <div>
+                    <label className="block text-sm font-medium text-gray-300 mb-2">
+                      Registration URL
+                    </label>
+                    <input
+                      type="url"
+                      value={formData.registrationUrl}
+                      onChange={(e) =>
+                        setFormData({ ...formData, registrationUrl: e.target.value })
+                      }
+                      className="w-full rounded-lg bg-gray-700 border border-gray-600 text-white px-4 py-2"
+                      placeholder="https://event.webinarjam.com/..."
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-gray-300 mb-2">
+                      Live Room / Join URL
+                    </label>
+                    <input
+                      type="url"
+                      value={formData.joinUrl}
+                      onChange={(e) => setFormData({ ...formData, joinUrl: e.target.value })}
+                      className="w-full rounded-lg bg-gray-700 border border-gray-600 text-white px-4 py-2"
+                      placeholder="https://event.webinarjam.com/..."
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-gray-300 mb-2">
+                      Host URL (Optional)
+                    </label>
+                    <input
+                      type="url"
+                      value={formData.hostUrl}
+                      onChange={(e) => setFormData({ ...formData, hostUrl: e.target.value })}
+                      className="w-full rounded-lg bg-gray-700 border border-gray-600 text-white px-4 py-2"
+                      placeholder="https://..."
+                    />
+                  </div>
+                </>
+              )}
+
+              {(
+                ['ZOOM', 'LIVESTORM', 'STREAMYARD'] as const
+              ).includes(
+                formData.provider as 'ZOOM' | 'LIVESTORM' | 'STREAMYARD'
+              ) && (
                 <>
                   <div>
                     <label className="block text-sm font-medium text-gray-300 mb-2">

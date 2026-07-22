@@ -207,6 +207,8 @@ enum WebinarProvider {
   YOUTUBE_LIVE
   STREAMYARD
   CUSTOM_RTMP
+  WEBINARJAM
+  BEEHIIV
 }
 
 model EventPolicy {
