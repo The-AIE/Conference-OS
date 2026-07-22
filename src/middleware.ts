@@ -42,17 +42,28 @@ export const PUBLIC_ROUTE_PATTERNS = [
   "/api/invoices/:token/pdf",
   "/api/v1/(.*)",
   "/api/docs",
+  // Guest checkout: the register + group-register flows navigate here
+  // scoped by registrationId / order accessToken. Without this, Clerk
+  // bounces logged-out buyers to sign-in mid-purchase. See #298.
+  "/api/checkout(.*)",
   "/reports/(.*)",
   "/events",
   "/events/:eventSlug",
   "/events/:eventSlug/tickets",
   "/events/:eventSlug/schedule(.*)",
   "/events/:eventSlug/sessions",
+  // Public event content that was previously bounced to sign-in (#298).
+  "/events/:eventSlug/tracks(.*)",
+  "/events/:eventSlug/recap(.*)",
   "/events/:eventSlug/speakers",
   "/events/:eventSlug/speakers/directory",
   "/events/:eventSlug/speakers/:speakerId/share",
   "/events/:eventSlug/cfp",
   "/events/:eventSlug/scholarships(.*)",
+  // Policies index + detail. The index was uncovered (only the `/(.*)`
+  // detail matched), so the footer "Event Policies" link 404'd/bounced
+  // for signed-out visitors. See #298.
+  "/events/:eventSlug/policies",
   "/events/:eventSlug/policies/(.*)",
   "/events/:eventSlug/watch(.*)",
   "/events/:eventSlug/register",
