@@ -33,10 +33,16 @@ describe('public page accessible link names (#270)', () => {
 
 describe('public event CTA labels (#271)', () => {
   it('uses Register as the primary conversion CTA on hero and nav', () => {
+    // #318 moved the configurable public-page sections (incl. the hero/primary
+    // CTA) into event-landing-sections.tsx; page.tsx now delegates to it.
+    const eventSections = source(
+      'src/app/(public)/events/[eventSlug]/components/event-landing-sections.tsx'
+    );
     const eventPage = source('src/app/(public)/events/[eventSlug]/page.tsx');
     const layout = source('src/app/(public)/layout.tsx');
 
-    expect(eventPage).toMatch(/>\s*Register\s*</);
+    expect(eventSections).toMatch(/>\s*Register\s*</);
+    expect(eventSections).not.toContain('Get Tickets');
     expect(eventPage).not.toContain('Get Tickets');
     expect(layout).toContain('aria-label="Register for this event"');
     expect(layout).toContain("label: 'Tickets'");

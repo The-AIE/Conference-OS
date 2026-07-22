@@ -51,6 +51,7 @@ export default async function SettingsPage({ params, searchParams }: SettingsPag
       faqItems: {
         orderBy: [{ displayOrder: 'asc' }, { createdAt: 'asc' }],
       },
+      pageConfig: true,
     },
   });
 

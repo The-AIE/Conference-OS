@@ -8,6 +8,7 @@
 import { useState } from 'react';
 import {
   Event,
+  EventPageConfig,
   EventTestimonial,
   Venue,
   Room,
@@ -22,6 +23,7 @@ import TicketsSection from './sections/tickets';
 import CfpConfigSection from './sections/cfp-config';
 import PoliciesSection from './sections/policies';
 import BrandingSection from './sections/branding';
+import PublicPageSection from './sections/public-page';
 import TrackingSection from './sections/tracking';
 import EspIntegrationSection from './sections/esp-integration';
 import SlackIntegrationSection from './sections/slack-integration';
@@ -38,6 +40,7 @@ type EventWithRelations = Event & {
   tracks: (Track & { room: Room | null })[];
   customPolicies: EventPolicy[];
   faqItems: FaqItem[];
+  pageConfig: EventPageConfig | null;
 };
 
 interface SettingsPageClientProps {
@@ -51,6 +54,7 @@ interface SettingsPageClientProps {
 type SectionTab =
   | 'event-details'
   | 'branding'
+  | 'public-page'
   | 'tracking'
   | 'venue-rooms'
   | 'tickets'
@@ -67,6 +71,7 @@ type SectionTab =
 const SECTIONS: { id: SectionTab; label: string }[] = [
   { id: 'event-details', label: 'Event Details' },
   { id: 'branding', label: 'Branding & Theme' },
+  { id: 'public-page', label: 'Public page' },
   { id: 'tracking', label: 'Tracking & Pixels' },
   { id: 'venue-rooms', label: 'Venue & Rooms' },
   { id: 'tickets', label: 'Tickets' },
@@ -135,6 +140,9 @@ export default function SettingsPageClient({
           )}
           {activeTab === 'branding' && (
             <BrandingSection event={event} />
+          )}
+          {activeTab === 'public-page' && (
+            <PublicPageSection event={event} pageConfig={event.pageConfig} />
           )}
           {activeTab === 'tracking' && (
             <TrackingSection event={event} />

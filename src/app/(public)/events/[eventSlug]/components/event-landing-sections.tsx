@@ -1,0 +1,734 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import type { CSSProperties, ReactNode } from 'react';
+import Link from 'next/link';
+import { Calendar, MapPin, Users, Clock, Video, Ticket, Mic2, GraduationCap, Film } from 'lucide-react';
+import { SpaceHeroBg } from '@/components/space-hero-bg';
+import { SocialIcon } from '@/components/social-icon';
+import { PersonAvatar } from '@/components/person-avatar';
+import { getReadableTextColor } from '@/lib/theme';
+import {
+  aboutBodyToSafeHtml,
+  type EventPageSectionKey,
+  type ResolvedEventPageConfig,
+} from '@/lib/event-page-config';
+import {
+  getEventTypeBadgeClassName,
+  getEventTypeLabel,
+} from '@/lib/event-type';
+import type { CapacityAvailabilityMessage } from '@/lib/public-availability-messaging';
+
+export type FeaturedSpeaker = {
+  name: string;
+  photo: string | null;
+  title: string | null;
+  company: string | null;
+};
+
+export type FeaturedSession = {
+  id: string;
+  title: string;
+  speakerName: string | null;
+  description: string | null;
+  startTime: Date;
+  track: { name: string; color: string | null } | null;
+  room: { name: string } | null;
+  virtualSession: { id: string } | null;
+};
+
+export type SponsorCard = {
+  id: string;
+  logoUrl: string | null;
+  sponsor: { companyName: string; logoUrl: string | null };
+};
+
+export type TrackCard = {
+  id: string;
+  name: string;
+  description: string | null;
+  color: string | null;
+};
+
+export type LandingVenue = {
+  name: string;
+  city: string;
+  state: string;
+} | null;
+
+export type EventLandingSectionsProps = {
+  eventSlug: string;
+  resolved: ResolvedEventPageConfig;
+  eventType: string;
+  dateRange: string;
+  eventFormatLabel: string;
+  venue: LandingVenue;
+  capacityAvailability: CapacityAvailabilityMessage | null;
+  scheduleIsPublished: boolean;
+  social: {
+    xHandle: string | null;
+    linkedinUrl: string | null;
+    websiteUrl: string | null;
+  };
+  ticketSaleOpen: boolean;
+  cfpOpen: boolean;
+  scholarshipOpen: boolean;
+  hasPublishedVolunteerNeeds: boolean;
+  featuredSpeakers: FeaturedSpeaker[];
+  featuredSessions: FeaturedSession[];
+  sponsorsByTier: SponsorCard[];
+  tracks: TrackCard[];
+  tracksSectionTitle: string;
+  formatSessionTime: (startTime: Date) => string;
+};
+
+function primaryButtonStyle(resolved: ResolvedEventPageConfig): CSSProperties | undefined {
+  if (!resolved.accentColor) return undefined;
+  return {
+    backgroundColor: resolved.accentColor,
+    color: resolved.accentTextColor,
+  };
+}
+
+function PrimaryCta({
+  href,
+  children,
+  resolved,
+  className = '',
+}: {
+  href: string;
+  children: ReactNode;
+  resolved: ResolvedEventPageConfig;
+  className?: string;
+}) {
+  const style = primaryButtonStyle(resolved);
+  return (
+    <Link
+      href={href}
+      className={`inline-flex items-center justify-center rounded-full px-6 py-3 font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-nebula-400 ${
+        style
+          ? 'hover:opacity-90'
+          : 'bg-nebula-600 text-white hover:bg-nebula-700'
+      } ${className}`}
+      style={style}
+    >
+      {children}
+    </Link>
+  );
+}
+
+function SecondaryCta({
+  href,
+  children,
+}: {
+  href: string;
+  children: ReactNode;
+}) {
+  return (
+    <Link
+      href={href}
+      className="inline-flex items-center justify-center rounded-full border border-white/30 px-6 py-3 font-semibold text-white transition-colors hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+    >
+      {children}
+    </Link>
+  );
+}
+
+function HeroSection(props: EventLandingSectionsProps) {
+  const {
+    eventSlug,
+    resolved,
+    eventType,
+    dateRange,
+    eventFormatLabel,
+    venue,
+    capacityAvailability,
+    scheduleIsPublished,
+    social,
+    ticketSaleOpen,
+    cfpOpen,
+    scholarshipOpen,
+    hasPublishedVolunteerNeeds,
+  } = props;
+
+  const customCta =
+    resolved.heroCtaLabel && resolved.heroCtaHref
+      ? { label: resolved.heroCtaLabel, href: resolved.heroCtaHref }
+      : null;
+
+  return (
+    <>
+      {resolved.heroImageUrl && (
+        <div className="relative h-64 w-full overflow-hidden bg-gray-900 sm:h-80 md:h-96">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={resolved.heroImageUrl}
+            alt=""
+            className="h-full w-full object-cover"
+          />
+          <div className="absolute inset-0 bg-black/40" aria-hidden="true" />
+        </div>
+      )}
+
+      <header
+        className="relative overflow-hidden"
+        style={{ backgroundColor: '#0B1426' }}
+        aria-labelledby="event-hero-heading"
+      >
+        <SpaceHeroBg seed={100} starCount={90} shootingStarCount={2} imageOpacity={0.45} />
+        <div className="relative z-10 mx-auto max-w-7xl px-4 py-16 sm:px-6 sm:py-20 lg:px-8">
+          {resolved.logoUrl && (
+            <div className="mb-6">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={resolved.logoUrl}
+                alt=""
+                className="h-10 w-auto max-w-[200px] object-contain sm:h-12"
+              />
+            </div>
+          )}
+          <div className="mb-4 flex flex-wrap items-center gap-2">
+            <span
+              className={`inline-block rounded-full px-3 py-1 text-xs font-semibold tracking-wide ${getEventTypeBadgeClassName(
+                eventType
+              )}`}
+            >
+              {getEventTypeLabel(eventType)}
+            </span>
+          </div>
+          <h1
+            id="event-hero-heading"
+            className="mb-4 text-4xl font-bold text-white sm:text-5xl"
+          >
+            {resolved.heroHeadline}
+          </h1>
+          {resolved.heroSubhead && (
+            <p className="mb-8 max-w-3xl text-lg leading-relaxed text-gray-300">
+              {resolved.heroSubhead}
+            </p>
+          )}
+
+          <div className="mb-8 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="flex items-start gap-3">
+              <Calendar className="mt-1 h-6 w-6 flex-shrink-0 text-nebula-400" aria-hidden="true" />
+              <div>
+                <p className="text-sm font-medium text-gray-400">Date</p>
+                <p className="text-lg font-semibold text-white">{dateRange}</p>
+              </div>
+            </div>
+            {venue && (
+              <div className="flex items-start gap-3">
+                <MapPin className="mt-1 h-6 w-6 flex-shrink-0 text-nebula-400" aria-hidden="true" />
+                <div>
+                  <p className="text-sm font-medium text-gray-400">Location</p>
+                  <p className="text-lg font-semibold text-white">{venue.name}</p>
+                  <p className="text-sm text-gray-400">
+                    {venue.city}, {venue.state}
+                  </p>
+                </div>
+              </div>
+            )}
+            {capacityAvailability ? (
+              <div className="flex items-start gap-3">
+                <Users className="mt-1 h-6 w-6 flex-shrink-0 text-nebula-400" aria-hidden="true" />
+                <div>
+                  <p className="text-sm font-medium text-gray-400">Registration</p>
+                  <p className="text-lg font-semibold text-white">
+                    {capacityAvailability.message}
+                  </p>
+                </div>
+              </div>
+            ) : null}
+            <div className="flex items-start gap-3">
+              <Clock className="mt-1 h-6 w-6 flex-shrink-0 text-nebula-400" aria-hidden="true" />
+              <div>
+                <p className="text-sm font-medium text-gray-400">Format</p>
+                <p className="text-lg font-semibold capitalize text-white">
+                  {eventFormatLabel}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="mb-8 flex flex-wrap gap-3">
+            {customCta ? (
+              <PrimaryCta href={customCta.href} resolved={resolved}>
+                {customCta.label}
+              </PrimaryCta>
+            ) : (
+              ticketSaleOpen && (
+                <PrimaryCta href={`/events/${eventSlug}/register`} resolved={resolved}>
+                  Register
+                </PrimaryCta>
+              )
+            )}
+            {cfpOpen && (
+              <Link
+                href={`/events/${eventSlug}/cfp`}
+                className="inline-flex items-center justify-center rounded-full bg-rocket-700 px-6 py-3 font-semibold text-white transition-colors hover:bg-rocket-800"
+              >
+                Submit a Talk
+              </Link>
+            )}
+            {scholarshipOpen && (
+              <Link
+                href={`/events/${eventSlug}/scholarships`}
+                className="inline-flex items-center justify-center rounded-full bg-rocket-700 px-6 py-3 font-semibold text-white transition-colors hover:bg-rocket-800"
+              >
+                Apply for Scholarship
+              </Link>
+            )}
+            {hasPublishedVolunteerNeeds && (
+              <Link
+                href={`/events/${eventSlug}/volunteers`}
+                className="inline-flex items-center justify-center rounded-full bg-rocket-700 px-6 py-3 font-semibold text-white transition-colors hover:bg-rocket-800"
+              >
+                Volunteer
+              </Link>
+            )}
+            <SecondaryCta href={`/events/${eventSlug}/schedule`}>
+              {scheduleIsPublished ? 'View Schedule' : 'Schedule coming soon'}
+            </SecondaryCta>
+            <SecondaryCta href={`/events/${eventSlug}/review`}>
+              Leave a review
+            </SecondaryCta>
+          </div>
+
+          {(social.xHandle || social.linkedinUrl || social.websiteUrl) && (
+            <div className="flex flex-wrap gap-4 border-b border-white/10 pb-8">
+              {social.xHandle && (
+                <a
+                  href={`https://x.com/${social.xHandle.replace(/^@/, '')}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex min-h-11 items-center gap-2 text-sm font-medium text-nebula-300 hover:text-nebula-200"
+                >
+                  <SocialIcon platform="x" className="h-4 w-4" /> X (Twitter)
+                </a>
+              )}
+              {social.linkedinUrl && (
+                <a
+                  href={social.linkedinUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex min-h-11 items-center gap-2 text-sm font-medium text-nebula-300 hover:text-nebula-200"
+                >
+                  <SocialIcon platform="linkedin" className="h-4 w-4" /> LinkedIn
+                </a>
+              )}
+              {social.websiteUrl && (
+                <a
+                  href={social.websiteUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex min-h-11 items-center gap-2 text-sm font-medium text-nebula-300 hover:text-nebula-200"
+                >
+                  <SocialIcon platform="website" className="h-4 w-4" /> Website
+                </a>
+              )}
+            </div>
+          )}
+        </div>
+      </header>
+
+      {venue && (
+        <div className="bg-white py-12">
+          <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+            <div className="flex flex-col gap-4 rounded-xl border border-gray-200 bg-gray-50 p-6 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-start gap-3">
+                <MapPin
+                  className="mt-0.5 h-6 w-6 shrink-0 text-nebula-600"
+                  aria-hidden="true"
+                />
+                <div>
+                  <h2 className="text-xl font-semibold text-gray-900">{venue.name}</h2>
+                  <p className="text-gray-600">
+                    {venue.city}, {venue.state}
+                  </p>
+                </div>
+              </div>
+              <Link
+                href={`/events/${eventSlug}/venue`}
+                className="inline-flex min-h-11 items-center justify-center rounded-full border border-nebula-600 px-5 py-2.5 text-sm font-semibold text-nebula-700 transition-colors hover:bg-nebula-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-nebula-600"
+              >
+                View venue & floor maps →
+              </Link>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+function AboutSection({ resolved }: { resolved: ResolvedEventPageConfig }) {
+  if (!resolved.aboutBody) return null;
+  const html = aboutBodyToSafeHtml(resolved.aboutBody);
+  if (!html) return null;
+  return (
+    <section className="bg-white py-16" aria-labelledby="about-heading">
+      <div className="mx-auto max-w-3xl px-4 sm:px-6 lg:px-8">
+        <h2 id="about-heading" className="mb-6 text-3xl font-bold text-gray-900">
+          About
+        </h2>
+        <div
+          className="prose prose-gray max-w-none space-y-4"
+          dangerouslySetInnerHTML={{ __html: html }}
+        />
+      </div>
+    </section>
+  );
+}
+
+function SpeakersSection(props: EventLandingSectionsProps) {
+  const { eventSlug, featuredSpeakers } = props;
+  if (featuredSpeakers.length === 0) return null;
+  return (
+    <section className="bg-gray-50 py-16" aria-labelledby="featured-speakers-heading">
+      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+        <div className="mb-10 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+          <h2
+            id="featured-speakers-heading"
+            className="text-3xl font-bold text-gray-900"
+          >
+            Featured Speakers
+          </h2>
+          <Link
+            href={`/events/${eventSlug}/speakers`}
+            className="inline-flex min-h-11 items-center text-sm font-semibold text-nebula-600 hover:text-nebula-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-nebula-600"
+          >
+            See all speakers →
+          </Link>
+        </div>
+        <ul className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-4">
+          {featuredSpeakers.map((speaker) => {
+            const subtitle = [speaker.title, speaker.company]
+              .filter(Boolean)
+              .join(' · ');
+            return (
+              <li key={speaker.name}>
+                <article className="flex h-full flex-col items-center rounded-xl border border-gray-200 bg-white p-5 text-center shadow-sm">
+                  <PersonAvatar
+                    name={speaker.name}
+                    uploadedAvatarUrl={speaker.photo}
+                    className="mb-3 h-20 w-20 text-xl ring-2 ring-nebula-100 sm:h-24 sm:w-24 sm:text-2xl"
+                  />
+                  <h3 className="text-sm font-semibold text-gray-900 sm:text-base">
+                    {speaker.name}
+                  </h3>
+                  {subtitle ? (
+                    <p className="mt-1 line-clamp-2 text-xs text-gray-600 sm:text-sm">
+                      {subtitle}
+                    </p>
+                  ) : null}
+                </article>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+    </section>
+  );
+}
+
+function SponsorsSection(props: EventLandingSectionsProps) {
+  const { eventSlug, sponsorsByTier } = props;
+  if (sponsorsByTier.length === 0) return null;
+  return (
+    <section className="bg-white py-16" aria-labelledby="sponsors-heading">
+      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+        <div className="mb-8 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+          <h2 id="sponsors-heading" className="text-3xl font-bold text-gray-900">
+            Our Sponsors
+          </h2>
+          <Link
+            href={`/events/${eventSlug}/sponsors`}
+            className="inline-flex min-h-11 items-center text-sm font-semibold text-nebula-600 hover:text-nebula-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-nebula-600"
+          >
+            Our sponsors →
+          </Link>
+        </div>
+        <div
+          className="overflow-x-auto overscroll-x-contain pb-2 [-ms-overflow-style:none] [scrollbar-width:thin]"
+          role="region"
+          aria-label="Sponsor logos"
+          tabIndex={0}
+        >
+          <ul className="flex w-max min-w-full items-center gap-6 px-1">
+            {sponsorsByTier.map((es) => {
+              const logo = es.logoUrl || es.sponsor.logoUrl;
+              const href = `/events/${eventSlug}/sponsors/${es.id}`;
+              return (
+                <li key={es.id} className="shrink-0">
+                  <Link
+                    href={href}
+                    className="flex h-24 w-40 items-center justify-center rounded-lg border border-gray-200 bg-gray-50 px-4 py-3 transition-shadow hover:shadow-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-nebula-600"
+                    title={es.sponsor.companyName}
+                  >
+                    {logo ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={logo}
+                        alt={es.sponsor.companyName}
+                        className="max-h-14 w-auto max-w-full object-contain"
+                      />
+                    ) : (
+                      <span className="text-center text-sm font-semibold text-gray-700">
+                        {es.sponsor.companyName}
+                      </span>
+                    )}
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function TracksSection(props: EventLandingSectionsProps) {
+  const { tracks, tracksSectionTitle } = props;
+  if (tracks.length === 0) return null;
+  return (
+    <section className="bg-gray-50 py-16" aria-labelledby="tracks-heading">
+      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+        <h2 id="tracks-heading" className="mb-12 text-3xl font-bold text-gray-900">
+          {tracksSectionTitle}
+        </h2>
+        <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
+          {tracks.map((track) => (
+            <div
+              key={track.id}
+              className="rounded-lg border border-gray-200 bg-white p-6"
+            >
+              <div
+                className="mb-4 h-2 w-12 rounded-full"
+                style={{ backgroundColor: track.color || '#3b82f6' }}
+                aria-hidden="true"
+              />
+              <h3 className="mb-2 text-xl font-semibold text-gray-900">
+                {track.name}
+              </h3>
+              {track.description && (
+                <p className="text-gray-600">{track.description}</p>
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function ScheduleSection(props: EventLandingSectionsProps) {
+  const { eventSlug, featuredSessions, formatSessionTime, resolved } = props;
+  if (featuredSessions.length === 0) return null;
+  return (
+    <section className="py-16" aria-labelledby="featured-sessions-heading">
+      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+        <h2
+          id="featured-sessions-heading"
+          className="mb-12 text-3xl font-bold text-gray-900"
+        >
+          Featured Sessions
+        </h2>
+        <div className="space-y-4">
+          {featuredSessions.map((session) => (
+            <div
+              key={session.id}
+              className="rounded-lg border border-gray-200 bg-white p-6 transition-shadow hover:shadow-md"
+            >
+              <div className="flex items-start justify-between gap-4">
+                <div className="flex-1">
+                  <h3 className="mb-2 text-xl font-semibold text-gray-900">
+                    {session.title}
+                  </h3>
+                  {session.speakerName && (
+                    <p className="mb-2 text-gray-600">by {session.speakerName}</p>
+                  )}
+                  {session.description && (
+                    <p className="text-sm text-gray-600">{session.description}</p>
+                  )}
+                  {session.virtualSession && (
+                    <Link
+                      href={`/events/${eventSlug}/virtual/${session.id}`}
+                      className="mt-3 inline-flex items-center gap-1.5 text-sm font-semibold text-rocket-600 hover:text-rocket-700"
+                    >
+                      <Video className="h-4 w-4" aria-hidden="true" />
+                      Join virtually
+                    </Link>
+                  )}
+                </div>
+                <div className="text-right">
+                  {session.track && (
+                    <div
+                      className="mb-2 inline-block rounded-full px-3 py-1 text-xs font-medium"
+                      style={{
+                        backgroundColor: session.track.color || '#3b82f6',
+                        color: getReadableTextColor(
+                          session.track.color || '#3b82f6'
+                        ),
+                      }}
+                    >
+                      {session.track.name}
+                    </div>
+                  )}
+                  {session.room && (
+                    <p className="text-sm text-gray-500">{session.room.name}</p>
+                  )}
+                  <p className="mt-1 text-sm text-gray-500">
+                    {formatSessionTime(session.startTime)}
+                  </p>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+        <div className="mt-8 text-center">
+          <PrimaryCta href={`/events/${eventSlug}/schedule`} resolved={resolved}>
+            View Full Schedule
+          </PrimaryCta>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function CtaBand({
+  id,
+  title,
+  body,
+  href,
+  label,
+  icon,
+  resolved,
+  tone = 'light',
+}: {
+  id: string;
+  title: string;
+  body: string;
+  href: string;
+  label: string;
+  icon: ReactNode;
+  resolved: ResolvedEventPageConfig;
+  tone?: 'light' | 'dark';
+}) {
+  const isDark = tone === 'dark';
+  return (
+    <section
+      className={isDark ? 'bg-space-900 py-16 text-white' : 'bg-white py-16'}
+      aria-labelledby={id}
+      style={isDark ? { backgroundColor: '#0B1426' } : undefined}
+    >
+      <div className="mx-auto max-w-3xl px-4 text-center sm:px-6 lg:px-8">
+        <div className="mb-4 flex justify-center" aria-hidden="true">
+          {icon}
+        </div>
+        <h2
+          id={id}
+          className={`mb-3 text-3xl font-bold ${isDark ? 'text-white' : 'text-gray-900'}`}
+        >
+          {title}
+        </h2>
+        <p
+          className={`mb-8 text-lg ${isDark ? 'text-gray-300' : 'text-gray-600'}`}
+        >
+          {body}
+        </p>
+        <PrimaryCta href={href} resolved={resolved}>
+          {label}
+        </PrimaryCta>
+      </div>
+    </section>
+  );
+}
+
+function TicketsSection(props: EventLandingSectionsProps) {
+  return (
+    <CtaBand
+      id="tickets-heading"
+      title="Tickets"
+      body="Secure your seat — registration is open now."
+      href={`/events/${props.eventSlug}/register`}
+      label={props.resolved.heroCtaLabel || 'Register'}
+      icon={<Ticket className="h-10 w-10 text-nebula-500" />}
+      resolved={props.resolved}
+    />
+  );
+}
+
+function CfpSection(props: EventLandingSectionsProps) {
+  return (
+    <CtaBand
+      id="cfp-heading"
+      title="Call for Proposals"
+      body="Share your talk idea with our community. Submissions are open."
+      href={`/events/${props.eventSlug}/cfp`}
+      label="Submit a Talk"
+      icon={<Mic2 className="h-10 w-10 text-rocket-500" />}
+      resolved={props.resolved}
+      tone="dark"
+    />
+  );
+}
+
+function ScholarshipsSection(props: EventLandingSectionsProps) {
+  return (
+    <CtaBand
+      id="scholarships-heading"
+      title="Scholarships"
+      body="Need support to attend? Apply for a scholarship."
+      href={`/events/${props.eventSlug}/scholarships`}
+      label="Apply for Scholarship"
+      icon={<GraduationCap className="h-10 w-10 text-nebula-500" />}
+      resolved={props.resolved}
+    />
+  );
+}
+
+function RecapSection(props: EventLandingSectionsProps) {
+  return (
+    <CtaBand
+      id="recap-heading"
+      title="Event Recap"
+      body="Relive highlights, session recordings, and attendee reviews."
+      href={`/events/${props.eventSlug}/recap`}
+      label="View Recap"
+      icon={<Film className="h-10 w-10 text-rocket-500" />}
+      resolved={props.resolved}
+      tone="dark"
+    />
+  );
+}
+
+const SECTION_RENDERERS: Record<
+  EventPageSectionKey,
+  (props: EventLandingSectionsProps) => ReactNode
+> = {
+  hero: (p) => <HeroSection {...p} />,
+  about: (p) => <AboutSection resolved={p.resolved} />,
+  schedule: (p) => <ScheduleSection {...p} />,
+  speakers: (p) => <SpeakersSection {...p} />,
+  sponsors: (p) => <SponsorsSection {...p} />,
+  tickets: (p) => <TicketsSection {...p} />,
+  cfp: (p) => <CfpSection {...p} />,
+  scholarships: (p) => <ScholarshipsSection {...p} />,
+  tracks: (p) => <TracksSection {...p} />,
+  recap: (p) => <RecapSection {...p} />,
+};
+
+export function EventLandingSections(props: EventLandingSectionsProps) {
+  return (
+    <>
+      {props.resolved.sections.map((key) => {
+        const render = SECTION_RENDERERS[key];
+        return <div key={key}>{render(props)}</div>;
+      })}
+    </>
+  );
+}

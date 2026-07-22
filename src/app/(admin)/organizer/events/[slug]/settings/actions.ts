@@ -629,6 +629,104 @@ export async function updateBranding(
   return updated;
 }
 
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
+export type EventPageConfigUpdateInput = {
+  sections: Array<{ key: string; visible: boolean }>;
+  heroHeadline: string | null;
+  heroSubhead: string | null;
+  heroCtaLabel: string | null;
+  heroCtaHref: string | null;
+  aboutBody: string | null;
+  logoUrl: string | null;
+  heroImageUrl: string | null;
+  accentColor: string | null;
+};
+
+/**
+ * Upsert the per-event public landing page configuration (#318).
+ * One EventPageConfig row per event; requires admin.
+ */
+export async function updateEventPageConfig(
+  eventId: string,
+  data: EventPageConfigUpdateInput
+) {
+  await requireAdmin();
+
+  const event = await prisma.event.findUnique({
+    where: { id: eventId },
+    select: { id: true, slug: true },
+  });
+  if (!event) {
+    throw new Error('Event not found');
+  }
+
+  const { parseSectionConfig } = await import('@/lib/event-page-config');
+  // Normalize through the pure parser: unknown keys drop; missing defaults append.
+  const orderedSections = parseSectionConfig(
+    Array.isArray(data.sections) ? data.sections : null
+  );
+
+  const accentColor = data.accentColor?.trim() || null;
+  if (accentColor && !HEX_COLOR_RE.test(accentColor)) {
+    throw new Error('Accent color must be a hex value like #ef8b39');
+  }
+
+  const emptyToNull = (value: string | null | undefined) => {
+    if (value == null) return null;
+    const t = value.trim();
+    return t.length > 0 ? t : null;
+  };
+
+  // Relative paths (e.g. /events/slug/register) are valid CTA targets.
+  let heroCtaHref = emptyToNull(data.heroCtaHref);
+  if (heroCtaHref && !heroCtaHref.startsWith('/')) {
+    heroCtaHref = normalizeOptionalHttpUrl(heroCtaHref, {
+      label: 'Hero CTA URL',
+    });
+  }
+
+  const logoUrl = normalizeOptionalHttpUrl(emptyToNull(data.logoUrl), {
+    label: 'Public page logo URL',
+    kind: 'image',
+  });
+  const heroImageUrl = normalizeOptionalHttpUrl(emptyToNull(data.heroImageUrl), {
+    label: 'Hero image URL',
+    kind: 'image',
+  });
+
+  const config = await prisma.eventPageConfig.upsert({
+    where: { eventId: event.id },
+    create: {
+      eventId: event.id,
+      sections: orderedSections,
+      heroHeadline: emptyToNull(data.heroHeadline),
+      heroSubhead: emptyToNull(data.heroSubhead),
+      heroCtaLabel: emptyToNull(data.heroCtaLabel),
+      heroCtaHref,
+      aboutBody: emptyToNull(data.aboutBody),
+      logoUrl,
+      heroImageUrl,
+      accentColor,
+    },
+    update: {
+      sections: orderedSections,
+      heroHeadline: emptyToNull(data.heroHeadline),
+      heroSubhead: emptyToNull(data.heroSubhead),
+      heroCtaLabel: emptyToNull(data.heroCtaLabel),
+      heroCtaHref,
+      aboutBody: emptyToNull(data.aboutBody),
+      logoUrl,
+      heroImageUrl,
+      accentColor,
+    },
+  });
+
+  revalidatePath(`/organizer/events/${event.slug}/settings`);
+  revalidatePath(`/events/${event.slug}`);
+  return config;
+}
+
 export async function updateTracking(
   eventId: string,
   data: {
