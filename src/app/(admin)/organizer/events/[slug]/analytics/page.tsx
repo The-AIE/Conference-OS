@@ -9,6 +9,7 @@ import { requireAdmin } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { notFound } from 'next/navigation';
 import AnalyticsDashboard from './analytics-dashboard';
+import { getAnalyticsPnlSummary } from './actions';
 
 interface AnalyticsPageProps {
   params: Promise<{ slug: string }>;
@@ -37,6 +38,10 @@ export default async function AnalyticsPage({ params }: AnalyticsPageProps) {
     notFound();
   }
 
+  // Budget/P&L card is server-fetched so the dashboard paints without a
+  // second client round-trip (#272). Registration KPIs still hydrate client-side.
+  const pnl = await getAnalyticsPnlSummary(event.id);
+
   return (
     <div className="min-h-screen bg-gray-900 text-white">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
@@ -44,7 +49,7 @@ export default async function AnalyticsPage({ params }: AnalyticsPageProps) {
           <h1 className="text-3xl font-bold tracking-tight">Event Analytics</h1>
           <p className="text-gray-400 mt-2">{event.name}</p>
         </div>
-        <AnalyticsDashboard event={event} />
+        <AnalyticsDashboard event={event} pnl={pnl} />
       </div>
     </div>
   );

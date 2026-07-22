@@ -7,6 +7,9 @@
 
 import { prisma } from '@/lib/db';
 import { requireAdmin } from '@/lib/auth';
+import { getEventPnl } from '@/lib/services/expenses';
+import { getRevenueDashboard } from '@/lib/services/revenue-dashboard';
+import type { PnlStatement } from '@/lib/expenses-core';
 
 export interface AnalyticsData {
   totalRegistrations: number;
@@ -24,6 +27,71 @@ export interface AnalyticsData {
   cfpSubmissionCount: number;
   /** Total scholarship applications for the event. */
   scholarshipApplicationCount: number;
+}
+
+/**
+ * Serializable Budget / P&L snapshot for the analytics dashboard card.
+ * Sourced via getEventPnl (expenses-core computePnl) + revenue-dashboard
+ * totals for optional target variance — never recomputed ad hoc.
+ */
+export interface AnalyticsPnlSummary {
+  revenuePlanCents: number;
+  revenueActualCents: number;
+  expensesBudgetedCents: number;
+  expensesActualCents: number;
+  /** Expense actual − budgeted (positive = over budget). */
+  expensesVarianceCents: number;
+  netPlanCents: number;
+  netActualCents: number;
+  marginPlan: number | null;
+  marginActual: number | null;
+  /** Organizer revenue target total, null when none set. */
+  revenueTargetCents: number | null;
+  /** actual revenue − target; null when no target. */
+  varianceToTargetCents: number | null;
+}
+
+function toPnlSummary(
+  pnl: PnlStatement,
+  revenueTargetCents: number | null
+): AnalyticsPnlSummary {
+  return {
+    revenuePlanCents: pnl.revenue.planCents,
+    revenueActualCents: pnl.revenue.actualCents,
+    expensesBudgetedCents: pnl.expenses.budgetedCents,
+    expensesActualCents: pnl.expenses.actualCents,
+    expensesVarianceCents: pnl.expenses.actualCents - pnl.expenses.budgetedCents,
+    netPlanCents: pnl.net.planCents,
+    netActualCents: pnl.net.actualCents,
+    marginPlan: pnl.margin.plan,
+    marginActual: pnl.margin.actual,
+    revenueTargetCents,
+    varianceToTargetCents:
+      revenueTargetCents == null
+        ? null
+        : pnl.revenue.actualCents - revenueTargetCents,
+  };
+}
+
+/**
+ * Server-side Budget/P&L summary for the event analytics dashboard (#272).
+ * Reuses getEventPnl + getRevenueDashboard — no parallel money math.
+ */
+export async function getAnalyticsPnlSummary(
+  eventId: string
+): Promise<AnalyticsPnlSummary> {
+  await requireAdmin();
+
+  try {
+    const [pnl, revenue] = await Promise.all([
+      getEventPnl(eventId),
+      getRevenueDashboard(eventId),
+    ]);
+    return toPnlSummary(pnl, revenue.totals.targetCents);
+  } catch (error) {
+    console.error('getAnalyticsPnlSummary error:', error);
+    throw new Error('Failed to get budget/P&L summary');
+  }
 }
 
 export async function getAnalyticsData(eventId: string): Promise<AnalyticsData> {

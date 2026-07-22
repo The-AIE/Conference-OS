@@ -8,7 +8,12 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Event } from '@prisma/client';
-import { getAnalyticsData, type AnalyticsData } from './actions';
+import {
+  getAnalyticsData,
+  type AnalyticsData,
+  type AnalyticsPnlSummary,
+} from './actions';
+import { formatUsd } from '@/lib/expenses-core';
 import { toast } from 'sonner';
 
 interface RegistrationData {
@@ -21,9 +26,163 @@ interface AnalyticsDashboardProps {
   event: Pick<Event, 'id' | 'name' | 'slug'> & {
     registrations: RegistrationData[];
   };
+  /** Server-fetched Budget/P&L snapshot (#272). */
+  pnl: AnalyticsPnlSummary;
 }
 
-export default function AnalyticsDashboard({ event }: AnalyticsDashboardProps) {
+function formatMargin(value: number | null): string {
+  if (value == null || !Number.isFinite(value)) return '—';
+  return `${Math.round(value * 1000) / 10}%`;
+}
+
+function netClass(cents: number): string {
+  if (cents > 0) return 'text-emerald-400';
+  if (cents < 0) return 'text-red-400';
+  return 'text-white';
+}
+
+function varianceClass(cents: number): string {
+  // Expense variance: positive = over budget (bad); revenue vs target inverse.
+  if (cents > 0) return 'text-red-400';
+  if (cents < 0) return 'text-emerald-400';
+  return 'text-gray-300';
+}
+
+function BudgetPnlCard({
+  slug,
+  pnl,
+}: {
+  slug: string;
+  pnl: AnalyticsPnlSummary;
+}) {
+  const hasExpenseLines =
+    pnl.expensesBudgetedCents !== 0 ||
+    pnl.expensesActualCents !== 0 ||
+    pnl.revenueActualCents !== 0 ||
+    pnl.revenuePlanCents !== 0;
+
+  return (
+    <div className="bg-gray-800 rounded-lg p-6 border border-gray-700">
+      <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
+        <div>
+          <h2 className="text-lg font-semibold text-white">Budget / P&amp;L</h2>
+          <p className="text-xs text-gray-500 mt-1">
+            Plan vs actual from Budget and Revenue — same core as those tabs
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-3 text-xs">
+          <Link
+            href={`/organizer/events/${slug}/expenses`}
+            className="text-blue-400 hover:text-blue-300"
+          >
+            Open Budget →
+          </Link>
+          <Link
+            href={`/organizer/events/${slug}/revenue`}
+            className="text-blue-400 hover:text-blue-300"
+          >
+            Open Revenue →
+          </Link>
+        </div>
+      </div>
+
+      {!hasExpenseLines ? (
+        <p className="text-sm text-gray-400">
+          No budget lines or revenue yet.{' '}
+          <Link
+            href={`/organizer/events/${slug}/expenses`}
+            className="text-blue-400 hover:text-blue-300"
+          >
+            Seed the Budget tab
+          </Link>{' '}
+          to track expenses and P&amp;L.
+        </p>
+      ) : (
+        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
+          <div>
+            <p className="text-xs text-gray-400 mb-1">Revenue (actual)</p>
+            <p className="text-xl font-bold tabular-nums text-white">
+              {formatUsd(pnl.revenueActualCents)}
+            </p>
+            <p className="text-xs text-gray-500 mt-1">
+              Plan {formatUsd(pnl.revenuePlanCents)}
+            </p>
+          </div>
+          <div>
+            <p className="text-xs text-gray-400 mb-1">Expenses (actual)</p>
+            <p className="text-xl font-bold tabular-nums text-white">
+              {formatUsd(pnl.expensesActualCents)}
+            </p>
+            <p className="text-xs text-gray-500 mt-1">
+              Budgeted {formatUsd(pnl.expensesBudgetedCents)}
+            </p>
+          </div>
+          <div>
+            <p className="text-xs text-gray-400 mb-1">Expense variance</p>
+            <p
+              className={`text-xl font-bold tabular-nums ${varianceClass(pnl.expensesVarianceCents)}`}
+            >
+              {formatUsd(pnl.expensesVarianceCents)}
+            </p>
+            <p className="text-xs text-gray-500 mt-1">Actual − budgeted</p>
+          </div>
+          <div>
+            <p className="text-xs text-gray-400 mb-1">Net P&amp;L (actual)</p>
+            <p
+              className={`text-xl font-bold tabular-nums ${netClass(pnl.netActualCents)}`}
+            >
+              {formatUsd(pnl.netActualCents)}
+            </p>
+            <p className="text-xs text-gray-500 mt-1">
+              Margin {formatMargin(pnl.marginActual)}
+            </p>
+          </div>
+          <div>
+            <p className="text-xs text-gray-400 mb-1">Net (plan)</p>
+            <p
+              className={`text-xl font-bold tabular-nums ${netClass(pnl.netPlanCents)}`}
+            >
+              {formatUsd(pnl.netPlanCents)}
+            </p>
+            <p className="text-xs text-gray-500 mt-1">
+              Margin {formatMargin(pnl.marginPlan)}
+            </p>
+          </div>
+          <div>
+            <p className="text-xs text-gray-400 mb-1">Vs revenue target</p>
+            {pnl.revenueTargetCents == null ||
+            pnl.varianceToTargetCents == null ? (
+              <>
+                <p className="text-xl font-bold tabular-nums text-gray-400">—</p>
+                <p className="text-xs text-gray-500 mt-1">No target set</p>
+              </>
+            ) : (
+              <>
+                <p
+                  className={`text-xl font-bold tabular-nums ${
+                    pnl.varianceToTargetCents >= 0
+                      ? 'text-emerald-400'
+                      : 'text-red-400'
+                  }`}
+                >
+                  {formatUsd(pnl.varianceToTargetCents)}
+                </p>
+                <p className="text-xs text-gray-500 mt-1">
+                  Target {formatUsd(pnl.revenueTargetCents)}
+                </p>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default function AnalyticsDashboard({
+  event,
+  pnl,
+}: AnalyticsDashboardProps) {
   const [analytics, setAnalytics] = useState<AnalyticsData | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
@@ -48,6 +207,7 @@ export default function AnalyticsDashboard({ event }: AnalyticsDashboardProps) {
   if (isLoading) {
     return (
       <div className="space-y-8">
+        <BudgetPnlCard slug={event.slug} pnl={pnl} />
         <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
           {[...Array(4)].map((_, i) => (
             <div key={i} className="bg-gray-800 rounded-lg p-6 animate-pulse">
@@ -62,8 +222,11 @@ export default function AnalyticsDashboard({ event }: AnalyticsDashboardProps) {
 
   if (!analytics) {
     return (
-      <div className="bg-gray-800 rounded-lg p-6 text-center text-gray-400">
-        Unable to load analytics data
+      <div className="space-y-8">
+        <BudgetPnlCard slug={event.slug} pnl={pnl} />
+        <div className="bg-gray-800 rounded-lg p-6 text-center text-gray-400">
+          Unable to load analytics data
+        </div>
       </div>
     );
   }
@@ -73,6 +236,9 @@ export default function AnalyticsDashboard({ event }: AnalyticsDashboardProps) {
 
   return (
     <div className="space-y-8">
+      {/* Budget / P&L — server-fetched, same numbers as Budget + Revenue tabs */}
+      <BudgetPnlCard slug={event.slug} pnl={pnl} />
+
       {/* KPI Cards */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         <div className="bg-gray-800 rounded-lg p-6">
