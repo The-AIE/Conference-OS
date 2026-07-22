@@ -13,6 +13,7 @@ import {
   activeBoothFor,
   getEffectiveBenefitsForEventSponsor,
 } from "@/lib/services/sponsorship";
+import { shapeCompPasses } from "@/lib/sponsor-comp-passes";
 import { notFound, redirect } from "next/navigation";
 import SponsorDashboard from "./sponsor-dashboard";
 
@@ -79,6 +80,56 @@ export default async function SponsorshipDetailPage({ params }: PageProps) {
   const { benefits: effectiveBenefits, statuses: effectiveStatuses } =
     await getEffectiveBenefitsForEventSponsor(es.id);
 
+  // Private passes inventory — scoped to this eventSponsor only. Never passed
+  // to the public booth page.
+  const rawPasses = await prisma.sponsorCompTicket.findMany({
+    where: { eventSponsorId: es.id },
+    orderBy: { createdAt: "asc" },
+    select: {
+      id: true,
+      status: true,
+      claimedByEmail: true,
+      claimedByRegistrationId: true,
+      ticketTypeId: true,
+    },
+  });
+
+  const registrationIds = [
+    ...new Set(
+      rawPasses
+        .map((t) => t.claimedByRegistrationId)
+        .filter((id): id is string => Boolean(id))
+    ),
+  ];
+  const ticketTypeIds = [
+    ...new Set(
+      rawPasses
+        .map((t) => t.ticketTypeId)
+        .filter((id): id is string => Boolean(id))
+    ),
+  ];
+
+  const [registrations, ticketTypes] = await Promise.all([
+    registrationIds.length > 0
+      ? prisma.registration.findMany({
+          where: { id: { in: registrationIds } },
+          select: { id: true, firstName: true, lastName: true },
+        })
+      : Promise.resolve([] as Array<{ id: string; firstName: string; lastName: string }>),
+    ticketTypeIds.length > 0
+      ? prisma.ticketType.findMany({
+          where: { id: { in: ticketTypeIds } },
+          select: { id: true, name: true },
+        })
+      : Promise.resolve([] as Array<{ id: string; name: string }>),
+  ]);
+
+  const registrationNames = new Map(
+    registrations.map((r) => [r.id, `${r.firstName} ${r.lastName}`.trim()])
+  );
+  const ticketTypeNames = new Map(ticketTypes.map((t) => [t.id, t.name]));
+  const passesPanel = shapeCompPasses(rawPasses, registrationNames, ticketTypeNames);
+
   return (
     <SponsorDashboard
       eventSponsor={{ ...es, benefitStatuses: effectiveStatuses }}
@@ -86,6 +137,7 @@ export default async function SponsorshipDetailPage({ params }: PageProps) {
       pickableBooths={pickableBooths}
       addOns={es.event.sponsorAddOns}
       effectiveBenefits={effectiveBenefits}
+      passesPanel={passesPanel}
     />
   );
 }

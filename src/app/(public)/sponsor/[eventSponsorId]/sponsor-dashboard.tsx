@@ -32,8 +32,12 @@ import {
   ExternalLink,
   Clock,
   X,
+  Ticket,
+  ShieldCheck,
 } from 'lucide-react';
 import type { EffectiveBenefitSource } from '@/lib/sponsorship-effective-benefits';
+import type { CompPassesPanel } from '@/lib/sponsor-comp-passes';
+import { shapeClaimedBenefits } from '@/lib/sponsor-comp-passes';
 import {
   toggleBenefitAction,
   holdBoothAction,
@@ -74,6 +78,11 @@ interface Props {
   addOns: AddOnWithPurchases[];
   /** Tier ∪ add-on-granted entitlements (#285). */
   effectiveBenefits: EffectiveBenefitSource[];
+  /**
+   * Private passes inventory — loaded server-side for the owning sponsor only.
+   * Never render this on the public booth page.
+   */
+  passesPanel: CompPassesPanel;
 }
 
 const dollars = (cents: number) =>
@@ -85,6 +94,7 @@ export default function SponsorDashboard({
   pickableBooths,
   addOns,
   effectiveBenefits,
+  passesPanel,
 }: Props) {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
@@ -102,6 +112,10 @@ export default function SponsorDashboard({
   const statusByBenefit = new Map(es.benefitStatuses.map((s) => [s.benefitId, s]));
   const tierBenefitIds = new Set(es.tier.benefitItems.map((b) => b.id));
   const done = effectiveBenefits.filter((b) => statusByBenefit.get(b.id)?.completed).length;
+  const completedByBenefitId = new Map(
+    es.benefitStatuses.map((s) => [s.benefitId, s.completed])
+  );
+  const benefitsPanel = shapeClaimedBenefits(effectiveBenefits, completedByBenefitId);
 
   const inputClass =
     'w-full rounded-md border border-gray-300 px-3 py-2 text-sm text-gray-900 placeholder-gray-400 focus:border-[#0055FF] focus:outline-none';
@@ -313,7 +327,131 @@ export default function SponsorDashboard({
         </p>
         <VirtualBoothEditor es={es} run={run} isPending={isPending} inputClass={inputClass} />
       </section>
+
+      {/* ── Private: passes & benefits (owner-only portal) ─ */}
+      <section className="mt-12 border-t border-gray-200 pt-10" aria-labelledby="passes-benefits-heading">
+        <h2 id="passes-benefits-heading" className="flex items-center gap-2 text-lg font-semibold text-gray-900">
+          <ShieldCheck className="h-5 w-5 text-[#0055FF]" /> Your passes &amp; benefits
+        </h2>
+        <p className="mt-1 text-sm text-gray-600">
+          Private to you and the organizing team — registered complimentary passes and which sponsorship benefits
+          you&apos;ve marked as used. This never appears on your public booth page.
+        </p>
+
+        <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-2">
+          {/* Registered passes */}
+          <div className="rounded-lg border border-gray-200 bg-white p-5">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="flex items-center gap-2 font-medium text-gray-900">
+                <Ticket className="h-4 w-4 text-[#0055FF]" /> Registered passes
+              </h3>
+              <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-medium text-blue-800">
+                {passesPanel.summaryLabel}
+              </span>
+            </div>
+            {passesPanel.rows.length === 0 ? (
+              <p className="mt-4 text-sm text-gray-500">
+                No complimentary passes have been allocated for this sponsorship yet. When the organizer assigns
+                passes, they will show up here with claim status.
+              </p>
+            ) : (
+              <ul className="mt-4 divide-y divide-gray-100">
+                {passesPanel.rows.map((pass) => (
+                  <li key={pass.id} className="flex flex-col gap-1 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-gray-900">
+                        {pass.ticketTypeName || 'Event pass'}
+                        {pass.claimedAttendeeName ? (
+                          <span className="font-normal text-gray-600"> · {pass.claimedAttendeeName}</span>
+                        ) : null}
+                      </p>
+                      {pass.claimedByEmail ? (
+                        <p className="truncate text-xs text-gray-500">{pass.claimedByEmail}</p>
+                      ) : pass.isClaimed ? null : (
+                        <p className="text-xs text-gray-500">Not yet claimed</p>
+                      )}
+                    </div>
+                    <PassStatusBadge status={pass.status} />
+                  </li>
+                ))}
+              </ul>
+            )}
+            {passesPanel.revoked > 0 && (
+              <p className="mt-3 text-xs text-gray-500">
+                {passesPanel.revoked} revoked pass{passesPanel.revoked === 1 ? '' : 'es'} excluded from the claimed count.
+              </p>
+            )}
+          </div>
+
+          {/* Benefits claimed */}
+          <div className="rounded-lg border border-gray-200 bg-white p-5">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="flex items-center gap-2 font-medium text-gray-900">
+                <CheckSquare className="h-4 w-4 text-[#0055FF]" /> Benefits claimed
+              </h3>
+              <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-800">
+                {benefitsPanel.summaryLabel}
+              </span>
+            </div>
+            {benefitsPanel.total === 0 ? (
+              <p className="mt-4 text-sm text-gray-500">
+                Benefit details are still being finalized for this tier.
+              </p>
+            ) : benefitsPanel.claimed.length === 0 ? (
+              <p className="mt-4 text-sm text-gray-500">
+                None claimed yet — use the checklist above to mark benefits as you use them ({benefitsPanel.done}/
+                {benefitsPanel.total}).
+              </p>
+            ) : (
+              <ul className="mt-4 space-y-2">
+                {benefitsPanel.claimed.map((b) => (
+                  <li key={b.id} className="flex items-start gap-2 text-sm text-gray-800">
+                    <CheckSquare className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+                    <span>
+                      {b.name}
+                      {b.quantity ? ` × ${b.quantity}` : ''}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {benefitsPanel.remaining.length > 0 && benefitsPanel.claimed.length > 0 && (
+              <p className="mt-4 text-xs text-gray-500">
+                {benefitsPanel.remaining.length} still open
+                {benefitsPanel.remaining.length <= 4
+                  ? `: ${benefitsPanel.remaining.map((b) => b.name).join(', ')}`
+                  : ''}
+                .
+              </p>
+            )}
+          </div>
+        </div>
+      </section>
     </main>
+  );
+}
+
+function PassStatusBadge({ status }: { status: string }) {
+  const styles: Record<string, string> = {
+    CLAIMED: 'bg-emerald-100 text-emerald-800',
+    SENT: 'bg-blue-100 text-blue-800',
+    ALLOCATED: 'bg-gray-100 text-gray-700',
+    REVOKED: 'bg-red-100 text-red-700',
+  };
+  const label: Record<string, string> = {
+    CLAIMED: 'Claimed',
+    SENT: 'Sent',
+    ALLOCATED: 'Allocated',
+    REVOKED: 'Revoked',
+  };
+  return (
+    <span
+      className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium ${
+        styles[status] ?? 'bg-gray-100 text-gray-700'
+      }`}
+    >
+      {label[status] ?? status}
+    </span>
   );
 }
 
