@@ -181,6 +181,7 @@ model Event {
   // "rocket", "heart", etc. Rendered by the shared Rating component.
   reviewIcon             String?                      @default("star")
   testimonials           EventTestimonial[]
+  eventReviews           EventReview[]
   integrations           EventIntegration[]
 }
 
@@ -1793,4 +1794,26 @@ model CfpReviewer {
   @@unique([eventId, email])
   @@index([eventId])
   @@index([clerkUserId])
+}
+
+/// Attendee review of the WHOLE conference (distinct from per-session
+/// SessionReview and from curated EventTestimonial social proof). Overall
+/// rating + optional NPS + comment, moderated via ReviewStatus. Additive.
+model EventReview {
+  id             String       @id @default(cuid())
+  eventId        String
+  event          Event        @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  rating         Int // overall conference rating, 1-5
+  npsScore       Int? // optional 0-10 "would you recommend"
+  comment        String?
+  attendeeName   String?
+  status         ReviewStatus @default(PENDING)
+  isHighlighted  Boolean      @default(false)
+  source         ReviewSource @default(WEB)
+  registrationId String?
+  clerkUserId    String? // one review per signed-in attendee per event
+  createdAt      DateTime     @default(now())
+
+  @@index([eventId])
+  @@index([eventId, status])
 }
