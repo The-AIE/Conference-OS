@@ -31,6 +31,11 @@ import {
   type ScheduleGuardResult,
   type ScheduledRoomPlacement,
 } from '@/lib/schedule-editor';
+import {
+  buildSlotMinutes,
+  dayTimeWindow,
+  sessionBoardPosition,
+} from '@/lib/schedule-board-layout';
 import type { AcceptedTalk, ScheduleSession } from '../schedule-types';
 import {
   ROOM_WIDTH,
@@ -83,46 +88,6 @@ function eventDateKeys(
   return [...new Set(keys)].sort().slice(0, 31);
 }
 
-function localMinutes(value: string | Date, timeZone: string): number {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone,
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  }).formatToParts(new Date(value));
-  const hour = Number(parts.find((part) => part.type === 'hour')?.value ?? 0);
-  const minute = Number(parts.find((part) => part.type === 'minute')?.value ?? 0);
-  return hour * 60 + minute;
-}
-
-function dayWindow(
-  sessions: readonly ScheduleSession[],
-  dayKey: string,
-  timeZone: string
-) {
-  const onDay = sessions.filter(
-    (session) => scheduleDateKey(session.startTime, timeZone) === dayKey
-  );
-  const earliest = onDay.length
-    ? Math.min(...onDay.map((session) => localMinutes(session.startTime, timeZone)))
-    : 9 * 60;
-  const latest = onDay.length
-    ? Math.max(...onDay.map((session) => localMinutes(session.endTime, timeZone)))
-    : 17 * 60;
-  return {
-    startMinute: Math.max(
-      0,
-      Math.floor((Math.min(8 * 60, earliest - 60)) / SCHEDULE_SLOT_MINUTES) *
-        SCHEDULE_SLOT_MINUTES
-    ),
-    endMinute: Math.min(
-      24 * 60,
-      Math.ceil((Math.max(18 * 60, latest + 60)) / SCHEDULE_SLOT_MINUTES) *
-        SCHEDULE_SLOT_MINUTES
-    ),
-  };
-}
-
 function dayLabel(dayKey: string, timeZone: string) {
   return new Intl.DateTimeFormat('en-US', {
     timeZone,
@@ -153,11 +118,8 @@ export function ScheduleBoard({
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
     useSensor(KeyboardSensor, { coordinateGetter: gridKeyboardCoordinates })
   );
-  const { startMinute, endMinute } = dayWindow(sessions, selectedDay, timeZone);
-  const slotMinutes = Array.from(
-    { length: Math.max(1, (endMinute - startMinute) / SCHEDULE_SLOT_MINUTES) },
-    (_, index) => startMinute + index * SCHEDULE_SLOT_MINUTES
-  );
+  const { startMinute, endMinute } = dayTimeWindow(sessions, selectedDay, timeZone);
+  const slotMinutes = buildSlotMinutes(startMinute, endMinute);
   const daySessions = sessions.filter(
     (session) => scheduleDateKey(session.startTime, timeZone) === selectedDay
   );
@@ -430,12 +392,14 @@ export function ScheduleBoard({
                   {daySessions
                     .filter((session) => session.roomId === room.id)
                     .map((session) => {
-                      const start = localMinutes(session.startTime, timeZone);
-                      const end = localMinutes(session.endTime, timeZone);
-                      const top = ((start - startMinute) / SCHEDULE_SLOT_MINUTES) * SLOT_HEIGHT;
-                      const height = Math.max(
-                        SLOT_HEIGHT,
-                        ((end - start) / SCHEDULE_SLOT_MINUTES) * SLOT_HEIGHT
+                      const { top, height } = sessionBoardPosition(
+                        session,
+                        startMinute,
+                        timeZone,
+                        {
+                          slotMinutes: SCHEDULE_SLOT_MINUTES,
+                          slotHeight: SLOT_HEIGHT,
+                        }
                       );
                       return (
                         <ScheduleCard

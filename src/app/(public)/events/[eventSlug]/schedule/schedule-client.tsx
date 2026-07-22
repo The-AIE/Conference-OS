@@ -5,9 +5,9 @@
  * via any medium, is strictly prohibited.
  */
 
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { Clock, MapPin, Video } from 'lucide-react';
+import { Clock, LayoutGrid, List, MapPin, Video } from 'lucide-react';
 import { tzTime } from '@/lib/format-time';
 import {
   SessionDetail,
@@ -15,6 +15,7 @@ import {
   sessionDayLabel,
   type ScheduleSessionDetail,
 } from './session-detail';
+import { ScheduleBoardView } from './schedule-board-view';
 
 interface Track {
   id: string;
@@ -32,6 +33,8 @@ interface ScheduleClientProps {
   tracks: Track[];
   sessions: SessionItem[];
 }
+
+type ScheduleViewMode = 'grid' | 'list';
 
 function SessionSummary({
   session,
@@ -92,22 +95,18 @@ function SessionSummary({
   );
 }
 
-export default function ScheduleClient({
+function ListScheduleView({
   eventSlug,
-  tracks,
-  sessions,
   timezone,
-}: ScheduleClientProps) {
-  const [selectedTrackId, setSelectedTrackId] = useState<string | null>(null);
+  filteredSessions,
+  selectedTrackId,
+}: {
+  eventSlug: string;
+  timezone: string;
+  filteredSessions: SessionItem[];
+  selectedTrackId: string | null;
+}) {
   const [flippedSessionId, setFlippedSessionId] = useState<string | null>(null);
-
-  const filteredSessions = useMemo(
-    () =>
-      selectedTrackId
-        ? sessions.filter((session) => session.trackId === selectedTrackId)
-        : sessions,
-    [selectedTrackId, sessions]
-  );
 
   const dayGroups = useMemo(() => {
     const groups = new Map<string, { key: string; label: string; sessions: SessionItem[] }>();
@@ -126,23 +125,220 @@ export default function ScheduleClient({
     return Array.from(groups.values());
   }, [filteredSessions, timezone]);
 
+  if (filteredSessions.length === 0) {
+    return (
+      <div className="rounded-lg border border-gray-200 bg-white p-12 text-center">
+        <p className="text-gray-600">
+          {selectedTrackId
+            ? 'No sessions found for this track'
+            : 'No sessions have been published yet'}
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-12">
+      {dayGroups.map((day) => {
+        const timeGroups = day.sessions.reduce<
+          Array<{ label: string; sessions: SessionItem[] }>
+        >((groups, session) => {
+          const label = tzTime(session.startTime, timezone);
+          const existing = groups.find((group) => group.label === label);
+          if (existing) existing.sessions.push(session);
+          else groups.push({ label, sessions: [session] });
+          return groups;
+        }, []);
+
+        return (
+          <section key={day.key} id={`day-${day.key}`} className="scroll-mt-24">
+            <h2 className="mb-6 text-2xl font-bold text-gray-900">{day.label}</h2>
+            <div className="space-y-8">
+              {timeGroups.map((time) => (
+                <div key={time.label}>
+                  <p className="sticky top-0 z-10 mb-4 bg-gray-50 py-2 text-lg font-bold text-gray-900">
+                    {time.label}
+                  </p>
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+                    {time.sessions.map((session) => {
+                      const isFlipped = flippedSessionId === session.id;
+                      const detailHref = `/events/${eventSlug}/schedule/${session.id}`;
+
+                      return (
+                        <article
+                          key={session.id}
+                          id={`session-${session.id}`}
+                          data-session-id={session.id}
+                          className="scroll-mt-24"
+                        >
+                          <div className="hidden [perspective:1200px] md:block">
+                            <div
+                              className={`grid transition-transform duration-500 motion-reduce:transition-none [transform-style:preserve-3d] ${
+                                isFlipped ? '[transform:rotateY(180deg)]' : ''
+                              }`}
+                            >
+                              <div
+                                aria-hidden={isFlipped}
+                                inert={isFlipped ? true : undefined}
+                                className="col-start-1 row-start-1 rounded-lg border border-gray-200 bg-white p-6 shadow-sm [backface-visibility:hidden]"
+                              >
+                                <SessionSummary
+                                  session={session}
+                                  timezone={timezone}
+                                  eventSlug={eventSlug}
+                                />
+                                <button
+                                  type="button"
+                                  aria-expanded={isFlipped}
+                                  onClick={() => setFlippedSessionId(session.id)}
+                                  className="mt-5 w-full rounded-full border border-nebula-500 px-4 py-2 text-sm font-semibold text-nebula-700 hover:bg-nebula-50"
+                                  aria-label={`View session details for ${session.title}`}
+                                >
+                                  View session details
+                                </button>
+                              </div>
+
+                              <div
+                                aria-hidden={!isFlipped}
+                                inert={isFlipped ? undefined : true}
+                                className="col-start-1 row-start-1 rounded-lg border border-nebula-200 bg-white p-6 shadow-md [backface-visibility:hidden] [transform:rotateY(180deg)]"
+                              >
+                                <SessionDetail
+                                  eventSlug={eventSlug}
+                                  session={session}
+                                  timezone={timezone}
+                                  headingLevel={3}
+                                  compact
+                                  showFullDetailLink
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => setFlippedSessionId(null)}
+                                  className="mt-4 text-sm font-semibold text-gray-600 hover:text-gray-900 hover:underline"
+                                  aria-label={`Back to summary for ${session.title}`}
+                                >
+                                  Back to summary
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="rounded-lg border border-gray-200 bg-white p-5 shadow-sm transition-shadow hover:shadow-md md:hidden">
+                            <SessionSummary
+                              session={session}
+                              timezone={timezone}
+                              eventSlug={eventSlug}
+                            />
+                            <Link
+                              href={detailHref}
+                              aria-label={`View session details for ${session.title}`}
+                              className="mt-4 inline-flex text-sm font-semibold text-nebula-700"
+                            >
+                              View session details
+                            </Link>
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
+export default function ScheduleClient({
+  eventSlug,
+  tracks,
+  sessions,
+  timezone,
+}: ScheduleClientProps) {
+  const [selectedTrackId, setSelectedTrackId] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<ScheduleViewMode>('grid');
+  const [scrollToTrackId, setScrollToTrackId] = useState<string | null>(null);
+
+  const filteredSessions = useMemo(
+    () =>
+      selectedTrackId
+        ? sessions.filter((session) => session.trackId === selectedTrackId)
+        : sessions,
+    [selectedTrackId, sessions]
+  );
+
+  const handleScrollToTrackHandled = useCallback(() => {
+    setScrollToTrackId(null);
+  }, []);
+
+  const selectTrack = (trackId: string | null) => {
+    // Filter by track (existing behavior). In grid view, also scroll the
+    // matching column into view so mobile horizontal scroll lands on it.
+    if (viewMode === 'grid' && trackId !== null) {
+      setScrollToTrackId(trackId);
+    }
+    setSelectedTrackId(trackId);
+  };
+
   return (
     <div className="min-h-screen bg-gray-50">
       <div className="mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8">
-        <h1 className="mb-8 text-4xl font-bold text-gray-900">Conference Schedule</h1>
+        <div className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+          <h1 className="text-4xl font-bold text-gray-900">Conference Schedule</h1>
+
+          <div
+            className="inline-flex rounded-lg border border-gray-300 bg-white p-1 shadow-sm"
+            role="group"
+            aria-label="Schedule view"
+          >
+            <button
+              type="button"
+              aria-pressed={viewMode === 'grid'}
+              onClick={() => setViewMode('grid')}
+              className={`inline-flex items-center gap-2 rounded-md px-3 py-2 text-sm font-medium transition-colors ${
+                viewMode === 'grid'
+                  ? 'bg-nebula-700 text-white shadow-sm'
+                  : 'text-gray-700 hover:bg-gray-50'
+              }`}
+            >
+              <LayoutGrid className="h-4 w-4" aria-hidden />
+              Grid
+            </button>
+            <button
+              type="button"
+              aria-pressed={viewMode === 'list'}
+              onClick={() => setViewMode('list')}
+              className={`inline-flex items-center gap-2 rounded-md px-3 py-2 text-sm font-medium transition-colors ${
+                viewMode === 'list'
+                  ? 'bg-nebula-700 text-white shadow-sm'
+                  : 'text-gray-700 hover:bg-gray-50'
+              }`}
+            >
+              <List className="h-4 w-4" aria-hidden />
+              List
+            </button>
+          </div>
+        </div>
 
         {tracks.length > 0 && (
           <div className="mb-8">
-            <p className="mb-3 text-sm font-medium text-gray-700">Filter by Track:</p>
-            <div className="flex flex-wrap gap-2">
+            <p className="mb-3 text-sm font-medium text-gray-700" id="track-nav-label">
+              Tracks
+            </p>
+            <div
+              className="flex flex-wrap gap-2"
+              role="tablist"
+              aria-labelledby="track-nav-label"
+            >
               <button
                 type="button"
+                role="tab"
+                aria-selected={selectedTrackId === null}
                 aria-pressed={selectedTrackId === null}
-                onClick={() => {
-                  setSelectedTrackId(null);
-                  setFlippedSessionId(null);
-                }}
-                className={`rounded-lg px-4 py-2 font-medium transition-colors ${
+                onClick={() => selectTrack(null)}
+                className={`rounded-full px-4 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-nebula-500 focus-visible:ring-offset-2 ${
                   selectedTrackId === null
                     ? 'bg-nebula-700 text-white'
                     : 'border border-gray-300 bg-white text-gray-700 hover:bg-gray-50'
@@ -154,12 +350,11 @@ export default function ScheduleClient({
                 <button
                   key={track.id}
                   type="button"
+                  role="tab"
+                  aria-selected={selectedTrackId === track.id}
                   aria-pressed={selectedTrackId === track.id}
-                  onClick={() => {
-                    setSelectedTrackId(track.id);
-                    setFlippedSessionId(null);
-                  }}
-                  className={`rounded-lg px-4 py-2 font-medium transition-colors ${
+                  onClick={() => selectTrack(track.id)}
+                  className={`rounded-full px-4 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-nebula-500 focus-visible:ring-offset-2 ${
                     selectedTrackId === track.id
                       ? 'text-white'
                       : 'border bg-white text-gray-700 hover:bg-gray-50'
@@ -170,132 +365,39 @@ export default function ScheduleClient({
                     borderColor: selectedTrackId === track.id ? 'transparent' : '#d1d5db',
                   }}
                 >
-                  {track.name}
+                  <span className="inline-flex items-center gap-2">
+                    {selectedTrackId !== track.id && (
+                      <span
+                        className="h-2.5 w-2.5 shrink-0 rounded-full"
+                        style={{ backgroundColor: track.color || '#3b82f6' }}
+                        aria-hidden
+                      />
+                    )}
+                    {track.name}
+                  </span>
                 </button>
               ))}
             </div>
           </div>
         )}
 
-        {filteredSessions.length > 0 ? (
-          <div className="space-y-12">
-            {dayGroups.map((day) => {
-              const timeGroups = day.sessions.reduce<
-                Array<{ label: string; sessions: SessionItem[] }>
-              >((groups, session) => {
-                const label = tzTime(session.startTime, timezone);
-                const existing = groups.find((group) => group.label === label);
-                if (existing) existing.sessions.push(session);
-                else groups.push({ label, sessions: [session] });
-                return groups;
-              }, []);
-
-              return (
-                <section key={day.key} id={`day-${day.key}`} className="scroll-mt-24">
-                  <h2 className="mb-6 text-2xl font-bold text-gray-900">{day.label}</h2>
-                  <div className="space-y-8">
-                    {timeGroups.map((time) => (
-                      <div key={time.label}>
-                        <p className="sticky top-0 z-10 mb-4 bg-gray-50 py-2 text-lg font-bold text-gray-900">
-                          {time.label}
-                        </p>
-                        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-                          {time.sessions.map((session) => {
-                            const isFlipped = flippedSessionId === session.id;
-                            const detailHref = `/events/${eventSlug}/schedule/${session.id}`;
-
-                            return (
-                              <article
-                                key={session.id}
-                                id={`session-${session.id}`}
-                                data-session-id={session.id}
-                                className="scroll-mt-24"
-                              >
-                                <div className="hidden [perspective:1200px] md:block">
-                                  <div
-                                    className={`grid transition-transform duration-500 motion-reduce:transition-none [transform-style:preserve-3d] ${
-                                      isFlipped ? '[transform:rotateY(180deg)]' : ''
-                                    }`}
-                                  >
-                                    <div
-                                      aria-hidden={isFlipped}
-                                      inert={isFlipped ? true : undefined}
-                                      className="col-start-1 row-start-1 rounded-lg border border-gray-200 bg-white p-6 shadow-sm [backface-visibility:hidden]"
-                                    >
-                                      <SessionSummary
-                                        session={session}
-                                        timezone={timezone}
-                                        eventSlug={eventSlug}
-                                      />
-                                      <button
-                                        type="button"
-                                        aria-expanded={isFlipped}
-                                        onClick={() => setFlippedSessionId(session.id)}
-                                        className="mt-5 w-full rounded-full border border-nebula-500 px-4 py-2 text-sm font-semibold text-nebula-700 hover:bg-nebula-50"
-                                        aria-label={`View session details for ${session.title}`}
-                                      >
-                                        View session details
-                                      </button>
-                                    </div>
-
-                                    <div
-                                      aria-hidden={!isFlipped}
-                                      inert={isFlipped ? undefined : true}
-                                      className="col-start-1 row-start-1 rounded-lg border border-nebula-200 bg-white p-6 shadow-md [backface-visibility:hidden] [transform:rotateY(180deg)]"
-                                    >
-                                      <SessionDetail
-                                        eventSlug={eventSlug}
-                                        session={session}
-                                        timezone={timezone}
-                                        headingLevel={3}
-                                        compact
-                                        showFullDetailLink
-                                      />
-                                      <button
-                                        type="button"
-                                        onClick={() => setFlippedSessionId(null)}
-                                        className="mt-4 text-sm font-semibold text-gray-600 hover:text-gray-900 hover:underline"
-                                        aria-label={`Back to summary for ${session.title}`}
-                                      >
-                                        Back to summary
-                                      </button>
-                                    </div>
-                                  </div>
-                                </div>
-
-                                <div className="rounded-lg border border-gray-200 bg-white p-5 shadow-sm transition-shadow hover:shadow-md md:hidden">
-                                  <SessionSummary
-                                    session={session}
-                                    timezone={timezone}
-                                    eventSlug={eventSlug}
-                                  />
-                                  <Link
-                                    href={detailHref}
-                                    aria-label={`View session details for ${session.title}`}
-                                    className="mt-4 inline-flex text-sm font-semibold text-nebula-700"
-                                  >
-                                    View session details
-                                  </Link>
-                                </div>
-                              </article>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </section>
-              );
-            })}
-          </div>
+        {viewMode === 'grid' ? (
+          <ScheduleBoardView
+            eventSlug={eventSlug}
+            timezone={timezone}
+            tracks={tracks}
+            sessions={filteredSessions}
+            selectedTrackId={selectedTrackId}
+            scrollToTrackId={scrollToTrackId}
+            onScrollToTrackHandled={handleScrollToTrackHandled}
+          />
         ) : (
-          <div className="rounded-lg border border-gray-200 bg-white p-12 text-center">
-            <p className="text-gray-600">
-              {selectedTrackId
-                ? 'No sessions found for this track'
-                : 'No sessions have been published yet'}
-            </p>
-          </div>
+          <ListScheduleView
+            eventSlug={eventSlug}
+            timezone={timezone}
+            filteredSessions={filteredSessions}
+            selectedTrackId={selectedTrackId}
+          />
         )}
       </div>
     </div>
