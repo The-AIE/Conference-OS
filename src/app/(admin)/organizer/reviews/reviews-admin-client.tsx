@@ -12,8 +12,11 @@ import { toast } from 'sonner';
 import type { ReviewStatus } from '@prisma/client';
 import { Rating } from '@/components/rating';
 import {
+  deleteConferenceReview,
   deleteTestimonial,
+  setConferenceReviewStatus,
   setTestimonialStatus,
+  toggleConferenceReviewHighlight,
   toggleTestimonialHighlight,
 } from './actions';
 
@@ -33,10 +36,27 @@ export type AdminTestimonialRow = {
   reviewIcon: string | null;
 };
 
+export type AdminConferenceReviewRow = {
+  id: string;
+  attendeeName: string | null;
+  comment: string | null;
+  rating: number;
+  npsScore: number | null;
+  status: ReviewStatus;
+  isHighlighted: boolean;
+  source: string;
+  createdAt: string;
+  eventId: string;
+  eventName: string;
+  eventSlug: string;
+  reviewIcon: string | null;
+};
+
 type EventOption = { id: string; name: string; slug: string };
 
 type Props = {
   rows: AdminTestimonialRow[];
+  conferenceRows: AdminConferenceReviewRow[];
   events: EventOption[];
   initialFilters: {
     eventId: string;
@@ -52,14 +72,22 @@ const STATUS_OPTIONS: Array<ReviewStatus | 'ALL'> = [
   'REJECTED',
 ];
 
-export function ReviewsAdminClient({ rows, events, initialFilters }: Props) {
+type KindTab = 'testimonials' | 'conference';
+
+export function ReviewsAdminClient({
+  rows,
+  conferenceRows,
+  events,
+  initialFilters,
+}: Props) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
+  const [kind, setKind] = useState<KindTab>('conference');
   const [eventId, setEventId] = useState(initialFilters.eventId);
   const [status, setStatus] = useState(initialFilters.status || 'ALL');
   const [rating, setRating] = useState(initialFilters.rating || 'ALL');
 
-  const filtered = useMemo(() => {
+  const filteredTestimonials = useMemo(() => {
     return rows.filter((row) => {
       if (eventId && eventId !== 'ALL' && row.eventId !== eventId) return false;
       if (status && status !== 'ALL' && row.status !== status) return false;
@@ -70,6 +98,18 @@ export function ReviewsAdminClient({ rows, events, initialFilters }: Props) {
       return true;
     });
   }, [rows, eventId, status, rating]);
+
+  const filteredConference = useMemo(() => {
+    return conferenceRows.filter((row) => {
+      if (eventId && eventId !== 'ALL' && row.eventId !== eventId) return false;
+      if (status && status !== 'ALL' && row.status !== status) return false;
+      if (rating && rating !== 'ALL') {
+        const r = Number(rating);
+        if (row.rating !== r) return false;
+      }
+      return true;
+    });
+  }, [conferenceRows, eventId, status, rating]);
 
   const applyFilters = () => {
     const params = new URLSearchParams();
@@ -97,9 +137,43 @@ export function ReviewsAdminClient({ rows, events, initialFilters }: Props) {
       <header className="mb-8">
         <h1 className="text-3xl font-bold tracking-tight text-white">Reviews</h1>
         <p className="mt-2 text-sm text-gray-400">
-          Master review database — moderate testimonials across every event.
+          Master review database — moderate conference reviews and curated
+          testimonials across every event.
         </p>
       </header>
+
+      <div
+        className="mb-4 flex flex-wrap gap-2"
+        role="tablist"
+        aria-label="Review kind"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={kind === 'conference'}
+          onClick={() => setKind('conference')}
+          className={`rounded-md px-4 py-2 text-sm font-medium min-h-[40px] ${
+            kind === 'conference'
+              ? 'bg-blue-600 text-white'
+              : 'bg-gray-800 text-gray-300 hover:bg-gray-700'
+          }`}
+        >
+          Conference reviews ({conferenceRows.length})
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={kind === 'testimonials'}
+          onClick={() => setKind('testimonials')}
+          className={`rounded-md px-4 py-2 text-sm font-medium min-h-[40px] ${
+            kind === 'testimonials'
+              ? 'bg-blue-600 text-white'
+              : 'bg-gray-800 text-gray-300 hover:bg-gray-700'
+          }`}
+        >
+          Testimonials ({rows.length})
+        </button>
+      </div>
 
       <div className="mb-6 flex flex-wrap items-end gap-3 rounded-lg border border-gray-700 bg-gray-800/60 p-4">
         <label className="flex flex-col gap-1 text-xs text-gray-400">
@@ -154,139 +228,305 @@ export function ReviewsAdminClient({ rows, events, initialFilters }: Props) {
           Apply filters
         </button>
         <p className="ml-auto self-center text-xs text-gray-500">
-          {filtered.length} of {rows.length} reviews
+          {kind === 'conference'
+            ? `${filteredConference.length} of ${conferenceRows.length}`
+            : `${filteredTestimonials.length} of ${rows.length}`}{' '}
+          reviews
         </p>
       </div>
 
-      <div className="overflow-x-auto rounded-lg border border-gray-700">
-        <table className="w-full min-w-[56rem] text-left text-sm">
-          <thead className="bg-gray-800 text-xs uppercase tracking-wide text-gray-400">
+      {kind === 'conference' ? (
+        <ConferenceTable
+          rows={filteredConference}
+          pending={pending}
+          run={run}
+        />
+      ) : (
+        <TestimonialsTable
+          rows={filteredTestimonials}
+          pending={pending}
+          run={run}
+        />
+      )}
+    </div>
+  );
+}
+
+function TestimonialsTable({
+  rows,
+  pending,
+  run,
+}: {
+  rows: AdminTestimonialRow[];
+  pending: boolean;
+  run: (fn: () => Promise<unknown>, ok: string) => void;
+}) {
+  return (
+    <div className="overflow-x-auto rounded-lg border border-gray-700">
+      <table className="w-full min-w-[56rem] text-left text-sm">
+        <thead className="bg-gray-800 text-xs uppercase tracking-wide text-gray-400">
+          <tr>
+            <th className="px-3 py-3 font-medium">Event</th>
+            <th className="px-3 py-3 font-medium">Author</th>
+            <th className="px-3 py-3 font-medium">Role</th>
+            <th className="px-3 py-3 font-medium">Rating</th>
+            <th className="px-3 py-3 font-medium">Status</th>
+            <th className="px-3 py-3 font-medium">Highlighted</th>
+            <th className="px-3 py-3 font-medium">Created</th>
+            <th className="px-3 py-3 font-medium">Actions</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-gray-800 bg-gray-900/40">
+          {rows.length === 0 ? (
             <tr>
-              <th className="px-3 py-3 font-medium">Event</th>
-              <th className="px-3 py-3 font-medium">Author</th>
-              <th className="px-3 py-3 font-medium">Role</th>
-              <th className="px-3 py-3 font-medium">Rating</th>
-              <th className="px-3 py-3 font-medium">Status</th>
-              <th className="px-3 py-3 font-medium">Highlighted</th>
-              <th className="px-3 py-3 font-medium">Created</th>
-              <th className="px-3 py-3 font-medium">Actions</th>
+              <td
+                colSpan={8}
+                className="px-3 py-10 text-center text-gray-500"
+              >
+                No testimonials match these filters.
+              </td>
             </tr>
-          </thead>
-          <tbody className="divide-y divide-gray-800 bg-gray-900/40">
-            {filtered.length === 0 ? (
-              <tr>
-                <td
-                  colSpan={8}
-                  className="px-3 py-10 text-center text-gray-500"
-                >
-                  No reviews match these filters.
+          ) : (
+            rows.map((row) => (
+              <tr key={row.id} className="align-top text-gray-200">
+                <td className="px-3 py-3">
+                  <div className="font-medium text-white">{row.eventName}</div>
+                  <div className="text-xs text-gray-500">{row.eventSlug}</div>
                 </td>
-              </tr>
-            ) : (
-              filtered.map((row) => (
-                <tr key={row.id} className="align-top text-gray-200">
-                  <td className="px-3 py-3">
-                    <div className="font-medium text-white">{row.eventName}</div>
-                    <div className="text-xs text-gray-500">{row.eventSlug}</div>
-                  </td>
-                  <td className="px-3 py-3">
-                    <div className="font-medium">{row.authorName}</div>
-                    {row.authorTitle ? (
-                      <div className="text-xs text-gray-500">{row.authorTitle}</div>
-                    ) : null}
-                    <p className="mt-1 line-clamp-2 max-w-xs text-xs text-gray-400">
-                      {row.quote}
-                    </p>
-                  </td>
-                  <td className="px-3 py-3 text-gray-400">
-                    {row.authorRole || '—'}
-                  </td>
-                  <td className="px-3 py-3">
-                    {row.rating != null ? (
-                      <Rating
-                        value={row.rating}
-                        icon={row.reviewIcon}
-                        sizeClassName="h-3.5 w-3.5"
-                      />
-                    ) : (
-                      <span className="text-gray-500">—</span>
-                    )}
-                  </td>
-                  <td className="px-3 py-3">
-                    <StatusBadge status={row.status} />
-                  </td>
-                  <td className="px-3 py-3">
-                    {row.isHighlighted ? (
-                      <span className="text-rocket-400">Yes</span>
-                    ) : (
-                      <span className="text-gray-500">No</span>
-                    )}
-                  </td>
-                  <td className="px-3 py-3 whitespace-nowrap text-gray-400">
-                    {format(new Date(row.createdAt), 'MMM d, yyyy')}
-                  </td>
-                  <td className="px-3 py-3">
-                    <div className="flex flex-wrap gap-1.5">
-                      {row.status !== 'APPROVED' && (
-                        <ActionBtn
-                          disabled={pending}
-                          onClick={() =>
-                            run(
-                              () => setTestimonialStatus(row.id, 'APPROVED'),
-                              'Approved'
-                            )
-                          }
-                          label="Approve"
-                        />
-                      )}
-                      {row.status !== 'REJECTED' && (
-                        <ActionBtn
-                          disabled={pending}
-                          onClick={() =>
-                            run(
-                              () => setTestimonialStatus(row.id, 'REJECTED'),
-                              'Rejected'
-                            )
-                          }
-                          label="Reject"
-                          tone="warn"
-                        />
-                      )}
+                <td className="px-3 py-3">
+                  <div className="font-medium">{row.authorName}</div>
+                  {row.authorTitle ? (
+                    <div className="text-xs text-gray-500">{row.authorTitle}</div>
+                  ) : null}
+                  <p className="mt-1 line-clamp-2 max-w-xs text-xs text-gray-400">
+                    {row.quote}
+                  </p>
+                </td>
+                <td className="px-3 py-3 text-gray-400">
+                  {row.authorRole || '—'}
+                </td>
+                <td className="px-3 py-3">
+                  {row.rating != null ? (
+                    <Rating
+                      value={row.rating}
+                      icon={row.reviewIcon}
+                      sizeClassName="h-3.5 w-3.5"
+                    />
+                  ) : (
+                    <span className="text-gray-500">—</span>
+                  )}
+                </td>
+                <td className="px-3 py-3">
+                  <StatusBadge status={row.status} />
+                </td>
+                <td className="px-3 py-3">
+                  {row.isHighlighted ? (
+                    <span className="text-rocket-400">Yes</span>
+                  ) : (
+                    <span className="text-gray-500">No</span>
+                  )}
+                </td>
+                <td className="px-3 py-3 whitespace-nowrap text-gray-400">
+                  {format(new Date(row.createdAt), 'MMM d, yyyy')}
+                </td>
+                <td className="px-3 py-3">
+                  <div className="flex flex-wrap gap-1.5">
+                    {row.status !== 'APPROVED' && (
                       <ActionBtn
                         disabled={pending}
                         onClick={() =>
                           run(
-                            () => toggleTestimonialHighlight(row.id),
-                            row.isHighlighted
-                              ? 'Unhighlighted'
-                              : 'Highlighted'
+                            () => setTestimonialStatus(row.id, 'APPROVED'),
+                            'Approved'
                           )
                         }
-                        label={row.isHighlighted ? 'Unhighlight' : 'Highlight'}
+                        label="Approve"
                       />
+                    )}
+                    {row.status !== 'REJECTED' && (
                       <ActionBtn
                         disabled={pending}
-                        onClick={() => {
-                          if (
-                            !window.confirm(
-                              `Delete review from ${row.authorName}?`
-                            )
-                          ) {
-                            return;
-                          }
-                          run(() => deleteTestimonial(row.id), 'Deleted');
-                        }}
-                        label="Delete"
-                        tone="danger"
+                        onClick={() =>
+                          run(
+                            () => setTestimonialStatus(row.id, 'REJECTED'),
+                            'Rejected'
+                          )
+                        }
+                        label="Reject"
+                        tone="warn"
                       />
-                    </div>
-                  </td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-      </div>
+                    )}
+                    <ActionBtn
+                      disabled={pending}
+                      onClick={() =>
+                        run(
+                          () => toggleTestimonialHighlight(row.id),
+                          row.isHighlighted ? 'Unhighlighted' : 'Highlighted'
+                        )
+                      }
+                      label={row.isHighlighted ? 'Unhighlight' : 'Highlight'}
+                    />
+                    <ActionBtn
+                      disabled={pending}
+                      onClick={() => {
+                        if (
+                          !window.confirm(
+                            `Delete review from ${row.authorName}?`
+                          )
+                        ) {
+                          return;
+                        }
+                        run(() => deleteTestimonial(row.id), 'Deleted');
+                      }}
+                      label="Delete"
+                      tone="danger"
+                    />
+                  </div>
+                </td>
+              </tr>
+            ))
+          )}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function ConferenceTable({
+  rows,
+  pending,
+  run,
+}: {
+  rows: AdminConferenceReviewRow[];
+  pending: boolean;
+  run: (fn: () => Promise<unknown>, ok: string) => void;
+}) {
+  return (
+    <div className="overflow-x-auto rounded-lg border border-gray-700">
+      <table className="w-full min-w-[56rem] text-left text-sm">
+        <thead className="bg-gray-800 text-xs uppercase tracking-wide text-gray-400">
+          <tr>
+            <th className="px-3 py-3 font-medium">Event</th>
+            <th className="px-3 py-3 font-medium">Attendee</th>
+            <th className="px-3 py-3 font-medium">Rating</th>
+            <th className="px-3 py-3 font-medium">NPS</th>
+            <th className="px-3 py-3 font-medium">Status</th>
+            <th className="px-3 py-3 font-medium">Highlighted</th>
+            <th className="px-3 py-3 font-medium">Created</th>
+            <th className="px-3 py-3 font-medium">Actions</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-gray-800 bg-gray-900/40">
+          {rows.length === 0 ? (
+            <tr>
+              <td
+                colSpan={8}
+                className="px-3 py-10 text-center text-gray-500"
+              >
+                No conference reviews match these filters.
+              </td>
+            </tr>
+          ) : (
+            rows.map((row) => (
+              <tr key={row.id} className="align-top text-gray-200">
+                <td className="px-3 py-3">
+                  <div className="font-medium text-white">{row.eventName}</div>
+                  <div className="text-xs text-gray-500">{row.eventSlug}</div>
+                </td>
+                <td className="px-3 py-3">
+                  <div className="font-medium">
+                    {row.attendeeName || 'Anonymous'}
+                  </div>
+                  {row.comment ? (
+                    <p className="mt-1 line-clamp-2 max-w-xs text-xs text-gray-400">
+                      {row.comment}
+                    </p>
+                  ) : null}
+                </td>
+                <td className="px-3 py-3">
+                  <Rating
+                    value={row.rating}
+                    icon={row.reviewIcon}
+                    sizeClassName="h-3.5 w-3.5"
+                  />
+                </td>
+                <td className="px-3 py-3 text-gray-400">
+                  {row.npsScore != null ? `${row.npsScore}/10` : '—'}
+                </td>
+                <td className="px-3 py-3">
+                  <StatusBadge status={row.status} />
+                </td>
+                <td className="px-3 py-3">
+                  {row.isHighlighted ? (
+                    <span className="text-rocket-400">Yes</span>
+                  ) : (
+                    <span className="text-gray-500">No</span>
+                  )}
+                </td>
+                <td className="px-3 py-3 whitespace-nowrap text-gray-400">
+                  {format(new Date(row.createdAt), 'MMM d, yyyy')}
+                </td>
+                <td className="px-3 py-3">
+                  <div className="flex flex-wrap gap-1.5">
+                    {row.status !== 'APPROVED' && (
+                      <ActionBtn
+                        disabled={pending}
+                        onClick={() =>
+                          run(
+                            () =>
+                              setConferenceReviewStatus(row.id, 'APPROVED'),
+                            'Approved'
+                          )
+                        }
+                        label="Approve"
+                      />
+                    )}
+                    {row.status !== 'REJECTED' && (
+                      <ActionBtn
+                        disabled={pending}
+                        onClick={() =>
+                          run(
+                            () =>
+                              setConferenceReviewStatus(row.id, 'REJECTED'),
+                            'Hidden'
+                          )
+                        }
+                        label="Hide"
+                        tone="warn"
+                      />
+                    )}
+                    <ActionBtn
+                      disabled={pending}
+                      onClick={() =>
+                        run(
+                          () => toggleConferenceReviewHighlight(row.id),
+                          row.isHighlighted ? 'Unhighlighted' : 'Highlighted'
+                        )
+                      }
+                      label={row.isHighlighted ? 'Unhighlight' : 'Highlight'}
+                    />
+                    <ActionBtn
+                      disabled={pending}
+                      onClick={() => {
+                        if (
+                          !window.confirm(
+                            `Delete conference review from ${row.attendeeName || 'Anonymous'}?`
+                          )
+                        ) {
+                          return;
+                        }
+                        run(() => deleteConferenceReview(row.id), 'Deleted');
+                      }}
+                      label="Delete"
+                      tone="danger"
+                    />
+                  </div>
+                </td>
+              </tr>
+            ))
+          )}
+        </tbody>
+      </table>
     </div>
   );
 }

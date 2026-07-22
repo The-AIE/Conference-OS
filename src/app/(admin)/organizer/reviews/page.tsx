@@ -10,6 +10,7 @@ import { prisma } from '@/lib/db';
 import type { ReviewStatus } from '@prisma/client';
 import {
   ReviewsAdminClient,
+  type AdminConferenceReviewRow,
   type AdminTestimonialRow,
 } from './reviews-admin-client';
 
@@ -46,8 +47,27 @@ export default async function OrganizerReviewsPage({ searchParams }: PageProps) 
       ? ratingNum
       : undefined;
 
-  const [rows, events] = await Promise.all([
+  const [testimonialRows, conferenceRows, events] = await Promise.all([
     prisma.eventTestimonial.findMany({
+      where: {
+        ...(eventIdFilter ? { eventId: eventIdFilter } : {}),
+        ...(statusWhere ? { status: statusWhere } : {}),
+        ...(ratingWhere != null ? { rating: ratingWhere } : {}),
+      },
+      include: {
+        event: {
+          select: {
+            id: true,
+            name: true,
+            slug: true,
+            reviewIcon: true,
+          },
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 500,
+    }),
+    prisma.eventReview.findMany({
       where: {
         ...(eventIdFilter ? { eventId: eventIdFilter } : {}),
         ...(statusWhere ? { status: statusWhere } : {}),
@@ -72,7 +92,7 @@ export default async function OrganizerReviewsPage({ searchParams }: PageProps) 
     }),
   ]);
 
-  const clientRows: AdminTestimonialRow[] = rows.map((row) => ({
+  const clientRows: AdminTestimonialRow[] = testimonialRows.map((row) => ({
     id: row.id,
     authorName: row.authorName,
     authorRole: row.authorRole,
@@ -88,9 +108,28 @@ export default async function OrganizerReviewsPage({ searchParams }: PageProps) 
     reviewIcon: row.event.reviewIcon,
   }));
 
+  const conferenceClientRows: AdminConferenceReviewRow[] = conferenceRows.map(
+    (row) => ({
+      id: row.id,
+      attendeeName: row.attendeeName,
+      comment: row.comment,
+      rating: row.rating,
+      npsScore: row.npsScore,
+      status: row.status,
+      isHighlighted: row.isHighlighted,
+      source: row.source,
+      createdAt: row.createdAt.toISOString(),
+      eventId: row.event.id,
+      eventName: row.event.name,
+      eventSlug: row.event.slug,
+      reviewIcon: row.event.reviewIcon,
+    })
+  );
+
   return (
     <ReviewsAdminClient
       rows={clientRows}
+      conferenceRows={conferenceClientRows}
       events={events}
       initialFilters={{
         eventId: eventIdFilter || 'ALL',

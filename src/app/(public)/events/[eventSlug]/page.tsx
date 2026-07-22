@@ -33,7 +33,9 @@ import {
   loadCrossEventHighlightedTestimonials,
   loadEventApprovedTestimonials,
 } from '@/lib/testimonials';
+import { loadPublicEventReviewSocialProof } from '@/lib/event-reviews-data';
 import { TestimonialsSection } from '@/components/testimonials-section';
+import { ConferenceReviewsSection } from '@/components/conference-reviews-section';
 
 const FEATURED_SPEAKER_LIMIT = 8;
 const NON_SPEAKER_SESSION_TYPES = new Set(['BREAK', 'LUNCH', 'NETWORKING']);
@@ -156,10 +158,12 @@ export default async function EventPage({ params, searchParams }: EventPageProps
     notFound();
   }
 
-  const [localTestimonials, crossEventTestimonials] = await Promise.all([
-    loadEventApprovedTestimonials(event.id),
-    loadCrossEventHighlightedTestimonials({ excludeEventId: event.id }),
-  ]);
+  const [localTestimonials, crossEventTestimonials, conferenceSocialProof] =
+    await Promise.all([
+      loadEventApprovedTestimonials(event.id),
+      loadCrossEventHighlightedTestimonials({ excludeEventId: event.id }),
+      loadPublicEventReviewSocialProof(event.id),
+    ]);
 
   const eventStartDate = format(event.startDate, 'MMMM d, yyyy');
   const eventEndDate = format(event.endDate, 'MMMM d, yyyy');
@@ -350,6 +354,12 @@ export default async function EventPage({ params, searchParams }: EventPageProps
                 className="inline-flex items-center justify-center rounded-full border border-white/30 px-6 py-3 font-semibold text-white hover:bg-white/10 transition-colors"
               >
                 {scheduleIsPublished ? 'View Schedule' : 'Schedule coming soon'}
+              </Link>
+              <Link
+                href={`/events/${eventSlug}/review`}
+                className="inline-flex items-center justify-center rounded-full border border-white/30 px-6 py-3 font-semibold text-white hover:bg-white/10 transition-colors"
+              >
+                Leave a review
               </Link>
             </div>
 
@@ -626,6 +636,16 @@ export default async function EventPage({ params, searchParams }: EventPageProps
           </div>
         </div>
       )}
+
+      {/* Conference EventReviews — APPROVED only aggregate + featured quotes */}
+      <ConferenceReviewsSection
+        averageRating={conferenceSocialProof.averageRating}
+        count={conferenceSocialProof.count}
+        nps={conferenceSocialProof.nps}
+        reviews={conferenceSocialProof.featured}
+        reviewIcon={event.reviewIcon}
+        eventSlug={eventSlug}
+      />
 
       {/* Social proof — local APPROVED testimonials + cross-event highlights */}
       <TestimonialsSection

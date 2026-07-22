@@ -174,3 +174,60 @@ export async function updateEventReviewIcon(
   revalidateReviewSurfaces(updated.slug);
   return { success: true as const, reviewIcon: updated.reviewIcon };
 }
+
+// ─── Whole-conference EventReview moderation (master DB) ─────
+
+export async function setConferenceReviewStatus(
+  reviewId: string,
+  status: ReviewStatus
+) {
+  await requireAdmin();
+  if (!['PENDING', 'APPROVED', 'REJECTED'].includes(status)) {
+    throw new Error('Invalid review status');
+  }
+  const updated = await prisma.eventReview.update({
+    where: { id: reviewId },
+    data: { status },
+    include: { event: { select: { slug: true } } },
+  });
+  revalidateReviewSurfaces(updated.event.slug);
+  revalidatePath(`/organizer/events/${updated.event.slug}/reviews`);
+  return { success: true as const };
+}
+
+export async function toggleConferenceReviewHighlight(reviewId: string) {
+  await requireAdmin();
+  const existing = await prisma.eventReview.findUnique({
+    where: { id: reviewId },
+    select: {
+      isHighlighted: true,
+      event: { select: { slug: true } },
+    },
+  });
+  if (!existing) throw new Error('Conference review not found');
+
+  await prisma.eventReview.update({
+    where: { id: reviewId },
+    data: { isHighlighted: !existing.isHighlighted },
+  });
+  revalidateReviewSurfaces(existing.event.slug);
+  revalidatePath(`/organizer/events/${existing.event.slug}/reviews`);
+  return {
+    success: true as const,
+    isHighlighted: !existing.isHighlighted,
+  };
+}
+
+export async function deleteConferenceReview(reviewId: string) {
+  await requireAdmin();
+  const existing = await prisma.eventReview.findUnique({
+    where: { id: reviewId },
+    select: { event: { select: { slug: true } } },
+  });
+  if (!existing) throw new Error('Conference review not found');
+
+  await prisma.eventReview.delete({ where: { id: reviewId } });
+  revalidateReviewSurfaces(existing.event.slug);
+  revalidatePath(`/organizer/events/${existing.event.slug}/reviews`);
+  return { success: true as const };
+}
