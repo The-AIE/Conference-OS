@@ -25,6 +25,8 @@ const navItems = (eventSlug: string) => [
   { href: `/events/${eventSlug}`, label: 'Home' },
   { href: `/events/${eventSlug}/schedule`, label: 'Schedule' },
   { href: `/events/${eventSlug}/sessions`, label: 'Sessions' },
+  { href: `/events/${eventSlug}/speakers`, label: 'Speakers' },
+  { href: `/events/${eventSlug}/sponsors`, label: 'Sponsors' },
   { href: `/events/${eventSlug}/cfp`, label: 'CFP' },
   { href: `/events/${eventSlug}/scholarships`, label: 'Scholarships' },
   { href: `/events/${eventSlug}/register`, label: 'Tickets' },

@@ -11,14 +11,13 @@
  * around it) can stay server-rendered.
  *
  * Signed out: "Log In" + "Sign Up" links, same as before.
- * Signed in: Clerk's <UserButton /> — an avatar that opens a profile menu
- * with account management and Sign Out built in, so "logged in" state is
- * visible at a glance and logging out doesn't need a separate link.
+ * Signed in: shared <AccountUserButton /> — avatar menu with Profile, My
+ * events, Help, role-portal links, account management, and Sign Out (#307).
  */
 
 import Link from 'next/link';
-import { useUser, UserButton } from '@clerk/nextjs';
-import { UserRound } from 'lucide-react';
+import { useUser } from '@clerk/nextjs';
+import { AccountUserButton } from '@/components/account-user-button';
 
 // NEXT_PUBLIC_* vars are inlined at build time into both the server and
 // client bundles — must NOT gate on `typeof window` (see
@@ -70,17 +69,9 @@ function ClerkAuthSlot({ variant = 'desktop' }: HomeNavAuthProps) {
 
   if (!isSignedIn) return <SignedOutLinks variant={variant} />;
 
-  return (
-    <UserButton>
-      <UserButton.MenuItems>
-        <UserButton.Link
-          label="My Profile"
-          href="/profile"
-          labelIcon={<UserRound className="h-4 w-4" />}
-        />
-      </UserButton.MenuItems>
-    </UserButton>
-  );
+  // Shared role-aware menu (Profile, My events, Help, role portal) — same
+  // as admin + public event layouts (#307).
+  return <AccountUserButton />;
 }
 
 export function HomeNavAuth({ variant = 'desktop' }: HomeNavAuthProps) {

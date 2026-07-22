@@ -9,7 +9,8 @@ import { ReactNode } from 'react';
 // Safe to import statically regardless of config: importing the module
 // doesn't validate keys, only mounting <ClerkProvider>/<UserButton> does —
 // and both are gated behind isClerkConfigured below.
-import { ClerkProvider, UserButton } from '@clerk/nextjs';
+import { ClerkProvider } from '@clerk/nextjs';
+import { AccountUserButton } from '@/components/account-user-button';
 
 // NEXT_PUBLIC_* vars are inlined at build time into both the server and
 // client bundles, so this must NOT gate on `typeof window` — doing so made
@@ -29,10 +30,11 @@ export function ClerkProviderWrapper({ children }: { children: ReactNode }) {
   return <ClerkProvider>{children}</ClerkProvider>;
 }
 
+/** Role-aware UserButton shared by admin and public event layouts (#307). */
 export function ConditionalUserButton() {
   if (!isClerkConfigured) {
     return null;
   }
 
-  return <UserButton />;
+  return <AccountUserButton />;
 }
