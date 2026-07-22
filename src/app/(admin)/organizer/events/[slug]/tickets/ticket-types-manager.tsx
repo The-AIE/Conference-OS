@@ -13,6 +13,7 @@ import {
   deleteTicketType,
   updateTicketType,
 } from './actions';
+import { toDateInputValue } from '@/lib/optional-date';
 
 type TicketTypeWithInventory = TicketType & {
   sold: number;
@@ -72,8 +73,10 @@ export default function TicketTypesManagerClient({
       quantity: ticket.quantity.toString(),
       isVirtual: ticket.isVirtual,
       isVendor: ticket.isVendor === true,
-      saleStartsAt: ticket.saleStartsAt?.toISOString().split('T')[0] ?? '',
-      saleEndsAt: ticket.saleEndsAt?.toISOString().split('T')[0] ?? '',
+      // RSC props serialize Prisma Date fields as ISO strings — normalize
+      // before formatting so edit does not throw (#301).
+      saleStartsAt: toDateInputValue(ticket.saleStartsAt),
+      saleEndsAt: toDateInputValue(ticket.saleEndsAt),
     });
     setShowForm(true);
   };

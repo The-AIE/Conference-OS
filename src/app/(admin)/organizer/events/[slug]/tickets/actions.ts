@@ -19,6 +19,17 @@ import {
 } from '@/app/(public)/events/[eventSlug]/register/inventory';
 import { notifySlackRegistrationConfirmed } from '@/lib/integrations/slack-notifications';
 
+/** Revalidate organizer tickets UI by slug (not eventId cuid). See #301. */
+async function revalidateEventTickets(eventId: string) {
+  const event = await prisma.event.findUnique({
+    where: { id: eventId },
+    select: { slug: true },
+  });
+  if (event?.slug) {
+    revalidatePath(`/organizer/events/${event.slug}/tickets`);
+  }
+}
+
 interface CreateTicketTypeInput {
   eventId: string;
   name: string;
@@ -187,7 +198,7 @@ export async function createTicketType(input: CreateTicketTypeInput) {
       },
     });
 
-    revalidatePath(`/organizer/events/${input.eventId}/tickets`);
+    await revalidateEventTickets(input.eventId);
     return { data: ticketType };
   } catch (error) {
     console.error('Error creating ticket type:', error);
@@ -246,7 +257,7 @@ export async function updateTicketType(input: UpdateTicketTypeInput) {
       },
     });
 
-    revalidatePath(`/organizer/events/${ticketType.eventId}/tickets`);
+    await revalidateEventTickets(ticketType.eventId);
     return { data: updated };
   } catch (error) {
     console.error('Error updating ticket type:', error);
@@ -277,7 +288,7 @@ export async function deleteTicketType(ticketTypeId: string) {
       where: { id: ticketTypeId },
     });
 
-    revalidatePath(`/organizer/events/${ticketType.eventId}/tickets`);
+    await revalidateEventTickets(ticketType.eventId);
     return { success: true };
   } catch (error) {
     console.error('Error deleting ticket type:', error);
@@ -338,7 +349,7 @@ export async function createDiscountCode(input: CreateDiscountCodeInput) {
       },
     });
 
-    revalidatePath(`/organizer/events/${input.eventId}/tickets`);
+    await revalidateEventTickets(input.eventId);
     return { data: discountCode };
   } catch (error) {
     console.error('Error creating discount code:', error);
@@ -362,7 +373,7 @@ export async function deleteDiscountCode(discountCodeId: string) {
       where: { id: discountCodeId },
     });
 
-    revalidatePath(`/organizer/events/${discountCode.eventId}/tickets`);
+    await revalidateEventTickets(discountCode.eventId);
     return { success: true };
   } catch (error) {
     console.error('Error deleting discount code:', error);
@@ -440,7 +451,7 @@ export async function cancelRegistration(registrationId: string) {
       },
     });
 
-    revalidatePath(`/organizer/events/${registration.eventId}/tickets`);
+    await revalidateEventTickets(registration.eventId);
     return { data: updated };
   } catch (error) {
     console.error('Error cancelling registration:', error);
