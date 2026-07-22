@@ -6,8 +6,28 @@
 export const dynamic = 'force-dynamic';
 
 import { ReactNode } from 'react';
+import { SitewideDemoIndicator } from '@/components/demo-discovery';
+import { readDemoSessionCookies } from '@/lib/demo-mode-session-server';
 import AdminLayoutClient from './admin-layout-client';
 
-export default function AdminRootLayout({ children }: { children: ReactNode }) {
-  return <AdminLayoutClient>{children}</AdminLayoutClient>;
+export default async function AdminRootLayout({
+  children,
+}: {
+  children: ReactNode;
+}) {
+  // UI-only: show compact Demo Mode bar on sitewide backend pages
+  // (/organizer, /organizer/venues, /organizer/reviews, …) when the visitor
+  // previously entered a demo session. Never used for auth decisions.
+  const demoSession = await readDemoSessionCookies();
+
+  return (
+    <>
+      <SitewideDemoIndicator
+        scope="admin"
+        active={demoSession.active}
+        eventSlug={demoSession.eventSlug}
+      />
+      <AdminLayoutClient>{children}</AdminLayoutClient>
+    </>
+  );
 }

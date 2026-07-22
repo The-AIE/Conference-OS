@@ -15,6 +15,14 @@ import {
   rejectIfDemoMode,
   extractDemoRoleFromRequest,
   DEMO_ROLE_STORAGE_KEY,
+  DEMO_SESSION_COOKIE,
+  DEMO_EVENT_SLUG_COOKIE,
+  DEMO_SESSION_COOKIE_VALUE,
+  isDemoSessionCookieActive,
+  parseDemoEventSlugCookie,
+  shouldSuppressSitewideDemoBar,
+  buildDemoSessionCookieWrites,
+  buildDemoSessionCookieClears,
 } from '@/lib/demo-mode';
 import type { Event } from '@prisma/client';
 
@@ -273,6 +281,74 @@ describe('Demo Mode — ?demo query flag', () => {
     expect(isDemoFlagActive(null)).toBe(false);
     expect(isDemoFlagActive(undefined)).toBe(false);
     expect(isDemoFlagActive({} as { demo?: string })).toBe(false);
+  });
+});
+
+describe('Demo Mode — session cookies (UI-only sitewide signal)', () => {
+  it('exposes stable cookie names', () => {
+    expect(DEMO_SESSION_COOKIE).toBe('cos-demo-session');
+    expect(DEMO_EVENT_SLUG_COOKIE).toBe('cos-demo-event-slug');
+    expect(DEMO_SESSION_COOKIE_VALUE).toBe('1');
+  });
+
+  it('isDemoSessionCookieActive is true only for known truthy values', () => {
+    expect(isDemoSessionCookieActive('1')).toBe(true);
+    expect(isDemoSessionCookieActive('true')).toBe(true);
+    expect(isDemoSessionCookieActive('YES')).toBe(true);
+    expect(isDemoSessionCookieActive('0')).toBe(false);
+    expect(isDemoSessionCookieActive('')).toBe(false);
+    expect(isDemoSessionCookieActive(null)).toBe(false);
+    expect(isDemoSessionCookieActive(undefined)).toBe(false);
+    expect(isDemoSessionCookieActive('admin')).toBe(false);
+  });
+
+  it('parseDemoEventSlugCookie accepts kebab-case slugs only', () => {
+    expect(parseDemoEventSlugCookie('ai-space-jam-2027')).toBe(
+      'ai-space-jam-2027'
+    );
+    expect(parseDemoEventSlugCookie('  conf-2027  ')).toBe('conf-2027');
+    expect(parseDemoEventSlugCookie('Bad Slug')).toBe(null);
+    expect(parseDemoEventSlugCookie('../etc')).toBe(null);
+    expect(parseDemoEventSlugCookie('')).toBe(null);
+    expect(parseDemoEventSlugCookie(null)).toBe(null);
+  });
+
+  it('shouldSuppressSitewideDemoBar hides on the previewed event paths', () => {
+    expect(
+      shouldSuppressSitewideDemoBar(
+        '/organizer/events/ai-space-jam-2027/analytics',
+        'ai-space-jam-2027'
+      )
+    ).toBe(true);
+    expect(
+      shouldSuppressSitewideDemoBar('/events/ai-space-jam-2027', 'ai-space-jam-2027')
+    ).toBe(true);
+    // Sitewide backend — show compact bar
+    expect(shouldSuppressSitewideDemoBar('/organizer', 'ai-space-jam-2027')).toBe(
+      false
+    );
+    expect(
+      shouldSuppressSitewideDemoBar('/organizer/venues', 'ai-space-jam-2027')
+    ).toBe(false);
+    expect(
+      shouldSuppressSitewideDemoBar('/organizer/reviews', 'ai-space-jam-2027')
+    ).toBe(false);
+    // Different event path with known cookie slug — keep compact bar
+    expect(
+      shouldSuppressSitewideDemoBar('/events/other-conf', 'ai-space-jam-2027')
+    ).toBe(false);
+  });
+
+  it('buildDemoSessionCookieWrites / Clears are path-scoped UI cookies', () => {
+    const writes = buildDemoSessionCookieWrites('ai-space-jam-2027');
+    expect(writes.session).toContain(`${DEMO_SESSION_COOKIE}=1`);
+    expect(writes.session).toContain('path=/');
+    expect(writes.eventSlug).toContain(
+      `${DEMO_EVENT_SLUG_COOKIE}=ai-space-jam-2027`
+    );
+    const clears = buildDemoSessionCookieClears();
+    expect(clears.session).toContain('max-age=0');
+    expect(clears.eventSlug).toContain('max-age=0');
   });
 });
 

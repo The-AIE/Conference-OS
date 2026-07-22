@@ -6,6 +6,7 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono, JetBrains_Mono, Montserrat } from "next/font/google";
 import { ClerkProviderWrapper } from "@/components/clerk-provider-wrapper";
+import { SitewideDemoIndicator } from "@/components/demo-discovery";
 import { StickyCountdownBar } from "@/components/sticky-countdown-bar";
 import "./globals.css";
 
@@ -82,6 +83,10 @@ export default function RootLayout({
             STAGING — test data, not production. Stripe/Twilio use TEST credentials only.
           </div>
         )}
+        {/* UI-only demo session chrome (cookie-driven). Client cookie read
+            preserves homepage ISR — admin layout also server-reads cookies
+            for zero-flash on /organizer/* (scope split avoids double bars). */}
+        <SitewideDemoIndicator scope="public" />
         <ClerkProviderWrapper>
           {children}
           <StickyCountdownBar />

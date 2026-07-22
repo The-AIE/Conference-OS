@@ -304,8 +304,133 @@ export function extractDemoRoleFromRequest(input: {
 
 /**
  * localStorage key for persisting the selected demo role within a session.
- * This is CLIENT-SIDE ONLY — never sent to the server as auth, never in a
- * cookie. The server enforces demo mode via the DB-flag guard in
+ * This is CLIENT-SIDE ONLY — never sent to the server as authentication.
+ * The server enforces demo mode via the DB-flag guard in
  * `./demo-mode-guard.ts`, not via this client-side state.
  */
 export const DEMO_ROLE_STORAGE_KEY = 'cos-demo-role';
+
+/**
+ * UI-only demo SESSION cookies. Presence means "show the orange demo
+ * indicator sitewide" (including sitewide backend pages like /organizer,
+ * /organizer/venues). These cookies never grant access, never affect
+ * requireAdminOrDemoEvent / demoMode DB checks, and are not identity.
+ *
+ * - cos-demo-session=1  → demo session active
+ * - cos-demo-event-slug → optional slug of the event being previewed
+ */
+export const DEMO_SESSION_COOKIE = 'cos-demo-session';
+export const DEMO_EVENT_SLUG_COOKIE = 'cos-demo-event-slug';
+/** Canonical value for {@link DEMO_SESSION_COOKIE}. */
+export const DEMO_SESSION_COOKIE_VALUE = '1';
+/** Max-Age for demo session cookies (7 days). UI signal only. */
+export const DEMO_SESSION_COOKIE_MAX_AGE_SEC = 60 * 60 * 24 * 7;
+
+/**
+ * Returns true when the demo-session cookie value indicates an active
+ * demo session. Pure / UI-only — never use for auth decisions.
+ */
+export function isDemoSessionCookieActive(
+  value: string | null | undefined
+): boolean {
+  if (value == null) return false;
+  const v = value.trim().toLowerCase();
+  return v === DEMO_SESSION_COOKIE_VALUE || v === 'true' || v === 'yes';
+}
+
+/**
+ * Parse and lightly validate an event slug from the demo event-slug cookie.
+ * Returns null for missing/invalid values. Pure / UI-only.
+ */
+export function parseDemoEventSlugCookie(
+  value: string | null | undefined
+): string | null {
+  if (!value) return null;
+  const slug = value.trim();
+  // Event slugs are lowercase kebab-case identifiers (see createEvent).
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) return null;
+  if (slug.length > 120) return null;
+  return slug;
+}
+
+/**
+ * Whether the sitewide compact demo bar should hide because an
+ * event-scoped layout already renders the full DemoRoleSelector for the
+ * same demo event (avoid double bars). Pure path check.
+ */
+export function shouldSuppressSitewideDemoBar(
+  pathname: string | null | undefined,
+  cookieEventSlug: string | null | undefined
+): boolean {
+  if (!pathname) return false;
+  const eventMatch = pathname.match(/^\/events\/([^/]+)/);
+  const organizerMatch = pathname.match(/^\/organizer\/events\/([^/]+)/);
+  const pathSlug = eventMatch?.[1] ?? organizerMatch?.[1] ?? null;
+  if (!pathSlug) return false;
+  // On the previewed demo event's pages the event layout owns the full bar.
+  if (cookieEventSlug && pathSlug === cookieEventSlug) return true;
+  // Without a slug cookie, suppress on any event-scoped path so we never
+  // stack two bars when demoMode event layouts render DemoRoleSelector.
+  if (!cookieEventSlug) return true;
+  return false;
+}
+
+/**
+ * Build Set-Cookie attribute strings for activating a demo session.
+ * Client and tests can apply these; never used for authorization.
+ */
+export function buildDemoSessionCookieWrites(eventSlug?: string | null): {
+  session: string;
+  eventSlug: string | null;
+} {
+  const base = `path=/; max-age=${DEMO_SESSION_COOKIE_MAX_AGE_SEC}; samesite=lax`;
+  const session = `${DEMO_SESSION_COOKIE}=${DEMO_SESSION_COOKIE_VALUE}; ${base}`;
+  const parsed = eventSlug ? parseDemoEventSlugCookie(eventSlug) : null;
+  return {
+    session,
+    eventSlug: parsed
+      ? `${DEMO_EVENT_SLUG_COOKIE}=${encodeURIComponent(parsed)}; ${base}`
+      : null,
+  };
+}
+
+/** Build Set-Cookie strings that clear the demo session (max-age=0). */
+export function buildDemoSessionCookieClears(): {
+  session: string;
+  eventSlug: string;
+} {
+  const base = 'path=/; max-age=0; samesite=lax';
+  return {
+    session: `${DEMO_SESSION_COOKIE}=; ${base}`,
+    eventSlug: `${DEMO_EVENT_SLUG_COOKIE}=; ${base}`,
+  };
+}
+
+/**
+ * Client-side: set demo session cookies. Call when landing on a demoMode
+ * event page or selecting a demo role. UI indicator only.
+ */
+export function setDemoSessionClient(eventSlug?: string | null): void {
+  if (typeof document === 'undefined') return;
+  const writes = buildDemoSessionCookieWrites(eventSlug);
+  document.cookie = writes.session;
+  if (writes.eventSlug) {
+    document.cookie = writes.eventSlug;
+  }
+}
+
+/**
+ * Client-side: clear demo session cookies (and the role localStorage key).
+ * Called by Exit controls.
+ */
+export function clearDemoSessionClient(): void {
+  if (typeof document === 'undefined') return;
+  const clears = buildDemoSessionCookieClears();
+  document.cookie = clears.session;
+  document.cookie = clears.eventSlug;
+  try {
+    window.localStorage.removeItem(DEMO_ROLE_STORAGE_KEY);
+  } catch {
+    // ignore storage failures
+  }
+}

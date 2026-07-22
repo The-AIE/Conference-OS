@@ -7,13 +7,33 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { usePathname } from 'next/navigation';
 import { Calendar, Eye, LayoutDashboard, X } from 'lucide-react';
 import { format } from 'date-fns';
 import {
+  DEMO_EVENT_SLUG_COOKIE,
   DEMO_ROLE_STORAGE_KEY,
+  DEMO_SESSION_COOKIE,
+  clearDemoSessionClient,
   getDemoOrganizerNav,
+  isDemoSessionCookieActive,
+  parseDemoEventSlugCookie,
   parseDemoRole,
+  setDemoSessionClient,
+  shouldSuppressSitewideDemoBar,
 } from '@/lib/demo-mode';
+
+function readDemoCookieClient(name: string): string | null {
+  if (typeof document === 'undefined') return null;
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const match = document.cookie.match(new RegExp(`(?:^|; )${escaped}=([^;]*)`));
+  if (!match) return null;
+  try {
+    return decodeURIComponent(match[1] ?? '');
+  } catch {
+    return match[1] ?? null;
+  }
+}
 
 export interface DemoEventSummary {
   id: string;
@@ -125,9 +145,10 @@ export function DemoDiscovery({ events }: DemoDiscoveryProps) {
 
         <p className="mt-6 text-xs text-gray-500 border-t border-gray-800 pt-4">
           Selecting an event will open a role selector. Your demo role is stored
-          in this browser tab only — it is never sent to the server as
-          authentication, never stored in a cookie, and never modifies your
-          real account or session.
+          in this browser only for UI preview — it is never used as
+          authentication and never modifies your real account. A short-lived
+          UI-only cookie keeps the orange Demo Mode indicator visible while you
+          navigate the site.
         </p>
       </div>
     </div>
@@ -135,9 +156,11 @@ export function DemoDiscovery({ events }: DemoDiscoveryProps) {
 }
 
 /**
- * Sticky high-contrast demo role bar — shown site-wide on demoMode events
+ * Sticky high-contrast demo role bar — shown on demoMode event pages
  * (public event layout + organizer event layout). Role is read from the
  * optional server prop, then `?demo=` URL, then localStorage.
+ * Mounting sets the UI-only demo session cookie so the compact sitewide
+ * indicator follows navigation to /organizer, venues, etc.
  */
 export function DemoRoleSelector({
   eventSlug,
@@ -159,6 +182,11 @@ export function DemoRoleSelector({
     currentRoleProp ?? null
   );
 
+  // Activate the UI-only demo session whenever this bar mounts on a demo event.
+  useEffect(() => {
+    setDemoSessionClient(eventSlug);
+  }, [eventSlug]);
+
   useEffect(() => {
     if (currentRoleProp !== undefined && currentRoleProp !== null) {
       setCurrentRole(currentRoleProp);
@@ -170,6 +198,7 @@ export function DemoRoleSelector({
     );
     if (fromUrl) {
       setCurrentRole(fromUrl);
+      setDemoSessionClient(eventSlug);
       return;
     }
     if (currentRoleProp === null) {
@@ -179,14 +208,16 @@ export function DemoRoleSelector({
     setCurrentRole(
       parseDemoRole(window.localStorage.getItem(DEMO_ROLE_STORAGE_KEY))
     );
-  }, [currentRoleProp]);
+  }, [currentRoleProp, eventSlug]);
 
   const handleRoleChange = (role: string) => {
     if (typeof window !== 'undefined') {
       if (role) {
         window.localStorage.setItem(DEMO_ROLE_STORAGE_KEY, role);
+        setDemoSessionClient(eventSlug);
       } else {
-        window.localStorage.removeItem(DEMO_ROLE_STORAGE_KEY);
+        // Exit: clear role + demo session cookies.
+        clearDemoSessionClient();
       }
       // Update URL to reflect the demo role
       const url = new URL(window.location.href);
@@ -204,6 +235,7 @@ export function DemoRoleSelector({
       className="sticky top-0 z-50 border-b border-orange-800 bg-orange-600 text-white shadow-sm"
       role="region"
       aria-label="Demo Mode"
+      data-demo-role-bar="true"
     >
       <div className="mx-auto flex max-w-7xl flex-col gap-2 px-4 py-3">
         <div className="flex flex-wrap items-center gap-3">
@@ -276,6 +308,119 @@ export function DemoRoleSelector({
               {item.label}
             </Link>
           ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Compact sitewide Demo Mode indicator — driven purely by the UI-only demo
+ * session cookie. Renders at the top of the app when a visitor previously
+ * entered demo (landed on a demoMode event or selected a role). Exit clears
+ * the cookies. Does not grant access; auth stays on requireAdminOrDemoEvent.
+ *
+ * Suppresses itself on the previewed event's own pages so it never stacks
+ * above the full DemoRoleSelector from the event-scoped layout.
+ *
+ * `scope`:
+ * - `"all"` (default) — show on any non-event-scoped path when cookie active
+ * - `"admin"` — intended for (admin) layout server render
+ * - `"public"` — hide under `/organizer` so the admin layout owns the bar
+ *   (avoids double-render when both root and admin mount this component)
+ */
+export function SitewideDemoIndicator({
+  active: activeProp,
+  eventSlug: eventSlugProp,
+  scope = 'all',
+}: {
+  /** Server-read presence of cos-demo-session. When omitted, reads document.cookie. */
+  active?: boolean;
+  /** Optional cos-demo-event-slug for back-to-event links. */
+  eventSlug?: string | null;
+  scope?: 'all' | 'admin' | 'public';
+}) {
+  const pathname = usePathname() ?? '';
+  const [active, setActive] = useState(activeProp ?? false);
+  const [eventSlug, setEventSlug] = useState<string | null>(
+    eventSlugProp ?? null
+  );
+
+  useEffect(() => {
+    if (activeProp !== undefined) {
+      setActive(activeProp);
+      setEventSlug(eventSlugProp ?? null);
+      return;
+    }
+    // Client fallback: keep the bar visible after SPA navigations without
+    // forcing cookies() into the root layout (preserves homepage ISR).
+    const sessionVal = readDemoCookieClient(DEMO_SESSION_COOKIE);
+    const slugVal = readDemoCookieClient(DEMO_EVENT_SLUG_COOKIE);
+    setActive(isDemoSessionCookieActive(sessionVal));
+    setEventSlug(parseDemoEventSlugCookie(slugVal));
+  }, [activeProp, eventSlugProp, pathname]);
+
+  // Split ownership between root (public/site) and admin layout.
+  if (scope === 'public' && pathname.startsWith('/organizer')) {
+    return null;
+  }
+  if (scope === 'admin' && !pathname.startsWith('/organizer')) {
+    return null;
+  }
+
+  const suppressed = shouldSuppressSitewideDemoBar(pathname, eventSlug);
+
+  if (!active || suppressed) {
+    return null;
+  }
+
+  const handleExit = () => {
+    clearDemoSessionClient();
+    // Full navigation so server layouts re-read cookies without the signal.
+    window.location.href = pathname || '/';
+  };
+
+  return (
+    <div
+      className="sticky top-0 z-50 border-b border-orange-800 bg-orange-600 text-white shadow-sm"
+      role="region"
+      aria-label="Demo Mode"
+      data-demo-sitewide-bar="true"
+    >
+      <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-3 px-4 py-2.5">
+        <div className="flex items-center gap-2">
+          <Eye className="h-4 w-4 text-white" aria-hidden={true} />
+          <span className="text-sm font-semibold text-white">Demo Mode</span>
+        </div>
+        <span className="text-sm text-white/90">
+          Preview session active (read-only UI indicator)
+        </span>
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          {eventSlug && (
+            <>
+              <Link
+                href={`/organizer/events/${eventSlug}`}
+                className="inline-flex items-center gap-1 rounded-md bg-white px-2.5 py-0.5 text-xs font-bold text-orange-900 transition-colors hover:bg-orange-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              >
+                <LayoutDashboard className="h-3.5 w-3.5" aria-hidden={true} />
+                Open Admin Panel →
+              </Link>
+              <Link
+                href={`/events/${eventSlug}`}
+                className="rounded-md border border-white/50 bg-orange-900/40 px-2 py-0.5 text-xs font-medium text-white transition-colors hover:bg-orange-900/70 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              >
+                Back to event
+              </Link>
+            </>
+          )}
+          <button
+            type="button"
+            onClick={handleExit}
+            className="text-sm font-medium text-white underline-offset-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-white/70 rounded"
+            title="Exit demo mode"
+          >
+            Exit
+          </button>
         </div>
       </div>
     </div>
