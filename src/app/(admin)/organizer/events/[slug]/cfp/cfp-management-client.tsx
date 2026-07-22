@@ -5,21 +5,47 @@
  * via any medium, is strictly prohibited.
  */
 
-import { useMemo, useState } from 'react';
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { ChevronDown, Filter, Download, Mail } from 'lucide-react';
-import { updateCfpSubmissionStatus } from '@/app/(public)/events/[eventSlug]/cfp/actions';
+import { toast } from 'sonner';
+import {
+  bulkUpdateCfpSubmissionStatus,
+  updateCfpSubmissionStatus,
+} from '@/app/(public)/events/[eventSlug]/cfp/actions';
+import { escapeCsvField } from '@/lib/reports/csv';
 import Link from 'next/link';
 
-interface CfpSubmissionWithScores {
+export interface CfpSubmissionWithScores {
   id: string;
   firstName: string;
   lastName: string;
   email: string;
+  bio: string;
+  organization: string | null;
+  jobTitle: string | null;
+  linkedinUrl: string | null;
+  xHandle: string | null;
+  websiteUrl: string | null;
   talkTitle: string;
+  talkAbstract: string;
   talkFormat: string;
   talkLevel: string;
+  trackPreference: string | null;
+  speakerNotes: string | null;
+  travelNeeds: boolean;
+  travelDetails: string | null;
+  avNeeds: string | null;
+  shirtSize: string | null;
   status: string;
-  createdAt: Date;
+  createdAt: Date | string;
   scores: {
     id: string;
     relevance: number;
@@ -32,6 +58,210 @@ interface CfpSubmissionWithScores {
 interface CfpManagementClientProps {
   slug: string;
   submissions: CfpSubmissionWithScores[];
+}
+
+const STATUS_OPTIONS = [
+  'ALL',
+  'SUBMITTED',
+  'UNDER_REVIEW',
+  'ACCEPTED',
+  'DECLINED',
+  'WAITLISTED',
+  'WITHDRAWN',
+  'CONFIRMED',
+  'NO_SHOW',
+] as const;
+
+const MUTABLE_STATUSES = STATUS_OPTIONS.filter((s) => s !== 'ALL');
+
+const CSV_COLUMNS: { key: string; label: string; value: (s: CfpSubmissionWithScores) => string }[] = [
+  { key: 'firstName', label: 'First Name', value: (s) => s.firstName },
+  { key: 'lastName', label: 'Last Name', value: (s) => s.lastName },
+  { key: 'email', label: 'Email', value: (s) => s.email },
+  { key: 'organization', label: 'Organization', value: (s) => s.organization ?? '' },
+  { key: 'jobTitle', label: 'Job Title', value: (s) => s.jobTitle ?? '' },
+  { key: 'talkTitle', label: 'Talk Title', value: (s) => s.talkTitle },
+  { key: 'talkAbstract', label: 'Abstract', value: (s) => s.talkAbstract },
+  { key: 'talkFormat', label: 'Format', value: (s) => s.talkFormat },
+  { key: 'talkLevel', label: 'Level', value: (s) => s.talkLevel },
+  { key: 'trackPreference', label: 'Track Preference', value: (s) => s.trackPreference ?? '' },
+  { key: 'status', label: 'Status', value: (s) => s.status },
+  {
+    key: 'avgScore',
+    label: 'Avg Score',
+    value: (s) => {
+      if (s.scores.length === 0) return '';
+      const avg = s.scores.reduce((sum, sc) => sum + sc.overall, 0) / s.scores.length;
+      return avg.toFixed(1);
+    },
+  },
+  {
+    key: 'reviewerCount',
+    label: 'Reviewer Count',
+    value: (s) => String(s.scores.length),
+  },
+  {
+    key: 'createdAt',
+    label: 'Submitted At',
+    value: (s) => {
+      try {
+        return new Date(s.createdAt).toISOString();
+      } catch {
+        return String(s.createdAt);
+      }
+    },
+  },
+  { key: 'linkedinUrl', label: 'LinkedIn', value: (s) => s.linkedinUrl ?? '' },
+  { key: 'xHandle', label: 'X Handle', value: (s) => s.xHandle ?? '' },
+  { key: 'websiteUrl', label: 'Website', value: (s) => s.websiteUrl ?? '' },
+];
+
+/** Build a CSV string for CFP submissions (RFC-4180-ish via escapeCsvField). */
+export function buildCfpSubmissionsCsv(subs: CfpSubmissionWithScores[]): string {
+  const header = CSV_COLUMNS.map((c) => escapeCsvField(c.label)).join(',');
+  const rows = subs.map((sub) =>
+    CSV_COLUMNS.map((c) => escapeCsvField(c.value(sub))).join(',')
+  );
+  return `\uFEFF${[header, ...rows].join('\r\n')}`;
+}
+
+function downloadCfpCsv(subs: CfpSubmissionWithScores[], slug: string, suffix = 'cfp-submissions') {
+  const csv = buildCfpSubmissionsCsv(subs);
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `${slug}-${suffix}.csv`;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+export function CfpSubmissionDetail({
+  submission,
+}: {
+  submission: CfpSubmissionWithScores;
+}) {
+  const submittedAt = (() => {
+    try {
+      return new Date(submission.createdAt).toLocaleString();
+    } catch {
+      return String(submission.createdAt);
+    }
+  })();
+
+  return (
+    <div
+      className="space-y-4 text-sm text-gray-300"
+      data-testid={`cfp-detail-${submission.id}`}
+    >
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <DetailField label="Speaker" value={`${submission.firstName} ${submission.lastName}`} />
+        <DetailField label="Email" value={submission.email} />
+        <DetailField label="Organization" value={submission.organization} />
+        <DetailField label="Job title" value={submission.jobTitle} />
+        <DetailField label="Format" value={submission.talkFormat} />
+        <DetailField label="Level" value={submission.talkLevel.replace(/_/g, ' ')} />
+        <DetailField label="Track preference" value={submission.trackPreference} />
+        <DetailField label="Submitted" value={submittedAt} />
+        <DetailField
+          label="Travel needs"
+          value={
+            submission.travelNeeds
+              ? submission.travelDetails || 'Yes'
+              : 'No'
+          }
+        />
+        <DetailField label="A/V needs" value={submission.avNeeds} />
+        <DetailField label="Shirt size" value={submission.shirtSize} />
+        <DetailField
+          label="LinkedIn"
+          value={
+            submission.linkedinUrl ? (
+              <a
+                href={submission.linkedinUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-blue-400 underline break-all"
+              >
+                {submission.linkedinUrl}
+              </a>
+            ) : null
+          }
+        />
+        <DetailField
+          label="X / Twitter"
+          value={
+            submission.xHandle
+              ? `@${submission.xHandle.replace(/^@/, '')}`
+              : null
+          }
+        />
+        <DetailField
+          label="Website"
+          value={
+            submission.websiteUrl ? (
+              <a
+                href={submission.websiteUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-blue-400 underline break-all"
+              >
+                {submission.websiteUrl}
+              </a>
+            ) : null
+          }
+        />
+      </div>
+
+      <DetailEssay label="Talk title" value={submission.talkTitle} />
+      <DetailEssay label="Abstract" value={submission.talkAbstract} />
+      <DetailEssay label="Bio" value={submission.bio} />
+      <DetailEssay label="Speaker notes" value={submission.speakerNotes} />
+    </div>
+  );
+}
+
+function DetailField({
+  label,
+  value,
+}: {
+  label: string;
+  value: ReactNode;
+}) {
+  const empty =
+    value === null ||
+    value === undefined ||
+    (typeof value === 'string' && value.trim() === '');
+  return (
+    <div>
+      <p className="text-xs font-medium uppercase tracking-wide text-gray-500">
+        {label}
+      </p>
+      <div className="mt-1 text-white break-words">
+        {empty ? <span className="text-gray-500">—</span> : value}
+      </div>
+    </div>
+  );
+}
+
+function DetailEssay({
+  label,
+  value,
+}: {
+  label: string;
+  value: string | null | undefined;
+}) {
+  const empty = !value || value.trim() === '';
+  return (
+    <div>
+      <p className="text-xs font-medium uppercase tracking-wide text-gray-500">
+        {label}
+      </p>
+      <div className="mt-1 whitespace-pre-wrap rounded-md border border-gray-600 bg-gray-900/40 px-3 py-2 text-white">
+        {empty ? <span className="text-gray-500">—</span> : value}
+      </div>
+    </div>
+  );
 }
 
 export default function CfpManagementClient({
@@ -48,18 +278,15 @@ export default function CfpManagementClient({
   const [selectedSubmissions, setSelectedSubmissions] = useState<Set<string>>(
     new Set()
   );
-
-  const statusOptions = [
-    'ALL',
-    'SUBMITTED',
-    'UNDER_REVIEW',
-    'ACCEPTED',
-    'DECLINED',
-    'WAITLISTED',
-    'WITHDRAWN',
-    'CONFIRMED',
-    'NO_SHOW',
-  ];
+  const [openStatusMenuId, setOpenStatusMenuId] = useState<string | null>(null);
+  const [savingIds, setSavingIds] = useState<Set<string>>(new Set());
+  const [bulkStatus, setBulkStatus] = useState<string>('UNDER_REVIEW');
+  const [isBulkSaving, setIsBulkSaving] = useState(false);
+  const [banner, setBanner] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
+  const statusMenuRef = useRef<HTMLDivElement | null>(null);
 
   const effectiveSubmissions = useMemo(
     () =>
@@ -99,6 +326,33 @@ export default function CfpManagementClient({
 
     return filtered;
   }, [effectiveSubmissions, statusFilter, sortBy]);
+
+  const closeStatusMenu = useCallback(() => setOpenStatusMenuId(null), []);
+
+  useEffect(() => {
+    if (!openStatusMenuId) return;
+
+    const onPointerDown = (event: MouseEvent) => {
+      if (
+        statusMenuRef.current &&
+        !statusMenuRef.current.contains(event.target as Node)
+      ) {
+        closeStatusMenu();
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        closeStatusMenu();
+      }
+    };
+
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [openStatusMenuId, closeStatusMenu]);
 
   const getAverageScore = (scores: CfpSubmissionWithScores['scores']) => {
     if (scores.length === 0) return null;
@@ -147,16 +401,95 @@ export default function CfpManagementClient({
   };
 
   const handleStatusChange = async (submissionId: string, newStatus: string) => {
+    setSavingIds((prev) => new Set(prev).add(submissionId));
+    setBanner(null);
+    closeStatusMenu();
+
     try {
       const result = await updateCfpSubmissionStatus(submissionId, newStatus);
       if (result.success) {
-        // Update local state
         setStatusOverrides((prev) => ({ ...prev, [submissionId]: newStatus }));
+        toast.success(`Status updated to ${newStatus.replace(/_/g, ' ')}`);
+      } else {
+        const message = result.error || 'Failed to update status';
+        setBanner({ type: 'error', message });
+        toast.error(message);
       }
     } catch (error) {
       console.error('Error updating status:', error);
+      const message = 'An error occurred while updating status';
+      setBanner({ type: 'error', message });
+      toast.error(message);
+    } finally {
+      setSavingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(submissionId);
+        return next;
+      });
     }
   };
+
+  const handleBulkStatusChange = async () => {
+    if (selectedSubmissions.size === 0) return;
+
+    setIsBulkSaving(true);
+    setBanner(null);
+
+    try {
+      const ids = Array.from(selectedSubmissions);
+      const result = await bulkUpdateCfpSubmissionStatus(ids, bulkStatus);
+
+      if (result.success) {
+        setStatusOverrides((prev) => {
+          const next = { ...prev };
+          for (const id of ids) {
+            next[id] = bulkStatus;
+          }
+          return next;
+        });
+        setSelectedSubmissions(new Set());
+        const message = `Updated ${result.updatedCount ?? ids.length} submission${
+          (result.updatedCount ?? ids.length) === 1 ? '' : 's'
+        } to ${bulkStatus.replace(/_/g, ' ')}`;
+        setBanner({ type: 'success', message });
+        toast.success(message);
+      } else {
+        const message =
+          result.error ||
+          (result.errors?.length
+            ? `${result.updatedCount || 0} updated, ${result.errors.length} failed — ${result.errors[0]}`
+            : 'Failed to update submissions');
+        setBanner({ type: 'error', message });
+        toast.error(message);
+      }
+    } catch (error) {
+      console.error('Error bulk updating status:', error);
+      const message = 'An error occurred while bulk updating status';
+      setBanner({ type: 'error', message });
+      toast.error(message);
+    } finally {
+      setIsBulkSaving(false);
+    }
+  };
+
+  const handleExport = () => {
+    const source =
+      selectedSubmissions.size > 0
+        ? filteredSubmissions.filter((s) => selectedSubmissions.has(s.id))
+        : filteredSubmissions;
+    downloadCfpCsv(
+      source,
+      slug,
+      selectedSubmissions.size > 0 ? 'cfp-selected' : 'cfp-submissions'
+    );
+    toast.success(
+      `Exported ${source.length} submission${source.length === 1 ? '' : 's'}`
+    );
+  };
+
+  const allFilteredSelected =
+    filteredSubmissions.length > 0 &&
+    filteredSubmissions.every((s) => selectedSubmissions.has(s.id));
 
   return (
     <div className="space-y-6">
@@ -169,9 +502,16 @@ export default function CfpManagementClient({
           </p>
         </div>
         <div className="flex gap-2">
-          <button className="inline-flex items-center gap-2 px-4 py-2 bg-gray-700 hover:bg-gray-600 text-white rounded-lg transition-colors">
+          <button
+            type="button"
+            onClick={handleExport}
+            className="inline-flex items-center gap-2 px-4 py-2 bg-gray-700 hover:bg-gray-600 text-white rounded-lg transition-colors"
+          >
             <Download className="h-4 w-4" />
             Export
+            {selectedSubmissions.size > 0
+              ? ` (${selectedSubmissions.size})`
+              : ''}
           </button>
           <Link
             href={`/organizer/events/${slug}/cfp/review`}
@@ -182,6 +522,19 @@ export default function CfpManagementClient({
         </div>
       </div>
 
+      {banner && (
+        <div
+          role="alert"
+          className={`rounded-lg p-4 text-sm ${
+            banner.type === 'success'
+              ? 'bg-green-900/30 border border-green-700 text-green-200'
+              : 'bg-red-900/30 border border-red-700 text-red-200'
+          }`}
+        >
+          {banner.message}
+        </div>
+      )}
+
       {/* Filters */}
       <div className="flex gap-4 flex-wrap bg-gray-800 p-4 rounded-lg">
         <div className="flex items-center gap-2">
@@ -190,8 +543,9 @@ export default function CfpManagementClient({
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
             className="bg-gray-700 text-white px-3 py-2 rounded border border-gray-600 hover:border-gray-500"
+            aria-label="Filter by status"
           >
-            {statusOptions.map((status) => (
+            {STATUS_OPTIONS.map((status) => (
               <option key={status} value={status}>
                 {status === 'ALL' ? 'All Statuses' : status.replace(/_/g, ' ')}
               </option>
@@ -203,12 +557,65 @@ export default function CfpManagementClient({
           value={sortBy}
           onChange={(e) => setSortBy(e.target.value)}
           className="bg-gray-700 text-white px-3 py-2 rounded border border-gray-600 hover:border-gray-500"
+          aria-label="Sort submissions"
         >
           <option value="date">Sort by Date</option>
           <option value="score">Sort by Score</option>
           <option value="name">Sort by Name</option>
         </select>
       </div>
+
+      {/* Bulk actions */}
+      {selectedSubmissions.size > 0 && (
+        <div
+          className="flex flex-wrap items-center gap-3 bg-gray-800 border border-gray-700 p-4 rounded-lg"
+          data-testid="cfp-bulk-actions"
+        >
+          <span className="text-sm text-gray-300">
+            {selectedSubmissions.size} selected
+          </span>
+          <label className="flex items-center gap-2 text-sm text-gray-400">
+            <span>Set status</span>
+            <select
+              value={bulkStatus}
+              onChange={(e) => setBulkStatus(e.target.value)}
+              disabled={isBulkSaving}
+              className="bg-gray-700 text-white px-3 py-2 rounded border border-gray-600 disabled:opacity-50"
+              aria-label="Bulk status"
+            >
+              {MUTABLE_STATUSES.map((status) => (
+                <option key={status} value={status}>
+                  {status.replace(/_/g, ' ')}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            type="button"
+            onClick={handleBulkStatusChange}
+            disabled={isBulkSaving}
+            className="px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:bg-blue-900 disabled:cursor-not-allowed text-white rounded-lg text-sm transition-colors"
+          >
+            {isBulkSaving ? 'Updating…' : 'Apply status'}
+          </button>
+          <button
+            type="button"
+            onClick={handleExport}
+            disabled={isBulkSaving}
+            className="px-4 py-2 bg-gray-700 hover:bg-gray-600 disabled:opacity-50 text-white rounded-lg text-sm transition-colors"
+          >
+            Export selected
+          </button>
+          <button
+            type="button"
+            onClick={() => setSelectedSubmissions(new Set())}
+            disabled={isBulkSaving}
+            className="px-3 py-2 text-sm text-gray-400 hover:text-white transition-colors"
+          >
+            Clear selection
+          </button>
+        </div>
+      )}
 
       {/* Table */}
       <div className="overflow-x-auto bg-gray-800 rounded-lg border border-gray-700">
@@ -218,9 +625,10 @@ export default function CfpManagementClient({
               <th className="px-6 py-3 text-left text-sm font-semibold text-gray-300">
                 <input
                   type="checkbox"
-                  checked={selectedSubmissions.size === filteredSubmissions.length}
+                  checked={allFilteredSelected}
                   onChange={(e) => handleSelectAll(e.target.checked)}
                   className="rounded"
+                  aria-label="Select all submissions"
                 />
               </th>
               <th className="px-6 py-3 text-left text-sm font-semibold text-gray-300">
@@ -244,102 +652,139 @@ export default function CfpManagementClient({
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-700">
-            {filteredSubmissions.map((submission) => (
-              <tr
-                key={submission.id}
-                className="hover:bg-gray-700 transition-colors"
-              >
-                <td className="px-6 py-4">
-                  <input
-                    type="checkbox"
-                    checked={selectedSubmissions.has(submission.id)}
-                    onChange={() => handleSelectSubmission(submission.id)}
-                    className="rounded"
-                  />
-                </td>
-                <td className="px-6 py-4">
-                  <div className="text-sm">
-                    <p className="font-medium text-white">
-                      {submission.firstName} {submission.lastName}
-                    </p>
-                    <p className="text-gray-400">{submission.email}</p>
-                  </div>
-                </td>
-                <td className="px-6 py-4">
-                  <p className="text-sm text-white max-w-xs truncate">
-                    {submission.talkTitle}
-                  </p>
-                </td>
-                <td className="px-6 py-4">
-                  <span className="inline-block px-2 py-1 text-xs font-medium bg-gray-700 text-gray-300 rounded">
-                    {submission.talkFormat}
-                  </span>
-                </td>
-                <td className="px-6 py-4">
-                  <div className="relative group">
-                    <button
-                      className={`px-3 py-1 text-xs font-medium rounded transition-colors ${getStatusColor(
-                        submission.status
-                      )}`}
-                    >
-                      {submission.status.replace(/_/g, ' ')}
-                      <ChevronDown className="inline h-3 w-3 ml-1" />
-                    </button>
-                    <div className="hidden group-hover:block absolute top-full left-0 mt-1 bg-gray-700 border border-gray-600 rounded-lg shadow-lg z-10 min-w-40">
-                      {statusOptions
-                        .filter((s) => s !== 'ALL')
-                        .map((status) => (
-                          <button
-                            key={status}
-                            onClick={() =>
-                              handleStatusChange(submission.id, status)
-                            }
-                            className="block w-full text-left px-4 py-2 text-sm text-gray-300 hover:bg-gray-600 first:rounded-t-lg last:rounded-b-lg transition-colors"
+            {filteredSubmissions.map((submission) => {
+              const isExpanded = expandedId === submission.id;
+              const isSaving = savingIds.has(submission.id);
+              const menuOpen = openStatusMenuId === submission.id;
+
+              return (
+                <Fragment key={submission.id}>
+                  <tr className="hover:bg-gray-700 transition-colors">
+                    <td className="px-6 py-4">
+                      <input
+                        type="checkbox"
+                        checked={selectedSubmissions.has(submission.id)}
+                        onChange={() => handleSelectSubmission(submission.id)}
+                        className="rounded"
+                        aria-label={`Select ${submission.firstName} ${submission.lastName}`}
+                      />
+                    </td>
+                    <td className="px-6 py-4">
+                      <div className="text-sm">
+                        <p className="font-medium text-white">
+                          {submission.firstName} {submission.lastName}
+                        </p>
+                        <p className="text-gray-400">{submission.email}</p>
+                      </div>
+                    </td>
+                    <td className="px-6 py-4">
+                      <p className="text-sm text-white max-w-xs truncate">
+                        {submission.talkTitle}
+                      </p>
+                    </td>
+                    <td className="px-6 py-4">
+                      <span className="inline-block px-2 py-1 text-xs font-medium bg-gray-700 text-gray-300 rounded">
+                        {submission.talkFormat}
+                      </span>
+                    </td>
+                    <td className="px-6 py-4">
+                      <div
+                        className="relative"
+                        ref={menuOpen ? statusMenuRef : undefined}
+                      >
+                        <button
+                          type="button"
+                          disabled={isSaving || isBulkSaving}
+                          aria-haspopup="menu"
+                          aria-expanded={menuOpen}
+                          aria-controls={
+                            menuOpen
+                              ? `cfp-status-menu-${submission.id}`
+                              : undefined
+                          }
+                          onClick={() =>
+                            setOpenStatusMenuId(menuOpen ? null : submission.id)
+                          }
+                          className={`px-3 py-1 text-xs font-medium rounded transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${getStatusColor(
+                            submission.status
+                          )}`}
+                        >
+                          {isSaving
+                            ? 'Saving…'
+                            : submission.status.replace(/_/g, ' ')}
+                          <ChevronDown className="inline h-3 w-3 ml-1" aria-hidden />
+                        </button>
+                        {menuOpen && (
+                          <div
+                            id={`cfp-status-menu-${submission.id}`}
+                            role="menu"
+                            className="absolute top-full left-0 mt-1 bg-gray-700 border border-gray-600 rounded-lg shadow-lg z-10 min-w-40"
                           >
-                            {status.replace(/_/g, ' ')}
-                          </button>
-                        ))}
-                    </div>
-                  </div>
-                </td>
-                <td className="px-6 py-4">
-                  {submission.scores.length > 0 ? (
-                    <div className="text-sm">
-                      <p className="font-medium text-white">
-                        {getAverageScore(submission.scores)}
-                      </p>
-                      <p className="text-gray-400 text-xs">
-                        {submission.scores.length} reviewer
-                        {submission.scores.length !== 1 ? 's' : ''}
-                      </p>
-                    </div>
-                  ) : (
-                    <p className="text-sm text-gray-400">No scores yet</p>
+                            {MUTABLE_STATUSES.map((status) => (
+                              <button
+                                key={status}
+                                type="button"
+                                role="menuitem"
+                                disabled={isSaving}
+                                onClick={() =>
+                                  handleStatusChange(submission.id, status)
+                                }
+                                className="block w-full text-left px-4 py-2 text-sm text-gray-300 hover:bg-gray-600 first:rounded-t-lg last:rounded-b-lg transition-colors disabled:opacity-50"
+                              >
+                                {status.replace(/_/g, ' ')}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </td>
+                    <td className="px-6 py-4">
+                      {submission.scores.length > 0 ? (
+                        <div className="text-sm">
+                          <p className="font-medium text-white">
+                            {getAverageScore(submission.scores)}
+                          </p>
+                          <p className="text-gray-400 text-xs">
+                            {submission.scores.length} reviewer
+                            {submission.scores.length !== 1 ? 's' : ''}
+                          </p>
+                        </div>
+                      ) : (
+                        <p className="text-sm text-gray-400">No scores yet</p>
+                      )}
+                    </td>
+                    <td className="px-6 py-4">
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          aria-expanded={isExpanded}
+                          onClick={() =>
+                            setExpandedId(isExpanded ? null : submission.id)
+                          }
+                          className="px-2 py-1 text-xs font-medium bg-gray-700 hover:bg-gray-600 text-gray-300 rounded transition-colors"
+                        >
+                          {isExpanded ? 'Hide' : 'Details'}
+                        </button>
+                        <a
+                          href={`mailto:${submission.email}`}
+                          className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium bg-gray-700 hover:bg-gray-600 text-gray-300 rounded transition-colors"
+                        >
+                          <Mail className="h-3 w-3" />
+                          Email
+                        </a>
+                      </div>
+                    </td>
+                  </tr>
+                  {isExpanded && (
+                    <tr className="bg-gray-900/60">
+                      <td colSpan={7} className="px-6 py-4">
+                        <CfpSubmissionDetail submission={submission} />
+                      </td>
+                    </tr>
                   )}
-                </td>
-                <td className="px-6 py-4">
-                  <div className="flex gap-2">
-                    <button
-                      onClick={() =>
-                        setExpandedId(
-                          expandedId === submission.id ? null : submission.id
-                        )
-                      }
-                      className="px-2 py-1 text-xs font-medium bg-gray-700 hover:bg-gray-600 text-gray-300 rounded transition-colors"
-                    >
-                      Details
-                    </button>
-                    <a
-                      href={`mailto:${submission.email}`}
-                      className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium bg-gray-700 hover:bg-gray-600 text-gray-300 rounded transition-colors"
-                    >
-                      <Mail className="h-3 w-3" />
-                      Email
-                    </a>
-                  </div>
-                </td>
-              </tr>
-            ))}
+                </Fragment>
+              );
+            })}
           </tbody>
         </table>
       </div>

@@ -10,7 +10,16 @@ import { ChevronLeft, Save } from 'lucide-react';
 import { scoreCfpSubmission } from '@/app/(public)/events/[eventSlug]/cfp/actions';
 import Link from 'next/link';
 
-interface CfpSubmissionForReview {
+export interface CfpReviewScore {
+  id: string;
+  relevance: number;
+  clarity: number;
+  speakerCred: number;
+  overall: number;
+  notes?: string;
+}
+
+export interface CfpSubmissionForReview {
   id: string;
   talkTitle: string;
   talkAbstract: string;
@@ -18,14 +27,8 @@ interface CfpSubmissionForReview {
   talkLevel: string;
   trackPreference?: string | null;
   createdAt: string;
-  scores: {
-    id: string;
-    relevance: number;
-    clarity: number;
-    speakerCred: number;
-    overall: number;
-    notes?: string;
-  }[];
+  /** Current reviewer's scores only (0 or 1 after page filter). */
+  scores: CfpReviewScore[];
 }
 
 interface ReviewContentProps {
@@ -33,30 +36,85 @@ interface ReviewContentProps {
   submissions: CfpSubmissionForReview[];
 }
 
+export const DEFAULT_REVIEW_SCORES = {
+  relevance: 3,
+  clarity: 3,
+  speakerCred: 3,
+  overall: 3,
+} as const;
+
+/** Derive form scores/notes from the current reviewer's saved score, if any. */
+export function hydrateReviewForm(
+  submission: CfpSubmissionForReview | undefined
+): {
+  scores: {
+    relevance: number;
+    clarity: number;
+    speakerCred: number;
+    overall: number;
+  };
+  notes: string;
+  hasExisting: boolean;
+} {
+  const existing = submission?.scores[0];
+  if (!existing) {
+    return {
+      scores: { ...DEFAULT_REVIEW_SCORES },
+      notes: '',
+      hasExisting: false,
+    };
+  }
+  return {
+    scores: {
+      relevance: existing.relevance,
+      clarity: existing.clarity,
+      speakerCred: existing.speakerCred,
+      overall: existing.overall,
+    },
+    notes: existing.notes ?? '',
+    hasExisting: true,
+  };
+}
+
 export function ReviewQueueContent({ slug, submissions }: ReviewContentProps) {
+  const [localSubmissions, setLocalSubmissions] = useState(submissions);
   const [currentIndex, setCurrentIndex] = useState(0);
-  const [scores, setScores] = useState({
-    relevance: 3,
-    clarity: 3,
-    speakerCred: 3,
-    overall: 3,
-  });
-  const [notes, setNotes] = useState('');
+  const [scores, setScores] = useState(() => hydrateReviewForm(submissions[0]).scores);
+  const [notes, setNotes] = useState(() => hydrateReviewForm(submissions[0]).notes);
   const [isSaving, setIsSaving] = useState(false);
   const [reviewStatus, setReviewStatus] = useState<{
     type: 'success' | 'error';
     message: string;
   } | null>(null);
 
-  const currentSubmission = submissions[currentIndex];
-  const totalSubmissions = submissions.length;
-  const reviewedCount = submissions.filter((s) => s.scores.length > 0).length;
+  // Keep local copy in sync if the server re-renders with new props.
+  useEffect(() => {
+    setLocalSubmissions(submissions);
+  }, [submissions]);
+
+  // Hydrate scores whenever the reviewer navigates (or list updates).
+  useEffect(() => {
+    const hydrated = hydrateReviewForm(localSubmissions[currentIndex]);
+    setScores(hydrated.scores);
+    setNotes(hydrated.notes);
+  }, [currentIndex, localSubmissions]);
+
+  const currentSubmission = localSubmissions[currentIndex];
+  const totalSubmissions = localSubmissions.length;
+  const reviewedCount = localSubmissions.filter((s) => s.scores.length > 0).length;
+  const alreadyReviewed = (currentSubmission?.scores.length ?? 0) > 0;
 
   const handleScoreChange = (field: string, value: number) => {
     setScores((prev) => ({
       ...prev,
       [field]: value,
     }));
+  };
+
+  const goToIndex = (nextIndex: number) => {
+    if (nextIndex < 0 || nextIndex >= totalSubmissions) return;
+    setCurrentIndex(nextIndex);
+    setReviewStatus(null);
   };
 
   const handleSubmitScore = async () => {
@@ -75,24 +133,34 @@ export function ReviewQueueContent({ slug, submissions }: ReviewContentProps) {
       });
 
       if (result.success) {
+        const saved = result.data;
+        const nextScore: CfpReviewScore = {
+          id: saved?.id ?? currentSubmission.scores[0]?.id ?? `local-${currentSubmission.id}`,
+          relevance: scores.relevance,
+          clarity: scores.clarity,
+          speakerCred: scores.speakerCred,
+          overall: scores.overall,
+          notes: notes || undefined,
+        };
+
+        // Update local "reviewed" state so the counter and re-open hydrate correctly.
+        setLocalSubmissions((prev) =>
+          prev.map((sub, i) =>
+            i === currentIndex ? { ...sub, scores: [nextScore] } : sub
+          )
+        );
+
         setReviewStatus({
           type: 'success',
-          message: 'Score saved successfully!',
+          message: alreadyReviewed
+            ? 'Score updated successfully!'
+            : 'Score saved successfully!',
         });
 
-        // Reset form
-        setScores({
-          relevance: 3,
-          clarity: 3,
-          speakerCred: 3,
-          overall: 3,
-        });
-        setNotes('');
-
-        // Move to next submission
+        // Move to next submission (hydration effect loads its scores).
         if (currentIndex < totalSubmissions - 1) {
           setTimeout(() => {
-            setCurrentIndex(currentIndex + 1);
+            setCurrentIndex((idx) => Math.min(idx + 1, totalSubmissions - 1));
             setReviewStatus(null);
           }, 1500);
         } else {
@@ -119,31 +187,11 @@ export function ReviewQueueContent({ slug, submissions }: ReviewContentProps) {
   };
 
   const handleNextSubmission = () => {
-    if (currentIndex < totalSubmissions - 1) {
-      setCurrentIndex(currentIndex + 1);
-      setScores({
-        relevance: 3,
-        clarity: 3,
-        speakerCred: 3,
-        overall: 3,
-      });
-      setNotes('');
-      setReviewStatus(null);
-    }
+    goToIndex(currentIndex + 1);
   };
 
   const handlePreviousSubmission = () => {
-    if (currentIndex > 0) {
-      setCurrentIndex(currentIndex - 1);
-      setScores({
-        relevance: 3,
-        clarity: 3,
-        speakerCred: 3,
-        overall: 3,
-      });
-      setNotes('');
-      setReviewStatus(null);
-    }
+    goToIndex(currentIndex - 1);
   };
 
   if (totalSubmissions === 0) {
@@ -181,8 +229,9 @@ export function ReviewQueueContent({ slug, submissions }: ReviewContentProps) {
           <h1 className="text-3xl font-bold text-white mt-4">
             Blind Review Queue
           </h1>
-          <p className="text-gray-400 mt-2">
+          <p className="text-gray-400 mt-2" data-testid="review-progress">
             {currentIndex + 1} of {totalSubmissions} | {reviewedCount} reviewed
+            {alreadyReviewed ? ' · editing your score' : ''}
           </p>
         </div>
       </div>
@@ -190,6 +239,7 @@ export function ReviewQueueContent({ slug, submissions }: ReviewContentProps) {
       {/* Review Status Alert */}
       {reviewStatus && (
         <div
+          role="alert"
           className={`rounded-lg p-4 ${
             reviewStatus.type === 'success'
               ? 'bg-green-900/30 border border-green-700 text-green-200'
@@ -253,7 +303,7 @@ export function ReviewQueueContent({ slug, submissions }: ReviewContentProps) {
               <label htmlFor="score-relevance" className="block text-sm font-medium text-gray-300">
                 Relevance to Conference
               </label>
-              <span className="text-sm font-semibold text-blue-400">
+              <span className="text-sm font-semibold text-blue-400" data-testid="score-relevance-value">
                 {scores.relevance}/5
               </span>
             </div>
@@ -280,7 +330,7 @@ export function ReviewQueueContent({ slug, submissions }: ReviewContentProps) {
               <label htmlFor="score-clarity" className="block text-sm font-medium text-gray-300">
                 Clarity of Proposal
               </label>
-              <span className="text-sm font-semibold text-blue-400">
+              <span className="text-sm font-semibold text-blue-400" data-testid="score-clarity-value">
                 {scores.clarity}/5
               </span>
             </div>
@@ -357,10 +407,11 @@ export function ReviewQueueContent({ slug, submissions }: ReviewContentProps) {
 
           {/* Notes */}
           <div>
-            <label className="block text-sm font-medium text-gray-300 mb-2">
+            <label htmlFor="review-notes" className="block text-sm font-medium text-gray-300 mb-2">
               Review Notes (Optional)
             </label>
             <textarea
+              id="review-notes"
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="Add any feedback or notes about this proposal..."
@@ -374,6 +425,7 @@ export function ReviewQueueContent({ slug, submissions }: ReviewContentProps) {
       {/* Navigation and Actions */}
       <div className="flex items-center justify-between gap-4">
         <button
+          type="button"
           onClick={handlePreviousSubmission}
           disabled={currentIndex === 0}
           className="px-4 py-2 bg-gray-700 hover:bg-gray-600 disabled:bg-gray-800 disabled:text-gray-600 text-white rounded-lg transition-colors disabled:cursor-not-allowed"
@@ -383,16 +435,22 @@ export function ReviewQueueContent({ slug, submissions }: ReviewContentProps) {
 
         <div className="flex gap-2">
           <button
+            type="button"
             onClick={handleSubmitScore}
             disabled={isSaving}
             className="inline-flex items-center gap-2 px-6 py-2 bg-green-600 hover:bg-green-700 disabled:bg-green-800 text-white rounded-lg transition-colors disabled:cursor-not-allowed font-medium"
           >
             <Save className="h-4 w-4" />
-            {isSaving ? 'Saving...' : 'Save & Next'}
+            {isSaving
+              ? 'Saving...'
+              : alreadyReviewed
+                ? 'Update & Next'
+                : 'Save & Next'}
           </button>
         </div>
 
         <button
+          type="button"
           onClick={handleNextSubmission}
           disabled={currentIndex === totalSubmissions - 1}
           className="px-4 py-2 bg-gray-700 hover:bg-gray-600 disabled:bg-gray-800 disabled:text-gray-600 text-white rounded-lg transition-colors disabled:cursor-not-allowed"

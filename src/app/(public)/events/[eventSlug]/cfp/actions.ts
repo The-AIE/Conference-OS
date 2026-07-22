@@ -322,6 +322,21 @@ export async function submitCfpProposal(
   }
 }
 
+const CFP_STATUS_VALUES: readonly CfpStatus[] = [
+  'SUBMITTED',
+  'UNDER_REVIEW',
+  'ACCEPTED',
+  'DECLINED',
+  'WAITLISTED',
+  'WITHDRAWN',
+  'CONFIRMED',
+  'NO_SHOW',
+] as const;
+
+function isCfpStatus(status: string): status is CfpStatus {
+  return (CFP_STATUS_VALUES as readonly string[]).includes(status);
+}
+
 export async function updateCfpSubmissionStatus(
   submissionId: string,
   status: string
@@ -332,10 +347,14 @@ export async function updateCfpSubmissionStatus(
       return { success: false, error: 'Unauthorized' };
     }
 
+    if (!isCfpStatus(status)) {
+      return { success: false, error: 'Invalid status' };
+    }
+
     const submission = await prisma.cfpSubmission.update({
       where: { id: submissionId },
       data: {
-        status: status as CfpStatus,
+        status,
         updatedAt: new Date(),
       },
       include: {
@@ -406,6 +425,62 @@ export async function updateCfpSubmissionStatus(
   } catch (error) {
     console.error('Error updating CFP submission status:', error);
     return { success: false, error: 'Failed to update submission status' };
+  }
+}
+
+/**
+ * Bulk status change for selected CFP submissions. Sequential so each
+ * acceptance/decline still runs notification side-effects from
+ * updateCfpSubmissionStatus without racing inventory-style side effects.
+ */
+export async function bulkUpdateCfpSubmissionStatus(
+  submissionIds: string[],
+  status: string
+): Promise<{
+  success: boolean;
+  error?: string;
+  updatedCount?: number;
+  errors?: string[];
+}> {
+  try {
+    const adminId = await requireAdmin().catch(() => null);
+    if (!adminId) {
+      return { success: false, error: 'Unauthorized' };
+    }
+
+    if (!Array.isArray(submissionIds) || submissionIds.length === 0) {
+      return { success: false, error: 'No submissions selected' };
+    }
+
+    if (!isCfpStatus(status)) {
+      return { success: false, error: 'Invalid status' };
+    }
+
+    const uniqueIds = [...new Set(submissionIds.filter(Boolean))];
+    let updatedCount = 0;
+    const errors: string[] = [];
+
+    for (const id of uniqueIds) {
+      const result = await updateCfpSubmissionStatus(id, status);
+      if (result.success) {
+        updatedCount++;
+      } else {
+        errors.push(`${id}: ${result.error || 'Failed'}`);
+      }
+    }
+
+    return {
+      success: errors.length === 0,
+      updatedCount,
+      errors: errors.length ? errors : undefined,
+      error:
+        errors.length > 0
+          ? `${updatedCount} updated, ${errors.length} failed — ${errors[0]}`
+          : undefined,
+    };
+  } catch (error) {
+    console.error('Error bulk updating CFP statuses:', error);
+    return { success: false, error: 'Failed to update submission statuses' };
   }
 }
 

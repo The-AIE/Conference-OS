@@ -1,0 +1,243 @@
+/** @vitest-environment jsdom
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { act, createElement } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  buildCfpSubmissionsCsv,
+  CfpSubmissionDetail,
+  type CfpSubmissionWithScores,
+} from '../../src/app/(admin)/organizer/events/[slug]/cfp/cfp-management-client';
+import {
+  DEFAULT_REVIEW_SCORES,
+  hydrateReviewForm,
+  type CfpSubmissionForReview,
+} from '../../src/app/(admin)/organizer/events/[slug]/cfp/review/review-content';
+
+const CLIENT_PATH =
+  'src/app/(admin)/organizer/events/[slug]/cfp/cfp-management-client.tsx';
+const PAGE_PATH = 'src/app/(admin)/organizer/events/[slug]/cfp/page.tsx';
+const REVIEW_PAGE_PATH =
+  'src/app/(admin)/organizer/events/[slug]/cfp/review/page.tsx';
+const REVIEW_CONTENT_PATH =
+  'src/app/(admin)/organizer/events/[slug]/cfp/review/review-content.tsx';
+const ACTIONS_PATH = 'src/app/(public)/events/[eventSlug]/cfp/actions.ts';
+
+vi.mock('next/link', () => ({
+  default: ({
+    children,
+    href,
+  }: {
+    children: React.ReactNode;
+    href: string;
+  }) => createElement('a', { href }, children),
+}));
+
+vi.mock('sonner', () => ({
+  toast: {
+    success: vi.fn(),
+    error: vi.fn(),
+  },
+}));
+
+vi.mock('@/app/(public)/events/[eventSlug]/cfp/actions', () => ({
+  updateCfpSubmissionStatus: vi.fn(),
+  bulkUpdateCfpSubmissionStatus: vi.fn(),
+  scoreCfpSubmission: vi.fn(),
+}));
+
+function sampleSubmission(
+  overrides: Partial<CfpSubmissionWithScores> = {}
+): CfpSubmissionWithScores {
+  return {
+    id: 'sub_1',
+    firstName: 'Grace',
+    lastName: 'Hopper',
+    email: 'grace@example.com',
+    bio: 'Admiral of the Navy and COBOL pioneer.',
+    organization: 'US Navy',
+    jobTitle: 'Rear Admiral',
+    linkedinUrl: 'https://linkedin.com/in/ghopper',
+    xHandle: 'ghopper',
+    websiteUrl: 'https://example.com',
+    talkTitle: 'Compilers for Humans',
+    talkAbstract:
+      'How high-level languages free operators from machine code toil.',
+    talkFormat: 'SESSION',
+    talkLevel: 'INTERMEDIATE',
+    trackPreference: 'Engineering',
+    speakerNotes: 'Prefer a whiteboard.',
+    travelNeeds: true,
+    travelDetails: 'From DC',
+    avNeeds: 'HDMI',
+    shirtSize: 'M',
+    status: 'SUBMITTED',
+    createdAt: new Date('2026-03-01T12:00:00.000Z'),
+    scores: [{ id: 'sc1', relevance: 4, clarity: 5, speakerCred: 5, overall: 5 }],
+    ...overrides,
+  };
+}
+
+describe('buildCfpSubmissionsCsv', () => {
+  it('includes abstract and speaker fields with a header row', () => {
+    const csv = buildCfpSubmissionsCsv([sampleSubmission()]);
+    expect(csv).toContain('Abstract');
+    expect(csv).toContain('Talk Title');
+    expect(csv).toContain('Compilers for Humans');
+    expect(csv).toContain(
+      'How high-level languages free operators from machine code toil.'
+    );
+    expect(csv).toContain('grace@example.com');
+  });
+
+  it('escapes commas and quotes in abstract text', () => {
+    const csv = buildCfpSubmissionsCsv([
+      sampleSubmission({
+        talkAbstract: 'Hello, "world"',
+      }),
+    ]);
+    expect(csv).toContain('"Hello, ""world"""');
+  });
+});
+
+describe('CfpSubmissionDetail', () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    (
+      globalThis as typeof globalThis & {
+        IS_REACT_ACT_ENVIRONMENT: boolean;
+      }
+    ).IS_REACT_ACT_ENVIRONMENT = true;
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  it('renders abstract, bio, and key proposal fields', async () => {
+    const submission = sampleSubmission();
+
+    await act(async () => {
+      root.render(createElement(CfpSubmissionDetail, { submission }));
+    });
+
+    const detail = container.querySelector('[data-testid="cfp-detail-sub_1"]');
+    expect(detail).not.toBeNull();
+    const text = container.textContent || '';
+
+    expect(text).toContain('Abstract');
+    expect(text).toContain(submission.talkAbstract);
+    expect(text).toContain('Bio');
+    expect(text).toContain(submission.bio);
+    expect(text).toContain(submission.talkTitle);
+    expect(text).toContain('From DC');
+  });
+});
+
+describe('hydrateReviewForm', () => {
+  it('returns defaults when the reviewer has no saved score', () => {
+    const sub: CfpSubmissionForReview = {
+      id: 's1',
+      talkTitle: 'Talk',
+      talkAbstract: 'Abs',
+      talkFormat: 'SESSION',
+      talkLevel: 'BEGINNER',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      scores: [],
+    };
+    const result = hydrateReviewForm(sub);
+    expect(result.hasExisting).toBe(false);
+    expect(result.scores).toEqual({ ...DEFAULT_REVIEW_SCORES });
+    expect(result.notes).toBe('');
+  });
+
+  it('hydrates the current reviewer saved scores and notes', () => {
+    const sub: CfpSubmissionForReview = {
+      id: 's1',
+      talkTitle: 'Talk',
+      talkAbstract: 'Abs',
+      talkFormat: 'SESSION',
+      talkLevel: 'BEGINNER',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      scores: [
+        {
+          id: 'sc1',
+          relevance: 5,
+          clarity: 4,
+          speakerCred: 2,
+          overall: 4,
+          notes: 'Strong abstract',
+        },
+      ],
+    };
+    const result = hydrateReviewForm(sub);
+    expect(result.hasExisting).toBe(true);
+    expect(result.scores).toEqual({
+      relevance: 5,
+      clarity: 4,
+      speakerCred: 2,
+      overall: 4,
+    });
+    expect(result.notes).toBe('Strong abstract');
+  });
+});
+
+describe('CFP control wiring (source contracts)', () => {
+  const root = process.cwd();
+
+  it('management client wires export, bulk actions, click status menu, and details', () => {
+    const source = readFileSync(join(root, CLIENT_PATH), 'utf8');
+    expect(source).toContain('buildCfpSubmissionsCsv');
+    expect(source).toContain('handleExport');
+    expect(source).toContain('bulkUpdateCfpSubmissionStatus');
+    expect(source).toContain('cfp-bulk-actions');
+    expect(source).toContain('openStatusMenuId');
+    expect(source).toContain('aria-expanded');
+    expect(source).toContain('aria-haspopup');
+    expect(source).not.toContain('group-hover:block');
+    expect(source).toContain('CfpSubmissionDetail');
+    expect(source).toContain('toast.error');
+    expect(source).toContain('savingIds');
+  });
+
+  it('CFP page loads abstract and detail fields', () => {
+    const source = readFileSync(join(root, PAGE_PATH), 'utf8');
+    expect(source).toContain('talkAbstract: true');
+    expect(source).toContain('bio: true');
+    expect(source).toContain('speakerNotes: true');
+  });
+
+  it('review page filters scores to the current reviewer', () => {
+    const source = readFileSync(join(root, REVIEW_PAGE_PATH), 'utf8');
+    expect(source).toContain('reviewerClerkId: reviewerId');
+    expect(source).toContain("where: { reviewerClerkId: reviewerId }");
+  });
+
+  it('review content hydrates scores and updates local reviewed state after save', () => {
+    const source = readFileSync(join(root, REVIEW_CONTENT_PATH), 'utf8');
+    expect(source).toContain('hydrateReviewForm');
+    expect(source).toContain('setLocalSubmissions');
+    expect(source).toContain('scores: [nextScore]');
+    // Must not hard-reset to 3 on prev/next without hydration
+    expect(source).not.toMatch(
+      /setScores\(\{\s*relevance:\s*3,\s*clarity:\s*3/
+    );
+  });
+
+  it('actions expose bulk status update', () => {
+    const source = readFileSync(join(root, ACTIONS_PATH), 'utf8');
+    expect(source).toContain('export async function bulkUpdateCfpSubmissionStatus');
+    expect(source).toContain('Invalid status');
+  });
+});

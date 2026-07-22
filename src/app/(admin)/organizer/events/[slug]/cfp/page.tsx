@@ -29,9 +29,33 @@ export default async function CfpManagementPage({
     notFound();
   }
 
+  // Explicit select so the management console always receives abstract +
+  // speaker fields needed by the Details panel and CSV export.
   const submissions = await prisma.cfpSubmission.findMany({
     where: { eventId: event.id },
-    include: {
+    select: {
+      id: true,
+      firstName: true,
+      lastName: true,
+      email: true,
+      bio: true,
+      organization: true,
+      jobTitle: true,
+      linkedinUrl: true,
+      xHandle: true,
+      websiteUrl: true,
+      talkTitle: true,
+      talkAbstract: true,
+      talkFormat: true,
+      talkLevel: true,
+      trackPreference: true,
+      speakerNotes: true,
+      travelNeeds: true,
+      travelDetails: true,
+      avNeeds: true,
+      shirtSize: true,
+      status: true,
+      createdAt: true,
       scores: {
         select: {
           id: true,

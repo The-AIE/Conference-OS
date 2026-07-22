@@ -23,7 +23,7 @@ export default async function ReviewQueuePage({
   // Reviewer-appropriate check: requireRole('reviewer') also permits
   // admins (see requireRole in src/lib/auth.ts), matching the pattern
   // used by src/app/(public)/reviewer/page.tsx.
-  await requireRole('reviewer');
+  const reviewerId = await requireRole('reviewer');
 
   const event = await prisma.event.findUnique({
     where: { slug },
@@ -34,6 +34,9 @@ export default async function ReviewQueuePage({
     notFound();
   }
 
+  // Load only this reviewer's scores so the form can hydrate without
+  // leaking other reviewers' notes (blind review) and without overwriting
+  // prior scores on re-save with default 3s.
   const submissions = await prisma.cfpSubmission.findMany({
     where: { eventId: event.id },
     select: {
@@ -45,6 +48,7 @@ export default async function ReviewQueuePage({
       trackPreference: true,
       createdAt: true,
       scores: {
+        where: { reviewerClerkId: reviewerId },
         select: {
           id: true,
           relevance: true,
@@ -59,11 +63,11 @@ export default async function ReviewQueuePage({
   });
 
   // Serialize dates for client component
-  const serializedSubmissions = submissions.map(s => ({
+  const serializedSubmissions = submissions.map((s) => ({
     ...s,
     createdAt: s.createdAt.toISOString(),
     trackPreference: s.trackPreference ?? undefined,
-    scores: s.scores.map(sc => ({ ...sc, notes: sc.notes ?? undefined })),
+    scores: s.scores.map((sc) => ({ ...sc, notes: sc.notes ?? undefined })),
   }));
 
   return <ReviewQueueContent slug={slug} submissions={serializedSubmissions} />;
