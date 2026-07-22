@@ -49,10 +49,13 @@ export default async function EventsIndexPage() {
       ? { target: '_blank', rel: 'noopener noreferrer' }
       : {};
 
+    const actionLabel = isPreplatformImport ? `View recap of ${event.name}` : `View ${event.name}`;
+
     return (
       <Link
         href={href}
         {...linkProps}
+        aria-label={actionLabel}
         className="group relative flex flex-col rounded-xl border border-white/10 bg-space-800 p-6 shadow-sm transition-all hover:border-nebula-400/60 hover:shadow-lg hover:shadow-nebula-900/40"
       >
         <div className="mb-4 h-40 w-full overflow-hidden rounded-lg bg-space-700">

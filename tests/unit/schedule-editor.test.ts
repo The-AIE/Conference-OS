@@ -9,6 +9,7 @@ import {
   buildScheduleChangeEvents,
   durationForTalkFormat,
   evaluateSchedulePlacement,
+  isSessionWithinEventWindow,
   moveEndTime,
   resizeEndTime,
   scheduleDateKey,
@@ -79,6 +80,41 @@ describe('schedule placement guards', () => {
     expect(result.warnings).toContain(
       'This speaker is already scheduled in an overlapping slot.'
     );
+  });
+});
+
+describe('isSessionWithinEventWindow', () => {
+  const eventStart = '2027-03-23T12:00:00.000Z';
+  const eventEnd = '2027-03-24T22:00:00.000Z';
+
+  it('accepts sessions fully inside the event window', () => {
+    expect(
+      isSessionWithinEventWindow(
+        '2027-03-23T13:00:00.000Z',
+        '2027-03-23T14:00:00.000Z',
+        eventStart,
+        eventEnd
+      )
+    ).toBe(true);
+  });
+
+  it('rejects sessions that start before the event or end after it', () => {
+    expect(
+      isSessionWithinEventWindow(
+        '2027-03-22T13:00:00.000Z',
+        '2027-03-22T14:00:00.000Z',
+        eventStart,
+        eventEnd
+      )
+    ).toBe(false);
+    expect(
+      isSessionWithinEventWindow(
+        '2027-03-24T21:00:00.000Z',
+        '2027-03-24T23:00:00.000Z',
+        eventStart,
+        eventEnd
+      )
+    ).toBe(false);
   });
 });
 

@@ -131,12 +131,28 @@ export default function ScheduleBuilder({
     return counts;
   }, {});
   const lintFindings = useMemo(
-    () => lintSchedule({ eventId: event.id, sessions, rooms, tracks }),
-    [event.id, rooms, sessions, tracks]
+    () =>
+      lintSchedule({
+        eventId: event.id,
+        sessions,
+        rooms,
+        tracks,
+        eventStartDate: event.startDate,
+        eventEndDate: event.endDate,
+      }),
+    [event.endDate, event.id, event.startDate, rooms, sessions, tracks]
   );
   const lintRevision = useMemo(
-    () => scheduleLintRevision({ eventId: event.id, sessions, rooms, tracks }),
-    [event.id, rooms, sessions, tracks]
+    () =>
+      scheduleLintRevision({
+        eventId: event.id,
+        sessions,
+        rooms,
+        tracks,
+        eventStartDate: event.startDate,
+        eventEndDate: event.endDate,
+      }),
+    [event.endDate, event.id, event.startDate, rooms, sessions, tracks]
   );
 
   // Handle session operations

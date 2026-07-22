@@ -20,6 +20,7 @@ import { EventWrapper } from './event-wrapper';
 import { SpaceHeroBg } from '@/components/space-hero-bg';
 import { SocialIcon } from '@/components/social-icon';
 import { isSchedulePublished } from '@/lib/schedule-visibility';
+import { isSessionWithinEventWindow } from '@/lib/schedule-editor';
 import { isDemoRole, parseDemoRole, projectEventForDemoRole, getDemoRoleNav } from '@/lib/demo-mode';
 import { DemoRoleSelector } from '@/components/demo-discovery';
 
@@ -83,6 +84,16 @@ export default async function EventPage({ params, searchParams }: EventPageProps
   const eventStartDate = format(event.startDate, 'MMMM d, yyyy');
   const eventEndDate = format(event.endDate, 'MMMM d, yyyy');
   const scheduleIsPublished = isSchedulePublished(event.scheduleStatus);
+  // Hide sessions that fall outside the event window so public visitors never
+  // see a featured talk dated the day before (or after) the event.
+  const featuredSessions = event.sessions.filter((session) =>
+    isSessionWithinEventWindow(
+      session.startTime,
+      session.endTime,
+      event.startDate,
+      event.endDate
+    )
+  );
   const dateRange =
     eventStartDate === eventEndDate
       ? eventStartDate
@@ -189,14 +200,16 @@ export default async function EventPage({ params, searchParams }: EventPageProps
               </div>
             )}
 
-            {/* CTA Buttons */}
+            {/* CTA Buttons — primary action matches nav "Register" so visitors
+                see one clear conversion path (start checkout). Nav "Tickets"
+                remains the secondary pricing/tiers entry to the same page. */}
             <div className="flex flex-wrap gap-3 mb-8">
               {event.ticketSaleOpen && (
                 <Link
                   href={`/events/${eventSlug}/register`}
                   className="inline-flex items-center justify-center rounded-full bg-nebula-600 px-6 py-3 font-semibold text-white hover:bg-nebula-700 transition-colors"
                 >
-                  Get Tickets
+                  Register
                 </Link>
               )}
               {event.cfpOpen && (
@@ -322,12 +335,12 @@ export default async function EventPage({ params, searchParams }: EventPageProps
       )}
 
       {/* Featured Sessions */}
-      {scheduleIsPublished && event.sessions.length > 0 && (
+      {scheduleIsPublished && featuredSessions.length > 0 && (
         <div className="py-16">
           <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
             <h2 className="text-3xl font-bold text-gray-900 mb-12">Featured Sessions</h2>
             <div className="space-y-4">
-              {event.sessions.map((session) => (
+              {featuredSessions.map((session) => (
                 <div
                   key={session.id}
                   className="rounded-lg border border-gray-200 bg-white p-6 hover:shadow-md transition-shadow"

@@ -7,6 +7,7 @@ import { prisma } from '@/lib/db';
 import { notFound } from 'next/navigation';
 import { ScheduleComingSoon } from '@/components/schedule-coming-soon';
 import { isSchedulePublished } from '@/lib/schedule-visibility';
+import { isSessionWithinEventWindow } from '@/lib/schedule-editor';
 import ScheduleClient from './schedule-client';
 
 interface SchedulePageProps {
@@ -76,6 +77,15 @@ export default async function SchedulePage({ params }: SchedulePageProps) {
     return <ScheduleComingSoon eventName={event.name} eventSlug={eventSlug} />;
   }
 
+  const publicSessions = event.sessions.filter((session) =>
+    isSessionWithinEventWindow(
+      session.startTime,
+      session.endTime,
+      event.startDate,
+      event.endDate
+    )
+  );
+
   return (
     <ScheduleClient
       eventSlug={eventSlug}
@@ -84,7 +94,7 @@ export default async function SchedulePage({ params }: SchedulePageProps) {
         name: track.name,
         color: track.color,
       }))}
-      sessions={event.sessions.map((session) => ({
+      sessions={publicSessions.map((session) => ({
         id: session.id,
         title: session.title,
         description: session.description,

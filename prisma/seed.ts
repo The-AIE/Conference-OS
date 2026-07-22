@@ -164,8 +164,9 @@ async function main() {
       name: 'All Things AI 2027',
       slug: 'all-things-ai-2027',
       description: 'The premier conference for AI practitioners, business leaders, and builders. Two days of keynotes, deep-dive sessions, hands-on workshops, and community.',
-      startDate: new Date('2027-03-22T08:00:00-04:00'),
-      endDate: new Date('2027-03-23T18:00:00-04:00'),
+      // Match production configure script (Mar 23–24 2027, America/New_York).
+      startDate: new Date('2027-03-23T12:00:00.000Z'),
+      endDate: new Date('2027-03-24T22:00:00.000Z'),
       venueId: venue.id,
       status: 'PUBLISHED',
       scheduleStatus: 'PUBLISHED',
@@ -181,7 +182,7 @@ async function main() {
       ticketSaleOpen: true,
       agentEnabled: true,
       agentName: 'Aiden',
-      agentContext: 'All Things AI 2027 is held March 22-23 in Raleigh, NC at the Raleigh Convention Center (500 S Salisbury St, downtown Raleigh). It features keynotes, breakout sessions, hands-on workshops, and an expo hall. Meals (breakfast + lunch) are included. The event is organized by The AIE Network. Contact info@allthingsai.org for help.',
+      agentContext: 'All Things AI 2027 is held March 23-24 in Raleigh, NC at the Raleigh Convention Center (500 S Salisbury St, downtown Raleigh). It features keynotes, breakout sessions, hands-on workshops, and an expo hall. Meals (breakfast + lunch) are included. The event is organized by The AIE Network. Contact info@allthingsai.org for help.',
       eventFormat: 'IN_PERSON',
       codeOfConduct: 'We are dedicated to providing a harassment-free conference experience for everyone. We do not tolerate harassment of conference participants in any form.',
       refundPolicy: 'Full refund up to 30 days before the event. 50% refund 15-30 days before. No refunds within 14 days.',
@@ -246,7 +247,7 @@ async function main() {
       quantity: 200,
       sold: 42,
       saleStartsAt: new Date('2026-04-01'),
-      saleEndsAt: new Date('2027-03-21'),
+      saleEndsAt: new Date('2027-03-22'),
     },
   });
 
@@ -259,7 +260,7 @@ async function main() {
       quantity: 50,
       sold: 12,
       saleStartsAt: new Date('2026-04-01'),
-      saleEndsAt: new Date('2027-03-21'),
+      saleEndsAt: new Date('2027-03-22'),
     },
   });
 
@@ -273,13 +274,13 @@ async function main() {
       sold: 89,
       isVirtual: true,
       saleStartsAt: new Date('2026-04-01'),
-      saleEndsAt: new Date('2027-03-23'),
+      saleEndsAt: new Date('2027-03-24'),
     },
   });
 
-  // ─── SESSIONS (Day 1: Sept 15) ─────────────────────────
-  const day1 = '2027-03-22';
-  const day2 = '2027-03-23';
+  // ─── SESSIONS (Day 1 Mar 23 / Day 2 Mar 24, EDT) ───────
+  const day1 = '2027-03-23';
+  const day2 = '2027-03-24';
 
   const sessions = await Promise.all([
     // Day 1 Keynote
@@ -293,8 +294,8 @@ async function main() {
         speakerCompany: 'Anthropic',
         speakerBio: 'VP of Research at Anthropic. Previously led Google DeepMind\'s agent systems team. Author of "Agentic AI" (O\'Reilly, 2025).',
         sessionType: 'KEYNOTE', isPublished: true,
-        startTime: new Date(`${day1}T09:00:00-05:00`),
-        endTime: new Date(`${day1}T10:00:00-05:00`),
+        startTime: new Date(`${day1}T09:00:00-04:00`),
+        endTime: new Date(`${day1}T10:00:00-04:00`),
       },
     }),
     // Day 1 Engineering talks
@@ -308,8 +309,8 @@ async function main() {
         speakerCompany: 'Pinecone',
         speakerBio: 'Principal Engineer at Pinecone. Built RAG systems processing 10B+ queries/month.',
         sessionType: 'TALK', isPublished: true,
-        startTime: new Date(`${day1}T10:30:00-05:00`),
-        endTime: new Date(`${day1}T11:15:00-05:00`),
+        startTime: new Date(`${day1}T10:30:00-04:00`),
+        endTime: new Date(`${day1}T11:15:00-04:00`),
       },
     }),
     prisma.session.create({
@@ -322,8 +323,8 @@ async function main() {
         speakerCompany: 'Databricks',
         speakerBio: 'Head of ML at Databricks. Led development of Mosaic ML fine-tuning platform.',
         sessionType: 'TALK', isPublished: true,
-        startTime: new Date(`${day1}T11:30:00-05:00`),
-        endTime: new Date(`${day1}T12:15:00-05:00`),
+        startTime: new Date(`${day1}T11:30:00-04:00`),
+        endTime: new Date(`${day1}T12:15:00-04:00`),
       },
     }),
     // Day 1 Business talks
@@ -337,8 +338,8 @@ async function main() {
         speakerCompany: 'McKinsey Digital',
         speakerBio: 'Managing Director at McKinsey Digital. Advises Fortune 500 CEOs on AI transformation.',
         sessionType: 'TALK', isPublished: true,
-        startTime: new Date(`${day1}T10:30:00-05:00`),
-        endTime: new Date(`${day1}T11:15:00-05:00`),
+        startTime: new Date(`${day1}T10:30:00-04:00`),
+        endTime: new Date(`${day1}T11:15:00-04:00`),
       },
     }),
     prisma.session.create({
@@ -351,8 +352,8 @@ async function main() {
         speakerCompany: 'Scale AI',
         speakerBio: 'CFO at Scale AI. Previously led analytics at Salesforce.',
         sessionType: 'TALK', isPublished: true,
-        startTime: new Date(`${day1}T11:30:00-05:00`),
-        endTime: new Date(`${day1}T12:15:00-05:00`),
+        startTime: new Date(`${day1}T11:30:00-04:00`),
+        endTime: new Date(`${day1}T12:15:00-04:00`),
       },
     }),
     // Day 1 Lunch
@@ -362,8 +363,8 @@ async function main() {
         title: 'Lunch & Expo Hall',
         description: 'Catered lunch in the Expo Hall. Visit sponsor booths and demos.',
         sessionType: 'LUNCH', isPublished: true,
-        startTime: new Date(`${day1}T12:15:00-05:00`),
-        endTime: new Date(`${day1}T13:30:00-05:00`),
+        startTime: new Date(`${day1}T12:15:00-04:00`),
+        endTime: new Date(`${day1}T13:30:00-04:00`),
       },
     }),
     // Day 1 Workshop
@@ -377,8 +378,8 @@ async function main() {
         speakerCompany: 'Anthropic',
         speakerBio: 'Developer Advocate at Anthropic. Previously a senior engineer at Stripe.',
         sessionType: 'WORKSHOP', isPublished: true, capacityOverride: 40,
-        startTime: new Date(`${day1}T14:00:00-05:00`),
-        endTime: new Date(`${day1}T16:00:00-05:00`),
+        startTime: new Date(`${day1}T14:00:00-04:00`),
+        endTime: new Date(`${day1}T16:00:00-04:00`),
       },
     }),
     // Day 2 Keynote
@@ -392,8 +393,8 @@ async function main() {
         speakerCompany: 'Microsoft',
         speakerBio: 'Chief AI Officer at Microsoft. Leads responsible AI practices across Azure, Copilot, and 365.',
         sessionType: 'KEYNOTE', isPublished: true,
-        startTime: new Date(`${day2}T09:00:00-05:00`),
-        endTime: new Date(`${day2}T10:00:00-05:00`),
+        startTime: new Date(`${day2}T09:00:00-04:00`),
+        endTime: new Date(`${day2}T10:00:00-04:00`),
       },
     }),
     // Day 2 talks
@@ -407,8 +408,8 @@ async function main() {
         speakerCompany: 'Weaviate',
         speakerBio: 'Co-founder & CTO of Weaviate. Built vector infrastructure serving 50K+ deployments.',
         sessionType: 'TALK', isPublished: true,
-        startTime: new Date(`${day2}T10:30:00-05:00`),
-        endTime: new Date(`${day2}T11:15:00-05:00`),
+        startTime: new Date(`${day2}T10:30:00-04:00`),
+        endTime: new Date(`${day2}T11:15:00-04:00`),
       },
     }),
     prisma.session.create({
@@ -421,8 +422,8 @@ async function main() {
         speakerCompany: 'Zendesk',
         speakerBio: 'VP of CX at Zendesk. Led their AI-first customer service transformation.',
         sessionType: 'TALK', isPublished: true,
-        startTime: new Date(`${day2}T10:30:00-05:00`),
-        endTime: new Date(`${day2}T11:15:00-05:00`),
+        startTime: new Date(`${day2}T10:30:00-04:00`),
+        endTime: new Date(`${day2}T11:15:00-04:00`),
       },
     }),
     // Day 2 panel
@@ -434,8 +435,8 @@ async function main() {
         speakerName: 'Panel: Sarah Guo, Elad Gil, Emad Mostaque',
         speakerBio: 'Sarah Guo (Conviction), Elad Gil (angel investor), Emad Mostaque (entrepreneur). Moderated by Mark Hinkle.',
         sessionType: 'PANEL', isPublished: true,
-        startTime: new Date(`${day2}T14:00:00-05:00`),
-        endTime: new Date(`${day2}T15:00:00-05:00`),
+        startTime: new Date(`${day2}T14:00:00-04:00`),
+        endTime: new Date(`${day2}T15:00:00-04:00`),
       },
     }),
     // Day 2 lightning talks
@@ -445,8 +446,8 @@ async function main() {
         title: 'Lightning Talks',
         description: '10 speakers, 5 minutes each. The most exciting ideas in AI, rapid-fire.',
         sessionType: 'LIGHTNING', isPublished: true,
-        startTime: new Date(`${day2}T15:30:00-05:00`),
-        endTime: new Date(`${day2}T16:30:00-05:00`),
+        startTime: new Date(`${day2}T15:30:00-04:00`),
+        endTime: new Date(`${day2}T16:30:00-04:00`),
       },
     }),
   ]);
@@ -518,7 +519,7 @@ async function main() {
     data: [
       { eventId: event.id, code: 'EARLYBIRD20', discountPercent: 20, maxUses: 50, uses: 35, expiresAt: new Date('2026-06-30') },
       { eventId: event.id, code: 'SPEAKER100', discountPercent: 100, maxUses: 20, uses: 8, isScholarship: true },
-      { eventId: event.id, code: 'SPONSOR50', discountPercent: 50, maxUses: 100, uses: 0, expiresAt: new Date('2027-03-23') },
+      { eventId: event.id, code: 'SPONSOR50', discountPercent: 50, maxUses: 100, uses: 0, expiresAt: new Date('2027-03-24') },
     ],
   });
 
@@ -590,16 +591,16 @@ async function main() {
 
   // ─── REGISTRATIONS ─────────────────────────────────────
   const attendees = [
-    { first: 'John', last: 'Smith', email: 'john.smith@bigcorp.com', org: 'BigCorp', job: 'VP Engineering', ticket: general, status: 'CHECKED_IN' as const, checkIn: new Date(`${day1}T08:30:00-05:00`) },
-    { first: 'Rachel', last: 'Green', email: 'rachel.g@techco.com', org: 'TechCo', job: 'CTO', ticket: vip, status: 'CHECKED_IN' as const, checkIn: new Date(`${day1}T08:15:00-05:00`) },
+    { first: 'John', last: 'Smith', email: 'john.smith@bigcorp.com', org: 'BigCorp', job: 'VP Engineering', ticket: general, status: 'CHECKED_IN' as const, checkIn: new Date(`${day1}T08:30:00-04:00`) },
+    { first: 'Rachel', last: 'Green', email: 'rachel.g@techco.com', org: 'TechCo', job: 'CTO', ticket: vip, status: 'CHECKED_IN' as const, checkIn: new Date(`${day1}T08:15:00-04:00`) },
     { first: 'David', last: 'Kim', email: 'david.kim@startup.io', org: 'LaunchPad AI', job: 'Founder', ticket: general, status: 'CONFIRMED' as const, checkIn: null },
-    { first: 'Lisa', last: 'Anderson', email: 'lisa.a@enterprise.com', org: 'Enterprise Inc', job: 'Director of AI', ticket: vip, status: 'CHECKED_IN' as const, checkIn: new Date(`${day1}T08:45:00-05:00`) },
+    { first: 'Lisa', last: 'Anderson', email: 'lisa.a@enterprise.com', org: 'Enterprise Inc', job: 'Director of AI', ticket: vip, status: 'CHECKED_IN' as const, checkIn: new Date(`${day1}T08:45:00-04:00`) },
     { first: 'Marcus', last: 'Brown', email: 'marcus.b@research.org', org: 'AI Research Lab', job: 'Research Scientist', ticket: earlyBird, status: 'CONFIRMED' as const, checkIn: null },
     { first: 'Sofia', last: 'Rodriguez', email: 'sofia.r@edu.com', org: 'State University', job: 'PhD Candidate', ticket: earlyBird, status: 'CONFIRMED' as const, checkIn: null },
     { first: 'James', last: 'Wilson', email: 'james.w@fortune500.com', org: 'MegaCorp', job: 'Chief Data Officer', ticket: vip, status: 'CONFIRMED' as const, checkIn: null },
-    { first: 'Emma', last: 'Thompson', email: 'emma.t@devshop.io', org: 'DevShop', job: 'Senior ML Engineer', ticket: general, status: 'CHECKED_IN' as const, checkIn: new Date(`${day1}T09:00:00-05:00`) },
+    { first: 'Emma', last: 'Thompson', email: 'emma.t@devshop.io', org: 'DevShop', job: 'Senior ML Engineer', ticket: general, status: 'CHECKED_IN' as const, checkIn: new Date(`${day1}T09:00:00-04:00`) },
     { first: 'Christopher', last: 'Lee', email: 'chris.l@company.org', org: 'Company Org', job: 'Product Manager', ticket: general, status: 'CANCELLED' as const, checkIn: null },
-    { first: 'Natalie', last: 'Jackson', email: 'natalie.j@bigtech.com', org: 'BigTech', job: 'AI Platform Lead', ticket: vip, status: 'CHECKED_IN' as const, checkIn: new Date(`${day1}T08:20:00-05:00`) },
+    { first: 'Natalie', last: 'Jackson', email: 'natalie.j@bigtech.com', org: 'BigTech', job: 'AI Platform Lead', ticket: vip, status: 'CHECKED_IN' as const, checkIn: new Date(`${day1}T08:20:00-04:00`) },
   ];
 
   for (const a of attendees) {

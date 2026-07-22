@@ -5,7 +5,7 @@
  */
 
 import type { SessionType } from '@prisma/client';
-import { hasTimeOverlap } from '@/lib/schedule-editor';
+import { hasTimeOverlap, isSessionWithinEventWindow } from '@/lib/schedule-editor';
 
 type ScheduleTime = string | Date | null | undefined;
 
@@ -40,12 +40,16 @@ export interface ScheduleLintInput {
   sessions: readonly ScheduleLintSession[];
   rooms: readonly ScheduleLintRoom[];
   tracks: readonly ScheduleLintTrack[];
+  /** ISO or Date — when set, sessions outside this window are warned. */
+  eventStartDate?: string | Date | null;
+  eventEndDate?: string | Date | null;
 }
 
 export type ScheduleLintSeverity = 'error' | 'warning';
 
 export type ScheduleLintCode =
   | 'invalid-time'
+  | 'outside-event-window'
   | 'room-overlap'
   | 'speaker-overlap'
   | 'missing-room'
@@ -203,6 +207,27 @@ export function lintSchedule(input: ScheduleLintInput): ScheduleLintFinding[] {
         message: `${title} needs a valid start and end time, with the end after the start.`,
         ...details,
       });
+    } else if (
+      input.eventStartDate != null &&
+      input.eventEndDate != null &&
+      session.startTime != null &&
+      session.endTime != null &&
+      session.startTime !== '' &&
+      session.endTime !== '' &&
+      !isSessionWithinEventWindow(
+        session.startTime,
+        session.endTime,
+        input.eventStartDate,
+        input.eventEndDate
+      )
+    ) {
+      findings.push({
+        id: `outside-event-window:${session.id}`,
+        code: 'outside-event-window',
+        severity: 'warning',
+        message: `${title} is scheduled outside the event date range.`,
+        ...details,
+      });
     }
 
     if (SPEAKER_REQUIRED_TYPES.has(session.sessionType) && normalizedSpeakers(session).length === 0) {
@@ -314,5 +339,14 @@ export function scheduleLintRevision(input: ScheduleLintInput): string {
     .map((track) => ({ id: track.id, name: track.name }))
     .sort((left, right) => left.id.localeCompare(right.id));
 
-  return JSON.stringify({ eventId: input.eventId, sessions, rooms, tracks });
+  return JSON.stringify({
+    eventId: input.eventId,
+    eventStartDate: input.eventStartDate
+      ? timeRevision(input.eventStartDate)
+      : null,
+    eventEndDate: input.eventEndDate ? timeRevision(input.eventEndDate) : null,
+    sessions,
+    rooms,
+    tracks,
+  });
 }

@@ -18,6 +18,9 @@ interface PublicLayoutProps {
   children: ReactNode;
 }
 
+// Primary conversion CTA is "Register" (styled button). "Tickets" remains a
+// secondary nav item that lands on the same register page so visitors can
+// review pricing/tiers without competing with the primary action label.
 const navItems = (eventSlug: string) => [
   { href: `/events/${eventSlug}`, label: 'Home' },
   { href: `/events/${eventSlug}/schedule`, label: 'Schedule' },
@@ -97,9 +100,14 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
               <nav aria-label="Event navigation" className="hidden md:flex items-center gap-1">
                 {items.map((item) => (
                   <Link
-                    key={item.href}
+                    key={`${item.href}:${item.label}`}
                     href={item.href}
                     className="rounded-md px-3 py-2 text-sm font-medium text-gray-300 transition-colors hover:bg-white/10 hover:text-white"
+                    title={
+                      item.label === 'Tickets'
+                        ? 'View ticket pricing and tiers'
+                        : undefined
+                    }
                   >
                     {item.label}
                   </Link>
@@ -107,6 +115,7 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
                 <Link
                   href={`/events/${eventSlug}/register`}
                   className="ml-2 rounded-full bg-[#0055FF] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#0044CC]"
+                  aria-label="Register for this event"
                 >
                   Register
                 </Link>
@@ -144,7 +153,7 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
             >
               {items.map((item) => (
                 <Link
-                  key={item.href}
+                  key={`${item.href}:${item.label}`}
                   href={item.href}
                   className="flex min-h-11 items-center rounded-md px-3 py-2 text-sm font-medium text-gray-300 transition-colors hover:bg-white/10 hover:text-white"
                   onClick={() => setSidebarOpen(false)}
@@ -152,6 +161,14 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
                   {item.label}
                 </Link>
               ))}
+              <Link
+                href={`/events/${eventSlug}/register`}
+                className="mt-2 flex min-h-11 items-center justify-center rounded-full bg-[#0055FF] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#0044CC]"
+                aria-label="Register for this event"
+                onClick={() => setSidebarOpen(false)}
+              >
+                Register
+              </Link>
             </nav>
           )}
         </div>

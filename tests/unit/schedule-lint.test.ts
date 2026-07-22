@@ -129,6 +129,34 @@ describe('full-schedule lint', () => {
     ]);
   });
 
+  it('warns when a session falls outside the event date window', () => {
+    const inside = session({
+      id: 'inside',
+      title: 'Inside window',
+      startTime: '2027-03-23T14:00:00.000Z',
+      endTime: '2027-03-23T15:00:00.000Z',
+    });
+    const outside = session({
+      id: 'outside',
+      title: 'Day before',
+      startTime: '2027-03-22T14:00:00.000Z',
+      endTime: '2027-03-22T15:00:00.000Z',
+    });
+
+    const findings = lintSchedule({
+      ...input([inside, outside]),
+      eventStartDate: '2027-03-23T12:00:00.000Z',
+      eventEndDate: '2027-03-24T22:00:00.000Z',
+    });
+
+    expect(findings.filter((finding) => finding.code === 'outside-event-window')).toEqual([
+      expect.objectContaining({
+        sessionIds: ['outside'],
+        severity: 'warning',
+      }),
+    ]);
+  });
+
   it('normalizes Unicode and collapses Unicode whitespace across speaker sources', () => {
     const left = session({
       id: 'unicode-left',

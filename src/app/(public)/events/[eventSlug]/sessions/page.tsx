@@ -9,6 +9,7 @@ import { prisma } from '@/lib/db';
 import { notFound } from 'next/navigation';
 import { ScheduleComingSoon } from '@/components/schedule-coming-soon';
 import { isSchedulePublished } from '@/lib/schedule-visibility';
+import { isSessionWithinEventWindow } from '@/lib/schedule-editor';
 import SessionsGalleryClient from './sessions-client';
 
 interface SessionsPageProps {
@@ -47,13 +48,17 @@ export default async function SessionsPage({ params }: SessionsPageProps) {
     return <ScheduleComingSoon eventName={event.name} eventSlug={eventSlug} />;
   }
 
+  const publicSessions = event.sessions.filter((s) =>
+    isSessionWithinEventWindow(s.startTime, s.endTime, event.startDate, event.endDate)
+  );
+
   return (
     <SessionsGalleryClient
       eventSlug={eventSlug}
       eventName={event.name}
       timezone={event.timezone}
       tracks={event.tracks.map((t) => ({ id: t.id, name: t.name, color: t.color }))}
-      sessions={event.sessions.map((s) => ({
+      sessions={publicSessions.map((s) => ({
         id: s.id,
         title: s.title,
         description: s.description,

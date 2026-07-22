@@ -56,6 +56,34 @@ export function hasTimeOverlap(
   );
 }
 
+/**
+ * True when a session's full span falls inside the event window.
+ * Used by public surfaces (hide misleading out-of-range times) and the
+ * organizer schedule lint (warn before publish).
+ */
+export function isSessionWithinEventWindow(
+  sessionStart: string | Date,
+  sessionEnd: string | Date,
+  eventStart: string | Date,
+  eventEnd: string | Date
+): boolean {
+  const start = asTime(sessionStart);
+  const end = asTime(sessionEnd);
+  const windowStart = asTime(eventStart);
+  const windowEnd = asTime(eventEnd);
+  if (
+    !Number.isFinite(start) ||
+    !Number.isFinite(end) ||
+    !Number.isFinite(windowStart) ||
+    !Number.isFinite(windowEnd) ||
+    end <= start ||
+    windowEnd < windowStart
+  ) {
+    return false;
+  }
+  return start >= windowStart && end <= windowEnd;
+}
+
 export function normalizeSpeakerName(value: string | null | undefined): string {
   return value?.trim().toLocaleLowerCase('en-US') ?? '';
 }

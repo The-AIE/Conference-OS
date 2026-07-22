@@ -215,14 +215,26 @@ export default async function Home({
           <div className="inline-flex flex-wrap items-center justify-center gap-3 px-5 py-2.5 mb-8 border border-white/10 rounded-full bg-white/5 backdrop-blur-sm">
             <span className="text-white/50 text-[11px] tracking-wide uppercase">Produced by</span>
             <span className="h-5 w-px bg-white/15" />
-            <a href="https://allthingsopen.org" target="_blank" rel="noopener noreferrer" className="opacity-60 transition-opacity duration-200 hover:opacity-100">
+            <a
+              href="https://allthingsopen.org"
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="All Things Open"
+              className="opacity-60 transition-opacity duration-200 hover:opacity-100"
+            >
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src="/sponsors/allthingsopen.svg" alt="All Things Open" className="h-5 sm:h-6" />
+              <img src="/sponsors/allthingsopen.svg" alt="" className="h-5 sm:h-6" />
             </a>
             <span className="text-white/55 text-xs">&amp;</span>
-            <a href="https://theaie.net" target="_blank" rel="noopener noreferrer" className="opacity-60 transition-opacity duration-200 hover:opacity-100">
+            <a
+              href="https://theaie.net"
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="The AIE Network"
+              className="opacity-60 transition-opacity duration-200 hover:opacity-100"
+            >
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src="/sponsors/aie-network-white.svg" alt="The AIE Network" className="h-4 sm:h-5" />
+              <img src="/sponsors/aie-network-white.svg" alt="" className="h-4 sm:h-5" />
             </a>
           </div>
 
@@ -412,6 +424,7 @@ export default async function Home({
                   <Link
                     key={event.id}
                     href={`/events/${event.slug}`}
+                    aria-label={`View ${event.name}`}
                     className="group relative flex flex-col rounded-xl border border-white/10 bg-space-800 p-6 shadow-sm transition-all hover:border-nebula-400/60 hover:shadow-lg hover:shadow-nebula-900/40"
                   >
                     <div className="mb-4 h-40 w-full overflow-hidden rounded-lg bg-space-700">
@@ -564,14 +577,26 @@ export default async function Home({
             <div className="text-center">
               <p className="mb-5 text-xs uppercase tracking-[0.2em] text-white/55">Produced by</p>
               <div className="flex flex-wrap items-center justify-center gap-6 sm:gap-10">
-                <a href="https://allthingsopen.org" target="_blank" rel="noopener noreferrer" className="opacity-60 transition-opacity duration-200 hover:opacity-100">
+                <a
+                  href="https://allthingsopen.org"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="All Things Open"
+                  className="opacity-60 transition-opacity duration-200 hover:opacity-100"
+                >
                   {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src="/sponsors/allthingsopen.svg" alt="All Things Open" className="h-10 sm:h-12" />
+                  <img src="/sponsors/allthingsopen.svg" alt="" className="h-10 sm:h-12" />
                 </a>
                 <span className="text-2xl font-light text-white/55">&amp;</span>
-                <a href="https://theaie.net" target="_blank" rel="noopener noreferrer" className="opacity-60 transition-opacity duration-200 hover:opacity-100">
+                <a
+                  href="https://theaie.net"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="The AIE Network"
+                  className="opacity-60 transition-opacity duration-200 hover:opacity-100"
+                >
                   {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src="/sponsors/aie-network-white.svg" alt="The AIE Network" className="h-7 sm:h-9" />
+                  <img src="/sponsors/aie-network-white.svg" alt="" className="h-7 sm:h-9" />
                 </a>
               </div>
             </div>
