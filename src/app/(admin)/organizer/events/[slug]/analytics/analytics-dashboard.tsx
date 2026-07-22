@@ -29,6 +29,10 @@ interface AnalyticsDashboardProps {
   };
   /** Server-fetched Budget/P&L snapshot (#272). */
   pnl: AnalyticsPnlSummary;
+  /** Server-fetched KPIs so demo visitors never call requireAdmin actions. */
+  initialAnalytics?: AnalyticsData;
+  /** Demo read-only: skip client auto-refresh that hits requireAdmin actions. */
+  readOnly?: boolean;
 }
 
 function formatMargin(value: number | null): string {
@@ -187,13 +191,24 @@ function BudgetPnlCard({
 export default function AnalyticsDashboard({
   event,
   pnl,
+  initialAnalytics,
+  readOnly = false,
 }: AnalyticsDashboardProps) {
-  const [analytics, setAnalytics] = useState<AnalyticsData | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
+  const [analytics, setAnalytics] = useState<AnalyticsData | null>(
+    initialAnalytics ?? null
+  );
+  const [isLoading, setIsLoading] = useState(!initialAnalytics);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
+    // Demo read-only uses server-fetched initialAnalytics only — client
+    // refresh goes through requireAdmin-gated server actions and must not run.
+    if (readOnly) {
+      setIsLoading(false);
+      return;
+    }
+
     let cancelled = false;
     const loadAnalytics = async () => {
       try {
@@ -218,7 +233,7 @@ export default function AnalyticsDashboard({
       cancelled = true;
       clearInterval(interval);
     };
-  }, [event.id, reloadKey]);
+  }, [event.id, reloadKey, readOnly]);
 
   if (isLoading) {
     return (

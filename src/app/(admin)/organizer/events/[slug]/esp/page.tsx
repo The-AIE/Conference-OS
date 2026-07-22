@@ -5,7 +5,7 @@
  */
 import { prisma } from "@/lib/db";
 import { notFound } from "next/navigation";
-import { requireAdmin } from "@/lib/auth";
+import { requireAdminOrDemoEvent } from "@/lib/auth";
 import {
   getBeehiivApiKeyStatus,
   getBeehiivEnvConnectionStatus,
@@ -34,7 +34,7 @@ export async function generateMetadata(props: EspPageProps) {
 
 export default async function EspPage(props: EspPageProps) {
   const params = await props.params;
-  await requireAdmin();
+  await requireAdminOrDemoEvent(params.slug);
 
   // Fetch event with ESP configuration and sync stats
   const event = await prisma.event.findUnique({
@@ -109,8 +109,7 @@ export default async function EspPage(props: EspPageProps) {
         recentSyncs={recentSyncs}
         apiKeyConfigured={apiKeyStatus.configured}
         apiKeyLabel={apiKeyStatus.label}
-        initialConnectionStatus={initialConnectionStatus}
-      />
+        initialConnectionStatus={initialConnectionStatus}/>
     </div>
   );
 }

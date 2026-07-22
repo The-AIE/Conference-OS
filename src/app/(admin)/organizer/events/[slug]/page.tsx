@@ -4,6 +4,7 @@
  * via any medium, is strictly prohibited.
  */
 import { redirect } from "next/navigation";
+import { requireAdminOrDemoEvent } from "@/lib/auth";
 
 interface Props {
   params: Promise<{ slug: string }>;
@@ -11,5 +12,6 @@ interface Props {
 
 export default async function AdminEventIndexPage({ params }: Props) {
   const { slug } = await params;
+  await requireAdminOrDemoEvent(slug);
   redirect(`/organizer/events/${slug}/analytics`);
 }

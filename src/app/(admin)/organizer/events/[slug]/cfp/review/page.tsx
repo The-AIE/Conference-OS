@@ -7,7 +7,7 @@ export const dynamic = 'force-dynamic';
 
 import { prisma } from '@/lib/db';
 import { notFound } from 'next/navigation';
-import { requireRole } from '@/lib/auth';
+import { getCurrentUser, requireAdminOrDemoEvent } from '@/lib/auth';
 import { ReviewQueueContent } from './review-content';
 
 interface ReviewQueuePageProps {
@@ -20,10 +20,11 @@ export default async function ReviewQueuePage({
   params,
 }: ReviewQueuePageProps) {
   const { slug } = await params;
-  // Reviewer-appropriate check: requireRole('reviewer') also permits
-  // admins (see requireRole in src/lib/auth.ts), matching the pattern
-  // used by src/app/(public)/reviewer/page.tsx.
-  const reviewerId = await requireRole('reviewer');
+  // Admins (full) or demoMode visitors (read-only). External reviewers use
+  // the public /reviewer portal; this organizer queue is admin/demo scoped.
+  const access = await requireAdminOrDemoEvent(slug);
+  const adminUser = access.mode === 'admin' ? await getCurrentUser() : null;
+  const reviewerId = adminUser?.id ?? 'demo-readonly';
 
   const event = await prisma.event.findUnique({
     where: { slug },

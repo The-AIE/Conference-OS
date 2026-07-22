@@ -29,13 +29,22 @@ describe("public route allowlist (#298)", () => {
     // Guest checkout must not be bounced to sign-in mid-purchase.
     `/api/checkout`,
     `/api/checkout/group`,
+    // Demo Mode: event-scoped organizer pages are middleware-public;
+    // requireAdminOrDemoEvent enforces admin or demoMode===true per page.
+    `/organizer/events/${slug}`,
+    `/organizer/events/${slug}/analytics`,
+    `/organizer/events/${slug}/settings`,
+    `/organizer/events/${slug}/reports`,
   ])("treats %s as public", (path) => {
     expect(isPublicRouteFallback(path)).toBe(true);
   });
 
   it.each([
-    `/organizer/events/${slug}/settings`,
-    `/organizer/events/${slug}/reports`,
+    // Sitewide organizer surfaces stay auth-gated (not event-scoped).
+    `/organizer/events`,
+    `/organizer/venues`,
+    `/organizer/docs`,
+    `/organizer/admin`,
     `/api/admin/reviews/rev_1`,
     `/dashboard`,
   ])("keeps %s protected", (path) => {

@@ -5,7 +5,7 @@
  */
 export const dynamic = 'force-dynamic';
 
-import { requireAdmin } from '@/lib/auth';
+import { requireAdminOrDemoEvent } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { getExpenseBoard, getEventPnl } from '@/lib/services/expenses';
 import { notFound } from 'next/navigation';
@@ -16,9 +16,8 @@ interface ExpensesPageProps {
 }
 
 export default async function ExpensesPage({ params }: ExpensesPageProps) {
-  await requireAdmin();
-
   const { slug } = await params;
+  await requireAdminOrDemoEvent(slug);
 
   const event = await prisma.event.findUnique({
     where: { slug },

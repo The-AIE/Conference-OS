@@ -233,6 +233,26 @@ export function projectEventForDemoRole(
   };
 }
 
+
+/**
+ * Organizer backend links shown in the Demo bar when Demo Mode is active.
+ * These routes are page-gated by requireAdminOrDemoEvent (read-only for
+ * non-admins when Event.demoMode === true). Mutations stay admin-only.
+ */
+export function getDemoOrganizerNav(eventSlug: string): { label: string; href: string }[] {
+  const base = `/organizer/events/${eventSlug}`;
+  return [
+    { label: 'Analytics', href: `${base}/analytics` },
+    { label: 'Budget', href: `${base}/expenses` },
+    { label: 'Revenue', href: `${base}/revenue` },
+    { label: 'Schedule', href: `${base}/schedule` },
+    { label: 'Sponsors', href: `${base}/sponsorship` },
+    { label: 'CFP', href: `${base}/cfp` },
+    { label: 'Scholarships', href: `${base}/scholarships` },
+    { label: 'Settings', href: `${base}/settings` },
+  ];
+}
+
 // ─── Mutation rejection ──────────────────────────────────
 
 /**

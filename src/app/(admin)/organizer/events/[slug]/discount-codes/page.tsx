@@ -6,7 +6,7 @@
 export const dynamic = 'force-dynamic';
 
 import { notFound } from 'next/navigation';
-import { requireAdmin } from '@/lib/auth';
+import { requireAdminOrDemoEvent } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { getDiscountCodePage } from '@/lib/ticketing-data-server';
 import {
@@ -23,8 +23,8 @@ export default async function DiscountCodesPage({
   params: Promise<{ slug: string }>;
   searchParams: Promise<SearchParamsRecord>;
 }) {
-  await requireAdmin();
   const [{ slug }, rawQuery] = await Promise.all([params, searchParams]);
+  await requireAdminOrDemoEvent(slug);
   const query = parseDiscountCodeQuery(rawQuery);
   const event = await prisma.event.findUnique({
     where: { slug },
@@ -46,8 +46,7 @@ export default async function DiscountCodesPage({
           event={event}
           slug={slug}
           page={codePage}
-          query={query}
-        />
+          query={query}/>
       </div>
     </div>
   );

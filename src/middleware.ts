@@ -83,6 +83,15 @@ export const PUBLIC_ROUTE_PATTERNS = [
   // Version-matched help index and one registry-bound guide segment.
   "/help",
   "/help/:guide",
+  // Demo Mode: unauthenticated visitors may reach event-scoped
+  // organizer pages; each page enforces requireAdminOrDemoEvent
+  // (admin full access, or demoMode===true read-only). Sitewide
+  // /organizer/* (events list, venues, docs, admin) stays gated.
+  // Two patterns: base event workspace + nested segments. Do not use
+  // `:eventSlug(.*)` — the fallback compiler treats any `:…` segment as
+  // a single path piece and drops the wildcard.
+  "/organizer/events/:eventSlug",
+  "/organizer/events/:eventSlug/(.*)",
 ];
 
 // Check if Clerk is properly configured (not placeholder keys)

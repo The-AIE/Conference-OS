@@ -5,7 +5,7 @@
  */
 export const dynamic = 'force-dynamic';
 
-import { requireAdmin } from '@/lib/auth';
+import { requireAdminOrDemoEvent } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { isResendConfigured } from '@/lib/resend';
 import { isTwilioConfigured, normalizePhone } from '@/lib/twilio';
@@ -17,8 +17,8 @@ interface MessagingPageProps {
 }
 
 export default async function MessagingPage({ params }: MessagingPageProps) {
-  await requireAdmin();
   const { slug } = await params;
+  await requireAdminOrDemoEvent(slug);
 
   const event = await prisma.event.findUnique({
     where: { slug },

@@ -5,7 +5,7 @@
  */
 export const dynamic = 'force-dynamic';
 
-import { requireAdmin } from '@/lib/auth';
+import { requireAdminOrDemoEvent } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { notFound } from 'next/navigation';
 import CheckInApp from './checkin-app';
@@ -15,9 +15,8 @@ interface CheckInPageProps {
 }
 
 export default async function CheckInPage({ params }: CheckInPageProps) {
-  await requireAdmin();
-
   const { slug } = await params;
+  await requireAdminOrDemoEvent(slug);
 
   const event = await prisma.event.findUnique({
     where: { slug },
@@ -41,7 +40,7 @@ export default async function CheckInPage({ params }: CheckInPageProps) {
           <h1 className="text-3xl font-bold tracking-tight">Event Check-In</h1>
           <p className="text-gray-400 mt-2">{event.name}</p>
         </div>
-        <CheckInApp event={event} />
+        <CheckInApp event={event}/>
       </div>
     </div>
   );

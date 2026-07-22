@@ -5,7 +5,7 @@
  */
 export const dynamic = 'force-dynamic';
 
-import { requireAdmin } from '@/lib/auth';
+import { requireAdminOrDemoEvent } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { notFound } from 'next/navigation';
 import type { Prisma, ScholarshipCategory, ScholarshipStatus } from '@prisma/client';
@@ -29,9 +29,8 @@ export default async function ScholarshipsPage({
   searchParams,
 }: ScholarshipsPageProps) {
   const { slug } = await params;
+  await requireAdminOrDemoEvent(slug);
   const { status, category, sort, page } = await searchParams;
-  await requireAdmin();
-
   const event = await prisma.event.findUnique({
     where: { slug },
     select: { id: true, name: true, scholarshipDenialDiscountPercent: true },

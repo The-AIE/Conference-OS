@@ -13,6 +13,11 @@ import { ChevronLeft, ChevronRight, Menu } from 'lucide-react';
 // Tabs are auto-discovered from src/app/(admin)/organizer/_nav/*.nav.ts (issue
 // #254). Adding an organizer tab is a one-file drop there — never an edit here.
 import { ORGANIZER_NAV_REGISTRATIONS } from '@/app/(admin)/organizer/_nav/generated';
+import {
+  DemoReadOnlyBanner,
+  DemoReadOnlyContent,
+  DemoReadOnlyProvider,
+} from '@/components/demo-read-only';
 
 export interface NavItem {
   name: string;
@@ -66,6 +71,8 @@ interface EventWorkspaceShellProps {
   children: ReactNode;
   eventName: string;
   eventSlug: string;
+  /** When true, visitor is in demoMode read-only (not an admin). */
+  readOnly?: boolean;
 }
 
 export function getFocusWrapTarget(
@@ -83,6 +90,7 @@ export default function EventWorkspaceShell({
   children,
   eventName,
   eventSlug,
+  readOnly = false,
 }: EventWorkspaceShellProps) {
   const pathname = usePathname();
   const [collapsed, setCollapsed] = useState(false);
@@ -162,20 +170,24 @@ export default function EventWorkspaceShell({
     >
       {!opts.collapsed ? (
         <>
-          <Link
-            href="/organizer/events"
-            onClick={opts.onNavigate}
-            className="inline-flex min-h-11 items-center gap-1 text-xs font-medium text-blue-400 hover:text-blue-300"
-          >
-            <ChevronLeft className="h-3.5 w-3.5" aria-hidden={true} />
-            All events
-          </Link>
+          {!readOnly ? (
+            <Link
+              href="/organizer/events"
+              onClick={opts.onNavigate}
+              className="inline-flex min-h-11 items-center gap-1 text-xs font-medium text-blue-400 hover:text-blue-300"
+            >
+              <ChevronLeft className="h-3.5 w-3.5" aria-hidden={true} />
+              All events
+            </Link>
+          ) : (
+            <p className="text-xs font-medium text-yellow-400/90">Demo — read only</p>
+          )}
           <p className="mt-1 truncate text-sm font-semibold text-white" title={eventName}>
             {eventName}
           </p>
           <p className="mt-0.5 text-xs text-gray-500">Event workspace</p>
         </>
-      ) : (
+      ) : !readOnly ? (
         <Link
           href="/organizer/events"
           onClick={opts.onNavigate}
@@ -185,11 +197,16 @@ export default function EventWorkspaceShell({
         >
           <ChevronLeft className="h-4 w-4" aria-hidden={true} />
         </Link>
+      ) : (
+        <p className="px-1 text-center text-[10px] font-medium text-yellow-400/90" title="Demo — read only">
+          Demo
+        </p>
       )}
     </div>
   );
 
   return (
+    <DemoReadOnlyProvider readOnly={readOnly}>
     <div className="flex min-h-full">
       {/* Mobile overlay */}
       {mobileOpen && (
@@ -291,8 +308,12 @@ export default function EventWorkspaceShell({
         </div>
 
         {/* Page content */}
-        <div className="flex-1 px-4 py-6 sm:px-6 sm:py-8">{children}</div>
+        <div className="flex-1 px-4 py-6 sm:px-6 sm:py-8">
+          <DemoReadOnlyBanner />
+          <DemoReadOnlyContent>{children}</DemoReadOnlyContent>
+        </div>
       </div>
     </div>
+    </DemoReadOnlyProvider>
   );
 }

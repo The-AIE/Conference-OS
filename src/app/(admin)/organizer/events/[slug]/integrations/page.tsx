@@ -7,7 +7,7 @@
 export const dynamic = "force-dynamic";
 
 import { notFound } from "next/navigation";
-import { requireAdmin } from "@/lib/auth";
+import { requireAdminOrDemoEvent } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { buildIntegrationCatalog } from "@/lib/integrations/catalog";
 import IntegrationsInventory from "./integrations-inventory";
@@ -20,7 +20,7 @@ export default async function IntegrationsPage({
   params,
 }: IntegrationsPageProps) {
   const { slug } = await params;
-  await requireAdmin();
+  await requireAdminOrDemoEvent(slug);
 
   const event = await prisma.event.findUnique({
     where: { slug },
@@ -75,7 +75,7 @@ export default async function IntegrationsPage({
         values, and never contacts providers while rendering.
       </aside>
 
-      <IntegrationsInventory integrations={integrations} />
+      <IntegrationsInventory integrations={integrations}/>
     </div>
   );
 }

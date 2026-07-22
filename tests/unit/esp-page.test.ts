@@ -10,6 +10,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
+  requireAdminOrDemoEvent: vi.fn(),
   eventFindUnique: vi.fn(),
   espSyncFindMany: vi.fn(),
   notFound: vi.fn(() => {
@@ -34,7 +35,10 @@ const mocks = vi.hoisted(() => ({
   ),
 }));
 
-vi.mock("@/lib/auth", () => ({ requireAdmin: mocks.requireAdmin }));
+vi.mock("@/lib/auth", () => ({
+  requireAdmin: mocks.requireAdmin,
+  requireAdminOrDemoEvent: mocks.requireAdminOrDemoEvent,
+}));
 vi.mock("@/lib/db", () => ({
   prisma: {
     event: { findUnique: mocks.eventFindUnique },
@@ -55,6 +59,10 @@ describe("ESP page", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.requireAdmin.mockResolvedValue("admin-1");
+    mocks.requireAdminOrDemoEvent.mockResolvedValue({
+      mode: "admin",
+      readOnly: false,
+    });
     mocks.eventFindUnique.mockResolvedValue({
       id: "evt_cuid_abc123",
       name: "Demo Event",

@@ -5,7 +5,7 @@
  */
 export const dynamic = 'force-dynamic';
 
-import { requireAdmin } from '@/lib/auth';
+import { requireAdminOrDemoEvent } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { notFound } from 'next/navigation';
 import TicketTypesManagerClient from './ticket-types-manager';
@@ -22,9 +22,8 @@ interface TicketsPageProps {
 }
 
 export default async function TicketsPage({ params }: TicketsPageProps) {
-  await requireAdmin();
-
   const { slug } = await params;
+  await requireAdminOrDemoEvent(slug);
 
   const eventIdentity = await prisma.event.findUnique({
     where: { slug },
@@ -75,8 +74,7 @@ export default async function TicketsPage({ params }: TicketsPageProps) {
         <TicketingNav slug={slug} active="tickets" />
         <TicketTypesManagerClient
           event={{ id: event.id, name: event.name }}
-          ticketTypes={ticketTypes}
-        />
+          ticketTypes={ticketTypes}/>
       </div>
     </div>
   );

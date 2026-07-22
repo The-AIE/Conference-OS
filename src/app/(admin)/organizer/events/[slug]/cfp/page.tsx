@@ -5,7 +5,7 @@
  */
 import { prisma } from '@/lib/db';
 import { notFound } from 'next/navigation';
-import { requireAdmin } from '@/lib/auth';
+import { requireAdminOrDemoEvent } from '@/lib/auth';
 import CfpManagementClient from './cfp-management-client';
 
 interface CfpManagementPageProps {
@@ -18,7 +18,7 @@ export default async function CfpManagementPage({
   params,
 }: CfpManagementPageProps) {
   const { slug } = await params;
-  await requireAdmin();
+  await requireAdminOrDemoEvent(slug);
 
   const event = await prisma.event.findUnique({
     where: { slug },
@@ -69,5 +69,5 @@ export default async function CfpManagementPage({
     orderBy: { createdAt: 'desc' },
   });
 
-  return <CfpManagementClient slug={slug} submissions={submissions} />;
+  return <CfpManagementClient slug={slug} submissions={submissions}/>;
 }

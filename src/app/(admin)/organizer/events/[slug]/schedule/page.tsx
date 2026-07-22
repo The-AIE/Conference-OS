@@ -5,7 +5,7 @@
  */
 export const dynamic = 'force-dynamic';
 
-import { requireAdmin } from '@/lib/auth';
+import { requireAdminOrDemoEvent } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { notFound } from 'next/navigation';
 import ScheduleBuilder from './schedule-builder';
@@ -17,9 +17,8 @@ interface SchedulePageProps {
 }
 
 export default async function SchedulePage({ params }: SchedulePageProps) {
-  await requireAdmin();
-
   const { slug } = await params;
+  await requireAdminOrDemoEvent(slug);
 
   const event = await prisma.event.findUnique({
     where: { slug },

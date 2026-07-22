@@ -6,7 +6,7 @@
 export const dynamic = 'force-dynamic';
 
 import { notFound } from 'next/navigation';
-import { requireAdmin } from '@/lib/auth';
+import { requireAdminOrDemoEvent } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { getRegistrationPage } from '@/lib/ticketing-data-server';
 import {
@@ -24,8 +24,8 @@ export default async function RegistrationsPage({
   params: Promise<{ slug: string }>;
   searchParams: Promise<SearchParamsRecord>;
 }) {
-  await requireAdmin();
   const [{ slug }, rawQuery] = await Promise.all([params, searchParams]);
+  await requireAdminOrDemoEvent(slug);
   const query = parseRegistrationQuery(rawQuery);
   const event = await prisma.event.findUnique({
     where: { slug },
@@ -80,8 +80,7 @@ export default async function RegistrationsPage({
           ticketTypes={ticketTypes}
           registrationQuestions={registrationQuestions}
           invoiceOrders={invoiceOrders}
-          stripeConfigured={Boolean(process.env.STRIPE_SECRET_KEY)}
-        />
+          stripeConfigured={Boolean(process.env.STRIPE_SECRET_KEY)}/>
       </div>
     </div>
   );

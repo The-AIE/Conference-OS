@@ -5,7 +5,7 @@
  */
 export const dynamic = 'force-dynamic';
 
-import { requireAdmin } from '@/lib/auth';
+import { requireAdminOrDemoEvent } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { getRevenueDashboard } from '@/lib/services/revenue-dashboard';
 import { notFound } from 'next/navigation';
@@ -24,9 +24,8 @@ function parseAsOf(value: string | undefined): Date | undefined {
 }
 
 export default async function RevenuePage({ params, searchParams }: RevenuePageProps) {
-  await requireAdmin();
-
   const [{ slug }, { asOf: asOfRaw }] = await Promise.all([params, searchParams]);
+  await requireAdminOrDemoEvent(slug);
   const asOf = parseAsOf(asOfRaw);
 
   const event = await prisma.event.findUnique({

@@ -4,7 +4,7 @@
  * via any medium, is strictly prohibited.
  */
 
-import { requireAdmin } from "@/lib/auth";
+import { requireAdminOrDemoEvent } from "@/lib/auth";
 import { parseReportRequest } from "@/lib/reports/request";
 import { resolveReport } from "@/lib/reports/resolve";
 import { notFound } from "next/navigation";
@@ -21,8 +21,8 @@ export default async function ReportPrintPage({
   params,
   searchParams,
 }: PrintPageProps) {
-  await requireAdmin();
   const [{ slug }, query] = await Promise.all([params, searchParams]);
+  await requireAdminOrDemoEvent(slug);
   const parsed = parseReportRequest(query);
   if (!parsed.ok) notFound();
 

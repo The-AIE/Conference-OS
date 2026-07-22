@@ -5,7 +5,7 @@
  */
 import { prisma } from "@/lib/db";
 import { notFound } from "next/navigation";
-import { requireAdmin } from "@/lib/auth";
+import { requireAdminOrDemoEvent } from "@/lib/auth";
 import ReportsDashboard from "./reports-dashboard";
 import ReportLibrary from "./report-library";
 
@@ -31,7 +31,7 @@ export async function generateMetadata(props: ReportsPageProps) {
 
 export default async function ReportsPage(props: ReportsPageProps) {
   const params = await props.params;
-  await requireAdmin();
+  await requireAdminOrDemoEvent(params.slug);
 
   // Fetch event
   const event = await prisma.event.findUnique({

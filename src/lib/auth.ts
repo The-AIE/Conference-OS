@@ -62,6 +62,61 @@ export async function requireAdmin() {
 }
 
 /**
+ * Event-scoped page gate for organizer views: real admins get full access;
+ * unauthenticated/non-admin visitors may VIEW only when Event.demoMode is
+ * definitively true in the DB. Fail-closed otherwise (same redirects as
+ * requireAdmin). Does NOT authorize mutations — server actions and API
+ * routes must keep requireAdmin / requireAdminApi.
+ */
+export async function requireAdminOrDemoEvent(
+  eventSlug: string
+): Promise<{ mode: "admin" | "demo"; readOnly: boolean }> {
+  // Admin path first when Clerk is configured and the user is an admin.
+  if (isClerkConfigured) {
+    try {
+      const { auth, currentUser } = await import("@clerk/nextjs/server");
+      const { userId } = await auth();
+      if (userId) {
+        const user = await currentUser();
+        const userRole = (user?.publicMetadata as { role?: string })?.role;
+        if (userRole === "admin") {
+          return { mode: "admin", readOnly: false };
+        }
+      }
+    } catch {
+      // Fall through to demo check / fail-closed — never grant on error.
+    }
+  }
+
+  // Demo path: only when the DB confirms demoMode === true for this slug.
+  // Import prisma lazily so client bundles that re-export auth helpers are
+  // unaffected; this function is server-only (page/layout callers).
+  try {
+    const { prisma } = await import("@/lib/db");
+    const event = await prisma.event.findUnique({
+      where: { slug: eventSlug },
+      select: { demoMode: true },
+    });
+    if (event?.demoMode === true) {
+      return { mode: "demo", readOnly: true };
+    }
+  } catch {
+    // DB error: fail closed below.
+  }
+
+  // Fail closed — identical outcomes to requireAdmin on failure.
+  if (!isClerkConfigured) {
+    redirect("/setup-required");
+  }
+  const { auth } = await import("@clerk/nextjs/server");
+  const { userId } = await auth();
+  if (!userId) {
+    redirect("/sign-in");
+  }
+  redirect("/unauthorized");
+}
+
+/**
  * Route Handler variant. next/navigation's redirect() has no render
  * boundary to catch it inside an API route, so it won't produce a real
  * HTTP redirect there — Route Handlers need a response-returning check

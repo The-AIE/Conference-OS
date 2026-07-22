@@ -5,7 +5,7 @@
  */
 export const dynamic = 'force-dynamic';
 
-import { requireAdmin } from '@/lib/auth';
+import { requireAdminOrDemoEvent } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { notFound } from 'next/navigation';
 import { toSlackSettingsDto } from '@/lib/integrations/slack';
@@ -22,10 +22,9 @@ interface SettingsPageProps {
 
 export default async function SettingsPage({ params, searchParams }: SettingsPageProps) {
   const { slug } = await params;
+  await requireAdminOrDemoEvent(slug);
   const requestedTab = (await searchParams)?.tab;
   const initialTab = Array.isArray(requestedTab) ? requestedTab[0] : requestedTab;
-  await requireAdmin();
-
   const event = await prisma.event.findUnique({
     where: { slug },
     include: {
@@ -82,7 +81,6 @@ export default async function SettingsPage({ params, searchParams }: SettingsPag
       event={event}
       venues={venues}
       slackSettings={toSlackSettingsDto(slackIntegration)}
-      initialTab={initialTab}
-    />
+      initialTab={initialTab}/>
   );
 }

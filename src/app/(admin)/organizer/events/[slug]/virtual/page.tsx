@@ -5,7 +5,7 @@
  */
 export const dynamic = 'force-dynamic';
 
-import { requireAdmin } from '@/lib/auth';
+import { requireAdminOrDemoEvent } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { notFound } from 'next/navigation';
 import VirtualManager from './virtual-manager';
@@ -17,9 +17,8 @@ interface VirtualPageProps {
 }
 
 export default async function VirtualPage({ params }: VirtualPageProps) {
-  await requireAdmin();
-
   const { slug } = await params;
+  await requireAdminOrDemoEvent(slug);
 
   const event = await prisma.event.findUnique({
     where: { slug },
@@ -70,7 +69,7 @@ export default async function VirtualPage({ params }: VirtualPageProps) {
         <p className="mt-2 text-gray-400">Manage virtual sessions and attendees</p>
       </div>
 
-      <VirtualManager event={serializedEvent} />
+      <VirtualManager event={serializedEvent}/>
     </div>
   );
 }

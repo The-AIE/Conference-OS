@@ -10,6 +10,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
+  requireAdminOrDemoEvent: vi.fn(),
   eventFindUnique: vi.fn(),
   buildIntegrationCatalog: vi.fn(),
   notFound: vi.fn(() => {
@@ -17,7 +18,10 @@ const mocks = vi.hoisted(() => ({
   }),
 }));
 
-vi.mock("@/lib/auth", () => ({ requireAdmin: mocks.requireAdmin }));
+vi.mock("@/lib/auth", () => ({
+  requireAdmin: mocks.requireAdmin,
+  requireAdminOrDemoEvent: mocks.requireAdminOrDemoEvent,
+}));
 vi.mock("@/lib/db", () => ({
   prisma: { event: { findUnique: mocks.eventFindUnique } },
 }));
@@ -107,6 +111,10 @@ describe("integrations page", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.requireAdmin.mockResolvedValue("admin-1");
+    mocks.requireAdminOrDemoEvent.mockResolvedValue({
+      mode: "admin",
+      readOnly: false,
+    });
     mocks.eventFindUnique.mockResolvedValue({
       name: "Demo Event",
       slug: "demo",
@@ -125,9 +133,9 @@ describe("integrations page", () => {
     });
     const markup = renderToStaticMarkup(result);
 
-    expect(mocks.requireAdmin.mock.invocationCallOrder[0]).toBeLessThan(
-      mocks.eventFindUnique.mock.invocationCallOrder[0],
-    );
+    expect(
+      mocks.requireAdminOrDemoEvent.mock.invocationCallOrder[0],
+    ).toBeLessThan(mocks.eventFindUnique.mock.invocationCallOrder[0]);
     expect(mocks.eventFindUnique).toHaveBeenCalledWith({
       where: { slug: "demo" },
       select: {
@@ -153,7 +161,7 @@ describe("integrations page", () => {
   });
 
   it("stops before database or configuration access when authorization fails", async () => {
-    mocks.requireAdmin.mockRejectedValue(new Error("Unauthorized"));
+    mocks.requireAdminOrDemoEvent.mockRejectedValue(new Error("Unauthorized"));
 
     await expect(
       IntegrationsPage({ params: Promise.resolve({ slug: "demo" }) }),

@@ -6,7 +6,7 @@
 export const dynamic = 'force-dynamic';
 
 import { notFound } from 'next/navigation';
-import { requireAdmin } from '@/lib/auth';
+import { requireAdminOrDemoEvent } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { countActiveSignups } from '@/lib/volunteers-core';
 import VolunteersManager from './volunteers-manager';
@@ -16,8 +16,8 @@ interface VolunteersPageProps {
 }
 
 export default async function VolunteersPage({ params }: VolunteersPageProps) {
-  await requireAdmin();
   const { slug } = await params;
+  await requireAdminOrDemoEvent(slug);
 
   const event = await prisma.event.findUnique({
     where: { slug },
