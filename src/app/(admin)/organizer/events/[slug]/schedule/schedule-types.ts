@@ -13,6 +13,19 @@ import type {
   Track,
 } from '@prisma/client';
 
+export type WorkshopMaterialSummary = {
+  id: string;
+  sessionId: string;
+  title: string;
+  description: string | null;
+  url: string | null;
+  kind: string | null;
+  isGated: boolean;
+  displayOrder: number;
+  createdAt?: string | Date;
+  updatedAt?: string | Date;
+};
+
 export type ScheduleSession = Omit<
   Session,
   'startTime' | 'endTime' | 'createdAt'
@@ -23,6 +36,7 @@ export type ScheduleSession = Omit<
   track: Track | null;
   room: Room | null;
   speakers?: Pick<SessionSpeaker, 'id' | 'name'>[];
+  workshopMaterials?: WorkshopMaterialSummary[];
 };
 
 export interface AcceptedTalk {

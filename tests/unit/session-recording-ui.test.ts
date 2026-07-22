@@ -35,6 +35,7 @@ describe('session recording field', () => {
         createElement(SessionModal, {
           open: true,
           mode: 'create',
+          eventId: 'evt_test',
           tracks: [],
           rooms: [],
           onClose: vi.fn(),

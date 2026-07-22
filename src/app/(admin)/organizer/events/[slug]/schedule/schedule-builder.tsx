@@ -160,7 +160,15 @@ export default function ScheduleBuilder({
   const handleCreateSession = async (data: Omit<Session, 'id' | 'eventId' | 'createdAt'>) => {
     try {
       const newSession = await createSession(event.id, data);
-      setSessions([...sessions, { ...newSession, track: null, room: null }]);
+      setSessions([
+        ...sessions,
+        {
+          ...newSession,
+          track: null,
+          room: null,
+          workshopMaterials: [],
+        },
+      ]);
       setSessionModal({ open: false, mode: 'create' });
       toast.success('Session created successfully');
     } catch (error) {
@@ -724,11 +732,27 @@ export default function ScheduleBuilder({
         open={sessionModal.open}
         mode={sessionModal.mode}
         session={sessionModal.session}
+        eventId={event.id}
         tracks={tracks}
         rooms={rooms}
         onClose={() => setSessionModal({ open: false, mode: 'create' })}
         onCreate={handleCreateSession}
         onUpdate={handleUpdateSession}
+        onWorkshopMaterialsChange={(sessionId, materials) => {
+          setSessions((prev) =>
+            prev.map((s) =>
+              s.id === sessionId ? { ...s, workshopMaterials: materials } : s
+            )
+          );
+          setSessionModal((prev) =>
+            prev.session?.id === sessionId
+              ? {
+                  ...prev,
+                  session: { ...prev.session, workshopMaterials: materials },
+                }
+              : prev
+          );
+        }}
       />
 
       <TrackModal

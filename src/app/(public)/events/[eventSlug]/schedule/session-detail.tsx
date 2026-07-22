@@ -4,9 +4,22 @@
  * via any medium, is strictly prohibited.
  */
 import Link from 'next/link';
-import { CalendarDays, Clock, MapPin, UserRound, Video } from 'lucide-react';
+import {
+  CalendarDays,
+  Clock,
+  ExternalLink,
+  FileText,
+  Lock,
+  MapPin,
+  UserRound,
+  Video,
+} from 'lucide-react';
 import { slugify } from '@/lib/slug';
 import { tzTime } from '@/lib/format-time';
+import {
+  workshopMaterialKindLabel,
+  type PublicWorkshopMaterial,
+} from '@/lib/workshop-access';
 
 export interface ScheduleSessionDetail {
   id: string;
@@ -23,6 +36,10 @@ export interface ScheduleSessionDetail {
   trackColor: string | null;
   /** True when a VirtualSession row exists for this session. */
   hasVirtualSession?: boolean;
+  /** Pre-projected materials (gated URLs already stripped server-side). */
+  workshopMaterials?: PublicWorkshopMaterial[];
+  /** Whether the viewer holds a non-cancelled event ticket. */
+  hasTicketAccess?: boolean;
 }
 
 interface SessionDetailProps {
@@ -132,10 +149,26 @@ export function SessionDetail({
       </dl>
 
       {session.description && (
-        <p className={compact ? 'line-clamp-4 text-sm text-gray-600' : 'text-base leading-7 text-gray-700'}>
+        <div
+          className={
+            compact
+              ? 'line-clamp-4 text-sm text-gray-600 whitespace-pre-wrap'
+              : 'text-base leading-7 text-gray-700 whitespace-pre-wrap'
+          }
+        >
           {session.description}
-        </p>
+        </div>
       )}
+
+      {!compact &&
+        session.sessionType === 'WORKSHOP' &&
+        (session.workshopMaterials?.length ?? 0) > 0 && (
+          <WorkshopMaterialsSection
+            eventSlug={eventSlug}
+            materials={session.workshopMaterials ?? []}
+            hasTicketAccess={session.hasTicketAccess === true}
+          />
+        )}
 
       <div className="flex flex-wrap gap-2">
         {session.hasVirtualSession && (
@@ -157,5 +190,136 @@ export function SessionDetail({
         )}
       </div>
     </div>
+  );
+}
+
+function WorkshopMaterialsSection({
+  eventSlug,
+  materials,
+  hasTicketAccess,
+}: {
+  eventSlug: string;
+  materials: PublicWorkshopMaterial[];
+  hasTicketAccess: boolean;
+}) {
+  const publicMaterials = materials.filter((m) => !m.isGated);
+  const gatedMaterials = materials.filter((m) => m.isGated);
+  const showGatedLocked = gatedMaterials.length > 0 && !hasTicketAccess;
+  const unlockedGated = hasTicketAccess ? gatedMaterials : [];
+
+  return (
+    <section
+      data-testid="workshop-materials"
+      aria-labelledby="workshop-materials-heading"
+      className="rounded-xl border border-gray-200 bg-gray-50 p-5 sm:p-6"
+    >
+      <div className="mb-4 flex items-center gap-2">
+        <FileText className="h-5 w-5 text-nebula-600" aria-hidden="true" />
+        <h2
+          id="workshop-materials-heading"
+          className="text-lg font-bold text-gray-900"
+        >
+          Workshop materials
+        </h2>
+      </div>
+
+      {publicMaterials.length > 0 && (
+        <ul className="space-y-3">
+          {publicMaterials.map((material) => (
+            <WorkshopMaterialItem key={material.id} material={material} />
+          ))}
+        </ul>
+      )}
+
+      {unlockedGated.length > 0 && (
+        <ul className={`space-y-3 ${publicMaterials.length > 0 ? 'mt-3' : ''}`}>
+          {unlockedGated.map((material) => (
+            <WorkshopMaterialItem key={material.id} material={material} />
+          ))}
+        </ul>
+      )}
+
+      {showGatedLocked && (
+        <div
+          data-testid="workshop-materials-locked"
+          className={`${publicMaterials.length > 0 ? 'mt-4' : ''} rounded-lg border border-dashed border-nebula-300 bg-white p-4`}
+        >
+          <div className="flex items-start gap-3">
+            <Lock
+              className="mt-0.5 h-5 w-5 shrink-0 text-nebula-600"
+              aria-hidden="true"
+            />
+            <div className="min-w-0 flex-1">
+              <p className="font-semibold text-gray-900">
+                Ticket holders unlock additional materials
+              </p>
+              <p className="mt-1 text-sm text-gray-600">
+                {gatedMaterials.length === 1
+                  ? '1 item is reserved for registered attendees.'
+                  : `${gatedMaterials.length} items are reserved for registered attendees.`}
+              </p>
+              <ul className="mt-3 space-y-1.5 text-sm text-gray-700">
+                {gatedMaterials.map((material) => (
+                  <li key={material.id} className="flex items-center gap-2">
+                    <span className="rounded bg-gray-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wide text-gray-500">
+                      {workshopMaterialKindLabel(material.kind)}
+                    </span>
+                    <span className="truncate font-medium">{material.title}</span>
+                  </li>
+                ))}
+              </ul>
+              <Link
+                href={`/events/${eventSlug}/register`}
+                className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-nebula-500 px-4 py-2 text-sm font-semibold text-white hover:bg-nebula-600"
+              >
+                Register / buy a ticket to unlock workshop materials
+              </Link>
+            </div>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function WorkshopMaterialItem({
+  material,
+}: {
+  material: PublicWorkshopMaterial;
+}) {
+  return (
+    <li className="rounded-lg border border-gray-200 bg-white p-4">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0">
+          <div className="mb-1 flex flex-wrap items-center gap-2">
+            <span className="rounded bg-gray-100 px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wide text-gray-600">
+              {workshopMaterialKindLabel(material.kind)}
+            </span>
+            {material.isGated && (
+              <span className="rounded bg-nebula-50 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-nebula-700">
+                Ticket holders
+              </span>
+            )}
+          </div>
+          <p className="font-semibold text-gray-900">{material.title}</p>
+          {material.description && (
+            <p className="mt-1 text-sm text-gray-600 whitespace-pre-wrap">
+              {material.description}
+            </p>
+          )}
+        </div>
+        {material.url && (
+          <a
+            href={material.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-nebula-200 bg-nebula-50 px-3 py-1.5 text-sm font-semibold text-nebula-700 hover:bg-nebula-100"
+          >
+            Open
+            <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+          </a>
+        )}
+      </div>
+    </li>
   );
 }

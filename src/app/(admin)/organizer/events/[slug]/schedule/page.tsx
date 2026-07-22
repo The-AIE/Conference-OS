@@ -34,6 +34,9 @@ export default async function SchedulePage({ params }: SchedulePageProps) {
                 select: { id: true, name: true },
                 orderBy: [{ displayOrder: 'asc' }, { id: 'asc' }],
               },
+              workshopMaterials: {
+                orderBy: [{ displayOrder: 'asc' }, { id: 'asc' }],
+              },
             },
             orderBy: { startTime: 'asc' },
           },
@@ -49,6 +52,9 @@ export default async function SchedulePage({ params }: SchedulePageProps) {
           track: true,
           speakers: {
             select: { id: true, name: true },
+            orderBy: [{ displayOrder: 'asc' }, { id: 'asc' }],
+          },
+          workshopMaterials: {
             orderBy: [{ displayOrder: 'asc' }, { id: 'asc' }],
           },
         },
@@ -102,19 +108,9 @@ export default async function SchedulePage({ params }: SchedulePageProps) {
     schedulePublishedAt: event.schedulePublishedAt?.toISOString() ?? null,
     tracks: event.tracks.map((track) => ({
       ...track,
-      sessions: track.sessions.map((session) => ({
-        ...session,
-        startTime: session.startTime.toISOString(),
-        endTime: session.endTime.toISOString(),
-        createdAt: session.createdAt.toISOString(),
-      })),
+      sessions: track.sessions.map(serializeSession),
     })),
-    sessions: event.sessions.map((session) => ({
-      ...session,
-      startTime: session.startTime.toISOString(),
-      endTime: session.endTime.toISOString(),
-      createdAt: session.createdAt.toISOString(),
-    })),
+    sessions: event.sessions.map(serializeSession),
   };
 
   return (
@@ -130,13 +126,32 @@ export default async function SchedulePage({ params }: SchedulePageProps) {
       <ScheduleBuilder
         event={serializedEvent}
         acceptedTalks={event.cfpSubmissions}
-        allSessions={allSessions.map((session) => ({
-          ...session,
-          startTime: session.startTime.toISOString(),
-          endTime: session.endTime.toISOString(),
-          createdAt: session.createdAt.toISOString(),
-        }))}
+        allSessions={allSessions.map(serializeSession)}
       />
     </div>
   );
+}
+
+function serializeSession<
+  T extends {
+    startTime: Date;
+    endTime: Date;
+    createdAt: Date;
+    workshopMaterials?: Array<{
+      createdAt: Date;
+      updatedAt: Date;
+    } & Record<string, unknown>>;
+  },
+>(session: T) {
+  return {
+    ...session,
+    startTime: session.startTime.toISOString(),
+    endTime: session.endTime.toISOString(),
+    createdAt: session.createdAt.toISOString(),
+    workshopMaterials: (session.workshopMaterials ?? []).map((material) => ({
+      ...material,
+      createdAt: material.createdAt.toISOString(),
+      updatedAt: material.updatedAt.toISOString(),
+    })),
+  };
 }

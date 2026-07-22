@@ -597,3 +597,213 @@ export async function deleteTrack(eventId: string, trackId: string) {
   revalidatePath(`/organizer/events/${event.slug}/schedule`);
   return { id: track.id };
 }
+
+// ─── WORKSHOP MATERIALS ───────────────────────────────────────────
+
+const workshopMaterialKindSchema = z.enum([
+  'handout',
+  'prereq',
+  'slides',
+  'dataset',
+  'link',
+]);
+
+const workshopMaterialInputSchema = z.object({
+  title: z.string().trim().min(1).max(200),
+  description: z.string().trim().max(4000).optional().nullable(),
+  url: z.string().trim().max(2048).optional().nullable(),
+  kind: workshopMaterialKindSchema.optional().nullable(),
+  isGated: z.boolean().optional(),
+  displayOrder: z.number().int().min(0).max(10_000).optional(),
+});
+
+async function loadWorkshopSessionForEvent(eventId: string, sessionId: string) {
+  const session = await prisma.session.findFirst({
+    where: { id: sessionId, eventId },
+    select: {
+      id: true,
+      sessionType: true,
+      event: { select: { slug: true } },
+    },
+  });
+  if (!session) {
+    throw new Error('Session not found for this event.');
+  }
+  if (session.sessionType !== 'WORKSHOP') {
+    throw new Error('Workshop materials can only be attached to WORKSHOP sessions.');
+  }
+  return session;
+}
+
+function serializeWorkshopMaterial<T extends {
+  id: string;
+  sessionId: string;
+  title: string;
+  description: string | null;
+  url: string | null;
+  kind: string | null;
+  isGated: boolean;
+  displayOrder: number;
+  createdAt: Date;
+  updatedAt: Date;
+}>(material: T) {
+  return {
+    id: material.id,
+    sessionId: material.sessionId,
+    title: material.title,
+    description: material.description,
+    url: material.url,
+    kind: material.kind,
+    isGated: material.isGated,
+    displayOrder: material.displayOrder,
+    createdAt: material.createdAt.toISOString(),
+    updatedAt: material.updatedAt.toISOString(),
+  };
+}
+
+export async function listWorkshopMaterials(eventId: string, sessionId: string) {
+  await requireAdmin();
+  const parsedEventId = scheduleIdentifierSchema.parse(eventId);
+  const parsedSessionId = scheduleIdentifierSchema.parse(sessionId);
+  await loadWorkshopSessionForEvent(parsedEventId, parsedSessionId);
+
+  const materials = await prisma.workshopMaterial.findMany({
+    where: { sessionId: parsedSessionId },
+    orderBy: [{ displayOrder: 'asc' }, { id: 'asc' }],
+  });
+  return materials.map(serializeWorkshopMaterial);
+}
+
+export async function createWorkshopMaterial(
+  eventId: string,
+  sessionId: string,
+  input: unknown
+) {
+  await requireAdmin();
+  const parsedEventId = scheduleIdentifierSchema.parse(eventId);
+  const parsedSessionId = scheduleIdentifierSchema.parse(sessionId);
+  const parsed = workshopMaterialInputSchema.safeParse(input);
+  if (!parsed.success) {
+    return { ok: false as const, error: 'Check material title, URL, and order fields.' };
+  }
+
+  const session = await loadWorkshopSessionForEvent(parsedEventId, parsedSessionId);
+
+  let url: string | null = null;
+  try {
+    url = normalizeOptionalHttpUrl(parsed.data.url ?? null, {
+      label: 'Material URL',
+    });
+  } catch (error) {
+    return {
+      ok: false as const,
+      error: error instanceof Error ? error.message : 'Invalid material URL.',
+    };
+  }
+
+  const maxOrder = await prisma.workshopMaterial.aggregate({
+    where: { sessionId: parsedSessionId },
+    _max: { displayOrder: true },
+  });
+  const displayOrder =
+    parsed.data.displayOrder ?? (maxOrder._max.displayOrder ?? -1) + 1;
+
+  const material = await prisma.workshopMaterial.create({
+    data: {
+      sessionId: parsedSessionId,
+      title: parsed.data.title,
+      description: parsed.data.description?.trim() ? parsed.data.description.trim() : null,
+      url,
+      kind: parsed.data.kind ?? null,
+      isGated: parsed.data.isGated ?? true,
+      displayOrder,
+    },
+  });
+
+  revalidateScheduleSurfaces(session.event.slug);
+  revalidatePath(`/events/${session.event.slug}/schedule/${parsedSessionId}`);
+
+  return { ok: true as const, material: serializeWorkshopMaterial(material) };
+}
+
+export async function updateWorkshopMaterial(
+  eventId: string,
+  sessionId: string,
+  materialId: string,
+  input: unknown
+) {
+  await requireAdmin();
+  const parsedEventId = scheduleIdentifierSchema.parse(eventId);
+  const parsedSessionId = scheduleIdentifierSchema.parse(sessionId);
+  const parsedMaterialId = scheduleIdentifierSchema.parse(materialId);
+  const parsed = workshopMaterialInputSchema.safeParse(input);
+  if (!parsed.success) {
+    return { ok: false as const, error: 'Check material title, URL, and order fields.' };
+  }
+
+  const session = await loadWorkshopSessionForEvent(parsedEventId, parsedSessionId);
+
+  const existing = await prisma.workshopMaterial.findFirst({
+    where: { id: parsedMaterialId, sessionId: parsedSessionId },
+    select: { id: true },
+  });
+  if (!existing) {
+    return { ok: false as const, error: 'Material not found for this session.' };
+  }
+
+  let url: string | null = null;
+  try {
+    url = normalizeOptionalHttpUrl(parsed.data.url ?? null, {
+      label: 'Material URL',
+    });
+  } catch (error) {
+    return {
+      ok: false as const,
+      error: error instanceof Error ? error.message : 'Invalid material URL.',
+    };
+  }
+
+  const material = await prisma.workshopMaterial.update({
+    where: { id: parsedMaterialId },
+    data: {
+      title: parsed.data.title,
+      description: parsed.data.description?.trim() ? parsed.data.description.trim() : null,
+      url,
+      kind: parsed.data.kind ?? null,
+      isGated: parsed.data.isGated ?? true,
+      ...(parsed.data.displayOrder !== undefined
+        ? { displayOrder: parsed.data.displayOrder }
+        : {}),
+    },
+  });
+
+  revalidateScheduleSurfaces(session.event.slug);
+  revalidatePath(`/events/${session.event.slug}/schedule/${parsedSessionId}`);
+
+  return { ok: true as const, material: serializeWorkshopMaterial(material) };
+}
+
+export async function deleteWorkshopMaterial(
+  eventId: string,
+  sessionId: string,
+  materialId: string
+) {
+  await requireAdmin();
+  const parsedEventId = scheduleIdentifierSchema.parse(eventId);
+  const parsedSessionId = scheduleIdentifierSchema.parse(sessionId);
+  const parsedMaterialId = scheduleIdentifierSchema.parse(materialId);
+
+  const session = await loadWorkshopSessionForEvent(parsedEventId, parsedSessionId);
+
+  const deleted = await prisma.workshopMaterial.deleteMany({
+    where: { id: parsedMaterialId, sessionId: parsedSessionId },
+  });
+  if (deleted.count !== 1) {
+    return { ok: false as const, error: 'Material not found for this session.' };
+  }
+
+  revalidateScheduleSurfaces(session.event.slug);
+  revalidatePath(`/events/${session.event.slug}/schedule/${parsedSessionId}`);
+
+  return { ok: true as const };
+}

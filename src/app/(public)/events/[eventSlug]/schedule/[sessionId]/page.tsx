@@ -9,6 +9,8 @@ import { notFound } from 'next/navigation';
 import { cache } from 'react';
 import { prisma } from '@/lib/db';
 import { isSchedulePublished } from '@/lib/schedule-visibility';
+import { projectWorkshopMaterialsForViewer } from '@/lib/workshop-access';
+import { viewerHoldsEventTicket } from '@/lib/workshop-access-server';
 import {
   SessionDetail,
   sessionDayKey,
@@ -36,8 +38,28 @@ const sessionSelect = {
   room: { select: { name: true } },
   track: { select: { name: true, color: true } },
   virtualSession: { select: { id: true } },
-  event: { select: { name: true, slug: true, timezone: true, scheduleStatus: true } },
-} as const;
+  workshopMaterials: {
+    orderBy: [{ displayOrder: 'asc' as const }, { id: 'asc' as const }],
+    select: {
+      id: true,
+      title: true,
+      description: true,
+      url: true,
+      kind: true,
+      isGated: true,
+      displayOrder: true,
+    },
+  },
+  event: {
+    select: {
+      id: true,
+      name: true,
+      slug: true,
+      timezone: true,
+      scheduleStatus: true,
+    },
+  },
+};
 
 const findPublishedSession = cache(async (eventSlug: string, sessionId: string) => {
   const session = await prisma.session.findFirst({
@@ -65,6 +87,16 @@ export default async function ScheduleSessionPage({ params }: SessionPageProps) 
   const session = await findPublishedSession(eventSlug, sessionId);
   if (!session) notFound();
 
+  const isWorkshop = session.sessionType === 'WORKSHOP';
+  // Ticket check only matters for workshops with materials; still fail-closed
+  // server-side so gated URLs never reach the client.
+  const hasTicketAccess = isWorkshop
+    ? await viewerHoldsEventTicket(session.event.id)
+    : false;
+  const workshopMaterials = isWorkshop
+    ? projectWorkshopMaterialsForViewer(session.workshopMaterials, hasTicketAccess)
+    : undefined;
+
   const detail: ScheduleSessionDetail = {
     id: session.id,
     title: session.title,
@@ -79,6 +111,8 @@ export default async function ScheduleSessionPage({ params }: SessionPageProps) 
     trackName: session.track?.name ?? null,
     trackColor: session.track?.color ?? null,
     hasVirtualSession: !!session.virtualSession,
+    workshopMaterials,
+    hasTicketAccess: isWorkshop ? hasTicketAccess : undefined,
   };
   const dayKey = sessionDayKey(detail.startTime, session.event.timezone);
   const dayLabel = sessionDayLabel(detail.startTime, session.event.timezone);

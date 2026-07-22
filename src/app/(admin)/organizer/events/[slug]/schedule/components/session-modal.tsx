@@ -9,27 +9,28 @@ import { useState, useEffect } from 'react';
 import { Session, Track, Room, SessionType } from '@prisma/client';
 import { X } from 'lucide-react';
 import SessionImagePicker from './session-image-picker';
+import WorkshopMaterialsEditor from './workshop-materials-editor';
+import type { ScheduleSession, WorkshopMaterialSummary } from '../schedule-types';
 
 // Matches schedule-builder.tsx: initial sessions come from page.tsx with
 // ISO string dates, sessions created/updated via server actions come back
 // with native Date fields, so this accepts either.
-type SessionWithRelations = Omit<Session, "startTime" | "endTime" | "createdAt"> & {
-  startTime: string | Date;
-  endTime: string | Date;
-  createdAt: string | Date;
-  track: Track | null;
-  room: Room | null;
-};
+type SessionWithRelations = ScheduleSession;
 
 interface SessionModalProps {
   open: boolean;
   mode: 'create' | 'edit';
   session?: SessionWithRelations;
+  eventId: string;
   tracks: Track[];
   rooms: Room[];
   onClose: () => void;
   onCreate: (data: Omit<Session, 'id' | 'eventId' | 'createdAt'>) => Promise<void>;
   onUpdate: (sessionId: string, data: Partial<Omit<Session, 'id' | 'eventId' | 'createdAt'>>) => Promise<void>;
+  onWorkshopMaterialsChange?: (
+    sessionId: string,
+    materials: WorkshopMaterialSummary[]
+  ) => void;
 }
 
 const SESSION_TYPES: SessionType[] = [
@@ -47,11 +48,13 @@ export default function SessionModal({
   open,
   mode,
   session,
+  eventId,
   tracks,
   rooms,
   onClose,
   onCreate,
   onUpdate,
+  onWorkshopMaterialsChange,
 }: SessionModalProps) {
   const [isLoading, setIsLoading] = useState(false);
   const [formData, setFormData] = useState({
@@ -502,6 +505,29 @@ export default function SessionModal({
               </div>
             </div>
           </div>
+
+          {/* Workshop materials — edit mode only (session must exist) */}
+          {formData.sessionType === 'WORKSHOP' && mode === 'edit' && session && (
+            <WorkshopMaterialsEditor
+              eventId={eventId}
+              sessionId={session.id}
+              materials={session.workshopMaterials ?? []}
+              onChange={(materials) =>
+                onWorkshopMaterialsChange?.(session.id, materials)
+              }
+            />
+          )}
+          {formData.sessionType === 'WORKSHOP' && mode === 'create' && (
+            <div className="border-t border-gray-700 pt-6">
+              <h3 className="mb-1 text-lg font-semibold text-white">
+                Workshop materials
+              </h3>
+              <p className="text-xs text-purple-300">
+                Save the workshop session first, then reopen edit to attach
+                materials.
+              </p>
+            </div>
+          )}
 
           {/* Publish Status */}
           <div className="border-t border-gray-700 pt-6">
