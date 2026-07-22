@@ -200,8 +200,10 @@ export async function createSession(
     trackId?: string | null;
     roomId?: string | null;
     slidesUrl?: string | null;
+    slidesBaseUrl?: string | null;
     recordingUrl?: string | null;
     isPublished?: boolean;
+    tags?: string[];
   }
 ) {
   await requireAdmin();
@@ -241,8 +243,10 @@ export async function createSession(
       trackId: data.trackId ?? null,
       roomId: data.roomId ?? null,
       slidesUrl,
+      slidesBaseUrl: data.slidesBaseUrl ?? null,
       recordingUrl,
       isPublished: data.isPublished ?? false,
+      tags: data.tags ?? [],
     },
     include: {
       track: true,
@@ -282,8 +286,10 @@ export async function updateSession(
     trackId: string | null;
     roomId: string | null;
     slidesUrl: string | null;
+    slidesBaseUrl: string | null;
     recordingUrl: string | null;
     isPublished: boolean;
+    tags: string[];
   }>
 ) {
   await requireAdmin();
@@ -320,10 +326,12 @@ export async function updateSession(
       label: 'Slides URL',
     });
   }
+  if (data.slidesBaseUrl !== undefined) updateData.slidesBaseUrl = data.slidesBaseUrl;
   if (data.recordingUrl !== undefined) {
     updateData.recordingUrl = normalizeSessionRecordingUrl(data.recordingUrl);
   }
   if (data.isPublished !== undefined) updateData.isPublished = data.isPublished;
+  if (data.tags !== undefined) updateData.tags = data.tags;
 
   await validateSessionRelations(parsedEventId, {
     trackId: data.trackId,

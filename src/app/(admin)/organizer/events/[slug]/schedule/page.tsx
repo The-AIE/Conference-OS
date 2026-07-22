@@ -8,7 +8,12 @@ export const dynamic = 'force-dynamic';
 import { requireAdminOrDemoEvent } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { notFound } from 'next/navigation';
+import {
+  countSignupStatuses,
+  sessionEnforcesOnePerTimeslot,
+} from '@/lib/session-signups';
 import ScheduleBuilder from './schedule-builder';
+import type { OrganizerSessionSignupSummary } from './components/session-signups-panel';
 
 interface SchedulePageProps {
   params: Promise<{
@@ -37,6 +42,16 @@ export default async function SchedulePage({ params }: SchedulePageProps) {
               workshopMaterials: {
                 orderBy: [{ displayOrder: 'asc' }, { id: 'asc' }],
               },
+              signups: {
+                select: {
+                  id: true,
+                  name: true,
+                  email: true,
+                  status: true,
+                  createdAt: true,
+                },
+                orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+              },
             },
             orderBy: { startTime: 'asc' },
           },
@@ -56,6 +71,16 @@ export default async function SchedulePage({ params }: SchedulePageProps) {
           },
           workshopMaterials: {
             orderBy: [{ displayOrder: 'asc' }, { id: 'asc' }],
+          },
+          signups: {
+            select: {
+              id: true,
+              name: true,
+              email: true,
+              status: true,
+              createdAt: true,
+            },
+            orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
           },
         },
         orderBy: { startTime: 'asc' },
@@ -98,7 +123,32 @@ export default async function SchedulePage({ params }: SchedulePageProps) {
     ...event.tracks.flatMap((track) => track.sessions),
   ];
 
-  // Serialize dates for client component
+  const signupSummaries: OrganizerSessionSignupSummary[] = allSessions.map(
+    (session) => {
+      const counts = countSignupStatuses(session.signups);
+      return {
+        sessionId: session.id,
+        title: session.title,
+        isPublished: session.isPublished,
+        capacityOverride: session.capacityOverride,
+        roomCapacity: session.room?.capacity ?? null,
+        roomName: session.room?.name ?? null,
+        signedUpCount: counts.signedUp,
+        waitlistedCount: counts.waitlisted,
+        enforceOnePerTimeslot: sessionEnforcesOnePerTimeslot(session.tags),
+        signups: session.signups.map((s) => ({
+          id: s.id,
+          name: s.name,
+          email: s.email,
+          status: s.status,
+          createdAt: s.createdAt.toISOString(),
+        })),
+      };
+    }
+  );
+
+  // Serialize dates for client component (strip nested signups so the board
+  // stays lean; roster lives in signupSummaries).
   const serializedEvent = {
     ...event,
     startDate: event.startDate.toISOString(),
@@ -127,6 +177,7 @@ export default async function SchedulePage({ params }: SchedulePageProps) {
         event={serializedEvent}
         acceptedTalks={event.cfpSubmissions}
         allSessions={allSessions.map(serializeSession)}
+        signupSummaries={signupSummaries}
       />
     </div>
   );
@@ -141,10 +192,12 @@ function serializeSession<
       createdAt: Date;
       updatedAt: Date;
     } & Record<string, unknown>>;
+    signups?: unknown;
   },
 >(session: T) {
+  const { signups: _signups, ...rest } = session;
   return {
-    ...session,
+    ...rest,
     startTime: session.startTime.toISOString(),
     endTime: session.endTime.toISOString(),
     createdAt: session.createdAt.toISOString(),

@@ -1,0 +1,322 @@
+'use server';
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import { Prisma } from '@prisma/client';
+import { revalidatePath } from 'next/cache';
+import { requireAdmin } from '@/lib/auth';
+import { prisma } from '@/lib/db';
+import { assertNotDemoEvent } from '@/lib/demo-mode-guard';
+import {
+  buildSessionSignupsCsv,
+  decideSignupStatus,
+  notifyWaitlistPromotion,
+  planCancelAndPromote,
+  resolveSignupCapacity,
+  sessionHasCapacity,
+} from '@/lib/session-signups';
+
+interface ActionResult {
+  success: boolean;
+  error?: string;
+  promotedId?: string | null;
+  csv?: string;
+}
+
+async function resolveEventBySlug(slug: string) {
+  return prisma.event.findUnique({
+    where: { slug },
+    select: { id: true, slug: true },
+  });
+}
+
+function refresh(slug: string, sessionId?: string) {
+  revalidatePath(`/organizer/events/${slug}/schedule`);
+  revalidatePath(`/events/${slug}/schedule`);
+  if (sessionId) {
+    revalidatePath(`/events/${slug}/schedule/${sessionId}`);
+  }
+}
+
+/**
+ * Organizer cancel. Promotes the waitlist head when a SIGNED_UP seat frees.
+ */
+export async function cancelSessionSignupAsOrganizer(
+  slug: string,
+  signupId: string
+): Promise<ActionResult> {
+  try {
+    await requireAdmin();
+    const event = await resolveEventBySlug(slug);
+    if (!event) return { success: false, error: 'Event not found' };
+    await assertNotDemoEvent(event.id);
+
+    const result = await prisma.$transaction(
+      async (tx) => {
+        const signup = await tx.sessionSignup.findFirst({
+          where: { id: signupId, eventId: event.id },
+          select: { id: true, status: true, sessionId: true },
+        });
+        if (!signup) {
+          return {
+            ok: false as const,
+            error: 'Signup not found for this event',
+          };
+        }
+
+        await tx.$queryRaw`
+          SELECT id FROM "Session" WHERE id = ${signup.sessionId} FOR UPDATE
+        `;
+
+        const activeRows = await tx.sessionSignup.findMany({
+          where: {
+            sessionId: signup.sessionId,
+            eventId: event.id,
+            status: { in: ['SIGNED_UP', 'WAITLISTED'] },
+          },
+          select: {
+            id: true,
+            status: true,
+            createdAt: true,
+            email: true,
+            name: true,
+          },
+          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        });
+
+        const plan = planCancelAndPromote({
+          signupId: signup.id,
+          signups: activeRows,
+        });
+        if (plan.error || !plan.cancelId) {
+          return {
+            ok: false as const,
+            error: plan.error ?? 'Unable to cancel signup',
+          };
+        }
+
+        await tx.sessionSignup.update({
+          where: { id: plan.cancelId },
+          data: { status: 'CANCELLED' },
+        });
+
+        let promotedId: string | null = null;
+        let promotedEmail: string | null = null;
+        let promotedName: string | null = null;
+        if (plan.promoteId) {
+          await tx.sessionSignup.update({
+            where: { id: plan.promoteId },
+            data: { status: 'SIGNED_UP' },
+          });
+          promotedId = plan.promoteId;
+          const promoted = activeRows.find((r) => r.id === plan.promoteId);
+          promotedEmail = promoted?.email ?? null;
+          promotedName = promoted?.name ?? null;
+        }
+
+        return {
+          ok: true as const,
+          sessionId: signup.sessionId,
+          promotedId,
+          promotedEmail,
+          promotedName,
+        };
+      },
+      {
+        isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+        maxWait: 5_000,
+        timeout: 10_000,
+      }
+    );
+
+    if (!result.ok) return { success: false, error: result.error };
+
+    if (result.promotedId) {
+      notifyWaitlistPromotion({
+        eventId: event.id,
+        sessionId: result.sessionId,
+        promotedSignupId: result.promotedId,
+        promotedEmail: result.promotedEmail,
+        promotedName: result.promotedName,
+        cancelledSignupId: signupId,
+      });
+    }
+
+    refresh(slug, result.sessionId);
+    return { success: true, promotedId: result.promotedId };
+  } catch (error) {
+    console.error('cancelSessionSignupAsOrganizer failed:', error);
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'Failed to cancel signup',
+    };
+  }
+}
+
+/**
+ * Organizer confirm: promote a WAITLISTED signup to SIGNED_UP when a seat
+ * is available (capacity not exceeded).
+ */
+export async function confirmSessionSignupAsOrganizer(
+  slug: string,
+  signupId: string
+): Promise<ActionResult> {
+  try {
+    await requireAdmin();
+    const event = await resolveEventBySlug(slug);
+    if (!event) return { success: false, error: 'Event not found' };
+    await assertNotDemoEvent(event.id);
+
+    const result = await prisma.$transaction(
+      async (tx) => {
+        const signup = await tx.sessionSignup.findFirst({
+          where: { id: signupId, eventId: event.id },
+          select: {
+            id: true,
+            status: true,
+            sessionId: true,
+            session: {
+              select: {
+                capacityOverride: true,
+                room: { select: { capacity: true } },
+              },
+            },
+          },
+        });
+        if (!signup) {
+          return {
+            ok: false as const,
+            error: 'Signup not found for this event',
+          };
+        }
+        if (signup.status === 'SIGNED_UP') {
+          return { ok: false as const, error: 'Signup is already confirmed' };
+        }
+        if (signup.status === 'CANCELLED') {
+          return {
+            ok: false as const,
+            error: 'Cannot confirm a cancelled signup',
+          };
+        }
+        if (signup.status !== 'WAITLISTED') {
+          return {
+            ok: false as const,
+            error: 'Only waitlisted signups can be confirmed',
+          };
+        }
+
+        await tx.$queryRaw`
+          SELECT id FROM "Session" WHERE id = ${signup.sessionId} FOR UPDATE
+        `;
+
+        const capacity = resolveSignupCapacity(signup.session.capacityOverride);
+
+        const signedUpCount = await tx.sessionSignup.count({
+          where: {
+            sessionId: signup.sessionId,
+            eventId: event.id,
+            status: 'SIGNED_UP',
+          },
+        });
+
+        // Same capacity decision path as public reserve — reject when full.
+        if (
+          sessionHasCapacity(capacity) &&
+          decideSignupStatus(signedUpCount, capacity) === 'WAITLISTED'
+        ) {
+          return {
+            ok: false as const,
+            error:
+              'Session is full. Cancel a confirmed seat first to free a spot.',
+          };
+        }
+
+        await tx.sessionSignup.update({
+          where: { id: signup.id },
+          data: { status: 'SIGNED_UP' },
+        });
+
+        return { ok: true as const, sessionId: signup.sessionId };
+      },
+      {
+        isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+        maxWait: 5_000,
+        timeout: 10_000,
+      }
+    );
+
+    if (!result.ok) return { success: false, error: result.error };
+
+    refresh(slug, result.sessionId);
+    return { success: true };
+  } catch (error) {
+    console.error('confirmSessionSignupAsOrganizer failed:', error);
+    return {
+      success: false,
+      error:
+        error instanceof Error ? error.message : 'Failed to confirm signup',
+    };
+  }
+}
+
+/**
+ * CSV export of active (and optional cancelled) sign-ups for check-in /
+ * offline roster use. Event-scoped; requires admin.
+ */
+export async function exportSessionSignupsCsv(
+  slug: string,
+  options?: { sessionId?: string; includeCancelled?: boolean }
+): Promise<ActionResult> {
+  try {
+    await requireAdmin();
+    const event = await resolveEventBySlug(slug);
+    if (!event) return { success: false, error: 'Event not found' };
+
+    const rows = await prisma.sessionSignup.findMany({
+      where: {
+        eventId: event.id,
+        ...(options?.sessionId ? { sessionId: options.sessionId } : {}),
+        ...(options?.includeCancelled
+          ? {}
+          : { status: { in: ['SIGNED_UP', 'WAITLISTED'] } }),
+      },
+      select: {
+        name: true,
+        email: true,
+        status: true,
+        clerkUserId: true,
+        createdAt: true,
+        sessionId: true,
+        session: { select: { title: true } },
+      },
+      orderBy: [
+        { session: { startTime: 'asc' } },
+        { status: 'asc' },
+        { createdAt: 'asc' },
+      ],
+    });
+
+    const csv = buildSessionSignupsCsv(
+      rows.map((row) => ({
+        sessionTitle: row.session.title,
+        sessionId: row.sessionId,
+        name: row.name,
+        email: row.email,
+        status: row.status,
+        clerkUserId: row.clerkUserId,
+        createdAt: row.createdAt,
+      }))
+    );
+
+    return { success: true, csv };
+  } catch (error) {
+    console.error('exportSessionSignupsCsv failed:', error);
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'Failed to export CSV',
+    };
+  }
+}

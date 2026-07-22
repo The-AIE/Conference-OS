@@ -8,6 +8,10 @@
 import { useState, useEffect } from 'react';
 import { Session, Track, Room, SessionType } from '@prisma/client';
 import { X } from 'lucide-react';
+import {
+  sessionEnforcesOnePerTimeslot,
+  withOnePerTimeslotTag,
+} from '@/lib/session-signups';
 import SessionImagePicker from './session-image-picker';
 import WorkshopMaterialsEditor from './workshop-materials-editor';
 import type { ScheduleSession, WorkshopMaterialSummary } from '../schedule-types';
@@ -78,11 +82,27 @@ export default function SessionModal({
     featureImageUrl: '',
     isPublished: false,
     capacityOverride: '',
+    /** Capacity-limited sessions require attendee sign-up (#138). */
+    requireSignup: false,
+    /** Optional one-reservation-per-time-slot (Session.tags). */
+    onePerTimeslot: false,
   });
 
   // Initialize form data when session changes
   useEffect(() => {
     if (session && mode === 'edit') {
+      const roomCap =
+        session.room?.capacity ??
+        rooms.find((r) => r.id === session.roomId)?.capacity ??
+        null;
+      const hasPositiveOverride =
+        session.capacityOverride != null && session.capacityOverride > 0;
+      // Sign-up UI is capacity-driven (override or room). Checkbox reflects
+      // either an explicit override or room-backed capacity in force.
+      const requireSignup =
+        hasPositiveOverride ||
+        (session.capacityOverride == null && !!roomCap && roomCap > 0);
+
       setFormData({
         title: session.title,
         description: session.description || '',
@@ -103,6 +123,8 @@ export default function SessionModal({
         featureImageUrl: session.slidesBaseUrl || '',
         isPublished: session.isPublished,
         capacityOverride: session.capacityOverride?.toString() || '',
+        requireSignup,
+        onePerTimeslot: sessionEnforcesOnePerTimeslot(session.tags),
       });
     } else {
       setFormData({
@@ -125,19 +147,55 @@ export default function SessionModal({
         featureImageUrl: '',
         isPublished: false,
         capacityOverride: '',
+        requireSignup: false,
+        onePerTimeslot: false,
       });
     }
-  }, [session, mode, open]);
+  }, [session, mode, open, rooms]);
+
+  const selectedRoomCapacity =
+    rooms.find((r) => r.id === formData.roomId)?.capacity ?? null;
 
   const handleChange = (
     e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>
   ) => {
     const { name, value, type } = e.target;
-    setFormData((prev) => ({
-      ...prev,
-      [name]:
-        type === 'checkbox' ? (e.target as HTMLInputElement).checked : value,
-    }));
+    const checked =
+      type === 'checkbox' ? (e.target as HTMLInputElement).checked : undefined;
+
+    setFormData((prev) => {
+      const next = {
+        ...prev,
+        [name]: type === 'checkbox' ? checked : value,
+      };
+
+      // Require sign-up: default capacity to room when enabling without override.
+      if (name === 'requireSignup' && checked === true) {
+        if (!prev.capacityOverride) {
+          const roomCap =
+            rooms.find((r) => r.id === prev.roomId)?.capacity ?? null;
+          if (roomCap != null && roomCap > 0) {
+            next.capacityOverride = String(roomCap);
+          }
+        }
+      }
+      // Disabling clears override so room-only fallback no longer offers sign-up
+      // unless a room remains — set override to null and leave room capacity
+      // alone; public resolve still falls back to room. To fully disable with
+      // a room assigned, set capacity override empty AND we store a 0? Schema
+      // treats 0 as unlimited. Clearing override keeps room fallback.
+      // When unchecked, set capacityOverride empty; if room exists, sign-ups
+      // still appear. Document that organizers should set capacity only when
+      // needed. Better: when unchecked, set capacityOverride empty and rely
+      // on positive override only for signup in resolve — but schema says or room.
+      // Keep prior semantics: uncheck just clears override field.
+
+      if (name === 'requireSignup' && checked === false) {
+        next.capacityOverride = '';
+      }
+
+      return next;
+    });
   };
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
@@ -145,6 +203,27 @@ export default function SessionModal({
     setIsLoading(true);
 
     try {
+      let capacityOverride: number | null = formData.capacityOverride
+        ? parseInt(formData.capacityOverride, 10)
+        : null;
+      if (Number.isNaN(capacityOverride as number)) capacityOverride = null;
+
+      // When require signup is on but override empty, persist room capacity.
+      if (formData.requireSignup && (capacityOverride == null || capacityOverride <= 0)) {
+        const roomCap = selectedRoomCapacity;
+        if (roomCap != null && roomCap > 0) {
+          capacityOverride = roomCap;
+        }
+      }
+      // When require signup is off, clear override so only room capacity
+      // (if any) remains as the schema fallback.
+      if (!formData.requireSignup) {
+        capacityOverride = null;
+      }
+
+      const baseTags = session?.tags ?? [];
+      const tags = withOnePerTimeslotTag(baseTags, formData.onePerTimeslot);
+
       const data = {
         title: formData.title,
         description: formData.description || null,
@@ -165,11 +244,12 @@ export default function SessionModal({
         // Store feature image in slidesBaseUrl until schema gets a dedicated field
         slidesBaseUrl: formData.featureImageUrl || null,
         isPublished: formData.isPublished,
-        capacityOverride: formData.capacityOverride ? parseInt(formData.capacityOverride) : null,
+        capacityOverride,
+        tags,
       };
 
       if (mode === 'create') {
-        await onCreate({ ...data, slug: null, tags: [], slideCount: 0 });
+        await onCreate({ ...data, slug: null, slideCount: 0 });
       } else if (session) {
         await onUpdate(session.id, data);
       }
@@ -447,18 +527,66 @@ export default function SessionModal({
 
               <div>
                 <label className="block text-sm font-medium text-gray-300 mb-2">
-                  Capacity Override
+                  Capacity limit (sign-up)
                 </label>
                 <input
                   type="number"
                   name="capacityOverride"
                   value={formData.capacityOverride}
                   onChange={handleChange}
-                  min="0"
-                  className="w-full rounded-lg bg-gray-700 border border-gray-600 px-4 py-2 text-white placeholder-gray-400 focus:border-blue-500 focus:outline-none"
-                  placeholder="Leave empty to use room capacity"
+                  min="1"
+                  disabled={!formData.requireSignup}
+                  className="w-full rounded-lg bg-gray-700 border border-gray-600 px-4 py-2 text-white placeholder-gray-400 focus:border-blue-500 focus:outline-none disabled:opacity-50"
+                  placeholder={
+                    selectedRoomCapacity
+                      ? `Default: room (${selectedRoomCapacity})`
+                      : 'e.g. 30'
+                  }
                 />
+                <p className="mt-1 text-xs text-gray-400">
+                  Defaults to room capacity when set; overridable per session.
+                </p>
               </div>
+            </div>
+
+            <div className="mt-4 space-y-3">
+              <label className="flex items-start gap-3 cursor-pointer">
+                <input
+                  type="checkbox"
+                  name="requireSignup"
+                  checked={formData.requireSignup}
+                  onChange={handleChange}
+                  className="mt-1 rounded border-gray-600 bg-gray-700 text-blue-500 focus:ring-blue-500"
+                />
+                <span>
+                  <span className="block text-sm font-medium text-gray-200">
+                    Capacity-limited / require attendee sign-up
+                  </span>
+                  <span className="block text-xs text-gray-400 mt-0.5">
+                    Attendees reserve a seat on the public session page. When
+                    full, new requests join the waitlist.
+                  </span>
+                </span>
+              </label>
+
+              <label className="flex items-start gap-3 cursor-pointer">
+                <input
+                  type="checkbox"
+                  name="onePerTimeslot"
+                  checked={formData.onePerTimeslot}
+                  onChange={handleChange}
+                  className="mt-1 rounded border-gray-600 bg-gray-700 text-blue-500 focus:ring-blue-500"
+                />
+                <span>
+                  <span className="block text-sm font-medium text-gray-200">
+                    One reservation per overlapping time slot
+                  </span>
+                  <span className="block text-xs text-gray-400 mt-0.5">
+                    Attendees cannot hold another active reservation that
+                    overlaps this session.
+                  </span>
+                </span>
+              </label>
             </div>
           </div>
 

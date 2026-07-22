@@ -7,8 +7,15 @@ import Link from 'next/link';
 import { ChevronRight } from 'lucide-react';
 import { notFound } from 'next/navigation';
 import { cache } from 'react';
+import { getCurrentUser } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { isSchedulePublished } from '@/lib/schedule-visibility';
+import {
+  resolveSignupCapacity,
+  sessionEnforcesOnePerTimeslot,
+  sessionHasCapacity,
+  waitlistPosition,
+} from '@/lib/session-signups';
 import { projectWorkshopMaterialsForViewer } from '@/lib/workshop-access';
 import { viewerHoldsEventTicket } from '@/lib/workshop-access-server';
 import {
@@ -17,6 +24,7 @@ import {
   sessionDayLabel,
   type ScheduleSessionDetail,
 } from '../session-detail';
+import SessionSignupForm from '../session-signup-form';
 
 interface SessionPageProps {
   params: Promise<{
@@ -35,7 +43,9 @@ const sessionSelect = {
   sessionType: true,
   startTime: true,
   endTime: true,
-  room: { select: { name: true } },
+  capacityOverride: true,
+  tags: true,
+  room: { select: { name: true, capacity: true } },
   track: { select: { name: true, color: true } },
   virtualSession: { select: { id: true } },
   workshopMaterials: {
@@ -49,6 +59,17 @@ const sessionSelect = {
       isGated: true,
       displayOrder: true,
     },
+  },
+  signups: {
+    where: { status: { in: ['SIGNED_UP' as const, 'WAITLISTED' as const] } },
+    select: {
+      id: true,
+      status: true,
+      email: true,
+      clerkUserId: true,
+      createdAt: true,
+    },
+    orderBy: [{ createdAt: 'asc' as const }, { id: 'asc' as const }],
   },
   event: {
     select: {
@@ -118,6 +139,40 @@ export default async function ScheduleSessionPage({ params }: SessionPageProps) 
   const dayLabel = sessionDayLabel(detail.startTime, session.event.timezone);
   const scheduleHref = `/events/${session.event.slug}/schedule`;
 
+  const capacity = resolveSignupCapacity(session.capacityOverride);
+  const signedUpCount = session.signups.filter((s) => s.status === 'SIGNED_UP').length;
+  const waitlistedCount = session.signups.filter((s) => s.status === 'WAITLISTED').length;
+  const waitlisted = session.signups.filter((s) => s.status === 'WAITLISTED');
+  const enforceOnePerTimeslot = sessionEnforcesOnePerTimeslot(session.tags);
+
+  const user = await getCurrentUser();
+  let mySignup: {
+    id: string;
+    status: 'SIGNED_UP' | 'WAITLISTED';
+    waitlistPosition: number | null;
+  } | null = null;
+
+  if (user) {
+    const mine = session.signups.find(
+      (s) => s.clerkUserId && s.clerkUserId === user.id
+    );
+    if (mine && (mine.status === 'SIGNED_UP' || mine.status === 'WAITLISTED')) {
+      mySignup = {
+        id: mine.id,
+        status: mine.status,
+        waitlistPosition:
+          mine.status === 'WAITLISTED'
+            ? waitlistPosition(waitlisted, mine.id)
+            : null,
+      };
+    }
+  }
+
+  const defaultName = user
+    ? [user.firstName, user.lastName].filter(Boolean).join(' ').trim()
+    : '';
+  const defaultEmail = user?.email ?? '';
+
   return (
     <main className="min-h-screen bg-gray-50 px-4 py-8 sm:px-6 sm:py-12">
       <div className="mx-auto max-w-4xl">
@@ -163,6 +218,24 @@ export default async function ScheduleSessionPage({ params }: SessionPageProps) 
             timezone={session.event.timezone}
             headingLevel={1}
           />
+
+          {sessionHasCapacity(capacity) && capacity != null ? (
+            <SessionSignupForm
+              eventSlug={session.event.slug}
+              sessionId={session.id}
+              sessionTitle={session.title}
+              view={{
+                capacity,
+                signedUpCount,
+                waitlistedCount,
+                mySignup,
+                defaultName,
+                defaultEmail,
+                isSignedIn: !!user?.id,
+                enforceOnePerTimeslot,
+              }}
+            />
+          ) : null}
         </article>
 
         <div className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-3">

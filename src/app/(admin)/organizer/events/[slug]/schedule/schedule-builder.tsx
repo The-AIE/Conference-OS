@@ -27,6 +27,10 @@ import { ScheduleBoard } from './components/schedule-board';
 import { TracksManager } from './components/tracks-manager';
 import { SchedulePublishControl } from './components/schedule-publish-control';
 import { ScheduleLintPanel } from './components/schedule-lint-panel';
+import {
+  SessionSignupsPanel,
+  type OrganizerSessionSignupSummary,
+} from './components/session-signups-panel';
 import type { AcceptedTalk, ScheduleSession } from './schedule-types';
 import {
   resizeEndTime,
@@ -34,6 +38,11 @@ import {
   type ScheduledRoomPlacement,
 } from '@/lib/schedule-editor';
 import { lintSchedule, scheduleLintRevision } from '@/lib/schedule-lint';
+import {
+  formatSignupSummary,
+  resolveSignupCapacity,
+  sessionHasCapacity,
+} from '@/lib/session-signups';
 import { EmptyState } from '@/components/organizer';
 
 // page.tsx serializes Date fields to ISO strings before passing initial
@@ -64,6 +73,8 @@ interface ScheduleBuilderProps {
   };
   allSessions: SessionWithRelations[];
   acceptedTalks: AcceptedTalk[];
+  /** #138 session sign-up rosters (loaded server-side). */
+  signupSummaries?: OrganizerSessionSignupSummary[];
 }
 
 type ModalMode = 'create' | 'edit';
@@ -72,12 +83,13 @@ export default function ScheduleBuilder({
   event,
   allSessions,
   acceptedTalks: initialAcceptedTalks,
+  signupSummaries = [],
 }: ScheduleBuilderProps) {
   const [sessions, setSessions] = useState<SessionWithRelations[]>(allSessions);
   const [tracks, setTracks] = useState(event.tracks);
   const [rooms] = useState(event.venue?.rooms || []);
   const [acceptedTalks, setAcceptedTalks] = useState(initialAcceptedTalks);
-  const [view, setView] = useState<'board' | 'list'>('board');
+  const [view, setView] = useState<'board' | 'list' | 'signups'>('board');
   const [scheduleBusy, setScheduleBusy] = useState(false);
   const [undoMove, setUndoMove] = useState<{
     sessionId: string;
@@ -489,19 +501,25 @@ export default function ScheduleBuilder({
       <ScheduleLintPanel key={lintRevision} findings={lintFindings} />
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-gray-700">
         <div className="flex gap-6" role="group" aria-label="Schedule editor view">
-          {(['board', 'list'] as const).map((item) => (
+          {(
+            [
+              { id: 'board', label: 'Board' },
+              { id: 'list', label: 'List' },
+              { id: 'signups', label: 'Sign-ups' },
+            ] as const
+          ).map((item) => (
             <button
-              key={item}
+              key={item.id}
               type="button"
-              aria-pressed={view === item}
-              onClick={() => setView(item)}
-              className={`border-b-2 px-2 pb-4 font-medium capitalize ${
-                view === item
+              aria-pressed={view === item.id}
+              onClick={() => setView(item.id)}
+              className={`border-b-2 px-2 pb-4 font-medium ${
+                view === item.id
                   ? 'border-blue-500 text-white'
                   : 'border-transparent text-gray-400 hover:text-white'
               }`}
             >
-              {item}
+              {item.label}
             </button>
           ))}
         </div>
@@ -644,7 +662,7 @@ export default function ScheduleBuilder({
               >
                 <div className="flex justify-between items-start gap-4">
                   <div className="flex-1">
-                    <div className="flex items-center gap-3 mb-2">
+                    <div className="flex items-center gap-3 mb-2 flex-wrap">
                       <h3 className="text-lg font-semibold text-white">{session.title}</h3>
                       <span className="px-2 py-1 bg-gray-700 text-gray-300 text-xs rounded">
                         {session.sessionType}
@@ -654,6 +672,22 @@ export default function ScheduleBuilder({
                           Published
                         </span>
                       )}
+                      {(() => {
+                        const capacity = resolveSignupCapacity(
+                          session.capacityOverride
+                        );
+                        if (!sessionHasCapacity(capacity)) return null;
+                        const summary = signupSummaries.find(
+                          (s) => s.sessionId === session.id
+                        );
+                        const signed = summary?.signedUpCount ?? 0;
+                        const waitlisted = summary?.waitlistedCount ?? 0;
+                        return (
+                          <span className="px-2 py-1 bg-nebula-900/50 text-nebula-200 text-xs rounded">
+                            {formatSignupSummary(signed, waitlisted, capacity)}
+                          </span>
+                        );
+                      })()}
                     </div>
 
                     <div className="text-sm text-gray-400 space-y-1">
@@ -724,6 +758,10 @@ export default function ScheduleBuilder({
           )}
           </div>
           </>
+        )}
+
+        {view === 'signups' && (
+          <SessionSignupsPanel slug={event.slug} sessions={signupSummaries} />
         )}
       </div>
 
