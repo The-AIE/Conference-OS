@@ -97,6 +97,13 @@ export function DemoDiscovery({ events }: DemoDiscoveryProps) {
                   </span>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
+                  <Link
+                    href={`/organizer/events/${event.slug}`}
+                    className="inline-flex items-center gap-1 rounded-md bg-blue-500 px-2.5 py-1 text-xs font-bold text-white transition-colors hover:bg-blue-400"
+                  >
+                    <LayoutDashboard className="h-3.5 w-3.5" aria-hidden={true} />
+                    Open Admin Panel →
+                  </Link>
                   {getDemoOrganizerNav(event.slug).map((item) => (
                     <Link
                       key={item.href}
@@ -210,6 +217,13 @@ export function DemoRoleSelector({
             <LayoutDashboard className="h-3.5 w-3.5" aria-hidden={true} />
             Organizer view
           </span>
+          <Link
+            href={`/organizer/events/${eventSlug}`}
+            className="inline-flex items-center gap-1 rounded-md bg-yellow-400/90 px-2.5 py-0.5 text-xs font-bold text-yellow-950 transition-colors hover:bg-yellow-300"
+          >
+            <LayoutDashboard className="h-3.5 w-3.5" aria-hidden={true} />
+            Open Admin Panel →
+          </Link>
           {organizerNav.map((item) => (
             <Link
               key={item.href}
