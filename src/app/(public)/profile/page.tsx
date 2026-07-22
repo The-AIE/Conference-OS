@@ -5,10 +5,15 @@
  */
 import Link from "next/link";
 import { format } from "date-fns";
-import { Calendar, ExternalLink } from "lucide-react";
+import { Calendar, ExternalLink, Ticket } from "lucide-react";
 import { requireAuth, getCurrentUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
+import {
+  getProfilePortalSections,
+  type ProfileRoleSection,
+} from "@/lib/profile-role-sections";
 import { ProfileForm } from "./profile-form";
+import { RolePortalCards } from "./role-portal-cards";
 import { PersonAvatar } from "@/components/person-avatar";
 
 // requireAuth() is the fail-closed gate documented in src/lib/auth.ts: it
@@ -22,31 +27,105 @@ export const metadata = {
   robots: { index: false, follow: false },
 };
 
+const ROLE_LABELS: Record<string, string> = {
+  admin: "Organizer",
+  organizer: "Organizer",
+  speaker: "Speaker",
+  sponsor: "Sponsor",
+  reviewer: "Reviewer",
+  promoter: "Promoter",
+  attendee: "Attendee",
+};
+
+function roleLabel(role: string | null | undefined): string {
+  if (!role) return "Attendee";
+  return ROLE_LABELS[role] ?? "Attendee";
+}
+
+function formatCfpStatus(status: string): string {
+  return status
+    .toLowerCase()
+    .split("_")
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join(" ");
+}
+
 export default async function ProfilePage() {
   const userId = await requireAuth();
   const user = await getCurrentUser();
+  const role = user?.role ?? "attendee";
 
-  const [profile, registrations] = await Promise.all([
-    prisma.userProfile.upsert({
-      where: { clerkUserId: userId },
-      update: {},
-      create: { clerkUserId: userId },
-    }),
-    prisma.registration.findMany({
-      where: { clerkUserId: userId },
-      include: { event: true },
-      orderBy: { event: { startDate: "desc" } },
-    }),
-  ]);
+  const [profile, registrations, cfpSubmissions, reviewScoreCount] =
+    await Promise.all([
+      prisma.userProfile.upsert({
+        where: { clerkUserId: userId },
+        update: {},
+        create: { clerkUserId: userId },
+      }),
+      prisma.registration.findMany({
+        where: { clerkUserId: userId },
+        include: {
+          event: {
+            select: {
+              id: true,
+              name: true,
+              slug: true,
+              startDate: true,
+              endDate: true,
+            },
+          },
+          ticketType: { select: { name: true } },
+        },
+        orderBy: { event: { startDate: "desc" } },
+      }),
+      // Speaker / CFP data — only used for status copy when role is speaker
+      // (or admin browsing their own submissions). Cheap even for attendees.
+      prisma.cfpSubmission.findMany({
+        where: { clerkUserId: userId },
+        select: {
+          id: true,
+          talkTitle: true,
+          status: true,
+          event: { select: { name: true, slug: true } },
+        },
+        orderBy: { createdAt: "desc" },
+        take: 20,
+      }),
+      prisma.cfpScore.count({
+        where: { reviewerClerkId: userId },
+      }),
+    ]);
 
-  const name = [user?.firstName, user?.lastName].filter(Boolean).join(" ") || "Your profile";
+  const name =
+    [user?.firstName, user?.lastName].filter(Boolean).join(" ") ||
+    "Your profile";
+  const portalSections = getProfilePortalSections(role);
+
+  const statusById: Partial<
+    Record<ProfileRoleSection["id"], string>
+  > = {};
+  if (cfpSubmissions.length > 0) {
+    const accepted = cfpSubmissions.filter((s) =>
+      ["ACCEPTED", "CONFIRMED"].includes(s.status)
+    ).length;
+    statusById.speaker =
+      accepted > 0
+        ? `${cfpSubmissions.length} CFP submission${cfpSubmissions.length === 1 ? "" : "s"} · ${accepted} accepted`
+        : `${cfpSubmissions.length} CFP submission${cfpSubmissions.length === 1 ? "" : "s"}`;
+  }
+  if (reviewScoreCount > 0) {
+    statusById.reviewer = `${reviewScoreCount} review${reviewScoreCount === 1 ? "" : "s"} scored`;
+  }
+  if (registrations.length > 0) {
+    // Not a portal card — used only if we later surface a count elsewhere.
+  }
 
   return (
-    <main className="mx-auto w-full max-w-2xl flex-1 px-4 py-16 sm:px-6">
+    <main className="mx-auto w-full max-w-2xl flex-1 px-4 py-12 sm:px-6 sm:py-16">
       <p className="text-xs font-semibold uppercase tracking-widest text-[#0055FF]">
         My profile
       </p>
-      <div className="mt-2 flex items-center gap-4">
+      <div className="mt-2 flex flex-col gap-4 sm:flex-row sm:items-center">
         <PersonAvatar
           name={name}
           uploadedAvatarUrl={profile.avatarUrl}
@@ -54,14 +133,27 @@ export default async function ProfilePage() {
           loading="eager"
           className="h-16 w-16 border border-gray-200 text-lg"
         />
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight text-gray-900">{name}</h1>
-          {user?.email ? <p className="mt-1 text-gray-600">{user.email}</p> : null}
+        <div className="min-w-0">
+          <h1 className="text-3xl font-bold tracking-tight text-gray-900">
+            {name}
+          </h1>
+          {user?.email ? (
+            <p className="mt-1 truncate text-gray-600">{user.email}</p>
+          ) : null}
+          <p className="mt-2">
+            <span className="inline-flex items-center rounded-full border border-gray-200 bg-gray-50 px-2.5 py-0.5 text-xs font-medium text-gray-700">
+              {roleLabel(role)}
+            </span>
+          </p>
         </div>
       </div>
 
+      <RolePortalCards sections={portalSections} statusById={statusById} />
+
       <div className="mt-10">
         <ProfileForm
+          accountName={name === "Your profile" ? null : name}
+          accountEmail={user?.email ?? null}
           initialProfile={{
             city: profile.city ?? "",
             state: profile.state ?? "",
@@ -78,14 +170,27 @@ export default async function ProfilePage() {
         />
       </div>
 
-      <div className="mt-12">
-        <h2 className="text-sm font-semibold uppercase tracking-wide text-gray-900">
-          Past events
+      <section
+        aria-labelledby="profile-registrations-heading"
+        className="mt-12"
+      >
+        <h2
+          id="profile-registrations-heading"
+          className="text-sm font-semibold uppercase tracking-wide text-gray-900"
+        >
+          Your tickets &amp; events
         </h2>
+        <p className="mt-1 text-sm text-gray-600">
+          Registrations linked to this account. Manage event details from each
+          event page.
+        </p>
         {registrations.length === 0 ? (
           <p className="mt-3 text-sm text-gray-600">
             You haven&apos;t registered for any events yet.{" "}
-            <Link href="/events" className="font-medium text-[#0055FF] hover:underline">
+            <Link
+              href="/events"
+              className="font-medium text-[#0055FF] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0055FF] focus-visible:ring-offset-2"
+            >
               Browse events
             </Link>
             .
@@ -95,27 +200,91 @@ export default async function ProfilePage() {
             {registrations.map((reg) => (
               <li
                 key={reg.id}
-                className="flex items-center justify-between gap-4 rounded-lg border border-gray-200 bg-gray-50 p-4"
+                className="flex flex-col gap-3 rounded-lg border border-gray-200 bg-gray-50 p-4 sm:flex-row sm:items-center sm:justify-between"
               >
-                <div>
-                  <p className="font-semibold text-gray-900">{reg.event.name}</p>
-                  <p className="mt-1 flex items-center gap-1.5 text-sm text-gray-500">
-                    <Calendar className="h-4 w-4" />
-                    {format(new Date(reg.event.startDate), "MMM d, yyyy")} –{" "}
-                    {format(new Date(reg.event.endDate), "MMM d, yyyy")}
+                <div className="min-w-0">
+                  <p className="font-semibold text-gray-900">
+                    {reg.event.name}
+                  </p>
+                  <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-gray-500">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Calendar className="h-4 w-4 shrink-0" aria-hidden="true" />
+                      {format(new Date(reg.event.startDate), "MMM d, yyyy")} –{" "}
+                      {format(new Date(reg.event.endDate), "MMM d, yyyy")}
+                    </span>
+                    {reg.ticketType?.name ? (
+                      <span className="inline-flex items-center gap-1.5">
+                        <Ticket className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        {reg.ticketType.name}
+                      </span>
+                    ) : null}
                   </p>
                 </div>
                 <Link
                   href={`/events/${reg.event.slug}`}
-                  className="inline-flex shrink-0 items-center gap-1 text-sm font-medium text-[#0055FF] hover:underline"
+                  className="inline-flex shrink-0 items-center gap-1 text-sm font-medium text-[#0055FF] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0055FF] focus-visible:ring-offset-2"
                 >
-                  View <ExternalLink className="h-3.5 w-3.5" />
+                  View event{" "}
+                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                 </Link>
               </li>
             ))}
           </ul>
         )}
-      </div>
+      </section>
+
+      {role === "speaker" || cfpSubmissions.length > 0 ? (
+        <section
+          aria-labelledby="profile-cfp-heading"
+          className="mt-12"
+        >
+          <h2
+            id="profile-cfp-heading"
+            className="text-sm font-semibold uppercase tracking-wide text-gray-900"
+          >
+            CFP &amp; sessions
+          </h2>
+          <p className="mt-1 text-sm text-gray-600">
+            Status overview only — full speaker tools live in the{" "}
+            <Link
+              href="/speaker"
+              className="font-medium text-[#0055FF] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0055FF] focus-visible:ring-offset-2"
+            >
+              speaker portal
+            </Link>
+            .
+          </p>
+          {cfpSubmissions.length === 0 ? (
+            <p className="mt-3 text-sm text-gray-600">
+              No CFP submissions linked to this account yet.
+            </p>
+          ) : (
+            <ul className="mt-4 space-y-3">
+              {cfpSubmissions.map((sub) => (
+                <li
+                  key={sub.id}
+                  className="rounded-lg border border-gray-200 bg-white p-4"
+                >
+                  <p className="font-semibold text-gray-900">{sub.talkTitle}</p>
+                  <p className="mt-1 text-sm text-gray-600">
+                    {sub.event.name}
+                    {" · "}
+                    <span className="font-medium text-gray-800">
+                      {formatCfpStatus(sub.status)}
+                    </span>
+                  </p>
+                  <Link
+                    href={`/events/${sub.event.slug}/cfp`}
+                    className="mt-2 inline-flex text-sm font-medium text-[#0055FF] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0055FF] focus-visible:ring-offset-2"
+                  >
+                    View CFP for this event
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      ) : null}
     </main>
   );
 }
