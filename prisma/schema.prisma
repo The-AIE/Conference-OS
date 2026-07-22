@@ -183,6 +183,7 @@ model Event {
   testimonials           EventTestimonial[]
   eventReviews           EventReview[]
   integrations           EventIntegration[]
+  vendors                Vendor[]
 }
 
 enum EventStatus {
@@ -1536,7 +1537,9 @@ model ExpenseItem {
   categoryId    String
   category      ExpenseCategory @relation(fields: [categoryId], references: [id], onDelete: Cascade)
   description   String
-  vendor        String?
+  vendor        String? // legacy free-text vendor name; kept for back-compat
+  vendorId      String? // #362: optional link to a structured Vendor record
+  vendorRecord  Vendor?         @relation(fields: [vendorId], references: [id], onDelete: SetNull)
   budgetedCents Int             @default(0)
   actualCents   Int?
   paid          Boolean         @default(false)
@@ -1547,6 +1550,7 @@ model ExpenseItem {
   updatedAt     DateTime        @updatedAt
 
   @@index([categoryId])
+  @@index([vendorId])
 }
 
 // ─── REVENUE TARGETS (issue #243) ─────────────────────────
@@ -1816,4 +1820,27 @@ model EventReview {
 
   @@index([eventId])
   @@index([eventId, status])
+}
+
+/// #362: A structured vendor an expense can link to — contact details plus the
+/// quote it references. Reusable across ExpenseItems. Additive; ExpenseItem's
+/// legacy free-text `vendor` string is retained for back-compat.
+model Vendor {
+  id               String        @id @default(cuid())
+  eventId          String
+  event            Event         @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  name             String // company / vendor name
+  contactName      String?
+  contactEmail     String?
+  contactPhone     String?
+  website          String?
+  quoteAmountCents Int? // what the vendor quoted (distinct from ExpenseItem.actualCents)
+  quoteReference   String? // quote number / reference
+  quoteUrl         String? // link to the quote document/attachment
+  notes            String?
+  expenses         ExpenseItem[]
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  @@index([eventId])
 }
