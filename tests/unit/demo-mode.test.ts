@@ -89,6 +89,7 @@ function makeEvent(overrides: Partial<Event> = {}): Event {
     accessibilityPolicy: null,
     eventFormat: 'IN_PERSON',
     eventType: 'CONFERENCE',
+    reviewIcon: null,
     themePrimaryColor: null,
     themeAccentColor: null,
     themeDarkBg: null,

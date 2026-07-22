@@ -176,6 +176,10 @@ model Event {
   eventType           EventType             @default(CONFERENCE) // #117
   sessionSignups      SessionSignup[]       // #138
   sponsorCompTickets  SponsorCompTicket[]   // #139
+  // Configurable rating icon for reviews/testimonials: "star" (default),
+  // "rocket", "heart", etc. Rendered by the shared Rating component.
+  reviewIcon          String?               @default("star")
+  testimonials        EventTestimonial[]
 }
 
 enum EventStatus {
@@ -1702,4 +1706,29 @@ enum CompTicketStatus {
   SENT
   CLAIMED
   REVOKED
+}
+
+/// Event reviews / testimonials / UGC social proof. One model powers per-event
+/// reviews, the cross-event social-proof scrollers, and the master review DB.
+/// Additive; distinct from SessionReview (per-session attendee feedback).
+model EventTestimonial {
+  id            String       @id @default(cuid())
+  eventId       String
+  event         Event        @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  authorName    String
+  authorRole    String? // "Attendee" | "Sponsor" | "Speaker" | "Partner"
+  authorTitle   String? // job title / company
+  avatarUrl     String?
+  quote         String // the testimonial / review text
+  rating        Int? // 1-5, rendered with Event.reviewIcon
+  mediaUrl      String? // UGC clip (video/image) url
+  mediaType     String? // "video" | "image"
+  isHighlighted Boolean      @default(false) // feature on home / social proof
+  status        ReviewStatus @default(APPROVED)
+  source        String? // "attendee" | "sponsor" | "import"
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  @@index([eventId])
+  @@index([isHighlighted])
 }
