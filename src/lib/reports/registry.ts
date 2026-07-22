@@ -542,6 +542,84 @@ const headcount: Runner = async ({ eventId, filters }) => {
   return finalize(filtered, tickets.length > REPORT_EXPORT_LIMIT);
 };
 
+const expenses: Runner = async ({ eventId, filters }) => {
+  const categories = await prisma.expenseCategory.findMany({
+    where: { eventId },
+    orderBy: [{ displayOrder: "asc" }, { createdAt: "asc" }],
+    include: {
+      items: {
+        orderBy: [{ displayOrder: "asc" }, { createdAt: "asc" }],
+        ...(filters.paid ? { where: { paid: filters.paid === "Yes" } } : {}),
+      },
+    },
+  });
+  const rows: ReportRow[] = [];
+  let totalBudgeted = 0;
+  let totalActual = 0;
+  let totalVariance = 0;
+  for (const category of categories) {
+    let subBudgeted = 0;
+    let subActual = 0;
+    let subVariance = 0;
+    for (const item of category.items) {
+      subBudgeted += item.budgetedCents;
+      if (item.actualCents != null) {
+        subActual += item.actualCents;
+        subVariance += item.actualCents - item.budgetedCents;
+      }
+      rows.push({
+        __rowId: item.id,
+        category: category.name,
+        description: item.description,
+        vendor: item.vendor ?? "",
+        budgeted: usd(item.budgetedCents),
+        actual: item.actualCents == null ? "" : usd(item.actualCents),
+        variance:
+          item.actualCents == null
+            ? ""
+            : usd(item.actualCents - item.budgetedCents),
+        paid: item.paid ? "Yes" : "No",
+        date: item.incurredOn
+          ? item.incurredOn.toISOString().slice(0, 10)
+          : "",
+        notes: item.notes ?? "",
+      });
+    }
+    if (category.items.length > 0) {
+      rows.push({
+        __rowId: `${category.id}-subtotal`,
+        category: category.name,
+        description: "Subtotal",
+        vendor: "",
+        budgeted: usd(subBudgeted),
+        actual: usd(subActual),
+        variance: usd(subVariance),
+        paid: "",
+        date: "",
+        notes: "",
+      });
+    }
+    totalBudgeted += subBudgeted;
+    totalActual += subActual;
+    totalVariance += subVariance;
+  }
+  if (rows.length > 0) {
+    rows.push({
+      __rowId: "expenses-total",
+      category: "TOTAL",
+      description: "",
+      vendor: "",
+      budgeted: usd(totalBudgeted),
+      actual: usd(totalActual),
+      variance: usd(totalVariance),
+      paid: "",
+      date: "",
+      notes: "",
+    });
+  }
+  return finalize(rows);
+};
+
 export const REPORT_RUNNERS: Record<string, Runner> = {
   attendees,
   "ticket-sales": ticketSales,
@@ -554,4 +632,5 @@ export const REPORT_RUNNERS: Record<string, Runner> = {
   volunteers,
   vendors,
   headcount,
+  expenses,
 };

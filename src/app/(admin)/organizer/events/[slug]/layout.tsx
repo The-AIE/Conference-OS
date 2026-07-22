@@ -22,6 +22,7 @@ import {
   Mail,
   ClipboardList,
   Award,
+  Wallet,
   MessageSquare,
   Plug,
   ChevronLeft,
@@ -187,6 +188,12 @@ export default function EventLayout({ children }: EventLayoutProps) {
       href: `/organizer/events/${slug}/sponsorship`,
       icon: Award,
       isActive: isActive('/sponsorship'),
+    },
+    {
+      name: 'Budget',
+      href: `/organizer/events/${slug}/expenses`,
+      icon: Wallet,
+      isActive: isActive('/expenses'),
     },
     {
       name: 'Check-in',

@@ -168,6 +168,7 @@ model Event {
   slackIntegration    SlackIntegration?
   slackDeliveries     SlackDelivery[]
   inventoryCommitments SponsorInventoryCommitment[]
+  expenseCategories   ExpenseCategory[]
 }
 
 enum EventStatus {
@@ -1470,4 +1471,46 @@ enum BroadcastStatus {
   SENT
   PARTIAL
   FAILED
+}
+
+// ─── EVENT BUDGET / P&L (issue #242) ──────────────────────
+
+/// Expense budget category — groups line items for the event P&L
+/// (Venue, Food & Beverage, Marketing, ...). Organizer-editable; seeded
+/// from the ATAI 2027 estimate by scripts/seed-expenses.ts.
+model ExpenseCategory {
+  id           String        @id @default(cuid())
+  eventId      String
+  event        Event         @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  name         String
+  description  String?
+  displayOrder Int           @default(0)
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  items        ExpenseItem[]
+
+  @@unique([eventId, name])
+  @@index([eventId])
+}
+
+/// A single expense line item: budgeted vs actual (cents), paid flag,
+/// vendor, and the date the expense was incurred/invoiced. actualCents is
+/// null until a real cost lands so variance math can tell "not yet
+/// incurred" apart from "came in at $0".
+model ExpenseItem {
+  id            String          @id @default(cuid())
+  categoryId    String
+  category      ExpenseCategory @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  description   String
+  vendor        String?
+  budgetedCents Int             @default(0)
+  actualCents   Int?
+  paid          Boolean         @default(false)
+  incurredOn    DateTime?
+  notes         String?
+  displayOrder  Int             @default(0)
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+
+  @@index([categoryId])
 }

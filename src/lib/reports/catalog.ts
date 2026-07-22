@@ -300,6 +300,26 @@ export const REPORT_CATALOG: ReportMeta[] = [
     note: "Populated from ticket types flagged as Vendor / Exhibitor in the Tickets tab.",
     containsPersonalData: true,
   },
+  {
+    key: "expenses",
+    label: "Budget & Expenses",
+    description:
+      "Every expense line item with budget vs actual, paid status, and per-category subtotals from the Budget tab.",
+    category: "Payments",
+    columns: [
+      { key: "category", label: "Category" },
+      { key: "description", label: "Description" },
+      { key: "vendor", label: "Vendor" },
+      { key: "budgeted", label: "Budgeted" },
+      { key: "actual", label: "Actual" },
+      { key: "variance", label: "Variance" },
+      { key: "paid", label: "Paid" },
+      { key: "date", label: "Date" },
+      { key: "notes", label: "Notes" },
+    ],
+    filters: [{ key: "paid", label: "Paid?", options: YES_NO }],
+    note: "Variance is actual minus budgeted for lines with an actual recorded. Subtotal and total rows are included for spreadsheet use.",
+  },
 ];
 
 export function getReportMeta(key: string): ReportMeta | undefined {
