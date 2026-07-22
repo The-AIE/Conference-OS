@@ -6,6 +6,10 @@
 import { prisma } from "@/lib/db";
 import { notFound } from "next/navigation";
 import { requireAdmin } from "@/lib/auth";
+import {
+  getBeehiivApiKeyStatus,
+  getBeehiivEnvConnectionStatus,
+} from "@/lib/esp/beehiiv-connection";
 import EspDashboard from "./esp-dashboard";
 
 export const dynamic = "force-dynamic";
@@ -58,7 +62,7 @@ export default async function EspPage(props: EspPageProps) {
   // Calculate sync statistics
   const totalRegistrations = event.registrations.length;
   const syncedRegistrations = event.registrations.filter(
-    (r) => r.espSynced
+    (r) => r.espSynced,
   ).length;
   const unsyncedRegistrations = totalRegistrations - syncedRegistrations;
 
@@ -76,6 +80,10 @@ export default async function EspPage(props: EspPageProps) {
       syncedAt: true,
     },
   });
+
+  // Env-gated key status only — never pass or render the key value.
+  const apiKeyStatus = getBeehiivApiKeyStatus();
+  const initialConnectionStatus = getBeehiivEnvConnectionStatus();
 
   return (
     <div className="space-y-6">
@@ -99,6 +107,9 @@ export default async function EspPage(props: EspPageProps) {
           unsyncedRegistrations,
         }}
         recentSyncs={recentSyncs}
+        apiKeyConfigured={apiKeyStatus.configured}
+        apiKeyLabel={apiKeyStatus.label}
+        initialConnectionStatus={initialConnectionStatus}
       />
     </div>
   );

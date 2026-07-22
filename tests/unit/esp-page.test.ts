@@ -22,6 +22,9 @@ const mocks = vi.hoisted(() => ({
         syncedRegistrations: number;
         unsyncedRegistrations: number;
       };
+      apiKeyConfigured?: boolean;
+      apiKeyLabel?: string;
+      initialConnectionStatus?: string;
     }) =>
       createElement(
         "div",
@@ -100,12 +103,33 @@ describe("ESP page", () => {
           syncedRegistrations: 1,
           unsyncedRegistrations: 1,
         },
+        apiKeyConfigured: expect.any(Boolean),
+        apiKeyLabel: expect.stringMatching(/^API key: /),
+        initialConnectionStatus: expect.stringMatching(
+          /^(connected|not_configured|error)$/,
+        ),
       }),
       undefined,
     );
     expect(markup).toContain("total=2");
     expect(markup).toContain("synced=1");
     expect(markup).toContain("unsynced=1");
+  });
+
+  it("passes only env-gated key status labels, never a key value", async () => {
+    const result = await EspPage({
+      params: Promise.resolve({ slug: "demo-event" }),
+    });
+    renderToStaticMarkup(result);
+
+    const props = mocks.EspDashboard.mock.calls[0]?.[0] as {
+      apiKeyConfigured: boolean;
+      apiKeyLabel: string;
+    };
+    expect(props.apiKeyLabel).toMatch(
+      /^API key: (configured via deployment environment|not configured)$/,
+    );
+    expect(JSON.stringify(props)).not.toMatch(/bh_|sk_|api[_-]?key\s*[:=]/i);
   });
 
   it("returns not-found when the event is missing", async () => {
