@@ -371,8 +371,9 @@ describe('Demo Mode Guard — wired into submitScholarshipApplication', () => {
   });
 
   it('allows scholarship application on a non-demo event', async () => {
-    mocks.eventFindUnique.mockImplementationOnce(
-      mockEventFindUnique({ name: 'Normal Conf' }) as never
+    // Both assertNotDemoEventBySlug and submitScholarshipApplication query event.
+    mocks.eventFindUnique.mockImplementation(
+      mockEventFindUnique({ name: 'Normal Conf', scholarshipOpen: true }) as never
     );
     mocks.scholarshipApplicationCreate.mockResolvedValueOnce({});
     const { submitScholarshipApplication } = await import(
@@ -390,6 +391,28 @@ describe('Demo Mode Guard — wired into submitScholarshipApplication', () => {
     });
     // May succeed or fail on other validation, but NOT on demo rejection
     expect(result.error === undefined || !result.error?.includes('Demo Mode')).toBe(true);
+  });
+
+  it('rejects scholarship application when scholarshipOpen is false', async () => {
+    mocks.eventFindUnique.mockImplementation(
+      mockEventFindUnique({ name: 'Normal Conf', scholarshipOpen: false }) as never
+    );
+    const { submitScholarshipApplication } = await import(
+      '../../src/app/(public)/events/[eventSlug]/scholarships/actions'
+    );
+    const result = await submitScholarshipApplication(NORMAL_SLUG, {
+      firstName: 'Jane',
+      lastName: 'Doe',
+      email: 'jane@example.com',
+      phone: '+1234567890',
+      organization: 'Org',
+      category: 'STUDENT',
+      careerSituation: 'A'.repeat(50),
+      whyAttending: 'B'.repeat(50),
+    });
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/closed/i);
+    expect(mocks.scholarshipApplicationCreate).not.toHaveBeenCalled();
   });
 });
 

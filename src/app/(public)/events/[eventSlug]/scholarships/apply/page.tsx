@@ -1,326 +1,92 @@
-'use client';
 /**
  * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
+export const dynamic = 'force-dynamic';
 
-import { useState } from 'react';
-import { useRouter, useParams } from 'next/navigation';
-import { useForm } from 'react-hook-form';
-import { zodResolver } from '@hookform/resolvers/zod';
-import { z } from 'zod';
-import { submitScholarshipApplication } from '../actions';
-import { httpUrlOrEmptySchema } from '@/lib/url-validation';
+import Link from 'next/link';
+import { notFound } from 'next/navigation';
+import { prisma } from '@/lib/db';
+import ScholarshipApplyForm from './scholarship-apply-form';
 
-const scholarshipFormSchema = z.object({
-  firstName: z.string().min(2, 'First name must be at least 2 characters'),
-  lastName: z.string().min(2, 'Last name must be at least 2 characters'),
-  email: z.string().email('Please enter a valid email address'),
-  phone: z.string().regex(/^\+?[1-9]\d{1,14}$/, 'Please enter a valid phone number'),
-  organization: z.string().min(1, 'Organization is required'),
-  category: z.enum([
-    'UNDERREPRESENTED_IN_TECH',
-    'VETERAN',
-    'MILITARY_FAMILY',
-    'STUDENT',
-    'CAREER_TRANSITION',
-    'NONPROFIT_PARTNER',
-  ]),
-  categoryDetail: z.string().optional(),
-  careerSituation: z
-    .string()
-    .min(50, 'Please provide at least 50 characters')
-    .max(1000, 'Please keep this under 1000 characters'),
-  whyAttending: z
-    .string()
-    .min(50, 'Please provide at least 50 characters')
-    .max(1000, 'Please keep this under 1000 characters'),
-  linkedinUrl: httpUrlOrEmptySchema('LinkedIn URL'),
-  xHandle: z.string().optional(),
-  referredBy: z.string().optional(),
-});
+interface ApplyPageProps {
+  params: Promise<{
+    eventSlug: string;
+  }>;
+}
 
-type ScholarshipFormData = z.infer<typeof scholarshipFormSchema>;
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ eventSlug: string }>;
+}) {
+  const { eventSlug } = await params;
+  const event = await prisma.event.findUnique({
+    where: { slug: eventSlug },
+    select: { name: true },
+  });
+  return {
+    title: event ? `Apply for Scholarship — ${event.name}` : 'Scholarship Application',
+  };
+}
 
-const CATEGORIES = [
-  { value: 'UNDERREPRESENTED_IN_TECH', label: 'Underrepresented in Tech' },
-  { value: 'VETERAN', label: 'Veteran' },
-  { value: 'MILITARY_FAMILY', label: 'Military Family' },
-  { value: 'STUDENT', label: 'Student' },
-  { value: 'CAREER_TRANSITION', label: 'Career Transition' },
-  { value: 'NONPROFIT_PARTNER', label: 'Nonprofit Partner' },
-];
-
-export default function ScholarshipApplicationPage() {
-  const router = useRouter();
-  const params = useParams();
-  const eventSlug = params.eventSlug as string;
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [submitError, setSubmitError] = useState<string | null>(null);
-
-  const {
-    register,
-    handleSubmit,
-    formState: { errors },
-    watch,
-  } = useForm<ScholarshipFormData>({
-    resolver: zodResolver(scholarshipFormSchema),
-    mode: 'onBlur',
+export default async function ScholarshipApplicationPage({
+  params,
+}: ApplyPageProps) {
+  const { eventSlug } = await params;
+  const event = await prisma.event.findUnique({
+    where: { slug: eventSlug },
+    select: {
+      id: true,
+      name: true,
+      scholarshipOpen: true,
+    },
   });
 
-  const selectedCategory = watch('category');
+  if (!event) {
+    notFound();
+  }
 
-  const onSubmit = async (data: ScholarshipFormData) => {
-    setIsSubmitting(true);
-    setSubmitError(null);
-
-    try {
-      const result = await submitScholarshipApplication(eventSlug, data);
-
-      if (result.success) {
-        router.push(`/events/${eventSlug}/scholarships/confirm`);
-      } else {
-        setSubmitError(result.error || 'Failed to submit application. Please try again.');
-      }
-    } catch (error) {
-      setSubmitError('An unexpected error occurred. Please try again.');
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  return (
-    <div className="min-h-screen bg-gradient-to-b from-slate-50 to-white dark:from-slate-950 dark:to-slate-900 py-12 px-4 sm:px-6 lg:px-8">
-      <div className="max-w-2xl mx-auto">
-        <div className="bg-white dark:bg-slate-800 rounded-lg shadow-lg p-8 border border-slate-200 dark:border-slate-700">
-          <h1 className="text-3xl font-bold text-slate-900 dark:text-white mb-2">
-            Scholarship Application
-          </h1>
-          <p className="text-slate-600 dark:text-slate-400 mb-8">
-            Thank you for your interest! Please fill out the form below.
+  if (!event.scholarshipOpen) {
+    return (
+      <main className="flex min-h-[70vh] items-center bg-gradient-to-b from-slate-50 to-white px-4 py-16 dark:from-slate-950 dark:to-slate-900 sm:px-6">
+        <section
+          aria-labelledby="scholarship-closed-heading"
+          className="mx-auto w-full max-w-2xl rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm dark:border-slate-700 dark:bg-slate-800 sm:p-12"
+          data-testid="scholarship-apply-closed"
+        >
+          <p className="text-sm font-semibold uppercase tracking-wider text-nebula-700 dark:text-nebula-400">
+            {event.name}
           </p>
-
-          {submitError && (
-            <div className="mb-6 p-4 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-900 rounded-lg">
-              <p className="text-red-700 dark:text-red-200 text-sm font-medium">{submitError}</p>
-            </div>
-          )}
-
-          <form onSubmit={handleSubmit(onSubmit)} className="space-y-6">
-            {/* Name Row */}
-            <div className="grid md:grid-cols-2 gap-4">
-              <div>
-                <label htmlFor="firstName" className="block text-sm font-medium text-slate-900 dark:text-white mb-1">
-                  First Name *
-                </label>
-                <input
-                  {...register('firstName')}
-                  type="text"
-                  id="firstName"
-                  className="w-full px-4 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white placeholder-slate-500 dark:placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-nebula-500"
-                  placeholder="John"
-                />
-                {errors.firstName && (
-                  <p className="mt-1 text-sm text-red-600 dark:text-red-400">{errors.firstName.message}</p>
-                )}
-              </div>
-              <div>
-                <label htmlFor="lastName" className="block text-sm font-medium text-slate-900 dark:text-white mb-1">
-                  Last Name *
-                </label>
-                <input
-                  {...register('lastName')}
-                  type="text"
-                  id="lastName"
-                  className="w-full px-4 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white placeholder-slate-500 dark:placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-nebula-500"
-                  placeholder="Doe"
-                />
-                {errors.lastName && (
-                  <p className="mt-1 text-sm text-red-600 dark:text-red-400">{errors.lastName.message}</p>
-                )}
-              </div>
-            </div>
-
-            {/* Email */}
-            <div>
-              <label htmlFor="email" className="block text-sm font-medium text-slate-900 dark:text-white mb-1">
-                Email *
-              </label>
-              <input
-                {...register('email')}
-                type="email"
-                id="email"
-                className="w-full px-4 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white placeholder-slate-500 dark:placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-nebula-500"
-                placeholder="john@example.com"
-              />
-              {errors.email && (
-                <p className="mt-1 text-sm text-red-600 dark:text-red-400">{errors.email.message}</p>
-              )}
-            </div>
-
-            {/* Phone */}
-            <div>
-              <label htmlFor="phone" className="block text-sm font-medium text-slate-900 dark:text-white mb-1">
-                Phone *
-              </label>
-              <input
-                {...register('phone')}
-                type="tel"
-                id="phone"
-                className="w-full px-4 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white placeholder-slate-500 dark:placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-nebula-500"
-                placeholder="+1 (555) 123-4567"
-              />
-              {errors.phone && (
-                <p className="mt-1 text-sm text-red-600 dark:text-red-400">{errors.phone.message}</p>
-              )}
-            </div>
-
-            {/* Organization */}
-            <div>
-              <label htmlFor="organization" className="block text-sm font-medium text-slate-900 dark:text-white mb-1">
-                Organization / Company *
-              </label>
-              <input
-                {...register('organization')}
-                type="text"
-                id="organization"
-                className="w-full px-4 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white placeholder-slate-500 dark:placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-nebula-500"
-                placeholder="Your organization"
-              />
-              {errors.organization && (
-                <p className="mt-1 text-sm text-red-600 dark:text-red-400">{errors.organization.message}</p>
-              )}
-            </div>
-
-            {/* Category */}
-            <div>
-              <label htmlFor="category" className="block text-sm font-medium text-slate-900 dark:text-white mb-1">
-                Scholarship Category *
-              </label>
-              <select
-                {...register('category')}
-                id="category"
-                className="w-full px-4 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white placeholder-slate-500 dark:placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-nebula-500"
-              >
-                <option value="">Select a category</option>
-                {CATEGORIES.map((cat) => (
-                  <option key={cat.value} value={cat.value}>
-                    {cat.label}
-                  </option>
-                ))}
-              </select>
-              {errors.category && (
-                <p className="mt-1 text-sm text-red-600 dark:text-red-400">{errors.category.message}</p>
-              )}
-            </div>
-
-            {/* Category Detail (Optional) */}
-            {selectedCategory && (
-              <div>
-                <label htmlFor="categoryDetail" className="block text-sm font-medium text-slate-900 dark:text-white mb-1">
-                  Additional Details
-                </label>
-                <input
-                  {...register('categoryDetail')}
-                  type="text"
-                  id="categoryDetail"
-                  className="w-full px-4 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white placeholder-slate-500 dark:placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-nebula-500"
-                  placeholder="e.g., Junior at University of X, or Software Engineer with 2 years experience"
-                />
-              </div>
-            )}
-
-            {/* Career Situation */}
-            <div>
-              <label htmlFor="careerSituation" className="block text-sm font-medium text-slate-900 dark:text-white mb-1">
-                Tell us about your current career situation (50-1000 characters) *
-              </label>
-              <textarea
-                {...register('careerSituation')}
-                id="careerSituation"
-                rows={4}
-                className="w-full px-4 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white placeholder-slate-500 dark:placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-nebula-500"
-                placeholder="Describe your current role, experience level, and background..."
-              />
-              {errors.careerSituation && (
-                <p className="mt-1 text-sm text-red-600 dark:text-red-400">{errors.careerSituation.message}</p>
-              )}
-            </div>
-
-            {/* Why Attending */}
-            <div>
-              <label htmlFor="whyAttending" className="block text-sm font-medium text-slate-900 dark:text-white mb-1">
-                Why do you want to attend this conference? (50-1000 characters) *
-              </label>
-              <textarea
-                {...register('whyAttending')}
-                id="whyAttending"
-                rows={4}
-                className="w-full px-4 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white placeholder-slate-500 dark:placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-nebula-500"
-                placeholder="What are you hoping to learn or achieve at this conference?"
-              />
-              {errors.whyAttending && (
-                <p className="mt-1 text-sm text-red-600 dark:text-red-400">{errors.whyAttending.message}</p>
-              )}
-            </div>
-
-            {/* Social Media */}
-            <div className="grid md:grid-cols-2 gap-4">
-              <div>
-                <label htmlFor="linkedinUrl" className="block text-sm font-medium text-slate-900 dark:text-white mb-1">
-                  LinkedIn URL (optional)
-                </label>
-                <input
-                  {...register('linkedinUrl')}
-                  type="url"
-                  id="linkedinUrl"
-                  className="w-full px-4 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white placeholder-slate-500 dark:placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-nebula-500"
-                  placeholder="https://linkedin.com/in/your-profile"
-                />
-                {errors.linkedinUrl && (
-                  <p className="mt-1 text-sm text-red-600 dark:text-red-400">{errors.linkedinUrl.message}</p>
-                )}
-              </div>
-              <div>
-                <label htmlFor="xHandle" className="block text-sm font-medium text-slate-900 dark:text-white mb-1">
-                  X Handle (optional)
-                </label>
-                <input
-                  {...register('xHandle')}
-                  type="text"
-                  id="xHandle"
-                  className="w-full px-4 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white placeholder-slate-500 dark:placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-nebula-500"
-                  placeholder="@yourhandle"
-                />
-              </div>
-            </div>
-
-            {/* Referred By */}
-            <div>
-              <label htmlFor="referredBy" className="block text-sm font-medium text-slate-900 dark:text-white mb-1">
-                How did you hear about this scholarship? (optional)
-              </label>
-              <input
-                {...register('referredBy')}
-                type="text"
-                id="referredBy"
-                className="w-full px-4 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white placeholder-slate-500 dark:placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-nebula-500"
-                placeholder="e.g., Friend, Social Media, Newsletter, etc."
-              />
-            </div>
-
-            {/* Submit Button */}
-            <button
-              type="submit"
-              disabled={isSubmitting}
-              className="w-full bg-nebula-500 hover:bg-nebula-600 disabled:bg-slate-400 dark:bg-nebula-500 dark:hover:bg-nebula-500 dark:disabled:bg-slate-600 text-white font-semibold py-3 px-6 rounded-lg transition-colors focus:outline-none focus:ring-2 focus:ring-nebula-500 focus:ring-offset-2 dark:focus:ring-offset-slate-800"
+          <h1
+            id="scholarship-closed-heading"
+            className="mt-2 text-3xl font-bold text-slate-900 dark:text-white"
+          >
+            Scholarship applications are closed
+          </h1>
+          <p className="mx-auto mt-4 max-w-lg text-base leading-7 text-slate-600 dark:text-slate-300">
+            This event is not accepting scholarship applications right now. Check
+            the scholarships page for updates, or return to the event overview.
+          </p>
+          <div className="mt-8 flex flex-col justify-center gap-3 sm:flex-row">
+            <Link
+              href={`/events/${eventSlug}/scholarships`}
+              className="inline-flex min-h-11 items-center justify-center rounded-lg bg-nebula-500 px-5 py-2.5 font-semibold text-white transition-colors hover:bg-nebula-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-nebula-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-slate-800"
             >
-              {isSubmitting ? 'Submitting...' : 'Submit Application'}
-            </button>
-          </form>
-        </div>
-      </div>
-    </div>
-  );
+              Back to scholarships
+            </Link>
+            <Link
+              href={`/events/${eventSlug}`}
+              className="inline-flex min-h-11 items-center justify-center rounded-lg border border-slate-300 bg-white px-5 py-2.5 font-semibold text-slate-800 transition-colors hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-nebula-500 focus-visible:ring-offset-2 dark:border-slate-600 dark:bg-slate-700 dark:text-white dark:hover:bg-slate-600 dark:focus-visible:ring-offset-slate-800"
+            >
+              View event overview
+            </Link>
+          </div>
+        </section>
+      </main>
+    );
+  }
+
+  return <ScholarshipApplyForm eventSlug={eventSlug} />;
 }

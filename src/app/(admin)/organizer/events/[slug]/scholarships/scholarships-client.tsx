@@ -720,10 +720,7 @@ export default function ScholarshipManagementClient({
               </label>
               <select
                 value={currentFilters.sort}
-                onChange={(e) => {
-                  const [field, dir] = e.target.value.split('_');
-                  handleSort(field);
-                }}
+                onChange={(e) => handleFilterChange('sort', e.target.value)}
                 className="w-full px-3 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white"
               >
                 <option value="createdAt_desc">Newest First</option>

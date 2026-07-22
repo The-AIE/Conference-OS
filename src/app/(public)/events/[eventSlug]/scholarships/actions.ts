@@ -53,16 +53,23 @@ export async function submitScholarshipApplication(
   await assertNotDemoEventBySlug(eventSlug);
 
   try {
-    const validatedData = scholarshipFormSchema.parse(data);
-
     const event = await prisma.event.findUnique({
       where: { slug: eventSlug },
-      select: { id: true, name: true },
+      select: { id: true, name: true, scholarshipOpen: true },
     });
 
     if (!event) {
       return { success: false, error: 'Event not found' };
     }
+
+    if (!event.scholarshipOpen) {
+      return {
+        success: false,
+        error: 'Scholarship applications are currently closed for this event.',
+      };
+    }
+
+    const validatedData = scholarshipFormSchema.parse(data);
 
     const application = await prisma.scholarshipApplication.create({
       data: {

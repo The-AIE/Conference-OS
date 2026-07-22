@@ -9,6 +9,7 @@ import { requireAdmin } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { notFound } from 'next/navigation';
 import type { Prisma, ScholarshipCategory, ScholarshipStatus } from '@prisma/client';
+import { getTicketInventoryCounts } from '@/app/(public)/events/[eventSlug]/register/inventory';
 import ScholarshipManagementClient from './scholarships-client';
 
 interface ScholarshipsPageProps {
@@ -96,22 +97,27 @@ export default async function ScholarshipsPage({
   // Ticket pools an approval can be granted against — a general ticket type,
   // a specific workshop's own ticket type, or a Day 2 pass are all just
   // TicketType rows, so this list covers all three uniformly.
+  // Available uses the same occupied inventory as ticketing (sold + held
+  // pending), not a raw registration count.
   const ticketTypeRows = await prisma.ticketType.findMany({
     where: { eventId: event.id },
     select: {
       id: true,
       name: true,
       quantity: true,
-      _count: { select: { registrations: true } },
     },
     orderBy: { name: 'asc' },
+  });
+
+  const inventory = await getTicketInventoryCounts(ticketTypeRows, {
+    eventId: event.id,
   });
 
   const ticketTypes = ticketTypeRows.map((t) => ({
     id: t.id,
     name: t.name,
     quantity: t.quantity,
-    available: Math.max(0, t.quantity - t._count.registrations),
+    available: inventory.get(t.id)?.remaining ?? t.quantity,
   }));
 
   const affiliateOrgRows = await prisma.affiliateOrganization.findMany({
