@@ -10,13 +10,13 @@ datasource db {
 // ─── VENUE & ROOMS ────────────────────────────────────────
 
 model Venue {
-  id                String   @id @default(cuid())
+  id                String             @id @default(cuid())
   name              String
   address           String
   city              String
   state             String
   zip               String?
-  country           String   @default("US")
+  country           String             @default("US")
   website           String?
   mapUrl            String?
   parkingInfo       String?
@@ -25,30 +25,30 @@ model Venue {
   wifiPassword      String?
   emergencyContact  String?
   floorPlanUrl      String?
-  floorPlanUrls     String[] @default([])
+  floorPlanUrls     String[]           @default([])
   rooms             Room[]
   events            Event[]
   boothLayouts      VenueBoothLayout[]
-  createdAt         DateTime @default(now())
+  createdAt         DateTime           @default(now())
 }
 
 model Room {
-  id                 String      @id @default(cuid())
+  id                 String    @id @default(cuid())
   venueId            String
-  venue              Venue       @relation(fields: [venueId], references: [id])
+  venue              Venue     @relation(fields: [venueId], references: [id])
   name               String
   capacity           Int
   softCapacity       Int?
-  roomType           RoomType    @default(BREAKOUT)
+  roomType           RoomType  @default(BREAKOUT)
   floor              String?
   building           String?
   avEquipment        Json?
-  accessibleEntrance Boolean     @default(true)
+  accessibleEntrance Boolean   @default(true)
   notes              String?
-  isActive           Boolean     @default(true)
+  isActive           Boolean   @default(true)
   tracks             Track[]
   sessions           Session[]
-  createdAt          DateTime    @default(now())
+  createdAt          DateTime  @default(now())
 }
 
 enum RoomType {
@@ -65,69 +65,69 @@ enum RoomType {
 // ─── EVENTS ───────────────────────────────────────────────
 
 model Event {
-  id                  String               @id @default(cuid())
-  name                String
-  slug                String               @unique
-  description         String?
-  startDate           DateTime
-  endDate             DateTime
-  venueId             String?
-  venue               Venue?               @relation(fields: [venueId], references: [id])
-  bannerUrl           String?
-  logoUrl             String?
-  websiteUrl          String?
-  xHandle             String?
-  linkedinUrl         String?
-  hashtag             String?
-  status              EventStatus          @default(DRAFT)
+  id                               String           @id @default(cuid())
+  name                             String
+  slug                             String           @unique
+  description                      String?
+  startDate                        DateTime
+  endDate                          DateTime
+  venueId                          String?
+  venue                            Venue?           @relation(fields: [venueId], references: [id])
+  bannerUrl                        String?
+  logoUrl                          String?
+  websiteUrl                       String?
+  xHandle                          String?
+  linkedinUrl                      String?
+  hashtag                          String?
+  status                           EventStatus      @default(DRAFT)
   // Nullable for backward compatibility: legacy events predate the gate and
   // remain publicly visible until an organizer explicitly changes the state.
-  scheduleStatus      ScheduleStatus?
-  schedulePublishedAt DateTime?
-  timezone            String               @default("America/New_York")
-  totalCapacity       Int?
-  agentEnabled        Boolean              @default(true)
-  agentName           String               @default("Aiden")
-  agentContext        String?
-  agentGreeting       String?
-  agentAvatarUrl      String?
-  supportEmail        String?
-  espProvider         EspProvider?
-  espListId           String?
-  espEnabled          Boolean              @default(false)
-  cfpOpen             Boolean              @default(false)
-  cfpCloseDate        DateTime?
-  scholarshipOpen     Boolean              @default(false)
+  scheduleStatus                   ScheduleStatus?
+  schedulePublishedAt              DateTime?
+  timezone                         String           @default("America/New_York")
+  totalCapacity                    Int?
+  agentEnabled                     Boolean          @default(true)
+  agentName                        String           @default("Aiden")
+  agentContext                     String?
+  agentGreeting                    String?
+  agentAvatarUrl                   String?
+  supportEmail                     String?
+  espProvider                      EspProvider?
+  espListId                        String?
+  espEnabled                       Boolean          @default(false)
+  cfpOpen                          Boolean          @default(false)
+  cfpCloseDate                     DateTime?
+  scholarshipOpen                  Boolean          @default(false)
   // % off the auto-generated single-use code sent on scholarship denial.
   // Null = no code sent (today's behavior). Configured per event so
   // organizers can decide the consolation offer without a code change.
   scholarshipDenialDiscountPercent Int?
-  ticketSaleOpen      Boolean              @default(false)
-  ticketTransfersEnabled Boolean?          @default(false)
-  ticketTransferCutoffAt DateTime?
-  codeOfConduct       String?
-  refundPolicy        String?
-  privacyPolicy       String?
-  termsOfService      String?
-  photoPolicy         String?
-  accessibilityPolicy String?
-  eventFormat         EventFormat          @default(IN_PERSON)
-  themePrimaryColor   String?
-  themeAccentColor    String?
-  themeDarkBg         String?
-  themeFont           String?
-  themeButtonStyle    String?
-  gaMeasurementId     String?
-  metaPixelId         String?
-  linkedinPartnerId   String?
-  customHeadScripts   String?
-  webinarProvider     WebinarProvider?
-  webinarAccountId    String?
-  webinarApiKey       String?
-  customPolicies      EventPolicy[]
+  ticketSaleOpen                   Boolean          @default(false)
+  ticketTransfersEnabled           Boolean?         @default(false)
+  ticketTransferCutoffAt           DateTime?
+  codeOfConduct                    String?
+  refundPolicy                     String?
+  privacyPolicy                    String?
+  termsOfService                   String?
+  photoPolicy                      String?
+  accessibilityPolicy              String?
+  eventFormat                      EventFormat      @default(IN_PERSON)
+  themePrimaryColor                String?
+  themeAccentColor                 String?
+  themeDarkBg                      String?
+  themeFont                        String?
+  themeButtonStyle                 String?
+  gaMeasurementId                  String?
+  metaPixelId                      String?
+  linkedinPartnerId                String?
+  customHeadScripts                String?
+  webinarProvider                  WebinarProvider?
+  webinarAccountId                 String?
+  webinarApiKey                    String?
+  customPolicies                   EventPolicy[]
   // "Coming soon" waitlist (api/events/[eventSlug]/notify) — real feature
   // wired into the create-event status dropdown, just missing schema.
-  earlyAccessEmails   String[]             @default([])
+  earlyAccessEmails                String[]         @default([])
   // Demo Mode (issue #236): when true, visitors can select any supported
   // event role and view a read-only persona simulation. Default OFF (null =
   // demo disabled); only an admin can toggle it. The demo projection layer
@@ -135,51 +135,52 @@ model Event {
   // grants no access. Nullable to satisfy the additive-only schema guard
   // (scripts/schema-diff-guard.mjs rejects NOT NULL columns on existing
   // tables). `demoMode = true` is the only "on" state; null/false = off.
-  demoMode             Boolean?             @default(false)
+  demoMode                         Boolean?         @default(false)
   // Public prospectus availability labels (issue #241). Default OFF so
   // "X of Y available" / Sold out is hidden until an organizer enables it.
   // Nullable + default to satisfy the additive-only schema guard.
-  showProspectusAvailability Boolean?       @default(false)
-  createdAt           DateTime             @default(now())
-  updatedAt           DateTime             @updatedAt
+  showProspectusAvailability       Boolean?         @default(false)
+  createdAt                        DateTime         @default(now())
+  updatedAt                        DateTime         @updatedAt
 
-  ticketTypes         TicketType[]
-  scholarships        ScholarshipApplication[]
-  sessions            Session[]
-  tracks              Track[]
-  sponsors            EventSponsor[]
-  cfpSubmissions      CfpSubmission[]
-  registrations       Registration[]
-  ticketOrders        TicketOrder[]
-  registrationQuestions RegistrationQuestion[]
-  groupOrders          GroupOrder[]
-  discountCodes       DiscountCode[]
-  speakerComms        SpeakerComm[]
-  supportChats        SupportChat[]
-  faqItems            FaqItem[]
-  promoterReports     PromoterReport[]
-  espSyncs            EspSync[]
-  apiKeys             ApiKey[]
-  pageViews           PageView[]
-  sponsorTiers        SponsorTier[]
-  sponsorAddOns       SponsorAddOn[]
-  boothSpaces         BoothSpace[]
+  ticketTypes            TicketType[]
+  scholarships           ScholarshipApplication[]
+  sessions               Session[]
+  tracks                 Track[]
+  sponsors               EventSponsor[]
+  cfpSubmissions         CfpSubmission[]
+  registrations          Registration[]
+  ticketOrders           TicketOrder[]
+  registrationQuestions  RegistrationQuestion[]
+  groupOrders            GroupOrder[]
+  discountCodes          DiscountCode[]
+  speakerComms           SpeakerComm[]
+  supportChats           SupportChat[]
+  faqItems               FaqItem[]
+  promoterReports        PromoterReport[]
+  espSyncs               EspSync[]
+  apiKeys                ApiKey[]
+  pageViews              PageView[]
+  sponsorTiers           SponsorTier[]
+  sponsorAddOns          SponsorAddOn[]
+  boothSpaces            BoothSpace[]
   affiliateOrganizations AffiliateOrganization[]
-  broadcasts          Broadcast[]
-  slackIntegration    SlackIntegration?
-  slackDeliveries     SlackDelivery[]
-  inventoryCommitments SponsorInventoryCommitment[]
-  expenseCategories   ExpenseCategory[]
-  revenueTargets      RevenueTarget[]
-  volunteerNeeds      VolunteerNeed[]
-  volunteerSignups    VolunteerSignup[]
-  eventType           EventType             @default(CONFERENCE) // #117
-  sessionSignups      SessionSignup[]       // #138
-  sponsorCompTickets  SponsorCompTicket[]   // #139
+  broadcasts             Broadcast[]
+  slackIntegration       SlackIntegration?
+  slackDeliveries        SlackDelivery[]
+  inventoryCommitments   SponsorInventoryCommitment[]
+  expenseCategories      ExpenseCategory[]
+  revenueTargets         RevenueTarget[]
+  volunteerNeeds         VolunteerNeed[]
+  volunteerSignups       VolunteerSignup[]
+  eventType              EventType                    @default(CONFERENCE) // #117
+  sessionSignups         SessionSignup[] // #138
+  sponsorCompTickets     SponsorCompTicket[] // #139
   // Configurable rating icon for reviews/testimonials: "star" (default),
   // "rocket", "heart", etc. Rendered by the shared Rating component.
-  reviewIcon          String?               @default("star")
-  testimonials        EventTestimonial[]
+  reviewIcon             String?                      @default("star")
+  testimonials           EventTestimonial[]
+  integrations           EventIntegration[]
 }
 
 enum EventStatus {
@@ -236,99 +237,99 @@ model EventPolicy {
 // ─── TICKETING ────────────────────────────────────────────
 
 model TicketType {
-  id            String         @id @default(cuid())
-  eventId       String
-  event         Event          @relation(fields: [eventId], references: [id], onDelete: Cascade)
-  name          String
-  description   String?
-  price         Int
-  quantity      Int
-  sold          Int            @default(0)
-  isScholarship Boolean        @default(false)
-  isComped      Boolean        @default(false)
-  isVirtual     Boolean        @default(false)
+  id                      String                   @id @default(cuid())
+  eventId                 String
+  event                   Event                    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  name                    String
+  description             String?
+  price                   Int
+  quantity                Int
+  sold                    Int                      @default(0)
+  isScholarship           Boolean                  @default(false)
+  isComped                Boolean                  @default(false)
+  isVirtual               Boolean                  @default(false)
   // Vendor/exhibitor class. Vendor tickets are counted in headcounts and
   // surfaced in the group-messaging class picker.
-  isVendor      Boolean?       @default(false)
-  saleStartsAt  DateTime?
-  saleEndsAt    DateTime?
-  espTagId      String?
-  createdAt     DateTime       @default(now())
-  registrations Registration[]
-  groupOrders    GroupOrder[]
+  isVendor                Boolean?                 @default(false)
+  saleStartsAt            DateTime?
+  saleEndsAt              DateTime?
+  espTagId                String?
+  createdAt               DateTime                 @default(now())
+  registrations           Registration[]
+  groupOrders             GroupOrder[]
   scholarshipApplications ScholarshipApplication[]
 }
 
 model Registration {
-  id                   String                @id @default(cuid())
-  eventId              String
-  event                Event                 @relation(fields: [eventId], references: [id], onDelete: Cascade)
-  ticketTypeId         String
-  ticketType           TicketType            @relation(fields: [ticketTypeId], references: [id])
-  clerkUserId          String
-  firstName            String
-  lastName             String
-  email                String
-  avatarUrl            String?
-  organization         String?
-  jobTitle             String?
-  xHandle              String?
-  linkedinUrl          String?
-  phone                String?
+  id                      String                  @id @default(cuid())
+  eventId                 String
+  event                   Event                   @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  ticketTypeId            String
+  ticketType              TicketType              @relation(fields: [ticketTypeId], references: [id])
+  clerkUserId             String
+  firstName               String
+  lastName                String
+  email                   String
+  avatarUrl               String?
+  organization            String?
+  jobTitle                String?
+  xHandle                 String?
+  linkedinUrl             String?
+  phone                   String?
   // Attendee-granted consent to receive SMS. The timestamp/source preserve
   // the registration-time consent evidence until #50 adds granular prefs.
-  smsConsent           Boolean?              @default(false)
-  smsConsentAt         DateTime?
-  smsConsentSource     String?
-  checkInAt            DateTime?
-  qrCode               String                @unique @default(cuid())
-  transferTokenHash     String?
-  transferTokenExpiresAt DateTime?
-  transferLinkSentAt    DateTime?
-  transferredAt        DateTime?
-  transferCount         Int?                  @default(0)
+  smsConsent              Boolean?                @default(false)
+  smsConsentAt            DateTime?
+  smsConsentSource        String?
+  checkInAt               DateTime?
+  qrCode                  String                  @unique @default(cuid())
+  transferTokenHash       String?
+  transferTokenExpiresAt  DateTime?
+  transferLinkSentAt      DateTime?
+  transferredAt           DateTime?
+  transferCount           Int?                    @default(0)
   // First- and last-touch marketing attribution captured by the first-party
   // page-view pipeline. Values are bounded before storage; visitor id links
   // the registration to anonymous PageView rows without adding PII.
-  attributionVisitorId  String?
-  firstTouchUtmSource   String?
-  firstTouchUtmMedium   String?
-  firstTouchUtmCampaign String?
-  firstTouchUtmContent  String?
-  firstTouchUtmTerm     String?
-  lastTouchUtmSource    String?
-  lastTouchUtmMedium    String?
-  lastTouchUtmCampaign  String?
-  lastTouchUtmContent   String?
-  lastTouchUtmTerm      String?
-  stripePaymentId      String?
+  attributionVisitorId    String?
+  firstTouchUtmSource     String?
+  firstTouchUtmMedium     String?
+  firstTouchUtmCampaign   String?
+  firstTouchUtmContent    String?
+  firstTouchUtmTerm       String?
+  lastTouchUtmSource      String?
+  lastTouchUtmMedium      String?
+  lastTouchUtmCampaign    String?
+  lastTouchUtmContent     String?
+  lastTouchUtmTerm        String?
+  stripePaymentId         String?
   // Immutable gross amount confirmed by Stripe for a paid single-ticket
   // Checkout Session. Nullable for registrations created before capture.
-  paidAmountCents       Int?
+  paidAmountCents         Int?
   // Paid registrations reserve inventory only until this deadline. Nullable
   // so existing registrations retain their historical status semantics.
-  inventoryExpiresAt   DateTime?
+  inventoryExpiresAt      DateTime?
   stripeCheckoutSessionId String?
-  ticketOrderId        String?
-  ticketOrder          TicketOrder?          @relation(fields: [ticketOrderId], references: [id])
-  discountCodeId       String?
-  discountCode         DiscountCode?         @relation(fields: [discountCodeId], references: [id])
-  isScholarship        Boolean               @default(false)
+  ticketOrderId           String?
+  ticketOrder             TicketOrder?            @relation(fields: [ticketOrderId], references: [id])
+  discountCodeId          String?
+  discountCode            DiscountCode?           @relation(fields: [discountCodeId], references: [id])
+  isScholarship           Boolean                 @default(false)
   // #290: email/phone verification at registration. Nullable — existing rows
   // stay unverified-null; tokens/codes stored hashed with an expiry.
-  emailVerifiedAt      DateTime?
-  emailVerifyTokenHash String?
-  emailVerifyExpiresAt DateTime?
-  phoneVerifiedAt      DateTime?
-  phoneVerifyCodeHash  String?
-  phoneVerifyExpiresAt DateTime?
-  espSynced            Boolean               @default(false)
-  status               RegistrationStatus    @default(CONFIRMED)
-  createdAt            DateTime              @default(now())
-  virtualRegistrations VirtualRegistration[]
-  scholarshipApplication ScholarshipApplication?
-  answers              RegistrationAnswer[]
-  groupSeat            GroupSeat?
+  emailVerifiedAt         DateTime?
+  emailVerifyTokenHash    String?
+  emailVerifyExpiresAt    DateTime?
+  phoneVerifiedAt         DateTime?
+  phoneVerifyCodeHash     String?
+  phoneVerifyExpiresAt    DateTime?
+  espSynced               Boolean                 @default(false)
+  status                  RegistrationStatus      @default(CONFIRMED)
+  createdAt               DateTime                @default(now())
+  virtualRegistrations    VirtualRegistration[]
+  scholarshipApplication  ScholarshipApplication?
+  answers                 RegistrationAnswer[]
+  groupSeat               GroupSeat?
 
   @@index([eventId, status])
   @@index([transferTokenHash])
@@ -389,31 +390,31 @@ enum RegistrationQuestionType {
 }
 
 model TicketOrder {
-  id                    String              @id @default(cuid())
-  requestKey            String              @unique
-  eventId               String
-  event                 Event               @relation(fields: [eventId], references: [id], onDelete: Cascade)
-  purchaserFirstName    String
-  purchaserLastName     String
-  purchaserEmail        String
-  billingCompany        String
-  billingContactName    String
-  billingEmail          String
-  billingAddress        String
-  purchaseOrderNumber   String?
-  taxId                 String?
-  amountCents           Int
-  currency              String              @default("usd")
-  paymentMethod         TicketPaymentMethod @default(INVOICE)
-  paymentStatus         TicketPaymentStatus @default(PENDING)
-  dueAt                 DateTime
-  paidAt                DateTime?
-  stripeInvoiceId       String?
-  createdAt             DateTime            @default(now())
-  updatedAt             DateTime            @updatedAt
-  registrations         Registration[]
-  invoice               TicketInvoice?
-  groupOrder            GroupOrder?
+  id                  String              @id @default(cuid())
+  requestKey          String              @unique
+  eventId             String
+  event               Event               @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  purchaserFirstName  String
+  purchaserLastName   String
+  purchaserEmail      String
+  billingCompany      String
+  billingContactName  String
+  billingEmail        String
+  billingAddress      String
+  purchaseOrderNumber String?
+  taxId               String?
+  amountCents         Int
+  currency            String              @default("usd")
+  paymentMethod       TicketPaymentMethod @default(INVOICE)
+  paymentStatus       TicketPaymentStatus @default(PENDING)
+  dueAt               DateTime
+  paidAt              DateTime?
+  stripeInvoiceId     String?
+  createdAt           DateTime            @default(now())
+  updatedAt           DateTime            @updatedAt
+  registrations       Registration[]
+  invoice             TicketInvoice?
+  groupOrder          GroupOrder?
 
   @@index([eventId, paymentStatus, dueAt])
   @@index([stripeInvoiceId])
@@ -541,28 +542,28 @@ model DiscountCode {
 // ─── SCHOLARSHIP ──────────────────────────────────────────
 
 model ScholarshipApplication {
-  id              String              @id @default(cuid())
-  eventId         String
-  event           Event               @relation(fields: [eventId], references: [id], onDelete: Cascade)
-  firstName       String
-  lastName        String
-  email           String
-  phone           String?
-  organization    String?
-  category        ScholarshipCategory
-  categoryDetail  String?
-  careerSituation String
-  whyAttending    String
-  linkedinUrl     String?
-  xHandle         String?
-  referredBy      String?
-  status          ScholarshipStatus   @default(PENDING)
-  reviewedBy      String?
-  reviewNotes     String?
+  id                      String                 @id @default(cuid())
+  eventId                 String
+  event                   Event                  @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  firstName               String
+  lastName                String
+  email                   String
+  phone                   String?
+  organization            String?
+  category                ScholarshipCategory
+  categoryDetail          String?
+  careerSituation         String
+  whyAttending            String
+  linkedinUrl             String?
+  xHandle                 String?
+  referredBy              String?
+  status                  ScholarshipStatus      @default(PENDING)
+  reviewedBy              String?
+  reviewNotes             String?
   // Denial-only: single-use consolation code, percent driven by
   // Event.scholarshipDenialDiscountPercent at time of denial.
-  discountCodeId  String?
-  discountCode    DiscountCode?       @relation(fields: [discountCodeId], references: [id])
+  discountCodeId          String?
+  discountCode            DiscountCode?          @relation(fields: [discountCodeId], references: [id])
   // Referring partner org (school, nonprofit, bootcamp, ...) — separate
   // from `organization` (the applicant's own employer/school), and from
   // paid Sponsors. Quota is tracked on AffiliateOrganization.
@@ -572,16 +573,16 @@ model ScholarshipApplication {
   // general ticket type, a specific workshop's own ticket type, or a
   // Day 2-only pass. Set by the reviewer at approval time; approval
   // fails if this pool has no availability left.
-  approvedTicketTypeId String?
-  approvedTicketType   TicketType?  @relation(fields: [approvedTicketTypeId], references: [id])
+  approvedTicketTypeId    String?
+  approvedTicketType      TicketType?            @relation(fields: [approvedTicketTypeId], references: [id])
   // The actual comped Registration created on approval — this is what
   // "takes it out of the ticket pool" (same Registration-row-counting
   // enforcement used everywhere else in registration.ts), and lets the
   // scholar show up in check-in/attendee lists like any other attendee.
-  registrationId  String?             @unique
-  registration    Registration?       @relation(fields: [registrationId], references: [id])
-  createdAt       DateTime            @default(now())
-  updatedAt       DateTime            @updatedAt
+  registrationId          String?                @unique
+  registration            Registration?          @relation(fields: [registrationId], references: [id])
+  createdAt               DateTime               @default(now())
+  updatedAt               DateTime               @updatedAt
 }
 
 /// Referring partner organization for scholarship applicants (school,
@@ -775,56 +776,56 @@ model Track {
 }
 
 model Session {
-  id               String          @id @default(cuid())
-  eventId          String
-  event            Event           @relation(fields: [eventId], references: [id], onDelete: Cascade)
-  trackId          String?
-  track            Track?          @relation(fields: [trackId], references: [id])
-  roomId           String?
-  room             Room?           @relation(fields: [roomId], references: [id])
-  title            String
-  slug             String?         @unique
-  description      String?
-  speakerName      String?
-  speakerTitle     String?
-  speakerCompany   String?
-  speakerBio       String?
-  speakerPhoto     String?
-  speakerXHandle   String?
-  speakerLinkedin  String?
-  startTime        DateTime
-  endTime          DateTime
-  capacityOverride Int?
-  sessionType      SessionType     @default(TALK)
-  tags             String[]        @default([])
-  slideCount       Int             @default(0)
-  slidesBaseUrl    String?
-  slidesUrl        String?
-  recordingUrl     String?
-  isPublished      Boolean         @default(false)
-  cfpSubmission    CfpSubmission?
-  virtualSession   VirtualSession?
-  reviews          SessionReview[]
-  speakers         SessionSpeaker[]
-  signups          SessionSignup[] // #138
+  id                String             @id @default(cuid())
+  eventId           String
+  event             Event              @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  trackId           String?
+  track             Track?             @relation(fields: [trackId], references: [id])
+  roomId            String?
+  room              Room?              @relation(fields: [roomId], references: [id])
+  title             String
+  slug              String?            @unique
+  description       String?
+  speakerName       String?
+  speakerTitle      String?
+  speakerCompany    String?
+  speakerBio        String?
+  speakerPhoto      String?
+  speakerXHandle    String?
+  speakerLinkedin   String?
+  startTime         DateTime
+  endTime           DateTime
+  capacityOverride  Int?
+  sessionType       SessionType        @default(TALK)
+  tags              String[]           @default([])
+  slideCount        Int                @default(0)
+  slidesBaseUrl     String?
+  slidesUrl         String?
+  recordingUrl      String?
+  isPublished       Boolean            @default(false)
+  cfpSubmission     CfpSubmission?
+  virtualSession    VirtualSession?
+  reviews           SessionReview[]
+  speakers          SessionSpeaker[]
+  signups           SessionSignup[] // #138
   workshopMaterials WorkshopMaterial[]
-  createdAt        DateTime        @default(now())
+  createdAt         DateTime           @default(now())
 }
 
 /// Multi-speaker support: denormalized speaker entries per session.
 /// The single speaker* fields on Session remain as the primary-speaker
 /// convenience used across existing read sites.
 model SessionSpeaker {
-  id           String   @id @default(cuid())
+  id           String  @id @default(cuid())
   sessionId    String
-  session      Session  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  session      Session @relation(fields: [sessionId], references: [id], onDelete: Cascade)
   name         String
   title        String?
   company      String?
   imageUrl     String?
   linkedinUrl  String?
   bio          String?
-  displayOrder Int      @default(0)
+  displayOrder Int     @default(0)
 
   @@index([sessionId])
 }
@@ -875,18 +876,18 @@ enum SponsorTierKind {
 /// prospectus and mirrored into the sponsor portal as a fulfillment
 /// checklist item.
 model SponsorBenefit {
-  id           String                 @id @default(cuid())
-  tierId       String
-  tier         SponsorTier            @relation(fields: [tierId], references: [id], onDelete: Cascade)
-  name         String
-  description  String
-  quantity     Int? // e.g. 3 = three email mailings
-  displayOrder Int                    @default(0)
+  id                    String                 @id @default(cuid())
+  tierId                String
+  tier                  SponsorTier            @relation(fields: [tierId], references: [id], onDelete: Cascade)
+  name                  String
+  description           String
+  quantity              Int? // e.g. 3 = three email mailings
+  displayOrder          Int                    @default(0)
   // #285: a benefit is authored under its tier and is ALSO granted to any
   // sponsor who purchased one of these add-ons (SponsorAddOn ids). Denormalized
   // id array, consistent with BoothSpace.tierIds. Empty = tier-only.
-  alsoGrantedByAddOnIds String[]      @default([])
-  fulfillments SponsorBenefitStatus[]
+  alsoGrantedByAddOnIds String[]               @default([])
+  fulfillments          SponsorBenefitStatus[]
 }
 
 /// Per-sponsor checklist row: has this sponsor taken advantage of this
@@ -959,24 +960,24 @@ model EventSponsorAddOn {
 /// from what's AVAILABLE in the portal. Click → 30-min hold → confirm →
 /// ASSIGNED. Expired holds count as available again.
 model BoothSpace {
-  id             String        @id @default(cuid())
-  eventId        String
-  event          Event         @relation(fields: [eventId], references: [id], onDelete: Cascade)
-  boothNumber    String
-  sizeLabel      String // "10x10" | "10x12"
-  geometry       Json? // {x,y,w,h} percentage coords on the expo map image
-  mapUrl         String? // expo floor plan image this booth is drawn on
-  tierIds        String[]      @default([]) // restrict to tiers; empty = any
-  status         BoothStatus   @default(AVAILABLE)
-  eventSponsorId String?
-  eventSponsor   EventSponsor? @relation(fields: [eventSponsorId], references: [id])
-  heldUntil      DateTime?
-  price          Int? // optional upcharge, cents
-  notes          String?
+  id                 String        @id @default(cuid())
+  eventId            String
+  event              Event         @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  boothNumber        String
+  sizeLabel          String // "10x10" | "10x12"
+  geometry           Json? // {x,y,w,h} percentage coords on the expo map image
+  mapUrl             String? // expo floor plan image this booth is drawn on
+  tierIds            String[]      @default([]) // restrict to tiers; empty = any
+  status             BoothStatus   @default(AVAILABLE)
+  eventSponsorId     String?
+  eventSponsor       EventSponsor? @relation(fields: [eventSponsorId], references: [id])
+  heldUntil          DateTime?
+  price              Int? // optional upcharge, cents
+  notes              String?
   // #276: when this event booth was instantiated from a venue-level template
   // booth, this points back to it (provenance). Null = drawn ad-hoc.
   sourceVenueBoothId String?
-  createdAt      DateTime      @default(now())
+  createdAt          DateTime      @default(now())
 
   @@unique([eventId, boothNumber])
   @@index([eventId, status])
@@ -1074,7 +1075,7 @@ model EventSponsor {
   addOns          EventSponsorAddOn[]
   booths          BoothSpace[]
   virtualBooth    VirtualBooth?
-  compTickets     SponsorCompTicket[]    // #139
+  compTickets     SponsorCompTicket[] // #139
 }
 
 // ─── ESP INTEGRATION ──────────────────────────────────────
@@ -1211,11 +1212,11 @@ model VirtualSession {
 }
 
 model VirtualRegistration {
-  id               String          @id @default(cuid())
+  id               String         @id @default(cuid())
   virtualSessionId String
-  virtualSession   VirtualSession  @relation(fields: [virtualSessionId], references: [id], onDelete: Cascade)
+  virtualSession   VirtualSession @relation(fields: [virtualSessionId], references: [id], onDelete: Cascade)
   registrationId   String?
-  registration     Registration?   @relation(fields: [registrationId], references: [id])
+  registration     Registration?  @relation(fields: [registrationId], references: [id])
   firstName        String
   lastName         String
   email            String
@@ -1224,8 +1225,8 @@ model VirtualRegistration {
   leftAt           DateTime?
   watchTimeSeconds Int?
   externalId       String?
-  espSynced        Boolean         @default(false)
-  createdAt        DateTime        @default(now())
+  espSynced        Boolean        @default(false)
+  createdAt        DateTime       @default(now())
 }
 
 enum VirtualSessionStatus {
@@ -1304,8 +1305,8 @@ model NewsletterSubscriber {
 
 model DomainEvent {
   id           String    @id @default(cuid())
-  eventId      String?   // conference scope, nullable for global
-  name         String    // schedule.item_added, profile.updated, session.time_changed, sms.inbound_received...
+  eventId      String? // conference scope, nullable for global
+  name         String // schedule.item_added, profile.updated, session.time_changed, sms.inbound_received...
   payload      Json
   actorType    ActorType
   actorId      String?
@@ -1319,7 +1320,7 @@ model WebhookSubscription {
   id         String   @id @default(cuid())
   eventId    String
   url        String
-  secret     String   // HMAC signing
+  secret     String // HMAC signing
   eventNames String[]
   isActive   Boolean  @default(true)
 }
@@ -1751,4 +1752,22 @@ model WorkshopMaterial {
   updatedAt    DateTime @updatedAt
 
   @@index([sessionId])
+}
+
+/// Per-event integration enable state + NON-SECRET config.
+/// Secrets (API keys/tokens) always live in environment variables — never here.
+/// `config` holds only display/routing settings (from-email, from-name,
+/// reply-to, from-number, messaging-service label, etc.). Additive-only.
+model EventIntegration {
+  id            String   @id @default(cuid())
+  eventId       String
+  event         Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  integrationId String // catalog key: "resend" | "twilio" | "beehiiv" | "slack" | ...
+  enabled       Boolean  @default(false)
+  config        Json? // NON-SECRET per-event settings only. Never store API keys/tokens.
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@unique([eventId, integrationId])
+  @@index([eventId])
 }
