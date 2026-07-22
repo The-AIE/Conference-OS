@@ -807,6 +807,7 @@ model Session {
   reviews          SessionReview[]
   speakers         SessionSpeaker[]
   signups          SessionSignup[] // #138
+  workshopMaterials WorkshopMaterial[]
   createdAt        DateTime        @default(now())
 }
 
@@ -1731,4 +1732,23 @@ model EventTestimonial {
 
   @@index([eventId])
   @@index([isHighlighted])
+}
+
+/// Additional materials for a (workshop) session — handouts, prerequisites,
+/// datasets, slides, links. `isGated=true` items are shown ONLY to registered
+/// ticket holders; the session description stays public. Additive.
+model WorkshopMaterial {
+  id           String   @id @default(cuid())
+  sessionId    String
+  session      Session  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  title        String
+  description  String?
+  url          String? // link to the material (handout/slides/dataset)
+  kind         String? // "handout" | "prereq" | "slides" | "dataset" | "link"
+  isGated      Boolean  @default(true) // true = ticket holders only; false = public
+  displayOrder Int      @default(0)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([sessionId])
 }
