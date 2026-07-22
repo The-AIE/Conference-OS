@@ -11,6 +11,7 @@ import { revalidatePath } from 'next/cache';
 import {
   EventFormat,
   EventStatus,
+  EventType,
   EspProvider,
   type SlackTrigger,
 } from '@prisma/client';
@@ -23,6 +24,7 @@ import {
 } from '@/lib/integrations/slack';
 import { reachedTicketMilestones } from '@/lib/integrations/slack-notifications';
 import { normalizeOptionalHttpUrl } from '@/lib/url-validation';
+import { isEventType } from '@/lib/event-type';
 
 export async function updateEventDetails(
   eventId: string,
@@ -34,6 +36,7 @@ export async function updateEventDetails(
     endDate: Date;
     status: EventStatus;
     eventFormat: EventFormat;
+    eventType: EventType;
     timezone: string;
     bannerUrl: string | null;
     websiteUrl: string | null;
@@ -49,6 +52,10 @@ export async function updateEventDetails(
     throw new Error('Timezone is required');
   }
 
+  if (!isEventType(data.eventType)) {
+    throw new Error('Invalid event type');
+  }
+
   const validatedData = {
     name: data.name,
     slug: data.slug,
@@ -57,6 +64,7 @@ export async function updateEventDetails(
     endDate: data.endDate,
     status: data.status,
     eventFormat: data.eventFormat,
+    eventType: data.eventType,
     timezone,
     bannerUrl: normalizeOptionalHttpUrl(data.bannerUrl, {
       label: 'Banner URL',

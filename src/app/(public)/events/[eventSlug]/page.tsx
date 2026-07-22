@@ -24,6 +24,11 @@ import { isSessionWithinEventWindow } from '@/lib/schedule-editor';
 import { isDemoRole, parseDemoRole, projectEventForDemoRole, getDemoRoleNav } from '@/lib/demo-mode';
 import { DemoRoleSelector } from '@/components/demo-discovery';
 import { getCapacityAvailabilityMessage } from '@/lib/public-availability-messaging';
+import {
+  getEventTypeBadgeClassName,
+  getEventTypeLabel,
+  getEventTypePresentation,
+} from '@/lib/event-type';
 
 interface EventPageProps {
   params: Promise<{
@@ -95,6 +100,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
   const eventStartDate = format(event.startDate, 'MMMM d, yyyy');
   const eventEndDate = format(event.endDate, 'MMMM d, yyyy');
   const scheduleIsPublished = isSchedulePublished(event.scheduleStatus);
+  const typePresentation = getEventTypePresentation(event.eventType);
   const hasPublishedVolunteerNeeds = event._count.volunteerNeeds > 0;
   const capacityAvailability = event.totalCapacity
     ? getCapacityAvailabilityMessage({
@@ -159,6 +165,15 @@ export default async function EventPage({ params, searchParams }: EventPageProps
         <SpaceHeroBg seed={100} starCount={90} shootingStarCount={2} imageOpacity={0.45} />
         <div className="relative z-10 mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-16 sm:py-20">
           <div>
+            <div className="mb-4 flex flex-wrap items-center gap-2">
+              <span
+                className={`inline-block rounded-full px-3 py-1 text-xs font-semibold tracking-wide ${getEventTypeBadgeClassName(
+                  event.eventType
+                )}`}
+              >
+                {getEventTypeLabel(event.eventType)}
+              </span>
+            </div>
             <h1 className="text-4xl sm:text-5xl font-bold text-white mb-6">{event.name}</h1>
 
             {/* Event Info Grid */}
@@ -337,11 +352,15 @@ export default async function EventPage({ params, searchParams }: EventPageProps
         </div>
       )}
 
-      {/* Tracks Section */}
-      {scheduleIsPublished && event.tracks.length > 0 && (
+      {/* Tracks Section — hidden for types that don't use multi-track agendas (#117) */}
+      {typePresentation.showTracksSection &&
+        scheduleIsPublished &&
+        event.tracks.length > 0 && (
         <div className="bg-gray-50 py-16">
           <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-            <h2 className="text-3xl font-bold text-gray-900 mb-12">Conference Tracks</h2>
+            <h2 className="text-3xl font-bold text-gray-900 mb-12">
+              {typePresentation.tracksSectionTitle}
+            </h2>
             <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
               {event.tracks.map((track) => (
                 <div key={track.id} className="rounded-lg border border-gray-200 bg-white p-6">

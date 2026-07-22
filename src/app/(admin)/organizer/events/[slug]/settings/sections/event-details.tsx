@@ -6,8 +6,12 @@
  */
 
 import { useState } from 'react';
-import { Event, EventFormat, EventStatus } from '@prisma/client';
+import { Event, EventFormat, EventStatus, EventType } from '@prisma/client';
 import { FieldHelp, fieldHelpDescribedById } from '@/components/field-help';
+import {
+  EVENT_TYPE_OPTIONS,
+  getEventTypeHelpText,
+} from '@/lib/event-type';
 import { updateEventDetails } from '../actions';
 import { toast } from 'sonner';
 
@@ -51,6 +55,7 @@ export default function EventDetailsSection({ event }: EventDetailsSectionProps)
     endDate: event.endDate.toISOString().split('T')[0],
     status: event.status,
     eventFormat: event.eventFormat,
+    eventType: event.eventType,
     timezone: event.timezone || 'America/New_York',
     bannerUrl: event.bannerUrl || '',
     websiteUrl: event.websiteUrl || '',
@@ -80,6 +85,7 @@ export default function EventDetailsSection({ event }: EventDetailsSectionProps)
         endDate: new Date(formData.endDate),
         status: formData.status as EventStatus,
         eventFormat: formData.eventFormat as EventFormat,
+        eventType: formData.eventType as EventType,
         timezone: formData.timezone,
         bannerUrl: formData.bannerUrl || null,
         websiteUrl: formData.websiteUrl || null,
@@ -242,7 +248,37 @@ export default function EventDetailsSection({ event }: EventDetailsSectionProps)
                 </option>
               ))}
             </select>
+            <p className="mt-1 text-xs text-gray-400">
+              Delivery modality (in person, virtual, or hybrid) — separate from
+              event type below.
+            </p>
           </div>
+        </div>
+
+        <div>
+          <label
+            htmlFor="event-settings-type"
+            className="mb-2 block text-sm font-medium text-gray-300"
+          >
+            Event type
+          </label>
+          <select
+            id="event-settings-type"
+            name="eventType"
+            value={formData.eventType}
+            onChange={handleChange}
+            aria-describedby="event-settings-type-help"
+            className="w-full rounded-lg bg-gray-700 border border-gray-600 px-4 py-2 text-white focus:border-blue-500 focus:outline-none"
+          >
+            {EVENT_TYPE_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+          <p id="event-settings-type-help" className="mt-1 text-xs text-gray-400">
+            {getEventTypeHelpText(formData.eventType)}
+          </p>
         </div>
 
         <div>

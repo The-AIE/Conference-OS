@@ -92,6 +92,7 @@ describe('URL save action boundaries', () => {
       endDate: new Date('2027-04-09T20:00:00.000Z'),
       status: 'DRAFT',
       eventFormat: 'IN_PERSON',
+      eventType: 'CONFERENCE',
       timezone: 'America/New_York',
       bannerUrl: ' https://images.example.com/banner.png ',
       websiteUrl: 'https://example.com',
@@ -143,6 +144,7 @@ describe('URL save action boundaries', () => {
         endDate: new Date('2027-04-09T20:00:00.000Z'),
         status: 'DRAFT',
         eventFormat: 'IN_PERSON',
+        eventType: 'CONFERENCE',
         timezone: 'America/New_York',
         bannerUrl: 'javascript:alert(1)',
         websiteUrl: null,
@@ -154,7 +156,7 @@ describe('URL save action boundaries', () => {
     expect(mocks.eventUpdate).not.toHaveBeenCalled();
   });
 
-  it('persists eventFormat and timezone from event details', async () => {
+  it('persists eventFormat, eventType, and timezone from event details', async () => {
     await updateEventDetails('event-1', {
       name: 'Cosmic',
       slug: 'cosmic-2027',
@@ -163,6 +165,7 @@ describe('URL save action boundaries', () => {
       endDate: new Date('2027-04-09T20:00:00.000Z'),
       status: 'PUBLISHED',
       eventFormat: 'HYBRID',
+      eventType: 'DINNER',
       timezone: 'America/Los_Angeles',
       bannerUrl: null,
       websiteUrl: null,
@@ -175,6 +178,7 @@ describe('URL save action boundaries', () => {
       where: { id: 'event-1' },
       data: expect.objectContaining({
         eventFormat: 'HYBRID',
+        eventType: 'DINNER',
         timezone: 'America/Los_Angeles',
         status: 'PUBLISHED',
       }),
@@ -191,6 +195,7 @@ describe('URL save action boundaries', () => {
         endDate: new Date('2027-04-09T20:00:00.000Z'),
         status: 'DRAFT',
         eventFormat: 'IN_PERSON',
+        eventType: 'CONFERENCE',
         timezone: '   ',
         bannerUrl: null,
         websiteUrl: null,

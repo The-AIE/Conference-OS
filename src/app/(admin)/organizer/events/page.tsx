@@ -10,6 +10,10 @@ import { prisma } from '@/lib/db';
 import Link from 'next/link';
 import { ExternalLink, Plus } from 'lucide-react';
 import { EventStatus } from '@prisma/client';
+import {
+  getEventTypeBadgeClassName,
+  getEventTypeLabel,
+} from '@/lib/event-type';
 
 const statusColors: Record<EventStatus, string> = {
   DRAFT: 'bg-yellow-900 text-yellow-200',
@@ -37,6 +41,7 @@ export default async function EventsPage() {
       slug: true,
       startDate: true,
       status: true,
+      eventType: true,
     },
   });
 
@@ -74,6 +79,7 @@ export default async function EventsPage() {
             <thead className="border-b border-gray-700 bg-gray-800">
               <tr>
                 <th className="px-6 py-3 text-left text-sm font-semibold text-gray-300">Name</th>
+                <th className="px-6 py-3 text-left text-sm font-semibold text-gray-300">Type</th>
                 <th className="px-6 py-3 text-left text-sm font-semibold text-gray-300">Start Date</th>
                 <th className="px-6 py-3 text-left text-sm font-semibold text-gray-300">Status</th>
                 <th className="px-6 py-3 text-left text-sm font-semibold text-gray-300">Actions</th>
@@ -98,6 +104,15 @@ export default async function EventsPage() {
                         className="h-3.5 w-3.5 opacity-50 transition-opacity group-hover:opacity-100"
                       />
                     </Link>
+                  </td>
+                  <td className="px-6 py-4 text-sm">
+                    <span
+                      className={`inline-block rounded-full px-3 py-1 text-xs font-medium ${getEventTypeBadgeClassName(
+                        event.eventType
+                      )}`}
+                    >
+                      {getEventTypeLabel(event.eventType)}
+                    </span>
                   </td>
                   <td className="px-6 py-4 text-sm text-gray-400">
                     {formatDate(event.startDate)}
