@@ -7,6 +7,7 @@
 
 import { useState } from 'react';
 import { Event, Track, Room } from '@prisma/client';
+import { FieldHelp, fieldHelpDescribedById } from '@/components/field-help';
 import {
   updateCfpConfig,
   createTrack,
@@ -111,13 +112,18 @@ export default function CfpConfigSection({ event }: CfpConfigSectionProps) {
                 id="cfpOpen"
                 checked={cfpOpen}
                 onChange={(e) => setCfpOpen(e.target.checked)}
+                aria-describedby={fieldHelpDescribedById('event-settings.cfpOpen')}
                 className="rounded bg-gray-700 border border-gray-600 text-blue-600 focus:ring-blue-500"
               />
               <label
                 htmlFor="cfpOpen"
-                className="text-sm font-medium text-gray-300"
+                className="inline-flex items-center gap-1.5 text-sm font-medium text-gray-300"
               >
                 Call for Papers Open
+                <FieldHelp
+                  fieldKey="event-settings.cfpOpen"
+                  label="Call for Papers Open"
+                />
               </label>
             </div>
 
@@ -138,13 +144,22 @@ export default function CfpConfigSection({ event }: CfpConfigSectionProps) {
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-gray-300 mb-2">
+              <label
+                htmlFor="event-settings-cfp-close-date"
+                className="mb-2 flex items-center gap-1.5 text-sm font-medium text-gray-300"
+              >
                 CFP Close Date
+                <FieldHelp
+                  fieldKey="event-settings.cfpCloseDate"
+                  label="CFP Close Date"
+                />
               </label>
               <input
+                id="event-settings-cfp-close-date"
                 type="date"
                 value={cfpCloseDate}
                 onChange={(e) => setCfpCloseDate(e.target.value)}
+                aria-describedby={fieldHelpDescribedById('event-settings.cfpCloseDate')}
                 className="w-full rounded-lg bg-gray-700 border border-gray-600 px-4 py-2 text-white placeholder-gray-400 focus:border-blue-500 focus:outline-none"
               />
             </div>

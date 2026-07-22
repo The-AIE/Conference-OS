@@ -8,6 +8,7 @@
 import { useState } from 'react';
 import { Event } from '@prisma/client';
 import { EventStatus } from '@prisma/client';
+import { FieldHelp, fieldHelpDescribedById } from '@/components/field-help';
 import { updateEventDetails } from '../actions';
 import { toast } from 'sonner';
 
@@ -79,25 +80,41 @@ export default function EventDetailsSection({ event }: EventDetailsSectionProps)
 
       <form onSubmit={handleSubmit} className="space-y-6">
         <div>
-          <label className="block text-sm font-medium text-gray-300 mb-2">Event Name</label>
+          <label
+            htmlFor="event-settings-name"
+            className="mb-2 flex items-center gap-1.5 text-sm font-medium text-gray-300"
+          >
+            Event Name
+            <FieldHelp fieldKey="event-settings.name" label="Event Name" />
+          </label>
           <input
+            id="event-settings-name"
             type="text"
             name="name"
             value={formData.name}
             onChange={handleChange}
             required
+            aria-describedby={fieldHelpDescribedById('event-settings.name')}
             className="w-full rounded-lg bg-gray-700 border border-gray-600 px-4 py-2 text-white placeholder-gray-400 focus:border-blue-500 focus:outline-none"
           />
         </div>
 
         <div>
-          <label className="block text-sm font-medium text-gray-300 mb-2">Slug</label>
+          <label
+            htmlFor="event-settings-slug"
+            className="mb-2 flex items-center gap-1.5 text-sm font-medium text-gray-300"
+          >
+            Slug
+            <FieldHelp fieldKey="event-settings.slug" label="Slug" />
+          </label>
           <input
+            id="event-settings-slug"
             type="text"
             name="slug"
             value={formData.slug}
             onChange={handleChange}
             required
+            aria-describedby={fieldHelpDescribedById('event-settings.slug')}
             className="w-full rounded-lg bg-gray-700 border border-gray-600 px-4 py-2 text-white placeholder-gray-400 focus:border-blue-500 focus:outline-none"
           />
           <p className="text-xs text-gray-400 mt-1">Used in URLs</p>
@@ -140,11 +157,19 @@ export default function EventDetailsSection({ event }: EventDetailsSectionProps)
         </div>
 
         <div>
-          <label className="block text-sm font-medium text-gray-300 mb-2">Status</label>
+          <label
+            htmlFor="event-settings-status"
+            className="mb-2 flex items-center gap-1.5 text-sm font-medium text-gray-300"
+          >
+            Status
+            <FieldHelp fieldKey="event-settings.status" label="Status" />
+          </label>
           <select
+            id="event-settings-status"
             name="status"
             value={formData.status}
             onChange={handleChange}
+            aria-describedby={fieldHelpDescribedById('event-settings.status')}
             className="w-full rounded-lg bg-gray-700 border border-gray-600 px-4 py-2 text-white focus:border-blue-500 focus:outline-none"
           >
             {statusOptions.map((option) => (

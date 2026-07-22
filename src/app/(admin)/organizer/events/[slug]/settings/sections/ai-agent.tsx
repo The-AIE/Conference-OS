@@ -7,6 +7,7 @@
 
 import { useState } from 'react';
 import { Event } from '@prisma/client';
+import { FieldHelp, fieldHelpDescribedById } from '@/components/field-help';
 import { updateAiAgent } from '../actions';
 import { toast } from 'sonner';
 import Link from 'next/link';
@@ -140,15 +141,24 @@ export default function AiAgentSection({ event }: AiAgentSectionProps) {
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-gray-300 mb-2">
+                <label
+                  htmlFor="event-settings-support-email"
+                  className="mb-2 flex items-center gap-1.5 text-sm font-medium text-gray-300"
+                >
                   Support Email (fallback)
+                  <FieldHelp
+                    fieldKey="event-settings.supportEmail"
+                    label="Support Email"
+                  />
                 </label>
                 <input
+                  id="event-settings-support-email"
                   type="email"
                   value={supportEmail}
                   onChange={(e) => setSupportEmail(e.target.value)}
                   disabled={isLoading}
                   placeholder="help@yourevent.com"
+                  aria-describedby={fieldHelpDescribedById('event-settings.supportEmail')}
                   className="w-full rounded-lg bg-gray-700 border border-gray-600 px-4 py-2 text-white placeholder-gray-400 focus:border-blue-500 focus:outline-none disabled:opacity-50"
                 />
                 <p className="text-xs text-gray-400 mt-1">

@@ -11,7 +11,13 @@ import { CircleHelp, ExternalLink, X } from 'lucide-react';
 import { Dialog } from 'radix-ui';
 import { useEffect, useRef, useState } from 'react';
 import { HelpDocument } from '@/components/help-document';
-import { getContextualHelp } from '@/lib/contextual-help';
+import {
+  getContextualHelp,
+  getContextualHelpByFeature,
+  OPEN_CONTEXTUAL_HELP_EVENT,
+  type ContextualHelpEntry,
+  type OpenContextualHelpDetail,
+} from '@/lib/contextual-help';
 
 interface HelpApiResponse {
   help?: {
@@ -25,25 +31,26 @@ export function ContextualHelpPanel() {
 }
 
 function RouteContextualHelpPanel({ pathname }: { pathname: string }) {
-  const help = getContextualHelp(pathname);
+  const routeHelp = getContextualHelp(pathname);
+  const [featureOverride, setFeatureOverride] = useState<string | null>(null);
+  const help: ContextualHelpEntry | null = featureOverride
+    ? getContextualHelpByFeature(featureOverride) ?? routeHelp
+    : routeHelp;
   const [open, setOpen] = useState(false);
   const [content, setContent] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const requestRef = useRef<AbortController | null>(null);
+  // Keep a stable ref of the latest help entry for the open-event listener.
+  const helpRef = useRef(help);
+  helpRef.current = help;
 
   useEffect(() => {
     return () => requestRef.current?.abort();
   }, []);
 
-  const handleOpenChange = (nextOpen: boolean) => {
+  const loadHelp = (entry: ContextualHelpEntry) => {
     requestRef.current?.abort();
-
-    if (!nextOpen || !help) {
-      setOpen(false);
-      return;
-    }
-
     const controller = new AbortController();
     requestRef.current = controller;
     setOpen(true);
@@ -51,7 +58,7 @@ function RouteContextualHelpPanel({ pathname }: { pathname: string }) {
     setContent(null);
     setError(null);
 
-    fetch(`/api/docs?feature=${encodeURIComponent(help.feature)}`, {
+    fetch(`/api/docs?feature=${encodeURIComponent(entry.feature)}`, {
       signal: controller.signal,
       headers: { Accept: 'application/json' },
     })
@@ -73,20 +80,58 @@ function RouteContextualHelpPanel({ pathname }: { pathname: string }) {
       });
   };
 
+  const handleOpenChange = (nextOpen: boolean) => {
+    if (!nextOpen) {
+      requestRef.current?.abort();
+      setOpen(false);
+      setFeatureOverride(null);
+      return;
+    }
+
+    const entry = helpRef.current;
+    if (!entry) {
+      setOpen(false);
+      return;
+    }
+
+    loadHelp(entry);
+  };
+
+  // Field-level "Learn more" deep-link: open this panel for a feature key.
+  useEffect(() => {
+    const onOpenRequest = (event: Event) => {
+      const detail = (event as CustomEvent<OpenContextualHelpDetail>).detail ?? {};
+      const requested = detail.feature
+        ? getContextualHelpByFeature(detail.feature)
+        : getContextualHelp(pathname);
+      if (!requested) return;
+      setFeatureOverride(detail.feature ?? null);
+      loadHelp(requested);
+    };
+
+    window.addEventListener(OPEN_CONTEXTUAL_HELP_EVENT, onOpenRequest);
+    return () => window.removeEventListener(OPEN_CONTEXTUAL_HELP_EVENT, onOpenRequest);
+  }, [pathname]);
+
+  // Route help is required for the persistent header trigger. Field deep-links
+  // still work when route help exists; without a route match the panel stays hidden.
+  if (!routeHelp && !help) return null;
   if (!help) return null;
 
   return (
     <Dialog.Root open={open} onOpenChange={handleOpenChange}>
-      <Dialog.Trigger asChild>
-        <button
-          type="button"
-          className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md text-gray-300 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
-          aria-label={`Open ${help.title.toLowerCase()}`}
-          title={help.title}
-        >
-          <CircleHelp className="size-5" aria-hidden="true" />
-        </button>
-      </Dialog.Trigger>
+      {routeHelp ? (
+        <Dialog.Trigger asChild>
+          <button
+            type="button"
+            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md text-gray-300 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+            aria-label={`Open ${routeHelp.title.toLowerCase()}`}
+            title={routeHelp.title}
+          >
+            <CircleHelp className="size-5" aria-hidden="true" />
+          </button>
+        </Dialog.Trigger>
+      ) : null}
 
       <Dialog.Portal>
         <Dialog.Overlay

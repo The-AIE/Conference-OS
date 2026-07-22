@@ -7,6 +7,7 @@
 
 import { useState } from 'react';
 import { Event, TicketType } from '@prisma/client';
+import { FieldHelp, fieldHelpDescribedById } from '@/components/field-help';
 import {
   createTicketType,
   updateTicketType,
@@ -150,14 +151,23 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
 
           <div className="space-y-4">
             <div>
-              <label className="block text-sm font-medium text-gray-300 mb-2">
+              <label
+                htmlFor="event-settings-total-capacity"
+                className="mb-2 flex items-center gap-1.5 text-sm font-medium text-gray-300"
+              >
                 Total Capacity
+                <FieldHelp
+                  fieldKey="event-settings.totalCapacity"
+                  label="Total Capacity"
+                />
               </label>
               <input
+                id="event-settings-total-capacity"
                 type="number"
                 value={totalCapacity}
                 onChange={(e) => setTotalCapacity(e.target.value)}
                 placeholder="Leave empty for unlimited"
+                aria-describedby={fieldHelpDescribedById('event-settings.totalCapacity')}
                 className="w-full rounded-lg bg-gray-700 border border-gray-600 px-4 py-2 text-white placeholder-gray-400 focus:border-blue-500 focus:outline-none"
               />
             </div>
@@ -168,13 +178,18 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
                 id="ticketSaleOpen"
                 checked={ticketSaleOpen}
                 onChange={(e) => setTicketSaleOpen(e.target.checked)}
+                aria-describedby={fieldHelpDescribedById('event-settings.ticketSaleOpen')}
                 className="rounded bg-gray-700 border border-gray-600 text-blue-600 focus:ring-blue-500"
               />
               <label
                 htmlFor="ticketSaleOpen"
-                className="text-sm font-medium text-gray-300"
+                className="inline-flex items-center gap-1.5 text-sm font-medium text-gray-300"
               >
                 Ticket Sales Open
+                <FieldHelp
+                  fieldKey="event-settings.ticketSaleOpen"
+                  label="Ticket Sales Open"
+                />
               </label>
             </div>
 

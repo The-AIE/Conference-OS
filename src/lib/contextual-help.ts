@@ -218,6 +218,24 @@ export function getContextualHelpByFeature(feature: string): ContextualHelpEntry
   return CONTEXTUAL_HELP_ROUTES.find((routeEntry) => routeEntry.entry.feature === feature)?.entry ?? null;
 }
 
+/**
+ * Custom event name used by field-level "Learn more" to open the existing
+ * contextual-help panel without duplicating it. Detail: `{ feature?: string }`.
+ */
+export const OPEN_CONTEXTUAL_HELP_EVENT = 'conference-os:open-contextual-help';
+
+export interface OpenContextualHelpDetail {
+  /** Optional feature id from the route registry; falls back to the current path. */
+  feature?: string;
+}
+
+/** Client-side request to open the contextual help panel (no-op on the server). */
+export function requestOpenContextualHelp(feature?: string): void {
+  if (typeof window === 'undefined') return;
+  const detail: OpenContextualHelpDetail = feature ? { feature } : {};
+  window.dispatchEvent(new CustomEvent(OPEN_CONTEXTUAL_HELP_EVENT, { detail }));
+}
+
 export function helpHeadingId(heading: string): string {
   return heading
     .replace(/[`*_]/g, '')
