@@ -9,6 +9,7 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Event, TicketType } from '@prisma/client';
 import { FieldHelp, fieldHelpDescribedById } from '@/components/field-help';
+import { dollarsToCents, formatCentsUsd } from '@/lib/ticket-price';
 import {
   createTicketType,
   deleteTicketType,
@@ -87,7 +88,8 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
       await createTicketType(event.id, {
         name: createForm.name,
         description: createForm.description || null,
-        price: createForm.price,
+        // TicketType.price is stored in cents; the form captures dollars.
+        price: dollarsToCents(createForm.price),
         quantity: createForm.quantity,
         isScholarship: createForm.isScholarship,
         isComped: createForm.isComped,
@@ -294,7 +296,7 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
                     onChange={(e) =>
                       setCreateForm({
                         ...createForm,
-                        price: parseFloat(e.target.value),
+                        price: parseFloat(e.target.value) || 0,
                       })
                     }
                     className="w-full rounded bg-gray-600 border border-gray-500 px-3 py-1 text-sm text-white focus:border-blue-500 focus:outline-none"
@@ -465,7 +467,7 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
                   <div className="flex-1">
                     <h4 className="font-medium text-white">{ticket.name}</h4>
                     <p className="text-sm text-gray-400">
-                      ${ticket.price.toFixed(2)} • Qty: {ticket.quantity}
+                      {formatCentsUsd(ticket.price)} • Qty: {ticket.quantity}
                       {ticket.isScholarship && ' • Scholarship'}
                       {ticket.isComped && ' • Comped'}
                       {ticket.isVirtual && ' • Virtual'}
