@@ -1867,3 +1867,40 @@ model EventPageConfig {
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 }
+
+/// #107: Record of EULA acceptance during first-run setup. One row per
+/// acceptance; `version` pins which EULA text was agreed to. Additive.
+model EulaAcceptance {
+  id                String   @id @default(cuid())
+  version           String // EULA version string accepted
+  acceptedByClerkId String?
+  acceptedByEmail   String?
+  ipAddress         String?
+  acceptedAt        DateTime @default(now())
+  createdAt         DateTime @default(now())
+
+  @@index([version])
+}
+
+/// #140: GDPR/CCPA data-subject request (export or erasure/anonymization) with
+/// status tracking. The erasure operation anonymizes attendee PII in place and
+/// writes an AuditLog entry; this row is the request ledger. `type` =
+/// "EXPORT" | "ERASURE"; `status` = PENDING|PROCESSING|COMPLETED|FAILED.
+/// Additive; no FK so a request survives event cleanup for audit purposes.
+model DataSubjectRequest {
+  id                 String    @id @default(cuid())
+  eventId            String? // optional scope; erasure may span the org
+  type               String
+  subjectEmail       String
+  status             String    @default("PENDING")
+  requestedByClerkId String?
+  resultUrl          String? // export artifact link when applicable
+  notes              String?
+  requestedAt        DateTime  @default(now())
+  completedAt        DateTime?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  @@index([subjectEmail])
+  @@index([status])
+}
