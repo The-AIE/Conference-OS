@@ -864,6 +864,10 @@ model SponsorBenefit {
   description  String
   quantity     Int? // e.g. 3 = three email mailings
   displayOrder Int                    @default(0)
+  // #285: a benefit is authored under its tier and is ALSO granted to any
+  // sponsor who purchased one of these add-ons (SponsorAddOn ids). Denormalized
+  // id array, consistent with BoothSpace.tierIds. Empty = tier-only.
+  alsoGrantedByAddOnIds String[]      @default([])
   fulfillments SponsorBenefitStatus[]
 }
 
