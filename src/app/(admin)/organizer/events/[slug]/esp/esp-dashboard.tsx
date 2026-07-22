@@ -6,6 +6,7 @@
  */
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import { bulkSyncAction, updateEspConfigAction } from "./actions";
 import LoadingSpinner from "@/components/loading-spinner";
 
@@ -44,6 +45,7 @@ export default function EspDashboard({
   stats,
   recentSyncs,
 }: EspDashboardProps) {
+  const router = useRouter();
   const [isLoading, setIsLoading] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -58,6 +60,7 @@ export default function EspDashboard({
       const result = await updateEspConfigAction(formData, event.slug);
       if (result.success) {
         setSuccess("ESP configuration updated successfully");
+        router.refresh();
       } else {
         setError(result.error || "Failed to update configuration");
       }
@@ -81,6 +84,7 @@ export default function EspDashboard({
         setSuccess(
           `Sync completed: ${result.synced}/${result.total} registrations synced`
         );
+        router.refresh();
       } else {
         setError(result.error || "Bulk sync failed");
       }

@@ -17,6 +17,13 @@ export interface AnalyticsData {
   registrationsByStatus: Record<string, number>;
   registrationTimeline: Array<{ date: string; count: number }>;
   checkInRate: number;
+  /** Real ESP sync counts from Registration.espSynced — never fabricated. */
+  espSyncedCount: number;
+  espPendingCount: number;
+  /** Total CFP submissions for the event. */
+  cfpSubmissionCount: number;
+  /** Total scholarship applications for the event. */
+  scholarshipApplicationCount: number;
 }
 
 export async function getAnalyticsData(eventId: string): Promise<AnalyticsData> {
@@ -24,15 +31,21 @@ export async function getAnalyticsData(eventId: string): Promise<AnalyticsData> 
 
   try {
     // Get all registrations for the event
-    const registrations = await prisma.registration.findMany({
-      where: { eventId },
-      select: {
-        status: true,
-        createdAt: true,
-        checkInAt: true,
-        ticketType: { select: { name: true } },
-      },
-    });
+    const [registrations, cfpSubmissionCount, scholarshipApplicationCount] =
+      await Promise.all([
+        prisma.registration.findMany({
+          where: { eventId },
+          select: {
+            status: true,
+            createdAt: true,
+            checkInAt: true,
+            espSynced: true,
+            ticketType: { select: { name: true } },
+          },
+        }),
+        prisma.cfpSubmission.count({ where: { eventId } }),
+        prisma.scholarshipApplication.count({ where: { eventId } }),
+      ]);
 
     // Calculate status counts
     const statusCounts: Record<string, number> = {};
@@ -64,6 +77,8 @@ export async function getAnalyticsData(eventId: string): Promise<AnalyticsData> 
     const checkedInRegistrations = statusCounts['CHECKED_IN'] || 0;
     const cancelledRegistrations = statusCounts['CANCELLED'] || 0;
     const checkInRate = totalRegistrations === 0 ? 0 : Math.round((checkedInRegistrations / totalRegistrations) * 100);
+    const espSyncedCount = registrations.filter((r) => r.espSynced).length;
+    const espPendingCount = totalRegistrations - espSyncedCount;
 
     return {
       totalRegistrations,
@@ -74,6 +89,10 @@ export async function getAnalyticsData(eventId: string): Promise<AnalyticsData> 
       registrationsByStatus: statusCounts,
       registrationTimeline: timeline,
       checkInRate,
+      espSyncedCount,
+      espPendingCount,
+      cfpSubmissionCount,
+      scholarshipApplicationCount,
     };
   } catch (error) {
     console.error('getAnalyticsData error:', error);

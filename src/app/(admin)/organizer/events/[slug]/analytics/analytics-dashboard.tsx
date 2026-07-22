@@ -6,25 +6,15 @@
  */
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { Event } from '@prisma/client';
-import { getAnalyticsData } from './actions';
+import { getAnalyticsData, type AnalyticsData } from './actions';
 import { toast } from 'sonner';
 
 interface RegistrationData {
   status: string;
   createdAt: Date;
   ticketType: { name: string };
-}
-
-interface AnalyticsData {
-  totalRegistrations: number;
-  confirmedRegistrations: number;
-  checkedInRegistrations: number;
-  cancelledRegistrations: number;
-  registrationsByTicketType: Record<string, number>;
-  registrationsByStatus: Record<string, number>;
-  registrationTimeline: Array<{ date: string; count: number }>;
-  checkInRate: number;
 }
 
 interface AnalyticsDashboardProps {
@@ -206,36 +196,61 @@ export default function AnalyticsDashboard({ event }: AnalyticsDashboardProps) {
         </div>
       </div>
 
-      {/* Summary Stats */}
+      {/* Module summaries — real counts only; links to each module */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <div className="bg-gray-800 rounded-lg p-6 border border-gray-700">
-          <h3 className="text-sm font-semibold text-gray-300 mb-4">ESP Sync Status</h3>
-          <div className="flex items-center gap-2">
-            <div className="w-3 h-3 bg-green-500 rounded-full"></div>
-            <span className="text-sm text-gray-400">Synced to Email Provider</span>
-          </div>
-          <p className="text-xs text-gray-500 mt-2">
-            {analytics.totalRegistrations} contacts synced
+        <Link
+          href={`/organizer/events/${event.slug}/esp`}
+          className="bg-gray-800 rounded-lg p-6 border border-gray-700 hover:border-gray-500 transition-colors block"
+        >
+          <h3 className="text-sm font-semibold text-gray-300 mb-4">ESP Sync</h3>
+          <p className="text-2xl font-bold text-white">
+            {analytics.espSyncedCount}
+            <span className="text-base font-normal text-gray-400">
+              {' '}
+              / {analytics.totalRegistrations}
+            </span>
           </p>
-        </div>
+          <p className="text-xs text-gray-500 mt-2">
+            {analytics.totalRegistrations === 0
+              ? 'No registrations yet'
+              : analytics.espPendingCount === 0
+                ? 'All registrations marked synced'
+                : `${analytics.espPendingCount} pending sync`}
+          </p>
+          <p className="text-xs text-blue-400 mt-3">Open ESP integration →</p>
+        </Link>
 
-        <div className="bg-gray-800 rounded-lg p-6 border border-gray-700">
-          <h3 className="text-sm font-semibold text-gray-300 mb-4">CFP Status</h3>
-          <div className="flex items-center gap-2">
-            <div className="w-3 h-3 bg-blue-500 rounded-full"></div>
-            <span className="text-sm text-gray-400">Submissions Processing</span>
-          </div>
-          <p className="text-xs text-gray-500 mt-2">Review all talks in admin panel</p>
-        </div>
+        <Link
+          href={`/organizer/events/${event.slug}/cfp`}
+          className="bg-gray-800 rounded-lg p-6 border border-gray-700 hover:border-gray-500 transition-colors block"
+        >
+          <h3 className="text-sm font-semibold text-gray-300 mb-4">CFP</h3>
+          <p className="text-2xl font-bold text-white">
+            {analytics.cfpSubmissionCount}
+          </p>
+          <p className="text-xs text-gray-500 mt-2">
+            {analytics.cfpSubmissionCount === 1
+              ? 'submission'
+              : 'submissions'}
+          </p>
+          <p className="text-xs text-blue-400 mt-3">Open CFP management →</p>
+        </Link>
 
-        <div className="bg-gray-800 rounded-lg p-6 border border-gray-700">
-          <h3 className="text-sm font-semibold text-gray-300 mb-4">Scholarship Status</h3>
-          <div className="flex items-center gap-2">
-            <div className="w-3 h-3 bg-purple-500 rounded-full"></div>
-            <span className="text-sm text-gray-400">Open Applications</span>
-          </div>
-          <p className="text-xs text-gray-500 mt-2">Manage scholarships in settings</p>
-        </div>
+        <Link
+          href={`/organizer/events/${event.slug}/scholarships`}
+          className="bg-gray-800 rounded-lg p-6 border border-gray-700 hover:border-gray-500 transition-colors block"
+        >
+          <h3 className="text-sm font-semibold text-gray-300 mb-4">Scholarships</h3>
+          <p className="text-2xl font-bold text-white">
+            {analytics.scholarshipApplicationCount}
+          </p>
+          <p className="text-xs text-gray-500 mt-2">
+            {analytics.scholarshipApplicationCount === 1
+              ? 'application'
+              : 'applications'}
+          </p>
+          <p className="text-xs text-blue-400 mt-3">Open scholarships →</p>
+        </Link>
       </div>
     </div>
   );

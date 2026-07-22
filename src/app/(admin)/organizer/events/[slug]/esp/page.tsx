@@ -62,9 +62,9 @@ export default async function EspPage(props: EspPageProps) {
   ).length;
   const unsyncedRegistrations = totalRegistrations - syncedRegistrations;
 
-  // Fetch recent sync logs
+  // Fetch recent sync logs (eventId is the Event cuid FK, not the slug)
   const recentSyncs = await prisma.espSync.findMany({
-    where: { eventId: event.slug },
+    where: { eventId: event.id },
     orderBy: { syncedAt: "desc" },
     take: 10,
     select: {

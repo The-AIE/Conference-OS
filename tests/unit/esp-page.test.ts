@@ -1,0 +1,119 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  requireAdmin: vi.fn(),
+  eventFindUnique: vi.fn(),
+  espSyncFindMany: vi.fn(),
+  notFound: vi.fn(() => {
+    throw new Error("NEXT_NOT_FOUND");
+  }),
+  EspDashboard: vi.fn(
+    (props: {
+      stats: {
+        totalRegistrations: number;
+        syncedRegistrations: number;
+        unsyncedRegistrations: number;
+      };
+    }) =>
+      createElement(
+        "div",
+        { "data-testid": "esp-dashboard" },
+        `total=${props.stats.totalRegistrations} synced=${props.stats.syncedRegistrations} unsynced=${props.stats.unsyncedRegistrations}`,
+      ),
+  ),
+}));
+
+vi.mock("@/lib/auth", () => ({ requireAdmin: mocks.requireAdmin }));
+vi.mock("@/lib/db", () => ({
+  prisma: {
+    event: { findUnique: mocks.eventFindUnique },
+    espSync: { findMany: mocks.espSyncFindMany },
+  },
+}));
+vi.mock("next/navigation", () => ({ notFound: mocks.notFound }));
+vi.mock(
+  "../../src/app/(admin)/organizer/events/[slug]/esp/esp-dashboard",
+  () => ({
+    default: mocks.EspDashboard,
+  }),
+);
+
+import EspPage from "../../src/app/(admin)/organizer/events/[slug]/esp/page";
+
+describe("ESP page", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.requireAdmin.mockResolvedValue("admin-1");
+    mocks.eventFindUnique.mockResolvedValue({
+      id: "evt_cuid_abc123",
+      name: "Demo Event",
+      slug: "demo-event",
+      espEnabled: true,
+      espProvider: "BEEHIIV",
+      espListId: "list-1",
+      registrations: [
+        { id: "r1", espSynced: true },
+        { id: "r2", espSynced: false },
+      ],
+    });
+    mocks.espSyncFindMany.mockResolvedValue([]);
+  });
+
+  it("queries recent EspSync rows by event cuid id, not slug", async () => {
+    const result = await EspPage({
+      params: Promise.resolve({ slug: "demo-event" }),
+    });
+    renderToStaticMarkup(result);
+
+    expect(mocks.espSyncFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { eventId: "evt_cuid_abc123" },
+        orderBy: { syncedAt: "desc" },
+        take: 10,
+      }),
+    );
+    const call = mocks.espSyncFindMany.mock.calls[0]?.[0] as {
+      where: { eventId: string };
+    };
+    expect(call.where.eventId).toBe("evt_cuid_abc123");
+    expect(call.where.eventId).not.toBe("demo-event");
+  });
+
+  it("passes real sync stats derived from registration.espSynced", async () => {
+    const result = await EspPage({
+      params: Promise.resolve({ slug: "demo-event" }),
+    });
+    const markup = renderToStaticMarkup(result);
+
+    expect(mocks.EspDashboard).toHaveBeenCalledWith(
+      expect.objectContaining({
+        stats: {
+          totalRegistrations: 2,
+          syncedRegistrations: 1,
+          unsyncedRegistrations: 1,
+        },
+      }),
+      undefined,
+    );
+    expect(markup).toContain("total=2");
+    expect(markup).toContain("synced=1");
+    expect(markup).toContain("unsynced=1");
+  });
+
+  it("returns not-found when the event is missing", async () => {
+    mocks.eventFindUnique.mockResolvedValue(null);
+
+    await expect(
+      EspPage({ params: Promise.resolve({ slug: "missing" }) }),
+    ).rejects.toThrow("NEXT_NOT_FOUND");
+    expect(mocks.espSyncFindMany).not.toHaveBeenCalled();
+  });
+});
