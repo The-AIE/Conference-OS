@@ -5,11 +5,15 @@
  * via any medium, is strictly prohibited.
  */
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Calendar, Eye, LayoutDashboard, X } from 'lucide-react';
 import { format } from 'date-fns';
-import { DEMO_ROLE_STORAGE_KEY, getDemoOrganizerNav } from '@/lib/demo-mode';
+import {
+  DEMO_ROLE_STORAGE_KEY,
+  getDemoOrganizerNav,
+  parseDemoRole,
+} from '@/lib/demo-mode';
 
 export interface DemoEventSummary {
   id: string;
@@ -130,13 +134,18 @@ export function DemoDiscovery({ events }: DemoDiscoveryProps) {
   );
 }
 
-/** Client-side demo role selector — used on event pages with Demo Mode ON. */
+/**
+ * Sticky high-contrast demo role bar — shown site-wide on demoMode events
+ * (public event layout + organizer event layout). Role is read from the
+ * optional server prop, then `?demo=` URL, then localStorage.
+ */
 export function DemoRoleSelector({
   eventSlug,
-  currentRole,
+  currentRole: currentRoleProp,
 }: {
   eventSlug: string;
-  currentRole: string | null;
+  /** Optional server-parsed role; when omitted, client reads URL/localStorage. */
+  currentRole?: string | null;
 }) {
   const roles = [
     { value: 'attendee', label: 'Attendee' },
@@ -146,6 +155,31 @@ export function DemoRoleSelector({
     { value: 'promoter', label: 'Promoter' },
   ];
   const organizerNav = getDemoOrganizerNav(eventSlug);
+  const [currentRole, setCurrentRole] = useState<string | null>(
+    currentRoleProp ?? null
+  );
+
+  useEffect(() => {
+    if (currentRoleProp !== undefined && currentRoleProp !== null) {
+      setCurrentRole(currentRoleProp);
+      return;
+    }
+    if (typeof window === 'undefined') return;
+    const fromUrl = parseDemoRole(
+      new URLSearchParams(window.location.search).get('demo')
+    );
+    if (fromUrl) {
+      setCurrentRole(fromUrl);
+      return;
+    }
+    if (currentRoleProp === null) {
+      setCurrentRole(null);
+      return;
+    }
+    setCurrentRole(
+      parseDemoRole(window.localStorage.getItem(DEMO_ROLE_STORAGE_KEY))
+    );
+  }, [currentRoleProp]);
 
   const handleRoleChange = (role: string) => {
     if (typeof window !== 'undefined') {
@@ -166,28 +200,36 @@ export function DemoRoleSelector({
   };
 
   return (
-    <div className="sticky top-0 z-40 border-b border-yellow-500/30 bg-yellow-900/20 backdrop-blur-sm">
-      <div className="mx-auto max-w-7xl px-4 py-3 flex flex-col gap-2">
-        <div className="flex items-center gap-3 flex-wrap">
+    <div
+      className="sticky top-0 z-50 border-b border-orange-800 bg-orange-600 text-white shadow-sm"
+      role="region"
+      aria-label="Demo Mode"
+    >
+      <div className="mx-auto flex max-w-7xl flex-col gap-2 px-4 py-3">
+        <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-2">
-            <Eye className="h-4 w-4 text-yellow-400" />
-            <span className="text-sm font-semibold text-yellow-200">Demo Mode</span>
+            <Eye className="h-4 w-4 text-white" aria-hidden={true} />
+            <span className="text-sm font-semibold text-white">Demo Mode</span>
           </div>
-          <span className="text-yellow-100/60 text-sm">|</span>
+          <span className="text-sm text-white/80" aria-hidden={true}>
+            |
+          </span>
           {currentRole && (
-            <span className="text-sm text-yellow-100/80">
-              Viewing as: <strong className="text-yellow-100 capitalize">{currentRole}</strong> (read-only)
+            <span className="text-sm text-white">
+              Viewing as:{' '}
+              <strong className="capitalize text-white">{currentRole}</strong>{' '}
+              (read-only)
             </span>
           )}
-          <div className="flex items-center gap-2 ml-auto">
-            <label htmlFor="demo-role" className="text-sm text-yellow-100/70">
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            <label htmlFor="demo-role" className="text-sm text-white">
               Preview as:
             </label>
             <select
               id="demo-role"
               value={currentRole || ''}
               onChange={(e) => handleRoleChange(e.target.value)}
-              className="rounded-md border border-yellow-500/40 bg-yellow-950/40 px-3 py-1.5 text-sm text-yellow-100 focus:border-yellow-400 focus:outline-none"
+              className="rounded-md border border-white/50 bg-orange-900 px-3 py-1.5 text-sm text-white focus:border-white focus:outline-none focus:ring-2 focus:ring-white/60"
             >
               <option value="" className="bg-gray-900 text-gray-100">
                 Choose a role…
@@ -203,8 +245,9 @@ export function DemoRoleSelector({
               ))}
             </select>
             <button
+              type="button"
               onClick={() => handleRoleChange('')}
-              className="text-sm text-yellow-100/60 hover:text-yellow-100 transition-colors"
+              className="text-sm font-medium text-white underline-offset-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-white/70 rounded"
               title="Exit demo role preview"
             >
               Exit
@@ -212,14 +255,14 @@ export function DemoRoleSelector({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 border-t border-yellow-500/20 pt-2">
-          <span className="inline-flex items-center gap-1 text-xs font-semibold uppercase tracking-wide text-yellow-100/70">
+        <div className="flex flex-wrap items-center gap-2 border-t border-white/25 pt-2">
+          <span className="inline-flex items-center gap-1 text-xs font-semibold uppercase tracking-wide text-white">
             <LayoutDashboard className="h-3.5 w-3.5" aria-hidden={true} />
             Organizer view
           </span>
           <Link
             href={`/organizer/events/${eventSlug}`}
-            className="inline-flex items-center gap-1 rounded-md bg-yellow-400/90 px-2.5 py-0.5 text-xs font-bold text-yellow-950 transition-colors hover:bg-yellow-300"
+            className="inline-flex items-center gap-1 rounded-md bg-white px-2.5 py-0.5 text-xs font-bold text-orange-900 transition-colors hover:bg-orange-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
           >
             <LayoutDashboard className="h-3.5 w-3.5" aria-hidden={true} />
             Open Admin Panel →
@@ -228,7 +271,7 @@ export function DemoRoleSelector({
             <Link
               key={item.href}
               href={item.href}
-              className="rounded-md border border-yellow-500/30 bg-yellow-950/30 px-2 py-0.5 text-xs font-medium text-yellow-100 transition-colors hover:border-yellow-400/50 hover:bg-yellow-950/50"
+              className="rounded-md border border-white/50 bg-orange-900/40 px-2 py-0.5 text-xs font-medium text-white transition-colors hover:bg-orange-900/70 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
             >
               {item.label}
             </Link>

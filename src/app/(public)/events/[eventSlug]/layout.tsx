@@ -7,6 +7,7 @@ import { ReactNode } from 'react';
 import Script from 'next/script';
 import { prisma } from '@/lib/db';
 import { buildThemeCss, THEME_FONTS } from '@/lib/theme';
+import { DemoRoleSelector } from '@/components/demo-discovery';
 
 interface EventPublicLayoutProps {
   children: ReactNode;
@@ -22,6 +23,7 @@ export default async function EventPublicLayout({
   const event = await prisma.event.findUnique({
     where: { slug: eventSlug },
     select: {
+      demoMode: true,
       themePrimaryColor: true,
       themeAccentColor: true,
       themeDarkBg: true,
@@ -102,6 +104,9 @@ s.parentNode.insertBefore(b,s)})(window.lintrk);`}
           dangerouslySetInnerHTML={{ __html: event.customHeadScripts }}
         />
       )}
+
+      {/* Site-wide demo banner for demoMode events (all public event pages). */}
+      {event.demoMode === true && <DemoRoleSelector eventSlug={eventSlug} />}
 
       {children}
     </div>

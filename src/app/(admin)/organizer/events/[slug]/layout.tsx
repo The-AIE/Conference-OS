@@ -6,6 +6,7 @@
 import type { ReactNode } from 'react';
 import { prisma } from '@/lib/db';
 import { requireAdminOrDemoEvent } from '@/lib/auth';
+import { DemoRoleSelector } from '@/components/demo-discovery';
 import EventWorkspaceShell from './event-workspace-shell';
 
 interface EventLayoutProps {
@@ -27,16 +28,22 @@ export default async function EventLayout({ children, params }: EventLayoutProps
 
   const event = await prisma.event.findUnique({
     where: { slug },
-    select: { name: true, slug: true },
+    select: { name: true, slug: true, demoMode: true },
   });
 
+  const eventSlug = event?.slug ?? slug;
+
   return (
-    <EventWorkspaceShell
-      eventName={event?.name ?? slug}
-      eventSlug={event?.slug ?? slug}
-      readOnly={access.readOnly}
-    >
-      {children}
-    </EventWorkspaceShell>
+    <>
+      {/* Demo banner on read-only demo backend pages (demoMode events only). */}
+      {event?.demoMode === true && <DemoRoleSelector eventSlug={eventSlug} />}
+      <EventWorkspaceShell
+        eventName={event?.name ?? slug}
+        eventSlug={eventSlug}
+        readOnly={access.readOnly}
+      >
+        {children}
+      </EventWorkspaceShell>
+    </>
   );
 }

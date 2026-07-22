@@ -23,7 +23,6 @@ import { PersonAvatar } from '@/components/person-avatar';
 import { isSchedulePublished } from '@/lib/schedule-visibility';
 import { isSessionWithinEventWindow } from '@/lib/schedule-editor';
 import { isDemoRole, parseDemoRole, projectEventForDemoRole, getDemoRoleNav } from '@/lib/demo-mode';
-import { DemoRoleSelector } from '@/components/demo-discovery';
 import { getCapacityAvailabilityMessage } from '@/lib/public-availability-messaging';
 import {
   getEventTypeBadgeClassName,
@@ -204,10 +203,9 @@ export default async function EventPage({ params, searchParams }: EventPageProps
       ? eventStartDate
       : `${eventStartDate} – ${eventEndDate}`;
 
-  // Demo Mode: if the event has demoMode ON, show the role selector banner.
-  // The demoRole is validated server-side; only valid roles pass through.
+  // Demo Mode: role is validated server-side for landing-page projection.
+  // The sticky Demo Mode bar is rendered by the event layout (site-wide).
   const validDemoRole = event.demoMode ? parseDemoRole(demoRole) : null;
-  const showDemoBanner = event.demoMode;
 
   // When a demo role is active, project the event through the allowlist.
   // This ensures only redacted, safe fields are used for demo rendering.
@@ -224,9 +222,6 @@ export default async function EventPage({ params, searchParams }: EventPageProps
       agentAvatarUrl={event.agentAvatarUrl}
       supportEmail={event.supportEmail}
     >
-      {showDemoBanner && (
-        <DemoRoleSelector eventSlug={eventSlug} currentRole={validDemoRole} />
-      )}
       <div className="ata-theme flex flex-col">
       {/* Hero Section */}
       {event.bannerUrl && (
