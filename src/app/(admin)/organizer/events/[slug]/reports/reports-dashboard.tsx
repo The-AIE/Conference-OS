@@ -297,7 +297,7 @@ export default function ReportsDashboard({
                         </span>
                       ) : (
                         <span className="inline-flex items-center rounded-full bg-yellow-500/10 px-2 py-1 text-xs font-medium text-yellow-400 border border-yellow-500/20">
-                          Pending
+                          Not sent
                         </span>
                       )}
                     </td>
@@ -318,6 +318,7 @@ export default function ReportsDashboard({
                               handleSendReport(report.id, report.promoterEmail)
                             }
                             disabled={isSending === report.id}
+                            title="Email delivery isn’t configured yet — use Copy Link to share this report"
                             className="text-green-400 hover:text-green-300 text-xs font-medium disabled:opacity-50"
                             type="button"
                           >

@@ -260,27 +260,17 @@ export async function sendReportAction(
       };
     }
 
-    // Update sentAt timestamp
-    await prisma.promoterReport.update({
-      where: { id: reportId },
-      data: {
-        sentAt: new Date(),
-      },
-    });
-
-    // TODO: Integrate with email service (e.g., SendGrid, Resend)
-    // For now, just log that the email would be sent
-    const reportUrl = `${process.env.NEXT_PUBLIC_APP_URL}/reports/${report.event.slug}/${report.token}`;
-    console.log(
-      `[EMAIL] Sending report to ${report.promoterEmail} for ${report.promoterName}`,
-      {
-        reportUrl,
-        eventName: report.event.name,
-      }
-    );
-
+    // Email delivery is NOT wired to a provider yet. Do not set `sentAt` or
+    // return success — that would falsely tell the organizer the report was
+    // delivered (it was not). Organizers share reports via the Copy Link
+    // action, which uses the correct public route `/reports/{token}`.
+    // When email is wired (Resend), build the link as
+    // `${process.env.NEXT_PUBLIC_APP_URL}/reports/${report.token}` and only
+    // set `sentAt` after a confirmed successful send. See #299.
     return {
-      success: true,
+      success: false,
+      error:
+        'Email delivery isn’t configured yet. Use “Copy Link” to share this report.',
     };
   } catch (error) {
     console.error("Failed to send report:", error);
