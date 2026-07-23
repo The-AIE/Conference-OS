@@ -18,6 +18,7 @@ import {
   normalizeEmail,
   normalizeUrl,
 } from '@/lib/input-security';
+import { assertClean } from '@/lib/moderation';
 
 // ── Status ──────────────────────────────────────────────────
 
@@ -138,12 +139,15 @@ export function normalizeCreateBugReportInput(
   input: CreateBugReportInput
 ): NormalizedBugReportCreate {
   // Bug reports are stored, not fed to AI — skip injection heuristic.
+  // Still run the public UGC moderation gate (title/description may mirror
+  // to GitHub and are visible to organizers / triage surfaces).
   const title = assertSafeFreeText(input.title, {
     maxLength: TITLE_MAX,
     label: 'Title',
     allowEmpty: false,
     checkInjection: false,
   });
+  assertClean(title, { label: 'Title', allowEmpty: false });
 
   const description = assertSafeFreeText(input.description, {
     maxLength: DEFAULT_FREE_TEXT_MAX,
@@ -151,6 +155,7 @@ export function normalizeCreateBugReportInput(
     allowEmpty: false,
     checkInjection: false,
   });
+  assertClean(description, { label: 'Description', allowEmpty: false });
 
   let pageUrl: string | null = null;
   if (input.pageUrl != null && String(input.pageUrl).trim() !== '') {

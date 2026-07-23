@@ -6,6 +6,10 @@
 
 import { z } from 'zod';
 import { normalizeSafeText } from '@/lib/input-security';
+import {
+  MODERATION_REJECTION_MESSAGE,
+  detectDisallowedContent,
+} from '@/lib/moderation';
 import { optionalHttpUrlSchema } from '@/lib/url-validation';
 
 export const CFP_URL_MAX_LENGTH = 2_048;
@@ -80,7 +84,29 @@ export const cfpSubmissionSchema = z
     avNeeds: optionalText(5_000),
     shirtSize: optionalEnum(['XS', 'S', 'M', 'L', 'XL', 'XXL']),
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    // Public / program-facing free text only. Private logistics notes
+    // (travelDetails, avNeeds, speakerNotes) are organizer-only and are not
+    // blocked by this gate.
+    const publicFields: Array<{ key: keyof typeof data; label: string }> = [
+      { key: 'bio', label: 'Bio' },
+      { key: 'talkTitle', label: 'Talk title' },
+      { key: 'talkAbstract', label: 'Abstract' },
+      { key: 'firstName', label: 'First name' },
+      { key: 'lastName', label: 'Last name' },
+    ];
+    for (const { key } of publicFields) {
+      const value = data[key];
+      if (typeof value === 'string' && detectDisallowedContent(value).flagged) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: MODERATION_REJECTION_MESSAGE,
+          path: [key],
+        });
+      }
+    }
+  });
 
 export type CfpSubmissionData = z.infer<typeof cfpSubmissionSchema>;
 export type CfpSubmissionFormInput = z.input<typeof cfpSubmissionSchema>;

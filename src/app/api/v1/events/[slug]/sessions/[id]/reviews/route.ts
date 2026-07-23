@@ -6,6 +6,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { checkDemoEventBySlug } from "@/lib/demo-mode-guard";
+import {
+  MODERATION_REJECTION_MESSAGE,
+  detectDisallowedContent,
+} from "@/lib/moderation";
 import { auth } from "@clerk/nextjs/server";
 
 // GET - list approved reviews for a session
@@ -68,6 +72,27 @@ export async function POST(
     return NextResponse.json({ error: "Rating must be 1-5" }, { status: 400 });
   }
 
+  const safeComment =
+    typeof comment === "string" ? comment.slice(0, 1000) : null;
+  const safeName =
+    typeof attendeeName === "string" && attendeeName.trim()
+      ? attendeeName.trim().slice(0, 120)
+      : "Anonymous";
+
+  // Public session reviews: reject disallowed language (do not echo match).
+  if (safeComment && detectDisallowedContent(safeComment).flagged) {
+    return NextResponse.json(
+      { error: MODERATION_REJECTION_MESSAGE },
+      { status: 400 }
+    );
+  }
+  if (detectDisallowedContent(safeName).flagged) {
+    return NextResponse.json(
+      { error: MODERATION_REJECTION_MESSAGE },
+      { status: 400 }
+    );
+  }
+
   // Prevent duplicate reviews from same user
   if (userId) {
     const existing = await prisma.sessionReview.findFirst({
@@ -82,9 +107,9 @@ export async function POST(
     data: {
       sessionId,
       clerkUserId: userId || null,
-      attendeeName: attendeeName || "Anonymous",
+      attendeeName: safeName,
       rating: Math.round(rating),
-      comment: comment?.slice(0, 1000) || null,
+      comment: safeComment || null,
     },
   });
 

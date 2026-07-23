@@ -9,6 +9,7 @@ import { revalidatePath } from 'next/cache';
 import { ReviewStatus } from '@prisma/client';
 import { requireAdmin } from '@/lib/auth';
 import { prisma } from '@/lib/db';
+import { assertClean } from '@/lib/moderation';
 import { clampRating, isReviewIconKey } from '@/lib/review-icons';
 import { normalizeOptionalHttpUrl } from '@/lib/url-validation';
 
@@ -85,6 +86,16 @@ function normalizeTestimonialData(data: TestimonialInput) {
   const quote = data.quote?.trim();
   if (!authorName) throw new Error('Author name is required');
   if (!quote) throw new Error('Quote is required');
+
+  // Public marketing surface — reject disallowed language before publish.
+  assertClean(authorName, { label: 'Author name', allowEmpty: false });
+  assertClean(quote, { label: 'Quote', allowEmpty: false });
+  if (data.authorRole?.trim()) {
+    assertClean(data.authorRole.trim(), { label: 'Author role' });
+  }
+  if (data.authorTitle?.trim()) {
+    assertClean(data.authorTitle.trim(), { label: 'Author title' });
+  }
 
   const rating =
     data.rating == null || data.rating === ('' as unknown as number)

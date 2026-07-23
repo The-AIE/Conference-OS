@@ -11,6 +11,10 @@
  */
 
 import { normalizeSafeText } from '@/lib/input-security';
+import {
+  MODERATION_REJECTION_MESSAGE,
+  detectDisallowedContent,
+} from '@/lib/moderation';
 
 export type EventReviewStatusValue = 'PENDING' | 'APPROVED' | 'REJECTED';
 
@@ -212,7 +216,7 @@ export function validateEventReviewInput(
   }
 
   // Sanitize free-text comment (length + control chars). No injection check:
-  // reviews are stored, not fed into an LLM.
+  // reviews are stored, not fed into an LLM. Public UGC: run moderation gate.
   const commentRaw =
     typeof input.comment === 'string' ? normalizeSafeText(input.comment) : '';
   if (commentRaw.length > COMMENT_MAX) {
@@ -220,6 +224,9 @@ export function validateEventReviewInput(
       ok: false,
       error: `Comment must be ${COMMENT_MAX.toLocaleString()} characters or fewer`,
     };
+  }
+  if (commentRaw && detectDisallowedContent(commentRaw).flagged) {
+    return { ok: false, error: MODERATION_REJECTION_MESSAGE };
   }
   const comment = commentRaw ? commentRaw : null;
 
@@ -232,6 +239,9 @@ export function validateEventReviewInput(
       ok: false,
       error: `Name must be ${NAME_MAX.toLocaleString()} characters or fewer`,
     };
+  }
+  if (nameRaw && detectDisallowedContent(nameRaw).flagged) {
+    return { ok: false, error: MODERATION_REJECTION_MESSAGE };
   }
   const attendeeName = nameRaw ? nameRaw : null;
 

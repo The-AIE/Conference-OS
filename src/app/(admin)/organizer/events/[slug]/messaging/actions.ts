@@ -28,6 +28,10 @@ import {
   prepareEmailContent,
   type EmailBodyFormat,
 } from '@/lib/email-content';
+import {
+  MODERATION_REJECTION_MESSAGE,
+  detectDisallowedContent,
+} from '@/lib/moderation';
 import { sendEmail } from '@/lib/resend';
 import { isTwilioConfigured, normalizePhone, sendSms } from '@/lib/twilio';
 import { notifySlackAnnouncement } from '@/lib/integrations/slack-notifications';
@@ -165,6 +169,18 @@ export async function sendBroadcast(
 
   if (wantsEmail && (!subject || subject.length > 200)) {
     return { success: false, error: 'Email subject must be 1 to 200 characters' };
+  }
+
+  // Broadcasts are sent to attendees — reject disallowed language.
+  const broadcastTexts = [
+    content.ok ? content.text : '',
+    subject,
+    requestedSmsText,
+  ].filter(Boolean);
+  for (const chunk of broadcastTexts) {
+    if (detectDisallowedContent(chunk).flagged) {
+      return { success: false, error: MODERATION_REJECTION_MESSAGE };
+    }
   }
 
   const parsedAudience = parseAudienceSelector(input.audience);
@@ -431,6 +447,12 @@ export async function sendTestBroadcast(
   }
   const content = prepareEmailContent(input.body, bodyFormat);
   if (!content.ok) return { success: false, error: content.error };
+
+  for (const chunk of [subject, content.text].filter(Boolean)) {
+    if (detectDisallowedContent(chunk).flagged) {
+      return { success: false, error: MODERATION_REJECTION_MESSAGE };
+    }
+  }
 
   const event = await prisma.event.findFirst({
     where: { id: input.eventId, slug: input.slug },
