@@ -1982,3 +1982,21 @@ model BugReport {
   @@index([status])
   @@index([eventId])
 }
+
+/// #246/#247: a tracked share/referral link that earns karma. `code` is the
+/// short token in the shared URL; clicks/conversions are counted for
+/// attribution, and a conversion awards the referrer karma. Additive.
+model Referral {
+  id              String   @id @default(cuid())
+  eventId         String?
+  referrerClerkId String
+  code            String   @unique
+  channel         String? // "linkedin" | "x" | "facebook" | "link" | "email"
+  clicks          Int      @default(0)
+  conversions     Int      @default(0)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([referrerClerkId])
+  @@index([eventId])
+}
