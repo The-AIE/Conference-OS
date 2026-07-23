@@ -9,11 +9,23 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { prisma } from '@/lib/db';
 import { countActiveSignups } from '@/lib/volunteers-core';
+import { eventPageTitle } from '@/lib/page-title';
+import { tzDate, tzShiftRange } from '@/lib/format-time';
 import VolunteerSignupClient from './volunteer-signup-client';
 
 interface VolunteersPublicPageProps {
   params: Promise<{ eventSlug: string }>;
 }
+
+const VOLUNTEER_PERKS = [
+  'Full conference pass for shifts you work',
+  'Volunteer t-shirt and credential',
+  'Meals during your assigned shifts',
+  'Behind-the-scenes access and crew community',
+];
+
+const ELIGIBILITY_NOTE =
+  'Open to attendees 18+ who can commit to at least one full shift and complete a short on-site briefing. You do not need prior event experience — just reliability and a friendly crew attitude.';
 
 export async function generateMetadata({
   params,
@@ -26,7 +38,7 @@ export async function generateMetadata({
     select: { name: true },
   });
   return {
-    title: event ? `Volunteer — ${event.name}` : 'Volunteer',
+    title: event ? eventPageTitle('Volunteer', event.name) : 'Volunteer',
   };
 }
 
@@ -37,7 +49,14 @@ export default async function VolunteersPublicPage({
 
   const event = await prisma.event.findUnique({
     where: { slug: eventSlug },
-    select: { id: true, name: true, slug: true, timezone: true },
+    select: {
+      id: true,
+      name: true,
+      slug: true,
+      timezone: true,
+      startDate: true,
+      endDate: true,
+    },
   });
 
   if (!event) {
@@ -54,6 +73,12 @@ export default async function VolunteersPublicPage({
       },
     },
   });
+
+  const timezone = event.timezone || 'America/New_York';
+  // Deadline: day before event starts (organizers want crew locked in early).
+  const deadline = new Date(event.startDate);
+  deadline.setUTCDate(deadline.getUTCDate() - 1);
+  const deadlineLabel = tzDate(deadline, timezone);
 
   // Honest empty state: no published needs → no sign-up surface.
   if (needs.length === 0) {
@@ -83,6 +108,9 @@ export default async function VolunteersPublicPage({
       eventSlug={event.slug}
       eventName={event.name}
       timezone={event.timezone}
+      eligibilityNote={ELIGIBILITY_NOTE}
+      deadlineLabel={deadlineLabel}
+      perks={VOLUNTEER_PERKS}
       needs={needs.map((need) => ({
         id: need.id,
         title: need.title,
@@ -91,6 +119,7 @@ export default async function VolunteersPublicPage({
         location: need.location,
         startTime: need.startTime ? need.startTime.toISOString() : null,
         endTime: need.endTime ? need.endTime.toISOString() : null,
+        shiftLabel: tzShiftRange(need.startTime, need.endTime, timezone),
         activeCount: countActiveSignups(need.signups),
       }))}
     />

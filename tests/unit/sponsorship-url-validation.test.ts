@@ -17,22 +17,22 @@ describe('sponsorship URL schemas', () => {
     expect(
       sponsorSignupSchema.parse({
         companyName: 'Acme',
-        website: ' https://acme.example ',
+        website: ' https://acmecorp.io ',
         contactName: 'Ada',
-        contactEmail: 'ada@acme.example',
-        logoUrl: 'https://cdn.example/acme.svg',
+        contactEmail: 'ada@acmecorp.io',
+        logoUrl: 'https://cdn.acmecorp.io/acme.svg',
         tierId: 'tier-1',
       })
     ).toEqual(
       expect.objectContaining({
-        website: 'https://acme.example/',
-        logoUrl: 'https://cdn.example/acme.svg',
+        website: 'https://acmecorp.io/',
+        logoUrl: 'https://cdn.acmecorp.io/acme.svg',
       })
     );
     expect(
-      virtualBoothInputSchema.parse({ videoUrl: ' https://video.example/demo ' })
+      virtualBoothInputSchema.parse({ videoUrl: ' https://video.acmecorp.io/demo ' })
         .videoUrl
-    ).toBe('https://video.example/demo');
+    ).toBe('https://video.acmecorp.io/demo');
   });
 
   it.each([

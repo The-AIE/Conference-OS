@@ -6,6 +6,8 @@
 import { prisma } from "@/lib/db";
 import { notFound } from "next/navigation";
 import Link from "next/link";
+import { eventPageTitle } from "@/lib/page-title";
+import { publicSponsorPath } from "@/lib/sponsor-public-path";
 /* eslint-disable @next/next/no-img-element */
 
 export async function generateMetadata({
@@ -20,7 +22,7 @@ export async function generateMetadata({
   });
   if (!event) return { title: "Event Not Found" };
   return {
-    title: `Sponsors - ${event.name}`,
+    title: eventPageTitle("Sponsors", event.name),
     description: `The companies powering ${event.name}`,
   };
 }
@@ -83,7 +85,7 @@ export default async function SponsorsPage({
             {rows.map((es) => (
               <Link
                 key={es.id}
-                href={`/events/${eventSlug}/sponsors/${es.id}`}
+                href={publicSponsorPath(eventSlug, es.sponsor.companyName)}
                 className="group flex w-64 flex-col items-center rounded-xl border border-border bg-card p-6 text-center transition-shadow hover:shadow-md"
               >
                 {es.logoUrl || es.sponsor.logoUrl ? (

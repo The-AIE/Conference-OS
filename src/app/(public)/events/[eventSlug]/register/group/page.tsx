@@ -5,6 +5,7 @@
  */
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/db";
+import { eventPageTitle } from "@/lib/page-title";
 import GroupRegistrationClient from "./group-client";
 import {
   cleanupExpiredPendingRegistrations,
@@ -18,6 +19,23 @@ import {
 } from "@/lib/public-tickets";
 
 export const dynamic = "force-dynamic";
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ eventSlug: string }>;
+}) {
+  const { eventSlug } = await params;
+  const event = await prisma.event.findUnique({
+    where: { slug: eventSlug },
+    select: { name: true },
+  });
+  return {
+    title: event
+      ? eventPageTitle("Group registration", event.name)
+      : "Group registration",
+  };
+}
 
 export default async function GroupRegistrationPage({
   params,

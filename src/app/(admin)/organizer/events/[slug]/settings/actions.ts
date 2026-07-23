@@ -25,6 +25,7 @@ import {
 import { reachedTicketMilestones } from '@/lib/integrations/slack-notifications';
 import { normalizeOptionalHttpUrl } from '@/lib/url-validation';
 import { isEventType } from '@/lib/event-type';
+import { isPlaceholderEmail } from '@/lib/placeholder-contact';
 
 export async function updateEventDetails(
   eventId: string,
@@ -566,6 +567,12 @@ export async function updateAiAgent(
   }
 ) {
   await requireAdmin();
+
+  if (data.supportEmail && isPlaceholderEmail(data.supportEmail)) {
+    throw new Error(
+      'Support email looks like a placeholder (example.com / .example / demo@…). Use a real address or leave blank.'
+    );
+  }
 
   const updated = await prisma.event.update({
     where: { id: eventId },

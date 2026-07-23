@@ -25,6 +25,7 @@ import type {
   SearchResultItem,
 } from "./types";
 import { PUBLIC_GROUP_LABELS } from "./types";
+import { slugify } from "@/lib/slug";
 
 /**
  * Prisma-shaped deps injectable for unit tests.
@@ -444,7 +445,7 @@ export async function searchPublicContent(
       type: "sponsor",
       title: es.sponsor.companyName,
       subtitle: es.event.name,
-      href: `/events/${es.event.slug}/sponsors/${es.id}`,
+      href: `/events/${es.event.slug}/sponsors/${slugify(es.sponsor.companyName)}`,
       rank,
       label: es.sponsor.companyName,
       eventSlug: es.event.slug,

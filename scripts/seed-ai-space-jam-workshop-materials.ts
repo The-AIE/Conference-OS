@@ -1,4 +1,9 @@
 /**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+/**
  * Idempotent, event-scoped seeder for AI Space Jam workshop materials.
  *
  * Demonstrates the gating model: each workshop has a PUBLIC prerequisite

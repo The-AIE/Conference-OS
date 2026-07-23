@@ -1,4 +1,9 @@
 /**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+/**
  * Idempotent, event-scoped seeder for AI Space Jam whole-conference reviews
  * (EventReview) — attendee ratings of the overall event, distinct from
  * per-session SessionReview and from curated EventTestimonial social proof.

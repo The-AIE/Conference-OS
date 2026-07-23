@@ -38,6 +38,7 @@ import {
 import type { EffectiveBenefitSource } from '@/lib/sponsorship-effective-benefits';
 import type { CompPassesPanel } from '@/lib/sponsor-comp-passes';
 import { shapeClaimedBenefits } from '@/lib/sponsor-comp-passes';
+import { publicSponsorPath } from '@/lib/sponsor-public-path';
 import {
   toggleBenefitAction,
   holdBoothAction,
@@ -481,7 +482,7 @@ export default function SponsorDashboard({
             <Monitor className="h-5 w-5 text-[#0055FF]" /> Virtual tradeshow booth
           </h2>
           <Link
-            href={`/events/${es.event.slug}/sponsors/${es.id}`}
+            href={publicSponsorPath(es.event.slug, es.sponsor.companyName)}
             target="_blank"
             className="flex items-center gap-1 text-sm text-[#0055FF] hover:underline"
           >

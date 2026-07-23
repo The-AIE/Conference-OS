@@ -31,7 +31,11 @@ export type ProspectusPdfInput = {
   addOns: ProspectusPdfAddOn[];
   /** Ordered unique benefit names for the matrix rows. */
   benefitNames: string[];
-  /** level name → benefit name → display cell (qty or "✓" or "—") */
+  /**
+   * level name → benefit name → display cell.
+   * ASCII only so Helvetica PDF rendering never strips cells:
+   * quantity digits, "Yes" (included), or "-" (not included).
+   */
   matrix: Record<string, Record<string, string>>;
 };
 
@@ -102,12 +106,16 @@ export function wrapLine(line: string, maxChars = PDF_MAX_LINE_CHARS): string[] 
  * Dependency-free multi-line prospectus PDF (same raw-bytes approach as
  * invoice-pdf.ts). Content may span multiple pages when the catalog is large.
  */
+/** ASCII matrix cell for PDF + web (Helvetica strips non-ASCII). */
+export const MATRIX_INCLUDED = 'Yes';
+export const MATRIX_EXCLUDED = '-';
+
 export function renderProspectusPdf(input: ProspectusPdfInput): Buffer {
   const lines: string[] = [
     input.eventName,
     'SPONSORSHIP PROSPECTUS',
     '',
-    'Put your brand in front of the businesses building with AI — on stage, on the expo floor,',
+    'Put your brand in front of the businesses building with AI - on stage, on the expo floor,',
     'in email mailings, and in your own virtual booth on the event site.',
     '',
   ];
@@ -118,7 +126,7 @@ export function renderProspectusPdf(input: ProspectusPdfInput): Buffer {
     lines.push('SPONSORSHIP LEVELS');
     lines.push('');
     for (const tier of input.tiers) {
-      lines.push(`${tier.name} — ${dollars(tier.priceCents)}`);
+      lines.push(`${tier.name} - ${dollars(tier.priceCents)}`);
       if (tier.description) lines.push(tier.description);
       if (input.showAvailability) {
         if (tier.maxSponsors != null) {
@@ -132,9 +140,15 @@ export function renderProspectusPdf(input: ProspectusPdfInput): Buffer {
           lines.push('Availability open');
         }
       }
-      for (const b of tier.benefits) {
-        const qty = b.quantity ? ` x ${b.quantity}` : '';
-        lines.push(`  - ${b.name}${qty}: ${b.description}`);
+      if (tier.benefits.length === 0) {
+        lines.push('  (Benefits listed in the comparison matrix below.)');
+      } else {
+        for (const b of tier.benefits) {
+          const qty =
+            b.quantity != null && b.quantity > 0 ? ` x ${b.quantity}` : '';
+          const desc = b.description?.trim() ? `: ${b.description}` : '';
+          lines.push(`  - ${b.name}${qty}${desc}`);
+        }
       }
       lines.push('');
     }
@@ -142,10 +156,15 @@ export function renderProspectusPdf(input: ProspectusPdfInput): Buffer {
 
   if (input.benefitNames.length > 0 && input.tiers.length > 0) {
     lines.push('BENEFITS BY LEVEL');
+    lines.push(
+      '(Yes = included; a number is quantity when the benefit is countable; - = not included)'
+    );
     const header = ['Benefit', ...input.tiers.map((t) => t.name)].join(' | ');
     lines.push(header);
     for (const benefit of input.benefitNames) {
-      const cells = input.tiers.map((t) => input.matrix[t.name]?.[benefit] ?? '—');
+      const cells = input.tiers.map(
+        (t) => input.matrix[t.name]?.[benefit] ?? MATRIX_EXCLUDED
+      );
       lines.push([benefit, ...cells].join(' | '));
     }
     lines.push('');
@@ -155,7 +174,7 @@ export function renderProspectusPdf(input: ProspectusPdfInput): Buffer {
     lines.push('ADD-ON SPONSORSHIPS');
     lines.push('');
     for (const a of input.addOns) {
-      lines.push(`${a.name} — ${dollars(a.priceCents)}`);
+      lines.push(`${a.name} - ${dollars(a.priceCents)}`);
       if (a.description) lines.push(a.description);
       if (input.showAvailability) {
         const remaining = Math.max(0, a.inventory - (a.soldCount ?? 0));
@@ -169,8 +188,20 @@ export function renderProspectusPdf(input: ProspectusPdfInput): Buffer {
     }
   }
 
+  lines.push('NEXT STEPS');
+  lines.push(
+    'Choose a level that matches your goals, then contact the organizer to reserve'
+  );
+  lines.push(
+    'inventory, complete contracting, and unlock the sponsor portal (booth picker,'
+  );
+  lines.push('virtual booth, and fulfillment checklist).');
+  lines.push('');
+
   if (input.supportEmail) {
     lines.push(`Contact: ${input.supportEmail}`);
+  } else {
+    lines.push('Contact: Use the Talk to us CTA on the event prospectus page.');
   }
 
   const color = /^#[0-9a-f]{6}$/i.test(input.brandColor ?? '')
@@ -244,37 +275,61 @@ export function renderProspectusPdf(input: ProspectusPdfInput): Buffer {
   return Buffer.from(output, 'binary');
 }
 
-/** Build matrix cells from LEVEL tiers and their benefit items (by name). */
+/**
+ * Build matrix cells from LEVEL tiers and their benefit items (by name).
+ * Cell values are ASCII so PDF (Helvetica / pdfText) and web stay aligned:
+ * - quantity > 0 → digit string
+ * - included without quantity → "Yes"
+ * - not on that tier → "-"
+ */
 export function buildBenefitMatrix(
   tiers: {
     name: string;
-    benefitItems: { name: string; quantity: number | null; description: string }[];
+    benefitItems: {
+      name: string;
+      quantity: number | null;
+      description?: string;
+    }[];
   }[]
 ): { benefitNames: string[]; matrix: Record<string, Record<string, string>> } {
   const benefitNames: string[] = [];
   const seen = new Set<string>();
   for (const tier of tiers) {
     for (const b of tier.benefitItems) {
-      if (!seen.has(b.name)) {
-        seen.add(b.name);
-        benefitNames.push(b.name);
-      }
+      const name = b.name?.trim();
+      if (!name || seen.has(name)) continue;
+      seen.add(name);
+      benefitNames.push(name);
     }
   }
   const matrix: Record<string, Record<string, string>> = {};
   for (const tier of tiers) {
     matrix[tier.name] = {};
-    const byName = new Map(tier.benefitItems.map((b) => [b.name, b]));
+    const byName = new Map(
+      tier.benefitItems
+        .filter((b) => b.name?.trim())
+        .map((b) => [b.name.trim(), b] as const)
+    );
     for (const name of benefitNames) {
       const b = byName.get(name);
       if (!b) {
-        matrix[tier.name][name] = '—';
-      } else if (b.quantity != null) {
+        matrix[tier.name][name] = MATRIX_EXCLUDED;
+      } else if (b.quantity != null && b.quantity > 0) {
         matrix[tier.name][name] = String(b.quantity);
       } else {
-        matrix[tier.name][name] = '✓';
+        // Included (boolean benefit, or quantity null/0): show Yes, not blank.
+        matrix[tier.name][name] = MATRIX_INCLUDED;
       }
     }
   }
   return { benefitNames, matrix };
+}
+
+/** True when a matrix cell means "included" (check or quantity). */
+export function isMatrixIncluded(cell: string | null | undefined): boolean {
+  if (cell == null || cell === '' || cell === MATRIX_EXCLUDED || cell === '—' || cell === '–') {
+    return false;
+  }
+  if (cell === MATRIX_INCLUDED || cell === '✓' || cell === 'Y') return true;
+  return /^\d+$/.test(cell);
 }

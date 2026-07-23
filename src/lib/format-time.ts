@@ -69,3 +69,55 @@ export function tzDateTimeWithZone(
 ): string {
   return `${tzDateTime(date, timeZone)} ${timezoneAbbreviation(date, timeZone)}`;
 }
+
+/** Calendar date only in the event timezone (e.g. "Jun 15, 2027"). */
+export function tzDate(date: Date | string, timeZone: string): string {
+  return new Intl.DateTimeFormat('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    timeZone,
+  }).format(new Date(date));
+}
+
+/**
+ * Shift window for volunteer needs: "Jun 15, 2027 · 11:30 AM – 3:00 PM"
+ * when same calendar day; otherwise full date on both ends.
+ */
+export function tzShiftRange(
+  start: Date | string | null | undefined,
+  end: Date | string | null | undefined,
+  timeZone: string
+): string | null {
+  if (!start) return null;
+  const startDate = new Date(start);
+  if (Number.isNaN(startDate.getTime())) return null;
+
+  const datePart = tzDate(startDate, timeZone);
+  const startTime = tzTime(startDate, timeZone);
+
+  if (!end) return `${datePart} · ${startTime}`;
+
+  const endDate = new Date(end);
+  if (Number.isNaN(endDate.getTime())) return `${datePart} · ${startTime}`;
+
+  const sameDay =
+    new Intl.DateTimeFormat('en-CA', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(startDate) ===
+    new Intl.DateTimeFormat('en-CA', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(endDate);
+
+  const endTime = tzTime(endDate, timeZone);
+  if (sameDay) {
+    return `${datePart} · ${startTime} – ${endTime}`;
+  }
+  return `${datePart} · ${startTime} – ${tzDate(endDate, timeZone)} · ${endTime}`;
+}

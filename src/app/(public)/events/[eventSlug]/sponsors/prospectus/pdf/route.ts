@@ -5,8 +5,48 @@
  */
 import { prisma } from '@/lib/db';
 import { buildBenefitMatrix, renderProspectusPdf } from '@/lib/prospectus-pdf';
+import { publicContactEmail } from '@/lib/placeholder-contact';
 
 export const dynamic = 'force-dynamic';
+
+function htmlNotFound(eventSlug: string): Response {
+  const safe = eventSlug
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+  const body = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Event not found</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; margin: 0; padding: 3rem 1.5rem;
+      background: #f8fafc; color: #0f172a; line-height: 1.5; }
+    main { max-width: 32rem; margin: 0 auto; }
+    h1 { font-size: 1.5rem; margin: 0 0 0.75rem; }
+    p { margin: 0 0 1rem; color: #475569; }
+    a { color: #2563eb; }
+    code { font-size: 0.9em; background: #e2e8f0; padding: 0.1em 0.35em; border-radius: 0.25rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Event not found</h1>
+    <p>We could not find an event for <code>${safe}</code>, so there is no sponsorship prospectus PDF to download.</p>
+    <p><a href="/events">Browse events</a></p>
+  </main>
+</body>
+</html>`;
+  return new Response(body, {
+    status: 404,
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'private, no-store',
+    },
+  });
+}
 
 export async function GET(
   _request: Request,
@@ -37,17 +77,19 @@ export async function GET(
   });
 
   if (!event) {
-    return Response.json({ error: 'Event not found' }, { status: 404 });
+    // Browser-facing download URL — return a human HTML page, not raw JSON.
+    return htmlNotFound(eventSlug);
   }
 
   const levels = event.sponsorTiers;
   const { benefitNames, matrix } = buildBenefitMatrix(levels);
   const showAvailability = event.showProspectusAvailability === true;
+  const contactEmail = publicContactEmail(event.supportEmail);
 
   const pdf = renderProspectusPdf({
     eventName: event.name,
     brandColor: event.themePrimaryColor,
-    supportEmail: event.supportEmail,
+    supportEmail: contactEmail,
     showAvailability,
     tiers: levels.map((t) => ({
       name: t.name,

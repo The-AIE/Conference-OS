@@ -713,6 +713,12 @@ type TierSeed = {
   benefits: Array<{ name: string; description: string; quantity?: number }>;
 };
 
+/**
+ * Shared benefit vocabulary across tiers so the prospectus matrix has
+ * comparable rows (Yes / qty / -) instead of one-off names per card.
+ * Tier names here are the single source of truth for homepage badges,
+ * listing, prospectus, and PDF (Presenting / Gold / Silver / Community).
+ */
 const TIERS: TierSeed[] = [
   {
     name: "Presenting",
@@ -732,14 +738,18 @@ const TIERS: TierSeed[] = [
         description: "Presenting sponsor named on event branding and stage screens.",
       },
       {
-        name: "Opening keynote slot",
+        name: "Speaking",
         description: "Opening or closing keynote on the main stage.",
         quantity: 1,
       },
       {
-        name: "20x10 expo booth",
-        description: "Priority placement on the expo floor.",
+        name: "Physical booth",
+        description: "20x10 priority placement on the expo floor.",
         quantity: 1,
+      },
+      {
+        name: "Virtual tradeshow booth",
+        description: "Published booth page with assets, video, and offers.",
       },
       {
         name: "Conference passes",
@@ -747,7 +757,11 @@ const TIERS: TierSeed[] = [
         quantity: 12,
       },
       {
-        name: "Dedicated email sends",
+        name: "Logo placement",
+        description: "Top logo on the site, stage screens, and printed signage.",
+      },
+      {
+        name: "Dedicated email",
         description: "Dedicated mailings to the attendee / community list.",
         quantity: 3,
       },
@@ -766,14 +780,18 @@ const TIERS: TierSeed[] = [
     displayOrder: 1,
     benefits: [
       {
-        name: "Featured talk",
+        name: "Speaking",
         description: "Featured session slot on the agenda.",
         quantity: 1,
       },
       {
-        name: "Expo booth",
+        name: "Physical booth",
         description: "20x10 or 10x10 booth based on availability.",
         quantity: 1,
+      },
+      {
+        name: "Virtual tradeshow booth",
+        description: "Published booth page with assets, video, and offers.",
       },
       {
         name: "Conference passes",
@@ -781,8 +799,12 @@ const TIERS: TierSeed[] = [
         quantity: 6,
       },
       {
-        name: "Dedicated email send",
-        description: "Dedicated mailing to the community list.",
+        name: "Logo placement",
+        description: "Prominent logo on the site, stage screens, and signage.",
+      },
+      {
+        name: "Dedicated email",
+        description: "Dedicated mailings to the community list.",
         quantity: 2,
       },
     ],
@@ -800,14 +822,18 @@ const TIERS: TierSeed[] = [
     displayOrder: 2,
     benefits: [
       {
-        name: "Sponsored breakout",
+        name: "Speaking",
         description: "Sponsored talk or lightning slot on the agenda.",
         quantity: 1,
       },
       {
-        name: "10x10 expo booth",
-        description: "Standard expo booth.",
+        name: "Physical booth",
+        description: "Standard 10x10 expo booth.",
         quantity: 1,
+      },
+      {
+        name: "Virtual tradeshow booth",
+        description: "Published booth page with assets, video, and offers.",
       },
       {
         name: "Conference passes",
@@ -817,6 +843,11 @@ const TIERS: TierSeed[] = [
       {
         name: "Logo placement",
         description: "Logo on the event site and onsite signage.",
+      },
+      {
+        name: "Dedicated email",
+        description: "One dedicated mailing to the community list.",
+        quantity: 1,
       },
     ],
   },
@@ -834,18 +865,17 @@ const TIERS: TierSeed[] = [
     displayOrder: 3,
     benefits: [
       {
-        name: "Logo on community wall",
+        name: "Logo placement",
         description: "Logo listed on the community partners page and signage.",
+      },
+      {
+        name: "Virtual tradeshow booth",
+        description: "Community partner listing page on the event site.",
       },
       {
         name: "Conference passes",
         description: "All-access passes for both days.",
         quantity: 2,
-      },
-      {
-        name: "Newsletter mention",
-        description: "Mention in a pre-event community newsletter.",
-        quantity: 1,
       },
     ],
   },
@@ -868,7 +898,7 @@ const SPONSORS: SponsorSeed[] = [
   // Presenting (2)
   {
     companyName: "Mars Colonization Project",
-    website: "https://example.com/mars-colonization-project",
+    website: "https://mars-colonization.demo",
     description:
       "Habitat ops for the long haul — agent swarms that keep colonies (and conferences) on the clock when gravity is optional.",
     contactName: "Cmdr. Quasar Lune",
@@ -880,7 +910,7 @@ const SPONSORS: SponsorSeed[] = [
   },
   {
     companyName: "Helios Dynamics",
-    website: "https://example.com/helios-dynamics",
+    website: "https://helios-dynamics.demo",
     description:
       "Power systems and solar-grade reliability for live stages that cannot go dark mid-keynote.",
     contactName: "Sol Helios",
@@ -893,7 +923,7 @@ const SPONSORS: SponsorSeed[] = [
   // Gold (4)
   {
     companyName: "Kepler Intelligence",
-    website: "https://example.com/kepler-intelligence",
+    website: "https://kepler-intelligence.demo",
     description:
       "Decision intelligence for operators who need answers before the queue turns into a black hole.",
     contactName: "Kira Kepler",
@@ -905,7 +935,7 @@ const SPONSORS: SponsorSeed[] = [
   },
   {
     companyName: "Zenith Aerospace",
-    website: "https://example.com/zenith-aerospace",
+    website: "https://zenith-aerospace.demo",
     description:
       "Aerospace-grade telemetry stacks that treat venue Wi-Fi like deep space: delayed, lossy, and still mission-critical.",
     contactName: "Zed Apex",
@@ -917,7 +947,7 @@ const SPONSORS: SponsorSeed[] = [
   },
   {
     companyName: "Nova Foundry",
-    website: "https://example.com/nova-foundry",
+    website: "https://nova-foundry.demo",
     description:
       "Prototype-to-floor foundry for event agents — weld the demo to something that survives day-of heat.",
     contactName: "Nia Forge",
@@ -929,7 +959,7 @@ const SPONSORS: SponsorSeed[] = [
   },
   {
     companyName: "Parsec Ventures",
-    website: "https://example.com/parsec-ventures",
+    website: "https://parsec-ventures.demo",
     description:
       "Early capital for the unsexy glue of agent-run events: inventory, check-in, and ops tools that never make keynotes.",
     contactName: "Atlas Rinn",
@@ -942,7 +972,7 @@ const SPONSORS: SponsorSeed[] = [
   // Silver (5)
   {
     companyName: "Cygnus Robotics",
-    website: "https://example.com/cygnus-robotics",
+    website: "https://cygnus-robotics.demo",
     description:
       "Friendly floor robots that move crates, not conversations — and know when to freeze for a human.",
     contactName: "Cyra Swan",
@@ -954,7 +984,7 @@ const SPONSORS: SponsorSeed[] = [
   },
   {
     companyName: "Aether Compute",
-    website: "https://example.com/aether-compute",
+    website: "https://aether-compute.demo",
     description:
       "Edge compute for venues where the cloud is a rumor and the keynote starts in four minutes.",
     contactName: "Aeon Drift",
@@ -966,7 +996,7 @@ const SPONSORS: SponsorSeed[] = [
   },
   {
     companyName: "Redshift Research",
-    website: "https://example.com/redshift-research",
+    website: "https://redshift-research.demo",
     description:
       "Applied research lab studying agent coordination under time pressure, stage lights, and catering delays.",
     contactName: "Rex Shift",
@@ -977,7 +1007,7 @@ const SPONSORS: SponsorSeed[] = [
   },
   {
     companyName: "Meridian Space Systems",
-    website: "https://example.com/meridian-space-systems",
+    website: "https://meridian-space-systems.demo",
     description:
       "Navigation and wayfinding systems for campuses that feel like small moons — and expo halls that feel bigger.",
     contactName: "Mira Meridian",
@@ -989,7 +1019,7 @@ const SPONSORS: SponsorSeed[] = [
   },
   {
     companyName: "Orbital Freight Co",
-    website: "https://example.com/orbital-freight",
+    website: "https://orbital-freight.demo",
     description:
       "Booth crates, badge stock, and logistics agents that renegotiate when the loading dock lies.",
     contactName: "Orion Vale",
@@ -1002,7 +1032,7 @@ const SPONSORS: SponsorSeed[] = [
   // Community (3)
   {
     companyName: "Andromeda Galaxy Chamber of Commerce",
-    website: "https://example.com/andromeda-chamber",
+    website: "https://andromeda-chamber.demo",
     description:
       "Community partners who believe agents should still say please — and small businesses deserve a booth on the main drag.",
     contactName: "Dr. Nova Helix",
@@ -1012,7 +1042,7 @@ const SPONSORS: SponsorSeed[] = [
   },
   {
     companyName: "The Europa Institute",
-    website: "https://example.com/europa-institute",
+    website: "https://europa-institute.demo",
     description:
       "Ice-moon ethics and education nonprofit bringing consent curricula for autonomous guest systems.",
     contactName: "Prof. Comet Ashford",
@@ -1022,7 +1052,7 @@ const SPONSORS: SponsorSeed[] = [
   },
   {
     companyName: "Starbound Collective",
-    website: "https://example.com/starbound-collective",
+    website: "https://starbound-collective.demo",
     description:
       "Open community of builders shipping polite agents for meetups, workshops, and neighborhood science nights.",
     contactName: "Lyra Kest",
@@ -1815,7 +1845,7 @@ async function resolveVenue(prisma: PrismaClient): Promise<{
       state: "NC",
       zip: "27601",
       country: "US",
-      website: "https://example.com/orbital-assembly-hall",
+      website: "https://orbital-assembly-hall.demo",
       parkingInfo: "Demo venue — fictional space-themed hall for AI Space Jam.",
       accessibilityInfo: "Step-free main entrances; elevators to all breakout levels.",
       wifiNetwork: "AI-Space-Jam-Demo",
@@ -2081,7 +2111,11 @@ async function main() {
           ticketSaleOpen: true,
           scholarshipOpen: true,
           cfpOpen: true,
-          supportEmail: "demo@ai-space-jam.example",
+          supportEmail: "sponsors@ai-space-jam.demo",
+          codeOfConduct: `AI Space Jam Code of Conduct\n\nWe are committed to a harassment-free conference for everyone. Be excellent to each other. Report concerns to sponsors@ai-space-jam.demo. This is sample demo policy content.`,
+          privacyPolicy: `AI Space Jam Privacy Policy\n\nWe collect registration and volunteer data only to operate the event. Contact sponsors@ai-space-jam.demo for data requests. This is sample demo policy content.`,
+          termsOfService: `AI Space Jam Terms of Service\n\nTickets and sponsorships are subject to these demo terms. Not a real commercial offer. Contact sponsors@ai-space-jam.demo.`,
+          refundPolicy: `AI Space Jam Refund Policy\n\nDemo event: refunds are simulated. For a real event, organizers would state cut-off dates here.`,
         },
         select: {
           id: true,
@@ -2129,7 +2163,11 @@ async function main() {
           scheduleStatus: "PUBLISHED",
           schedulePublishedAt: new Date(),
           demoMode: true,
-          supportEmail: "demo@ai-space-jam.example",
+          supportEmail: "sponsors@ai-space-jam.demo",
+          codeOfConduct: `AI Space Jam Code of Conduct\n\nWe are committed to a harassment-free conference for everyone. Be excellent to each other. Report concerns to sponsors@ai-space-jam.demo. This is sample demo policy content.`,
+          privacyPolicy: `AI Space Jam Privacy Policy\n\nWe collect registration and volunteer data only to operate the event. Contact sponsors@ai-space-jam.demo for data requests. This is sample demo policy content.`,
+          termsOfService: `AI Space Jam Terms of Service\n\nTickets and sponsorships are subject to these demo terms. Not a real commercial offer. Contact sponsors@ai-space-jam.demo.`,
+          refundPolicy: `AI Space Jam Refund Policy\n\nDemo event: refunds are simulated. For a real event, organizers would state cut-off dates here.`,
         },
       });
       console.log("✏️  Updated event scalars (slug preserved).");

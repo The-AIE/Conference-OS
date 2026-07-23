@@ -30,6 +30,8 @@ const navItems = (eventSlug: string) => [
   { href: `/events/${eventSlug}/sponsors`, label: 'Sponsors' },
   { href: `/events/${eventSlug}/cfp`, label: 'CFP' },
   { href: `/events/${eventSlug}/scholarships`, label: 'Scholarships' },
+  // Volunteer is a first-class public surface (parity with Scholarships).
+  { href: `/events/${eventSlug}/volunteers`, label: 'Volunteer' },
   { href: `/events/${eventSlug}/register`, label: 'Tickets' },
 ];
 

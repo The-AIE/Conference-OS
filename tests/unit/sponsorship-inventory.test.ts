@@ -176,12 +176,35 @@ describe('buildBenefitMatrix', () => {
       },
     ]);
     expect(benefitNames).toEqual(['Email mailing', 'Booth', 'Logo on site']);
+    // ASCII cells: quantities as digits, included = Yes, excluded = -
     expect(matrix.Gold['Email mailing']).toBe('3');
-    expect(matrix.Gold.Booth).toBe('✓');
-    expect(matrix.Gold['Logo on site']).toBe('—');
+    expect(matrix.Gold.Booth).toBe('Yes');
+    expect(matrix.Gold['Logo on site']).toBe('-');
     expect(matrix.Silver['Email mailing']).toBe('1');
-    expect(matrix.Silver.Booth).toBe('—');
-    expect(matrix.Silver['Logo on site']).toBe('✓');
+    expect(matrix.Silver.Booth).toBe('-');
+    expect(matrix.Silver['Logo on site']).toBe('Yes');
+  });
+
+  it('marks boolean benefits Yes so web + PDF never render blank included cells', () => {
+    const { matrix } = buildBenefitMatrix([
+      {
+        name: 'Presenting',
+        benefitItems: [
+          { name: 'Named association', quantity: null, description: 'Title' },
+          { name: 'Logo placement', quantity: null, description: 'Logo' },
+        ],
+      },
+      {
+        name: 'Gold',
+        benefitItems: [
+          { name: 'Logo placement', quantity: null, description: 'Logo' },
+        ],
+      },
+    ]);
+    expect(matrix.Presenting['Named association']).toBe('Yes');
+    expect(matrix.Presenting['Logo placement']).toBe('Yes');
+    expect(matrix.Gold['Named association']).toBe('-');
+    expect(matrix.Gold['Logo placement']).toBe('Yes');
   });
 });
 
@@ -190,7 +213,7 @@ describe('renderProspectusPdf', () => {
     const pdf = renderProspectusPdf({
       eventName: 'All Things AI 2027',
       showAvailability: true,
-      supportEmail: 'sponsors@example.com',
+      supportEmail: 'sponsors@ai-space-jam.demo',
       tiers: [
         {
           name: 'Gold',
@@ -208,14 +231,21 @@ describe('renderProspectusPdf', () => {
           soldCount: 0,
         },
       ],
-      benefitNames: ['Booth'],
-      matrix: { Gold: { Booth: '1' } },
+      benefitNames: ['Booth', 'Named association'],
+      matrix: {
+        Gold: { Booth: '1', 'Named association': 'Yes' },
+      },
     });
     const content = pdf.toString('binary');
     expect(content.startsWith('%PDF-1.4')).toBe(true);
     expect(content).toContain('SPONSORSHIP PROSPECTUS');
     expect(content).toContain('Gold');
     expect(content).toContain('Reception');
+    // Matrix cells must survive Helvetica ASCII filtering (not empty).
+    expect(content).toContain('Yes');
+    expect(content).toContain('Named association');
+    expect(content).toContain('NEXT STEPS');
+    expect(content).toContain('sponsors@ai-space-jam.demo');
     expect(content).toContain('xref');
     expect(content.endsWith('%%EOF\n')).toBe(true);
   });

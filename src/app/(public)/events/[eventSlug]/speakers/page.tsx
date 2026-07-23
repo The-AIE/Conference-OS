@@ -20,7 +20,7 @@ export async function generateMetadata({
   });
   if (!event) return { title: "Event Not Found" };
   return {
-    title: `Speakers - ${event.name}`,
+    title: `Speakers — ${event.name}`,
     description: `Meet the speakers at ${event.name}`,
   };
 }

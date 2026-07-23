@@ -25,6 +25,8 @@ export interface PublicNeed {
   location: string | null;
   startTime: string | null;
   endTime: string | null;
+  /** Pre-formatted shift window in the event timezone (server-side). */
+  shiftLabel?: string | null;
   activeCount: number;
 }
 
@@ -36,11 +38,17 @@ export default function VolunteerSignupClient({
   eventName,
   timezone,
   needs,
+  eligibilityNote,
+  deadlineLabel,
+  perks,
 }: {
   eventSlug: string;
   eventName: string;
   timezone: string;
   needs: PublicNeed[];
+  eligibilityNote?: string | null;
+  deadlineLabel?: string | null;
+  perks?: string[];
 }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
@@ -107,6 +115,49 @@ export default function VolunteerSignupClient({
           )}
         </header>
 
+        {(eligibilityNote || (perks && perks.length > 0)) && (
+          <section
+            className="mb-10 grid gap-6 sm:grid-cols-2"
+            aria-label="Volunteer program details"
+          >
+            {eligibilityNote && (
+              <div className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-5">
+                <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                  Eligibility
+                </h2>
+                <p className="mt-2 text-sm text-slate-700 dark:text-slate-300">
+                  {eligibilityNote}
+                </p>
+                {deadlineLabel && (
+                  <p className="mt-3 text-sm text-slate-700 dark:text-slate-300">
+                    <span className="font-medium text-slate-900 dark:text-white">
+                      Sign-up deadline:
+                    </span>{' '}
+                    {deadlineLabel}
+                  </p>
+                )}
+              </div>
+            )}
+            {perks && perks.length > 0 && (
+              <div className="rounded-lg border border-nebula-200 dark:border-blue-900 bg-nebula-50 dark:bg-blue-900/20 p-5">
+                <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                  What you get
+                </h2>
+                <ul className="mt-2 space-y-2 text-sm text-slate-700 dark:text-slate-300">
+                  {perks.map((perk) => (
+                    <li key={perk} className="flex items-start gap-2">
+                      <span className="mt-0.5 text-nebula-600 dark:text-blue-400" aria-hidden>
+                        ✓
+                      </span>
+                      <span>{perk}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </section>
+        )}
+
         <section className="mb-10 space-y-4" aria-label="Open volunteer needs">
           {needs.map((need) => {
             const full = isNeedFull(need.activeCount, need.slotsNeeded);
@@ -135,13 +186,15 @@ export default function VolunteerSignupClient({
                 )}
                 <div className="mt-2 flex flex-wrap gap-3 text-xs text-slate-500 dark:text-slate-400">
                   {need.location && <span>{need.location}</span>}
-                  {need.startTime && (
+                  {need.startTime ? (
                     <span>
                       {tzDateTimeWithZone(need.startTime, timezone)}
                       {need.endTime
                         ? ` – ${tzDateTimeWithZone(need.endTime, timezone)}`
                         : ''}
                     </span>
+                  ) : (
+                    need.shiftLabel && <span>{need.shiftLabel}</span>
                   )}
                 </div>
               </article>

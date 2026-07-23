@@ -3,10 +3,27 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
-import { prisma } from "@/lib/db";
-import { notFound } from "next/navigation";
-import { RecapClient } from "./RecapClient";
-import { isSchedulePublished } from "@/lib/schedule-visibility";
+import Link from 'next/link';
+import { prisma } from '@/lib/db';
+import { notFound } from 'next/navigation';
+import { RecapClient } from './RecapClient';
+import { isSchedulePublished } from '@/lib/schedule-visibility';
+import { eventPageTitle } from '@/lib/page-title';
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ eventSlug: string }>;
+}) {
+  const { eventSlug } = await params;
+  const event = await prisma.event.findUnique({
+    where: { slug: eventSlug },
+    select: { name: true },
+  });
+  return {
+    title: event ? eventPageTitle('Recap', event.name) : 'Recap',
+  };
+}
 
 export default async function RecapPage({
   params,
@@ -31,17 +48,34 @@ export default async function RecapPage({
     },
   });
 
-  if (
-    !event ||
-    event.status !== "COMPLETED" ||
-    !isSchedulePublished(event.scheduleStatus)
-  ) {
+  if (!event) {
     notFound();
   }
 
-  const highlightsOnly = highlights === "true";
+  // Known route — show a graceful empty state when the event is not yet
+  // completed or the schedule is unpublished, instead of a generic 404.
+  if (event.status !== 'COMPLETED' || !isSchedulePublished(event.scheduleStatus)) {
+    return (
+      <div className="mx-auto max-w-xl px-4 py-16 text-center">
+        <h1 className="text-3xl font-bold text-slate-900 dark:text-white">
+          Event recap
+        </h1>
+        <p className="mt-4 text-slate-600 dark:text-slate-300">
+          The recap for {event.name} will appear here after the event wraps —
+          session highlights, recordings, and attendee notes.
+        </p>
+        <Link
+          href={`/events/${event.slug}`}
+          className="mt-8 inline-block font-medium text-primary hover:underline"
+        >
+          Back to event
+        </Link>
+      </div>
+    );
+  }
 
-  // Get sessions with reviews
+  const highlightsOnly = highlights === 'true';
+
   const sessions = await prisma.session.findMany({
     where: {
       eventId: event.id,
@@ -50,7 +84,7 @@ export default async function RecapPage({
     include: {
       reviews: {
         where: {
-          status: "APPROVED",
+          status: 'APPROVED',
           ...(highlightsOnly ? { isHighlighted: true } : {}),
         },
         select: {
@@ -64,10 +98,9 @@ export default async function RecapPage({
       track: { select: { name: true, color: true } },
       room: { select: { name: true } },
     },
-    orderBy: { startTime: "asc" },
+    orderBy: { startTime: 'asc' },
   });
 
-  // Filter to only sessions with content if highlights mode
   const filteredSessions = highlightsOnly
     ? sessions.filter((s) => s.reviews.length > 0 || s.recordingUrl)
     : sessions;

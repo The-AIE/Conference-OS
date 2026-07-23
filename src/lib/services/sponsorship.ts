@@ -22,6 +22,10 @@ import {
 } from "@/lib/url-validation";
 import { computeEffectiveBenefits } from "@/lib/sponsorship-effective-benefits";
 import {
+  isPlaceholderEmail,
+  isPlaceholderUrl,
+} from "@/lib/placeholder-contact";
+import {
   buildCompClaimPath,
   buildCompClaimUrl,
   computeCompAllotmentUsage,
@@ -135,15 +139,34 @@ export const assetInputSchema = z.object({
   }
 });
 
-export const sponsorSignupSchema = z.object({
-  companyName: z.string().min(1).max(120),
-  website: optionalHttpUrlSchema("Sponsor website"),
-  contactName: z.string().min(1).max(120),
-  contactEmail: z.string().email(),
-  logoUrl: optionalHttpUrlSchema("Sponsor logo URL", 2_048, "image"),
-  description: z.string().max(2000).optional().nullable(),
-  tierId: z.string().min(1),
-});
+export const sponsorSignupSchema = z
+  .object({
+    companyName: z.string().min(1).max(120),
+    website: optionalHttpUrlSchema("Sponsor website"),
+    contactName: z.string().min(1).max(120),
+    contactEmail: z.string().email(),
+    logoUrl: optionalHttpUrlSchema("Sponsor logo URL", 2_048, "image"),
+    description: z.string().max(2000).optional().nullable(),
+    tierId: z.string().min(1),
+  })
+  .superRefine((data, ctx) => {
+    if (isPlaceholderEmail(data.contactEmail)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["contactEmail"],
+        message:
+          "Contact email looks like a placeholder (example.com / .example / demo@…). Use a real address.",
+      });
+    }
+    if (data.website && isPlaceholderUrl(data.website)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["website"],
+        message:
+          "Website looks like a placeholder (example.com / .example). Use a real URL or leave blank.",
+      });
+    }
+  });
 
 export const inventoryCommitmentInputSchema = z.object({
   itemKind: z.enum(["TIER", "ADDON"]),

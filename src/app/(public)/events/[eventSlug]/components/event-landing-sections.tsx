@@ -22,6 +22,7 @@ import {
   getEventTypeLabel,
 } from '@/lib/event-type';
 import type { CapacityAvailabilityMessage } from '@/lib/public-availability-messaging';
+import { publicSponsorPath } from '@/lib/sponsor-public-path';
 
 export type FeaturedSpeaker = {
   name: string;
@@ -484,7 +485,7 @@ function SponsorsSection(props: EventLandingSectionsProps) {
           <ul className="flex w-max min-w-full items-center gap-6 px-1">
             {sponsorsByTier.map((es) => {
               const logo = es.logoUrl || es.sponsor.logoUrl;
-              const href = `/events/${eventSlug}/sponsors/${es.id}`;
+              const href = publicSponsorPath(eventSlug, es.sponsor.companyName);
               return (
                 <li key={es.id} className="shrink-0">
                   <Link

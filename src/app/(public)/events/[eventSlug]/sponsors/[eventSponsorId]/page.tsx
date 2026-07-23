@@ -22,41 +22,49 @@ import {
   toVideoEmbedUrl,
   type PublicSponsorBoothView,
 } from "@/lib/public-sponsor-booth";
+import { publicWebsiteUrl } from "@/lib/placeholder-contact";
+import { eventPageTitle } from "@/lib/page-title";
+import { looksLikeCuid } from "@/lib/sponsor-public-path";
+import { slugify } from "@/lib/slug";
 /* eslint-disable @next/next/no-img-element */
 
-export async function generateMetadata({
-  params,
-}: {
-  params: Promise<{ eventSlug: string; eventSponsorId: string }>;
-}) {
-  const { eventSponsorId } = await params;
-  const es = await prisma.eventSponsor.findUnique({
-    where: { id: eventSponsorId },
-    include: { sponsor: true, event: { select: { name: true } } },
+async function resolveEventSponsor(eventSlug: string, segment: string) {
+  if (looksLikeCuid(segment)) {
+    const byId = await prisma.eventSponsor.findUnique({
+      where: { id: segment },
+      include: {
+        event: { select: { name: true, slug: true } },
+        sponsor: {
+          select: {
+            companyName: true,
+            website: true,
+            logoUrl: true,
+            description: true,
+            linkedinUrl: true,
+            xHandle: true,
+          },
+        },
+        tier: { select: { name: true, kind: true } },
+        virtualBooth: {
+          include: {
+            offers: { orderBy: { displayOrder: "asc" } },
+            assets: { orderBy: { displayOrder: "asc" } },
+          },
+        },
+      },
+    });
+    if (byId && byId.event.slug === eventSlug) return byId;
+  }
+
+  // Prefer slugified company name (no schema slug column).
+  const event = await prisma.event.findUnique({
+    where: { slug: eventSlug },
+    select: { id: true },
   });
-  if (!es) return { title: "Sponsor Not Found" };
-  return {
-    title: `${es.sponsor.companyName} - ${es.event.name}`,
-    description:
-      es.sponsor.description ||
-      `${es.sponsor.companyName} at ${es.event.name}`,
-  };
-}
+  if (!event) return null;
 
-/**
- * Public marketing booth — STRICTLY public data only.
- * Does not load or render private portal data (passes inventory, benefit
- * completion, registrations, auth ids, contact emails/phones, payment fields).
- */
-export default async function SponsorDetailPage({
-  params,
-}: {
-  params: Promise<{ eventSlug: string; eventSponsorId: string }>;
-}) {
-  const { eventSlug, eventSponsorId } = await params;
-
-  const es = await prisma.eventSponsor.findUnique({
-    where: { id: eventSponsorId },
+  const candidates = await prisma.eventSponsor.findMany({
+    where: { eventId: event.id },
     include: {
       event: { select: { name: true, slug: true } },
       sponsor: {
@@ -79,9 +87,45 @@ export default async function SponsorDetailPage({
     },
   });
 
-  if (!es || es.event.slug !== eventSlug) notFound();
+  return (
+    candidates.find((es) => slugify(es.sponsor.companyName) === segment) ?? null
+  );
+}
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ eventSlug: string; eventSponsorId: string }>;
+}) {
+  const { eventSlug, eventSponsorId } = await params;
+  const es = await resolveEventSponsor(eventSlug, eventSponsorId);
+  if (!es) return { title: "Sponsor Not Found" };
+  return {
+    title: eventPageTitle(es.sponsor.companyName, es.event.name),
+    description:
+      es.sponsor.description ||
+      `${es.sponsor.companyName} at ${es.event.name}`,
+  };
+}
+
+/**
+ * Public marketing booth — STRICTLY public data only.
+ * Does not load or render private portal data (passes inventory, benefit
+ * completion, registrations, auth ids, contact emails/phones, payment fields).
+ * Route segment may be a company-name slug or a legacy EventSponsor CUID.
+ */
+export default async function SponsorDetailPage({
+  params,
+}: {
+  params: Promise<{ eventSlug: string; eventSponsorId: string }>;
+}) {
+  const { eventSlug, eventSponsorId } = await params;
+  const es = await resolveEventSponsor(eventSlug, eventSponsorId);
+  if (!es) notFound();
 
   const booth = toPublicSponsorBoothView(es);
+  // Strip placeholder websites before any CTA renders.
+  booth.website = publicWebsiteUrl(booth.website);
   return <PublicSponsorBooth booth={booth} />;
 }
 
@@ -99,9 +143,10 @@ function PublicSponsorBooth({ booth }: { booth: PublicSponsorBoothView }) {
       ? "Organizing Sponsor"
       : `${booth.tierName} Sponsor`;
   const hasSocial = Boolean(booth.website || booth.linkedinUrl || xHref);
+  const hasOffers = booth.offers.length > 0;
   const hasContent =
     Boolean(booth.body || booth.description || booth.headline) ||
-    booth.offers.length > 0 ||
+    hasOffers ||
     Boolean(booth.videoUrl) ||
     booth.assets.length > 0;
 
@@ -223,12 +268,12 @@ function PublicSponsorBooth({ booth }: { booth: PublicSponsorBoothView }) {
         </section>
       ) : null}
 
-      {/* ── Offers ───────────────────────────────────────── */}
-      <section className="mt-8" aria-labelledby="booth-offers-heading">
-        <h2 id="booth-offers-heading" className="mb-4 text-lg font-bold">
-          Offers from {booth.companyName}
-        </h2>
-        {booth.offers.length > 0 ? (
+      {/* ── Offers (only when the sponsor published at least one) ── */}
+      {hasOffers && (
+        <section className="mt-8" aria-labelledby="booth-offers-heading">
+          <h2 id="booth-offers-heading" className="mb-4 text-lg font-bold">
+            Offers from {booth.companyName}
+          </h2>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {booth.offers.map((o) => (
               <article
@@ -257,26 +302,8 @@ function PublicSponsorBooth({ booth }: { booth: PublicSponsorBoothView }) {
               </article>
             ))}
           </div>
-        ) : (
-          <EmptyState
-            icon={<Sparkles className="h-5 w-5" />}
-            title="Offers coming soon"
-            body={`${booth.companyName} hasn't published special offers on this booth yet. Check their website for the latest.`}
-            cta={
-              booth.website ? (
-                <a
-                  href={booth.website}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="mt-3 inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline"
-                >
-                  Visit website <ExternalLink className="h-3.5 w-3.5" />
-                </a>
-              ) : null
-            }
-          />
-        )}
-      </section>
+        </section>
+      )}
 
       {/* ── Video ────────────────────────────────────────── */}
       {(embed || booth.videoUrl) && (

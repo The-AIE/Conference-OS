@@ -5,7 +5,14 @@
  */
 import { prisma } from "@/lib/db";
 import { boothAvailability } from "@/lib/services/sponsorship";
-import { buildBenefitMatrix } from "@/lib/prospectus-pdf";
+import {
+  buildBenefitMatrix,
+  isMatrixIncluded,
+  MATRIX_EXCLUDED,
+  MATRIX_INCLUDED,
+} from "@/lib/prospectus-pdf";
+import { publicContactEmail } from "@/lib/placeholder-contact";
+import { eventPageTitle } from "@/lib/page-title";
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import { Check, Download, Mail, Store } from "lucide-react";
@@ -22,7 +29,7 @@ export async function generateMetadata({
   });
   if (!event) return { title: "Event Not Found" };
   return {
-    title: `Sponsorship Prospectus - ${event.name}`,
+    title: eventPageTitle("Sponsorship Prospectus", event.name),
     description: `Sponsorship levels, benefits, and add-ons for ${event.name}`,
   };
 }
@@ -74,7 +81,7 @@ export default async function ProspectusPage({
   const levels = event.sponsorTiers.filter((t) => t.kind === "LEVEL");
   const organizing = event.sponsorTiers.filter((t) => t.kind === "ORGANIZING");
   const booths = await boothAvailability(event.id);
-  const contactEmail = event.supportEmail;
+  const contactEmail = publicContactEmail(event.supportEmail);
   const showAvailability = event.showProspectusAvailability === true;
   const { benefitNames, matrix } = buildBenefitMatrix(levels);
 
@@ -185,13 +192,24 @@ export default async function ProspectusPage({
                   <tr key={name} className="border-b border-border last:border-0">
                     <td className="sticky left-0 z-10 bg-card px-4 py-2.5 font-medium">{name}</td>
                     {levels.map((tier) => {
-                      const cell = matrix[tier.name]?.[name] ?? "—";
+                      const cell = matrix[tier.name]?.[name] ?? MATRIX_EXCLUDED;
+                      const included = isMatrixIncluded(cell);
+                      const isYes =
+                        cell === MATRIX_INCLUDED || cell === "✓" || cell === "Y";
                       return (
-                        <td key={tier.id} className="px-4 py-2.5 text-center text-muted-foreground">
-                          {cell === "✓" ? (
-                            <Check className="mx-auto h-4 w-4 text-primary" aria-label="Included" />
+                        <td
+                          key={tier.id}
+                          className="px-4 py-2.5 text-center text-muted-foreground"
+                        >
+                          {isYes ? (
+                            <Check
+                              className="mx-auto h-4 w-4 text-primary"
+                              aria-label="Included"
+                            />
+                          ) : included ? (
+                            <span className="font-medium text-foreground">{cell}</span>
                           ) : (
-                            cell
+                            <span aria-label="Not included">—</span>
                           )}
                         </td>
                       );

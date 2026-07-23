@@ -1,4 +1,9 @@
 /**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+/**
  * Idempotent, event-scoped seeder for AI Space Jam UGC testimonials / social proof.
  *
  * Safety:
@@ -96,7 +101,7 @@ const TESTIMONIALS: T[] = [
   {
     authorName: 'Mars Colonization Project',
     authorRole: 'Sponsor',
-    authorTitle: 'Titanium Tier Sponsor',
+    authorTitle: 'Presenting Tier Sponsor',
     quote:
       'Our booth traffic doubled versus any event we sponsored last year, and the lead capture flowed straight into our CRM. Clear, measurable ROI — we are already in for next year.',
     rating: 5,
@@ -107,7 +112,7 @@ const TESTIMONIALS: T[] = [
   {
     authorName: 'Andromeda Galaxy Chamber of Commerce',
     authorRole: 'Sponsor',
-    authorTitle: 'Community Partner',
+    authorTitle: 'Community Tier Sponsor',
     quote:
       'The organizers made sponsoring effortless — benefits delivered exactly as promised, and the audience was precisely who we wanted to reach. A genuinely great partner.',
     rating: 5,
@@ -116,7 +121,7 @@ const TESTIMONIALS: T[] = [
   {
     authorName: 'Halcyon Propulsion Guild',
     authorRole: 'Sponsor',
-    authorTitle: 'Comet Tier Sponsor',
+    authorTitle: 'Silver Tier Sponsor',
     quote:
       'We tried a small package to test the waters and walked away with more qualified conversations than trade shows ten times the size. Upgrading our tier next cycle.',
     rating: 4,
