@@ -141,13 +141,16 @@ export function buildOnboardingChecklist(
   }
 
   if (input.hasCapacityLimitedSessions) {
+    const agendaDone = input.activeSessionSignupCount > 0;
     items.push({
       id: 'build_agenda',
       title: 'Build your agenda',
-      description:
-        'Reserve a seat for a workshop or capacity-limited session on the schedule.',
-      href: `${base}/schedule`,
-      done: input.activeSessionSignupCount > 0,
+      description: agendaDone
+        ? 'You have sessions reserved. Open your personal agenda to see day, time, room, and speakers.'
+        : 'Reserve a seat for a workshop or capacity-limited session on the schedule.',
+      // #421: once reserved, deep-link to My Agenda; otherwise start on schedule.
+      href: agendaDone ? `${base}/me/agenda` : `${base}/schedule`,
+      done: agendaDone,
       optional: false,
     });
   } else {

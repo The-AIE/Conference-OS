@@ -6,6 +6,7 @@
 import { inngest } from "./client";
 import { prisma } from "@/lib/db";
 import { syncMeetupEvents } from "@/lib/meetup";
+import { sessionSignupReminder } from "./session-reminders";
 
 /**
  * Hello-world / infra-check function (NEXT.md 1.6). Runs hourly and writes
@@ -46,4 +47,4 @@ export const meetupDailySync = inngest.createFunction(
   }
 );
 
-export const functions = [heartbeat, meetupDailySync];
+export const functions = [heartbeat, meetupDailySync, sessionSignupReminder];

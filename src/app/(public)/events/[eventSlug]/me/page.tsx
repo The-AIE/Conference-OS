@@ -216,6 +216,45 @@ export default async function AttendeeHomePage({
 
         <div className="space-y-6">
           <OnboardingPassCard pass={pass} />
+
+          {/* #421: personal agenda is a first-class surface off the #53 home. */}
+          <section
+            aria-labelledby="my-agenda-home-heading"
+            className="rounded-xl border border-gray-200 bg-white p-6 shadow-sm"
+          >
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <h2
+                  id="my-agenda-home-heading"
+                  className="text-lg font-semibold text-gray-900"
+                >
+                  My agenda
+                </h2>
+                <p className="mt-1 text-sm text-gray-600">
+                  {activeSignupCount > 0
+                    ? `You have ${activeSignupCount} session${
+                        activeSignupCount === 1 ? '' : 's'
+                      } reserved — view times, rooms, and speakers.`
+                    : 'Build your day from the schedule. Reserved sessions show up on your personal agenda.'}
+                </p>
+              </div>
+              <div className="flex flex-col gap-2 sm:flex-row sm:shrink-0">
+                <Link
+                  href={`/events/${eventSlug}/me/agenda`}
+                  className="inline-flex items-center justify-center rounded-lg bg-nebula-500 px-5 py-2.5 text-sm font-semibold text-white hover:bg-nebula-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-nebula-500 focus-visible:ring-offset-2"
+                >
+                  {activeSignupCount > 0 ? 'Open my agenda' : 'View agenda'}
+                </Link>
+                <Link
+                  href={`/events/${eventSlug}/schedule`}
+                  className="inline-flex items-center justify-center rounded-lg border-2 border-gray-300 px-5 py-2.5 text-sm font-semibold text-gray-700 hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-nebula-500 focus-visible:ring-offset-2"
+                >
+                  Browse schedule
+                </Link>
+              </div>
+            </div>
+          </section>
+
           <OnboardingChecklistPanel checklist={checklist} />
         </div>
 

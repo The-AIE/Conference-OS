@@ -95,6 +95,10 @@ describe('buildOnboardingChecklist', () => {
     expect(byId.verify_email?.done).toBe(true);
     expect(byId.verify_phone?.done).toBe(true);
     expect(byId.build_agenda?.done).toBe(true);
+    // #421: done agenda deep-links to My Agenda, not the full schedule.
+    expect(byId.build_agenda?.href).toBe(
+      '/events/all-things-ai-2026/me/agenda'
+    );
 
     expect(checklist.requiredDone).toBe(checklist.requiredTotal);
     expect(checklist.progressPercent).toBe(100);

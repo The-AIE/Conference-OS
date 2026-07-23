@@ -17,6 +17,10 @@ import {
 import { tryAwardKarma } from '@/lib/karma';
 import { isSchedulePublished } from '@/lib/schedule-visibility';
 import {
+  cancelSessionReminder,
+  scheduleReminderForSignupId,
+} from '@/lib/session-reminders-dispatch';
+import {
   decideSignupStatus,
   findOverlappingReservation,
   notifyWaitlistPromotion,
@@ -79,6 +83,8 @@ function refresh(eventSlug: string, sessionId?: string) {
     revalidatePath(`/events/${eventSlug}/schedule/${sessionId}`);
   }
   revalidatePath(`/organizer/events/${eventSlug}/schedule`);
+  revalidatePath(`/events/${eventSlug}/me/agenda`);
+  revalidatePath(`/events/${eventSlug}/me`);
 }
 
 /**
@@ -257,6 +263,11 @@ export async function signUpForSession(
       roles: user.role ? [user.role] : [],
     });
 
+    // #422: schedule agenda reminder for confirmed seats only.
+    if (result.signup.status === 'SIGNED_UP') {
+      await scheduleReminderForSignupId(result.signup.id);
+    }
+
     refresh(event.slug, session.id);
     return {
       success: true,
@@ -385,6 +396,9 @@ export async function cancelSessionSignup(
       return { success: false, error: result.error };
     }
 
+    // #422: drop the cancelled attendee's pending reminder; schedule one for
+    // whoever was promoted off the waitlist (if anyone).
+    await cancelSessionReminder(signupId);
     if (result.promotedId) {
       notifyWaitlistPromotion({
         eventId: event.id,
@@ -394,6 +408,7 @@ export async function cancelSessionSignup(
         promotedName: result.promotedName,
         cancelledSignupId: signupId,
       });
+      await scheduleReminderForSignupId(result.promotedId);
     }
 
     refresh(event.slug, result.sessionId);

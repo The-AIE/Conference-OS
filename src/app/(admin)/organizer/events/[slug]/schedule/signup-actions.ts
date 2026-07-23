@@ -11,6 +11,10 @@ import { requireAdmin } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { assertNotDemoEvent } from '@/lib/demo-mode-guard';
 import {
+  cancelSessionReminder,
+  scheduleReminderForSignupId,
+} from '@/lib/session-reminders-dispatch';
+import {
   buildSessionSignupsCsv,
   decideSignupStatus,
   notifyWaitlistPromotion,
@@ -39,6 +43,8 @@ function refresh(slug: string, sessionId?: string) {
   if (sessionId) {
     revalidatePath(`/events/${slug}/schedule/${sessionId}`);
   }
+  revalidatePath(`/events/${slug}/me/agenda`);
+  revalidatePath(`/events/${slug}/me`);
 }
 
 /**
@@ -134,6 +140,8 @@ export async function cancelSessionSignupAsOrganizer(
 
     if (!result.ok) return { success: false, error: result.error };
 
+    // #422: cancel pending reminder for the removed seat; schedule for promotee.
+    await cancelSessionReminder(signupId);
     if (result.promotedId) {
       notifyWaitlistPromotion({
         eventId: event.id,
@@ -143,6 +151,7 @@ export async function cancelSessionSignupAsOrganizer(
         promotedName: result.promotedName,
         cancelledSignupId: signupId,
       });
+      await scheduleReminderForSignupId(result.promotedId);
     }
 
     refresh(slug, result.sessionId);
@@ -249,6 +258,9 @@ export async function confirmSessionSignupAsOrganizer(
     );
 
     if (!result.ok) return { success: false, error: result.error };
+
+    // #422: organizer-confirmed seat gets the same agenda reminder.
+    await scheduleReminderForSignupId(signupId);
 
     refresh(slug, result.sessionId);
     return { success: true };
