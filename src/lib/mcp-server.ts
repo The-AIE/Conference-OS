@@ -21,6 +21,7 @@ import {
 } from "./mcp-acl";
 import { notifyCfpStatusChange } from "./cfp-comms";
 import { mintApiKey } from "./api-keys";
+import { buildSegmentRegistrationWhere } from "./segments";
 
 // ─── JSON-RPC Types ──────────────────────────────────────
 
@@ -168,6 +169,22 @@ function makeDef(
     behaviorSummary,
     acl: aclForTool(tier, write),
   };
+}
+
+/** Max registration rows returned in evaluate_saved_segment sample (PII bound). */
+const MAX_SEGMENT_SAMPLE = 50;
+
+/** Clamp requested sample size to [0, MAX_SEGMENT_SAMPLE]; default = max. */
+function clampSegmentSampleSize(requested: unknown): number {
+  if (requested === undefined || requested === null) return MAX_SEGMENT_SAMPLE;
+  const n =
+    typeof requested === "number"
+      ? requested
+      : typeof requested === "string"
+        ? Number(requested)
+        : NaN;
+  if (!Number.isFinite(n) || n < 0) return 0;
+  return Math.min(MAX_SEGMENT_SAMPLE, Math.floor(n));
 }
 
 // ═════════════════════════════════════════════════════════
@@ -425,6 +442,144 @@ async function listSponsors(
     description: es.sponsor.description,
     tier: es.tier.name,
   }));
+}
+
+/**
+ * List SavedSegments for an event (id, name, updatedAt). Read-only.
+ * Event scoping is enforced by authorizeToolCall before this runs; event-scoped
+ * keys inherit their event when eventId is omitted.
+ */
+async function listSavedSegments(
+  params: Record<string, unknown>,
+  _ctx: McpAuthContext,
+  eventId: string | null
+) {
+  const eid = eventId ?? reqStr(params, "eventId");
+
+  const event = await prisma.event.findUnique({
+    where: { id: eid },
+    select: { id: true },
+  });
+  if (!event) throw new Error("Event not found");
+
+  const segments = await prisma.savedSegment.findMany({
+    where: { eventId: eid },
+    select: {
+      id: true,
+      name: true,
+      updatedAt: true,
+    },
+    orderBy: { updatedAt: "desc" },
+  });
+
+  return {
+    eventId: eid,
+    segments: segments.map((s) => ({
+      id: s.id,
+      name: s.name,
+      updatedAt: s.updatedAt.toISOString(),
+    })),
+  };
+}
+
+/**
+ * Evaluate a SavedSegment (or inline dry-run definition) via #423's
+ * buildSegmentRegistrationWhere / compileSegmentFilter only. Always returns
+ * match count; sample is clamped to MAX_SEGMENT_SAMPLE (≤50) so agents cannot
+ * dump large PII sets in one call.
+ */
+async function evaluateSavedSegment(
+  params: Record<string, unknown>,
+  ctx: McpAuthContext,
+  eventId: string | null
+) {
+  const segmentId =
+    typeof params.segmentId === "string" && params.segmentId
+      ? params.segmentId
+      : undefined;
+  const hasInline = params.definition !== undefined && params.definition !== null;
+  const sampleSize = clampSegmentSampleSize(params.sampleSize);
+
+  if (!segmentId && !hasInline) {
+    throw new Error("Provide segmentId or an inline definition");
+  }
+  if (segmentId && hasInline) {
+    throw new Error("Provide either segmentId or definition, not both");
+  }
+
+  let resolvedEventId: string;
+  let definition: unknown;
+  let resolvedSegmentId: string | null = null;
+  let segmentName: string | null = null;
+
+  if (segmentId) {
+    const segment = await prisma.savedSegment.findUnique({
+      where: { id: segmentId },
+      select: {
+        id: true,
+        name: true,
+        eventId: true,
+        definition: true,
+      },
+    });
+    if (!segment) throw new Error("Segment not found");
+    if (!eventInScope(ctx, segment.eventId)) {
+      throw new Error("Segment is outside this API key's event scope");
+    }
+    // Explicit eventId (from args or key inheritance) must match the segment.
+    if (eventId && eventId !== segment.eventId) {
+      throw new Error("Segment does not belong to the given eventId");
+    }
+    const paramEventId = str(params.eventId);
+    if (paramEventId && paramEventId !== segment.eventId) {
+      throw new Error("Segment does not belong to the given eventId");
+    }
+
+    resolvedEventId = segment.eventId;
+    definition = segment.definition;
+    resolvedSegmentId = segment.id;
+    segmentName = segment.name;
+  } else {
+    const eid = eventId ?? str(params.eventId) ?? null;
+    if (!eid) {
+      throw new Error("eventId is required when using an inline definition");
+    }
+    if (!eventInScope(ctx, eid)) {
+      throw new Error("Event is outside this API key's event scope");
+    }
+    resolvedEventId = eid;
+    definition = params.definition;
+  }
+
+  let where: Prisma.RegistrationWhereInput;
+  try {
+    where = buildSegmentRegistrationWhere(resolvedEventId, definition);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Invalid segment definition";
+    throw new Error(`Invalid segment definition: ${message}`);
+  }
+
+  const count = await prisma.registration.count({ where });
+
+  let sample: Array<{ id: string; email: string }> = [];
+  if (sampleSize > 0) {
+    sample = await prisma.registration.findMany({
+      where,
+      select: { id: true, email: true },
+      take: sampleSize,
+      orderBy: { createdAt: "asc" },
+    });
+  }
+
+  return {
+    eventId: resolvedEventId,
+    segmentId: resolvedSegmentId,
+    segmentName,
+    count,
+    sampleSize: sample.length,
+    sampleMax: MAX_SEGMENT_SAMPLE,
+    sample,
+  };
 }
 
 // ═════════════════════════════════════════════════════════
@@ -964,6 +1119,60 @@ const REGISTRY: ToolDescriptor[] = [
         required: ["eventId"],
       },
       "Lists event sponsors ordered by tier display order: company name, website, logo, description, and tier name.",
+      "read",
+      false
+    ),
+  },
+  {
+    tier: "read",
+    write: false,
+    handler: listSavedSegments,
+    def: makeDef(
+      "list_saved_segments",
+      "List SavedSegment definitions for an event (id, name, updatedAt)",
+      {
+        type: "object",
+        properties: {
+          eventId: { type: "string", description: "The event ID" },
+        },
+        required: ["eventId"],
+      },
+      "Returns organizer-defined SavedSegments for the event: id, name, updatedAt (no full filter dump). Read-only; event-scoped API keys cannot list other events' segments.",
+      "read",
+      false
+    ),
+  },
+  {
+    tier: "read",
+    write: false,
+    handler: evaluateSavedSegment,
+    def: makeDef(
+      "evaluate_saved_segment",
+      "Count (and optionally sample) registrations matching a SavedSegment or an inline dry-run definition",
+      {
+        type: "object",
+        properties: {
+          eventId: {
+            type: "string",
+            description:
+              "Event ID (required for inline definition; optional when segmentId is provided)",
+          },
+          segmentId: {
+            type: "string",
+            description: "SavedSegment id to evaluate",
+          },
+          definition: {
+            type: "object",
+            description:
+              "Optional inline filter tree for dry-run (same shape as SavedSegment.definition). Requires eventId.",
+          },
+          sampleSize: {
+            type: "number",
+            description: `Bounded sample of matching registration id/email (0–${MAX_SEGMENT_SAMPLE}; default ${MAX_SEGMENT_SAMPLE})`,
+          },
+        },
+      },
+      "Evaluates a segment via compileSegmentFilter / buildSegmentRegistrationWhere only (no parallel query language). Returns match count always, plus a bounded sample (≤50) of {id, email}. Accepts segmentId or inline definition+eventId. Event-scoped keys cannot evaluate other events' segments.",
       "read",
       false
     ),

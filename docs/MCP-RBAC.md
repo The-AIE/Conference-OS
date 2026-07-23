@@ -40,7 +40,8 @@ When an event-scoped key omits `eventId`, it is inherited from the key.
 ## Tools by tier
 
 **Read (any key):** `get_event_info`, `list_sessions`, `list_speakers`,
-`get_registration_status`, `search_faq`, `get_venue_info`, `list_sponsors`.
+`get_registration_status`, `search_faq`, `get_venue_info`, `list_sponsors`,
+`list_saved_segments`, `evaluate_saved_segment`.
 
 **Speaker Admin:** `update_speaker` (by `sessionId`), `list_cfp_submissions`,
 `set_cfp_status`.
