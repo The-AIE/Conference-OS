@@ -16,6 +16,7 @@
     "start": "next start",
     "lint": "eslint",
     "seed": "tsx prisma/seed.ts",
+    "seed:demo": "tsx scripts/seed-demo.ts",
     "bootstrap": "tsx scripts/bootstrap.ts",
     "import:past-events": "node scripts/import-past-events.mjs",
     "test": "vitest run",
