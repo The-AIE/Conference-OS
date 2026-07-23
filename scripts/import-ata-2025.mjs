@@ -1,0 +1,335 @@
+#!/usr/bin/env node
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+/*
+ * import-ata-2025.mjs
+ *
+ * Populates the historical "all-things-open-ai-2025" event with its
+ * real program (tracks, rooms, sessions, speakers) and real sponsor
+ * roster, and installs the real 2026 sponsor roster on
+ * "all-things-ai-2026" (whose sessions were already imported by
+ * import-ata-2026-sessions.mjs but whose sponsors were still demo
+ * seed rows).
+ *
+ * NON-DESTRUCTIVE by design, same contract as the 2026 importer:
+ *   - every entity is upserted by a stable natural key (Session.slug,
+ *     Track/Room/SponsorTier by (parent, name), Sponsor by
+ *     companyName) — re-running is always safe;
+ *   - the ONLY deletions ever performed are (a) SessionSpeaker rows of
+ *     a session this import owns, immediately re-created from source
+ *     (refresh semantics), and (b) with the explicit
+ *     --replace-demo-2026-sponsors flag, the three demo EventSponsor
+ *     LINKS (OpenAI/Anthropic/Databricks on the 2026 event, global
+ *     seed tiers) — the Sponsor rows and global tiers themselves are
+ *     never touched.
+ *
+ * PREREQUISITE: the 2025 event row must exist — run
+ *   node scripts/import-past-events.mjs
+ * first (creates the event + Carolina Theatre venue from
+ * prisma/seed-data/past-events.json).
+ *
+ * TARGET EVENTS: exactly "all-things-open-ai-2025" (program+sponsors)
+ * and "all-things-ai-2026" (sponsors only). It refuses to run against
+ * anything else and will never touch "all-things-ai-2027".
+ *
+ * Source data: prisma/seed-data/ata-2025-import.json, regenerated live
+ * from the allthingsai-org repo + cached WP scrapes when possible
+ * (npx tsx scripts/extract-ata-2025-source.mjs) with fallback to the
+ * committed cache. See extract-ata-2025-source.mjs for provenance.
+ *
+ * Usage:
+ *   node scripts/import-ata-2025.mjs --dry-run
+ *   node scripts/import-ata-2025.mjs
+ *   node scripts/import-ata-2025.mjs --replace-demo-2026-sponsors
+ */
+
+import { PrismaClient } from '@prisma/client';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { ROOMS_2025, tierMeta } from './ata-2025-mapping.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const CACHE_PATH = path.join(__dirname, '..', 'prisma', 'seed-data', 'ata-2025-import.json');
+const SOURCE_REPO = '/Users/mrhinkle/allthingsai-org';
+
+const isDryRun = process.argv.includes('--dry-run');
+const replaceDemoSponsors = process.argv.includes('--replace-demo-2026-sponsors');
+
+const EVENT_2025 = 'all-things-open-ai-2025';
+const EVENT_2026 = 'all-things-ai-2026';
+const FORBIDDEN_SLUG = 'all-things-ai-2027'; // staged future event — never touch
+
+const DEMO_SPONSORS_2026 = ['OpenAI', 'Anthropic', 'Databricks'];
+
+const TRACK_COLORS = {
+  'AI Users': '#2563eb',
+  'AI Engineers': '#7c3aed',
+  'AI Builders': '#059669',
+  Keynote: '#dc2626',
+  'Ignite Talks': '#ea580c',
+  Workshop: '#0891b2',
+  'Guest Lectures': '#4f46e5',
+};
+
+const prisma = new PrismaClient();
+
+function loadSource() {
+  try {
+    const raw = execFileSync(
+      'npx',
+      ['tsx', path.join(__dirname, 'extract-ata-2025-source.mjs'), SOURCE_REPO],
+      { encoding: 'utf-8', maxBuffer: 32 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] }
+    );
+    console.log('Source: live extraction from allthingsai-org repo');
+    return JSON.parse(raw);
+  } catch {
+    console.log(`Source: cached ${path.relative(process.cwd(), CACHE_PATH)}`);
+    return JSON.parse(fs.readFileSync(CACHE_PATH, 'utf-8'));
+  }
+}
+
+async function getTargetEvent(slug) {
+  const event = await prisma.event.findUnique({
+    where: { slug },
+    include: { venue: true },
+  });
+  if (!event) {
+    throw new Error(
+      `Event "${slug}" not found.` +
+        (slug === EVENT_2025
+          ? ' Run `node scripts/import-past-events.mjs` first to create it.'
+          : '')
+    );
+  }
+  if (event.slug === FORBIDDEN_SLUG) {
+    throw new Error(`Refusing to touch ${FORBIDDEN_SLUG}.`);
+  }
+  return event;
+}
+
+/** Upsert-by-name helpers (no unique constraints on these natural keys). */
+async function ensureRoom(venueId, name) {
+  const existing = await prisma.room.findFirst({ where: { venueId, name } });
+  if (existing) return existing;
+  if (isDryRun) return { id: `dry-room-${name}`, name };
+  return prisma.room.create({ data: { venueId, name, capacity: 0 } });
+}
+
+async function ensureTrack(eventId, name, roomId) {
+  const existing = await prisma.track.findFirst({ where: { eventId, name } });
+  if (existing) return existing;
+  if (isDryRun) return { id: `dry-track-${name}`, name };
+  return prisma.track.create({
+    data: { eventId, name, roomId: roomId || null, color: TRACK_COLORS[name] || null },
+  });
+}
+
+async function ensureTier(eventId, name) {
+  const existing = await prisma.sponsorTier.findFirst({ where: { eventId, name } });
+  if (existing) return existing;
+  const { displayOrder, logoSize } = tierMeta(name);
+  if (isDryRun) return { id: `dry-tier-${name}`, name };
+  return prisma.sponsorTier.create({
+    data: {
+      eventId,
+      name,
+      kind: 'LEVEL',
+      // Historical roster import — real prices weren't part of the public
+      // record, and these tiers aren't for sale; 0 keeps them out of any
+      // prospectus math.
+      price: 0,
+      benefits: {},
+      logoSize,
+      displayOrder,
+      isPublished: true,
+    },
+  });
+}
+
+async function importProgram(source) {
+  const event = await getTargetEvent(EVENT_2025);
+  console.log(`\n═══ 2025 program → "${event.name}" (${event.id}), status=${event.status}`);
+  if (!event.venueId) throw new Error('2025 event has no venue — expected Carolina Theatre from import-past-events.');
+
+  // Rooms (Carolina Theatre): Fletcher Hall, Cinema 1, Cinema 2
+  const roomIds = {};
+  for (const name of ROOMS_2025) {
+    roomIds[name] = (await ensureRoom(event.venueId, name)).id;
+  }
+
+  // Tracks, each homed to its dominant room from the timetable
+  const trackRoom = {};
+  for (const s of source.sessions) {
+    if (s.track && s.room && !trackRoom[s.track]) trackRoom[s.track] = s.room;
+  }
+  const trackIds = {};
+  for (const [name, room] of Object.entries(trackRoom)) {
+    trackIds[name] = (await ensureTrack(event.id, name, roomIds[room])).id;
+  }
+
+  let created = 0;
+  let updated = 0;
+  for (const s of source.sessions) {
+    const primary = s.speakers[0] || null;
+    const desired = {
+      title: s.title,
+      description: s.description || null,
+      trackId: s.track ? trackIds[s.track] : null,
+      roomId: s.room ? roomIds[s.room] : null,
+      startTime: new Date(s.startTime),
+      endTime: new Date(s.endTime),
+      sessionType: s.sessionType,
+      isPublished: true,
+      speakerName: primary?.name || null,
+      speakerTitle: primary?.title || null,
+      speakerCompany: primary?.company || null,
+      speakerBio: primary?.bio || null,
+      speakerPhoto: primary?.image || null,
+      speakerLinkedin: primary?.linkedinUrl || null,
+    };
+    const existing = await prisma.session.findUnique({ where: { slug: s.slug } });
+    if (existing && existing.eventId !== event.id) {
+      throw new Error(`Slug collision outside target event: ${s.slug}`);
+    }
+    if (isDryRun) {
+      console.log(`[dry-run] would ${existing ? 'update' : 'create'} "${s.title}" (${s.slug})`);
+      continue;
+    }
+    let sessionId;
+    if (existing) {
+      await prisma.session.update({ where: { id: existing.id }, data: desired });
+      sessionId = existing.id;
+      updated += 1;
+    } else {
+      const row = await prisma.session.create({
+        data: { ...desired, eventId: event.id, slug: s.slug },
+      });
+      sessionId = row.id;
+      created += 1;
+    }
+    // Refresh import-owned multi-speaker rows from source.
+    await prisma.sessionSpeaker.deleteMany({ where: { sessionId } });
+    if (s.speakers.length) {
+      await prisma.sessionSpeaker.createMany({
+        data: s.speakers.map((sp, i) => ({
+          sessionId,
+          name: sp.name,
+          title: sp.title || null,
+          company: sp.company || null,
+          imageUrl: sp.image || null,
+          linkedinUrl: sp.linkedinUrl || null,
+          bio: sp.bio || null,
+          displayOrder: i,
+        })),
+      });
+    }
+  }
+  console.log(`Sessions: +${created} created, ~${updated} updated, ${source.sessions.length} in source`);
+  if (source.skipped?.length) {
+    console.log(`Skipped (unscheduled/placeholder archive pages): ${source.skipped.join(', ')}`);
+  }
+}
+
+async function importSponsors(eventSlug, roster, { replaceDemo = false } = {}) {
+  const event = await getTargetEvent(eventSlug);
+  console.log(`\n═══ Sponsors → "${event.name}" (${roster.length} in source)`);
+
+  if (replaceDemo) {
+    const demoLinks = await prisma.eventSponsor.findMany({
+      where: {
+        eventId: event.id,
+        sponsor: { companyName: { in: DEMO_SPONSORS_2026 } },
+        tier: { eventId: null }, // global seed tiers only — never event-scoped ones
+      },
+      include: { sponsor: true, tier: true },
+    });
+    for (const link of demoLinks) {
+      console.log(
+        `${isDryRun ? '[dry-run] would unlink' : '− unlinking'} demo sponsor ` +
+          `${link.sponsor.companyName} (${link.tier.name}) from ${eventSlug}`
+      );
+      if (!isDryRun) await prisma.eventSponsor.delete({ where: { id: link.id } });
+    }
+  }
+
+  let linked = 0;
+  for (const sp of roster) {
+    const tierName = sp.tier || 'Community Partner';
+    const tier = await ensureTier(event.id, tierName);
+    let sponsor = await prisma.sponsor.findFirst({ where: { companyName: sp.name } });
+    if (!sponsor) {
+      if (isDryRun) {
+        console.log(`[dry-run] would create sponsor "${sp.name}" (${tierName})`);
+        continue;
+      }
+      sponsor = await prisma.sponsor.create({
+        data: {
+          companyName: sp.name,
+          website: sp.website || null,
+          logoUrl: sp.logo || null,
+          description: sp.description || null,
+          // Historical import — no sponsor contact was part of the public
+          // record; organizers fill these in if the sponsor returns.
+          contactName: '',
+          contactEmail: '',
+        },
+      });
+    } else if (!isDryRun) {
+      await prisma.sponsor.update({
+        where: { id: sponsor.id },
+        data: {
+          website: sp.website || sponsor.website,
+          logoUrl: sp.logo || sponsor.logoUrl,
+          description: sp.description || sponsor.description,
+        },
+      });
+    }
+    if (isDryRun) continue;
+    const existingLink = await prisma.eventSponsor.findFirst({
+      where: { eventId: event.id, sponsorId: sponsor.id },
+    });
+    if (existingLink) {
+      if (existingLink.tierId !== tier.id) {
+        await prisma.eventSponsor.update({
+          where: { id: existingLink.id },
+          data: { tierId: tier.id, logoUrl: sp.logo || existingLink.logoUrl },
+        });
+      }
+    } else {
+      await prisma.eventSponsor.create({
+        data: { eventId: event.id, sponsorId: sponsor.id, tierId: tier.id, logoUrl: sp.logo || null },
+      });
+      linked += 1;
+    }
+  }
+  console.log(`Sponsors: ${linked} newly linked on ${eventSlug}`);
+}
+
+async function main() {
+  let host = '';
+  try {
+    host = new URL(process.env.DATABASE_URL || '').hostname;
+  } catch {
+    // let Prisma surface the connection error
+  }
+  console.log(`Importing into ${host || '(unknown host)'}${isDryRun ? ' [dry run]' : ''}`);
+
+  const source = loadSource();
+  await importProgram(source);
+  await importSponsors(EVENT_2025, source.sponsors2025);
+  await importSponsors(EVENT_2026, source.sponsors2026, { replaceDemo: replaceDemoSponsors });
+  console.log('\n✅ Done.');
+}
+
+main()
+  .catch((err) => {
+    console.error('❌ Import failed:', err.message || err);
+    process.exitCode = 1;
+  })
+  .finally(() => prisma.$disconnect());
