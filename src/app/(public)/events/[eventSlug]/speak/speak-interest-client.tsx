@@ -60,6 +60,7 @@ export function SpeakInterestClient({
           email,
           firstName: name || undefined,
           topic: topic || undefined,
+          website: '',
           kind: 'cfp_interest',
         }),
       });
@@ -120,6 +121,27 @@ export function SpeakInterestClient({
             {error}
           </div>
         )}
+        {/* Honeypot — hidden from humans, filled by bots */}
+        <div
+          style={{
+            position: 'absolute',
+            left: '-9999px',
+            top: '-9999px',
+            opacity: 0,
+            height: 0,
+            overflow: 'hidden',
+          }}
+          aria-hidden="true"
+        >
+          <label htmlFor="speak-website">Website</label>
+          <input
+            type="text"
+            id="speak-website"
+            name="website"
+            tabIndex={-1}
+            autoComplete="off"
+          />
+        </div>
         <div>
           <label htmlFor="speak-name" className="mb-1 block text-sm font-medium text-gray-700">
             Name <span className="font-normal text-gray-400">(optional)</span>

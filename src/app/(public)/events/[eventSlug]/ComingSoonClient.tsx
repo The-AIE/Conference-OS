@@ -31,7 +31,7 @@ export function ComingSoonEmailCapture({
       const res = await fetch(`/api/events/${eventSlug}/notify`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, kind: "save_the_date" }),
+        body: JSON.stringify({ email, website: "", kind: "save_the_date" }),
       });
       const data = await res.json();
 
@@ -67,6 +67,27 @@ export function ComingSoonEmailCapture({
     <Card className="max-w-md mx-auto">
       <CardContent className="p-6">
         <form onSubmit={handleSubmit} className="flex flex-col gap-3">
+          {/* Honeypot — hidden from humans, filled by bots */}
+          <div
+            style={{
+              position: "absolute",
+              left: "-9999px",
+              top: "-9999px",
+              opacity: 0,
+              height: 0,
+              overflow: "hidden",
+            }}
+            aria-hidden="true"
+          >
+            <label htmlFor={`coming-soon-website-${eventSlug}`}>Website</label>
+            <input
+              type="text"
+              id={`coming-soon-website-${eventSlug}`}
+              name="website"
+              tabIndex={-1}
+              autoComplete="off"
+            />
+          </div>
           <Input
             type="email"
             placeholder="Enter your email address"

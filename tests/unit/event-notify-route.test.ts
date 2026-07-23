@@ -27,15 +27,25 @@ vi.mock('@/lib/demo-mode-guard', () => ({
 
 import { POST } from '../../src/app/api/events/[eventSlug]/notify/route';
 
-function makeRequest(body: unknown) {
+/** Unique IP per test so the in-memory rate limiter does not leak across cases. */
+let testIpCounter = 0;
+
+function makeRequest(
+  body: unknown,
+  options?: { ip?: string }
+) {
+  const ip = options?.ip ?? `203.0.113.${(testIpCounter++ % 200) + 1}`;
   return new NextRequest('https://events.example/api/events/ata-2027/notify', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      'x-forwarded-for': ip,
+    },
     body: JSON.stringify(body),
   });
 }
 
-describe('POST /api/events/[eventSlug]/notify (#26)', () => {
+describe('POST /api/events/[eventSlug]/notify (#26, #500)', () => {
   beforeEach(() => {
     mocks.findUnique.mockReset();
     mocks.update.mockReset();
@@ -125,5 +135,74 @@ describe('POST /api/events/[eventSlug]/notify (#26)', () => {
     expect(res.status).toBe(200);
     expect(json.alreadyRegistered).toBe(true);
     expect(mocks.update).not.toHaveBeenCalled();
+  });
+
+  it('honeypot: filled website pretends success and skips persistence', async () => {
+    const res = await POST(
+      makeRequest({
+        email: 'bot@example.com',
+        website: 'https://spam.example',
+        kind: 'save_the_date',
+      }),
+      { params: Promise.resolve({ eventSlug: 'ata-2027' }) }
+    );
+    const json = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(json.success).toBe(true);
+    expect(mocks.findUnique).not.toHaveBeenCalled();
+    expect(mocks.update).not.toHaveBeenCalled();
+  });
+
+  it('rate-limits repeated requests from the same IP (20/min)', async () => {
+    mocks.findUnique.mockResolvedValue({
+      id: 'evt_1',
+      earlyAccessEmails: [],
+      status: 'COMING_SOON',
+      cfpOpen: false,
+    });
+    mocks.update.mockResolvedValue({});
+
+    const sharedIp = '198.51.100.50';
+    const params = { params: Promise.resolve({ eventSlug: 'ata-2027' }) };
+
+    // First 20 requests should not be rate-limited (each still needs a body parse).
+    for (let i = 0; i < 20; i++) {
+      const res = await POST(
+        makeRequest({ email: `user${i}@example.com` }, { ip: sharedIp }),
+        params
+      );
+      expect(res.status).not.toBe(429);
+    }
+
+    const limited = await POST(
+      makeRequest({ email: 'over-limit@example.com' }, { ip: sharedIp }),
+      params
+    );
+    const json = await limited.json();
+
+    expect(limited.status).toBe(429);
+    expect(json.error).toMatch(/too many requests/i);
+    // 20 successful path updates max for this IP window; 21st never reaches DB.
+    expect(mocks.update.mock.calls.length).toBeLessThanOrEqual(20);
+  });
+
+  it('does not rate-limit a different IP after another IP hits the limit', async () => {
+    mocks.findUnique.mockResolvedValue({
+      id: 'evt_1',
+      earlyAccessEmails: [],
+      status: 'COMING_SOON',
+      cfpOpen: false,
+    });
+    mocks.update.mockResolvedValue({});
+
+    const otherIp = '198.51.100.99';
+    const res = await POST(
+      makeRequest({ email: 'other@example.com' }, { ip: otherIp }),
+      { params: Promise.resolve({ eventSlug: 'ata-2027' }) }
+    );
+
+    expect(res.status).toBe(200);
+    expect(mocks.update).toHaveBeenCalled();
   });
 });

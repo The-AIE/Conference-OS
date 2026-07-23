@@ -40,6 +40,7 @@ export function SaveTheDateClient({
         body: JSON.stringify({
           email,
           firstName: firstName || undefined,
+          website: '',
           kind: 'save_the_date',
         }),
       });
@@ -114,6 +115,27 @@ export function SaveTheDateClient({
             {error}
           </div>
         )}
+        {/* Honeypot — hidden from humans, filled by bots */}
+        <div
+          style={{
+            position: 'absolute',
+            left: '-9999px',
+            top: '-9999px',
+            opacity: 0,
+            height: 0,
+            overflow: 'hidden',
+          }}
+          aria-hidden="true"
+        >
+          <label htmlFor="std-website">Website</label>
+          <input
+            type="text"
+            id="std-website"
+            name="website"
+            tabIndex={-1}
+            autoComplete="off"
+          />
+        </div>
         <div>
           <label htmlFor="std-first-name" className="mb-1 block text-sm font-medium text-gray-700">
             First name <span className="font-normal text-gray-400">(optional)</span>

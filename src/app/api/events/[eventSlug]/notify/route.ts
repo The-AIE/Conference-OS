@@ -15,6 +15,25 @@ import {
 } from "@/lib/event-interest";
 import { NextRequest, NextResponse } from "next/server";
 
+// In-memory rate limit: 20 requests/min/IP. Resets on redeploy — fine for
+// this endpoint's threat model (form spam / list pollution), not a durable
+// rate limiter. Matches the pattern in src/app/api/subscribe/route.ts and
+// validate-discount.
+const hits = new Map<string, { count: number; resetAt: number }>();
+const WINDOW_MS = 60_000;
+const LIMIT = 20;
+
+function isRateLimited(ip: string): boolean {
+  const now = Date.now();
+  const entry = hits.get(ip);
+  if (!entry || now > entry.resetAt) {
+    hits.set(ip, { count: 1, resetAt: now + WINDOW_MS });
+    return false;
+  }
+  entry.count += 1;
+  return entry.count > LIMIT;
+}
+
 function canAcceptInterest(
   kind: InterestKind,
   event: { status: string; cfpOpen: boolean }
@@ -54,10 +73,26 @@ export async function POST(
   { params }: { params: Promise<{ eventSlug: string }> }
 ) {
   try {
+    const ip =
+      request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+      "unknown";
+    if (isRateLimited(ip)) {
+      return NextResponse.json(
+        { error: "Too many requests. Try again in a minute." },
+        { status: 429 }
+      );
+    }
+
     const { eventSlug } = await params;
     const body = await request.json();
-    const { email } = body;
+    const { email, website } = body;
     const kind = parseInterestKind(body.kind);
+
+    // Honeypot — a hidden field bots fill in but humans never see.
+    if (typeof website === "string" && website.length > 0) {
+      // Pretend success so bots don't learn the honeypot rejected them.
+      return NextResponse.json({ success: true });
+    }
 
     if (!email || typeof email !== "string") {
       return NextResponse.json(
