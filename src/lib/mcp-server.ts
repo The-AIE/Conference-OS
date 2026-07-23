@@ -10,7 +10,9 @@ import {
   authorizeToolCall,
   describeMcpAcl,
   eventInScope,
+  isContentOnlyPrincipal,
   isDeniedMcpTool,
+  mcpAuditActor,
   MCP_READ_ONLY_ACL,
   roleCanReach,
   type McpAccessMode,
@@ -142,14 +144,18 @@ async function audit(
   entityId: string,
   diff: Record<string, unknown>
 ) {
+  const actor = mcpAuditActor(ctx);
   await prisma.auditLog.create({
     data: {
-      actorType: "API_KEY",
-      actorId: ctx.keyId,
+      actorType: actor.actorType,
+      actorId: actor.actorId,
       action,
       entityType,
       entityId,
-      diff: diff as Prisma.InputJsonValue,
+      diff: {
+        ...diff,
+        principalType: ctx.principalType ?? "API_KEY",
+      } as Prisma.InputJsonValue,
     },
   });
 }
@@ -972,14 +978,21 @@ async function createApiKeyTool(params: Record<string, unknown>, ctx: McpAuthCon
       ? (params.scopes as string[])
       : undefined;
 
+  // Content-only human principals never mint keys (belt-and-suspenders; ACL
+  // already blocks system tier for event_admin / Clerk mcpAdmin).
+  if (isContentOnlyPrincipal(ctx)) {
+    throw new Error("create_api_key is not available on the Clerk MCP path.");
+  }
+
+  const actor = mcpAuditActor(ctx);
   const result = await mintApiKey({
     name: str(params.name) ?? "",
     mcpRole: str(params.mcpRole) ?? "",
     eventId: str(params.eventId) ?? null,
     scopes,
     expiresInDays: typeof params.expiresInDays === "number" ? params.expiresInDays : null,
-    createdBy: ctx.keyId,
-    actorType: "API_KEY",
+    createdBy: actor.actorId,
+    actorType: actor.actorType,
   });
   if (!result.ok) throw new Error(result.error);
 
@@ -1535,13 +1548,16 @@ export function getMcpCapabilityManifest() {
   const grouped = groupMcpCapabilitiesByAccess(tools);
   return {
     name: "Conference OS MCP Server",
-    version: "2.0.0",
+    version: "2.1.0",
     endpoint: "/api/mcp",
     auth: {
       type: "bearer",
       requiredScope: "mcp" as const,
+      modes: ["api_key", "clerk_oauth"] as const,
       notes:
-        "Authenticate with Authorization: Bearer <api-key>. Keys may be event-scoped; when set, eventId is forced to the key's event. Role (ApiKey.mcpRole) filters tools/list and tools/call.",
+        "Dual auth: (1) Authorization: Bearer cos_<api-key> with mcp scope; ApiKey.mcpRole filters tools; event-scoped keys force eventId. " +
+        "(2) Clerk session cookie or Bearer Clerk JWT for humans with publicMetadata.mcpAdmin=true — content-only event_admin tools, attributed as HUMAN in AuditLog. " +
+        "Denylist blocks shell/file/deploy/secret/schema/billing/role tools.",
     },
     accessModes: {
       read: grouped.read.length,
@@ -1627,6 +1643,19 @@ export async function handleMcpRequest(
         jsonrpc: "2.0",
         id,
         error: { code: -32601, message: `Unknown tool: ${toolName}` },
+      };
+    }
+
+    // Content-only Clerk principals never reach system-tier tools (#59).
+    if (isContentOnlyPrincipal(ctx) && tool.tier === "system") {
+      return {
+        jsonrpc: "2.0",
+        id,
+        error: {
+          code: -32003,
+          message:
+            "This tool is not available on the Clerk/OAuth MCP path (content administration only).",
+        },
       };
     }
 

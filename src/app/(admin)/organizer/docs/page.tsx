@@ -190,7 +190,7 @@ export default async function OrganizerDocsPage() {
 
       <CapabilityGroup
         title="Read tools"
-        description="Safe queries over event data. All production MCP tools are read-only today."
+        description="Safe queries over event data. Write tools require a role-bearing API key or Clerk publicMetadata.mcpAdmin."
         tools={read}
         emptyMessage="No read tools are registered."
       />

@@ -11,6 +11,7 @@ import {
   Award,
   Building2,
   Calendar,
+  KeyRound,
   MapPin,
   Palette,
   Plug,
@@ -134,6 +135,19 @@ export default async function SiteAdminPage() {
               <h3 className="font-semibold text-white">Achievement badges</h3>
               <p className="mt-1 text-sm text-gray-400">
                 Threshold and role badges auto-awarded from karma and roles.
+              </p>
+            </div>
+          </Link>
+          <Link
+            href="/organizer/admin/mcp-access"
+            className="flex gap-4 rounded-lg border border-gray-700 bg-gray-800 p-5 transition-colors hover:border-blue-600/50 hover:bg-gray-800/80"
+          >
+            <KeyRound className="h-6 w-6 shrink-0 text-blue-400" aria-hidden={true} />
+            <div>
+              <h3 className="font-semibold text-white">MCP admin access</h3>
+              <p className="mt-1 text-sm text-gray-400">
+                Per-person mcpAdmin toggle for OAuth content-admin MCP (Clerk
+                publicMetadata). Off by default.
               </p>
             </div>
           </Link>

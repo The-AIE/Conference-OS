@@ -25,7 +25,7 @@ describe("organizer docs page (MCP capability reference)", () => {
     mocks.requireAuthorized.mockResolvedValue("admin-1");
   });
 
-  it("requires admin before rendering", async () => {
+  it("requires organizer:docs before rendering", async () => {
     await OrganizerDocsPage();
     expect(mocks.requireAuthorized).toHaveBeenCalledTimes(1);
     expect(mocks.requireAuthorized).toHaveBeenCalledWith("organizer:docs");

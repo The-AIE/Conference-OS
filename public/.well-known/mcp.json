@@ -1,12 +1,16 @@
 {
   "name": "Conference OS",
   "description": "Conference management platform MCP server",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "protocol": "json-rpc",
   "endpoint": "/api/mcp",
   "authentication": {
     "type": "bearer",
-    "description": "API key with mcp scope. Role (speaker_admin|event_admin|cos_admin) filters tools/list. Null role = read-only."
+    "description": "Dual auth: (1) API key cos_\u2026 with mcp scope and ApiKey.mcpRole; (2) Clerk session/OAuth JWT with publicMetadata.mcpAdmin=true (content-only event_admin). Sensitive tools are denylisted.",
+    "modes": [
+      "api_key",
+      "clerk_oauth"
+    ]
   },
   "tools": [
     {

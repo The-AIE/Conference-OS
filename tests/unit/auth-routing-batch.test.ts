@@ -114,6 +114,8 @@ describe("protected-route invert (#385 #389)", () => {
       "/api/health",
       "/api/status",
       "/status",
+      // Dual-auth MCP (API key or Clerk) — handler enforces auth (#59)
+      "/api/mcp",
       "/events/ai-space-jam/icon",
       "/events/ai-space-jam/icon-9d2qa4",
       "/events/ai-space-jam/register/group/claim",

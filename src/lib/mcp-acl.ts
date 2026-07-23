@@ -101,12 +101,53 @@ export function minRoleForTier(tier: McpToolTier): McpMinRole {
   return "read_only";
 }
 
+/** Who authenticated this MCP call. */
+export type McpPrincipalType = "API_KEY" | "CLERK";
+
+/**
+ * Role granted to a Clerk-authenticated human with publicMetadata.mcpAdmin.
+ * Content-only: event-tier writes across events (explicit eventId required),
+ * never cos_admin system tools (create_api_key, etc.).
+ */
+export const CLERK_MCP_ADMIN_ROLE: McpRole = "event_admin";
+
 export interface McpAuthContext {
+  /**
+   * Stable principal id for rate limiting and audit.
+   * API keys: ApiKey.id. Clerk humans: clerk user id.
+   */
   keyId: string;
-  /** The key's event scope. null = system-wide (cos_admin). */
+  /** The key's event scope. null = system-wide (cos_admin or Clerk human). */
   eventId: string | null;
   scopes: string[];
   role: McpRole | null;
+  /**
+   * Auth path. Defaults to API_KEY for older call sites / tests.
+   * CLERK = OAuth/session human; never gets system-tier tools even if role
+   * were elevated — see isContentOnlyPrincipal.
+   */
+  principalType?: McpPrincipalType;
+  /** Set when principalType is CLERK. */
+  clerkUserId?: string | null;
+}
+
+/** Human OAuth path is content-only (FEATURE-BACKLOG B17 / #59). */
+export function isContentOnlyPrincipal(ctx: McpAuthContext): boolean {
+  return (ctx.principalType ?? "API_KEY") === "CLERK";
+}
+
+/** Actor fields for AuditLog rows. */
+export function mcpAuditActor(ctx: McpAuthContext): {
+  actorType: "API_KEY" | "HUMAN";
+  actorId: string;
+} {
+  if ((ctx.principalType ?? "API_KEY") === "CLERK") {
+    return {
+      actorType: "HUMAN",
+      actorId: ctx.clerkUserId || ctx.keyId,
+    };
+  }
+  return { actorType: "API_KEY", actorId: ctx.keyId };
 }
 
 export type AuthorizeResult =
@@ -287,16 +328,30 @@ export function describeMcpAcl(acl: McpToolAcl): string {
 
 /**
  * Tools whose names appear here must never be exposed via MCP, even if
- * someone registers a handler. Content-admin surface only (FEATURE-BACKLOG B17).
+ * someone registers a handler. Content-admin surface only (FEATURE-BACKLOG B17 / #59).
+ * Covers shell/file/deploy/secret/schema/billing/role/config — never code or infra.
  */
 export const MCP_TOOL_DENYLIST = [
   "run_shell",
+  "exec_command",
   "write_file",
+  "read_file",
+  "delete_file",
   "deploy",
+  "trigger_deploy",
   "migrate_schema",
+  "run_migration",
+  "prisma_migrate",
   "manage_secrets",
+  "set_env",
+  "get_secrets",
   "manage_api_keys",
+  "revoke_api_keys",
   "change_user_roles",
+  "set_user_role",
+  "manage_billing",
+  "update_billing",
+  "manage_webhooks_signing_secret",
 ] as const;
 
 export type McpDeniedTool = (typeof MCP_TOOL_DENYLIST)[number];

@@ -1,13 +1,56 @@
 # Conference OS — MCP Server & Role-Based Access Control
 
 The MCP endpoint lets AI agents (Claude, Cursor, custom agents) talk to a
-Conference OS deployment over JSON-RPC. Every call is authenticated with a
-Bearer API key, and every key carries a **role** that decides what it can do.
+Conference OS deployment over JSON-RPC. Every call is authenticated, every
+principal carries a **role** that decides what it can do, and every call is
+rate-limited and written to the `AuditLog`.
 
 - Endpoint: `POST /api/mcp`
-- Auth: `Authorization: Bearer <token>` — the key must include the `mcp` scope
 - Protocol: JSON-RPC 2.0 (`initialize`, `tools/list`, `tools/call`)
-- Every call is rate-limited (60/min per key) and written to the `AuditLog`
+- Rate limit: 60 requests / minute per principal
+- Capability reference UI: `/organizer/docs`
+- Machine manifest: `GET /api/docs?manifest=mcp` and `/.well-known/mcp.json`
+
+## Dual authentication (API key + Clerk OAuth)
+
+Two auth paths feed the **same** tool registry, ACL, and denylist:
+
+| Path | How to authenticate | Principal | Role source | Audit `actorType` |
+|---|---|---|---|---|
+| **API key** (machines / automation) | `Authorization: Bearer cos_<token>` — key must include the `mcp` scope | `ApiKey` row | `ApiKey.mcpRole` (null = read-only) | `API_KEY` |
+| **Clerk / OAuth** (humans) | Clerk session cookie **or** `Authorization: Bearer <clerk-jwt>` from Clerk OAuth / `getToken()` | Clerk user | Fixed **`event_admin`** when `publicMetadata.mcpAdmin === true` | `HUMAN` |
+
+Keep both. Keys are for CI and integrations; Clerk is for human accountability
+and no shared secrets. Middleware does **not** Clerk-protect `/api/mcp` so
+machine keys work without a browser session — the route handler enforces auth.
+
+### Per-person `mcpAdmin` toggle
+
+OAuth MCP is **off by default**. An organizer enables it per person by setting
+Clerk `publicMetadata.mcpAdmin` to `true`:
+
+- UI: **Administration → MCP admin access** (`/organizer/admin/mcp-access`)
+- Helpers: `src/lib/mcp-admin-metadata.ts`, `src/lib/mcp-admin-users.ts`
+- Turning the flag **off** instantly revokes OAuth MCP access; normal login is
+  unchanged. No Prisma model — flag lives only on Clerk metadata (issue #59).
+
+Humans with `mcpAdmin` get **content-only** tools (speaker + event tiers). They
+never receive `cos_admin` system tools (`create_event`, `list_all_events`,
+`create_api_key`), even if their site role is `admin`.
+
+```bash
+# Machine client
+curl -s https://<deployment>/api/mcp \
+  -H "Authorization: Bearer cos_xxx" \
+  -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+
+# Human client (Clerk session JWT from getToken() / OAuth access token)
+curl -s https://<deployment>/api/mcp \
+  -H "Authorization: Bearer <clerk_session_or_oauth_jwt>" \
+  -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+```
 
 ## Roles (ACL tiers)
 
@@ -15,33 +58,34 @@ Roles are cumulative — each higher tier can do everything the tier below it ca
 
 | Role | `mcpRole` value | Can do |
 |---|---|---|
-| Read-only | *(none / null)* | Read event, schedule, speakers, venue, sponsors, FAQ, registration status. This is the existing public MCP behavior. |
+| Read-only | *(none / null)* | Read event, schedule, speakers, venue, sponsors, FAQ, registration status. API-key default. |
 | **Speaker Administrator** | `speaker_admin` | All reads, plus **change and update speakers**: `update_speaker`, and manage the CFP pipeline (`list_cfp_submissions`, `set_cfp_status`). |
-| **Event Administrator** | `event_admin` | Everything a Speaker Admin can do, plus **update anything in an event**: `update_event`, `create_session`, `update_session`, `upsert_faq`. |
-| **Conference OS Administrator** | `cos_admin` | Everything, across **every** event, plus system operations: `list_all_events`, `create_event`, `create_api_key`. |
+| **Event Administrator** | `event_admin` | Everything a Speaker Admin can do, plus **update anything in an event**: `update_event`, `create_session`, `update_session`, `upsert_faq`. **Also the role for Clerk `mcpAdmin` humans.** |
+| **Conference OS Administrator** | `cos_admin` | Everything, across **every** event, plus system operations: `list_all_events`, `create_event`, `create_api_key`. **API keys only.** |
 
-`tools/list` only advertises the tools the calling key's role is allowed to
-call, so an agent never sees a tool it can't use.
+`tools/list` only advertises the tools the calling principal's role is allowed
+to call, so an agent never sees a tool it can't use.
 
 ## Event scoping
 
-Scoping is enforced by `ApiKey.eventId`, independent of role:
+Scoping is enforced by `ApiKey.eventId` (API keys) or by requiring an explicit
+`eventId` argument (system-wide keys and all Clerk humans):
 
 - **Event-scoped key** (`eventId` set): may only touch that one event. If a
   tool call names a different `eventId`, or addresses a session/CFP/FAQ that
   belongs to another event, it is rejected. `speaker_admin` and `event_admin`
   keys **must** be scoped to an event.
-- **System-wide key** (`eventId` null): may act across events. Only
-  `cos_admin` keys should be minted this way. For speaker/event-tier tools, a
-  system-wide key must pass an explicit `eventId`.
+- **System-wide key** (`eventId` null) or **Clerk human**: may act across
+  events when the role allows; for speaker/event-tier tools an explicit
+  `eventId` in the tool args is required.
 
 When an event-scoped key omits `eventId`, it is inherited from the key.
 
 ## Tools by tier
 
-**Read (any key):** `get_event_info`, `list_sessions`, `list_speakers`,
-`get_registration_status`, `search_faq`, `get_venue_info`, `list_sponsors`,
-`list_saved_segments`, `evaluate_saved_segment`.
+**Read (any authenticated principal):** `get_event_info`, `list_sessions`,
+`list_speakers`, `get_registration_status`, `search_faq`, `get_venue_info`,
+`list_sponsors`, `list_saved_segments`, `evaluate_saved_segment`.
 
 **Speaker Admin:** `update_speaker` (by `sessionId`), `list_cfp_submissions`,
 `set_cfp_status`.
@@ -49,12 +93,25 @@ When an event-scoped key omits `eventId`, it is inherited from the key.
 **Event Admin:** `update_event`, `create_session`, `update_session`,
 `upsert_faq`.
 
-**Conference OS Admin:** `list_all_events`, `create_event`, `create_api_key`.
+**Conference OS Admin (API keys only):** `list_all_events`, `create_event`,
+`create_api_key`.
+
+## Content-only scope & denylist (non-goal)
+
+MCP tools are Prisma-backed **content** mutations only: schedule, sessions,
+speakers, CFP status, FAQ, event metadata. The denylist in
+`src/lib/mcp-acl.ts` (`MCP_TOOL_DENYLIST`) blocks shell/file/deploy/secret/
+schema/billing/user-role tools even if someone registers a handler. Clerk
+principals are additionally hard-blocked from `system` tier tools in
+`handleMcpRequest`.
+
+Never expose via MCP: source code edits, deploy triggers, env/secret access,
+schema migrations, billing, or user-role changes.
 
 ## Minting keys
 
-The `create_api_key` MCP tool (callable only by a `cos_admin` key) and the
-shared `mintApiKey()` helper in `src/lib/api-keys.ts` mint role-scoped keys.
+The `create_api_key` MCP tool (callable only by a `cos_admin` **API key**) and
+the shared `mintApiKey()` helper in `src/lib/api-keys.ts` mint role-scoped keys.
 
 ```json
 { "name": "ATA 2026 schedule bot", "mcpRole": "event_admin", "eventId": "evt_..." }
@@ -65,7 +122,7 @@ retrieved again. `scopes` defaults to a sensible bundle per role
 (`DEFAULT_SCOPES_FOR_ROLE` in `src/lib/mcp-acl.ts`) but can be overridden;
 `expiresInDays` is optional.
 
-## Example: accept a speaker (Speaker Admin key)
+## Example: accept a speaker (Speaker Admin key or Clerk mcpAdmin)
 
 ```bash
 curl -s https://<deployment>/api/mcp \
@@ -79,28 +136,39 @@ curl -s https://<deployment>/api/mcp \
 
 ## Auditing
 
-Every write records an `AuditLog` row (`actorType: API_KEY`, `actorId`: the key
-id, before/after or patch diff). Reads record a lighter `MCP_TOOL_CALL` row.
-This is the trail for "who changed this speaker / session / event, and when."
+Every write records an `AuditLog` row (`actorType` `API_KEY` or `HUMAN`,
+`actorId` = key id or Clerk user id, before/after or patch diff). Reads record
+a lighter `MCP_TOOL_CALL` row. mcpAdmin toggles write
+`MCP_ADMIN_ENABLED` / `MCP_ADMIN_DISABLED` with `entityType: clerk_user`.
 
-## Content-only scope (non-goal)
-
-MCP tools are Prisma-backed content mutations only. The denylist in
-`src/lib/mcp-acl.ts` (`MCP_TOOL_DENYLIST`) blocks shell/file/deploy/secret/
-schema/user-role tools even if someone registers a handler. OAuth/Clerk
-human-auth for MCP is tracked separately (B17 / issue #59) and builds on this
-API-key RBAC spine.
-
-## Relationship to Clerk authorize()
+## Relationship to Clerk `authorize()`
 
 `src/lib/authz.ts` (`authorize()` / `PERMISSION_MATRIX`) is the **human
-session** RBAC spine for Clerk `UserRole`. MCP uses **API-key** roles
-(`ApiKey.mcpRole`) via this document's ACL. They are complementary: humans in
-the organizer UI go through Clerk; agents and automation go through API keys.
+session** RBAC spine for Clerk `UserRole` on organizer UI pages. MCP uses:
+
+- **API-key** roles (`ApiKey.mcpRole`) via this document's ACL, and
+- **Clerk mcpAdmin** (publicMetadata boolean → fixed `event_admin`) for OAuth.
+
+They are complementary: humans in the organizer UI go through Clerk role
+checks; agents and automation go through API keys; humans driving an MCP
+client go through Clerk + `mcpAdmin`.
+
+## Source of truth
+
+| Concern | Module |
+|---|---|
+| Tool registry | `src/lib/mcp-server.ts` (`MCP_TOOLS` / `REGISTRY`) |
+| Role enforcement + denylist | `src/lib/mcp-acl.ts` |
+| Dual auth resolver | `src/lib/mcp-auth.ts` |
+| mcpAdmin metadata helpers | `src/lib/mcp-admin-metadata.ts` |
+| Toggle list / set | `src/lib/mcp-admin-users.ts` |
+| Route | `src/app/api/mcp/route.ts` |
+| Toggle UI | `src/app/(admin)/organizer/admin/mcp-access/` |
 
 ## Notes
 
-- Adding the `mcpRole` column is additive on `ApiKey` (nullable String).
-- Existing keys have `mcpRole = null` and remain read-only. Nothing breaks.
-- Source of truth for tool registry: `src/lib/mcp-server.ts` (`MCP_TOOLS`).
-- Source of truth for role enforcement: `src/lib/mcp-acl.ts`.
+- Adding the `mcpRole` column is additive on `ApiKey` (nullable String). Existing
+  keys with `mcpRole = null` remain read-only.
+- Issue #59 / B17 deliberately uses Clerk `publicMetadata.mcpAdmin` instead of a
+  new `EventMember` column so Production can ship without schema drift.
+- Volunteer MCP tools wait on the volunteer model (B6); do not invent schema here.

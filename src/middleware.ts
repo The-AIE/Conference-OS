@@ -139,8 +139,9 @@ export const PROTECTED_ROUTE_PATTERNS = [
   "/api/profile/(.*)",
   "/api/meetup",
   "/api/meetup/(.*)",
-  "/api/mcp",
-  "/api/mcp/(.*)",
+  // /api/mcp is intentionally NOT here: the route performs dual auth
+  // (API key cos_… OR Clerk session/JWT with mcpAdmin). Middleware protect
+  // would block machine API keys that have no Clerk session (#59).
   "/api/inngest",
   "/api/inngest/(.*)",
 ];
@@ -171,6 +172,9 @@ export const PUBLIC_ROUTE_PATTERNS = [
   "/api/og/quote-card",
   "/api/invoices/:token/pdf",
   "/api/v1/(.*)",
+  // Dual-auth MCP (API key or Clerk mcpAdmin) — route handler enforces auth (#59)
+  "/api/mcp",
+  "/api/mcp/(.*)",
   "/api/docs",
   "/api/checkout(.*)",
   "/api/subscribe",

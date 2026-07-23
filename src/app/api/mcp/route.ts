@@ -4,11 +4,11 @@
  * via any medium, is strictly prohibited.
  */
 import { NextRequest, NextResponse } from "next/server";
-import { validateApiKey } from "@/lib/api-auth";
+import { resolveMcpAuth } from "@/lib/mcp-auth";
 import { validateJsonRpc, handleMcpRequest } from "@/lib/mcp-server";
 import type { McpAuthContext } from "@/lib/mcp-acl";
 
-// In-memory rate limit tracking (per API key)
+// In-memory rate limit tracking (per principal: API key id or Clerk user id)
 const rateLimitMap = new Map<string, { count: number; resetAt: number }>();
 const RATE_LIMIT = 60; // requests per minute
 const RATE_WINDOW = 60_000; // 1 minute in ms
@@ -32,14 +32,16 @@ function checkRateLimit(keyId: string): { allowed: boolean; remaining: number; r
 }
 
 export async function POST(req: NextRequest) {
-  // Authenticate — every MCP key must carry the "mcp" scope.
-  const authResult = await validateApiKey(req, "mcp");
+  // Dual auth: API key (cos_…) or Clerk session/JWT with mcpAdmin (#59).
+  const authResult = await resolveMcpAuth(req);
   if (authResult instanceof NextResponse) {
     return authResult;
   }
 
-  // Rate limit
-  const rl = checkRateLimit(authResult.keyId);
+  const ctx: McpAuthContext = authResult;
+
+  // Rate limit per principal
+  const rl = checkRateLimit(ctx.keyId);
   const headers = {
     "X-RateLimit-Limit": String(RATE_LIMIT),
     "X-RateLimit-Remaining": String(rl.remaining),
@@ -70,14 +72,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(validated.error, { status: 400, headers });
   }
 
-  // Build the auth context (role + event scope) and dispatch.
-  const ctx: McpAuthContext = {
-    keyId: authResult.keyId,
-    eventId: authResult.eventId,
-    scopes: authResult.scopes,
-    role: authResult.mcpRole,
-  };
-
   const response = await handleMcpRequest(validated, ctx);
   return NextResponse.json(response, { headers });
 }
@@ -86,10 +80,17 @@ export async function POST(req: NextRequest) {
 export async function GET() {
   return NextResponse.json({
     name: "Conference OS MCP Server",
-    version: "2.0.0",
+    version: "2.1.0",
     description:
-      "MCP endpoint for AI agent connectivity. Send JSON-RPC POST requests with a Bearer token. " +
-      "Capabilities are gated by the key's role: speaker_admin, event_admin, or cos_admin.",
+      "MCP endpoint for AI agent connectivity. JSON-RPC POST with dual auth: " +
+      "API key Bearer (cos_…, scopes include mcp) or Clerk session/OAuth JWT " +
+      "with publicMetadata.mcpAdmin=true (content-only event_admin tools). " +
+      "Sensitive non-content tools are denylisted.",
     manifest: "/.well-known/mcp.json",
+    auth: {
+      apiKey: "Authorization: Bearer cos_<token> (ApiKey.mcpRole)",
+      clerk:
+        "Authorization: Bearer <clerk-jwt> or signed-in session; requires publicMetadata.mcpAdmin",
+    },
   });
 }
