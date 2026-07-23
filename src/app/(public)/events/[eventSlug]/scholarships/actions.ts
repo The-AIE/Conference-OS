@@ -6,6 +6,7 @@
  */
 
 import { randomBytes } from 'node:crypto';
+import { headers } from 'next/headers';
 import { prisma } from '@/lib/db';
 import { requireAdmin } from '@/lib/auth';
 import { assertNotDemoEventBySlug } from '@/lib/demo-mode-guard';
@@ -20,6 +21,39 @@ import {
   createRegistrationInInventoryTransaction,
   TicketInventoryError,
 } from '@/app/(public)/events/[eventSlug]/register/inventory';
+
+// In-memory rate limit: 20 requests/min/IP. Resets on redeploy — fine for
+// this endpoint's threat model (email-bombing / form spam), not a durable
+// rate limiter. Matches the pattern in src/app/api/subscribe/route.ts and
+// validate-discount/route.ts. (#499)
+const hits = new Map<string, { count: number; resetAt: number }>();
+const WINDOW_MS = 60_000;
+const LIMIT = 20;
+
+function isRateLimited(ip: string): boolean {
+  const now = Date.now();
+  const entry = hits.get(ip);
+  if (!entry || now > entry.resetAt) {
+    hits.set(ip, { count: 1, resetAt: now + WINDOW_MS });
+    return false;
+  }
+  entry.count += 1;
+  return entry.count > LIMIT;
+}
+
+/** Best-effort client IP for rate-limit keying (x-forwarded-for / x-real-ip). */
+async function clientIp(): Promise<string> {
+  try {
+    const h = await headers();
+    return (
+      h.get('x-forwarded-for')?.split(',')[0]?.trim() ||
+      h.get('x-real-ip')?.trim() ||
+      'unknown'
+    );
+  } catch {
+    return 'unknown';
+  }
+}
 
 /** Optional string fields — empty string accepted and stored as null. */
 const optionalSelfIdSchema = z.string().optional();
@@ -55,6 +89,8 @@ const scholarshipFormSchema = z.object({
   selfIdRaceEthnicity: optionalSelfIdSchema,
   selfIdDisability: optionalSelfIdSchema,
   employmentStatus: optionalSelfIdSchema,
+  // Honeypot — bots fill this; humans never see it. Stripped before DB write.
+  website: z.string().optional(),
 });
 
 type ScholarshipFormData = z.infer<typeof scholarshipFormSchema>;
@@ -63,6 +99,22 @@ export async function submitScholarshipApplication(
   eventSlug: string,
   data: ScholarshipFormData
 ): Promise<{ success: boolean; applicationId?: string; error?: string }> {
+  // Rate limit before any DB/email work — blocks email-bombing via attacker-
+  // controlled recipient (#499).
+  const ip = await clientIp();
+  if (isRateLimited(ip)) {
+    return {
+      success: false,
+      error: 'Too many requests. Try again in a minute.',
+    };
+  }
+
+  // Honeypot — a hidden field bots fill in but humans never see. Pretend
+  // success so bots don't learn the honeypot rejected them. (#499)
+  if (typeof data.website === 'string' && data.website.length > 0) {
+    return { success: true };
+  }
+
   // Demo Mode: reject all mutations against demo-enabled events.
   // Placed before the try/catch so the DemoModeMutationError propagates directly.
   await assertNotDemoEventBySlug(eventSlug);

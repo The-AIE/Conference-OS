@@ -1,0 +1,247 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+/**
+ * #499 — rate limit + honeypot on scholarship application submission.
+ * Covers the public server action (email-bombing vector) and the v1 API POST.
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { NextRequest } from 'next/server';
+
+const mocks = vi.hoisted(() => ({
+  headers: vi.fn(),
+  eventFindUnique: vi.fn(),
+  scholarshipCreate: vi.fn(),
+  sendEmail: vi.fn(),
+  assertNotDemoEventBySlug: vi.fn(),
+  validateApiKey: vi.fn(),
+}));
+
+vi.mock('next/headers', () => ({
+  headers: mocks.headers,
+}));
+
+vi.mock('@/lib/db', () => ({
+  prisma: {
+    event: { findUnique: mocks.eventFindUnique },
+    scholarshipApplication: { create: mocks.scholarshipCreate },
+  },
+}));
+
+vi.mock('@/lib/resend', () => ({ sendEmail: mocks.sendEmail }));
+vi.mock('@/lib/demo-mode-guard', () => ({
+  assertNotDemoEventBySlug: mocks.assertNotDemoEventBySlug,
+}));
+vi.mock('@/lib/auth', () => ({
+  requireAdmin: vi.fn(),
+}));
+vi.mock('@/lib/integrations/slack-notifications', () => ({
+  notifySlackRegistrationConfirmed: vi.fn(),
+}));
+
+vi.mock('@/lib/api-auth', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@/lib/api-auth')>();
+  return {
+    ...original,
+    validateApiKey: mocks.validateApiKey,
+  };
+});
+
+import { submitScholarshipApplication } from '@/app/(public)/events/[eventSlug]/scholarships/actions';
+import { POST as scholarshipsPOST } from '@/app/api/v1/events/[slug]/scholarships/route';
+
+const VALID_FORM = {
+  firstName: 'Jane',
+  lastName: 'Doe',
+  email: 'victim@example.com',
+  phone: '+15551234567',
+  organization: 'Acme Corp',
+  category: 'STUDENT' as const,
+  careerSituation: 'A'.repeat(50),
+  whyAttending: 'B'.repeat(50),
+  linkedinUrl: '',
+};
+
+function mockIp(ip: string) {
+  mocks.headers.mockResolvedValue({
+    get: (name: string) => {
+      if (name === 'x-forwarded-for') return ip;
+      return null;
+    },
+  });
+}
+
+function makeApiRequest(
+  body: unknown,
+  opts?: { ip?: string }
+): NextRequest {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  if (opts?.ip) {
+    headers['x-forwarded-for'] = opts.ip;
+  }
+  return new NextRequest(
+    'http://localhost/api/v1/events/test-event/scholarships',
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+    }
+  );
+}
+
+const paramsFor = (slug: string) => ({
+  params: Promise.resolve({ slug }),
+});
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.assertNotDemoEventBySlug.mockResolvedValue(undefined);
+  mocks.eventFindUnique.mockResolvedValue({
+    id: 'event-1',
+    name: 'Test Conf',
+    scholarshipOpen: true,
+  });
+  mocks.scholarshipCreate.mockResolvedValue({
+    id: 'app-1',
+    firstName: 'Jane',
+    lastName: 'Doe',
+    email: 'victim@example.com',
+    category: 'STUDENT',
+    status: 'PENDING',
+    createdAt: new Date(),
+  });
+  mocks.sendEmail.mockResolvedValue(undefined);
+  mocks.validateApiKey.mockResolvedValue({
+    keyId: 'key-1',
+    eventId: null,
+    scopes: ['scholarships:write'],
+  });
+});
+
+describe('submitScholarshipApplication rate limit + honeypot (#499)', () => {
+  it('allows submissions under the per-IP limit', async () => {
+    mockIp('10.0.0.1');
+    const result = await submitScholarshipApplication('test-event', VALID_FORM);
+    expect(result.success).toBe(true);
+    expect(result.applicationId).toBe('app-1');
+    expect(mocks.scholarshipCreate).toHaveBeenCalledTimes(1);
+    expect(mocks.sendEmail).toHaveBeenCalledTimes(1);
+    expect(mocks.sendEmail).toHaveBeenCalledWith(
+      expect.objectContaining({ to: 'victim@example.com' })
+    );
+  });
+
+  it('rate-limits the 21st submission from the same IP within one minute', async () => {
+    // Unique IP so this test does not collide with other files sharing the
+    // module-level Map (same pattern as subscribe / validate-discount).
+    mockIp('203.0.113.50');
+
+    for (let i = 0; i < 20; i++) {
+      mocks.scholarshipCreate.mockResolvedValueOnce({ id: `app-${i}` });
+      const result = await submitScholarshipApplication('test-event', {
+        ...VALID_FORM,
+        email: `user${i}@example.com`,
+      });
+      expect(result.success).toBe(true);
+    }
+
+    const blocked = await submitScholarshipApplication('test-event', {
+      ...VALID_FORM,
+      email: 'blocked@example.com',
+    });
+    expect(blocked.success).toBe(false);
+    expect(blocked.error).toMatch(/too many requests/i);
+    // 20 creates, not 21 — the 21st never reached the DB/email path
+    expect(mocks.scholarshipCreate).toHaveBeenCalledTimes(20);
+    expect(mocks.sendEmail).toHaveBeenCalledTimes(20);
+  });
+
+  it('does not rate-limit a different IP after another IP is exhausted', async () => {
+    mockIp('203.0.113.51');
+    for (let i = 0; i < 20; i++) {
+      mocks.scholarshipCreate.mockResolvedValueOnce({ id: `a-${i}` });
+      await submitScholarshipApplication('test-event', VALID_FORM);
+    }
+    const blocked = await submitScholarshipApplication('test-event', VALID_FORM);
+    expect(blocked.success).toBe(false);
+
+    mockIp('203.0.113.52');
+    mocks.scholarshipCreate.mockResolvedValueOnce({ id: 'other-ip' });
+    const other = await submitScholarshipApplication('test-event', VALID_FORM);
+    expect(other.success).toBe(true);
+    expect(other.applicationId).toBe('other-ip');
+  });
+
+  it('honeypot: filled website pretends success without creating or emailing', async () => {
+    mockIp('203.0.113.60');
+    const result = await submitScholarshipApplication('test-event', {
+      ...VALID_FORM,
+      website: 'https://spam-bot.example',
+    });
+    expect(result.success).toBe(true);
+    expect(result.applicationId).toBeUndefined();
+    expect(mocks.scholarshipCreate).not.toHaveBeenCalled();
+    expect(mocks.sendEmail).not.toHaveBeenCalled();
+    expect(mocks.assertNotDemoEventBySlug).not.toHaveBeenCalled();
+  });
+});
+
+describe('POST /api/v1/events/[slug]/scholarships rate limit + honeypot (#499)', () => {
+  const apiBody = {
+    firstName: 'Ada',
+    lastName: 'Lovelace',
+    email: 'ada@example.com',
+    category: 'STUDENT',
+    careerSituation: 'A'.repeat(50),
+    whyAttending: 'B'.repeat(50),
+  };
+
+  it('rate-limits the 21st POST from the same IP', async () => {
+    const ip = '198.51.100.50';
+    for (let i = 0; i < 20; i++) {
+      mocks.scholarshipCreate.mockResolvedValueOnce({
+        id: `api-${i}`,
+        firstName: 'Ada',
+        lastName: 'Lovelace',
+        email: 'ada@example.com',
+        category: 'STUDENT',
+        status: 'PENDING',
+        createdAt: new Date(),
+      });
+      const res = await scholarshipsPOST(
+        makeApiRequest(apiBody, { ip }),
+        paramsFor('test-event')
+      );
+      // apiResponse always returns 200; created is signaled via meta
+      expect(res.status).toBe(200);
+    }
+
+    const blocked = await scholarshipsPOST(
+      makeApiRequest(apiBody, { ip }),
+      paramsFor('test-event')
+    );
+    expect(blocked.status).toBe(429);
+    const json = await blocked.json();
+    expect(json.error).toMatch(/too many requests/i);
+    expect(mocks.scholarshipCreate).toHaveBeenCalledTimes(20);
+    // Rate limit fires before API-key validation
+    expect(mocks.validateApiKey).toHaveBeenCalledTimes(20);
+  });
+
+  it('honeypot: filled website pretends success without creating', async () => {
+    const res = await scholarshipsPOST(
+      makeApiRequest(
+        { ...apiBody, website: 'https://bot.example' },
+        { ip: '198.51.100.60' }
+      ),
+      paramsFor('test-event')
+    );
+    expect(res.status).toBe(200);
+    expect(mocks.scholarshipCreate).not.toHaveBeenCalled();
+  });
+});

@@ -45,6 +45,8 @@ const scholarshipFormSchema = z.object({
   selfIdRaceEthnicity: z.string().optional(),
   selfIdDisability: z.string().optional(),
   employmentStatus: z.string().optional(),
+  // Honeypot — bots fill this; humans never see it (#499)
+  website: z.string().optional(),
 });
 
 type ScholarshipFormData = z.infer<typeof scholarshipFormSchema>;
@@ -121,6 +123,22 @@ export default function ScholarshipApplyForm({
           )}
 
           <form onSubmit={handleSubmit(onSubmit)} className="space-y-6">
+            {/* Honeypot — hidden from humans, bots fill it in (#499) */}
+            <div
+              className="absolute -left-[9999px] h-0 w-0 overflow-hidden opacity-0"
+              aria-hidden="true"
+            >
+              <label htmlFor="website">Website</label>
+              <input
+                {...register('website')}
+                type="text"
+                id="website"
+                name="website"
+                tabIndex={-1}
+                autoComplete="off"
+              />
+            </div>
+
             {/* Name Row */}
             <div className="grid md:grid-cols-2 gap-4">
               <div>
