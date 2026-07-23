@@ -266,19 +266,22 @@ export default function MessagingClient({
       (val === 'EMAIL' && !emailEnabled) ||
       (val === 'SMS' && !smsEnabled) ||
       (val === 'BOTH' && (!emailEnabled || !smsEnabled));
+    const selected = channel === val;
     return (
       <button
         key={val}
         type="button"
+        role="radio"
+        aria-checked={selected}
         onClick={() => setChannel(val)}
         disabled={disabled}
         className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium border transition ${
-          channel === val
+          selected
             ? 'bg-blue-600 border-blue-500 text-white'
             : 'bg-gray-800 border-gray-700 text-gray-300 hover:border-gray-600'
         } ${disabled ? 'opacity-40 cursor-not-allowed' : ''}`}
       >
-        <Icon className="h-4 w-4" /> {label}
+        <Icon className="h-4 w-4" aria-hidden="true" /> {label}
       </button>
     );
   };
@@ -293,7 +296,7 @@ export default function MessagingClient({
 
         {(!emailEnabled || !smsEnabled) && (
           <div className="flex items-start gap-3 bg-yellow-900/30 border border-yellow-700 rounded-lg p-4 text-yellow-200 text-sm">
-            <AlertTriangle className="h-5 w-5 flex-shrink-0 mt-0.5" />
+            <AlertTriangle className="h-5 w-5 flex-shrink-0 mt-0.5" aria-hidden="true" />
             <div className="space-y-1">
               {!emailEnabled && (
                 <p>
@@ -316,8 +319,14 @@ export default function MessagingClient({
           {/* Audience */}
           <div className="space-y-6">
             <div className="bg-gray-800 rounded-lg p-6 space-y-4">
-              <h2 className="text-lg font-semibold">Channel</h2>
-              <div className="flex flex-wrap gap-2">
+              <h2 id="broadcast-channel-heading" className="text-lg font-semibold">
+                Channel
+              </h2>
+              <div
+                role="radiogroup"
+                aria-labelledby="broadcast-channel-heading"
+                className="flex flex-wrap gap-2"
+              >
                 {chBtn('EMAIL', 'Email', Mail)}
                 {chBtn('SMS', 'Text', MessageSquare)}
                 {chBtn('BOTH', 'Email + Text', Send)}
@@ -333,10 +342,18 @@ export default function MessagingClient({
 
             <div className="bg-gray-800 rounded-lg p-6 space-y-4">
               <div className="flex items-center justify-between">
-                <h2 className="text-lg font-semibold">Audience</h2>
-                <div className="flex rounded-lg overflow-hidden border border-gray-700 text-sm">
+                <h2 id="broadcast-audience-heading" className="text-lg font-semibold">
+                  Audience
+                </h2>
+                <div
+                  role="radiogroup"
+                  aria-label="Audience mode"
+                  className="flex rounded-lg overflow-hidden border border-gray-700 text-sm"
+                >
                   <button
                     type="button"
+                    role="radio"
+                    aria-checked={mode === 'segment'}
                     onClick={() => setMode('segment')}
                     className={`px-3 py-1.5 ${mode === 'segment' ? 'bg-blue-600 text-white' : 'bg-gray-800 text-gray-300'}`}
                   >
@@ -344,6 +361,8 @@ export default function MessagingClient({
                   </button>
                   <button
                     type="button"
+                    role="radio"
+                    aria-checked={mode === 'individual'}
                     onClick={() => setMode('individual')}
                     className={`px-3 py-1.5 ${mode === 'individual' ? 'bg-blue-600 text-white' : 'bg-gray-800 text-gray-300'}`}
                   >
@@ -355,10 +374,14 @@ export default function MessagingClient({
               {mode === 'segment' ? (
                 <div className="space-y-5">
                   <div>
-                    <p className="text-sm text-gray-400 mb-2">
+                    <p id="broadcast-classes-label" className="text-sm text-gray-400 mb-2">
                       Classes (ticket types) — none selected = everyone
                     </p>
-                    <div className="space-y-2">
+                    <div
+                      role="group"
+                      aria-labelledby="broadcast-classes-label"
+                      className="space-y-2"
+                    >
                       {ticketTypes.map((t) => (
                         <label
                           key={t.id}
@@ -390,57 +413,79 @@ export default function MessagingClient({
                   </div>
 
                   <div>
-                    <p className="text-sm text-gray-400 mb-2">
+                    <p id="broadcast-status-label" className="text-sm text-gray-400 mb-2">
                       Status — none selected = all active
                     </p>
-                    <div className="flex flex-wrap gap-2">
-                      {STATUS_OPTIONS.map((s) => (
-                        <button
-                          key={s.value}
-                          type="button"
-                          onClick={() => toggle(statuses, setStatuses, s.value)}
-                          className={`px-3 py-1 rounded text-xs font-medium border ${
-                            statuses.includes(s.value)
-                              ? 'bg-blue-600 border-blue-500'
-                              : 'bg-gray-900 border-gray-700 text-gray-300'
-                          }`}
-                        >
-                          {s.label}
-                        </button>
-                      ))}
+                    <div
+                      role="group"
+                      aria-labelledby="broadcast-status-label"
+                      className="flex flex-wrap gap-2"
+                    >
+                      {STATUS_OPTIONS.map((s) => {
+                        const pressed = statuses.includes(s.value);
+                        return (
+                          <button
+                            key={s.value}
+                            type="button"
+                            aria-pressed={pressed}
+                            onClick={() => toggle(statuses, setStatuses, s.value)}
+                            className={`px-3 py-1 rounded text-xs font-medium border ${
+                              pressed
+                                ? 'bg-blue-600 border-blue-500'
+                                : 'bg-gray-900 border-gray-700 text-gray-300'
+                            }`}
+                          >
+                            {s.label}
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
 
                   <div>
-                    <p className="text-sm text-gray-400 mb-2">Check-in</p>
-                    <div className="flex flex-wrap gap-2">
+                    <p id="broadcast-checkin-label" className="text-sm text-gray-400 mb-2">
+                      Check-in
+                    </p>
+                    <div
+                      role="radiogroup"
+                      aria-labelledby="broadcast-checkin-label"
+                      className="flex flex-wrap gap-2"
+                    >
                       {(
                         [
                           ['all', 'Everyone'],
                           ['checked_in', 'Checked in'],
                           ['not_checked_in', 'Not checked in'],
                         ] as [CheckedInFilter, string][]
-                      ).map(([val, label]) => (
-                        <button
-                          key={val}
-                          type="button"
-                          onClick={() => setCheckedIn(val)}
-                          className={`px-3 py-1 rounded text-xs font-medium border ${
-                            checkedIn === val
-                              ? 'bg-blue-600 border-blue-500'
-                              : 'bg-gray-900 border-gray-700 text-gray-300'
-                          }`}
-                        >
-                          {label}
-                        </button>
-                      ))}
+                      ).map(([val, label]) => {
+                        const selected = checkedIn === val;
+                        return (
+                          <button
+                            key={val}
+                            type="button"
+                            role="radio"
+                            aria-checked={selected}
+                            onClick={() => setCheckedIn(val)}
+                            className={`px-3 py-1 rounded text-xs font-medium border ${
+                              selected
+                                ? 'bg-blue-600 border-blue-500'
+                                : 'bg-gray-900 border-gray-700 text-gray-300'
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
                 </div>
               ) : (
                 <div className="space-y-3">
                   <div className="relative">
-                    <Search className="absolute left-3 top-2.5 h-4 w-4 text-gray-500" />
+                    <Search
+                      className="absolute left-3 top-2.5 h-4 w-4 text-gray-500"
+                      aria-hidden="true"
+                    />
                     <input
                       aria-label="Search attendees by name or email"
                       value={search}
@@ -449,7 +494,11 @@ export default function MessagingClient({
                       className="w-full bg-gray-900 border border-gray-700 rounded-lg pl-9 pr-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
                     />
                   </div>
-                  <div className="max-h-72 overflow-y-auto divide-y divide-gray-700 border border-gray-700 rounded-lg">
+                  <div
+                    role="group"
+                    aria-label="Individual recipients"
+                    className="max-h-72 overflow-y-auto divide-y divide-gray-700 border border-gray-700 rounded-lg"
+                  >
                     {filteredList.map((a) => (
                       <label
                         key={a.id}
@@ -466,10 +515,16 @@ export default function MessagingClient({
                           <span className="block text-xs text-gray-500">{a.email}</span>
                         </span>
                         {a.smsEligible && (
-                          <MessageSquare className="h-3.5 w-3.5 text-green-400" />
+                          <MessageSquare
+                            className="h-3.5 w-3.5 text-green-400"
+                            aria-hidden="true"
+                          />
                         )}
                         {a.checkedIn && (
-                          <CheckCircle2 className="h-3.5 w-3.5 text-blue-400" />
+                          <CheckCircle2
+                            className="h-3.5 w-3.5 text-blue-400"
+                            aria-hidden="true"
+                          />
                         )}
                       </label>
                     ))}
@@ -482,15 +537,20 @@ export default function MessagingClient({
                 </div>
               )}
 
-              <div className="flex items-center gap-4 pt-2 border-t border-gray-700 text-sm">
+              <div
+                className="flex items-center gap-4 pt-2 border-t border-gray-700 text-sm"
+                aria-live="polite"
+                aria-atomic="true"
+                data-testid="broadcast-audience-live"
+              >
                 <div className="flex items-center gap-2">
-                  <Users className="h-4 w-4 text-blue-400" />
+                  <Users className="h-4 w-4 text-blue-400" aria-hidden="true" />
                   <span className="font-semibold">{matched.length}</span>
                   <span className="text-gray-400">recipients</span>
                 </div>
                 {wantsSms && (
                   <div className="flex items-center gap-2">
-                    <MessageSquare className="h-4 w-4 text-green-400" />
+                    <MessageSquare className="h-4 w-4 text-green-400" aria-hidden="true" />
                     <span className="font-semibold">{smsEligible}</span>
                     <span className="text-gray-400">SMS-eligible (opted in)</span>
                   </div>
