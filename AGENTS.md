@@ -24,6 +24,12 @@ authoritative ownership and contribution terms.
    `CONTRIBUTING.md`.** Create commits with `git commit -s` so every commit has
    a `Signed-off-by` trailer attesting that the contributor is authorized to
    submit the work. The DCO workflow checks every pull-request commit.
+   After `npm install` / `npm ci`, `postinstall` runs `scripts/setup-hooks.sh`,
+   which sets `core.hooksPath` to `.githooks`. The `prepare-commit-msg` hook
+   then appends a missing `Signed-off-by` from your git committer identity
+   automatically — a safety net so unsigned commits never leave the machine.
+   Prefer `git commit -s` still; run `bash scripts/setup-hooks.sh` once if you
+   skip install.
 4. **Do not imply unfinished legal controls are live.** First-run EULA
    acceptance is tracked in issue #107, and copyright/trademark/entity work is
    tracked in issue #108.

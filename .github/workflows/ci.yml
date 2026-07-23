@@ -38,7 +38,8 @@ jobs:
   build-e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    needs: quality
+    # Independent of quality: both jobs always run so one red check cannot hide
+    # the other (issue #586 — quality failures previously skipped e2e).
     env:
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/cos_ci
       NEXT_PUBLIC_APP_URL: http://localhost:3000
