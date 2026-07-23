@@ -3,7 +3,7 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
-import { NextRequest } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { buildSystemPrompt, chatWithAgent } from "@/lib/agent";
 import {
@@ -16,48 +16,81 @@ import {
   MAX_MESSAGES_PER_SESSION,
 } from "@/lib/agent-guardrails";
 import { isSchedulePublished } from "@/lib/schedule-visibility";
+import {
+  SUPPORT_CHAT_OWNERSHIP_COOKIE,
+  bindSupportChatSession,
+  clientOwnsSupportChatSession,
+  supportChatOwnershipCookieOptions,
+} from "@/lib/support-chat-session";
 
-async function apiResponse(data: unknown, meta?: Record<string, unknown>) {
-  return new Response(
-    JSON.stringify({
+type JsonBody = {
+  success: boolean;
+  data: unknown;
+  meta: Record<string, unknown> | null;
+  error: string | null;
+};
+
+function jsonResponse(
+  body: JsonBody,
+  status: number,
+  ownershipToken?: string | null
+): NextResponse {
+  const res = NextResponse.json(body, { status });
+  if (ownershipToken) {
+    res.cookies.set(
+      SUPPORT_CHAT_OWNERSHIP_COOKIE,
+      ownershipToken,
+      supportChatOwnershipCookieOptions()
+    );
+  }
+  return res;
+}
+
+function apiResponse(
+  data: unknown,
+  meta?: Record<string, unknown>,
+  ownershipToken?: string | null
+) {
+  return jsonResponse(
+    {
       success: true,
       data,
-      meta,
+      meta: meta ?? null,
       error: null,
-    }),
-    {
-      status: 200,
-      headers: { "Content-Type": "application/json" },
-    }
+    },
+    200,
+    ownershipToken
   );
 }
 
-async function apiError(message: string, status: number = 400) {
-  return new Response(
-    JSON.stringify({
+function apiError(
+  message: string,
+  status: number = 400,
+  ownershipToken?: string | null
+) {
+  return jsonResponse(
+    {
       success: false,
       data: null,
       error: message,
       meta: null,
-    }),
-    {
-      status,
-      headers: { "Content-Type": "application/json" },
-    }
+    },
+    status,
+    ownershipToken
   );
 }
 
 export async function POST(request: NextRequest) {
   if (!process.env.ANTHROPIC_API_KEY) {
-    return new Response(
-      JSON.stringify({
+    return jsonResponse(
+      {
         success: false,
         data: null,
         error:
-          'The support assistant is not available right now. Please email the event organizers.',
-        meta: { reason: 'agent_unconfigured' },
-      }),
-      { status: 503, headers: { 'Content-Type': 'application/json' } }
+          "The support assistant is not available right now. Please email the event organizers.",
+        meta: { reason: "agent_unconfigured" },
+      },
+      503
     );
   }
 
@@ -66,10 +99,7 @@ export async function POST(request: NextRequest) {
     const { message, sessionId, eventSlug } = body;
 
     if (!message || !eventSlug) {
-      return await apiError(
-        "Missing required fields: message, eventSlug",
-        400
-      );
+      return apiError("Missing required fields: message, eventSlug", 400);
     }
 
     const event = await prisma.event.findUnique({
@@ -146,21 +176,21 @@ export async function POST(request: NextRequest) {
     });
 
     if (!event) {
-      return await apiError("Event not found", 404);
+      return apiError("Event not found", 404);
     }
 
     // Guardrail: agent must be enabled for this event.
     if (!event.agentEnabled) {
-      return new Response(
-        JSON.stringify({
+      return jsonResponse(
+        {
           success: false,
           data: null,
           error: event.supportEmail
             ? `The support assistant is turned off for this event. Please email ${event.supportEmail}.`
             : "The support assistant is turned off for this event. Please contact the organizers.",
           meta: { reason: "agent_disabled" },
-        }),
-        { status: 503, headers: { "Content-Type": "application/json" } }
+        },
+        503
       );
     }
 
@@ -169,37 +199,58 @@ export async function POST(request: NextRequest) {
     // Guardrail: per-IP rate limit (soft, in-memory).
     const rl = rateLimit(clientKey(request, event.id), Date.now());
     if (!rl.ok) {
-      return new Response(
-        JSON.stringify({
+      return jsonResponse(
+        {
           success: false,
           data: null,
-          error: "You're sending messages a little too fast. Give me a moment and try again.",
+          error:
+            "You're sending messages a little too fast. Give me a moment and try again.",
           meta: { reason: "rate_limited" },
-        }),
-        { status: 429, headers: { "Content-Type": "application/json" } }
+        },
+        429
       );
     }
 
+    const existingOwnership = request.cookies.get(
+      SUPPORT_CHAT_OWNERSHIP_COOKIE
+    )?.value;
+
     // Resolve or create the chat session first (so we can log flagged attempts).
+    // Ownership: resume requires a valid signed ownership cookie for sessionId
+    // in addition to the eventId match (#508).
     let supportChat: { id: string } | null = null;
     let isNewChat = false;
+    let ownershipToken: string | null = null;
 
     if (sessionId) {
+      if (typeof sessionId !== "string" || !sessionId) {
+        return apiError("Invalid session ID", 400);
+      }
+
       const found = await prisma.supportChat.findUnique({
         where: { id: sessionId },
         select: { id: true, eventId: true },
       });
 
       if (!found || found.eventId !== event.id) {
-        return await apiError("Invalid session ID", 400);
+        return apiError("Invalid session ID", 400);
       }
+
+      if (!clientOwnsSupportChatSession(existingOwnership, found.id)) {
+        // Same public error as a bad id — do not confirm the session exists.
+        return apiError("Invalid session ID", 400);
+      }
+
       supportChat = { id: found.id };
+      // Refresh TTL / re-issue cookie so long-lived chats stay bound.
+      ownershipToken = bindSupportChatSession(existingOwnership, found.id);
     } else {
       supportChat = await prisma.supportChat.create({
         data: { eventId: event.id },
         select: { id: true },
       });
       isNewChat = true;
+      ownershipToken = bindSupportChatSession(existingOwnership, supportChat.id);
     }
 
     // Guardrail: input screening (length + prompt-injection / jailbreak) via
@@ -235,9 +286,10 @@ export async function POST(request: NextRequest) {
         });
       }
 
-      return await apiResponse(
+      return apiResponse(
         { sessionId: supportChat.id, message: refusal, escalated: false },
-        { created: isNewChat, blocked: isAttack }
+        { created: isNewChat, blocked: isAttack },
+        ownershipToken
       );
     }
 
@@ -256,9 +308,10 @@ export async function POST(request: NextRequest) {
       const msg = event.supportEmail
         ? `We've covered a lot in this chat! For anything more, please email ${event.supportEmail} so a person can help.`
         : "We've covered a lot in this chat! For anything more, please reach out to the event organizers directly.";
-      return await apiResponse(
+      return apiResponse(
         { sessionId: supportChat.id, message: msg, escalated: false },
-        { created: isNewChat, reason: "session_limit" }
+        { created: isNewChat, reason: "session_limit" },
+        ownershipToken
       );
     }
 
@@ -312,19 +365,20 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    return await apiResponse(
+    return apiResponse(
       {
         sessionId: supportChat.id,
         message: assistantContent,
         escalated,
       },
-      { created: isNewChat }
+      { created: isNewChat },
+      ownershipToken
     );
   } catch (error) {
     console.error("POST /api/support/chat error:", error);
     if (error instanceof SyntaxError) {
-      return await apiError("Invalid JSON in request body", 400);
+      return apiError("Invalid JSON in request body", 400);
     }
-    return await apiError("Failed to process chat message", 500);
+    return apiError("Failed to process chat message", 500);
   }
 }
