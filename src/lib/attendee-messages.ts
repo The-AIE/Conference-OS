@@ -115,6 +115,18 @@ export type AttendeeMessageDb = {
       select?: { contactPolicy?: boolean };
     }) => Promise<{ contactPolicy: ContactPolicyValue } | null>;
   };
+  /** Optional #444 mutual-connection surface; missing = treat as no mutual. */
+  directoryConnection?: {
+    findUnique: (args: {
+      where: {
+        eventId_fromRegistrationId_toRegistrationId: {
+          eventId: string;
+          fromRegistrationId: string;
+          toRegistrationId: string;
+        };
+      };
+    }) => Promise<{ id: string } | null>;
+  };
   attendeeMessage: {
     create: (args: {
       data: {
@@ -270,6 +282,8 @@ export function toPeerPublicIdentity(
 export function evaluateContactPolicy(args: {
   policy: ContactPolicyValue | null | undefined;
   hasPriorExchange: boolean;
+  /** #444: mutual DirectoryConnection (A→B and B→A) also unlocks MUTUAL_ONLY. */
+  areMutual?: boolean;
 }): { allowed: boolean; reason?: string } {
   const policy = args.policy ?? 'NOBODY';
   if (policy === 'NOBODY') {
@@ -282,14 +296,14 @@ export function evaluateContactPolicy(args: {
   if (policy === 'EVERYONE') {
     return { allowed: true };
   }
-  // MUTUAL_ONLY: require a prior message either direction (conversation started).
-  if (args.hasPriorExchange) {
+  // MUTUAL_ONLY: prior message exchange OR mutual directory connection (#444).
+  if (args.hasPriorExchange || args.areMutual === true) {
     return { allowed: true };
   }
   return {
     allowed: false,
     reason:
-      'This attendee only accepts messages from people they already have a conversation with.',
+      'This attendee only accepts messages from mutual connections. Connect via their QR or directory first.',
   };
 }
 
@@ -475,9 +489,35 @@ export async function assertCanMessagePeer(
     select: { id: true },
   });
 
+  let areMutual = false;
+  if (db.directoryConnection) {
+    const [aToB, bToA] = await Promise.all([
+      db.directoryConnection.findUnique({
+        where: {
+          eventId_fromRegistrationId_toRegistrationId: {
+            eventId: args.eventId,
+            fromRegistrationId: args.fromRegistrationId,
+            toRegistrationId: args.toRegistrationId,
+          },
+        },
+      }),
+      db.directoryConnection.findUnique({
+        where: {
+          eventId_fromRegistrationId_toRegistrationId: {
+            eventId: args.eventId,
+            fromRegistrationId: args.toRegistrationId,
+            toRegistrationId: args.fromRegistrationId,
+          },
+        },
+      }),
+    ]);
+    areMutual = Boolean(aToB && bToA);
+  }
+
   const decision = evaluateContactPolicy({
     policy: profile?.contactPolicy,
     hasPriorExchange: Boolean(prior),
+    areMutual,
   });
 
   if (!decision.allowed) {

@@ -9,6 +9,10 @@ import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
 import { getCurrentUser, requireAuth } from '@/lib/auth';
 import {
+  getOrCreateDisplayableConnectToken,
+  type DirectoryConnectDb,
+} from '@/lib/directory-connect';
+import {
   getOrCreateDirectoryOwnerView,
   type DirectoryProfileDb,
 } from '@/lib/directory-profile';
@@ -17,7 +21,9 @@ import {
   ATTENDEE_DIRECTORY_FLAG,
   isFeatureEnabled,
 } from '@/lib/event-features';
+import { qrCodeSvg } from '@/lib/qr-svg';
 import { DirectorySettingsClient } from './directory-settings-client';
+import { DirectoryQrCard } from './qr-card';
 
 interface DirectorySettingsPageProps {
   params: Promise<{ eventSlug: string }>;
@@ -84,6 +90,16 @@ export default async function DirectorySettingsPage({
     notFound();
   }
 
+  const connect = await getOrCreateDisplayableConnectToken(
+    prisma as unknown as DirectoryConnectDb,
+    {
+      eventId: event.id,
+      eventSlug: event.slug,
+      registrationId: registration.id,
+    }
+  );
+  const qrSvg = qrCodeSvg(connect.connectUrl, { size: 200 });
+
   return (
     <main className="min-h-screen bg-gradient-to-br from-nebula-50 via-white to-rocket-50">
       <div className="mx-auto w-full max-w-3xl px-4 py-10 sm:px-6 sm:py-14">
@@ -109,12 +125,21 @@ export default async function DirectorySettingsPage({
           </p>
         </header>
 
-        <DirectorySettingsClient
-          eventSlug={event.slug}
-          eventName={event.name}
-          profile={profile}
-          oauthAvatarUrl={user?.imageUrl ?? null}
-        />
+        <div className="space-y-8">
+          <DirectoryQrCard
+            eventSlug={event.slug}
+            connectUrl={connect.connectUrl}
+            qrSvg={qrSvg}
+            profileVisible={profile.visible}
+          />
+
+          <DirectorySettingsClient
+            eventSlug={event.slug}
+            eventName={event.name}
+            profile={profile}
+            oauthAvatarUrl={user?.imageUrl ?? null}
+          />
+        </div>
       </div>
     </main>
   );

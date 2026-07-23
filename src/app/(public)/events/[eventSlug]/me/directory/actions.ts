@@ -8,6 +8,10 @@
 import { revalidatePath } from 'next/cache';
 import { requireAuth } from '@/lib/auth';
 import {
+  getOrCreateDisplayableConnectToken,
+  type DirectoryConnectDb,
+} from '@/lib/directory-connect';
+import {
   isDirectoryContactPolicy,
   isDirectoryFieldKey,
   upsertDirectoryProfile,
@@ -21,6 +25,7 @@ import {
   ATTENDEE_DIRECTORY_FLAG,
   isFeatureEnabled,
 } from '@/lib/event-features';
+import { qrCodeSvg } from '@/lib/qr-svg';
 
 export type SaveDirectoryProfileResult =
   | { success: true }
@@ -139,4 +144,63 @@ export async function saveDirectoryProfileAction(
   revalidatePath(`/events/${event.slug}/me/directory`);
   revalidatePath(`/events/${event.slug}/me`);
   return { success: true };
+}
+
+export type RegenerateConnectQrResult =
+  | { success: true; connectUrl: string; qrSvg: string }
+  | { success: false; error: string };
+
+export async function regenerateConnectQrAction(input: {
+  eventSlug: string;
+}): Promise<RegenerateConnectQrResult> {
+  const eventSlug =
+    typeof input?.eventSlug === 'string' ? input.eventSlug.trim() : '';
+  if (!eventSlug) {
+    return { success: false, error: 'Missing event' };
+  }
+
+  const userId = await requireAuth();
+  const event = await prisma.event.findUnique({
+    where: { slug: eventSlug },
+    select: { id: true, slug: true, features: true },
+  });
+  if (!event) {
+    return { success: false, error: 'Event not found' };
+  }
+  if (!isFeatureEnabled(event, ATTENDEE_DIRECTORY_FLAG)) {
+    return {
+      success: false,
+      error: 'Attendee directory is not enabled for this event',
+    };
+  }
+
+  const registration = await prisma.registration.findFirst({
+    where: {
+      eventId: event.id,
+      clerkUserId: userId,
+      status: 'CONFIRMED',
+    },
+    select: { id: true },
+    orderBy: { createdAt: 'desc' },
+  });
+  if (!registration) {
+    return { success: false, error: 'No confirmed registration for this event' };
+  }
+
+  const issued = await getOrCreateDisplayableConnectToken(
+    prisma as unknown as DirectoryConnectDb,
+    {
+      eventId: event.id,
+      eventSlug: event.slug,
+      registrationId: registration.id,
+      regenerate: true,
+    }
+  );
+
+  revalidatePath(`/events/${event.slug}/me/directory`);
+  return {
+    success: true,
+    connectUrl: issued.connectUrl,
+    qrSvg: qrCodeSvg(issued.connectUrl, { size: 200 }),
+  };
 }

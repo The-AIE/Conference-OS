@@ -195,6 +195,9 @@ model Event {
   // #442/#443: opt-in directory + peer messaging (additive)
   directoryProfiles      DirectoryProfile[]
   attendeeMessages       AttendeeMessage[]
+  // #444: QR contact-exchange tokens + mutual connections
+  directoryConnectTokens DirectoryConnectToken[]
+  directoryConnections   DirectoryConnection[]
   adAssetSets            AdAssetSet[] // #436 promotions foundation
   // #83 B42 local CRM enrichment layer (notes/tasks/tags/activity)
   crmNotes               CrmNote[]
@@ -369,6 +372,10 @@ model Registration {
   messageBlocksReceived   MessageBlock[]          @relation("MessageBlocksReceived")
   messageReportsFiled     MessageReport[]         @relation("MessageReportsFiled")
   messageReportsAgainst   MessageReport[]         @relation("MessageReportsAgainst")
+  // #444: QR contact exchange
+  directoryConnectTokens  DirectoryConnectToken[]
+  connectionsFrom         DirectoryConnection[]   @relation("DirectoryConnectionFrom")
+  connectionsTo           DirectoryConnection[]   @relation("DirectoryConnectionTo")
 
   @@index([eventId, status])
   @@index([transferTokenHash])
@@ -2293,6 +2300,48 @@ model AttendeeMessage {
   @@index([fromRegistrationId, toRegistrationId])
   @@index([toRegistrationId, status])
   @@index([inReplyToId])
+}
+
+/// #444: opaque QR / deep-link token for directory contact exchange.
+/// Token is a random opaque id (not PII) stored so the owner can re-display
+/// the same QR. Lookup is always event-scoped. Regenerate deactivates prior
+/// rows without affecting AttendeeMessage history (messages key on registration ids).
+model DirectoryConnectToken {
+  id             String       @id @default(cuid())
+  eventId        String
+  event          Event        @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  registrationId String
+  registration   Registration @relation(fields: [registrationId], references: [id], onDelete: Cascade)
+  /// Opaque public token embedded in QR / deep link (base64url, 43 chars).
+  token          String       @unique
+  /// Only the active token resolves; regenerate deactivates prior rows.
+  active         Boolean      @default(true)
+  createdAt      DateTime     @default(now())
+  revokedAt      DateTime?
+
+  @@index([registrationId, active])
+  @@index([eventId, token])
+  @@index([eventId, active])
+}
+
+/// #444: directed "I connected with you" edge for MUTUAL_ONLY contact policy.
+/// Mutual when both A→B and B→A exist for the same event.
+model DirectoryConnection {
+  id                 String       @id @default(cuid())
+  eventId            String
+  event              Event        @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  fromRegistrationId String
+  fromRegistration   Registration @relation("DirectoryConnectionFrom", fields: [fromRegistrationId], references: [id], onDelete: Cascade)
+  toRegistrationId   String
+  toRegistration     Registration @relation("DirectoryConnectionTo", fields: [toRegistrationId], references: [id], onDelete: Cascade)
+  /// Optional source: qr | directory | other.
+  source             String       @default("qr")
+  createdAt          DateTime     @default(now())
+
+  @@unique([eventId, fromRegistrationId, toRegistrationId])
+  @@index([eventId, toRegistrationId])
+  @@index([eventId, fromRegistrationId])
+  @@index([fromRegistrationId, toRegistrationId])
 }
 
 /// #436: one generated ad-asset set for an event (intent + channel + landing).
