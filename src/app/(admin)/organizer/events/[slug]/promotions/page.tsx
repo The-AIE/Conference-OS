@@ -8,6 +8,7 @@ export const dynamic = 'force-dynamic';
 import { notFound } from 'next/navigation';
 import { requireAdminOrDemoEvent } from '@/lib/auth';
 import { prisma } from '@/lib/db';
+import { listPromotionSkillSummaries } from '@/lib/promotions';
 import { getLinkedInConnectionState } from '@/lib/promotions/channels/linkedin/connection';
 import { PromotionsClient } from './promotions-client';
 
@@ -62,6 +63,9 @@ export default async function PromotionsPage({
       },
     },
   });
+  // packageJson + brief selected by default on AdAssetSet model.
+
+  const skillSummaries = listPromotionSkillSummaries();
 
   const linkedInCampaigns = await prisma.linkedInAdCampaign.findMany({
     where: { eventId: event.id },
@@ -109,6 +113,7 @@ export default async function PromotionsPage({
         cfpOpen: event.cfpOpen,
         ticketSaleOpen: event.ticketSaleOpen,
       }}
+      skills={skillSummaries}
       assetSets={assetSets.map((set) => ({
         id: set.id,
         intent: set.intent,
@@ -116,10 +121,41 @@ export default async function PromotionsPage({
         channelHint: set.channelHint,
         copySource: set.copySource,
         status: set.status,
+        brief: set.brief,
         utmSource: set.utmSource,
         utmMedium: set.utmMedium,
         utmCampaign: set.utmCampaign,
         createdAt: set.createdAt.toISOString(),
+        skillId:
+          typeof set.packageJson === 'object' &&
+          set.packageJson !== null &&
+          (set.packageJson as { kind?: string; skillId?: string }).kind ===
+            'skill-asset-pack'
+            ? (set.packageJson as { skillId?: string }).skillId ?? null
+            : set.brief?.match(/^\[skill:([^\]]+)\]/)?.[1] ?? null,
+        skillName:
+          typeof set.packageJson === 'object' &&
+          set.packageJson !== null &&
+          (set.packageJson as { kind?: string; skillName?: string }).kind ===
+            'skill-asset-pack'
+            ? (set.packageJson as { skillName?: string }).skillName ?? null
+            : null,
+        targeting:
+          typeof set.packageJson === 'object' &&
+          set.packageJson !== null &&
+          (set.packageJson as { kind?: string; targeting?: unknown }).kind ===
+            'skill-asset-pack'
+            ? ((set.packageJson as { targeting?: AssetSetTargeting })
+                .targeting ?? null)
+            : null,
+        schedule:
+          typeof set.packageJson === 'object' &&
+          set.packageJson !== null &&
+          (set.packageJson as { kind?: string; schedule?: unknown }).kind ===
+            'skill-asset-pack'
+            ? ((set.packageJson as { schedule?: AssetSetSchedule }).schedule ??
+              null)
+            : null,
         variants: set.variants.map((v) => ({
           id: v.id,
           variantIndex: v.variantIndex,
@@ -152,3 +188,26 @@ export default async function PromotionsPage({
     />
   );
 }
+
+type AssetSetTargeting = {
+  channelHint: string;
+  audienceSummary: string;
+  interests: string[];
+  geo?: string[];
+  ageRange?: { min: number; max: number };
+  exclusions?: string[];
+  notes?: string;
+};
+
+type AssetSetSchedule = {
+  startAt: string;
+  endAt: string;
+  timezone: string;
+  phases?: Array<{
+    name: string;
+    startAt: string;
+    endAt: string;
+    note?: string;
+  }>;
+  rationale: string;
+};

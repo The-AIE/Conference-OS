@@ -8,7 +8,7 @@
  * Shared types for the promotions module foundation (#436 / B44).
  *
  * The export package shape is intentionally stable so channel adapters
- * (Meta #437, Google/LinkedIn later) and the skills library (#438) can
+ * (Meta #438, Google/LinkedIn later) and the skills library (#437) can
  * consume stored assets without re-deriving copy or UTMs.
  */
 
@@ -16,6 +16,8 @@
 export const CAMPAIGN_INTENTS = [
   'early_bird',
   'speaker_announcement',
+  'track_spotlight',
+  'sponsor_thank_you',
   'last_chance',
   'cfp_open',
   'general',
@@ -100,6 +102,12 @@ export interface EventAdContext {
   ticketSummary?: string | null;
   venueCity?: string | null;
   venueState?: string | null;
+  /** Optional program tracks for track-spotlight playbooks (#437). */
+  tracks?: Array<{ name: string; description?: string | null }>;
+  /** Optional sponsors for sponsor thank-you playbooks (#437). */
+  sponsors?: Array<{ companyName: string; tierName?: string | null }>;
+  ticketSaleOpen?: boolean | null;
+  cfpOpen?: boolean | null;
 }
 
 export function isCampaignIntent(value: string): value is CampaignIntent {
@@ -120,6 +128,10 @@ export function intentLabel(intent: CampaignIntent | string): string {
       return 'Early bird';
     case 'speaker_announcement':
       return 'Speaker announcement';
+    case 'track_spotlight':
+      return 'Track spotlight';
+    case 'sponsor_thank_you':
+      return 'Sponsor thank-you';
     case 'last_chance':
       return 'Last chance';
     case 'cfp_open':

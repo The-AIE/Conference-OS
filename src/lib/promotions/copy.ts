@@ -155,6 +155,64 @@ export function buildFallbackCopyVariants(
             cta: 'Secure your seat',
           },
         ];
+      case 'track_spotlight': {
+        const trackNames = (event.tracks ?? [])
+          .map((t) => t.name)
+          .filter(Boolean)
+          .slice(0, 3);
+        const trackBit =
+          trackNames.length > 0 ? trackNames.join(', ') : 'focused tracks';
+        return [
+          {
+            headline: `Tracks at ${name}`,
+            body: when
+              ? `Dive into ${trackBit} at ${name} ${when}. Pick the path that matches your work.`
+              : `Dive into ${trackBit} at ${name}. Pick the path that matches your work.`,
+            cta: 'Explore tracks',
+          },
+          {
+            headline: 'Find your session path',
+            body: place
+              ? `${name} in ${place}: ${trackBit} built for people shipping AI.`
+              : `${name}: ${trackBit} built for people shipping AI.`,
+            cta: 'See the schedule',
+          },
+          {
+            headline: `${name} track guide`,
+            body: `From fundamentals to advanced practice — ${trackBit}. Register and map your day.`,
+            cta: 'Register now',
+          },
+        ];
+      }
+      case 'sponsor_thank_you': {
+        const sponsorNames = (event.sponsors ?? [])
+          .map((s) => s.companyName)
+          .filter(Boolean)
+          .slice(0, 3);
+        const partnerBit =
+          sponsorNames.length > 0
+            ? sponsorNames.join(', ')
+            : 'our partners';
+        return [
+          {
+            headline: `Thank you, partners`,
+            body: `${name} is stronger because of ${partnerBit}. Grateful for the support.`,
+            cta: 'Meet the partners',
+          },
+          {
+            headline: `Powered with partners`,
+            body: place
+              ? `${partnerBit} help make ${name} in ${place} possible. Join us.`
+              : `${partnerBit} help make ${name} possible. Join us.`,
+            cta: 'View the event',
+          },
+          {
+            headline: `${name} partner shout-out`,
+            body: `A public thank-you to ${partnerBit} — operators building with us.`,
+            cta: 'Learn more',
+          },
+        ];
+      }
       case 'cfp_open':
         return [
           {

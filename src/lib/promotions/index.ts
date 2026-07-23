@@ -6,8 +6,8 @@
 
 /**
  * Promotions module foundation (#436) — AI ad-asset generation with UTM
- * discipline. Channel adapters (#437 Meta first) and the skills library
- * (#438) should import from here rather than re-implementing UTM/copy rules.
+ * discipline. Skills library (#437) and channel adapters (#438 Meta, #440
+ * LinkedIn) should import from here rather than re-implementing UTM/copy rules.
  */
 
 export * from './types';
@@ -17,6 +17,7 @@ export * from './utm';
 export * from './copy';
 export * from './creative';
 export * from './package';
+export * from './skills';
 // Channel adapter interface + LinkedIn (#440). Meta/Google import the same shape.
 export {
   assertLandingUrlsKeepUtms,

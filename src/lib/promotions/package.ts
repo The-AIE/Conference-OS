@@ -23,7 +23,7 @@ import type {
 /**
  * Assemble a versioned export package from copy + optional creative + UTMs.
  * This is the handoff document for Meta/Google/LinkedIn adapters and the
- * skills library (#437, #438).
+ * skills library (#437).
  */
 export function buildAdAssetPackage(input: {
   event: EventAdContext;
@@ -99,4 +99,17 @@ export function parseAdAssetPackage(raw: unknown): AdAssetPackage | null {
   if (!obj.event || typeof obj.event !== 'object') return null;
   if (!Array.isArray(obj.variants)) return null;
   return raw as AdAssetPackage;
+}
+
+/**
+ * Persist skill packs inside AdAssetSet.packageJson while keeping the nested
+ * ad-asset package available for channel adapters.
+ */
+export function adPackageFromStoredJson(raw: unknown): AdAssetPackage | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  if (obj.kind === 'skill-asset-pack' && obj.assets) {
+    return parseAdAssetPackage(obj.assets);
+  }
+  return parseAdAssetPackage(raw);
 }

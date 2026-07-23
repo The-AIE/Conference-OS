@@ -8,6 +8,7 @@
 import { useEffect, useMemo, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import {
+  BookOpen,
   Copy,
   Download,
   ExternalLink,
@@ -34,6 +35,7 @@ import {
   exportPromotionAssetSet,
   generatePromotionAssets,
   pushAssetSetToLinkedIn,
+  runPromotionPlaybook,
   testLinkedInAdsConnection,
   updateLinkedInCampaignStatus,
 } from './actions';
@@ -53,6 +55,29 @@ type VariantRow = {
   utmContent: string | null;
 };
 
+type TargetingRow = {
+  channelHint: string;
+  audienceSummary: string;
+  interests: string[];
+  geo?: string[];
+  ageRange?: { min: number; max: number };
+  exclusions?: string[];
+  notes?: string;
+};
+
+type ScheduleRow = {
+  startAt: string;
+  endAt: string;
+  timezone: string;
+  phases?: Array<{
+    name: string;
+    startAt: string;
+    endAt: string;
+    note?: string;
+  }>;
+  rationale: string;
+};
+
 type AssetSetRow = {
   id: string;
   intent: string;
@@ -60,11 +85,30 @@ type AssetSetRow = {
   channelHint: string;
   copySource: string | null;
   status: string;
+  brief?: string | null;
   utmSource: string;
   utmMedium: string;
   utmCampaign: string;
   createdAt: string;
+  skillId?: string | null;
+  skillName?: string | null;
+  targeting?: TargetingRow | null;
+  schedule?: ScheduleRow | null;
   variants: VariantRow[];
+};
+
+type SkillSummary = {
+  id: string;
+  name: string;
+  description: string;
+  category: string;
+  defaults: {
+    intent: string;
+    landingTarget: LandingTarget;
+    channelHint: ChannelHint;
+    variantCount: number;
+    includeCreative: boolean;
+  };
 };
 
 const INTENT_OPTIONS: { value: CampaignIntent; label: string }[] =
@@ -98,8 +142,22 @@ type LinkedInCampaignRow = {
   lastError: string | null;
 };
 
+function formatWhen(iso: string, timeZone?: string): string {
+  try {
+    return new Intl.DateTimeFormat('en-US', {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+      ...(timeZone ? { timeZone } : {}),
+    }).format(new Date(iso));
+  } catch {
+    return iso.slice(0, 10);
+  }
+}
+
 export function PromotionsClient({
   event,
+  skills,
   assetSets: initialSets,
   linkedInState: initialLinkedInState,
   linkedInCampaigns: initialCampaigns = [],
@@ -113,6 +171,7 @@ export function PromotionsClient({
     cfpOpen: boolean;
     ticketSaleOpen: boolean;
   };
+  skills: SkillSummary[];
   assetSets: AssetSetRow[];
   linkedInState: AdChannelConnectionState | null;
   linkedInCampaigns?: LinkedInCampaignRow[];
@@ -174,11 +233,74 @@ export function PromotionsClient({
     initialSets[0]?.id ?? null
   );
   const [dailyBudget, setDailyBudget] = useState('25.00');
+  const [playbookChannel, setPlaybookChannel] = useState<ChannelHint | ''>('');
 
   const selected = useMemo(
     () => assetSets.find((s) => s.id === selectedId) ?? assetSets[0] ?? null,
     [assetSets, selectedId]
   );
+
+  const prependFromResult = (
+    assetSetId: string,
+    pkg: {
+      intent: string | CampaignIntent;
+      landingTarget: LandingTarget;
+      channelHint: ChannelHint;
+      generatedAt: string;
+      variants: Array<{
+        index: number;
+        copy: { headline: string; body: string; cta: string };
+        creative: { imageUrl: string | null; provider: string } | null;
+        landingUrl: string;
+        utm: {
+          source: string;
+          medium: string;
+          campaign: string;
+          content?: string;
+        };
+      }>;
+    },
+    copySource: string,
+    skillMeta?: {
+      skillId: string;
+      skillName: string;
+      targeting?: TargetingRow | null;
+      schedule?: ScheduleRow | null;
+    }
+  ) => {
+    const row: AssetSetRow = {
+      id: assetSetId,
+      intent: String(pkg.intent),
+      landingTarget: pkg.landingTarget,
+      channelHint: pkg.channelHint,
+      copySource,
+      status: 'READY',
+      utmSource: pkg.variants[0]?.utm.source ?? '',
+      utmMedium: pkg.variants[0]?.utm.medium ?? '',
+      utmCampaign: pkg.variants[0]?.utm.campaign ?? '',
+      createdAt: pkg.generatedAt,
+      skillId: skillMeta?.skillId ?? null,
+      skillName: skillMeta?.skillName ?? null,
+      targeting: skillMeta?.targeting ?? null,
+      schedule: skillMeta?.schedule ?? null,
+      variants: pkg.variants.map((v) => ({
+        id: `${assetSetId}-${v.index}`,
+        variantIndex: v.index,
+        headline: v.copy.headline,
+        body: v.copy.body,
+        cta: v.copy.cta,
+        imageUrl: v.creative?.imageUrl ?? null,
+        imageProvider: v.creative?.provider ?? null,
+        landingUrl: v.landingUrl,
+        utmSource: v.utm.source,
+        utmMedium: v.utm.medium,
+        utmCampaign: v.utm.campaign,
+        utmContent: v.utm.content ?? null,
+      })),
+    };
+    setAssetSets((prev) => [row, ...prev.filter((s) => s.id !== row.id)]);
+    setSelectedId(assetSetId);
+  };
 
   const handleGenerate = () => {
     startTransition(async () => {
@@ -201,37 +323,43 @@ export function PromotionsClient({
           ? 'Ad assets generated (AI copy + creative).'
           : 'Ad assets generated (template copy — set ANTHROPIC_API_KEY for AI voice).'
       );
-      setSelectedId(result.assetSetId);
+      prependFromResult(result.assetSetId, result.package, result.copySource);
       router.refresh();
-      // Optimistically prepend from package until refresh settles.
-      const pkg = result.package;
-      const row: AssetSetRow = {
-        id: result.assetSetId,
-        intent: String(pkg.intent),
-        landingTarget: pkg.landingTarget,
-        channelHint: pkg.channelHint,
-        copySource: result.copySource,
-        status: 'READY',
-        utmSource: pkg.variants[0]?.utm.source ?? '',
-        utmMedium: pkg.variants[0]?.utm.medium ?? '',
-        utmCampaign: pkg.variants[0]?.utm.campaign ?? '',
-        createdAt: pkg.generatedAt,
-        variants: pkg.variants.map((v) => ({
-          id: `${result.assetSetId}-${v.index}`,
-          variantIndex: v.index,
-          headline: v.copy.headline,
-          body: v.copy.body,
-          cta: v.copy.cta,
-          imageUrl: v.creative?.imageUrl ?? null,
-          imageProvider: v.creative?.provider ?? null,
-          landingUrl: v.landingUrl,
-          utmSource: v.utm.source,
-          utmMedium: v.utm.medium,
-          utmCampaign: v.utm.campaign,
-          utmContent: v.utm.content ?? null,
-        })),
-      };
-      setAssetSets((prev) => [row, ...prev.filter((s) => s.id !== row.id)]);
+    });
+  };
+
+  const handleRunPlaybook = (skillId: string) => {
+    startTransition(async () => {
+      const result = await runPromotionPlaybook({
+        eventId: event.id,
+        slug: event.slug,
+        skillId,
+        channelHint: playbookChannel || undefined,
+        includeCreative,
+      });
+      if (!result.success) {
+        toast.error(result.error);
+        return;
+      }
+      toast.success(
+        result.skillPack
+          ? `Playbook “${result.skillPack.skillName}” ready — pack includes targeting + schedule.`
+          : 'Playbook assets generated.'
+      );
+      prependFromResult(
+        result.assetSetId,
+        result.package,
+        result.copySource,
+        result.skillPack
+          ? {
+              skillId: result.skillPack.skillId,
+              skillName: result.skillPack.skillName,
+              targeting: result.skillPack.targeting,
+              schedule: result.skillPack.schedule,
+            }
+          : undefined
+      );
+      router.refresh();
     });
   };
 
@@ -356,16 +484,17 @@ export function PromotionsClient({
         <div className="flex items-center gap-2 text-purple-300">
           <Megaphone className="size-5" aria-hidden />
           <span className="text-xs font-semibold uppercase tracking-wider">
-            Promotions · assets + LinkedIn Ads (#436 / #440)
+            Promotions · skills library #437 + LinkedIn Ads #440
           </span>
         </div>
         <h1 className="text-2xl font-semibold text-white">
           Ad assets for {event.name}
         </h1>
         <p className="max-w-3xl text-sm text-gray-400">
-          Generate channel-ready copy and creative with consistent UTM tags,
-          then push packages to LinkedIn Campaign Manager when Marketing API
-          credentials are connected.
+          Run prebuilt promotion playbooks for a full asset pack (copy,
+          creative slots, targeting, schedule, UTM landings), generate
+          single-intent variants, then push packages to LinkedIn Campaign
+          Manager when Marketing API credentials are connected.
         </p>
       </header>
 
@@ -507,10 +636,79 @@ export function PromotionsClient({
         )}
       </section>
 
+      <section className="rounded-xl border border-purple-500/30 bg-purple-950/20 p-5 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-semibold text-white flex items-center gap-2">
+              <BookOpen className="size-4 text-purple-300" aria-hidden />
+              Playbooks (skills library)
+            </h2>
+            <p className="mt-1 text-xs text-gray-400 max-w-2xl">
+              Conference-agnostic playbooks driven by this event&apos;s dates,
+              speakers, tickets, tracks, and sponsors. Each run stores a
+              channel-ready skill pack with UTM-tagged destinations.
+            </p>
+          </div>
+          <label className="block space-y-1 text-xs text-gray-300">
+            <span>Channel override (optional)</span>
+            <select
+              value={playbookChannel}
+              onChange={(e) =>
+                setPlaybookChannel(e.target.value as ChannelHint | '')
+              }
+              className="block w-full min-w-[12rem] rounded-lg border border-gray-600 bg-gray-900 px-3 py-1.5 text-sm text-white"
+            >
+              <option value="">Use playbook default</option>
+              {CHANNEL_OPTIONS.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          {skills.map((skill) => (
+            <li
+              key={skill.id}
+              className="flex flex-col rounded-lg border border-gray-700 bg-gray-900/50 p-4"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <h3 className="font-medium text-white">{skill.name}</h3>
+                <span className="shrink-0 rounded bg-purple-900/50 px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-purple-200">
+                  {skill.category}
+                </span>
+              </div>
+              <p className="mt-1 flex-1 text-xs text-gray-400">
+                {skill.description}
+              </p>
+              <p className="mt-2 text-[11px] text-gray-500">
+                {intentLabel(skill.defaults.intent)} ·{' '}
+                {skill.defaults.landingTarget} · {skill.defaults.channelHint} ·{' '}
+                {skill.defaults.variantCount} variants
+              </p>
+              <button
+                type="button"
+                onClick={() => handleRunPlaybook(skill.id)}
+                disabled={isPending}
+                className="mt-3 inline-flex items-center justify-center gap-1.5 rounded-lg bg-purple-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-purple-500 disabled:opacity-50"
+              >
+                {isPending ? (
+                  <Loader2 className="size-3.5 animate-spin" aria-hidden />
+                ) : (
+                  <Sparkles className="size-3.5" aria-hidden />
+                )}
+                Run playbook
+              </button>
+            </li>
+          ))}
+        </ul>
+      </section>
+
       <section className="rounded-xl border border-gray-700 bg-gray-800/60 p-5 space-y-4">
         <h2 className="text-sm font-semibold text-white flex items-center gap-2">
           <Sparkles className="size-4 text-purple-400" aria-hidden />
-          Generate variants
+          Generate single-intent variants
         </h2>
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <label className="block space-y-1.5 text-sm">
@@ -615,7 +813,7 @@ export function PromotionsClient({
           </h2>
           {assetSets.length === 0 ? (
             <p className="text-sm text-gray-500">
-              No assets yet. Generate your first set above.
+              No assets yet. Run a playbook or generate a set above.
             </p>
           ) : (
             <ul className="space-y-1">
@@ -630,8 +828,11 @@ export function PromotionsClient({
                         : 'bg-gray-800/50 text-gray-300 hover:bg-gray-800 border border-transparent'
                     }`}
                   >
-                    <div className="font-medium">{intentLabel(set.intent)}</div>
+                    <div className="font-medium">
+                      {set.skillName ?? intentLabel(set.intent)}
+                    </div>
                     <div className="text-xs text-gray-400">
+                      {set.skillId ? 'playbook · ' : ''}
                       {set.channelHint} · {set.variants.length} variants
                     </div>
                   </button>
@@ -644,15 +845,15 @@ export function PromotionsClient({
         <section className="space-y-4">
           {!selected ? (
             <div className="rounded-xl border border-dashed border-gray-700 p-10 text-center text-sm text-gray-500">
-              Generate assets to preview headlines, CTAs, creatives, and
-              UTM-tagged landing links.
+              Run a playbook or generate assets to preview headlines, CTAs,
+              creatives, targeting, schedule, and UTM-tagged landing links.
             </div>
           ) : (
             <>
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 className="text-lg font-semibold text-white">
-                    {intentLabel(selected.intent)}
+                    {selected.skillName ?? intentLabel(selected.intent)}
                   </h2>
                   <p className="text-xs text-gray-400">
                     utm_source={selected.utmSource} · utm_medium=
@@ -660,6 +861,7 @@ export function PromotionsClient({
                     {selected.copySource
                       ? ` · copy: ${selected.copySource}`
                       : ''}
+                    {selected.skillId ? ` · skill: ${selected.skillId}` : ''}
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -708,6 +910,80 @@ export function PromotionsClient({
                   </button>
                 </div>
               </div>
+
+              {(selected.targeting || selected.schedule) && (
+                <div className="grid gap-3 md:grid-cols-2">
+                  {selected.targeting && (
+                    <div className="rounded-xl border border-gray-700 bg-gray-900/50 p-4 space-y-2">
+                      <h3 className="text-xs font-semibold uppercase tracking-wider text-gray-400">
+                        Targeting suggestion
+                      </h3>
+                      <p className="text-sm text-white">
+                        {selected.targeting.audienceSummary}
+                      </p>
+                      <p className="text-xs text-gray-400">
+                        Channel: {selected.targeting.channelHint}
+                        {selected.targeting.ageRange
+                          ? ` · ages ${selected.targeting.ageRange.min}–${selected.targeting.ageRange.max}`
+                          : ''}
+                      </p>
+                      {selected.targeting.geo &&
+                        selected.targeting.geo.length > 0 && (
+                          <p className="text-xs text-gray-400">
+                            Geo: {selected.targeting.geo.join(' · ')}
+                          </p>
+                        )}
+                      <p className="text-xs text-gray-400">
+                        Interests: {selected.targeting.interests.join(', ')}
+                      </p>
+                      {selected.targeting.notes && (
+                        <p className="text-xs text-gray-500">
+                          {selected.targeting.notes}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                  {selected.schedule && (
+                    <div className="rounded-xl border border-gray-700 bg-gray-900/50 p-4 space-y-2">
+                      <h3 className="text-xs font-semibold uppercase tracking-wider text-gray-400">
+                        Suggested schedule
+                      </h3>
+                      <p className="text-sm text-white">
+                        {formatWhen(
+                          selected.schedule.startAt,
+                          selected.schedule.timezone
+                        )}{' '}
+                        →{' '}
+                        {formatWhen(
+                          selected.schedule.endAt,
+                          selected.schedule.timezone
+                        )}{' '}
+                        <span className="text-gray-400">
+                          ({selected.schedule.timezone})
+                        </span>
+                      </p>
+                      <p className="text-xs text-gray-400">
+                        {selected.schedule.rationale}
+                      </p>
+                      {selected.schedule.phases &&
+                        selected.schedule.phases.length > 0 && (
+                          <ul className="space-y-1 text-xs text-gray-400">
+                            {selected.schedule.phases.map((phase) => (
+                              <li key={phase.name}>
+                                <span className="text-gray-200">
+                                  {phase.name}
+                                </span>
+                                : {formatWhen(phase.startAt)} –{' '}
+                                {formatWhen(phase.endAt)}
+                                {phase.note ? ` — ${phase.note}` : ''}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                    </div>
+                  )}
+                </div>
+              )}
 
               <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
                 {selected.variants.map((v) => (
