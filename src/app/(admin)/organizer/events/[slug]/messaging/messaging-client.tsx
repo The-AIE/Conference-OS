@@ -5,8 +5,16 @@
  * via any medium, is strictly prohibited.
  */
 
-import { useMemo, useRef, useState } from 'react';
-import { Mail, MessageSquare, Users, Send, Search, AlertTriangle, CheckCircle2 } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Mail,
+  MessageSquare,
+  Users,
+  Send,
+  Search,
+  AlertTriangle,
+  CheckCircle2,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import type {
   AudienceMode,
@@ -22,7 +30,13 @@ import {
   type TicketRoleKind,
 } from '@/lib/ticket-role';
 import RichTextEditor from '@/components/messaging/rich-text-editor';
-import { sendBroadcast, sendTestBroadcast } from './actions';
+import {
+  previewBroadcastAudience,
+  searchMessagingAttendees,
+  sendBroadcast,
+  sendTestBroadcast,
+  type BroadcastAttendeeRow,
+} from './actions';
 
 interface TicketTypeLite {
   id: string;
@@ -30,15 +44,8 @@ interface TicketTypeLite {
   isVendor: boolean;
   isVirtual: boolean;
   roleKind?: TicketRoleKind | string;
-}
-interface AttendeeLite {
-  id: string;
-  name: string;
-  email: string;
-  smsEligible: boolean;
-  status: string;
-  checkedIn: boolean;
-  ticketTypeId: string;
+  /** Active registration count from server groupBy (#450). */
+  activeCount?: number;
 }
 interface SavedSegmentLite {
   id: string;
@@ -65,7 +72,6 @@ interface BroadcastLite {
 interface Props {
   event: { id: string; name: string; slug: string };
   ticketTypes: TicketTypeLite[];
-  attendees: AttendeeLite[];
   savedSegments: SavedSegmentLite[];
   broadcasts: BroadcastLite[];
   emailEnabled: boolean;
@@ -85,7 +91,6 @@ function hasMeaningfulMessageText(value: string): boolean {
 export default function MessagingClient({
   event,
   ticketTypes,
-  attendees,
   savedSegments,
   broadcasts,
   emailEnabled,
@@ -99,10 +104,21 @@ export default function MessagingClient({
   const [statuses, setStatuses] = useState<string[]>([]);
   const [checkedIn, setCheckedIn] = useState<CheckedInFilter>('all');
   const [individualIds, setIndividualIds] = useState<Set<string>>(new Set());
+  const [selectedIndividuals, setSelectedIndividuals] = useState<
+    Map<string, BroadcastAttendeeRow>
+  >(() => new Map());
   const [savedSegmentId, setSavedSegmentId] = useState<string>(
     () => savedSegments[0]?.id ?? ''
   );
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [pickerRows, setPickerRows] = useState<BroadcastAttendeeRow[]>([]);
+  const [pickerCursor, setPickerCursor] = useState<string | null>(null);
+  const [pickerHasMore, setPickerHasMore] = useState(false);
+  const [pickerLoading, setPickerLoading] = useState(false);
+  const [segmentTotal, setSegmentTotal] = useState(0);
+  const [segmentSmsEligible, setSegmentSmsEligible] = useState(0);
+  const [countsLoading, setCountsLoading] = useState(false);
   const [subject, setSubject] = useState('');
   const [emailBodyHtml, setEmailBodyHtml] = useState('');
   const [emailBodyText, setEmailBodyText] = useState('');
@@ -112,6 +128,7 @@ export default function MessagingClient({
   const sendLock = useRef(false);
   const testLock = useRef(false);
   const requestIdRef = useRef<string | null>(null);
+  const searchSeq = useRef(0);
 
   const wantsSms = channel === 'SMS' || channel === 'BOTH';
   const wantsEmail = channel === 'EMAIL' || channel === 'BOTH';
@@ -123,61 +140,121 @@ export default function MessagingClient({
     [savedSegments, savedSegmentId]
   );
 
-  const countByTicketType = useMemo(() => {
-    const m = new Map<string, number>();
-    for (const a of attendees) m.set(a.ticketTypeId, (m.get(a.ticketTypeId) ?? 0) + 1);
-    return m;
-  }, [attendees]);
+  // Debounce picker search so we don't hit the server on every keystroke.
+  useEffect(() => {
+    const t = window.setTimeout(() => setDebouncedSearch(search.trim()), 250);
+    return () => window.clearTimeout(t);
+  }, [search]);
 
-  const matched = useMemo(() => {
-    if (mode === 'individual') {
-      return attendees.filter((a) => individualIds.has(a.id));
-    }
-    if (mode === 'saved_segment') {
-      // Counts come from the server-compiled filter; the list itself is not
-      // re-derived client-side (avoids a parallel ad-hoc query for the definition).
-      return [];
-    }
-    return attendees.filter((a) => {
-      if (ticketTypeIds.length && !ticketTypeIds.includes(a.ticketTypeId)) return false;
-      if (statuses.length && !statuses.includes(a.status)) return false;
-      if (checkedIn === 'checked_in' && !a.checkedIn) return false;
-      if (checkedIn === 'not_checked_in' && a.checkedIn) return false;
-      return true;
-    });
-  }, [mode, attendees, individualIds, ticketTypeIds, statuses, checkedIn]);
+  const loadPickerPage = useCallback(
+    async (opts: { cursor?: string | null; append?: boolean; q?: string }) => {
+      const seq = ++searchSeq.current;
+      setPickerLoading(true);
+      try {
+        const res = await searchMessagingAttendees({
+          eventId: event.id,
+          slug: event.slug,
+          search: opts.q ?? debouncedSearch,
+          cursor: opts.cursor ?? null,
+          pageSize: 50,
+        });
+        if (seq !== searchSeq.current) return;
+        if (!res.success) {
+          toast.error(res.error || 'Could not load attendees');
+          return;
+        }
+        setPickerRows((prev) =>
+          opts.append ? [...prev, ...res.rows] : res.rows
+        );
+        setPickerCursor(res.nextCursor);
+        setPickerHasMore(res.hasMore);
+      } catch {
+        if (seq === searchSeq.current) {
+          toast.error('Could not load attendees');
+        }
+      } finally {
+        if (seq === searchSeq.current) setPickerLoading(false);
+      }
+    },
+    [debouncedSearch, event.id, event.slug]
+  );
+
+  // Load first page when opening Individuals mode or when search changes.
+  useEffect(() => {
+    if (mode !== 'individual') return;
+    setPickerRows([]);
+    setPickerCursor(null);
+    setPickerHasMore(false);
+    void loadPickerPage({ cursor: null, append: false, q: debouncedSearch });
+  }, [mode, debouncedSearch, loadPickerPage]);
+
+  // Live segment counts from the server (no full registration table in client).
+  useEffect(() => {
+    if (mode !== 'segment') return;
+    let cancelled = false;
+    setCountsLoading(true);
+    const t = window.setTimeout(() => {
+      void previewBroadcastAudience({
+        eventId: event.id,
+        slug: event.slug,
+        audience: {
+          mode: 'segment',
+          ticketTypeIds,
+          statuses,
+          checkedIn,
+          individualIds: [],
+          savedSegmentId: null,
+        },
+      })
+        .then((res) => {
+          if (cancelled) return;
+          if (res.success) {
+            setSegmentTotal(res.total);
+            setSegmentSmsEligible(res.smsEligible);
+          }
+        })
+        .finally(() => {
+          if (!cancelled) setCountsLoading(false);
+        });
+    }, 150);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(t);
+    };
+  }, [mode, ticketTypeIds, statuses, checkedIn, event.id, event.slug]);
 
   const recipientCount =
     mode === 'saved_segment'
-      ? selectedSavedSegment?.recipientCount ?? 0
-      : matched.length;
+      ? (selectedSavedSegment?.recipientCount ?? 0)
+      : mode === 'individual'
+        ? individualIds.size
+        : segmentTotal;
 
-  const smsEligible = useMemo(() => {
-    if (mode === 'saved_segment') {
-      return selectedSavedSegment?.smsEligibleCount ?? 0;
-    }
-    return matched.filter((attendee) => attendee.smsEligible).length;
-  }, [mode, matched, selectedSavedSegment]);
+  const smsEligible =
+    mode === 'saved_segment'
+      ? (selectedSavedSegment?.smsEligibleCount ?? 0)
+      : mode === 'individual'
+        ? Array.from(selectedIndividuals.values()).filter((a) => a.smsEligible)
+            .length
+        : segmentSmsEligible;
 
   const overRecipientCap = recipientCount > MAX_BROADCAST_RECIPIENTS;
-
-  const filteredList = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return attendees;
-    return attendees.filter(
-      (a) => a.name.toLowerCase().includes(q) || a.email.toLowerCase().includes(q)
-    );
-  }, [attendees, search]);
 
   const toggle = (arr: string[], set: (v: string[]) => void, id: string) => {
     set(arr.includes(id) ? arr.filter((x) => x !== id) : [...arr, id]);
   };
 
-  const toggleIndividual = (id: string) => {
+  const toggleIndividual = (row: BroadcastAttendeeRow) => {
     setIndividualIds((prev) => {
       const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
+      if (next.has(row.id)) next.delete(row.id);
+      else next.add(row.id);
+      return next;
+    });
+    setSelectedIndividuals((prev) => {
+      const next = new Map(prev);
+      if (next.has(row.id)) next.delete(row.id);
+      else next.set(row.id, row);
       return next;
     });
   };
@@ -246,8 +323,8 @@ export default function MessagingClient({
       channel === 'SMS'
         ? `Text ${smsEligible} opted-in recipient(s)?`
         : channel === 'BOTH'
-        ? `Email ${recipientCount} and text ${smsEligible} opted-in recipient(s)?`
-        : `Email ${recipientCount} recipient(s)?`;
+          ? `Email ${recipientCount} and text ${smsEligible} opted-in recipient(s)?`
+          : `Email ${recipientCount} recipient(s)?`;
     if (!confirm(`${recap}\n\nAudience: ${label}`)) return;
 
     sendLock.current = true;
@@ -584,7 +661,7 @@ export default function MessagingClient({
                               </span>
                             )}
                             <span className="text-gray-500">
-                              {countByTicketType.get(t.id) ?? 0}
+                              {t.activeCount ?? 0}
                             </span>
                           </label>
                         );
@@ -679,7 +756,7 @@ export default function MessagingClient({
                     aria-label="Individual recipients"
                     className="max-h-72 overflow-y-auto divide-y divide-gray-700 border border-gray-700 rounded-lg"
                   >
-                    {filteredList.map((a) => (
+                    {pickerRows.map((a) => (
                       <label
                         key={a.id}
                         className="flex items-center gap-3 px-3 py-2 text-sm cursor-pointer hover:bg-gray-700/50"
@@ -687,7 +764,7 @@ export default function MessagingClient({
                         <input
                           type="checkbox"
                           checked={individualIds.has(a.id)}
-                          onChange={() => toggleIndividual(a.id)}
+                          onChange={() => toggleIndividual(a)}
                           className="rounded"
                         />
                         <span className="flex-1">
@@ -708,12 +785,37 @@ export default function MessagingClient({
                         )}
                       </label>
                     ))}
-                    {filteredList.length === 0 && (
+                    {pickerRows.length === 0 && !pickerLoading && (
                       <p className="px-3 py-6 text-center text-gray-500 text-sm">
                         No attendees found
                       </p>
                     )}
+                    {pickerLoading && (
+                      <p className="px-3 py-3 text-center text-gray-500 text-sm">
+                        Loading…
+                      </p>
+                    )}
                   </div>
+                  {pickerHasMore && (
+                    <button
+                      type="button"
+                      disabled={pickerLoading || !pickerCursor}
+                      onClick={() =>
+                        void loadPickerPage({
+                          cursor: pickerCursor,
+                          append: true,
+                        })
+                      }
+                      className="w-full rounded-lg border border-gray-600 px-3 py-2 text-sm text-gray-200 hover:bg-gray-800 disabled:opacity-50"
+                    >
+                      Load more
+                    </button>
+                  )}
+                  {individualIds.size > 0 && (
+                    <p className="text-xs text-gray-500">
+                      {individualIds.size} selected
+                    </p>
+                  )}
                 </div>
               )}
 
@@ -726,7 +828,9 @@ export default function MessagingClient({
                 <div className="flex items-center gap-4">
                   <div className="flex items-center gap-2">
                     <Users className="h-4 w-4 text-blue-400" aria-hidden="true" />
-                    <span className="font-semibold">{recipientCount}</span>
+                    <span className="font-semibold">
+                      {countsLoading && mode === 'segment' ? '…' : recipientCount}
+                    </span>
                     <span className="text-gray-400">recipients</span>
                   </div>
                   {wantsSms && (
@@ -735,7 +839,9 @@ export default function MessagingClient({
                         className="h-4 w-4 text-green-400"
                         aria-hidden="true"
                       />
-                      <span className="font-semibold">{smsEligible}</span>
+                      <span className="font-semibold">
+                        {countsLoading && mode === 'segment' ? '…' : smsEligible}
+                      </span>
                       <span className="text-gray-400">SMS-eligible (opted in)</span>
                     </div>
                   )}
@@ -906,10 +1012,10 @@ export default function MessagingClient({
                             b.status === 'SENT'
                               ? 'bg-green-900 text-green-200'
                               : b.status === 'PARTIAL'
-                              ? 'bg-yellow-900 text-yellow-200'
-                              : b.status === 'FAILED'
-                              ? 'bg-red-900 text-red-200'
-                              : 'bg-gray-700 text-gray-300'
+                                ? 'bg-yellow-900 text-yellow-200'
+                                : b.status === 'FAILED'
+                                  ? 'bg-red-900 text-red-200'
+                                  : 'bg-gray-700 text-gray-300'
                           }`}
                         >
                           {b.status}

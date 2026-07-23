@@ -46,6 +46,22 @@ feedback; it is never the authoritative boundary.
 - Hostile HTML/control characters remain inert in every rendered or sent output.
 - Client and server use the same schema rather than duplicated rules.
 
+## List and collection views
+
+**New list views must paginate server-side** (#450 / B29 scale bar).
+
+- Never load an unbounded collection into the client for filter/sort (a 10k-row
+  client array is a bug).
+- Drive page/cursor, sort, and filter from `searchParams` (or an equivalent
+  server action with bounded `take`).
+- Prefer **cursor (keyset)** pagination on large tables (registrations,
+  broadcast recipients at minimum).
+- Default page sizes are bounded (`src/lib/list-pagination.ts`); every
+  user-facing `findMany` on a list path must include `take` (or aggregate).
+- Empty/error states and total-count (or “has more”) UX must remain correct
+  after pagination.
+- Inventory and status of existing lists: `docs/list-pagination-inventory.md`.
+
 ## Scale / load acceptance (major releases — QA adjacency)
 
 Form security above is necessary but not sufficient for event-day safety. Before

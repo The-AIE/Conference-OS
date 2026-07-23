@@ -9,11 +9,17 @@ import {
   type RegistrationStatus,
 } from '@prisma/client';
 import {
+  decodeKeysetCursor,
+  encodeKeysetCursor,
+  sliceCursorPage,
+} from '@/lib/list-pagination';
+import {
   DISCOUNT_CODE_PAGE_SIZE,
   REGISTRATION_PAGE_SIZE,
   pageCount,
   type DiscountCodeQuery,
   type RegistrationQuery,
+  type RegistrationSort,
 } from '@/lib/ticketing-query';
 
 export interface RegistrationListRow {
@@ -60,6 +66,84 @@ export interface PaginatedResult<T> {
   pageSize: number;
   total: number;
   totalPages: number;
+  /** Keyset cursor for the next page (registrations). Null when no more rows. */
+  nextCursor?: string | null;
+  hasMore?: boolean;
+}
+
+function registrationCursorValue(
+  row: RegistrationListRow,
+  sort: RegistrationSort,
+  direction: 'asc' | 'desc'
+): string {
+  switch (sort) {
+    case 'name':
+      return `${(row.lastName ?? '').toLowerCase()}\u0000${(row.firstName ?? '').toLowerCase()}`;
+    case 'email':
+      return row.email.toLowerCase();
+    case 'ticket':
+      return row.ticketName.toLowerCase();
+    case 'status':
+      return row.status;
+    case 'amount': {
+      if (row.amountPaidCents === null) {
+        return direction === 'asc' ? '2147483647' : '-2147483648';
+      }
+      return String(row.amountPaidCents);
+    }
+    case 'checked-in': {
+      if (!row.checkInAt) {
+        // Match coalesce extremes used in ORDER BY
+        return direction === 'asc'
+          ? '9999-12-31T23:59:59.999Z'
+          : '0001-01-01T00:00:00.000Z';
+      }
+      return row.checkInAt.toISOString();
+    }
+    case 'registered':
+    default:
+      return row.createdAt.toISOString();
+  }
+}
+
+function registrationKeysetFilter(query: RegistrationQuery): Prisma.Sql {
+  if (!query.cursor) return Prisma.empty;
+  const decoded = decodeKeysetCursor(query.cursor);
+  if (!decoded || decoded.v === null) return Prisma.empty;
+
+  const op = query.direction === 'asc' ? Prisma.sql`>` : Prisma.sql`<`;
+  const expr = registrationSortExpr(query.sort, query.direction);
+
+  if (query.sort === 'amount') {
+    const n = Number.parseInt(decoded.v, 10);
+    if (!Number.isSafeInteger(n)) return Prisma.empty;
+    return Prisma.sql`AND (
+      ${expr} ${op} ${n}
+      OR (${expr} = ${n} AND id > ${decoded.id})
+    )`;
+  }
+
+  if (query.sort === 'registered' || query.sort === 'checked-in') {
+    const d = new Date(decoded.v);
+    if (Number.isNaN(d.getTime())) return Prisma.empty;
+    // For checked-in coalesced extremes, compare through the same expr.
+    if (query.sort === 'registered') {
+      return Prisma.sql`AND (
+        "createdAt" ${op} ${d}
+        OR ("createdAt" = ${d} AND id > ${decoded.id})
+      )`;
+    }
+    return Prisma.sql`AND (
+      ${expr} ${op} ${d}
+      OR (${expr} = ${d} AND id > ${decoded.id})
+    )`;
+  }
+
+  // Text / status sorts — compare the same expression used in ORDER BY
+  return Prisma.sql`AND (
+    ${expr} ${op} ${decoded.v}
+    OR (${expr} = ${decoded.v} AND id > ${decoded.id})
+  )`;
 }
 
 const registrationAmountSql = Prisma.sql`
@@ -92,21 +176,45 @@ interface DiscountCodeRawRow
   revenueForgoneLowerBoundCents: bigint;
 }
 
+/**
+ * Sort expressions use COALESCE so NULLS LAST is expressible as a total order
+ * for keyset (cursor) pagination. Keep ORDER BY and keyset filters in sync.
+ */
+function registrationSortExpr(sort: RegistrationSort, direction: 'asc' | 'desc'): Prisma.Sql {
+  if (sort === 'name') {
+    // lower-case for stable text order; empty string sorts first on ASC / last on DESC via pad
+    return Prisma.sql`lower(coalesce("lastName",'') || E'\\x00' || coalesce("firstName",''))`;
+  }
+  if (sort === 'email') {
+    return Prisma.sql`lower(email)`;
+  }
+  if (sort === 'ticket') {
+    return Prisma.sql`lower("ticketName")`;
+  }
+  if (sort === 'status') {
+    return Prisma.sql`status::text`;
+  }
+  if (sort === 'amount') {
+    // ASC: nulls last → treat as max int; DESC: nulls last → treat as min int
+    return direction === 'asc'
+      ? Prisma.sql`coalesce("amountPaidCents", 2147483647)`
+      : Prisma.sql`coalesce("amountPaidCents", -2147483648)`;
+  }
+  if (sort === 'checked-in') {
+    return direction === 'asc'
+      ? Prisma.sql`coalesce("checkInAt", 'infinity'::timestamptz)`
+      : Prisma.sql`coalesce("checkInAt", '-infinity'::timestamptz)`;
+  }
+  // registered — createdAt is non-null
+  return Prisma.sql`"createdAt"`;
+}
+
 function registrationOrder(query: RegistrationQuery): Prisma.Sql {
   const direction =
     query.direction === 'asc' ? Prisma.sql`ASC` : Prisma.sql`DESC`;
-  if (query.sort === 'name') {
-    return Prisma.sql`"lastName" ${direction} NULLS LAST, "firstName" ${direction} NULLS LAST, id ASC`;
-  }
-  const column = {
-    email: Prisma.sql`email`,
-    ticket: Prisma.sql`"ticketName"`,
-    status: Prisma.sql`status`,
-    amount: Prisma.sql`"amountPaidCents"`,
-    registered: Prisma.sql`"createdAt"`,
-    'checked-in': Prisma.sql`"checkInAt"`,
-  }[query.sort];
-  return Prisma.sql`${column} ${direction} NULLS LAST, id ASC`;
+  const expr = registrationSortExpr(query.sort, query.direction);
+  // Tie-break on id ASC always so keyset (sortVal, id) is total and stable.
+  return Prisma.sql`${expr} ${direction}, id ASC`;
 }
 
 function discountCodeOrder(query: DiscountCodeQuery): Prisma.Sql {
@@ -156,8 +264,11 @@ export async function getRegistrationPageWithClient(
     where: registrationWhere(eventId, query),
   });
   const totalPages = pageCount(total, REGISTRATION_PAGE_SIZE);
-  const page = Math.min(query.page, totalPages);
-  const offset = (page - 1) * REGISTRATION_PAGE_SIZE;
+  // Cursor is authoritative for deep pages; page is only used for "Page X of Y"
+  // when the client still sends it (first page / tests).
+  const page = query.cursor
+    ? Math.min(Math.max(1, query.page), totalPages)
+    : Math.min(Math.max(1, query.page || 1), totalPages);
   const statusFilter =
     query.status === 'all'
       ? Prisma.empty
@@ -174,8 +285,14 @@ export async function getRegistrationPageWithClient(
       )`
     : Prisma.empty;
   const orderBy = registrationOrder(query);
+  const keyset = registrationKeysetFilter(query);
+  const limit = REGISTRATION_PAGE_SIZE + 1;
+  // Prefer keyset when a cursor is present. Fall back to OFFSET for deep links
+  // / tests that only send `page` (still bounded; never unbounded findMany).
+  const offset =
+    query.cursor || page <= 1 ? 0 : (page - 1) * REGISTRATION_PAGE_SIZE;
 
-  const rows = await client.$queryRaw<RegistrationListRow[]>(Prisma.sql`
+  const rowsPlusOne = await client.$queryRaw<RegistrationListRow[]>(Prisma.sql`
     WITH "RegistrationRows" AS (
       SELECT
         r.id,
@@ -207,17 +324,31 @@ export async function getRegistrationPageWithClient(
     )
     SELECT *
     FROM "RegistrationRows"
+    WHERE TRUE
+      ${keyset}
     ORDER BY ${orderBy}
-    LIMIT ${REGISTRATION_PAGE_SIZE}
+    LIMIT ${limit}
     OFFSET ${offset}
   `);
 
+  const sliced = sliceCursorPage(
+    rowsPlusOne,
+    REGISTRATION_PAGE_SIZE,
+    (row) =>
+      encodeKeysetCursor({
+        v: registrationCursorValue(row, query.sort, query.direction),
+        id: row.id,
+      })
+  );
+
   return {
-    rows,
+    rows: sliced.rows,
     page,
     pageSize: REGISTRATION_PAGE_SIZE,
     total,
     totalPages,
+    nextCursor: sliced.nextCursor,
+    hasMore: sliced.hasMore,
   };
 }
 

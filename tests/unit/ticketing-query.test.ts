@@ -23,6 +23,7 @@ describe('ticketing list query parsing', () => {
       })
     ).toEqual({
       page: 3,
+      cursor: null,
       sort: 'amount',
       direction: 'asc',
       search: 'Ada',
@@ -41,6 +42,7 @@ describe('ticketing list query parsing', () => {
       })
     ).toEqual({
       page: 1,
+      cursor: null,
       sort: 'registered',
       direction: 'desc',
       search: '',

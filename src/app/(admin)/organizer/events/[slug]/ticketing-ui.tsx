@@ -128,6 +128,8 @@ export function SortableHeader({
           sort: field,
           direction,
           page: 1,
+          // empty string clears keyset cursor (queryHref omits '')
+          cursor: '',
         })}
         className="inline-flex items-center gap-1 hover:text-blue-300"
       >
@@ -150,6 +152,9 @@ export function Pagination({
   itemLabel,
   basePath,
   query,
+  /** When set, Next uses keyset cursor instead of page+1 (registrations). */
+  nextCursor,
+  hasMore,
 }: {
   page: number;
   totalPages: number;
@@ -157,32 +162,63 @@ export function Pagination({
   itemLabel: string;
   basePath: string;
   query: Record<string, string | number | undefined>;
+  nextCursor?: string | null;
+  hasMore?: boolean;
 }) {
+  const cursorMode = nextCursor !== undefined;
+  const showNext = cursorMode
+    ? Boolean(hasMore && nextCursor)
+    : page < totalPages;
+  const showPrev = cursorMode
+    ? Boolean(query.cursor)
+    : page > 1;
+
   return (
     <div className="mt-5 flex flex-wrap items-center justify-between gap-4 text-sm text-gray-400">
       <p>
         {total.toLocaleString()} {itemLabel}
+        {cursorMode && hasMore ? ' · more available' : ''}
       </p>
       <div className="flex items-center gap-3">
-        {page > 1 ? (
+        {showPrev ? (
           <Link
             className="rounded border border-gray-600 px-3 py-2 text-white hover:bg-gray-800"
-            href={queryHref(basePath, query, { page: page - 1 })}
+            href={
+              cursorMode
+                ? queryHref(basePath, query, {
+                    cursor: '',
+                    page: 1,
+                  })
+                : queryHref(basePath, query, { page: page - 1 })
+            }
           >
-            Previous
+            {cursorMode ? 'First' : 'Previous'}
           </Link>
         ) : (
           <span className="rounded border border-gray-800 px-3 py-2 text-gray-600">
-            Previous
+            {cursorMode ? 'First' : 'Previous'}
           </span>
         )}
         <span>
-          Page {page} of {totalPages}
+          {cursorMode
+            ? hasMore
+              ? `Showing ${page > 1 ? 'next' : 'first'} page`
+              : total === 0
+                ? 'Empty'
+                : 'End of list'
+            : `Page ${page} of ${totalPages}`}
         </span>
-        {page < totalPages ? (
+        {showNext ? (
           <Link
             className="rounded border border-gray-600 px-3 py-2 text-white hover:bg-gray-800"
-            href={queryHref(basePath, query, { page: page + 1 })}
+            href={
+              cursorMode
+                ? queryHref(basePath, query, {
+                    cursor: nextCursor ?? undefined,
+                    page: page + 1,
+                  })
+                : queryHref(basePath, query, { page: page + 1 })
+            }
           >
             Next
           </Link>

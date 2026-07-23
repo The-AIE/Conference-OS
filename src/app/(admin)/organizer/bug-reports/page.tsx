@@ -20,6 +20,7 @@ import {
 interface PageProps {
   searchParams?: Promise<{
     status?: string | string[];
+    page?: string | string[];
   }>;
 }
 
@@ -28,6 +29,8 @@ function first(value: string | string[] | undefined): string {
   return value ?? '';
 }
 
+const BUG_REPORT_PAGE_SIZE = 50;
+
 export default async function BugReportsTriagePage({ searchParams }: PageProps) {
   await requireAdmin();
   const params = await searchParams;
@@ -35,12 +38,19 @@ export default async function BugReportsTriagePage({ searchParams }: PageProps) 
   const statusFilter: BugReportStatus | undefined = isBugReportStatus(statusRaw)
     ? statusRaw
     : undefined;
+  const pageRaw = Number.parseInt(first(params?.page), 10);
+  const page = Number.isSafeInteger(pageRaw) && pageRaw > 0 ? pageRaw : 1;
+  const where = statusFilter ? { status: statusFilter } : undefined;
 
-  const rows = await prisma.bugReport.findMany({
-    where: statusFilter ? { status: statusFilter } : undefined,
-    orderBy: { createdAt: 'desc' },
-    take: 500,
-  });
+  const [total, rows] = await Promise.all([
+    prisma.bugReport.count({ where }),
+    prisma.bugReport.findMany({
+      where,
+      orderBy: { createdAt: 'desc' },
+      take: BUG_REPORT_PAGE_SIZE,
+      skip: (page - 1) * BUG_REPORT_PAGE_SIZE,
+    }),
+  ]);
 
   const clientRows: BugReportRow[] = rows.map((row) => ({
     id: row.id,
@@ -64,6 +74,9 @@ export default async function BugReportsTriagePage({ searchParams }: PageProps) 
       rows={clientRows}
       initialStatus={statusFilter ?? 'ALL'}
       githubConfigured={isGitHubBugReportConfigured()}
+      page={page}
+      pageSize={BUG_REPORT_PAGE_SIZE}
+      total={total}
     />
   );
 }

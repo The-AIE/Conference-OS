@@ -102,6 +102,8 @@ export default function RegistrationsManagerClient({
     search: query.search || undefined,
     status: query.status === 'all' ? undefined : query.status,
     codeId: query.codeId,
+    cursor: query.cursor || undefined,
+    page: query.page > 1 ? query.page : undefined,
   };
 
   const markPaid = async (invoiceId: string) => {
@@ -371,7 +373,16 @@ export default function RegistrationsManagerClient({
           </table>
           {page.rows.length === 0 && <p className="p-8 text-center text-gray-400">No registrations match these filters.</p>}
         </div>
-        <Pagination page={page.page} totalPages={page.totalPages} total={page.total} itemLabel="registrations" basePath={basePath} query={queryValues} />
+        <Pagination
+          page={page.page}
+          totalPages={page.totalPages}
+          total={page.total}
+          itemLabel="registrations"
+          basePath={basePath}
+          query={queryValues}
+          nextCursor={page.nextCursor ?? null}
+          hasMore={page.hasMore ?? false}
+        />
       </section>
 
       <section>

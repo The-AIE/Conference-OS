@@ -254,6 +254,7 @@ test('ticketing lists preserve payment snapshots and separate code holds from co
       event.id,
       {
         page: 1,
+        cursor: null,
         sort: 'amount',
         direction: 'asc',
         search: '',

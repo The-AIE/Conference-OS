@@ -12,12 +12,23 @@ interface CfpManagementPageProps {
   params: Promise<{
     slug: string;
   }>;
+  searchParams?: Promise<{ page?: string | string[] }>;
 }
+
+/** Bounded page size for CFP organizer list (#450). */
+const CFP_PAGE_SIZE = 100;
 
 export default async function CfpManagementPage({
   params,
+  searchParams,
 }: CfpManagementPageProps) {
   const { slug } = await params;
+  const raw = (await searchParams) ?? {};
+  const pageRaw = Number.parseInt(
+    Array.isArray(raw.page) ? raw.page[0] ?? '' : raw.page ?? '',
+    10
+  );
+  const page = Number.isSafeInteger(pageRaw) && pageRaw > 0 ? pageRaw : 1;
   const access = await requireAdminOrDemoEvent(slug);
 
   const event = await prisma.event.findUnique({
@@ -33,7 +44,9 @@ export default async function CfpManagementPage({
   // speaker fields needed by the Details panel and CSV export. Full scores
   // (including notes + reviewer id) for organizer aggregate — organizers
   // only; reviewers never see this surface.
-  const [submissions, reviewers] = await Promise.all([
+  // #450: bounded take + offset via searchParams (never unbounded findMany).
+  const [submissionTotal, submissions, reviewers] = await Promise.all([
+    prisma.cfpSubmission.count({ where: { eventId: event.id } }),
     prisma.cfpSubmission.findMany({
       where: { eventId: event.id },
       select: {
@@ -76,6 +89,8 @@ export default async function CfpManagementPage({
         },
       },
       orderBy: { createdAt: 'desc' },
+      take: CFP_PAGE_SIZE,
+      skip: (page - 1) * CFP_PAGE_SIZE,
     }),
     prisma.cfpReviewer.findMany({
       where: { eventId: event.id },
@@ -88,9 +103,9 @@ export default async function CfpManagementPage({
         createdAt: true,
       },
       orderBy: { createdAt: 'desc' },
+      take: 200,
     }),
   ]);
-
   const serializedSubmissions = submissions.map((s) => ({
     ...s,
     createdAt: s.createdAt.toISOString(),
@@ -113,6 +128,9 @@ export default async function CfpManagementPage({
       submissions={serializedSubmissions}
       reviewers={serializedReviewers}
       readOnly={access.readOnly}
+      page={page}
+      pageSize={CFP_PAGE_SIZE}
+      total={submissionTotal}
     />
   );
 }

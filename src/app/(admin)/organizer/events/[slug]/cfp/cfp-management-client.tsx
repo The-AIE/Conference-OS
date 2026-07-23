@@ -73,6 +73,10 @@ interface CfpManagementClientProps {
   submissions: CfpSubmissionWithScores[];
   reviewers: CfpReviewerRow[];
   readOnly?: boolean;
+  /** Server-side offset page (#450). */
+  page?: number;
+  pageSize?: number;
+  total?: number;
 }
 
 const STATUS_OPTIONS = [
@@ -389,7 +393,12 @@ export default function CfpManagementClient({
   submissions,
   reviewers,
   readOnly = false,
+  page = 1,
+  pageSize = 100,
+  total,
 }: CfpManagementClientProps) {
+  const submissionTotal = total ?? submissions.length;
+  const totalPages = Math.max(1, Math.ceil(submissionTotal / pageSize));
   // Optimistic status updates keyed by submission id — merged into the
   // server-provided `submissions` prop rather than forked into separate
   // state, so filtering/sorting always derives from one source.
@@ -628,10 +637,13 @@ export default function CfpManagementClient({
         <div>
           <h1 className="text-3xl font-bold tracking-tight text-white">CFP Submissions</h1>
           <p className="mt-2 text-sm text-gray-400">
-            {filteredSubmissions.length} submission
-            {filteredSubmissions.length !== 1 ? 's' : ''}
+            {filteredSubmissions.length} on this page
+            {submissionTotal !== filteredSubmissions.length
+              ? ` · ${submissionTotal.toLocaleString()} total`
+              : ''}
+            {totalPages > 1 ? ` · page ${page} of ${totalPages}` : ''}
             {submissions.length !== filteredSubmissions.length
-              ? ` (of ${submissions.length} total)`
+              ? ` (filtered from ${submissions.length} loaded)`
               : ''}
           </p>
         </div>
@@ -1082,6 +1094,41 @@ export default function CfpManagementClient({
           }
         />
       )}
+
+      {submissionTotal > pageSize ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-gray-400">
+          <p>
+            {submissionTotal.toLocaleString()} submission
+            {submissionTotal === 1 ? '' : 's'} · page {page} of {totalPages}
+          </p>
+          <div className="flex items-center gap-2">
+            {page > 1 ? (
+              <Link
+                href={`/organizer/events/${slug}/cfp?page=${page - 1}`}
+                className={`rounded border border-gray-600 px-3 py-2 text-white hover:bg-gray-800 ${focusRing}`}
+              >
+                Previous
+              </Link>
+            ) : (
+              <span className="rounded border border-gray-800 px-3 py-2 text-gray-600">
+                Previous
+              </span>
+            )}
+            {page < totalPages ? (
+              <Link
+                href={`/organizer/events/${slug}/cfp?page=${page + 1}`}
+                className={`rounded border border-gray-600 px-3 py-2 text-white hover:bg-gray-800 ${focusRing}`}
+              >
+                Next
+              </Link>
+            ) : (
+              <span className="rounded border border-gray-800 px-3 py-2 text-gray-600">
+                Next
+              </span>
+            )}
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

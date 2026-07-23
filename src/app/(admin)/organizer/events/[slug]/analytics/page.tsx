@@ -44,35 +44,59 @@ async function loadPnlSummary(eventId: string): Promise<AnalyticsPnlSummary> {
 
 /** Page-local analytics KPIs so demo read-only visitors never hit requireAdmin actions. */
 async function loadAnalyticsData(eventId: string): Promise<AnalyticsData> {
-  const [registrations, cfpSubmissionCount, scholarshipApplicationCount] =
-    await Promise.all([
-      prisma.registration.findMany({
-        where: { eventId },
-        select: {
-          status: true,
-          createdAt: true,
-          checkInAt: true,
-          espSynced: true,
-          ticketType: { select: { name: true } },
-        },
-      }),
-      prisma.cfpSubmission.count({ where: { eventId } }),
-      prisma.scholarshipApplication.count({ where: { eventId } }),
-    ]);
+  // #450: aggregate on the server — never load the full registration table.
+  const [
+    byStatus,
+    byTicketType,
+    timelineRows,
+    espSyncedCount,
+    cfpSubmissionCount,
+    scholarshipApplicationCount,
+  ] = await Promise.all([
+    prisma.registration.groupBy({
+      by: ['status'],
+      where: { eventId },
+      _count: { _all: true },
+    }),
+    prisma.registration.groupBy({
+      by: ['ticketTypeId'],
+      where: { eventId },
+      _count: { _all: true },
+    }),
+    prisma.$queryRaw<Array<{ date: Date; count: bigint }>>`
+      SELECT date_trunc('day', "createdAt") AS date, COUNT(*)::bigint AS count
+      FROM "Registration"
+      WHERE "eventId" = ${eventId}
+      GROUP BY 1
+      ORDER BY 1 ASC
+    `,
+    prisma.registration.count({ where: { eventId, espSynced: true } }),
+    prisma.cfpSubmission.count({ where: { eventId } }),
+    prisma.scholarshipApplication.count({ where: { eventId } }),
+  ]);
 
   const statusCounts: Record<string, number> = {};
-  const ticketTypeCounts: Record<string, number> = {};
-  const timelineMap = new Map<string, number>();
-
-  for (const reg of registrations) {
-    statusCounts[reg.status] = (statusCounts[reg.status] || 0) + 1;
-    const ticketName = reg.ticketType.name;
-    ticketTypeCounts[ticketName] = (ticketTypeCounts[ticketName] || 0) + 1;
-    const dateStr = reg.createdAt.toISOString().split('T')[0];
-    timelineMap.set(dateStr, (timelineMap.get(dateStr) || 0) + 1);
+  let totalRegistrations = 0;
+  for (const row of byStatus) {
+    statusCounts[row.status] = row._count._all;
+    totalRegistrations += row._count._all;
   }
 
-  const totalRegistrations = registrations.length;
+  const ticketTypeIds = byTicketType.map((r) => r.ticketTypeId);
+  const ticketTypes =
+    ticketTypeIds.length === 0
+      ? []
+      : await prisma.ticketType.findMany({
+          where: { id: { in: ticketTypeIds } },
+          select: { id: true, name: true },
+        });
+  const ticketNameById = new Map(ticketTypes.map((t) => [t.id, t.name]));
+  const ticketTypeCounts: Record<string, number> = {};
+  for (const row of byTicketType) {
+    const name = ticketNameById.get(row.ticketTypeId) ?? 'Unknown';
+    ticketTypeCounts[name] = (ticketTypeCounts[name] || 0) + row._count._all;
+  }
+
   const checkedInRegistrations = statusCounts['CHECKED_IN'] || 0;
 
   return {
@@ -82,15 +106,16 @@ async function loadAnalyticsData(eventId: string): Promise<AnalyticsData> {
     cancelledRegistrations: statusCounts['CANCELLED'] || 0,
     registrationsByTicketType: ticketTypeCounts,
     registrationsByStatus: statusCounts,
-    registrationTimeline: Array.from(timelineMap.entries())
-      .sort(([dateA], [dateB]) => dateA.localeCompare(dateB))
-      .map(([date, count]) => ({ date, count })),
+    registrationTimeline: timelineRows.map((row) => ({
+      date: new Date(row.date).toISOString().split('T')[0],
+      count: Number(row.count),
+    })),
     checkInRate:
       totalRegistrations === 0
         ? 0
         : Math.round((checkedInRegistrations / totalRegistrations) * 100),
-    espSyncedCount: registrations.filter((r) => r.espSynced).length,
-    espPendingCount: totalRegistrations - registrations.filter((r) => r.espSynced).length,
+    espSyncedCount,
+    espPendingCount: totalRegistrations - espSyncedCount,
     cfpSubmissionCount,
     scholarshipApplicationCount,
   };
@@ -108,9 +133,6 @@ export default async function AnalyticsPage({ params }: AnalyticsPageProps) {
       slug: true,
       startDate: true,
       endDate: true,
-      registrations: {
-        select: { status: true, createdAt: true, ticketType: { select: { name: true } } },
-      },
     },
   });
 

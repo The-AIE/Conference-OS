@@ -5,7 +5,7 @@
  * via any medium, is strictly prohibited.
  */
 
-import { useEffect, useMemo, useState, useTransition } from 'react';
+import { useEffect, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { format } from 'date-fns';
 import { toast } from 'sonner';
@@ -47,6 +47,9 @@ type Props = {
   rows: BugReportRow[];
   initialStatus: BugReportStatus | 'ALL';
   githubConfigured: boolean;
+  page?: number;
+  pageSize?: number;
+  total?: number;
 };
 
 function downloadText(filename: string, content: string, mime: string) {
@@ -88,6 +91,9 @@ export function BugReportsClient({
   rows,
   initialStatus,
   githubConfigured,
+  page = 1,
+  pageSize = 50,
+  total = rows.length,
 }: Props) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -98,30 +104,32 @@ export function BugReportsClient({
     rows[0]?.id ?? null
   );
   const [localRows, setLocalRows] = useState(rows);
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
 
   // Keep list in sync when server revalidates.
   useEffect(() => {
     setLocalRows(rows);
   }, [rows]);
 
-  const counts = useMemo(() => {
-    const c: Record<string, number> = { ALL: localRows.length };
-    for (const s of BUG_REPORT_STATUSES) c[s] = 0;
-    for (const row of localRows) {
-      c[row.status] = (c[row.status] ?? 0) + 1;
-    }
-    return c;
-  }, [localRows]);
+  // Page is already filtered/paginated on the server (#450).
+  const filtered = localRows;
 
-  const filtered = useMemo(() => {
-    if (statusFilter === 'ALL') return localRows;
-    return localRows.filter((r) => r.status === statusFilter);
-  }, [localRows, statusFilter]);
+  const buildHref = (next: {
+    status?: BugReportStatus | 'ALL';
+    page?: number;
+  }) => {
+    const status = next.status ?? statusFilter;
+    const p = next.page ?? page;
+    const params = new URLSearchParams();
+    if (status !== 'ALL') params.set('status', status);
+    if (p > 1) params.set('page', String(p));
+    const qs = params.toString();
+    return qs ? `/organizer/bug-reports?${qs}` : '/organizer/bug-reports';
+  };
 
   const applyStatusFilter = (next: BugReportStatus | 'ALL') => {
     setStatusFilter(next);
-    const qs = next === 'ALL' ? '' : `?status=${next}`;
-    router.replace(`/organizer/bug-reports${qs}`);
+    router.replace(buildHref({ status: next, page: 1 }));
   };
 
   const onStatusChange = (id: string, status: BugReportStatus) => {
@@ -254,8 +262,7 @@ export function BugReportsClient({
               }`}
               aria-pressed={active}
             >
-              {s}{' '}
-              <span className="ml-1 text-gray-400">({counts[s] ?? 0})</span>
+              {s}
             </button>
           );
         })}
@@ -449,6 +456,43 @@ export function BugReportsClient({
           })}
         </ul>
       )}
+
+      {total > 0 ? (
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-3 text-sm text-gray-400">
+          <p>
+            {total.toLocaleString()} report{total === 1 ? '' : 's'}
+            {totalPages > 1 ? ` · page ${page} of ${totalPages}` : ''}
+          </p>
+          <div className="flex items-center gap-2">
+            {page > 1 ? (
+              <button
+                type="button"
+                className="rounded border border-gray-600 px-3 py-2 text-white hover:bg-gray-800"
+                onClick={() => router.push(buildHref({ page: page - 1 }))}
+              >
+                Previous
+              </button>
+            ) : (
+              <span className="rounded border border-gray-800 px-3 py-2 text-gray-600">
+                Previous
+              </span>
+            )}
+            {page < totalPages ? (
+              <button
+                type="button"
+                className="rounded border border-gray-600 px-3 py-2 text-white hover:bg-gray-800"
+                onClick={() => router.push(buildHref({ page: page + 1 }))}
+              >
+                Next
+              </button>
+            ) : (
+              <span className="rounded border border-gray-800 px-3 py-2 text-gray-600">
+                Next
+              </span>
+            )}
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

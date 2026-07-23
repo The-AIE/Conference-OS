@@ -51,6 +51,11 @@ import {
   normalizeTicketRoleKind,
   type TicketRoleKind,
 } from '@/lib/ticket-role';
+import {
+  countBroadcastAudience,
+  searchBroadcastAttendees,
+  type BroadcastAttendeeRow,
+} from '@/lib/broadcast-recipients';
 
 interface SendBroadcastInput {
   requestId: string;
@@ -652,3 +657,63 @@ export async function sendTestBroadcast(
     ? { success: true }
     : { success: false, error: result.error || 'Test email could not be sent' };
 }
+
+/** Server-side audience count — never requires loading all registrations into the client. */
+export async function previewBroadcastAudience(input: {
+  eventId: string;
+  slug: string;
+  audience: unknown;
+}): Promise<{ success: true; total: number; smsEligible: number } | { success: false; error: string }> {
+  await requireAdmin();
+  if (!input?.eventId || !input?.slug) {
+    return { success: false, error: 'Choose a valid event' };
+  }
+  const event = await prisma.event.findFirst({
+    where: { id: input.eventId, slug: input.slug },
+    select: { id: true },
+  });
+  if (!event) return { success: false, error: 'Event not found' };
+
+  const parsed = parseAudienceSelector(input.audience);
+  if (!parsed.ok) return { success: false, error: parsed.error };
+
+  const counts = await countBroadcastAudience(event.id, parsed.value);
+  return { success: true, total: counts.total, smsEligible: counts.smsEligible };
+}
+
+/** Cursor-paginated attendee search for the individual-recipient picker. */
+export async function searchMessagingAttendees(input: {
+  eventId: string;
+  slug: string;
+  search?: string;
+  cursor?: string | null;
+  pageSize?: number;
+}): Promise<
+  | {
+      success: true;
+      rows: BroadcastAttendeeRow[];
+      hasMore: boolean;
+      nextCursor: string | null;
+      pageSize: number;
+    }
+  | { success: false; error: string }
+> {
+  await requireAdmin();
+  if (!input?.eventId || !input?.slug) {
+    return { success: false, error: 'Choose a valid event' };
+  }
+  const event = await prisma.event.findFirst({
+    where: { id: input.eventId, slug: input.slug },
+    select: { id: true },
+  });
+  if (!event) return { success: false, error: 'Event not found' };
+
+  const page = await searchBroadcastAttendees(event.id, {
+    search: typeof input.search === 'string' ? input.search : '',
+    cursor: input.cursor ?? null,
+    pageSize: input.pageSize,
+  });
+  return { success: true, ...page };
+}
+
+export type { BroadcastAttendeeRow };

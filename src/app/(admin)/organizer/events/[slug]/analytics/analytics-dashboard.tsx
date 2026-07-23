@@ -17,16 +17,9 @@ import { formatUsd } from '@/lib/expenses-core';
 import { toast } from 'sonner';
 import { EmptyState, ErrorBanner, LoadingBlock } from '@/components/organizer';
 
-interface RegistrationData {
-  status: string;
-  createdAt: Date;
-  ticketType: { name: string };
-}
-
 interface AnalyticsDashboardProps {
-  event: Pick<Event, 'id' | 'name' | 'slug'> & {
-    registrations: RegistrationData[];
-  };
+  /** #450: KPIs come from aggregates — never pass a full registration array. */
+  event: Pick<Event, 'id' | 'name' | 'slug'>;
   /** Server-fetched Budget/P&L snapshot (#272). */
   pnl: AnalyticsPnlSummary;
   /** Server-fetched KPIs so demo visitors never call requireAdmin actions. */
