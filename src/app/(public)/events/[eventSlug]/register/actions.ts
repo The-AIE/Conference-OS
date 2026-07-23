@@ -188,8 +188,15 @@ export async function createRegistration(
 
     // Read pricing here for the payment decision. Capacity is checked again
     // atomically inside createRegistrationWithInventory.
+    // Public purchase paths must never sell comp/scholarship inventory.
     const ticketType = await prisma.ticketType.findFirst({
-      where: { id: input.ticketTypeId, eventId: input.eventId },
+      where: {
+        id: input.ticketTypeId,
+        eventId: input.eventId,
+        isComped: false,
+        isScholarship: false,
+        quantity: { gt: 0 },
+      },
       select: { price: true },
     });
 
@@ -358,7 +365,13 @@ export async function requestInvoiceRegistration(
 
     const [ticketType, discountCode] = await Promise.all([
       prisma.ticketType.findFirst({
-        where: { id: input.ticketTypeId, eventId: input.eventId },
+        where: {
+          id: input.ticketTypeId,
+          eventId: input.eventId,
+          isComped: false,
+          isScholarship: false,
+          quantity: { gt: 0 },
+        },
         select: { price: true },
       }),
       input.discountCodeId

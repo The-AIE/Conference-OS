@@ -47,7 +47,7 @@ type ScholarshipFormData = z.infer<typeof scholarshipFormSchema>;
 export async function submitScholarshipApplication(
   eventSlug: string,
   data: ScholarshipFormData
-): Promise<{ success: boolean; error?: string }> {
+): Promise<{ success: boolean; applicationId?: string; error?: string }> {
   // Demo Mode: reject all mutations against demo-enabled events.
   // Placed before the try/catch so the DemoModeMutationError propagates directly.
   await assertNotDemoEventBySlug(eventSlug);
@@ -110,7 +110,7 @@ export async function submitScholarshipApplication(
       html: confirmationHtml,
     });
 
-    return { success: true };
+    return { success: true, applicationId: application.id };
   } catch (error) {
     console.error('Error submitting scholarship application:', error);
     if (error instanceof z.ZodError) {

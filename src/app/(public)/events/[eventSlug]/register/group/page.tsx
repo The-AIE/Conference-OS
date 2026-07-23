@@ -6,6 +6,16 @@
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/db";
 import GroupRegistrationClient from "./group-client";
+import {
+  cleanupExpiredPendingRegistrations,
+  getTicketInventoryCounts,
+} from "../inventory";
+import { getRegistrationAvailability } from "../availability";
+import { RegistrationUnavailable } from "../registration-unavailable";
+import {
+  filterPubliclyPurchasableTicketTypes,
+  publiclyPurchasableTicketTypeWhere,
+} from "@/lib/public-tickets";
 
 export const dynamic = "force-dynamic";
 
@@ -18,6 +28,8 @@ export default async function GroupRegistrationPage({
 }) {
   const { eventSlug } = await params;
   const { order: accessToken } = await searchParams;
+  const now = new Date();
+
   const event = await prisma.event.findUnique({
     where: { slug: eventSlug },
     select: {
@@ -25,20 +37,25 @@ export default async function GroupRegistrationPage({
       slug: true,
       name: true,
       ticketSaleOpen: true,
+      totalCapacity: true,
       ticketTypes: {
-        where: { quantity: { gt: 0 } },
+        where: publiclyPurchasableTicketTypeWhere(now),
         orderBy: { createdAt: "asc" },
-        select: { id: true, name: true, description: true, price: true },
-      },
-      discountCodes: {
-        where: {
-          OR: [{ expiresAt: null }, { expiresAt: { gte: new Date() } }],
+        select: {
+          id: true,
+          name: true,
+          description: true,
+          price: true,
+          quantity: true,
+          isComped: true,
+          isScholarship: true,
         },
-        select: { id: true, code: true },
       },
     },
   });
   if (!event) notFound();
+
+  // Existing group orders must still be manageable even if public sales closed.
   const groupOrder = accessToken
     ? await prisma.groupOrder.findFirst({
         where: { accessToken, eventId: event.id },
@@ -71,10 +88,68 @@ export default async function GroupRegistrationPage({
         },
       })
     : null;
+
+  if (groupOrder) {
+    return (
+      <GroupRegistrationClient
+        event={{
+          id: event.id,
+          slug: event.slug,
+          name: event.name,
+          ticketSaleOpen: event.ticketSaleOpen,
+          ticketTypes: [],
+        }}
+        groupOrder={JSON.parse(JSON.stringify(groupOrder))}
+      />
+    );
+  }
+
+  await cleanupExpiredPendingRegistrations({ eventId: event.id }, now);
+  const inventory = await getTicketInventoryCounts(
+    event.ticketTypes,
+    { eventId: event.id },
+    now
+  );
+  const availableTicketTypes = filterPubliclyPurchasableTicketTypes(
+    event.ticketTypes,
+    new Map(
+      [...inventory.entries()].map(([id, count]) => [
+        id,
+        { remaining: count.remaining },
+      ])
+    )
+  ).map((ticket) => ({
+    id: ticket.id,
+    name: ticket.name,
+    description: ticket.description,
+    price: ticket.price,
+  }));
+
+  const availability = getRegistrationAvailability({
+    ticketSaleOpen: event.ticketSaleOpen,
+    activeTicketTypeCount: availableTicketTypes.length,
+  });
+
+  if (availability !== "open") {
+    return (
+      <RegistrationUnavailable
+        eventName={event.name}
+        eventSlug={event.slug}
+        availability={availability}
+      />
+    );
+  }
+
   return (
     <GroupRegistrationClient
-      event={event}
-      groupOrder={groupOrder ? JSON.parse(JSON.stringify(groupOrder)) : null}
+      event={{
+        id: event.id,
+        slug: event.slug,
+        name: event.name,
+        ticketSaleOpen: event.ticketSaleOpen,
+        ticketTypes: availableTicketTypes,
+      }}
+      groupOrder={null}
     />
   );
 }

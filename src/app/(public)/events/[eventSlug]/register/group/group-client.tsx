@@ -25,7 +25,6 @@ type EventData = {
     description: string | null;
     price: number;
   }>;
-  discountCodes: Array<{ id: string; code: string }>;
 };
 type OrderData = {
   accessToken: string;
@@ -213,8 +212,8 @@ export default function GroupRegistrationClient({
             purchaserLastName: String(form.get("lastName")),
             purchaserEmail: String(form.get("email")),
             quantity: Number(form.get("quantity")),
-            discountCodeId:
-              String(form.get("discountCodeId") || "") || undefined,
+            discountCode:
+              String(form.get("discountCode") || "").trim() || undefined,
             paymentMethod: String(form.get("paymentMethod")) as
               "STRIPE" | "INVOICE",
             claimExpiryDays: Number(form.get("claimExpiryDays")),
@@ -295,18 +294,16 @@ export default function GroupRegistrationClient({
           </label>
         </div>
         <label className="block">
-          Discount
-          <select
-            name="discountCodeId"
-            className="mt-1 w-full rounded border px-3 py-2"
-          >
-            <option value="">No group discount</option>
-            {event.discountCodes.map((code) => (
-              <option key={code.id} value={code.id}>
-                {code.code}
-              </option>
-            ))}
-          </select>
+          Discount code
+          <input
+            name="discountCode"
+            type="text"
+            autoComplete="off"
+            spellCheck={false}
+            maxLength={64}
+            className="mt-1 w-full rounded border px-3 py-2 font-mono uppercase"
+            placeholder="Enter code (optional)"
+          />
         </label>
         <fieldset>
           <legend className="font-medium">Payment</legend>

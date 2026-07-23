@@ -37,7 +37,6 @@ interface RegisterClientProps {
   ticketTypes: Array<
     TicketType & { sold: number; held: number; remaining: number }
   >;
-  discountCodes: DiscountCode[];
   registrationCount: number;
   totalCapacity: number;
   questions: PublicRegistrationQuestion[];

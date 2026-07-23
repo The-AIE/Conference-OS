@@ -43,7 +43,8 @@ export interface CreateGroupOrderInput {
   purchaserLastName: string;
   purchaserEmail: string;
   quantity: number;
-  discountCodeId?: string;
+  /** Free-text discount code; looked up server-side (never enumerate codes to clients). */
+  discountCode?: string;
   paymentMethod: "STRIPE" | "INVOICE";
   claimExpiryDays: number;
   billingCompany?: string;
@@ -85,14 +86,23 @@ export async function createGroupOrder(input: CreateGroupOrderInput) {
     const attribution = await registrationAttributionData(input.attribution);
     const now = new Date();
     const ticket = await prisma.ticketType.findFirst({
-      where: { id: input.ticketTypeId, eventId: input.eventId },
+      where: {
+        id: input.ticketTypeId,
+        eventId: input.eventId,
+        // Public group purchase must not use comp/scholarship inventory.
+        isComped: false,
+        isScholarship: false,
+        quantity: { gt: 0 },
+      },
       select: { price: true, name: true },
     });
     if (!ticket) return { error: "Ticket type not found" };
-    const discount = input.discountCodeId
+
+    const codeText = input.discountCode?.trim().toUpperCase() || "";
+    const discount = codeText
       ? await prisma.discountCode.findFirst({
           where: {
-            id: input.discountCodeId,
+            code: codeText,
             eventId: input.eventId,
             OR: [{ expiresAt: null }, { expiresAt: { gte: now } }],
           },
@@ -109,7 +119,7 @@ export async function createGroupOrder(input: CreateGroupOrderInput) {
           },
         })
       : null;
-    if (input.discountCodeId && !discount)
+    if (codeText && !discount)
       return { error: "Discount code not found or expired" };
     if (
       discount?.maxUses &&

@@ -80,8 +80,13 @@ export default function ScholarshipApplyForm({
     try {
       const result = await submitScholarshipApplication(eventSlug, data);
 
-      if (result.success) {
-        router.push(`/events/${eventSlug}/scholarships/confirm`);
+      if (result.success && result.applicationId) {
+        router.push(
+          `/events/${eventSlug}/scholarships/confirm?id=${encodeURIComponent(result.applicationId)}`
+        );
+      } else if (result.success) {
+        // Fallback: never show confirm without submission context.
+        router.push(`/events/${eventSlug}/scholarships/apply`);
       } else {
         setSubmitError(result.error || 'Failed to submit application. Please try again.');
       }
