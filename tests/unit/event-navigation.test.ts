@@ -206,14 +206,17 @@ describe('event navigation', () => {
     replaceMock.mockReset();
     await act(async () => {
       root.render(
-        createElement(EventWorkspaceShell, {
-          eventName: 'Member Event',
-          eventSlug: 'member-event',
-          workspaceMode: 'member',
-          eventMemberRole: 'REVIEWER',
-          reviewerOnly: true,
-          children: createElement('p', null, 'Event content'),
-        })
+        createElement(
+          EventWorkspaceShell,
+          {
+            eventName: 'Member Event',
+            eventSlug: 'member-event',
+            workspaceMode: 'member',
+            eventMemberRole: 'REVIEWER',
+            reviewerOnly: true,
+          },
+          createElement('p', null, 'Event content')
+        )
       );
     });
 
@@ -231,12 +234,15 @@ describe('event navigation', () => {
   it('keeps organizer nav for admin workspace mode', async () => {
     await act(async () => {
       root.render(
-        createElement(EventWorkspaceShell, {
-          eventName: 'Admin Event',
-          eventSlug: 'admin-event',
-          workspaceMode: 'admin',
-          children: createElement('p', null, 'Event content'),
-        })
+        createElement(
+          EventWorkspaceShell,
+          {
+            eventName: 'Admin Event',
+            eventSlug: 'admin-event',
+            workspaceMode: 'admin',
+          },
+          createElement('p', null, 'Event content')
+        )
       );
     });
 
