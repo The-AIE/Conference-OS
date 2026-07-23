@@ -189,6 +189,11 @@ model Event {
   offsiteEvents          OffsiteEvent[]
   crmSyncs               CrmSync[]
   savedSegments          SavedSegment[]
+  // Product feature flags (schema-delta §Y). Json map of flag → boolean.
+  // Missing / null = all off. Checked via isFeatureEnabled(event, flag).
+  features               Json?
+  // #442: attendee directory profiles for this event.
+  directoryProfiles      DirectoryProfile[]
 }
 
 enum EventStatus {
@@ -340,6 +345,8 @@ model Registration {
   scholarshipApplication  ScholarshipApplication?
   answers                 RegistrationAnswer[]
   groupSeat               GroupSeat?
+  // #442: opt-in attendee directory profile (privacy-first, default off).
+  directoryProfile        DirectoryProfile?
 
   @@index([eventId, status])
   @@index([transferTokenHash])
@@ -2166,4 +2173,41 @@ model CrmSync {
 
   @@index([eventId])
   @@index([provider, status])
+}
+
+/// #442: who may initiate peer contact with this attendee via the platform
+/// relay. Default NOBODY keeps privacy-first posture until the attendee opts in.
+enum DirectoryContactPolicy {
+  EVERYONE
+  MUTUAL_ONLY
+  NOBODY
+}
+
+/// #442: per-registration attendee directory profile. Everything defaults off
+/// (not listed, all fields hidden, contact = NOBODY). Email/phone are never
+/// directory fields — contact goes through platform relay only (#444+).
+/// fieldVisibility is a JSON map of DirectoryFieldKey → boolean; missing keys
+/// are treated as false (hidden). Additive.
+model DirectoryProfile {
+  id              String                 @id @default(cuid())
+  registrationId  String                 @unique
+  registration    Registration           @relation(fields: [registrationId], references: [id], onDelete: Cascade)
+  eventId         String
+  event           Event                  @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  /// Master opt-in: false = never appear in directory listings/queries.
+  visible         Boolean                @default(false)
+  /// Per-field visibility. Keys: name, photo, company, title, bio, interests, socials.
+  fieldVisibility Json                   @default("{}")
+  contactPolicy   DirectoryContactPolicy @default(NOBODY)
+  bio             String?
+  interests       String[]               @default([])
+  photoUrl        String?
+  xHandle         String?
+  linkedinUrl     String?
+  websiteUrl      String?
+  githubUrl       String?
+  createdAt       DateTime               @default(now())
+  updatedAt       DateTime               @updatedAt
+
+  @@index([eventId, visible])
 }

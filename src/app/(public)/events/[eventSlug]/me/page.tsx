@@ -23,6 +23,10 @@ import {
   ACTIVE_SESSION_SIGNUP_STATUSES,
   resolveSessionCapacity,
 } from '@/lib/session-signups';
+import {
+  ATTENDEE_DIRECTORY_FLAG,
+  isFeatureEnabled,
+} from '@/lib/event-features';
 import { OnboardingChecklistPanel } from './onboarding-checklist';
 import { OnboardingPassCard } from './onboarding-pass';
 
@@ -58,6 +62,7 @@ export default async function AttendeeHomePage({
       startDate: true,
       endDate: true,
       websiteUrl: true,
+      features: true,
       venue: { select: { name: true, city: true, state: true } },
     },
   });
@@ -65,6 +70,8 @@ export default async function AttendeeHomePage({
   if (!event) {
     notFound();
   }
+
+  const directoryEnabled = isFeatureEnabled(event, ATTENDEE_DIRECTORY_FLAG);
 
   const registration = await prisma.registration.findFirst({
     where: {
@@ -265,6 +272,14 @@ export default async function AttendeeHomePage({
           >
             Event page
           </Link>
+          {directoryEnabled && (
+            <Link
+              href={`/events/${eventSlug}/me/directory`}
+              className="inline-flex items-center justify-center rounded-lg border-2 border-gray-300 px-6 py-3 text-sm font-semibold text-gray-700 hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-nebula-500 focus-visible:ring-offset-2"
+            >
+              Directory settings
+            </Link>
+          )}
           <Link
             href={`/events/${eventSlug}/privacy`}
             className="inline-flex items-center justify-center rounded-lg border-2 border-gray-300 px-6 py-3 text-sm font-semibold text-gray-700 hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-nebula-500 focus-visible:ring-offset-2"

@@ -113,6 +113,8 @@ function makeEvent(overrides: Partial<Event> = {}): Event {
     earlyAccessEmails: [],
     demoMode: false,
     showProspectusAvailability: false,
+    // Product feature flags map (schema-delta §Y); null = all off.
+    features: null,
     createdAt: new Date(),
     updatedAt: new Date(),
     ...overrides,
