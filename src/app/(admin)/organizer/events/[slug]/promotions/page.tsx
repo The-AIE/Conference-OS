@@ -12,6 +12,11 @@ import { listPromotionSkillSummaries } from '@/lib/promotions';
 import { getLinkedInConnectionState } from '@/lib/promotions/channels/linkedin/connection';
 import { getMetaConnectionState } from '@/lib/promotions/channels/meta/connection';
 import { getGoogleAdsConnectionState } from '@/lib/promotions/channels/google/connection';
+import { computePaidPromoRoi } from '@/lib/promotions/attribution-server';
+import {
+  formatCentsUsd,
+  formatRoas,
+} from '@/lib/promotions/attribution';
 import { PromotionsClient } from './promotions-client';
 
 interface PromotionsPageProps {
@@ -37,6 +42,7 @@ export default async function PromotionsPage({
       endDate: true,
       cfpOpen: true,
       ticketSaleOpen: true,
+      timezone: true,
     },
   });
   if (!event) notFound();
@@ -197,6 +203,108 @@ export default async function PromotionsPage({
       ? sp.google_ads_message
       : undefined;
 
+  let attribution = {
+    byChannel: [] as Array<{
+      channel: string;
+      spendCents: number;
+      impressions: number;
+      clicks: number;
+      registrations: number;
+      revenueCents: number;
+      costPerRegistrationCents: number | null;
+      roas: number | null;
+      hasSpend: boolean;
+      spendLabel: string;
+      cprLabel: string;
+      revenueLabel: string;
+      roasLabel: string;
+    }>,
+    rows: [] as Array<{
+      key: string;
+      channel: string;
+      source: string;
+      medium: string;
+      campaign: string;
+      spendCents: number;
+      registrations: number;
+      costPerRegistrationCents: number | null;
+      hasSpend: boolean;
+      spendLabel: string;
+      cprLabel: string;
+      registrationsLabel: string;
+    }>,
+    notes: [] as string[],
+    totals: {
+      spendCents: 0,
+      registrations: 0,
+      revenueCents: 0,
+      costPerRegistrationCents: null as number | null,
+      spendLabel: '—',
+      cprLabel: '—',
+      registrationsLabel: '0',
+    },
+  };
+
+  try {
+    const roi = await computePaidPromoRoi({
+      eventId: event.id,
+      timezone: event.timezone || 'America/New_York',
+      touch: 'last',
+    });
+    attribution = {
+      byChannel: roi.byChannel.map((row) => ({
+        channel: row.channel,
+        spendCents: row.spendCents,
+        impressions: row.impressions,
+        clicks: row.clicks,
+        registrations: row.registrations,
+        revenueCents: row.revenueCents,
+        costPerRegistrationCents: row.costPerRegistrationCents,
+        roas: row.roas,
+        hasSpend: row.hasSpend,
+        spendLabel: row.hasSpend ? formatCentsUsd(row.spendCents) : '—',
+        cprLabel: row.hasSpend
+          ? formatCentsUsd(row.costPerRegistrationCents)
+          : '—',
+        revenueLabel: formatCentsUsd(row.revenueCents),
+        roasLabel: row.hasSpend ? formatRoas(row.roas) : '—',
+      })),
+      rows: roi.rows.slice(0, 12).map((row) => ({
+        key: row.key,
+        channel: row.channel,
+        source: row.source,
+        medium: row.medium,
+        campaign: row.campaign,
+        spendCents: row.spendCents,
+        registrations: row.registrations,
+        costPerRegistrationCents: row.costPerRegistrationCents,
+        hasSpend: row.hasSpend,
+        spendLabel: row.hasSpend ? formatCentsUsd(row.spendCents) : '—',
+        cprLabel: row.hasSpend
+          ? formatCentsUsd(row.costPerRegistrationCents)
+          : '—',
+        registrationsLabel: String(row.registrations),
+      })),
+      notes: roi.notes,
+      totals: {
+        spendCents: roi.totals.spendCents,
+        registrations: roi.totals.registrations,
+        revenueCents: roi.totals.revenueCents,
+        costPerRegistrationCents: roi.totals.costPerRegistrationCents,
+        spendLabel:
+          roi.totals.spendCents > 0
+            ? formatCentsUsd(roi.totals.spendCents)
+            : '—',
+        cprLabel: formatCentsUsd(roi.totals.costPerRegistrationCents),
+        registrationsLabel: String(roi.totals.registrations),
+      },
+    };
+  } catch {
+    attribution.notes = [
+      'Could not load paid-promo attribution. Registrations may still be captured via UTMs.',
+    ];
+  }
+
   return (
     <PromotionsClient
       event={{
@@ -308,6 +416,7 @@ export default async function PromotionsPage({
       }))}
       googleAdsFlash={googleAdsFlash}
       googleAdsMessage={googleAdsMessage}
+      attribution={attribution}
     />
   );
 }

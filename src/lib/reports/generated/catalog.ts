@@ -20,6 +20,7 @@ import invoices from "../definitions/invoices.report";
 import marketing_attribution from "../definitions/marketing-attribution.report";
 import no_shows from "../definitions/no-shows.report";
 import opt_in_health from "../definitions/opt-in-health.report";
+import paid_promo_roi from "../definitions/paid-promo-roi.report";
 import registration_answers from "../definitions/registration-answers.report";
 import scholarships from "../definitions/scholarships.report";
 import session_feedback_scorecards from "../definitions/session-feedback-scorecards.report";
@@ -46,6 +47,7 @@ const REGISTRATIONS: ReportRegistration[] = [
   marketing_attribution,
   no_shows,
   opt_in_health,
+  paid_promo_roi,
   registration_answers,
   scholarships,
   session_feedback_scorecards,

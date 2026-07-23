@@ -27,6 +27,7 @@ const EXPECTED_REPORT_KEYS = [
   "attendees",
   "ticket-sales",
   "marketing-attribution",
+  "paid-promo-roi",
   "registration-answers",
   "invoices",
   "sponsors",

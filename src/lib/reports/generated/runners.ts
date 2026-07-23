@@ -31,6 +31,8 @@ import no_showsReport from "../definitions/no-shows.report";
 import no_showsRunner from "../definitions/no-shows.runner";
 import opt_in_healthReport from "../definitions/opt-in-health.report";
 import opt_in_healthRunner from "../definitions/opt-in-health.runner";
+import paid_promo_roiReport from "../definitions/paid-promo-roi.report";
+import paid_promo_roiRunner from "../definitions/paid-promo-roi.runner";
 import registration_answersReport from "../definitions/registration-answers.report";
 import registration_answersRunner from "../definitions/registration-answers.runner";
 import scholarshipsReport from "../definitions/scholarships.report";
@@ -71,6 +73,7 @@ export const REPORT_RUNNERS: Record<string, ReportRunner> = {
   [marketing_attributionReport.meta.key]: marketing_attributionRunner,
   [no_showsReport.meta.key]: no_showsRunner,
   [opt_in_healthReport.meta.key]: opt_in_healthRunner,
+  [paid_promo_roiReport.meta.key]: paid_promo_roiRunner,
   [registration_answersReport.meta.key]: registration_answersRunner,
   [scholarshipsReport.meta.key]: scholarshipsRunner,
   [session_feedback_scorecardsReport.meta.key]: session_feedback_scorecardsRunner,

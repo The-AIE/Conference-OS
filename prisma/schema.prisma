@@ -208,6 +208,8 @@ model Event {
   linkedInAdCampaigns    LinkedInAdCampaign[] // #440 LinkedIn Ads
   metaAdCampaigns        MetaAdCampaign[] // #438 Meta Ads
   googleAdsCampaigns     GoogleAdsCampaign[] // #439 Google Ads
+  // #441: paid-promo spend/click/impression snapshots for CPR attribution
+  promoChannelPerformance PromoChannelPerformance[]
   // #454: peer messaging safety
   messageBlocks          MessageBlock[]
   messageReports         MessageReport[]
@@ -2769,6 +2771,43 @@ model GoogleAdsAd {
 
   @@index([adGroupId])
   @@index([googleAdId])
+}
+
+// ─── #441 Paid-promo attribution (spend + UTM-attributed regs → CPR) ───
+// Daily channel performance snapshots joined to Registration first/last-touch
+// UTMs. Channel adapters (Meta/Google/LinkedIn) upsert spend/clicks/impressions;
+// missing spend still leaves attributed registration counts visible.
+
+/// One day of paid-channel metrics for an event, keyed by UTM dimensions so it
+/// joins cleanly to Registration attribution fields from #141 / #436.
+model PromoChannelPerformance {
+  id                 String   @id @default(cuid())
+  eventId            String
+  event              Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  /// meta | google | linkedin | generic (matches ChannelHint)
+  channel            String
+  /// Calendar day (date-only) this metrics row covers.
+  metricDate         DateTime @db.Date
+  utmSource          String
+  utmMedium          String   @default("paid")
+  utmCampaign        String
+  /// External ad-platform campaign id when known; empty string when unknown.
+  externalCampaignId String   @default("")
+  spendCents         Int      @default(0)
+  currency           String   @default("USD")
+  impressions        Int      @default(0)
+  clicks             Int      @default(0)
+  /// Origin of the row: meta | google | linkedin | manual | stub
+  provider           String   @default("manual")
+  lastSyncedAt       DateTime?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  @@unique([eventId, channel, metricDate, utmSource, utmMedium, utmCampaign, externalCampaignId])
+  @@index([eventId])
+  @@index([eventId, channel])
+  @@index([eventId, metricDate])
+  @@index([eventId, utmSource, utmMedium, utmCampaign])
 }
 
 // ─── #454: Peer messaging safety (block / report / moderation) ─
