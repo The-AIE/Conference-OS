@@ -8,7 +8,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
-  registrationFindMany: vi.fn(),
+  registrationGroupBy: vi.fn(),
+  registrationCount: vi.fn(),
+  ticketTypeFindMany: vi.fn(),
+  queryRaw: vi.fn(),
   cfpCount: vi.fn(),
   scholarshipCount: vi.fn(),
 }));
@@ -16,7 +19,12 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/auth", () => ({ requireAdmin: mocks.requireAdmin }));
 vi.mock("@/lib/db", () => ({
   prisma: {
-    registration: { findMany: mocks.registrationFindMany },
+    registration: {
+      groupBy: mocks.registrationGroupBy,
+      count: mocks.registrationCount,
+    },
+    ticketType: { findMany: mocks.ticketTypeFindMany },
+    $queryRaw: mocks.queryRaw,
     cfpSubmission: { count: mocks.cfpCount },
     scholarshipApplication: { count: mocks.scholarshipCount },
   },
@@ -28,29 +36,32 @@ describe("getAnalyticsData module counts", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.requireAdmin.mockResolvedValue("admin-1");
-    mocks.registrationFindMany.mockResolvedValue([
-      {
-        status: "CONFIRMED",
-        createdAt: new Date("2026-01-01T12:00:00Z"),
-        checkInAt: null,
-        espSynced: true,
-        ticketType: { name: "General" },
-      },
-      {
-        status: "CONFIRMED",
-        createdAt: new Date("2026-01-02T12:00:00Z"),
-        checkInAt: null,
-        espSynced: false,
-        ticketType: { name: "General" },
-      },
-      {
-        status: "CHECKED_IN",
-        createdAt: new Date("2026-01-02T15:00:00Z"),
-        checkInAt: new Date("2026-01-10T09:00:00Z"),
-        espSynced: true,
-        ticketType: { name: "VIP" },
-      },
+    // #450: aggregation happens in the database, not in JS. The action issues
+    // two groupBy calls (by status, by ticketTypeId).
+    mocks.registrationGroupBy.mockImplementation(
+      async (args: { by: string[] }) => {
+        if (args.by.includes("status")) {
+          return [
+            { status: "CONFIRMED", _count: { _all: 2 } },
+            { status: "CHECKED_IN", _count: { _all: 1 } },
+          ];
+        }
+        return [
+          { ticketTypeId: "tt_general", _count: { _all: 2 } },
+          { ticketTypeId: "tt_vip", _count: { _all: 1 } },
+        ];
+      }
+    );
+    mocks.ticketTypeFindMany.mockResolvedValue([
+      { id: "tt_general", name: "General" },
+      { id: "tt_vip", name: "VIP" },
     ]);
+    mocks.queryRaw.mockResolvedValue([
+      { date: new Date("2026-01-01T00:00:00Z"), count: BigInt(1) },
+      { date: new Date("2026-01-02T00:00:00Z"), count: BigInt(2) },
+    ]);
+    // Real synced count from the DB — never fabricated from loaded rows.
+    mocks.registrationCount.mockResolvedValue(2);
     mocks.cfpCount.mockResolvedValue(7);
     mocks.scholarshipCount.mockResolvedValue(4);
   });
@@ -59,15 +70,18 @@ describe("getAnalyticsData module counts", () => {
     const data = await getAnalyticsData("evt_123");
 
     expect(mocks.requireAdmin).toHaveBeenCalled();
-    expect(mocks.registrationFindMany).toHaveBeenCalledWith({
+    expect(mocks.registrationGroupBy).toHaveBeenCalledWith({
+      by: ["status"],
       where: { eventId: "evt_123" },
-      select: {
-        status: true,
-        createdAt: true,
-        checkInAt: true,
-        espSynced: true,
-        ticketType: { select: { name: true } },
-      },
+      _count: { _all: true },
+    });
+    expect(mocks.registrationGroupBy).toHaveBeenCalledWith({
+      by: ["ticketTypeId"],
+      where: { eventId: "evt_123" },
+      _count: { _all: true },
+    });
+    expect(mocks.registrationCount).toHaveBeenCalledWith({
+      where: { eventId: "evt_123", espSynced: true },
     });
     expect(mocks.cfpCount).toHaveBeenCalledWith({
       where: { eventId: "evt_123" },
@@ -82,5 +96,10 @@ describe("getAnalyticsData module counts", () => {
     expect(data.scholarshipApplicationCount).toBe(4);
     expect(data.totalRegistrations).toBe(3);
     expect(data.checkedInRegistrations).toBe(1);
+    expect(data.registrationsByTicketType).toEqual({ General: 2, VIP: 1 });
+    expect(data.registrationTimeline).toEqual([
+      { date: "2026-01-01", count: 1 },
+      { date: "2026-01-02", count: 2 },
+    ]);
   });
 });
