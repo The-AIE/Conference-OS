@@ -186,6 +186,9 @@ model Event {
   vendors                Vendor[]
   pageConfig             EventPageConfig?
   inviteLists            InviteList[]
+  offsiteEvents          OffsiteEvent[]
+  crmSyncs               CrmSync[]
+  savedSegments          SavedSegment[]
 }
 
 enum EventStatus {
@@ -1050,19 +1053,20 @@ model VirtualBoothOffer {
 }
 
 model Sponsor {
-  id           String         @id @default(cuid())
-  companyName  String
-  website      String?
-  logoUrl      String?
-  description  String?
-  contactName  String
-  contactEmail String
-  contactPhone String?
-  linkedinUrl  String?
-  xHandle      String?
-  clerkUserId  String?
-  events       EventSponsor[]
-  createdAt    DateTime       @default(now())
+  id            String         @id @default(cuid())
+  companyName   String
+  website       String?
+  logoUrl       String?
+  description   String?
+  contactName   String
+  contactEmail  String
+  contactPhone  String?
+  linkedinUrl   String?
+  xHandle       String?
+  clerkUserId   String?
+  events        EventSponsor[]
+  offsiteEvents OffsiteEvent[]
+  createdAt     DateTime       @default(now())
 }
 
 model EventSponsor {
@@ -2099,4 +2103,67 @@ model Invitee {
   @@unique([inviteListId, email])
   @@index([inviteListId])
   @@index([status])
+}
+
+/// #49: a reusable, organizer-defined attendee filter that messaging, reports,
+/// and CRM export can all consume. `definition` is a JSON filter tree
+/// (field/operator/value, AND/OR groups) compiled server-side to a Prisma
+/// `where` clause via an allowlisted field compiler — never raw SQL/arbitrary
+/// queries. Additive.
+model SavedSegment {
+  id         String   @id @default(cuid())
+  eventId    String
+  event      Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  name       String
+  definition Json // filter tree
+  createdBy  String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([eventId])
+}
+
+/// #72: an offsite/side event (meetup, dinner, tour) attached to a main
+/// event, with sponsor attribution and a keyless "open in maps" link
+/// (GOOGLE_MAPS_API_KEY only needed for embedded maps, env-gated). Additive.
+model OffsiteEvent {
+  id           String    @id @default(cuid())
+  eventId      String
+  event        Event     @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  title        String
+  description  String?
+  startTime    DateTime?
+  endTime      DateTime?
+  locationName String?
+  address      String?
+  mapsUrl      String? // keyless "open in maps" deep link
+  sponsorId    String?
+  sponsor      Sponsor?  @relation(fields: [sponsorId], references: [id])
+  capacity     Int?
+  isPublished  Boolean   @default(false)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@index([eventId])
+}
+
+/// #47: generic CRM sync record, mirroring EspSync's shape for a
+/// non-email-service integration (Monday.com first, HubSpot/Salesforce
+/// later). `provider` is a free-form string key (not an enum yet) so new
+/// CRM providers don't require a migration. Additive.
+model CrmSync {
+  id           String   @id @default(cuid())
+  eventId      String
+  event        Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  provider     String // "monday" | "hubspot" | "salesforce" | ...
+  direction    String // "push" | "pull"
+  recordType   String
+  recordId     String
+  crmRecordId  String?
+  status       String
+  errorMessage String?
+  syncedAt     DateTime @default(now())
+
+  @@index([eventId])
+  @@index([provider, status])
 }
