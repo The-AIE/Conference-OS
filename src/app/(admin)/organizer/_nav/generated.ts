@@ -12,6 +12,7 @@ import type { OrganizerNavRegistration } from './types';
 import budget from './budget.nav';
 import cfp from './cfp.nav';
 import checkin from './checkin.nav';
+import community_partners from './community-partners.nav';
 import esp from './esp.nav';
 import integrations from './integrations.nav';
 import invites from './invites.nav';
@@ -36,6 +37,7 @@ export const ORGANIZER_NAV_REGISTRATIONS: OrganizerNavRegistration[] = [
   budget,
   cfp,
   checkin,
+  community_partners,
   esp,
   integrations,
   invites,

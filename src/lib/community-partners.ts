@@ -1,0 +1,372 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+/**
+ * Community Partner persistence (#320).
+ *
+ * Composite of free SponsorTier EventSponsor (logo) + AffiliateOrganization
+ * (scholarship free-pass quota). No schema changes.
+ */
+
+import { prisma } from '@/lib/db';
+import {
+  COMMUNITY_PARTNER_TIER_NAME,
+  computePartnerQuotaUsage,
+  encodeCommunityPartnerNotes,
+  isCommunityPartnerTier,
+  parseCommunityPartnerNotes,
+  syntheticPartnerContactEmail,
+  type CommunityPartnerParsedInput,
+} from '@/lib/community-partners-core';
+
+export type CommunityPartnerRow = {
+  /** AffiliateOrganization id — primary handle for quota. */
+  id: string;
+  eventSponsorId: string;
+  sponsorId: string;
+  name: string;
+  logoUrl: string | null;
+  website: string | null;
+  contactName: string | null;
+  contactEmail: string | null;
+  quota: number;
+  used: number;
+  remaining: number;
+  notes: string | null;
+};
+
+export async function ensureCommunityPartnerTier(eventId: string) {
+  const existing = await prisma.sponsorTier.findFirst({
+    where: {
+      eventId,
+      price: 0,
+      name: { equals: COMMUNITY_PARTNER_TIER_NAME, mode: 'insensitive' },
+    },
+  });
+  if (existing) return existing;
+
+  const maxOrder = await prisma.sponsorTier.aggregate({
+    where: { eventId },
+    _max: { displayOrder: true },
+  });
+
+  return prisma.sponsorTier.create({
+    data: {
+      eventId,
+      name: COMMUNITY_PARTNER_TIER_NAME,
+      description:
+        'Free community partnerships: logo on the public event site and a scholarship free-pass quota.',
+      kind: 'LEVEL',
+      price: 0,
+      benefits: {
+        logo_placement: {
+          value: 'Community Partner listing on the event site.',
+        },
+        free_pass_quota: {
+          value: 'Scholarship free-pass quota via AffiliateOrganization.',
+        },
+      },
+      maxSponsors: null,
+      logoSize: 'small',
+      boothIncluded: false,
+      boothSizeOptions: [],
+      ticketsIncluded: 0,
+      emailMailings: 0,
+      displayOrder: (maxOrder._max.displayOrder ?? 0) + 10,
+      isPublished: true,
+    },
+  });
+}
+
+export async function listCommunityPartners(
+  eventId: string
+): Promise<CommunityPartnerRow[]> {
+  const orgs = await prisma.affiliateOrganization.findMany({
+    where: { eventId },
+    orderBy: { name: 'asc' },
+    include: {
+      _count: {
+        select: {
+          scholarshipApplications: { where: { status: 'APPROVED' } },
+        },
+      },
+    },
+  });
+
+  const communityOrgs = orgs.filter(
+    (o) => parseCommunityPartnerNotes(o.notes).isCommunityPartner
+  );
+  if (communityOrgs.length === 0) return [];
+
+  const eventSponsorIds = communityOrgs
+    .map((o) => parseCommunityPartnerNotes(o.notes).eventSponsorId)
+    .filter((id): id is string => Boolean(id));
+
+  const eventSponsors =
+    eventSponsorIds.length > 0
+      ? await prisma.eventSponsor.findMany({
+          where: { eventId, id: { in: eventSponsorIds } },
+          include: { sponsor: true, tier: true },
+        })
+      : [];
+
+  const esById = new Map(eventSponsors.map((es) => [es.id, es]));
+
+  const rows: CommunityPartnerRow[] = [];
+  for (const org of communityOrgs) {
+    const meta = parseCommunityPartnerNotes(org.notes);
+    const es = meta.eventSponsorId ? esById.get(meta.eventSponsorId) : undefined;
+    const usage = computePartnerQuotaUsage(
+      org.quota,
+      org._count.scholarshipApplications
+    );
+    rows.push({
+      id: org.id,
+      eventSponsorId: es?.id ?? meta.eventSponsorId ?? '',
+      sponsorId: es?.sponsorId ?? '',
+      name: org.name,
+      logoUrl: es?.logoUrl || es?.sponsor.logoUrl || null,
+      website: es?.sponsor.website ?? null,
+      contactName: org.contactName,
+      contactEmail: org.contactEmail,
+      quota: usage.quota,
+      used: usage.used,
+      remaining: usage.remaining,
+      notes: meta.freeText || null,
+    });
+  }
+  return rows;
+}
+
+/** Public logo listing: EventSponsors on the free Community Partner tier. */
+export async function listPublicCommunityPartners(eventId: string): Promise<
+  Array<{
+    id: string;
+    companyName: string;
+    logoUrl: string | null;
+    website: string | null;
+  }>
+> {
+  const tiers = await prisma.sponsorTier.findMany({
+    where: { eventId, price: 0 },
+    select: { id: true, name: true, price: true, kind: true },
+  });
+  const cpTierIds = tiers.filter(isCommunityPartnerTier).map((t) => t.id);
+  if (cpTierIds.length === 0) return [];
+
+  const rows = await prisma.eventSponsor.findMany({
+    where: { eventId, tierId: { in: cpTierIds } },
+    include: { sponsor: true },
+    orderBy: { createdAt: 'asc' },
+  });
+
+  return rows.map((es) => ({
+    id: es.id,
+    companyName: es.sponsor.companyName,
+    logoUrl: es.logoUrl || es.sponsor.logoUrl || null,
+    website: es.sponsor.website ?? null,
+  }));
+}
+
+export async function createCommunityPartner(
+  eventId: string,
+  input: CommunityPartnerParsedInput & { logoUrl: string | null }
+): Promise<{ id: string }> {
+  const tier = await ensureCommunityPartnerTier(eventId);
+  const name = input.name.trim();
+  const contactName = input.contactName?.trim() || name;
+  const contactEmail =
+    input.contactEmail?.trim() || syntheticPartnerContactEmail(name, eventId);
+
+  return prisma.$transaction(async (tx) => {
+    const org = await tx.affiliateOrganization.create({
+      data: {
+        eventId,
+        name,
+        contactName,
+        contactEmail,
+        quota: input.quota,
+        notes: encodeCommunityPartnerNotes({ freeText: input.notes }),
+      },
+    });
+
+    const sponsor = await tx.sponsor.create({
+      data: {
+        companyName: name,
+        website: input.website ?? null,
+        logoUrl: input.logoUrl ?? null,
+        contactName,
+        contactEmail,
+      },
+    });
+
+    const eventSponsor = await tx.eventSponsor.create({
+      data: {
+        eventId,
+        sponsorId: sponsor.id,
+        tierId: tier.id,
+        logoUrl: input.logoUrl ?? null,
+        paid: true, // free tier — no payment owed
+        notes: encodeCommunityPartnerNotes({
+          affiliateOrgId: org.id,
+          freeText: input.notes,
+        }),
+      },
+    });
+
+    await tx.affiliateOrganization.update({
+      where: { id: org.id },
+      data: {
+        notes: encodeCommunityPartnerNotes({
+          affiliateOrgId: org.id,
+          eventSponsorId: eventSponsor.id,
+          freeText: input.notes,
+        }),
+      },
+    });
+
+    await tx.eventSponsor.update({
+      where: { id: eventSponsor.id },
+      data: {
+        notes: encodeCommunityPartnerNotes({
+          affiliateOrgId: org.id,
+          eventSponsorId: eventSponsor.id,
+          freeText: input.notes,
+        }),
+      },
+    });
+
+    return { id: org.id };
+  });
+}
+
+export async function updateCommunityPartner(
+  eventId: string,
+  affiliateOrgId: string,
+  input: CommunityPartnerParsedInput & { logoUrl: string | null }
+): Promise<void> {
+  const org = await prisma.affiliateOrganization.findFirst({
+    where: { id: affiliateOrgId, eventId },
+  });
+  if (!org) {
+    throw new Error('Community partner not found for this event');
+  }
+  const meta = parseCommunityPartnerNotes(org.notes);
+  if (!meta.isCommunityPartner) {
+    throw new Error('Not a community partner organization');
+  }
+  if (!meta.eventSponsorId) {
+    throw new Error('Community partner is missing logo placement link');
+  }
+
+  const eventSponsor = await prisma.eventSponsor.findFirst({
+    where: { id: meta.eventSponsorId, eventId },
+    include: { sponsor: true },
+  });
+  if (!eventSponsor) {
+    throw new Error('Community partner logo record not found for this event');
+  }
+
+  const name = input.name.trim();
+  const contactName = input.contactName?.trim() || name;
+  const contactEmail =
+    input.contactEmail?.trim() || org.contactEmail || syntheticPartnerContactEmail(name, eventId);
+  const notes = encodeCommunityPartnerNotes({
+    affiliateOrgId: org.id,
+    eventSponsorId: eventSponsor.id,
+    freeText: input.notes,
+  });
+
+  await prisma.$transaction([
+    prisma.affiliateOrganization.update({
+      where: { id: org.id },
+      data: {
+        name,
+        contactName,
+        contactEmail,
+        quota: input.quota,
+        notes,
+      },
+    }),
+    prisma.sponsor.update({
+      where: { id: eventSponsor.sponsorId },
+      data: {
+        companyName: name,
+        website: input.website ?? null,
+        logoUrl: input.logoUrl ?? null,
+        contactName,
+        contactEmail,
+      },
+    }),
+    prisma.eventSponsor.update({
+      where: { id: eventSponsor.id },
+      data: {
+        logoUrl: input.logoUrl ?? null,
+        notes,
+      },
+    }),
+  ]);
+}
+
+export async function deleteCommunityPartner(
+  eventId: string,
+  affiliateOrgId: string
+): Promise<void> {
+  const org = await prisma.affiliateOrganization.findFirst({
+    where: { id: affiliateOrgId, eventId },
+    include: {
+      _count: {
+        select: { scholarshipApplications: true },
+      },
+    },
+  });
+  if (!org) {
+    throw new Error('Community partner not found for this event');
+  }
+  const meta = parseCommunityPartnerNotes(org.notes);
+  if (!meta.isCommunityPartner) {
+    throw new Error('Not a community partner organization');
+  }
+
+  if (org._count.scholarshipApplications > 0) {
+    // Keep the affiliate org so historical scholarship refs stay valid; only
+    // remove public logo placement. Clear the community-partner marker so it
+    // no longer appears in the partner manager as an active partner.
+    if (meta.eventSponsorId) {
+      await prisma.eventSponsor.deleteMany({
+        where: { id: meta.eventSponsorId, eventId },
+      });
+    }
+    await prisma.affiliateOrganization.update({
+      where: { id: org.id },
+      data: {
+        notes: meta.freeText || null,
+      },
+    });
+    return;
+  }
+
+  await prisma.$transaction(async (tx) => {
+    if (meta.eventSponsorId) {
+      const es = await tx.eventSponsor.findFirst({
+        where: { id: meta.eventSponsorId, eventId },
+        select: { id: true, sponsorId: true },
+      });
+      if (es) {
+        await tx.eventSponsor.delete({ where: { id: es.id } });
+        const other = await tx.eventSponsor.count({
+          where: { sponsorId: es.sponsorId },
+        });
+        if (other === 0) {
+          await tx.sponsor.delete({ where: { id: es.sponsorId } }).catch(() => {
+            // Sponsor may be referenced elsewhere; ignore cleanup failure.
+          });
+        }
+      }
+    }
+    await tx.affiliateOrganization.delete({ where: { id: org.id } });
+  });
+}

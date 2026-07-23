@@ -29,6 +29,7 @@ import {
 import { loadPublicEventReviewSocialProof } from '@/lib/event-reviews-data';
 import { TestimonialsSection } from '@/components/testimonials-section';
 import { ConferenceReviewsSection } from '@/components/conference-reviews-section';
+import { isCommunityPartnerTier } from '@/lib/community-partners-core';
 import {
   buildEventPageDataAvailability,
   resolveEventPageConfig,
@@ -222,8 +223,13 @@ export default async function EventPage({ params, searchParams }: EventPageProps
     ? pickFeaturedSpeakers(event.sessions)
     : [];
 
+  // Paid / organizing sponsors only — community partners (free tier) render separately.
+  const paidSponsors = event.sponsors.filter((es) => !isCommunityPartnerTier(es.tier));
+  const communityPartnerRows = event.sponsors.filter((es) =>
+    isCommunityPartnerTier(es.tier)
+  );
   // Sponsors ordered by tier (ORGANIZING first, then displayOrder), then company.
-  const sponsorsByTier = [...event.sponsors].sort((a, b) => {
+  const sponsorsByTier = [...paidSponsors].sort((a, b) => {
     if (a.tier.kind !== b.tier.kind) {
       return a.tier.kind === 'ORGANIZING' ? -1 : 1;
     }
@@ -248,7 +254,9 @@ export default async function EventPage({ params, searchParams }: EventPageProps
     hasFeaturedSpeakers: featuredSpeakers.length > 0,
     // Type gates still apply via section visibility defaults; data flags
     // remain truthful so an organizer can re-enable a section if wanted.
-    hasSponsors: typeCapabilities.showSponsors && sponsorsByTier.length > 0,
+    hasSponsors:
+      typeCapabilities.showSponsors &&
+      (sponsorsByTier.length > 0 || communityPartnerRows.length > 0),
     ticketSaleOpen: event.ticketSaleOpen,
     cfpOpen: typeCapabilities.showCfp && event.cfpOpen,
     scholarshipOpen: event.scholarshipOpen,
@@ -347,6 +355,16 @@ export default async function EventPage({ params, searchParams }: EventPageProps
                     companyName: es.sponsor.companyName,
                     logoUrl: es.sponsor.logoUrl,
                   },
+                }))
+              : []
+          }
+          communityPartners={
+            typeCapabilities.showSponsors
+              ? communityPartnerRows.map((es) => ({
+                  id: es.id,
+                  companyName: es.sponsor.companyName,
+                  logoUrl: es.logoUrl || es.sponsor.logoUrl || null,
+                  website: es.sponsor.website ?? null,
                 }))
               : []
           }

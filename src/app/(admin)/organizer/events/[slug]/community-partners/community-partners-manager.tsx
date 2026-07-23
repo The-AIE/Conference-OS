@@ -1,0 +1,400 @@
+'use client';
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import { useState, useTransition } from 'react';
+import { useRouter } from 'next/navigation';
+import { Handshake, Pencil, Plus, Trash2, X } from 'lucide-react';
+import type { CommunityPartnerRow } from '@/lib/community-partners';
+import type { CommunityPartnerFormInput } from '@/lib/community-partners-core';
+import {
+  createCommunityPartnerAction,
+  updateCommunityPartnerAction,
+  deleteCommunityPartnerAction,
+} from './actions';
+
+interface PartnerFormState {
+  name: string;
+  logoUrl: string;
+  quota: string;
+  website: string;
+  contactName: string;
+  contactEmail: string;
+  notes: string;
+}
+
+const EMPTY_FORM: PartnerFormState = {
+  name: '',
+  logoUrl: '',
+  quota: '5',
+  website: '',
+  contactName: '',
+  contactEmail: '',
+  notes: '',
+};
+
+function partnerToForm(p: CommunityPartnerRow): PartnerFormState {
+  return {
+    name: p.name,
+    logoUrl: p.logoUrl ?? '',
+    quota: String(p.quota),
+    website: p.website ?? '',
+    contactName: p.contactName ?? '',
+    contactEmail: p.contactEmail ?? '',
+    notes: p.notes ?? '',
+  };
+}
+
+function formToInput(form: PartnerFormState): CommunityPartnerFormInput {
+  const quotaNum = Number.parseInt(form.quota, 10);
+  return {
+    name: form.name,
+    logoUrl: form.logoUrl || null,
+    quota: Number.isFinite(quotaNum) ? quotaNum : -1,
+    website: form.website || null,
+    contactName: form.contactName || null,
+    contactEmail: form.contactEmail || null,
+    notes: form.notes || null,
+  };
+}
+
+const fieldClass =
+  'mt-1 w-full rounded-md border border-gray-600 bg-gray-900 px-3 py-2 text-sm text-gray-100 focus:border-blue-500 focus:outline-none';
+
+export default function CommunityPartnersManager({
+  eventId,
+  slug,
+  eventName,
+  partners,
+}: {
+  eventId: string;
+  slug: string;
+  eventName: string;
+  partners: CommunityPartnerRow[];
+}) {
+  const router = useRouter();
+  const [error, setError] = useState<string | null>(null);
+  const [isPending, startTransition] = useTransition();
+  const [showForm, setShowForm] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [form, setForm] = useState<PartnerFormState>(EMPTY_FORM);
+
+  const openCreate = () => {
+    setEditingId(null);
+    setForm(EMPTY_FORM);
+    setError(null);
+    setShowForm(true);
+  };
+
+  const openEdit = (p: CommunityPartnerRow) => {
+    setEditingId(p.id);
+    setForm(partnerToForm(p));
+    setError(null);
+    setShowForm(true);
+  };
+
+  const closeForm = () => {
+    setShowForm(false);
+    setEditingId(null);
+    setForm(EMPTY_FORM);
+    setError(null);
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    const input = formToInput(form);
+    startTransition(async () => {
+      const result = editingId
+        ? await updateCommunityPartnerAction(slug, editingId, input)
+        : await createCommunityPartnerAction(slug, eventId, input);
+      if (!result.success) {
+        setError(result.error ?? 'Save failed');
+        return;
+      }
+      closeForm();
+      router.refresh();
+    });
+  };
+
+  const handleDelete = (p: CommunityPartnerRow) => {
+    if (
+      !window.confirm(
+        `Remove community partner “${p.name}”? Their logo is removed from the public site. Scholarship history is preserved if any applications are linked.`
+      )
+    ) {
+      return;
+    }
+    setError(null);
+    startTransition(async () => {
+      const result = await deleteCommunityPartnerAction(slug, p.id);
+      if (!result.success) {
+        setError(result.error ?? 'Delete failed');
+        return;
+      }
+      router.refresh();
+    });
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <h1 className="text-2xl font-bold text-white">Community Partners</h1>
+          <p className="mt-1 text-sm text-gray-400">
+            Free-tier partners for {eventName}: logo on the public event site and a
+            scholarship free-pass quota (via affiliate organizations).
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={openCreate}
+          className="inline-flex items-center gap-2 rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-500"
+        >
+          <Plus className="h-4 w-4" aria-hidden />
+          Add partner
+        </button>
+      </div>
+
+      {error && (
+        <div
+          role="alert"
+          className="rounded-md border border-red-800 bg-red-950/50 px-4 py-3 text-sm text-red-200"
+        >
+          {error}
+        </div>
+      )}
+
+      {showForm && (
+        <form
+          onSubmit={handleSubmit}
+          className="rounded-lg border border-gray-700 bg-gray-900/60 p-5 space-y-4"
+        >
+          <div className="flex items-center justify-between">
+            <h2 className="text-lg font-semibold text-white">
+              {editingId ? 'Edit partner' : 'New community partner'}
+            </h2>
+            <button
+              type="button"
+              onClick={closeForm}
+              className="rounded p-1 text-gray-400 hover:bg-gray-800 hover:text-white"
+              aria-label="Close form"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <label className="block text-sm text-gray-300 sm:col-span-2">
+              Name <span className="text-red-400">*</span>
+              <input
+                required
+                value={form.name}
+                onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
+                className={fieldClass}
+                placeholder="Meetup, nonprofit, or community org"
+              />
+            </label>
+            <label className="block text-sm text-gray-300">
+              Logo URL
+              <input
+                type="url"
+                value={form.logoUrl}
+                onChange={(e) => setForm((f) => ({ ...f, logoUrl: e.target.value }))}
+                className={fieldClass}
+                placeholder="https://…"
+              />
+            </label>
+            <label className="block text-sm text-gray-300">
+              Free-pass quota <span className="text-red-400">*</span>
+              <input
+                required
+                type="number"
+                min={0}
+                step={1}
+                value={form.quota}
+                onChange={(e) => setForm((f) => ({ ...f, quota: e.target.value }))}
+                className={fieldClass}
+              />
+              <span className="mt-1 block text-xs text-gray-500">
+                Scholarship approvals tied to this partner count against the quota.
+              </span>
+            </label>
+            <label className="block text-sm text-gray-300">
+              Website
+              <input
+                type="url"
+                value={form.website}
+                onChange={(e) => setForm((f) => ({ ...f, website: e.target.value }))}
+                className={fieldClass}
+                placeholder="https://…"
+              />
+            </label>
+            <label className="block text-sm text-gray-300">
+              Contact name
+              <input
+                value={form.contactName}
+                onChange={(e) =>
+                  setForm((f) => ({ ...f, contactName: e.target.value }))
+                }
+                className={fieldClass}
+              />
+            </label>
+            <label className="block text-sm text-gray-300">
+              Contact email
+              <input
+                type="email"
+                value={form.contactEmail}
+                onChange={(e) =>
+                  setForm((f) => ({ ...f, contactEmail: e.target.value }))
+                }
+                className={fieldClass}
+              />
+            </label>
+            <label className="block text-sm text-gray-300 sm:col-span-2">
+              Notes
+              <textarea
+                value={form.notes}
+                onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))}
+                rows={2}
+                className={fieldClass}
+              />
+            </label>
+          </div>
+
+          <div className="flex gap-2">
+            <button
+              type="submit"
+              disabled={isPending}
+              className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-500 disabled:opacity-50"
+            >
+              {isPending ? 'Saving…' : editingId ? 'Save changes' : 'Create partner'}
+            </button>
+            <button
+              type="button"
+              onClick={closeForm}
+              className="rounded-md border border-gray-600 px-4 py-2 text-sm text-gray-300 hover:bg-gray-800"
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
+
+      {partners.length === 0 && !showForm ? (
+        <div className="rounded-lg border border-dashed border-gray-700 bg-gray-900/40 px-6 py-12 text-center">
+          <Handshake className="mx-auto h-10 w-10 text-gray-600" aria-hidden />
+          <p className="mt-3 text-sm text-gray-400">
+            No community partners yet. Add a free-tier partner for logo placement and
+            a scholarship free-pass quota.
+          </p>
+          <button
+            type="button"
+            onClick={openCreate}
+            className="mt-4 inline-flex items-center gap-2 rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-500"
+          >
+            <Plus className="h-4 w-4" aria-hidden />
+            Add partner
+          </button>
+        </div>
+      ) : (
+        <div className="overflow-x-auto rounded-lg border border-gray-700">
+          <table className="min-w-full divide-y divide-gray-700 text-sm">
+            <thead className="bg-gray-900/80">
+              <tr>
+                <th scope="col" className="px-4 py-3 text-left font-medium text-gray-300">
+                  Partner
+                </th>
+                <th scope="col" className="px-4 py-3 text-left font-medium text-gray-300">
+                  Quota
+                </th>
+                <th scope="col" className="px-4 py-3 text-left font-medium text-gray-300">
+                  Used
+                </th>
+                <th scope="col" className="px-4 py-3 text-left font-medium text-gray-300">
+                  Remaining
+                </th>
+                <th scope="col" className="px-4 py-3 text-right font-medium text-gray-300">
+                  Actions
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-gray-800 bg-gray-950/40">
+              {partners.map((p) => (
+                <tr key={p.id}>
+                  <td className="px-4 py-3">
+                    <div className="flex items-center gap-3">
+                      {p.logoUrl ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={p.logoUrl}
+                          alt=""
+                          className="h-8 w-8 rounded object-contain bg-white p-0.5"
+                        />
+                      ) : (
+                        <div className="flex h-8 w-8 items-center justify-center rounded bg-gray-800 text-xs text-gray-400">
+                          {p.name.slice(0, 1).toUpperCase()}
+                        </div>
+                      )}
+                      <div>
+                        <div className="font-medium text-white">{p.name}</div>
+                        {p.website && (
+                          <a
+                            href={p.website}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-xs text-blue-400 hover:underline"
+                          >
+                            {p.website.replace(/^https?:\/\//, '')}
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                  </td>
+                  <td className="px-4 py-3 text-gray-200">{p.quota}</td>
+                  <td className="px-4 py-3 text-gray-200">{p.used}</td>
+                  <td className="px-4 py-3">
+                    <span
+                      className={
+                        p.remaining === 0
+                          ? 'font-medium text-amber-400'
+                          : 'text-gray-200'
+                      }
+                    >
+                      {p.remaining}
+                    </span>
+                  </td>
+                  <td className="px-4 py-3 text-right">
+                    <div className="inline-flex gap-1">
+                      <button
+                        type="button"
+                        onClick={() => openEdit(p)}
+                        disabled={isPending}
+                        className="rounded p-2 text-gray-400 hover:bg-gray-800 hover:text-white"
+                        aria-label={`Edit ${p.name}`}
+                      >
+                        <Pencil className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDelete(p)}
+                        disabled={isPending}
+                        className="rounded p-2 text-gray-400 hover:bg-red-950 hover:text-red-300"
+                        aria-label={`Delete ${p.name}`}
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}

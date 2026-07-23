@@ -8,6 +8,7 @@ import { notFound } from "next/navigation";
 import Link from "next/link";
 import { eventPageTitle } from "@/lib/page-title";
 import { publicSponsorPath } from "@/lib/sponsor-public-path";
+import { isCommunityPartnerTier } from "@/lib/community-partners-core";
 /* eslint-disable @next/next/no-img-element */
 
 export async function generateMetadata({
@@ -48,8 +49,14 @@ export default async function SponsorsPage({
 
   if (!event) notFound();
 
-  const byTier = new Map<string, { tier: (typeof event.sponsors)[number]["tier"]; rows: typeof event.sponsors }>();
-  for (const es of event.sponsors) {
+  const paidSponsors = event.sponsors.filter((es) => !isCommunityPartnerTier(es.tier));
+  const communityPartners = event.sponsors.filter((es) => isCommunityPartnerTier(es.tier));
+
+  const byTier = new Map<
+    string,
+    { tier: (typeof event.sponsors)[number]["tier"]; rows: typeof event.sponsors }
+  >();
+  for (const es of paidSponsors) {
     const entry = byTier.get(es.tierId) ?? { tier: es.tier, rows: [] as typeof event.sponsors };
     entry.rows.push(es);
     byTier.set(es.tierId, entry);
@@ -72,7 +79,7 @@ export default async function SponsorsPage({
         </Link>
       </div>
 
-      {groups.length === 0 && (
+      {groups.length === 0 && communityPartners.length === 0 && (
         <p className="text-center text-muted-foreground">Sponsors will be announced soon.</p>
       )}
 
@@ -111,6 +118,58 @@ export default async function SponsorsPage({
           </div>
         </section>
       ))}
+
+      {communityPartners.length > 0 && (
+        <section className="mb-14" aria-labelledby="community-partners-heading">
+          <div className="mb-6 text-center">
+            <h2 id="community-partners-heading" className="text-xl font-bold">
+              Community Partners
+            </h2>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Aligned community organizations supporting the event (logo placement; free tier).
+            </p>
+          </div>
+          <div className="flex flex-wrap justify-center gap-4">
+            {communityPartners.map((es) => {
+              const logo = es.logoUrl || es.sponsor.logoUrl;
+              const website = es.sponsor.website;
+              const inner = (
+                <>
+                  {logo ? (
+                    <img
+                      src={logo}
+                      alt={es.sponsor.companyName}
+                      className="h-12 w-auto max-w-full object-contain"
+                    />
+                  ) : (
+                    <span className="text-center text-sm font-medium text-muted-foreground">
+                      {es.sponsor.companyName}
+                    </span>
+                  )}
+                </>
+              );
+              const className =
+                "flex h-20 w-40 items-center justify-center rounded-lg border border-dashed border-border bg-muted/30 px-3 py-2";
+              return website ? (
+                <a
+                  key={es.id}
+                  href={website}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={`${className} transition-shadow hover:shadow-sm`}
+                  title={es.sponsor.companyName}
+                >
+                  {inner}
+                </a>
+              ) : (
+                <div key={es.id} className={className} title={es.sponsor.companyName}>
+                  {inner}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
     </div>
   );
 }
