@@ -4,6 +4,7 @@
  * via any medium, is strictly prohibited.
  */
 import { ReactNode } from 'react';
+import { headers } from 'next/headers';
 import Script from 'next/script';
 import { prisma } from '@/lib/db';
 import { buildThemeCss, THEME_FONTS } from '@/lib/theme';
@@ -12,6 +13,10 @@ import {
   DemoRoleSelector,
 } from '@/components/demo-discovery';
 import { readDemoSessionCookies } from '@/lib/demo-mode-session-server';
+import {
+  CSP_NONCE_HEADER,
+  injectScriptNonces,
+} from '@/lib/security-headers';
 
 interface EventPublicLayoutProps {
   children: ReactNode;
@@ -58,6 +63,15 @@ export default async function EventPublicLayout({
   const ga = event.gaMeasurementId?.trim();
   const pixel = event.metaPixelId?.trim();
   const li = event.linkedinPartnerId?.trim();
+  // Middleware-issued CSP nonce (#505) so analytics next/script tags match
+  // script-src 'nonce-…' (Next also stamps its own boot scripts from the
+  // request CSP header).
+  const nonce = (await headers()).get(CSP_NONCE_HEADER) ?? undefined;
+  const customHeadHtml = event.customHeadScripts
+    ? nonce
+      ? injectScriptNonces(event.customHeadScripts, nonce)
+      : event.customHeadScripts
+    : null;
 
   return (
     <div data-event-theme="">
@@ -73,8 +87,9 @@ export default async function EventPublicLayout({
           <Script
             src={`https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(ga)}`}
             strategy="afterInteractive"
+            nonce={nonce}
           />
-          <Script id="ga4-init" strategy="afterInteractive">
+          <Script id="ga4-init" strategy="afterInteractive" nonce={nonce}>
             {`window.dataLayer = window.dataLayer || [];
 function gtag(){dataLayer.push(arguments);}
 gtag('js', new Date());
@@ -85,7 +100,7 @@ gtag('config', '${ga.replace(/'/g, '')}');`}
 
       {/* Meta Pixel */}
       {pixel && (
-        <Script id="meta-pixel" strategy="afterInteractive">
+        <Script id="meta-pixel" strategy="afterInteractive" nonce={nonce}>
           {`!function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?
 n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;
 n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;
@@ -98,7 +113,7 @@ fbq('track', 'PageView');`}
 
       {/* LinkedIn Insight Tag */}
       {li && (
-        <Script id="linkedin-insight" strategy="afterInteractive">
+        <Script id="linkedin-insight" strategy="afterInteractive" nonce={nonce}>
           {`_linkedin_partner_id = '${li.replace(/'/g, '')}';
 window._linkedin_data_partner_ids = window._linkedin_data_partner_ids || [];
 window._linkedin_data_partner_ids.push(_linkedin_partner_id);
@@ -110,11 +125,13 @@ s.parentNode.insertBefore(b,s)})(window.lintrk);`}
         </Script>
       )}
 
-      {/* Custom snippets for other platforms (admin-provided) */}
-      {event.customHeadScripts && (
+      {/* Custom snippets for other platforms (admin-provided). Script tags
+          get the page nonce when possible; residual gap: inline handlers /
+          non-script widgets still need organizer review under CSP. */}
+      {customHeadHtml && (
         <div
           suppressHydrationWarning
-          dangerouslySetInnerHTML={{ __html: event.customHeadScripts }}
+          dangerouslySetInnerHTML={{ __html: customHeadHtml }}
         />
       )}
 

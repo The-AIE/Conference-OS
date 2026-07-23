@@ -7,12 +7,14 @@ import { describe, expect, it } from "vitest";
 import {
   buildContentSecurityPolicy,
   buildSecurityHeaders,
+  createCspNonce,
+  injectScriptNonces,
   PUBLIC_EVENT_HTML_CACHE,
   PUBLIC_MARKETING_ASSET_CACHE,
 } from "@/lib/security-headers";
 
 describe("security headers", () => {
-  it("emits the standard header set including CSP and frame-ancestors", () => {
+  it("emits the static header set without CSP (CSP is middleware/nonce)", () => {
     const headers = buildSecurityHeaders();
     const map = Object.fromEntries(headers.map((h) => [h.key, h.value]));
 
@@ -20,21 +22,66 @@ describe("security headers", () => {
     expect(map["Referrer-Policy"]).toBe("strict-origin-when-cross-origin");
     expect(map["Permissions-Policy"]).toContain("camera=()");
     expect(map["X-Frame-Options"]).toBe("DENY");
+    // CSP must not be dual-emitted from next.config (#505).
+    expect(map["Content-Security-Policy"]).toBeUndefined();
+  });
 
-    const csp = map["Content-Security-Policy"];
+  it("builds a nonce CSP without script-src unsafe-inline (#505)", () => {
+    const nonce = "testNonce+/=Ab12";
+    const csp = buildContentSecurityPolicy({ nonce });
+
     expect(csp).toContain("default-src 'self'");
     expect(csp).toContain("frame-ancestors 'none'");
     expect(csp).toContain("https://api.dicebear.com");
     expect(csp).toContain("https://*.clerk.accounts.dev");
     expect(csp).toContain("https://js.stripe.com");
     expect(csp).toContain("https://va.vercel-scripts.com");
-  });
-
-  it("builds a single CSP string with required directives", () => {
-    const csp = buildContentSecurityPolicy();
     expect(csp).toMatch(/script-src[^;]+'self'/);
+    expect(csp).toMatch(
+      new RegExp(`script-src[^;]+'nonce-${nonce.replace(/[+/=]/g, "\\$&")}'`),
+    );
+    expect(csp).toMatch(/script-src[^;]+'strict-dynamic'/);
     expect(csp).toMatch(/img-src[^;]+api\.dicebear\.com/);
     expect(csp).toContain("object-src 'none'");
+
+    // Critical: script-src must not reopen XSS via unsafe-inline.
+    const scriptSrc = csp.split(";").find((d) => d.trim().startsWith("script-src"));
+    expect(scriptSrc).toBeDefined();
+    expect(scriptSrc).not.toContain("'unsafe-inline'");
+    // style-src may still use unsafe-inline (Tailwind/theme); out of #505 scope.
+    expect(csp).toMatch(/style-src[^;]+'unsafe-inline'/);
+  });
+
+  it("rejects empty nonce", () => {
+    expect(() => buildContentSecurityPolicy({ nonce: "" })).toThrow(/nonce/i);
+  });
+
+  it("createCspNonce returns a non-empty base64-ish string", () => {
+    const a = createCspNonce();
+    const b = createCspNonce();
+    expect(a.length).toBeGreaterThanOrEqual(16);
+    expect(b.length).toBeGreaterThanOrEqual(16);
+    expect(a).not.toBe(b);
+    expect(a).toMatch(/^[A-Za-z0-9+/]+=*$/);
+  });
+
+  it("injectScriptNonces stamps bare script tags only once", () => {
+    const html =
+      `<script src="https://example.com/a.js"></script>` +
+      `<script>alert(1)</script>` +
+      `<script nonce="keep-me">ok</script>` +
+      `<SCRIPT type="text/javascript">x</SCRIPT>`;
+    const out = injectScriptNonces(html, "abc123");
+    expect(out).toContain('<script nonce="abc123" src="https://example.com/a.js">');
+    expect(out).toContain('<script nonce="abc123">alert(1)</script>');
+    expect(out).toContain('<script nonce="keep-me">ok</script>');
+    expect(out).toContain('<script nonce="abc123" type="text/javascript">x</SCRIPT>');
+    expect(out.match(/nonce="abc123"/g)?.length).toBe(3);
+  });
+
+  it("injectScriptNonces is a no-op for empty inputs", () => {
+    expect(injectScriptNonces("", "abc")).toBe("");
+    expect(injectScriptNonces("<script>x</script>", "")).toBe("<script>x</script>");
   });
 
   it("defines CDN-friendly cache policies for public assets and event HTML", () => {

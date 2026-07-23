@@ -27,11 +27,47 @@ import {
   DEMO_SESSION_COOKIE,
   isDemoSessionCookieActive,
 } from "@/lib/demo-mode";
+import {
+  buildContentSecurityPolicy,
+  createCspNonce,
+  CSP_NONCE_HEADER,
+} from "@/lib/security-headers";
 
 // Type-only import above is erased at compile time, so it's safe even when
 // Clerk isn't configured at runtime — the require() below is the real
 // conditional load and is intentionally CJS (see comment on it).
 type ClerkMiddlewareFn = (req: NextRequest) => Response | Promise<Response>;
+
+/**
+ * Continue the request with a per-request CSP nonce on both the request
+ * (so Next.js can stamp framework scripts) and the response (#505).
+ */
+function nextWithCsp(req: NextRequest): NextResponse {
+  const nonce = createCspNonce();
+  const csp = buildContentSecurityPolicy({ nonce });
+  const requestHeaders = new Headers(req.headers);
+  requestHeaders.set(CSP_NONCE_HEADER, nonce);
+  // Next reads CSP from the request during render to attach nonces.
+  requestHeaders.set("Content-Security-Policy", csp);
+
+  const response = NextResponse.next({
+    request: { headers: requestHeaders },
+  });
+  response.headers.set("Content-Security-Policy", csp);
+  return response;
+}
+
+/** Attach the same CSP policy to redirects / non-next responses. */
+function withCspHeader(response: NextResponse, req: NextRequest): NextResponse {
+  // Prefer reusing a nonce already minted on this request if present.
+  const existing = req.headers.get(CSP_NONCE_HEADER);
+  const nonce = existing && existing.length > 0 ? existing : createCspNonce();
+  response.headers.set(
+    "Content-Security-Policy",
+    buildContentSecurityPolicy({ nonce }),
+  );
+  return response;
+}
 
 /**
  * Routes that require authentication (Tier C). Everything else — including
@@ -184,20 +220,20 @@ if (isClerkConfigured) {
 
     clerkMw = clerk.clerkMiddleware(
       async (auth: ClerkMiddlewareAuth, request: NextRequest) => {
-        if (!isProtectedRoute(request)) {
-          return;
+        if (isProtectedRoute(request) && !isDemoOrganizerPreviewBypass(request)) {
+          // Explicit demo-preview session may view event-scoped organizer
+          // pages without a Clerk session; page-level requireAdminOrDemoEvent
+          // still requires Event.demoMode === true (#387).
+          const returnPath =
+            request.nextUrl.pathname + request.nextUrl.search;
+          await auth.protect({
+            unauthenticatedUrl: buildSignInAbsoluteUrl(request.url, returnPath),
+          });
         }
-        // Explicit demo-preview session may view event-scoped organizer
-        // pages without a Clerk session; page-level requireAdminOrDemoEvent
-        // still requires Event.demoMode === true (#387).
-        if (isDemoOrganizerPreviewBypass(request)) {
-          return;
-        }
-        const returnPath =
-          request.nextUrl.pathname + request.nextUrl.search;
-        await auth.protect({
-          unauthenticatedUrl: buildSignInAbsoluteUrl(request.url, returnPath),
-        });
+        // Always return next() with nonce request headers so App Router
+        // can stamp Next.js / next/script tags (#505). Returning void would
+        // let Clerk call next() without the nonce.
+        return nextWithCsp(request);
       }
     );
   } catch {
@@ -370,7 +406,7 @@ export default async function middleware(req: NextRequest) {
   ) {
     const normalizedUrl = req.nextUrl.clone();
     normalizedUrl.searchParams.set("demo", "1");
-    return NextResponse.redirect(normalizedUrl);
+    return withCspHeader(NextResponse.redirect(normalizedUrl), req);
   }
 
   if (clerkMw) {
@@ -387,11 +423,14 @@ export default async function middleware(req: NextRequest) {
     isProtectedRouteFallback(req.nextUrl.pathname) &&
     !isDemoOrganizerPreviewBypass(req)
   ) {
-    return NextResponse.redirect(new URL("/setup-required", req.url));
+    return withCspHeader(
+      NextResponse.redirect(new URL("/setup-required", req.url)),
+      req,
+    );
   }
   return applyPublicCacheHeaders(
     req,
-    captureMarketingAttribution(req, NextResponse.next())
+    captureMarketingAttribution(req, nextWithCsp(req)),
   );
 }
 
