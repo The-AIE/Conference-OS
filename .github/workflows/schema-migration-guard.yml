@@ -20,8 +20,15 @@ jobs:
 
       - name: Require a migration when schema.prisma changes
         run: |
-          BASE="origin/${{ github.base_ref }}"
-          CHANGED=$(git diff --name-only "$(git merge-base "$BASE" HEAD)" HEAD)
+          # Use the PR base SHA (not a shallow tip-fetch). `git fetch --depth=1`
+          # can orphan origin/<base> and yield "no merge base" against HEAD.
+          BASE_SHA="${{ github.event.pull_request.base.sha }}"
+          if [ -z "$BASE_SHA" ]; then
+            git fetch origin "${{ github.base_ref }}"
+            BASE_SHA="$(git rev-parse "origin/${{ github.base_ref }}")"
+          fi
+          git fetch --no-tags origin "$BASE_SHA"
+          CHANGED=$(git diff --name-only "${BASE_SHA}...HEAD")
 
           if ! echo "$CHANGED" | grep -q '^prisma/schema\.prisma$'; then
             echo "schema.prisma unchanged — guard not applicable."

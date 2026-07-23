@@ -13,10 +13,13 @@ const mocks = vi.hoisted(() => ({
   eventFindUnique: vi.fn(),
   upsert: vi.fn(),
   update: vi.fn(),
+  findFirst: vi.fn(),
   updateMany: vi.fn(),
   revalidatePath: vi.fn(),
   isResendConfigured: vi.fn(),
   sendEmail: vi.fn(),
+  upsertEventMemberReviewer: vi.fn(),
+  softRemoveEventMemberReviewer: vi.fn(),
 }));
 
 vi.mock('@/lib/auth', () => ({
@@ -40,9 +43,15 @@ vi.mock('@/lib/db', () => ({
     cfpReviewer: {
       upsert: mocks.upsert,
       update: mocks.update,
+      findFirst: mocks.findFirst,
       updateMany: mocks.updateMany,
     },
   },
+}));
+
+vi.mock('@/lib/event-member', () => ({
+  upsertEventMemberReviewer: mocks.upsertEventMemberReviewer,
+  softRemoveEventMemberReviewer: mocks.softRemoveEventMemberReviewer,
 }));
 
 vi.mock('next/cache', () => ({
@@ -77,9 +86,15 @@ beforeEach(() => {
   });
   mocks.upsert.mockResolvedValue({ id: 'cr_1', name: null });
   mocks.update.mockResolvedValue({ id: 'cr_1' });
+  mocks.findFirst.mockResolvedValue({
+    id: 'cr_1',
+    email: 'rev@example.com',
+  });
   mocks.updateMany.mockResolvedValue({ count: 1 });
   mocks.isResendConfigured.mockReturnValue(true);
   mocks.sendEmail.mockResolvedValue({ success: true });
+  mocks.upsertEventMemberReviewer.mockResolvedValue({ id: 'em_1' });
+  mocks.softRemoveEventMemberReviewer.mockResolvedValue(undefined);
 });
 
 describe('addCfpReviewer', () => {
@@ -190,6 +205,10 @@ describe('removeCfpReviewer', () => {
       'cr_1'
     );
     expect(result).toEqual({ success: true });
+    expect(mocks.findFirst).toHaveBeenCalledWith({
+      where: { id: 'cr_1', eventId: 'event_1' },
+      select: { id: true, email: true },
+    });
     expect(mocks.updateMany).toHaveBeenCalledWith({
       where: { id: 'cr_1', eventId: 'event_1' },
       data: {
@@ -198,6 +217,10 @@ describe('removeCfpReviewer', () => {
         inviteTokenExpiresAt: null,
         inviteTokenUsedAt: expect.any(Date),
       },
+    });
+    expect(mocks.softRemoveEventMemberReviewer).toHaveBeenCalledWith({
+      eventId: 'event_1',
+      email: 'rev@example.com',
     });
   });
 

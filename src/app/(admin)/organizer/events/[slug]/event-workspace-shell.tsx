@@ -6,13 +6,18 @@
  */
 
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import type { ComponentType, KeyboardEvent, ReactNode } from 'react';
 import { ChevronLeft, ChevronRight, Menu } from 'lucide-react';
 // Tabs are auto-discovered from src/app/(admin)/organizer/_nav/*.nav.ts (issue
 // #254). Adding an organizer tab is a one-file drop there — never an edit here.
 import { ORGANIZER_NAV_REGISTRATIONS } from '@/app/(admin)/organizer/_nav/generated';
+import {
+  filterOrganizerNavForWorkspaceAccess,
+  type EventMemberNavRole,
+  type EventWorkspaceNavMode,
+} from '@/lib/event-member-nav';
 import { filterOrganizerNavForEventType } from '@/lib/event-type';
 import {
   DemoReadOnlyBanner,
@@ -76,6 +81,21 @@ interface EventWorkspaceShellProps {
   eventType?: string;
   /** When true, visitor is in demoMode read-only (not an admin). */
   readOnly?: boolean;
+  /**
+   * Workspace access mode from requireEventWorkspaceAccess.
+   * mode:'member' hides nav segments the page-level requireAdminOrDemoEvent
+   * gate still cannot admit (no dead-end tabs, including CFP).
+   */
+  workspaceMode?: EventWorkspaceNavMode;
+  /** EventMember role when workspaceMode is 'member' (nav reachability). */
+  eventMemberRole?: EventMemberNavRole | null;
+  /**
+   * Pure EventMember REVIEWER (#446): client fallback redirect off non-CFP
+   * organizer paths. Server already redirects when pathname is known.
+   * Nav visibility uses workspaceMode + filterOrganizerNavForWorkspaceAccess
+   * (not "CFP only") so tabs cannot dead-end at /unauthorized.
+   */
+  reviewerOnly?: boolean;
 }
 
 export function getFocusWrapTarget(
@@ -95,13 +115,27 @@ export default function EventWorkspaceShell({
   eventSlug,
   eventType = 'CONFERENCE',
   readOnly = false,
+  workspaceMode = 'admin',
+  eventMemberRole = null,
+  reviewerOnly = false,
 }: EventWorkspaceShellProps) {
   const pathname = usePathname();
+  const router = useRouter();
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const mobileTriggerRef = useRef<HTMLButtonElement>(null);
   const mobileDrawerRef = useRef<HTMLElement>(null);
   const mobileCloseRef = useRef<HTMLButtonElement>(null);
+
+  // #446: pure REVIEWER cannot linger on non-CFP organizer surfaces even if
+  // the server layout lacked a reliable pathname header this request.
+  useEffect(() => {
+    if (!reviewerOnly) return;
+    const onCfp = /\/organizer\/events\/[^/]+\/cfp(?:\/|$)/.test(pathname);
+    if (!onCfp) {
+      router.replace('/reviewer');
+    }
+  }, [reviewerOnly, pathname, router]);
 
   useEffect(() => {
     if (!mobileOpen) return;
@@ -152,9 +186,18 @@ export default function EventWorkspaceShell({
   // Overview tab, on an exact base match) plus any declared matchSegments.
   // #117: filter/relabel tabs by eventType (e.g. Dinner hides CFP/Sponsors;
   // Cohort renames Schedule → Meetings).
-  const navItems: NavItem[] = filterOrganizerNavForEventType(
-    [...ORGANIZER_NAV_REGISTRATIONS].sort((a, b) => a.order - b.order),
-    eventType
+  // #446: mode:'member' only keeps segments page gates can actually admit
+  // (currently none — requireAdminOrDemoEvent is admin|demo only). Prevents
+  // CFP and other tabs from dead-ending at /unauthorized for EventMembers.
+  const navItems: NavItem[] = filterOrganizerNavForWorkspaceAccess(
+    filterOrganizerNavForEventType(
+      [...ORGANIZER_NAV_REGISTRATIONS].sort((a, b) => a.order - b.order),
+      eventType
+    ),
+    {
+      mode: workspaceMode,
+      eventMemberRole,
+    }
   ).map((reg) => {
     const selfActive = reg.isRoot
       ? pathname === eventBase

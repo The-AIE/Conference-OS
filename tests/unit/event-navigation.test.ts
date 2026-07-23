@@ -14,9 +14,12 @@ import {
   type NavItem,
 } from '../../src/app/(admin)/organizer/events/[slug]/event-workspace-shell';
 
+const replaceMock = vi.fn();
+
 vi.mock('next/navigation', () => ({
   useParams: () => ({ slug: 'demo' }),
   usePathname: () => '/organizer/events/demo',
+  useRouter: () => ({ replace: replaceMock, push: vi.fn(), prefetch: vi.fn() }),
 }));
 
 function TestIcon(props: { className?: string; 'aria-hidden'?: boolean }) {
@@ -197,5 +200,52 @@ describe('event navigation', () => {
     expect(backLinks.length).toBeGreaterThan(0);
     expect(container.textContent).toContain('All Things AI');
     expect(container.textContent).toContain('Event workspace');
+  });
+
+  it('hides all organizer nav (including CFP) for mode:member EventMembers', async () => {
+    replaceMock.mockReset();
+    await act(async () => {
+      root.render(
+        createElement(EventWorkspaceShell, {
+          eventName: 'Member Event',
+          eventSlug: 'member-event',
+          workspaceMode: 'member',
+          eventMemberRole: 'REVIEWER',
+          reviewerOnly: true,
+          children: createElement('p', null, 'Event content'),
+        })
+      );
+    });
+
+    const desktopLinks = Array.from(
+      container.querySelectorAll<HTMLAnchorElement>('#event-desktop-navigation a')
+    );
+    expect(desktopLinks).toHaveLength(0);
+    expect(
+      container.querySelector('a[href="/organizer/events/member-event/cfp"]')
+    ).toBeNull();
+    // Client fallback: pure REVIEWER off non-CFP path → /reviewer
+    expect(replaceMock).toHaveBeenCalledWith('/reviewer');
+  });
+
+  it('keeps organizer nav for admin workspace mode', async () => {
+    await act(async () => {
+      root.render(
+        createElement(EventWorkspaceShell, {
+          eventName: 'Admin Event',
+          eventSlug: 'admin-event',
+          workspaceMode: 'admin',
+          children: createElement('p', null, 'Event content'),
+        })
+      );
+    });
+
+    const desktopLinks = Array.from(
+      container.querySelectorAll<HTMLAnchorElement>('#event-desktop-navigation a')
+    );
+    expect(desktopLinks.length).toBeGreaterThan(0);
+    expect(
+      container.querySelector('a[href="/organizer/events/admin-event/cfp"]')
+    ).not.toBeNull();
   });
 });

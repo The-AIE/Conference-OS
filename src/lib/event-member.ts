@@ -1,0 +1,442 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+/**
+ * Event-scoped membership helpers (#446).
+ *
+ * Resolves ACTIVE EventMember rows and applies the event-member permission
+ * matrix from {@link authorizeEventMember}. Fail-closed when Clerk is
+ * unconfigured or the caller has no matching membership.
+ */
+
+import { redirect } from "next/navigation";
+import type { EventMemberRole } from "@prisma/client";
+import { prisma } from "@/lib/db";
+import {
+  getCurrentUser,
+  isClerkConfigured,
+  requireAdminOrDemoEvent,
+} from "@/lib/auth";
+import {
+  authorizeEventMember,
+  isEventMemberRole,
+  type AuthzAction,
+} from "@/lib/authz";
+import {
+  filterOrganizerNavForWorkspaceAccess,
+  isOrganizerNavReachableForEventMember,
+} from "@/lib/event-member-nav";
+
+export type { EventMemberRole };
+export {
+  filterOrganizerNavForWorkspaceAccess,
+  isOrganizerNavReachableForEventMember,
+};
+
+export type EventMemberRecord = {
+  id: string;
+  eventId: string;
+  role: EventMemberRole;
+  email: string;
+  userId: string | null;
+  status: string;
+};
+
+export type EventMemberAccess =
+  | {
+      kind: "global_admin";
+      clerkUserId: string;
+      eventMemberRole: null;
+    }
+  | {
+      kind: "member";
+      clerkUserId: string;
+      eventMemberRole: EventMemberRole;
+      memberId: string;
+    };
+
+/**
+ * Normalize email for EventMember unique-key matching (same rule as CFP).
+ */
+export function normalizeEventMemberEmail(email: string): string {
+  return email.trim().toLowerCase();
+}
+
+/**
+ * Rank for "highest role wins" when multiple rows could match (should not
+ * happen under @@unique([eventId, email]), but keep fail-safe).
+ */
+const ROLE_RANK: Record<EventMemberRole, number> = {
+  OWNER: 3,
+  ADMIN: 2,
+  REVIEWER: 1,
+};
+
+export function pickHighestEventMemberRole(
+  roles: readonly EventMemberRole[]
+): EventMemberRole | null {
+  if (roles.length === 0) return null;
+  let best: EventMemberRole | null = null;
+  let bestRank = 0;
+  for (const role of roles) {
+    if (!isEventMemberRole(role)) continue;
+    const rank = ROLE_RANK[role];
+    if (rank > bestRank) {
+      best = role;
+      bestRank = rank;
+    }
+  }
+  return best;
+}
+
+/**
+ * Load ACTIVE membership for the current user on an event. Auto-links userId
+ * when matched by verified email. Returns null when none / fail-closed.
+ */
+export async function getEventMemberAccess(
+  eventId: string
+): Promise<EventMemberAccess | null> {
+  if (!eventId || !isClerkConfigured) {
+    return null;
+  }
+
+  let userId: string | null = null;
+  let verifiedEmail: string | undefined;
+
+  try {
+    const { auth, currentUser } = await import("@clerk/nextjs/server");
+    const session = await auth();
+    userId = session.userId;
+    if (!userId) {
+      return null;
+    }
+
+    const user = await currentUser();
+    if (!user || user.id !== userId) {
+      return null;
+    }
+
+    const globalRole = (user.publicMetadata as { role?: string } | null)?.role;
+    if (globalRole === "admin") {
+      return {
+        kind: "global_admin",
+        clerkUserId: userId,
+        eventMemberRole: null,
+      };
+    }
+
+    const primary = user.emailAddresses.find(
+      (e) => e.id === user.primaryEmailAddressId
+    );
+    if (primary?.verification?.status === "verified" && primary.emailAddress) {
+      verifiedEmail = normalizeEventMemberEmail(primary.emailAddress);
+    }
+  } catch {
+    return null;
+  }
+
+  if (!userId) {
+    return null;
+  }
+
+  const orFilters: Array<
+    { userId: string } | { email: { equals: string; mode: "insensitive" } }
+  > = [{ userId }];
+  if (verifiedEmail) {
+    orFilters.push({
+      email: { equals: verifiedEmail, mode: "insensitive" },
+    });
+  }
+
+  let member: {
+    id: string;
+    role: EventMemberRole;
+    userId: string | null;
+    status: string;
+  } | null = null;
+
+  try {
+    member = await prisma.eventMember.findFirst({
+      where: {
+        eventId,
+        status: "ACTIVE",
+        OR: orFilters,
+      },
+      select: {
+        id: true,
+        role: true,
+        userId: true,
+        status: true,
+      },
+    });
+  } catch {
+    return null;
+  }
+
+  if (!member) {
+    return null;
+  }
+
+  // Auto-link clerk userId on first authenticated match.
+  if (member.userId !== userId) {
+    try {
+      await prisma.eventMember.update({
+        where: { id: member.id },
+        data: { userId },
+      });
+    } catch {
+      // Non-fatal; grant this request.
+    }
+  }
+
+  return {
+    kind: "member",
+    clerkUserId: userId,
+    eventMemberRole: member.role,
+    memberId: member.id,
+  };
+}
+
+/**
+ * Pure check: does this event-member access allow the action?
+ * Global admin is treated as full allow for known actions.
+ */
+export function eventMemberAllows(
+  access: EventMemberAccess | null,
+  action: string
+): boolean {
+  if (!access) return false;
+  if (access.kind === "global_admin") {
+    // Site-wide admin is not an EventMemberRole; they pass every known action
+    // at the event layer (mirrors requireAdmin behavior).
+    return authorizeEventMember("OWNER", action);
+  }
+  return authorizeEventMember(access.eventMemberRole, action);
+}
+
+/**
+ * Server Action / page helper: require EventMember (or global admin) for action.
+ * Returns access or null (caller maps to error). Fail-closed.
+ */
+export async function requireEventMemberAction(
+  eventId: string,
+  action: AuthzAction
+): Promise<EventMemberAccess | null> {
+  const access = await getEventMemberAccess(eventId);
+  if (!eventMemberAllows(access, action)) {
+    return null;
+  }
+  return access;
+}
+
+/**
+ * Paths a pure REVIEWER may open under `/organizer/events/[slug]/…`.
+ * Everything else redirects to the public reviewer portal.
+ */
+export function isReviewerAllowedOrganizerPath(pathname: string): boolean {
+  // Match .../cfp and .../cfp/... (review queue, management is admin-only
+  // via server actions; page shell may still render CFP nav).
+  return /\/organizer\/events\/[^/]+\/cfp(?:\/|$)/.test(pathname);
+}
+
+/**
+ * Event workspace gate for layout: admin/demo (existing) OR EventMember.
+ * Pure REVIEWER is only allowed on CFP paths; otherwise redirect /reviewer.
+ */
+export async function requireEventWorkspaceAccess(
+  eventSlug: string,
+  pathname?: string
+): Promise<{
+  mode: "admin" | "demo" | "member";
+  readOnly: boolean;
+  eventMemberRole: EventMemberRole | null;
+  reviewerOnly: boolean;
+}> {
+  // Prefer existing admin/demo gate when it succeeds.
+  // We cannot "try" requireAdminOrDemoEvent without catching redirects, so
+  // reimplement the decision tree with EventMember as an additional path.
+
+  if (isClerkConfigured) {
+    try {
+      const { auth, currentUser } = await import("@clerk/nextjs/server");
+      const { userId } = await auth();
+      if (userId) {
+        const user = await currentUser();
+        const userRole = (user?.publicMetadata as { role?: string })?.role;
+        if (userRole === "admin") {
+          return {
+            mode: "admin",
+            readOnly: false,
+            eventMemberRole: null,
+            reviewerOnly: false,
+          };
+        }
+      }
+    } catch {
+      // fall through
+    }
+  }
+
+  // Resolve event for membership + demo.
+  let event: { id: string; demoMode: boolean | null } | null = null;
+  try {
+    event = await prisma.event.findUnique({
+      where: { slug: eventSlug },
+      select: { id: true, demoMode: true },
+    });
+  } catch {
+    event = null;
+  }
+
+  if (event && isClerkConfigured) {
+    const memberAccess = await getEventMemberAccess(event.id);
+    if (memberAccess?.kind === "member") {
+      const role = memberAccess.eventMemberRole;
+      const reviewerOnly = role === "REVIEWER";
+
+      if (reviewerOnly) {
+        const path = pathname ?? "";
+        // When pathname is unknown (layout without headers path), allow shell
+        // only if the request is for a CFP path — pages under non-CFP still
+        // re-check. Prefer redirect when we know the path is disallowed.
+        if (path && !isReviewerAllowedOrganizerPath(path)) {
+          redirect("/reviewer");
+        }
+        // Reviewers need cfp:review; without it, fail closed.
+        if (!authorizeEventMember(role, "cfp:review")) {
+          redirect("/unauthorized");
+        }
+        return {
+          mode: "member",
+          readOnly: false,
+          eventMemberRole: role,
+          reviewerOnly: true,
+        };
+      }
+
+      // OWNER / ADMIN event members get full event workspace (event-scoped).
+      if (!authorizeEventMember(role, "event:manage")) {
+        redirect("/unauthorized");
+      }
+      return {
+        mode: "member",
+        readOnly: false,
+        eventMemberRole: role,
+        reviewerOnly: false,
+      };
+    }
+  }
+
+  // Demo path (same rules as requireAdminOrDemoEvent).
+  if (event?.demoMode === true) {
+    try {
+      const { readDemoSessionCookies } = await import(
+        "@/lib/demo-mode-session-server"
+      );
+      const session = await readDemoSessionCookies();
+      if (session.active) {
+        return {
+          mode: "demo",
+          readOnly: true,
+          eventMemberRole: null,
+          reviewerOnly: false,
+        };
+      }
+    } catch {
+      // fail closed below
+    }
+  }
+
+  // Fall back to existing fail-closed behavior (sign-in / unauthorized).
+  await requireAdminOrDemoEvent(eventSlug);
+  // Unreachable: requireAdminOrDemoEvent either returns or redirects.
+  return {
+    mode: "admin",
+    readOnly: false,
+    eventMemberRole: null,
+    reviewerOnly: false,
+  };
+}
+
+/**
+ * Upsert an ACTIVE EventMember row (used when inviting CFP reviewers).
+ * Does not demote an existing OWNER/ADMIN to REVIEWER.
+ */
+export async function upsertEventMemberReviewer(params: {
+  eventId: string;
+  email: string;
+  userId?: string | null;
+}): Promise<{ id: string }> {
+  const email = normalizeEventMemberEmail(params.email);
+  const existing = await prisma.eventMember.findUnique({
+    where: {
+      eventId_email: { eventId: params.eventId, email },
+    },
+    select: { id: true, role: true },
+  });
+
+  if (existing) {
+    // Never demote OWNER/ADMIN. Reactivate REVIEWER (or leave elevated roles).
+    const data: {
+      status: string;
+      userId?: string | null;
+      role?: EventMemberRole;
+    } = {
+      status: "ACTIVE",
+    };
+    if (params.userId) {
+      data.userId = params.userId;
+    }
+    if (existing.role === "REVIEWER") {
+      data.role = "REVIEWER";
+    }
+    await prisma.eventMember.update({
+      where: { id: existing.id },
+      data,
+    });
+    return { id: existing.id };
+  }
+
+  const created = await prisma.eventMember.create({
+    data: {
+      eventId: params.eventId,
+      email,
+      role: "REVIEWER",
+      status: "ACTIVE",
+      userId: params.userId ?? null,
+    },
+    select: { id: true },
+  });
+  return created;
+}
+
+/**
+ * Soft-remove REVIEWER membership only (OWNER/ADMIN untouched).
+ */
+export async function softRemoveEventMemberReviewer(params: {
+  eventId: string;
+  email: string;
+}): Promise<void> {
+  const email = normalizeEventMemberEmail(params.email);
+  await prisma.eventMember.updateMany({
+    where: {
+      eventId: params.eventId,
+      email,
+      role: "REVIEWER",
+      status: "ACTIVE",
+    },
+    data: { status: "REMOVED" },
+  });
+}
+
+/** For tests / call sites that already have a user context. */
+export async function getCurrentUserForEventMember(): Promise<{
+  id: string;
+  email?: string;
+  role: string;
+} | null> {
+  return getCurrentUser();
+}

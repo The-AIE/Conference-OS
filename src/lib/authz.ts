@@ -57,6 +57,12 @@ export const AUTH_ACTIONS = [
   "checkin:kiosk",
   /** Attendee home / profile hub. */
   "attendee:home",
+  /** Event-scoped: score CFP submissions (not approve). #446 */
+  "cfp:review",
+  /** Event-scoped: accept/decline/waitlist CFP (admin/owner only). #446 */
+  "cfp:approve",
+  /** Event-scoped: full organizer event workspace (not pure REVIEWER). #446 */
+  "event:manage",
 ] as const;
 
 export type AuthzAction = (typeof AUTH_ACTIONS)[number];
@@ -100,10 +106,63 @@ const USER_ROLES: readonly UserRole[] = [
   "checkin",
 ];
 
+// ─── Event-scoped membership roles (#446) ──────────────────────────────────
+
+/**
+ * EventMember.role values. Mirrors Prisma `EventMemberRole` without importing
+ * the client (keeps this module free of generate-order coupling for pure
+ * matrix unit tests).
+ */
+export const EVENT_MEMBER_ROLES = ["OWNER", "ADMIN", "REVIEWER"] as const;
+
+export type EventMemberRoleName = (typeof EVENT_MEMBER_ROLES)[number];
+
+/**
+ * Event-scoped allow-lists. OWNER/ADMIN include full event management + CFP
+ * review/approve. Pure REVIEWER is CFP scoring only — never organizer:view or
+ * event:manage. Same fail-closed discipline as {@link PERMISSION_MATRIX}.
+ */
+export const EVENT_MEMBER_PERMISSION_MATRIX: Readonly<
+  Record<EventMemberRoleName, readonly AuthzAction[]>
+> = {
+  OWNER: [
+    "organizer:view",
+    "organizer:docs",
+    "reports:view",
+    "reports:export",
+    "reviewer:queue",
+    "cfp:review",
+    "cfp:approve",
+    "event:manage",
+    "attendee:home",
+  ],
+  ADMIN: [
+    "organizer:view",
+    "organizer:docs",
+    "reports:view",
+    "reports:export",
+    "reviewer:queue",
+    "cfp:review",
+    "cfp:approve",
+    "event:manage",
+    "attendee:home",
+  ],
+  REVIEWER: ["reviewer:queue", "cfp:review", "attendee:home"],
+};
+
 export function isUserRole(value: string | null | undefined): value is UserRole {
   return (
     typeof value === "string" &&
     (USER_ROLES as readonly string[]).includes(value)
+  );
+}
+
+export function isEventMemberRole(
+  value: string | null | undefined
+): value is EventMemberRoleName {
+  return (
+    typeof value === "string" &&
+    (EVENT_MEMBER_ROLES as readonly string[]).includes(value)
   );
 }
 
@@ -137,6 +196,29 @@ export function authorize(
     return false;
   }
   const allowed = PERMISSION_MATRIX[role];
+  return allowed.includes(action);
+}
+
+/**
+ * Fail-closed event-membership authorization (#446).
+ *
+ * Uses the same action catalog as {@link authorize} so there is one ACL
+ * vocabulary. Unknown EventMember role or action → denied.
+ */
+export function authorizeEventMember(
+  role: string | null | undefined,
+  action: string,
+  resource?: AuthzResource
+): boolean {
+  void resource;
+
+  if (!isAuthzAction(action)) {
+    return false;
+  }
+  if (!isEventMemberRole(role)) {
+    return false;
+  }
+  const allowed = EVENT_MEMBER_PERMISSION_MATRIX[role];
   return allowed.includes(action);
 }
 

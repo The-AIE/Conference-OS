@@ -23,6 +23,11 @@ const mocks = {
   readCfpReviewerSessionPayload: vi.fn(),
 };
 
+const memberMocks = {
+  findFirst: vi.fn(),
+  update: vi.fn(),
+};
+
 vi.mock('@clerk/nextjs/server', () => ({
   auth: mocks.auth,
   currentUser: mocks.currentUser,
@@ -33,6 +38,10 @@ vi.mock('@/lib/db', () => ({
     cfpReviewer: {
       findFirst: mocks.findFirst,
       update: mocks.update,
+    },
+    eventMember: {
+      findFirst: memberMocks.findFirst,
+      update: memberMocks.update,
     },
   },
 }));
@@ -73,10 +82,14 @@ describe('getEventCfpReviewerAccess', () => {
     mocks.findFirst.mockReset();
     mocks.update.mockReset();
     mocks.readCfpReviewerSessionPayload.mockReset();
+    memberMocks.findFirst.mockReset();
+    memberMocks.update.mockReset();
     process.env.CLERK_SECRET_KEY = 'sk_test_live_configured_key';
     process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY = 'pk_test_live_configured_key';
     mocks.update.mockResolvedValue({});
     mocks.readCfpReviewerSessionPayload.mockResolvedValue(null);
+    memberMocks.findFirst.mockResolvedValue(null);
+    memberMocks.update.mockResolvedValue({});
   });
 
   afterEach(() => {
@@ -172,6 +185,28 @@ describe('getEventCfpReviewerAccess', () => {
 
     const { getEventCfpReviewerAccess } = await freshAccess();
     await expect(getEventCfpReviewerAccess('event_1')).resolves.toBeNull();
+  });
+
+  it('grants reviewer via EventMember when no CfpReviewer row (#446 bridge)', async () => {
+    mocks.auth.mockResolvedValue({ userId: 'user_em' });
+    mocks.currentUser.mockResolvedValue(
+      verifiedUser('user_em', 'em@example.com')
+    );
+    mocks.findFirst.mockResolvedValue(null);
+    memberMocks.findFirst.mockResolvedValue({
+      id: 'em_rev',
+      role: 'REVIEWER',
+      userId: 'user_em',
+      status: 'ACTIVE',
+    });
+
+    const { getEventCfpReviewerAccess } = await freshAccess();
+    await expect(getEventCfpReviewerAccess('event_1')).resolves.toEqual({
+      role: 'reviewer',
+      clerkUserId: 'user_em',
+      reviewerId: 'em_rev',
+      via: 'clerk',
+    });
   });
 
   it('returns null when logged out and no magic session', async () => {

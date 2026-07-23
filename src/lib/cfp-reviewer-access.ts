@@ -6,7 +6,9 @@
 
 import { prisma } from '@/lib/db';
 import { isClerkConfigured } from '@/lib/auth';
+import { authorizeEventMember } from '@/lib/authz';
 import { externalReviewerClerkId } from '@/lib/cfp-reviewer-invite';
+import { getEventMemberAccess } from '@/lib/event-member';
 
 export type CfpReviewerAccess =
   | { role: 'admin'; clerkUserId: string }
@@ -24,7 +26,9 @@ export type CfpReviewerAccess =
  * 1. Clerk admin → admin access.
  * 2. Clerk user with non-REMOVED CfpReviewer (clerkUserId or verified email)
  *    → reviewer access; auto-link INVITED → ACTIVE.
- * 3. Magic-link session cookie for this event → reviewer access without account
+ * 3. Dual-model bridge (#446): ACTIVE EventMember with OWNER/ADMIN/REVIEWER
+ *    (matrix allows cfp:review) grants scoring access when no CfpReviewer row.
+ * 4. Magic-link session cookie for this event → reviewer access without account
  *    (synthetic clerkUserId for CfpScore uniqueness).
  */
 export async function getEventCfpReviewerAccess(
@@ -118,6 +122,25 @@ export async function getEventCfpReviewerAccess(
               reviewerId: reviewer.id,
               via: 'clerk',
             };
+          }
+
+          // #446: EventMember OWNER/ADMIN/REVIEWER can score without a
+          // CfpReviewer row. Scores still key off clerkUserId.
+          try {
+            const memberAccess = await getEventMemberAccess(eventId);
+            if (
+              memberAccess?.kind === 'member' &&
+              authorizeEventMember(memberAccess.eventMemberRole, 'cfp:review')
+            ) {
+              return {
+                role: 'reviewer',
+                clerkUserId: userId,
+                reviewerId: memberAccess.memberId,
+                via: 'clerk',
+              };
+            }
+          } catch {
+            // Fail closed for membership path; fall through to magic.
           }
         }
       }

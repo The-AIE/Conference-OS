@@ -8,10 +8,14 @@ import { describe, expect, it } from "vitest";
 import {
   AUTH_ACTIONS,
   DEFAULT_ROLE_HOME_PATH,
+  EVENT_MEMBER_PERMISSION_MATRIX,
+  EVENT_MEMBER_ROLES,
   PERMISSION_MATRIX,
   ROLE_HOME_PATHS,
   authorize,
+  authorizeEventMember,
   isAuthzAction,
+  isEventMemberRole,
   isUserRole,
   resolvePostSignInPath,
   type AuthzAction,
@@ -148,5 +152,29 @@ describe("matrix ↔ action catalog consistency", () => {
     for (const action of fromMatrix) {
       expect(AUTH_ACTIONS).toContain(action);
     }
+  });
+});
+
+describe("EVENT_MEMBER_PERMISSION_MATRIX + authorizeEventMember (#446)", () => {
+  it("denies pure REVIEWER non-CFP organizer actions", () => {
+    expect(authorizeEventMember("REVIEWER", "cfp:review")).toBe(true);
+    expect(authorizeEventMember("REVIEWER", "event:manage")).toBe(false);
+    expect(authorizeEventMember("REVIEWER", "organizer:view")).toBe(false);
+    expect(authorizeEventMember("REVIEWER", "cfp:approve")).toBe(false);
+  });
+
+  it("allows OWNER/ADMIN event manage and cfp approve", () => {
+    expect(authorizeEventMember("OWNER", "event:manage")).toBe(true);
+    expect(authorizeEventMember("ADMIN", "cfp:approve")).toBe(true);
+  });
+
+  it("shares the AuthzAction catalog (no second ACL vocabulary)", () => {
+    for (const role of EVENT_MEMBER_ROLES) {
+      for (const action of EVENT_MEMBER_PERMISSION_MATRIX[role]) {
+        expect(isAuthzAction(action)).toBe(true);
+      }
+    }
+    expect(isEventMemberRole("REVIEWER")).toBe(true);
+    expect(isEventMemberRole("reviewer")).toBe(false);
   });
 });

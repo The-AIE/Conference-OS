@@ -16,6 +16,10 @@ import {
   issueCfpReviewerInviteToken,
 } from '@/lib/cfp-reviewer-invite';
 import { assertNotDemoEvent, DemoModeMutationError } from '@/lib/demo-mode-guard';
+import {
+  softRemoveEventMemberReviewer,
+  upsertEventMemberReviewer,
+} from '@/lib/event-member';
 import { isResendConfigured, sendEmail } from '@/lib/resend';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -183,6 +187,17 @@ export async function addCfpReviewer(
       emailSkipped = true;
     }
 
+    // Dual-model bridge (#446): keep EventMember REVIEWER in sync so route
+    // guards and authorizeEventMember see the same invite.
+    try {
+      await upsertEventMemberReviewer({
+        eventId: event.id,
+        email: normalized,
+      });
+    } catch (syncError) {
+      console.error('EventMember REVIEWER sync failed (non-fatal):', syncError);
+    }
+
     revalidatePath(`/organizer/events/${event.slug}/cfp`);
     return {
       success: true,
@@ -218,6 +233,14 @@ export async function removeCfpReviewer(
       return { success: false, error: 'Reviewer not found' };
     }
 
+    const existing = await prisma.cfpReviewer.findFirst({
+      where: { id: reviewerId, eventId: event.id },
+      select: { id: true, email: true },
+    });
+    if (!existing) {
+      return { success: false, error: 'Reviewer not found' };
+    }
+
     const result = await prisma.cfpReviewer.updateMany({
       where: {
         id: reviewerId,
@@ -233,6 +256,18 @@ export async function removeCfpReviewer(
 
     if (result.count === 0) {
       return { success: false, error: 'Reviewer not found' };
+    }
+
+    try {
+      await softRemoveEventMemberReviewer({
+        eventId: event.id,
+        email: existing.email,
+      });
+    } catch (syncError) {
+      console.error(
+        'EventMember REVIEWER soft-remove sync failed (non-fatal):',
+        syncError
+      );
     }
 
     revalidatePath(`/organizer/events/${event.slug}/cfp`);

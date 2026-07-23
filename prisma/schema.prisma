@@ -215,6 +215,7 @@ model Event {
   messageReports         MessageReport[]
   /// Max new peer messages a registration may send per UTC day. Null = default (20).
   peerMessageDailyLimit  Int?
+  eventMembers           EventMember[] // #446 event-scoped membership spine
 }
 
 enum EventStatus {
@@ -2902,4 +2903,34 @@ model AdminClaim {
   createdAt        DateTime @default(now())
 
   @@index([claimedByClerkId])
+}
+
+/// #446: event-scoped membership spine (OWNER | ADMIN | REVIEWER).
+/// Dual-model with CfpReviewer: EventMember is the generic role ACL;
+/// CfpReviewer remains the CFP scoring assignment + invite lifecycle (#360).
+/// OWNER/ADMIN include reviewer capability; pure REVIEWER is CFP-only.
+/// userId is Clerk user id (nullable until the member signs in). Additive.
+enum EventMemberRole {
+  OWNER
+  ADMIN
+  REVIEWER
+}
+
+model EventMember {
+  id        String          @id @default(cuid())
+  eventId   String
+  event     Event           @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  /// Clerk user id when known; assignment may predate sign-in.
+  userId    String?
+  email     String
+  role      EventMemberRole
+  /// ACTIVE | REMOVED (soft-remove preserves history).
+  status    String          @default("ACTIVE")
+  createdAt DateTime        @default(now())
+  updatedAt DateTime        @updatedAt
+
+  @@unique([eventId, email])
+  @@index([eventId])
+  @@index([userId])
+  @@index([eventId, role])
 }
