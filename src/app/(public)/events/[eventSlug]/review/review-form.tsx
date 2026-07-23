@@ -162,6 +162,7 @@ export function ConferenceReviewForm({
         </label>
         <textarea
           id="review-comment"
+          name="comment"
           value={comment}
           onChange={(e) => setComment(e.target.value)}
           disabled={pending}
@@ -178,7 +179,9 @@ export function ConferenceReviewForm({
         </label>
         <input
           id="review-name"
+          name="attendeeName"
           type="text"
+          autoComplete="name"
           value={attendeeName}
           onChange={(e) => setAttendeeName(e.target.value)}
           disabled={pending}

@@ -329,13 +329,11 @@ export default function ScheduleClient({
             </p>
             <div
               className="flex flex-wrap gap-2"
-              role="tablist"
+              role="group"
               aria-labelledby="track-nav-label"
             >
               <button
                 type="button"
-                role="tab"
-                aria-selected={selectedTrackId === null}
                 aria-pressed={selectedTrackId === null}
                 onClick={() => selectTrack(null)}
                 className={`rounded-full px-4 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-nebula-500 focus-visible:ring-offset-2 ${
@@ -350,8 +348,6 @@ export default function ScheduleClient({
                 <button
                   key={track.id}
                   type="button"
-                  role="tab"
-                  aria-selected={selectedTrackId === track.id}
                   aria-pressed={selectedTrackId === track.id}
                   onClick={() => selectTrack(track.id)}
                   className={`rounded-full px-4 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-nebula-500 focus-visible:ring-offset-2 ${

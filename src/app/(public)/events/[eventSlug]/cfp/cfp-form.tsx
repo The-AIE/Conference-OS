@@ -135,7 +135,7 @@ export default function CfpForm({ event }: { event: CfpFormEvent }) {
         </div>
 
         {/* Form */}
-        <form onSubmit={handleSubmit(onSubmit)} className="bg-white rounded-lg shadow-sm border border-gray-200 p-8">
+        <form onSubmit={handleSubmit(onSubmit)} method="post" className="bg-white rounded-lg shadow-sm border border-gray-200 p-8" noValidate>
           {submitError && (
             <div className="mb-6 rounded-lg border border-red-200 bg-red-50 p-4 text-red-700">
               {submitError}
@@ -149,12 +149,17 @@ export default function CfpForm({ event }: { event: CfpFormEvent }) {
 
               <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                  <label htmlFor="cfp-first-name" className="block text-sm font-medium text-gray-700 mb-1">
                     First Name *
                   </label>
                   <input
                     {...register('firstName')}
+                    id="cfp-first-name"
+                    name="firstName"
                     type="text"
+                    required
+                    aria-required="true"
+                    autoComplete="given-name"
                     className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-nebula-500 focus:ring-nebula-500"
                     placeholder="John"
                   />
@@ -166,12 +171,17 @@ export default function CfpForm({ event }: { event: CfpFormEvent }) {
                 </div>
 
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                  <label htmlFor="cfp-last-name" className="block text-sm font-medium text-gray-700 mb-1">
                     Last Name *
                   </label>
                   <input
                     {...register('lastName')}
+                    id="cfp-last-name"
+                    name="lastName"
                     type="text"
+                    required
+                    aria-required="true"
+                    autoComplete="family-name"
                     className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-nebula-500 focus:ring-nebula-500"
                     placeholder="Doe"
                   />
@@ -184,12 +194,17 @@ export default function CfpForm({ event }: { event: CfpFormEvent }) {
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
+                <label htmlFor="cfp-email" className="block text-sm font-medium text-gray-700 mb-1">
                   Email Address *
                 </label>
                 <input
                   {...register('email')}
+                  id="cfp-email"
+                  name="email"
                   type="email"
+                  required
+                  aria-required="true"
+                  autoComplete="email"
                   className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-nebula-500 focus:ring-nebula-500"
                   placeholder="john@example.com"
                 />
@@ -201,11 +216,16 @@ export default function CfpForm({ event }: { event: CfpFormEvent }) {
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
+                <label htmlFor="cfp-bio" className="block text-sm font-medium text-gray-700 mb-1">
                   Bio (50+ characters) *
                 </label>
                 <textarea
                   {...register('bio')}
+                  id="cfp-bio"
+                  name="bio"
+                  required
+                  aria-required="true"
+                  minLength={50}
                   rows={4}
                   className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-nebula-500 focus:ring-nebula-500"
                   placeholder="Tell us about yourself, your experience, and expertise..."
@@ -219,24 +239,30 @@ export default function CfpForm({ event }: { event: CfpFormEvent }) {
 
               <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                  <label htmlFor="cfp-organization" className="block text-sm font-medium text-gray-700 mb-1">
                     Organization
                   </label>
                   <input
                     {...register('organization')}
+                    id="cfp-organization"
+                    name="organization"
                     type="text"
+                    autoComplete="organization"
                     className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-nebula-500 focus:ring-nebula-500"
                     placeholder="Your Company"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                  <label htmlFor="cfp-job-title" className="block text-sm font-medium text-gray-700 mb-1">
                     Job Title
                   </label>
                   <input
                     {...register('jobTitle')}
+                    id="cfp-job-title"
+                    name="jobTitle"
                     type="text"
+                    autoComplete="organization-title"
                     className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-nebula-500 focus:ring-nebula-500"
                     placeholder="Senior Engineer"
                   />
@@ -245,11 +271,13 @@ export default function CfpForm({ event }: { event: CfpFormEvent }) {
 
               <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                  <label htmlFor="cfp-linkedin" className="block text-sm font-medium text-gray-700 mb-1">
                     LinkedIn URL
                   </label>
                   <input
                     {...register('linkedinUrl')}
+                    id="cfp-linkedin"
+                    name="linkedinUrl"
                     type="url"
                     className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-nebula-500 focus:ring-nebula-500"
                     placeholder="https://linkedin.com/in/..."
@@ -257,11 +285,13 @@ export default function CfpForm({ event }: { event: CfpFormEvent }) {
                 </div>
 
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                  <label htmlFor="cfp-x-handle" className="block text-sm font-medium text-gray-700 mb-1">
                     X Handle
                   </label>
                   <input
                     {...register('xHandle')}
+                    id="cfp-x-handle"
+                    name="xHandle"
                     type="text"
                     className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-nebula-500 focus:ring-nebula-500"
                     placeholder="@yourhandle"
@@ -271,11 +301,13 @@ export default function CfpForm({ event }: { event: CfpFormEvent }) {
 
               <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                  <label htmlFor="cfp-website" className="block text-sm font-medium text-gray-700 mb-1">
                     Website URL
                   </label>
                   <input
                     {...register('websiteUrl')}
+                    id="cfp-website"
+                    name="websiteUrl"
                     type="url"
                     className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-nebula-500 focus:ring-nebula-500"
                     placeholder="https://yourwebsite.com"
@@ -283,11 +315,13 @@ export default function CfpForm({ event }: { event: CfpFormEvent }) {
                 </div>
 
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                  <label htmlFor="cfp-youtube" className="block text-sm font-medium text-gray-700 mb-1">
                     YouTube URL
                   </label>
                   <input
                     {...register('youtubeUrl')}
+                    id="cfp-youtube"
+                    name="youtubeUrl"
                     type="url"
                     className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-nebula-500 focus:ring-nebula-500"
                     placeholder="https://youtube.com/@yourchannel"
@@ -296,11 +330,13 @@ export default function CfpForm({ event }: { event: CfpFormEvent }) {
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
+                <label htmlFor="cfp-photo" className="block text-sm font-medium text-gray-700 mb-1">
                   Photo URL
                 </label>
                 <input
                   {...register('photoUrl')}
+                  id="cfp-photo"
+                  name="photoUrl"
                   type="url"
                   className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-nebula-500 focus:ring-nebula-500"
                   placeholder="https://yoursite.com/photo.jpg"
@@ -326,12 +362,16 @@ export default function CfpForm({ event }: { event: CfpFormEvent }) {
               <h2 className="text-2xl font-bold text-gray-900">Talk Details</h2>
 
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
+                <label htmlFor="cfp-talk-title" className="block text-sm font-medium text-gray-700 mb-1">
                   Talk Title *
                 </label>
                 <input
                   {...register('talkTitle')}
+                  id="cfp-talk-title"
+                  name="talkTitle"
                   type="text"
+                  required
+                  aria-required="true"
                   className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-nebula-500 focus:ring-nebula-500"
                   placeholder="Your Compelling Talk Title"
                 />
@@ -343,11 +383,16 @@ export default function CfpForm({ event }: { event: CfpFormEvent }) {
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
+                <label htmlFor="cfp-talk-abstract" className="block text-sm font-medium text-gray-700 mb-1">
                   Abstract (100+ characters) *
                 </label>
                 <textarea
                   {...register('talkAbstract')}
+                  id="cfp-talk-abstract"
+                  name="talkAbstract"
+                  required
+                  aria-required="true"
+                  minLength={100}
                   rows={5}
                   className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-nebula-500 focus:ring-nebula-500"
                   placeholder="Describe your talk, what attendees will learn, and why it matters..."
@@ -361,11 +406,15 @@ export default function CfpForm({ event }: { event: CfpFormEvent }) {
 
               <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                  <label htmlFor="cfp-talk-format" className="block text-sm font-medium text-gray-700 mb-1">
                     Talk Format *
                   </label>
                   <select
                     {...register('talkFormat')}
+                    id="cfp-talk-format"
+                    name="talkFormat"
+                    required
+                    aria-required="true"
                     className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 focus:border-nebula-500 focus:ring-nebula-500"
                   >
                     <option value="">Select a format</option>
@@ -383,11 +432,15 @@ export default function CfpForm({ event }: { event: CfpFormEvent }) {
                 </div>
 
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                  <label htmlFor="cfp-talk-level" className="block text-sm font-medium text-gray-700 mb-1">
                     Experience Level *
                   </label>
                   <select
                     {...register('talkLevel')}
+                    id="cfp-talk-level"
+                    name="talkLevel"
+                    required
+                    aria-required="true"
                     className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 focus:border-nebula-500 focus:ring-nebula-500"
                   >
                     <option value="">Select a level</option>
@@ -406,11 +459,13 @@ export default function CfpForm({ event }: { event: CfpFormEvent }) {
 
               {event.tracks.length > 0 && (
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                  <label htmlFor="cfp-track" className="block text-sm font-medium text-gray-700 mb-1">
                     Preferred Track
                   </label>
                   <select
                     {...register('trackPreference')}
+                    id="cfp-track"
+                    name="trackPreference"
                     className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 focus:border-nebula-500 focus:ring-nebula-500"
                   >
                     <option value="">No preference</option>
@@ -424,11 +479,13 @@ export default function CfpForm({ event }: { event: CfpFormEvent }) {
               )}
 
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
+                <label htmlFor="cfp-speaker-notes" className="block text-sm font-medium text-gray-700 mb-1">
                   Speaker Notes
                 </label>
                 <textarea
                   {...register('speakerNotes')}
+                  id="cfp-speaker-notes"
+                  name="speakerNotes"
                   rows={3}
                   className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-nebula-500 focus:ring-nebula-500"
                   placeholder="Any additional notes for reviewers..."
@@ -437,11 +494,13 @@ export default function CfpForm({ event }: { event: CfpFormEvent }) {
 
               <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                  <label htmlFor="cfp-slides" className="block text-sm font-medium text-gray-700 mb-1">
                     Slides URL
                   </label>
                   <input
                     {...register('slidesUrl')}
+                    id="cfp-slides"
+                    name="slidesUrl"
                     type="url"
                     className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-nebula-500 focus:ring-nebula-500"
                     placeholder="https://..."
@@ -449,11 +508,13 @@ export default function CfpForm({ event }: { event: CfpFormEvent }) {
                 </div>
 
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                  <label htmlFor="cfp-video" className="block text-sm font-medium text-gray-700 mb-1">
                     Video URL
                   </label>
                   <input
                     {...register('videoUrl')}
+                    id="cfp-video"
+                    name="videoUrl"
                     type="url"
                     className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-nebula-500 focus:ring-nebula-500"
                     placeholder="https://..."
@@ -487,9 +548,11 @@ export default function CfpForm({ event }: { event: CfpFormEvent }) {
               <h2 className="text-2xl font-bold text-gray-900">Logistics & Final Details</h2>
 
               <div>
-                <label className="flex items-center gap-3 cursor-pointer">
+                <label htmlFor="cfp-travel-needs" className="flex items-center gap-3 cursor-pointer">
                   <input
                     {...register('travelNeeds')}
+                    id="cfp-travel-needs"
+                    name="travelNeeds"
                     type="checkbox"
                     className="h-4 w-4 rounded border-gray-300 text-nebula-600 focus:ring-nebula-500"
                   />
@@ -501,11 +564,13 @@ export default function CfpForm({ event }: { event: CfpFormEvent }) {
 
               {travelNeeds && (
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                  <label htmlFor="cfp-travel-details" className="block text-sm font-medium text-gray-700 mb-1">
                     Travel Details
                   </label>
                   <textarea
                     {...register('travelDetails')}
+                    id="cfp-travel-details"
+                    name="travelDetails"
                     rows={3}
                     className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-nebula-500 focus:ring-nebula-500"
                     placeholder="Tell us about your travel needs..."
@@ -514,11 +579,13 @@ export default function CfpForm({ event }: { event: CfpFormEvent }) {
               )}
 
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
+                <label htmlFor="cfp-av-needs" className="block text-sm font-medium text-gray-700 mb-1">
                   AV/Equipment Needs
                 </label>
                 <textarea
                   {...register('avNeeds')}
+                  id="cfp-av-needs"
+                  name="avNeeds"
                   rows={3}
                   className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-nebula-500 focus:ring-nebula-500"
                   placeholder="List any special equipment or AV requirements..."
@@ -526,11 +593,13 @@ export default function CfpForm({ event }: { event: CfpFormEvent }) {
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
+                <label htmlFor="cfp-shirt-size" className="block text-sm font-medium text-gray-700 mb-1">
                   T-Shirt Size
                 </label>
                 <select
                   {...register('shirtSize')}
+                  id="cfp-shirt-size"
+                  name="shirtSize"
                   className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 focus:border-nebula-500 focus:ring-nebula-500"
                 >
                   <option value="">Select size</option>

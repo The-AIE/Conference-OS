@@ -5,7 +5,7 @@
  */
 import { prisma } from "@/lib/db";
 import { notFound } from "next/navigation";
-import { SpeakerCard } from "@/components/SpeakerCard";
+import { SpeakerCard, type SpeakerCardTalk } from "@/components/SpeakerCard";
 import { isSchedulePublished } from "@/lib/schedule-visibility";
 
 export async function generateMetadata({
@@ -23,6 +23,74 @@ export async function generateMetadata({
     title: `Speakers - ${event.name}`,
     description: `Meet the speakers at ${event.name}`,
   };
+}
+
+type SessionRow = {
+  id: string;
+  title: string;
+  sessionType: string;
+  startTime: Date;
+  speakerName: string | null;
+  speakerPhoto: string | null;
+  room: { name: string } | null;
+  cfpSubmission: {
+    organization: string | null;
+    jobTitle: string | null;
+  } | null;
+};
+
+type GroupedSpeaker = {
+  name: string;
+  photo: string | null;
+  jobTitle: string | null;
+  organization: string | null;
+  isKeynote: boolean;
+  talks: SpeakerCardTalk[];
+};
+
+/** One card per speaker; multi-talk speakers list talks under a single name. */
+function groupSpeakers(sessions: SessionRow[]): GroupedSpeaker[] {
+  const byName = new Map<string, GroupedSpeaker>();
+
+  for (const session of sessions) {
+    const name = session.speakerName?.trim();
+    if (!name) continue;
+    const key = name.toLowerCase();
+    const talk: SpeakerCardTalk = {
+      title: session.title,
+      sessionType: session.sessionType,
+      startTime: session.startTime.toISOString(),
+      roomName: session.room?.name ?? null,
+      sessionId: session.id,
+    };
+    const existing = byName.get(key);
+    if (existing) {
+      existing.talks.push(talk);
+      if (session.sessionType === "KEYNOTE") existing.isKeynote = true;
+      if (!existing.photo && session.speakerPhoto) {
+        existing.photo = session.speakerPhoto;
+      }
+      if (!existing.jobTitle && session.cfpSubmission?.jobTitle) {
+        existing.jobTitle = session.cfpSubmission.jobTitle;
+      }
+      if (!existing.organization && session.cfpSubmission?.organization) {
+        existing.organization = session.cfpSubmission.organization;
+      }
+    } else {
+      byName.set(key, {
+        name,
+        photo: session.speakerPhoto,
+        jobTitle: session.cfpSubmission?.jobTitle ?? null,
+        organization: session.cfpSubmission?.organization ?? null,
+        isKeynote: session.sessionType === "KEYNOTE",
+        talks: [talk],
+      });
+    }
+  }
+
+  return Array.from(byName.values()).sort((a, b) =>
+    a.name.localeCompare(b.name)
+  );
 }
 
 /**
@@ -63,10 +131,9 @@ export default async function SpeakersPage({
   const publicSessions = isSchedulePublished(event.scheduleStatus)
     ? event.sessions
     : [];
-  const keynotes = publicSessions.filter((s) => s.sessionType === "KEYNOTE");
-  const regularSpeakers = publicSessions.filter(
-    (s) => s.sessionType !== "KEYNOTE"
-  );
+  const grouped = groupSpeakers(publicSessions);
+  const keynotes = grouped.filter((s) => s.isKeynote);
+  const regularSpeakers = grouped.filter((s) => !s.isKeynote);
 
   return (
     <div className="container mx-auto px-4 py-12">
@@ -76,23 +143,22 @@ export default async function SpeakersPage({
       </div>
 
       {keynotes.length > 0 && (
-        <section className="mb-14">
-          <h2 className="text-xl font-bold mb-6 text-center">
+        <section className="mb-14" aria-labelledby="keynote-speakers-heading">
+          <h2
+            id="keynote-speakers-heading"
+            className="text-xl font-bold mb-6 text-center"
+          >
             Keynote Speakers
           </h2>
           <div className="flex flex-wrap justify-center gap-6">
-            {keynotes.map((session) => (
+            {keynotes.map((speaker) => (
               <SpeakerCard
-                key={session.id}
-                speakerName={session.speakerName!}
-                speakerPhoto={session.speakerPhoto}
-                jobTitle={session.cfpSubmission?.jobTitle}
-                organization={session.cfpSubmission?.organization}
-                talkTitle={session.title}
-                sessionType={session.sessionType}
-                startTime={session.startTime.toISOString()}
-                roomName={session.room?.name ?? null}
-                sessionId={session.id}
+                key={speaker.name}
+                speakerName={speaker.name}
+                speakerPhoto={speaker.photo}
+                jobTitle={speaker.jobTitle}
+                organization={speaker.organization}
+                talks={speaker.talks}
                 eventSlug={event.slug}
               />
             ))}
@@ -101,21 +167,19 @@ export default async function SpeakersPage({
       )}
 
       {regularSpeakers.length > 0 && (
-        <section className="mb-14">
-          <h2 className="text-xl font-bold mb-6 text-center">Speakers</h2>
+        <section className="mb-14" aria-labelledby="speakers-heading">
+          <h2 id="speakers-heading" className="text-xl font-bold mb-6 text-center">
+            Speakers
+          </h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-6">
-            {regularSpeakers.map((session) => (
+            {regularSpeakers.map((speaker) => (
               <SpeakerCard
-                key={session.id}
-                speakerName={session.speakerName!}
-                speakerPhoto={session.speakerPhoto}
-                jobTitle={session.cfpSubmission?.jobTitle}
-                organization={session.cfpSubmission?.organization}
-                talkTitle={session.title}
-                sessionType={session.sessionType}
-                startTime={session.startTime.toISOString()}
-                roomName={session.room?.name ?? null}
-                sessionId={session.id}
+                key={speaker.name}
+                speakerName={speaker.name}
+                speakerPhoto={speaker.photo}
+                jobTitle={speaker.jobTitle}
+                organization={speaker.organization}
+                talks={speaker.talks}
                 eventSlug={event.slug}
               />
             ))}

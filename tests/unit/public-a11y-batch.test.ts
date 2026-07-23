@@ -1,0 +1,240 @@
+/** @vitest-environment jsdom
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+import { act, createElement } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const navMocks = vi.hoisted(() => ({
+  pathname: '/events/ai-space-jam/schedule',
+  eventSlug: 'ai-space-jam',
+}));
+
+vi.mock('next/navigation', () => ({
+  useParams: () => ({ eventSlug: navMocks.eventSlug }),
+  usePathname: () => navMocks.pathname,
+  useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
+}));
+
+vi.mock('@/components/clerk-provider-wrapper', () => ({
+  ConditionalUserButton: () => createElement('div', { 'data-testid': 'user-button' }),
+}));
+
+vi.mock('@/components/contextual-help-panel', () => ({
+  ContextualHelpPanel: () => null,
+}));
+
+vi.mock('@/components/search-form', () => ({
+  SearchForm: () => createElement('div', { 'data-testid': 'search-form' }),
+}));
+
+vi.mock('@/components/analytics-tracker', () => ({
+  AnalyticsTracker: () => null,
+}));
+
+vi.mock('@/components/space-background', () => ({
+  SpaceBackground: () => null,
+}));
+
+vi.mock('lucide-react', () => ({
+  Menu: (props: object) => createElement('svg', props),
+  X: (props: object) => createElement('svg', props),
+  Rocket: (props: object) => createElement('svg', props),
+  LayoutGrid: (props: object) => createElement('svg', props),
+  List: (props: object) => createElement('svg', props),
+  Clock: (props: object) => createElement('svg', props),
+  MapPin: (props: object) => createElement('svg', props),
+  Video: (props: object) => createElement('svg', props),
+}));
+
+import PublicLayout from '../../src/app/(public)/layout';
+import ScheduleClient from '../../src/app/(public)/events/[eventSlug]/schedule/schedule-client';
+import { SpeakerCard } from '../../src/components/SpeakerCard';
+
+function source(rel: string): string {
+  return readFileSync(join(process.cwd(), rel), 'utf8');
+}
+
+describe('public a11y batch (#403–#405)', () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    (
+      globalThis as typeof globalThis & {
+        IS_REACT_ACT_ENVIRONMENT: boolean;
+      }
+    ).IS_REACT_ACT_ENVIRONMENT = true;
+    navMocks.pathname = '/events/ai-space-jam/schedule';
+    navMocks.eventSlug = 'ai-space-jam';
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        name: 'AI Space Jam',
+        logoUrl: null,
+      }),
+    }));
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    vi.unstubAllGlobals();
+  });
+
+  it('public layout exposes skip link, main target, mobile nav id, and aria-current', async () => {
+    await act(async () => {
+      root.render(
+        createElement(PublicLayout, null, createElement('p', null, 'Page body'))
+      );
+    });
+
+    const skip = container.querySelector<HTMLAnchorElement>('a[href="#main-content"]');
+    expect(skip).not.toBeNull();
+    expect(skip?.textContent).toMatch(/skip to main content/i);
+
+    const main = container.querySelector('#main-content');
+    expect(main?.tagName).toBe('MAIN');
+
+    const toggle = container.querySelector<HTMLButtonElement>(
+      'button[aria-controls="event-mobile-navigation"]'
+    );
+    expect(toggle).not.toBeNull();
+    expect(toggle?.getAttribute('aria-expanded')).toBe('false');
+
+    // Target must exist even while the menu is collapsed.
+    const mobileNav = container.querySelector('#event-mobile-navigation');
+    expect(mobileNav).not.toBeNull();
+
+    const current = container.querySelectorAll('[aria-current="page"]');
+    expect(current.length).toBeGreaterThan(0);
+    expect(
+      Array.from(current).some((el) => el.getAttribute('href')?.includes('/schedule'))
+    ).toBe(true);
+  });
+
+  it('schedule track filters use group + aria-pressed, not incomplete tabs', async () => {
+    await act(async () => {
+      root.render(
+        createElement(ScheduleClient, {
+          eventSlug: 'ai-space-jam',
+          timezone: 'America/New_York',
+          tracks: [
+            { id: 't1', name: 'Main', color: '#0055FF' },
+            { id: 't2', name: 'Workshops', color: '#ef8b39' },
+          ],
+          sessions: [],
+        })
+      );
+    });
+
+    expect(container.querySelector('[role="tablist"]')).toBeNull();
+    expect(container.querySelector('[role="tab"]')).toBeNull();
+
+    const trackGroup = container.querySelector(
+      '[role="group"][aria-labelledby="track-nav-label"]'
+    );
+    expect(trackGroup).not.toBeNull();
+    const pressed = trackGroup?.querySelectorAll('[aria-pressed]');
+    expect(pressed?.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('speaker card uses a single heading for the name; talk titles are not sibling h3s', async () => {
+    await act(async () => {
+      root.render(
+        createElement(SpeakerCard, {
+          speakerName: 'Lyra Kest',
+          eventSlug: 'ai-space-jam',
+          talks: [
+            {
+              title: 'Opening Keynote',
+              sessionType: 'KEYNOTE',
+              startTime: '2026-09-12T14:00:00.000Z',
+              roomName: 'Hall A',
+              sessionId: 's1',
+            },
+            {
+              title: 'Panel: Future of Agents',
+              sessionType: 'PANEL',
+              startTime: '2026-09-12T16:00:00.000Z',
+              roomName: 'Hall B',
+              sessionId: 's2',
+            },
+          ],
+        })
+      );
+    });
+
+    const headings = container.querySelectorAll('h3');
+    expect(headings).toHaveLength(1);
+    expect(headings[0]?.textContent).toBe('Lyra Kest');
+    expect(container.textContent).toContain('Opening Keynote');
+    expect(container.textContent).toContain('Panel: Future of Agents');
+  });
+
+  it('venue block on event landing is not a top-level h2 in source', () => {
+    const src = source(
+      'src/app/(public)/events/[eventSlug]/components/event-landing-sections.tsx'
+    );
+    // Location metadata uses a styled paragraph, not a section heading.
+    expect(src).toMatch(
+      /<p className="text-xl font-semibold text-gray-900">\{venue\.name\}<\/p>/
+    );
+    expect(src).not.toMatch(
+      /<h2 className="text-xl font-semibold text-gray-900">\{venue\.name\}<\/h2>/
+    );
+  });
+
+  it('public forms wire labels, names, and required semantics in source', () => {
+    const group = source(
+      'src/app/(public)/events/[eventSlug]/register/group/group-client.tsx'
+    );
+    expect(group).toContain('htmlFor="group-purchaser-first-name"');
+    expect(group).toContain('id="group-purchaser-first-name"');
+    expect(group).toContain('autoComplete="given-name"');
+    expect(group).toContain('htmlFor="group-billing-company"');
+
+    const scholarship = source(
+      'src/app/(public)/events/[eventSlug]/scholarships/apply/scholarship-apply-form.tsx'
+    );
+    expect(scholarship).toContain('aria-required="true"');
+    expect(scholarship).toContain('autoComplete="email"');
+    expect(scholarship).toMatch(/required[\s\S]*aria-required="true"/);
+
+    const volunteer = source(
+      'src/app/(public)/events/[eventSlug]/volunteers/volunteer-signup-client.tsx'
+    );
+    expect(volunteer).toContain('name="needId"');
+    expect(volunteer).toContain('name="name"');
+    expect(volunteer).toContain('name="email"');
+    expect(volunteer).toContain('htmlFor="volunteer-name"');
+    expect(volunteer).toContain('id="volunteer-name"');
+
+    const cfp = source('src/app/(public)/events/[eventSlug]/cfp/cfp-form.tsx');
+    expect(cfp).toContain('htmlFor="cfp-first-name"');
+    expect(cfp).toContain('id="cfp-first-name"');
+    expect(cfp).toContain('aria-required="true"');
+    expect(cfp).toContain('autoComplete="given-name"');
+
+    const review = source(
+      'src/app/(public)/events/[eventSlug]/review/review-form.tsx'
+    );
+    expect(review).toContain('name="comment"');
+    expect(review).toContain('name="attendeeName"');
+    expect(review).toContain('htmlFor="review-comment"');
+
+    const register = source(
+      'src/app/(public)/events/[eventSlug]/register/register-client.tsx'
+    );
+    expect(register).toContain('htmlFor="register-billing-company"');
+    expect(register).toContain('name="billingCompany"');
+    expect(register).toContain('autoComplete="organization"');
+  });
+});

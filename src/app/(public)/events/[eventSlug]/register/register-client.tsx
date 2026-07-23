@@ -298,10 +298,13 @@ export default function RegisterClient({
                 </label>
                 <input
                   id="register-first-name"
+                  name="firstName"
                   type="text"
                   value={firstName}
                   onChange={(e) => setFirstName(e.target.value)}
                   aria-describedby={fieldHelpDescribedById('register.firstName')}
+                  aria-required="true"
+                  autoComplete="given-name"
                   className="w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900 placeholder-gray-500 focus:border-nebula-500 focus:outline-none focus:ring-1 focus:ring-nebula-500"
                   placeholder="John"
                   required
@@ -317,10 +320,13 @@ export default function RegisterClient({
                 </label>
                 <input
                   id="register-last-name"
+                  name="lastName"
                   type="text"
                   value={lastName}
                   onChange={(e) => setLastName(e.target.value)}
                   aria-describedby={fieldHelpDescribedById('register.lastName')}
+                  aria-required="true"
+                  autoComplete="family-name"
                   className="w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900 placeholder-gray-500 focus:border-nebula-500 focus:outline-none focus:ring-1 focus:ring-nebula-500"
                   placeholder="Doe"
                   required
@@ -337,10 +343,13 @@ export default function RegisterClient({
               </label>
               <input
                 id="register-email"
+                name="email"
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 aria-describedby={fieldHelpDescribedById('register.email')}
+                aria-required="true"
+                autoComplete="email"
                 className="w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900 placeholder-gray-500 focus:border-nebula-500 focus:outline-none focus:ring-1 focus:ring-nebula-500"
                 placeholder="john@example.com"
                 required
@@ -356,6 +365,7 @@ export default function RegisterClient({
               </label>
               <input
                 id="registration-phone"
+                name="phone"
                 type="tel"
                 autoComplete="tel"
                 maxLength={32}
@@ -620,13 +630,99 @@ export default function RegisterClient({
                 <p className="text-sm text-gray-600">Your ticket is held until the invoice due date (30 days).</p>
               </div>
               <div className="grid gap-4 sm:grid-cols-2">
-                <input aria-label="Company name" required value={billingCompany} onChange={(e) => setBillingCompany(e.target.value)} placeholder="Company name *" className="rounded-lg border border-gray-300 px-3 py-2 text-gray-900" />
-                <input aria-label="Billing contact" required value={billingContactName} onChange={(e) => setBillingContactName(e.target.value)} placeholder="Billing contact *" className="rounded-lg border border-gray-300 px-3 py-2 text-gray-900" />
-                <input aria-label="Billing email" required type="email" value={billingEmail} onChange={(e) => setBillingEmail(e.target.value)} placeholder="Billing email *" className="rounded-lg border border-gray-300 px-3 py-2 text-gray-900" />
-                <input aria-label="Purchase order number" value={purchaseOrderNumber} onChange={(e) => setPurchaseOrderNumber(e.target.value)} placeholder="PO number (optional)" className="rounded-lg border border-gray-300 px-3 py-2 text-gray-900" />
-                <input aria-label="Tax ID" value={taxId} onChange={(e) => setTaxId(e.target.value)} placeholder="Tax / VAT ID (optional)" className="rounded-lg border border-gray-300 px-3 py-2 text-gray-900" />
+                <div>
+                  <label htmlFor="register-billing-company" className="mb-1 block text-sm font-medium text-gray-700">
+                    Company name <span className="text-red-600" aria-hidden="true">*</span>
+                  </label>
+                  <input
+                    id="register-billing-company"
+                    name="billingCompany"
+                    required
+                    aria-required="true"
+                    autoComplete="organization"
+                    value={billingCompany}
+                    onChange={(e) => setBillingCompany(e.target.value)}
+                    placeholder="Company name"
+                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="register-billing-contact" className="mb-1 block text-sm font-medium text-gray-700">
+                    Billing contact <span className="text-red-600" aria-hidden="true">*</span>
+                  </label>
+                  <input
+                    id="register-billing-contact"
+                    name="billingContactName"
+                    required
+                    aria-required="true"
+                    autoComplete="name"
+                    value={billingContactName}
+                    onChange={(e) => setBillingContactName(e.target.value)}
+                    placeholder="Billing contact"
+                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="register-billing-email" className="mb-1 block text-sm font-medium text-gray-700">
+                    Billing email <span className="text-red-600" aria-hidden="true">*</span>
+                  </label>
+                  <input
+                    id="register-billing-email"
+                    name="billingEmail"
+                    required
+                    aria-required="true"
+                    type="email"
+                    autoComplete="email"
+                    value={billingEmail}
+                    onChange={(e) => setBillingEmail(e.target.value)}
+                    placeholder="Billing email"
+                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="register-po-number" className="mb-1 block text-sm font-medium text-gray-700">
+                    Purchase order number
+                  </label>
+                  <input
+                    id="register-po-number"
+                    name="purchaseOrderNumber"
+                    value={purchaseOrderNumber}
+                    onChange={(e) => setPurchaseOrderNumber(e.target.value)}
+                    placeholder="PO number (optional)"
+                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label htmlFor="register-tax-id" className="mb-1 block text-sm font-medium text-gray-700">
+                    Tax / VAT ID
+                  </label>
+                  <input
+                    id="register-tax-id"
+                    name="taxId"
+                    value={taxId}
+                    onChange={(e) => setTaxId(e.target.value)}
+                    placeholder="Tax / VAT ID (optional)"
+                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900"
+                  />
+                </div>
               </div>
-              <textarea aria-label="Billing address" required value={billingAddress} onChange={(e) => setBillingAddress(e.target.value)} placeholder="Billing address *" rows={3} className="w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900" />
+              <div>
+                <label htmlFor="register-billing-address" className="mb-1 block text-sm font-medium text-gray-700">
+                  Billing address <span className="text-red-600" aria-hidden="true">*</span>
+                </label>
+                <textarea
+                  id="register-billing-address"
+                  name="billingAddress"
+                  required
+                  aria-required="true"
+                  autoComplete="street-address"
+                  value={billingAddress}
+                  onChange={(e) => setBillingAddress(e.target.value)}
+                  placeholder="Billing address"
+                  rows={3}
+                  className="w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900"
+                />
+              </div>
             </div>
           )}
 

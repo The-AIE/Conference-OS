@@ -125,6 +125,10 @@ export default function ScholarshipApplyForm({
                   {...register('firstName')}
                   type="text"
                   id="firstName"
+                  name="firstName"
+                  required
+                  aria-required="true"
+                  autoComplete="given-name"
                   className="w-full px-4 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white placeholder-slate-500 dark:placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-nebula-500"
                   placeholder="John"
                 />
@@ -140,6 +144,10 @@ export default function ScholarshipApplyForm({
                   {...register('lastName')}
                   type="text"
                   id="lastName"
+                  name="lastName"
+                  required
+                  aria-required="true"
+                  autoComplete="family-name"
                   className="w-full px-4 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white placeholder-slate-500 dark:placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-nebula-500"
                   placeholder="Doe"
                 />
@@ -158,6 +166,10 @@ export default function ScholarshipApplyForm({
                 {...register('email')}
                 type="email"
                 id="email"
+                name="email"
+                required
+                aria-required="true"
+                autoComplete="email"
                 className="w-full px-4 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white placeholder-slate-500 dark:placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-nebula-500"
                 placeholder="john@example.com"
               />
@@ -175,6 +187,10 @@ export default function ScholarshipApplyForm({
                 {...register('phone')}
                 type="tel"
                 id="phone"
+                name="phone"
+                required
+                aria-required="true"
+                autoComplete="tel"
                 className="w-full px-4 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white placeholder-slate-500 dark:placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-nebula-500"
                 placeholder="+1 (555) 123-4567"
               />
@@ -192,6 +208,10 @@ export default function ScholarshipApplyForm({
                 {...register('organization')}
                 type="text"
                 id="organization"
+                name="organization"
+                required
+                aria-required="true"
+                autoComplete="organization"
                 className="w-full px-4 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white placeholder-slate-500 dark:placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-nebula-500"
                 placeholder="Your organization"
               />
@@ -208,6 +228,9 @@ export default function ScholarshipApplyForm({
               <select
                 {...register('category')}
                 id="category"
+                name="category"
+                required
+                aria-required="true"
                 className="w-full px-4 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white placeholder-slate-500 dark:placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-nebula-500"
               >
                 <option value="">Select a category</option>
@@ -246,6 +269,11 @@ export default function ScholarshipApplyForm({
               <textarea
                 {...register('careerSituation')}
                 id="careerSituation"
+                name="careerSituation"
+                required
+                aria-required="true"
+                minLength={50}
+                maxLength={1000}
                 rows={4}
                 className="w-full px-4 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white placeholder-slate-500 dark:placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-nebula-500"
                 placeholder="Describe your current role, experience level, and background..."
@@ -263,6 +291,11 @@ export default function ScholarshipApplyForm({
               <textarea
                 {...register('whyAttending')}
                 id="whyAttending"
+                name="whyAttending"
+                required
+                aria-required="true"
+                minLength={50}
+                maxLength={1000}
                 rows={4}
                 className="w-full px-4 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white placeholder-slate-500 dark:placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-nebula-500"
                 placeholder="What are you hoping to learn or achieve at this conference?"

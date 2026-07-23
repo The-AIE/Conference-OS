@@ -163,11 +163,22 @@ export default function VolunteerSignupClient({
             </div>
           )}
 
-          <form onSubmit={onSubmit} className="space-y-4">
-            <label className="block text-sm font-medium text-slate-700 dark:text-slate-300">
-              Volunteer need *
+          <form onSubmit={onSubmit} method="post" className="space-y-4">
+            <div>
+              <label
+                htmlFor="volunteer-need"
+                className="block text-sm font-medium text-slate-700 dark:text-slate-300"
+              >
+                Volunteer need{' '}
+                <span className="text-red-600" aria-hidden="true">
+                  *
+                </span>
+              </label>
               <select
+                id="volunteer-need"
+                name="needId"
                 required
+                aria-required="true"
                 value={needId}
                 onChange={(e) => setNeedId(e.target.value)}
                 className={fieldClass}
@@ -182,24 +193,46 @@ export default function VolunteerSignupClient({
                   );
                 })}
               </select>
-            </label>
+            </div>
 
-            <label className="block text-sm font-medium text-slate-700 dark:text-slate-300">
-              Name *
+            <div>
+              <label
+                htmlFor="volunteer-name"
+                className="block text-sm font-medium text-slate-700 dark:text-slate-300"
+              >
+                Name{' '}
+                <span className="text-red-600" aria-hidden="true">
+                  *
+                </span>
+              </label>
               <input
+                id="volunteer-name"
+                name="name"
                 required
+                aria-required="true"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 className={fieldClass}
                 autoComplete="name"
                 maxLength={200}
               />
-            </label>
+            </div>
 
-            <label className="block text-sm font-medium text-slate-700 dark:text-slate-300">
-              Email *
+            <div>
+              <label
+                htmlFor="volunteer-email"
+                className="block text-sm font-medium text-slate-700 dark:text-slate-300"
+              >
+                Email{' '}
+                <span className="text-red-600" aria-hidden="true">
+                  *
+                </span>
+              </label>
               <input
+                id="volunteer-email"
+                name="email"
                 required
+                aria-required="true"
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
@@ -207,11 +240,18 @@ export default function VolunteerSignupClient({
                 autoComplete="email"
                 maxLength={320}
               />
-            </label>
+            </div>
 
-            <label className="block text-sm font-medium text-slate-700 dark:text-slate-300">
-              Phone
+            <div>
+              <label
+                htmlFor="volunteer-phone"
+                className="block text-sm font-medium text-slate-700 dark:text-slate-300"
+              >
+                Phone
+              </label>
               <input
+                id="volunteer-phone"
+                name="phone"
                 type="tel"
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
@@ -219,11 +259,18 @@ export default function VolunteerSignupClient({
                 autoComplete="tel"
                 maxLength={40}
               />
-            </label>
+            </div>
 
-            <label className="block text-sm font-medium text-slate-700 dark:text-slate-300">
-              Notes
+            <div>
+              <label
+                htmlFor="volunteer-notes"
+                className="block text-sm font-medium text-slate-700 dark:text-slate-300"
+              >
+                Notes
+              </label>
               <textarea
+                id="volunteer-notes"
+                name="notes"
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
                 rows={3}
@@ -231,7 +278,7 @@ export default function VolunteerSignupClient({
                 maxLength={2000}
                 placeholder="Availability, experience, or questions"
               />
-            </label>
+            </div>
 
             <button
               type="submit"

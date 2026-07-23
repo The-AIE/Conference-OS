@@ -11,7 +11,7 @@ import { ConditionalUserButton } from '@/components/clerk-provider-wrapper';
 import { ContextualHelpPanel } from '@/components/contextual-help-panel';
 import { SearchForm } from '@/components/search-form';
 import { Menu, X, Rocket } from 'lucide-react';
-import { useParams } from 'next/navigation';
+import { useParams, usePathname } from 'next/navigation';
 import { AnalyticsTracker } from '@/components/analytics-tracker';
 import { SpaceBackground } from '@/components/space-background';
 
@@ -23,7 +23,7 @@ interface PublicLayoutProps {
 // secondary nav item that lands on the same register page so visitors can
 // review pricing/tiers without competing with the primary action label.
 const navItems = (eventSlug: string) => [
-  { href: `/events/${eventSlug}`, label: 'Home' },
+  { href: `/events/${eventSlug}`, label: 'Home', exact: true },
   { href: `/events/${eventSlug}/schedule`, label: 'Schedule' },
   { href: `/events/${eventSlug}/sessions`, label: 'Sessions' },
   { href: `/events/${eventSlug}/speakers`, label: 'Speakers' },
@@ -33,6 +33,16 @@ const navItems = (eventSlug: string) => [
   { href: `/events/${eventSlug}/register`, label: 'Tickets' },
 ];
 
+function isNavItemActive(
+  pathname: string,
+  item: { href: string; exact?: boolean }
+): boolean {
+  if (item.exact) {
+    return pathname === item.href || pathname === `${item.href}/`;
+  }
+  return pathname === item.href || pathname.startsWith(`${item.href}/`);
+}
+
 export default function PublicLayout({ children }: PublicLayoutProps) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [brand, setBrand] = useState<{
@@ -41,6 +51,7 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
     logoUrl: string | null;
   } | null>(null);
   const params = useParams();
+  const pathname = usePathname() || '';
   const eventSlug = (params?.eventSlug as string) || '';
 
   useEffect(() => {
@@ -66,9 +77,22 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
 
   const currentBrand = brand?.eventSlug === eventSlug ? brand : null;
   const items = eventSlug ? navItems(eventSlug) : [];
+  const logoLabel = currentBrand?.name
+    ? `${currentBrand.name} — home`
+    : eventSlug
+      ? 'Event home'
+      : 'Conference home';
 
   return (
     <div className="ata-theme flex min-h-screen flex-col bg-white">
+      {/* Skip link — first focusable control for keyboard users (WCAG 2.4.1) */}
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-[100] focus:rounded-md focus:bg-white focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-space-900 focus:shadow-lg focus:outline focus:outline-2 focus:outline-offset-2 focus:outline-nebula-500"
+      >
+        Skip to main content
+      </a>
+
       {/* Header */}
       <header className="sticky top-0 z-40 border-b border-white/10 bg-space-900/95 backdrop-blur">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
@@ -77,7 +101,7 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
             <Link
               href={eventSlug ? `/events/${eventSlug}` : '/events'}
               className="flex min-h-11 items-center gap-2"
-              aria-label={currentBrand?.name || 'Conference'}
+              aria-label={logoLabel}
             >
               {currentBrand?.logoUrl ? (
                 // eslint-disable-next-line @next/next/no-img-element
@@ -101,24 +125,37 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
             {/* Desktop Navigation */}
             {eventSlug && (
               <nav aria-label="Event navigation" className="hidden md:flex items-center gap-1">
-                {items.map((item) => (
-                  <Link
-                    key={`${item.href}:${item.label}`}
-                    href={item.href}
-                    className="rounded-md px-3 py-2 text-sm font-medium text-gray-300 transition-colors hover:bg-white/10 hover:text-white"
-                    title={
-                      item.label === 'Tickets'
-                        ? 'View ticket pricing and tiers'
-                        : undefined
-                    }
-                  >
-                    {item.label}
-                  </Link>
-                ))}
+                {items.map((item) => {
+                  const active = isNavItemActive(pathname, item);
+                  return (
+                    <Link
+                      key={`${item.href}:${item.label}`}
+                      href={item.href}
+                      aria-current={active ? 'page' : undefined}
+                      className={`rounded-md px-3 py-2 text-sm font-medium transition-colors hover:bg-white/10 hover:text-white ${
+                        active ? 'bg-white/10 text-white' : 'text-gray-300'
+                      }`}
+                      title={
+                        item.label === 'Tickets'
+                          ? 'View ticket pricing and tiers'
+                          : undefined
+                      }
+                    >
+                      {item.label}
+                    </Link>
+                  );
+                })}
                 <Link
                   href={`/events/${eventSlug}/register`}
                   className="ml-2 rounded-full bg-[#0055FF] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#0044CC]"
                   aria-label="Register for this event"
+                  aria-current={
+                    isNavItemActive(pathname, {
+                      href: `/events/${eventSlug}/register`,
+                    })
+                      ? 'page'
+                      : undefined
+                  }
                 >
                   Register
                 </Link>
@@ -139,9 +176,12 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
               <ConditionalUserButton />
               {eventSlug && (
                 <button
+                  type="button"
                   onClick={() => setSidebarOpen(!sidebarOpen)}
                   className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md text-gray-300 hover:bg-white/10 hover:text-white md:hidden"
-                  aria-label="Toggle navigation menu"
+                  aria-label={
+                    sidebarOpen ? 'Close navigation menu' : 'Open navigation menu'
+                  }
                   aria-expanded={sidebarOpen}
                   aria-controls="event-mobile-navigation"
                 >
@@ -155,12 +195,15 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
             </div>
           </div>
 
-          {/* Mobile Navigation */}
-          {eventSlug && sidebarOpen && (
+          {/* Mobile Navigation — always in DOM so aria-controls targets exist */}
+          {eventSlug && (
             <nav
               id="event-mobile-navigation"
               aria-label="Event navigation mobile"
-              className="space-y-1 border-t border-white/10 px-2 py-4 md:hidden"
+              hidden={!sidebarOpen}
+              className={`space-y-1 border-t border-white/10 px-2 py-4 md:hidden ${
+                sidebarOpen ? '' : 'hidden'
+              }`}
             >
               <div className="mb-3 sm:hidden">
                 <SearchForm
@@ -169,20 +212,33 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
                   variant="public-dark"
                 />
               </div>
-              {items.map((item) => (
-                <Link
-                  key={`${item.href}:${item.label}`}
-                  href={item.href}
-                  className="flex min-h-11 items-center rounded-md px-3 py-2 text-sm font-medium text-gray-300 transition-colors hover:bg-white/10 hover:text-white"
-                  onClick={() => setSidebarOpen(false)}
-                >
-                  {item.label}
-                </Link>
-              ))}
+              {items.map((item) => {
+                const active = isNavItemActive(pathname, item);
+                return (
+                  <Link
+                    key={`${item.href}:${item.label}`}
+                    href={item.href}
+                    aria-current={active ? 'page' : undefined}
+                    className={`flex min-h-11 items-center rounded-md px-3 py-2 text-sm font-medium transition-colors hover:bg-white/10 hover:text-white ${
+                      active ? 'bg-white/10 text-white' : 'text-gray-300'
+                    }`}
+                    onClick={() => setSidebarOpen(false)}
+                  >
+                    {item.label}
+                  </Link>
+                );
+              })}
               <Link
                 href={`/events/${eventSlug}/register`}
                 className="mt-2 flex min-h-11 items-center justify-center rounded-full bg-[#0055FF] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#0044CC]"
                 aria-label="Register for this event"
+                aria-current={
+                  isNavItemActive(pathname, {
+                    href: `/events/${eventSlug}/register`,
+                  })
+                    ? 'page'
+                    : undefined
+                }
                 onClick={() => setSidebarOpen(false)}
               >
                 Register
@@ -194,7 +250,9 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
 
       {/* Main content */}
       <AnalyticsTracker />
-      <main className="flex-1">{children}</main>
+      <main id="main-content" tabIndex={-1} className="flex-1 outline-none">
+        {children}
+      </main>
 
       {/* Footer — subtle star field for continuity with the hero, matching
           allthingsai.org's FooterSection treatment. */}

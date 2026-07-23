@@ -231,33 +231,77 @@ export default function GroupRegistrationClient({
         }}
       >
         <div className="grid gap-4 sm:grid-cols-2">
-          <input
-            name="firstName"
-            required
-            maxLength={100}
-            className="rounded border px-3 py-2"
-            placeholder="Purchaser first name"
-          />
-          <input
-            name="lastName"
-            required
-            maxLength={100}
-            className="rounded border px-3 py-2"
-            placeholder="Purchaser last name"
-          />
-          <input
-            name="email"
-            type="email"
-            required
-            className="rounded border px-3 py-2 sm:col-span-2"
-            placeholder="Purchaser email"
-          />
+          <div>
+            <label
+              htmlFor="group-purchaser-first-name"
+              className="mb-1 block text-sm font-medium"
+            >
+              Purchaser first name{" "}
+              <span className="text-red-600" aria-hidden="true">
+                *
+              </span>
+            </label>
+            <input
+              id="group-purchaser-first-name"
+              name="firstName"
+              required
+              aria-required="true"
+              autoComplete="given-name"
+              maxLength={100}
+              className="w-full rounded border px-3 py-2"
+              placeholder="Purchaser first name"
+            />
+          </div>
+          <div>
+            <label
+              htmlFor="group-purchaser-last-name"
+              className="mb-1 block text-sm font-medium"
+            >
+              Purchaser last name{" "}
+              <span className="text-red-600" aria-hidden="true">
+                *
+              </span>
+            </label>
+            <input
+              id="group-purchaser-last-name"
+              name="lastName"
+              required
+              aria-required="true"
+              autoComplete="family-name"
+              maxLength={100}
+              className="w-full rounded border px-3 py-2"
+              placeholder="Purchaser last name"
+            />
+          </div>
+          <div className="sm:col-span-2">
+            <label
+              htmlFor="group-purchaser-email"
+              className="mb-1 block text-sm font-medium"
+            >
+              Purchaser email{" "}
+              <span className="text-red-600" aria-hidden="true">
+                *
+              </span>
+            </label>
+            <input
+              id="group-purchaser-email"
+              name="email"
+              type="email"
+              required
+              aria-required="true"
+              autoComplete="email"
+              className="w-full rounded border px-3 py-2"
+              placeholder="Purchaser email"
+            />
+          </div>
         </div>
-        <label className="block">
+        <label className="block" htmlFor="group-ticket-type">
           Ticket
           <select
+            id="group-ticket-type"
             name="ticketTypeId"
             required
+            aria-required="true"
             className="mt-1 w-full rounded border px-3 py-2"
           >
             {event.ticketTypes.map((ticket) => (
@@ -268,34 +312,39 @@ export default function GroupRegistrationClient({
           </select>
         </label>
         <div className="grid gap-4 sm:grid-cols-2">
-          <label>
+          <label htmlFor="group-quantity">
             Seats
             <input
+              id="group-quantity"
               name="quantity"
               type="number"
               min="2"
               max="100"
               defaultValue="5"
               required
+              aria-required="true"
               className="mt-1 w-full rounded border px-3 py-2"
             />
           </label>
-          <label>
+          <label htmlFor="group-claim-expiry">
             Claim window (days)
             <input
+              id="group-claim-expiry"
               name="claimExpiryDays"
               type="number"
               min="1"
               max="365"
               defaultValue="30"
               required
+              aria-required="true"
               className="mt-1 w-full rounded border px-3 py-2"
             />
           </label>
         </div>
-        <label className="block">
+        <label className="block" htmlFor="group-discount">
           Discount code
           <input
+            id="group-discount"
             name="discountCode"
             type="text"
             autoComplete="off"
@@ -327,24 +376,53 @@ export default function GroupRegistrationClient({
             Invoice
           </label>
         </fieldset>
-        <input
-          name="billingCompany"
-          maxLength={200}
-          className="w-full rounded border px-3 py-2"
-          placeholder="Company (required for invoice)"
-        />
-        <textarea
-          name="billingAddress"
-          maxLength={1000}
-          className="w-full rounded border px-3 py-2"
-          placeholder="Billing address (required for invoice)"
-        />
-        <input
-          name="purchaseOrderNumber"
-          maxLength={100}
-          className="w-full rounded border px-3 py-2"
-          placeholder="Purchase order number (optional)"
-        />
+        <div>
+          <label
+            htmlFor="group-billing-company"
+            className="mb-1 block text-sm font-medium"
+          >
+            Company
+          </label>
+          <input
+            id="group-billing-company"
+            name="billingCompany"
+            autoComplete="organization"
+            maxLength={200}
+            className="w-full rounded border px-3 py-2"
+            placeholder="Company (required for invoice)"
+          />
+        </div>
+        <div>
+          <label
+            htmlFor="group-billing-address"
+            className="mb-1 block text-sm font-medium"
+          >
+            Billing address
+          </label>
+          <textarea
+            id="group-billing-address"
+            name="billingAddress"
+            autoComplete="street-address"
+            maxLength={1000}
+            className="w-full rounded border px-3 py-2"
+            placeholder="Billing address (required for invoice)"
+          />
+        </div>
+        <div>
+          <label
+            htmlFor="group-po-number"
+            className="mb-1 block text-sm font-medium"
+          >
+            Purchase order number
+          </label>
+          <input
+            id="group-po-number"
+            name="purchaseOrderNumber"
+            maxLength={100}
+            className="w-full rounded border px-3 py-2"
+            placeholder="Purchase order number (optional)"
+          />
+        </div>
         {error && (
           <p role="alert" className="text-red-700">
             {error}

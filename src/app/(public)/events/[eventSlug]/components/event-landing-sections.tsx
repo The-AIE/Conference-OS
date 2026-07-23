@@ -359,7 +359,7 @@ function HeroSection(props: EventLandingSectionsProps) {
                   aria-hidden="true"
                 />
                 <div>
-                  <h2 className="text-xl font-semibold text-gray-900">{venue.name}</h2>
+                  <p className="text-xl font-semibold text-gray-900">{venue.name}</p>
                   <p className="text-gray-600">
                     {venue.city}, {venue.state}
                   </p>

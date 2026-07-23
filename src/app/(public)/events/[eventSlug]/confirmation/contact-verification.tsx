@@ -269,14 +269,18 @@ export default function ContactVerification({
                       onSubmit={(e) => void submitPhoneCode(e)}
                       className="mt-3 flex flex-wrap items-end gap-2"
                     >
-                      <label className="block text-sm">
+                      <label htmlFor="phone-verification-code" className="block text-sm">
                         <span className="sr-only">Verification code</span>
                         <input
+                          id="phone-verification-code"
+                          name="phoneVerificationCode"
                           type="text"
                           inputMode="numeric"
                           autoComplete="one-time-code"
                           pattern="\d{6}"
                           maxLength={6}
+                          required
+                          aria-required="true"
                           placeholder="6-digit code"
                           value={phoneCode}
                           onChange={(e) =>
