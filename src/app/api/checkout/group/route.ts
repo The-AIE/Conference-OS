@@ -81,6 +81,18 @@ export async function GET(request: NextRequest) {
       );
       if (existing.status === "open" && existing.url)
         return NextResponse.redirect(existing.url);
+      // Stripe paid but webhook may not have flipped paymentStatus yet —
+      // mirror single-registration checkout: send to the order page, not a
+      // second create (idempotency key would return the completed session and
+      // the link update would fail with a confusing error).
+      if (
+        existing.status === "complete" &&
+        existing.payment_status === "paid"
+      ) {
+        return NextResponse.redirect(
+          `${appUrl}/events/${eventSlug}/register/group?order=${accessToken}`,
+        );
+      }
     }
     const expiresAt = Math.floor(reservationDeadline.getTime() / 1000);
     const session = await stripe.checkout.sessions.create(
