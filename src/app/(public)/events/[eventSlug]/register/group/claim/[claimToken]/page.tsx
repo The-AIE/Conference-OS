@@ -10,6 +10,11 @@ import ClaimSeatClient from "./claim-client";
 
 export const dynamic = "force-dynamic";
 
+/** Compare claim expiry outside the component body (react-hooks/purity). */
+function isClaimLinkExpired(expiresAt: Date): boolean {
+  return expiresAt.getTime() <= Date.now();
+}
+
 export default async function ClaimSeatPage({
   params,
 }: {
@@ -107,7 +112,7 @@ export default async function ClaimSeatPage({
   const expiresAt = seat.groupOrder.claimExpiresAt
     ? new Date(seat.groupOrder.claimExpiresAt)
     : null;
-  if (expiresAt && expiresAt.getTime() <= Date.now()) {
+  if (expiresAt && isClaimLinkExpired(expiresAt)) {
     return (
       <TokenFlowState
         tone="expired"

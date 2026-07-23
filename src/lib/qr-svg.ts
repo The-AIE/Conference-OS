@@ -163,7 +163,7 @@ function placeFinders(m: boolean[][], r: boolean[][], ox: number, oy: number) {
 
 function formatBitsMask0(): number {
   // ECC M (00) + mask 0 (000) → BCH
-  let data = 0b00000;
+  const data = 0b00000;
   let d = data << 10;
   const poly = 0b10100110111;
   while (bitLen(d) >= bitLen(poly)) {

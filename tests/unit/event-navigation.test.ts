@@ -3,7 +3,7 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
-import { act, createElement } from 'react';
+import { act, createElement, type ComponentProps } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -94,11 +94,14 @@ describe('event navigation', () => {
   it('manages mobile keyboard focus and desktop disclosure state', async () => {
     await act(async () => {
       root.render(
-        createElement(EventWorkspaceShell, {
-          eventName: 'Demo Conference',
-          eventSlug: 'demo',
-          children: createElement('p', null, 'Event content'),
-        })
+        createElement(
+          EventWorkspaceShell,
+          {
+            eventName: 'Demo Conference',
+            eventSlug: 'demo',
+          } as ComponentProps<typeof EventWorkspaceShell>,
+          createElement('p', null, 'Event content')
+        )
       );
     });
 
@@ -177,11 +180,14 @@ describe('event navigation', () => {
   it('labels the event workspace and links back to the sitewide events list', async () => {
     await act(async () => {
       root.render(
-        createElement(EventWorkspaceShell, {
-          eventName: 'All Things AI',
-          eventSlug: 'all-things-ai',
-          children: createElement('p', null, 'Event content'),
-        })
+        createElement(
+          EventWorkspaceShell,
+          {
+            eventName: 'All Things AI',
+            eventSlug: 'all-things-ai',
+          } as ComponentProps<typeof EventWorkspaceShell>,
+          createElement('p', null, 'Event content')
+        )
       );
     });
 

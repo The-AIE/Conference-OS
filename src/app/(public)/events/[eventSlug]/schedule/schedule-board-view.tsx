@@ -77,12 +77,14 @@ export function ScheduleBoardView({
   const [selectedDay, setSelectedDay] = useState(dayKeys[0] ?? '');
   const columnRefs = useRef<Map<string, HTMLDivElement | null>>(new Map());
 
-  useEffect(() => {
-    if (dayKeys.length === 0) return;
-    if (!dayKeys.includes(selectedDay)) {
-      setSelectedDay(dayKeys[0]);
-    }
-  }, [dayKeys, selectedDay]);
+  // Derive a valid day when sessions/timezone change invalidate the selection
+  // (avoids setState-in-effect). User/hash updates still write selectedDay.
+  const activeDay =
+    dayKeys.length === 0
+      ? ''
+      : dayKeys.includes(selectedDay)
+        ? selectedDay
+        : (dayKeys[0] ?? '');
 
   // Honor #day-YYYY-MM-DD and #session-<id> deep links from speakers/other pages.
   useEffect(() => {
@@ -113,9 +115,9 @@ export function ScheduleBoardView({
   const daySessions = useMemo(
     () =>
       sessions.filter(
-        (session) => scheduleDateKey(session.startTime, timezone) === selectedDay
+        (session) => scheduleDateKey(session.startTime, timezone) === activeDay
       ),
-    [sessions, selectedDay, timezone]
+    [sessions, activeDay, timezone]
   );
 
   // After the selected day materializes the target card, scroll it into view.
@@ -128,7 +130,7 @@ export function ScheduleBoardView({
     if (node) {
       node.scrollIntoView({ block: 'center', behavior: 'smooth' });
     }
-  }, [selectedDay, daySessions]);
+  }, [activeDay, daySessions]);
 
   const columns = useMemo(
     () => buildTrackBoardColumns(tracks, daySessions, selectedTrackId),
@@ -136,8 +138,8 @@ export function ScheduleBoardView({
   );
 
   const { startMinute, endMinute } = useMemo(
-    () => dayTimeWindow(daySessions, selectedDay || dayKeys[0] || '1970-01-01', timezone),
-    [daySessions, selectedDay, dayKeys, timezone]
+    () => dayTimeWindow(daySessions, activeDay || dayKeys[0] || '1970-01-01', timezone),
+    [daySessions, activeDay, dayKeys, timezone]
   );
   const slotMinutes = useMemo(
     () => buildSlotMinutes(startMinute, endMinute),
@@ -182,10 +184,10 @@ export function ScheduleBoardView({
               key={day}
               id={`day-${day}`}
               type="button"
-              aria-pressed={selectedDay === day}
+              aria-pressed={activeDay === day}
               onClick={() => setSelectedDay(day)}
               className={`scroll-mt-24 rounded-full px-4 py-2 text-sm font-medium transition-colors ${
-                selectedDay === day
+                activeDay === day
                   ? 'bg-nebula-700 text-white'
                   : 'border border-gray-300 bg-white text-gray-700 hover:bg-gray-50'
               }`}
@@ -196,11 +198,11 @@ export function ScheduleBoardView({
         </div>
       )}
 
-      {dayKeys.length === 1 && selectedDay && (
-        <h2 id={`day-${selectedDay}`} className="scroll-mt-24 text-xl font-bold text-gray-900">
+      {dayKeys.length === 1 && activeDay && (
+        <h2 id={`day-${activeDay}`} className="scroll-mt-24 text-xl font-bold text-gray-900">
           {sessionDayLabel(
             daySessions[0]?.startTime ??
-              zonedScheduleTime(selectedDay, 12, 0, timezone).toISOString(),
+              zonedScheduleTime(activeDay, 12, 0, timezone).toISOString(),
             timezone
           )}
         </h2>
@@ -260,7 +262,7 @@ export function ScheduleBoardView({
                 style={{ height: SCHEDULE_BOARD_SLOT_HEIGHT }}
               >
                 {minute % 30 === 0
-                  ? formatAxisTime(minute, selectedDay, timezone)
+                  ? formatAxisTime(minute, activeDay, timezone)
                   : ''}
               </div>
             ))}

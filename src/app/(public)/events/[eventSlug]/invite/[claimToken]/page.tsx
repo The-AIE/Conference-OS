@@ -22,6 +22,11 @@ export const metadata = {
   robots: { index: false, follow: false },
 };
 
+/** Compare claim expiry outside the component body (react-hooks/purity). */
+function isClaimTokenExpired(expiresAt: Date | string): boolean {
+  return new Date(expiresAt).getTime() <= Date.now();
+}
+
 export default async function InviteClaimPage({
   params,
 }: {
@@ -105,8 +110,7 @@ export default async function InviteClaimPage({
     const tone =
       invitee.status === 'REGISTERED' || invitee.registrationId
         ? 'used'
-        : invitee.claimTokenExpiresAt &&
-            new Date(invitee.claimTokenExpiresAt).getTime() <= Date.now()
+        : invitee.claimTokenExpiresAt && isClaimTokenExpired(invitee.claimTokenExpiresAt)
           ? 'expired'
           : 'invalid';
     return (

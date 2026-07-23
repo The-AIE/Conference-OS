@@ -147,7 +147,7 @@ export function normalizeForModeration(text: string): {
   // Zero-width / bidi / soft hyphen often used to smuggle blocked words.
   s = s.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff\u00ad]/g, '');
 
-  let spacedParts: string[] = [];
+  const spacedParts: string[] = [];
   let current = '';
   let compact = '';
 
