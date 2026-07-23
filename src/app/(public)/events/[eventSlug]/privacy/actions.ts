@@ -1,0 +1,155 @@
+'use server';
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import { revalidatePath } from 'next/cache';
+import { getCurrentUser } from '@/lib/auth';
+import { prisma } from '@/lib/db';
+import {
+  buildDefaultSponsorConsentScope,
+  buildSponsorConsentText,
+  getSponsorConsentStatus,
+  recordSponsorDataSharingConsent,
+  SPONSOR_CONSENT_VERSION,
+  withdrawSponsorDataSharingConsent,
+} from '@/lib/sponsor-consent';
+import {
+  loadEventSponsorTierScope,
+  resolveConsentSourceIp,
+} from '@/lib/sponsor-consent-server';
+
+type ActionResult = { success: boolean; error?: string };
+
+async function resolveSubjectForEvent(eventSlug: string) {
+  const user = await getCurrentUser();
+  if (!user) {
+    return { error: 'Sign in to manage your privacy choices.' as const };
+  }
+
+  const event = await prisma.event.findUnique({
+    where: { slug: eventSlug },
+    select: { id: true, name: true, slug: true },
+  });
+  if (!event) {
+    return { error: 'Event not found.' as const };
+  }
+
+  const registration = await prisma.registration.findFirst({
+    where: {
+      eventId: event.id,
+      OR: [
+        { clerkUserId: user.id },
+        ...(user.email
+          ? [{ email: { equals: user.email, mode: 'insensitive' as const } }]
+          : []),
+      ],
+      status: { in: ['CONFIRMED', 'PENDING', 'GROUP_RESERVED'] },
+    },
+    orderBy: { createdAt: 'desc' },
+    select: {
+      id: true,
+      email: true,
+      clerkUserId: true,
+      firstName: true,
+      lastName: true,
+    },
+  });
+
+  if (!registration) {
+    return {
+      error:
+        'No registration found for this event under your account. Register first, then manage consent here.' as const,
+    };
+  }
+
+  return { user, event, registration };
+}
+
+/**
+ * Grant (or re-grant after withdrawal) sponsor data-sharing consent.
+ * Creates a new evidence row; does not mutate historical rows.
+ */
+export async function grantSponsorDataSharingAction(
+  eventSlug: string
+): Promise<ActionResult> {
+  try {
+    const resolved = await resolveSubjectForEvent(eventSlug);
+    if ('error' in resolved) return { success: false, error: resolved.error };
+
+    const { user, event, registration } = resolved;
+    const sourceIp = await resolveConsentSourceIp();
+    const tierScope = await loadEventSponsorTierScope(event.id);
+    const consentText = buildSponsorConsentText(event.name);
+
+    await recordSponsorDataSharingConsent(prisma, {
+      eventId: event.id,
+      attendeeEmail: registration.email,
+      clerkUserId: registration.clerkUserId ?? user.id,
+      granted: true,
+      consentText,
+      consentVersion: SPONSOR_CONSENT_VERSION,
+      scope: buildDefaultSponsorConsentScope({
+        sponsorTierIds: tierScope,
+        consentVersion: SPONSOR_CONSENT_VERSION,
+      }),
+      sourceIp: sourceIp ?? null,
+    });
+
+    revalidatePath(`/events/${event.slug}/privacy`);
+    revalidatePath(`/events/${event.slug}/me`);
+    return { success: true };
+  } catch (error) {
+    console.error('grantSponsorDataSharingAction failed:', error);
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'Could not save consent',
+    };
+  }
+}
+
+/**
+ * Withdraw active sponsor data-sharing consent immediately.
+ * Sets withdrawnAt on active rows; preserves them as evidence.
+ */
+export async function withdrawSponsorDataSharingAction(
+  eventSlug: string
+): Promise<ActionResult> {
+  try {
+    const resolved = await resolveSubjectForEvent(eventSlug);
+    if ('error' in resolved) return { success: false, error: resolved.error };
+
+    const { user, event, registration } = resolved;
+    const status = await getSponsorConsentStatus(prisma, {
+      eventId: event.id,
+      attendeeEmail: registration.email,
+      clerkUserId: registration.clerkUserId ?? user.id,
+    });
+
+    if (!status.active) {
+      return {
+        success: false,
+        error: 'You do not currently have active sponsor data-sharing consent.',
+      };
+    }
+
+    await withdrawSponsorDataSharingConsent(prisma, {
+      eventId: event.id,
+      attendeeEmail: registration.email,
+      clerkUserId: registration.clerkUserId ?? user.id,
+    });
+
+    revalidatePath(`/events/${event.slug}/privacy`);
+    revalidatePath(`/events/${event.slug}/me`);
+    return { success: true };
+  } catch (error) {
+    console.error('withdrawSponsorDataSharingAction failed:', error);
+    return {
+      success: false,
+      error:
+        error instanceof Error ? error.message : 'Could not withdraw consent',
+    };
+  }
+}

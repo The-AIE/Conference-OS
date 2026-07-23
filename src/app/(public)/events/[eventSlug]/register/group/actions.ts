@@ -26,6 +26,10 @@ import {
 import { registrationAttributionData } from "@/lib/marketing-attribution-server";
 import type { UtmTouchInput } from "@/lib/marketing-attribution";
 import { notifySlackRegistrationConfirmed } from "@/lib/integrations/slack-notifications";
+import {
+  captureSponsorConsentAfterRegistration,
+  loadEventSponsorTierScope,
+} from "@/lib/sponsor-consent-server";
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const DAY = 24 * 60 * 60 * 1000;
@@ -262,6 +266,8 @@ export async function claimGroupSeat(
     lastName: string;
     email: string;
     answers?: RegistrationAnswerInput;
+    /** Optional sponsor data-sharing opt-in (#200). Unchecked by default. */
+    sponsorDataSharingConsent?: boolean;
   },
 ) {
   try {
@@ -307,13 +313,14 @@ export async function claimGroupSeat(
         input.answers ?? {},
       );
       if (!validation.ok) throw new Error(`SEAT:${validation.error}`);
+      const clerkUserId = `group_claim_${seat.id}`;
       await tx.registration.update({
         where: { id: seat.registrationId },
         data: {
           firstName,
           lastName,
           email,
-          clerkUserId: `group_claim_${seat.id}`,
+          clerkUserId,
           status: "CONFIRMED",
         },
       });
@@ -334,8 +341,25 @@ export async function claimGroupSeat(
       return {
         registrationId: seat.registrationId,
         eventId: seat.groupOrder.eventId,
+        clerkUserId,
       };
     });
+
+    // #200: consent evidence after successful claim; never fails the seat.
+    const eventForConsent = await prisma.event.findUnique({
+      where: { id: result.eventId },
+      select: { name: true },
+    });
+    const tierScope = await loadEventSponsorTierScope(result.eventId);
+    await captureSponsorConsentAfterRegistration({
+      eventId: result.eventId,
+      eventName: eventForConsent?.name ?? "this event",
+      attendeeEmail: email,
+      clerkUserId: result.clerkUserId,
+      sponsorDataSharingConsent: input.sponsorDataSharingConsent === true,
+      sponsorTierIds: tierScope,
+    });
+
     return { data: result };
   } catch (error) {
     if (error instanceof Error && error.message.startsWith("SEAT:"))

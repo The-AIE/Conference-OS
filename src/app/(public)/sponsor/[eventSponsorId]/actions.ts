@@ -10,6 +10,12 @@ import { prisma } from '@/lib/db';
 import { assertNotDemoEvent } from '@/lib/demo-mode-guard';
 import { revalidatePath } from 'next/cache';
 import * as sponsorship from '@/lib/services/sponsorship';
+import {
+  consentedAttendeesToCsv,
+  discloseConsenteeAttendees,
+  type DisclosableAttendee,
+} from '@/lib/sponsor-consent';
+import { resolveConsentSourceIp } from '@/lib/sponsor-consent-server';
 
 interface ActionResult {
   success: boolean;
@@ -308,5 +314,57 @@ export async function markCompTicketSentAction(
     return { success: true };
   } catch (error) {
     return fail(error);
+  }
+}
+
+// ─── Consent-gated attendee disclosure (#201) ─────────────
+
+export type DiscloseAttendeesResult = {
+  success: boolean;
+  error?: string;
+  attendees?: DisclosableAttendee[];
+  csv?: string;
+  excludedCount?: number;
+  totalRegistrations?: number;
+  auditLogId?: string;
+  disclosedAt?: string;
+};
+
+/**
+ * Export consented attendee PII for this sponsorship. Only attendees with
+ * current (not withdrawn) sponsor_data_sharing consent are included.
+ * Every call writes an AuditLog entry. Gated by owning sponsor or admin.
+ */
+export async function discloseConsenteeAttendeesAction(
+  eventSponsorId: string
+): Promise<DiscloseAttendeesResult> {
+  try {
+    const { user, es } = await authorize(eventSponsorId);
+    const sourceIp = await resolveConsentSourceIp();
+
+    const result = await discloseConsenteeAttendees(prisma, {
+      eventId: es.event.id,
+      actorId: user.id,
+      actorType: 'HUMAN',
+      eventSponsorId: es.id,
+      sponsorId: es.sponsorId,
+      sourceIp: sourceIp ?? null,
+    });
+
+    return {
+      success: true,
+      attendees: result.attendees,
+      csv: consentedAttendeesToCsv(result.attendees),
+      excludedCount: result.excludedCount,
+      totalRegistrations: result.totalRegistrations,
+      auditLogId: result.auditLogId,
+      disclosedAt: result.disclosedAt,
+    };
+  } catch (error) {
+    console.error('discloseConsenteeAttendeesAction failed:', error);
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'Could not load attendees',
+    };
   }
 }

@@ -37,6 +37,8 @@ export default function ClaimSeatClient({ seat }: { seat: SeatData }) {
   const [answers, setAnswers] = useState<RegistrationAnswerInput>({});
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [sponsorDataSharingConsent, setSponsorDataSharingConsent] =
+    useState(false);
   const unavailable = seat.claimedAt
     ? "This seat has already been claimed."
     : seat.revokedAt
@@ -72,6 +74,7 @@ export default function ClaimSeatClient({ seat }: { seat: SeatData }) {
             lastName: String(form.get("lastName")),
             email: String(form.get("email")),
             answers,
+            sponsorDataSharingConsent,
           });
           setLoading(false);
           if (result.error) return setError(result.error);
@@ -193,6 +196,23 @@ export default function ClaimSeatClient({ seat }: { seat: SeatData }) {
               </div>
             );
           })}
+        <label className="flex items-start gap-2 text-sm text-gray-600">
+          <input
+            type="checkbox"
+            checked={sponsorDataSharingConsent}
+            onChange={(e) => setSponsorDataSharingConsent(e.target.checked)}
+            className="mt-0.5 rounded"
+          />
+          <span>
+            <span className="font-medium text-gray-700">
+              Share my details with sponsors (optional)
+            </span>
+            {" — "}I agree that {seat.groupOrder.event.name} may share my
+            registration details (name, email, organization, and job title) with
+            the event&apos;s sponsors for networking and legitimate
+            event-related outreach. Optional — does not affect my ticket.
+          </span>
+        </label>
         {error && (
           <p role="alert" className="text-red-700">
             {error}

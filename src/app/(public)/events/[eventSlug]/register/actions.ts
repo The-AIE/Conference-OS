@@ -28,6 +28,10 @@ import { notifySlackRegistrationConfirmed } from '@/lib/integrations/slack-notif
 import { issueAndSendContactVerification } from '@/lib/registration-verify-server';
 import { tryAttributeReferralOnRegistration } from '@/lib/referral';
 import { readReferralCookieCode } from '@/lib/referral-click-server';
+import {
+  captureSponsorConsentAfterRegistration,
+  loadEventSponsorTierScope,
+} from '@/lib/sponsor-consent-server';
 
 interface ValidateDiscountCodeInput {
   eventId: string;
@@ -43,6 +47,8 @@ interface CreateRegistrationInput {
   email: string;
   phone?: string;
   smsConsent?: boolean;
+  /** Optional sponsor data-sharing opt-in (#200). Unchecked by default. */
+  sponsorDataSharingConsent?: boolean;
   answers?: RegistrationAnswerInput;
   attribution?: UtmTouchInput;
 }
@@ -299,6 +305,21 @@ export async function createRegistration(
       );
     }
 
+    // #200: consent evidence is additive and never fails registration.
+    const eventForConsent = await prisma.event.findUnique({
+      where: { id: input.eventId },
+      select: { name: true },
+    });
+    const tierScope = await loadEventSponsorTierScope(input.eventId);
+    await captureSponsorConsentAfterRegistration({
+      eventId: input.eventId,
+      eventName: eventForConsent?.name ?? 'this event',
+      attendeeEmail: email,
+      clerkUserId: registration.clerkUserId,
+      sponsorDataSharingConsent: input.sponsorDataSharingConsent === true,
+      sponsorTierIds: tierScope,
+    });
+
     return { data: registration };
   } catch (error) {
     if (error instanceof Error && error.message.startsWith('REGISTRATION_ANSWERS:')) {
@@ -455,8 +476,10 @@ export async function requestInvoiceRegistration(
     });
 
     let result: { registrationId: string; invoiceToken: string };
+    let createdFresh = false;
     try {
       result = await create();
+      createdFresh = true;
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
         const existing = await prisma.ticketOrder.findUnique({
@@ -474,6 +497,29 @@ export async function requestInvoiceRegistration(
       } else {
         throw error;
       }
+    }
+
+    // #200: evidence on first create only (idempotent requestKey replay skips).
+    if (createdFresh) {
+      const eventForConsent = await prisma.event.findUnique({
+        where: { id: input.eventId },
+        select: { name: true },
+      });
+      const tierScope = await loadEventSponsorTierScope(input.eventId);
+      const reg = result.registrationId
+        ? await prisma.registration.findUnique({
+            where: { id: result.registrationId },
+            select: { clerkUserId: true },
+          })
+        : null;
+      await captureSponsorConsentAfterRegistration({
+        eventId: input.eventId,
+        eventName: eventForConsent?.name ?? 'this event',
+        attendeeEmail: email,
+        clerkUserId: reg?.clerkUserId,
+        sponsorDataSharingConsent: input.sponsorDataSharingConsent === true,
+        sponsorTierIds: tierScope,
+      });
     }
 
     return { data: result };

@@ -64,6 +64,9 @@ export default function RegisterClient({
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [smsConsent, setSmsConsent] = useState(false);
+  /** Sponsor data-sharing opt-in (#200) — unchecked by default. */
+  const [sponsorDataSharingConsent, setSponsorDataSharingConsent] =
+    useState(false);
   const [paymentMethod, setPaymentMethod] = useState<'card' | 'invoice'>('card');
   const [billingCompany, setBillingCompany] = useState('');
   const [billingContactName, setBillingContactName] = useState('');
@@ -187,6 +190,7 @@ export default function RegisterClient({
       email: email.trim(),
       phone: phone.trim() || undefined,
       smsConsent,
+      sponsorDataSharingConsent,
       answers,
       attribution: utmTouchFromSearchParams(searchParams),
     };
@@ -387,6 +391,32 @@ export default function RegisterClient({
                   className="underline hover:text-gray-900"
                 >
                   event messaging terms and privacy policies
+                </Link>
+                .
+              </span>
+            </label>
+            <label className="mt-4 flex items-start gap-2 text-sm text-gray-600">
+              <input
+                type="checkbox"
+                checked={sponsorDataSharingConsent}
+                onChange={(e) => setSponsorDataSharingConsent(e.target.checked)}
+                className="mt-0.5 rounded"
+              />
+              <span>
+                <span className="font-medium text-gray-700">
+                  Share my details with sponsors (optional)
+                </span>
+                {' — '}
+                I agree that {event.name} may share my registration details
+                (name, email, organization, and job title) with the event&apos;s
+                sponsors for networking and legitimate event-related outreach.
+                This choice is optional and does not affect my ticket or event
+                access. I can withdraw this consent at any time from the{' '}
+                <Link
+                  href={`/events/${event.slug}/privacy`}
+                  className="underline hover:text-gray-900"
+                >
+                  event privacy page
                 </Link>
                 .
               </span>
