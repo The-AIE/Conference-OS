@@ -12,14 +12,17 @@ import type { ReportMeta } from "../types";
 
 import attendees from "../definitions/attendees.report";
 import broadcast_performance from "../definitions/broadcast-performance.report";
+import check_in_flow from "../definitions/check-in-flow.report";
 import expenses from "../definitions/expenses.report";
 import headcount from "../definitions/headcount.report";
 import invoices from "../definitions/invoices.report";
 import marketing_attribution from "../definitions/marketing-attribution.report";
+import no_shows from "../definitions/no-shows.report";
 import opt_in_health from "../definitions/opt-in-health.report";
 import registration_answers from "../definitions/registration-answers.report";
 import scholarships from "../definitions/scholarships.report";
 import speakers from "../definitions/speakers.report";
+import special_needs_roster from "../definitions/special-needs-roster.report";
 import sponsor_benefit_fulfillment from "../definitions/sponsor-benefit-fulfillment.report";
 import sponsor_commitments from "../definitions/sponsor-commitments.report";
 import sponsor_comps from "../definitions/sponsor-comps.report";
@@ -31,14 +34,17 @@ import volunteers from "../definitions/volunteers.report";
 const REGISTRATIONS: ReportRegistration[] = [
   attendees,
   broadcast_performance,
+  check_in_flow,
   expenses,
   headcount,
   invoices,
   marketing_attribution,
+  no_shows,
   opt_in_health,
   registration_answers,
   scholarships,
   speakers,
+  special_needs_roster,
   sponsor_benefit_fulfillment,
   sponsor_commitments,
   sponsor_comps,

@@ -121,4 +121,45 @@ describe("filtered report summaries", () => {
       { label: "Outstanding", value: 1 },
     ]);
   });
+
+  it("summarizes no-show counts by ticket class", () => {
+    expect(
+      summarizeReportRows("no-shows", [
+        { __rowId: "ga", registered: 100, noShows: 20 },
+        { __rowId: "vip", registered: 50, noShows: 5 },
+      ])
+    ).toEqual([
+      { label: "Matching registered", value: 150 },
+      { label: "No-shows", value: 25 },
+      { label: "No-show rate", value: "17%" },
+    ]);
+  });
+
+  it("summarizes check-in flow buckets", () => {
+    expect(
+      summarizeReportRows("check-in-flow", [
+        { __rowId: "a", checkIns: 12 },
+        { __rowId: "b", checkIns: 8 },
+      ])
+    ).toEqual([
+      { label: "Time buckets", value: 2 },
+      { label: "Total check-ins", value: 20 },
+    ]);
+  });
+
+  it("summarizes special-needs roster by category", () => {
+    expect(
+      summarizeReportRows("special-needs-roster", [
+        { __rowId: "1", category: "Dietary" },
+        { __rowId: "2", category: "Dietary" },
+        { __rowId: "3", category: "Accessibility" },
+        { __rowId: "4", category: "T-shirt" },
+      ])
+    ).toEqual([
+      { label: "Matching answers", value: 4 },
+      { label: "Dietary", value: 2 },
+      { label: "Accessibility", value: 1 },
+      { label: "T-shirt", value: 1 },
+    ]);
+  });
 });

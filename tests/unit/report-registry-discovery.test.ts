@@ -36,9 +36,14 @@ const EXPECTED_REPORT_KEYS = [
   "scholarships",
   "volunteers",
   "headcount",
+  "no-shows",
+  "check-in-flow",
   "vendors",
+  "special-needs-roster",
   "expenses",
   "sponsor-comps",
+  "broadcast-performance",
+  "opt-in-health",
 ] as const;
 
 const REPO_ROOT = join(__dirname, "../..");

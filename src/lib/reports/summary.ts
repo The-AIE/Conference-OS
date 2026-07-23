@@ -217,6 +217,32 @@ export function summarizeReportRows(
         },
       ];
     }
+    case "no-shows": {
+      const registered = sum(rows, "registered");
+      const noShows = sum(rows, "noShows");
+      const rate =
+        registered > 0 ? Math.round((noShows / registered) * 100) : 0;
+      return [
+        { label: "Matching registered", value: registered },
+        { label: "No-shows", value: noShows },
+        { label: "No-show rate", value: `${rate}%` },
+      ];
+    }
+    case "check-in-flow":
+      return [
+        { label: "Time buckets", value: rows.length },
+        { label: "Total check-ins", value: sum(rows, "checkIns") },
+      ];
+    case "special-needs-roster":
+      return [
+        { label: "Matching answers", value: rows.length },
+        { label: "Dietary", value: count(rows, "category", "Dietary") },
+        {
+          label: "Accessibility",
+          value: count(rows, "category", "Accessibility"),
+        },
+        { label: "T-shirt", value: count(rows, "category", "T-shirt") },
+      ];
     default:
       return [{ label: "Matching rows", value: rows.length }];
   }

@@ -15,6 +15,8 @@ import attendeesReport from "../definitions/attendees.report";
 import attendeesRunner from "../definitions/attendees.runner";
 import broadcast_performanceReport from "../definitions/broadcast-performance.report";
 import broadcast_performanceRunner from "../definitions/broadcast-performance.runner";
+import check_in_flowReport from "../definitions/check-in-flow.report";
+import check_in_flowRunner from "../definitions/check-in-flow.runner";
 import expensesReport from "../definitions/expenses.report";
 import expensesRunner from "../definitions/expenses.runner";
 import headcountReport from "../definitions/headcount.report";
@@ -23,6 +25,8 @@ import invoicesReport from "../definitions/invoices.report";
 import invoicesRunner from "../definitions/invoices.runner";
 import marketing_attributionReport from "../definitions/marketing-attribution.report";
 import marketing_attributionRunner from "../definitions/marketing-attribution.runner";
+import no_showsReport from "../definitions/no-shows.report";
+import no_showsRunner from "../definitions/no-shows.runner";
 import opt_in_healthReport from "../definitions/opt-in-health.report";
 import opt_in_healthRunner from "../definitions/opt-in-health.runner";
 import registration_answersReport from "../definitions/registration-answers.report";
@@ -31,6 +35,8 @@ import scholarshipsReport from "../definitions/scholarships.report";
 import scholarshipsRunner from "../definitions/scholarships.runner";
 import speakersReport from "../definitions/speakers.report";
 import speakersRunner from "../definitions/speakers.runner";
+import special_needs_rosterReport from "../definitions/special-needs-roster.report";
+import special_needs_rosterRunner from "../definitions/special-needs-roster.runner";
 import sponsor_benefit_fulfillmentReport from "../definitions/sponsor-benefit-fulfillment.report";
 import sponsor_benefit_fulfillmentRunner from "../definitions/sponsor-benefit-fulfillment.runner";
 import sponsor_commitmentsReport from "../definitions/sponsor-commitments.report";
@@ -49,14 +55,17 @@ import volunteersRunner from "../definitions/volunteers.runner";
 export const REPORT_RUNNERS: Record<string, ReportRunner> = {
   [attendeesReport.meta.key]: attendeesRunner,
   [broadcast_performanceReport.meta.key]: broadcast_performanceRunner,
+  [check_in_flowReport.meta.key]: check_in_flowRunner,
   [expensesReport.meta.key]: expensesRunner,
   [headcountReport.meta.key]: headcountRunner,
   [invoicesReport.meta.key]: invoicesRunner,
   [marketing_attributionReport.meta.key]: marketing_attributionRunner,
+  [no_showsReport.meta.key]: no_showsRunner,
   [opt_in_healthReport.meta.key]: opt_in_healthRunner,
   [registration_answersReport.meta.key]: registration_answersRunner,
   [scholarshipsReport.meta.key]: scholarshipsRunner,
   [speakersReport.meta.key]: speakersRunner,
+  [special_needs_rosterReport.meta.key]: special_needs_rosterRunner,
   [sponsor_benefit_fulfillmentReport.meta.key]: sponsor_benefit_fulfillmentRunner,
   [sponsor_commitmentsReport.meta.key]: sponsor_commitmentsRunner,
   [sponsor_compsReport.meta.key]: sponsor_compsRunner,
