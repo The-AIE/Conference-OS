@@ -13,6 +13,7 @@
 export type ReportCategory =
   | "Registration"
   | "Marketing"
+  | "Communications"
   | "Payments"
   | "Sponsors"
   | "Program"

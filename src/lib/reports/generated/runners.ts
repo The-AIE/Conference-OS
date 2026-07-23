@@ -13,6 +13,8 @@ import type { ReportRunner } from "../runner-types";
 
 import attendeesReport from "../definitions/attendees.report";
 import attendeesRunner from "../definitions/attendees.runner";
+import broadcast_performanceReport from "../definitions/broadcast-performance.report";
+import broadcast_performanceRunner from "../definitions/broadcast-performance.runner";
 import expensesReport from "../definitions/expenses.report";
 import expensesRunner from "../definitions/expenses.runner";
 import headcountReport from "../definitions/headcount.report";
@@ -21,6 +23,8 @@ import invoicesReport from "../definitions/invoices.report";
 import invoicesRunner from "../definitions/invoices.runner";
 import marketing_attributionReport from "../definitions/marketing-attribution.report";
 import marketing_attributionRunner from "../definitions/marketing-attribution.runner";
+import opt_in_healthReport from "../definitions/opt-in-health.report";
+import opt_in_healthRunner from "../definitions/opt-in-health.runner";
 import registration_answersReport from "../definitions/registration-answers.report";
 import registration_answersRunner from "../definitions/registration-answers.runner";
 import scholarshipsReport from "../definitions/scholarships.report";
@@ -44,10 +48,12 @@ import volunteersRunner from "../definitions/volunteers.runner";
 
 export const REPORT_RUNNERS: Record<string, ReportRunner> = {
   [attendeesReport.meta.key]: attendeesRunner,
+  [broadcast_performanceReport.meta.key]: broadcast_performanceRunner,
   [expensesReport.meta.key]: expensesRunner,
   [headcountReport.meta.key]: headcountRunner,
   [invoicesReport.meta.key]: invoicesRunner,
   [marketing_attributionReport.meta.key]: marketing_attributionRunner,
+  [opt_in_healthReport.meta.key]: opt_in_healthRunner,
   [registration_answersReport.meta.key]: registration_answersRunner,
   [scholarshipsReport.meta.key]: scholarshipsRunner,
   [speakersReport.meta.key]: speakersRunner,

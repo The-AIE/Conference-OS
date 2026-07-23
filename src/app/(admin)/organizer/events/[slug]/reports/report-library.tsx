@@ -28,6 +28,7 @@ interface ReportLibraryProps {
 const CATEGORY_ORDER: ReportCategory[] = [
   "Registration",
   "Marketing",
+  "Communications",
   "Payments",
   "Operations",
   "Vendors",

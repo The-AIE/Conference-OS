@@ -11,10 +11,12 @@ import type { ReportRegistration } from "../definition";
 import type { ReportMeta } from "../types";
 
 import attendees from "../definitions/attendees.report";
+import broadcast_performance from "../definitions/broadcast-performance.report";
 import expenses from "../definitions/expenses.report";
 import headcount from "../definitions/headcount.report";
 import invoices from "../definitions/invoices.report";
 import marketing_attribution from "../definitions/marketing-attribution.report";
+import opt_in_health from "../definitions/opt-in-health.report";
 import registration_answers from "../definitions/registration-answers.report";
 import scholarships from "../definitions/scholarships.report";
 import speakers from "../definitions/speakers.report";
@@ -28,10 +30,12 @@ import volunteers from "../definitions/volunteers.report";
 
 const REGISTRATIONS: ReportRegistration[] = [
   attendees,
+  broadcast_performance,
   expenses,
   headcount,
   invoices,
   marketing_attribution,
+  opt_in_health,
   registration_answers,
   scholarships,
   speakers,

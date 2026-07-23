@@ -175,6 +175,48 @@ export function summarizeReportRows(
         },
       ];
     }
+    case "broadcast-performance":
+      return [
+        { label: "Broadcasts", value: rows.length },
+        { label: "Email delivered", value: sum(rows, "emailSent") },
+        { label: "SMS delivered", value: sum(rows, "smsSent") },
+        { label: "Failed total", value: sum(rows, "failedTotal") },
+        { label: "Opens (tracked)", value: sum(rows, "emailOpened") },
+        { label: "Clicks (tracked)", value: sum(rows, "emailClicked") },
+      ];
+    case "opt-in-health": {
+      // Prefer event_updates rows for the headline logistics read.
+      const logistics = rows.filter(
+        (row) =>
+          typeof row.category === "string" &&
+          row.category.toLowerCase().includes("event")
+      );
+      const focus = logistics.length > 0 ? logistics : rows;
+      const smsFocus = focus.filter(
+        (row) =>
+          typeof row.channel === "string" &&
+          row.channel.toLowerCase().includes("sms")
+      );
+      const smsRow = smsFocus[0];
+      return [
+        { label: "Channel × category cells", value: rows.length },
+        {
+          label: "Attendees (unique)",
+          value:
+            typeof rows[0]?.attendees === "number" ? rows[0].attendees : 0,
+        },
+        {
+          label: "SMS event-updates reachable",
+          value:
+            typeof smsRow?.reachable === "number" ? smsRow.reachable : "—",
+        },
+        {
+          label: "SMS event-updates opt-in rate",
+          value:
+            typeof smsRow?.optInRate === "string" ? smsRow.optInRate : "—",
+        },
+      ];
+    }
     default:
       return [{ label: "Matching rows", value: rows.length }];
   }
