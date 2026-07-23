@@ -185,6 +185,7 @@ model Event {
   integrations           EventIntegration[]
   vendors                Vendor[]
   pageConfig             EventPageConfig?
+  inviteLists            InviteList[]
 }
 
 enum EventStatus {
@@ -255,6 +256,8 @@ model TicketType {
   // Vendor/exhibitor class. Vendor tickets are counted in headcounts and
   // surfaced in the group-messaging class picker.
   isVendor                Boolean?                 @default(false)
+  // #48: drives audience-based reply-to routing in Resend sends.
+  roleKind                TicketRoleKind           @default(ATTENDEE)
   saleStartsAt            DateTime?
   saleEndsAt              DateTime?
   espTagId                String?
@@ -561,6 +564,11 @@ model ScholarshipApplication {
   linkedinUrl             String?
   xHandle                 String?
   referredBy              String?
+  // #27: optional self-identification + employment fields (never required).
+  selfIdGender            String?
+  selfIdRaceEthnicity     String?
+  selfIdDisability        String?
+  employmentStatus        String? // "employed" | "unemployed" | "student" | "career-change" | ...
   status                  ScholarshipStatus      @default(PENDING)
   reviewedBy              String?
   reviewNotes             String?
@@ -1823,6 +1831,15 @@ model EventReview {
   @@index([eventId, status])
 }
 
+/// #48: audience class for a ticket type, used to route reply-to addresses
+/// in Resend sends by audience.
+enum TicketRoleKind {
+  ATTENDEE
+  VENDOR
+  VOLUNTEER
+  SPEAKER_GUEST
+}
+
 /// #362: A structured vendor an expense can link to — contact details plus the
 /// quote it references. Reusable across ExpenseItems. Additive; ExpenseItem's
 /// legacy free-text `vendor` string is retained for back-compat.
@@ -2041,4 +2058,45 @@ model CommPreference {
 
   @@unique([email, channel, category])
   @@index([clerkUserId])
+}
+
+/// #2: an organizer-uploaded invitation list (CSV import or a Beehiiv
+/// segment pull) — past attendees, newsletter segment, partner lists.
+/// Distinct from sponsor comp-ticket rosters (SponsorCompTicket).
+model InviteList {
+  id        String    @id @default(cuid())
+  eventId   String
+  event     Event     @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  name      String
+  source    String? // "csv" | "beehiiv_segment" | "manual"
+  invitees  Invitee[]
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  @@index([eventId])
+}
+
+/// #2: one invitee row on an InviteList. Claim token follows the same
+/// hashed-single-use pattern as SponsorCompTicket. Funnel status tracks
+/// invited -> opened -> registered; suppressed invitees are never sent to.
+model Invitee {
+  id                  String     @id @default(cuid())
+  inviteListId        String
+  inviteList          InviteList @relation(fields: [inviteListId], references: [id], onDelete: Cascade)
+  email               String
+  name                String?
+  claimTokenHash      String?    @unique
+  claimTokenExpiresAt DateTime?
+  status              String     @default("INVITED") // INVITED | OPENED | REGISTERED | SUPPRESSED
+  registrationId      String?
+  invitedAt           DateTime?
+  openedAt            DateTime?
+  registeredAt        DateTime?
+  suppressed          Boolean    @default(false)
+  createdAt           DateTime   @default(now())
+  updatedAt           DateTime   @updatedAt
+
+  @@unique([inviteListId, email])
+  @@index([inviteListId])
+  @@index([status])
 }
