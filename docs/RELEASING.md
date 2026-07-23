@@ -10,6 +10,11 @@ freeze windows, and rollback on the single production deployment.
   — decides how live event sites **pin** a core version (exact git tag) and
   **upgrade deliberately**. npm/package extraction is deferred until go criteria
   in that ADR are met; this runbook is **extended**, not replaced.
+- [Versioning + changelog (multi-consumer)](./release-architecture/versioning-and-changelog.md)
+  (#458) — PATCH/MINOR/MAJOR promises for pinned sites, upgrade-risk tags, and
+  changelog skeleton. Complements (does not replace) the procedures below.
+- [Core package boundary](./release-architecture/core-package-boundary.md) (#456)
+  — what belongs in the versioned pin vs event-site surface.
 - [Migration safety checklist](./release-architecture/migration-safety-checklist.md)
   (#460) — pre-merge / pre-promote checklist for schema-touching releases that
   can reach live event sites.
