@@ -1,0 +1,95 @@
+name: PR auto-merge triage
+
+# Event-driven, not polled: fires the instant a PR is opened or updated.
+# Routine PRs get GitHub's native auto-merge enabled (still gated by the
+# branch-protection required checks — this only queues the merge, it
+# never bypasses a check). Schema/Tier-C PRs are labeled and left for
+# owner review; merging a schema PR fires a live `prisma db push` at
+# production, so this workflow must never auto-merge one.
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: pr-auto-merge-triage-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  triage:
+    if: github.event.pull_request.draft == false && github.actor != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    env:
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Classify changed paths
+        id: classify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          FILES=$(gh pr diff "$PR_NUMBER" --name-only)
+          echo "Changed files:"
+          echo "$FILES"
+
+          schema=false
+          tierc=false
+
+          if echo "$FILES" | grep -qE '^prisma/schema\.prisma$|^prisma/migrations/'; then
+            schema=true
+          fi
+
+          # Path-based heuristic for auth / money / consent / security surfaces.
+          # False positives are cheap (an unnecessary owner-gate); false
+          # negatives are not, so this list is intentionally broad.
+          if echo "$FILES" | grep -qiE \
+            '(^|/)(middleware\.ts|mcp-auth\.ts|mcp-acl\.ts|mcp-server\.ts)$|/webhooks/stripe/|/auth/|authz\.ts|/consent|/esp/|security-gate\.yml'; then
+            tierc=true
+          fi
+
+          echo "schema=$schema" >> "$GITHUB_OUTPUT"
+          echo "tierc=$tierc" >> "$GITHUB_OUTPUT"
+
+      - name: Owner-gate schema/Tier-C PRs
+        if: steps.classify.outputs.schema == 'true' || steps.classify.outputs.tierc == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          SCHEMA: ${{ steps.classify.outputs.schema }}
+          TIERC: ${{ steps.classify.outputs.tierc }}
+        run: |
+          set -euo pipefail
+          for label in owner-gate-schema owner-gate-tierc; do
+            gh label create "$label" --color "B60205" --force >/dev/null 2>&1 || true
+          done
+
+          reasons=""
+          if [ "$SCHEMA" = "true" ]; then
+            gh pr edit "$PR_NUMBER" --add-label owner-gate-schema
+            reasons="schema (merging fires a live \`prisma db push\` at production)"
+          fi
+          if [ "$TIERC" = "true" ]; then
+            gh pr edit "$PR_NUMBER" --add-label owner-gate-tierc
+            reasons="${reasons:+$reasons, }Tier-C (auth/money/consent/security surface)"
+          fi
+
+          # Never enable auto-merge here. Only comment once per PR.
+          if ! gh pr view "$PR_NUMBER" --json comments -q '.comments[].body' | grep -q "owner-gated"; then
+            gh pr comment "$PR_NUMBER" --body "🔒 This PR is owner-gated ($reasons) and will not auto-merge. Awaiting review/authorization."
+          fi
+
+      - name: Enable auto-merge for routine PRs
+        if: steps.classify.outputs.schema == 'false' && steps.classify.outputs.tierc == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          gh label create routine --color "0E8A16" --force >/dev/null 2>&1 || true
+          gh pr edit "$PR_NUMBER" --add-label routine || true
+          gh pr merge "$PR_NUMBER" --auto --squash --delete-branch

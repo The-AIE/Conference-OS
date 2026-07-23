@@ -1,0 +1,56 @@
+name: Dependabot auto-merge
+
+# Event-driven: fires on Dependabot's own pull_request events. Uses
+# GitHub's official metadata action to read the actual semver bump —
+# not a path guess — so a major version bump (e.g. a Prisma 6->7 jump
+# that touches the schema toolchain) is structurally excluded from
+# auto-merge, not just remembered to be excluded.
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: dependabot-auto-merge-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  auto-merge:
+    if: github.actor == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    env:
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Dependabot metadata
+        id: metadata
+        uses: dependabot/fetch-metadata@v2
+        with:
+          github-token: ${{ github.token }}
+
+      - name: Label major bumps for owner review
+        if: steps.metadata.outputs.update-type == 'version-update:semver-major'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          gh label create owner-gate-major-bump --color "B60205" --force >/dev/null 2>&1 || true
+          gh pr edit "$PR_NUMBER" --add-label owner-gate-major-bump
+          if ! gh pr view "$PR_NUMBER" --json comments -q '.comments[].body' | grep -q "major version bump"; then
+            gh pr comment "$PR_NUMBER" --body "🔒 Major version bump (${{ steps.metadata.outputs.dependency-names }}: ${{ steps.metadata.outputs.previous-version }} → ${{ steps.metadata.outputs.new-version }}). Not auto-merged — needs deliberate review before landing."
+          fi
+
+      - name: Auto-merge patch/minor bumps
+        if: steps.metadata.outputs.update-type == 'version-update:semver-patch' || steps.metadata.outputs.update-type == 'version-update:semver-minor'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          gh label create routine --color "0E8A16" --force >/dev/null 2>&1 || true
+          gh pr edit "$PR_NUMBER" --add-label routine || true
+          gh pr merge "$PR_NUMBER" --auto --squash --delete-branch
