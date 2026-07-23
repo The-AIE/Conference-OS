@@ -171,8 +171,11 @@ export function isPublicRouteFallback(pathname: string): boolean {
 function captureMarketingAttribution(req: NextRequest, response: NextResponse) {
   const currentTouch = utmTouchFromSearchParams(req.nextUrl.searchParams);
   const refCode = normalizeReferralCode(req.nextUrl.searchParams.get("ref"));
-  const isEventPage = req.nextUrl.pathname.startsWith("/events/");
-  if (!isEventPage && !hasUtmTouch(currentTouch) && !refCode) return response;
+  // Only write attribution cookies when there is something to attribute
+  // (UTM and/or referral). Bare event-page visits used to mint cos_vid on
+  // every hit, which forced Cache-Control: private/no-store and CDN MISS
+  // on every public event HTML request (#399).
+  if (!hasUtmTouch(currentTouch) && !refCode) return response;
 
   const cookieOptions = {
     httpOnly: true,
@@ -217,6 +220,56 @@ function captureMarketingAttribution(req: NextRequest, response: NextResponse) {
   return response;
 }
 
+/** Paths that are safe to CDN-cache for signed-out visitors. */
+function isPublicCacheablePath(pathname: string): boolean {
+  if (pathname === "/" || pathname === "/events" || pathname === "/speakers") {
+    return true;
+  }
+  if (!pathname.startsWith("/events/")) return false;
+  // Never cache authed / transactional event surfaces.
+  const blocked = [
+    "/me",
+    "/confirmation",
+    "/privacy",
+    "/register",
+    "/review",
+    "/verify",
+    "/sponsor-claim",
+    "/virtual",
+    "/cfp",
+  ];
+  return !blocked.some((segment) => pathname.includes(segment));
+}
+
+function applyPublicCacheHeaders(
+  req: NextRequest,
+  response: NextResponse
+): NextResponse {
+  // Skip when this response (or the request) carries personalization cookies.
+  if (response.cookies.getAll().length > 0) return response;
+  if (req.cookies.get("__session") || req.cookies.get("__client_uat")) {
+    return response;
+  }
+  // Demo / referral / UTM landings are per-visitor — do not share-cache.
+  const params = req.nextUrl.searchParams;
+  if (
+    params.has("demo") ||
+    params.has("ref") ||
+    params.has("utm_source") ||
+    params.has("utm_medium") ||
+    params.has("utm_campaign")
+  ) {
+    return response;
+  }
+  if (!isPublicCacheablePath(req.nextUrl.pathname)) return response;
+
+  response.headers.set(
+    "Cache-Control",
+    "public, s-maxage=60, stale-while-revalidate=300"
+  );
+  return response;
+}
+
 export default async function middleware(req: NextRequest) {
   // Next.js 16 drops a valueless query key from the Page `searchParams`
   // object. Preserve the documented `/?demo` shorthand by normalizing it
@@ -232,7 +285,10 @@ export default async function middleware(req: NextRequest) {
   }
 
   if (clerkMw) {
-    return captureMarketingAttribution(req, (await clerkMw(req)) as NextResponse);
+    return applyPublicCacheHeaders(
+      req,
+      captureMarketingAttribution(req, (await clerkMw(req)) as NextResponse)
+    );
   }
 
   // Fail closed: Clerk isn't configured (or failed to init). Only the
@@ -240,7 +296,10 @@ export default async function middleware(req: NextRequest) {
   // /organizer, /api/admin, portals, etc. — is redirected. Never a
   // passthrough.
   if (isPublicRouteFallback(req.nextUrl.pathname)) {
-    return captureMarketingAttribution(req, NextResponse.next());
+    return applyPublicCacheHeaders(
+      req,
+      captureMarketingAttribution(req, NextResponse.next())
+    );
   }
   return NextResponse.redirect(new URL("/setup-required", req.url));
 }

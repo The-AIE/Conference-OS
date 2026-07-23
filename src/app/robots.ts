@@ -4,16 +4,25 @@
  * via any medium, is strictly prohibited.
  */
 import { MetadataRoute } from "next";
+import { resolvePublicAppOrigin } from "@/lib/public-app-url";
 
 export default function robots(): MetadataRoute.Robots {
-  const baseUrl = process.env.NEXT_PUBLIC_APP_URL || "https://conference-os.com";
+  const baseUrl = resolvePublicAppOrigin();
 
   return {
     rules: [
       {
         userAgent: "*",
         allow: "/",
-        disallow: ["/admin", "/sign-in", "/sign-up", "/setup", "/setup-required"],
+        disallow: [
+          "/admin",
+          "/organizer",
+          "/dashboard",
+          "/sign-in",
+          "/sign-up",
+          "/setup",
+          "/setup-required",
+        ],
       },
     ],
     sitemap: `${baseUrl}/sitemap.xml`,

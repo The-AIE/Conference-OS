@@ -183,7 +183,13 @@ function HeroSection(props: EventLandingSectionsProps) {
         style={{ backgroundColor: '#0B1426' }}
         aria-labelledby="event-hero-heading"
       >
-        <SpaceHeroBg seed={100} starCount={90} shootingStarCount={2} imageOpacity={0.45} />
+        <SpaceHeroBg
+          seed={100}
+          starCount={90}
+          shootingStarCount={2}
+          imageOpacity={0.45}
+          preload
+        />
         <div className="relative z-10 mx-auto max-w-7xl px-4 py-16 sm:px-6 sm:py-20 lg:px-8">
           {resolved.logoUrl && (
             <div className="mb-6">
@@ -191,6 +197,9 @@ function HeroSection(props: EventLandingSectionsProps) {
               <img
                 src={resolved.logoUrl}
                 alt=""
+                width={200}
+                height={48}
+                decoding="async"
                 className="h-10 w-auto max-w-[200px] object-contain sm:h-12"
               />
             </div>
@@ -486,8 +495,16 @@ function SponsorsSection(props: EventLandingSectionsProps) {
                     {logo ? (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img
-                        src={logo}
+                        src={
+                          logo.includes('api.dicebear.com') && !logo.includes('size=')
+                            ? `${logo}${logo.includes('?') ? '&' : '?'}size=112`
+                            : logo
+                        }
                         alt={es.sponsor.companyName}
+                        width={160}
+                        height={56}
+                        loading="lazy"
+                        decoding="async"
                         className="max-h-14 w-auto max-w-full object-contain"
                       />
                     ) : (

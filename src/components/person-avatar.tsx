@@ -5,7 +5,12 @@
  */
 
 import { cn } from '@/lib/utils';
-import { personInitials, resolveAvatarUrl } from '@/lib/person-avatar';
+import {
+  avatarIntrinsicSize,
+  personInitials,
+  resolveAvatarUrl,
+  withAvatarDisplaySize,
+} from '@/lib/person-avatar';
 
 interface PersonAvatarProps {
   name: string;
@@ -15,6 +20,8 @@ interface PersonAvatarProps {
   imageClassName?: string;
   initialsClassName?: string;
   loading?: 'eager' | 'lazy';
+  /** Override intrinsic pixel size (defaults from className). */
+  size?: number;
 }
 
 export function PersonAvatar({
@@ -25,8 +32,11 @@ export function PersonAvatar({
   imageClassName,
   initialsClassName,
   loading = 'lazy',
+  size,
 }: PersonAvatarProps) {
-  const avatarUrl = resolveAvatarUrl(uploadedAvatarUrl, oauthAvatarUrl);
+  const resolved = resolveAvatarUrl(uploadedAvatarUrl, oauthAvatarUrl);
+  const px = size ?? avatarIntrinsicSize(className);
+  const avatarUrl = withAvatarDisplaySize(resolved, px * 2); // 2x for retina
 
   if (avatarUrl) {
     return (
@@ -35,6 +45,8 @@ export function PersonAvatar({
       <img
         src={avatarUrl}
         alt={name}
+        width={px}
+        height={px}
         loading={loading}
         decoding="async"
         referrerPolicy="no-referrer"
@@ -47,6 +59,7 @@ export function PersonAvatar({
     <div
       role="img"
       aria-label={`${name} avatar`}
+      style={{ width: px, height: px }}
       className={cn(
         'flex shrink-0 items-center justify-center rounded-full bg-muted font-bold text-muted-foreground',
         className,

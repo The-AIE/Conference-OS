@@ -9,6 +9,7 @@ import { BugReporter } from "@/components/bug-reporter";
 import { ClerkProviderWrapper } from "@/components/clerk-provider-wrapper";
 import { SitewideDemoIndicator } from "@/components/demo-discovery";
 import { StickyCountdownBar } from "@/components/sticky-countdown-bar";
+import { resolvePublicAppOrigin } from "@/lib/public-app-url";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -38,6 +39,7 @@ const ataMono = JetBrains_Mono({
 const isStaging = process.env.NEXT_PUBLIC_APP_ENV === "staging";
 
 export const metadata: Metadata = {
+  metadataBase: new URL(resolvePublicAppOrigin()),
   title: "ConferenceOS — The AI-Native Conference Operating System",
   description:
     "The first AI-native, agent-run conference operating system. Built from the ground up to help event teams move faster, make better decisions, and deliver better event experiences.",

@@ -20,6 +20,12 @@ interface SpaceHeroBgProps {
   shootingStarCount?: number;
   /** Image opacity — footers/inner sections use a lower value than the primary hero */
   imageOpacity?: number;
+  /**
+   * Emit LCP hero preloads. Only the primary above-the-fold hero should set
+   * this true — secondary SpaceHeroBg instances (footer, nested sections)
+   * must not compete with LCP (#400).
+   */
+  preload?: boolean;
 }
 
 export function SpaceHeroBg({
@@ -27,25 +33,30 @@ export function SpaceHeroBg({
   starCount = 100,
   shootingStarCount = 3,
   imageOpacity = 0.6,
+  preload = false,
 }: SpaceHeroBgProps) {
   return (
     <>
-      <link
-        rel="preload"
-        as="image"
-        href="/hero-space-bg-mobile.webp"
-        type="image/webp"
-        media="(max-width: 768px)"
-        fetchPriority="high"
-      />
-      <link
-        rel="preload"
-        as="image"
-        href="/hero-space-bg.webp"
-        type="image/webp"
-        media="(min-width: 769px)"
-        fetchPriority="high"
-      />
+      {preload ? (
+        <>
+          <link
+            rel="preload"
+            as="image"
+            href="/hero-space-bg-mobile.webp"
+            type="image/webp"
+            media="(max-width: 768px)"
+            fetchPriority="high"
+          />
+          <link
+            rel="preload"
+            as="image"
+            href="/hero-space-bg.webp"
+            type="image/webp"
+            media="(min-width: 769px)"
+            fetchPriority="high"
+          />
+        </>
+      ) : null}
       {/* Space background image */}
       <picture className="absolute inset-0 w-full h-full">
         <source type="image/webp" media="(max-width: 768px)" srcSet="/hero-space-bg-mobile.webp" />
@@ -56,8 +67,9 @@ export function SpaceHeroBg({
           aria-hidden="true"
           width={1920}
           height={1072}
-          fetchPriority="high"
-          decoding="sync"
+          fetchPriority={preload ? 'high' : 'auto'}
+          decoding={preload ? 'sync' : 'async'}
+          loading={preload ? 'eager' : 'lazy'}
           className="absolute inset-0 w-full h-full object-cover"
           style={{ opacity: imageOpacity }}
         />

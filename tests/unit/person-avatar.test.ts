@@ -6,9 +6,11 @@
 
 import { describe, expect, it } from 'vitest';
 import {
+  avatarIntrinsicSize,
   personInitials,
   resolveAvatarUrl,
   snapshotRegistrationIdentity,
+  withAvatarDisplaySize,
 } from '@/lib/person-avatar';
 
 describe('person avatar fallbacks', () => {
@@ -43,5 +45,24 @@ describe('person avatar fallbacks', () => {
       clerkUserId: 'anon_123',
       avatarUrl: null,
     });
+  });
+
+  it('sizes Dicebear URLs and leaves other hosts alone', () => {
+    expect(
+      withAvatarDisplaySize(
+        'https://api.dicebear.com/9.x/bottts/png?seed=Ada',
+        96
+      )
+    ).toBe('https://api.dicebear.com/9.x/bottts/png?seed=Ada&size=96');
+    expect(
+      withAvatarDisplaySize('https://cdn.example.com/a.jpg', 96)
+    ).toBe('https://cdn.example.com/a.jpg');
+    expect(withAvatarDisplaySize(null, 96)).toBeNull();
+  });
+
+  it('infers intrinsic size from Tailwind classes', () => {
+    expect(avatarIntrinsicSize('h-11 w-11')).toBe(44);
+    expect(avatarIntrinsicSize('mb-3 h-20 w-20 text-xl')).toBe(80);
+    expect(avatarIntrinsicSize(undefined)).toBe(48);
   });
 });

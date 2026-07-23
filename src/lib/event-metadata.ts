@@ -1,0 +1,141 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import type { Metadata } from "next";
+import { format } from "date-fns";
+import { publicAppUrl, resolvePublicAppOrigin } from "@/lib/public-app-url";
+
+export type EventMetadataSource = {
+  name: string;
+  slug: string;
+  description?: string | null;
+  bannerUrl?: string | null;
+  logoUrl?: string | null;
+  startDate?: Date | string | null;
+  endDate?: Date | string | null;
+  websiteUrl?: string | null;
+  venue?: {
+    city?: string | null;
+    state?: string | null;
+    name?: string | null;
+  } | null;
+  /** Optional page-config hero override when available. */
+  heroImageUrl?: string | null;
+};
+
+function asDate(value: Date | string | null | undefined): Date | null {
+  if (!value) return null;
+  const d = value instanceof Date ? value : new Date(value);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+function absoluteImageUrl(
+  raw: string | null | undefined,
+  origin: string
+): string | null {
+  const trimmed = raw?.trim();
+  if (!trimmed) return null;
+  try {
+    if (trimmed.startsWith("https://") || trimmed.startsWith("http://")) {
+      return trimmed;
+    }
+    if (trimmed.startsWith("/")) {
+      return `${origin}${trimmed}`;
+    }
+    return `${origin}/${trimmed}`;
+  } catch {
+    return null;
+  }
+}
+
+function buildDescription(event: EventMetadataSource): string {
+  const parts: string[] = [];
+  const base =
+    event.description?.trim() ||
+    `Join us at ${event.name}`;
+  parts.push(base);
+
+  const start = asDate(event.startDate);
+  const end = asDate(event.endDate);
+  if (start && end) {
+    const sameDay =
+      format(start, "yyyy-MM-dd") === format(end, "yyyy-MM-dd");
+    const dateBit = sameDay
+      ? format(start, "MMMM d, yyyy")
+      : `${format(start, "MMMM d")} – ${format(end, "MMMM d, yyyy")}`;
+    parts.push(dateBit);
+  } else if (start) {
+    parts.push(format(start, "MMMM d, yyyy"));
+  }
+
+  const city = event.venue?.city?.trim();
+  const state = event.venue?.state?.trim();
+  if (city && state) parts.push(`${city}, ${state}`);
+  else if (city) parts.push(city);
+  else if (event.venue?.name?.trim()) parts.push(event.venue.name.trim());
+
+  // Social previews truncate; keep a reasonable length.
+  const joined = parts.join(" · ");
+  return joined.length > 300 ? `${joined.slice(0, 297)}…` : joined;
+}
+
+/**
+ * Per-event Open Graph / Twitter / canonical metadata so shares sell the
+ * event, not the ConferenceOS product shell.
+ */
+export function buildEventMetadata(
+  event: EventMetadataSource,
+  options?: {
+    /** Extra title suffix for subpages, e.g. "Schedule". */
+    section?: string | null;
+    /** Override path (default `/events/{slug}`). Leading slash required. */
+    path?: string;
+  }
+): Metadata {
+  const origin = resolvePublicAppOrigin();
+  const path = options?.path ?? `/events/${event.slug}`;
+  const canonical = publicAppUrl(path);
+  const section = options?.section?.trim();
+  const title = section ? `${section} · ${event.name}` : event.name;
+  const description = buildDescription(event);
+
+  const imageCandidate =
+    absoluteImageUrl(event.heroImageUrl, origin) ??
+    absoluteImageUrl(event.bannerUrl, origin) ??
+    absoluteImageUrl(event.logoUrl, origin);
+
+  const images = imageCandidate
+    ? [
+        {
+          url: imageCandidate,
+          alt: `${event.name} cover image`,
+        },
+      ]
+    : undefined;
+
+  return {
+    title,
+    description,
+    metadataBase: new URL(origin),
+    alternates: {
+      canonical,
+    },
+    openGraph: {
+      type: "website",
+      siteName: "ConferenceOS",
+      title,
+      description,
+      url: canonical,
+      ...(images ? { images } : {}),
+    },
+    twitter: {
+      card: images ? "summary_large_image" : "summary",
+      title,
+      description,
+      ...(images ? { images: [imageCandidate!] } : {}),
+    },
+  };
+}

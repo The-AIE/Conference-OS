@@ -210,7 +210,7 @@ export default async function Home({
           newsletter form as the primary CTA, real social-proof line. */}
       <header id="subscribe" className="relative flex min-h-screen items-center justify-center overflow-hidden" style={{ backgroundColor: '#0B1426' }}>
         <HomeNav />
-        <SpaceHeroBg seed={42} starCount={45} shootingStarCount={2} />
+        <SpaceHeroBg seed={42} starCount={45} shootingStarCount={2} preload />
 
         <div className="relative z-10 max-w-4xl mx-auto px-4 sm:px-6 text-center pt-24 sm:pt-28 pb-16 sm:pb-20">
           <div className="inline-flex flex-wrap items-center justify-center gap-3 px-5 py-2.5 mb-8 border border-white/10 rounded-full bg-white/5 backdrop-blur-sm">

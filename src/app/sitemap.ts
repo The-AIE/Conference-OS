@@ -5,9 +5,10 @@
  */
 import { MetadataRoute } from "next";
 import { prisma } from "@/lib/db";
+import { resolvePublicAppOrigin } from "@/lib/public-app-url";
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  const baseUrl = process.env.NEXT_PUBLIC_APP_URL || "https://conference-os.com";
+  const baseUrl = resolvePublicAppOrigin();
 
   // Static pages
   const staticPages: MetadataRoute.Sitemap = [

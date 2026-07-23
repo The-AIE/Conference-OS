@@ -32,6 +32,7 @@ import {
 } from '@/lib/event-page-config';
 import { EventLandingSections } from './components/event-landing-sections';
 import { captureReferralClickFromRequest } from '@/lib/referral-click-server';
+import { buildEventMetadata } from '@/lib/event-metadata';
 
 const FEATURED_SPEAKER_LIMIT = 8;
 const NON_SPEAKER_SESSION_TYPES = new Set(['BREAK', 'LUNCH', 'NETWORKING']);
@@ -93,6 +94,18 @@ export async function generateMetadata({ params }: EventPageProps) {
   const { eventSlug } = await params;
   const event = await prisma.event.findUnique({
     where: { slug: eventSlug },
+    select: {
+      name: true,
+      slug: true,
+      description: true,
+      bannerUrl: true,
+      logoUrl: true,
+      startDate: true,
+      endDate: true,
+      websiteUrl: true,
+      venue: { select: { city: true, state: true, name: true } },
+      pageConfig: { select: { heroImageUrl: true } },
+    },
   });
 
   if (!event) {
@@ -101,10 +114,10 @@ export async function generateMetadata({ params }: EventPageProps) {
     };
   }
 
-  return {
-    title: event.name,
-    description: event.description || 'Join us at this amazing conference',
-  };
+  return buildEventMetadata({
+    ...event,
+    heroImageUrl: event.pageConfig?.heroImageUrl ?? null,
+  });
 }
 
 export default async function EventPage({ params, searchParams }: EventPageProps) {
@@ -119,9 +132,15 @@ export default async function EventPage({ params, searchParams }: EventPageProps
         : null;
 
   // #246: count referral clicks when landing with ?ref=CODE (deduped lightly).
-  await captureReferralClickFromRequest({
-    refParam: resolvedSearchParams?.ref,
-  });
+  // Only invoke when a ref is present — cookies() would force the whole page
+  // into private no-store and bust public CDN/ISR caching (#399).
+  const refParam = resolvedSearchParams?.ref;
+  const hasRef =
+    (typeof refParam === 'string' && refParam.trim().length > 0) ||
+    (Array.isArray(refParam) && refParam.some((r) => r?.trim()));
+  if (hasRef) {
+    await captureReferralClickFromRequest({ refParam });
+  }
 
   const event = await prisma.event.findUnique({
     where: { slug: eventSlug },

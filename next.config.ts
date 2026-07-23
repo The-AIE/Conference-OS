@@ -1,4 +1,9 @@
 import type { NextConfig } from "next";
+import {
+  buildSecurityHeaders,
+  PUBLIC_EVENT_HTML_CACHE,
+  PUBLIC_MARKETING_ASSET_CACHE,
+} from "./src/lib/security-headers";
 
 const nextConfig: NextConfig = {
   /* config options here */
@@ -42,15 +47,106 @@ const nextConfig: NextConfig = {
   },
 
   async headers() {
-    // Staging must never be indexed (NEXT.md 1.7). The <meta name="robots">
-    // tag in layout.tsx covers crawlers that render meta; this header
-    // covers everything else (some crawlers/link previewers only read
-    // headers). Production/dev get no extra header.
-    if (process.env.NEXT_PUBLIC_APP_ENV !== "staging") return [];
+    const security = buildSecurityHeaders();
+    const stagingRobots =
+      process.env.NEXT_PUBLIC_APP_ENV === "staging"
+        ? [{ key: "X-Robots-Tag", value: "noindex, nofollow" }]
+        : [];
+
     return [
+      // Global security headers (and staging noindex).
       {
         source: "/:path*",
-        headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }],
+        headers: [...security, ...stagingRobots],
+      },
+      // Public marketing images: long-cache at the CDN edge.
+      ...[
+        "/hero-space-bg.webp",
+        "/hero-space-bg-mobile.webp",
+        "/hero-space-bg-opt.webp",
+        "/favicon.ico",
+        "/sponsors/:path*",
+        "/venues/:path*",
+      ].map((source) => ({
+        source,
+        headers: [
+          {
+            key: "Cache-Control",
+            value:
+              source === "/favicon.ico"
+                ? "public, max-age=86400, stale-while-revalidate=604800"
+                : PUBLIC_MARKETING_ASSET_CACHE,
+          },
+        ],
+      })),
+      // Public event HTML: short shared cache. Authed variants are excluded
+      // by path (no /me, organizer, etc.). Middleware also skips CDN cache
+      // when Set-Cookie or demo/ref query params are present.
+      {
+        source: "/events/:eventSlug",
+        headers: [
+          { key: "Cache-Control", value: PUBLIC_EVENT_HTML_CACHE },
+        ],
+      },
+      {
+        source: "/events/:eventSlug/schedule",
+        headers: [
+          { key: "Cache-Control", value: PUBLIC_EVENT_HTML_CACHE },
+        ],
+      },
+      {
+        source: "/events/:eventSlug/schedule/:path*",
+        headers: [
+          { key: "Cache-Control", value: PUBLIC_EVENT_HTML_CACHE },
+        ],
+      },
+      {
+        source: "/events/:eventSlug/speakers",
+        headers: [
+          { key: "Cache-Control", value: PUBLIC_EVENT_HTML_CACHE },
+        ],
+      },
+      {
+        source: "/events/:eventSlug/sessions",
+        headers: [
+          { key: "Cache-Control", value: PUBLIC_EVENT_HTML_CACHE },
+        ],
+      },
+      {
+        source: "/events/:eventSlug/sponsors",
+        headers: [
+          { key: "Cache-Control", value: PUBLIC_EVENT_HTML_CACHE },
+        ],
+      },
+      {
+        source: "/events/:eventSlug/sponsors/:path*",
+        headers: [
+          { key: "Cache-Control", value: PUBLIC_EVENT_HTML_CACHE },
+        ],
+      },
+      {
+        source: "/events/:eventSlug/tracks",
+        headers: [
+          { key: "Cache-Control", value: PUBLIC_EVENT_HTML_CACHE },
+        ],
+      },
+      {
+        source: "/events/:eventSlug/tracks/:path*",
+        headers: [
+          { key: "Cache-Control", value: PUBLIC_EVENT_HTML_CACHE },
+        ],
+      },
+      {
+        source: "/events/:eventSlug/venue",
+        headers: [
+          { key: "Cache-Control", value: PUBLIC_EVENT_HTML_CACHE },
+        ],
+      },
+      {
+        source: "/events/:eventSlug/recap",
+        headers: [
+          { key: "Cache-Control", value: PUBLIC_EVENT_HTML_CACHE },
+        ],
       },
     ];
   },

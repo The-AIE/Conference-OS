@@ -21,6 +21,44 @@ export function resolveAvatarUrl(
   return nonBlank(uploadedAvatarUrl) ?? nonBlank(oauthAvatarUrl);
 }
 
+/**
+ * Prefer a display-sized Dicebear URL so avatars don't download full-size PNGs.
+ * Leaves non-Dicebear URLs untouched.
+ */
+export function withAvatarDisplaySize(
+  url: string | null | undefined,
+  sizePx: number
+): string | null {
+  const src = nonBlank(url);
+  if (!src) return null;
+  if (!Number.isFinite(sizePx) || sizePx <= 0) return src;
+
+  try {
+    const parsed = new URL(src);
+    if (parsed.hostname !== "api.dicebear.com") return src;
+    // Dicebear caps size; clamp to a sensible display range.
+    const size = Math.min(512, Math.max(16, Math.round(sizePx)));
+    parsed.searchParams.set("size", String(size));
+    return parsed.toString();
+  } catch {
+    return src;
+  }
+}
+
+/**
+ * Infer intrinsic width/height from common Tailwind size classes (h-11 w-11,
+ * size-10, etc.). Falls back to 48 when unknown so CLS still has a reserve.
+ */
+export function avatarIntrinsicSize(className?: string | null): number {
+  if (!className) return 48;
+  const sizeToken = className.match(/(?:^|\s)(?:size|h|w)-(\d+(?:\.\d+)?)(?:\s|$)/);
+  if (!sizeToken) return 48;
+  const n = Number(sizeToken[1]);
+  if (!Number.isFinite(n)) return 48;
+  // Tailwind spacing scale: 1 unit = 4px.
+  return Math.round(n * 4);
+}
+
 export function personInitials(name: string) {
   const parts = name.trim().split(/\s+/).filter(Boolean);
   if (parts.length === 0) return '?';
