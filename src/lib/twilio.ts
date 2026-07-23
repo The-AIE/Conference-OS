@@ -19,6 +19,8 @@
  *   legacy-compatible TWILIO_FROM_NUMBER alias
  */
 
+import { createHmac, timingSafeEqual } from 'crypto';
+
 interface TwilioConfig {
   accountSid: string;
   authToken: string;
@@ -46,6 +48,39 @@ export function isTwilioConfigured(): boolean {
       config.authToken &&
       (config.messagingServiceSid || config.fromNumber)
   );
+}
+
+/**
+ * Validate an inbound Twilio webhook's `X-Twilio-Signature` per Twilio's
+ * request-validation spec: HMAC-SHA1 (auth token as key) over the full
+ * webhook URL with all POST params sorted by key and appended as `key+value`,
+ * base64-encoded, compared in constant time. See
+ * https://www.twilio.com/docs/usage/security#validating-requests
+ *
+ * Returns false (never throws) when unconfigured or the signature is
+ * missing/malformed — callers should treat that as "reject the mutation,
+ * still 200 the webhook" so Twilio doesn't retry-storm.
+ */
+export function validateTwilioSignature(
+  signature: string | null | undefined,
+  url: string,
+  params: Record<string, string>
+): boolean {
+  const config = getTwilioConfig();
+  if (!signature || !config.authToken) return false;
+
+  const data = Object.keys(params)
+    .sort()
+    .reduce((acc, key) => acc + key + params[key], url);
+
+  const expected = createHmac('sha1', config.authToken)
+    .update(data, 'utf8')
+    .digest('base64');
+
+  const expectedBuf = Buffer.from(expected);
+  const signatureBuf = Buffer.from(signature);
+  if (expectedBuf.length !== signatureBuf.length) return false;
+  return timingSafeEqual(expectedBuf, signatureBuf);
 }
 
 export interface SendSmsResult {

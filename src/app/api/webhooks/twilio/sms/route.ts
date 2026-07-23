@@ -19,7 +19,8 @@ import {
   isSmsStopBody,
   type CommPreferenceDb,
 } from '@/lib/comm-preferences';
-import { isTwilioConfigured } from '@/lib/twilio';
+import { isTwilioConfigured, validateTwilioSignature } from '@/lib/twilio';
+import { publicAppUrl } from '@/lib/public-app-url';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -43,15 +44,28 @@ function escapeXml(value: string): string {
     .replace(/"/g, '&quot;');
 }
 
-async function parseTwilioForm(
-  request: NextRequest
-): Promise<{ from: string; body: string }> {
+/**
+ * Twilio always POSTs inbound-SMS webhooks as x-www-form-urlencoded and signs
+ * over exactly those params. `params` is only populated (and only trustworthy
+ * for signature verification) in that case — the JSON/fallback branches exist
+ * for defensive parsing only and are never Twilio-signed.
+ */
+async function parseTwilioForm(request: NextRequest): Promise<{
+  from: string;
+  body: string;
+  params: Record<string, string> | null;
+}> {
   const contentType = request.headers.get('content-type') || '';
   if (contentType.includes('application/x-www-form-urlencoded')) {
     const form = await request.formData();
+    const params: Record<string, string> = {};
+    for (const [key, value] of form.entries()) {
+      params[key] = String(value);
+    }
     return {
       from: String(form.get('From') ?? form.get('from') ?? ''),
       body: String(form.get('Body') ?? form.get('body') ?? ''),
+      params,
     };
   }
   if (contentType.includes('application/json')) {
@@ -62,17 +76,23 @@ async function parseTwilioForm(
     return {
       from: String(json.From ?? json.from ?? ''),
       body: String(json.Body ?? json.body ?? ''),
+      params: null,
     };
   }
   // Fallback: try form then text
   try {
     const form = await request.formData();
+    const params: Record<string, string> = {};
+    for (const [key, value] of form.entries()) {
+      params[key] = String(value);
+    }
     return {
       from: String(form.get('From') ?? ''),
       body: String(form.get('Body') ?? ''),
+      params,
     };
   } catch {
-    return { from: '', body: '' };
+    return { from: '', body: '', params: null };
   }
 }
 
@@ -81,10 +101,22 @@ export async function POST(request: NextRequest) {
     // Always accept the webhook — even when Twilio outbound is unconfigured —
     // so inbound STOP from a previously connected number still works and the
     // endpoint never 500s on missing env.
-    const { from, body } = await parseTwilioForm(request);
+    const { from, body, params } = await parseTwilioForm(request);
 
     if (!isSmsStopBody(body)) {
       // Non-STOP inbound: acknowledge quietly (no auto-reply bot here).
+      return twimlOk();
+    }
+
+    // Verify Twilio's signature before applying any mutation. An unsigned or
+    // invalid request is soft-rejected (still 200, no retry-storm) rather than
+    // allowed to flip someone else's opt-in state.
+    const signature = request.headers.get('x-twilio-signature');
+    const webhookUrl = publicAppUrl('/api/webhooks/twilio/sms');
+    const isValid =
+      params !== null && validateTwilioSignature(signature, webhookUrl, params);
+    if (!isValid) {
+      console.warn('Twilio SMS webhook: signature verification failed, ignoring');
       return twimlOk();
     }
 

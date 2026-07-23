@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   applySmsStop: vi.fn(),
   isSmsStopBody: vi.fn(),
   isTwilioConfigured: vi.fn(),
+  validateTwilioSignature: vi.fn(),
   upsert: vi.fn(),
   findMany: vi.fn(),
 }));
@@ -27,8 +28,13 @@ vi.mock('@/lib/comm-preferences', async () => {
 
 vi.mock('@/lib/twilio', () => ({
   isTwilioConfigured: mocks.isTwilioConfigured,
+  validateTwilioSignature: mocks.validateTwilioSignature,
   normalizePhone: (v: string) =>
     v?.includes('555') ? '+19195550123' : null,
+}));
+
+vi.mock('@/lib/public-app-url', () => ({
+  publicAppUrl: (path: string) => `http://localhost${path}`,
 }));
 
 vi.mock('@/lib/db', () => ({
@@ -43,11 +49,24 @@ vi.mock('@/lib/db', () => ({
 
 import { GET, POST } from '@/app/api/webhooks/twilio/sms/route';
 
-function formRequest(from: string, body: string): Request {
+function formRequest(
+  from: string,
+  body: string,
+  opts: { signature?: string | null } = {}
+): Request {
   const params = new URLSearchParams({ From: from, Body: body });
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/x-www-form-urlencoded',
+  };
+  const hasSignatureOpt = Object.prototype.hasOwnProperty.call(
+    opts,
+    'signature'
+  );
+  const signature = hasSignatureOpt ? opts.signature : 'valid-test-signature';
+  if (signature) headers['X-Twilio-Signature'] = signature;
   return new Request('http://localhost/api/webhooks/twilio/sms', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    headers,
     body: params.toString(),
   });
 }
@@ -57,6 +76,9 @@ beforeEach(() => {
   mocks.isTwilioConfigured.mockReturnValue(false);
   mocks.isSmsStopBody.mockImplementation((body: string) =>
     /^stop$/i.test(String(body).trim())
+  );
+  mocks.validateTwilioSignature.mockImplementation(
+    (signature: string | null | undefined) => Boolean(signature)
   );
   mocks.applySmsStop.mockResolvedValue({
     ok: true,
@@ -112,5 +134,26 @@ describe('Twilio SMS STOP webhook', () => {
       >[0]
     );
     expect(res.status).toBe(200);
+  });
+
+  it('rejects a STOP with an invalid signature without mutating anything', async () => {
+    mocks.validateTwilioSignature.mockReturnValue(false);
+    const res = await POST(
+      formRequest('+19195550123', 'STOP') as unknown as Parameters<
+        typeof POST
+      >[0]
+    );
+    expect(res.status).toBe(200);
+    expect(mocks.applySmsStop).not.toHaveBeenCalled();
+  });
+
+  it('rejects a STOP with a missing signature header without mutating anything', async () => {
+    const res = await POST(
+      formRequest('+19195550123', 'STOP', {
+        signature: null,
+      }) as unknown as Parameters<typeof POST>[0]
+    );
+    expect(res.status).toBe(200);
+    expect(mocks.applySmsStop).not.toHaveBeenCalled();
   });
 });

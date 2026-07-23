@@ -4,8 +4,14 @@
  * via any medium, is strictly prohibited.
  */
 
+import { createHmac } from 'crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { isTwilioConfigured, normalizePhone, sendSms } from '@/lib/twilio';
+import {
+  isTwilioConfigured,
+  normalizePhone,
+  sendSms,
+  validateTwilioSignature,
+} from '@/lib/twilio';
 
 const ENV_KEYS = [
   'TWILIO_ACCOUNT_SID',
@@ -71,5 +77,52 @@ describe('Twilio SMS adapter', () => {
     expect(String(init.body)).toContain('To=%2B19195550123');
     expect(String(init.body)).toContain('From=%2B19195550000');
     expect(String(init.body)).not.toContain('secret-token');
+  });
+});
+
+describe('validateTwilioSignature', () => {
+  const url = 'https://example.com/api/webhooks/twilio/sms';
+  const params = { Body: 'STOP', From: '+19195550123', To: '+19195559999' };
+
+  function signFor(authToken: string): string {
+    const data = Object.keys(params)
+      .sort()
+      .reduce(
+        (acc, key) => acc + key + (params as Record<string, string>)[key],
+        url
+      );
+    return createHmac('sha1', authToken).update(data, 'utf8').digest('base64');
+  }
+
+  it('accepts a correctly computed signature', () => {
+    process.env.TWILIO_AUTH_TOKEN = 'secret-token';
+    expect(validateTwilioSignature(signFor('secret-token'), url, params)).toBe(
+      true
+    );
+  });
+
+  it('rejects a signature computed with the wrong auth token', () => {
+    process.env.TWILIO_AUTH_TOKEN = 'secret-token';
+    expect(validateTwilioSignature(signFor('wrong-token'), url, params)).toBe(
+      false
+    );
+  });
+
+  it('rejects a tampered param set even with a validly-formed signature', () => {
+    process.env.TWILIO_AUTH_TOKEN = 'secret-token';
+    const signature = signFor('secret-token');
+    expect(
+      validateTwilioSignature(signature, url, { ...params, Body: 'START' })
+    ).toBe(false);
+  });
+
+  it('rejects when the signature header is missing', () => {
+    process.env.TWILIO_AUTH_TOKEN = 'secret-token';
+    expect(validateTwilioSignature(null, url, params)).toBe(false);
+  });
+
+  it('rejects when Twilio is unconfigured (no auth token)', () => {
+    delete process.env.TWILIO_AUTH_TOKEN;
+    expect(validateTwilioSignature(signFor(''), url, params)).toBe(false);
   });
 });
