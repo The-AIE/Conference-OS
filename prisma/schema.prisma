@@ -195,6 +195,7 @@ model Event {
   // #442/#443: opt-in directory + peer messaging (additive)
   directoryProfiles      DirectoryProfile[]
   attendeeMessages       AttendeeMessage[]
+  adAssetSets            AdAssetSet[] // #436 promotions foundation
 }
 
 enum EventStatus {
@@ -2267,4 +2268,55 @@ model AttendeeMessage {
   @@index([fromRegistrationId, toRegistrationId])
   @@index([toRegistrationId, status])
   @@index([inReplyToId])
+}
+
+/// #436: one generated ad-asset set for an event (intent + channel + landing).
+/// Channel adapters (#437+) and the skills library (#438) consume variants
+/// via the versioned ad-asset-package export shape.
+model AdAssetSet {
+  id            String           @id @default(cuid())
+  eventId       String
+  event         Event            @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  intent        String // CampaignIntent string
+  landingTarget String // register | cfp | event
+  channelHint   String           @default("generic") // meta | google | linkedin | generic
+  brief         String?
+  utmSource     String
+  utmMedium     String
+  utmCampaign   String
+  copySource    String? // llm | fallback
+  status        String           @default("DRAFT") // DRAFT | READY | ARCHIVED
+  createdBy     String?
+  packageJson   Json? // full AdAssetPackage snapshot for export
+  variants      AdAssetVariant[]
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+
+  @@index([eventId])
+  @@index([eventId, createdAt])
+}
+
+/// #436: one copy+creative variant inside an AdAssetSet, with UTM landing URL.
+model AdAssetVariant {
+  id          String     @id @default(cuid())
+  assetSetId  String
+  assetSet    AdAssetSet @relation(fields: [assetSetId], references: [id], onDelete: Cascade)
+  variantIndex Int
+  headline    String
+  body        String
+  cta         String
+  imageUrl    String?
+  imagePrompt String?
+  imageProvider String? // nano-banana | placeholder | catalog-plan
+  imageAlt    String?
+  landingUrl  String
+  utmSource   String
+  utmMedium   String
+  utmCampaign String
+  utmContent  String?
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  @@unique([assetSetId, variantIndex])
+  @@index([assetSetId])
 }
