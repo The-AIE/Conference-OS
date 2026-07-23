@@ -4,10 +4,17 @@ Lightweight release process (the near-term / Phase A scope of #293). This
 document remains the authoritative runbook for cutting releases, hotfixes,
 freeze windows, and rollback on the single production deployment.
 
-**See also:** [ADR-001: Core packaging + pin/upgrade model](./adr/001-core-as-versioned-dependency.md)
-— decides how live event sites **pin** a core version (exact git tag) and
-**upgrade deliberately**. npm/package extraction is deferred until go criteria
-in that ADR are met; this runbook is **extended**, not replaced.
+**See also:**
+
+- [ADR-001: Core packaging + pin/upgrade model](./adr/001-core-as-versioned-dependency.md)
+  — decides how live event sites **pin** a core version (exact git tag) and
+  **upgrade deliberately**. npm/package extraction is deferred until go criteria
+  in that ADR are met; this runbook is **extended**, not replaced.
+- [Migration safety checklist](./release-architecture/migration-safety-checklist.md)
+  (#460) — pre-merge / pre-promote checklist for schema-touching releases that
+  can reach live event sites.
+- [Staged promotion pipeline](./release-architecture/staged-promotion-pipeline.md)
+  (#462) — rehearsal → freeze → promote → verify → rollback design (EPIC #293).
 
 ## Branch model
 
@@ -118,6 +125,10 @@ Ship a fix to production **without** dragging in unfinished `main` work:
 - No non-additive schema. Additive migrations apply via the #89 guarded pipeline
   (additive-diff guard + post-deploy zero-drift verify).
 - Confirm a recent Neon PITR backup exists before the event (#90).
+- Full operator checklist for schema-touching work during or near freeze:
+  [migration-safety-checklist.md](./release-architecture/migration-safety-checklist.md).
+  Freeze signal + promote stages:
+  [staged-promotion-pipeline.md](./release-architecture/staged-promotion-pipeline.md).
 
 ## Rollback
 
@@ -126,6 +137,8 @@ Ship a fix to production **without** dragging in unfinished `main` work:
   destructive migration ran in between — our migrations are additive, so old code
   tolerates the newer schema; data written by the rolled-back version remains).
 - Never resolves by editing prod data directly.
+- Decision tree (when each path is valid, including PITR escalation):
+  [migration-safety-checklist.md § Rollback](./release-architecture/migration-safety-checklist.md#rollback-decision-tree).
 
 ## Notes
 

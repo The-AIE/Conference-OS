@@ -1,0 +1,288 @@
+# Staged promotion pipeline
+
+**Issue:** [#462](https://github.com/mrhinkle/conference-os/issues/462)  
+**Epic:** [#293](https://github.com/mrhinkle/conference-os/issues/293)  
+**Depends on:** [Migration safety checklist](./migration-safety-checklist.md) (#460) for any schema-touching promote  
+**Extends:** [RELEASING.md](../RELEASING.md), [ADR-001](../adr/001-core-as-versioned-dependency.md)  
+**Does not replace:** security gate, #89 build guards, or automatic upgrades (forbidden)
+
+Design + runbook for promoting a **core release pin** toward a live event site:
+**rehearsal → freeze check → promote → verify → rollback**. This is pipeline
+design and interface contracts — not a multi-tenant deploy farm.
+
+---
+
+## Goals and non-goals
+
+| Goal | Non-goal |
+|---|---|
+| Deliberate, reversible promotes of an **exact** core version | Auto-latest / tracking `main` on live sites |
+| Staging rehearsal before production pin advance | Copying production data into nonprod as a promote step |
+| Freeze-aware gating during live events | Full multi-site orchestration in this doc’s implementation |
+| Honest map of what Phase A can do today | Pretending per-site pins already exist |
+
+**Never auto-latest:** a live site runs an **operator-chosen** pin (today: whatever
+production currently deploys; target: exact `vX.Y.Z` tag). Cutting a release or
+merging to `main` must not silently mean “every future site upgrades.”
+
+---
+
+## Environment map (today)
+
+| Stage env | What it is | Database | Notes |
+|---|---|---|---|
+| **Local** | Developer machine | Local or verified nonprod URL only | `npm run build` does **not** apply schema |
+| **Preview / PR** | Vercel Preview deployment per branch | `conference-os-nonprod` | Schema may apply via `scripts/build.mjs` + `migrate deploy` against **nonprod** |
+| **Staging (F-44)** | Named Preview / staging behavior (`NEXT_PUBLIC_APP_ENV`) | Same nonprod resource family | Isolated from Production credentials; remaining F-44 gaps: staging-safe payments/SMS, fuller journey coverage |
+| **Production** | `conference-os-vercel` production | Shared Production Neon (all events) | **One pin for all live events** |
+
+### Doc / infra mismatches operators must remember
+
+1. **Production Branch = `main` today**, not `release`. Merging to `main` deploys production. RELEASING’s “FF `release` to promote” is the **intended** model until Vercel is switched.  
+2. Schema apply = **additive gate + `prisma migrate deploy`** in `scripts/build.mjs` (post-#89). Older DEPLOYMENT / agent text may still say `db push` — do not reintroduce it.  
+3. **Single shared prod DB** → “promote to site A only” is **impossible** until Phase B (separate deploy target + separate DB per ADR-001).
+
+---
+
+## Stage diagram
+
+```text
+[1. Cut / publish candidate pin]
+         │  tag vX.Y.Z (or reviewed main SHA under current Vercel settings)
+         ▼
+[2. Rehearsal]  ──────── abort → fix forward; do not promote
+         │  Preview/staging + nonprod DB; migrate + smoke
+         ▼
+[3. Freeze check] ────── if live + non-hotfix → STOP / defer
+         │
+         ▼
+[4. Migration safety] ── if schema delta: complete #460 checklist
+         │
+         ▼
+[5. Promote]  ────────── advance production pin (see Phase A vs B)
+         │
+         ▼
+[6. Post-promote verify]
+         │
+         ├── fail → [7. Rollback] (valid only if additive schema rules hold)
+         │
+         └── pass → done; keep previous pin ready
+```
+
+Schema-touching promotes **must** pass [#460](./migration-safety-checklist.md)
+before stage 5.
+
+---
+
+## Stage definitions
+
+### 1. Cut / publish candidate pin
+
+| | |
+|---|---|
+| **Purpose** | Freeze a reviewable, immutable candidate version of core. |
+| **Environment** | GitHub monorepo only (no prod deploy required yet). |
+| **Entry** | Green `main` (or hotfix branch from current pin); security gate path for tags per RELEASING.md. |
+| **Actions** | Annotate tag `vX.Y.Z` and/or record SHA; GitHub Release via `release.yml` on tag push. Under **intended** model: candidate is not prod until `release` advances. Under **current** model: avoid treating every `main` merge as a “cut” — prefer explicit tags for pins even if Vercel still tracks `main`. |
+| **Exit** | Tag (or agreed SHA) exists; notes list schema risk (none / additive / needs-freeze). |
+| **Abort** | Failed security gate; unresolved Tier C review; schema claimant conflict. |
+| **Rollback** | Delete/ignore bad tag only if never deployed; if already on prod, use stage 7. |
+
+### 2. Rehearsal
+
+| | |
+|---|---|
+| **Purpose** | Prove migrate + app behavior on a **non-production** database before touching prod. |
+| **Environment** | Vercel Preview or staging deployment; DB = `conference-os-nonprod` (or approved nonprod). |
+| **Entry** | Candidate pin/SHA built; DATABASE identity check proves **not** Production host. |
+| **Actions** | Deploy candidate; confirm build logs (additive gate, `migrate deploy`, zero-drift); smoke critical paths; run any backfill dry-run on nonprod. |
+| **Exit** | READY preview; smokes pass; schema checklist draft filled if migrations present. |
+| **Abort** | Non-additive diff; migrate failure; smoke fail; identity check points at prod. |
+| **Rollback** | Redeploy previous preview SHA; nonprod data may be reset only on verified nonprod (never prod). |
+
+**Impossible today (gap):** true “staging prod clone” with production-scale data is not guaranteed; nonprod is isolated and may lack prod-shaped volume. Load/scale gates (#452) are separate.
+
+### 3. Freeze check
+
+| | |
+|---|---|
+| **Purpose** | Prevent non-hotfix promotes while a live event needs stability. |
+| **Environment** | Process / ops signal (not yet a hard CI lock — see Freeze signal). |
+| **Entry** | Rehearsal passed; operator considering prod promote. |
+| **Actions** | Check freeze signal + event calendar. Classify change: **HOTFIX-now** vs **next-release** (mercury-fixes triage). |
+| **Exit** | Explicit go (no freeze, or hotfix authorized) or explicit stop. |
+| **Abort** | Freeze active and change is not an additive hotfix authorized by Mark. |
+| **Rollback** | N/A (no deploy yet). |
+
+### 4. Migration safety gate
+
+| | |
+|---|---|
+| **Purpose** | Enforce [#460](./migration-safety-checklist.md) when `prisma/**` changes. |
+| **Environment** | Same as promote target’s **rehearsal** evidence + authorizer record. |
+| **Entry** | Schema delta in candidate **or** pending migrations not yet on prod. |
+| **Actions** | Complete checklist: additive classification, drift preview, backfill plan, authorizer, rollback pre-identification. |
+| **Exit** | Checklist complete and attached to PR/ops note. |
+| **Abort** | Non-additive without Mark plan; freeze + non-hotfix; missing rehearsal. |
+
+If **no** schema delta, record “schema: none” and continue.
+
+### 5. Promote
+
+| | |
+|---|---|
+| **Purpose** | Advance the **production pin** to the candidate. |
+| **Environment** | Production Vercel project + Production Neon. |
+
+#### Phase A (current — single live deployment)
+
+| | |
+|---|---|
+| **What “promote” means** | Deploy the candidate SHA to the one production deployment. **Today:** merge/push to `main` (Production Branch). **Intended:** fast-forward `release` to SHA, push tag, Vercel Production Branch = `release`. |
+| **Entry** | Stages 2–4 passed; Mark authorization if freeze/non-additive. |
+| **Exit** | Production deployment READY for that SHA; migrate deploy + app healthy. |
+| **Abort before apply** | Cancel deploy / revert merge before build completes migrate (if still possible). |
+| **Abort after apply** | Stage 7. |
+
+**Impossible today:** promote version X to “Event A” while Event B stays on version Y — one deploy, one DB.
+
+#### Phase B (future — N ≥ 2 independent installs)
+
+| | |
+|---|---|
+| **What “promote” means** | Per-site pin advance to exact tag `vX.Y.Z` (ADR-001): site-specific Vercel project or `release/<site>` ref tracks the tag; **that** site’s DB runs migrations. Other sites unchanged. |
+| **Requires** | Second deploy target, second DB, pin inventory (#464), promote tool using interface below. |
+
+### 6. Post-promote verify
+
+| | |
+|---|---|
+| **Purpose** | Detect broken registration/checkout/organizer paths before trusting the pin. |
+| **Environment** | Production URL; read-mostly checks preferred during freeze. |
+| **Entry** | Deploy READY. |
+| **Actions** | Build-log schema verify; critical path smoke; error/monitor scan (see #460 post-deploy). |
+| **Exit** | Operator signs off; previous pin retained for rollback. |
+| **Abort** | Any critical-path fail → stage 7 immediately. |
+
+### 7. Rollback
+
+| | |
+|---|---|
+| **Purpose** | Restore last known good **code pin** without hand-editing prod data. |
+| **Environment** | Production. |
+| **Valid actions** | (1) Vercel promote previous production deployment; (2) re-point pin/tag/`release` to previous version when additive rules hold. |
+| **Entry** | Verify stage failed or incident declared. |
+| **Exit** | Previous code serving; DB still has additive objects (expected). |
+| **Abort / escalate** | If a **non-additive** migration already applied → code rollback may be unsafe; Mark + PITR / forward-fix incident path (#460 tree). |
+
+---
+
+## Freeze-window signal
+
+Pick **one simple mechanism** operators and mercury-fixes can observe. Recommended default:
+
+| Mechanism | How |
+|---|---|
+| **Primary (recommended)** | GitHub issue label on a standing ops issue or the live event issue: `freeze:live-event` |
+| **Secondary** | Short note in `docs/active-work.md` or event runbook with start/end UTC (human-visible; not automated) |
+| **Not yet** | Env flag in production that blocks deploys (would need Vercel/CI wiring — future #465) |
+
+### How to observe
+
+```bash
+# Before promote or when triaging HOTFIX-now vs next-release:
+gh issue list -R mrhinkle/conference-os --label freeze:live-event --state open
+```
+
+| Observer | Behavior when signal present |
+|---|---|
+| Operators | No `main`→prod / `release` promote except authorized hotfixes |
+| mercury-fixes | Default triage → **next-release** unless customer-impacting live break → **HOTFIX-now** + additive-only schema |
+| Agents | Do not merge schema or release-promote work without Mark override |
+
+Start freeze: add label + announce. End freeze: remove label + announce. No silent expiry.
+
+---
+
+## Interface contract: future promote tool
+
+Design-only. Optional stub later; do not block this design on implementation.
+
+### Inputs
+
+| Input | Type | Required | Description |
+|---|---|---|---|
+| `site` | string | yes | Deploy target id (`production` in Phase A; site slug in Phase B) |
+| `targetVersion` | string | yes | Exact semver tag `vX.Y.Z` (never `latest`, never branch name alone) |
+| `dryRun` | boolean | yes | If true: print plan, run checks, **no** pin advance / no prod migrate |
+| `schemaChecklistPath` | string | if schema | Path or URL to completed #460 checklist evidence |
+| `freezeOverride` | boolean | no | Requires human authorizer id; only for HOTFIX-now |
+| `authorizer` | string | if freeze/schema non-additive | Who approved |
+
+### Outputs
+
+| Output | Description |
+|---|---|
+| `plan` | Ordered steps that would run (rehearsal ref, migrate expectation, pin move) |
+| `rehearsalResult` | Preview URL, deploy SHA, migrate log summary, smoke pass/fail |
+| `freezeState` | `clear` / `active` / `overridden` |
+| `promoteResult` | `skipped` (dry-run) / `advanced` / `failed` with previous pin retained |
+| `rollbackPin` | Exact previous tag/SHA to re-pin on failure |
+
+### Invariants
+
+1. `targetVersion` must resolve to an immutable git tag (or refuse).  
+2. `dryRun=true` never mutates production pin or production schema.  
+3. Schema delta without checklist → refuse.  
+4. Freeze active without `freezeOverride` + authorizer → refuse.  
+5. Phase A: `site` other than the single production target → refuse with “Phase B required.”
+
+### CLI sketch (non-normative)
+
+```text
+cos promote --site production --target v0.4.2 --dry-run
+cos promote --site production --target v0.4.2 --checklist ./notes/460.md
+```
+
+Workflow inputs (GitHub Actions `workflow_dispatch`) should mirror the same fields.
+
+---
+
+## Gaps: designed pipeline vs current infrastructure
+
+Be honest with operators. Closing these is **not** required to use the Phase A path safely, but each gap limits how close we are to the full #293 vision.
+
+| Designed capability | Today | What would have to change |
+|---|---|---|
+| Rehearsal on isolated DB | **Partial** — Preview/nonprod exists (F-44 / #88); not a prod data clone | Optional anonymized refresh job; still never promote by copying prod → nonprod as the release mechanism |
+| Freeze blocks non-hotfix promotes automatically | **Process only** — label/runbook; merge to `main` still deploys if someone merges | CI check on freeze label (#465); and/or Production Branch = `release` so `main` merges stop hitting prod |
+| Promote = advance pin without shipping all of `main` | **Weak** — Production Branch = `main` means integration branch **is** prod | Set Vercel Production Branch to `release`; enforce FF-only release cuts (RELEASING.md) |
+| Per-site promote / pin | **Impossible** — one Vercel prod, one Neon prod, all events share code+schema | Phase B: second project + DB; pin inventory (#464); promote tool |
+| Automatic down-migration rollback | **Impossible** by Prisma model | Keep additive-only; expand/contract; PITR for disasters |
+| Guaranteed migrate history on every env | **Mostly** — #89 reconciled prod; always ship migrations with schema | Keep forbidding schema-without-migration; never reintroduce `db push` |
+| Staging payments/SMS parity | **Incomplete** (F-44 remaining) | Test Stripe/Twilio (or documented mocks) on nonprod |
+| Multi-version schema in one DB | **Rejected** (ADR-001) | Do not build; pins are per install/DB |
+
+---
+
+## Phase A operator quick path (minimum viable promote)
+
+When you must ship now on the current single-prod setup:
+
+1. Classify HOTFIX-now vs next-release.  
+2. If schema: run [#460 checklist](./migration-safety-checklist.md); additive only under freeze.  
+3. Rehearse on Preview + nonprod; read migrate logs.  
+4. Check `freeze:live-event` (or equivalent).  
+5. Merge only what must ship (prefer hotfix-from-tag when freeze; avoid dragging unfinished `main` when Production Branch is still `main` — use hotfix branch discipline from RELEASING.md).  
+6. Verify prod READY + critical paths.  
+7. On failure: previous Vercel deployment if schema stayed additive; else escalate.
+
+---
+
+## Related
+
+- [Migration safety checklist](./migration-safety-checklist.md) (#460)  
+- [RELEASING.md](../RELEASING.md) — cut, hotfix, freeze, rollback  
+- [ADR-001](../adr/001-core-as-versioned-dependency.md) — pin model; Phase A/B/C  
+- [DEPLOYMENT.md](../DEPLOYMENT.md) — Vercel/Neon identity  
+- Issues: #293 (epic), #455 (ADR), #464 (pin inventory), #465 (gates), #466 (reference impl), #89, #90, F-44

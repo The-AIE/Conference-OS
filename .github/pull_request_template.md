@@ -13,6 +13,9 @@ Closes #
 - Isolation: dedicated worktree / isolated hosted checkout (choose one)
 - Overlapping open PRs or hot files: none / explain
 - Schema or production-data impact: none / explain
+  - If schema or `prisma/migrations/**`: complete
+    [migration safety checklist](../docs/release-architecture/migration-safety-checklist.md)
+    (#460) and paste the PR snippet from that doc
 
 ## Exact-head verification
 
