@@ -51,10 +51,11 @@ Canonical checkout:
    activity in the last hour → treat the repo as claimed anyway.
 3. **Hot files are append-only, one claimant at a time:**
    `prisma/schema.prisma` (additive only — never rename/reformat existing
-   lines; name your models in the claim row), the organizer event nav
-   (`events/[slug]/layout.tsx`), `src/lib/reports/catalog.ts`, and
-   `package.json` (new deps in their own commit; prefer REST fetch over a new
-   dep, like `src/lib/twilio.ts` does).
+   lines; name your models in the claim row), and `package.json` (new deps in
+   their own commit; prefer REST fetch over a new dep, like `src/lib/twilio.ts`
+   does). Organizer nav tabs and reports are auto-discovered (`*.nav.ts` /
+   `definitions/*.report.ts` + `*.runner.ts`) — do not hand-edit generated
+   barrels; run `npm run gen:nav` / `npm run gen:reports` instead.
 4. **Green gate, then rebase, then push.** Before committing:
    `npx prisma generate && npx tsc --noEmit` — zero NEW errors vs your branch
    point. `npm run build` before merging to `main`. Before pushing:

@@ -7,11 +7,11 @@
   "copyright": "Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.",
   "scripts": {
     "dev": "next dev",
-    "predev": "node scripts/gen-organizer-nav.mjs",
+    "predev": "node scripts/gen-organizer-nav.mjs && node scripts/gen-report-registry.mjs",
     "postinstall": "prisma generate",
     "gen:nav": "node scripts/gen-organizer-nav.mjs",
     "gen:nav:check": "node scripts/gen-organizer-nav.mjs --check",
-    "prebuild": "node scripts/gen-organizer-nav.mjs",
+    "prebuild": "node scripts/gen-organizer-nav.mjs && node scripts/gen-report-registry.mjs",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
@@ -22,7 +22,9 @@
     "test:watch": "vitest",
     "test:e2e": "playwright test",
     "test:lh": "lhci autorun",
-    "security:gate": "bash scripts/security-gate.sh"
+    "security:gate": "bash scripts/security-gate.sh",
+    "gen:reports": "node scripts/gen-report-registry.mjs",
+    "gen:reports:check": "node scripts/gen-report-registry.mjs --check"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"
