@@ -14,7 +14,9 @@ import {
   listThreadMessages,
 } from '@/lib/attendee-messages';
 import { prisma } from '@/lib/db';
+import { isBlocked, type MessageSafetyDb } from '@/lib/message-safety';
 import { ComposeMessageForm } from '../compose-form';
+import { SafetyControls } from '../safety-controls';
 
 interface ThreadPageProps {
   params: Promise<{ eventSlug: string; peerRegistrationId: string }>;
@@ -107,6 +109,12 @@ export default async function MessageThreadPage({ params }: ThreadPageProps) {
     .find((m) => m.direction === 'received');
   const peerName = formatPeerName(peer);
 
+  const peerIsBlocked = await isBlocked(prisma as unknown as MessageSafetyDb, {
+    eventId: event.id,
+    blockerRegistrationId: registration.id,
+    blockedRegistrationId: peer.id,
+  });
+
   return (
     <main className="min-h-screen bg-gradient-to-br from-nebula-50 via-white to-rocket-50">
       <div className="mx-auto flex w-full max-w-3xl flex-col px-4 py-10 sm:px-6 sm:py-14">
@@ -129,6 +137,14 @@ export default async function MessageThreadPage({ params }: ThreadPageProps) {
             Relay conversation — neither party sees the other&apos;s email or
             phone.
           </p>
+          {peerIsBlocked ? (
+            <p
+              role="status"
+              className="mt-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800"
+            >
+              You have blocked this attendee. They cannot send you new messages.
+            </p>
+          ) : null}
         </header>
 
         <section
@@ -204,6 +220,16 @@ export default async function MessageThreadPage({ params }: ThreadPageProps) {
             />
           </div>
         </section>
+
+        <div className="mt-6">
+          <SafetyControls
+            eventSlug={event.slug}
+            peerRegistrationId={peer.id}
+            peerDisplayName={peerName}
+            initiallyBlocked={peerIsBlocked}
+            lastInboundMessageId={lastInbound?.id ?? null}
+          />
+        </div>
       </div>
     </main>
   );

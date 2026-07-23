@@ -115,6 +115,8 @@ function makeEvent(overrides: Partial<Event> = {}): Event {
     showProspectusAvailability: false,
     // Product feature flags map (schema-delta §Y); null = all off.
     features: null,
+    // #454 peer messaging daily cap; null = default
+    peerMessageDailyLimit: null,
     createdAt: new Date(),
     updatedAt: new Date(),
     ...overrides,

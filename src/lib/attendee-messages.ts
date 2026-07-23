@@ -9,7 +9,8 @@
  *
  * Sender never sees recipient email/phone. Delivery uses CommPreference
  * `community` category. Contact is gated by DirectoryProfile.contactPolicy
- * (missing profile = NOBODY). Safety/block/moderation is #454.
+ * (missing profile = NOBODY). Safety (#454): block, rate limit, and
+ * organizer-disabled messaging are enforced server-side on send.
  */
 
 import {
@@ -17,6 +18,12 @@ import {
   type CommPreferenceDb,
 } from '@/lib/comm-preferences';
 import { InputSecurityError, sanitizeFreeText } from '@/lib/input-security';
+import {
+  assertMessagingAllowed,
+  assertUnderDailyRateLimit,
+  MessageSafetyError,
+  type MessageSafetyDb,
+} from '@/lib/message-safety';
 import { assertClean, ModerationError } from '@/lib/moderation';
 import { publicAppUrl } from '@/lib/public-app-url';
 import { isResendConfigured, sendEmail } from '@/lib/resend';
@@ -148,6 +155,11 @@ export type AttendeeMessageDb = {
     }) => Promise<MessageRow[]>;
     count?: (args: { where: Record<string, unknown> }) => Promise<number>;
   };
+  /** Optional safety surface (#454). When present, send enforces block + rate limit. */
+  event?: MessageSafetyDb['event'];
+  messageBlock?: MessageSafetyDb['messageBlock'];
+  messageReport?: MessageSafetyDb['messageReport'];
+  auditLog?: MessageSafetyDb['auditLog'];
 };
 
 type RegistrationRow = {
@@ -163,6 +175,7 @@ type RegistrationRow = {
   avatarUrl?: string | null;
   status: string;
   smsConsent?: boolean | null;
+  peerMessagingDisabled?: boolean | null;
 };
 
 type MessageRow = {
@@ -374,6 +387,7 @@ export async function assertCanMessagePeer(
         lastName: true,
         email: true,
         clerkUserId: true,
+        peerMessagingDisabled: true,
       },
     }),
     db.registration.findUnique({
@@ -414,6 +428,27 @@ export async function assertCanMessagePeer(
     throw new PeerMessageError(
       'You can only message confirmed attendees.',
       'recipient_not_confirmed'
+    );
+  }
+
+  // #454: block list + organizer-disabled messaging (server-side only).
+  if (db.messageBlock && db.event) {
+    try {
+      await assertMessagingAllowed(db as unknown as MessageSafetyDb, {
+        eventId: args.eventId,
+        fromRegistrationId: args.fromRegistrationId,
+        toRegistrationId: args.toRegistrationId,
+      });
+    } catch (err) {
+      if (err instanceof MessageSafetyError) {
+        throw new PeerMessageError(err.message, err.code);
+      }
+      throw err;
+    }
+  } else if (fromReg.peerMessagingDisabled === true) {
+    throw new PeerMessageError(
+      'Messaging has been disabled for your registration at this event. Contact the organizers if you believe this is a mistake.',
+      'sender_disabled'
     );
   }
 
@@ -483,6 +518,21 @@ export async function sendPeerMessage(
       return { ok: false, error: err.message, code: err.code };
     }
     throw err;
+  }
+
+  // #454: per-sender daily rate limit (server-side; not bypassable by client).
+  if (db.event && typeof db.attendeeMessage.count === 'function') {
+    try {
+      await assertUnderDailyRateLimit(db as unknown as MessageSafetyDb, {
+        eventId: input.eventId,
+        fromRegistrationId: input.fromRegistrationId,
+      });
+    } catch (err) {
+      if (err instanceof MessageSafetyError) {
+        return { ok: false, error: err.message, code: err.code };
+      }
+      throw err;
+    }
   }
 
   if (input.inReplyToId) {

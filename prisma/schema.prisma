@@ -203,6 +203,11 @@ model Event {
   crmActivities          CrmActivity[]
   pullQuotes             SessionPullQuote[] // #167
   linkedInAdCampaigns    LinkedInAdCampaign[] // #440 LinkedIn Ads
+  // #454: peer messaging safety
+  messageBlocks          MessageBlock[]
+  messageReports         MessageReport[]
+  /// Max new peer messages a registration may send per UTC day. Null = default (20).
+  peerMessageDailyLimit  Int?
 }
 
 enum EventStatus {
@@ -358,6 +363,12 @@ model Registration {
   directoryProfile        DirectoryProfile?
   messagesSent            AttendeeMessage[]       @relation("AttendeeMessageFrom")
   messagesReceived        AttendeeMessage[]       @relation("AttendeeMessageTo")
+  // #454: messaging safety
+  peerMessagingDisabled   Boolean                 @default(false)
+  messageBlocksCreated    MessageBlock[]          @relation("MessageBlocksCreated")
+  messageBlocksReceived   MessageBlock[]          @relation("MessageBlocksReceived")
+  messageReportsFiled     MessageReport[]         @relation("MessageReportsFiled")
+  messageReportsAgainst   MessageReport[]         @relation("MessageReportsAgainst")
 
   @@index([eventId, status])
   @@index([transferTokenHash])
@@ -2208,7 +2219,7 @@ model CrmSync {
 // ─── #442/#443: Directory + peer messaging ───────────────────
 // Privacy-first defaults: not visible, contactPolicy NOBODY.
 // #442 owns attendee settings UI; #443 consumes contactPolicy for
-// AttendeeMessage send gates. #454 will add block/report/moderation.
+// AttendeeMessage send gates. #454 adds MessageBlock/MessageReport (below).
 
 /// #442: who may initiate peer contact with this attendee via the platform
 /// relay. Default NOBODY keeps privacy-first posture until the attendee opts in.
@@ -2274,6 +2285,8 @@ model AttendeeMessage {
   failureReason      String?
   createdAt          DateTime              @default(now())
   updatedAt          DateTime              @updatedAt
+  // #454: moderation reports against this message
+  reports            MessageReport[]
 
   @@index([eventId, toRegistrationId, createdAt])
   @@index([eventId, fromRegistrationId, createdAt])
@@ -2544,4 +2557,59 @@ model LinkedInAdCampaign {
   @@index([eventId, createdAt])
   @@index([linkedInCampaignId])
   @@index([assetSetId])
+}
+
+// ─── #454: Peer messaging safety (block / report / moderation) ─
+// Complements content moderation in src/lib/moderation.ts (profanity gate).
+// These models own interpersonal safety: blocks, reports, staff queue.
+
+/// Who may not message whom. One-way: blocker suppresses inbound from blocked.
+/// Block list is private to the blocker (never listed to peers).
+model MessageBlock {
+  id                     String       @id @default(cuid())
+  eventId                String
+  event                  Event        @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  blockerRegistrationId  String
+  blocker                Registration @relation("MessageBlocksCreated", fields: [blockerRegistrationId], references: [id], onDelete: Cascade)
+  blockedRegistrationId  String
+  blocked                Registration @relation("MessageBlocksReceived", fields: [blockedRegistrationId], references: [id], onDelete: Cascade)
+  createdAt              DateTime     @default(now())
+
+  @@unique([eventId, blockerRegistrationId, blockedRegistrationId])
+  @@index([eventId, blockedRegistrationId])
+  @@index([blockerRegistrationId])
+}
+
+enum MessageReportStatus {
+  OPEN
+  DISMISSED
+  ACTIONED
+}
+
+/// Report filed against an AttendeeMessage. Organizer queue works these rows.
+model MessageReport {
+  id                       String              @id @default(cuid())
+  eventId                  String
+  event                    Event               @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  messageId                String
+  message                  AttendeeMessage     @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  reporterRegistrationId   String
+  reporter                 Registration        @relation("MessageReportsFiled", fields: [reporterRegistrationId], references: [id], onDelete: Cascade)
+  /// The message sender (party under review).
+  reportedRegistrationId   String
+  reported                 Registration        @relation("MessageReportsAgainst", fields: [reportedRegistrationId], references: [id], onDelete: Cascade)
+  reason                   String?
+  status                   MessageReportStatus @default(OPEN)
+  /// DISMISS | WARN | DISABLE_SENDER | REMOVE_MESSAGE
+  actionTaken              String?
+  resolutionNote           String?
+  resolvedByClerkId        String?
+  resolvedAt               DateTime?
+  createdAt                DateTime            @default(now())
+  updatedAt                DateTime            @updatedAt
+
+  @@index([eventId, status, createdAt])
+  @@index([messageId])
+  @@index([reportedRegistrationId])
+  @@index([reporterRegistrationId])
 }

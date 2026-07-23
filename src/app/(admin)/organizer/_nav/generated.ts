@@ -18,6 +18,7 @@ import esp from './esp.nav';
 import integrations from './integrations.nav';
 import invites from './invites.nav';
 import messaging from './messaging.nav';
+import moderation from './moderation.nav';
 import offsite_events from './offsite-events.nav';
 import overview from './overview.nav';
 import promotions from './promotions.nav';
@@ -49,6 +50,7 @@ export const ORGANIZER_NAV_REGISTRATIONS: OrganizerNavRegistration[] = [
   integrations,
   invites,
   messaging,
+  moderation,
   offsite_events,
   overview,
   promotions,

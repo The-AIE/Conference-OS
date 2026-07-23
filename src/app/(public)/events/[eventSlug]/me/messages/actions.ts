@@ -15,8 +15,19 @@ import {
 } from '@/lib/attendee-messages';
 import type { CommPreferenceDb } from '@/lib/comm-preferences';
 import { prisma } from '@/lib/db';
+import {
+  blockPeer,
+  MessageSafetyError,
+  reportMessage,
+  type MessageSafetyDb,
+  unblockPeer,
+} from '@/lib/message-safety';
 
 type ActionResult = SendPeerMessageResult;
+
+type SafetyActionResult =
+  | { ok: true; message?: string }
+  | { ok: false; error: string; code?: string };
 
 async function resolveMyRegistration(eventSlug: string, userId: string) {
   const event = await prisma.event.findUnique({
@@ -49,6 +60,15 @@ async function resolveMyRegistration(eventSlug: string, userId: string) {
   }
 
   return { event, registration };
+}
+
+function revalidateMessagePaths(eventSlug: string, peerRegistrationId?: string) {
+  revalidatePath(`/events/${eventSlug}/me/messages`);
+  if (peerRegistrationId) {
+    revalidatePath(
+      `/events/${eventSlug}/me/messages/${encodeURIComponent(peerRegistrationId)}`
+    );
+  }
 }
 
 /**
@@ -115,6 +135,158 @@ export async function sendAttendeeMessageAction(input: {
     return {
       ok: false,
       error: 'Could not send message. Please try again.',
+      code: 'unexpected',
+    };
+  }
+}
+
+/**
+ * Block a peer: they cannot send new messages to you; PENDING inbound suppressed.
+ * Block list is private to the blocker.
+ */
+export async function blockPeerAction(input: {
+  eventSlug: string;
+  peerRegistrationId: string;
+}): Promise<SafetyActionResult> {
+  try {
+    const userId = await requireAuth(
+      `/events/${input.eventSlug}/me/messages`
+    );
+    const resolved = await resolveMyRegistration(input.eventSlug, userId);
+    if ('error' in resolved) {
+      return { ok: false, error: resolved.error ?? 'Auth failed.', code: 'auth' };
+    }
+
+    const peerRegistrationId = String(input.peerRegistrationId ?? '').trim();
+    if (!peerRegistrationId) {
+      return { ok: false, error: 'Missing attendee.', code: 'missing_peer' };
+    }
+
+    const result = await blockPeer(prisma as unknown as MessageSafetyDb, {
+      eventId: resolved.event.id,
+      blockerRegistrationId: resolved.registration.id,
+      blockedRegistrationId: peerRegistrationId,
+      actorClerkId: userId,
+    });
+
+    revalidateMessagePaths(resolved.event.slug, peerRegistrationId);
+    return {
+      ok: true,
+      message: result.created
+        ? 'Attendee blocked. They can no longer message you.'
+        : 'Attendee was already blocked.',
+    };
+  } catch (err) {
+    if (err instanceof MessageSafetyError) {
+      return { ok: false, error: err.message, code: err.code };
+    }
+    console.error(
+      '[message-safety] blockPeerAction failed:',
+      err instanceof Error ? err.name : 'unknown'
+    );
+    return {
+      ok: false,
+      error: 'Could not block attendee. Please try again.',
+      code: 'unexpected',
+    };
+  }
+}
+
+/** Undo a block. */
+export async function unblockPeerAction(input: {
+  eventSlug: string;
+  peerRegistrationId: string;
+}): Promise<SafetyActionResult> {
+  try {
+    const userId = await requireAuth(
+      `/events/${input.eventSlug}/me/messages`
+    );
+    const resolved = await resolveMyRegistration(input.eventSlug, userId);
+    if ('error' in resolved) {
+      return { ok: false, error: resolved.error ?? 'Auth failed.', code: 'auth' };
+    }
+
+    const peerRegistrationId = String(input.peerRegistrationId ?? '').trim();
+    if (!peerRegistrationId) {
+      return { ok: false, error: 'Missing attendee.', code: 'missing_peer' };
+    }
+
+    const result = await unblockPeer(prisma as unknown as MessageSafetyDb, {
+      eventId: resolved.event.id,
+      blockerRegistrationId: resolved.registration.id,
+      blockedRegistrationId: peerRegistrationId,
+      actorClerkId: userId,
+    });
+
+    revalidateMessagePaths(resolved.event.slug, peerRegistrationId);
+    return {
+      ok: true,
+      message: result.removed
+        ? 'Attendee unblocked.'
+        : 'That attendee was not blocked.',
+    };
+  } catch (err) {
+    if (err instanceof MessageSafetyError) {
+      return { ok: false, error: err.message, code: err.code };
+    }
+    console.error(
+      '[message-safety] unblockPeerAction failed:',
+      err instanceof Error ? err.name : 'unknown'
+    );
+    return {
+      ok: false,
+      error: 'Could not unblock attendee. Please try again.',
+      code: 'unexpected',
+    };
+  }
+}
+
+/**
+ * Report a received message to the organizer moderation queue.
+ */
+export async function reportMessageAction(input: {
+  eventSlug: string;
+  messageId: string;
+  reason?: string | null;
+}): Promise<SafetyActionResult> {
+  try {
+    const userId = await requireAuth(
+      `/events/${input.eventSlug}/me/messages`
+    );
+    const resolved = await resolveMyRegistration(input.eventSlug, userId);
+    if ('error' in resolved) {
+      return { ok: false, error: resolved.error ?? 'Auth failed.', code: 'auth' };
+    }
+
+    const messageId = String(input.messageId ?? '').trim();
+    if (!messageId) {
+      return { ok: false, error: 'Missing message.', code: 'missing_message' };
+    }
+
+    const result = await reportMessage(prisma as unknown as MessageSafetyDb, {
+      eventId: resolved.event.id,
+      messageId,
+      reporterRegistrationId: resolved.registration.id,
+      reason: input.reason,
+      actorClerkId: userId,
+    });
+
+    revalidateMessagePaths(resolved.event.slug);
+    return {
+      ok: true,
+      message: `Report submitted (${result.reportId.slice(0, 8)}…). Organizers will review it.`,
+    };
+  } catch (err) {
+    if (err instanceof MessageSafetyError) {
+      return { ok: false, error: err.message, code: err.code };
+    }
+    console.error(
+      '[message-safety] reportMessageAction failed:',
+      err instanceof Error ? err.name : 'unknown'
+    );
+    return {
+      ok: false,
+      error: 'Could not submit report. Please try again.',
       code: 'unexpected',
     };
   }
