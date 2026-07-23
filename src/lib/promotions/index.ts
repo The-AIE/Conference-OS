@@ -17,3 +17,12 @@ export * from './utm';
 export * from './copy';
 export * from './creative';
 export * from './package';
+// Channel adapter interface + LinkedIn (#440). Meta/Google import the same shape.
+export {
+  assertLandingUrlsKeepUtms,
+  type AdChannelAdapter,
+  type AdChannelId,
+  type AdChannelConnectionState,
+  type CreateChannelCampaignInput,
+  type CreateChannelCampaignResult,
+} from './channels/types';

@@ -164,6 +164,7 @@ describe("integration catalog", () => {
       "kit",
       "local-crm",
       "anthropic",
+      "linkedin-ads",
     ]);
     expect(new Set(catalog.map(({ category }) => category))).toEqual(
       new Set([
@@ -173,7 +174,27 @@ describe("integration catalog", () => {
         "ESP & Community",
         "CRM",
         "Media & AI",
+        "Marketing & Ads",
       ]),
+    );
+  });
+
+  it("exposes LinkedIn Ads env-gated card with promotions deep links", () => {
+    const missing = card("linkedin-ads");
+    expect(missing.status).toBe("not_configured");
+    expect(missing.category).toBe("Marketing & Ads");
+    expect(missing.requiredEnv.join(" ")).toMatch(/LINKEDIN_CLIENT_ID/);
+
+    const ready = card("linkedin-ads", {
+      LINKEDIN_CLIENT_ID: "app_123",
+      LINKEDIN_CLIENT_SECRET: "secret_abc",
+    });
+    expect(ready.status).toBe("connected");
+    expect(ready.capabilities.configure.href).toBe(
+      "/organizer/events/demo/promotions",
+    );
+    expect(ready.capabilities.test.href).toContain(
+      "/api/integrations/linkedin/connect",
     );
   });
 

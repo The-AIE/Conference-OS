@@ -202,6 +202,7 @@ model Event {
   crmTags                CrmTag[]
   crmActivities          CrmActivity[]
   pullQuotes             SessionPullQuote[] // #167
+  linkedInAdCampaigns    LinkedInAdCampaign[] // #440 LinkedIn Ads
 }
 
 enum EventStatus {
@@ -2300,6 +2301,7 @@ model AdAssetSet {
   createdBy     String?
   packageJson   Json? // full AdAssetPackage snapshot for export
   variants      AdAssetVariant[]
+  linkedInCampaigns LinkedInAdCampaign[] // #440
   createdAt     DateTime         @default(now())
   updatedAt     DateTime         @updatedAt
 
@@ -2491,4 +2493,55 @@ model SessionPullQuote {
   @@index([sessionId, status])
   @@index([eventId, status])
   @@index([sessionId, displayOrder])
+}
+
+// ─── #440 LinkedIn Ads channel (Campaign Manager / Marketing API OAuth) ───
+// Org-level OAuth connection. Tokens are sensitive — not EventIntegration.config.
+// Prefer field-level encryption when #95 lands; additive only.
+
+model LinkedInMarketingConnection {
+  id                 String    @id @default(cuid())
+  /// Numeric LinkedIn ad account id (Campaign Manager).
+  adAccountId        String?
+  /// Optional organization URN for Sponsored Content creatives.
+  organizationUrn    String?
+  accessToken        String    @default("")
+  refreshToken       String?
+  tokenExpiresAt     DateTime?
+  scopes             String?
+  connectedByClerkId String?
+  /// CONNECTED | ERROR | DISCONNECTED
+  status             String    @default("DISCONNECTED")
+  lastError          String?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+}
+
+/// Local ledger of campaigns created from ConferenceOS ad asset packages.
+model LinkedInAdCampaign {
+  id                      String    @id @default(cuid())
+  eventId                 String
+  event                   Event     @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  assetSetId              String?
+  assetSet                AdAssetSet? @relation(fields: [assetSetId], references: [id], onDelete: SetNull)
+  linkedInCampaignId      String
+  linkedInCampaignGroupId String?
+  name                    String
+  /// DRAFT | ACTIVE | PAUSED | ARCHIVED | ERROR
+  status                  String    @default("DRAFT")
+  /// Primary landing URL with UTMs preserved from the asset package.
+  landingUrl              String
+  dailyBudgetAmount       String?
+  currencyCode            String    @default("USD")
+  creativeIdsJson         Json?
+  packageSnapshot         Json?
+  lastError               String?
+  createdByClerkId        String?
+  createdAt               DateTime  @default(now())
+  updatedAt               DateTime  @updatedAt
+
+  @@index([eventId])
+  @@index([eventId, createdAt])
+  @@index([linkedInCampaignId])
+  @@index([assetSetId])
 }

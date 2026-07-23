@@ -8,14 +8,20 @@ export const dynamic = 'force-dynamic';
 import { notFound } from 'next/navigation';
 import { requireAdminOrDemoEvent } from '@/lib/auth';
 import { prisma } from '@/lib/db';
+import { getLinkedInConnectionState } from '@/lib/promotions/channels/linkedin/connection';
 import { PromotionsClient } from './promotions-client';
 
 interface PromotionsPageProps {
   params: Promise<{ slug: string }>;
+  searchParams?: Promise<Record<string, string | string[] | undefined>>;
 }
 
-export default async function PromotionsPage({ params }: PromotionsPageProps) {
+export default async function PromotionsPage({
+  params,
+  searchParams,
+}: PromotionsPageProps) {
   const { slug } = await params;
+  const sp = searchParams ? await searchParams : {};
   await requireAdminOrDemoEvent(slug);
 
   const event = await prisma.event.findUnique({
@@ -57,6 +63,43 @@ export default async function PromotionsPage({ params }: PromotionsPageProps) {
     },
   });
 
+  const linkedInCampaigns = await prisma.linkedInAdCampaign.findMany({
+    where: { eventId: event.id },
+    orderBy: { createdAt: 'desc' },
+    take: 20,
+    select: {
+      id: true,
+      assetSetId: true,
+      linkedInCampaignId: true,
+      name: true,
+      status: true,
+      landingUrl: true,
+      dailyBudgetAmount: true,
+      createdAt: true,
+      lastError: true,
+    },
+  });
+
+  let linkedInState = null;
+  try {
+    linkedInState = await getLinkedInConnectionState();
+  } catch {
+    linkedInState = {
+      channel: 'linkedin' as const,
+      configured: false,
+      connected: false,
+      status: 'error' as const,
+      statusDetail: 'Could not load LinkedIn connection state.',
+      accountLabel: null,
+      missingEnv: [],
+    };
+  }
+
+  const linkedInFlash =
+    typeof sp.linkedin === 'string' ? sp.linkedin : undefined;
+  const linkedInMessage =
+    typeof sp.linkedin_message === 'string' ? sp.linkedin_message : undefined;
+
   return (
     <PromotionsClient
       event={{
@@ -92,6 +135,20 @@ export default async function PromotionsPage({ params }: PromotionsPageProps) {
           utmContent: v.utmContent,
         })),
       }))}
+      linkedInState={linkedInState}
+      linkedInCampaigns={linkedInCampaigns.map((c) => ({
+        id: c.id,
+        assetSetId: c.assetSetId,
+        linkedInCampaignId: c.linkedInCampaignId,
+        name: c.name,
+        status: c.status,
+        landingUrl: c.landingUrl,
+        dailyBudgetAmount: c.dailyBudgetAmount,
+        createdAt: c.createdAt.toISOString(),
+        lastError: c.lastError,
+      }))}
+      linkedInFlash={linkedInFlash}
+      linkedInMessage={linkedInMessage}
     />
   );
 }

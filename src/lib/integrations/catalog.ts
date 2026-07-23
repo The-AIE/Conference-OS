@@ -25,6 +25,7 @@ import type {
   IntegrationEventSnapshot,
   IntegrationStatus,
 } from "./catalog-shared";
+import { getLinkedInAppConfig } from "@/lib/promotions/channels/linkedin/config";
 
 type Environment = Readonly<Record<string, string | undefined>>;
 type RequirementGroup = readonly string[];
@@ -369,5 +370,85 @@ export function buildIntegrationCatalog({
       enabledForEvent: event.agentEnabled,
       toggle: inAppCapability("Manage event agent", agentSettingsHref),
     }),
+    linkedInAdsCard({ eventSlug, env }),
   ];
+}
+
+/**
+ * #440 LinkedIn Ads (Campaign Manager / Marketing API).
+ * Env-gated OAuth app; connect/disconnect from promotions module.
+ */
+function linkedInAdsCard({
+  eventSlug,
+  env,
+}: {
+  eventSlug: string;
+  env: Environment;
+}): IntegrationCardDto {
+  const config = getLinkedInAppConfig(env);
+  const promotionsHref = `/organizer/events/${eventSlug}/promotions`;
+  const connectHref = `/api/integrations/linkedin/connect?eventSlug=${encodeURIComponent(eventSlug)}`;
+
+  if (!config.configured) {
+    return {
+      id: "linkedin-ads",
+      name: "LinkedIn Ads",
+      category: "Marketing & Ads",
+      description:
+        "Create and manage Campaign Manager ads from promotions assets via the LinkedIn Marketing API (OAuth).",
+      status: "not_configured",
+      statusLabel: "Not configured",
+      statusDetail:
+        config.missingEnv.length > 0
+          ? `Missing deployment env: ${config.missingEnv.join(", ")}.`
+          : "LinkedIn Marketing credentials are not configured.",
+      requiredEnv: [
+        "LINKEDIN_CLIENT_ID",
+        "LINKEDIN_CLIENT_SECRET",
+        "LINKEDIN_AD_ACCOUNT_ID (or set after OAuth)",
+      ],
+      missingEnv: config.missingEnv,
+      enabledForEvent: null,
+      capabilities: {
+        configure: deploymentCapability("Set LinkedIn app env vars"),
+        test: unavailableCapability("Configure credentials first"),
+        toggle: unavailableCapability("Connect after env is set"),
+      },
+    };
+  }
+
+  // Env present — treat as connected when service token is set; OAuth connect
+  // state is refined on the promotions page (DB tokens not read here to keep
+  // catalog sync and free of DB).
+  const serviceConnected = config.envAccessToken && Boolean(config.adAccountId);
+  const status: IntegrationStatus = serviceConnected
+    ? "connected"
+    : config.clientId && config.hasClientSecret
+      ? "connected"
+      : "error";
+
+  return {
+    id: "linkedin-ads",
+    name: "LinkedIn Ads",
+    category: "Marketing & Ads",
+    description:
+      "Create and manage Campaign Manager ads from promotions assets via the LinkedIn Marketing API (OAuth).",
+    status,
+    statusLabel: statusLabel(status),
+    statusDetail: serviceConnected
+      ? `Service token + ad account ${config.adAccountId} detected. Manage campaigns on Promotions.`
+      : "OAuth app credentials detected. Connect on Promotions to authorize Campaign Manager, or set LINKEDIN_ACCESS_TOKEN.",
+    requiredEnv: [
+      "LINKEDIN_CLIENT_ID",
+      "LINKEDIN_CLIENT_SECRET",
+      "LINKEDIN_AD_ACCOUNT_ID (or set after OAuth)",
+    ],
+    missingEnv: config.adAccountId ? [] : ["LINKEDIN_AD_ACCOUNT_ID (optional until connect)"],
+    enabledForEvent: null,
+    capabilities: {
+      configure: inAppCapability("Open promotions / LinkedIn", promotionsHref),
+      test: inAppCapability("Connect OAuth", connectHref),
+      toggle: inAppCapability("Manage on Promotions", promotionsHref),
+    },
+  };
 }

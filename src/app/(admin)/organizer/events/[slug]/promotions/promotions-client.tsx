@@ -5,16 +5,20 @@
  * via any medium, is strictly prohibited.
  */
 
-import { useMemo, useState, useTransition } from 'react';
+import { useEffect, useMemo, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   Copy,
   Download,
   ExternalLink,
+  Link2,
   Loader2,
   Megaphone,
+  Pause,
+  Play,
   Sparkles,
   Trash2,
+  Unlink,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
@@ -24,10 +28,14 @@ import {
   type ChannelHint,
   type LandingTarget,
 } from '@/lib/promotions/types';
+import type { AdChannelConnectionState } from '@/lib/promotions/channels/types';
 import {
   deletePromotionAssetSet,
   exportPromotionAssetSet,
   generatePromotionAssets,
+  pushAssetSetToLinkedIn,
+  testLinkedInAdsConnection,
+  updateLinkedInCampaignStatus,
 } from './actions';
 
 type VariantRow = {
@@ -78,9 +86,25 @@ const CHANNEL_OPTIONS: { value: ChannelHint; label: string }[] = [
   { value: 'generic', label: 'Generic / other' },
 ];
 
+type LinkedInCampaignRow = {
+  id: string;
+  assetSetId: string | null;
+  linkedInCampaignId: string;
+  name: string;
+  status: string;
+  landingUrl: string;
+  dailyBudgetAmount: string | null;
+  createdAt: string;
+  lastError: string | null;
+};
+
 export function PromotionsClient({
   event,
   assetSets: initialSets,
+  linkedInState: initialLinkedInState,
+  linkedInCampaigns: initialCampaigns = [],
+  linkedInFlash,
+  linkedInMessage,
 }: {
   event: {
     id: string;
@@ -90,10 +114,48 @@ export function PromotionsClient({
     ticketSaleOpen: boolean;
   };
   assetSets: AssetSetRow[];
+  linkedInState: AdChannelConnectionState | null;
+  linkedInCampaigns?: LinkedInCampaignRow[];
+  linkedInFlash?: string;
+  linkedInMessage?: string;
 }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [assetSets, setAssetSets] = useState(initialSets);
+  const [linkedInState, setLinkedInState] = useState(initialLinkedInState);
+  const [linkedInCampaigns, setLinkedInCampaigns] =
+    useState(initialCampaigns);
+
+  useEffect(() => {
+    setLinkedInState(initialLinkedInState);
+  }, [initialLinkedInState]);
+
+  useEffect(() => {
+    setLinkedInCampaigns(initialCampaigns);
+  }, [initialCampaigns]);
+
+  useEffect(() => {
+    if (!linkedInFlash) return;
+    if (linkedInFlash === 'connected' || linkedInFlash === 'connected_no_account') {
+      toast.success(
+        linkedInFlash === 'connected_no_account'
+          ? 'LinkedIn connected. Set LINKEDIN_AD_ACCOUNT_ID or ensure one ad account is visible.'
+          : 'LinkedIn Marketing connected.'
+      );
+    } else if (linkedInFlash === 'disconnected') {
+      toast.message('LinkedIn disconnected.');
+    } else if (linkedInFlash === 'not_configured') {
+      toast.error(
+        'LinkedIn is not configured. Set LINKEDIN_CLIENT_ID and LINKEDIN_CLIENT_SECRET in deployment.'
+      );
+    } else if (linkedInFlash.startsWith('error')) {
+      toast.error(
+        linkedInMessage
+          ? `LinkedIn error: ${linkedInMessage}`
+          : 'LinkedIn OAuth failed.'
+      );
+    }
+  }, [linkedInFlash, linkedInMessage]);
 
   const defaultLanding: LandingTarget = event.ticketSaleOpen
     ? 'register'
@@ -104,13 +166,14 @@ export function PromotionsClient({
   const [intent, setIntent] = useState<CampaignIntent>('early_bird');
   const [landingTarget, setLandingTarget] =
     useState<LandingTarget>(defaultLanding);
-  const [channelHint, setChannelHint] = useState<ChannelHint>('meta');
+  const [channelHint, setChannelHint] = useState<ChannelHint>('linkedin');
   const [count, setCount] = useState(3);
   const [brief, setBrief] = useState('');
   const [includeCreative, setIncludeCreative] = useState(true);
   const [selectedId, setSelectedId] = useState<string | null>(
     initialSets[0]?.id ?? null
   );
+  const [dailyBudget, setDailyBudget] = useState('25.00');
 
   const selected = useMemo(
     () => assetSets.find((s) => s.id === selectedId) ?? assetSets[0] ?? null,
@@ -222,25 +285,227 @@ export function PromotionsClient({
     }
   };
 
+  const handlePushLinkedIn = (assetSetId: string) => {
+    startTransition(async () => {
+      const result = await pushAssetSetToLinkedIn({
+        eventId: event.id,
+        slug: event.slug,
+        assetSetId,
+        dailyBudgetAmount: dailyBudget,
+        status: 'DRAFT',
+      });
+      if (!result.success) {
+        toast.error(
+          result.credentialError
+            ? `Credentials: ${result.error}`
+            : result.error
+        );
+        return;
+      }
+      toast.success(
+        `LinkedIn draft campaign created (${result.externalCampaignId}). UTMs preserved on ${result.landingUrls.length} creative(s).`
+      );
+      router.refresh();
+    });
+  };
+
+  const handleTestLinkedIn = () => {
+    startTransition(async () => {
+      const result = await testLinkedInAdsConnection();
+      if (!result.success) {
+        toast.error(result.error);
+        return;
+      }
+      toast.success(result.detail ?? 'LinkedIn connection OK');
+    });
+  };
+
+  const handleLinkedInStatus = (
+    campaignId: string,
+    status: 'ACTIVE' | 'PAUSED' | 'ARCHIVED' | 'DRAFT'
+  ) => {
+    startTransition(async () => {
+      const result = await updateLinkedInCampaignStatus({
+        eventId: event.id,
+        slug: event.slug,
+        campaignId,
+        status,
+      });
+      if (!result.success) {
+        toast.error(result.error);
+        return;
+      }
+      setLinkedInCampaigns((prev) =>
+        prev.map((c) => (c.id === campaignId ? { ...c, status } : c))
+      );
+      toast.success(`Campaign set to ${status}`);
+      router.refresh();
+    });
+  };
+
+  const linkedInStatusColor =
+    linkedInState?.status === 'connected'
+      ? 'text-emerald-400'
+      : linkedInState?.status === 'error'
+        ? 'text-red-400'
+        : 'text-amber-300';
+
   return (
     <div className="space-y-8">
       <header className="space-y-2">
         <div className="flex items-center gap-2 text-purple-300">
           <Megaphone className="size-5" aria-hidden />
           <span className="text-xs font-semibold uppercase tracking-wider">
-            Promotions foundation · #436
+            Promotions · assets + LinkedIn Ads (#436 / #440)
           </span>
         </div>
         <h1 className="text-2xl font-semibold text-white">
           Ad assets for {event.name}
         </h1>
         <p className="max-w-3xl text-sm text-gray-400">
-          Generate channel-ready copy and creative with consistent UTM tags on
-          register/CFP landing links. This is the foundation for the promotions
-          EPIC (#85): Meta wiring (#437) and the skills library (#438) consume
-          the exported package shape.
+          Generate channel-ready copy and creative with consistent UTM tags,
+          then push packages to LinkedIn Campaign Manager when Marketing API
+          credentials are connected.
         </p>
       </header>
+
+      <section
+        className="rounded-xl border border-gray-700 bg-gray-800/60 p-5 space-y-3"
+        aria-labelledby="linkedin-ads-heading"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2
+              id="linkedin-ads-heading"
+              className="text-sm font-semibold text-white flex items-center gap-2"
+            >
+              <Link2 className="size-4 text-sky-400" aria-hidden />
+              LinkedIn Ads (Campaign Manager)
+            </h2>
+            <p className={`mt-1 text-sm ${linkedInStatusColor}`}>
+              {(linkedInState?.status ?? 'unknown').replace(/_/g, ' ')}
+              {linkedInState?.accountLabel
+                ? ` · ${linkedInState.accountLabel}`
+                : ''}
+            </p>
+            <p className="mt-1 max-w-2xl text-xs text-gray-400">
+              {linkedInState?.statusDetail ??
+                'Connection state unavailable.'}
+            </p>
+            {linkedInState?.missingEnv &&
+              linkedInState.missingEnv.length > 0 && (
+                <p className="mt-1 text-xs text-amber-300/90">
+                  Missing: {linkedInState.missingEnv.join(', ')}
+                </p>
+              )}
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {linkedInState?.configured && !linkedInState.connected && (
+              <a
+                href={`/api/integrations/linkedin/connect?eventSlug=${encodeURIComponent(event.slug)}`}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-sky-500"
+              >
+                <Link2 className="size-3.5" aria-hidden />
+                Connect LinkedIn
+              </a>
+            )}
+            {linkedInState?.connected && (
+              <>
+                <button
+                  type="button"
+                  onClick={handleTestLinkedIn}
+                  disabled={isPending}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-gray-600 bg-gray-800 px-3 py-1.5 text-sm text-gray-200 hover:bg-gray-700 disabled:opacity-50"
+                >
+                  Test connection
+                </button>
+                <a
+                  href={`/api/integrations/linkedin/disconnect?eventSlug=${encodeURIComponent(event.slug)}`}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-gray-600 bg-gray-800 px-3 py-1.5 text-sm text-gray-200 hover:bg-gray-700"
+                >
+                  <Unlink className="size-3.5" aria-hidden />
+                  Disconnect
+                </a>
+              </>
+            )}
+            {!linkedInState?.configured && (
+              <span className="text-xs text-gray-500 self-center">
+                Set LINKEDIN_CLIENT_ID + LINKEDIN_CLIENT_SECRET (or
+                LINKEDIN_ACCESS_TOKEN + LINKEDIN_AD_ACCOUNT_ID) in deployment.
+              </span>
+            )}
+          </div>
+        </div>
+        <p className="text-[11px] text-gray-500">
+          LinkedIn tools may not be used to discriminate based on personal
+          characteristics such as gender, age, race, or ethnicity.
+        </p>
+
+        {linkedInCampaigns.length > 0 && (
+          <div className="mt-3 overflow-x-auto rounded-lg border border-gray-700">
+            <table className="min-w-full text-left text-xs text-gray-300">
+              <thead className="bg-gray-900/80 text-gray-400">
+                <tr>
+                  <th className="px-3 py-2 font-medium">Campaign</th>
+                  <th className="px-3 py-2 font-medium">Status</th>
+                  <th className="px-3 py-2 font-medium">Landing (UTM)</th>
+                  <th className="px-3 py-2 font-medium">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {linkedInCampaigns.map((c) => (
+                  <tr key={c.id} className="border-t border-gray-800">
+                    <td className="px-3 py-2">
+                      <div className="font-medium text-white">{c.name}</div>
+                      <div className="text-[10px] text-gray-500">
+                        LI {c.linkedInCampaignId}
+                      </div>
+                    </td>
+                    <td className="px-3 py-2">{c.status}</td>
+                    <td className="px-3 py-2 max-w-[220px]">
+                      <a
+                        href={c.landingUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="break-all text-blue-400 hover:underline"
+                      >
+                        {c.landingUrl}
+                      </a>
+                    </td>
+                    <td className="px-3 py-2">
+                      <div className="flex flex-wrap gap-1">
+                        <button
+                          type="button"
+                          disabled={isPending}
+                          onClick={() => handleLinkedInStatus(c.id, 'ACTIVE')}
+                          className="inline-flex items-center gap-1 rounded border border-gray-600 px-2 py-1 hover:bg-gray-800 disabled:opacity-50"
+                        >
+                          <Play className="size-3" aria-hidden />
+                          Active
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isPending}
+                          onClick={() => handleLinkedInStatus(c.id, 'PAUSED')}
+                          className="inline-flex items-center gap-1 rounded border border-gray-600 px-2 py-1 hover:bg-gray-800 disabled:opacity-50"
+                        >
+                          <Pause className="size-3" aria-hidden />
+                          Pause
+                        </button>
+                      </div>
+                      {c.lastError && (
+                        <p className="mt-1 text-[10px] text-red-400">
+                          {c.lastError}
+                        </p>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
 
       <section className="rounded-xl border border-gray-700 bg-gray-800/60 p-5 space-y-4">
         <h2 className="text-sm font-semibold text-white flex items-center gap-2">
@@ -397,7 +662,32 @@ export function PromotionsClient({
                       : ''}
                   </p>
                 </div>
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="flex items-center gap-1.5 text-xs text-gray-400">
+                    Daily budget ($)
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={dailyBudget}
+                      onChange={(e) => setDailyBudget(e.target.value)}
+                      className="w-20 rounded border border-gray-600 bg-gray-900 px-2 py-1 text-white"
+                      aria-label="LinkedIn daily budget USD"
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => handlePushLinkedIn(selected.id)}
+                    disabled={isPending || !linkedInState?.connected}
+                    title={
+                      linkedInState?.connected
+                        ? 'Create a DRAFT campaign in Campaign Manager'
+                        : 'Connect LinkedIn Marketing first'
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-sky-500 disabled:opacity-50"
+                  >
+                    <Link2 className="size-3.5" aria-hidden />
+                    Push to LinkedIn
+                  </button>
                   <button
                     type="button"
                     onClick={() => handleExport(selected.id)}

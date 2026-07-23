@@ -16,6 +16,7 @@ export const INTEGRATION_CATEGORIES = [
   "ESP & Community",
   "CRM",
   "Media & AI",
+  "Marketing & Ads",
 ] as const;
 
 export type IntegrationCategory = (typeof INTEGRATION_CATEGORIES)[number];
