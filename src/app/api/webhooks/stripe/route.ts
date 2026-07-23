@@ -16,6 +16,7 @@ import {
   notifySlackRegistrationConfirmed,
   retryFailedSlackRegistrationConfirmation,
 } from '@/lib/integrations/slack-notifications';
+import { tryAttributeReferralOnRegistration } from '@/lib/referral';
 
 function paymentIntentId(session: Stripe.Checkout.Session): string | null {
   if (typeof session.payment_intent === 'string') return session.payment_intent;
@@ -276,6 +277,34 @@ export async function POST(request: NextRequest) {
             eventId: confirmation.registration.eventId,
             sourceKey: `registration:${confirmation.registration.id}`,
           });
+
+          // #246: paid conversion — attribute referral from UTM content / stored fields.
+          try {
+            const reg = await prisma.registration.findUnique({
+              where: { id: confirmation.registration.id },
+              select: {
+                id: true,
+                eventId: true,
+                clerkUserId: true,
+                lastTouchUtmContent: true,
+                firstTouchUtmContent: true,
+              },
+            });
+            if (reg) {
+              await tryAttributeReferralOnRegistration({
+                registrationId: reg.id,
+                eventId: reg.eventId,
+                convertingClerkUserId: reg.clerkUserId,
+                lastTouchUtmContent: reg.lastTouchUtmContent,
+                firstTouchUtmContent: reg.firstTouchUtmContent,
+              });
+            }
+          } catch (referralError) {
+            console.error(
+              'Referral conversion on paid confirmation failed:',
+              referralError instanceof Error ? referralError.name : 'unknown'
+            );
+          }
         } else {
           await retryFailedSlackRegistrationConfirmation({
             eventId: confirmation.registration.eventId,

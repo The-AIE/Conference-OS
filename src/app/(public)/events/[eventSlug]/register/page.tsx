@@ -18,11 +18,13 @@ import {
   cleanupExpiredPendingRegistrations,
   getTicketInventoryCounts,
 } from './inventory';
+import { captureReferralClickFromRequest } from '@/lib/referral-click-server';
 
 interface RegisterPageProps {
   params: Promise<{
     eventSlug: string;
   }>;
+  searchParams?: Promise<{ ref?: string | string[] }>;
 }
 
 export async function generateMetadata({
@@ -37,8 +39,15 @@ export async function generateMetadata({
   };
 }
 
-export default async function RegisterPage({ params }: RegisterPageProps) {
+export default async function RegisterPage({
+  params,
+  searchParams,
+}: RegisterPageProps) {
   const { eventSlug } = await params;
+  const resolvedSearchParams = searchParams ? await searchParams : undefined;
+  await captureReferralClickFromRequest({
+    refParam: resolvedSearchParams?.ref,
+  });
   const now = new Date();
 
   const event = await prisma.event.findUnique({

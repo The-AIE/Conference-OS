@@ -10,6 +10,7 @@ import { requireAuth, getCurrentUser } from "@/lib/auth";
 import { listUserBadges, tryAwardEligibleBadges } from "@/lib/badges";
 import { prisma } from "@/lib/db";
 import { karmaScore } from "@/lib/karma";
+import { getReferralStats } from "@/lib/referral";
 import {
   getProfilePortalSections,
   type ProfileRoleSection,
@@ -17,6 +18,8 @@ import {
 import { ProfileForm } from "./profile-form";
 import { RolePortalCards } from "./role-portal-cards";
 import { PersonAvatar } from "@/components/person-avatar";
+import { ReferralStatsCard } from "@/components/referral-stats-card";
+import { headers } from "next/headers";
 
 // requireAuth() is the fail-closed gate documented in src/lib/auth.ts: it
 // redirects to /setup-required when Clerk isn't configured, and to
@@ -57,7 +60,7 @@ export default async function ProfilePage() {
   const user = await getCurrentUser();
   const role = user?.role ?? "attendee";
 
-  const [profile, registrations, cfpSubmissions, reviewScoreCount, score] =
+  const [profile, registrations, cfpSubmissions, reviewScoreCount, score, referralStats] =
     await Promise.all([
       prisma.userProfile.upsert({
         where: { clerkUserId: userId },
@@ -97,7 +100,32 @@ export default async function ProfilePage() {
         where: { reviewerClerkId: userId },
       }),
       karmaScore(userId),
+      getReferralStats(userId),
     ]);
+
+  const h = await headers();
+  const host = h.get("x-forwarded-host") ?? h.get("host");
+  const proto = h.get("x-forwarded-proto") ?? "https";
+  const origin = host ? `${proto}://${host}` : "";
+
+  const eventIds = [
+    ...new Set(
+      referralStats.links
+        .map((l) => l.eventId)
+        .filter((id): id is string => Boolean(id))
+    ),
+  ];
+  const eventSlugById =
+    eventIds.length > 0
+      ? Object.fromEntries(
+          (
+            await prisma.event.findMany({
+              where: { id: { in: eventIds } },
+              select: { id: true, slug: true },
+            })
+          ).map((e) => [e.id, e.slug])
+        )
+      : ({} as Record<string, string>);
 
   // Best-effort badge pass on profile view (role thresholds + karma ladder).
   await tryAwardEligibleBadges(userId, {
@@ -175,7 +203,8 @@ export default async function ProfilePage() {
         </h2>
         <p className="mt-1 text-sm text-gray-600">
           Earn karma by completing your profile, submitting CFPs, reviewing
-          events, and signing up for sessions. Badges unlock automatically.
+          events, signing up for sessions, sharing events, and referring friends.
+          Badges unlock automatically.
         </p>
         <p className="mt-3 text-2xl font-bold tabular-nums text-gray-900">
           {score}
@@ -214,6 +243,29 @@ export default async function ProfilePage() {
           </ul>
         )}
       </section>
+
+      <ReferralStatsCard
+        totalClicks={referralStats.totalClicks}
+        totalConversions={referralStats.totalConversions}
+        referSignupKarma={referralStats.referSignupKarma}
+        shareContentKarma={referralStats.shareContentKarma}
+        links={referralStats.links.map((link) => {
+          const slug = link.eventId
+            ? eventSlugById[link.eventId]
+            : undefined;
+          const path = slug
+            ? `/events/${encodeURIComponent(slug)}/register?ref=${encodeURIComponent(link.code)}`
+            : `/events?ref=${encodeURIComponent(link.code)}`;
+          return {
+            id: link.id,
+            code: link.code,
+            channel: link.channel,
+            clicks: link.clicks,
+            conversions: link.conversions,
+            url: origin ? `${origin}${path}` : path,
+          };
+        })}
+      />
 
       <RolePortalCards sections={portalSections} statusById={statusById} />
 

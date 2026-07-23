@@ -10,6 +10,7 @@ import { Calendar, MapPin, Users, Clock, Video, Ticket, Mic2, GraduationCap, Fil
 import { SpaceHeroBg } from '@/components/space-hero-bg';
 import { SocialIcon } from '@/components/social-icon';
 import { PersonAvatar } from '@/components/person-avatar';
+import { ShareButtons } from '@/components/share-buttons';
 import { getReadableTextColor } from '@/lib/theme';
 import {
   aboutBodyToSafeHtml,
@@ -61,6 +62,8 @@ export type LandingVenue = {
 
 export type EventLandingSectionsProps = {
   eventSlug: string;
+  eventId: string;
+  eventName: string;
   resolved: ResolvedEventPageConfig;
   eventType: string;
   dateRange: string;
@@ -140,6 +143,8 @@ function SecondaryCta({
 function HeroSection(props: EventLandingSectionsProps) {
   const {
     eventSlug,
+    eventId,
+    eventName,
     resolved,
     eventType,
     dateRange,
@@ -295,6 +300,16 @@ function HeroSection(props: EventLandingSectionsProps) {
             <SecondaryCta href={`/events/${eventSlug}/review`}>
               Leave a review
             </SecondaryCta>
+          </div>
+
+          <div className="mb-6">
+            <ShareButtons
+              eventId={eventId}
+              eventSlug={eventSlug}
+              title={eventName}
+              path={`/events/${eventSlug}`}
+              variant="hero"
+            />
           </div>
 
           {(social.xHandle || social.linkedinUrl || social.websiteUrl) && (

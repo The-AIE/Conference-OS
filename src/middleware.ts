@@ -17,6 +17,11 @@ import {
   hasUtmTouch,
   utmTouchFromSearchParams,
 } from "@/lib/marketing-attribution";
+import {
+  normalizeReferralCode,
+  REFERRAL_COOKIE,
+  REFERRAL_COOKIE_MAX_AGE,
+} from "@/lib/referral-core";
 
 // Type-only import above is erased at compile time, so it's safe even when
 // Clerk isn't configured at runtime — the require() below is the real
@@ -162,8 +167,9 @@ export function isPublicRouteFallback(pathname: string): boolean {
 
 function captureMarketingAttribution(req: NextRequest, response: NextResponse) {
   const currentTouch = utmTouchFromSearchParams(req.nextUrl.searchParams);
+  const refCode = normalizeReferralCode(req.nextUrl.searchParams.get("ref"));
   const isEventPage = req.nextUrl.pathname.startsWith("/events/");
-  if (!isEventPage && !hasUtmTouch(currentTouch)) return response;
+  if (!isEventPage && !hasUtmTouch(currentTouch) && !refCode) return response;
 
   const cookieOptions = {
     httpOnly: true,
@@ -194,6 +200,15 @@ function captureMarketingAttribution(req: NextRequest, response: NextResponse) {
       encodeUtmTouch(currentTouch),
       cookieOptions,
     );
+  }
+
+  // #246: persist inbound referral code for conversion attribution.
+  // Click counting happens in page/server helpers (not middleware — no DB).
+  if (refCode) {
+    response.cookies.set(REFERRAL_COOKIE, refCode, {
+      ...cookieOptions,
+      maxAge: REFERRAL_COOKIE_MAX_AGE,
+    });
   }
 
   return response;

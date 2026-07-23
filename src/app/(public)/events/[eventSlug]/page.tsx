@@ -31,6 +31,7 @@ import {
   resolveEventPageConfig,
 } from '@/lib/event-page-config';
 import { EventLandingSections } from './components/event-landing-sections';
+import { captureReferralClickFromRequest } from '@/lib/referral-click-server';
 
 const FEATURED_SPEAKER_LIMIT = 8;
 const NON_SPEAKER_SESSION_TYPES = new Set(['BREAK', 'LUNCH', 'NETWORKING']);
@@ -85,7 +86,7 @@ interface EventPageProps {
   params: Promise<{
     eventSlug: string;
   }>;
-  searchParams?: Promise<{ demo?: string | string[] }>;
+  searchParams?: Promise<{ demo?: string | string[]; ref?: string | string[] }>;
 }
 
 export async function generateMetadata({ params }: EventPageProps) {
@@ -116,6 +117,11 @@ export default async function EventPage({ params, searchParams }: EventPageProps
       : Array.isArray(demoRoleParam)
         ? demoRoleParam[0]
         : null;
+
+  // #246: count referral clicks when landing with ?ref=CODE (deduped lightly).
+  await captureReferralClickFromRequest({
+    refParam: resolvedSearchParams?.ref,
+  });
 
   const event = await prisma.event.findUnique({
     where: { slug: eventSlug },
@@ -260,6 +266,8 @@ export default async function EventPage({ params, searchParams }: EventPageProps
       <div className="ata-theme flex flex-col">
         <EventLandingSections
           eventSlug={eventSlug}
+          eventId={event.id}
+          eventName={event.name}
           resolved={resolved}
           eventType={event.eventType}
           dateRange={dateRange}

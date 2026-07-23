@@ -26,6 +26,8 @@ import { registrationAttributionData } from '@/lib/marketing-attribution-server'
 import type { UtmTouchInput } from '@/lib/marketing-attribution';
 import { notifySlackRegistrationConfirmed } from '@/lib/integrations/slack-notifications';
 import { issueAndSendContactVerification } from '@/lib/registration-verify-server';
+import { tryAttributeReferralOnRegistration } from '@/lib/referral';
+import { readReferralCookieCode } from '@/lib/referral-click-server';
 
 interface ValidateDiscountCodeInput {
   eventId: string;
@@ -263,6 +265,24 @@ export async function createRegistration(
         eventId: registration.eventId,
         sourceKey: `registration:${registration.id}`,
       });
+
+      // #246: free registration is confirmed immediately — award referrer.
+      try {
+        const cookieCode = await readReferralCookieCode();
+        await tryAttributeReferralOnRegistration({
+          registrationId: registration.id,
+          eventId: registration.eventId,
+          convertingClerkUserId: registration.clerkUserId,
+          cookieCode,
+          lastTouchUtmContent: registration.lastTouchUtmContent,
+          firstTouchUtmContent: registration.firstTouchUtmContent,
+        });
+      } catch (referralError) {
+        console.error(
+          'Referral conversion attribution failed (registration still complete):',
+          referralError instanceof Error ? referralError.name : 'unknown'
+        );
+      }
     }
 
     // Email/phone verification is async and non-blocking: tokens are stored
