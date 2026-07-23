@@ -9,6 +9,7 @@ import { prisma } from '@/lib/db';
 import { sendEmail } from '@/lib/resend';
 import { getCurrentUser, requireAdmin } from '@/lib/auth';
 import { getEventCfpReviewerAccess } from '@/lib/cfp-reviewer-access';
+import { CFP_RECUSAL_REASON_MAX, isActiveRecusal } from '@/lib/cfp-recusal';
 import { assertNotDemoEvent, DemoModeMutationError } from '@/lib/demo-mode-guard';
 import { resolveAvatarUrl } from '@/lib/person-avatar';
 import type { CfpStatus, CommStatus } from '@prisma/client';
@@ -24,6 +25,7 @@ import { tryAwardEligibleBadges } from '@/lib/badges';
 import { tryAwardKarma } from '@/lib/karma';
 import { escapeHtml } from '@/lib/safe-html';
 import { normalizeOptionalHttpUrl } from '@/lib/url-validation';
+import { revalidatePath } from 'next/cache';
 
 const RETRYABLE_CONFIRMATION_STATUSES: CommStatus[] = ['PENDING', 'FAILED'];
 
@@ -560,6 +562,25 @@ export async function scoreCfpSubmission(
     }
 
     const reviewerClerkId = access.clerkUserId;
+
+    // COI recusal blocks score writes for this submission+reviewer.
+    const recusal = await prisma.cfpReviewRecusal.findUnique({
+      where: {
+        submissionId_reviewerClerkId: {
+          submissionId: submission.id,
+          reviewerClerkId,
+        },
+      },
+      select: { clearedAt: true },
+    });
+    if (isActiveRecusal(recusal)) {
+      return {
+        success: false,
+        error:
+          'You have recused yourself from this submission due to a conflict of interest',
+      };
+    }
+
     // Review notes: length + control-char sanitization (not AI-facing).
     let notes: string | null = null;
     if (typeof scores.notes === 'string' && scores.notes.trim()) {
@@ -603,6 +624,173 @@ export async function scoreCfpSubmission(
   } catch (error) {
     console.error('Error scoring CFP submission:', error);
     return { success: false, error: 'Failed to save score' };
+  }
+}
+
+/**
+ * Self-recuse from scoring a submission (conflict of interest).
+ * Assigned reviewers and admins only. Clears any existing score for this
+ * pair so aggregates never include a conflicted reviewer's marks.
+ */
+export async function recuseCfpSubmission(
+  submissionId: string,
+  reason?: string
+) {
+  try {
+    if (!submissionId) {
+      return { success: false, error: 'Submission not found' };
+    }
+
+    const submission = await prisma.cfpSubmission.findUnique({
+      where: { id: submissionId },
+      select: {
+        id: true,
+        eventId: true,
+        event: { select: { slug: true } },
+      },
+    });
+    if (!submission) {
+      return { success: false, error: 'Submission not found' };
+    }
+
+    const access = await getEventCfpReviewerAccess(submission.eventId);
+    if (!access) {
+      return { success: false, error: 'Unauthorized' };
+    }
+
+    let reasonClean: string | null = null;
+    if (typeof reason === 'string' && reason.trim()) {
+      const cleaned = normalizeSafeText(reason);
+      if (cleaned.length > CFP_RECUSAL_REASON_MAX) {
+        return {
+          success: false,
+          error: `Reason must be ${CFP_RECUSAL_REASON_MAX} characters or fewer`,
+        };
+      }
+      reasonClean = cleaned || null;
+    }
+
+    const reviewerClerkId = access.clerkUserId;
+
+    // Upsert active recusal (re-recuse after organizer clear is allowed).
+    const recusal = await prisma.cfpReviewRecusal.upsert({
+      where: {
+        submissionId_reviewerClerkId: {
+          submissionId: submission.id,
+          reviewerClerkId,
+        },
+      },
+      create: {
+        submissionId: submission.id,
+        reviewerClerkId,
+        reason: reasonClean,
+      },
+      update: {
+        reason: reasonClean,
+        recusedAt: new Date(),
+        clearedAt: null,
+        clearedByClerkId: null,
+        clearNote: null,
+      },
+    });
+
+    // Drop any score from this conflicted reviewer so aggregates stay clean.
+    await prisma.cfpScore.deleteMany({
+      where: {
+        submissionId: submission.id,
+        reviewerClerkId,
+      },
+    });
+
+    const slug = submission.event.slug;
+    revalidatePath('/reviewer');
+    revalidatePath(`/organizer/events/${slug}/cfp`);
+    revalidatePath(`/organizer/events/${slug}/cfp/review`);
+
+    return { success: true, data: recusal };
+  } catch (error) {
+    console.error('Error recusing from CFP submission:', error);
+    return { success: false, error: 'Failed to record recusal' };
+  }
+}
+
+/**
+ * Organizer-only: clear (un-recuse) a reviewer's COI flag so they can score
+ * again. Records who cleared and an optional audit note.
+ */
+export async function clearCfpRecusal(
+  submissionId: string,
+  reviewerClerkId: string,
+  clearNote?: string
+) {
+  try {
+    if (!submissionId || !reviewerClerkId) {
+      return { success: false, error: 'Submission or reviewer not found' };
+    }
+
+    const adminId = await requireAdmin().catch(() => null);
+    if (!adminId) {
+      return { success: false, error: 'Unauthorized' };
+    }
+
+    const submission = await prisma.cfpSubmission.findUnique({
+      where: { id: submissionId },
+      select: {
+        id: true,
+        eventId: true,
+        event: { select: { slug: true } },
+      },
+    });
+    if (!submission) {
+      return { success: false, error: 'Submission not found' };
+    }
+
+    await assertNotDemoEvent(submission.eventId);
+
+    let noteClean: string | null = null;
+    if (typeof clearNote === 'string' && clearNote.trim()) {
+      const cleaned = normalizeSafeText(clearNote);
+      if (cleaned.length > CFP_RECUSAL_REASON_MAX) {
+        return {
+          success: false,
+          error: `Note must be ${CFP_RECUSAL_REASON_MAX} characters or fewer`,
+        };
+      }
+      noteClean = cleaned || null;
+    }
+
+    const existing = await prisma.cfpReviewRecusal.findUnique({
+      where: {
+        submissionId_reviewerClerkId: {
+          submissionId: submission.id,
+          reviewerClerkId,
+        },
+      },
+    });
+    if (!existing || !isActiveRecusal(existing)) {
+      return { success: false, error: 'No active recusal to clear' };
+    }
+
+    const updated = await prisma.cfpReviewRecusal.update({
+      where: { id: existing.id },
+      data: {
+        clearedAt: new Date(),
+        clearedByClerkId: adminId,
+        clearNote: noteClean,
+      },
+    });
+
+    const slug = submission.event.slug;
+    revalidatePath(`/organizer/events/${slug}/cfp`);
+    revalidatePath('/reviewer');
+
+    return { success: true, data: updated };
+  } catch (error) {
+    if (error instanceof DemoModeMutationError) {
+      return { success: false, error: error.message };
+    }
+    console.error('Error clearing CFP recusal:', error);
+    return { success: false, error: 'Failed to clear recusal' };
   }
 }
 

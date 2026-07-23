@@ -140,6 +140,19 @@ export default async function ReviewerPage() {
           notes: true,
         },
       },
+      // COI: only this reviewer's active recusal (clearedAt null).
+      recusals: {
+        where: {
+          reviewerClerkId: user.id,
+          clearedAt: null,
+        },
+        select: {
+          id: true,
+          reason: true,
+          recusedAt: true,
+        },
+        take: 1,
+      },
     },
     orderBy: { createdAt: 'desc' },
   });
@@ -166,6 +179,8 @@ export default async function ReviewerPage() {
           overall: number;
           notes?: string;
         }>;
+        recused: boolean;
+        recusalReason?: string | null;
       }>;
     }
   >();
@@ -184,6 +199,7 @@ export default async function ReviewerPage() {
   for (const s of submissions) {
     const bucket = byEvent.get(s.eventId);
     if (!bucket) continue;
+    const activeRecusal = s.recusals[0];
     bucket.submissions.push({
       id: s.id,
       talkTitle: s.talkTitle,
@@ -196,6 +212,8 @@ export default async function ReviewerPage() {
         ...sc,
         notes: sc.notes ?? undefined,
       })),
+      recused: Boolean(activeRecusal),
+      recusalReason: activeRecusal?.reason ?? null,
     });
   }
 

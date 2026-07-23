@@ -50,6 +50,8 @@ vi.mock('@/app/(public)/events/[eventSlug]/cfp/actions', () => ({
   updateCfpSubmissionStatus: vi.fn(),
   bulkUpdateCfpSubmissionStatus: vi.fn(),
   scoreCfpSubmission: vi.fn(),
+  clearCfpRecusal: vi.fn(),
+  recuseCfpSubmission: vi.fn(),
 }));
 
 function sampleSubmission(

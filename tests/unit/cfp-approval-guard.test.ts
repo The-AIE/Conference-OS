@@ -13,6 +13,12 @@ const mocks = vi.hoisted(() => ({
   cfpSubmissionFindUnique: vi.fn(),
   cfpSubmissionUpdate: vi.fn(),
   cfpScoreUpsert: vi.fn(),
+  cfpScoreDeleteMany: vi.fn(),
+  cfpReviewRecusalFindUnique: vi.fn(),
+  cfpReviewRecusalUpsert: vi.fn(),
+  cfpReviewRecusalUpdate: vi.fn(),
+  assertNotDemoEvent: vi.fn(),
+  revalidatePath: vi.fn(),
   sendEmail: vi.fn(),
   speakerCommCreate: vi.fn(),
 }));
@@ -34,6 +40,12 @@ vi.mock('@/lib/db', () => ({
     },
     cfpScore: {
       upsert: mocks.cfpScoreUpsert,
+      deleteMany: mocks.cfpScoreDeleteMany,
+    },
+    cfpReviewRecusal: {
+      findUnique: mocks.cfpReviewRecusalFindUnique,
+      upsert: mocks.cfpReviewRecusalUpsert,
+      update: mocks.cfpReviewRecusalUpdate,
     },
     speakerComm: {
       create: mocks.speakerCommCreate,
@@ -43,15 +55,25 @@ vi.mock('@/lib/db', () => ({
 
 vi.mock('@/lib/resend', () => ({ sendEmail: mocks.sendEmail }));
 vi.mock('@/lib/demo-mode-guard', () => ({
-  assertNotDemoEvent: vi.fn(),
-  DemoModeMutationError: class DemoModeMutationError extends Error {},
+  assertNotDemoEvent: mocks.assertNotDemoEvent,
+  DemoModeMutationError: class DemoModeMutationError extends Error {
+    constructor(message = 'Demo mode') {
+      super(message);
+      this.name = 'DemoModeMutationError';
+    }
+  },
 }));
 vi.mock('@/lib/person-avatar', () => ({ resolveAvatarUrl: vi.fn() }));
 vi.mock('@/lib/integrations/slack-notifications', () => ({
   notifySlackCfpSubmission: vi.fn(),
 }));
+vi.mock('next/cache', () => ({
+  revalidatePath: mocks.revalidatePath,
+}));
 
 import {
+  clearCfpRecusal,
+  recuseCfpSubmission,
   scoreCfpSubmission,
   updateCfpSubmissionStatus,
   bulkUpdateCfpSubmissionStatus,
@@ -143,6 +165,7 @@ describe('scoreCfpSubmission — assigned reviewer can score, not approve', () =
       id: 'sub_1',
       eventId: 'event_1',
     });
+    mocks.cfpReviewRecusalFindUnique.mockResolvedValue(null);
     mocks.cfpScoreUpsert.mockResolvedValue({
       id: 'score_1',
       submissionId: 'sub_1',
@@ -224,5 +247,143 @@ describe('scoreCfpSubmission — assigned reviewer can score, not approve', () =
         },
       })
     );
+  });
+
+  it('rejects score write when reviewer has an active COI recusal', async () => {
+    mocks.getEventCfpReviewerAccess.mockResolvedValue({
+      role: 'reviewer',
+      clerkUserId: 'user_rev',
+      reviewerId: 'cr_1',
+    });
+    mocks.cfpReviewRecusalFindUnique.mockResolvedValue({
+      clearedAt: null,
+    });
+
+    await expect(
+      scoreCfpSubmission('sub_1', {
+        relevance: 4,
+        clarity: 4,
+        speakerCred: 4,
+        overall: 4,
+      })
+    ).resolves.toEqual({
+      success: false,
+      error:
+        'You have recused yourself from this submission due to a conflict of interest',
+    });
+
+    expect(mocks.cfpScoreUpsert).not.toHaveBeenCalled();
+  });
+
+  it('allows score write after recusal was cleared', async () => {
+    mocks.getEventCfpReviewerAccess.mockResolvedValue({
+      role: 'reviewer',
+      clerkUserId: 'user_rev',
+      reviewerId: 'cr_1',
+    });
+    mocks.cfpReviewRecusalFindUnique.mockResolvedValue({
+      clearedAt: new Date('2026-07-01T00:00:00.000Z'),
+    });
+
+    const result = await scoreCfpSubmission('sub_1', {
+      relevance: 3,
+      clarity: 3,
+      speakerCred: 3,
+      overall: 3,
+    });
+
+    expect(result.success).toBe(true);
+    expect(mocks.cfpScoreUpsert).toHaveBeenCalled();
+  });
+});
+
+describe('COI recusal actions', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.assertNotDemoEvent.mockResolvedValue(undefined);
+    mocks.cfpSubmissionFindUnique.mockResolvedValue({
+      id: 'sub_1',
+      eventId: 'event_1',
+      event: { slug: 'cosmic-2027' },
+    });
+    mocks.cfpReviewRecusalUpsert.mockResolvedValue({
+      id: 'rec_1',
+      submissionId: 'sub_1',
+      reviewerClerkId: 'user_rev',
+      reason: 'Co-author',
+      clearedAt: null,
+    });
+    mocks.cfpScoreDeleteMany.mockResolvedValue({ count: 1 });
+  });
+
+  it('lets an assigned reviewer self-recuse and deletes their score', async () => {
+    mocks.getEventCfpReviewerAccess.mockResolvedValue({
+      role: 'reviewer',
+      clerkUserId: 'user_rev',
+      reviewerId: 'cr_1',
+    });
+
+    const result = await recuseCfpSubmission('sub_1', 'Co-author');
+    expect(result.success).toBe(true);
+    expect(mocks.cfpReviewRecusalUpsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          submissionId_reviewerClerkId: {
+            submissionId: 'sub_1',
+            reviewerClerkId: 'user_rev',
+          },
+        },
+        create: expect.objectContaining({
+          submissionId: 'sub_1',
+          reviewerClerkId: 'user_rev',
+          reason: 'Co-author',
+        }),
+      })
+    );
+    expect(mocks.cfpScoreDeleteMany).toHaveBeenCalledWith({
+      where: { submissionId: 'sub_1', reviewerClerkId: 'user_rev' },
+    });
+  });
+
+  it('rejects recusal when not assigned', async () => {
+    mocks.getEventCfpReviewerAccess.mockResolvedValue(null);
+    await expect(recuseCfpSubmission('sub_1')).resolves.toEqual({
+      success: false,
+      error: 'Unauthorized',
+    });
+    expect(mocks.cfpReviewRecusalUpsert).not.toHaveBeenCalled();
+  });
+
+  it('lets organizer clear an active recusal', async () => {
+    mocks.requireAdmin.mockResolvedValue('admin_1');
+    mocks.cfpReviewRecusalFindUnique.mockResolvedValue({
+      id: 'rec_1',
+      clearedAt: null,
+    });
+    mocks.cfpReviewRecusalUpdate.mockResolvedValue({
+      id: 'rec_1',
+      clearedAt: new Date(),
+      clearedByClerkId: 'admin_1',
+    });
+
+    const result = await clearCfpRecusal('sub_1', 'user_rev', 'Mistake');
+    expect(result.success).toBe(true);
+    expect(mocks.cfpReviewRecusalUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'rec_1' },
+        data: expect.objectContaining({
+          clearedByClerkId: 'admin_1',
+          clearNote: 'Mistake',
+        }),
+      })
+    );
+  });
+
+  it('rejects clearCfpRecusal for non-admin', async () => {
+    mocks.requireAdmin.mockRejectedValue(new Error('unauthorized'));
+    await expect(clearCfpRecusal('sub_1', 'user_rev')).resolves.toEqual({
+      success: false,
+      error: 'Unauthorized',
+    });
   });
 });

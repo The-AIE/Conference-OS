@@ -26,9 +26,6 @@ organizer-only.
 - Event queue (magic or signed-in): `/events/<event-slug>/reviewer`
 - Multi-event portal (signed-in assignments): `/reviewer`
 
-Conflict-of-interest recusal controls are still under construction — if you have
-a conflict, stop and tell the organizer.
-
 Access to one event does not grant access to another.
 
 ## Score a proposal
@@ -45,14 +42,26 @@ second account or attempting to bypass duplicate-score protection.
 **Approval is organizer-only.** Reviewers score; only organizers accept or
 decline talks.
 
-## Conflicts and confidentiality
+## Conflicts of interest (self-recusal)
 
-If you know the submitter, helped prepare the proposal, or have another
-conflict, stop and ask the organizer how to recuse.
+If you know the submitter, co-authored the proposal, share a company or personal relationship, or have any other conflict:
 
-Treat unpublished proposals, reviewer notes, scores, and committee decisions as
-confidential. Public speaker and schedule pages contain only information the
-organizer has chosen to publish.
+1. Open the proposal in `/reviewer`.
+2. Use **Recuse from this proposal** (optional reason).
+3. Confirm the recused state — the score form is hidden for that submission.
+
+Effects of recusal:
+
+- You cannot create or update a score for that submission.
+- Any prior score you submitted for it is removed so it does not enter organizer averages.
+- The proposal remains visible in a recused state (progress shows how many are recused vs actionable).
+- Peer reviewers never see your recusal or reason (blind review). Organizers see who recused and the optional reason on the CFP management detail panel.
+
+You cannot un-recuse yourself. If the recusal was a mistake, ask the organizer to clear it. Only organizers can clear a recusal (with an optional audit note).
+
+## Confidentiality
+
+Treat unpublished proposals, reviewer notes, scores, recusal reasons, and committee decisions as confidential. Public speaker and schedule pages contain only information the organizer has chosen to publish.
 
 ## Access problems
 

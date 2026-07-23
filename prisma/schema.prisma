@@ -716,6 +716,7 @@ model CfpSubmission {
   shirtSize       String?
   status          CfpStatus     @default(SUBMITTED)
   scores          CfpScore[]
+  recusals        CfpReviewRecusal[]
   sessionId       String?       @unique
   session         Session?      @relation(fields: [sessionId], references: [id])
   commsLog        SpeakerComm[]
@@ -762,6 +763,27 @@ model CfpScore {
   createdAt       DateTime      @default(now())
 
   @@unique([submissionId, reviewerClerkId])
+}
+
+/// Per-submission conflict-of-interest recusal by a CFP reviewer (self-flag).
+/// Unique per (submission, reviewer). Active when clearedAt is null.
+/// Recused reviewers cannot write CfpScore for that submission; organizer
+/// aggregates omit active recusals. Organizer-only un-recuse (clearedAt set).
+/// Additive — issue #445.
+model CfpReviewRecusal {
+  id               String        @id @default(cuid())
+  submissionId     String
+  submission       CfpSubmission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  reviewerClerkId  String
+  reason           String?
+  recusedAt        DateTime      @default(now())
+  clearedAt        DateTime?
+  clearedByClerkId String?
+  clearNote        String?
+
+  @@unique([submissionId, reviewerClerkId])
+  @@index([submissionId])
+  @@index([reviewerClerkId])
 }
 
 // ─── SPEAKER COMMS ────────────────────────────────────────

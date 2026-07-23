@@ -18,6 +18,7 @@ import { ChevronDown, Filter, Download, Mail } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   bulkUpdateCfpSubmissionStatus,
+  clearCfpRecusal,
   updateCfpSubmissionStatus,
 } from '@/app/(public)/events/[eventSlug]/cfp/actions';
 import { escapeCsvField } from '@/lib/reports/csv';
@@ -37,6 +38,14 @@ export interface CfpScoreAggregate {
   overall: number;
   notes?: string | null;
   createdAt?: Date | string;
+}
+
+/** Active COI recusal visible to organizers (peer-blind reviewers never see this). */
+export interface CfpRecusalRow {
+  id: string;
+  reviewerClerkId: string;
+  reason?: string | null;
+  recusedAt: string;
 }
 
 export interface CfpSubmissionWithScores {
@@ -64,7 +73,10 @@ export interface CfpSubmissionWithScores {
   shirtSize: string | null;
   status: string;
   createdAt: Date | string;
+  /** Scores already filtered to exclude recused reviewers. */
   scores: CfpScoreAggregate[];
+  /** Active recusals for organizer visibility (optional reason). */
+  recusals?: CfpRecusalRow[];
 }
 
 interface CfpManagementClientProps {
@@ -166,9 +178,15 @@ export function averageOverallScore(
 
 export function CfpSubmissionDetail({
   submission,
+  readOnly = false,
+  onRecusalCleared,
 }: {
   submission: CfpSubmissionWithScores;
+  readOnly?: boolean;
+  onRecusalCleared?: (submissionId: string, recusalId: string) => void;
 }) {
+  const [clearingId, setClearingId] = useState<string | null>(null);
+
   const submittedAt = (() => {
     try {
       return new Date(submission.createdAt).toLocaleString();
@@ -178,6 +196,28 @@ export function CfpSubmissionDetail({
   })();
 
   const avgOverall = averageOverallScore(submission.scores);
+
+  const handleClearRecusal = async (recusal: CfpRecusalRow) => {
+    if (readOnly) return;
+    setClearingId(recusal.id);
+    try {
+      const result = await clearCfpRecusal(
+        submission.id,
+        recusal.reviewerClerkId,
+        'Cleared by organizer'
+      );
+      if (!result.success) {
+        toast.error(result.error || 'Failed to clear recusal');
+        return;
+      }
+      toast.success('Recusal cleared — reviewer can score again');
+      onRecusalCleared?.(submission.id, recusal.id);
+    } catch {
+      toast.error('Failed to clear recusal');
+    } finally {
+      setClearingId(null);
+    }
+  };
 
   return (
     <div
@@ -339,6 +379,62 @@ export function CfpSubmissionDetail({
             ))}
           </ul>
         )}
+
+        {(submission.recusals?.length ?? 0) > 0 && (
+          <div
+            className="mt-2 rounded border border-amber-700/50 bg-amber-950/30 px-3 py-2"
+            data-testid={`cfp-recusals-${submission.id}`}
+          >
+            <p className="text-xs font-semibold uppercase tracking-wide text-amber-200/90">
+              COI recusals ({submission.recusals!.length})
+            </p>
+            <ul className="mt-2 space-y-2">
+              {submission.recusals!.map((r) => (
+                <li
+                  key={r.id}
+                  className="flex flex-wrap items-center justify-between gap-2 text-xs text-amber-100/90"
+                  data-testid={`cfp-recusal-row-${r.id}`}
+                >
+                  <div>
+                    <span className="font-medium">
+                      Reviewer …{r.reviewerClerkId.slice(-6)}
+                    </span>
+                    {r.reason ? (
+                      <span className="text-amber-100/70"> — {r.reason}</span>
+                    ) : (
+                      <span className="text-amber-100/50">
+                        {' '}
+                        — no reason given
+                      </span>
+                    )}
+                    {r.recusedAt ? (
+                      <span className="ml-2 text-amber-100/40">
+                        {(() => {
+                          try {
+                            return new Date(r.recusedAt).toLocaleString();
+                          } catch {
+                            return r.recusedAt;
+                          }
+                        })()}
+                      </span>
+                    ) : null}
+                  </div>
+                  {!readOnly ? (
+                    <button
+                      type="button"
+                      onClick={() => handleClearRecusal(r)}
+                      disabled={clearingId === r.id}
+                      className="rounded border border-amber-600/60 px-2 py-1 text-[11px] font-medium text-amber-100 hover:bg-amber-900/50 disabled:opacity-50"
+                      data-testid={`cfp-clear-recusal-${r.id}`}
+                    >
+                      {clearingId === r.id ? 'Clearing…' : 'Clear recusal'}
+                    </button>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -403,6 +499,10 @@ export default function CfpManagementClient({
   // server-provided `submissions` prop rather than forked into separate
   // state, so filtering/sorting always derives from one source.
   const [statusOverrides, setStatusOverrides] = useState<Record<string, string>>({});
+  /** Cleared recusal ids per submission — hide until next server refresh. */
+  const [clearedRecusalIds, setClearedRecusalIds] = useState<
+    Record<string, Set<string>>
+  >({});
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [sortBy, setSortBy] = useState<string>('date');
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -420,12 +520,31 @@ export default function CfpManagementClient({
   const [compareMode, setCompareMode] = useState(false);
   const statusMenuRef = useRef<HTMLDivElement | null>(null);
 
+  const handleRecusalCleared = useCallback(
+    (submissionId: string, recusalId: string) => {
+      setClearedRecusalIds((prev) => {
+        const next = new Set(prev[submissionId] ?? []);
+        next.add(recusalId);
+        return { ...prev, [submissionId]: next };
+      });
+    },
+    []
+  );
+
   const effectiveSubmissions = useMemo(
     () =>
-      submissions.map((sub) =>
-        statusOverrides[sub.id] ? { ...sub, status: statusOverrides[sub.id] } : sub
-      ),
-    [submissions, statusOverrides]
+      submissions.map((sub) => {
+        const withStatus = statusOverrides[sub.id]
+          ? { ...sub, status: statusOverrides[sub.id] }
+          : sub;
+        const cleared = clearedRecusalIds[sub.id];
+        if (!cleared?.size || !withStatus.recusals?.length) return withStatus;
+        return {
+          ...withStatus,
+          recusals: withStatus.recusals.filter((r) => !cleared.has(r.id)),
+        };
+      }),
+    [submissions, statusOverrides, clearedRecusalIds]
   );
 
   const filteredSubmissions = useMemo(() => {
@@ -1051,7 +1170,11 @@ export default function CfpManagementClient({
                   {isExpanded && (
                     <tr className="bg-gray-900/60">
                       <td colSpan={7} className="px-6 py-4">
-                        <CfpSubmissionDetail submission={submission} />
+                        <CfpSubmissionDetail
+                          submission={submission}
+                          readOnly={readOnly}
+                          onRecusalCleared={handleRecusalCleared}
+                        />
                       </td>
                     </tr>
                   )}

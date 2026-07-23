@@ -29,6 +29,9 @@ export interface CfpSubmissionForReview {
   createdAt: string;
   /** Current reviewer's scores only (0 or 1 after page filter). */
   scores: CfpReviewScore[];
+  /** True when this reviewer has an active COI recusal on the submission. */
+  recused?: boolean;
+  recusalReason?: string | null;
 }
 
 interface ReviewContentProps {

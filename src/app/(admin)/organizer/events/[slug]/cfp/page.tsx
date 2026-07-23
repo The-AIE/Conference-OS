@@ -6,6 +6,7 @@
 import { prisma } from '@/lib/db';
 import { notFound } from 'next/navigation';
 import { requireAdminOrDemoEvent } from '@/lib/auth';
+import { scoresExcludingRecusedReviewers } from '@/lib/cfp-recusal';
 import CfpManagementClient from './cfp-management-client';
 
 interface CfpManagementPageProps {
@@ -87,6 +88,16 @@ export default async function CfpManagementPage({
           },
           orderBy: { createdAt: 'asc' },
         },
+        recusals: {
+          select: {
+            id: true,
+            reviewerClerkId: true,
+            reason: true,
+            recusedAt: true,
+            clearedAt: true,
+          },
+          orderBy: { recusedAt: 'desc' },
+        },
       },
       orderBy: { createdAt: 'desc' },
       take: CFP_PAGE_SIZE,
@@ -106,15 +117,51 @@ export default async function CfpManagementPage({
       take: 200,
     }),
   ]);
-  const serializedSubmissions = submissions.map((s) => ({
-    ...s,
-    createdAt: s.createdAt.toISOString(),
-    scores: s.scores.map((sc) => ({
-      ...sc,
-      createdAt: sc.createdAt.toISOString(),
-      notes: sc.notes ?? null,
-    })),
-  }));
+  const serializedSubmissions = submissions.map((s) => {
+    const active = s.recusals.filter((r) => r.clearedAt == null);
+    const aggregateScores = scoresExcludingRecusedReviewers(
+      s.scores,
+      s.recusals
+    );
+    return {
+      id: s.id,
+      firstName: s.firstName,
+      lastName: s.lastName,
+      email: s.email,
+      bio: s.bio,
+      organization: s.organization,
+      jobTitle: s.jobTitle,
+      linkedinUrl: s.linkedinUrl,
+      xHandle: s.xHandle,
+      websiteUrl: s.websiteUrl,
+      talkTitle: s.talkTitle,
+      talkAbstract: s.talkAbstract,
+      talkFormat: s.talkFormat,
+      talkLevel: s.talkLevel,
+      trackPreference: s.trackPreference,
+      slidesUrl: s.slidesUrl,
+      videoUrl: s.videoUrl,
+      speakerNotes: s.speakerNotes,
+      travelNeeds: s.travelNeeds,
+      travelDetails: s.travelDetails,
+      avNeeds: s.avNeeds,
+      shirtSize: s.shirtSize,
+      status: s.status,
+      createdAt: s.createdAt.toISOString(),
+      // Organizer aggregates exclude recused reviewers' scores.
+      scores: aggregateScores.map((sc) => ({
+        ...sc,
+        createdAt: sc.createdAt.toISOString(),
+        notes: sc.notes ?? null,
+      })),
+      recusals: active.map((r) => ({
+        id: r.id,
+        reviewerClerkId: r.reviewerClerkId,
+        reason: r.reason ?? null,
+        recusedAt: r.recusedAt.toISOString(),
+      })),
+    };
+  });
 
   const serializedReviewers = reviewers.map((r) => ({
     ...r,
