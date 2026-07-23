@@ -109,10 +109,10 @@ export default async function EventSpeakerProfilePage({ params }: Props) {
           </h2>
           <ul className="space-y-3">
             {profile.sessions.map((session) => (
-              <li key={session.id}>
+              <li key={session.id} className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm transition hover:border-nebula-300 hover:shadow-md">
                 <Link
                   href={`/events/${eventSlug}/schedule/${session.id}`}
-                  className="block rounded-xl border border-gray-200 bg-white p-5 shadow-sm transition hover:border-nebula-300 hover:shadow-md"
+                  className="block"
                 >
                   <p className="text-xs font-medium uppercase tracking-wide text-gray-500">
                     {session.sessionType.replaceAll('_', ' ')}
@@ -135,6 +135,14 @@ export default async function EventSpeakerProfilePage({ params }: Props) {
                     )}
                   </div>
                 </Link>
+                <div className="mt-3">
+                  <Link
+                    href={`/events/${eventSlug}/speakers/${session.id}/share`}
+                    className="inline-flex text-sm font-semibold text-nebula-700 hover:underline"
+                  >
+                    I&apos;m speaking kit →
+                  </Link>
+                </div>
               </li>
             ))}
           </ul>

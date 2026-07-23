@@ -1,0 +1,103 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+import { notFound } from 'next/navigation';
+import Link from 'next/link';
+import { format } from 'date-fns';
+import { prisma } from '@/lib/db';
+import { eventPageTitle } from '@/lib/page-title';
+import { SaveTheDateClient } from './save-the-date-client';
+
+interface Props {
+  params: Promise<{ eventSlug: string }>;
+}
+
+export async function generateMetadata({ params }: Props) {
+  const { eventSlug } = await params;
+  const event = await prisma.event.findUnique({
+    where: { slug: eventSlug },
+    select: { name: true },
+  });
+  return {
+    title: event ? eventPageTitle('Save the date', event.name) : 'Save the date',
+    description: event
+      ? `Get notified when ${event.name} tickets and updates go live.`
+      : 'Save the date for this event.',
+  };
+}
+
+export default async function SaveTheDatePage({ params }: Props) {
+  const { eventSlug } = await params;
+  const event = await prisma.event.findUnique({
+    where: { slug: eventSlug },
+    select: {
+      name: true,
+      slug: true,
+      status: true,
+      startDate: true,
+      endDate: true,
+      description: true,
+    },
+  });
+
+  if (!event) notFound();
+
+  if (event.status === 'CANCELLED' || event.status === 'COMPLETED') {
+    return (
+      <div className="mx-auto max-w-xl px-4 py-16 text-center">
+        <h1 className="text-3xl font-bold text-gray-900">Save the date</h1>
+        <p className="mt-4 text-gray-600">
+          {event.name} is no longer accepting interest signups.
+        </p>
+        <Link
+          href={`/events/${event.slug}`}
+          className="mt-8 inline-block font-medium text-nebula-600 hover:underline"
+        >
+          Back to event
+        </Link>
+      </div>
+    );
+  }
+
+  const dateLabel = event.startDate
+    ? format(event.startDate, event.endDate ? 'MMMM yyyy' : 'MMMM d, yyyy')
+    : null;
+
+  return (
+    <div className="min-h-screen bg-gradient-to-b from-nebula-50/80 via-white to-gray-50">
+      <div className="mx-auto max-w-lg px-4 py-12 sm:px-6 lg:py-16">
+        <nav className="mb-8 text-sm text-gray-500">
+          <Link href={`/events/${event.slug}`} className="hover:text-nebula-600 hover:underline">
+            ← {event.name}
+          </Link>
+        </nav>
+
+        <header className="mb-8 text-center sm:text-left">
+          <p className="font-mono text-xs uppercase tracking-wider text-nebula-600">
+            Coming soon
+          </p>
+          <h1 className="mt-2 text-3xl font-bold tracking-tight text-gray-900 sm:text-4xl">
+            Save the date for {event.name}
+          </h1>
+          {dateLabel && (
+            <p className="mt-2 text-lg text-gray-600">{dateLabel}</p>
+          )}
+          {event.description && (
+            <p className="mt-4 text-sm leading-relaxed text-gray-600 line-clamp-4">
+              {event.description}
+            </p>
+          )}
+        </header>
+
+        <SaveTheDateClient
+          eventSlug={event.slug}
+          eventName={event.name}
+          dateLabel={dateLabel}
+          speakHref={`/events/${event.slug}/speak`}
+        />
+      </div>
+    </div>
+  );
+}

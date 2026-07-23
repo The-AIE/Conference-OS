@@ -5,7 +5,49 @@
  */
 import { prisma } from "@/lib/db";
 import { checkDemoEventBySlug } from "@/lib/demo-mode-guard";
+import {
+  encodeInterestEntry,
+  hasInterestEntry,
+  isValidInterestEmail,
+  normalizeInterestEmail,
+  parseInterestKind,
+  type InterestKind,
+} from "@/lib/event-interest";
 import { NextRequest, NextResponse } from "next/server";
+
+function canAcceptInterest(
+  kind: InterestKind,
+  event: { status: string; cfpOpen: boolean }
+): { ok: true } | { ok: false; error: string; status: number } {
+  if (event.status === "CANCELLED" || event.status === "COMPLETED") {
+    return {
+      ok: false,
+      error: "This event is no longer accepting interest signups",
+      status: 400,
+    };
+  }
+
+  if (kind === "cfp_interest") {
+    if (event.cfpOpen) {
+      return {
+        ok: false,
+        error: "CFP is already open — submit a proposal instead",
+        status: 400,
+      };
+    }
+    return { ok: true };
+  }
+
+  // Save-the-date / early access: coming-soon or published future events.
+  if (event.status !== "COMING_SOON" && event.status !== "PUBLISHED") {
+    return {
+      ok: false,
+      error: "Event is not accepting save-the-date signups right now",
+      status: 400,
+    };
+  }
+  return { ok: true };
+}
 
 export async function POST(
   request: NextRequest,
@@ -15,6 +57,7 @@ export async function POST(
     const { eventSlug } = await params;
     const body = await request.json();
     const { email } = body;
+    const kind = parseInterestKind(body.kind);
 
     if (!email || typeof email !== "string") {
       return NextResponse.json(
@@ -23,20 +66,23 @@ export async function POST(
       );
     }
 
-    // Basic email validation
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!emailRegex.test(email)) {
+    if (!isValidInterestEmail(email)) {
       return NextResponse.json(
         { error: "Invalid email format" },
         { status: 400 }
       );
     }
 
-    const normalizedEmail = email.toLowerCase().trim();
+    const normalizedEmail = normalizeInterestEmail(email);
 
     const event = await prisma.event.findUnique({
       where: { slug: eventSlug },
-      select: { id: true, earlyAccessEmails: true, status: true },
+      select: {
+        id: true,
+        earlyAccessEmails: true,
+        status: true,
+        cfpOpen: true,
+      },
     });
 
     if (!event) {
@@ -52,36 +98,45 @@ export async function POST(
       );
     }
 
-    if (event.status !== "COMING_SOON") {
+    const eligibility = canAcceptInterest(kind, event);
+    if (!eligibility.ok) {
       return NextResponse.json(
-        { error: "Event is not in coming soon mode" },
-        { status: 400 }
+        { error: eligibility.error },
+        { status: eligibility.status }
       );
     }
 
-    // Check if already registered
-    if (event.earlyAccessEmails.includes(normalizedEmail)) {
+    if (hasInterestEntry(event.earlyAccessEmails, kind, normalizedEmail)) {
       return NextResponse.json({
         success: true,
-        message: "You're already on the list!",
+        message:
+          kind === "cfp_interest"
+            ? "You're already on the speaker interest list!"
+            : "You're already on the list!",
         alreadyRegistered: true,
+        kind,
       });
     }
 
-    // Append email to the array
+    const entry = encodeInterestEntry(kind, normalizedEmail);
+
     await prisma.event.update({
       where: { id: event.id },
       data: {
         earlyAccessEmails: {
-          push: normalizedEmail,
+          push: entry,
         },
       },
     });
 
     return NextResponse.json({
       success: true,
-      message: "You've been added to the notification list!",
+      message:
+        kind === "cfp_interest"
+          ? "We'll email you when the call for speakers opens."
+          : "You've been added to the notification list!",
       alreadyRegistered: false,
+      kind,
     });
   } catch {
     return NextResponse.json(

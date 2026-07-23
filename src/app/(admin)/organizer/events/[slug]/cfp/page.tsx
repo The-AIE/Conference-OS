@@ -52,6 +52,8 @@ export default async function CfpManagementPage({
         talkFormat: true,
         talkLevel: true,
         trackPreference: true,
+        slidesUrl: true,
+        videoUrl: true,
         speakerNotes: true,
         travelNeeds: true,
         travelDetails: true,

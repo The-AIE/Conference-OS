@@ -5,8 +5,10 @@
  */
 import { format } from 'date-fns';
 import { AlertCircle } from 'lucide-react';
+import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { prisma } from '@/lib/db';
+import { loadPastTalkExamples } from '@/lib/cfp-past-talks';
 import CfpForm from './cfp-form';
 
 interface CfpPageProps {
@@ -23,6 +25,7 @@ export default async function CfpPage({ params }: CfpPageProps) {
     select: {
       id: true,
       name: true,
+      slug: true,
       cfpOpen: true,
       cfpCloseDate: true,
       tracks: {
@@ -51,11 +54,26 @@ export default async function CfpPage({ params }: CfpPageProps) {
                 CFP closed on {format(event.cfpCloseDate, 'MMMM d, yyyy')}
               </p>
             )}
+            <p className="mt-4 text-sm text-yellow-800">
+              Want a heads-up when it opens?{' '}
+              <Link
+                href={`/events/${event.slug}/speak`}
+                className="font-semibold text-nebula-700 underline hover:text-nebula-800"
+              >
+                Join the speaker interest list
+              </Link>
+              .
+            </p>
           </div>
         </div>
       </div>
     );
   }
+
+  const pastTalkExamples = await loadPastTalkExamples({
+    eventId: event.id,
+    limit: 5,
+  });
 
   return (
     <CfpForm
@@ -63,6 +81,7 @@ export default async function CfpPage({ params }: CfpPageProps) {
         ...event,
         cfpCloseDate: event.cfpCloseDate?.toISOString() ?? null,
       }}
+      pastTalkExamples={pastTalkExamples}
     />
   );
 }

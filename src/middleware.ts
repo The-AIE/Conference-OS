@@ -133,6 +133,9 @@ export const PUBLIC_ROUTE_PATTERNS = [
   "/events/:eventSlug/speakers/directory",
   "/events/:eventSlug/speakers/:speakerId",
   "/events/:eventSlug/speakers/:speakerId/share",
+  // Pre-CFP marketing: save-the-date + call-for-speakers interest (#26)
+  "/events/:eventSlug/save-the-date",
+  "/events/:eventSlug/speak",
   "/events/:eventSlug/cfp",
   "/events/:eventSlug/scholarships(.*)",
   "/events/:eventSlug/volunteers(.*)",

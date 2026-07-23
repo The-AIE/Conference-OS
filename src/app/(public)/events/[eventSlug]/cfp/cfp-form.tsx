@@ -28,10 +28,27 @@ export interface CfpFormEvent {
   }>;
 }
 
-export default function CfpForm({ event }: { event: CfpFormEvent }) {
+export interface CfpPastTalkExample {
+  id: string;
+  title: string;
+  abstractSnippet: string;
+  format: string;
+  level: string;
+  eventName: string;
+  speakerName: string;
+}
+
+export default function CfpForm({
+  event,
+  pastTalkExamples = [],
+}: {
+  event: CfpFormEvent;
+  pastTalkExamples?: CfpPastTalkExample[];
+}) {
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [submitSuccess, setSubmitSuccess] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [firstTimeSpeaker, setFirstTimeSpeaker] = useState(false);
   const [requestNonce] = useState(() => crypto.randomUUID());
 
   const {
@@ -111,6 +128,44 @@ export default function CfpForm({ event }: { event: CfpFormEvent }) {
             </p>
           )}
         </div>
+
+        {pastTalkExamples.length > 0 && (
+          <section
+            aria-labelledby="cfp-past-talks-heading"
+            className="mb-10 rounded-xl border border-nebula-100 bg-nebula-50/50 p-6"
+            data-testid="cfp-past-talk-examples"
+          >
+            <h2
+              id="cfp-past-talks-heading"
+              className="text-lg font-semibold text-gray-900"
+            >
+              Past talks that landed well
+            </h2>
+            <p className="mt-1 text-sm text-gray-600">
+              Inspiration from accepted proposals — first-time speakers are
+              welcome; use these as a bar for clarity and concreteness, not as
+              copy-paste templates.
+            </p>
+            <ul className="mt-4 grid gap-3 sm:grid-cols-2">
+              {pastTalkExamples.map((ex) => (
+                <li
+                  key={ex.id}
+                  className="rounded-lg border border-white bg-white/90 p-4 shadow-sm"
+                >
+                  <p className="text-xs font-medium uppercase tracking-wide text-gray-500">
+                    {ex.format.replace(/_/g, ' ')} · {ex.level.replace(/_/g, ' ')}
+                  </p>
+                  <p className="mt-1 font-semibold text-gray-900">{ex.title}</p>
+                  <p className="mt-1 text-sm text-gray-600">{ex.abstractSnippet}</p>
+                  <p className="mt-2 text-xs text-gray-400">
+                    {ex.speakerName}
+                    {ex.eventName ? ` · ${ex.eventName}` : ''}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
 
         {/* Progress Indicator */}
         <div className="mb-8 flex items-center justify-center gap-4">
@@ -492,35 +547,67 @@ export default function CfpForm({ event }: { event: CfpFormEvent }) {
                 />
               </div>
 
-              <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
-                <div>
-                  <label htmlFor="cfp-slides" className="block text-sm font-medium text-gray-700 mb-1">
-                    Slides URL
-                  </label>
+              <fieldset className="rounded-lg border border-gray-200 bg-gray-50/80 p-4">
+                <legend className="px-1 text-sm font-semibold text-gray-900">
+                  Past talks (optional)
+                </legend>
+                <p className="mb-3 text-sm text-gray-600">
+                  Links to a prior recording or slides help reviewers. First-time
+                  speakers are welcome — check the box below if this is new ground.
+                </p>
+                <label className="mb-4 flex items-start gap-2 text-sm text-gray-700">
                   <input
-                    {...register('slidesUrl')}
-                    id="cfp-slides"
-                    name="slidesUrl"
-                    type="url"
-                    className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-nebula-500 focus:ring-nebula-500"
-                    placeholder="https://..."
+                    type="checkbox"
+                    checked={firstTimeSpeaker}
+                    onChange={(e) => setFirstTimeSpeaker(e.target.checked)}
+                    className="mt-0.5 rounded border-gray-300"
                   />
-                </div>
-
-                <div>
-                  <label htmlFor="cfp-video" className="block text-sm font-medium text-gray-700 mb-1">
-                    Video URL
-                  </label>
-                  <input
-                    {...register('videoUrl')}
-                    id="cfp-video"
-                    name="videoUrl"
-                    type="url"
-                    className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-nebula-500 focus:ring-nebula-500"
-                    placeholder="https://..."
-                  />
-                </div>
-              </div>
+                  <span>
+                    I haven&apos;t spoken before — please treat me as a new speaker
+                    (not a gap in experience).
+                  </span>
+                </label>
+                {!firstTimeSpeaker && (
+                  <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
+                    <div>
+                      <label htmlFor="cfp-video" className="block text-sm font-medium text-gray-700 mb-1">
+                        Past talk recording URL
+                      </label>
+                      <input
+                        {...register('videoUrl')}
+                        id="cfp-video"
+                        name="videoUrl"
+                        type="url"
+                        className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-nebula-500 focus:ring-nebula-500"
+                        placeholder="https://youtube.com/..."
+                      />
+                      {errors.videoUrl && (
+                        <p className="text-sm text-red-600 mt-1">
+                          {errors.videoUrl.message}
+                        </p>
+                      )}
+                    </div>
+                    <div>
+                      <label htmlFor="cfp-slides" className="block text-sm font-medium text-gray-700 mb-1">
+                        Past slides URL
+                      </label>
+                      <input
+                        {...register('slidesUrl')}
+                        id="cfp-slides"
+                        name="slidesUrl"
+                        type="url"
+                        className="w-full rounded-lg border border-gray-300 px-4 py-2 text-gray-900 placeholder-gray-400 focus:border-nebula-500 focus:ring-nebula-500"
+                        placeholder="https://..."
+                      />
+                      {errors.slidesUrl && (
+                        <p className="text-sm text-red-600 mt-1">
+                          {errors.slidesUrl.message}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </fieldset>
 
               <div className="flex justify-between">
                 <button

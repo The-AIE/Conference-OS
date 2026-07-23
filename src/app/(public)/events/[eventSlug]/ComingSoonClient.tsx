@@ -31,7 +31,7 @@ export function ComingSoonEmailCapture({
       const res = await fetch(`/api/events/${eventSlug}/notify`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email }),
+        body: JSON.stringify({ email, kind: "save_the_date" }),
       });
       const data = await res.json();
 

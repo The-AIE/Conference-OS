@@ -20,12 +20,13 @@ export default async function SpeakerPage() {
     <RoleStub
       role="Speaker"
       title="Welcome, speaker"
-      description="Your speaker dashboard is under construction. Soon you'll manage your talks, travel, and session logistics here."
+      description="Your speaker dashboard is under construction. Soon you'll manage your talks, travel, and session logistics here. When your session is published, open your public profile and use the I'm speaking kit for social cards and copy."
       comingSoon={[
         "Your accepted sessions and schedule slots",
         "Slide and recording uploads",
         "Speaker communications and reminders",
         "Bio and headshot management",
+        "Direct link to your I'm speaking share kit",
       ]}
     />
   );

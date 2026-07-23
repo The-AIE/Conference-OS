@@ -55,6 +55,8 @@ export interface CfpSubmissionWithScores {
   talkFormat: string;
   talkLevel: string;
   trackPreference: string | null;
+  slidesUrl?: string | null;
+  videoUrl?: string | null;
   speakerNotes: string | null;
   travelNeeds: boolean;
   travelDetails: string | null;
@@ -242,6 +244,41 @@ export function CfpSubmissionDetail({
       <DetailEssay label="Bio" value={submission.bio} />
       <DetailEssay label="Speaker notes" value={submission.speakerNotes} />
 
+      <div className="grid gap-4 sm:grid-cols-2">
+        <DetailField
+          label="Past talk recording"
+          value={
+            submission.videoUrl ? (
+              <a
+                href={submission.videoUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-blue-400 underline break-all"
+              >
+                {submission.videoUrl}
+              </a>
+            ) : (
+              <span className="text-gray-500">New speaker / not provided</span>
+            )
+          }
+        />
+        <DetailField
+          label="Past slides"
+          value={
+            submission.slidesUrl ? (
+              <a
+                href={submission.slidesUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-blue-400 underline break-all"
+              >
+                {submission.slidesUrl}
+              </a>
+            ) : null
+          }
+        />
+      </div>
+
       {/* Organizer-only aggregate: avg overall, count, and individual reviews */}
       <div
         className="rounded-md border border-gray-600 bg-gray-900/50 p-4 space-y-3"
@@ -371,6 +408,7 @@ export default function CfpManagementClient({
     type: 'success' | 'error';
     message: string;
   } | null>(null);
+  const [compareMode, setCompareMode] = useState(false);
   const statusMenuRef = useRef<HTMLDivElement | null>(null);
 
   const effectiveSubmissions = useMemo(
@@ -576,6 +614,11 @@ export default function CfpManagementClient({
     filteredSubmissions.length > 0 &&
     filteredSubmissions.every((s) => selectedSubmissions.has(s.id));
 
+  const compareCandidates = useMemo(() => {
+    if (selectedSubmissions.size < 2) return [];
+    return filteredSubmissions.filter((s) => selectedSubmissions.has(s.id)).slice(0, 3);
+  }, [filteredSubmissions, selectedSubmissions]);
+
   const focusRing =
     'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 focus-visible:ring-offset-2 focus-visible:ring-offset-gray-900';
 
@@ -708,6 +751,130 @@ export default function CfpManagementClient({
           >
             Clear selection
           </button>
+          <button
+            type="button"
+            onClick={() => setCompareMode(true)}
+            disabled={selectedSubmissions.size < 2}
+            title={
+              selectedSubmissions.size < 2
+                ? 'Select 2–3 submissions to compare'
+                : 'Compare selected side-by-side'
+            }
+            className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 disabled:bg-indigo-950 disabled:cursor-not-allowed text-white rounded-lg text-sm transition-colors"
+            data-testid="cfp-compare-open"
+          >
+            Compare
+            {selectedSubmissions.size >= 2
+              ? ` (${Math.min(selectedSubmissions.size, 3)})`
+              : ''}
+          </button>
+        </div>
+      )}
+
+      {compareMode && compareCandidates.length >= 2 && (
+        <div
+          className="rounded-lg border border-indigo-500/40 bg-gray-900 p-4 space-y-4"
+          data-testid="cfp-compare-panel"
+          role="region"
+          aria-label="Side-by-side submission comparison"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-semibold text-white">Compare submissions</h2>
+              <p className="text-xs text-gray-400">
+                Showing up to 3 selected proposals side-by-side. Select fewer rows
+                to narrow the set.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setCompareMode(false)}
+              className="rounded-lg bg-gray-700 px-3 py-1.5 text-sm text-white hover:bg-gray-600"
+            >
+              Close compare
+            </button>
+          </div>
+          <div
+            className={`grid gap-4 ${
+              compareCandidates.length === 2
+                ? 'md:grid-cols-2'
+                : 'md:grid-cols-2 xl:grid-cols-3'
+            }`}
+          >
+            {compareCandidates.map((sub) => {
+              const avg = averageOverallScore(sub.scores);
+              return (
+                <article
+                  key={sub.id}
+                  className="rounded-lg border border-gray-700 bg-gray-800/80 p-4 space-y-3"
+                  data-testid={`cfp-compare-card-${sub.id}`}
+                >
+                  <header>
+                    <p className="text-xs uppercase tracking-wide text-gray-500">
+                      {sub.talkFormat} · {sub.talkLevel.replace(/_/g, ' ')} ·{' '}
+                      {sub.status.replace(/_/g, ' ')}
+                    </p>
+                    <h3 className="mt-1 font-semibold text-white leading-snug">
+                      {sub.talkTitle}
+                    </h3>
+                    <p className="mt-1 text-sm text-gray-300">
+                      {sub.firstName} {sub.lastName}
+                      {sub.organization ? ` · ${sub.organization}` : ''}
+                    </p>
+                  </header>
+                  <p className="text-sm text-gray-300 line-clamp-6 whitespace-pre-wrap">
+                    {sub.talkAbstract}
+                  </p>
+                  <dl className="grid grid-cols-2 gap-2 text-xs text-gray-400">
+                    <div>
+                      <dt className="text-gray-500">Avg score</dt>
+                      <dd className="text-white font-medium">
+                        {avg !== null ? avg.toFixed(1) : '—'}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-gray-500">Reviewers</dt>
+                      <dd className="text-white font-medium">{sub.scores.length}</dd>
+                    </div>
+                    <div className="col-span-2">
+                      <dt className="text-gray-500">Track</dt>
+                      <dd className="text-white">{sub.trackPreference || '—'}</dd>
+                    </div>
+                  </dl>
+                  {(sub.videoUrl || sub.slidesUrl) && (
+                    <div className="flex flex-wrap gap-2 text-xs">
+                      {sub.videoUrl && (
+                        <a
+                          href={sub.videoUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-blue-400 underline"
+                        >
+                          Past recording
+                        </a>
+                      )}
+                      {sub.slidesUrl && (
+                        <a
+                          href={sub.slidesUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-blue-400 underline"
+                        >
+                          Past slides
+                        </a>
+                      )}
+                    </div>
+                  )}
+                  {!sub.videoUrl && !sub.slidesUrl && (
+                    <p className="text-xs text-gray-500">No past-talk links provided</p>
+                  )}
+                  <p className="text-xs text-gray-500 line-clamp-3">
+                    Bio: {sub.bio}
+                  </p>
+                </article>
+              );
+            })}
+          </div>
         </div>
       )}
 

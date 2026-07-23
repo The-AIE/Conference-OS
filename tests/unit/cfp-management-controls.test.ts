@@ -127,7 +127,10 @@ describe('CfpSubmissionDetail', () => {
   });
 
   it('renders abstract, bio, and key proposal fields', async () => {
-    const submission = sampleSubmission();
+    const submission = sampleSubmission({
+      videoUrl: 'https://youtube.com/watch?v=demo',
+      slidesUrl: 'https://slides.example/talk',
+    });
 
     await act(async () => {
       root.render(createElement(CfpSubmissionDetail, { submission }));
@@ -143,6 +146,9 @@ describe('CfpSubmissionDetail', () => {
     expect(text).toContain(submission.bio);
     expect(text).toContain(submission.talkTitle);
     expect(text).toContain('From DC');
+    expect(text).toContain('Past talk recording');
+    expect(text).toContain('https://youtube.com/watch?v=demo');
+    expect(text).toContain('Past slides');
   });
 
   it('shows aggregate avg overall, reviewer count, and individual review notes', async () => {
@@ -250,6 +256,11 @@ describe('CFP control wiring (source contracts)', () => {
     expect(source).toContain('CfpSubmissionDetail');
     expect(source).toContain('toast.error');
     expect(source).toContain('savingIds');
+    // #24 side-by-side compare
+    expect(source).toContain('cfp-compare-open');
+    expect(source).toContain('cfp-compare-panel');
+    expect(source).toContain('compareMode');
+    expect(source).toContain('Past talk recording');
   });
 
   it('CFP page loads abstract, detail fields, scores with notes, and reviewers', () => {
@@ -260,6 +271,8 @@ describe('CFP control wiring (source contracts)', () => {
     expect(source).toContain('reviewerClerkId: true');
     expect(source).toContain('notes: true');
     expect(source).toContain('cfpReviewer.findMany');
+    expect(source).toContain('videoUrl: true');
+    expect(source).toContain('slidesUrl: true');
   });
 
   it('management client mounts Reviewers section', () => {
