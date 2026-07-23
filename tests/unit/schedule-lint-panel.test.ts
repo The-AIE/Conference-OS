@@ -10,6 +10,12 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ScheduleLintPanel } from '../../src/app/(admin)/organizer/events/[slug]/schedule/components/schedule-lint-panel';
 import type { ScheduleLintFinding } from '@/lib/schedule-lint';
 
+const trackPopularity = {
+  available: true,
+  lookbackDays: 90,
+  uniqueVisitorsByTrackId: {},
+};
+
 const findings: ScheduleLintFinding[] = [
   {
     id: 'room-overlap:alpha:beta',
@@ -44,6 +50,7 @@ describe('schedule lint panel', () => {
         createElement(ScheduleLintPanel, {
           key: revision,
           findings: panelFindings,
+          trackPopularity,
         })
       );
     });
@@ -83,6 +90,8 @@ describe('schedule lint panel', () => {
     const panel = container.querySelector('section[aria-labelledby="schedule-lint-heading"]');
     const dismiss = dismissButton(findings[0]);
     expect(panel).not.toBeNull();
+    expect(container.textContent).toContain('top two scheduled tracks or top quarter');
+    expect(container.textContent).toContain('cutoff ties are included');
     expect(container.querySelectorAll('[data-finding-id]')).toHaveLength(2);
     expect(dismiss?.className).toContain('min-h-11');
     expect(dismiss?.className).toContain('min-w-11');
@@ -138,5 +147,19 @@ describe('schedule lint panel', () => {
     activate(dismissButton(findings[0]));
 
     expect(document.activeElement).toBe(container.querySelector('[role="status"]'));
+  });
+
+  it('discloses analytics degradation without claiming every check passed', async () => {
+    await act(async () => {
+      root.render(
+        createElement(ScheduleLintPanel, {
+          findings: [],
+          trackPopularity: { ...trackPopularity, available: false },
+        })
+      );
+    });
+
+    expect(container.textContent).toContain('Track popularity could not be loaded');
+    expect(container.textContent).toContain('No issues found in the checks that ran');
   });
 });

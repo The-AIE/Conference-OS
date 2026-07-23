@@ -37,7 +37,11 @@ import {
   type SchedulePlacement,
   type ScheduledRoomPlacement,
 } from '@/lib/schedule-editor';
-import { lintSchedule, scheduleLintRevision } from '@/lib/schedule-lint';
+import {
+  lintSchedule,
+  scheduleLintRevision,
+  type ScheduleTrackPopularity,
+} from '@/lib/schedule-lint';
 import {
   formatSignupSummary,
   resolveSignupCapacity,
@@ -71,6 +75,7 @@ interface ScheduleBuilderProps {
     sessions: SessionWithRelations[];
     venue: { rooms: Room[] } | null;
   };
+  trackPopularity: ScheduleTrackPopularity;
   allSessions: SessionWithRelations[];
   acceptedTalks: AcceptedTalk[];
   /** #138 session sign-up rosters (loaded server-side). */
@@ -81,6 +86,7 @@ type ModalMode = 'create' | 'edit';
 
 export default function ScheduleBuilder({
   event,
+  trackPopularity,
   allSessions,
   acceptedTalks: initialAcceptedTalks,
   signupSummaries = [],
@@ -152,8 +158,9 @@ export default function ScheduleBuilder({
         tracks,
         eventStartDate: event.startDate,
         eventEndDate: event.endDate,
+        trackPopularity,
       }),
-    [event.endDate, event.id, event.startDate, rooms, sessions, tracks]
+    [event.endDate, event.id, event.startDate, rooms, sessions, trackPopularity, tracks]
   );
   const lintRevision = useMemo(
     () =>
@@ -164,8 +171,9 @@ export default function ScheduleBuilder({
         tracks,
         eventStartDate: event.startDate,
         eventEndDate: event.endDate,
+        trackPopularity,
       }),
-    [event.endDate, event.id, event.startDate, rooms, sessions, tracks]
+    [event.endDate, event.id, event.startDate, rooms, sessions, trackPopularity, tracks]
   );
 
   // Handle session operations
@@ -506,7 +514,11 @@ export default function ScheduleBuilder({
         initialPublishedAt={event.schedulePublishedAt}
         publishedSessionCount={sessions.filter((session) => session.isPublished).length}
       />
-      <ScheduleLintPanel key={lintRevision} findings={lintFindings} />
+      <ScheduleLintPanel
+        key={lintRevision}
+        findings={lintFindings}
+        trackPopularity={trackPopularity}
+      />
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-gray-700">
         <div className="flex gap-6" role="group" aria-label="Schedule editor view">
           {(

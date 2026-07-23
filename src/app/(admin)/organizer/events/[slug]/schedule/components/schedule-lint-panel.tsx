@@ -7,13 +7,14 @@
 
 import { useLayoutEffect, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, RotateCcw, X } from 'lucide-react';
-import type { ScheduleLintFinding } from '@/lib/schedule-lint';
+import type { ScheduleLintFinding, ScheduleTrackPopularity } from '@/lib/schedule-lint';
 
 interface ScheduleLintPanelProps {
   findings: readonly ScheduleLintFinding[];
+  trackPopularity: ScheduleTrackPopularity;
 }
 
-export function ScheduleLintPanel({ findings }: ScheduleLintPanelProps) {
+export function ScheduleLintPanel({ findings, trackPopularity }: ScheduleLintPanelProps) {
   const [dismissedIds, setDismissedIds] = useState<Set<string>>(() => new Set());
   const dismissButtonRefs = useRef(new Map<string, HTMLButtonElement>());
   const statusRef = useRef<HTMLParagraphElement>(null);
@@ -71,8 +72,9 @@ export function ScheduleLintPanel({ findings }: ScheduleLintPanelProps) {
             </h2>
           </div>
           <p className="mt-1 max-w-3xl text-sm text-gray-300">
-            Checks update automatically and never block edits. Same-track overlaps are an
-            audience-collision proxy; ConferenceOS does not yet measure track popularity.
+            {trackPopularity.available
+              ? `Checks update automatically and never block edits. Popular-track warnings compare the top two scheduled tracks or top quarter, whichever is larger; cutoff ties are included once at least two track pages reach five unique visitors in the last ${trackPopularity.lookbackDays} days.`
+              : `Checks update automatically and never block edits. Track popularity could not be loaded; all other checks still ran. Refresh to retry.`}
           </p>
         </div>
 
@@ -100,7 +102,7 @@ export function ScheduleLintPanel({ findings }: ScheduleLintPanelProps) {
 
       {findings.length === 0 ? (
         <p className="mt-4 rounded-lg border border-green-800 bg-green-950/40 p-4 text-sm text-green-200">
-          No schedule issues found.
+          No issues found in the checks that ran.
         </p>
       ) : visibleFindings.length === 0 ? (
         <p className="mt-4 rounded-lg border border-gray-700 bg-gray-800 p-4 text-sm text-gray-300">

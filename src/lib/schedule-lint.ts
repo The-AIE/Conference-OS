@@ -35,6 +35,12 @@ export interface ScheduleLintTrack {
   name: string;
 }
 
+export interface ScheduleTrackPopularity {
+  available: boolean;
+  lookbackDays: number;
+  uniqueVisitorsByTrackId: Readonly<Record<string, number>>;
+}
+
 export interface ScheduleLintInput {
   eventId: string;
   sessions: readonly ScheduleLintSession[];
@@ -43,6 +49,7 @@ export interface ScheduleLintInput {
   /** ISO or Date — when set, sessions outside this window are warned. */
   eventStartDate?: string | Date | null;
   eventEndDate?: string | Date | null;
+  trackPopularity?: ScheduleTrackPopularity;
 }
 
 export type ScheduleLintSeverity = 'error' | 'warning';
@@ -56,7 +63,8 @@ export type ScheduleLintCode =
   | 'missing-speaker'
   | 'missing-title'
   | 'room-capacity'
-  | 'track-audience-overlap';
+  | 'track-audience-overlap'
+  | 'popular-track-overlap';
 
 export interface ScheduleLintFinding {
   id: string;
@@ -80,6 +88,8 @@ const SEVERITY_ORDER: Record<ScheduleLintSeverity, number> = {
   error: 0,
   warning: 1,
 };
+
+const MIN_POPULAR_TRACK_VISITORS = 5;
 
 function asTime(value: ScheduleTime): number | null {
   if (value === null || value === undefined || value === '') return null;
@@ -158,6 +168,54 @@ function relevantSessions(input: ScheduleLintInput): ScheduleLintSession[] {
     .sort((left, right) => left.id.localeCompare(right.id));
 }
 
+function popularTrackIds(
+  tracks: ReadonlyMap<string, ScheduleLintTrack>,
+  sessions: readonly ScheduleLintSession[],
+  popularity: ScheduleTrackPopularity | undefined
+): Set<string> {
+  if (!popularity?.available) return new Set();
+
+  // Audience-bearing sessions only (same set as speaker-required types).
+  const scheduledTrackIds = new Set(
+    sessions
+      .filter((session) => SPEAKER_REQUIRED_TYPES.has(session.sessionType))
+      .map((session) => session.trackId)
+      .filter((trackId): trackId is string => trackId !== null && tracks.has(trackId))
+  );
+  const eligibleTracks = [...scheduledTrackIds]
+    .map((trackId) => ({
+      id: trackId,
+      visitors: Math.max(
+        0,
+        Number.isFinite(popularity.uniqueVisitorsByTrackId[trackId])
+          ? popularity.uniqueVisitorsByTrackId[trackId]
+          : 0
+      ),
+    }))
+    .filter((track) => track.visitors >= MIN_POPULAR_TRACK_VISITORS)
+    .sort(
+      (left, right) =>
+        right.visitors - left.visitors || left.id.localeCompare(right.id)
+    );
+
+  if (eligibleTracks.length < 2) return new Set();
+
+  const cohortSize = Math.min(
+    eligibleTracks.length,
+    Math.max(2, Math.ceil(scheduledTrackIds.size * 0.25))
+  );
+  const cutoff = eligibleTracks[cohortSize - 1].visitors;
+  return new Set(
+    eligibleTracks
+      .filter((track) => track.visitors >= cutoff)
+      .map((track) => track.id)
+  );
+}
+
+function trackVisitorLabel(count: number): string {
+  return `${count} ${count === 1 ? 'visitor' : 'visitors'}`;
+}
+
 export function lintSchedule(input: ScheduleLintInput): ScheduleLintFinding[] {
   const sessions = relevantSessions(input);
   const rooms = new Map(input.rooms.map((room) => [room.id, room]));
@@ -166,6 +224,7 @@ export function lintSchedule(input: ScheduleLintInput): ScheduleLintFinding[] {
       .filter((track) => track.eventId === input.eventId)
       .map((track) => [track.id, track])
   );
+  const popularTracks = popularTrackIds(tracks, sessions, input.trackPopularity);
   const findings: ScheduleLintFinding[] = [];
 
   for (const session of sessions) {
@@ -295,6 +354,7 @@ export function lintSchedule(input: ScheduleLintInput): ScheduleLintFinding[] {
         });
       }
 
+      // Same-track audience proxy (main behavior).
       if (left.trackId && left.trackId === right.trackId && tracks.has(left.trackId)) {
         const track = tracks.get(left.trackId);
         findings.push({
@@ -302,6 +362,29 @@ export function lintSchedule(input: ScheduleLintInput): ScheduleLintFinding[] {
           code: 'track-audience-overlap',
           severity: 'warning',
           message: `${titles} overlap in ${track?.name ?? 'the same'} track. This is an audience-collision proxy, not measured popularity.`,
+          ...details,
+        });
+      }
+
+      // Measured popular-track collision across different tracks (grafted from #168).
+      const leftTrack = left.trackId ? tracks.get(left.trackId) : undefined;
+      const rightTrack = right.trackId ? tracks.get(right.trackId) : undefined;
+      const measuredPopularCollision =
+        SPEAKER_REQUIRED_TYPES.has(left.sessionType) &&
+        SPEAKER_REQUIRED_TYPES.has(right.sessionType) &&
+        leftTrack !== undefined &&
+        rightTrack !== undefined &&
+        leftTrack.id !== rightTrack.id &&
+        popularTracks.has(leftTrack.id) &&
+        popularTracks.has(rightTrack.id);
+
+      if (measuredPopularCollision) {
+        const popularity = input.trackPopularity;
+        findings.push({
+          id: `popular-track-overlap:${key}`,
+          code: 'popular-track-overlap',
+          severity: 'warning',
+          message: `${titles} overlap across popular tracks ${leftTrack.name} (${trackVisitorLabel(popularity?.uniqueVisitorsByTrackId[leftTrack.id] ?? 0)}) and ${rightTrack.name} (${trackVisitorLabel(popularity?.uniqueVisitorsByTrackId[rightTrack.id] ?? 0)}) in the last ${popularity?.lookbackDays ?? 0} days.`,
           ...details,
         });
       }
@@ -338,6 +421,17 @@ export function scheduleLintRevision(input: ScheduleLintInput): string {
     .filter((track) => track.eventId === input.eventId)
     .map((track) => ({ id: track.id, name: track.name }))
     .sort((left, right) => left.id.localeCompare(right.id));
+  const trackPopularity = input.trackPopularity
+    ? {
+        available: input.trackPopularity.available,
+        lookbackDays: input.trackPopularity.lookbackDays,
+        uniqueVisitorsByTrackId: Object.fromEntries(
+          Object.entries(input.trackPopularity.uniqueVisitorsByTrackId)
+            .filter(([trackId]) => tracks.some((track) => track.id === trackId))
+            .sort(([left], [right]) => left.localeCompare(right))
+        ),
+      }
+    : null;
 
   return JSON.stringify({
     eventId: input.eventId,
@@ -348,5 +442,6 @@ export function scheduleLintRevision(input: ScheduleLintInput): string {
     sessions,
     rooms,
     tracks,
+    trackPopularity,
   });
 }

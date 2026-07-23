@@ -214,6 +214,177 @@ describe('full-schedule lint', () => {
     expect(findings.some((finding) => finding.code === 'track-audience-overlap')).toBe(false);
   });
 
+  it('flags overlaps across the measured popular-track cohort without flagging lower-ranked tracks', () => {
+    const tracks = [
+      track,
+      { id: 'track-platform', eventId: 'event-one', name: 'Platform Engineering' },
+      { id: 'track-security', eventId: 'event-one', name: 'Security' },
+    ];
+    const rooms = [
+      room,
+      { id: 'room-two', name: 'Room Two', capacity: 100 },
+      { id: 'room-three', name: 'Room Three', capacity: 100 },
+    ];
+    const alpha = session({ id: 'alpha', title: 'Alpha' });
+    const beta = session({
+      id: 'beta',
+      title: 'Beta',
+      roomId: 'room-two',
+      trackId: 'track-platform',
+      speakerName: 'Grace Hopper',
+    });
+    const gamma = session({
+      id: 'gamma',
+      title: 'Gamma',
+      roomId: 'room-three',
+      trackId: 'track-security',
+      speakerName: 'Lin Chen',
+    });
+
+    const findings = lintSchedule({
+      eventId: 'event-one',
+      sessions: [gamma, beta, alpha],
+      rooms,
+      tracks,
+      trackPopularity: {
+        available: true,
+        lookbackDays: 90,
+        uniqueVisitorsByTrackId: {
+          'track-ai': 42,
+          'track-platform': 31,
+          'track-security': 12,
+        },
+      },
+    });
+
+    expect(findings.filter((finding) => finding.code === 'popular-track-overlap')).toEqual([
+      expect.objectContaining({
+        id: 'popular-track-overlap:alpha:beta',
+        message: expect.stringContaining('Applied AI (42 visitors)'),
+      }),
+    ]);
+  });
+
+  it('requires at least two tracks with five visitors for popular-track warnings', () => {
+    const platform = {
+      id: 'track-platform',
+      eventId: 'event-one',
+      name: 'Platform Engineering',
+    };
+    const talkOne = session({ id: 'talk-one', title: 'Talk one' });
+    const talkTwo = session({
+      id: 'talk-two',
+      title: 'Talk two',
+      trackId: platform.id,
+      roomId: 'room-two',
+      speakerName: 'Grace Hopper',
+    });
+
+    const findings = lintSchedule({
+      eventId: 'event-one',
+      sessions: [talkOne, talkTwo],
+      rooms: [room, { id: 'room-two', name: 'Room Two', capacity: 100 }],
+      tracks: [track, platform],
+      trackPopularity: {
+        available: true,
+        lookbackDays: 90,
+        uniqueVisitorsByTrackId: { 'track-ai': 100, 'track-platform': 4 },
+      },
+    });
+
+    expect(findings.some((finding) => finding.code === 'popular-track-overlap')).toBe(false);
+  });
+
+  it('does not classify break blocks as popular-track audience collisions', () => {
+    const platform = {
+      id: 'track-platform',
+      eventId: 'event-one',
+      name: 'Platform Engineering',
+    };
+    const findings = lintSchedule({
+      eventId: 'event-one',
+      sessions: [
+        session({
+          id: 'break-one',
+          title: 'Break one',
+          sessionType: 'BREAK',
+          speakerName: null,
+        }),
+        session({
+          id: 'break-two',
+          title: 'Break two',
+          sessionType: 'BREAK',
+          trackId: platform.id,
+          roomId: 'room-two',
+          speakerName: null,
+        }),
+      ],
+      rooms: [room, { id: 'room-two', name: 'Room Two', capacity: 100 }],
+      tracks: [track, platform],
+      trackPopularity: {
+        available: true,
+        lookbackDays: 90,
+        uniqueVisitorsByTrackId: { 'track-ai': 100, 'track-platform': 90 },
+      },
+    });
+
+    expect(findings.some((finding) => finding.code === 'popular-track-overlap')).toBe(false);
+  });
+
+  it('includes ties at the measured popularity cohort cutoff', () => {
+    const tracks = Array.from({ length: 8 }, (_, index) => ({
+      id: `track-${index + 1}`,
+      eventId: 'event-one',
+      name: `Track ${index + 1}`,
+    }));
+    const sessions = tracks.map((item, index) =>
+      session({
+        id: `session-${index + 1}`,
+        title: `Session ${index + 1}`,
+        trackId: item.id,
+        roomId: null,
+        speakerName: `Speaker ${index + 1}`,
+        startTime:
+          index === 1
+            ? '2027-04-08T12:00:00.000Z'
+            : index === 2
+              ? '2027-04-08T12:30:00.000Z'
+              : `2027-04-08T${String(index + 14).padStart(2, '0')}:00:00.000Z`,
+        endTime:
+          index === 1
+            ? '2027-04-08T13:00:00.000Z'
+            : index === 2
+              ? '2027-04-08T13:30:00.000Z'
+              : `2027-04-08T${String(index + 14).padStart(2, '0')}:30:00.000Z`,
+      })
+    );
+
+    const findings = lintSchedule({
+      eventId: 'event-one',
+      sessions,
+      rooms: [],
+      tracks,
+      trackPopularity: {
+        available: true,
+        lookbackDays: 90,
+        uniqueVisitorsByTrackId: {
+          'track-1': 100,
+          'track-2': 50,
+          'track-3': 50,
+          'track-4': 10,
+          'track-5': 9,
+          'track-6': 8,
+          'track-7': 7,
+          'track-8': 6,
+        },
+      },
+    });
+
+    expect(findings).toContainEqual(
+      expect.objectContaining({ id: 'popular-track-overlap:session-2:session-3' })
+    );
+  });
+
   it('changes the dismissal revision only when relevant event-local schedule data changes', () => {
     const alpha = session({ id: 'session-alpha', title: 'Alpha' });
     const beta = session({
@@ -238,5 +409,32 @@ describe('full-schedule lint', () => {
     expect(
       scheduleLintRevision(input([alpha, { ...beta, startTime: '2027-04-08T15:15:00.000Z' }]))
     ).not.toBe(scheduleLintRevision(base));
+    expect(
+      scheduleLintRevision({
+        ...base,
+        trackPopularity: {
+          available: true,
+          lookbackDays: 90,
+          uniqueVisitorsByTrackId: { 'track-ai': 8 },
+        },
+      })
+    ).not.toBe(scheduleLintRevision(base));
+    const popularityInput = {
+      ...base,
+      trackPopularity: {
+        available: true,
+        lookbackDays: 90,
+        uniqueVisitorsByTrackId: { 'track-ai': 8 },
+      },
+    };
+    expect(
+      scheduleLintRevision({
+        ...popularityInput,
+        trackPopularity: {
+          ...popularityInput.trackPopularity,
+          uniqueVisitorsByTrackId: { 'track-ai': 8, 'track-foreign': 999 },
+        },
+      })
+    ).toBe(scheduleLintRevision(popularityInput));
   });
 });

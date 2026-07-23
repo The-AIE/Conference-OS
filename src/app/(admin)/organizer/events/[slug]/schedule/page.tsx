@@ -7,6 +7,7 @@ export const dynamic = 'force-dynamic';
 
 import { requireAdminOrDemoEvent } from '@/lib/auth';
 import { prisma } from '@/lib/db';
+import { loadScheduleTrackPopularity } from '@/lib/schedule-track-popularity';
 import { notFound } from 'next/navigation';
 import {
   countSignupStatuses,
@@ -117,6 +118,11 @@ export default async function SchedulePage({ params }: SchedulePageProps) {
     notFound();
   }
 
+  const trackPopularity = await loadScheduleTrackPopularity({
+    eventId: event.id,
+    trackIds: event.tracks.map((track) => track.id),
+  });
+
   // Combine all sessions
   const allSessions = [
     ...event.sessions,
@@ -175,6 +181,7 @@ export default async function SchedulePage({ params }: SchedulePageProps) {
 
       <ScheduleBuilder
         event={serializedEvent}
+        trackPopularity={trackPopularity}
         acceptedTalks={event.cfpSubmissions}
         allSessions={allSessions.map(serializeSession)}
         signupSummaries={signupSummaries}

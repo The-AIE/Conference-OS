@@ -142,6 +142,11 @@ function builderProps(sessions = [assignedSession, secondAssignedSession, unassi
       sessions,
       venue: { rooms: [room] },
     },
+    trackPopularity: {
+      available: true,
+      lookbackDays: 90,
+      uniqueVisitorsByTrackId: {},
+    },
     allSessions: sessions,
     acceptedTalks: [],
   };
