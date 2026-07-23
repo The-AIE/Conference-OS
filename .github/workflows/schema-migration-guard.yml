@@ -5,6 +5,22 @@ name: schema-migration-guard
 # Vercel, so schema edits with no migration file pass local tsc/build and CI,
 # then block every production deploy once merged (this happened for ~20
 # consecutive merges after #442 in July 2026). This closes that gap pre-merge.
+#
+# Neon schema rehearsal (#585):
+# When a PR touches prisma/**, a second job creates an instant Neon
+# copy-on-write branch off the production project's default branch, applies
+# migrations with `prisma migrate deploy` (same path as scripts/build.mjs),
+# runs `npx vitest run` with DATABASE_URL pointed at that branch, then ALWAYS
+# deletes the branch. This is the pre-merge safety net designed in
+# docs/release-architecture/staged-promotion-pipeline.md (rehearsal stage).
+# Merge to main still applies schema on Production via the guarded Vercel build;
+# this job only proves the migration against a throwaway prod-shaped clone.
+#
+# REQUIRED SECRETS (Mark must provision — schema PRs fail until set):
+#   NEON_API_KEY     — Neon personal/org API key (Bearer token)
+#   NEON_PROJECT_ID  — Production Neon project id (e.g. quiet-dust-32833531)
+# Non-schema PRs never require these secrets (detect job skips rehearsal).
+# Full operator notes: docs/release-architecture/neon-rehearsal.md
 
 on:
   pull_request:
@@ -46,3 +62,234 @@ jobs:
           echo "  npx prisma migrate dev --create-only --name <change_name>"
           echo "  npx prisma migrate diff --from-url <shadow-url> --to-schema-datamodel prisma/schema.prisma --script   # must print 'empty migration'"
           exit 1
+
+  # ---------------------------------------------------------------------------
+  # Detect whether this PR touches prisma/**. Cheap job; gates the rehearsal.
+  # ---------------------------------------------------------------------------
+  detect-prisma-paths:
+    name: Detect prisma/** changes
+    runs-on: ubuntu-latest
+    outputs:
+      schema: ${{ steps.detect.outputs.schema }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - id: detect
+        name: Detect prisma/** path changes
+        run: |
+          set -euo pipefail
+          BASE="origin/${{ github.base_ref }}"
+          MB=$(git merge-base "$BASE" HEAD)
+          if git diff --name-only "$MB" HEAD | grep -qE '^prisma/'; then
+            echo "schema=true" >> "$GITHUB_OUTPUT"
+            echo "prisma/** paths changed — Neon schema rehearsal required."
+          else
+            echo "schema=false" >> "$GITHUB_OUTPUT"
+            echo "No prisma/** changes — Neon schema rehearsal skipped."
+          fi
+
+  # ---------------------------------------------------------------------------
+  # Rehearse migrations on a Neon COW branch before any human merges (#585).
+  # Runs only when detect-prisma-paths.schema == true.
+  # ---------------------------------------------------------------------------
+  neon-schema-rehearsal:
+    name: Neon schema rehearsal
+    needs: detect-prisma-paths
+    if: needs.detect-prisma-paths.outputs.schema == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+      NEON_PROJECT_ID: ${{ secrets.NEON_PROJECT_ID }}
+      NEON_API: https://console.neon.tech/api/v2
+      # Production defaults (see docs/DEPLOYMENT.md / production-setup.md).
+      NEON_DB_NAME: neondb
+      NEON_ROLE_NAME: neondb_owner
+    steps:
+      - name: Require NEON_API_KEY and NEON_PROJECT_ID for schema PRs
+        run: |
+          set -euo pipefail
+          missing=()
+          if [ -z "${NEON_API_KEY}" ]; then
+            missing+=("NEON_API_KEY")
+          fi
+          if [ -z "${NEON_PROJECT_ID}" ]; then
+            missing+=("NEON_PROJECT_ID")
+          fi
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::Schema-touching PR requires GitHub Actions secrets: ${missing[*]}"
+            echo "Mark must provision these at: repo Settings → Secrets and variables → Actions."
+            echo "See docs/release-architecture/neon-rehearsal.md for how to mint the key and project id."
+            exit 1
+          fi
+          echo "Neon secrets present (values never logged)."
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm install -g npm@11.12.1
+      - run: npm ci
+      - run: npx prisma generate
+
+      - name: Create Neon COW branch off production default
+        id: neon_branch
+        run: |
+          set -euo pipefail
+
+          BRANCH_NAME="ci-rehearsal-pr-${{ github.event.pull_request.number }}-${{ github.run_id }}-${{ github.run_attempt }}"
+          # Safety net if cleanup fails (Neon auto-deletes at expires_at).
+          EXPIRES_AT=$(date -u -d '+6 hours' +%Y-%m-%dT%H:%M:%SZ)
+
+          echo "Creating Neon branch name=${BRANCH_NAME} expires_at=${EXPIRES_AT}"
+
+          # Omit parent_id → branch from project default (Production main).
+          # Request a read_write endpoint so migrate + tests can connect.
+          CREATE_BODY=$(jq -n \
+            --arg name "$BRANCH_NAME" \
+            --arg expires "$EXPIRES_AT" \
+            '{
+              branch: { name: $name, expires_at: $expires },
+              endpoints: [{ type: "read_write" }]
+            }')
+
+          HTTP=$(curl -sS -o /tmp/neon-create.json -w "%{http_code}" -X POST \
+            "${NEON_API}/projects/${NEON_PROJECT_ID}/branches" \
+            -H "Accept: application/json" \
+            -H "Authorization: Bearer ${NEON_API_KEY}" \
+            -H "Content-Type: application/json" \
+            -d "${CREATE_BODY}")
+
+          if [ "$HTTP" != "201" ] && [ "$HTTP" != "200" ]; then
+            echo "::error::Neon create branch failed HTTP ${HTTP}"
+            # Sanitize: never dump unexpected bodies that might include credentials.
+            jq -c '{message: .message, code: .code, branch_id: .branch.id}' /tmp/neon-create.json 2>/dev/null || true
+            exit 1
+          fi
+
+          BRANCH_ID=$(jq -r '.branch.id // empty' /tmp/neon-create.json)
+          if [ -z "$BRANCH_ID" ]; then
+            echo "::error::Neon create branch response missing branch.id"
+            exit 1
+          fi
+
+          echo "Created branch_id=${BRANCH_ID}"
+          echo "branch_id=${BRANCH_ID}" >> "$GITHUB_OUTPUT"
+          echo "branch_name=${BRANCH_NAME}" >> "$GITHUB_OUTPUT"
+
+          # Wait until the branch is ready (compute start is async).
+          READY=0
+          for i in $(seq 1 45); do
+            STATE=$(curl -sS \
+              "${NEON_API}/projects/${NEON_PROJECT_ID}/branches/${BRANCH_ID}" \
+              -H "Accept: application/json" \
+              -H "Authorization: Bearer ${NEON_API_KEY}" \
+              | jq -r '.branch.current_state // empty')
+            if [ "$STATE" = "ready" ]; then
+              echo "Branch state=ready (attempt ${i})"
+              READY=1
+              break
+            fi
+            echo "Waiting for branch ready (state=${STATE:-unknown}) attempt=${i}"
+            sleep 2
+          done
+          if [ "$READY" != "1" ]; then
+            echo "::error::Timed out waiting for Neon branch ${BRANCH_ID} to become ready"
+            exit 1
+          fi
+
+          # Direct (non-pooler) URI is preferred for prisma migrate deploy.
+          HTTP=$(curl -sS -o /tmp/neon-uri.json -w "%{http_code}" -G \
+            "${NEON_API}/projects/${NEON_PROJECT_ID}/connection_uri" \
+            --data-urlencode "branch_id=${BRANCH_ID}" \
+            --data-urlencode "database_name=${NEON_DB_NAME}" \
+            --data-urlencode "role_name=${NEON_ROLE_NAME}" \
+            --data-urlencode "pooled=false" \
+            -H "Accept: application/json" \
+            -H "Authorization: Bearer ${NEON_API_KEY}")
+
+          if [ "$HTTP" != "200" ]; then
+            echo "::error::Neon connection_uri failed HTTP ${HTTP}"
+            jq -c '{message: .message, code: .code}' /tmp/neon-uri.json 2>/dev/null || true
+            exit 1
+          fi
+
+          DATABASE_URL=$(jq -r '.uri // empty' /tmp/neon-uri.json)
+          if [ -z "$DATABASE_URL" ]; then
+            echo "::error::Neon connection_uri response missing uri"
+            exit 1
+          fi
+
+          # Never print the connection string. Mask full URI and password segment.
+          echo "::add-mask::${DATABASE_URL}"
+          PW=$(printf '%s' "$DATABASE_URL" | sed -n 's|.*://[^:]*:\([^@]*\)@.*|\1|p' || true)
+          if [ -n "${PW}" ]; then
+            echo "::add-mask::${PW}"
+          fi
+
+          {
+            echo "DATABASE_URL<<EOF"
+            echo "${DATABASE_URL}"
+            echo "EOF"
+          } >> "$GITHUB_ENV"
+
+          HOST=$(printf '%s' "$DATABASE_URL" | sed -n 's|.*@\([^/?]*\).*|\1|p' || true)
+          echo "Rehearsal DATABASE_URL host=${HOST:-unknown} (credentials masked; full URI never logged)"
+
+          # Drop any files that might contain the URI from the runner workspace logs.
+          rm -f /tmp/neon-uri.json /tmp/neon-create.json
+
+      - name: Apply migrations on rehearsal branch
+        run: |
+          set -euo pipefail
+          echo "Running prisma migrate deploy against rehearsal branch (mirrors scripts/build.mjs prod path)..."
+          # Redirect prisma progress; do not echo env. DATABASE_URL is masked.
+          npx prisma migrate deploy
+          echo "Verifying zero schema drift on rehearsal branch..."
+          npx prisma migrate diff \
+            --from-schema-datasource prisma/schema.prisma \
+            --to-schema-datamodel prisma/schema.prisma \
+            --exit-code
+          echo "migrate deploy + zero-drift verify OK"
+
+      - name: Run unit tests against rehearsal branch
+        run: |
+          set -euo pipefail
+          echo "Running vitest with DATABASE_URL pointed at the Neon rehearsal branch..."
+          npx vitest run --reporter=verbose
+
+      - name: Delete Neon rehearsal branch
+        if: always()
+        env:
+          BRANCH_ID: ${{ steps.neon_branch.outputs.branch_id }}
+        run: |
+          set -euo pipefail
+          if [ -z "${BRANCH_ID:-}" ]; then
+            echo "No branch_id set — nothing to delete."
+            exit 0
+          fi
+          if [ -z "${NEON_API_KEY:-}" ] || [ -z "${NEON_PROJECT_ID:-}" ]; then
+            echo "::warning::Cannot delete branch ${BRANCH_ID}: Neon secrets unavailable (expires_at safety net still applies)."
+            exit 0
+          fi
+
+          echo "Deleting Neon branch_id=${BRANCH_ID}..."
+          HTTP=$(curl -sS -o /tmp/neon-delete.json -w "%{http_code}" -X DELETE \
+            "${NEON_API}/projects/${NEON_PROJECT_ID}/branches/${BRANCH_ID}" \
+            -H "Accept: application/json" \
+            -H "Authorization: Bearer ${NEON_API_KEY}") || HTTP="curl-failed"
+
+          if [ "$HTTP" = "200" ] || [ "$HTTP" = "204" ]; then
+            echo "Deleted rehearsal branch ${BRANCH_ID}"
+          else
+            # Do not fail the job on cleanup — expires_at will reclaim the branch.
+            # Failing here would also hide the primary migrate/test failure.
+            echo "::warning::Delete branch returned HTTP ${HTTP}; branch ${BRANCH_ID} may remain until expires_at"
+            jq -c '{message: .message, code: .code}' /tmp/neon-delete.json 2>/dev/null || true
+          fi
+          rm -f /tmp/neon-delete.json

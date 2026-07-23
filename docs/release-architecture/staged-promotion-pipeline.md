@@ -282,7 +282,8 @@ When you must ship now on the current single-prod setup:
 ## Related
 
 - [Migration safety checklist](./migration-safety-checklist.md) (#460)  
+- [Neon schema rehearsal (CI)](./neon-rehearsal.md) (#585) — COW branch migrate + vitest on schema PRs  
 - [RELEASING.md](../RELEASING.md) — cut, hotfix, freeze, rollback  
 - [ADR-001](../adr/001-core-as-versioned-dependency.md) — pin model; Phase A/B/C  
 - [DEPLOYMENT.md](../DEPLOYMENT.md) — Vercel/Neon identity  
-- Issues: #293 (epic), #455 (ADR), #464 (pin inventory), #465 (gates), #466 (reference impl), #89, #90, F-44
+- Issues: #293 (epic), #455 (ADR), #464 (pin inventory), #465 (gates), #466 (reference impl), #585, #89, #90, F-44
