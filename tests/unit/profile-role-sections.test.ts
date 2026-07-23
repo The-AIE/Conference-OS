@@ -71,6 +71,12 @@ describe("getProfileRoleSections (#280)", () => {
     expect(sections.find((s) => s.id === "promoter")?.href).toBe("/promoter");
   });
 
+  it("adds check-in kiosk for checkin role without organizer", () => {
+    const sections = getProfileRoleSections("checkin");
+    expect(sections.find((s) => s.id === "checkin")?.href).toBe("/checkin");
+    expect(sections.some((s) => s.href === "/organizer")).toBe(false);
+  });
+
   it("getProfilePortalSections returns only link-out sections", () => {
     expect(getProfilePortalSections("attendee")).toEqual([]);
     expect(getProfilePortalSections("admin").map((s) => s.id)).toEqual([

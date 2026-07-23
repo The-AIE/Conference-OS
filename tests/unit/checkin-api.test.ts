@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => ({
   eventFindUnique: vi.fn(),
   registrationCount: vi.fn(),
   validateApiKey: vi.fn(),
-  requireAdminApi: vi.fn(),
+  requireCheckinOrAdminApi: vi.fn(),
   reconcileBatch: vi.fn(),
   reconcileSingle: vi.fn(),
 }));
@@ -26,7 +26,7 @@ vi.mock('@/lib/api-auth', () => ({
   validateApiKey: mocks.validateApiKey,
 }));
 vi.mock('@/lib/auth', () => ({
-  requireAdminApi: mocks.requireAdminApi,
+  requireCheckinOrAdminApi: mocks.requireCheckinOrAdminApi,
 }));
 vi.mock('@/lib/checkin-reconciliation', () => ({
   reconcileCheckInBatch: mocks.reconcileBatch,
@@ -60,7 +60,7 @@ describe('check-in batch API authentication', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.eventFindUnique.mockResolvedValue({ id: 'event-1' });
-    mocks.requireAdminApi.mockResolvedValue(null);
+    mocks.requireCheckinOrAdminApi.mockResolvedValue(null);
     mocks.reconcileBatch.mockResolvedValue([
       {
         clientScanId: 'scan-1',
@@ -76,7 +76,7 @@ describe('check-in batch API authentication', () => {
 
     expect(response.status).toBe(200);
     expect(body.data.summary).toEqual({ checkedIn: 1, duplicates: 0, conflicts: 0 });
-    expect(mocks.requireAdminApi).toHaveBeenCalledOnce();
+    expect(mocks.requireCheckinOrAdminApi).toHaveBeenCalledOnce();
     expect(mocks.validateApiKey).not.toHaveBeenCalled();
     expect(mocks.reconcileBatch).toHaveBeenCalledWith('event-1', expect.any(Array));
   });
@@ -87,7 +87,7 @@ describe('check-in batch API authentication', () => {
     );
 
     expect(response.status).toBe(403);
-    expect(mocks.requireAdminApi).not.toHaveBeenCalled();
+    expect(mocks.requireCheckinOrAdminApi).not.toHaveBeenCalled();
     expect(mocks.reconcileBatch).not.toHaveBeenCalled();
   });
 
@@ -104,7 +104,7 @@ describe('check-in batch API authentication', () => {
       expect.any(NextRequest),
       'checkin:write'
     );
-    expect(mocks.requireAdminApi).not.toHaveBeenCalled();
+    expect(mocks.requireCheckinOrAdminApi).not.toHaveBeenCalled();
     expect(mocks.reconcileBatch).not.toHaveBeenCalled();
   });
 
@@ -133,7 +133,7 @@ describe('check-in batch API authentication', () => {
     );
 
     expect(response.status).toBe(200);
-    expect(mocks.requireAdminApi).not.toHaveBeenCalled();
+    expect(mocks.requireCheckinOrAdminApi).not.toHaveBeenCalled();
     expect(mocks.reconcileBatch).toHaveBeenCalledOnce();
   });
 

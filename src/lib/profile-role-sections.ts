@@ -24,7 +24,8 @@ export type ProfileSectionId =
   | "sponsor"
   | "reviewer"
   | "organizer"
-  | "promoter";
+  | "promoter"
+  | "checkin";
 
 export type ProfileRoleSection = {
   /** Stable key for React and tests */
@@ -125,6 +126,16 @@ const ROLE_EXTRAS: Record<string, ProfileRoleSection[]> = {
         "Campaign links and promoter tools live in the promoter portal.",
       href: "/promoter",
       ctaLabel: "Open promoter portal",
+    },
+  ],
+  checkin: [
+    {
+      id: "checkin",
+      title: "Onsite check-in",
+      description:
+        "Day-of attendee search and check-in only — no organizer workspace.",
+      href: "/checkin",
+      ctaLabel: "Open check-in kiosk",
     },
   ],
 };

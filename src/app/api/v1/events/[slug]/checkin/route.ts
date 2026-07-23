@@ -6,7 +6,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { validateApiKey, type ApiAuthResult } from '@/lib/api-auth';
-import { requireAdminApi } from '@/lib/auth';
+import { requireCheckinOrAdminApi } from '@/lib/auth';
 import { reconcileCheckInBatch, reconcileCheckInScan } from '@/lib/checkin-reconciliation';
 import {
   MAX_CHECK_IN_BATCH_SIZE,
@@ -74,7 +74,9 @@ async function authorizePost(request: NextRequest): Promise<CheckInAuthorization
     );
   }
 
-  const authError = await requireAdminApi();
+  // Admin organizers and onsite CHECKIN staff (#5) may post scans.
+  // CHECKIN still cannot open /organizer — only this surface + kiosk.
+  const authError = await requireCheckinOrAdminApi();
   return authError ?? { kind: 'organizer' };
 }
 

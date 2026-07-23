@@ -32,7 +32,7 @@ import {
   getCheckInStats,
   searchAttendees,
   undoCheckIn,
-} from './actions';
+} from '@/lib/checkin-staff-actions';
 
 interface Attendee {
   id: string;

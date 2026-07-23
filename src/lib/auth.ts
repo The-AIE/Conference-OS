@@ -8,7 +8,14 @@ import { headers } from "next/headers";
 import { NextResponse } from "next/server";
 import { buildSignInUrl } from "@/lib/auth-redirect";
 
-export type UserRole = "admin" | "speaker" | "sponsor" | "attendee" | "reviewer" | "promoter";
+export type UserRole =
+  | "admin"
+  | "speaker"
+  | "sponsor"
+  | "attendee"
+  | "reviewer"
+  | "promoter"
+  | "checkin";
 
 /**
  * Fail-closed gate (BACKLOG B-1 / S-1). If Clerk isn't configured with real
@@ -95,6 +102,50 @@ export async function requireRole(role: UserRole, returnPath?: string) {
 
 export async function requireAdmin() {
   return requireRole("admin");
+}
+
+/**
+ * Onsite check-in staff gate (#5). Allows `checkin` role or admin.
+ * Does NOT grant general organizer access — only the check-in surface
+ * and check-in mutations should call this.
+ */
+export async function requireCheckinOrAdmin(returnPath?: string) {
+  if (!isClerkConfigured) {
+    redirect("/setup-required");
+  }
+  const { auth, currentUser } = await import("@clerk/nextjs/server");
+  const { userId } = await auth();
+  if (!userId) {
+    await redirectToSignIn(returnPath);
+  }
+
+  const user = await currentUser();
+  const userRole = (user?.publicMetadata as { role?: string })?.role;
+  if (userRole !== "checkin" && userRole !== "admin") {
+    redirect("/unauthorized");
+  }
+  return userId!;
+}
+
+/**
+ * Route Handler variant of requireCheckinOrAdmin. Returns null when
+ * authorized; otherwise the NextResponse to return immediately.
+ */
+export async function requireCheckinOrAdminApi(): Promise<NextResponse | null> {
+  if (!isClerkConfigured) {
+    return NextResponse.json({ error: "Setup required" }, { status: 503 });
+  }
+  const { auth, currentUser } = await import("@clerk/nextjs/server");
+  const { userId } = await auth();
+  if (!userId) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  const user = await currentUser();
+  const userRole = (user?.publicMetadata as { role?: string })?.role;
+  if (userRole !== "checkin" && userRole !== "admin") {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  }
+  return null;
 }
 
 /**

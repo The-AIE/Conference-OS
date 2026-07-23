@@ -10,6 +10,7 @@ import { prisma } from '@/lib/db';
 import { notFound } from 'next/navigation';
 import type { Prisma, ScholarshipCategory, ScholarshipStatus } from '@prisma/client';
 import { getTicketInventoryCounts } from '@/app/(public)/events/[eventSlug]/register/inventory';
+import { aggregateSelfIdField } from '@/lib/scholarship-self-id';
 import ScholarshipManagementClient from './scholarships-client';
 
 interface ScholarshipsPageProps {
@@ -137,6 +138,37 @@ export default async function ScholarshipsPage({
     approvedCount: o._count.scholarshipApplications,
   }));
 
+  // Aggregate self-ID / employment for organizer reporting only (#27).
+  // Uses full event set (not the current page filter) so counts stay stable.
+  const selfIdRows = await prisma.scholarshipApplication.findMany({
+    where: { eventId: event.id },
+    select: {
+      selfIdGender: true,
+      selfIdRaceEthnicity: true,
+      selfIdDisability: true,
+      employmentStatus: true,
+    },
+  });
+
+  const selfIdReporting = {
+    gender: aggregateSelfIdField(
+      'selfIdGender',
+      selfIdRows.map((r) => r.selfIdGender)
+    ),
+    raceEthnicity: aggregateSelfIdField(
+      'selfIdRaceEthnicity',
+      selfIdRows.map((r) => r.selfIdRaceEthnicity)
+    ),
+    disability: aggregateSelfIdField(
+      'selfIdDisability',
+      selfIdRows.map((r) => r.selfIdDisability)
+    ),
+    employment: aggregateSelfIdField(
+      'employmentStatus',
+      selfIdRows.map((r) => r.employmentStatus)
+    ),
+  };
+
   return (
     <ScholarshipManagementClient
       eventId={event.id}
@@ -151,6 +183,7 @@ export default async function ScholarshipsPage({
         denied: deniedCount,
         total: totalApplications,
       }}
+      selfIdReporting={selfIdReporting}
       currentFilters={{
         status: statusFilter,
         category: categoryFilter,

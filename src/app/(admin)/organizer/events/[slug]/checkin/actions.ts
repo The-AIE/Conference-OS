@@ -5,212 +5,55 @@
  * via any medium, is strictly prohibited.
  */
 
-import { prisma } from '@/lib/db';
-import { requireAdmin } from '@/lib/auth';
-import { reconcileCheckInScan } from '@/lib/checkin-reconciliation';
+/**
+ * Backward-compatible server-action entry for the organizer check-in
+ * route. Implementation lives in `@/lib/checkin-staff-actions` so the
+ * CHECKIN-role kiosk can share the same auth-gated mutations (#5).
+ *
+ * Note: Next.js does not reliably re-export server actions via
+ * `export { … } from`; each function is re-declared as a local action.
+ */
 
-export interface SearchResult {
-  id: string;
-  firstName: string;
-  lastName: string;
-  email: string;
-  avatarUrl: string | null;
-  ticketTypeName: string;
-  status: string;
-  checkInAt: Date | null;
-  qrCode: string;
-}
+import {
+  searchAttendees as searchAttendeesImpl,
+  checkInAttendee as checkInAttendeeImpl,
+  undoCheckIn as undoCheckInImpl,
+  getCheckInStats as getCheckInStatsImpl,
+  lookupByQrCode as lookupByQrCodeImpl,
+  type SearchResult,
+  type CheckInStats,
+} from '@/lib/checkin-staff-actions';
 
-export interface CheckInStats {
-  total: number;
-  checkedIn: number;
-  remaining: number;
-  percentage: number;
-}
+export type { SearchResult, CheckInStats };
 
 export async function searchAttendees(
   eventId: string,
   query: string
 ): Promise<SearchResult[]> {
-  await requireAdmin();
-
-  if (!query.trim()) {
-    return [];
-  }
-
-  const sanitizedQuery = query.trim().toLowerCase();
-
-  try {
-    const registrations = await prisma.registration.findMany({
-      where: {
-        eventId,
-        OR: [
-          { firstName: { contains: sanitizedQuery, mode: 'insensitive' } },
-          { lastName: { contains: sanitizedQuery, mode: 'insensitive' } },
-          { email: { contains: sanitizedQuery, mode: 'insensitive' } },
-          { qrCode: { contains: sanitizedQuery, mode: 'insensitive' } },
-        ],
-      },
-      include: {
-        ticketType: {
-          select: { name: true },
-        },
-      },
-      take: 50,
-      orderBy: { createdAt: 'desc' },
-    });
-
-    return registrations.map((reg) => ({
-      id: reg.id,
-      firstName: reg.firstName,
-      lastName: reg.lastName,
-      email: reg.email,
-      avatarUrl: reg.avatarUrl,
-      ticketTypeName: reg.ticketType.name,
-      status: reg.status,
-      checkInAt: reg.checkInAt,
-      qrCode: reg.qrCode,
-    }));
-  } catch (error) {
-    console.error('searchAttendees error:', error);
-    throw new Error('Failed to search attendees');
-  }
+  return searchAttendeesImpl(eventId, query);
 }
 
 export async function checkInAttendee(
   eventId: string,
   registrationId: string
 ): Promise<void> {
-  await requireAdmin();
-
-  try {
-    const result = await reconcileCheckInScan(eventId, {
-      clientScanId: `organizer-${registrationId}`,
-      scannedAt: new Date().toISOString(),
-      registrationId,
-    });
-    if (result.status !== 'checked_in' && result.status !== 'already_checked_in') {
-      throw new Error(result.message);
-    }
-  } catch (error) {
-    console.error('checkInAttendee error:', error);
-    if (error instanceof Error) {
-      throw error;
-    }
-    throw new Error('Failed to check in attendee');
-  }
+  return checkInAttendeeImpl(eventId, registrationId);
 }
 
 export async function undoCheckIn(
   eventId: string,
   registrationId: string
 ): Promise<void> {
-  await requireAdmin();
-
-  try {
-    const registration = await prisma.registration.findFirst({
-      where: { id: registrationId, eventId },
-      select: { status: true },
-    });
-
-    if (!registration) {
-      throw new Error('Registration not found');
-    }
-
-    if (registration.status !== 'CHECKED_IN') {
-      throw new Error('This attendee is not checked in');
-    }
-
-    const updated = await prisma.registration.updateMany({
-      where: { id: registrationId, eventId, status: 'CHECKED_IN' },
-      data: {
-        checkInAt: null,
-        status: 'CONFIRMED',
-      },
-    });
-    if (updated.count !== 1) {
-      throw new Error('Registration changed before the check-in could be undone');
-    }
-  } catch (error) {
-    console.error('undoCheckIn error:', error);
-    if (error instanceof Error) {
-      throw error;
-    }
-    throw new Error('Failed to undo check-in');
-  }
+  return undoCheckInImpl(eventId, registrationId);
 }
 
 export async function getCheckInStats(eventId: string): Promise<CheckInStats> {
-  await requireAdmin();
-
-  try {
-    const [total, checkedIn] = await Promise.all([
-      prisma.registration.count({
-        where: {
-          eventId,
-          status: { not: 'CANCELLED' },
-        },
-      }),
-      prisma.registration.count({
-        where: {
-          eventId,
-          status: 'CHECKED_IN',
-        },
-      }),
-    ]);
-
-    const remaining = total - checkedIn;
-    const percentage = total === 0 ? 0 : Math.round((checkedIn / total) * 100);
-
-    return {
-      total,
-      checkedIn,
-      remaining,
-      percentage,
-    };
-  } catch (error) {
-    console.error('getCheckInStats error:', error);
-    throw new Error('Failed to get check-in stats');
-  }
+  return getCheckInStatsImpl(eventId);
 }
 
 export async function lookupByQrCode(
   eventId: string,
   qrCode: string
 ): Promise<SearchResult | null> {
-  await requireAdmin();
-
-  if (!qrCode.trim()) {
-    return null;
-  }
-
-  try {
-    const registration = await prisma.registration.findFirst({
-      where: { eventId, qrCode: qrCode.trim() },
-      include: {
-        ticketType: {
-          select: { name: true },
-        },
-      },
-    });
-
-    if (!registration) {
-      return null;
-    }
-
-    return {
-      id: registration.id,
-      firstName: registration.firstName,
-      lastName: registration.lastName,
-      email: registration.email,
-      avatarUrl: registration.avatarUrl,
-      ticketTypeName: registration.ticketType.name,
-      status: registration.status,
-      checkInAt: registration.checkInAt,
-      qrCode: registration.qrCode,
-    };
-  } catch (error) {
-    console.error('lookupByQrCode error:', error);
-    throw new Error('Failed to lookup QR code');
-  }
+  return lookupByQrCodeImpl(eventId, qrCode);
 }

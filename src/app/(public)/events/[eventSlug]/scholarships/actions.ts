@@ -13,6 +13,10 @@ import { nanoid } from 'nanoid';
 import { z } from 'zod';
 import { notifySlackRegistrationConfirmed } from '@/lib/integrations/slack-notifications';
 import { httpUrlOrEmptySchema } from '@/lib/url-validation';
+import { normalizeOptionalSelfIdValue } from '@/lib/scholarship-self-id';
+
+/** Optional string fields — empty string accepted and stored as null. */
+const optionalSelfIdSchema = z.string().optional();
 
 const scholarshipFormSchema = z.object({
   firstName: z.string().min(2, 'First name must be at least 2 characters'),
@@ -40,6 +44,11 @@ const scholarshipFormSchema = z.object({
   linkedinUrl: httpUrlOrEmptySchema('LinkedIn URL'),
   xHandle: z.string().optional(),
   referredBy: z.string().optional(),
+  // #27 — optional self-ID / employment; never required for submission
+  selfIdGender: optionalSelfIdSchema,
+  selfIdRaceEthnicity: optionalSelfIdSchema,
+  selfIdDisability: optionalSelfIdSchema,
+  employmentStatus: optionalSelfIdSchema,
 });
 
 type ScholarshipFormData = z.infer<typeof scholarshipFormSchema>;
@@ -86,6 +95,16 @@ export async function submitScholarshipApplication(
         linkedinUrl: validatedData.linkedinUrl || null,
         xHandle: validatedData.xHandle || null,
         referredBy: validatedData.referredBy || null,
+        selfIdGender: normalizeOptionalSelfIdValue(validatedData.selfIdGender),
+        selfIdRaceEthnicity: normalizeOptionalSelfIdValue(
+          validatedData.selfIdRaceEthnicity
+        ),
+        selfIdDisability: normalizeOptionalSelfIdValue(
+          validatedData.selfIdDisability
+        ),
+        employmentStatus: normalizeOptionalSelfIdValue(
+          validatedData.employmentStatus
+        ),
         status: 'PENDING',
       },
     });

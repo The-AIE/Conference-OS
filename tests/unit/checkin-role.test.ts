@@ -1,0 +1,188 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { getAccountMenuItems } from '../../src/lib/account-menu';
+import { getProfileRoleSections } from '../../src/lib/profile-role-sections';
+
+const SNAPSHOT_ENV = { ...process.env };
+
+function restoreEnv() {
+  for (const key of Object.keys(process.env)) {
+    if (!(key in SNAPSHOT_ENV)) delete process.env[key];
+  }
+  Object.assign(process.env, SNAPSHOT_ENV);
+}
+
+const mocks = vi.hoisted(() => ({
+  auth: vi.fn(),
+  currentUser: vi.fn(),
+}));
+
+vi.mock('@clerk/nextjs/server', () => ({
+  auth: mocks.auth,
+  currentUser: mocks.currentUser,
+}));
+
+async function freshAuth() {
+  vi.resetModules();
+  return import('../../src/lib/auth');
+}
+
+describe('CHECKIN role (#5)', () => {
+  beforeEach(() => {
+    restoreEnv();
+    mocks.auth.mockReset();
+    mocks.currentUser.mockReset();
+    process.env.CLERK_SECRET_KEY = 'sk_test_live_configured_key';
+    process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY = 'pk_test_live_configured_key';
+  });
+
+  afterEach(() => {
+    restoreEnv();
+    vi.clearAllMocks();
+  });
+
+  it('UserRole union includes checkin', async () => {
+    const authSource = readFileSync(
+      join(process.cwd(), 'src/lib/auth.ts'),
+      'utf8'
+    );
+    expect(authSource).toMatch(/export type UserRole[\s\S]*?\| "checkin"/);
+  });
+
+  it('requireCheckinOrAdmin allows checkin and admin; rejects attendee', async () => {
+    mocks.auth.mockResolvedValue({ userId: 'user_checkin' });
+    mocks.currentUser.mockResolvedValue({
+      id: 'user_checkin',
+      publicMetadata: { role: 'checkin' },
+    });
+    let mod = await freshAuth();
+    await expect(mod.requireCheckinOrAdmin('/checkin')).resolves.toBe(
+      'user_checkin'
+    );
+
+    mocks.auth.mockResolvedValue({ userId: 'user_admin' });
+    mocks.currentUser.mockResolvedValue({
+      id: 'user_admin',
+      publicMetadata: { role: 'admin' },
+    });
+    mod = await freshAuth();
+    await expect(mod.requireCheckinOrAdmin()).resolves.toBe('user_admin');
+
+    mocks.auth.mockResolvedValue({ userId: 'user_attendee' });
+    mocks.currentUser.mockResolvedValue({
+      id: 'user_attendee',
+      publicMetadata: { role: 'attendee' },
+    });
+    mod = await freshAuth();
+    await expect(mod.requireCheckinOrAdmin()).rejects.toMatchObject({
+      digest: expect.stringContaining('NEXT_REDIRECT'),
+    });
+  });
+
+  it('requireAdmin rejects checkin role (no general organizer access)', async () => {
+    mocks.auth.mockResolvedValue({ userId: 'user_checkin' });
+    mocks.currentUser.mockResolvedValue({
+      id: 'user_checkin',
+      publicMetadata: { role: 'checkin' },
+    });
+    const { requireAdmin } = await freshAuth();
+    await expect(requireAdmin()).rejects.toMatchObject({
+      digest: expect.stringContaining('NEXT_REDIRECT'),
+    });
+  });
+
+  it('requireAdminOrDemoEvent rejects checkin (no /organizer workspace)', async () => {
+    mocks.auth.mockResolvedValue({ userId: 'user_checkin' });
+    mocks.currentUser.mockResolvedValue({
+      id: 'user_checkin',
+      publicMetadata: { role: 'checkin' },
+    });
+    // No demo path — fail closed to unauthorized for non-admin
+    vi.doMock('@/lib/db', () => ({
+      prisma: {
+        event: {
+          findUnique: vi.fn().mockResolvedValue({ demoMode: false }),
+        },
+      },
+    }));
+    vi.doMock('@/lib/demo-mode-session-server', () => ({
+      readDemoSessionCookies: vi.fn().mockResolvedValue({
+        active: false,
+        eventSlug: null,
+      }),
+    }));
+    const { requireAdminOrDemoEvent } = await freshAuth();
+    await expect(requireAdminOrDemoEvent('some-event')).rejects.toMatchObject({
+      digest: expect.stringContaining('NEXT_REDIRECT'),
+    });
+    vi.doUnmock('@/lib/db');
+    vi.doUnmock('@/lib/demo-mode-session-server');
+  });
+
+  it('requireCheckinOrAdminApi allows checkin and forbids attendee', async () => {
+    mocks.auth.mockResolvedValue({ userId: 'user_checkin' });
+    mocks.currentUser.mockResolvedValue({
+      id: 'user_checkin',
+      publicMetadata: { role: 'checkin' },
+    });
+    let mod = await freshAuth();
+    await expect(mod.requireCheckinOrAdminApi()).resolves.toBeNull();
+
+    mocks.auth.mockResolvedValue({ userId: 'user_x' });
+    mocks.currentUser.mockResolvedValue({
+      id: 'user_x',
+      publicMetadata: { role: 'reviewer' },
+    });
+    mod = await freshAuth();
+    const forbidden = await mod.requireCheckinOrAdminApi();
+    expect(forbidden?.status).toBe(403);
+  });
+
+  it('account menu and profile link to /checkin, not /organizer', () => {
+    const menu = getAccountMenuItems('checkin');
+    expect(menu.find((i) => i.id === 'checkin')?.href).toBe('/checkin');
+    expect(menu.some((i) => i.href === '/organizer')).toBe(false);
+
+    const sections = getProfileRoleSections('checkin');
+    expect(sections.find((s) => s.id === 'checkin')?.href).toBe('/checkin');
+    expect(sections.some((s) => s.href === '/organizer')).toBe(false);
+  });
+
+  it('kiosk page is gated with requireCheckinOrAdmin; middleware protects /checkin', () => {
+    const kiosk = readFileSync(
+      join(process.cwd(), 'src/app/(public)/checkin/[eventSlug]/page.tsx'),
+      'utf8'
+    );
+    expect(kiosk).toContain('requireCheckinOrAdmin');
+    expect(kiosk).toContain('CheckInApp');
+
+    const index = readFileSync(
+      join(process.cwd(), 'src/app/(public)/checkin/page.tsx'),
+      'utf8'
+    );
+    expect(index).toContain('requireCheckinOrAdmin');
+
+    const middleware = readFileSync(
+      join(process.cwd(), 'src/middleware.ts'),
+      'utf8'
+    );
+    expect(middleware).toContain('"/checkin"');
+    expect(middleware).toContain('"/checkin/(.*)"');
+  });
+
+  it('shared check-in staff actions use requireCheckinOrAdmin', () => {
+    const actions = readFileSync(
+      join(process.cwd(), 'src/lib/checkin-staff-actions.ts'),
+      'utf8'
+    );
+    expect(actions).toContain('requireCheckinOrAdmin');
+    expect(actions).not.toMatch(/requireAdmin\(\)/);
+  });
+});

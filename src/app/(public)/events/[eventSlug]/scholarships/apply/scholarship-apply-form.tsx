@@ -12,6 +12,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { submitScholarshipApplication } from '../actions';
 import { httpUrlOrEmptySchema } from '@/lib/url-validation';
+import { SELF_ID_FIELD_META } from '@/lib/scholarship-self-id';
 
 const scholarshipFormSchema = z.object({
   firstName: z.string().min(2, 'First name must be at least 2 characters'),
@@ -39,6 +40,11 @@ const scholarshipFormSchema = z.object({
   linkedinUrl: httpUrlOrEmptySchema('LinkedIn URL'),
   xHandle: z.string().optional(),
   referredBy: z.string().optional(),
+  // #27 — optional, never required
+  selfIdGender: z.string().optional(),
+  selfIdRaceEthnicity: z.string().optional(),
+  selfIdDisability: z.string().optional(),
+  employmentStatus: z.string().optional(),
 });
 
 type ScholarshipFormData = z.infer<typeof scholarshipFormSchema>;
@@ -349,6 +355,57 @@ export default function ScholarshipApplyForm({
                 placeholder="e.g., Friend, Social Media, Newsletter, etc."
               />
             </div>
+
+            {/* Optional self-ID + employment (#27) — reporting only */}
+            <fieldset className="rounded-lg border border-slate-200 dark:border-slate-600 p-4 space-y-4">
+              <legend className="px-1 text-sm font-semibold text-slate-900 dark:text-white">
+                Optional demographics
+              </legend>
+              <p className="text-xs text-slate-600 dark:text-slate-400">
+                Optional, for reporting only — does not affect your application.
+                Each question includes a “Prefer not to say” choice.
+              </p>
+              {(
+                [
+                  'selfIdGender',
+                  'selfIdRaceEthnicity',
+                  'selfIdDisability',
+                  'employmentStatus',
+                ] as const
+              ).map((fieldKey) => {
+                const meta = SELF_ID_FIELD_META[fieldKey];
+                return (
+                  <div key={fieldKey}>
+                    <label
+                      htmlFor={fieldKey}
+                      className="block text-sm font-medium text-slate-900 dark:text-white mb-1"
+                    >
+                      {meta.label}{' '}
+                      <span className="font-normal text-slate-500 dark:text-slate-400">
+                        (optional)
+                      </span>
+                    </label>
+                    <p className="mb-1 text-xs text-slate-500 dark:text-slate-400">
+                      {meta.note}
+                    </p>
+                    <select
+                      {...register(fieldKey)}
+                      id={fieldKey}
+                      name={fieldKey}
+                      className="w-full px-4 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-nebula-500"
+                      defaultValue=""
+                    >
+                      <option value="">Skip this question</option>
+                      {meta.options.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                );
+              })}
+            </fieldset>
 
             {/* Submit Button */}
             <button

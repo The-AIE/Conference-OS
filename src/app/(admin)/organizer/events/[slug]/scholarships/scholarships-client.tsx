@@ -17,6 +17,10 @@ import {
 } from '@/app/(public)/events/[eventSlug]/scholarships/actions';
 import { FieldHelp, fieldHelpDescribedById } from '@/components/field-help';
 import { EmptyState, ErrorBanner, StatusBanner } from '@/components/organizer';
+import {
+  labelForSelfIdValue,
+  type SelfIdAggregateBucket,
+} from '@/lib/scholarship-self-id';
 
 interface ScholarshipApplication {
   id: string;
@@ -42,6 +46,11 @@ interface ScholarshipApplication {
   registrationId: string | null;
   eventId: string;
   updatedAt: Date;
+  /** Reviewer-only optional self-ID (#27) — never on public listings */
+  selfIdGender: string | null;
+  selfIdRaceEthnicity: string | null;
+  selfIdDisability: string | null;
+  employmentStatus: string | null;
 }
 
 interface Stats {
@@ -49,6 +58,13 @@ interface Stats {
   approved: number;
   denied: number;
   total: number;
+}
+
+export interface SelfIdReporting {
+  gender: SelfIdAggregateBucket[];
+  raceEthnicity: SelfIdAggregateBucket[];
+  disability: SelfIdAggregateBucket[];
+  employment: SelfIdAggregateBucket[];
 }
 
 interface TicketTypeOption {
@@ -73,6 +89,7 @@ interface ScholarshipManagementClientProps {
   pageSize: number;
   currentPage: number;
   stats: Stats;
+  selfIdReporting: SelfIdReporting;
   currentFilters: {
     status: string;
     category: string;
@@ -153,6 +170,37 @@ export function ScholarshipApplicationDetail({
       <DetailEssay label="Career situation" value={app.careerSituation} />
       <DetailEssay label="Why attending" value={app.whyAttending} />
       <DetailEssay label="Review notes" value={app.reviewNotes} />
+
+      {/* Self-ID / employment: reviewer detail only (#27) */}
+      <div
+        className="rounded-md border border-amber-200/80 dark:border-amber-900/50 bg-amber-50/60 dark:bg-amber-950/20 p-3"
+        data-testid={`scholarship-selfid-${app.id}`}
+      >
+        <p className="text-xs font-semibold uppercase tracking-wide text-amber-800 dark:text-amber-200 mb-2">
+          Optional self-ID &amp; employment (reporting only)
+        </p>
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <DetailField
+            label="Gender identity"
+            value={labelForSelfIdValue('selfIdGender', app.selfIdGender)}
+          />
+          <DetailField
+            label="Race / ethnicity"
+            value={labelForSelfIdValue(
+              'selfIdRaceEthnicity',
+              app.selfIdRaceEthnicity
+            )}
+          />
+          <DetailField
+            label="Disability status"
+            value={labelForSelfIdValue('selfIdDisability', app.selfIdDisability)}
+          />
+          <DetailField
+            label="Employment status"
+            value={labelForSelfIdValue('employmentStatus', app.employmentStatus)}
+          />
+        </div>
+      </div>
     </div>
   );
 }
@@ -208,6 +256,35 @@ function DetailEssay({
   );
 }
 
+function AggregateColumn({
+  title,
+  buckets,
+}: {
+  title: string;
+  buckets: SelfIdAggregateBucket[];
+}) {
+  return (
+    <div>
+      <h3 className="text-sm font-medium text-slate-900 dark:text-white mb-2">
+        {title}
+      </h3>
+      <ul className="space-y-1 text-sm text-slate-700 dark:text-slate-300">
+        {buckets.map((b) => (
+          <li
+            key={b.value}
+            className="flex items-center justify-between gap-2 rounded bg-slate-50 dark:bg-slate-900/40 px-2 py-1"
+          >
+            <span className="truncate">{b.label}</span>
+            <span className="font-semibold tabular-nums text-slate-900 dark:text-white">
+              {b.count}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 export default function ScholarshipManagementClient({
   eventId,
   eventName,
@@ -216,6 +293,7 @@ export default function ScholarshipManagementClient({
   pageSize,
   currentPage,
   stats,
+  selfIdReporting,
   currentFilters,
   ticketTypes,
   affiliateOrganizations,
@@ -472,7 +550,7 @@ export default function ScholarshipManagementClient({
           </p>
         </header>
 
-        {/* Stats */}
+        {/* Stats — status selection counts (ScholarshipStatus enum) */}
         <div className="grid md:grid-cols-4 gap-4 mb-8">
           {[
             { label: 'Total Applications', value: stats.total, color: 'bg-blue-50 dark:bg-blue-900/20' },
@@ -493,6 +571,33 @@ export default function ScholarshipManagementClient({
             </div>
           ))}
         </div>
+
+        {/* Aggregate self-ID reporting — organizers only (#27) */}
+        <section
+          className="mb-8 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-6"
+          data-testid="scholarship-selfid-reporting"
+          aria-labelledby="scholarship-selfid-reporting-heading"
+        >
+          <h2
+            id="scholarship-selfid-reporting-heading"
+            className="text-lg font-semibold text-slate-900 dark:text-white"
+          >
+            Optional self-ID reporting
+          </h2>
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 mb-4">
+            Aggregate counts only. Individual answers appear in the expanded
+            application detail — never on public listings.
+          </p>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <AggregateColumn title="Gender identity" buckets={selfIdReporting.gender} />
+            <AggregateColumn
+              title="Race / ethnicity"
+              buckets={selfIdReporting.raceEthnicity}
+            />
+            <AggregateColumn title="Disability" buckets={selfIdReporting.disability} />
+            <AggregateColumn title="Employment" buckets={selfIdReporting.employment} />
+          </div>
+        </section>
 
         {/* Alerts */}
         {error ? (

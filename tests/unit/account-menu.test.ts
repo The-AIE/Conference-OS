@@ -47,6 +47,13 @@ describe("getAccountMenuItems (#307)", () => {
     );
   });
 
+  it("adds Check-in for checkin role without organizer link", () => {
+    const items = getAccountMenuItems("checkin");
+    expect(items.map((i) => i.href)).toEqual([...baseHrefs, "/checkin"]);
+    expect(items.find((i) => i.id === "checkin")?.label).toBe("Check-in");
+    expect(items.some((i) => i.href === "/organizer")).toBe(false);
+  });
+
   it("never includes a partner portal link", () => {
     for (const role of [
       "admin",

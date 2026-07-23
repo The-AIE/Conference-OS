@@ -57,6 +57,13 @@ export function getAccountMenuItems(
         href: "/reviewer",
       });
       break;
+    case "checkin":
+      items.push({
+        id: "checkin",
+        label: "Check-in",
+        href: "/checkin",
+      });
+      break;
     default:
       break;
   }

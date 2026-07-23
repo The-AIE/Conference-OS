@@ -55,6 +55,9 @@ export const PROTECTED_ROUTE_PATTERNS = [
   "/reviewer/(.*)",
   "/speaker",
   "/speaker/(.*)",
+  // Onsite check-in kiosk (CHECKIN role + admin) — not general organizer
+  "/checkin",
+  "/checkin/(.*)",
   // Sponsor portal (not public /events/.../sponsors booth pages)
   "/sponsor",
   "/sponsor/(.*)",

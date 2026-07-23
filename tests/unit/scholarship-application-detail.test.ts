@@ -38,6 +38,10 @@ function sampleApp(overrides: Partial<Parameters<typeof ScholarshipApplicationDe
     registrationId: null,
     eventId: 'evt_1',
     updatedAt: new Date('2026-03-01T12:00:00.000Z'),
+    selfIdGender: null,
+    selfIdRaceEthnicity: null,
+    selfIdDisability: null,
+    employmentStatus: null,
     ...overrides,
   };
 }
@@ -117,6 +121,27 @@ describe('ScholarshipApplicationDetail', () => {
     expect(container.textContent).toContain('Phone');
     expect(container.textContent).toContain('—');
     expect(container.querySelector('a[href]')).toBeNull();
+  });
+
+  it('shows self-ID / employment only in reviewer detail (not public listing columns)', async () => {
+    await act(async () => {
+      root.render(
+        createElement(ScholarshipApplicationDetail, {
+          app: sampleApp({
+            selfIdGender: 'prefer_not_to_say',
+            employmentStatus: 'student',
+          }),
+        })
+      );
+    });
+
+    const selfId = container.querySelector(
+      '[data-testid="scholarship-selfid-app_1"]'
+    );
+    expect(selfId).not.toBeNull();
+    expect(selfId?.textContent).toMatch(/Prefer not to say/);
+    expect(selfId?.textContent).toMatch(/Student/);
+    expect(selfId?.textContent).toMatch(/reporting only/i);
   });
 });
 
