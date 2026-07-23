@@ -1,0 +1,116 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => ({
+  applySmsStop: vi.fn(),
+  isSmsStopBody: vi.fn(),
+  isTwilioConfigured: vi.fn(),
+  upsert: vi.fn(),
+  findMany: vi.fn(),
+}));
+
+vi.mock('@/lib/comm-preferences', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/comm-preferences')>(
+    '@/lib/comm-preferences'
+  );
+  return {
+    ...actual,
+    applySmsStop: mocks.applySmsStop,
+    isSmsStopBody: mocks.isSmsStopBody,
+  };
+});
+
+vi.mock('@/lib/twilio', () => ({
+  isTwilioConfigured: mocks.isTwilioConfigured,
+  normalizePhone: (v: string) =>
+    v?.includes('555') ? '+19195550123' : null,
+}));
+
+vi.mock('@/lib/db', () => ({
+  prisma: {
+    commPreference: {
+      findMany: mocks.findMany,
+      upsert: mocks.upsert,
+    },
+    registration: { findMany: mocks.findMany },
+  },
+}));
+
+import { GET, POST } from '@/app/api/webhooks/twilio/sms/route';
+
+function formRequest(from: string, body: string): Request {
+  const params = new URLSearchParams({ From: from, Body: body });
+  return new Request('http://localhost/api/webhooks/twilio/sms', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: params.toString(),
+  });
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.isTwilioConfigured.mockReturnValue(false);
+  mocks.isSmsStopBody.mockImplementation((body: string) =>
+    /^stop$/i.test(String(body).trim())
+  );
+  mocks.applySmsStop.mockResolvedValue({
+    ok: true,
+    phone: '+19195550123',
+    emailsUpdated: ['ada@example.com'],
+  });
+});
+
+describe('Twilio SMS STOP webhook', () => {
+  it('GET is healthy even when Twilio is unconfigured', async () => {
+    const res = await GET();
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json).toMatchObject({
+      ok: true,
+      service: 'twilio-sms-inbound',
+      twilioConfigured: false,
+    });
+  });
+
+  it('STOP sets sms marketing opted out via applySmsStop', async () => {
+    const res = await POST(
+      formRequest('+19195550123', 'STOP') as unknown as Parameters<
+        typeof POST
+      >[0]
+    );
+    expect(res.status).toBe(200);
+    expect(mocks.isSmsStopBody).toHaveBeenCalledWith('STOP');
+    expect(mocks.applySmsStop).toHaveBeenCalledWith(
+      '+19195550123',
+      expect.anything()
+    );
+    const text = await res.text();
+    expect(text).toContain('unsubscribed');
+  });
+
+  it('non-STOP inbound does not call applySmsStop', async () => {
+    mocks.isSmsStopBody.mockReturnValue(false);
+    const res = await POST(
+      formRequest('+19195550123', 'Thanks') as unknown as Parameters<
+        typeof POST
+      >[0]
+    );
+    expect(res.status).toBe(200);
+    expect(mocks.applySmsStop).not.toHaveBeenCalled();
+  });
+
+  it('never 500s when applySmsStop throws', async () => {
+    mocks.applySmsStop.mockRejectedValue(new Error('db down'));
+    const res = await POST(
+      formRequest('+19195550123', 'STOP') as unknown as Parameters<
+        typeof POST
+      >[0]
+    );
+    expect(res.status).toBe(200);
+  });
+});

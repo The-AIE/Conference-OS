@@ -91,6 +91,9 @@ export const PUBLIC_ROUTE_PATTERNS = [
   "/help/:guide",
   // Sitewide public search (#12) — results only include published content.
   "/search",
+  // #50: messaging preference matrix (tokenized unsubscribe + signed-in).
+  "/preferences",
+  "/preferences/(.*)",
   // Demo Mode: unauthenticated visitors may reach event-scoped
   // organizer pages; each page enforces requireAdminOrDemoEvent
   // (admin full access, or demoMode===true read-only). Sitewide

@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   broadcastUpdate: vi.fn(),
   broadcastRecipientCreateMany: vi.fn(),
   broadcastRecipientUpdateMany: vi.fn(),
+  commPreferenceFindMany: vi.fn(),
   sendEmail: vi.fn(),
   notifySlackAnnouncement: vi.fn(),
 }));
@@ -39,6 +40,9 @@ vi.mock('@/lib/db', () => ({
     broadcastRecipient: {
       createMany: mocks.broadcastRecipientCreateMany,
       updateMany: mocks.broadcastRecipientUpdateMany,
+    },
+    commPreference: {
+      findMany: mocks.commPreferenceFindMany,
     },
   },
 }));
@@ -83,6 +87,7 @@ beforeEach(() => {
   mocks.broadcastUpdate.mockResolvedValue({});
   mocks.broadcastRecipientCreateMany.mockResolvedValue({ count: 0 });
   mocks.broadcastRecipientUpdateMany.mockResolvedValue({ count: 1 });
+  mocks.commPreferenceFindMany.mockResolvedValue([]);
   mocks.notifySlackAnnouncement.mockResolvedValue({ success: true });
   mocks.sendEmail.mockResolvedValue({ success: true });
 });
@@ -199,5 +204,60 @@ describe('rich broadcast delivery', () => {
     expect(mocks.notifySlackAnnouncement).toHaveBeenCalledWith(
       expect.objectContaining({ body: 'Doors open\n\nHello Ada' })
     );
+  });
+
+  it('skips recipients who opted out of email event_updates (#50)', async () => {
+    mocks.registrationFindMany.mockResolvedValue([
+      {
+        id: 'registration_1',
+        firstName: 'Ada',
+        lastName: 'Lovelace',
+        email: 'ada@example.com',
+        phone: null,
+        smsConsent: false,
+      },
+      {
+        id: 'registration_2',
+        firstName: 'Grace',
+        lastName: 'Hopper',
+        email: 'grace@example.com',
+        phone: null,
+        smsConsent: false,
+      },
+    ]);
+    mocks.commPreferenceFindMany.mockResolvedValue([
+      { email: 'ada@example.com' },
+    ]);
+
+    await expect(
+      sendBroadcast({
+        requestId: 'a1b2c3d4-5e6f-4789-a012-3456789abcde',
+        eventId: 'event_1',
+        slug: 'all-things-ai',
+        channel: 'EMAIL',
+        subject: 'Event update',
+        body: 'Hello',
+        bodyFormat: 'plain',
+        audience: { mode: 'segment' },
+      })
+    ).resolves.toEqual(
+      expect.objectContaining({
+        success: true,
+        emailSent: 1,
+      })
+    );
+
+    expect(mocks.sendEmail).toHaveBeenCalledTimes(1);
+    expect(mocks.sendEmail).toHaveBeenCalledWith(
+      expect.objectContaining({ to: 'grace@example.com' })
+    );
+    expect(mocks.broadcastRecipientCreateMany).toHaveBeenCalledWith({
+      data: [
+        expect.objectContaining({
+          email: 'grace@example.com',
+          channel: 'EMAIL',
+        }),
+      ],
+    });
   });
 });

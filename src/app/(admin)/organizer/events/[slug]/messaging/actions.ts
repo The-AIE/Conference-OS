@@ -35,6 +35,12 @@ import {
 import { sendEmail } from '@/lib/resend';
 import { isTwilioConfigured, normalizePhone, sendSms } from '@/lib/twilio';
 import { notifySlackAnnouncement } from '@/lib/integrations/slack-notifications';
+import {
+  BROADCAST_COMM_CATEGORY,
+  getOptedOutEmails,
+  normalizeCommEmail,
+  type CommPreferenceDb,
+} from '@/lib/comm-preferences';
 
 interface SendBroadcastInput {
   requestId: string;
@@ -246,11 +252,48 @@ export async function sendBroadcast(
     };
   }
 
-  const smsRecipients = recipients.filter(
-    (recipient) => recipient.smsConsent && recipient.phone
-  );
+  // #50: respect CommPreference opt-outs for non-transactional broadcasts.
+  // Organizer group sends map to event_updates (not transactional/service).
+  const prefDb = prisma as unknown as CommPreferenceDb;
+  const recipientEmails = recipients.map((r) => r.email);
+  const [emailOptedOut, smsOptedOut] = await Promise.all([
+    wantsEmail
+      ? getOptedOutEmails(
+          recipientEmails,
+          'email',
+          BROADCAST_COMM_CATEGORY,
+          prefDb
+        )
+      : Promise.resolve(new Set<string>()),
+    wantsSms
+      ? getOptedOutEmails(
+          recipientEmails,
+          'sms',
+          BROADCAST_COMM_CATEGORY,
+          prefDb
+        )
+      : Promise.resolve(new Set<string>()),
+  ]);
+
+  const emailAllowed = (email: string) =>
+    !emailOptedOut.has(normalizeCommEmail(email));
+  const smsAllowed = (recipient: ResolvedRecipient) =>
+    recipient.smsConsent &&
+    Boolean(recipient.phone) &&
+    !smsOptedOut.has(normalizeCommEmail(recipient.email));
+
+  const smsRecipients = recipients.filter(smsAllowed);
   if (input.channel === 'SMS' && smsRecipients.length === 0) {
     return { success: false, error: 'No opted-in recipients have a valid mobile number' };
+  }
+  if (
+    input.channel === 'EMAIL' &&
+    recipients.every((r) => !emailAllowed(r.email))
+  ) {
+    return {
+      success: false,
+      error: 'All matching recipients have opted out of event update emails',
+    };
   }
 
   const audienceLabel = buildAudienceLabel(
@@ -307,7 +350,7 @@ export async function sendBroadcast(
 
   const pendingRows: Prisma.BroadcastRecipientCreateManyInput[] = [];
   for (const recipient of recipients) {
-    if (wantsEmail) {
+    if (wantsEmail && emailAllowed(recipient.email)) {
       pendingRows.push({
         broadcastId: broadcast.id,
         registrationId: recipient.id,
@@ -316,7 +359,7 @@ export async function sendBroadcast(
         channel: 'EMAIL',
       });
     }
-    if (wantsSms && recipient.smsConsent && recipient.phone) {
+    if (wantsSms && smsAllowed(recipient)) {
       pendingRows.push({
         broadcastId: broadcast.id,
         registrationId: recipient.id,
@@ -325,6 +368,26 @@ export async function sendBroadcast(
         channel: 'SMS',
       });
     }
+  }
+  if (pendingRows.length === 0) {
+    await prisma.broadcast.update({
+      where: { id: broadcast.id },
+      data: {
+        status: 'FAILED',
+        failedCount: 0,
+        emailSent: 0,
+        smsSent: 0,
+        sentAt: new Date(),
+      },
+    });
+    return {
+      success: false,
+      error: 'No recipients remain after messaging preference opt-outs',
+      recipientCount: recipients.length,
+      emailSent: 0,
+      smsSent: 0,
+      failed: 0,
+    };
   }
   await prisma.broadcastRecipient.createMany({ data: pendingRows });
 
@@ -337,7 +400,7 @@ export async function sendBroadcast(
     const batchOutcomes = await Promise.all(
       batch.flatMap((recipient) => {
         const deliveries: Promise<DeliveryOutcome>[] = [];
-        if (wantsEmail) {
+        if (wantsEmail && emailAllowed(recipient.email)) {
           deliveries.push(
             (async () => {
               const result = await sendEmail({
@@ -358,7 +421,7 @@ export async function sendBroadcast(
             })()
           );
         }
-        if (wantsSms && recipient.smsConsent && recipient.phone) {
+        if (wantsSms && smsAllowed(recipient)) {
           deliveries.push(
             (async () => {
               const result = await sendSms({ to: recipient.phone!, body: smsText });
