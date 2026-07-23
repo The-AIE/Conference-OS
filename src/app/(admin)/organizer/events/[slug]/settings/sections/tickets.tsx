@@ -17,6 +17,12 @@ import {
 } from '../actions';
 import { toast } from 'sonner';
 import { Trash2, Plus } from 'lucide-react';
+import {
+  TICKET_ROLE_KINDS,
+  TICKET_ROLE_LABELS,
+  normalizeTicketRoleKind,
+  type TicketRoleKind,
+} from '@/lib/ticket-role';
 
 interface TicketsSectionProps {
   event: Event & {
@@ -56,6 +62,7 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
     isScholarship: false,
     isComped: false,
     isVirtual: false,
+    roleKind: 'ATTENDEE' as TicketRoleKind,
     saleStartsAt: '',
     saleEndsAt: '',
   });
@@ -94,6 +101,7 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
         isScholarship: createForm.isScholarship,
         isComped: createForm.isComped,
         isVirtual: createForm.isVirtual,
+        roleKind: createForm.roleKind,
         saleStartsAt: createForm.saleStartsAt
           ? new Date(createForm.saleStartsAt)
           : null,
@@ -111,6 +119,7 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
         isScholarship: false,
         isComped: false,
         isVirtual: false,
+        roleKind: 'ATTENDEE',
         saleStartsAt: '',
         saleEndsAt: '',
       });
@@ -373,6 +382,35 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
                     className="w-full rounded bg-gray-600 border border-gray-500 px-3 py-1 text-sm text-white focus:border-blue-500 focus:outline-none"
                   />
                 </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="new-ticket-role"
+                  className="mb-1 block text-xs font-medium text-gray-300"
+                >
+                  Role
+                </label>
+                <select
+                  id="new-ticket-role"
+                  value={createForm.roleKind}
+                  onChange={(e) =>
+                    setCreateForm({
+                      ...createForm,
+                      roleKind: normalizeTicketRoleKind(e.target.value),
+                    })
+                  }
+                  className="w-full rounded bg-gray-600 border border-gray-500 px-3 py-1 text-sm text-white focus:border-blue-500 focus:outline-none"
+                >
+                  {TICKET_ROLE_KINDS.map((kind) => (
+                    <option key={kind} value={kind}>
+                      {TICKET_ROLE_LABELS[kind]}
+                    </option>
+                  ))}
+                </select>
+                <p className="mt-1 text-xs text-gray-400">
+                  Controls reply-to routing and messaging audience badges.
+                </p>
               </div>
 
               <div className="space-y-2">

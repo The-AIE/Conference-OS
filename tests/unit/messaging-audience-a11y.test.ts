@@ -34,8 +34,34 @@ import MessagingClient from '../../src/app/(admin)/organizer/events/[slug]/messa
 const baseProps = {
   event: { id: 'evt-1', name: 'All Things AI 2026', slug: 'ata-2026' },
   ticketTypes: [
-    { id: 'tt-ga', name: 'General Admission', isVendor: false, isVirtual: false },
-    { id: 'tt-vip', name: 'VIP', isVendor: false, isVirtual: false },
+    {
+      id: 'tt-ga',
+      name: 'General Admission',
+      isVendor: false,
+      isVirtual: false,
+      roleKind: 'ATTENDEE',
+    },
+    {
+      id: 'tt-vip',
+      name: 'VIP',
+      isVendor: false,
+      isVirtual: false,
+      roleKind: 'ATTENDEE',
+    },
+    {
+      id: 'tt-vol',
+      name: 'Volunteer',
+      isVendor: false,
+      isVirtual: false,
+      roleKind: 'VOLUNTEER',
+    },
+    {
+      id: 'tt-vendor',
+      name: 'Exhibitor',
+      isVendor: true,
+      isVirtual: false,
+      roleKind: 'VENDOR',
+    },
   ],
   attendees: [
     {

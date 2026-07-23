@@ -26,6 +26,10 @@ import { reachedTicketMilestones } from '@/lib/integrations/slack-notifications'
 import { normalizeOptionalHttpUrl } from '@/lib/url-validation';
 import { isEventType } from '@/lib/event-type';
 import { isPlaceholderEmail } from '@/lib/placeholder-contact';
+import {
+  resolveTicketRoleFields,
+  type TicketRoleKind,
+} from '@/lib/ticket-role';
 
 export async function updateEventDetails(
   eventId: string,
@@ -118,6 +122,8 @@ export async function createTicketType(
     isScholarship: boolean;
     isComped: boolean;
     isVirtual: boolean;
+    isVendor?: boolean;
+    roleKind?: TicketRoleKind;
     saleStartsAt: Date | null;
     saleEndsAt: Date | null;
     espTagId: string | null;
@@ -125,10 +131,26 @@ export async function createTicketType(
 ) {
   await requireAdmin();
 
+  const roleFields = resolveTicketRoleFields({
+    roleKind: data.roleKind,
+    isVendor: data.isVendor,
+  });
+
   const ticketType = await prisma.ticketType.create({
     data: {
       eventId,
-      ...data,
+      name: data.name,
+      description: data.description,
+      price: data.price,
+      quantity: data.quantity,
+      isScholarship: data.isScholarship,
+      isComped: data.isComped,
+      isVirtual: data.isVirtual,
+      isVendor: roleFields.isVendor,
+      roleKind: roleFields.roleKind,
+      saleStartsAt: data.saleStartsAt,
+      saleEndsAt: data.saleEndsAt,
+      espTagId: data.espTagId,
     },
   });
 
@@ -154,6 +176,8 @@ export async function updateTicketType(
     isScholarship: boolean;
     isComped: boolean;
     isVirtual: boolean;
+    isVendor: boolean;
+    roleKind: TicketRoleKind;
     saleStartsAt: Date | null;
     saleEndsAt: Date | null;
     espTagId: string | null;
@@ -161,9 +185,23 @@ export async function updateTicketType(
 ) {
   await requireAdmin();
 
+  const roleFields =
+    data.roleKind !== undefined || data.isVendor !== undefined
+      ? resolveTicketRoleFields({
+          roleKind: data.roleKind,
+          isVendor: data.isVendor,
+        })
+      : null;
+
+  const { roleKind: _rk, isVendor: _iv, ...rest } = data;
   const ticketType = await prisma.ticketType.update({
     where: { id: ticketTypeId },
-    data,
+    data: {
+      ...rest,
+      ...(roleFields
+        ? { roleKind: roleFields.roleKind, isVendor: roleFields.isVendor }
+        : {}),
+    },
     include: { event: { select: { slug: true } } },
   });
 

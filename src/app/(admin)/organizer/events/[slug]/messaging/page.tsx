@@ -30,7 +30,13 @@ export default async function MessagingPage({ params }: MessagingPageProps) {
     prisma.ticketType.findMany({
       where: { eventId: event.id },
       orderBy: { createdAt: 'asc' },
-      select: { id: true, name: true, isVendor: true, isVirtual: true },
+      select: {
+        id: true,
+        name: true,
+        isVendor: true,
+        isVirtual: true,
+        roleKind: true,
+      },
     }),
     prisma.registration.findMany({
       where: { eventId: event.id, status: { not: 'CANCELLED' } },
@@ -83,7 +89,8 @@ export default async function MessagingPage({ params }: MessagingPageProps) {
       event={{ id: event.id, name: event.name, slug: event.slug }}
       ticketTypes={ticketTypes.map((ticketType) => ({
         ...ticketType,
-        isVendor: ticketType.isVendor === true,
+        isVendor: ticketType.isVendor === true || ticketType.roleKind === 'VENDOR',
+        roleKind: ticketType.roleKind,
       }))}
       attendees={attendees}
       broadcasts={broadcasts.map((b) => ({

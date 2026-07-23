@@ -68,4 +68,33 @@ describe('Resend email adapter', () => {
       { idempotencyKey: 'cfp-confirmation-request-1' }
     );
   });
+
+  it('forwards replyTo when provided and omits it when unset', async () => {
+    process.env.RESEND_API_KEY = 'test-key';
+    mocks.send.mockResolvedValue({ data: { id: 'email-2' }, error: null });
+
+    await sendEmail({
+      to: 'vendor@example.com',
+      subject: 'Vendor update',
+      html: '<p>Hi</p>',
+      replyTo: 'vendors@example.com',
+    });
+
+    expect(mocks.send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: 'vendor@example.com',
+        replyTo: 'vendors@example.com',
+      }),
+      { idempotencyKey: undefined }
+    );
+
+    mocks.send.mockClear();
+    await sendEmail({
+      to: 'attendee@example.com',
+      subject: 'Hello',
+      html: '<p>Hi</p>',
+    });
+    const payload = mocks.send.mock.calls[0]?.[0] as Record<string, unknown>;
+    expect(payload).not.toHaveProperty('replyTo');
+  });
 });

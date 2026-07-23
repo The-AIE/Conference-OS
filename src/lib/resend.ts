@@ -15,6 +15,7 @@ export async function sendEmail({
   html,
   text,
   from,
+  replyTo,
   idempotencyKey,
 }: {
   to: string;
@@ -22,6 +23,8 @@ export async function sendEmail({
   html: string;
   text?: string;
   from?: string;
+  /** Optional Reply-To (#48 audience routing). Omitted when unset. */
+  replyTo?: string | string[];
   idempotencyKey?: string;
 }) {
   const apiKey = process.env.RESEND_API_KEY?.trim();
@@ -33,6 +36,12 @@ export async function sendEmail({
     };
   }
 
+  const normalizedReplyTo = Array.isArray(replyTo)
+    ? replyTo.map((entry) => entry.trim()).filter(Boolean)
+    : typeof replyTo === 'string' && replyTo.trim()
+      ? replyTo.trim()
+      : undefined;
+
   try {
     const result = await new Resend(apiKey).emails.send(
       {
@@ -41,6 +50,15 @@ export async function sendEmail({
         subject,
         html,
         ...(text ? { text } : {}),
+        ...(normalizedReplyTo
+          ? {
+              replyTo: Array.isArray(normalizedReplyTo)
+                ? normalizedReplyTo.length === 1
+                  ? normalizedReplyTo[0]
+                  : normalizedReplyTo
+                : normalizedReplyTo,
+            }
+          : {}),
       },
       { idempotencyKey }
     );

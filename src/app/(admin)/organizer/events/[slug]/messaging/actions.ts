@@ -41,6 +41,14 @@ import {
   normalizeCommEmail,
   type CommPreferenceDb,
 } from '@/lib/comm-preferences';
+import { parseStoredIntegrationConfig } from '@/lib/integrations/config-fields';
+import {
+  resolveReplyToFromIntegration,
+} from '@/lib/reply-to';
+import {
+  normalizeTicketRoleKind,
+  type TicketRoleKind,
+} from '@/lib/ticket-role';
 
 interface SendBroadcastInput {
   requestId: string;
@@ -78,6 +86,7 @@ interface ResolvedRecipient {
   email: string;
   phone: string | null;
   smsConsent: boolean;
+  roleKind: TicketRoleKind;
 }
 
 const CHUNK_SIZE = 20;
@@ -95,18 +104,28 @@ async function resolveRecipients(
       email: true,
       phone: true,
       smsConsent: true,
+      ticketType: {
+        select: { roleKind: true, isVendor: true },
+      },
     },
     orderBy: { createdAt: 'desc' },
     take: MAX_BROADCAST_RECIPIENTS + 1,
   });
 
-  return registrations.map((registration) => ({
-    id: registration.id,
-    name: `${registration.firstName} ${registration.lastName}`.trim(),
-    email: registration.email,
-    phone: normalizePhone(registration.phone),
-    smsConsent: registration.smsConsent === true,
-  }));
+  return registrations.map((registration) => {
+    const vendorFallback =
+      registration.ticketType?.isVendor === true ? 'VENDOR' : 'ATTENDEE';
+    return {
+      id: registration.id,
+      name: `${registration.firstName} ${registration.lastName}`.trim(),
+      email: registration.email,
+      phone: normalizePhone(registration.phone),
+      smsConsent: registration.smsConsent === true,
+      roleKind: normalizeTicketRoleKind(
+        registration.ticketType?.roleKind ?? vendorFallback
+      ),
+    };
+  });
 }
 
 async function markRecipient(
@@ -395,6 +414,23 @@ export async function sendBroadcast(
   const from = `"${fromName}" <noreply@conferenceos.app>`;
   const outcomes: DeliveryOutcome[] = [];
 
+  // #48: per-audience reply-to from Resend event integration config + env defaults.
+  let resendConfig: Record<string, string> = {};
+  try {
+    const resendIntegration = await prisma.eventIntegration.findUnique({
+      where: {
+        eventId_integrationId: {
+          eventId: event.id,
+          integrationId: 'resend',
+        },
+      },
+      select: { config: true },
+    });
+    resendConfig = parseStoredIntegrationConfig(resendIntegration?.config);
+  } catch {
+    resendConfig = {};
+  }
+
   for (let index = 0; index < recipients.length; index += CHUNK_SIZE) {
     const batch = recipients.slice(index, index + CHUNK_SIZE);
     const batchOutcomes = await Promise.all(
@@ -403,12 +439,17 @@ export async function sendBroadcast(
         if (wantsEmail && emailAllowed(recipient.email)) {
           deliveries.push(
             (async () => {
+              const replyTo = resolveReplyToFromIntegration(
+                recipient.roleKind,
+                resendConfig
+              );
               const result = await sendEmail({
                 to: recipient.email,
                 subject,
                 html: content.html,
                 text: content.text,
                 from,
+                ...(replyTo ? { replyTo } : {}),
               });
               await markRecipient(
                 broadcast.id,

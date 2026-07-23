@@ -16,6 +16,14 @@ import {
 import { toDateInputValue } from '@/lib/optional-date';
 import { EmptyState, ErrorBanner } from '@/components/organizer';
 import LoadingSpinner from '@/components/loading-spinner';
+import {
+  TICKET_ROLE_KINDS,
+  TICKET_ROLE_LABELS,
+  normalizeTicketRoleKind,
+  resolveTicketRoleFields,
+  ticketRoleBadgeLabel,
+  type TicketRoleKind,
+} from '@/lib/ticket-role';
 
 type TicketTypeWithInventory = TicketType & {
   sold: number;
@@ -30,7 +38,7 @@ interface TicketFormData {
   price: string;
   quantity: string;
   isVirtual: boolean;
-  isVendor: boolean;
+  roleKind: TicketRoleKind;
   saleStartsAt: string;
   saleEndsAt: string;
 }
@@ -41,7 +49,7 @@ const EMPTY_FORM: TicketFormData = {
   price: '',
   quantity: '',
   isVirtual: false,
-  isVendor: false,
+  roleKind: 'ATTENDEE',
   saleStartsAt: '',
   saleEndsAt: '',
 };
@@ -68,13 +76,17 @@ export default function TicketTypesManagerClient({
 
   const editTicket = (ticket: TicketType) => {
     setEditingTicket(ticket);
+    const roleFields = resolveTicketRoleFields({
+      roleKind: ticket.roleKind,
+      isVendor: ticket.isVendor,
+    });
     setForm({
       name: ticket.name,
       description: ticket.description ?? '',
       price: (ticket.price / 100).toString(),
       quantity: ticket.quantity.toString(),
       isVirtual: ticket.isVirtual,
-      isVendor: ticket.isVendor === true,
+      roleKind: roleFields.roleKind,
       // RSC props serialize Prisma Date fields as ISO strings — normalize
       // before formatting so edit does not throw (#301).
       saleStartsAt: toDateInputValue(ticket.saleStartsAt),
@@ -87,13 +99,15 @@ export default function TicketTypesManagerClient({
     event_.preventDefault();
     setIsLoading(true);
     setError(null);
+    const roleFields = resolveTicketRoleFields({ roleKind: form.roleKind });
     const shared = {
       name: form.name,
       description: form.description || undefined,
       price: Math.round(Number.parseFloat(form.price) * 100),
       quantity: Number.parseInt(form.quantity, 10),
       isVirtual: form.isVirtual,
-      isVendor: form.isVendor,
+      roleKind: roleFields.roleKind,
+      isVendor: roleFields.isVendor,
       saleStartsAt: form.saleStartsAt ? new Date(form.saleStartsAt) : undefined,
       saleEndsAt: form.saleEndsAt ? new Date(form.saleEndsAt) : undefined,
     };
@@ -261,7 +275,27 @@ export default function TicketTypesManagerClient({
               event ticket sales close.
             </p>
           </div>
-          <div className="mb-6 flex flex-wrap gap-6">
+          <div className="mb-6 flex flex-wrap items-end gap-6">
+            <label className="text-sm font-medium">
+              Role
+              <select
+                value={form.roleKind}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    roleKind: normalizeTicketRoleKind(e.target.value),
+                  })
+                }
+                className={`mt-2 block w-full min-w-[12rem] rounded border border-gray-600 bg-gray-700 px-3 py-2 ${focusRing}`}
+                aria-describedby="ticket-role-help"
+              >
+                {TICKET_ROLE_KINDS.map((kind) => (
+                  <option key={kind} value={kind}>
+                    {TICKET_ROLE_LABELS[kind]}
+                  </option>
+                ))}
+              </select>
+            </label>
             <label className="text-sm font-medium">
               <input
                 type="checkbox"
@@ -271,15 +305,10 @@ export default function TicketTypesManagerClient({
               />
               Virtual ticket
             </label>
-            <label className="text-sm font-medium">
-              <input
-                type="checkbox"
-                checked={form.isVendor}
-                onChange={(e) => setForm({ ...form, isVendor: e.target.checked })}
-                className="mr-2"
-              />
-              Vendor / exhibitor
-            </label>
+            <p id="ticket-role-help" className="w-full text-xs text-gray-400">
+              Role drives group-messaging badges and reply-to routing. Vendor keeps
+              the legacy vendor-class flag in sync for reports and filters.
+            </p>
           </div>
           <div className="flex flex-wrap gap-2">
             <button
@@ -338,7 +367,15 @@ export default function TicketTypesManagerClient({
                 </p>
                 <p className="text-gray-400">
                   {ticket.isVirtual ? 'Virtual' : 'In-person'}
-                  {ticket.isVendor ? ' · Vendor' : ''}
+                  {(() => {
+                    const roleLabel = ticketRoleBadgeLabel(
+                      resolveTicketRoleFields({
+                        roleKind: ticket.roleKind,
+                        isVendor: ticket.isVendor,
+                      }).roleKind
+                    );
+                    return roleLabel ? ` · ${roleLabel}` : '';
+                  })()}
                 </p>
               </div>
               {ticket.saleStartsAt && (

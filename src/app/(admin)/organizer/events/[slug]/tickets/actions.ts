@@ -18,6 +18,11 @@ import {
   TicketInventoryError,
 } from '@/app/(public)/events/[eventSlug]/register/inventory';
 import { notifySlackRegistrationConfirmed } from '@/lib/integrations/slack-notifications';
+import {
+  isTicketRoleKind,
+  resolveTicketRoleFields,
+  type TicketRoleKind,
+} from '@/lib/ticket-role';
 
 /** Revalidate organizer tickets UI by slug (not eventId cuid). See #301. */
 async function revalidateEventTickets(eventId: string) {
@@ -37,7 +42,10 @@ interface CreateTicketTypeInput {
   price: number;
   quantity: number;
   isVirtual: boolean;
+  /** @deprecated Prefer roleKind; kept for back-compat and vendor-class filters. */
   isVendor?: boolean;
+  /** #48 audience class for reply-to routing and messaging. */
+  roleKind?: TicketRoleKind;
   saleStartsAt?: Date;
   saleEndsAt?: Date;
 }
@@ -49,7 +57,10 @@ interface UpdateTicketTypeInput {
   price?: number;
   quantity?: number;
   isVirtual?: boolean;
+  /** @deprecated Prefer roleKind; kept for back-compat and vendor-class filters. */
   isVendor?: boolean;
+  /** #48 audience class for reply-to routing and messaging. */
+  roleKind?: TicketRoleKind;
   saleStartsAt?: Date | null;
   saleEndsAt?: Date | null;
 }
@@ -184,6 +195,15 @@ export async function createTicketType(input: CreateTicketTypeInput) {
       return { error: 'Quantity cannot be negative' };
     }
 
+    if (input.roleKind !== undefined && !isTicketRoleKind(input.roleKind)) {
+      return { error: 'Choose a valid ticket role' };
+    }
+
+    const { roleKind, isVendor } = resolveTicketRoleFields({
+      roleKind: input.roleKind,
+      isVendor: input.isVendor,
+    });
+
     const ticketType = await prisma.ticketType.create({
       data: {
         eventId: input.eventId,
@@ -192,7 +212,8 @@ export async function createTicketType(input: CreateTicketTypeInput) {
         price: input.price,
         quantity: input.quantity,
         isVirtual: input.isVirtual,
-        isVendor: input.isVendor,
+        isVendor,
+        roleKind,
         saleStartsAt: input.saleStartsAt,
         saleEndsAt: input.saleEndsAt,
       },
@@ -222,6 +243,10 @@ export async function updateTicketType(input: UpdateTicketTypeInput) {
       return { error: 'Quantity cannot be negative' };
     }
 
+    if (input.roleKind !== undefined && !isTicketRoleKind(input.roleKind)) {
+      return { error: 'Choose a valid ticket role' };
+    }
+
     const ticketType = await prisma.ticketType.findUnique({
       where: { id: input.id },
     });
@@ -240,6 +265,16 @@ export async function updateTicketType(input: UpdateTicketTypeInput) {
       };
     }
 
+    // roleKind is source of truth when provided; otherwise derive from isVendor
+    // so legacy vendor-class updates keep working (#48).
+    const roleFields =
+      input.roleKind !== undefined || input.isVendor !== undefined
+        ? resolveTicketRoleFields({
+            roleKind: input.roleKind,
+            isVendor: input.isVendor,
+          })
+        : null;
+
     const updated = await prisma.ticketType.update({
       where: { id: input.id },
       data: {
@@ -251,7 +286,9 @@ export async function updateTicketType(input: UpdateTicketTypeInput) {
         price: input.price,
         quantity: input.quantity,
         isVirtual: input.isVirtual,
-        isVendor: input.isVendor,
+        ...(roleFields
+          ? { isVendor: roleFields.isVendor, roleKind: roleFields.roleKind }
+          : {}),
         saleStartsAt: input.saleStartsAt,
         saleEndsAt: input.saleEndsAt,
       },

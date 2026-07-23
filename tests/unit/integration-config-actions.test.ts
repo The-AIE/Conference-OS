@@ -55,7 +55,14 @@ function assertNoSecretLeak(payload: unknown) {
 describe("integration config field registry", () => {
   it("exposes Resend and Twilio fields and falls back to generic notes", () => {
     const resendKeys = getConfigFieldsForIntegration("resend").map((f) => f.key);
-    expect(resendKeys).toEqual(["fromEmail", "fromName", "replyTo"]);
+    expect(resendKeys).toEqual([
+      "fromEmail",
+      "fromName",
+      "replyTo",
+      "replyToVendor",
+      "replyToVolunteer",
+      "replyToSpeakerGuest",
+    ]);
 
     const twilioKeys = getConfigFieldsForIntegration("twilio").map((f) => f.key);
     expect(twilioKeys).toEqual(["fromNumberOrService", "defaultSenderName"]);

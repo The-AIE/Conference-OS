@@ -9,6 +9,13 @@ import { useMemo, useRef, useState } from 'react';
 import { Mail, MessageSquare, Users, Send, Search, AlertTriangle, CheckCircle2 } from 'lucide-react';
 import { toast } from 'sonner';
 import type { BroadcastChannel, CheckedInFilter } from '@/lib/broadcasts';
+import {
+  TICKET_ROLE_KINDS,
+  TICKET_ROLE_LABELS,
+  normalizeTicketRoleKind,
+  ticketRoleBadgeLabel,
+  type TicketRoleKind,
+} from '@/lib/ticket-role';
 import RichTextEditor from '@/components/messaging/rich-text-editor';
 import { sendBroadcast, sendTestBroadcast } from './actions';
 
@@ -17,6 +24,7 @@ interface TicketTypeLite {
   name: string;
   isVendor: boolean;
   isVirtual: boolean;
+  roleKind?: TicketRoleKind | string;
 }
 interface AttendeeLite {
   id: string;
@@ -379,36 +387,95 @@ export default function MessagingClient({
                     </p>
                     <div
                       role="group"
+                      aria-label="Select ticket classes by role"
+                      className="mb-3 flex flex-wrap gap-2"
+                    >
+                      {TICKET_ROLE_KINDS.filter((role) => role !== 'ATTENDEE').map(
+                        (role) => {
+                          const idsForRole = ticketTypes
+                            .filter(
+                              (t) =>
+                                normalizeTicketRoleKind(t.roleKind) === role ||
+                                (role === 'VENDOR' && t.isVendor)
+                            )
+                            .map((t) => t.id);
+                          if (idsForRole.length === 0) return null;
+                          const allSelected = idsForRole.every((id) =>
+                            ticketTypeIds.includes(id)
+                          );
+                          return (
+                            <button
+                              key={role}
+                              type="button"
+                              aria-pressed={allSelected}
+                              onClick={() => {
+                                if (allSelected) {
+                                  setTicketTypeIds((prev) =>
+                                    prev.filter((id) => !idsForRole.includes(id))
+                                  );
+                                } else {
+                                  setTicketTypeIds((prev) =>
+                                    [...new Set([...prev, ...idsForRole])]
+                                  );
+                                }
+                              }}
+                              className={`px-3 py-1 rounded text-xs font-medium border ${
+                                allSelected
+                                  ? 'bg-purple-700 border-purple-500 text-white'
+                                  : 'bg-gray-900 border-gray-700 text-gray-300'
+                              }`}
+                            >
+                              {TICKET_ROLE_LABELS[role]}
+                              <span className="ml-1 text-gray-400">
+                                ({idsForRole.length})
+                              </span>
+                            </button>
+                          );
+                        }
+                      )}
+                    </div>
+                    <div
+                      role="group"
                       aria-labelledby="broadcast-classes-label"
                       className="space-y-2"
                     >
-                      {ticketTypes.map((t) => (
-                        <label
-                          key={t.id}
-                          className="flex items-center gap-3 text-sm cursor-pointer"
-                        >
-                          <input
-                            type="checkbox"
-                            checked={ticketTypeIds.includes(t.id)}
-                            onChange={() => toggle(ticketTypeIds, setTicketTypeIds, t.id)}
-                            className="rounded"
-                          />
-                          <span className="flex-1">{t.name}</span>
-                          {t.isVendor && (
-                            <span className="text-xs bg-purple-900 text-purple-200 px-2 py-0.5 rounded">
-                              Vendor
+                      {ticketTypes.map((t) => {
+                        const role = normalizeTicketRoleKind(
+                          t.roleKind ?? (t.isVendor ? 'VENDOR' : 'ATTENDEE')
+                        );
+                        const roleLabel =
+                          ticketRoleBadgeLabel(role) ??
+                          (t.isVendor ? TICKET_ROLE_LABELS.VENDOR : null);
+                        return (
+                          <label
+                            key={t.id}
+                            className="flex items-center gap-3 text-sm cursor-pointer"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={ticketTypeIds.includes(t.id)}
+                              onChange={() =>
+                                toggle(ticketTypeIds, setTicketTypeIds, t.id)
+                              }
+                              className="rounded"
+                            />
+                            <span className="flex-1">{t.name}</span>
+                            {roleLabel ? (
+                              <span className="text-xs bg-purple-900 text-purple-200 px-2 py-0.5 rounded">
+                                {roleLabel}
+                              </span>
+                            ) : null}
+                            {t.isVirtual && (
+                              <span className="text-xs bg-gray-700 text-gray-300 px-2 py-0.5 rounded">
+                                Virtual
+                              </span>
+                            )}
+                            <span className="text-gray-500">
+                              {countByTicketType.get(t.id) ?? 0}
                             </span>
-                          )}
-                          {t.isVirtual && (
-                            <span className="text-xs bg-gray-700 text-gray-300 px-2 py-0.5 rounded">
-                              Virtual
-                            </span>
-                          )}
-                          <span className="text-gray-500">
-                            {countByTicketType.get(t.id) ?? 0}
-                          </span>
-                        </label>
-                      ))}
+                          </label>
+                        );
+                      })}
                     </div>
                   </div>
 

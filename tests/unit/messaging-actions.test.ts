@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   eventFindFirst: vi.fn(),
   ticketTypeFindMany: vi.fn(),
   registrationFindMany: vi.fn(),
+  eventIntegrationFindUnique: vi.fn(),
   broadcastCreate: vi.fn(),
   broadcastFindFirst: vi.fn(),
   broadcastUpdate: vi.fn(),
@@ -32,6 +33,7 @@ vi.mock('@/lib/db', () => ({
     event: { findFirst: mocks.eventFindFirst },
     ticketType: { findMany: mocks.ticketTypeFindMany },
     registration: { findMany: mocks.registrationFindMany },
+    eventIntegration: { findUnique: mocks.eventIntegrationFindUnique },
     broadcast: {
       create: mocks.broadcastCreate,
       findFirst: mocks.broadcastFindFirst,
@@ -88,6 +90,7 @@ beforeEach(() => {
   mocks.broadcastRecipientCreateMany.mockResolvedValue({ count: 0 });
   mocks.broadcastRecipientUpdateMany.mockResolvedValue({ count: 1 });
   mocks.commPreferenceFindMany.mockResolvedValue([]);
+  mocks.eventIntegrationFindUnique.mockResolvedValue(null);
   mocks.notifySlackAnnouncement.mockResolvedValue({ success: true });
   mocks.sendEmail.mockResolvedValue({ success: true });
 });
@@ -203,6 +206,51 @@ describe('rich broadcast delivery', () => {
     );
     expect(mocks.notifySlackAnnouncement).toHaveBeenCalledWith(
       expect.objectContaining({ body: 'Doors open\n\nHello Ada' })
+    );
+  });
+
+  it('routes reply-to from recipient ticket roleKind (#48)', async () => {
+    mocks.eventIntegrationFindUnique.mockResolvedValue({
+      config: {
+        replyTo: 'support@example.com',
+        replyToVendor: 'vendors@example.com',
+      },
+    });
+    mocks.registrationFindMany.mockResolvedValue([
+      {
+        id: 'registration_vendor',
+        firstName: 'Vee',
+        lastName: 'Vendor',
+        email: 'vendor@example.com',
+        phone: null,
+        smsConsent: false,
+        ticketType: { roleKind: 'VENDOR', isVendor: true },
+      },
+    ]);
+
+    await expect(
+      sendBroadcast({
+        requestId: 'b2c3d4e5-6f70-4891-b123-456789abcdef',
+        eventId: 'event_1',
+        slug: 'all-things-ai',
+        channel: 'EMAIL',
+        subject: 'Vendor ops',
+        body: 'Hello vendor',
+        bodyFormat: 'plain',
+        audience: { mode: 'segment' },
+      })
+    ).resolves.toEqual(
+      expect.objectContaining({
+        success: true,
+        emailSent: 1,
+      })
+    );
+
+    expect(mocks.sendEmail).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: 'vendor@example.com',
+        replyTo: 'vendors@example.com',
+      })
     );
   });
 
