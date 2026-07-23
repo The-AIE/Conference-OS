@@ -47,6 +47,7 @@ export async function searchAttendees(
   const sanitizedQuery = query.trim().toLowerCase();
 
   try {
+    // Select only kiosk columns — never full Registration rows on search (#449).
     const registrations = await prisma.registration.findMany({
       where: {
         eventId,
@@ -57,7 +58,15 @@ export async function searchAttendees(
           { qrCode: { contains: sanitizedQuery, mode: 'insensitive' } },
         ],
       },
-      include: {
+      select: {
+        id: true,
+        firstName: true,
+        lastName: true,
+        email: true,
+        avatarUrl: true,
+        status: true,
+        checkInAt: true,
+        qrCode: true,
         ticketType: {
           select: { name: true },
         },

@@ -141,6 +141,8 @@ export const SPEAKER_DIRECTORY_SESSION_CAP = 2_000;
 export async function fetchAllPublishedSpeakerSessions(): Promise<
   DirectorySessionInput[]
 > {
+  // Deliberate select only (no full Session / Event / CfpSubmission rows).
+  // Relies on Session (eventId, isPublished) + schedule publish gate (#449).
   return prisma.session.findMany({
     where: {
       isPublished: true,
@@ -150,7 +152,12 @@ export async function fetchAllPublishedSpeakerSessions(): Promise<
         OR: [{ scheduleStatus: null }, { scheduleStatus: "PUBLISHED" }],
       },
     },
-    include: {
+    select: {
+      id: true,
+      title: true,
+      speakerName: true,
+      speakerPhoto: true,
+      sessionType: true,
       event: { select: { name: true, slug: true, startDate: true } },
       cfpSubmission: {
         select: {

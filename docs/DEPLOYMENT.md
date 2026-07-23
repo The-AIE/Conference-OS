@@ -15,6 +15,12 @@ Single source of truth for where ConferenceOS deploys. Verified from the live Ve
 - Production is the only environment allowed to receive this endpoint through
   the canonical `DATABASE_URL`. Do not copy it into Preview, Development, or a
   local `.env`.
+- **Pooled (PgBouncer) URL is required for serverless app traffic.** The host
+  must be the Neon pooler (`…-pooler…` / `ep-…-pooler…`). Direct (non-pooler)
+  endpoints exhaust connections under concurrent Vercel functions. Runtime
+  `src/lib/db.ts` appends `pgbouncer=true` and `connection_limit=1` when those
+  params are missing on Neon/pooler/Vercel. See
+  [runbooks/query-indexes.md](./runbooks/query-indexes.md).
 - The unprefixed `DATABASE_URL` is the only canonical application database
   variable. Legacy `conferenceos_*` credentials from the Production Neon
   integration are project-scoped to Production only; never substitute

@@ -115,8 +115,16 @@ function hasValidKey(
 }
 
 const CHECKS: Check[] = [
-  { key: 'DATABASE_URL', level: 'required', hint: 'Neon pooled connection string with sslmode=require. Preview/Development must use a verified nonproduction target; never seed or reset Production.',
-    validate: validateDatabaseUrl },
+  { key: 'DATABASE_URL', level: 'required', hint: 'Neon **pooled** (PgBouncer) connection string with sslmode=require — host should contain -pooler. Preview/Development must use a verified nonproduction target; never seed or reset Production. Runtime appends connection_limit=1 + pgbouncer=true when missing (src/lib/db.ts). See docs/runbooks/query-indexes.md.',
+    validate: v => {
+      const tlsError = validateDatabaseUrl(v);
+      if (tlsError) return tlsError;
+      // Soft signal only for neon hosts: pooler is required under serverless load.
+      if (v.includes('neon') && !v.includes('-pooler') && !v.includes('pgbouncer=true')) {
+        return 'Neon URL looks non-pooled — use the pooler host (…-pooler…) for serverless';
+      }
+      return null;
+    } },
   { key: 'NEXT_PUBLIC_APP_URL', level: 'required', hint: 'Canonical deployment URL, no trailing slash.',
     validate: v => v.startsWith('http') && !v.endsWith('/') ? null : 'must start with http(s) and have no trailing slash' },
   { key: 'NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY', level: 'required-prod', hint: 'Clerk dashboard → API Keys. Without configured keys, protected routes fail closed to /setup-required.',
@@ -232,6 +240,16 @@ rows.forEach(r => console.log(r));
   if (isProd && process.env.STRIPE_SECRET_KEY?.startsWith('sk_test')) console.log('⚠ PRODUCTION is using a TEST Stripe key.');
   if (!isProd && process.env.DATABASE_URL?.includes('prod')) {
     console.log('⚠ DATABASE_URL looks like production while running in dev mode. NEVER run `npm run seed` against production — it deletes everything.');
+  }
+  const dbUrl = process.env.DATABASE_URL ?? '';
+  if (
+    dbUrl.includes('neon') &&
+    !dbUrl.includes('-pooler') &&
+    !dbUrl.includes('pgbouncer=true')
+  ) {
+    console.log(
+      '⚠ DATABASE_URL is a Neon direct (non-pooler) endpoint. Vercel serverless needs the pooled host + connection_limit=1 (docs/runbooks/query-indexes.md).'
+    );
   }
   const clerkOk = hasValidKey(
     process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY,

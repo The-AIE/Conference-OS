@@ -386,6 +386,13 @@ model Registration {
   @@index([eventId, createdAt])
   @@index([eventId, firstTouchUtmSource, createdAt])
   @@index([ticketTypeId, status, inventoryExpiresAt])
+  // #449 B29 hot paths: segment filters, email lookup, check-in lists.
+  // checkInAt is the "checkedIn" flag (null = not checked in).
+  // qrCode is already @unique → O(1) QR door scan without a composite.
+  @@index([eventId, ticketTypeId, status])
+  @@index([eventId, email])
+  @@index([eventId, checkInAt])
+  @@index([email])
 }
 
 model RegistrationQuestion {
@@ -873,6 +880,11 @@ model Session {
   workshopMaterials WorkshopMaterial[]
   pullQuotes        SessionPullQuote[] // #167
   createdAt         DateTime           @default(now())
+
+  // #449 B29: schedule by track, speaker directory by published, agenda time.
+  @@index([eventId, trackId])
+  @@index([eventId, isPublished])
+  @@index([eventId, startTime])
 }
 
 /// Multi-speaker support: denormalized speaker entries per session.
@@ -1562,6 +1574,8 @@ model BroadcastRecipient {
 
   @@unique([broadcastId, registrationId, channel])
   @@index([broadcastId])
+  // #449 B29: fan-out / status rollups during send and retries.
+  @@index([broadcastId, status])
 }
 
 enum BroadcastChannel {
@@ -1750,6 +1764,9 @@ model SessionSignup {
 
   @@index([sessionId, status])
   @@index([eventId])
+  // #449 B29: personal agenda / "my signups" by registration.
+  @@index([registrationId, sessionId])
+  @@index([registrationId, status])
 }
 
 enum SessionSignupStatus {

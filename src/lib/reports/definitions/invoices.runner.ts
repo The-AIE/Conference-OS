@@ -17,6 +17,7 @@ import type { ReportRunner } from "../runner-types";
 
 
 const runner: ReportRunner = async ({ eventId, timezone, filters }) => {
+  // Deliberate select only — full ticketOrder rows are not needed (#449).
   const list = await prisma.ticketInvoice.findMany({
     where: {
       ticketOrder: { eventId },
@@ -24,7 +25,23 @@ const runner: ReportRunner = async ({ eventId, timezone, filters }) => {
     },
     orderBy: [{ issuedAt: 'desc' }, { id: 'desc' }],
     take: QUERY_LIMIT,
-    include: { ticketOrder: true },
+    select: {
+      id: true,
+      number: true,
+      amountCents: true,
+      status: true,
+      issuedAt: true,
+      dueAt: true,
+      paidAt: true,
+      ticketOrder: {
+        select: {
+          billingCompany: true,
+          billingContactName: true,
+          billingEmail: true,
+          purchaseOrderNumber: true,
+        },
+      },
+    },
   });
   return finalize(list.map((invoice) => ({
     __rowId: invoice.id,
