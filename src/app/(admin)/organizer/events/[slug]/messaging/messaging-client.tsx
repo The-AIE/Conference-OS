@@ -17,11 +17,13 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import type {
+  AudienceGroupKind,
   AudienceMode,
   BroadcastChannel,
   CheckedInFilter,
+  MessageableVolunteerStatus,
 } from '@/lib/broadcasts';
-import { MAX_BROADCAST_RECIPIENTS } from '@/lib/broadcasts';
+import { AUDIENCE_GROUP_KINDS, MAX_BROADCAST_RECIPIENTS } from '@/lib/broadcasts';
 import {
   TICKET_ROLE_KINDS,
   TICKET_ROLE_LABELS,
@@ -54,6 +56,18 @@ interface SavedSegmentLite {
   smsEligibleCount: number;
   compileError: string | null;
 }
+/** Sponsor tier option for #178 filters — contactCount from server groupBy. */
+interface SponsorTierLite {
+  id: string;
+  name: string;
+  contactCount: number;
+}
+/** Aggregate group counts for UI toggles (#178) without shipping full contact tables. */
+interface AudienceGroupCounts {
+  attendees: number;
+  sponsors: number;
+  volunteers: number;
+}
 interface BroadcastLite {
   id: string;
   channel: string;
@@ -72,11 +86,29 @@ interface BroadcastLite {
 interface Props {
   event: { id: string; name: string; slug: string };
   ticketTypes: TicketTypeLite[];
+  /** #178: tier filters for sponsor audience. */
+  sponsorTiers: SponsorTierLite[];
+  /** #178: live totals for recipient-group toggles (server aggregates). */
+  groupCounts: AudienceGroupCounts;
   savedSegments: SavedSegmentLite[];
   broadcasts: BroadcastLite[];
   emailEnabled: boolean;
   smsEnabled: boolean;
 }
+
+const GROUP_LABELS: Record<AudienceGroupKind, string> = {
+  attendees: 'Attendees',
+  sponsors: 'Sponsors',
+  volunteers: 'Volunteers',
+};
+
+const VOLUNTEER_STATUS_OPTIONS: {
+  value: MessageableVolunteerStatus;
+  label: string;
+}[] = [
+  { value: 'SIGNED_UP', label: 'Signed up' },
+  { value: 'CONFIRMED', label: 'Confirmed' },
+];
 
 const STATUS_OPTIONS = [
   { value: 'CONFIRMED', label: 'Confirmed' },
@@ -91,6 +123,8 @@ function hasMeaningfulMessageText(value: string): boolean {
 export default function MessagingClient({
   event,
   ticketTypes,
+  sponsorTiers,
+  groupCounts,
   savedSegments,
   broadcasts,
   emailEnabled,
@@ -100,6 +134,8 @@ export default function MessagingClient({
     emailEnabled ? 'EMAIL' : smsEnabled ? 'SMS' : 'EMAIL'
   );
   const [mode, setMode] = useState<AudienceMode>('segment');
+  /** Recipient groups for segment mode (#178). Default attendees only. */
+  const [groups, setGroups] = useState<AudienceGroupKind[]>(['attendees']);
   const [ticketTypeIds, setTicketTypeIds] = useState<string[]>([]);
   const [statuses, setStatuses] = useState<string[]>([]);
   const [checkedIn, setCheckedIn] = useState<CheckedInFilter>('all');
@@ -107,6 +143,10 @@ export default function MessagingClient({
   const [selectedIndividuals, setSelectedIndividuals] = useState<
     Map<string, BroadcastAttendeeRow>
   >(() => new Map());
+  const [sponsorTierIds, setSponsorTierIds] = useState<string[]>([]);
+  const [volunteerStatuses, setVolunteerStatuses] = useState<
+    MessageableVolunteerStatus[]
+  >([]);
   const [savedSegmentId, setSavedSegmentId] = useState<string>(
     () => savedSegments[0]?.id ?? ''
   );
@@ -188,7 +228,12 @@ export default function MessagingClient({
     void loadPickerPage({ cursor: null, append: false, q: debouncedSearch });
   }, [mode, debouncedSearch, loadPickerPage]);
 
-  // Live segment counts from the server (no full registration table in client).
+  const includeAttendees = groups.includes('attendees');
+  const includeSponsors = groups.includes('sponsors');
+  const includeVolunteers = groups.includes('volunteers');
+
+  // Live multi-source segment counts from the server (#450 + #178).
+  // No full registration / sponsor / volunteer tables in the client.
   useEffect(() => {
     if (mode !== 'segment') return;
     let cancelled = false;
@@ -199,11 +244,14 @@ export default function MessagingClient({
         slug: event.slug,
         audience: {
           mode: 'segment',
-          ticketTypeIds,
-          statuses,
-          checkedIn,
+          groups,
+          ticketTypeIds: includeAttendees ? ticketTypeIds : [],
+          statuses: includeAttendees ? statuses : [],
+          checkedIn: includeAttendees ? checkedIn : 'all',
           individualIds: [],
           savedSegmentId: null,
+          sponsorTierIds: includeSponsors ? sponsorTierIds : [],
+          volunteerStatuses: includeVolunteers ? volunteerStatuses : [],
         },
       })
         .then((res) => {
@@ -221,7 +269,20 @@ export default function MessagingClient({
       cancelled = true;
       window.clearTimeout(t);
     };
-  }, [mode, ticketTypeIds, statuses, checkedIn, event.id, event.slug]);
+  }, [
+    mode,
+    groups,
+    ticketTypeIds,
+    statuses,
+    checkedIn,
+    sponsorTierIds,
+    volunteerStatuses,
+    includeAttendees,
+    includeSponsors,
+    includeVolunteers,
+    event.id,
+    event.slug,
+  ]);
 
   const recipientCount =
     mode === 'saved_segment'
@@ -239,6 +300,19 @@ export default function MessagingClient({
         : segmentSmsEligible;
 
   const overRecipientCap = recipientCount > MAX_BROADCAST_RECIPIENTS;
+
+  const toggleGroup = (kind: AudienceGroupKind) => {
+    setGroups((prev) => {
+      if (prev.includes(kind)) {
+        // Keep at least one group selected.
+        if (prev.length === 1) return prev;
+        return prev.filter((g) => g !== kind);
+      }
+      return AUDIENCE_GROUP_KINDS.filter(
+        (g) => g === kind || prev.includes(g)
+      ) as AudienceGroupKind[];
+    });
+  };
 
   const toggle = (arr: string[], set: (v: string[]) => void, id: string) => {
     set(arr.includes(id) ? arr.filter((x) => x !== id) : [...arr, id]);
@@ -267,19 +341,42 @@ export default function MessagingClient({
       const name = selectedSavedSegment?.name?.trim() || 'Saved segment';
       return `Segment: ${name} (${recipientCount})`;
     }
-    const parts: string[] = [];
-    if (ticketTypeIds.length) {
-      const names = ticketTypes
-        .filter((t) => ticketTypeIds.includes(t.id))
-        .map((t) => t.name);
-      parts.push(names.join(', '));
-    } else {
-      parts.push('All classes');
+    const groupParts: string[] = [];
+    if (includeAttendees) {
+      const parts: string[] = [];
+      if (ticketTypeIds.length) {
+        const names = ticketTypes
+          .filter((t) => ticketTypeIds.includes(t.id))
+          .map((t) => t.name);
+        parts.push(names.join(', '));
+      } else {
+        parts.push('All classes');
+      }
+      if (statuses.length) parts.push(statuses.join('/'));
+      if (checkedIn === 'checked_in') parts.push('checked-in');
+      if (checkedIn === 'not_checked_in') parts.push('not checked-in');
+      groupParts.push(
+        groups.length === 1
+          ? parts.join(' · ')
+          : `Attendees: ${parts.join(' · ')}`
+      );
     }
-    if (statuses.length) parts.push(statuses.join('/'));
-    if (checkedIn === 'checked_in') parts.push('checked-in');
-    if (checkedIn === 'not_checked_in') parts.push('not checked-in');
-    return parts.join(' · ');
+    if (includeSponsors) {
+      const tierLabel = sponsorTierIds.length
+        ? sponsorTiers
+            .filter((t) => sponsorTierIds.includes(t.id))
+            .map((t) => t.name)
+            .join(', ')
+        : 'all tiers';
+      groupParts.push(`Sponsors (${tierLabel})`);
+    }
+    if (includeVolunteers) {
+      const statusLabel = volunteerStatuses.length
+        ? volunteerStatuses.join('/')
+        : 'active';
+      groupParts.push(`Volunteers (${statusLabel})`);
+    }
+    return groupParts.join(' + ') || `Audience (${recipientCount})`;
   }
 
   async function handleSend() {
@@ -293,6 +390,10 @@ export default function MessagingClient({
         selectedSavedSegment.compileError ||
           'This saved segment has an invalid filter'
       );
+      return;
+    }
+    if (mode === 'segment' && groups.length === 0) {
+      toast.error('Choose at least one recipient group');
       return;
     }
     if (recipientCount === 0) {
@@ -343,12 +444,22 @@ export default function MessagingClient({
         smsBody: wantsEmail && wantsSms ? smsBody.trim() || undefined : undefined,
         audience: {
           mode,
-          ticketTypeIds: mode === 'segment' ? ticketTypeIds : undefined,
-          statuses: mode === 'segment' ? statuses : undefined,
-          checkedIn: mode === 'segment' ? checkedIn : undefined,
+          groups: mode === 'segment' ? groups : undefined,
+          ticketTypeIds:
+            mode === 'segment' && includeAttendees ? ticketTypeIds : undefined,
+          statuses:
+            mode === 'segment' && includeAttendees ? statuses : undefined,
+          checkedIn:
+            mode === 'segment' && includeAttendees ? checkedIn : undefined,
           individualIds:
             mode === 'individual' ? Array.from(individualIds) : undefined,
           savedSegmentId: mode === 'saved_segment' ? savedSegmentId : undefined,
+          sponsorTierIds:
+            mode === 'segment' && includeSponsors ? sponsorTierIds : undefined,
+          volunteerStatuses:
+            mode === 'segment' && includeVolunteers
+              ? volunteerStatuses
+              : undefined,
         },
       });
       requestIdRef.current = null;
@@ -572,6 +683,48 @@ export default function MessagingClient({
               ) : mode === 'segment' ? (
                 <div className="space-y-5">
                   <div>
+                    <p
+                      id="broadcast-groups-label"
+                      className="text-sm text-gray-400 mb-2"
+                    >
+                      Recipient groups
+                    </p>
+                    <div
+                      role="group"
+                      aria-labelledby="broadcast-groups-label"
+                      className="flex flex-wrap gap-2"
+                    >
+                      {AUDIENCE_GROUP_KINDS.map((kind) => {
+                        const pressed = groups.includes(kind);
+                        const count = groupCounts[kind];
+                        return (
+                          <button
+                            key={kind}
+                            type="button"
+                            aria-pressed={pressed}
+                            onClick={() => toggleGroup(kind)}
+                            className={`px-3 py-1.5 rounded text-xs font-medium border ${
+                              pressed
+                                ? 'bg-blue-600 border-blue-500 text-white'
+                                : 'bg-gray-900 border-gray-700 text-gray-300'
+                            }`}
+                          >
+                            {GROUP_LABELS[kind]}
+                            <span className="ml-1 text-gray-300/80">
+                              ({count})
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <p className="text-xs text-gray-500 mt-2">
+                      Sponsors and volunteers are email-only (no SMS consent on
+                      those contacts). Overlapping emails are deduped once.
+                    </p>
+                  </div>
+
+                  {includeAttendees && (
+                  <div>
                     <p id="broadcast-classes-label" className="text-sm text-gray-400 mb-2">
                       Classes (ticket types) — none selected = everyone
                     </p>
@@ -668,7 +821,9 @@ export default function MessagingClient({
                       })}
                     </div>
                   </div>
+                  )}
 
+                  {includeAttendees && (
                   <div>
                     <p id="broadcast-status-label" className="text-sm text-gray-400 mb-2">
                       Status — none selected = all active
@@ -698,7 +853,9 @@ export default function MessagingClient({
                       })}
                     </div>
                   </div>
+                  )}
 
+                  {includeAttendees && (
                   <div>
                     <p id="broadcast-checkin-label" className="text-sm text-gray-400 mb-2">
                       Check-in
@@ -735,6 +892,94 @@ export default function MessagingClient({
                       })}
                     </div>
                   </div>
+                  )}
+
+                  {includeSponsors && (
+                    <div>
+                      <p
+                        id="broadcast-sponsor-tiers-label"
+                        className="text-sm text-gray-400 mb-2"
+                      >
+                        Sponsor tiers — none selected = all sponsors
+                      </p>
+                      {sponsorTiers.length === 0 ? (
+                        <p className="text-sm text-gray-500">
+                          No sponsor tiers on this event yet.
+                        </p>
+                      ) : (
+                        <div
+                          role="group"
+                          aria-labelledby="broadcast-sponsor-tiers-label"
+                          className="space-y-2"
+                        >
+                          {sponsorTiers.map((tier) => (
+                            <label
+                              key={tier.id}
+                              className="flex items-center gap-3 text-sm cursor-pointer"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={sponsorTierIds.includes(tier.id)}
+                                onChange={() =>
+                                  toggle(
+                                    sponsorTierIds,
+                                    setSponsorTierIds,
+                                    tier.id
+                                  )
+                                }
+                                className="rounded"
+                              />
+                              <span className="flex-1">{tier.name}</span>
+                              <span className="text-gray-500">
+                                {tier.contactCount}
+                              </span>
+                            </label>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {includeVolunteers && (
+                    <div>
+                      <p
+                        id="broadcast-volunteer-status-label"
+                        className="text-sm text-gray-400 mb-2"
+                      >
+                        Volunteer status — none selected = active
+                      </p>
+                      <div
+                        role="group"
+                        aria-labelledby="broadcast-volunteer-status-label"
+                        className="flex flex-wrap gap-2"
+                      >
+                        {VOLUNTEER_STATUS_OPTIONS.map((s) => {
+                          const pressed = volunteerStatuses.includes(s.value);
+                          return (
+                            <button
+                              key={s.value}
+                              type="button"
+                              aria-pressed={pressed}
+                              onClick={() => {
+                                setVolunteerStatuses((prev) =>
+                                  prev.includes(s.value)
+                                    ? prev.filter((x) => x !== s.value)
+                                    : [...prev, s.value]
+                                );
+                              }}
+                              className={`px-3 py-1 rounded text-xs font-medium border ${
+                                pressed
+                                  ? 'bg-blue-600 border-blue-500'
+                                  : 'bg-gray-900 border-gray-700 text-gray-300'
+                              }`}
+                            >
+                              {s.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div className="space-y-3">

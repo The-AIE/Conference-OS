@@ -11,9 +11,13 @@ import { getCurrentUser, requireAdmin } from '@/lib/auth';
 import {
   BROADCAST_CHANNELS,
   MAX_BROADCAST_RECIPIENTS,
+  audienceIncludes,
   buildAudienceLabel,
+  buildEventSponsorWhere,
   buildRegistrationWhere,
   buildSavedSegmentAudienceWhere,
+  buildVolunteerSignupWhere,
+  dedupeRecipientsByEmail,
   formatSmsMessage,
   parseAudienceSelector,
   safeEmailFromName,
@@ -87,13 +91,23 @@ export interface SendBroadcastResult {
   smsSkippedUnconfigured?: boolean;
 }
 
+/**
+ * Resolved broadcast recipient (#178).
+ * Attendees keep registrationId; sponsors/volunteers denormalize name/email/phone
+ * with registrationId null. smsConsent is only true when the source model has an
+ * explicit opt-in (registrations); Sponsor / VolunteerSignup have no consent flag
+ * so they are email-only — never silent SMS.
+ */
 interface ResolvedRecipient {
-  id: string;
+  /** Stable key for this resolution (registration id or source-prefixed id). */
+  key: string;
+  registrationId: string | null;
   name: string;
   email: string;
   phone: string | null;
   smsConsent: boolean;
   roleKind: TicketRoleKind;
+  source: 'attendee' | 'sponsor' | 'volunteer';
 }
 
 const CHUNK_SIZE = 20;
@@ -122,7 +136,8 @@ function mapRegistrationToRecipient(registration: {
   const vendorFallback =
     registration.ticketType?.isVendor === true ? 'VENDOR' : 'ATTENDEE';
   return {
-    id: registration.id,
+    key: registration.id,
+    registrationId: registration.id,
     name: `${registration.firstName} ${registration.lastName}`.trim(),
     email: registration.email,
     phone: normalizePhone(registration.phone),
@@ -130,27 +145,11 @@ function mapRegistrationToRecipient(registration: {
     roleKind: normalizeTicketRoleKind(
       registration.ticketType?.roleKind ?? vendorFallback
     ),
+    source: 'attendee',
   };
 }
 
-/**
- * Dedup by registration id, then by normalized email so combined audience
- * paths never deliver twice to the same person.
- */
-function dedupeRecipients(recipients: ResolvedRecipient[]): ResolvedRecipient[] {
-  const byId = new Map<string, ResolvedRecipient>();
-  const emails = new Set<string>();
-  for (const recipient of recipients) {
-    if (byId.has(recipient.id)) continue;
-    const emailKey = recipient.email.trim().toLowerCase();
-    if (emailKey && emails.has(emailKey)) continue;
-    byId.set(recipient.id, recipient);
-    if (emailKey) emails.add(emailKey);
-  }
-  return [...byId.values()];
-}
-
-async function resolveRecipients(
+async function resolveAttendeeRecipients(
   eventId: string,
   audience: AudienceSelector
 ): Promise<ResolvedRecipient[] | { error: string }> {
@@ -190,22 +189,151 @@ async function resolveRecipients(
     take: MAX_BROADCAST_RECIPIENTS + 1,
   });
 
-  return dedupeRecipients(registrations.map(mapRegistrationToRecipient));
+  return registrations.map(mapRegistrationToRecipient);
+}
+
+async function resolveSponsorRecipients(
+  eventId: string,
+  audience: AudienceSelector
+): Promise<ResolvedRecipient[]> {
+  const rows = await prisma.eventSponsor.findMany({
+    where: buildEventSponsorWhere(eventId, audience),
+    select: {
+      id: true,
+      sponsor: {
+        select: {
+          contactName: true,
+          contactEmail: true,
+          contactPhone: true,
+          companyName: true,
+        },
+      },
+    },
+    take: MAX_BROADCAST_RECIPIENTS + 1,
+  });
+
+  return rows
+    .map((row): ResolvedRecipient | null => {
+      const email = row.sponsor.contactEmail?.trim() ?? '';
+      if (!email) return null;
+      const name =
+        row.sponsor.contactName?.trim() ||
+        row.sponsor.companyName?.trim() ||
+        email;
+      return {
+        key: `sponsor:${row.id}`,
+        registrationId: null,
+        name,
+        email,
+        phone: normalizePhone(row.sponsor.contactPhone),
+        // No Sponsor.smsConsent field — email only, never silent SMS.
+        smsConsent: false,
+        roleKind: 'ATTENDEE',
+        source: 'sponsor',
+      };
+    })
+    .filter((r): r is ResolvedRecipient => r !== null);
+}
+
+async function resolveVolunteerRecipients(
+  eventId: string,
+  audience: AudienceSelector
+): Promise<ResolvedRecipient[]> {
+  const rows = await prisma.volunteerSignup.findMany({
+    where: buildVolunteerSignupWhere(eventId, audience),
+    select: {
+      id: true,
+      name: true,
+      email: true,
+      phone: true,
+    },
+    take: MAX_BROADCAST_RECIPIENTS + 1,
+  });
+
+  return rows
+    .map((row): ResolvedRecipient | null => {
+      const email = row.email?.trim() ?? '';
+      if (!email) return null;
+      return {
+        key: `volunteer:${row.id}`,
+        registrationId: null,
+        name: row.name?.trim() || email,
+        email,
+        phone: normalizePhone(row.phone),
+        // No VolunteerSignup.smsConsent — email only, never silent SMS.
+        smsConsent: false,
+        roleKind: 'VOLUNTEER',
+        source: 'volunteer',
+      };
+    })
+    .filter((r): r is ResolvedRecipient => r !== null);
+}
+
+/**
+ * Source-aware recipient resolution (#178).
+ * Unions attendees (existing path) with event-scoped sponsors / volunteers,
+ * then dedups by normalized email (prefer attendee when emails collide).
+ */
+async function resolveRecipients(
+  eventId: string,
+  audience: AudienceSelector
+): Promise<ResolvedRecipient[] | { error: string }> {
+  const collected: ResolvedRecipient[] = [];
+
+  // Individual + saved_segment are always attendee-only (groups forced on parse).
+  const wantsAttendees =
+    audience.mode === 'individual' ||
+    audience.mode === 'saved_segment' ||
+    audienceIncludes(audience, 'attendees');
+
+  if (wantsAttendees) {
+    const attendees = await resolveAttendeeRecipients(eventId, audience);
+    if (!Array.isArray(attendees)) return attendees;
+    collected.push(...attendees);
+  }
+
+  if (audience.mode === 'segment' && audienceIncludes(audience, 'sponsors')) {
+    collected.push(...(await resolveSponsorRecipients(eventId, audience)));
+  }
+
+  if (audience.mode === 'segment' && audienceIncludes(audience, 'volunteers')) {
+    collected.push(...(await resolveVolunteerRecipients(eventId, audience)));
+  }
+
+  return dedupeRecipientsByEmail(collected);
 }
 
 async function markRecipient(
   broadcastId: string,
-  registrationId: string,
+  recipient: Pick<ResolvedRecipient, 'registrationId' | 'email'>,
   channel: 'EMAIL' | 'SMS',
   success: boolean,
   error?: string
 ) {
+  const data = {
+    status: success ? ('SENT' as const) : ('FAILED' as const),
+    error: success ? null : error?.slice(0, 200) || 'Delivery failed',
+  };
+  if (recipient.registrationId) {
+    await prisma.broadcastRecipient.updateMany({
+      where: {
+        broadcastId,
+        registrationId: recipient.registrationId,
+        channel,
+      },
+      data,
+    });
+    return;
+  }
+  // Non-registration recipients: match denormalized email (registrationId null).
   await prisma.broadcastRecipient.updateMany({
-    where: { broadcastId, registrationId, channel },
-    data: {
-      status: success ? 'SENT' : 'FAILED',
-      error: success ? null : error?.slice(0, 200) || 'Delivery failed',
+    where: {
+      broadcastId,
+      registrationId: null,
+      email: recipient.email,
+      channel,
     },
+    data,
   });
 }
 
@@ -297,7 +425,7 @@ export async function sendBroadcast(
     };
   }
 
-  const [ticketTypes, selectedRegistrations, ownedSegments] =
+  const [ticketTypes, selectedRegistrations, ownedSegments, ownedSponsorTiers] =
     await Promise.all([
       audience.ticketTypeIds.length
         ? prisma.ticketType.findMany({
@@ -324,13 +452,26 @@ export async function sendBroadcast(
             select: { id: true, name: true },
           })
         : Promise.resolve([] as { id: string; name: string }[]),
+      audience.sponsorTierIds.length
+        ? prisma.sponsorTier.findMany({
+            where: {
+              id: { in: audience.sponsorTierIds },
+              OR: [
+                { eventId: event.id },
+                { eventSponsors: { some: { eventId: event.id } } },
+              ],
+            },
+            select: { id: true, name: true },
+          })
+        : Promise.resolve([] as { id: string; name: string }[]),
     ]);
 
   const ownershipError = validateAudienceOwnership(
     audience,
     ticketTypes.map((ticketType) => ticketType.id),
     selectedRegistrations.map((registration) => registration.id),
-    ownedSegments.map((segment) => segment.id)
+    ownedSegments.map((segment) => segment.id),
+    ownedSponsorTiers.map((tier) => tier.id)
   );
   if (ownershipError) {
     return { success: false, error: ownershipError };
@@ -399,7 +540,8 @@ export async function sendBroadcast(
     audience,
     new Map(ticketTypes.map((ticketType) => [ticketType.id, ticketType.name])),
     recipients.length,
-    ownedSegments[0]?.name ?? null
+    ownedSegments[0]?.name ?? null,
+    new Map(ownedSponsorTiers.map((tier) => [tier.id, tier.name]))
   );
   let broadcast: { id: string };
   try {
@@ -453,7 +595,7 @@ export async function sendBroadcast(
     if (wantsEmail && emailAllowed(recipient.email)) {
       pendingRows.push({
         broadcastId: broadcast.id,
-        registrationId: recipient.id,
+        registrationId: recipient.registrationId,
         name: recipient.name,
         email: recipient.email,
         channel: 'EMAIL',
@@ -462,8 +604,9 @@ export async function sendBroadcast(
     if (wantsSms && smsAllowed(recipient)) {
       pendingRows.push({
         broadcastId: broadcast.id,
-        registrationId: recipient.id,
+        registrationId: recipient.registrationId,
         name: recipient.name,
+        email: recipient.email,
         phone: recipient.phone,
         channel: 'SMS',
       });
@@ -534,7 +677,7 @@ export async function sendBroadcast(
               });
               await markRecipient(
                 broadcast.id,
-                recipient.id,
+                recipient,
                 'EMAIL',
                 result.success,
                 result.error
@@ -549,7 +692,7 @@ export async function sendBroadcast(
               const result = await sendSms({ to: recipient.phone!, body: smsText });
               await markRecipient(
                 broadcast.id,
-                recipient.id,
+                recipient,
                 'SMS',
                 result.success,
                 result.error

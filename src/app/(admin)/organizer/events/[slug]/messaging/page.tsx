@@ -6,7 +6,11 @@
 export const dynamic = 'force-dynamic';
 
 import { requireAdminOrDemoEvent } from '@/lib/auth';
-import { buildSavedSegmentAudienceWhere } from '@/lib/broadcasts';
+import {
+  MESSAGEABLE_STATUSES,
+  MESSAGEABLE_VOLUNTEER_STATUSES,
+  buildSavedSegmentAudienceWhere,
+} from '@/lib/broadcasts';
 import { listTicketTypesWithCounts } from '@/lib/broadcast-recipients';
 import { prisma } from '@/lib/db';
 import { isResendConfigured } from '@/lib/resend';
@@ -33,7 +37,21 @@ export default async function MessagingPage({ params }: MessagingPageProps) {
   // groupBy; individual pick uses server-side cursor search; send path resolves
   // recipients on the server with a hard take cap. Saved-segment counts use
   // prisma.count (not findMany of every matching row).
-  const [ticketTypes, broadcasts, savedSegmentRows] = await Promise.all([
+  //
+  // #178: load sponsor-tier + volunteer aggregates only (small, event-scoped)
+  // for group toggles / filter labels — never ship full contact tables for
+  // audience math; live mixed counts go through previewBroadcastAudience.
+  const [
+    ticketTypes,
+    broadcasts,
+    savedSegmentRows,
+    sponsorTiers,
+    sponsorContactsByTier,
+    volunteerStatusGroups,
+    attendeeCount,
+    sponsorCount,
+    volunteerCount,
+  ] = await Promise.all([
     listTicketTypesWithCounts(event.id),
     prisma.broadcast.findMany({
       where: { eventId: event.id },
@@ -59,7 +77,59 @@ export default async function MessagingPage({ params }: MessagingPageProps) {
       orderBy: { name: 'asc' },
       select: { id: true, name: true, definition: true },
     }),
+    prisma.sponsorTier.findMany({
+      where: {
+        OR: [
+          { eventId: event.id },
+          { eventSponsors: { some: { eventId: event.id } } },
+        ],
+      },
+      orderBy: { displayOrder: 'asc' },
+      select: { id: true, name: true },
+    }),
+    prisma.eventSponsor.groupBy({
+      by: ['tierId'],
+      where: {
+        eventId: event.id,
+        sponsor: { contactEmail: { not: '' } },
+      },
+      _count: { _all: true },
+    }),
+    prisma.volunteerSignup.groupBy({
+      by: ['status'],
+      where: {
+        eventId: event.id,
+        status: { in: [...MESSAGEABLE_VOLUNTEER_STATUSES] },
+        email: { not: '' },
+      },
+      _count: { _all: true },
+    }),
+    prisma.registration.count({
+      where: {
+        eventId: event.id,
+        status: { in: [...MESSAGEABLE_STATUSES] },
+      },
+    }),
+    prisma.eventSponsor.count({
+      where: {
+        eventId: event.id,
+        sponsor: { contactEmail: { not: '' } },
+      },
+    }),
+    prisma.volunteerSignup.count({
+      where: {
+        eventId: event.id,
+        status: { in: [...MESSAGEABLE_VOLUNTEER_STATUSES] },
+        email: { not: '' },
+      },
+    }),
   ]);
+
+  const tierCountMap = new Map(
+    sponsorContactsByTier.map((row) => [row.tierId, row._count._all])
+  );
+  // volunteerStatusGroups kept for future per-status badges; total is enough for now.
+  void volunteerStatusGroups;
 
   const savedSegments = await Promise.all(
     savedSegmentRows.map(async (segment) => {
@@ -106,6 +176,16 @@ export default async function MessagingPage({ params }: MessagingPageProps) {
         roleKind: ticketType.roleKind ?? undefined,
         activeCount: ticketType.activeCount,
       }))}
+      sponsorTiers={sponsorTiers.map((tier) => ({
+        id: tier.id,
+        name: tier.name,
+        contactCount: tierCountMap.get(tier.id) ?? 0,
+      }))}
+      groupCounts={{
+        attendees: attendeeCount,
+        sponsors: sponsorCount,
+        volunteers: volunteerCount,
+      }}
       savedSegments={savedSegments}
       broadcasts={broadcasts.map((b) => ({
         ...b,

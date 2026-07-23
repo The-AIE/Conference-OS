@@ -15,11 +15,18 @@ vi.mock('sonner', () => ({
   },
 }));
 
+const previewBroadcastAudience = vi.fn();
+const searchMessagingAttendees = vi.fn();
+
 vi.mock(
   '../../src/app/(admin)/organizer/events/[slug]/messaging/actions',
   () => ({
     sendBroadcast: vi.fn(),
     sendTestBroadcast: vi.fn(),
+    previewBroadcastAudience: (...args: unknown[]) =>
+      previewBroadcastAudience(...args),
+    searchMessagingAttendees: (...args: unknown[]) =>
+      searchMessagingAttendees(...args),
   })
 );
 
@@ -40,6 +47,7 @@ const baseProps = {
       isVendor: false,
       isVirtual: false,
       roleKind: 'ATTENDEE',
+      activeCount: 2,
     },
     {
       id: 'tt-vip',
@@ -47,6 +55,7 @@ const baseProps = {
       isVendor: false,
       isVirtual: false,
       roleKind: 'ATTENDEE',
+      activeCount: 1,
     },
     {
       id: 'tt-vol',
@@ -54,6 +63,7 @@ const baseProps = {
       isVendor: false,
       isVirtual: false,
       roleKind: 'VOLUNTEER',
+      activeCount: 0,
     },
     {
       id: 'tt-vendor',
@@ -61,37 +71,18 @@ const baseProps = {
       isVendor: true,
       isVirtual: false,
       roleKind: 'VENDOR',
+      activeCount: 0,
     },
   ],
-  attendees: [
-    {
-      id: 'a1',
-      name: 'Ada Lovelace',
-      email: 'ada@example.com',
-      smsEligible: true,
-      status: 'CONFIRMED',
-      checkedIn: false,
-      ticketTypeId: 'tt-ga',
-    },
-    {
-      id: 'a2',
-      name: 'Grace Hopper',
-      email: 'grace@example.com',
-      smsEligible: false,
-      status: 'CONFIRMED',
-      checkedIn: true,
-      ticketTypeId: 'tt-vip',
-    },
-    {
-      id: 'a3',
-      name: 'Alan Turing',
-      email: 'alan@example.com',
-      smsEligible: true,
-      status: 'PENDING',
-      checkedIn: false,
-      ticketTypeId: 'tt-ga',
-    },
+  sponsorTiers: [
+    { id: 'tier-gold', name: 'Gold', contactCount: 2 },
+    { id: 'tier-silver', name: 'Silver', contactCount: 1 },
   ],
+  groupCounts: {
+    attendees: 3,
+    sponsors: 3,
+    volunteers: 0,
+  },
   savedSegments: [
     {
       id: 'seg-vip',
@@ -105,6 +96,43 @@ const baseProps = {
   emailEnabled: true,
   smsEnabled: true,
 };
+
+/**
+ * Simulate server-side preview counts for the a11y suite (#450).
+ * Ticket filters map to fixed totals so the live region still updates.
+ */
+function mockPreviewFromAudience(audience: {
+  ticketTypeIds?: string[];
+  statuses?: string[];
+  groups?: string[];
+}) {
+  const groups = audience.groups ?? ['attendees'];
+  if (!groups.includes('attendees')) {
+    return { success: true as const, total: 0, smsEligible: 0 };
+  }
+  const ticketTypeIds = audience.ticketTypeIds ?? [];
+  const statuses = audience.statuses ?? [];
+  // Mirror the old client fixture: 3 attendees (2 GA, 1 VIP), statuses mixed.
+  // GA: Ada (CONFIRMED), Alan (PENDING). VIP: Grace (CONFIRMED).
+  type Row = { ticketTypeId: string; status: string; sms: boolean };
+  const rows: Row[] = [
+    { ticketTypeId: 'tt-ga', status: 'CONFIRMED', sms: true },
+    { ticketTypeId: 'tt-vip', status: 'CONFIRMED', sms: false },
+    { ticketTypeId: 'tt-ga', status: 'PENDING', sms: true },
+  ];
+  const matched = rows.filter((r) => {
+    if (ticketTypeIds.length && !ticketTypeIds.includes(r.ticketTypeId)) {
+      return false;
+    }
+    if (statuses.length && !statuses.includes(r.status)) return false;
+    return true;
+  });
+  return {
+    success: true as const,
+    total: matched.length,
+    smsEligible: matched.filter((r) => r.sms).length,
+  };
+}
 
 function buttonByText(container: HTMLElement, text: string): HTMLButtonElement | null {
   return (
@@ -127,16 +155,33 @@ describe('broadcast audience selection accessibility', () => {
         IS_REACT_ACT_ENVIRONMENT: boolean;
       }
     ).IS_REACT_ACT_ENVIRONMENT = true;
+
+    previewBroadcastAudience.mockImplementation(
+      async (input: { audience: Parameters<typeof mockPreviewFromAudience>[0] }) =>
+        mockPreviewFromAudience(input.audience ?? {})
+    );
+    searchMessagingAttendees.mockResolvedValue({
+      success: true,
+      rows: [],
+      hasMore: false,
+      nextCursor: null,
+      pageSize: 50,
+    });
   });
 
   afterEach(() => {
     act(() => root.unmount());
     container.remove();
+    vi.clearAllMocks();
   });
 
   async function renderClient() {
     await act(async () => {
       root.render(createElement(MessagingClient, baseProps));
+    });
+    // Flush the debounced preview effect (150ms).
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 200));
     });
   }
 
@@ -179,6 +224,22 @@ describe('broadcast audience selection accessibility', () => {
     await act(async () => {
       byClass?.click();
     });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    });
+
+    // #178: recipient groups are exposed with pressed state.
+    const groups = container.querySelector(
+      '[role="group"][aria-labelledby="broadcast-groups-label"]'
+    );
+    expect(groups).not.toBeNull();
+    const attendeesGroup = Array.from(
+      groups!.querySelectorAll<HTMLButtonElement>('button')
+    ).find((button) =>
+      /Attendees/.test(button.textContent?.replace(/\s+/g, ' ') ?? '')
+    );
+    expect(attendeesGroup).not.toBeUndefined();
+    expect(attendeesGroup?.getAttribute('aria-pressed')).toBe('true');
 
     const statusGroup = container.querySelector(
       '[role="group"][aria-labelledby="broadcast-status-label"]'
@@ -227,12 +288,18 @@ describe('broadcast audience selection accessibility', () => {
     await act(async () => {
       vipCheckbox?.click();
     });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    });
 
     expect(live?.textContent).toMatch(/1\s*recipients/);
 
     const confirmed = buttonByText(container, 'Confirmed');
     await act(async () => {
       confirmed?.click();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 200));
     });
     // VIP + CONFIRMED → still Grace only
     expect(live?.textContent).toMatch(/1\s*recipients/);
@@ -244,6 +311,9 @@ describe('broadcast audience selection accessibility', () => {
     );
     await act(async () => {
       gaCheckbox?.click();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 200));
     });
     // GA + VIP + CONFIRMED → Ada + Grace
     expect(live?.textContent).toMatch(/2\s*recipients/);

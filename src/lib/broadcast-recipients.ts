@@ -10,7 +10,10 @@ import 'server-only';
 
 import type { Prisma, RegistrationStatus } from '@prisma/client';
 import {
+  audienceIncludes,
+  buildEventSponsorWhere,
   buildRegistrationWhere,
+  buildVolunteerSignupWhere,
   type AudienceSelector,
   type CheckedInFilter,
 } from '@/lib/broadcasts';
@@ -90,24 +93,70 @@ export async function listTicketTypesWithCounts(
   }));
 }
 
+/**
+ * Server-side audience counts for the composer preview (#450).
+ * Multi-source segment audiences (#178) sum registration + sponsor + volunteer
+ * counts. Email-overlap across sources is rare; the send path still dedupes
+ * for real delivery. SMS-eligible is always registration-only (sponsors /
+ * volunteers have no smsConsent).
+ */
 export async function countBroadcastAudience(
   eventId: string,
   audience: AudienceSelector
 ): Promise<AudienceCountResult> {
-  const where = buildRegistrationWhere(eventId, audience);
-  const [total, smsEligible] = await Promise.all([
-    prisma.registration.count({ where }),
-    prisma.registration.count({
-      where: {
-        AND: [
-          where,
-          { smsConsent: true },
-          { phone: { not: null } },
-        ],
-      },
-    }),
+  // Individual + saved_segment are attendee-only (parseAudienceSelector forces it).
+  if (audience.mode === 'individual' || audience.mode === 'saved_segment') {
+    const where = buildRegistrationWhere(eventId, audience);
+    // saved_segment callers should use buildSavedSegmentAudienceWhere instead;
+    // this path fail-closes to empty via buildRegistrationWhere.
+    const [total, smsEligible] = await Promise.all([
+      prisma.registration.count({ where }),
+      prisma.registration.count({
+        where: {
+          AND: [where, { smsConsent: true }, { phone: { not: null } }],
+        },
+      }),
+    ]);
+    return { total, smsEligible };
+  }
+
+  const wantsAttendees = audienceIncludes(audience, 'attendees');
+  const wantsSponsors = audienceIncludes(audience, 'sponsors');
+  const wantsVolunteers = audienceIncludes(audience, 'volunteers');
+
+  let attendeeTotal = 0;
+  let smsEligible = 0;
+  if (wantsAttendees) {
+    const where = buildRegistrationWhere(eventId, audience);
+    const [total, sms] = await Promise.all([
+      prisma.registration.count({ where }),
+      prisma.registration.count({
+        where: {
+          AND: [where, { smsConsent: true }, { phone: { not: null } }],
+        },
+      }),
+    ]);
+    attendeeTotal = total;
+    smsEligible = sms;
+  }
+
+  const [sponsorTotal, volunteerTotal] = await Promise.all([
+    wantsSponsors
+      ? prisma.eventSponsor.count({
+          where: buildEventSponsorWhere(eventId, audience),
+        })
+      : Promise.resolve(0),
+    wantsVolunteers
+      ? prisma.volunteerSignup.count({
+          where: buildVolunteerSignupWhere(eventId, audience),
+        })
+      : Promise.resolve(0),
   ]);
-  return { total, smsEligible };
+
+  return {
+    total: attendeeTotal + sponsorTotal + volunteerTotal,
+    smsEligible,
+  };
 }
 
 export async function searchBroadcastAttendees(

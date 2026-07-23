@@ -16,11 +16,31 @@ export const CHECKED_IN_FILTERS = [
 ] as const;
 export type CheckedInFilter = (typeof CHECKED_IN_FILTERS)[number];
 
+/** Recipient-group kinds beyond ticket-type / status / check-in (#178). */
+export const AUDIENCE_GROUP_KINDS = [
+  'attendees',
+  'sponsors',
+  'volunteers',
+] as const;
+export type AudienceGroupKind = (typeof AUDIENCE_GROUP_KINDS)[number];
+
 export const MESSAGEABLE_STATUSES = [
   'PENDING',
   'CONFIRMED',
   'CHECKED_IN',
 ] as const satisfies readonly RegistrationStatus[];
+
+/**
+ * VolunteerSignup statuses that may receive organizer broadcasts.
+ * CANCELLED is never messageable. Matches ACTIVE_SIGNUP_STATUSES (#29).
+ */
+export const MESSAGEABLE_VOLUNTEER_STATUSES = [
+  'SIGNED_UP',
+  'CONFIRMED',
+] as const;
+
+export type MessageableVolunteerStatus =
+  (typeof MESSAGEABLE_VOLUNTEER_STATUSES)[number];
 
 export const MAX_BROADCAST_RECIPIENTS = 1_000;
 const MAX_SELECTOR_IDS = 1_000;
@@ -29,12 +49,25 @@ export type AudienceMode = 'segment' | 'individual' | 'saved_segment';
 
 export interface AudienceSelector {
   mode: AudienceMode;
+  /**
+   * Which recipient sources to include for segment mode (#178).
+   * Individual and saved_segment modes are attendee-only.
+   * Omitted on parse defaults to `['attendees']` for backward compatibility.
+   */
+  groups: AudienceGroupKind[];
   ticketTypeIds: string[];
   statuses: RegistrationStatus[];
   checkedIn: CheckedInFilter;
   individualIds: string[];
   /** Event-owned SavedSegment id when mode is saved_segment (#472). */
   savedSegmentId: string | null;
+  /** Optional EventSponsor tier filter when groups includes sponsors. Empty = all. */
+  sponsorTierIds: string[];
+  /**
+   * Optional VolunteerSignup status filter when groups includes volunteers.
+   * Empty = all messageable (SIGNED_UP + CONFIRMED).
+   */
+  volunteerStatuses: MessageableVolunteerStatus[];
 }
 
 type ParseResult =
@@ -56,6 +89,23 @@ function optionalId(value: unknown): string | null | undefined {
   return trimmed || null;
 }
 
+function isAudienceGroupKind(value: string): value is AudienceGroupKind {
+  return (AUDIENCE_GROUP_KINDS as readonly string[]).includes(value);
+}
+
+function isMessageableVolunteerStatus(
+  value: string
+): value is MessageableVolunteerStatus {
+  return (MESSAGEABLE_VOLUNTEER_STATUSES as readonly string[]).includes(value);
+}
+
+export function audienceIncludes(
+  audience: AudienceSelector,
+  kind: AudienceGroupKind
+): boolean {
+  return audience.groups.includes(kind);
+}
+
 export function parseAudienceSelector(input: unknown): ParseResult {
   if (!input || typeof input !== 'object') {
     return { ok: false, error: 'Choose a valid audience' };
@@ -74,17 +124,22 @@ export function parseAudienceSelector(input: unknown): ParseResult {
   const statuses = uniqueStrings(raw.statuses);
   const individualIds = uniqueStrings(raw.individualIds);
   const savedSegmentId = optionalId(raw.savedSegmentId);
+  const sponsorTierIds = uniqueStrings(raw.sponsorTierIds);
+  const volunteerStatusRaw = uniqueStrings(raw.volunteerStatuses);
   if (
     !ticketTypeIds ||
     !statuses ||
     !individualIds ||
+    !sponsorTierIds ||
+    !volunteerStatusRaw ||
     savedSegmentId === undefined
   ) {
     return { ok: false, error: 'Audience filters must be lists of IDs or statuses' };
   }
   if (
     ticketTypeIds.length > MAX_SELECTOR_IDS ||
-    individualIds.length > MAX_SELECTOR_IDS
+    individualIds.length > MAX_SELECTOR_IDS ||
+    sponsorTierIds.length > MAX_SELECTOR_IDS
   ) {
     return { ok: false, error: 'Audience selection is too large' };
   }
@@ -98,6 +153,12 @@ export function parseAudienceSelector(input: unknown): ParseResult {
   ) {
     return { ok: false, error: 'Audience contains an invalid registration status' };
   }
+  if (volunteerStatusRaw.some((status) => !isMessageableVolunteerStatus(status))) {
+    return {
+      ok: false,
+      error: 'Audience contains an invalid volunteer status',
+    };
+  }
 
   const checkedIn = raw.checkedIn ?? 'all';
   if (
@@ -108,10 +169,46 @@ export function parseAudienceSelector(input: unknown): ParseResult {
     return { ok: false, error: 'Choose a valid check-in filter' };
   }
 
-  if (raw.mode === 'individual' && individualIds.length === 0) {
-    return { ok: false, error: 'Choose at least one attendee' };
+  // groups omitted → attendees only (backward compatible). Explicit empty → error.
+  let groups: AudienceGroupKind[];
+  if (raw.groups === undefined) {
+    groups = ['attendees'];
+  } else {
+    const parsedGroups = uniqueStrings(raw.groups);
+    if (!parsedGroups) {
+      return { ok: false, error: 'Audience filters must be lists of IDs or statuses' };
+    }
+    if (parsedGroups.some((g) => !isAudienceGroupKind(g))) {
+      return { ok: false, error: 'Audience contains an invalid recipient group' };
+    }
+    if (parsedGroups.length === 0) {
+      return { ok: false, error: 'Choose at least one recipient group' };
+    }
+    groups = parsedGroups as AudienceGroupKind[];
   }
 
+  // Individual mode is attendee-only (explicit registration IDs).
+  if (raw.mode === 'individual') {
+    if (individualIds.length === 0) {
+      return { ok: false, error: 'Choose at least one attendee' };
+    }
+    return {
+      ok: true,
+      value: {
+        mode: 'individual',
+        groups: ['attendees'],
+        ticketTypeIds: [],
+        statuses: [],
+        checkedIn: 'all',
+        individualIds,
+        savedSegmentId: null,
+        sponsorTierIds: [],
+        volunteerStatuses: [],
+      },
+    };
+  }
+
+  // Saved segments are registration compilers (#472) — attendee-only.
   if (raw.mode === 'saved_segment') {
     if (!savedSegmentId) {
       return { ok: false, error: 'Choose a saved segment' };
@@ -120,27 +217,37 @@ export function parseAudienceSelector(input: unknown): ParseResult {
       ok: true,
       value: {
         mode: 'saved_segment',
+        groups: ['attendees'],
         ticketTypeIds: [],
         statuses: [],
         checkedIn: 'all',
         individualIds: [],
         savedSegmentId,
+        sponsorTierIds: [],
+        volunteerStatuses: [],
       },
     };
   }
 
+  // Segment mode: multi-source groups (attendees / sponsors / volunteers).
   return {
     ok: true,
     value: {
-      mode: raw.mode,
-      ticketTypeIds: raw.mode === 'segment' ? ticketTypeIds : [],
-      statuses: (raw.mode === 'segment'
+      mode: 'segment',
+      groups,
+      ticketTypeIds: groups.includes('attendees') ? ticketTypeIds : [],
+      statuses: (groups.includes('attendees')
         ? statuses
         : []) as RegistrationStatus[],
-      checkedIn:
-        raw.mode === 'segment' ? (checkedIn as CheckedInFilter) : 'all',
-      individualIds: raw.mode === 'individual' ? individualIds : [],
+      checkedIn: groups.includes('attendees')
+        ? (checkedIn as CheckedInFilter)
+        : 'all',
+      individualIds: [],
       savedSegmentId: null,
+      sponsorTierIds: groups.includes('sponsors') ? sponsorTierIds : [],
+      volunteerStatuses: (groups.includes('volunteers')
+        ? volunteerStatusRaw
+        : []) as MessageableVolunteerStatus[],
     },
   };
 }
@@ -149,11 +256,13 @@ export function validateAudienceOwnership(
   audience: AudienceSelector,
   eventTicketTypeIds: Iterable<string>,
   eventRegistrationIds: Iterable<string>,
-  eventSavedSegmentIds: Iterable<string> = []
+  eventSavedSegmentIds: Iterable<string> = [],
+  eventSponsorTierIds: Iterable<string> = []
 ): string | null {
   const ownedTicketTypes = new Set(eventTicketTypeIds);
   const ownedRegistrations = new Set(eventRegistrationIds);
   const ownedSegments = new Set(eventSavedSegmentIds);
+  const ownedTiers = new Set(eventSponsorTierIds);
 
   if (audience.ticketTypeIds.some((id) => !ownedTicketTypes.has(id))) {
     return 'One or more ticket classes do not belong to this event';
@@ -168,6 +277,9 @@ export function validateAudienceOwnership(
   ) {
     return 'The selected saved segment does not belong to this event';
   }
+  if (audience.sponsorTierIds.some((id) => !ownedTiers.has(id))) {
+    return 'One or more sponsor tiers do not belong to this event';
+  }
   return null;
 }
 
@@ -175,6 +287,8 @@ export function validateAudienceOwnership(
  * Ad-hoc class/status/check-in or individual ID audience where.
  * Saved-segment audiences must use compileSegmentFilter via
  * buildSavedSegmentAudienceWhere (messaging resolveRecipients).
+ * Non-attendee-only segment audiences should not call this for resolution;
+ * when called without attendees it fail-closes to an empty id set.
  */
 export function buildRegistrationWhere(
   eventId: string,
@@ -190,6 +304,13 @@ export function buildRegistrationWhere(
 
   if (audience.mode === 'saved_segment') {
     // Fail closed if a caller forgets the compiler path.
+    where.id = { in: [] };
+    where.status = { in: [...MESSAGEABLE_STATUSES] };
+    return where;
+  }
+
+  // Segment without attendees: no registration rows.
+  if (!audienceIncludes(audience, 'attendees')) {
     where.id = { in: [] };
     where.status = { in: [...MESSAGEABLE_STATUSES] };
     return where;
@@ -228,11 +349,51 @@ export function buildSavedSegmentAudienceWhere(
   };
 }
 
+/**
+ * EventSponsor where for sponsor-contact audiences (#178).
+ * Always scoped to eventId; optional tier filter.
+ */
+export function buildEventSponsorWhere(
+  eventId: string,
+  audience: AudienceSelector
+): Prisma.EventSponsorWhereInput {
+  const where: Prisma.EventSponsorWhereInput = { eventId };
+  if (audience.sponsorTierIds.length) {
+    where.tierId = { in: audience.sponsorTierIds };
+  }
+  // Require a usable contact email on the linked Sponsor.
+  where.sponsor = {
+    contactEmail: { not: '' },
+  };
+  return where;
+}
+
+/**
+ * VolunteerSignup where for volunteer audiences (#178 / #29).
+ * Always scoped to eventId; excludes CANCELLED unless explicitly impossible
+ * (messageable allowlist only). Empty volunteerStatuses ⇒ all messageable.
+ */
+export function buildVolunteerSignupWhere(
+  eventId: string,
+  audience: AudienceSelector
+): Prisma.VolunteerSignupWhereInput {
+  const statuses =
+    audience.volunteerStatuses.length > 0
+      ? audience.volunteerStatuses
+      : [...MESSAGEABLE_VOLUNTEER_STATUSES];
+  return {
+    eventId,
+    status: { in: [...statuses] },
+    email: { not: '' },
+  };
+}
+
 export function buildAudienceLabel(
   audience: AudienceSelector,
   ticketTypeNames: ReadonlyMap<string, string>,
   recipientCount: number,
-  savedSegmentName?: string | null
+  savedSegmentName?: string | null,
+  sponsorTierNames: ReadonlyMap<string, string> = new Map()
 ): string {
   if (audience.mode === 'individual') {
     return `Individual selection (${recipientCount})`;
@@ -243,18 +404,74 @@ export function buildAudienceLabel(
     return `Segment: ${name} (${recipientCount})`;
   }
 
-  const parts = [
-    audience.ticketTypeIds.length
-      ? audience.ticketTypeIds
-          .map((id) => ticketTypeNames.get(id))
+  const groupParts: string[] = [];
+
+  if (audienceIncludes(audience, 'attendees')) {
+    const attendeeBits = [
+      audience.ticketTypeIds.length
+        ? audience.ticketTypeIds
+            .map((id) => ticketTypeNames.get(id))
+            .filter((name): name is string => Boolean(name))
+            .join(', ')
+        : 'All classes',
+    ];
+    if (audience.statuses.length) attendeeBits.push(audience.statuses.join('/'));
+    if (audience.checkedIn === 'checked_in') attendeeBits.push('checked in');
+    if (audience.checkedIn === 'not_checked_in')
+      attendeeBits.push('not checked in');
+    groupParts.push(`Attendees: ${attendeeBits.join(' · ')}`);
+  }
+
+  if (audienceIncludes(audience, 'sponsors')) {
+    const tierLabel = audience.sponsorTierIds.length
+      ? audience.sponsorTierIds
+          .map((id) => sponsorTierNames.get(id))
           .filter((name): name is string => Boolean(name))
           .join(', ')
-      : 'All classes',
-  ];
-  if (audience.statuses.length) parts.push(audience.statuses.join('/'));
-  if (audience.checkedIn === 'checked_in') parts.push('checked in');
-  if (audience.checkedIn === 'not_checked_in') parts.push('not checked in');
-  return parts.join(' · ');
+      : 'all tiers';
+    groupParts.push(`Sponsors (${tierLabel})`);
+  }
+
+  if (audienceIncludes(audience, 'volunteers')) {
+    const statusLabel = audience.volunteerStatuses.length
+      ? audience.volunteerStatuses.join('/')
+      : 'active';
+    groupParts.push(`Volunteers (${statusLabel})`);
+  }
+
+  if (groupParts.length === 0) {
+    return `Audience (${recipientCount})`;
+  }
+  // Single attendee-only group: keep the classic compact label for continuity.
+  if (
+    groupParts.length === 1 &&
+    audienceIncludes(audience, 'attendees') &&
+    audience.groups.length === 1
+  ) {
+    const classic = groupParts[0]!.replace(/^Attendees: /, '');
+    return classic;
+  }
+  return groupParts.join(' + ');
+}
+
+/**
+ * Deduplicate mixed-audience recipients by normalized email.
+ * Prefer attendee rows (have registrationId / smsConsent) when emails collide.
+ */
+export function dedupeRecipientsByEmail<
+  T extends { email: string; source: 'attendee' | 'sponsor' | 'volunteer' },
+>(recipients: T[]): T[] {
+  const rank = { attendee: 0, sponsor: 1, volunteer: 2 } as const;
+  const byEmail = new Map<string, T>();
+  for (const recipient of recipients) {
+    const key = recipient.email.trim().toLowerCase();
+    if (!key) continue;
+    const existing = byEmail.get(key);
+    if (!existing || rank[recipient.source] < rank[existing.source]) {
+      byEmail.set(key, recipient);
+    }
+  }
+  return [...byEmail.values()];
 }
 
 function escapeHtml(value: string): string {
