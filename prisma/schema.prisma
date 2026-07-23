@@ -2000,3 +2000,45 @@ model Referral {
   @@index([referrerClerkId])
   @@index([eventId])
 }
+
+/// #200/#201: auditable, withdrawable consent for sharing attendee data with
+/// sponsors. Preserves the exact text the attendee saw (evidence), who could
+/// receive data (scope), and later withdrawal. Additive (no required backfill).
+model AttendeeConsent {
+  id             String    @id @default(cuid())
+  eventId        String?
+  clerkUserId    String?
+  attendeeEmail  String
+  purpose        String // "sponsor_data_sharing" | ...
+  consentText    String // exact disclosure text shown (evidence)
+  consentVersion String?
+  granted        Boolean // true = opted in at grant time
+  scope          Json? // who could receive (sponsor ids/tiers, etc.)
+  sourceIp       String?
+  grantedAt      DateTime  @default(now())
+  withdrawnAt    DateTime? // set when the attendee withdraws
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([attendeeEmail])
+  @@index([eventId])
+  @@index([purpose])
+}
+
+/// #50: per-channel/per-category messaging opt-in preference (CAN-SPAM/TCPA).
+/// One row per (email, channel, category). STOP/unsubscribe sets optedIn=false.
+/// Additive.
+model CommPreference {
+  id          String   @id @default(cuid())
+  clerkUserId String?
+  email       String
+  phone       String?
+  channel     String // "email" | "sms"
+  category    String // "transactional" | "marketing" | "event_updates" | "community"
+  optedIn     Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([email, channel, category])
+  @@index([clerkUserId])
+}
