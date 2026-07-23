@@ -287,13 +287,23 @@ export default async function ProfilePage() {
                     ) : null}
                   </p>
                 </div>
-                <Link
-                  href={`/events/${reg.event.slug}`}
-                  className="inline-flex shrink-0 items-center gap-1 text-sm font-medium text-[#0055FF] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0055FF] focus-visible:ring-offset-2"
-                >
-                  View event{" "}
-                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                </Link>
+                <div className="flex shrink-0 flex-wrap items-center gap-3">
+                  {reg.status === "CONFIRMED" ? (
+                    <Link
+                      href={`/events/${reg.event.slug}/me`}
+                      className="inline-flex items-center gap-1 text-sm font-medium text-[#0055FF] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0055FF] focus-visible:ring-offset-2"
+                    >
+                      Event home
+                    </Link>
+                  ) : null}
+                  <Link
+                    href={`/events/${reg.event.slug}`}
+                    className="inline-flex items-center gap-1 text-sm font-medium text-gray-600 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0055FF] focus-visible:ring-offset-2"
+                  >
+                    View event{" "}
+                    <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                  </Link>
+                </div>
               </li>
             ))}
           </ul>

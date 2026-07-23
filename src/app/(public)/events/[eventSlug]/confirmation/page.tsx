@@ -255,17 +255,17 @@ export default async function ConfirmationPage({
           </div>
         </div>
 
-        {/* Action Buttons */}
+        {/* Action Buttons — post-registration home (#53) is the primary CTA */}
         <div className="flex flex-col sm:flex-row gap-4 justify-center">
           <Link
-            href={`/events/${eventSlug}`}
-            className="inline-flex items-center justify-center rounded-lg border-2 border-gray-300 px-8 py-3 font-semibold text-gray-700 hover:bg-gray-50 transition-colors"
+            href={`/events/${eventSlug}/me`}
+            className="inline-flex items-center justify-center rounded-lg bg-nebula-500 px-8 py-3 font-semibold text-white hover:bg-nebula-600 transition-colors"
           >
-            Back to Event
+            Go to your event home
           </Link>
           <Link
             href={`/events/${eventSlug}/schedule`}
-            className="inline-flex items-center justify-center rounded-lg bg-nebula-500 px-8 py-3 font-semibold text-white hover:bg-nebula-600 transition-colors"
+            className="inline-flex items-center justify-center rounded-lg border-2 border-gray-300 px-8 py-3 font-semibold text-gray-700 hover:bg-gray-50 transition-colors"
           >
             View Schedule
           </Link>
