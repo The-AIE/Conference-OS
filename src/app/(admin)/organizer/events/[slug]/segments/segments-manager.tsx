@@ -10,6 +10,7 @@ import { useRouter } from 'next/navigation';
 import {
   ChevronLeft,
   ChevronRight,
+  Download,
   Filter,
   Pencil,
   Plus,
@@ -493,8 +494,9 @@ export default function SegmentsManager({
             Filter attendees for {eventName} with allowlisted fields.
             Definitions compile to a safe Prisma query (never raw SQL), are
             event-scoped and paginated server-side. Save a working filter as
-            a reusable segment for messaging and reports, or push current
-            membership to the configured CRM (Monday.com) when ready.
+            a reusable segment for messaging and reports, export its
+            membership as CSV, or push current membership to the configured
+            CRM (Monday.com) when ready.
           </p>
         </div>
       </div>
@@ -1087,6 +1089,18 @@ export default function SegmentsManager({
                           >
                             Load
                           </button>
+                          <a
+                            href={`/organizer/events/${encodeURIComponent(
+                              slug
+                            )}/segments/export?segmentId=${encodeURIComponent(
+                              segment.id
+                            )}`}
+                            className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-emerald-300 hover:bg-emerald-500/10"
+                            aria-label={`Export ${segment.name} as CSV`}
+                          >
+                            <Download className="h-3.5 w-3.5" aria-hidden={true} />
+                            Export CSV
+                          </a>
                           <button
                             type="button"
                             onClick={() => pushToCrm(segment)}
