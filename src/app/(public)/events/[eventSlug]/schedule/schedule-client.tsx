@@ -32,6 +32,8 @@ interface ScheduleClientProps {
   timezone: string;
   tracks: Track[];
   sessions: SessionItem[];
+  /** When true, show a link to the attendee directory (#453). */
+  directoryEnabled?: boolean;
 }
 
 type ScheduleViewMode = 'grid' | 'list';
@@ -258,6 +260,7 @@ export default function ScheduleClient({
   tracks,
   sessions,
   timezone,
+  directoryEnabled = false,
 }: ScheduleClientProps) {
   const [selectedTrackId, setSelectedTrackId] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<ScheduleViewMode>('grid');
@@ -293,6 +296,16 @@ export default function ScheduleClient({
             {sessions[0] && (
               <p className="mt-2 text-sm text-gray-500" data-testid="schedule-timezone-note">
                 {allTimesInZoneLabel(timezone, sessions[0].startTime)}
+              </p>
+            )}
+            {directoryEnabled && (
+              <p className="mt-3 text-sm">
+                <Link
+                  href={`/events/${eventSlug}/directory`}
+                  className="font-medium text-nebula-700 underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-nebula-500"
+                >
+                  Browse attendee directory
+                </Link>
               </p>
             )}
           </div>

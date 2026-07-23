@@ -273,12 +273,20 @@ export default async function AttendeeHomePage({
             Event page
           </Link>
           {directoryEnabled && (
-            <Link
-              href={`/events/${eventSlug}/me/directory`}
-              className="inline-flex items-center justify-center rounded-lg border-2 border-gray-300 px-6 py-3 text-sm font-semibold text-gray-700 hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-nebula-500 focus-visible:ring-offset-2"
-            >
-              Directory settings
-            </Link>
+            <>
+              <Link
+                href={`/events/${eventSlug}/directory`}
+                className="inline-flex items-center justify-center rounded-lg border-2 border-gray-300 px-6 py-3 text-sm font-semibold text-gray-700 hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-nebula-500 focus-visible:ring-offset-2"
+              >
+                Browse directory
+              </Link>
+              <Link
+                href={`/events/${eventSlug}/me/directory`}
+                className="inline-flex items-center justify-center rounded-lg border-2 border-gray-300 px-6 py-3 text-sm font-semibold text-gray-700 hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-nebula-500 focus-visible:ring-offset-2"
+              >
+                Directory settings
+              </Link>
+            </>
           )}
           <Link
             href={`/events/${eventSlug}/me/messages`}

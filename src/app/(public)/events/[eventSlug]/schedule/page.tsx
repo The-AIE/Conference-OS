@@ -8,6 +8,10 @@ import { notFound } from 'next/navigation';
 import { ScheduleComingSoon } from '@/components/schedule-coming-soon';
 import { isSchedulePublished } from '@/lib/schedule-visibility';
 import { isSessionWithinEventWindow } from '@/lib/schedule-editor';
+import {
+  ATTENDEE_DIRECTORY_FLAG,
+  isFeatureEnabled,
+} from '@/lib/event-features';
 import ScheduleClient from './schedule-client';
 
 interface SchedulePageProps {
@@ -89,6 +93,8 @@ export default async function SchedulePage({ params }: SchedulePageProps) {
     )
   );
 
+  const directoryEnabled = isFeatureEnabled(event, ATTENDEE_DIRECTORY_FLAG);
+
   return (
     <ScheduleClient
       eventSlug={eventSlug}
@@ -114,6 +120,7 @@ export default async function SchedulePage({ params }: SchedulePageProps) {
         hasVirtualSession: !!session.virtualSession,
       }))}
       timezone={event.timezone}
+      directoryEnabled={directoryEnabled}
     />
   );
 }
