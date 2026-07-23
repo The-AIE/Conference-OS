@@ -112,6 +112,8 @@ describe("protected-route invert (#385 #389)", () => {
   it("treats health, event icons, and tokenized flows as public", () => {
     for (const path of [
       "/api/health",
+      "/api/status",
+      "/status",
       "/events/ai-space-jam/icon",
       "/events/ai-space-jam/icon-9d2qa4",
       "/events/ai-space-jam/register/group/claim",
@@ -153,6 +155,8 @@ describe("middleware fail-closed without Clerk (#385 #386)", () => {
     for (const path of [
       "/no-such-page",
       "/api/health",
+      "/api/status",
+      "/status",
       "/events/ai-space-jam/icon-9d2qa4",
       "/events/ai-space-jam/register/transfer/tok123",
     ]) {

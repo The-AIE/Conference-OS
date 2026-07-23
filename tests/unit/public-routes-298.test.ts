@@ -39,6 +39,9 @@ describe("public route surfaces (#298 + #385 invert)", () => {
     // Event favicon / health (#389 #385).
     `/events/${slug}/icon-9d2qa4`,
     `/api/health`,
+    // Public status page + readiness probes (#10).
+    `/status`,
+    `/api/status`,
   ])("treats %s as public", (path) => {
     expect(isPublicRouteFallback(path)).toBe(true);
     expect(isProtectedRouteFallback(path)).toBe(false);

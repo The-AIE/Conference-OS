@@ -1,0 +1,387 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+/**
+ * Public system status / readiness probes for #10.
+ *
+ * Live checks use existing models only (DB + DomainEvent heartbeat from the
+ * hourly Inngest `app-health-heartbeat` function). Key third-party services
+ * are reported as configured/not_configured from env presence so the public
+ * endpoint never calls vendor APIs or leaks secrets.
+ *
+ * See docs/runbooks/uptime-status.md.
+ */
+
+import { prisma } from "@/lib/db";
+
+/** DomainEvent.name written by src/inngest/functions.ts `heartbeat`. */
+export const HEARTBEAT_EVENT_NAME = "app.health.heartbeat";
+
+/** Hourly cron + buffer before jobs look stale. */
+export const HEARTBEAT_OK_MS = 90 * 60 * 1000;
+
+/** After this age without a heartbeat, jobs are reported degraded. */
+export const HEARTBEAT_DEGRADED_MS = 6 * 60 * 60 * 1000;
+
+export type ComponentStatus =
+  | "operational"
+  | "degraded"
+  | "outage"
+  | "not_configured";
+
+export type OverallStatus = "operational" | "degraded" | "outage";
+
+export type StatusComponent = {
+  id: string;
+  name: string;
+  status: ComponentStatus;
+  /** Short human description safe for a public page. */
+  description: string;
+  latencyMs?: number;
+  lastHeartbeatAt?: string | null;
+};
+
+export type SystemStatusReport = {
+  ok: boolean;
+  status: OverallStatus;
+  checkedAt: string;
+  /** Optional build / release identifier when present. */
+  version: string | null;
+  components: StatusComponent[];
+};
+
+/**
+ * Env bag for config probes. Compatible with `process.env` (index signature)
+ * and with plain test objects that only set a few keys.
+ */
+export type StatusEnv = {
+  [key: string]: string | undefined;
+  DATABASE_URL?: string;
+  NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY?: string;
+  CLERK_SECRET_KEY?: string;
+  STRIPE_SECRET_KEY?: string;
+  NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY?: string;
+  RESEND_API_KEY?: string;
+  TWILIO_ACCOUNT_SID?: string;
+  TWILIO_AUTH_TOKEN?: string;
+  TWILIO_MESSAGING_SERVICE_SID?: string;
+  TWILIO_PHONE_NUMBER?: string;
+  TWILIO_FROM_NUMBER?: string;
+  INNGEST_EVENT_KEY?: string;
+  INNGEST_SIGNING_KEY?: string;
+  VERCEL_GIT_COMMIT_SHA?: string;
+  npm_package_version?: string;
+};
+
+export type StatusDeps = {
+  now?: () => Date;
+  env?: StatusEnv;
+  /** Defaults to `SELECT 1` via Prisma. */
+  pingDatabase?: () => Promise<void>;
+  /** Defaults to latest DomainEvent named app.health.heartbeat. */
+  loadLatestHeartbeat?: () => Promise<{ createdAt: Date } | null>;
+};
+
+function hasNonEmpty(value: string | undefined): boolean {
+  return Boolean(value?.trim());
+}
+
+export function isClerkConfigured(env: StatusEnv = process.env): boolean {
+  return (
+    hasNonEmpty(env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY) &&
+    hasNonEmpty(env.CLERK_SECRET_KEY)
+  );
+}
+
+export function isStripeConfigured(env: StatusEnv = process.env): boolean {
+  return (
+    hasNonEmpty(env.STRIPE_SECRET_KEY) &&
+    hasNonEmpty(env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY)
+  );
+}
+
+export function isInngestConfigured(env: StatusEnv = process.env): boolean {
+  return (
+    hasNonEmpty(env.INNGEST_EVENT_KEY) && hasNonEmpty(env.INNGEST_SIGNING_KEY)
+  );
+}
+
+/** Mirrors src/lib/resend.ts without binding to process.env. */
+export function isResendEnvConfigured(env: StatusEnv = process.env): boolean {
+  return hasNonEmpty(env.RESEND_API_KEY);
+}
+
+/** Mirrors src/lib/twilio.ts isTwilioConfigured without binding to process.env. */
+export function isTwilioEnvConfigured(env: StatusEnv = process.env): boolean {
+  const sid = env.TWILIO_ACCOUNT_SID?.trim() ?? "";
+  const token = env.TWILIO_AUTH_TOKEN?.trim() ?? "";
+  const messaging = env.TWILIO_MESSAGING_SERVICE_SID?.trim() ?? "";
+  const from =
+    env.TWILIO_PHONE_NUMBER?.trim() || env.TWILIO_FROM_NUMBER?.trim() || "";
+  return Boolean(sid && token && (messaging || from));
+}
+
+export function resolveStatusVersion(env: StatusEnv = process.env): string | null {
+  const sha = env.VERCEL_GIT_COMMIT_SHA?.trim();
+  if (sha) return sha.slice(0, 7);
+  const pkg = env.npm_package_version?.trim();
+  return pkg || null;
+}
+
+/**
+ * Classify Inngest/outbox health from the last heartbeat DomainEvent.
+ * Missing/stale heartbeats are degraded (not outage) so a brand-new deploy
+ * or paused Inngest account does not paint the whole site as down.
+ */
+export function classifyHeartbeat(
+  lastAt: Date | null,
+  now: Date = new Date()
+): Pick<StatusComponent, "status" | "description" | "lastHeartbeatAt"> {
+  if (!lastAt) {
+    return {
+      status: "degraded",
+      description:
+        "No job heartbeat recorded yet. Background jobs may not be running.",
+      lastHeartbeatAt: null,
+    };
+  }
+
+  const ageMs = now.getTime() - lastAt.getTime();
+  const lastHeartbeatAt = lastAt.toISOString();
+
+  if (ageMs <= HEARTBEAT_OK_MS) {
+    return {
+      status: "operational",
+      description: "Background job heartbeat is fresh.",
+      lastHeartbeatAt,
+    };
+  }
+
+  if (ageMs <= HEARTBEAT_DEGRADED_MS) {
+    return {
+      status: "degraded",
+      description: "Background job heartbeat is older than expected.",
+      lastHeartbeatAt,
+    };
+  }
+
+  return {
+    status: "degraded",
+    description:
+      "Background job heartbeat is stale. Scheduled jobs may be delayed.",
+    lastHeartbeatAt,
+  };
+}
+
+/**
+ * Aggregate component statuses into a single overall signal.
+ * Database outage always wins. Optional not_configured components do not
+ * force degradation by themselves.
+ */
+export function aggregateOverallStatus(
+  components: StatusComponent[]
+): OverallStatus {
+  const critical = components.filter((c) => c.id !== "sms");
+
+  if (critical.some((c) => c.status === "outage")) {
+    return "outage";
+  }
+  if (
+    critical.some(
+      (c) => c.status === "degraded" || c.status === "not_configured"
+    )
+  ) {
+    // Required platforms missing config are degraded; SMS is optional.
+    const requiredMissing = critical.some(
+      (c) =>
+        c.status === "not_configured" &&
+        (c.id === "auth" ||
+          c.id === "payments" ||
+          c.id === "email" ||
+          c.id === "database")
+    );
+    const anyDegraded = critical.some((c) => c.status === "degraded");
+    if (requiredMissing || anyDegraded) return "degraded";
+  }
+  return "operational";
+}
+
+async function defaultPingDatabase(): Promise<void> {
+  await prisma.$queryRaw`SELECT 1`;
+}
+
+async function defaultLoadLatestHeartbeat(): Promise<{ createdAt: Date } | null> {
+  const row = await prisma.domainEvent.findFirst({
+    where: { name: HEARTBEAT_EVENT_NAME },
+    orderBy: { createdAt: "desc" },
+    select: { createdAt: true },
+  });
+  return row;
+}
+
+/**
+ * Collect a full public readiness report. Safe to expose: no secrets, no
+ * vendor API responses, no internal queue depths.
+ */
+export async function collectSystemStatus(
+  deps: StatusDeps = {}
+): Promise<SystemStatusReport> {
+  const now = deps.now?.() ?? new Date();
+  const env = deps.env ?? process.env;
+  const pingDatabase = deps.pingDatabase ?? defaultPingDatabase;
+  const loadLatestHeartbeat =
+    deps.loadLatestHeartbeat ?? defaultLoadLatestHeartbeat;
+
+  const components: StatusComponent[] = [];
+
+  // App process is reachable if this function is executing.
+  components.push({
+    id: "app",
+    name: "Application",
+    status: "operational",
+    description: "Web application is responding.",
+  });
+
+  // Database — live probe.
+  let dbOk = false;
+  try {
+    const started = Date.now();
+    await pingDatabase();
+    const latencyMs = Date.now() - started;
+    dbOk = true;
+    components.push({
+      id: "database",
+      name: "Database",
+      status: "operational",
+      description: "Database accepts connections.",
+      latencyMs,
+    });
+  } catch {
+    components.push({
+      id: "database",
+      name: "Database",
+      status: "outage",
+      description: "Database is unreachable.",
+    });
+  }
+
+  // Background jobs — DomainEvent heartbeat (existing model only).
+  if (dbOk) {
+    try {
+      const latest = await loadLatestHeartbeat();
+      const classified = classifyHeartbeat(latest?.createdAt ?? null, now);
+      const inngestConfigured = isInngestConfigured(env);
+      let description = classified.description;
+      if (!inngestConfigured && classified.status !== "operational") {
+        description =
+          "Inngest credentials are not configured; job heartbeat is not expected.";
+      }
+      components.push({
+        id: "jobs",
+        name: "Background jobs",
+        status:
+          !inngestConfigured && classified.status !== "operational"
+            ? "not_configured"
+            : classified.status,
+        description,
+        lastHeartbeatAt: classified.lastHeartbeatAt,
+      });
+    } catch {
+      components.push({
+        id: "jobs",
+        name: "Background jobs",
+        status: "degraded",
+        description: "Could not read job heartbeat history.",
+        lastHeartbeatAt: null,
+      });
+    }
+  } else {
+    components.push({
+      id: "jobs",
+      name: "Background jobs",
+      status: "degraded",
+      description: "Skipped while database is down.",
+      lastHeartbeatAt: null,
+    });
+  }
+
+  // Key services — configuration presence only (public-safe).
+  components.push({
+    id: "auth",
+    name: "Authentication",
+    status: isClerkConfigured(env) ? "operational" : "not_configured",
+    description: isClerkConfigured(env)
+      ? "Clerk credentials are configured."
+      : "Clerk credentials are not configured.",
+  });
+
+  components.push({
+    id: "payments",
+    name: "Payments",
+    status: isStripeConfigured(env) ? "operational" : "not_configured",
+    description: isStripeConfigured(env)
+      ? "Stripe credentials are configured."
+      : "Stripe credentials are not configured.",
+  });
+
+  const emailConfigured = isResendEnvConfigured(env);
+  components.push({
+    id: "email",
+    name: "Email",
+    status: emailConfigured ? "operational" : "not_configured",
+    description: emailConfigured
+      ? "Resend is configured for transactional email."
+      : "Resend is not configured.",
+  });
+
+  const smsConfigured = isTwilioEnvConfigured(env);
+  components.push({
+    id: "sms",
+    name: "SMS",
+    status: smsConfigured ? "operational" : "not_configured",
+    description: smsConfigured
+      ? "Twilio is configured for SMS."
+      : "Twilio is optional and not configured.",
+  });
+
+  const status = aggregateOverallStatus(components);
+  return {
+    ok: status !== "outage",
+    status,
+    checkedAt: now.toISOString(),
+    version: resolveStatusVersion(env),
+    components,
+  };
+}
+
+/** HTTP status for /api/status — 503 only when the platform is down. */
+export function httpStatusForReport(report: SystemStatusReport): number {
+  return report.status === "outage" ? 503 : 200;
+}
+
+export function overallStatusLabel(status: OverallStatus): string {
+  switch (status) {
+    case "operational":
+      return "All systems operational";
+    case "degraded":
+      return "Partial degradation";
+    case "outage":
+      return "Service disruption";
+  }
+}
+
+export function componentStatusLabel(status: ComponentStatus): string {
+  switch (status) {
+    case "operational":
+      return "Operational";
+    case "degraded":
+      return "Degraded";
+    case "outage":
+      return "Outage";
+    case "not_configured":
+      return "Not configured";
+  }
+}

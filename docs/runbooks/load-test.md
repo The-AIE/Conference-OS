@@ -185,60 +185,43 @@ Notes / follow-ups:
 
 ---
 
-## 6. Status / uptime monitoring (until #10 ships)
+## 6. Status / uptime monitoring
 
-Issue **#10** owns the public status page product work. As of this
-runbook there was **no open PR implementing #10**, so #100 only requires
-an external monitor + operator procedure. When #10 merges, keep the
-external probe; point the public page at the same `/api/health` signal.
+Issue **#10** owns the public status page product surface. Canonical
+operator procedure (endpoints, DomainEvent heartbeat, external monitor
+setup, event-week escalation, 99.9% target): **[uptime-status.md](./uptime-status.md)**.
 
-### 6.1 What already exists in-app
+#100 still requires an external monitor on `/api/health` as part of
+day-of readiness; keep that probe after #10 and use `/status` as the
+attendee/sponsor-facing URL.
+
+### 6.1 What exists in-app
 
 | Endpoint | Auth | Behavior |
 |---|---|---|
 | `GET` / `HEAD` `/api/health` | Public | Cheap liveness JSON `{ ok, status }`; **no DB** (stays green if DB is degraded) |
-| `/organizer/health` / deep probes | Specced (F-42 / schema-delta §AD) | Deeper service probes — use for operators, not public status |
+| `GET` / `HEAD` `/api/status` | Public | Readiness: DB probe + DomainEvent heartbeat + key service config; **503** on outage |
+| `/status` | Public HTML | Branded status page (same report as `/api/status`) |
+| `/organizer/health` / deep probes | Specced (F-42 / schema-delta §AD) | Deeper vendor probes — operators, not public status |
 
 Uptime monitors should hit **`/api/health`** from outside Vercel’s network
-so a regional or DNS failure is visible.
+so a regional or DNS failure is visible. Optional secondary: `/api/status`
+at a lower frequency (hits the DB).
 
-### 6.2 Recommended external setup (Tier A)
+### 6.2 External setup (summary)
 
-Pick one SaaS (any is fine; Better Stack and UptimeRobot match the #10
-writeup):
+Full steps live in [uptime-status.md §4](./uptime-status.md). Minimum:
 
-1. **Create an HTTP(S) monitor**
-   - URL: `https://<production-host>/api/health`
-   - Method: `GET` (or `HEAD`)
-   - Expect: status `200`, optional body contains `"ok":true` or
-     `"status":"healthy"`
-   - Interval: **30–60s** normally; **15–30s** during event week
-   - Regions: at least two (e.g. US East + US West or EU)
-
-2. **Alerting**
-   - Primary: staff group channel (SMS / Slack / email) already used for
-     ops — wire the monitor’s webhook or native integration
-   - Escalate on: 2+ consecutive failures, or &gt;1 minute downtime
-   - Event week: lower the failure threshold and add a second on-call
-
-3. **Public status (placeholder until #10)**
-   - Use the vendor’s hosted status page (Better Stack / UptimeRobot
-     public page) as a temporary `status.<domain>` or linked URL from
-     the event site footer
-   - Document the link in the day-of runbook and staff briefing
-   - When #10 delivers an in-product page, replace the temporary URL
-
-4. **Uptime target (document, do not invent SLA legal text)**
-   - **Working target:** 99.9% monthly availability on the public app
-     origin as measured by the external monitor of `/api/health`
-   - This is an internal ops bar, not a contractual SLA, until product /
-     legal say otherwise (Swoogo Enterprise markets 99.9% — see #10)
+1. HTTP(S) monitor → `https://<production-host>/api/health`, 30–60s, ≥2 regions
+2. Staff alerts on 2+ consecutive failures
+3. Share `https://<production-host>/status` in day-of briefing
+4. **Working target:** 99.9% monthly availability on `/api/health` (ops bar, not legal SLA)
 
 ### 6.3 What not to do
 
 - Do not scrape authenticated organizer pages for uptime.
 - Do not treat `/api/health` alone as proof that Stripe, Twilio, or Neon
-  are healthy — deep checks are separate (F-42).
+  are healthy — use `/api/status` and F-42 deep checks.
 - Do not load-test Production “to get a real number” the week of the
   event; use Preview + production **monitoring**, not production **load**.
 
@@ -249,7 +232,7 @@ writeup):
 - [ ] `PROFILE=smoke` green against Preview of the release candidate
 - [ ] `PROFILE=spike` green against the same Preview with the real event slug
 - [ ] External `/api/health` monitor live with two regions + staff alerts
-- [ ] Temporary or #10 public status URL shared with staff and sponsors
+- [ ] Public `/status` URL shared with staff and sponsors (see uptime-status.md)
 - [ ] Neon PITR / restore drill tracked under #90 (separate owner)
 - [ ] Offline check-in path rehearsed (`docs/runbooks/offline-check-in.md`)
 
@@ -260,6 +243,6 @@ writeup):
 | Work | Owner issue | This PR |
 |---|---|---|
 | k6 scripts + how to run/interpret | #100 | Yes (`tests/load/**`, this runbook) |
-| Public branded status page | #10 | Recommendation only |
+| Public branded status page | #10 | See uptime-status.md |
 | PITR + restore drill | #90 | Out of scope |
 | Deep organizer health dashboard | F-42 / backlog | Out of scope |

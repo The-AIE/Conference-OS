@@ -103,6 +103,8 @@ export const PUBLIC_ROUTE_PATTERNS = [
   "/sign-in(.*)",
   "/sign-up(.*)",
   "/api/health",
+  "/api/status",
+  "/status",
   "/api/webhooks/(.*)",
   "/api/support/chat",
   "/api/track",
