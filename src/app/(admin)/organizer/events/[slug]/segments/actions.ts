@@ -8,6 +8,11 @@
 import type { Prisma } from '@prisma/client';
 import { revalidatePath } from 'next/cache';
 import { requireAdmin } from '@/lib/auth';
+import {
+  pushSavedSegmentToCrm,
+  type CrmBulkSyncResult,
+  type PushSavedSegmentToCrmResult,
+} from '@/lib/crm/sync';
 import { prisma } from '@/lib/db';
 import { assertNotDemoEvent } from '@/lib/demo-mode-guard';
 import {
@@ -21,6 +26,15 @@ interface ActionResult {
   error?: string;
   id?: string;
   count?: number;
+}
+
+export interface PushSegmentToCrmActionResult {
+  success: boolean;
+  error?: string;
+  segmentId?: string;
+  segmentName?: string;
+  membershipCount?: number;
+  result?: CrmBulkSyncResult;
 }
 
 async function resolveEventBySlug(slug: string) {
@@ -192,6 +206,55 @@ export async function previewSegmentCountAction(
       success: false,
       error:
         error instanceof Error ? error.message : 'Failed to preview segment count',
+    };
+  }
+}
+
+/**
+ * #476: Push a SavedSegment's current membership to the configured CRM
+ * (Monday first). Membership is compiled at push time; CrmSync rows record
+ * per-registration outcome. Provider unconfigured → clear error, not a 500.
+ */
+export async function pushSegmentToCrmAction(
+  slug: string,
+  segmentId: string,
+  options: { provider?: string } = {},
+): Promise<PushSegmentToCrmActionResult> {
+  try {
+    await requireAdmin();
+    const event = await resolveEventBySlug(slug);
+    if (!event) {
+      return { success: false, error: 'Event not found' };
+    }
+    await assertNotDemoEvent(event.id);
+
+    const outcome: PushSavedSegmentToCrmResult = await pushSavedSegmentToCrm(
+      event.slug,
+      segmentId,
+      { provider: options.provider },
+    );
+
+    if (outcome.success) {
+      revalidatePath(`/organizer/events/${slug}/segments`);
+      revalidatePath(`/organizer/events/${slug}/integrations`);
+    }
+
+    return {
+      success: outcome.success,
+      error: outcome.error,
+      segmentId: outcome.segmentId,
+      segmentName: outcome.segmentName,
+      membershipCount: outcome.membershipCount,
+      result: outcome.result,
+    };
+  } catch (error) {
+    console.error('pushSegmentToCrmAction failed:', error);
+    return {
+      success: false,
+      error:
+        error instanceof Error
+          ? error.message
+          : 'Failed to push segment to CRM',
     };
   }
 }

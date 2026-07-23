@@ -11,6 +11,7 @@ import {
   Filter,
   Pencil,
   Plus,
+  Share2,
   Trash2,
   Users,
   X,
@@ -31,6 +32,7 @@ import {
   createSegmentAction,
   deleteSegmentAction,
   previewSegmentCountAction,
+  pushSegmentToCrmAction,
   updateSegmentAction,
 } from './actions';
 
@@ -203,6 +205,8 @@ export default function SegmentsManager({
   ]);
   const [previewCount, setPreviewCount] = useState<number | null>(null);
   const [previewNote, setPreviewNote] = useState<string | null>(null);
+  const [pushNote, setPushNote] = useState<string | null>(null);
+  const [pushingId, setPushingId] = useState<string | null>(null);
 
   const ticketTypeMap = useMemo(
     () => new Map(ticketTypes.map((t) => [t.id, t.name])),
@@ -320,6 +324,53 @@ export default function SegmentsManager({
     });
   };
 
+  const pushToCrm = (segment: SegmentRow) => {
+    if (
+      !window.confirm(
+        `Push current membership of "${segment.name}" to CRM (Monday.com)? This uses who matches the filter right now.`
+      )
+    ) {
+      return;
+    }
+    setError(null);
+    setPushNote(null);
+    setPushingId(segment.id);
+    startTransition(async () => {
+      try {
+        const outcome = await pushSegmentToCrmAction(slug, segment.id);
+        if (!outcome.success) {
+          setError(outcome.error || 'Failed to push segment to CRM');
+          return;
+        }
+        const r = outcome.result;
+        const n = outcome.membershipCount ?? r?.total ?? 0;
+        if (n === 0) {
+          setPushNote(
+            `"${outcome.segmentName ?? segment.name}" has no matching registrations right now — nothing to push.`
+          );
+          return;
+        }
+        const parts = [
+          `Pushed "${outcome.segmentName ?? segment.name}": ${r?.synced ?? 0} synced`,
+          `${r?.skipped ?? 0} skipped`,
+          `${r?.failed ?? 0} failed`,
+          `(${n} in segment)`,
+        ];
+        if (r?.errors?.length) {
+          const sample = r.errors
+            .slice(0, 3)
+            .map((e) => `${e.recordId}: ${e.error}`)
+            .join('; ');
+          parts.push(`Errors: ${sample}${r.errors.length > 3 ? '…' : ''}`);
+        }
+        setPushNote(parts.join(' · '));
+        router.refresh();
+      } finally {
+        setPushingId(null);
+      }
+    });
+  };
+
   return (
     <div className="p-6 space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -329,9 +380,9 @@ export default function SegmentsManager({
             Saved segments
           </h1>
           <p className="text-sm text-gray-400 mt-1">
-            Reusable attendee filters for {eventName}. Messaging and reports
-            will consume these once wired — definitions compile to a safe Prisma
-            query, never raw SQL.
+            Reusable attendee filters for {eventName}. Definitions compile to a
+            safe Prisma query (never raw SQL). Push current membership to the
+            configured CRM (Monday.com) when ready.
           </p>
         </div>
         <button
@@ -354,6 +405,22 @@ export default function SegmentsManager({
             type="button"
             onClick={() => setError(null)}
             aria-label="Dismiss error"
+          >
+            <X className="h-4 w-4" aria-hidden={true} />
+          </button>
+        </div>
+      )}
+
+      {pushNote && (
+        <div
+          role="status"
+          className="flex items-center justify-between rounded-lg border border-blue-500/40 bg-blue-500/10 px-4 py-3 text-sm text-blue-200"
+        >
+          <span>{pushNote}</span>
+          <button
+            type="button"
+            onClick={() => setPushNote(null)}
+            aria-label="Dismiss push status"
           >
             <X className="h-4 w-4" aria-hidden={true} />
           </button>
@@ -690,6 +757,16 @@ export default function SegmentsManager({
                     {new Date(segment.updatedAt).toLocaleString()}
                   </td>
                   <td className="px-4 py-3 text-right whitespace-nowrap">
+                    <button
+                      type="button"
+                      onClick={() => pushToCrm(segment)}
+                      disabled={isPending || pushingId === segment.id}
+                      className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-emerald-300 hover:bg-emerald-500/10 disabled:opacity-50"
+                      aria-label={`Push ${segment.name} to CRM`}
+                    >
+                      <Share2 className="h-3.5 w-3.5" aria-hidden={true} />
+                      {pushingId === segment.id ? 'Pushing…' : 'Push to CRM'}
+                    </button>
                     <button
                       type="button"
                       onClick={() => openEdit(segment)}

@@ -14,6 +14,10 @@ import {
   type CrmRecordType,
 } from "@/lib/crm/adapter";
 import { parseStoredIntegrationConfig } from "@/lib/integrations/config-fields";
+import {
+  buildSegmentRegistrationWhere,
+  parseSegmentDefinition,
+} from "@/lib/segments";
 
 export const CRM_PROVIDER_MONDAY = "monday";
 
@@ -231,10 +235,17 @@ async function pushWithIdempotency(params: {
 /**
  * Push a single registration to the configured CRM provider (default Monday).
  * Idempotent on (eventId, provider, recordId) for SUCCESS rows.
+ *
+ * @param options.adapter Optional adapter override (tests / pre-resolved).
+ * @param options.boardId Optional board id when adapter is injected.
  */
 export async function pushRegistrationToCrm(
   registrationId: string,
   provider: string = CRM_PROVIDER_MONDAY,
+  options: {
+    adapter?: CrmAdapter | null;
+    boardId?: string | null;
+  } = {},
 ): Promise<CrmSyncItemResult> {
   const registration = await prisma.registration.findUnique({
     where: { id: registrationId },
@@ -265,7 +276,11 @@ export async function pushRegistrationToCrm(
   }
 
   const eventConfig = await loadMondayEventConfig(registration.eventId);
-  if (provider === CRM_PROVIDER_MONDAY && !eventConfig.enabled) {
+  if (
+    options.adapter === undefined &&
+    provider === CRM_PROVIDER_MONDAY &&
+    !eventConfig.enabled
+  ) {
     return {
       success: false,
       recordId: registrationId,
@@ -275,7 +290,9 @@ export async function pushRegistrationToCrm(
     };
   }
 
-  const boardId = resolveBoardId("registration", eventConfig);
+  const boardId =
+    options.boardId?.trim() ||
+    resolveBoardId("registration", eventConfig);
   if (!boardId) {
     return {
       success: false,
@@ -287,7 +304,13 @@ export async function pushRegistrationToCrm(
     };
   }
 
-  const adapter = await getCrmAdapter(provider, { defaultBoardId: boardId });
+  let adapter: CrmAdapter | null;
+  if (options.adapter !== undefined) {
+    adapter = options.adapter;
+  } else {
+    adapter = await getCrmAdapter(provider, { defaultBoardId: boardId });
+  }
+
   if (!adapter) {
     return {
       success: false,
@@ -577,4 +600,223 @@ export async function bulkPushEventToCrm(
   }
 
   return result;
+}
+
+/**
+ * Result of pushing a SavedSegment's current membership to CRM.
+ * Top-level `success: false` is for organizer-blocking errors (missing
+ * segment, provider unconfigured, invalid definition). Per-record failures
+ * still set `success: true` with details in `result` so partial progress
+ * is never silent.
+ */
+export interface PushSavedSegmentToCrmResult {
+  success: boolean;
+  error?: string;
+  segmentId?: string;
+  segmentName?: string;
+  /** Membership size resolved at push time (snapshot). */
+  membershipCount?: number;
+  result?: CrmBulkSyncResult;
+}
+
+/**
+ * #476: Resolve a SavedSegment's membership with compileSegmentFilter at
+ * push time (snapshot of who matches **now**), then push each registration
+ * through the CRM adapter. Event-scoped only — segment and registrations
+ * must belong to the same event. Writes CrmSync rows per record via
+ * `pushRegistrationToCrm` (SUCCESS / FAILED; unconfigured soft-skips).
+ *
+ * Provider unconfigured or integration disabled → clear organizer error,
+ * no 500, no silent partial success.
+ */
+export async function pushSavedSegmentToCrm(
+  eventSlug: string,
+  segmentId: string,
+  options: {
+    provider?: string;
+    /**
+     * Optional adapter override for tests. When omitted, resolves via
+     * `getCrmAdapter` (Monday first when available).
+     */
+    adapter?: CrmAdapter | null;
+  } = {},
+): Promise<PushSavedSegmentToCrmResult> {
+  const provider =
+    (options.provider ?? CRM_PROVIDER_MONDAY).trim().toLowerCase() ||
+    CRM_PROVIDER_MONDAY;
+
+  const emptyResult: CrmBulkSyncResult = {
+    total: 0,
+    synced: 0,
+    failed: 0,
+    skipped: 0,
+    errors: [],
+  };
+
+  const event = await prisma.event.findUnique({
+    where: { slug: eventSlug },
+    select: { id: true, slug: true },
+  });
+
+  if (!event) {
+    return { success: false, error: "Event not found" };
+  }
+
+  // Ownership: segment must belong to this event (no cross-event CRM pollution).
+  const segment = await prisma.savedSegment.findFirst({
+    where: { id: segmentId, eventId: event.id },
+    select: { id: true, name: true, definition: true, eventId: true },
+  });
+
+  if (!segment) {
+    return {
+      success: false,
+      error: "Segment not found for this event",
+      segmentId,
+    };
+  }
+
+  const parsed = parseSegmentDefinition(segment.definition);
+  if (!parsed.ok) {
+    return {
+      success: false,
+      error: `Invalid segment definition: ${parsed.error}`,
+      segmentId: segment.id,
+      segmentName: segment.name,
+    };
+  }
+
+  // Provider readiness before resolving membership — avoid false "empty"
+  // when the real problem is configuration.
+  let resolvedBoardId: string | null = null;
+  if (provider === CRM_PROVIDER_MONDAY) {
+    const eventConfig = await loadMondayEventConfig(event.id);
+    if (!eventConfig.enabled && options.adapter === undefined) {
+      return {
+        success: false,
+        error: "Monday.com integration is disabled for this event",
+        segmentId: segment.id,
+        segmentName: segment.name,
+      };
+    }
+    resolvedBoardId = resolveBoardId("registration", eventConfig);
+    if (!resolvedBoardId && options.adapter === undefined) {
+      return {
+        success: false,
+        error:
+          "Monday.com board id is not configured (set boardId / registrationsBoardId)",
+        segmentId: segment.id,
+        segmentName: segment.name,
+      };
+    }
+  }
+
+  let adapter: CrmAdapter | null;
+  if (options.adapter !== undefined) {
+    adapter = options.adapter;
+  } else {
+    adapter = await getCrmAdapter(provider, {
+      defaultBoardId: resolvedBoardId,
+    });
+  }
+
+  if (!adapter) {
+    return {
+      success: false,
+      error: `CRM provider ${provider} is not available`,
+      segmentId: segment.id,
+      segmentName: segment.name,
+    };
+  }
+
+  if (!adapter.isConfigured()) {
+    return {
+      success: false,
+      error: `CRM provider is not configured (missing API token for ${provider})`,
+      segmentId: segment.id,
+      segmentName: segment.name,
+    };
+  }
+
+  // Injected test adapters may omit event board mapping; use a stable id.
+  const boardIdForPush =
+    resolvedBoardId ||
+    (options.adapter ? "test-board" : null);
+  if (!boardIdForPush) {
+    return {
+      success: false,
+      error:
+        "Monday.com board id is not configured (set boardId / registrationsBoardId)",
+      segmentId: segment.id,
+      segmentName: segment.name,
+    };
+  }
+
+  // Snapshot membership at push time via the #423 compiler (event-scoped).
+  const where = buildSegmentRegistrationWhere(event.id, parsed.value);
+  const members = await prisma.registration.findMany({
+    where,
+    select: { id: true, eventId: true },
+    orderBy: { createdAt: "asc" },
+  });
+
+  // Defense in depth: never push a registration from another event.
+  const scopedMembers = members.filter((m) => m.eventId === event.id);
+
+  if (scopedMembers.length === 0) {
+    return {
+      success: true,
+      segmentId: segment.id,
+      segmentName: segment.name,
+      membershipCount: 0,
+      result: emptyResult,
+    };
+  }
+
+  const result: CrmBulkSyncResult = {
+    total: 0,
+    synced: 0,
+    failed: 0,
+    skipped: 0,
+    errors: [],
+  };
+
+  for (const member of scopedMembers) {
+    result.total += 1;
+    // Reuse single-record path (CrmSync writes + SUCCESS idempotency).
+    // Pass the pre-resolved adapter so tests can inject a fake provider.
+    const item = await pushRegistrationToCrm(member.id, provider, {
+      adapter,
+      boardId: boardIdForPush,
+    });
+    if (item.success && item.skipped) {
+      result.skipped += 1;
+    } else if (item.success) {
+      result.synced += 1;
+    } else if (item.skipped) {
+      result.skipped += 1;
+      if (item.error) {
+        result.errors.push({
+          recordId: item.recordId,
+          recordType: item.recordType,
+          error: item.error,
+        });
+      }
+    } else {
+      result.failed += 1;
+      result.errors.push({
+        recordId: item.recordId,
+        recordType: item.recordType,
+        error: item.error ?? "Unknown error",
+      });
+    }
+  }
+
+  return {
+    success: true,
+    segmentId: segment.id,
+    segmentName: segment.name,
+    membershipCount: scopedMembers.length,
+    result,
+  };
 }
