@@ -14,6 +14,7 @@ import cfp from './cfp.nav';
 import checkin from './checkin.nav';
 import esp from './esp.nav';
 import integrations from './integrations.nav';
+import invites from './invites.nav';
 import messaging from './messaging.nav';
 import overview from './overview.nav';
 import reports from './reports.nav';
@@ -37,6 +38,7 @@ export const ORGANIZER_NAV_REGISTRATIONS: OrganizerNavRegistration[] = [
   checkin,
   esp,
   integrations,
+  invites,
   messaging,
   overview,
   reports,
