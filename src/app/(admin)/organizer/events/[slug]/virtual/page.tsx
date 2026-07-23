@@ -8,6 +8,11 @@ export const dynamic = 'force-dynamic';
 import { requireAdminOrDemoEvent } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { notFound } from 'next/navigation';
+import {
+  getBeehiivWebinarsEnvStatus,
+  isBeehiivWebinarOperationSupported,
+  isBeehiivWebinarsConfigured,
+} from '@/lib/esp/beehiiv-webinars';
 import VirtualManager from './virtual-manager';
 
 interface VirtualPageProps {
@@ -62,6 +67,18 @@ export default async function VirtualPage({ params }: VirtualPageProps) {
     })),
   };
 
+  // Passive Beehiiv status for create/link UI (#468) — never includes secrets.
+  const beehiivStatus = {
+    connectionStatus: getBeehiivWebinarsEnvStatus(),
+    configured: isBeehiivWebinarsConfigured(),
+    operations: {
+      create: isBeehiivWebinarOperationSupported('create_webinar'),
+      get: isBeehiivWebinarOperationSupported('get_webinar'),
+      list: isBeehiivWebinarOperationSupported('list_webinars'),
+    },
+    integrationsPathHint: `/organizer/events/${slug}/integrations`,
+  };
+
   return (
     <div>
       <div className="mb-8">
@@ -69,7 +86,7 @@ export default async function VirtualPage({ params }: VirtualPageProps) {
         <p className="mt-2 text-gray-400">Manage virtual sessions and attendees</p>
       </div>
 
-      <VirtualManager event={serializedEvent}/>
+      <VirtualManager event={serializedEvent} beehiivStatus={beehiivStatus} />
     </div>
   );
 }

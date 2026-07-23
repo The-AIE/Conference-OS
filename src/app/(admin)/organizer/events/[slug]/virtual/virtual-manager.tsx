@@ -6,6 +6,7 @@
  */
 
 import { useState } from 'react';
+import Link from 'next/link';
 import { format } from 'date-fns';
 import {
   Plus,
@@ -17,6 +18,9 @@ import {
   ChevronDown,
   Save,
   X,
+  Link2,
+  CloudUpload,
+  AlertCircle,
 } from 'lucide-react';
 import {
   createVirtualSession,
@@ -24,6 +28,9 @@ import {
   updateVirtualSessionStatus,
   deleteVirtualSession,
   getVirtualRegistrations,
+  createBeehiivWebinarForSession,
+  linkBeehiivWebinarToSession,
+  type BeehiivWebinarUiStatus,
 } from './actions';
 import type { WebinarProvider, VirtualSessionStatus } from '@prisma/client';
 import { getWebinarProviderLabel } from '@/lib/webinar-providers';
@@ -73,21 +80,30 @@ interface VirtualManager {
       } | null;
     }>;
   };
+  beehiivStatus: BeehiivWebinarUiStatus;
 }
 
-export default function VirtualManagerComponent({ event }: VirtualManager) {
+export default function VirtualManagerComponent({
+  event,
+  beehiivStatus,
+}: VirtualManager) {
   const [expandedSessionId, setExpandedSessionId] = useState<string | null>(null);
   const [editingVirtualId, setEditingVirtualId] = useState<string | null>(null);
+  const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [selectedSessionForCreate, setSelectedSessionForCreate] = useState<string | null>(null);
   const [showRegistrationsModal, setShowRegistrationsModal] = useState(false);
   const [selectedVirtualSessionId, setSelectedVirtualSessionId] = useState<string | null>(null);
   const [registrations, setRegistrations] = useState<VirtualRegistrationRow[]>([]);
   const [isLoading, setIsLoading] = useState(false);
+  const [beehiivBusy, setBeehiivBusy] = useState(false);
+  const [beehiivMessage, setBeehiivMessage] = useState<string | null>(null);
+  const [linkWebinarId, setLinkWebinarId] = useState('');
 
   // Form states for create/edit
   const [formData, setFormData] = useState<{
     provider: WebinarProvider;
+    externalId: string;
     joinUrl: string;
     hostUrl: string;
     registrationUrl: string;
@@ -98,6 +114,7 @@ export default function VirtualManagerComponent({ event }: VirtualManager) {
     recordingUrl: string;
   }>({
     provider: 'ZOOM',
+    externalId: '',
     joinUrl: '',
     hostUrl: '',
     registrationUrl: '',
@@ -113,6 +130,7 @@ export default function VirtualManagerComponent({ event }: VirtualManager) {
 
   const emptyForm = (): typeof formData => ({
     provider: 'ZOOM',
+    externalId: '',
     joinUrl: '',
     hostUrl: '',
     registrationUrl: '',
@@ -123,10 +141,16 @@ export default function VirtualManagerComponent({ event }: VirtualManager) {
     recordingUrl: '',
   });
 
+  /** Conference session id for the open modal (create or edit). */
+  const activeSessionId = selectedSessionForCreate || editingSessionId;
+
   const handleCreateVirtualSession = async (sessionId: string) => {
     setSelectedSessionForCreate(sessionId);
     setEditingVirtualId(null);
+    setEditingSessionId(null);
     setFormData(emptyForm());
+    setBeehiivMessage(null);
+    setLinkWebinarId('');
     setShowCreateModal(true);
   };
 
@@ -135,12 +159,16 @@ export default function VirtualManagerComponent({ event }: VirtualManager) {
       (s) => s.virtualSession?.id === virtualSessionId
     );
     const vs = session?.virtualSession;
-    if (!vs) return;
+    if (!vs || !session) return;
 
     setEditingVirtualId(virtualSessionId);
+    setEditingSessionId(session.id);
     setSelectedSessionForCreate(null);
+    setBeehiivMessage(null);
+    setLinkWebinarId(vs.externalId || '');
     setFormData({
       provider: (vs.provider as WebinarProvider) || 'ZOOM',
+      externalId: vs.externalId || '',
       joinUrl: vs.joinUrl || '',
       hostUrl: vs.hostUrl || '',
       registrationUrl: vs.registrationUrl || '',
@@ -157,6 +185,9 @@ export default function VirtualManagerComponent({ event }: VirtualManager) {
     setShowCreateModal(false);
     setSelectedSessionForCreate(null);
     setEditingVirtualId(null);
+    setEditingSessionId(null);
+    setBeehiivMessage(null);
+    setLinkWebinarId('');
     setFormData(emptyForm());
   };
 
@@ -168,6 +199,7 @@ export default function VirtualManagerComponent({ event }: VirtualManager) {
       if (editingVirtualId) {
         await updateVirtualSession(editingVirtualId, {
           provider: formData.provider,
+          externalId: formData.externalId || null,
           joinUrl: formData.joinUrl || null,
           hostUrl: formData.hostUrl || null,
           registrationUrl: formData.registrationUrl || null,
@@ -192,6 +224,89 @@ export default function VirtualManagerComponent({ event }: VirtualManager) {
       );
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  const applyBeehiivFieldsToForm = (fields: {
+    externalId?: string | null;
+    registrationUrl?: string | null;
+    joinUrl?: string | null;
+    hostUrl?: string | null;
+    recordingUrl?: string | null;
+  }) => {
+    setFormData((prev) => ({
+      ...prev,
+      provider: 'BEEHIIV',
+      externalId: fields.externalId?.trim() || prev.externalId,
+      registrationUrl:
+        fields.registrationUrl?.trim() || prev.registrationUrl,
+      joinUrl: fields.joinUrl?.trim() || prev.joinUrl,
+      hostUrl: fields.hostUrl?.trim() || prev.hostUrl,
+      recordingUrl: fields.recordingUrl?.trim() || prev.recordingUrl,
+    }));
+    if (fields.externalId?.trim()) {
+      setLinkWebinarId(fields.externalId.trim());
+    }
+  };
+
+  const handleCreateOnBeehiiv = async () => {
+    if (!activeSessionId) return;
+    setBeehiivBusy(true);
+    setBeehiivMessage(null);
+    try {
+      const result = await createBeehiivWebinarForSession(activeSessionId);
+      if (result.success) {
+        applyBeehiivFieldsToForm(result.fields);
+        setBeehiivMessage(
+          result.message ||
+            'Beehiiv webinar created. Review URLs below, then save if needed.'
+        );
+        // Action already upserts VirtualSession — refresh so list reflects it.
+        window.location.reload();
+        return;
+      }
+      setBeehiivMessage(result.error);
+    } catch (error) {
+      console.error('Create on Beehiiv failed:', error);
+      setBeehiivMessage(
+        'Could not create a Beehiiv webinar. Paste URLs manually below.'
+      );
+    } finally {
+      setBeehiivBusy(false);
+    }
+  };
+
+  const handleLinkBeehiiv = async () => {
+    if (!activeSessionId) return;
+    const id = linkWebinarId.trim() || formData.externalId.trim();
+    if (!id) {
+      setBeehiivMessage('Enter a Beehiiv webinar id to link.');
+      return;
+    }
+    setBeehiivBusy(true);
+    setBeehiivMessage(null);
+    try {
+      const result = await linkBeehiivWebinarToSession(activeSessionId, id);
+      if (result.success) {
+        applyBeehiivFieldsToForm(result.fields);
+        setBeehiivMessage(
+          result.message ||
+            'Beehiiv webinar linked. Review URLs below — they stay editable.'
+        );
+        window.location.reload();
+        return;
+      }
+      if (result.fields?.externalId) {
+        applyBeehiivFieldsToForm(result.fields);
+      }
+      setBeehiivMessage(result.error);
+    } catch (error) {
+      console.error('Link Beehiiv webinar failed:', error);
+      setBeehiivMessage(
+        'Could not link that Beehiiv webinar. Paste URLs manually below.'
+      );
+    } finally {
+      setBeehiivBusy(false);
     }
   };
 
@@ -361,6 +476,27 @@ export default function VirtualManagerComponent({ event }: VirtualManager) {
 
                     {expandedSessionId === session.id && (
                       <div className="mt-4 pt-4 border-t border-gray-600 space-y-3 text-sm">
+                        {session.virtualSession!.externalId && (
+                          <div>
+                            <p className="text-gray-400 mb-1">External id:</p>
+                            <p className="font-mono text-gray-200 break-all">
+                              {session.virtualSession!.externalId}
+                            </p>
+                          </div>
+                        )}
+                        {session.virtualSession!.registrationUrl && (
+                          <div>
+                            <p className="text-gray-400 mb-1">Registration URL:</p>
+                            <a
+                              href={session.virtualSession!.registrationUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-blue-400 hover:text-blue-300 break-all"
+                            >
+                              {session.virtualSession!.registrationUrl}
+                            </a>
+                          </div>
+                        )}
                         {session.virtualSession!.joinUrl && (
                           <div>
                             <p className="text-gray-400 mb-1">Join URL:</p>
@@ -580,12 +716,124 @@ export default function VirtualManagerComponent({ event }: VirtualManager) {
                 </select>
               </div>
 
-              {/* URLs and Keys based on Provider */}
+              {/* Beehiiv: create/link + manual URL overrides (#468) */}
               {formData.provider === 'BEEHIIV' && (
                 <>
+                  <div
+                    className={`rounded-lg border p-4 ${
+                      beehiivStatus.configured
+                        ? 'border-teal-700/60 bg-teal-950/40'
+                        : 'border-amber-700/50 bg-amber-950/30'
+                    }`}
+                  >
+                    <div className="flex items-start gap-2">
+                      <AlertCircle
+                        className={`mt-0.5 h-4 w-4 shrink-0 ${
+                          beehiivStatus.configured
+                            ? 'text-teal-400'
+                            : 'text-amber-400'
+                        }`}
+                      />
+                      <div className="space-y-1 text-sm">
+                        <p className="font-medium text-white">
+                          {beehiivStatus.configured
+                            ? 'Beehiiv is configured for this deployment'
+                            : 'Beehiiv is not configured'}
+                        </p>
+                        <p className="text-gray-400">
+                          {beehiivStatus.configured
+                            ? beehiivStatus.operations.create ||
+                              beehiivStatus.operations.get
+                              ? 'Create a webinar on Beehiiv or link an existing id. URLs auto-fill when the API returns them; you can always override below.'
+                              : "Beehiiv credentials are set, but the public Webinars API does not expose create/link yet. Paste the webinar id and registration/join URLs manually — automation will light up when Beehiiv ships those endpoints."
+                            : 'Set BEEHIIV_API_KEY and BEEHIIV_PUBLICATION_ID in the deployment environment, or paste webinar URLs manually. Connection status lives under Integrations.'}
+                        </p>
+                        {!beehiivStatus.configured && (
+                          <Link
+                            href={beehiivStatus.integrationsPathHint}
+                            className="inline-flex text-sm font-medium text-teal-400 hover:text-teal-300"
+                          >
+                            Open Integrations →
+                          </Link>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {activeSessionId && (
+                    <div className="space-y-3 rounded-lg border border-gray-600 bg-gray-700/40 p-4">
+                      <p className="text-sm font-medium text-gray-200">
+                        Map to Beehiiv webinar
+                      </p>
+                      <div className="flex flex-col gap-2 sm:flex-row">
+                        <button
+                          type="button"
+                          onClick={handleCreateOnBeehiiv}
+                          disabled={beehiivBusy || isLoading}
+                          className="inline-flex items-center justify-center gap-2 rounded-lg bg-teal-600 px-4 py-2 text-sm font-medium text-white hover:bg-teal-500 disabled:opacity-50"
+                        >
+                          <CloudUpload className="h-4 w-4" />
+                          {beehiivBusy ? 'Working…' : 'Create on Beehiiv'}
+                        </button>
+                      </div>
+                      <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+                        <div className="flex-1">
+                          <label className="mb-1 block text-xs font-medium text-gray-400">
+                            Existing webinar id
+                          </label>
+                          <input
+                            type="text"
+                            value={linkWebinarId}
+                            onChange={(e) => setLinkWebinarId(e.target.value)}
+                            className="w-full rounded-lg border border-gray-600 bg-gray-700 px-3 py-2 text-sm text-white"
+                            placeholder="webinar_…"
+                            autoComplete="off"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={handleLinkBeehiiv}
+                          disabled={beehiivBusy || isLoading}
+                          className="inline-flex items-center justify-center gap-2 rounded-lg bg-gray-600 px-4 py-2 text-sm font-medium text-white hover:bg-gray-500 disabled:opacity-50"
+                        >
+                          <Link2 className="h-4 w-4" />
+                          Link existing
+                        </button>
+                      </div>
+                      {beehiivMessage && (
+                        <p
+                          className="text-xs text-gray-300"
+                          role="status"
+                          aria-live="polite"
+                        >
+                          {beehiivMessage}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
                   <div>
-                    <label className="block text-sm font-medium text-gray-300 mb-2">
-                      Webinar / Registration Page URL
+                    <label className="mb-2 block text-sm font-medium text-gray-300">
+                      Beehiiv webinar id (externalId)
+                    </label>
+                    <input
+                      type="text"
+                      value={formData.externalId}
+                      onChange={(e) =>
+                        setFormData({
+                          ...formData,
+                          externalId: e.target.value,
+                        })
+                      }
+                      className="w-full rounded-lg border border-gray-600 bg-gray-700 px-4 py-2 text-white"
+                      placeholder="Filled by Create / Link, or paste manually"
+                      autoComplete="off"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="mb-2 block text-sm font-medium text-gray-300">
+                      Registration / webinar page URL
                     </label>
                     <input
                       type="url"
@@ -594,15 +842,45 @@ export default function VirtualManagerComponent({ event }: VirtualManager) {
                         setFormData({
                           ...formData,
                           registrationUrl: e.target.value,
-                          joinUrl: e.target.value,
                         })
                       }
-                      className="w-full rounded-lg bg-gray-700 border border-gray-600 text-white px-4 py-2"
+                      className="w-full rounded-lg border border-gray-600 bg-gray-700 px-4 py-2 text-white"
                       placeholder="https://..."
                     />
                     <p className="mt-1 text-xs text-gray-400">
-                      Beehiiv webinar page attendees use to register or join.
+                      Public page attendees use to register. Editable override
+                      when the API is unavailable.
                     </p>
+                  </div>
+
+                  <div>
+                    <label className="mb-2 block text-sm font-medium text-gray-300">
+                      Join URL (optional)
+                    </label>
+                    <input
+                      type="url"
+                      value={formData.joinUrl}
+                      onChange={(e) =>
+                        setFormData({ ...formData, joinUrl: e.target.value })
+                      }
+                      className="w-full rounded-lg border border-gray-600 bg-gray-700 px-4 py-2 text-white"
+                      placeholder="https://... (live room if distinct)"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="mb-2 block text-sm font-medium text-gray-300">
+                      Host URL (optional)
+                    </label>
+                    <input
+                      type="url"
+                      value={formData.hostUrl}
+                      onChange={(e) =>
+                        setFormData({ ...formData, hostUrl: e.target.value })
+                      }
+                      className="w-full rounded-lg border border-gray-600 bg-gray-700 px-4 py-2 text-white"
+                      placeholder="https://..."
+                    />
                   </div>
                 </>
               )}

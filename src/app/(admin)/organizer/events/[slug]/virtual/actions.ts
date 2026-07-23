@@ -12,9 +12,23 @@ import {
   normalizeOptionalHttpUrl,
   normalizeOptionalRtmpUrl,
 } from '@/lib/url-validation';
+import {
+  createBeehiivWebinarsClient,
+  getBeehiivWebinarsEnvStatus,
+  isBeehiivWebinarOperationSupported,
+  isBeehiivWebinarsConfigured,
+  type BeehiivWebinar,
+} from '@/lib/esp/beehiiv-webinars';
+import {
+  buildCreateBeehiivWebinarInput,
+  formatBeehiivVirtualSessionMapError,
+  mapBeehiivWebinarToVirtualSessionFields,
+  type VirtualSessionBeehiivFields,
+} from '@/lib/esp/beehiiv-virtual-session-map';
 
 export interface CreateVirtualSessionData {
   provider: WebinarProvider;
+  externalId?: string;
   joinUrl?: string;
   hostUrl?: string;
   registrationUrl?: string;
@@ -27,6 +41,7 @@ export interface CreateVirtualSessionData {
 
 export interface UpdateVirtualSessionData {
   provider?: WebinarProvider;
+  externalId?: string | null;
   joinUrl?: string | null;
   hostUrl?: string | null;
   registrationUrl?: string | null;
@@ -39,6 +54,39 @@ export interface UpdateVirtualSessionData {
   peakConcurrent?: number | null;
   avgWatchTime?: number | null;
 }
+
+/** Safe Beehiiv status for organizer virtual-session UI (no secrets). */
+export interface BeehiivWebinarUiStatus {
+  connectionStatus: 'connected' | 'not_configured' | 'error';
+  configured: boolean;
+  operations: {
+    create: boolean;
+    get: boolean;
+    list: boolean;
+  };
+  integrationsPathHint: string;
+}
+
+export type BeehiivMapActionResult =
+  | {
+      success: true;
+      fields: VirtualSessionBeehiivFields;
+      webinar: BeehiivWebinar;
+      virtualSessionId: string;
+      message?: string;
+    }
+  | {
+      success: false;
+      error: string;
+      code:
+        | 'not_configured'
+        | 'not_supported'
+        | 'error'
+        | 'not_found'
+        | 'validation';
+      /** Partial fields when the organizer already stored an id manually. */
+      fields?: Partial<VirtualSessionBeehiivFields>;
+    };
 
 export interface VirtualRegistrationData {
   firstName: string;
@@ -89,10 +137,13 @@ export async function createVirtualSession(
       throw new Error('Virtual session already exists for this session');
     }
 
+    const externalId = data.externalId?.trim() || null;
+
     const virtualSession = await prisma.virtualSession.create({
       data: {
         sessionId,
         provider: data.provider,
+        externalId,
         joinUrl: validatedUrls.joinUrl,
         hostUrl: validatedUrls.hostUrl,
         registrationUrl: validatedUrls.registrationUrl,
@@ -167,6 +218,9 @@ export async function updateVirtualSession(
       where: { id: virtualSessionId },
       data: {
         ...(data.provider && { provider: data.provider }),
+        ...(data.externalId !== undefined && {
+          externalId: data.externalId?.trim() || null,
+        }),
         ...validatedUrls,
         ...(data.streamKey !== undefined && { streamKey: data.streamKey }),
         ...(data.youtubeVideoId !== undefined && { youtubeVideoId: data.youtubeVideoId }),
@@ -336,4 +390,344 @@ export async function deleteVirtualSession(virtualSessionId: string) {
     console.error('Error deleting virtual session:', error);
     throw error;
   }
+}
+
+// ---------------------------------------------------------------------------
+// Beehiiv webinar create / link (#468)
+// ---------------------------------------------------------------------------
+
+/**
+ * Passive Beehiiv webinars status for the organizer virtual UI.
+ * Never includes credentials. `eventSlug` builds an Integrations deep-link path.
+ */
+export async function getBeehiivWebinarUiStatus(
+  eventSlug: string,
+): Promise<BeehiivWebinarUiStatus> {
+  await requireAdmin();
+  const slug = eventSlug?.trim() || '';
+  return {
+    connectionStatus: getBeehiivWebinarsEnvStatus(),
+    configured: isBeehiivWebinarsConfigured(),
+    operations: {
+      create: isBeehiivWebinarOperationSupported('create_webinar'),
+      get: isBeehiivWebinarOperationSupported('get_webinar'),
+      list: isBeehiivWebinarOperationSupported('list_webinars'),
+    },
+    integrationsPathHint: slug
+      ? `/organizer/events/${slug}/integrations`
+      : '/organizer',
+  };
+}
+
+/**
+ * Create a Beehiiv webinar from a ConferenceOS session and store id + URLs
+ * on the linked VirtualSession (creating a BEEHIIV VirtualSession when needed).
+ * Degrades with a typed error when the API is not configured or not supported;
+ * manual URL fields remain the fallback.
+ */
+export async function createBeehiivWebinarForSession(
+  sessionId: string,
+): Promise<BeehiivMapActionResult> {
+  try {
+    await requireAdmin();
+
+    const session = await prisma.session.findUnique({
+      where: { id: sessionId },
+      include: { virtualSession: true, event: { select: { slug: true } } },
+    });
+
+    if (!session) {
+      return {
+        success: false,
+        error: 'Session not found',
+        code: 'not_found',
+      };
+    }
+
+    const client = createBeehiivWebinarsClient();
+    const input = buildCreateBeehiivWebinarInput({
+      title: session.title,
+      description: session.description,
+      startTime: session.startTime,
+      endTime: session.endTime,
+    });
+
+    const result = await client.createWebinar(input);
+
+    if (result.status !== 'ok') {
+      return {
+        success: false,
+        error: formatBeehiivVirtualSessionMapError(result),
+        code:
+          result.status === 'not_configured'
+            ? 'not_configured'
+            : result.status === 'not_supported'
+              ? 'not_supported'
+              : 'error',
+      };
+    }
+
+    const fields = mapBeehiivWebinarToVirtualSessionFields(result.data);
+    if (!fields.externalId) {
+      return {
+        success: false,
+        error: 'Beehiiv created a webinar without an id. Paste URLs manually.',
+        code: 'error',
+      };
+    }
+
+    const validated = validateBeehiivFieldUrls(fields);
+    const virtualSession = await upsertBeehiivVirtualSession(
+      session,
+      validated,
+    );
+
+    return {
+      success: true,
+      fields: validated,
+      webinar: result.data,
+      virtualSessionId: virtualSession.id,
+      message: 'Beehiiv webinar created and linked to this virtual session.',
+    };
+  } catch (error) {
+    console.error('Error creating Beehiiv webinar for session:', error);
+    return {
+      success: false,
+      error:
+        error instanceof Error
+          ? error.message
+          : 'Failed to create Beehiiv webinar',
+      code: 'error',
+    };
+  }
+}
+
+/**
+ * Link an existing Beehiiv webinar id onto the session's VirtualSession,
+ * pulling metadata + URLs from the API when available.
+ */
+export async function linkBeehiivWebinarToSession(
+  sessionId: string,
+  webinarId: string,
+): Promise<BeehiivMapActionResult> {
+  try {
+    await requireAdmin();
+
+    const id = webinarId?.trim();
+    if (!id) {
+      return {
+        success: false,
+        error: 'Enter a Beehiiv webinar id to link.',
+        code: 'validation',
+      };
+    }
+
+    const session = await prisma.session.findUnique({
+      where: { id: sessionId },
+      include: { virtualSession: true, event: { select: { slug: true } } },
+    });
+
+    if (!session) {
+      return {
+        success: false,
+        error: 'Session not found',
+        code: 'not_found',
+      };
+    }
+
+    const client = createBeehiivWebinarsClient();
+    const result = await client.getWebinar(id);
+
+    if (result.status !== 'ok') {
+      // When get is unavailable, still allow storing the external id so the
+      // organizer can finish with manual URLs (graceful degrade).
+      if (
+        result.status === 'not_supported' ||
+        result.status === 'not_configured'
+      ) {
+        const fields: VirtualSessionBeehiivFields = {
+          externalId: id,
+          registrationUrl: null,
+          joinUrl: null,
+          hostUrl: null,
+          recordingUrl: null,
+        };
+        const virtualSession = await upsertBeehiivVirtualSession(
+          session,
+          fields,
+          { preserveExistingUrls: true },
+        );
+        return {
+          success: true,
+          fields: {
+            externalId: id,
+            registrationUrl: virtualSession.registrationUrl,
+            joinUrl: virtualSession.joinUrl,
+            hostUrl: virtualSession.hostUrl,
+            recordingUrl: virtualSession.recordingUrl,
+          },
+          webinar: {
+            id,
+            name: session.title,
+          },
+          virtualSessionId: virtualSession.id,
+          message: formatBeehiivVirtualSessionMapError(result),
+        };
+      }
+
+      return {
+        success: false,
+        error: formatBeehiivVirtualSessionMapError(result),
+        code: 'error',
+        fields: { externalId: id },
+      };
+    }
+
+    const fields = mapBeehiivWebinarToVirtualSessionFields(result.data);
+    if (!fields.externalId) fields.externalId = id;
+    const validated = validateBeehiivFieldUrls(fields);
+    const virtualSession = await upsertBeehiivVirtualSession(
+      session,
+      validated,
+    );
+
+    return {
+      success: true,
+      fields: validated,
+      webinar: result.data,
+      virtualSessionId: virtualSession.id,
+      message: 'Beehiiv webinar linked. URLs filled from the API when present.',
+    };
+  } catch (error) {
+    console.error('Error linking Beehiiv webinar to session:', error);
+    return {
+      success: false,
+      error:
+        error instanceof Error
+          ? error.message
+          : 'Failed to link Beehiiv webinar',
+      code: 'error',
+    };
+  }
+}
+
+/**
+ * List Beehiiv webinars for the organizer picker. Returns empty list + message
+ * when not configured / not supported so the UI can show paste-id fallback.
+ */
+export async function listBeehiivWebinarsForPicker(): Promise<
+  | { success: true; webinars: BeehiivWebinar[] }
+  | {
+      success: false;
+      error: string;
+      code: 'not_configured' | 'not_supported' | 'error';
+      webinars: BeehiivWebinar[];
+    }
+> {
+  try {
+    await requireAdmin();
+    const client = createBeehiivWebinarsClient();
+    const result = await client.listWebinars({ limit: 50 });
+
+    if (result.status === 'ok') {
+      return { success: true, webinars: result.data };
+    }
+
+    return {
+      success: false,
+      error: formatBeehiivVirtualSessionMapError(result),
+      code:
+        result.status === 'not_configured'
+          ? 'not_configured'
+          : result.status === 'not_supported'
+            ? 'not_supported'
+            : 'error',
+      webinars: [],
+    };
+  } catch (error) {
+    console.error('Error listing Beehiiv webinars:', error);
+    return {
+      success: false,
+      error:
+        error instanceof Error
+          ? error.message
+          : 'Failed to list Beehiiv webinars',
+      code: 'error',
+      webinars: [],
+    };
+  }
+}
+
+function validateBeehiivFieldUrls(
+  fields: VirtualSessionBeehiivFields,
+): VirtualSessionBeehiivFields {
+  return {
+    externalId: fields.externalId,
+    registrationUrl: normalizeOptionalHttpUrl(fields.registrationUrl, {
+      label: 'Beehiiv registration URL',
+    }),
+    joinUrl: normalizeOptionalHttpUrl(fields.joinUrl, {
+      label: 'Beehiiv join URL',
+    }),
+    hostUrl: normalizeOptionalHttpUrl(fields.hostUrl, {
+      label: 'Beehiiv host URL',
+    }),
+    recordingUrl: normalizeOptionalHttpUrl(fields.recordingUrl, {
+      label: 'Beehiiv recording URL',
+    }),
+  };
+}
+
+async function upsertBeehiivVirtualSession(
+  session: {
+    id: string;
+    virtualSession: {
+      id: string;
+      registrationUrl: string | null;
+      joinUrl: string | null;
+      hostUrl: string | null;
+      recordingUrl: string | null;
+    } | null;
+  },
+  fields: VirtualSessionBeehiivFields,
+  options?: { preserveExistingUrls?: boolean },
+) {
+  const preserve = options?.preserveExistingUrls === true;
+  const existing = session.virtualSession;
+
+  const nextUrls = {
+    registrationUrl: preserve
+      ? (fields.registrationUrl ?? existing?.registrationUrl ?? null)
+      : fields.registrationUrl,
+    joinUrl: preserve
+      ? (fields.joinUrl ?? existing?.joinUrl ?? null)
+      : fields.joinUrl,
+    hostUrl: preserve
+      ? (fields.hostUrl ?? existing?.hostUrl ?? null)
+      : fields.hostUrl,
+    recordingUrl: preserve
+      ? (fields.recordingUrl ?? existing?.recordingUrl ?? null)
+      : fields.recordingUrl,
+  };
+
+  if (existing) {
+    return prisma.virtualSession.update({
+      where: { id: existing.id },
+      data: {
+        provider: WebinarProvider.BEEHIIV,
+        externalId: fields.externalId,
+        ...nextUrls,
+      },
+    });
+  }
+
+  return prisma.virtualSession.create({
+    data: {
+      sessionId: session.id,
+      provider: WebinarProvider.BEEHIIV,
+      externalId: fields.externalId,
+      ...nextUrls,
+      status: VirtualSessionStatus.SCHEDULED,
+    },
+  });
 }

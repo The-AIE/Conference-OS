@@ -2,6 +2,7 @@
 
 **Issue:** #467 (foundation for #468 → #469 → #470 under EPIC #77 / B36)  
 **Code:** `src/lib/esp/beehiiv-webinars.ts`  
+**Virtual-session map:** `src/lib/esp/beehiiv-virtual-session-map.ts` + organizer virtual actions (#468)  
 **Credentials:** env-gated `BEEHIIV_API_KEY` + `BEEHIIV_PUBLICATION_ID` (same as ESP)  
 **Last audit:** 2026-07-23
 
@@ -93,5 +94,7 @@ layer without waiting on Beehiiv’s roadmap.
    `BEEHIIV_WEBINARS_API_CAPABILITIES` (or ship a config override).
 3. Adjust DTO mappers if field names differ from the provisional snake_case.
 4. Extend unit tests for the new happy path; keep not_configured coverage.
-5. Unblock #468 (virtual-session link / externalId), #469 (registrant sync),
-   #470 (attendance) as each capability becomes real.
+5. Unblock #469 (registrant sync) and #470 (attendance) as each capability
+   becomes real. Virtual-session create/link UI (#468) already calls
+   `createWebinar` / `getWebinar` and degrades to manual URLs + `externalId`
+   when operations return `not_supported` or `not_configured`.
