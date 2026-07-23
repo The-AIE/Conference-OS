@@ -8,7 +8,12 @@
 import { useMemo, useRef, useState } from 'react';
 import { Mail, MessageSquare, Users, Send, Search, AlertTriangle, CheckCircle2 } from 'lucide-react';
 import { toast } from 'sonner';
-import type { BroadcastChannel, CheckedInFilter } from '@/lib/broadcasts';
+import type {
+  AudienceMode,
+  BroadcastChannel,
+  CheckedInFilter,
+} from '@/lib/broadcasts';
+import { MAX_BROADCAST_RECIPIENTS } from '@/lib/broadcasts';
 import {
   TICKET_ROLE_KINDS,
   TICKET_ROLE_LABELS,
@@ -35,6 +40,13 @@ interface AttendeeLite {
   checkedIn: boolean;
   ticketTypeId: string;
 }
+interface SavedSegmentLite {
+  id: string;
+  name: string;
+  recipientCount: number;
+  smsEligibleCount: number;
+  compileError: string | null;
+}
 interface BroadcastLite {
   id: string;
   channel: string;
@@ -54,6 +66,7 @@ interface Props {
   event: { id: string; name: string; slug: string };
   ticketTypes: TicketTypeLite[];
   attendees: AttendeeLite[];
+  savedSegments: SavedSegmentLite[];
   broadcasts: BroadcastLite[];
   emailEnabled: boolean;
   smsEnabled: boolean;
@@ -73,6 +86,7 @@ export default function MessagingClient({
   event,
   ticketTypes,
   attendees,
+  savedSegments,
   broadcasts,
   emailEnabled,
   smsEnabled,
@@ -80,11 +94,14 @@ export default function MessagingClient({
   const [channel, setChannel] = useState<BroadcastChannel>(() =>
     emailEnabled ? 'EMAIL' : smsEnabled ? 'SMS' : 'EMAIL'
   );
-  const [mode, setMode] = useState<'segment' | 'individual'>('segment');
+  const [mode, setMode] = useState<AudienceMode>('segment');
   const [ticketTypeIds, setTicketTypeIds] = useState<string[]>([]);
   const [statuses, setStatuses] = useState<string[]>([]);
   const [checkedIn, setCheckedIn] = useState<CheckedInFilter>('all');
   const [individualIds, setIndividualIds] = useState<Set<string>>(new Set());
+  const [savedSegmentId, setSavedSegmentId] = useState<string>(
+    () => savedSegments[0]?.id ?? ''
+  );
   const [search, setSearch] = useState('');
   const [subject, setSubject] = useState('');
   const [emailBodyHtml, setEmailBodyHtml] = useState('');
@@ -101,6 +118,11 @@ export default function MessagingClient({
   const channelEnabled =
     (!wantsEmail || emailEnabled) && (!wantsSms || smsEnabled);
 
+  const selectedSavedSegment = useMemo(
+    () => savedSegments.find((segment) => segment.id === savedSegmentId) ?? null,
+    [savedSegments, savedSegmentId]
+  );
+
   const countByTicketType = useMemo(() => {
     const m = new Map<string, number>();
     for (const a of attendees) m.set(a.ticketTypeId, (m.get(a.ticketTypeId) ?? 0) + 1);
@@ -108,7 +130,14 @@ export default function MessagingClient({
   }, [attendees]);
 
   const matched = useMemo(() => {
-    if (mode === 'individual') return attendees.filter((a) => individualIds.has(a.id));
+    if (mode === 'individual') {
+      return attendees.filter((a) => individualIds.has(a.id));
+    }
+    if (mode === 'saved_segment') {
+      // Counts come from the server-compiled filter; the list itself is not
+      // re-derived client-side (avoids a parallel ad-hoc query for the definition).
+      return [];
+    }
     return attendees.filter((a) => {
       if (ticketTypeIds.length && !ticketTypeIds.includes(a.ticketTypeId)) return false;
       if (statuses.length && !statuses.includes(a.status)) return false;
@@ -118,10 +147,19 @@ export default function MessagingClient({
     });
   }, [mode, attendees, individualIds, ticketTypeIds, statuses, checkedIn]);
 
-  const smsEligible = useMemo(
-    () => matched.filter((attendee) => attendee.smsEligible).length,
-    [matched]
-  );
+  const recipientCount =
+    mode === 'saved_segment'
+      ? selectedSavedSegment?.recipientCount ?? 0
+      : matched.length;
+
+  const smsEligible = useMemo(() => {
+    if (mode === 'saved_segment') {
+      return selectedSavedSegment?.smsEligibleCount ?? 0;
+    }
+    return matched.filter((attendee) => attendee.smsEligible).length;
+  }, [mode, matched, selectedSavedSegment]);
+
+  const overRecipientCap = recipientCount > MAX_BROADCAST_RECIPIENTS;
 
   const filteredList = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -145,7 +183,13 @@ export default function MessagingClient({
   };
 
   function buildAudienceLabel(): string {
-    if (mode === 'individual') return `Individual selection (${matched.length})`;
+    if (mode === 'individual') {
+      return `Individual selection (${recipientCount})`;
+    }
+    if (mode === 'saved_segment') {
+      const name = selectedSavedSegment?.name?.trim() || 'Saved segment';
+      return `Segment: ${name} (${recipientCount})`;
+    }
     const parts: string[] = [];
     if (ticketTypeIds.length) {
       const names = ticketTypes
@@ -163,8 +207,25 @@ export default function MessagingClient({
 
   async function handleSend() {
     if (sendLock.current) return;
-    if (matched.length === 0) {
+    if (mode === 'saved_segment' && !savedSegmentId) {
+      toast.error('Choose a saved segment');
+      return;
+    }
+    if (mode === 'saved_segment' && selectedSavedSegment?.compileError) {
+      toast.error(
+        selectedSavedSegment.compileError ||
+          'This saved segment has an invalid filter'
+      );
+      return;
+    }
+    if (recipientCount === 0) {
       toast.error('No recipients match this audience');
+      return;
+    }
+    if (overRecipientCap) {
+      toast.error(
+        `This audience matches more than ${MAX_BROADCAST_RECIPIENTS} recipients. Narrow the filters and try again.`
+      );
       return;
     }
     const messageText = wantsEmail ? emailBodyText : smsBody;
@@ -185,8 +246,8 @@ export default function MessagingClient({
       channel === 'SMS'
         ? `Text ${smsEligible} opted-in recipient(s)?`
         : channel === 'BOTH'
-        ? `Email ${matched.length} and text ${smsEligible} opted-in recipient(s)?`
-        : `Email ${matched.length} recipient(s)?`;
+        ? `Email ${recipientCount} and text ${smsEligible} opted-in recipient(s)?`
+        : `Email ${recipientCount} recipient(s)?`;
     if (!confirm(`${recap}\n\nAudience: ${label}`)) return;
 
     sendLock.current = true;
@@ -208,7 +269,9 @@ export default function MessagingClient({
           ticketTypeIds: mode === 'segment' ? ticketTypeIds : undefined,
           statuses: mode === 'segment' ? statuses : undefined,
           checkedIn: mode === 'segment' ? checkedIn : undefined,
-          individualIds: mode === 'individual' ? Array.from(individualIds) : undefined,
+          individualIds:
+            mode === 'individual' ? Array.from(individualIds) : undefined,
+          savedSegmentId: mode === 'saved_segment' ? savedSegmentId : undefined,
         },
       });
       requestIdRef.current = null;
@@ -370,6 +433,15 @@ export default function MessagingClient({
                   <button
                     type="button"
                     role="radio"
+                    aria-checked={mode === 'saved_segment'}
+                    onClick={() => setMode('saved_segment')}
+                    className={`px-3 py-1.5 ${mode === 'saved_segment' ? 'bg-blue-600 text-white' : 'bg-gray-800 text-gray-300'}`}
+                  >
+                    Saved segment
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
                     aria-checked={mode === 'individual'}
                     onClick={() => setMode('individual')}
                     className={`px-3 py-1.5 ${mode === 'individual' ? 'bg-blue-600 text-white' : 'bg-gray-800 text-gray-300'}`}
@@ -379,7 +451,48 @@ export default function MessagingClient({
                 </div>
               </div>
 
-              {mode === 'segment' ? (
+              {mode === 'saved_segment' ? (
+                <div className="space-y-3">
+                  {savedSegments.length === 0 ? (
+                    <p className="text-sm text-gray-400">
+                      No saved segments for this event yet. Create one from the
+                      segments manager, or use By class / Individuals.
+                    </p>
+                  ) : (
+                    <>
+                      <label
+                        htmlFor="broadcast-saved-segment"
+                        className="block text-sm text-gray-400"
+                      >
+                        Saved segment
+                      </label>
+                      <select
+                        id="broadcast-saved-segment"
+                        value={savedSegmentId}
+                        onChange={(e) => setSavedSegmentId(e.target.value)}
+                        className="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      >
+                        {savedSegments.map((segment) => (
+                          <option key={segment.id} value={segment.id}>
+                            {segment.name} ({segment.recipientCount})
+                          </option>
+                        ))}
+                      </select>
+                      {selectedSavedSegment?.compileError ? (
+                        <p className="text-sm text-red-300" role="alert">
+                          This segment filter is invalid:{' '}
+                          {selectedSavedSegment.compileError}
+                        </p>
+                      ) : (
+                        <p className="text-xs text-gray-500">
+                          Recipient count is computed from the segment&apos;s
+                          compiled filter (messageable statuses only).
+                        </p>
+                      )}
+                    </>
+                  )}
+                </div>
+              ) : mode === 'segment' ? (
                 <div className="space-y-5">
                   <div>
                     <p id="broadcast-classes-label" className="text-sm text-gray-400 mb-2">
@@ -605,22 +718,33 @@ export default function MessagingClient({
               )}
 
               <div
-                className="flex items-center gap-4 pt-2 border-t border-gray-700 text-sm"
+                className="flex flex-col gap-2 pt-2 border-t border-gray-700 text-sm"
                 aria-live="polite"
                 aria-atomic="true"
                 data-testid="broadcast-audience-live"
               >
-                <div className="flex items-center gap-2">
-                  <Users className="h-4 w-4 text-blue-400" aria-hidden="true" />
-                  <span className="font-semibold">{matched.length}</span>
-                  <span className="text-gray-400">recipients</span>
-                </div>
-                {wantsSms && (
+                <div className="flex items-center gap-4">
                   <div className="flex items-center gap-2">
-                    <MessageSquare className="h-4 w-4 text-green-400" aria-hidden="true" />
-                    <span className="font-semibold">{smsEligible}</span>
-                    <span className="text-gray-400">SMS-eligible (opted in)</span>
+                    <Users className="h-4 w-4 text-blue-400" aria-hidden="true" />
+                    <span className="font-semibold">{recipientCount}</span>
+                    <span className="text-gray-400">recipients</span>
                   </div>
+                  {wantsSms && (
+                    <div className="flex items-center gap-2">
+                      <MessageSquare
+                        className="h-4 w-4 text-green-400"
+                        aria-hidden="true"
+                      />
+                      <span className="font-semibold">{smsEligible}</span>
+                      <span className="text-gray-400">SMS-eligible (opted in)</span>
+                    </div>
+                  )}
+                </div>
+                {overRecipientCap && (
+                  <p className="text-sm text-amber-300" role="alert">
+                    Over the synchronous send cap of {MAX_BROADCAST_RECIPIENTS}.
+                    Narrow this audience before sending.
+                  </p>
                 )}
               </div>
             </div>
@@ -717,7 +841,7 @@ export default function MessagingClient({
                 className="w-full flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 disabled:bg-gray-600 rounded-lg px-4 py-3 font-medium transition"
               >
                 <Send className="h-4 w-4" />
-                {sending ? 'Sending...' : `Send to ${matched.length}`}
+                {sending ? 'Sending...' : `Send to ${recipientCount}`}
               </button>
             </div>
           </div>

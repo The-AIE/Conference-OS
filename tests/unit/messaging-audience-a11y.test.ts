@@ -92,6 +92,15 @@ const baseProps = {
       ticketTypeId: 'tt-ga',
     },
   ],
+  savedSegments: [
+    {
+      id: 'seg-vip',
+      name: 'VIP confirmed',
+      recipientCount: 2,
+      smsEligibleCount: 1,
+      compileError: null,
+    },
+  ],
   broadcasts: [],
   emailEnabled: true,
   smsEnabled: true,

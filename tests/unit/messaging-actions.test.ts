@@ -12,6 +12,8 @@ const mocks = vi.hoisted(() => ({
   eventFindFirst: vi.fn(),
   ticketTypeFindMany: vi.fn(),
   registrationFindMany: vi.fn(),
+  savedSegmentFindFirst: vi.fn(),
+  savedSegmentFindMany: vi.fn(),
   eventIntegrationFindUnique: vi.fn(),
   broadcastCreate: vi.fn(),
   broadcastFindFirst: vi.fn(),
@@ -33,6 +35,10 @@ vi.mock('@/lib/db', () => ({
     event: { findFirst: mocks.eventFindFirst },
     ticketType: { findMany: mocks.ticketTypeFindMany },
     registration: { findMany: mocks.registrationFindMany },
+    savedSegment: {
+      findFirst: mocks.savedSegmentFindFirst,
+      findMany: mocks.savedSegmentFindMany,
+    },
     eventIntegration: { findUnique: mocks.eventIntegrationFindUnique },
     broadcast: {
       create: mocks.broadcastCreate,
@@ -84,6 +90,8 @@ beforeEach(() => {
   });
   mocks.ticketTypeFindMany.mockResolvedValue([]);
   mocks.registrationFindMany.mockResolvedValue([]);
+  mocks.savedSegmentFindFirst.mockResolvedValue(null);
+  mocks.savedSegmentFindMany.mockResolvedValue([]);
   mocks.broadcastCreate.mockResolvedValue({ id: 'broadcast_1' });
   mocks.broadcastFindFirst.mockResolvedValue(null);
   mocks.broadcastUpdate.mockResolvedValue({});
@@ -307,5 +315,146 @@ describe('rich broadcast delivery', () => {
         }),
       ],
     });
+  });
+});
+
+describe('saved segment audience (#472)', () => {
+  it('rejects a saved segment that is not owned by the event', async () => {
+    mocks.savedSegmentFindMany.mockResolvedValue([]);
+
+    await expect(
+      sendBroadcast({
+        requestId: 'c0ffee00-5e31-4df1-b88f-86de77e4e0ea',
+        eventId: 'event_1',
+        slug: 'all-things-ai',
+        channel: 'EMAIL',
+        subject: 'Segment blast',
+        body: 'Hello',
+        bodyFormat: 'plain',
+        audience: { mode: 'saved_segment', savedSegmentId: 'seg_other' },
+      })
+    ).resolves.toEqual({
+      success: false,
+      error: 'The selected saved segment does not belong to this event',
+    });
+    expect(mocks.registrationFindMany).not.toHaveBeenCalled();
+    expect(mocks.sendEmail).not.toHaveBeenCalled();
+  });
+
+  it('resolves recipients via compileSegmentFilter (no ad-hoc ticket filters)', async () => {
+    mocks.savedSegmentFindMany.mockResolvedValue([
+      { id: 'seg_1', name: 'VIP confirmed' },
+    ]);
+    mocks.savedSegmentFindFirst.mockResolvedValue({
+      id: 'seg_1',
+      definition: {
+        op: 'and',
+        conditions: [
+          { field: 'status', op: 'eq', value: 'CONFIRMED' },
+          { field: 'ticketTypeId', op: 'eq', value: 'tt_vip' },
+        ],
+      },
+    });
+    mocks.registrationFindMany.mockResolvedValue([
+      {
+        id: 'registration_1',
+        firstName: 'Ada',
+        lastName: 'Lovelace',
+        email: 'ada@example.com',
+        phone: null,
+        smsConsent: false,
+        ticketType: { roleKind: 'ATTENDEE', isVendor: false },
+      },
+    ]);
+
+    await expect(
+      sendBroadcast({
+        requestId: 'd00dfeed-5e31-4df1-b88f-86de77e4e0ea',
+        eventId: 'event_1',
+        slug: 'all-things-ai',
+        channel: 'EMAIL',
+        subject: 'Segment blast',
+        body: 'Hello VIP',
+        bodyFormat: 'plain',
+        audience: { mode: 'saved_segment', savedSegmentId: 'seg_1' },
+      })
+    ).resolves.toEqual(
+      expect.objectContaining({
+        success: true,
+        recipientCount: 1,
+        emailSent: 1,
+      })
+    );
+
+    expect(mocks.savedSegmentFindFirst).toHaveBeenCalledWith({
+      where: { id: 'seg_1', eventId: 'event_1' },
+      select: { id: true, definition: true },
+    });
+    // Where clause must come from the compiler + messageability allowlist.
+    expect(mocks.registrationFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          AND: [
+            { eventId: 'event_1' },
+            {
+              AND: [{ status: 'CONFIRMED' }, { ticketTypeId: 'tt_vip' }],
+            },
+            {
+              status: {
+                in: ['PENDING', 'CONFIRMED', 'CHECKED_IN'],
+              },
+            },
+          ],
+        },
+      })
+    );
+    expect(mocks.broadcastCreate.mock.calls[0]?.[0].data.audienceLabel).toBe(
+      'Segment: VIP confirmed (1)'
+    );
+  });
+
+  it('still enforces CommPreference opt-outs for saved-segment sends', async () => {
+    mocks.savedSegmentFindMany.mockResolvedValue([
+      { id: 'seg_1', name: 'All confirmed' },
+    ]);
+    mocks.savedSegmentFindFirst.mockResolvedValue({
+      id: 'seg_1',
+      definition: {
+        op: 'and',
+        conditions: [{ field: 'status', op: 'eq', value: 'CONFIRMED' }],
+      },
+    });
+    mocks.registrationFindMany.mockResolvedValue([
+      {
+        id: 'registration_1',
+        firstName: 'Ada',
+        lastName: 'Lovelace',
+        email: 'ada@example.com',
+        phone: null,
+        smsConsent: false,
+      },
+    ]);
+    mocks.commPreferenceFindMany.mockResolvedValue([
+      { email: 'ada@example.com' },
+    ]);
+
+    await expect(
+      sendBroadcast({
+        requestId: 'beadfeed-5e31-4df1-b88f-86de77e4e0ea',
+        eventId: 'event_1',
+        slug: 'all-things-ai',
+        channel: 'EMAIL',
+        subject: 'Segment blast',
+        body: 'Hello',
+        bodyFormat: 'plain',
+        audience: { mode: 'saved_segment', savedSegmentId: 'seg_1' },
+      })
+    ).resolves.toEqual(
+      expect.objectContaining({
+        success: false,
+        error: 'All matching recipients have opted out of event update emails',
+      })
+    );
+    expect(mocks.sendEmail).not.toHaveBeenCalled();
   });
 });

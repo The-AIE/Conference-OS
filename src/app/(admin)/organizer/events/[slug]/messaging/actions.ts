@@ -13,6 +13,7 @@ import {
   MAX_BROADCAST_RECIPIENTS,
   buildAudienceLabel,
   buildRegistrationWhere,
+  buildSavedSegmentAudienceWhere,
   formatSmsMessage,
   parseAudienceSelector,
   safeEmailFromName,
@@ -23,6 +24,7 @@ import {
   type DeliveryOutcome,
 } from '@/lib/broadcasts';
 import { prisma } from '@/lib/db';
+import { compileSegmentFilter } from '@/lib/segments';
 import {
   normalizeEmailSubject,
   prepareEmailContent,
@@ -91,41 +93,99 @@ interface ResolvedRecipient {
 
 const CHUNK_SIZE = 20;
 
+const recipientSelect = {
+  id: true,
+  firstName: true,
+  lastName: true,
+  email: true,
+  phone: true,
+  smsConsent: true,
+  ticketType: {
+    select: { roleKind: true, isVendor: true },
+  },
+} as const;
+
+function mapRegistrationToRecipient(registration: {
+  id: string;
+  firstName: string;
+  lastName: string;
+  email: string;
+  phone: string | null;
+  smsConsent: boolean | null;
+  ticketType: { roleKind: string | null; isVendor: boolean | null } | null;
+}): ResolvedRecipient {
+  const vendorFallback =
+    registration.ticketType?.isVendor === true ? 'VENDOR' : 'ATTENDEE';
+  return {
+    id: registration.id,
+    name: `${registration.firstName} ${registration.lastName}`.trim(),
+    email: registration.email,
+    phone: normalizePhone(registration.phone),
+    smsConsent: registration.smsConsent === true,
+    roleKind: normalizeTicketRoleKind(
+      registration.ticketType?.roleKind ?? vendorFallback
+    ),
+  };
+}
+
+/**
+ * Dedup by registration id, then by normalized email so combined audience
+ * paths never deliver twice to the same person.
+ */
+function dedupeRecipients(recipients: ResolvedRecipient[]): ResolvedRecipient[] {
+  const byId = new Map<string, ResolvedRecipient>();
+  const emails = new Set<string>();
+  for (const recipient of recipients) {
+    if (byId.has(recipient.id)) continue;
+    const emailKey = recipient.email.trim().toLowerCase();
+    if (emailKey && emails.has(emailKey)) continue;
+    byId.set(recipient.id, recipient);
+    if (emailKey) emails.add(emailKey);
+  }
+  return [...byId.values()];
+}
+
 async function resolveRecipients(
   eventId: string,
   audience: AudienceSelector
-): Promise<ResolvedRecipient[]> {
+): Promise<ResolvedRecipient[] | { error: string }> {
+  let where: Prisma.RegistrationWhereInput;
+
+  if (audience.mode === 'saved_segment' && audience.savedSegmentId) {
+    const segment = await prisma.savedSegment.findFirst({
+      where: { id: audience.savedSegmentId, eventId },
+      select: { id: true, definition: true },
+    });
+    if (!segment) {
+      return {
+        error: 'The selected saved segment does not belong to this event',
+      };
+    }
+    let compiled: Prisma.RegistrationWhereInput;
+    try {
+      // Compiler output is the sole filter source — no parallel ad-hoc rebuild.
+      compiled = compileSegmentFilter(segment.definition);
+    } catch (err) {
+      return {
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Invalid saved segment filter',
+      };
+    }
+    where = buildSavedSegmentAudienceWhere(eventId, compiled);
+  } else {
+    where = buildRegistrationWhere(eventId, audience);
+  }
+
   const registrations = await prisma.registration.findMany({
-    where: buildRegistrationWhere(eventId, audience),
-    select: {
-      id: true,
-      firstName: true,
-      lastName: true,
-      email: true,
-      phone: true,
-      smsConsent: true,
-      ticketType: {
-        select: { roleKind: true, isVendor: true },
-      },
-    },
+    where,
+    select: recipientSelect,
     orderBy: { createdAt: 'desc' },
     take: MAX_BROADCAST_RECIPIENTS + 1,
   });
 
-  return registrations.map((registration) => {
-    const vendorFallback =
-      registration.ticketType?.isVendor === true ? 'VENDOR' : 'ATTENDEE';
-    return {
-      id: registration.id,
-      name: `${registration.firstName} ${registration.lastName}`.trim(),
-      email: registration.email,
-      phone: normalizePhone(registration.phone),
-      smsConsent: registration.smsConsent === true,
-      roleKind: normalizeTicketRoleKind(
-        registration.ticketType?.roleKind ?? vendorFallback
-      ),
-    };
-  });
+  return dedupeRecipients(registrations.map(mapRegistrationToRecipient));
 }
 
 async function markRecipient(
@@ -232,42 +292,57 @@ export async function sendBroadcast(
     };
   }
 
-  const [ticketTypes, selectedRegistrations] = await Promise.all([
-    audience.ticketTypeIds.length
-      ? prisma.ticketType.findMany({
-          where: { eventId: event.id, id: { in: audience.ticketTypeIds } },
-          select: { id: true, name: true },
-        })
-      : Promise.resolve([]),
-    audience.individualIds.length
-      ? prisma.registration.findMany({
-          where: {
-            eventId: event.id,
-            id: { in: audience.individualIds },
-            status: { not: 'CANCELLED' },
-          },
-          select: { id: true },
-        })
-      : Promise.resolve([]),
-  ]);
+  const [ticketTypes, selectedRegistrations, ownedSegments] =
+    await Promise.all([
+      audience.ticketTypeIds.length
+        ? prisma.ticketType.findMany({
+            where: { eventId: event.id, id: { in: audience.ticketTypeIds } },
+            select: { id: true, name: true },
+          })
+        : Promise.resolve([]),
+      audience.individualIds.length
+        ? prisma.registration.findMany({
+            where: {
+              eventId: event.id,
+              id: { in: audience.individualIds },
+              status: { not: 'CANCELLED' },
+            },
+            select: { id: true },
+          })
+        : Promise.resolve([]),
+      audience.mode === 'saved_segment' && audience.savedSegmentId
+        ? prisma.savedSegment.findMany({
+            where: {
+              eventId: event.id,
+              id: audience.savedSegmentId,
+            },
+            select: { id: true, name: true },
+          })
+        : Promise.resolve([] as { id: string; name: string }[]),
+    ]);
 
   const ownershipError = validateAudienceOwnership(
     audience,
     ticketTypes.map((ticketType) => ticketType.id),
-    selectedRegistrations.map((registration) => registration.id)
+    selectedRegistrations.map((registration) => registration.id),
+    ownedSegments.map((segment) => segment.id)
   );
   if (ownershipError) {
     return { success: false, error: ownershipError };
   }
 
-  const recipients = await resolveRecipients(event.id, audience);
+  const resolved = await resolveRecipients(event.id, audience);
+  if (!Array.isArray(resolved)) {
+    return { success: false, error: resolved.error };
+  }
+  const recipients = resolved;
   if (recipients.length === 0) {
     return { success: false, error: 'No recipients match this audience' };
   }
   if (recipients.length > MAX_BROADCAST_RECIPIENTS) {
     return {
       success: false,
-      error: `This synchronous send is limited to ${MAX_BROADCAST_RECIPIENTS} recipients`,
+      error: `This audience matches more than ${MAX_BROADCAST_RECIPIENTS} recipients. Narrow the saved segment or ad-hoc filters and try again — synchronous sends are capped at ${MAX_BROADCAST_RECIPIENTS}.`,
     };
   }
 
@@ -318,7 +393,8 @@ export async function sendBroadcast(
   const audienceLabel = buildAudienceLabel(
     audience,
     new Map(ticketTypes.map((ticketType) => [ticketType.id, ticketType.name])),
-    recipients.length
+    recipients.length,
+    ownedSegments[0]?.name ?? null
   );
   let broadcast: { id: string };
   try {

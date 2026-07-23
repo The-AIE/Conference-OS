@@ -25,12 +25,16 @@ export const MESSAGEABLE_STATUSES = [
 export const MAX_BROADCAST_RECIPIENTS = 1_000;
 const MAX_SELECTOR_IDS = 1_000;
 
+export type AudienceMode = 'segment' | 'individual' | 'saved_segment';
+
 export interface AudienceSelector {
-  mode: 'segment' | 'individual';
+  mode: AudienceMode;
   ticketTypeIds: string[];
   statuses: RegistrationStatus[];
   checkedIn: CheckedInFilter;
   individualIds: string[];
+  /** Event-owned SavedSegment id when mode is saved_segment (#472). */
+  savedSegmentId: string | null;
 }
 
 type ParseResult =
@@ -45,20 +49,37 @@ function uniqueStrings(value: unknown): string[] | null {
   return [...new Set(value.map((item) => item.trim()).filter(Boolean))];
 }
 
+function optionalId(value: unknown): string | null | undefined {
+  if (value === undefined || value === null || value === '') return null;
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return trimmed || null;
+}
+
 export function parseAudienceSelector(input: unknown): ParseResult {
   if (!input || typeof input !== 'object') {
     return { ok: false, error: 'Choose a valid audience' };
   }
 
   const raw = input as Record<string, unknown>;
-  if (raw.mode !== 'segment' && raw.mode !== 'individual') {
+  if (
+    raw.mode !== 'segment' &&
+    raw.mode !== 'individual' &&
+    raw.mode !== 'saved_segment'
+  ) {
     return { ok: false, error: 'Choose a valid audience mode' };
   }
 
   const ticketTypeIds = uniqueStrings(raw.ticketTypeIds);
   const statuses = uniqueStrings(raw.statuses);
   const individualIds = uniqueStrings(raw.individualIds);
-  if (!ticketTypeIds || !statuses || !individualIds) {
+  const savedSegmentId = optionalId(raw.savedSegmentId);
+  if (
+    !ticketTypeIds ||
+    !statuses ||
+    !individualIds ||
+    savedSegmentId === undefined
+  ) {
     return { ok: false, error: 'Audience filters must be lists of IDs or statuses' };
   }
   if (
@@ -91,14 +112,35 @@ export function parseAudienceSelector(input: unknown): ParseResult {
     return { ok: false, error: 'Choose at least one attendee' };
   }
 
+  if (raw.mode === 'saved_segment') {
+    if (!savedSegmentId) {
+      return { ok: false, error: 'Choose a saved segment' };
+    }
+    return {
+      ok: true,
+      value: {
+        mode: 'saved_segment',
+        ticketTypeIds: [],
+        statuses: [],
+        checkedIn: 'all',
+        individualIds: [],
+        savedSegmentId,
+      },
+    };
+  }
+
   return {
     ok: true,
     value: {
       mode: raw.mode,
       ticketTypeIds: raw.mode === 'segment' ? ticketTypeIds : [],
-      statuses: statuses as RegistrationStatus[],
-      checkedIn: checkedIn as CheckedInFilter,
+      statuses: (raw.mode === 'segment'
+        ? statuses
+        : []) as RegistrationStatus[],
+      checkedIn:
+        raw.mode === 'segment' ? (checkedIn as CheckedInFilter) : 'all',
       individualIds: raw.mode === 'individual' ? individualIds : [],
+      savedSegmentId: null,
     },
   };
 }
@@ -106,10 +148,12 @@ export function parseAudienceSelector(input: unknown): ParseResult {
 export function validateAudienceOwnership(
   audience: AudienceSelector,
   eventTicketTypeIds: Iterable<string>,
-  eventRegistrationIds: Iterable<string>
+  eventRegistrationIds: Iterable<string>,
+  eventSavedSegmentIds: Iterable<string> = []
 ): string | null {
   const ownedTicketTypes = new Set(eventTicketTypeIds);
   const ownedRegistrations = new Set(eventRegistrationIds);
+  const ownedSegments = new Set(eventSavedSegmentIds);
 
   if (audience.ticketTypeIds.some((id) => !ownedTicketTypes.has(id))) {
     return 'One or more ticket classes do not belong to this event';
@@ -117,9 +161,21 @@ export function validateAudienceOwnership(
   if (audience.individualIds.some((id) => !ownedRegistrations.has(id))) {
     return 'One or more attendees do not belong to this event';
   }
+  if (
+    audience.mode === 'saved_segment' &&
+    audience.savedSegmentId &&
+    !ownedSegments.has(audience.savedSegmentId)
+  ) {
+    return 'The selected saved segment does not belong to this event';
+  }
   return null;
 }
 
+/**
+ * Ad-hoc class/status/check-in or individual ID audience where.
+ * Saved-segment audiences must use compileSegmentFilter via
+ * buildSavedSegmentAudienceWhere (messaging resolveRecipients).
+ */
 export function buildRegistrationWhere(
   eventId: string,
   audience: AudienceSelector
@@ -128,6 +184,13 @@ export function buildRegistrationWhere(
 
   if (audience.mode === 'individual') {
     where.id = { in: audience.individualIds };
+    where.status = { in: [...MESSAGEABLE_STATUSES] };
+    return where;
+  }
+
+  if (audience.mode === 'saved_segment') {
+    // Fail closed if a caller forgets the compiler path.
+    where.id = { in: [] };
     where.status = { in: [...MESSAGEABLE_STATUSES] };
     return where;
   }
@@ -147,13 +210,37 @@ export function buildRegistrationWhere(
   return where;
 }
 
+/**
+ * Intersect a #423-compiled segment filter with event scope + messageable
+ * status allowlist. `compiled` must come from compileSegmentFilter only —
+ * never rebuild the definition with ad-hoc ticket/status filters here.
+ */
+export function buildSavedSegmentAudienceWhere(
+  eventId: string,
+  compiled: Prisma.RegistrationWhereInput
+): Prisma.RegistrationWhereInput {
+  return {
+    AND: [
+      { eventId },
+      compiled,
+      { status: { in: [...MESSAGEABLE_STATUSES] } },
+    ],
+  };
+}
+
 export function buildAudienceLabel(
   audience: AudienceSelector,
   ticketTypeNames: ReadonlyMap<string, string>,
-  recipientCount: number
+  recipientCount: number,
+  savedSegmentName?: string | null
 ): string {
   if (audience.mode === 'individual') {
     return `Individual selection (${recipientCount})`;
+  }
+
+  if (audience.mode === 'saved_segment') {
+    const name = savedSegmentName?.trim() || 'Saved segment';
+    return `Segment: ${name} (${recipientCount})`;
   }
 
   const parts = [

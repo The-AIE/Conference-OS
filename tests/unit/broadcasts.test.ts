@@ -100,6 +100,40 @@ describe('broadcast audience safety', () => {
       )
     ).toBe('Vendors · CONFIRMED · not checked in');
   });
+
+  it('accepts a saved segment id and rejects segments outside the event', () => {
+    expect(parseAudienceSelector({ mode: 'saved_segment' })).toEqual({
+      ok: false,
+      error: 'Choose a saved segment',
+    });
+
+    const parsed = parseAudienceSelector({
+      mode: 'saved_segment',
+      savedSegmentId: 'seg_1',
+      // Ad-hoc filters must be ignored for saved-segment mode
+      ticketTypeIds: ['tt_other'],
+      individualIds: ['reg_other'],
+    });
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.value).toEqual({
+      mode: 'saved_segment',
+      ticketTypeIds: [],
+      statuses: [],
+      checkedIn: 'all',
+      individualIds: [],
+      savedSegmentId: 'seg_1',
+    });
+    expect(validateAudienceOwnership(parsed.value, [], [], [])).toBe(
+      'The selected saved segment does not belong to this event'
+    );
+    expect(
+      validateAudienceOwnership(parsed.value, [], [], ['seg_1'])
+    ).toBeNull();
+    expect(
+      buildAudienceLabel(parsed.value, new Map(), 42, 'VIP checked-in')
+    ).toBe('Segment: VIP checked-in (42)');
+  });
 });
 
 describe('broadcast content and delivery accounting', () => {
