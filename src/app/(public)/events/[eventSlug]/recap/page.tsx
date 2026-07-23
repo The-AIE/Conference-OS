@@ -108,6 +108,16 @@ export default async function RecapPage({
           isHighlighted: true,
         },
       },
+      // #167: only organizer-published pull quotes surface on the recap.
+      pullQuotes: {
+        where: { status: 'PUBLISHED' },
+        orderBy: [{ displayOrder: 'asc' }, { publishedAt: 'asc' }],
+        select: {
+          id: true,
+          quoteText: true,
+          speakerName: true,
+        },
+      },
       track: { select: { name: true, color: true } },
       room: { select: { name: true } },
     },
@@ -119,14 +129,30 @@ export default async function RecapPage({
         (s) =>
           s.reviews.length > 0 ||
           s.recordingUrl ||
-          (s.recapPublished && s.recapSummary)
+          (s.recapPublished && s.recapSummary) ||
+          s.pullQuotes.length > 0,
       )
     : sessions;
+
+  const { buildPullQuoteCardUrls, pullQuotePublicOrigin } = await import(
+    '@/lib/pull-quotes'
+  );
+  const origin = pullQuotePublicOrigin();
+
+  const sessionsForClient = filteredSessions.map((s) => ({
+    ...s,
+    pullQuotes: s.pullQuotes.map((q) => ({
+      id: q.id,
+      quoteText: q.quoteText,
+      speakerName: q.speakerName,
+      cardImageUrl: buildPullQuoteCardUrls(origin, event.slug, q.id).cardImage,
+    })),
+  }));
 
   return (
     <RecapClient
       event={event}
-      sessions={filteredSessions}
+      sessions={sessionsForClient}
       highlightsOnly={highlightsOnly}
     />
   );

@@ -9,6 +9,11 @@ import { PersonAvatar } from '@/components/person-avatar';
 import { findPublicEventSpeaker } from '@/lib/public-speaker-session';
 import { tzTimeWithZone } from '@/lib/format-time';
 import { Clock, MapPin } from 'lucide-react';
+import { prisma } from '@/lib/db';
+import {
+  buildPullQuoteCardUrls,
+  pullQuotePublicOrigin,
+} from '@/lib/pull-quotes';
 
 interface Props {
   params: Promise<{ eventSlug: string; speakerId: string }>;
@@ -38,6 +43,31 @@ export default async function EventSpeakerProfilePage({ params }: Props) {
   const subtitle = [primary.speakerTitle, primary.speakerCompany]
     .filter(Boolean)
     .join(' at ');
+
+  // #167: published pull-quote cards for this speaker's sessions.
+  const sessionIds = profile.sessions.map((s) => s.id);
+  const publishedQuotes = sessionIds.length
+    ? await prisma.sessionPullQuote.findMany({
+        where: {
+          sessionId: { in: sessionIds },
+          status: 'PUBLISHED',
+          event: { slug: eventSlug },
+        },
+        orderBy: [{ displayOrder: 'asc' }, { publishedAt: 'asc' }],
+        select: {
+          id: true,
+          quoteText: true,
+          speakerName: true,
+          sessionId: true,
+          session: { select: { title: true } },
+        },
+      })
+    : [];
+  const origin = pullQuotePublicOrigin();
+  const quoteCards = publishedQuotes.map((q) => ({
+    ...q,
+    cardImageUrl: buildPullQuoteCardUrls(origin, eventSlug, q.id).cardImage,
+  }));
 
   return (
     <div className="min-h-screen bg-gray-50">
@@ -147,6 +177,48 @@ export default async function EventSpeakerProfilePage({ params }: Props) {
             ))}
           </ul>
         </section>
+
+        {quoteCards.length > 0 && (
+          <section
+            aria-labelledby="speaker-pull-quotes-heading"
+            className="mt-12"
+          >
+            <h2
+              id="speaker-pull-quotes-heading"
+              className="mb-4 text-lg font-semibold text-gray-900"
+            >
+              Pull quotes
+            </h2>
+            <ul className="grid gap-4 sm:grid-cols-2">
+              {quoteCards.map((q) => (
+                <li
+                  key={q.id}
+                  className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm"
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={q.cardImageUrl}
+                    alt={`Pull quote from ${profile.speakerName}`}
+                    className="w-full"
+                    style={{ aspectRatio: '1200/630', objectFit: 'cover' }}
+                  />
+                  <div className="flex items-center justify-between gap-2 px-3 py-2 text-xs text-gray-500">
+                    <span className="line-clamp-1">{q.session.title}</span>
+                    <a
+                      href={q.cardImageUrl}
+                      download
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="shrink-0 font-semibold text-nebula-700 hover:underline"
+                    >
+                      Download
+                    </a>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
       </div>
     </div>
   );

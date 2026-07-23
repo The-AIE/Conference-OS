@@ -201,6 +201,7 @@ model Event {
   crmTasks               CrmTask[]
   crmTags                CrmTag[]
   crmActivities          CrmActivity[]
+  pullQuotes             SessionPullQuote[] // #167
 }
 
 enum EventStatus {
@@ -849,6 +850,7 @@ model Session {
   speakers          SessionSpeaker[]
   signups           SessionSignup[] // #138
   workshopMaterials WorkshopMaterial[]
+  pullQuotes        SessionPullQuote[] // #167
   createdAt         DateTime           @default(now())
 }
 
@@ -2452,4 +2454,41 @@ model PushSubscription {
   @@index([email])
   @@index([clerkUserId])
   @@index([registrationId])
+}
+
+/// #167: organizer-reviewed speaker pull-quotes extracted from a session
+/// transcript (or pasted source). Never auto-published — status starts as
+/// CANDIDATE; SELECTED is ready for card download; PUBLISHED appears on the
+/// public recap + speaker pages. Images are rendered on demand via
+/// /api/og/quote-card (ImageResponse), not stored blobs.
+enum PullQuoteStatus {
+  CANDIDATE
+  SELECTED
+  PUBLISHED
+  REJECTED
+}
+
+model SessionPullQuote {
+  id            String          @id @default(cuid())
+  eventId       String
+  event         Event           @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  sessionId     String
+  session       Session         @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  /// Editable quote body shown on the card and public pages.
+  quoteText     String
+  /// Attribution line; defaults to the session primary speaker when null.
+  speakerName   String?
+  status        PullQuoteStatus @default(CANDIDATE)
+  /// AI | MANUAL | HEURISTIC
+  source        String          @default("AI")
+  displayOrder  Int             @default(0)
+  /// Short transcript excerpt that motivated the candidate (audit).
+  sourceExcerpt String?
+  publishedAt   DateTime?
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+
+  @@index([sessionId, status])
+  @@index([eventId, status])
+  @@index([sessionId, displayOrder])
 }

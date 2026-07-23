@@ -33,6 +33,13 @@ type SessionWithReviews = {
     attendeeName: string | null;
     isHighlighted: boolean;
   }[];
+  /** #167 organizer-published pull quotes with OG card URLs. */
+  pullQuotes?: {
+    id: string;
+    quoteText: string;
+    speakerName: string | null;
+    cardImageUrl: string;
+  }[];
 };
 
 function VideoEmbed({ url, platform }: { url: string; platform: string | null }) {
@@ -231,6 +238,39 @@ export function RecapClient({
                         >
                           View Slides
                         </a>
+                      )}
+
+                      {session.pullQuotes && session.pullQuotes.length > 0 && (
+                        <div className="space-y-3 mt-2">
+                          <h4 className="text-sm font-medium">Pull quotes</h4>
+                          <div className="grid gap-3 sm:grid-cols-2">
+                            {session.pullQuotes.map((pq) => (
+                              <figure
+                                key={pq.id}
+                                className="overflow-hidden rounded-lg border border-slate-200 bg-slate-50"
+                              >
+                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                <img
+                                  src={pq.cardImageUrl}
+                                  alt={`Quote from ${pq.speakerName || session.speakerName || "speaker"}`}
+                                  className="w-full"
+                                  style={{ aspectRatio: "1200/630", objectFit: "cover" }}
+                                />
+                                <figcaption className="px-3 py-2 text-xs text-muted-foreground">
+                                  <a
+                                    href={pq.cardImageUrl}
+                                    download
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="font-medium text-blue-600 underline"
+                                  >
+                                    Download card
+                                  </a>
+                                </figcaption>
+                              </figure>
+                            ))}
+                          </div>
+                        </div>
                       )}
 
                       {session.reviews.length > 0 && (

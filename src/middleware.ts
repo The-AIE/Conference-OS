@@ -108,6 +108,7 @@ export const PUBLIC_ROUTE_PATTERNS = [
   "/api/track",
   "/api/public/(.*)",
   "/api/og/speaker-card",
+  "/api/og/quote-card",
   "/api/invoices/:token/pdf",
   "/api/v1/(.*)",
   "/api/docs",
