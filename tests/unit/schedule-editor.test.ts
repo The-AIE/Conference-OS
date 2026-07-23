@@ -26,6 +26,7 @@ const room = {
 
 const session = {
   id: 'session_one',
+  title: 'Opening Keynote',
   roomId: 'room_main',
   startTime: '2027-04-08T14:00:00.000Z',
   endTime: '2027-04-08T15:00:00.000Z',
@@ -39,6 +40,7 @@ describe('schedule placement guards', () => {
     const candidate = {
       ...session,
       id: 'session_two',
+      title: 'Workshop Lab',
       roomId: null,
       speakerName: 'Grace Hopper',
       sessionType: 'WORKSHOP' as const,
@@ -56,7 +58,7 @@ describe('schedule placement guards', () => {
 
     expect(result.blocked).toBe(true);
     expect(result.errors).toContain(
-      'That room already has a session in this time slot.'
+      'Main Hall is already booked for "Opening Keynote" in this time slot.'
     );
     expect(result.warnings).toEqual([
       'Expected capacity (150) exceeds Main Hall (100).',

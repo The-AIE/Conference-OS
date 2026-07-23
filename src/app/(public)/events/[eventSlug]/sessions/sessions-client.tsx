@@ -8,6 +8,7 @@
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { slugify } from '@/lib/slug';
+import { allTimesInZoneLabel, tzTimeWithZone } from '@/lib/format-time';
 import { Calendar, Clock, MapPin, Monitor, Play, Search, Video } from 'lucide-react';
 import { PersonAvatar } from '@/components/person-avatar';
 
@@ -55,13 +56,6 @@ export default function SessionsGalleryClient({
   const [query, setQuery] = useState('');
   const [trackId, setTrackId] = useState('all');
   const [content, setContent] = useState<'all' | 'slides' | 'recording'>('all');
-
-  const fmtTime = (iso: string) =>
-    new Intl.DateTimeFormat('en-US', {
-      hour: 'numeric',
-      minute: '2-digit',
-      timeZone: timezone,
-    }).format(new Date(iso));
 
   const fmtDay = (iso: string) =>
     new Intl.DateTimeFormat('en-US', {
@@ -113,6 +107,11 @@ export default function SessionsGalleryClient({
         <p className="mx-auto mt-4 max-w-2xl text-gray-300">
           Browse every session, watch recordings, and grab the slides.
         </p>
+        {sessions[0] && (
+          <p className="mx-auto mt-3 text-sm text-gray-400">
+            {allTimesInZoneLabel(timezone, sessions[0].startTime)}
+          </p>
+        )}
       </div>
 
       {/* Filter bar */}
@@ -168,14 +167,20 @@ export default function SessionsGalleryClient({
               </p>
               <h2 className="mb-6 mt-1 text-2xl font-bold text-gray-900">{day}</h2>
               <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
-                {daySessions.map((s) => (
+                {daySessions.map((s) => {
+                  const detailHref = `/events/${eventSlug}/schedule/${s.id}`;
+                  return (
                   <article
                     key={s.id}
                     id={`session-${s.id}`}
                     className="scroll-mt-24 flex flex-col overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm transition-shadow hover:shadow-md"
                   >
                     {/* Thumb */}
-                    <div className="starfield relative flex h-36 items-end bg-space-900 p-4">
+                    <Link
+                      href={detailHref}
+                      className="starfield relative flex h-36 items-end bg-space-900 p-4"
+                      aria-label={`View session: ${s.title}`}
+                    >
                       {s.speakerName && (
                         <PersonAvatar
                           name={s.speakerName}
@@ -186,7 +191,7 @@ export default function SessionsGalleryClient({
                       <span className="line-clamp-2 pr-20 text-sm font-semibold text-white/90">
                         {s.title}
                       </span>
-                    </div>
+                    </Link>
 
                     <div className="flex flex-1 flex-col p-4">
                       {/* Badges */}
@@ -216,11 +221,18 @@ export default function SessionsGalleryClient({
                         )}
                       </div>
 
-                      <h3 className="mb-1 font-semibold text-gray-900">{s.title}</h3>
+                      <h3 className="mb-1 font-semibold text-gray-900">
+                        <Link
+                          href={detailHref}
+                          className="hover:text-nebula-600 hover:underline"
+                        >
+                          {s.title}
+                        </Link>
+                      </h3>
                       {s.speakerName && (
                         <p className="mb-1 text-sm text-gray-600">
                           <Link
-                            href={`/speakers#${slugify(s.speakerName)}`}
+                            href={`/events/${eventSlug}/speakers/${slugify(s.speakerName)}`}
                             className="font-medium hover:text-nebula-600 hover:underline"
                           >
                             {s.speakerName}
@@ -243,7 +255,9 @@ export default function SessionsGalleryClient({
                         </p>
                         <p className="flex items-center gap-1.5">
                           <Clock className="h-3.5 w-3.5" />
-                          {fmtTime(s.startTime)} – {fmtTime(s.endTime)}
+                          {tzTimeWithZone(s.startTime, timezone)}
+                          {' – '}
+                          {tzTimeWithZone(s.endTime, timezone)}
                         </p>
                         {s.roomName && (
                           <p className="flex items-center gap-1.5">
@@ -252,41 +266,46 @@ export default function SessionsGalleryClient({
                         )}
                       </div>
 
-                      {(s.slidesUrl || s.recordingUrl || s.hasVirtualSession) && (
-                        <div className="mt-4 flex flex-wrap gap-2 border-t border-gray-100 pt-3">
-                          {s.slidesUrl && (
-                            <a
-                              href={s.slidesUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="flex-1 rounded-full bg-nebula-500 px-3 py-1.5 text-center text-xs font-semibold text-white hover:bg-nebula-600"
-                            >
-                              View Slides
-                            </a>
-                          )}
-                          {s.recordingUrl && (
-                            <a
-                              href={s.recordingUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="flex-1 rounded-full bg-rocket-500 px-3 py-1.5 text-center text-xs font-semibold text-white hover:bg-rocket-600"
-                            >
-                              Watch
-                            </a>
-                          )}
-                          {s.hasVirtualSession && (
-                            <Link
-                              href={`/events/${eventSlug}/virtual/${s.id}`}
-                              className="flex-1 rounded-full bg-purple-600 px-3 py-1.5 text-center text-xs font-semibold text-white hover:bg-purple-700"
-                            >
-                              Join virtually
-                            </Link>
-                          )}
-                        </div>
-                      )}
+                      <div className="mt-4 flex flex-wrap gap-2 border-t border-gray-100 pt-3">
+                        <Link
+                          href={detailHref}
+                          className="flex-1 rounded-full border border-nebula-200 bg-nebula-50 px-3 py-1.5 text-center text-xs font-semibold text-nebula-700 hover:bg-nebula-100"
+                        >
+                          Session details
+                        </Link>
+                        {s.slidesUrl && (
+                          <a
+                            href={s.slidesUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="flex-1 rounded-full bg-nebula-500 px-3 py-1.5 text-center text-xs font-semibold text-white hover:bg-nebula-600"
+                          >
+                            View Slides
+                          </a>
+                        )}
+                        {s.recordingUrl && (
+                          <a
+                            href={s.recordingUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="flex-1 rounded-full bg-rocket-500 px-3 py-1.5 text-center text-xs font-semibold text-white hover:bg-rocket-600"
+                          >
+                            Watch
+                          </a>
+                        )}
+                        {s.hasVirtualSession && (
+                          <Link
+                            href={`/events/${eventSlug}/virtual/${s.id}`}
+                            className="flex-1 rounded-full bg-purple-600 px-3 py-1.5 text-center text-xs font-semibold text-white hover:bg-purple-700"
+                          >
+                            Join virtually
+                          </Link>
+                        )}
+                      </div>
                     </div>
                   </article>
-                ))}
+                  );
+                })}
               </div>
             </section>
           ))

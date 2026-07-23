@@ -37,7 +37,7 @@ export default async function VolunteersPublicPage({
 
   const event = await prisma.event.findUnique({
     where: { slug: eventSlug },
-    select: { id: true, name: true, slug: true },
+    select: { id: true, name: true, slug: true, timezone: true },
   });
 
   if (!event) {
@@ -82,6 +82,7 @@ export default async function VolunteersPublicPage({
     <VolunteerSignupClient
       eventSlug={event.slug}
       eventName={event.name}
+      timezone={event.timezone}
       needs={needs.map((need) => ({
         id: need.id,
         title: need.title,

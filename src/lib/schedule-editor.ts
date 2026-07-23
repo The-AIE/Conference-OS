@@ -11,6 +11,8 @@ export const SCHEDULE_SLOT_MS = SCHEDULE_SLOT_MINUTES * 60_000;
 
 export interface ScheduleSessionSnapshot {
   id: string;
+  /** Optional title for clearer room-conflict error messages. */
+  title?: string | null;
   roomId: string | null;
   startTime: string | Date;
   endTime: string | Date;
@@ -125,7 +127,13 @@ export function evaluateSchedulePlacement(
       hasTimeOverlap(session, placement)
   );
   if (roomConflict) {
-    errors.push('That room already has a session in this time slot.');
+    const roomLabel = room?.name?.trim() || 'That room';
+    const conflictTitle = roomConflict.title?.trim();
+    errors.push(
+      conflictTitle
+        ? `${roomLabel} is already booked for "${conflictTitle}" in this time slot.`
+        : `${roomLabel} already has a session in this time slot.`
+    );
   }
 
   const speaker = normalizeSpeakerName(candidate.speakerName);

@@ -9,6 +9,7 @@ import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import Link from "next/link";
 import { PersonAvatar } from "@/components/person-avatar";
+import { slugify } from "@/lib/slug";
 
 export type SpeakerCardTalk = {
   title: string;
@@ -86,10 +87,13 @@ export function SpeakerCard({
   const primary = talks[0];
   const subtitle = [jobTitle, organization].filter(Boolean).join(" at ");
   const badgeType = primary?.sessionType ?? sessionType ?? "SESSION";
+  const speakerAnchor = slugify(speakerName);
+  const profileHref = `/events/${eventSlug}/speakers/${speakerAnchor}`;
 
   return (
     <div
-      className="group w-full max-w-[200px] sm:max-w-[250px] mx-auto"
+      id={speakerAnchor}
+      className="group w-full max-w-[200px] sm:max-w-[250px] mx-auto scroll-mt-24"
       style={{ perspective: "1000px" }}
       onClick={() => setFlipped((f) => !f)}
       onMouseEnter={() => setFlipped(true)}
@@ -112,7 +116,15 @@ export function SpeakerCard({
             uploadedAvatarUrl={speakerPhoto}
             className="mb-4 h-20 w-20 text-2xl ring-2 ring-primary/20 sm:h-28 sm:w-28 sm:text-3xl"
           />
-          <h3 className="font-semibold text-sm leading-tight mb-1">{speakerName}</h3>
+          <h3 className="font-semibold text-sm leading-tight mb-1">
+            <Link
+              href={profileHref}
+              className="hover:text-primary hover:underline"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {speakerName}
+            </Link>
+          </h3>
           {subtitle && (
             <p className="text-xs text-muted-foreground line-clamp-2">{subtitle}</p>
           )}
@@ -193,15 +205,24 @@ export function SpeakerCard({
             ))}
           </ul>
 
-          {primary && (
+          <div className="flex flex-col gap-2">
             <Link
-              href={`/events/${eventSlug}/schedule#session-${primary.sessionId}`}
-              className="inline-flex items-center justify-center rounded-lg bg-primary text-primary-foreground text-xs font-medium h-7 px-3 hover:bg-primary/90 transition-colors"
+              href={profileHref}
+              className="inline-flex items-center justify-center rounded-lg border border-primary/30 bg-primary/5 text-primary text-xs font-medium h-7 px-3 hover:bg-primary/10 transition-colors"
               onClick={(e) => e.stopPropagation()}
             >
-              View in Schedule
+              Speaker profile
             </Link>
-          )}
+            {primary && (
+              <Link
+                href={`/events/${eventSlug}/schedule#session-${primary.sessionId}`}
+                className="inline-flex items-center justify-center rounded-lg bg-primary text-primary-foreground text-xs font-medium h-7 px-3 hover:bg-primary/90 transition-colors"
+                onClick={(e) => e.stopPropagation()}
+              >
+                View in Schedule
+              </Link>
+            )}
+          </div>
         </div>
       </div>
     </div>

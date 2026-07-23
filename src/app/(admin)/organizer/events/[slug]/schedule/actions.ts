@@ -11,6 +11,7 @@ import { revalidatePath } from 'next/cache';
 import type { Prisma, SessionType } from '@prisma/client';
 import { z } from 'zod';
 import {
+  assertSessionRoomPlacement,
   moveScheduledSession,
   scheduleAcceptedTalk,
   ScheduleMutationError,
@@ -224,6 +225,27 @@ export async function createSession(
     roomId: data.roomId,
   });
 
+  const startTime = new Date(data.startTime);
+  const endTime = new Date(data.endTime);
+  try {
+    await assertSessionRoomPlacement({
+      eventId: parsedEventId,
+      candidateId: `new:${parsedEventId}:${startTime.toISOString()}`,
+      roomId: data.roomId ?? null,
+      startTime,
+      endTime,
+      speakerName: data.speakerName ?? null,
+      sessionType: data.sessionType,
+      capacityOverride: data.capacityOverride ?? null,
+      title: data.title,
+    });
+  } catch (error) {
+    if (error instanceof ScheduleMutationError) {
+      throw new Error(error.message);
+    }
+    throw error;
+  }
+
   const session = await prisma.session.create({
     data: {
       eventId: parsedEventId,
@@ -236,8 +258,8 @@ export async function createSession(
       speakerPhoto,
       speakerXHandle: data.speakerXHandle ?? null,
       speakerLinkedin,
-      startTime: new Date(data.startTime),
-      endTime: new Date(data.endTime),
+      startTime,
+      endTime,
       capacityOverride: data.capacityOverride ?? null,
       sessionType: data.sessionType,
       trackId: data.trackId ?? null,
@@ -337,6 +359,60 @@ export async function updateSession(
     trackId: data.trackId,
     roomId: data.roomId,
   });
+
+  const existing = await prisma.session.findFirst({
+    where: { id: parsedSessionId, eventId: parsedEventId },
+    select: {
+      id: true,
+      title: true,
+      roomId: true,
+      startTime: true,
+      endTime: true,
+      speakerName: true,
+      sessionType: true,
+      capacityOverride: true,
+    },
+  });
+  if (!existing) {
+    throw new Error('Session not found for this event.');
+  }
+
+  const nextRoomId =
+    data.roomId !== undefined ? data.roomId : existing.roomId;
+  const nextStart =
+    data.startTime !== undefined
+      ? new Date(data.startTime)
+      : existing.startTime;
+  const nextEnd =
+    data.endTime !== undefined ? new Date(data.endTime) : existing.endTime;
+  const nextSpeaker =
+    data.speakerName !== undefined ? data.speakerName : existing.speakerName;
+  const nextType =
+    data.sessionType !== undefined ? data.sessionType : existing.sessionType;
+  const nextCapacity =
+    data.capacityOverride !== undefined
+      ? data.capacityOverride
+      : existing.capacityOverride;
+  const nextTitle = data.title !== undefined ? data.title : existing.title;
+
+  try {
+    await assertSessionRoomPlacement({
+      eventId: parsedEventId,
+      candidateId: parsedSessionId,
+      roomId: nextRoomId,
+      startTime: nextStart,
+      endTime: nextEnd,
+      speakerName: nextSpeaker,
+      sessionType: nextType,
+      capacityOverride: nextCapacity,
+      title: nextTitle,
+    });
+  } catch (error) {
+    if (error instanceof ScheduleMutationError) {
+      throw new Error(error.message);
+    }
+    throw error;
+  }
 
   const updated = await prisma.session.updateMany({
     where: { id: parsedSessionId, eventId: parsedEventId },

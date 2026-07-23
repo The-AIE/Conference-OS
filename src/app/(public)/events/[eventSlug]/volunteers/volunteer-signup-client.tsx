@@ -11,6 +11,10 @@ import {
   formatSlotSummary,
   isNeedFull,
 } from '@/lib/volunteers-core';
+import {
+  allTimesInZoneLabel,
+  tzDateTimeWithZone,
+} from '@/lib/format-time';
 import { submitVolunteerSignup } from './actions';
 
 export interface PublicNeed {
@@ -30,10 +34,12 @@ const fieldClass =
 export default function VolunteerSignupClient({
   eventSlug,
   eventName,
+  timezone,
   needs,
 }: {
   eventSlug: string;
   eventName: string;
+  timezone: string;
   needs: PublicNeed[];
 }) {
   const router = useRouter();
@@ -91,6 +97,14 @@ export default function VolunteerSignupClient({
             Pick a role below and sign up. Organizers will follow up with
             details.
           </p>
+          {needs.some((need) => need.startTime) && (
+            <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
+              {allTimesInZoneLabel(
+                timezone,
+                needs.find((need) => need.startTime)?.startTime
+              )}
+            </p>
+          )}
         </header>
 
         <section className="mb-10 space-y-4" aria-label="Open volunteer needs">
@@ -123,9 +137,9 @@ export default function VolunteerSignupClient({
                   {need.location && <span>{need.location}</span>}
                   {need.startTime && (
                     <span>
-                      {new Date(need.startTime).toLocaleString()}
+                      {tzDateTimeWithZone(need.startTime, timezone)}
                       {need.endTime
-                        ? ` – ${new Date(need.endTime).toLocaleString()}`
+                        ? ` – ${tzDateTimeWithZone(need.endTime, timezone)}`
                         : ''}
                     </span>
                   )}

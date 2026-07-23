@@ -654,7 +654,8 @@ const SESSIONS: SessionBlueprint[] = [
     tags: ["uncertainty", "ops"],
   },
 
-  // ── Exactly 3 workshops ──
+  // ── Exactly 3 workshops (no room double-bookings — see #390) ──
+  // Day 1 workshops share a time slot but must land in distinct rooms.
   {
     track: "Agentic Operations",
     title: "Workshop: Build a Check-In Agent Loop (Simulated)",
@@ -2166,6 +2167,15 @@ async function main() {
       rooms.find((r) => r.roomType === "WORKSHOP") ??
       breakoutRooms[breakoutRooms.length - 1] ??
       mainRoom;
+    // Prefer distinct rooms for concurrent workshops so seed never double-books.
+    const workshopCapableRooms =
+      breakoutRooms.length > 0
+        ? breakoutRooms
+        : workshopRoom
+          ? [workshopRoom]
+          : mainRoom
+            ? [mainRoom]
+            : [];
 
     // ═══════════════════════════════════════════════════════
     // INSERT — tracks
@@ -2214,7 +2224,14 @@ async function main() {
       if (blueprint.sessionType === "KEYNOTE") {
         roomId = mainRoom?.id ?? null;
       } else if (blueprint.sessionType === "WORKSHOP") {
-        roomId = workshopRoom?.id ?? null;
+        // Round-robin workshop-capable rooms so concurrent workshops never
+        // land in the same room (#390 room double-booking).
+        roomId =
+          workshopCapableRooms[
+            workshopSessionIds.length % Math.max(workshopCapableRooms.length, 1)
+          ]?.id ??
+          workshopRoom?.id ??
+          null;
       } else if (trackIndex <= 0) {
         roomId = mainRoom?.id ?? null;
       } else {

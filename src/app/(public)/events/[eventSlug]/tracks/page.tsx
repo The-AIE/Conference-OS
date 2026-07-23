@@ -96,7 +96,9 @@ export default async function TracksIndexPage({ params }: Props) {
 
                   <div className="mt-auto flex items-center justify-between pt-2 border-t border-gray-100">
                     <div className="flex items-center gap-3 text-xs text-gray-500">
-                      <span>{totalCount} session{totalCount !== 1 ? 's' : ''}</span>
+                      <span>
+                        {totalCount} session{totalCount !== 1 ? 's' : ''} total
+                      </span>
                       {keynotesCount > 0 && (
                         <span className="rounded-full bg-amber-50 px-2 py-0.5 text-amber-700 font-medium border border-amber-100">
                           {keynotesCount} keynote{keynotesCount !== 1 ? 's' : ''}

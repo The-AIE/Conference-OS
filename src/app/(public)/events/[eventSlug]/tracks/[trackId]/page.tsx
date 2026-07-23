@@ -8,7 +8,7 @@ import { notFound } from 'next/navigation';
 import Link from 'next/link';
 import { isSchedulePublished } from '@/lib/schedule-visibility';
 import { ScheduleComingSoon } from '@/components/schedule-coming-soon';
-import { tzTime } from '@/lib/format-time';
+import { tzTimeWithZone } from '@/lib/format-time';
 import { PersonAvatar } from '@/components/person-avatar';
 import { getReadableTextColor } from '@/lib/theme';
 import { Clock, MapPin, Star, ArrowRight, Layers } from 'lucide-react';
@@ -104,7 +104,7 @@ export default async function TrackPage({ params }: Props) {
               <p className="mt-2 text-gray-500 max-w-2xl">{track.description}</p>
             )}
             <p className="mt-2 text-sm text-gray-400">
-              {sessions.length} session{sessions.length !== 1 ? 's' : ''}
+              {sessions.length} session{sessions.length !== 1 ? 's' : ''} total
             </p>
           </div>
         </div>
@@ -176,9 +176,9 @@ export default async function TrackPage({ params }: Props) {
                   <div className="mt-6 flex flex-wrap items-center gap-4 text-sm text-gray-500 border-t border-gray-100 pt-4">
                     <span className="flex items-center gap-1.5">
                       <Clock className="size-3.5 text-gray-400" />
-                      {tzTime(featured.startTime.toISOString(), event.timezone)}
+                      {tzTimeWithZone(featured.startTime.toISOString(), event.timezone)}
                       {' – '}
-                      {tzTime(featured.endTime.toISOString(), event.timezone)}
+                      {tzTimeWithZone(featured.endTime.toISOString(), event.timezone)}
                     </span>
                     {featured.room?.name && (
                       <span className="flex items-center gap-1.5">
@@ -228,7 +228,7 @@ export default async function TrackPage({ params }: Props) {
                       <div className="mt-auto flex items-center gap-3 pt-2 border-t border-gray-100 text-xs text-gray-400">
                         <span className="flex items-center gap-1">
                           <Clock className="size-3" />
-                          {tzTime(session.startTime.toISOString(), event.timezone)}
+                          {tzTimeWithZone(session.startTime.toISOString(), event.timezone)}
                         </span>
                         {session.room?.name && (
                           <span className="flex items-center gap-1">

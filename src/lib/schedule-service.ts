@@ -103,6 +103,7 @@ async function placementContext(
       where: { eventId, id: { not: candidateId } },
       select: {
         id: true,
+        title: true,
         roomId: true,
         startTime: true,
         endTime: true,
@@ -120,6 +121,65 @@ async function placementContext(
     );
   }
   return { room, sessions };
+}
+
+/**
+ * Hard-block room double-bookings for create/edit session actions (#390).
+ * No-op when roomId is null (unassigned sessions may share an empty slot).
+ * Throws ScheduleMutationError INVALID_PLACEMENT with a clear conflict message.
+ */
+export async function assertSessionRoomPlacement(input: {
+  eventId: string;
+  /** Existing session id, or a temporary id for creates. */
+  candidateId: string;
+  roomId: string | null | undefined;
+  startTime: Date;
+  endTime: Date;
+  speakerName?: string | null;
+  sessionType: SessionType;
+  capacityOverride?: number | null;
+  title?: string | null;
+}): Promise<string[]> {
+  if (!input.roomId) return [];
+  if (input.endTime.getTime() <= input.startTime.getTime()) {
+    throw new ScheduleMutationError(
+      'INVALID_PLACEMENT',
+      'A session must end after it starts.'
+    );
+  }
+
+  const { room, sessions } = await placementContext(
+    prisma,
+    input.eventId,
+    input.candidateId,
+    input.roomId
+  );
+  const guards = evaluateSchedulePlacement(
+    {
+      id: input.candidateId,
+      title: input.title ?? null,
+      roomId: input.roomId,
+      startTime: input.startTime,
+      endTime: input.endTime,
+      speakerName: input.speakerName ?? null,
+      sessionType: input.sessionType,
+      capacityOverride: input.capacityOverride ?? null,
+    },
+    {
+      roomId: input.roomId,
+      startTime: input.startTime,
+      endTime: input.endTime,
+    },
+    sessions,
+    [room]
+  );
+  if (guards.blocked) {
+    throw new ScheduleMutationError(
+      'INVALID_PLACEMENT',
+      guards.errors[0] ?? 'That placement is not available.'
+    );
+  }
+  return guards.warnings;
 }
 
 export async function moveScheduledSession(

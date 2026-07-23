@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
   sessionCreate: vi.fn(),
   sessionUpdateMany: vi.fn(),
+  sessionFindFirst: vi.fn(),
   sessionFindFirstOrThrow: vi.fn(),
   eventFindUnique: vi.fn(),
   trackFindFirst: vi.fn(),
@@ -23,6 +24,7 @@ vi.mock('@/lib/db', () => ({
     session: {
       create: mocks.sessionCreate,
       updateMany: mocks.sessionUpdateMany,
+      findFirst: mocks.sessionFindFirst,
       findFirstOrThrow: mocks.sessionFindFirstOrThrow,
     },
     event: { findUnique: mocks.eventFindUnique },
@@ -31,6 +33,16 @@ vi.mock('@/lib/db', () => ({
   },
 }));
 vi.mock('next/cache', () => ({ revalidatePath: mocks.revalidatePath }));
+// Placement guard talks to the DB; unit tests here only cover recording URL wiring.
+vi.mock('@/lib/schedule-service', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/schedule-service')>(
+    '@/lib/schedule-service'
+  );
+  return {
+    ...actual,
+    assertSessionRoomPlacement: vi.fn().mockResolvedValue([]),
+  };
+});
 
 import {
   createSession,
@@ -51,6 +63,16 @@ describe('session recording actions', () => {
     mocks.requireAdmin.mockResolvedValue('admin-1');
     mocks.sessionCreate.mockResolvedValue({ id: 'session-1' });
     mocks.sessionUpdateMany.mockResolvedValue({ count: 1 });
+    mocks.sessionFindFirst.mockResolvedValue({
+      id: 'session-1',
+      title: 'Opening keynote',
+      roomId: null,
+      startTime: new Date('2027-04-08T14:00:00.000Z'),
+      endTime: new Date('2027-04-08T15:00:00.000Z'),
+      speakerName: null,
+      sessionType: 'KEYNOTE',
+      capacityOverride: null,
+    });
     mocks.sessionFindFirstOrThrow.mockResolvedValue({ id: 'session-1' });
     mocks.eventFindUnique.mockImplementation(
       ({ select }: { select: Record<string, boolean> }) =>
@@ -207,12 +229,14 @@ describe('session recording actions', () => {
   });
 
   it('does not fetch or revalidate when the session is outside the event', async () => {
+    mocks.sessionFindFirst.mockResolvedValue(null);
     mocks.sessionUpdateMany.mockResolvedValue({ count: 0 });
 
     await expect(
       updateSession('event-1', 'session-other', { recordingUrl: 'https://example.com/watch' })
     ).rejects.toThrow('Session not found for this event.');
 
+    expect(mocks.sessionUpdateMany).not.toHaveBeenCalled();
     expect(mocks.sessionFindFirstOrThrow).not.toHaveBeenCalled();
     expect(mocks.eventFindUnique).not.toHaveBeenCalled();
     expect(mocks.revalidatePath).not.toHaveBeenCalled();

@@ -15,7 +15,7 @@ import {
   Video,
 } from 'lucide-react';
 import { slugify } from '@/lib/slug';
-import { tzTime } from '@/lib/format-time';
+import { tzTimeWithZone } from '@/lib/format-time';
 import {
   workshopMaterialKindLabel,
   type PublicWorkshopMaterial,
@@ -110,7 +110,7 @@ export function SessionDetail({
           <UserRound className="mt-0.5 h-5 w-5 shrink-0 text-gray-400" />
           <div>
             <Link
-              href={`/speakers#${slugify(session.speakerName)}`}
+              href={`/events/${eventSlug}/speakers/${slugify(session.speakerName)}`}
               className="font-semibold text-gray-900 hover:text-nebula-600 hover:underline"
             >
               {session.speakerName}
@@ -133,7 +133,9 @@ export function SessionDetail({
           <div>
             <dt className="sr-only">Time</dt>
             <dd>
-              {tzTime(session.startTime, timezone)}–{tzTime(session.endTime, timezone)}
+              {tzTimeWithZone(session.startTime, timezone)}
+              {' – '}
+              {tzTimeWithZone(session.endTime, timezone)}
             </dd>
           </div>
         </div>

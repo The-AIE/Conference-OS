@@ -124,8 +124,11 @@ export const PUBLIC_ROUTE_PATTERNS = [
   "/speakers",
   "/events/:eventSlug/tracks(.*)",
   "/events/:eventSlug/recap(.*)",
+  // Event speakers listing + public profiles + share kits (#393).
+  // Keep nested paths explicit so adjacent private sub-routes stay gated.
   "/events/:eventSlug/speakers",
   "/events/:eventSlug/speakers/directory",
+  "/events/:eventSlug/speakers/:speakerId",
   "/events/:eventSlug/speakers/:speakerId/share",
   "/events/:eventSlug/cfp",
   "/events/:eventSlug/scholarships(.*)",

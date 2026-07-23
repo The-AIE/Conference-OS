@@ -8,7 +8,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { Clock, MapPin, Video } from 'lucide-react';
-import { tzTime } from '@/lib/format-time';
+import { tzTime, tzTimeWithZone } from '@/lib/format-time';
 import { scheduleDateKey, zonedScheduleTime } from '@/lib/schedule-editor';
 import {
   SCHEDULE_BOARD_SLOT_HEIGHT,
@@ -84,6 +84,32 @@ export function ScheduleBoardView({
     }
   }, [dayKeys, selectedDay]);
 
+  // Honor #day-YYYY-MM-DD and #session-<id> deep links from speakers/other pages.
+  useEffect(() => {
+    if (typeof window === 'undefined' || dayKeys.length === 0) return;
+
+    const applyHash = () => {
+      const raw = window.location.hash.replace(/^#/, '');
+      if (!raw) return;
+      if (raw.startsWith('day-')) {
+        const day = raw.slice(4);
+        if (dayKeys.includes(day)) setSelectedDay(day);
+        return;
+      }
+      if (raw.startsWith('session-')) {
+        const id = raw.slice('session-'.length);
+        const session = sessions.find((item) => item.id === id);
+        if (!session) return;
+        const day = scheduleDateKey(session.startTime, timezone);
+        if (dayKeys.includes(day)) setSelectedDay(day);
+      }
+    };
+
+    applyHash();
+    window.addEventListener('hashchange', applyHash);
+    return () => window.removeEventListener('hashchange', applyHash);
+  }, [dayKeys, sessions, timezone]);
+
   const daySessions = useMemo(
     () =>
       sessions.filter(
@@ -91,6 +117,18 @@ export function ScheduleBoardView({
       ),
     [sessions, selectedDay, timezone]
   );
+
+  // After the selected day materializes the target card, scroll it into view.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const raw = window.location.hash.replace(/^#/, '');
+    if (!raw.startsWith('session-')) return;
+    const id = raw.slice('session-'.length);
+    const node = document.getElementById(`session-${id}`);
+    if (node) {
+      node.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }
+  }, [selectedDay, daySessions]);
 
   const columns = useMemo(
     () => buildTrackBoardColumns(tracks, daySessions, selectedTrackId),
@@ -142,10 +180,11 @@ export function ScheduleBoardView({
           {dayKeys.map((day) => (
             <button
               key={day}
+              id={`day-${day}`}
               type="button"
               aria-pressed={selectedDay === day}
               onClick={() => setSelectedDay(day)}
-              className={`rounded-full px-4 py-2 text-sm font-medium transition-colors ${
+              className={`scroll-mt-24 rounded-full px-4 py-2 text-sm font-medium transition-colors ${
                 selectedDay === day
                   ? 'bg-nebula-700 text-white'
                   : 'border border-gray-300 bg-white text-gray-700 hover:bg-gray-50'
@@ -158,7 +197,7 @@ export function ScheduleBoardView({
       )}
 
       {dayKeys.length === 1 && selectedDay && (
-        <h2 className="text-xl font-bold text-gray-900">
+        <h2 id={`day-${selectedDay}`} className="scroll-mt-24 text-xl font-bold text-gray-900">
           {sessionDayLabel(
             daySessions[0]?.startTime ??
               zonedScheduleTime(selectedDay, 12, 0, timezone).toISOString(),
@@ -207,7 +246,8 @@ export function ScheduleBoardView({
               </p>
               <p className="text-xs text-gray-500">
                 {column.sessions.length}{' '}
-                {column.sessions.length === 1 ? 'session' : 'sessions'}
+                {column.sessions.length === 1 ? 'session' : 'sessions'} on this
+                day
               </p>
             </div>
           ))}
@@ -257,8 +297,9 @@ export function ScheduleBoardView({
                   <Link
                     key={session.id}
                     href={detailHref}
-                    id={`board-session-${session.id}`}
-                    aria-label={`${session.title}, ${tzTime(session.startTime, timezone)} to ${tzTime(session.endTime, timezone)}${session.roomName ? `, ${session.roomName}` : ''}`}
+                    id={`session-${session.id}`}
+                    data-board-session-id={session.id}
+                    aria-label={`${session.title}, ${tzTimeWithZone(session.startTime, timezone)} to ${tzTimeWithZone(session.endTime, timezone)}${session.roomName ? `, ${session.roomName}` : ''}`}
                     className="absolute inset-x-1 z-10 overflow-hidden rounded-md border border-gray-200 border-l-4 bg-white p-2 shadow-sm transition hover:border-nebula-300 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-nebula-500"
                     style={{
                       top,

@@ -8,7 +8,7 @@
 import { useCallback, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { Clock, LayoutGrid, List, MapPin, Video } from 'lucide-react';
-import { tzTime } from '@/lib/format-time';
+import { allTimesInZoneLabel, tzTime, tzTimeWithZone } from '@/lib/format-time';
 import {
   SessionDetail,
   sessionDayKey,
@@ -69,7 +69,9 @@ function SessionSummary({
         <div className="flex items-center gap-2 text-sm text-gray-600">
           <Clock className="h-4 w-4 shrink-0 text-gray-400" />
           <span>
-            {tzTime(session.startTime, timezone)}–{tzTime(session.endTime, timezone)}
+            {tzTimeWithZone(session.startTime, timezone)}
+            {' – '}
+            {tzTimeWithZone(session.endTime, timezone)}
           </span>
         </div>
         {session.roomName && (
@@ -286,7 +288,14 @@ export default function ScheduleClient({
     <div className="min-h-screen bg-gray-50">
       <div className="mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8">
         <div className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-          <h1 className="text-4xl font-bold text-gray-900">Conference Schedule</h1>
+          <div>
+            <h1 className="text-4xl font-bold text-gray-900">Conference Schedule</h1>
+            {sessions[0] && (
+              <p className="mt-2 text-sm text-gray-500" data-testid="schedule-timezone-note">
+                {allTimesInZoneLabel(timezone, sessions[0].startTime)}
+              </p>
+            )}
+          </div>
 
           <div
             className="inline-flex rounded-lg border border-gray-300 bg-white p-1 shadow-sm"

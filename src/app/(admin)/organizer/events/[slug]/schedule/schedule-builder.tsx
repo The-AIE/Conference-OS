@@ -185,7 +185,11 @@ export default function ScheduleBuilder({
       toast.success('Session created successfully');
     } catch (error) {
       console.error(error);
-      toast.error('Failed to create session');
+      toast.error(
+        error instanceof Error && error.message
+          ? error.message
+          : 'Failed to create session'
+      );
     }
   };
 
@@ -206,7 +210,11 @@ export default function ScheduleBuilder({
       toast.success('Session updated successfully');
     } catch (error) {
       console.error(error);
-      toast.error('Failed to update session');
+      toast.error(
+        error instanceof Error && error.message
+          ? error.message
+          : 'Failed to update session'
+      );
     }
   };
 
