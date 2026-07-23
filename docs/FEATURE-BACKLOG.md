@@ -1,6 +1,6 @@
 # ConferenceOS Backlog
 
-**Updated:** July 18, 2026 (rev 31 — added B44 promotions module + ad-skills library (Google Ads, LinkedIn, Meta))
+**Updated:** July 23, 2026 (rev 32 — added B45 CE Operations + Credly by Pearson digital credentials)
 **Relationship to ROADMAP.md:** The roadmap is the phased industry-gap plan. This backlog holds owner-requested features not yet slotted into a phase. Each item notes where it touches the existing architecture (cos-agent tree).
 
 ---
@@ -511,6 +511,22 @@ A dedicated promotions module that helps organizers advertise the event: generat
 - **Attribution loop:** feed spend + clicks + conversions back against registrations via UTMs → the existing traffic analytics + pixels (GA4/Meta/LinkedIn already in the platform) and the B10 revenue reports, so the organizer sees cost-per-registration per channel. Organic social stays with ContentStudio (already connected); this module is paid promotion.
 - **Ties:** B22/B16 (creative), mark-voice/prohibited-words (copy), B10 (ROI/attribution), B43 (channels appear in the integrations panel), B18/B19 (speaker/track announcement content).
 - **Effort:** Large. Start with AI ad-asset generation + Meta (MCP exists) + UTM attribution; add Google Ads and LinkedIn campaign management as the heavier API integrations.
+
+## B45. CE Operations + Credly by Pearson digital credentials
+
+Turn conference learning into defensible completion evidence and reduce the promoter's post-event spreadsheet burden. The certificate is the visible output, but the product is the full workflow: prepare a credit-bearing program, capture participation, evaluate versioned completion rules, approve awards, issue a PDF certificate and Credly badge, produce body-specific rosters, and retain the audit trail.
+
+- **Credential boundary:** keep three claims explicit and separate: attendance, completion, and approved professional credit. ConferenceOS is the source of truth for learning design, evidence, completion, corrections, and revocation. Credly by Pearson publishes a portable digital badge from an already-approved local award; using Credly does not itself accredit the provider or program.
+- **Human/provider workflow:** organizer readiness wizard for target credential bodies, provider/course approvals and deadlines, learning objectives, timed agenda and breaks, instructor/reviewer qualifications, conflicts, attendance and exception policies, complaints, privacy, retention, renewals, and named program administrator/event-day monitors. Never market approved credit while required approval evidence is absent or expired.
+- **Attendance evidence:** extend the offline-safe event check-in pattern to session-scoped entry/exit scans and authoritative virtual join/leave/watch-time evidence. A session signup or event `checkInAt` is intent/admission, not completion. Flag overlaps, late/early participation, scan-and-leave, duplicate evidence, and reasoned manual corrections.
+- **Completion engine:** education provider/program/offering metadata; field/domain mappings; assessments/evaluations; deterministic, versioned completion rules; body-specific time/rounding adapters; immutable `CompletionAward` evidence snapshots and authorized batch approval. Guest registrations can earn credentials without a Clerk account.
+- **Certificates and transcript:** Unicode-capable branded PDFs with provider/activity identifiers, instructional time, credit type/amount, field/domain, signatory, opaque serial, issue state, and verification URL. Attendee transcript joins certificate and badge state. Replacement/revocation preserves history. Reuse #142 for the smaller event-attendance certificate without relabeling it as completion.
+- **Credly integration:** separate education-credential models from karma/role `Badge`/`UserBadge`; map local templates to Credly template IDs; environment-only credentials; asynchronous idempotent issuance; evidence/expiration/locale; webhooks; acceptance/privacy state; retry/reconcile; replacement and revocation. Registration privacy copy discloses the required name/email transfer to Pearson, and synthetic earner IDs never contain license or national identifiers.
+- **Professional-body adapters:** neutral self-report evidence first (PMI/ISACA-style), then SHRM PDC, NASBA group-live CPE, and NC CLE only when the relevant provider/program approval exists. Each adapter owns unit calculation, rounding, domains/fields, certificate/roster fields, reporting deadlines, retention, and reviewed official-rule version. Unsupported bodies/jurisdictions remain unsupported rather than approximated. IACET is a later organizational-accreditation lane.
+- **Promoter UX:** select intended programs → pass readiness preflight → run session attendance → reconcile exceptions → approve award batch → issue certificate + Credly badge + transcript + roster together. Missing Credly credentials must not block local certificate issuance.
+- **Existing foundations:** #142 attendance certificates; check-in reconciliation; `VirtualRegistration`; DomainEvent/Inngest; integration adapters; reports; email; PDF routes; audit patterns. The current gamification badges remain engagement awards and are not reused as professional credentials.
+- **GitHub:** EPIC #518; readiness/governance #519; attendance evidence #520; completion engine #521; certificates/transcript/verification #522; Credly #523; body adapters/reporting #524.
+- **Effort:** Large, phased. Start with readiness decisions and a non-accredited completion/evidence MVP, add Credly publishing, then validate one formal professional-body adapter end to end before marketing support.
 
 ---
 
