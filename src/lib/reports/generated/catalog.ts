@@ -18,6 +18,8 @@ import marketing_attribution from "../definitions/marketing-attribution.report";
 import registration_answers from "../definitions/registration-answers.report";
 import scholarships from "../definitions/scholarships.report";
 import speakers from "../definitions/speakers.report";
+import sponsor_benefit_fulfillment from "../definitions/sponsor-benefit-fulfillment.report";
+import sponsor_commitments from "../definitions/sponsor-commitments.report";
 import sponsor_comps from "../definitions/sponsor-comps.report";
 import sponsors from "../definitions/sponsors.report";
 import ticket_sales from "../definitions/ticket-sales.report";
@@ -33,6 +35,8 @@ const REGISTRATIONS: ReportRegistration[] = [
   registration_answers,
   scholarships,
   speakers,
+  sponsor_benefit_fulfillment,
+  sponsor_commitments,
   sponsor_comps,
   sponsors,
   ticket_sales,

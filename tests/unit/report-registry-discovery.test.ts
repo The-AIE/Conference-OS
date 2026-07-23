@@ -30,6 +30,8 @@ const EXPECTED_REPORT_KEYS = [
   "registration-answers",
   "invoices",
   "sponsors",
+  "sponsor-commitments",
+  "sponsor-benefit-fulfillment",
   "speakers",
   "scholarships",
   "volunteers",

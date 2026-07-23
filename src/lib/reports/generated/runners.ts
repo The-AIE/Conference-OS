@@ -27,6 +27,10 @@ import scholarshipsReport from "../definitions/scholarships.report";
 import scholarshipsRunner from "../definitions/scholarships.runner";
 import speakersReport from "../definitions/speakers.report";
 import speakersRunner from "../definitions/speakers.runner";
+import sponsor_benefit_fulfillmentReport from "../definitions/sponsor-benefit-fulfillment.report";
+import sponsor_benefit_fulfillmentRunner from "../definitions/sponsor-benefit-fulfillment.runner";
+import sponsor_commitmentsReport from "../definitions/sponsor-commitments.report";
+import sponsor_commitmentsRunner from "../definitions/sponsor-commitments.runner";
 import sponsor_compsReport from "../definitions/sponsor-comps.report";
 import sponsor_compsRunner from "../definitions/sponsor-comps.runner";
 import sponsorsReport from "../definitions/sponsors.report";
@@ -47,6 +51,8 @@ export const REPORT_RUNNERS: Record<string, ReportRunner> = {
   [registration_answersReport.meta.key]: registration_answersRunner,
   [scholarshipsReport.meta.key]: scholarshipsRunner,
   [speakersReport.meta.key]: speakersRunner,
+  [sponsor_benefit_fulfillmentReport.meta.key]: sponsor_benefit_fulfillmentRunner,
+  [sponsor_commitmentsReport.meta.key]: sponsor_commitmentsRunner,
   [sponsor_compsReport.meta.key]: sponsor_compsRunner,
   [sponsorsReport.meta.key]: sponsorsRunner,
   [ticket_salesReport.meta.key]: ticket_salesRunner,

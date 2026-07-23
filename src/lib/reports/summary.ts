@@ -97,6 +97,27 @@ export function summarizeReportRows(
           ),
         },
       ];
+    case "sponsor-commitments": {
+      const totalCommitted = sum(rows, "__committedCents");
+      const totalCollected = sum(rows, "__paidToDateCents");
+      const collectionRate =
+        totalCommitted > 0
+          ? `${Math.round((totalCollected / totalCommitted) * 100)}%`
+          : "—";
+      return [
+        { label: "Matching sponsors", value: rows.length },
+        { label: "Total committed", value: usd(totalCommitted) },
+        { label: "Total collected", value: usd(totalCollected) },
+        { label: "Collection rate", value: collectionRate },
+        { label: "Balance outstanding", value: usd(sum(rows, "__balanceCents")) },
+      ];
+    }
+    case "sponsor-benefit-fulfillment":
+      return [
+        { label: "Matching benefit rows", value: rows.length },
+        { label: "Delivered", value: count(rows, "delivered", "Yes") },
+        { label: "Outstanding", value: count(rows, "delivered", "No") },
+      ];
     case "speakers":
       return [
         {

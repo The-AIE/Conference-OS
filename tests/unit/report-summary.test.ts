@@ -80,4 +80,45 @@ describe("filtered report summaries", () => {
       { label: "Recorded ticket revenue", value: "$2,099.60" },
     ]);
   });
+
+  it("summarizes sponsor commitments collected vs outstanding", () => {
+    expect(
+      summarizeReportRows("sponsor-commitments", [
+        {
+          __rowId: "1",
+          paid: "Yes",
+          __committedCents: 100_000,
+          __paidToDateCents: 100_000,
+          __balanceCents: 0,
+        },
+        {
+          __rowId: "2",
+          paid: "No",
+          __committedCents: 50_000,
+          __paidToDateCents: 0,
+          __balanceCents: 50_000,
+        },
+      ])
+    ).toEqual([
+      { label: "Matching sponsors", value: 2 },
+      { label: "Total committed", value: "$1,500" },
+      { label: "Total collected", value: "$1,000" },
+      { label: "Collection rate", value: "67%" },
+      { label: "Balance outstanding", value: "$500" },
+    ]);
+  });
+
+  it("summarizes benefit fulfillment delivered vs outstanding", () => {
+    expect(
+      summarizeReportRows("sponsor-benefit-fulfillment", [
+        { __rowId: "1", delivered: "Yes" },
+        { __rowId: "2", delivered: "No" },
+        { __rowId: "3", delivered: "Yes" },
+      ])
+    ).toEqual([
+      { label: "Matching benefit rows", value: 3 },
+      { label: "Delivered", value: 2 },
+      { label: "Outstanding", value: 1 },
+    ]);
+  });
 });
