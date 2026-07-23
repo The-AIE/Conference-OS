@@ -8,6 +8,15 @@
 
 import { revalidatePath } from "next/cache";
 import { requireAdmin } from "@/lib/auth";
+import {
+  createMondayAdapter,
+  getCrmAdapter,
+} from "@/lib/crm/adapter";
+import {
+  bulkPushEventToCrm,
+  type CrmBulkSyncResult,
+  type CrmSyncRecordTypeChoice,
+} from "@/lib/crm/sync";
 import { prisma } from "@/lib/db";
 import {
   parseStoredIntegrationConfig,
@@ -206,6 +215,105 @@ export async function saveEventIntegrationConfigAction(
         error instanceof Error
           ? error.message
           : "Failed to save configuration",
+    };
+  }
+}
+
+export interface TestMondayConnectionResult {
+  success: boolean;
+  error?: string;
+  detail?: string;
+}
+
+/**
+ * Probe Monday.com with MONDAY_API_TOKEN (me query). Never accepts or returns
+ * the token. Safe when unset — returns a clear not-configured result.
+ */
+export async function testMondayConnectionAction(
+  eventSlug: string,
+): Promise<TestMondayConnectionResult> {
+  try {
+    const resolved = await resolveEventForAdmin(eventSlug);
+    if (!resolved.ok) {
+      return { success: false, error: resolved.error };
+    }
+
+    const adapter = createMondayAdapter();
+    const result = await adapter.testConnection();
+    if (!result.ok) {
+      return { success: false, error: result.error };
+    }
+    return { success: true, detail: result.detail };
+  } catch (error) {
+    console.error(
+      "Monday.com connection test failed:",
+      error instanceof Error ? error.message : "unknown error",
+    );
+    return {
+      success: false,
+      error:
+        error instanceof Error
+          ? error.message
+          : "Monday.com connection test failed",
+    };
+  }
+}
+
+export interface PushEventToCrmActionResult {
+  success: boolean;
+  error?: string;
+  result?: CrmBulkSyncResult;
+}
+
+/**
+ * Organizer-triggered CRM push for registrations and/or sponsors.
+ * Writes CrmSync rows; idempotent on successful (recordId, provider) pairs.
+ * Provider defaults to Monday.com. Token never accepted from the client.
+ */
+export async function pushEventToCrmAction(
+  eventSlug: string,
+  options: {
+    recordTypes: CrmSyncRecordTypeChoice[];
+    provider?: string;
+  },
+): Promise<PushEventToCrmActionResult> {
+  try {
+    const resolved = await resolveEventForAdmin(eventSlug);
+    if (!resolved.ok) {
+      return { success: false, error: resolved.error };
+    }
+
+    const provider = (options.provider ?? "monday").trim().toLowerCase() || "monday";
+    const adapter = await getCrmAdapter(provider);
+    if (!adapter) {
+      return {
+        success: false,
+        error: `CRM provider ${provider} is not available`,
+      };
+    }
+    if (!adapter.isConfigured()) {
+      return {
+        success: false,
+        error: `${provider} is not configured (API token missing in environment)`,
+      };
+    }
+
+    const result = await bulkPushEventToCrm(resolved.slug, {
+      recordTypes: options.recordTypes,
+      provider,
+    });
+
+    revalidateIntegrations(resolved.slug);
+    return { success: true, result };
+  } catch (error) {
+    console.error(
+      "CRM bulk push failed:",
+      error instanceof Error ? error.message : "unknown error",
+    );
+    return {
+      success: false,
+      error:
+        error instanceof Error ? error.message : "CRM bulk push failed",
     };
   }
 }

@@ -53,7 +53,7 @@ function assertNoSecretLeak(payload: unknown) {
 }
 
 describe("integration config field registry", () => {
-  it("exposes Resend and Twilio fields and falls back to generic notes", () => {
+  it("exposes Resend, Twilio, and Monday board fields and falls back to generic notes", () => {
     const resendKeys = getConfigFieldsForIntegration("resend").map((f) => f.key);
     expect(resendKeys).toEqual([
       "fromEmail",
@@ -67,13 +67,20 @@ describe("integration config field registry", () => {
     const twilioKeys = getConfigFieldsForIntegration("twilio").map((f) => f.key);
     expect(twilioKeys).toEqual(["fromNumberOrService", "defaultSenderName"]);
 
+    const mondayKeys = getConfigFieldsForIntegration("monday").map((f) => f.key);
+    expect(mondayKeys).toEqual([
+      "boardId",
+      "registrationsBoardId",
+      "sponsorsBoardId",
+    ]);
+
     const generic = getConfigFieldsForIntegration("future-provider");
     expect(generic.map((f) => f.key)).toEqual(["notes"]);
     expect(getAllowlistedConfigKeys("stripe").has("notes")).toBe(true);
   });
 
   it("never allowlists secret-looking keys on any known form", () => {
-    for (const id of ["resend", "twilio", "beehiiv", "slack", "unknown-x"]) {
+    for (const id of ["resend", "twilio", "monday", "beehiiv", "slack", "unknown-x"]) {
       for (const key of getAllowlistedConfigKeys(id)) {
         expect(isSecretLookingConfigKey(key)).toBe(false);
       }
@@ -83,6 +90,8 @@ describe("integration config field registry", () => {
   it("renders env status without secret values", () => {
     expect(getIntegrationEnvStatusMessage("resend")).toContain("RESEND_API_KEY");
     expect(getIntegrationEnvStatusMessage("twilio")).toMatch(/Account SID/i);
+    expect(getIntegrationEnvStatusMessage("monday")).toContain("MONDAY_API_TOKEN");
+    expect(getIntegrationEnvStatusMessage("monday")).toMatch(/Never store/i);
     expect(
       getIntegrationEnvStatusMessage("beehiiv", ["BEEHIIV_API_KEY"]),
     ).toContain("BEEHIIV_API_KEY");
@@ -131,7 +140,7 @@ describe("sanitizeIntegrationConfig", () => {
   });
 
   it("uses generic notes allowlist for unknown integrations", () => {
-    const result = sanitizeIntegrationConfig("monday", {
+    const result = sanitizeIntegrationConfig("future-crm", {
       notes: "CRM sync label",
       apiKey: SECRET_VALUE,
       token: SECRET_VALUE,
@@ -139,6 +148,32 @@ describe("sanitizeIntegrationConfig", () => {
     expect(result.config).toEqual({ notes: "CRM sync label" });
     expect(result.rejectedKeys).toEqual(
       expect.arrayContaining(["apiKey", "token"]),
+    );
+    assertNoSecretLeak(result);
+  });
+
+  it("persists only Monday board ids and rejects tokens", () => {
+    const result = sanitizeIntegrationConfig("monday", {
+      boardId: " 111 ",
+      registrationsBoardId: "222",
+      sponsorsBoardId: "333",
+      apiKey: SECRET_VALUE,
+      token: SECRET_VALUE,
+      MONDAY_API_TOKEN: SECRET_VALUE,
+      notes: "not on monday form",
+    });
+    expect(result.config).toEqual({
+      boardId: "111",
+      registrationsBoardId: "222",
+      sponsorsBoardId: "333",
+    });
+    expect(result.rejectedKeys).toEqual(
+      expect.arrayContaining([
+        "apiKey",
+        "token",
+        "MONDAY_API_TOKEN",
+        "notes",
+      ]),
     );
     assertNoSecretLeak(result);
   });

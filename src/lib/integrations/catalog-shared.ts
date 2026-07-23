@@ -31,7 +31,7 @@ export const DEFAULT_OPEN_INTEGRATION_CATEGORIES: readonly IntegrationCategory[]
 
 /**
  * Display priority for F-18 (lower = earlier). Unknown ids sort after these.
- * Monday.com is not yet in the catalog; reserve its slot for when it ships.
+ * Monday.com ships as the CRM adapter (#47) between Beehiiv and Mailchimp.
  */
 export const INTEGRATION_DISPLAY_PRIORITY: Readonly<Record<string, number>> = {
   beehiiv: 10,

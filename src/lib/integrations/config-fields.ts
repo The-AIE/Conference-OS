@@ -96,6 +96,33 @@ export const INTEGRATION_CONFIG_FIELDS: Readonly<
       helpText: "Optional friendly name shown in organizer UI for this sender.",
     },
   ],
+  // Monday.com CRM (#47): board mapping only. MONDAY_API_TOKEN stays in env.
+  monday: [
+    {
+      key: "boardId",
+      label: "Default board ID",
+      type: "text",
+      placeholder: "1234567890",
+      helpText:
+        "Monday.com board used when a record-type-specific board is not set. Find it in the board URL.",
+    },
+    {
+      key: "registrationsBoardId",
+      label: "Registrations board ID",
+      type: "text",
+      placeholder: "1234567890",
+      helpText:
+        "Optional board for registration / contact pushes. Falls back to the default board.",
+    },
+    {
+      key: "sponsorsBoardId",
+      label: "Sponsors board ID",
+      type: "text",
+      placeholder: "1234567890",
+      helpText:
+        "Optional board for sponsor / deal pushes. Falls back to the default board.",
+    },
+  ],
 };
 
 /** Fallback fields for integrations without a dedicated form. */
@@ -194,6 +221,9 @@ export function getIntegrationEnvStatusMessage(
   }
   if (integrationId === "twilio") {
     return "Account SID / Auth Token: provided via environment";
+  }
+  if (integrationId === "monday") {
+    return "API token: provided via environment (MONDAY_API_TOKEN). Never store the token here.";
   }
   if (requiredEnv.length === 0) {
     return "Credentials: configured via environment or provider settings (no secret fields on this form)";

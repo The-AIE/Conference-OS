@@ -149,7 +149,7 @@ describe("integration catalog", () => {
       event,
       env: {},
     });
-    // F-18 ESP priority: Beehiiv → Mailchimp → Kit (Monday.com not shipped yet).
+    // F-18 ESP priority: Beehiiv → Monday.com → Mailchimp → Kit.
     expect(catalog.map(({ id }) => id)).toEqual([
       "clerk",
       "stripe",
@@ -157,6 +157,7 @@ describe("integration catalog", () => {
       "twilio",
       "slack",
       "beehiiv",
+      "monday",
       "mailchimp",
       "kit",
       "anthropic",
@@ -170,5 +171,35 @@ describe("integration catalog", () => {
         "Media & AI",
       ]),
     );
+  });
+
+  it("includes Monday.com with env-gated status and CRM-oriented capabilities", () => {
+    const missing = card("monday");
+    expect(missing.status).toBe("not_configured");
+    expect(missing.requiredEnv).toEqual(["MONDAY_API_TOKEN"]);
+    expect(missing.missingEnv).toEqual(["MONDAY_API_TOKEN"]);
+    expect(missing.category).toBe("ESP & Community");
+    expect(missing.capabilities.configure.mode).toBe("deployment");
+    expect(missing.capabilities.toggle.mode).toBe("deployment");
+    expect(missing.capabilities.test.mode).toBe("unavailable");
+
+    const connected = card("monday", { MONDAY_API_TOKEN: "monday_live_token" });
+    expect(connected.status).toBe("connected");
+    expect(connected.missingEnv).toEqual([]);
+    expect(connected.statusLabel).toBe("Connected");
+
+    const placeholder = card("monday", { MONDAY_API_TOKEN: "replace-me" });
+    expect(placeholder.status).toBe("error");
+
+    // Never leak the token into the DTO.
+    const serialized = JSON.stringify(
+      buildIntegrationCatalog({
+        eventSlug: "demo",
+        event,
+        env: { MONDAY_API_TOKEN: "canary-monday-secret-token" },
+      }),
+    );
+    expect(serialized).not.toContain("canary-monday-secret-token");
+    expect(serialized).toContain("MONDAY_API_TOKEN");
   });
 });

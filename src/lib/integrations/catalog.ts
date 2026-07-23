@@ -260,8 +260,23 @@ export function buildIntegrationCatalog({
     },
   };
 
-  // F-18 display priority within ESP & Community: Beehiiv → Mailchimp → Kit.
-  // Monday.com is tracked for a later provider addition and is not listed yet.
+  // F-18 display priority within ESP & Community:
+  // Beehiiv → Monday.com → Mailchimp → Kit.
+  const monday = envCard({
+    id: "monday",
+    name: "Monday.com",
+    category: "ESP & Community",
+    description:
+      "Push event registrations and sponsors to Monday.com boards via CRM sync. Token stays in MONDAY_API_TOKEN; board ids are non-secret event config.",
+    groups: [["MONDAY_API_TOKEN"]],
+    env,
+    // Configure uses the inventory config popout (board ids). Toggle is the
+    // EventIntegration.enabled switch on this page.
+    configure: deploymentCapability("Configure board mapping"),
+    test: unavailableCapability("Use sync actions to verify"),
+    toggle: deploymentCapability("Event toggle on this page"),
+  });
+
   return [
     envCard({
       id: "clerk",
@@ -307,6 +322,7 @@ export function buildIntegrationCatalog({
     }),
     slack,
     beehiiv,
+    monday,
     mailchimp,
     kit,
     envCard({
