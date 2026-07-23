@@ -206,6 +206,7 @@ model Event {
   crmActivities          CrmActivity[]
   pullQuotes             SessionPullQuote[] // #167
   linkedInAdCampaigns    LinkedInAdCampaign[] // #440 LinkedIn Ads
+  metaAdCampaigns        MetaAdCampaign[] // #438 Meta Ads
   // #454: peer messaging safety
   messageBlocks          MessageBlock[]
   messageReports         MessageReport[]
@@ -2364,6 +2365,7 @@ model AdAssetSet {
   packageJson   Json? // full AdAssetPackage snapshot for export
   variants      AdAssetVariant[]
   linkedInCampaigns LinkedInAdCampaign[] // #440
+  metaCampaigns MetaAdCampaign[] // #438
   createdAt     DateTime         @default(now())
   updatedAt     DateTime         @updatedAt
 
@@ -2605,6 +2607,57 @@ model LinkedInAdCampaign {
   @@index([eventId])
   @@index([eventId, createdAt])
   @@index([linkedInCampaignId])
+  @@index([assetSetId])
+}
+
+// ─── #438 Meta Ads channel (Marketing API / Graph OAuth) ───
+// Org-level OAuth connection. Tokens are sensitive — not EventIntegration.config.
+// Prefer field-level encryption when #95 lands; additive only.
+
+model MetaMarketingConnection {
+  id                 String    @id @default(cuid())
+  /// Meta ad account id in act_… form.
+  adAccountId        String?
+  /// Facebook/Instagram Page id required for link-ad creatives.
+  pageId             String?
+  accessToken        String    @default("")
+  tokenExpiresAt     DateTime?
+  scopes             String?
+  connectedByClerkId String?
+  /// CONNECTED | ERROR | DISCONNECTED
+  status             String    @default("DISCONNECTED")
+  lastError          String?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+}
+
+/// Local ledger of Meta campaigns created from ConferenceOS ad asset packages.
+model MetaAdCampaign {
+  id                   String     @id @default(cuid())
+  eventId              String
+  event                Event      @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  assetSetId           String?
+  assetSet             AdAssetSet? @relation(fields: [assetSetId], references: [id], onDelete: SetNull)
+  metaCampaignId       String
+  /// Meta ad set id (stored for status/manage).
+  metaAdSetId          String?
+  name                 String
+  /// DRAFT | ACTIVE | PAUSED | ARCHIVED | ERROR
+  status               String     @default("DRAFT")
+  /// Primary landing URL with UTMs preserved from the asset package.
+  landingUrl           String
+  dailyBudgetAmount    String?
+  currencyCode         String     @default("USD")
+  creativeIdsJson      Json?
+  packageSnapshot      Json?
+  lastError            String?
+  createdByClerkId     String?
+  createdAt            DateTime   @default(now())
+  updatedAt            DateTime   @updatedAt
+
+  @@index([eventId])
+  @@index([eventId, createdAt])
+  @@index([metaCampaignId])
   @@index([assetSetId])
 }
 

@@ -6,8 +6,7 @@
 
 /**
  * Paid channel adapters for the promotions module.
- * LinkedIn (#440) ships first full API adapter; Meta/Google plug in later
- * against the same AdChannelAdapter interface.
+ * Meta (#438) and LinkedIn (#440) implement AdChannelAdapter; Google plugs in later.
  */
 
 export * from './types';
@@ -32,3 +31,26 @@ export {
   getLinkedInAdAccountId,
   getLinkedInClientId,
 } from './linkedin';
+export {
+  createMetaAdapter,
+  metaAdsAdapter,
+  getMetaAppConfig,
+  isMetaAdsConfigured,
+  getMetaConnectionState,
+  buildMetaAuthorizeUrl,
+  signMetaOAuthState,
+  verifyMetaOAuthState,
+  metaOAuthRedirectUri,
+  disconnectMetaConnection,
+  upsertMetaConnection,
+  updateMetaConnectionAccount,
+  resolveMetaAccessToken,
+  listMetaAdAccounts,
+  listMetaPages,
+  exchangeMetaAuthorizationCode,
+  buildMetaLinkAdCreativePayload,
+  getMetaAdAccountId,
+  getMetaAppId,
+  getMetaPageId,
+  normalizeMetaAdAccountId,
+} from './meta';

@@ -165,6 +165,7 @@ describe("integration catalog", () => {
       "local-crm",
       "anthropic",
       "linkedin-ads",
+      "meta-ads",
     ]);
     expect(new Set(catalog.map(({ category }) => category))).toEqual(
       new Set([
@@ -195,6 +196,25 @@ describe("integration catalog", () => {
     );
     expect(ready.capabilities.test.href).toContain(
       "/api/integrations/linkedin/connect",
+    );
+  });
+
+  it("exposes Meta Ads env-gated card with promotions deep links", () => {
+    const missing = card("meta-ads");
+    expect(missing.status).toBe("not_configured");
+    expect(missing.category).toBe("Marketing & Ads");
+    expect(missing.requiredEnv.join(" ")).toMatch(/META_APP_ID/);
+
+    const ready = card("meta-ads", {
+      META_APP_ID: "app_123",
+      META_APP_SECRET: "secret_abc",
+    });
+    expect(ready.status).toBe("connected");
+    expect(ready.capabilities.configure.href).toBe(
+      "/organizer/events/demo/promotions",
+    );
+    expect(ready.capabilities.test.href).toContain(
+      "/api/integrations/meta/connect",
     );
   });
 

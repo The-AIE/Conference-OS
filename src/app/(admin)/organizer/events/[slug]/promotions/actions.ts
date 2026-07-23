@@ -38,6 +38,8 @@ import {
 import { hasRequiredUtm } from '@/lib/promotions/utm';
 import { createLinkedInAdapter } from '@/lib/promotions/channels/linkedin/adapter';
 import { getLinkedInConnectionState } from '@/lib/promotions/channels/linkedin/connection';
+import { createMetaAdapter } from '@/lib/promotions/channels/meta/adapter';
+import { getMetaConnectionState } from '@/lib/promotions/channels/meta/connection';
 import type { AdChannelConnectionState } from '@/lib/promotions/channels/types';
 
 export type GeneratePromotionsResult =
@@ -813,6 +815,221 @@ export async function testLinkedInAdsConnection(): Promise<
 > {
   await requireAdmin();
   const adapter = createLinkedInAdapter();
+  const result = await adapter.testConnection();
+  if (!result.ok) {
+    return { success: false, error: result.error ?? 'Connection test failed.' };
+  }
+  return { success: true, detail: result.detail };
+}
+
+// ─── #438 Meta Ads channel ───────────────────────────────────────────────
+
+export type MetaConnectionActionResult =
+  | { success: true; state: AdChannelConnectionState }
+  | { success: false; error: string };
+
+export async function getMetaAdsConnectionState(): Promise<MetaConnectionActionResult> {
+  await requireAdmin();
+  try {
+    const state = await getMetaConnectionState();
+    return { success: true, state };
+  } catch (err) {
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : 'Could not load Meta state.',
+    };
+  }
+}
+
+export type PushMetaCampaignResult =
+  | {
+      success: true;
+      campaignId: string;
+      externalCampaignId: string;
+      landingUrls: string[];
+    }
+  | { success: false; error: string; credentialError?: boolean };
+
+/**
+ * Create a Meta Marketing API campaign (+ ad set + link creatives/ads) from a
+ * stored AdAssetSet. Landing URLs are taken from the package and must keep UTMs.
+ */
+export async function pushAssetSetToMeta(input: {
+  eventId: string;
+  slug: string;
+  assetSetId: string;
+  dailyBudgetAmount?: string;
+  status?: 'DRAFT' | 'ACTIVE' | 'PAUSED';
+}): Promise<PushMetaCampaignResult> {
+  const userId = await requireAdmin();
+
+  const set = await prisma.adAssetSet.findFirst({
+    where: {
+      id: input.assetSetId,
+      eventId: input.eventId,
+      event: { slug: input.slug },
+    },
+    include: {
+      event: { select: { id: true, slug: true, name: true } },
+      variants: { orderBy: { variantIndex: 'asc' } },
+    },
+  });
+  if (!set) {
+    return { success: false, error: 'Asset set not found.' };
+  }
+
+  let pkg: AdAssetPackage;
+  if (set.packageJson && typeof set.packageJson === 'object') {
+    pkg = set.packageJson as unknown as AdAssetPackage;
+  } else {
+    pkg = buildAdAssetPackage({
+      event: {
+        id: set.event.id,
+        slug: set.event.slug,
+        name: set.event.name,
+        startDate: new Date(),
+        endDate: new Date(),
+      },
+      intent: set.intent,
+      landingTarget: set.landingTarget as LandingTarget,
+      channelHint: 'meta',
+      copies: set.variants.map((v) => ({
+        headline: v.headline,
+        body: v.body,
+        cta: v.cta,
+      })),
+      creatives: set.variants.map((v) =>
+        v.imageUrl || v.imagePrompt
+          ? {
+              imageUrl: v.imageUrl,
+              imagePrompt: v.imagePrompt ?? '',
+              alt: v.imageAlt ?? 'Ad creative',
+              provider:
+                (v.imageProvider as AdCreativeAsset['provider']) ??
+                'placeholder',
+            }
+          : null
+      ),
+      assetSetId: set.id,
+      generatedAt: set.createdAt,
+    });
+  }
+
+  for (const v of pkg.variants) {
+    if (!hasRequiredUtm(v.landingUrl)) {
+      return {
+        success: false,
+        error: `Variant landing URL is missing UTMs: ${v.landingUrl}`,
+      };
+    }
+  }
+
+  const adapter = createMetaAdapter();
+  const result = await adapter.createCampaignFromPackage({
+    event: set.event,
+    package: pkg,
+    assetSetId: set.id,
+    dailyBudgetAmount: input.dailyBudgetAmount,
+    status: input.status ?? 'DRAFT',
+  });
+
+  if (!result.success || !result.externalCampaignId) {
+    return {
+      success: false,
+      error: result.error ?? 'Meta campaign create failed.',
+      credentialError: result.credentialError,
+    };
+  }
+
+  const primaryLanding =
+    result.landingUrls?.[0] ?? pkg.variants[0]?.landingUrl ?? '';
+
+  const row = await prisma.metaAdCampaign.create({
+    data: {
+      eventId: set.event.id,
+      assetSetId: set.id,
+      metaCampaignId: result.externalCampaignId,
+      metaAdSetId: result.externalCampaignGroupId ?? null,
+      name: `${set.event.name} — ${set.intent}`,
+      status: input.status ?? 'DRAFT',
+      landingUrl: primaryLanding,
+      dailyBudgetAmount: input.dailyBudgetAmount ?? '25.00',
+      currencyCode: 'USD',
+      creativeIdsJson: (result.creatives ?? []) as object[],
+      packageSnapshot: pkg as object,
+      createdByClerkId: userId,
+    },
+  });
+
+  revalidatePath(`/organizer/events/${input.slug}/promotions`);
+
+  return {
+    success: true,
+    campaignId: row.id,
+    externalCampaignId: result.externalCampaignId,
+    landingUrls: result.landingUrls ?? [],
+  };
+}
+
+export type UpdateMetaCampaignResult =
+  | { success: true; status: string }
+  | { success: false; error: string; credentialError?: boolean };
+
+export async function updateMetaCampaignStatus(input: {
+  eventId: string;
+  slug: string;
+  campaignId: string;
+  status: 'ACTIVE' | 'PAUSED' | 'ARCHIVED' | 'DRAFT';
+}): Promise<UpdateMetaCampaignResult> {
+  await requireAdmin();
+
+  const row = await prisma.metaAdCampaign.findFirst({
+    where: {
+      id: input.campaignId,
+      eventId: input.eventId,
+      event: { slug: input.slug },
+    },
+  });
+  if (!row) {
+    return { success: false, error: 'Campaign not found.' };
+  }
+
+  const adapter = createMetaAdapter();
+  const result = await adapter.updateCampaignStatus({
+    externalCampaignId: row.metaCampaignId,
+    status: input.status,
+  });
+
+  if (!result.success) {
+    await prisma.metaAdCampaign.update({
+      where: { id: row.id },
+      data: { lastError: result.error ?? 'Update failed', status: 'ERROR' },
+    });
+    return {
+      success: false,
+      error: result.error ?? 'Update failed',
+      credentialError: result.credentialError,
+    };
+  }
+
+  await prisma.metaAdCampaign.update({
+    where: { id: row.id },
+    data: {
+      status: input.status,
+      lastError: null,
+    },
+  });
+
+  revalidatePath(`/organizer/events/${input.slug}/promotions`);
+  return { success: true, status: input.status };
+}
+
+export async function testMetaAdsConnection(): Promise<
+  | { success: true; detail?: string }
+  | { success: false; error: string }
+> {
+  await requireAdmin();
+  const adapter = createMetaAdapter();
   const result = await adapter.testConnection();
   if (!result.ok) {
     return { success: false, error: result.error ?? 'Connection test failed.' };

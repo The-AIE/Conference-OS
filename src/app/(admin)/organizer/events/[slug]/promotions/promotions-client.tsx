@@ -35,9 +35,12 @@ import {
   exportPromotionAssetSet,
   generatePromotionAssets,
   pushAssetSetToLinkedIn,
+  pushAssetSetToMeta,
   runPromotionPlaybook,
   testLinkedInAdsConnection,
+  testMetaAdsConnection,
   updateLinkedInCampaignStatus,
+  updateMetaCampaignStatus,
 } from './actions';
 
 type VariantRow = {
@@ -155,6 +158,18 @@ function formatWhen(iso: string, timeZone?: string): string {
   }
 }
 
+type MetaCampaignRow = {
+  id: string;
+  assetSetId: string | null;
+  metaCampaignId: string;
+  name: string;
+  status: string;
+  landingUrl: string;
+  dailyBudgetAmount: string | null;
+  createdAt: string;
+  lastError: string | null;
+};
+
 export function PromotionsClient({
   event,
   skills,
@@ -163,6 +178,10 @@ export function PromotionsClient({
   linkedInCampaigns: initialCampaigns = [],
   linkedInFlash,
   linkedInMessage,
+  metaState: initialMetaState,
+  metaCampaigns: initialMetaCampaigns = [],
+  metaFlash,
+  metaMessage,
 }: {
   event: {
     id: string;
@@ -177,6 +196,10 @@ export function PromotionsClient({
   linkedInCampaigns?: LinkedInCampaignRow[];
   linkedInFlash?: string;
   linkedInMessage?: string;
+  metaState: AdChannelConnectionState | null;
+  metaCampaigns?: MetaCampaignRow[];
+  metaFlash?: string;
+  metaMessage?: string;
 }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
@@ -184,6 +207,8 @@ export function PromotionsClient({
   const [linkedInState, setLinkedInState] = useState(initialLinkedInState);
   const [linkedInCampaigns, setLinkedInCampaigns] =
     useState(initialCampaigns);
+  const [metaState, setMetaState] = useState(initialMetaState);
+  const [metaCampaigns, setMetaCampaigns] = useState(initialMetaCampaigns);
 
   useEffect(() => {
     setLinkedInState(initialLinkedInState);
@@ -192,6 +217,14 @@ export function PromotionsClient({
   useEffect(() => {
     setLinkedInCampaigns(initialCampaigns);
   }, [initialCampaigns]);
+
+  useEffect(() => {
+    setMetaState(initialMetaState);
+  }, [initialMetaState]);
+
+  useEffect(() => {
+    setMetaCampaigns(initialMetaCampaigns);
+  }, [initialMetaCampaigns]);
 
   useEffect(() => {
     if (!linkedInFlash) return;
@@ -216,6 +249,33 @@ export function PromotionsClient({
     }
   }, [linkedInFlash, linkedInMessage]);
 
+  useEffect(() => {
+    if (!metaFlash) return;
+    if (
+      metaFlash === 'connected' ||
+      metaFlash === 'connected_no_account' ||
+      metaFlash === 'connected_no_page'
+    ) {
+      toast.success(
+        metaFlash === 'connected_no_account'
+          ? 'Meta connected. Set META_ADS_AD_ACCOUNT_ID or ensure one ad account is visible.'
+          : metaFlash === 'connected_no_page'
+            ? 'Meta connected. Set META_ADS_PAGE_ID for link-ad creatives.'
+            : 'Meta Ads connected.'
+      );
+    } else if (metaFlash === 'disconnected') {
+      toast.message('Meta disconnected.');
+    } else if (metaFlash === 'not_configured') {
+      toast.error(
+        'Meta is not configured. Set META_APP_ID and META_APP_SECRET in deployment.'
+      );
+    } else if (metaFlash.startsWith('error')) {
+      toast.error(
+        metaMessage ? `Meta error: ${metaMessage}` : 'Meta OAuth failed.'
+      );
+    }
+  }, [metaFlash, metaMessage]);
+
   const defaultLanding: LandingTarget = event.ticketSaleOpen
     ? 'register'
     : event.cfpOpen
@@ -225,7 +285,7 @@ export function PromotionsClient({
   const [intent, setIntent] = useState<CampaignIntent>('early_bird');
   const [landingTarget, setLandingTarget] =
     useState<LandingTarget>(defaultLanding);
-  const [channelHint, setChannelHint] = useState<ChannelHint>('linkedin');
+  const [channelHint, setChannelHint] = useState<ChannelHint>('meta');
   const [count, setCount] = useState(3);
   const [brief, setBrief] = useState('');
   const [includeCreative, setIncludeCreative] = useState(true);
@@ -471,10 +531,75 @@ export function PromotionsClient({
     });
   };
 
+  const handlePushMeta = (assetSetId: string) => {
+    startTransition(async () => {
+      const result = await pushAssetSetToMeta({
+        eventId: event.id,
+        slug: event.slug,
+        assetSetId,
+        dailyBudgetAmount: dailyBudget,
+        status: 'DRAFT',
+      });
+      if (!result.success) {
+        toast.error(
+          result.credentialError
+            ? `Credentials: ${result.error}`
+            : result.error
+        );
+        return;
+      }
+      toast.success(
+        `Meta draft campaign created (${result.externalCampaignId}). UTMs preserved on ${result.landingUrls.length} creative(s).`
+      );
+      router.refresh();
+    });
+  };
+
+  const handleTestMeta = () => {
+    startTransition(async () => {
+      const result = await testMetaAdsConnection();
+      if (!result.success) {
+        toast.error(result.error);
+        return;
+      }
+      toast.success(result.detail ?? 'Meta connection OK');
+    });
+  };
+
+  const handleMetaStatus = (
+    campaignId: string,
+    status: 'ACTIVE' | 'PAUSED' | 'ARCHIVED' | 'DRAFT'
+  ) => {
+    startTransition(async () => {
+      const result = await updateMetaCampaignStatus({
+        eventId: event.id,
+        slug: event.slug,
+        campaignId,
+        status,
+      });
+      if (!result.success) {
+        toast.error(result.error);
+        return;
+      }
+      setMetaCampaigns((prev) =>
+        prev.map((c) => (c.id === campaignId ? { ...c, status } : c))
+      );
+      toast.success(`Campaign set to ${status}`);
+      router.refresh();
+    });
+  };
+
   const linkedInStatusColor =
     linkedInState?.status === 'connected'
       ? 'text-emerald-400'
       : linkedInState?.status === 'error'
+        ? 'text-red-400'
+        : 'text-amber-300';
+
+  const metaStatusColor =
+    metaState?.status === 'connected'
+      ? 'text-emerald-400'
+      : metaState?.status === 'error'
         ? 'text-red-400'
         : 'text-amber-300';
 
@@ -484,7 +609,7 @@ export function PromotionsClient({
         <div className="flex items-center gap-2 text-purple-300">
           <Megaphone className="size-5" aria-hidden />
           <span className="text-xs font-semibold uppercase tracking-wider">
-            Promotions · skills library #437 + LinkedIn Ads #440
+            Promotions · skills library #437 + Meta / LinkedIn Ads (#436 / #438 / #440)
           </span>
         </div>
         <h1 className="text-2xl font-semibold text-white">
@@ -493,10 +618,146 @@ export function PromotionsClient({
         <p className="max-w-3xl text-sm text-gray-400">
           Run prebuilt promotion playbooks for a full asset pack (copy,
           creative slots, targeting, schedule, UTM landings), generate
-          single-intent variants, then push packages to LinkedIn Campaign
-          Manager when Marketing API credentials are connected.
+          single-intent variants, then push packages to Meta Ads or LinkedIn
+          Campaign Manager when Marketing API credentials are connected.
         </p>
       </header>
+
+      <section
+        className="rounded-xl border border-gray-700 bg-gray-800/60 p-5 space-y-3"
+        aria-labelledby="meta-ads-heading"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2
+              id="meta-ads-heading"
+              className="text-sm font-semibold text-white flex items-center gap-2"
+            >
+              <Link2 className="size-4 text-indigo-400" aria-hidden />
+              Meta Ads (Facebook / Instagram)
+            </h2>
+            <p className={`mt-1 text-sm ${metaStatusColor}`}>
+              {(metaState?.status ?? 'unknown').replace(/_/g, ' ')}
+              {metaState?.accountLabel
+                ? ` · ${metaState.accountLabel}`
+                : ''}
+            </p>
+            <p className="mt-1 max-w-2xl text-xs text-gray-400">
+              {metaState?.statusDetail ?? 'Connection state unavailable.'}
+            </p>
+            {metaState?.missingEnv && metaState.missingEnv.length > 0 && (
+              <p className="mt-1 text-xs text-amber-300/90">
+                Missing: {metaState.missingEnv.join(', ')}
+              </p>
+            )}
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {metaState?.configured && !metaState.connected && (
+              <a
+                href={`/api/integrations/meta/connect?eventSlug=${encodeURIComponent(event.slug)}`}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-500"
+              >
+                <Link2 className="size-3.5" aria-hidden />
+                Connect Meta
+              </a>
+            )}
+            {metaState?.connected && (
+              <>
+                <button
+                  type="button"
+                  onClick={handleTestMeta}
+                  disabled={isPending}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-gray-600 bg-gray-800 px-3 py-1.5 text-sm text-gray-200 hover:bg-gray-700 disabled:opacity-50"
+                >
+                  Test connection
+                </button>
+                <a
+                  href={`/api/integrations/meta/disconnect?eventSlug=${encodeURIComponent(event.slug)}`}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-gray-600 bg-gray-800 px-3 py-1.5 text-sm text-gray-200 hover:bg-gray-700"
+                >
+                  <Unlink className="size-3.5" aria-hidden />
+                  Disconnect
+                </a>
+              </>
+            )}
+            {!metaState?.configured && (
+              <span className="text-xs text-gray-500 self-center">
+                Set META_APP_ID + META_APP_SECRET (or META_ADS_ACCESS_TOKEN +
+                META_ADS_AD_ACCOUNT_ID) in deployment.
+              </span>
+            )}
+          </div>
+        </div>
+        <p className="text-[11px] text-gray-500">
+          Meta Ads require a Facebook/Instagram Page id for link creatives.
+          Campaigns are created PAUSED/DRAFT by default until you activate them.
+        </p>
+
+        {metaCampaigns.length > 0 && (
+          <div className="mt-3 overflow-x-auto rounded-lg border border-gray-700">
+            <table className="min-w-full text-left text-xs text-gray-300">
+              <thead className="bg-gray-900/80 text-gray-400">
+                <tr>
+                  <th className="px-3 py-2 font-medium">Campaign</th>
+                  <th className="px-3 py-2 font-medium">Status</th>
+                  <th className="px-3 py-2 font-medium">Landing (UTM)</th>
+                  <th className="px-3 py-2 font-medium">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {metaCampaigns.map((c) => (
+                  <tr key={c.id} className="border-t border-gray-800">
+                    <td className="px-3 py-2">
+                      <div className="font-medium text-white">{c.name}</div>
+                      <div className="text-[10px] text-gray-500">
+                        Meta {c.metaCampaignId}
+                      </div>
+                    </td>
+                    <td className="px-3 py-2">{c.status}</td>
+                    <td className="px-3 py-2 max-w-[220px]">
+                      <a
+                        href={c.landingUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="break-all text-blue-400 hover:underline"
+                      >
+                        {c.landingUrl}
+                      </a>
+                    </td>
+                    <td className="px-3 py-2">
+                      <div className="flex flex-wrap gap-1">
+                        <button
+                          type="button"
+                          disabled={isPending}
+                          onClick={() => handleMetaStatus(c.id, 'ACTIVE')}
+                          className="inline-flex items-center gap-1 rounded border border-gray-600 px-2 py-1 hover:bg-gray-800 disabled:opacity-50"
+                        >
+                          <Play className="size-3" aria-hidden />
+                          Active
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isPending}
+                          onClick={() => handleMetaStatus(c.id, 'PAUSED')}
+                          className="inline-flex items-center gap-1 rounded border border-gray-600 px-2 py-1 hover:bg-gray-800 disabled:opacity-50"
+                        >
+                          <Pause className="size-3" aria-hidden />
+                          Pause
+                        </button>
+                      </div>
+                      {c.lastError && (
+                        <p className="mt-1 text-[10px] text-red-400">
+                          {c.lastError}
+                        </p>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
 
       <section
         className="rounded-xl border border-gray-700 bg-gray-800/60 p-5 space-y-3"
@@ -873,9 +1134,23 @@ export function PromotionsClient({
                       value={dailyBudget}
                       onChange={(e) => setDailyBudget(e.target.value)}
                       className="w-20 rounded border border-gray-600 bg-gray-900 px-2 py-1 text-white"
-                      aria-label="LinkedIn daily budget USD"
+                      aria-label="Channel daily budget USD"
                     />
                   </label>
+                  <button
+                    type="button"
+                    onClick={() => handlePushMeta(selected.id)}
+                    disabled={isPending || !metaState?.connected}
+                    title={
+                      metaState?.connected
+                        ? 'Create a PAUSED campaign in Meta Ads Manager'
+                        : 'Connect Meta Ads first'
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
+                  >
+                    <Link2 className="size-3.5" aria-hidden />
+                    Push to Meta
+                  </button>
                   <button
                     type="button"
                     onClick={() => handlePushLinkedIn(selected.id)}

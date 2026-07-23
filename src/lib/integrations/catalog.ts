@@ -26,6 +26,7 @@ import type {
   IntegrationStatus,
 } from "./catalog-shared";
 import { getLinkedInAppConfig } from "@/lib/promotions/channels/linkedin/config";
+import { getMetaAppConfig } from "@/lib/promotions/channels/meta/config";
 
 type Environment = Readonly<Record<string, string | undefined>>;
 type RequirementGroup = readonly string[];
@@ -371,6 +372,7 @@ export function buildIntegrationCatalog({
       toggle: inAppCapability("Manage event agent", agentSettingsHref),
     }),
     linkedInAdsCard({ eventSlug, env }),
+    metaAdsCard({ eventSlug, env }),
   ];
 }
 
@@ -447,6 +449,91 @@ function linkedInAdsCard({
     enabledForEvent: null,
     capabilities: {
       configure: inAppCapability("Open promotions / LinkedIn", promotionsHref),
+      test: inAppCapability("Connect OAuth", connectHref),
+      toggle: inAppCapability("Manage on Promotions", promotionsHref),
+    },
+  };
+}
+
+/**
+ * #438 Meta Ads (Marketing API / Graph).
+ * Env-gated OAuth app; connect/disconnect from promotions module.
+ */
+function metaAdsCard({
+  eventSlug,
+  env,
+}: {
+  eventSlug: string;
+  env: Environment;
+}): IntegrationCardDto {
+  const config = getMetaAppConfig(env);
+  const promotionsHref = `/organizer/events/${eventSlug}/promotions`;
+  const connectHref = `/api/integrations/meta/connect?eventSlug=${encodeURIComponent(eventSlug)}`;
+
+  if (!config.configured) {
+    return {
+      id: "meta-ads",
+      name: "Meta Ads",
+      category: "Marketing & Ads",
+      description:
+        "Create and manage Facebook/Instagram campaigns from promotions assets via the Meta Marketing API (OAuth).",
+      status: "not_configured",
+      statusLabel: "Not configured",
+      statusDetail:
+        config.missingEnv.length > 0
+          ? `Missing deployment env: ${config.missingEnv.join(", ")}.`
+          : "Meta Ads credentials are not configured.",
+      requiredEnv: [
+        "META_APP_ID",
+        "META_APP_SECRET",
+        "META_ADS_AD_ACCOUNT_ID (or set after OAuth)",
+        "META_ADS_PAGE_ID (for link-ad creatives)",
+      ],
+      missingEnv: config.missingEnv,
+      enabledForEvent: null,
+      capabilities: {
+        configure: deploymentCapability("Set Meta app env vars"),
+        test: unavailableCapability("Configure credentials first"),
+        toggle: unavailableCapability("Connect after env is set"),
+      },
+    };
+  }
+
+  const serviceConnected = config.envAccessToken && Boolean(config.adAccountId);
+  const status: IntegrationStatus = serviceConnected
+    ? "connected"
+    : config.appId && config.hasAppSecret
+      ? "connected"
+      : "error";
+
+  return {
+    id: "meta-ads",
+    name: "Meta Ads",
+    category: "Marketing & Ads",
+    description:
+      "Create and manage Facebook/Instagram campaigns from promotions assets via the Meta Marketing API (OAuth).",
+    status,
+    statusLabel: statusLabel(status),
+    statusDetail: serviceConnected
+      ? `Service token + ad account ${config.adAccountId} detected. Manage campaigns on Promotions.`
+      : "OAuth app credentials detected. Connect on Promotions to authorize Marketing API, or set META_ADS_ACCESS_TOKEN.",
+    requiredEnv: [
+      "META_APP_ID",
+      "META_APP_SECRET",
+      "META_ADS_AD_ACCOUNT_ID (or set after OAuth)",
+      "META_ADS_PAGE_ID (for link-ad creatives)",
+    ],
+    missingEnv: [
+      ...(config.adAccountId
+        ? []
+        : ["META_ADS_AD_ACCOUNT_ID (optional until connect)"]),
+      ...(config.pageId
+        ? []
+        : ["META_ADS_PAGE_ID (required for creatives)"]),
+    ],
+    enabledForEvent: null,
+    capabilities: {
+      configure: inAppCapability("Open promotions / Meta", promotionsHref),
       test: inAppCapability("Connect OAuth", connectHref),
       toggle: inAppCapability("Manage on Promotions", promotionsHref),
     },

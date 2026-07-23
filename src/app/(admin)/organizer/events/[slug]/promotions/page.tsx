@@ -10,6 +10,7 @@ import { requireAdminOrDemoEvent } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { listPromotionSkillSummaries } from '@/lib/promotions';
 import { getLinkedInConnectionState } from '@/lib/promotions/channels/linkedin/connection';
+import { getMetaConnectionState } from '@/lib/promotions/channels/meta/connection';
 import { PromotionsClient } from './promotions-client';
 
 interface PromotionsPageProps {
@@ -84,6 +85,23 @@ export default async function PromotionsPage({
     },
   });
 
+  const metaCampaigns = await prisma.metaAdCampaign.findMany({
+    where: { eventId: event.id },
+    orderBy: { createdAt: 'desc' },
+    take: 20,
+    select: {
+      id: true,
+      assetSetId: true,
+      metaCampaignId: true,
+      name: true,
+      status: true,
+      landingUrl: true,
+      dailyBudgetAmount: true,
+      createdAt: true,
+      lastError: true,
+    },
+  });
+
   let linkedInState = null;
   try {
     linkedInState = await getLinkedInConnectionState();
@@ -99,10 +117,28 @@ export default async function PromotionsPage({
     };
   }
 
+  let metaState = null;
+  try {
+    metaState = await getMetaConnectionState();
+  } catch {
+    metaState = {
+      channel: 'meta' as const,
+      configured: false,
+      connected: false,
+      status: 'error' as const,
+      statusDetail: 'Could not load Meta connection state.',
+      accountLabel: null,
+      missingEnv: [],
+    };
+  }
+
   const linkedInFlash =
     typeof sp.linkedin === 'string' ? sp.linkedin : undefined;
   const linkedInMessage =
     typeof sp.linkedin_message === 'string' ? sp.linkedin_message : undefined;
+  const metaFlash = typeof sp.meta === 'string' ? sp.meta : undefined;
+  const metaMessage =
+    typeof sp.meta_message === 'string' ? sp.meta_message : undefined;
 
   return (
     <PromotionsClient
@@ -185,6 +221,20 @@ export default async function PromotionsPage({
       }))}
       linkedInFlash={linkedInFlash}
       linkedInMessage={linkedInMessage}
+      metaState={metaState}
+      metaCampaigns={metaCampaigns.map((c) => ({
+        id: c.id,
+        assetSetId: c.assetSetId,
+        metaCampaignId: c.metaCampaignId,
+        name: c.name,
+        status: c.status,
+        landingUrl: c.landingUrl,
+        dailyBudgetAmount: c.dailyBudgetAmount,
+        createdAt: c.createdAt.toISOString(),
+        lastError: c.lastError,
+      }))}
+      metaFlash={metaFlash}
+      metaMessage={metaMessage}
     />
   );
 }
