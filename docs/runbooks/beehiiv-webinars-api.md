@@ -51,6 +51,28 @@ can flip flags when endpoints land.
 Attendance / recording / metrics: **not** on public API v2. Recording stays
 manual (`VirtualSession.recordingUrl`) until a supported path exists.
 
+### Attendance pull job (#470)
+
+Code: `src/lib/esp/beehiiv-attendance-sync.ts` + `src/inngest/beehiiv-attendance.ts`.
+
+| Trigger | Behavior |
+|---|---|
+| Cron `*/15 * * * *` | LIVE / recently windowed `VirtualSession` rows with `provider = BEEHIIV` and `externalId` |
+| Event `virtual-session/attendance.sync` | Single session (or batch); also enqueued when organizer sets status to LIVE/ENDED |
+
+Writes (when API returns data):
+
+- `VirtualRegistration.joinedAt` / `leftAt` / `watchTimeSeconds` (match by `externalId` then email)
+- `VirtualSession.attendeeCount` / `peakConcurrent` / `avgWatchTime` / `recordingUrl`
+- Status: optional `SCHEDULED → LIVE`; `→ ENDED` when Beehiiv reports ended or recording lands — **never** overwrites `CANCELLED`
+
+**Limitation:** until `get_attendance` is `supported: true`, the job exits with
+typed `not_supported` skips. Virtual-session pages keep working; organizers
+enter recording/metrics manually. Last-sync UI uses `VirtualSession.updatedAt`
+(bumped when a metrics write succeeds).
+
+Depends on #468 (`externalId` link). Registrant identity enrichment is #469.
+
 ## Env + security
 
 | Env var | Role |

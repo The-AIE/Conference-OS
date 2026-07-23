@@ -202,19 +202,29 @@ export interface BeehiivWebinarRegistrant {
   raw?: Record<string, unknown>;
 }
 
+export interface BeehiivWebinarAttendeeRow {
+  registrantId?: string;
+  email?: string;
+  attended?: boolean;
+  joinedAt?: string | null;
+  leftAt?: string | null;
+  /** Seconds watched when the API provides it. */
+  watchTimeSeconds?: number | null;
+}
+
 export interface BeehiivWebinarAttendance {
   webinarId: string;
   registeredCount?: number | null;
   attendedCount?: number | null;
+  /** Peak concurrent viewers when Beehiiv provides a rollup. */
+  peakConcurrent?: number | null;
+  /** Average watch time in seconds when Beehiiv provides a rollup. */
+  avgWatchTimeSeconds?: number | null;
   /** Per-registrant rows when the API returns them. */
-  attendees?: Array<{
-    registrantId?: string;
-    email?: string;
-    attended?: boolean;
-    joinedAt?: string | null;
-    leftAt?: string | null;
-  }>;
+  attendees?: BeehiivWebinarAttendeeRow[];
   recordingUrl?: string | null;
+  /** Webinar lifecycle hint when embedded in attendance payloads. */
+  status?: string | null;
   raw?: Record<string, unknown>;
 }
 
@@ -411,6 +421,66 @@ function mapRegistrant(raw: unknown): BeehiivWebinarRegistrant {
   };
 }
 
+function pickNumber(
+  obj: Record<string, unknown>,
+  keys: string[],
+): number | null {
+  for (const key of keys) {
+    const v = obj[key];
+    if (typeof v === "number" && Number.isFinite(v)) return v;
+    if (typeof v === "string" && v.trim() && Number.isFinite(Number(v))) {
+      return Number(v);
+    }
+  }
+  return null;
+}
+
+function mapAttendeeRow(raw: unknown): BeehiivWebinarAttendeeRow | null {
+  const source = asRecord(raw);
+  if (!Object.keys(source).length) return null;
+  const email = pickString(source, ["email"]) ?? undefined;
+  const registrantId =
+    pickString(source, ["registrant_id", "registrantId", "id", "subscription_id"]) ??
+    undefined;
+  if (!email && !registrantId) return null;
+
+  const joinedAt = pickString(source, [
+    "joined_at",
+    "joinedAt",
+    "entered_at",
+    "first_joined_at",
+  ]);
+  const leftAt = pickString(source, [
+    "left_at",
+    "leftAt",
+    "exited_at",
+    "last_left_at",
+  ]);
+  const watchTimeSeconds = pickNumber(source, [
+    "watch_time_seconds",
+    "watchTimeSeconds",
+    "watch_time",
+    "duration_seconds",
+    "duration",
+  ]);
+  const attendedRaw = source.attended ?? source.did_attend ?? source.attended_webinar;
+  const attended =
+    typeof attendedRaw === "boolean"
+      ? attendedRaw
+      : joinedAt != null ||
+          (watchTimeSeconds != null && watchTimeSeconds > 0) ||
+          undefined;
+
+  return {
+    registrantId,
+    email,
+    attended,
+    joinedAt,
+    leftAt,
+    watchTimeSeconds,
+  };
+}
+
 function mapAttendance(
   webinarId: string,
   raw: unknown,
@@ -418,23 +488,54 @@ function mapAttendance(
   const obj = asRecord(raw);
   const nested = asRecord(obj.data);
   const source = Object.keys(nested).length ? nested : obj;
-  const registeredCount =
-    typeof source.registered_count === "number"
-      ? source.registered_count
-      : typeof source.registeredCount === "number"
-        ? source.registeredCount
-        : null;
-  const attendedCount =
-    typeof source.attended_count === "number"
-      ? source.attended_count
-      : typeof source.attendedCount === "number"
-        ? source.attendedCount
-        : null;
+  const registeredCount = pickNumber(source, [
+    "registered_count",
+    "registeredCount",
+  ]);
+  const attendedCount = pickNumber(source, [
+    "attended_count",
+    "attendedCount",
+    "attendee_count",
+    "attendeeCount",
+  ]);
+  const peakConcurrent = pickNumber(source, [
+    "peak_concurrent",
+    "peakConcurrent",
+    "peak_viewers",
+    "peakViewers",
+  ]);
+  const avgWatchTimeSeconds = pickNumber(source, [
+    "avg_watch_time",
+    "avgWatchTime",
+    "avg_watch_time_seconds",
+    "avgWatchTimeSeconds",
+    "average_watch_time_seconds",
+  ]);
+
+  const attendeesRaw =
+    source.attendees ??
+    source.participants ??
+    source.registrants ??
+    asRecord(source.metrics).attendees;
+  const attendees = Array.isArray(attendeesRaw)
+    ? attendeesRaw
+        .map(mapAttendeeRow)
+        .filter((row): row is BeehiivWebinarAttendeeRow => row != null)
+    : undefined;
+
   return {
     webinarId,
     registeredCount,
     attendedCount,
-    recordingUrl: pickString(source, ["recording_url", "replay_url"]),
+    peakConcurrent,
+    avgWatchTimeSeconds,
+    attendees,
+    recordingUrl: pickString(source, [
+      "recording_url",
+      "replay_url",
+      "recordingUrl",
+    ]),
+    status: pickString(source, ["status", "state"]),
     raw: source,
   };
 }

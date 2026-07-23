@@ -537,37 +537,59 @@ export default function VirtualManagerComponent({
                           </div>
                         )}
 
-                        {/* Stats */}
-                        {(session.virtualSession!.attendeeCount !== null ||
-                          session.virtualSession!.peakConcurrent !== null ||
-                          session.virtualSession!.avgWatchTime !== null) && (
+                        {/* Metrics strip — counts + last sync (updatedAt; attendance job touches the row) */}
+                        {(session.virtualSession!.attendeeCount != null ||
+                          session.virtualSession!.peakConcurrent != null ||
+                          session.virtualSession!.avgWatchTime != null ||
+                          session.virtualSession!.provider === 'BEEHIIV') && (
                           <div className="pt-3 border-t border-gray-600 mt-3">
-                            <p className="text-gray-400 font-semibold mb-2">Statistics:</p>
+                            <div className="flex items-center justify-between gap-2 mb-2 flex-wrap">
+                              <p className="text-gray-400 font-semibold">Statistics</p>
+                              {session.virtualSession!.provider === 'BEEHIIV' && (
+                                <p className="text-gray-500 text-xs">
+                                  Last sync:{' '}
+                                  <time
+                                    dateTime={session.virtualSession!.updatedAt}
+                                    title="VirtualSession.updatedAt (bumped when attendance metrics write)"
+                                  >
+                                    {format(
+                                      new Date(session.virtualSession!.updatedAt),
+                                      'MMM d, yyyy h:mm a'
+                                    )}
+                                  </time>
+                                  {!session.virtualSession!.externalId && (
+                                    <span className="ml-2 text-amber-500/90">
+                                      · link a Beehiiv webinar (externalId) to pull attendance
+                                    </span>
+                                  )}
+                                </p>
+                              )}
+                            </div>
                             <div className="grid grid-cols-3 gap-4">
-                              {session.virtualSession!.attendeeCount !== null && (
-                                <div>
-                                  <p className="text-gray-500 text-xs">Total Attendees</p>
-                                  <p className="text-white font-semibold">
-                                    {session.virtualSession!.attendeeCount}
-                                  </p>
-                                </div>
-                              )}
-                              {session.virtualSession!.peakConcurrent !== null && (
-                                <div>
-                                  <p className="text-gray-500 text-xs">Peak Concurrent</p>
-                                  <p className="text-white font-semibold">
-                                    {session.virtualSession!.peakConcurrent}
-                                  </p>
-                                </div>
-                              )}
-                              {session.virtualSession!.avgWatchTime !== null && session.virtualSession!.avgWatchTime !== undefined && (
-                                <div>
-                                  <p className="text-gray-500 text-xs">Avg Watch Time</p>
-                                  <p className="text-white font-semibold">
-                                    {Math.round(session.virtualSession!.avgWatchTime / 60)}m
-                                  </p>
-                                </div>
-                              )}
+                              <div>
+                                <p className="text-gray-500 text-xs">Total Attendees</p>
+                                <p className="text-white font-semibold">
+                                  {session.virtualSession!.attendeeCount != null
+                                    ? session.virtualSession!.attendeeCount
+                                    : '—'}
+                                </p>
+                              </div>
+                              <div>
+                                <p className="text-gray-500 text-xs">Peak Concurrent</p>
+                                <p className="text-white font-semibold">
+                                  {session.virtualSession!.peakConcurrent != null
+                                    ? session.virtualSession!.peakConcurrent
+                                    : '—'}
+                                </p>
+                              </div>
+                              <div>
+                                <p className="text-gray-500 text-xs">Avg Watch Time</p>
+                                <p className="text-white font-semibold">
+                                  {session.virtualSession!.avgWatchTime != null
+                                    ? `${Math.round(session.virtualSession!.avgWatchTime / 60)}m`
+                                    : '—'}
+                                </p>
+                              </div>
                             </div>
                           </div>
                         )}

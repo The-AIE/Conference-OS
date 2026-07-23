@@ -6,6 +6,10 @@
 import { inngest } from "./client";
 import { prisma } from "@/lib/db";
 import { syncMeetupEvents } from "@/lib/meetup";
+import {
+  beehiivAttendanceCron,
+  beehiivAttendanceOnDemand,
+} from "./beehiiv-attendance";
 import { sessionSignupReminder } from "./session-reminders";
 
 /**
@@ -47,4 +51,10 @@ export const meetupDailySync = inngest.createFunction(
   }
 );
 
-export const functions = [heartbeat, meetupDailySync, sessionSignupReminder];
+export const functions = [
+  heartbeat,
+  meetupDailySync,
+  sessionSignupReminder,
+  beehiivAttendanceCron,
+  beehiivAttendanceOnDemand,
+];

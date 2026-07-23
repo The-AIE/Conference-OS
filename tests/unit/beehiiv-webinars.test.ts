@@ -350,6 +350,53 @@ describe("BeehiivWebinarsClient — happy path (capability override + mock fetch
     }
     assertNoSecretLeak(result);
   });
+
+  it("maps per-attendee rows + rollup fields on attendance payloads", async () => {
+    const fetchImpl = vi.fn().mockResolvedValue(
+      jsonResponse(200, {
+        data: {
+          attended_count: 2,
+          peak_concurrent: 3,
+          avg_watch_time_seconds: 900,
+          status: "ended",
+          recording_url: "https://example.com/replay",
+          attendees: [
+            {
+              registrant_id: "r1",
+              email: "a@example.com",
+              joined_at: "2026-07-23T18:00:00Z",
+              left_at: "2026-07-23T18:20:00Z",
+              watch_time_seconds: 1200,
+            },
+            {
+              email: "b@example.com",
+              watch_time_seconds: 600,
+              attended: true,
+            },
+          ],
+        },
+      }),
+    );
+    const client = createBeehiivWebinarsClient({
+      env: CONFIGURED_ENV,
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      capabilities: enabled("get_attendance"),
+    });
+    const result = await client.getAttendance("w_1");
+    expect(result.status).toBe("ok");
+    if (result.status === "ok") {
+      expect(result.data.peakConcurrent).toBe(3);
+      expect(result.data.avgWatchTimeSeconds).toBe(900);
+      expect(result.data.status).toBe("ended");
+      expect(result.data.attendees).toHaveLength(2);
+      expect(result.data.attendees?.[0]).toMatchObject({
+        registrantId: "r1",
+        email: "a@example.com",
+        watchTimeSeconds: 1200,
+      });
+    }
+    assertNoSecretLeak(result);
+  });
 });
 
 describe("BeehiivWebinarsClient — HTTP error mapping", () => {

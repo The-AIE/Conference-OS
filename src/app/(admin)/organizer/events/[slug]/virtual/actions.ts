@@ -269,6 +269,34 @@ export async function updateVirtualSessionStatus(
       },
     });
 
+    // After a Beehiiv-linked session ends (or goes live), request attendance pull.
+    // Fire-and-forget — never block status changes on Inngest/API availability.
+    if (
+      updated.provider === 'BEEHIIV' &&
+      updated.externalId &&
+      (status === 'ENDED' || status === 'LIVE')
+    ) {
+      try {
+        const { inngest } = await import('@/inngest/client');
+        const { BEEHIIV_ATTENDANCE_SYNC_EVENT } = await import(
+          '@/inngest/beehiiv-attendance'
+        );
+        await inngest.send({
+          name: BEEHIIV_ATTENDANCE_SYNC_EVENT,
+          data: {
+            virtualSessionId: updated.id,
+            liveOrRecent: false,
+            allowLiveStatus: true,
+          },
+        });
+      } catch (err) {
+        console.warn(
+          '[virtual-session] attendance sync enqueue failed',
+          err instanceof Error ? err.message : err
+        );
+      }
+    }
+
     return {
       success: true,
       virtualSession: updated,
