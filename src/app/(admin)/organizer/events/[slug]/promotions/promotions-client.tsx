@@ -34,11 +34,14 @@ import {
   deletePromotionAssetSet,
   exportPromotionAssetSet,
   generatePromotionAssets,
+  pushAssetSetToGoogleAds,
   pushAssetSetToLinkedIn,
   pushAssetSetToMeta,
   runPromotionPlaybook,
+  testGoogleAdsConnection,
   testLinkedInAdsConnection,
   testMetaAdsConnection,
+  updateGoogleAdsCampaignStatus,
   updateLinkedInCampaignStatus,
   updateMetaCampaignStatus,
 } from './actions';
@@ -170,6 +173,20 @@ type MetaCampaignRow = {
   lastError: string | null;
 };
 
+type GoogleAdsCampaignRow = {
+  id: string;
+  assetSetId: string | null;
+  googleCampaignId: string;
+  name: string;
+  status: string;
+  landingUrl: string;
+  dailyBudgetAmount: string | null;
+  createdAt: string;
+  lastError: string | null;
+  adGroupCount?: number;
+  adCount?: number;
+};
+
 export function PromotionsClient({
   event,
   skills,
@@ -182,6 +199,10 @@ export function PromotionsClient({
   metaCampaigns: initialMetaCampaigns = [],
   metaFlash,
   metaMessage,
+  googleAdsState: initialGoogleAdsState = null,
+  googleAdsCampaigns: initialGoogleCampaigns = [],
+  googleAdsFlash,
+  googleAdsMessage,
 }: {
   event: {
     id: string;
@@ -200,6 +221,10 @@ export function PromotionsClient({
   metaCampaigns?: MetaCampaignRow[];
   metaFlash?: string;
   metaMessage?: string;
+  googleAdsState?: AdChannelConnectionState | null;
+  googleAdsCampaigns?: GoogleAdsCampaignRow[];
+  googleAdsFlash?: string;
+  googleAdsMessage?: string;
 }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
@@ -209,6 +234,10 @@ export function PromotionsClient({
     useState(initialCampaigns);
   const [metaState, setMetaState] = useState(initialMetaState);
   const [metaCampaigns, setMetaCampaigns] = useState(initialMetaCampaigns);
+  const [googleAdsState, setGoogleAdsState] = useState(initialGoogleAdsState);
+  const [googleAdsCampaigns, setGoogleAdsCampaigns] = useState(
+    initialGoogleCampaigns
+  );
 
   useEffect(() => {
     setLinkedInState(initialLinkedInState);
@@ -225,6 +254,14 @@ export function PromotionsClient({
   useEffect(() => {
     setMetaCampaigns(initialMetaCampaigns);
   }, [initialMetaCampaigns]);
+
+  useEffect(() => {
+    setGoogleAdsState(initialGoogleAdsState);
+  }, [initialGoogleAdsState]);
+
+  useEffect(() => {
+    setGoogleAdsCampaigns(initialGoogleCampaigns);
+  }, [initialGoogleCampaigns]);
 
   useEffect(() => {
     if (!linkedInFlash) return;
@@ -275,6 +312,32 @@ export function PromotionsClient({
       );
     }
   }, [metaFlash, metaMessage]);
+
+  useEffect(() => {
+    if (!googleAdsFlash) return;
+    if (
+      googleAdsFlash === 'connected' ||
+      googleAdsFlash === 'connected_no_account'
+    ) {
+      toast.success(
+        googleAdsFlash === 'connected_no_account'
+          ? 'Google Ads connected. Set GOOGLE_ADS_CUSTOMER_ID or ensure one customer is accessible.'
+          : 'Google Ads connected.'
+      );
+    } else if (googleAdsFlash === 'disconnected') {
+      toast.message('Google Ads disconnected.');
+    } else if (googleAdsFlash === 'not_configured') {
+      toast.error(
+        'Google Ads is not configured. Set GOOGLE_ADS_CLIENT_ID, GOOGLE_ADS_CLIENT_SECRET, and GOOGLE_ADS_DEVELOPER_TOKEN in deployment.'
+      );
+    } else if (googleAdsFlash.startsWith('error')) {
+      toast.error(
+        googleAdsMessage
+          ? `Google Ads error: ${googleAdsMessage}`
+          : 'Google Ads OAuth failed.'
+      );
+    }
+  }, [googleAdsFlash, googleAdsMessage]);
 
   const defaultLanding: LandingTarget = event.ticketSaleOpen
     ? 'register'
@@ -555,6 +618,30 @@ export function PromotionsClient({
     });
   };
 
+  const handlePushGoogleAds = (assetSetId: string) => {
+    startTransition(async () => {
+      const result = await pushAssetSetToGoogleAds({
+        eventId: event.id,
+        slug: event.slug,
+        assetSetId,
+        dailyBudgetAmount: dailyBudget,
+        status: 'DRAFT',
+      });
+      if (!result.success) {
+        toast.error(
+          result.credentialError
+            ? `Credentials: ${result.error}`
+            : result.error
+        );
+        return;
+      }
+      toast.success(
+        `Google Ads draft campaign created (${result.externalCampaignId}). UTMs preserved on ${result.landingUrls.length} ad(s).`
+      );
+      router.refresh();
+    });
+  };
+
   const handleTestMeta = () => {
     startTransition(async () => {
       const result = await testMetaAdsConnection();
@@ -563,6 +650,17 @@ export function PromotionsClient({
         return;
       }
       toast.success(result.detail ?? 'Meta connection OK');
+    });
+  };
+
+  const handleTestGoogleAds = () => {
+    startTransition(async () => {
+      const result = await testGoogleAdsConnection();
+      if (!result.success) {
+        toast.error(result.error);
+        return;
+      }
+      toast.success(result.detail ?? 'Google Ads connection OK');
     });
   };
 
@@ -589,6 +687,29 @@ export function PromotionsClient({
     });
   };
 
+  const handleGoogleAdsStatus = (
+    campaignId: string,
+    status: 'ACTIVE' | 'PAUSED' | 'ARCHIVED' | 'DRAFT'
+  ) => {
+    startTransition(async () => {
+      const result = await updateGoogleAdsCampaignStatus({
+        eventId: event.id,
+        slug: event.slug,
+        campaignId,
+        status,
+      });
+      if (!result.success) {
+        toast.error(result.error);
+        return;
+      }
+      setGoogleAdsCampaigns((prev) =>
+        prev.map((c) => (c.id === campaignId ? { ...c, status } : c))
+      );
+      toast.success(`Google campaign set to ${status}`);
+      router.refresh();
+    });
+  };
+
   const linkedInStatusColor =
     linkedInState?.status === 'connected'
       ? 'text-emerald-400'
@@ -603,13 +724,20 @@ export function PromotionsClient({
         ? 'text-red-400'
         : 'text-amber-300';
 
+  const googleAdsStatusColor =
+    googleAdsState?.status === 'connected'
+      ? 'text-emerald-400'
+      : googleAdsState?.status === 'error'
+        ? 'text-red-400'
+        : 'text-amber-300';
+
   return (
     <div className="space-y-8">
       <header className="space-y-2">
         <div className="flex items-center gap-2 text-purple-300">
           <Megaphone className="size-5" aria-hidden />
           <span className="text-xs font-semibold uppercase tracking-wider">
-            Promotions · skills library #437 + Meta / LinkedIn Ads (#436 / #438 / #440)
+            Promotions · skills library #437 + Meta / LinkedIn / Google Ads (#436 / #438 / #439 / #440)
           </span>
         </div>
         <h1 className="text-2xl font-semibold text-white">
@@ -618,8 +746,9 @@ export function PromotionsClient({
         <p className="max-w-3xl text-sm text-gray-400">
           Run prebuilt promotion playbooks for a full asset pack (copy,
           creative slots, targeting, schedule, UTM landings), generate
-          single-intent variants, then push packages to Meta Ads or LinkedIn
-          Campaign Manager when Marketing API credentials are connected.
+          single-intent variants, then push packages to Meta Ads, Google Ads,
+          or LinkedIn Campaign Manager when Marketing API credentials are
+          connected.
         </p>
       </header>
 
@@ -877,6 +1006,152 @@ export function PromotionsClient({
                           type="button"
                           disabled={isPending}
                           onClick={() => handleLinkedInStatus(c.id, 'PAUSED')}
+                          className="inline-flex items-center gap-1 rounded border border-gray-600 px-2 py-1 hover:bg-gray-800 disabled:opacity-50"
+                        >
+                          <Pause className="size-3" aria-hidden />
+                          Pause
+                        </button>
+                      </div>
+                      {c.lastError && (
+                        <p className="mt-1 text-[10px] text-red-400">
+                          {c.lastError}
+                        </p>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <section
+        className="rounded-xl border border-gray-700 bg-gray-800/60 p-5 space-y-3"
+        aria-labelledby="google-ads-heading"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2
+              id="google-ads-heading"
+              className="text-sm font-semibold text-white flex items-center gap-2"
+            >
+              <Link2 className="size-4 text-amber-400" aria-hidden />
+              Google Ads (Search campaigns)
+            </h2>
+            <p className={`mt-1 text-sm ${googleAdsStatusColor}`}>
+              {(googleAdsState?.status ?? 'unknown').replace(/_/g, ' ')}
+              {googleAdsState?.accountLabel
+                ? ` · ${googleAdsState.accountLabel}`
+                : ''}
+            </p>
+            <p className="mt-1 max-w-2xl text-xs text-gray-400">
+              {googleAdsState?.statusDetail ??
+                'Connection state unavailable.'}
+            </p>
+            {googleAdsState?.missingEnv &&
+              googleAdsState.missingEnv.length > 0 && (
+                <p className="mt-1 text-xs text-amber-300/90">
+                  Missing: {googleAdsState.missingEnv.join(', ')}
+                </p>
+              )}
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {googleAdsState?.configured && !googleAdsState.connected && (
+              <a
+                href={`/api/integrations/google-ads/connect?eventSlug=${encodeURIComponent(event.slug)}`}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-amber-500"
+              >
+                <Link2 className="size-3.5" aria-hidden />
+                Connect Google Ads
+              </a>
+            )}
+            {googleAdsState?.connected && (
+              <>
+                <button
+                  type="button"
+                  onClick={handleTestGoogleAds}
+                  disabled={isPending}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-gray-600 bg-gray-800 px-3 py-1.5 text-sm text-gray-200 hover:bg-gray-700 disabled:opacity-50"
+                >
+                  Test connection
+                </button>
+                <a
+                  href={`/api/integrations/google-ads/disconnect?eventSlug=${encodeURIComponent(event.slug)}`}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-gray-600 bg-gray-800 px-3 py-1.5 text-sm text-gray-200 hover:bg-gray-700"
+                >
+                  <Unlink className="size-3.5" aria-hidden />
+                  Disconnect
+                </a>
+              </>
+            )}
+            {!googleAdsState?.configured && (
+              <span className="text-xs text-gray-500 self-center">
+                Set GOOGLE_ADS_CLIENT_ID + GOOGLE_ADS_CLIENT_SECRET +
+                GOOGLE_ADS_DEVELOPER_TOKEN (or refresh token + customer id) in
+                deployment.
+              </span>
+            )}
+          </div>
+        </div>
+        <p className="text-[11px] text-gray-500">
+          Creates Search campaigns with ad groups and responsive search ads.
+          Final URLs keep package UTMs. Google maps DRAFT to PAUSED until you
+          activate.
+        </p>
+
+        {googleAdsCampaigns.length > 0 && (
+          <div className="mt-3 overflow-x-auto rounded-lg border border-gray-700">
+            <table className="min-w-full text-left text-xs text-gray-300">
+              <thead className="bg-gray-900/80 text-gray-400">
+                <tr>
+                  <th className="px-3 py-2 font-medium">Campaign</th>
+                  <th className="px-3 py-2 font-medium">Status</th>
+                  <th className="px-3 py-2 font-medium">Landing (UTM)</th>
+                  <th className="px-3 py-2 font-medium">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {googleAdsCampaigns.map((c) => (
+                  <tr key={c.id} className="border-t border-gray-800">
+                    <td className="px-3 py-2">
+                      <div className="font-medium text-white">{c.name}</div>
+                      <div className="text-[10px] text-gray-500">
+                        GA {c.googleCampaignId}
+                        {typeof c.adGroupCount === 'number'
+                          ? ` · ${c.adGroupCount} ad group(s)`
+                          : ''}
+                        {typeof c.adCount === 'number'
+                          ? ` · ${c.adCount} ad(s)`
+                          : ''}
+                      </div>
+                    </td>
+                    <td className="px-3 py-2">{c.status}</td>
+                    <td className="px-3 py-2 max-w-[220px]">
+                      <a
+                        href={c.landingUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="break-all text-blue-400 hover:underline"
+                      >
+                        {c.landingUrl}
+                      </a>
+                    </td>
+                    <td className="px-3 py-2">
+                      <div className="flex flex-wrap gap-1">
+                        <button
+                          type="button"
+                          disabled={isPending}
+                          onClick={() => handleGoogleAdsStatus(c.id, 'ACTIVE')}
+                          className="inline-flex items-center gap-1 rounded border border-gray-600 px-2 py-1 hover:bg-gray-800 disabled:opacity-50"
+                        >
+                          <Play className="size-3" aria-hidden />
+                          Active
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isPending}
+                          onClick={() => handleGoogleAdsStatus(c.id, 'PAUSED')}
                           className="inline-flex items-center gap-1 rounded border border-gray-600 px-2 py-1 hover:bg-gray-800 disabled:opacity-50"
                         >
                           <Pause className="size-3" aria-hidden />
@@ -1164,6 +1439,20 @@ export function PromotionsClient({
                   >
                     <Link2 className="size-3.5" aria-hidden />
                     Push to LinkedIn
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handlePushGoogleAds(selected.id)}
+                    disabled={isPending || !googleAdsState?.connected}
+                    title={
+                      googleAdsState?.connected
+                        ? 'Create a DRAFT Search campaign + ad group + RSA ads'
+                        : 'Connect Google Ads first'
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-amber-500 disabled:opacity-50"
+                  >
+                    <Link2 className="size-3.5" aria-hidden />
+                    Push to Google Ads
                   </button>
                   <button
                     type="button"

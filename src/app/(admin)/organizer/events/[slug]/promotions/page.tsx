@@ -11,6 +11,7 @@ import { prisma } from '@/lib/db';
 import { listPromotionSkillSummaries } from '@/lib/promotions';
 import { getLinkedInConnectionState } from '@/lib/promotions/channels/linkedin/connection';
 import { getMetaConnectionState } from '@/lib/promotions/channels/meta/connection';
+import { getGoogleAdsConnectionState } from '@/lib/promotions/channels/google/connection';
 import { PromotionsClient } from './promotions-client';
 
 interface PromotionsPageProps {
@@ -102,6 +103,41 @@ export default async function PromotionsPage({
     },
   });
 
+  const googleAdsCampaigns = await prisma.googleAdsCampaign.findMany({
+    where: { eventId: event.id },
+    orderBy: { createdAt: 'desc' },
+    take: 20,
+    select: {
+      id: true,
+      assetSetId: true,
+      googleCampaignId: true,
+      name: true,
+      status: true,
+      landingUrl: true,
+      dailyBudgetAmount: true,
+      createdAt: true,
+      lastError: true,
+      adGroups: {
+        select: {
+          id: true,
+          googleAdGroupId: true,
+          name: true,
+          status: true,
+          ads: {
+            select: {
+              id: true,
+              googleAdId: true,
+              headline: true,
+              landingUrl: true,
+              status: true,
+              variantIndex: true,
+            },
+          },
+        },
+      },
+    },
+  });
+
   let linkedInState = null;
   try {
     linkedInState = await getLinkedInConnectionState();
@@ -132,6 +168,21 @@ export default async function PromotionsPage({
     };
   }
 
+  let googleAdsState = null;
+  try {
+    googleAdsState = await getGoogleAdsConnectionState();
+  } catch {
+    googleAdsState = {
+      channel: 'google' as const,
+      configured: false,
+      connected: false,
+      status: 'error' as const,
+      statusDetail: 'Could not load Google Ads connection state.',
+      accountLabel: null,
+      missingEnv: [],
+    };
+  }
+
   const linkedInFlash =
     typeof sp.linkedin === 'string' ? sp.linkedin : undefined;
   const linkedInMessage =
@@ -139,6 +190,12 @@ export default async function PromotionsPage({
   const metaFlash = typeof sp.meta === 'string' ? sp.meta : undefined;
   const metaMessage =
     typeof sp.meta_message === 'string' ? sp.meta_message : undefined;
+  const googleAdsFlash =
+    typeof sp.google_ads === 'string' ? sp.google_ads : undefined;
+  const googleAdsMessage =
+    typeof sp.google_ads_message === 'string'
+      ? sp.google_ads_message
+      : undefined;
 
   return (
     <PromotionsClient
@@ -235,6 +292,22 @@ export default async function PromotionsPage({
       }))}
       metaFlash={metaFlash}
       metaMessage={metaMessage}
+      googleAdsState={googleAdsState}
+      googleAdsCampaigns={googleAdsCampaigns.map((c) => ({
+        id: c.id,
+        assetSetId: c.assetSetId,
+        googleCampaignId: c.googleCampaignId,
+        name: c.name,
+        status: c.status,
+        landingUrl: c.landingUrl,
+        dailyBudgetAmount: c.dailyBudgetAmount,
+        createdAt: c.createdAt.toISOString(),
+        lastError: c.lastError,
+        adGroupCount: c.adGroups.length,
+        adCount: c.adGroups.reduce((n, g) => n + g.ads.length, 0),
+      }))}
+      googleAdsFlash={googleAdsFlash}
+      googleAdsMessage={googleAdsMessage}
     />
   );
 }

@@ -207,6 +207,7 @@ model Event {
   pullQuotes             SessionPullQuote[] // #167
   linkedInAdCampaigns    LinkedInAdCampaign[] // #440 LinkedIn Ads
   metaAdCampaigns        MetaAdCampaign[] // #438 Meta Ads
+  googleAdsCampaigns     GoogleAdsCampaign[] // #439 Google Ads
   // #454: peer messaging safety
   messageBlocks          MessageBlock[]
   messageReports         MessageReport[]
@@ -2366,6 +2367,7 @@ model AdAssetSet {
   variants      AdAssetVariant[]
   linkedInCampaigns LinkedInAdCampaign[] // #440
   metaCampaigns MetaAdCampaign[] // #438
+  googleAdsCampaigns GoogleAdsCampaign[] // #439
   createdAt     DateTime         @default(now())
   updatedAt     DateTime         @updatedAt
 
@@ -2659,6 +2661,91 @@ model MetaAdCampaign {
   @@index([eventId, createdAt])
   @@index([metaCampaignId])
   @@index([assetSetId])
+}
+
+// ─── #439 Google Ads channel (Google Ads API + OAuth) ───
+// Org-level OAuth connection. Tokens are sensitive — not EventIntegration.config.
+// Hierarchy: Campaign → AdGroup → Ad (mirrors Google Ads API resources).
+
+model GoogleAdsConnection {
+  id                 String    @id @default(cuid())
+  /// Google Ads customer id (digits only, no hyphens).
+  customerId         String?
+  /// Optional manager (MCC) customer id for login-customer-id header.
+  loginCustomerId    String?
+  accessToken        String    @default("")
+  refreshToken       String?
+  tokenExpiresAt     DateTime?
+  scopes             String?
+  connectedByClerkId String?
+  /// CONNECTED | ERROR | DISCONNECTED
+  status             String    @default("DISCONNECTED")
+  lastError          String?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+}
+
+/// Local ledger of campaigns created from ConferenceOS ad asset packages.
+model GoogleAdsCampaign {
+  id                String            @id @default(cuid())
+  eventId           String
+  event             Event             @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  assetSetId        String?
+  assetSet          AdAssetSet?       @relation(fields: [assetSetId], references: [id], onDelete: SetNull)
+  googleCampaignId  String
+  googleBudgetId    String?
+  name              String
+  /// DRAFT | ACTIVE | PAUSED | ARCHIVED | ERROR (DRAFT maps to PAUSED on Google)
+  status            String            @default("DRAFT")
+  /// Primary landing URL with UTMs preserved from the asset package.
+  landingUrl        String
+  dailyBudgetAmount String?
+  currencyCode      String            @default("USD")
+  packageSnapshot   Json?
+  lastError         String?
+  createdByClerkId  String?
+  adGroups          GoogleAdsAdGroup[]
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+
+  @@index([eventId])
+  @@index([eventId, createdAt])
+  @@index([googleCampaignId])
+  @@index([assetSetId])
+}
+
+model GoogleAdsAdGroup {
+  id              String            @id @default(cuid())
+  campaignId      String
+  campaign        GoogleAdsCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  googleAdGroupId String
+  name            String
+  /// ENABLED | PAUSED | REMOVED | DRAFT | ERROR
+  status          String            @default("PAUSED")
+  ads             GoogleAdsAd[]
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  @@index([campaignId])
+  @@index([googleAdGroupId])
+}
+
+model GoogleAdsAd {
+  id           String          @id @default(cuid())
+  adGroupId    String
+  adGroup      GoogleAdsAdGroup @relation(fields: [adGroupId], references: [id], onDelete: Cascade)
+  googleAdId   String
+  headline     String
+  /// Final URL with UTMs preserved from the asset package variant.
+  landingUrl   String
+  /// ENABLED | PAUSED | REMOVED | DRAFT | ERROR
+  status       String          @default("PAUSED")
+  variantIndex Int?
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+
+  @@index([adGroupId])
+  @@index([googleAdId])
 }
 
 // ─── #454: Peer messaging safety (block / report / moderation) ─

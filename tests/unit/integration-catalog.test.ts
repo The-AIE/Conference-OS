@@ -166,6 +166,7 @@ describe("integration catalog", () => {
       "anthropic",
       "linkedin-ads",
       "meta-ads",
+      "google-ads",
     ]);
     expect(new Set(catalog.map(({ category }) => category))).toEqual(
       new Set([

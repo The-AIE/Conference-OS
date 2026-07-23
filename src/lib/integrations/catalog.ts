@@ -27,6 +27,7 @@ import type {
 } from "./catalog-shared";
 import { getLinkedInAppConfig } from "@/lib/promotions/channels/linkedin/config";
 import { getMetaAppConfig } from "@/lib/promotions/channels/meta/config";
+import { getGoogleAdsAppConfig } from "@/lib/promotions/channels/google/config";
 
 type Environment = Readonly<Record<string, string | undefined>>;
 type RequirementGroup = readonly string[];
@@ -373,6 +374,7 @@ export function buildIntegrationCatalog({
     }),
     linkedInAdsCard({ eventSlug, env }),
     metaAdsCard({ eventSlug, env }),
+    googleAdsCard({ eventSlug, env }),
   ];
 }
 
@@ -534,6 +536,88 @@ function metaAdsCard({
     enabledForEvent: null,
     capabilities: {
       configure: inAppCapability("Open promotions / Meta", promotionsHref),
+      test: inAppCapability("Connect OAuth", connectHref),
+      toggle: inAppCapability("Manage on Promotions", promotionsHref),
+    },
+  };
+}
+
+/**
+ * #439 Google Ads (Google Ads API + OAuth).
+ * Env-gated OAuth app + developer token; connect/disconnect from promotions.
+ */
+function googleAdsCard({
+  eventSlug,
+  env,
+}: {
+  eventSlug: string;
+  env: Environment;
+}): IntegrationCardDto {
+  const config = getGoogleAdsAppConfig(env);
+  const promotionsHref = `/organizer/events/${eventSlug}/promotions`;
+  const connectHref = `/api/integrations/google-ads/connect?eventSlug=${encodeURIComponent(eventSlug)}`;
+
+  if (!config.configured) {
+    return {
+      id: "google-ads",
+      name: "Google Ads",
+      category: "Marketing & Ads",
+      description:
+        "Create and manage Search campaigns, ad groups, and responsive search ads from promotions assets via the Google Ads API (OAuth).",
+      status: "not_configured",
+      statusLabel: "Not configured",
+      statusDetail:
+        config.missingEnv.length > 0
+          ? `Missing deployment env: ${config.missingEnv.join(", ")}.`
+          : "Google Ads credentials are not configured.",
+      requiredEnv: [
+        "GOOGLE_ADS_CLIENT_ID",
+        "GOOGLE_ADS_CLIENT_SECRET",
+        "GOOGLE_ADS_DEVELOPER_TOKEN",
+        "GOOGLE_ADS_CUSTOMER_ID (or set after OAuth)",
+      ],
+      missingEnv: config.missingEnv,
+      enabledForEvent: null,
+      capabilities: {
+        configure: deploymentCapability("Set Google Ads app env vars"),
+        test: unavailableCapability("Configure credentials first"),
+        toggle: unavailableCapability("Connect after env is set"),
+      },
+    };
+  }
+
+  const serviceConnected =
+    (config.envAccessToken || config.envRefreshToken) &&
+    Boolean(config.customerId);
+  const status: IntegrationStatus = serviceConnected
+    ? "connected"
+    : config.clientId && config.hasClientSecret && config.hasDeveloperToken
+      ? "connected"
+      : "error";
+
+  return {
+    id: "google-ads",
+    name: "Google Ads",
+    category: "Marketing & Ads",
+    description:
+      "Create and manage Search campaigns, ad groups, and responsive search ads from promotions assets via the Google Ads API (OAuth).",
+    status,
+    statusLabel: statusLabel(status),
+    statusDetail: serviceConnected
+      ? `Service token + customer ${config.customerId} detected. Manage campaigns on Promotions.`
+      : "OAuth app credentials detected. Connect on Promotions to authorize Google Ads, or set GOOGLE_ADS_REFRESH_TOKEN.",
+    requiredEnv: [
+      "GOOGLE_ADS_CLIENT_ID",
+      "GOOGLE_ADS_CLIENT_SECRET",
+      "GOOGLE_ADS_DEVELOPER_TOKEN",
+      "GOOGLE_ADS_CUSTOMER_ID (or set after OAuth)",
+    ],
+    missingEnv: config.customerId
+      ? []
+      : ["GOOGLE_ADS_CUSTOMER_ID (optional until connect)"],
+    enabledForEvent: null,
+    capabilities: {
+      configure: inAppCapability("Open promotions / Google Ads", promotionsHref),
       test: inAppCapability("Connect OAuth", connectHref),
       toggle: inAppCapability("Manage on Promotions", promotionsHref),
     },

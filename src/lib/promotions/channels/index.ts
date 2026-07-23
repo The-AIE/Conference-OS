@@ -6,7 +6,8 @@
 
 /**
  * Paid channel adapters for the promotions module.
- * Meta (#438) and LinkedIn (#440) implement AdChannelAdapter; Google plugs in later.
+ * Meta (#438), LinkedIn (#440), and Google Ads (#439) all implement
+ * AdChannelAdapter against the same interface.
  */
 
 export * from './types';
@@ -54,3 +55,26 @@ export {
   getMetaPageId,
   normalizeMetaAdAccountId,
 } from './meta';
+export {
+  createGoogleAdsAdapter,
+  googleAdsAdapter,
+  getGoogleAdsAppConfig,
+  isGoogleAdsConfigured,
+  getGoogleAdsConnectionState,
+  buildGoogleAdsAuthorizeUrl,
+  signGoogleAdsOAuthState,
+  verifyGoogleAdsOAuthState,
+  googleAdsOAuthRedirectUri,
+  disconnectGoogleAdsConnection,
+  upsertGoogleAdsConnection,
+  updateGoogleAdsConnectionCustomer,
+  resolveGoogleAdsAccessToken,
+  listAccessibleCustomers,
+  pickCustomerIdFromResourceNames,
+  exchangeGoogleAdsAuthorizationCode,
+  buildResponsiveSearchAdOperation,
+  mapToGoogleStatus,
+  getGoogleAdsCustomerId,
+  getGoogleAdsClientId,
+  getGoogleAdsDeveloperToken,
+} from './google';
