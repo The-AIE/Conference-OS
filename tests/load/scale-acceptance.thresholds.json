@@ -1,0 +1,131 @@
+{
+  "$schema_note": "B29 / issue #452 scale acceptance criteria. Execution lives in the #100 harness (tests/load/event-day-spike.js). Do not fork a parallel suite — extend that script when scenarios are missing.",
+  "issue": 452,
+  "epic": 70,
+  "harness_issue": 100,
+  "status_page_issue": 10,
+  "prerequisites": [
+    {
+      "issue": 449,
+      "name": "DB indexes + hot-path query hardening"
+    },
+    {
+      "issue": 450,
+      "name": "Server-side pagination audit + fixes"
+    },
+    {
+      "issue": 451,
+      "name": "Durable job queue for fan-out + heavy operations"
+    }
+  ],
+  "global": {
+    "http_req_failed": { "rate_lt": 0.01 },
+    "http_req_duration": { "p95_ms_lt": 3000, "p99_ms_lt": 8000 },
+    "event_day_errors": { "rate_lt": 0.01 },
+    "saturation": {
+      "no_sustained_5xx_rate_gte": 0.01,
+      "window_seconds": 30,
+      "p95_must_not_double_across_stage_step": true,
+      "no_prisma_pool_timeout_cascade": true
+    }
+  },
+  "paths": {
+    "registration_checkout": {
+      "register_page_p95_ms_lt": 2500,
+      "checkout_probe_p95_ms_lt": 1500,
+      "error_rate_lt": 0.01,
+      "notes": "Full Stripe Checkout Session creation under load is out of band until nonprod fixtures exist."
+    },
+    "schedule_agenda": {
+      "schedule_p95_ms_lt": 2500,
+      "personal_agenda_p95_ms_lt": 2500,
+      "error_rate_lt": 0.01
+    },
+    "checkin_qr": {
+      "checkin_p95_ms_lt": 1500,
+      "error_rate_lt": 0.01,
+      "allowed_statuses_note": "409 may be valid idempotent re-scan; document allowed set in the harness."
+    },
+    "broadcast_enqueue": {
+      "enqueue_p95_ms_lt": 2000,
+      "first_chunk_start_seconds_lt": 30,
+      "enqueue_error_rate_lt": 0.01,
+      "provider_delivery_in_load": false,
+      "boundary": "Mock or dry-run provider only; document boundary in release evidence. Do not send 10k live provider messages per major release run."
+    }
+  },
+  "scenarios": [
+    {
+      "id": "S-health",
+      "path": "health",
+      "harness": "event-day-spike.js",
+      "coverage": "yes",
+      "metric": "health_duration",
+      "p95_ms_lt": 500
+    },
+    {
+      "id": "S-landing",
+      "path": "event_landing",
+      "harness": "event-day-spike.js",
+      "coverage": "yes",
+      "metric": "event_duration",
+      "p95_ms_lt": 2500
+    },
+    {
+      "id": "S-register",
+      "path": "registration_checkout",
+      "harness": "event-day-spike.js",
+      "coverage": "yes",
+      "metric": "register_duration",
+      "p95_ms_lt": 2500
+    },
+    {
+      "id": "S-checkout-probe",
+      "path": "registration_checkout",
+      "harness": "event-day-spike.js",
+      "coverage": "yes",
+      "metric": "checkout_probe_duration",
+      "p95_ms_lt": 1500,
+      "note": "GET /api/checkout without params expects 400; proves route is up without Stripe side effects."
+    },
+    {
+      "id": "S-schedule",
+      "path": "schedule_agenda",
+      "harness": "event-day-spike.js",
+      "coverage": "yes",
+      "metric": "schedule_duration",
+      "p95_ms_lt": 2500
+    },
+    {
+      "id": "S-agenda",
+      "path": "schedule_agenda",
+      "harness": "event-day-spike.js",
+      "coverage": "gap",
+      "extension": "Add authenticated/fixture personal agenda GET under #100; do not fork a parallel suite."
+    },
+    {
+      "id": "S-checkin",
+      "path": "checkin_qr",
+      "harness": "event-day-spike.js",
+      "coverage": "partial",
+      "extension": "Opt-in CHECKIN_API_KEY + CHECKIN_QR today; add checkin_duration trend + multi-QR concurrent scanner fixtures under #100."
+    },
+    {
+      "id": "S-broadcast",
+      "path": "broadcast_enqueue",
+      "harness": "event-day-spike.js",
+      "coverage": "gap",
+      "extension": "Enqueue + chunked mock-provider worker scenario under #100; coordinate with #451 job queue."
+    }
+  ],
+  "profiles": {
+    "smoke": "Script validity / CI sanity (1 VU) — not sufficient for B29 claim",
+    "spike": "Minimum profile for major-release scale evidence against Preview/RC",
+    "peak": "Harder single-agent stress; full 10k distributed load is multi-agent or k6 Cloud (still under #100)"
+  },
+  "ownership": {
+    "day_of_spike_and_uptime_monitors": 100,
+    "public_status_page": 10,
+    "acceptance_criteria_and_matrix": 452
+  }
+}

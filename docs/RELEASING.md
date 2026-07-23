@@ -63,6 +63,24 @@ Every release passes a hard security gate before the GitHub Release is created.
 - **Not a fit — CVE-bench:** `ruvnet/CVE-bench` is an AI-agent *patching benchmark*
   (SWE-bench for security), not a scanner of this app; it cannot gate a release.
 
+## Scale acceptance gate (major releases)
+
+B29 / issue **#452**: before claiming a major release (or pre-event freeze) is
+ready for a 10k-attendee class event, complete the checklist in
+`docs/runbooks/scale-acceptance-gate.md`.
+
+- **Thresholds + scenario matrix:** `tests/load/scale-acceptance.thresholds.json`
+  and the runbook above (registration/checkout, schedule/agenda, check-in,
+  broadcast enqueue with documented mock boundary).
+- **Execution harness:** issue **#100** (`tests/load/event-day-spike.js` +
+  `docs/runbooks/load-test.md`) — extend that suite for gaps; do not fork a
+  parallel load program.
+- **Prerequisites:** indexes (**#449**), pagination (**#450**), durable job
+  queue (**#451**) under EPIC **#70** must land before a green run counts as
+  B29 met.
+- **Not this gate:** day-of 9am spike ops + external uptime monitors stay
+  **#100**; public status page stays **#10**.
+
 ## Hotfix during a live event
 
 Ship a fix to production **without** dragging in unfinished `main` work:

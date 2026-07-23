@@ -45,3 +45,15 @@ feedback; it is never the authoritative boundary.
 - Cross-event/account identifiers cannot read, write, fetch, or notify.
 - Hostile HTML/control characters remain inert in every rendered or sent output.
 - Client and server use the same schema rather than duplicated rules.
+
+## Scale / load acceptance (major releases — QA adjacency)
+
+Form security above is necessary but not sufficient for event-day safety. Before
+a **major** release or pre-event freeze, run the B29 scale acceptance gate:
+
+- Checklist + thresholds: `docs/runbooks/scale-acceptance-gate.md`
+- Numeric criteria: `tests/load/scale-acceptance.thresholds.json`
+- Harness execution: issue **#100** (k6) — do not invent a second suite
+- Day-of spike ops + uptime monitors: **#100**; public status page: **#10**
+- Sibling prerequisites under EPIC **#70**: indexes **#449**, pagination
+  **#450**, job queue **#451**

@@ -347,7 +347,7 @@ A hard non-functional requirement: the platform must handle a 10k-attendee / 200
 - **Check-in at the door:** QR lookup is an indexed O(1) hit; handle the day-of concurrency spike (hundreds scanning in minutes). Load-test this path specifically.
 - **Atomic capacity:** the known last-spot capacity race must be a transactional/atomic decrement — at 10k it *will* be hit. Fix `sold` to be reliable (derive or atomic increment).
 - **Heavy work off the request path:** big CSV exports, report aggregations, and the 200-image gallery generation (B22) run as background jobs / from cache; images served from CDN/asset storage, not the app server.
-- **Acceptance gate:** a load-test script (k6 or Artillery) exercising register, schedule/agenda, check-in, and broadcast at 10k scale, run before major releases — with pass thresholds (p95 latency, error rate). Add to the security/QA checklist.
+- **Acceptance gate:** a load-test script (k6 or Artillery) exercising register, schedule/agenda, check-in, and broadcast at 10k scale, run before major releases — with pass thresholds (p95 latency, error rate). Add to the security/QA checklist. **Shipped as:** harness under **#100** (`tests/load/event-day-spike.js`); thresholds + scenario matrix + checklist under **#452** (`docs/runbooks/scale-acceptance-gate.md`, `tests/load/scale-acceptance.thresholds.json`); prerequisites **#449** / **#450** / **#451** (EPIC **#70**).
 - **Effort:** Ongoing/cross-cutting. Cheapest if the indexes, pagination, and job-queue decisions are made as B7/B8/B26 are built, not retrofitted.
 
 ## B30. Schedule navigation UX (desktop card-flip bug + mobile click-through with breadcrumb)

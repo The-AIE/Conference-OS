@@ -11,7 +11,7 @@ The harness ships in the repo (this doc describes what exists and what agents mu
 | Integration (routes/services + DB) | Vitest + Postgres (CI service container / Neon branch) | `tests/integration/**` | every PR | pass |
 | E2E + accessibility | Playwright + axe-core (critical/serious = fail) | `tests/e2e/**` | every PR after build | pass |
 | Core Web Vitals / SEO / a11y budgets | Lighthouse CI (`lighthouserc.json`) | CI after boot | every PR | perf ≥0.85, a11y ≥0.95, SEO ≥0.95, LCP ≤2.5s, CLS ≤0.1 |
-| Load (broadcast spike, 9am-keynote) | k6 (Phase 10) | `tests/load/**` (`event-day-spike.js` + `docs/runbooks/load-test.md`, #100) | pre-ship + pre-event | documented thresholds |
+| Load (broadcast spike, 9am-keynote) | k6 (Phase 10) | `tests/load/**` (`event-day-spike.js` + `docs/runbooks/load-test.md`, #100) | pre-ship + pre-event | documented thresholds; B29 bar = `docs/runbooks/scale-acceptance-gate.md` + `tests/load/scale-acceptance.thresholds.json` (#452) |
 | Security | ZAP baseline + auth-matrix suite + IDOR sweep | Phase 9 | pre-ship + monthly | zero high findings |
 | Runtime | `/api/health` + `/organizer/health` (F-42) + bootstrap doctor | prod | continuous | alerting |
 
