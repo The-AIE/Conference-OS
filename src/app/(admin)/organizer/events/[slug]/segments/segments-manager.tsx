@@ -5,12 +5,15 @@
  */
 'use client';
 
-import { useMemo, useState, useTransition } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import {
+  ChevronLeft,
+  ChevronRight,
   Filter,
   Pencil,
   Plus,
+  Save,
   Share2,
   Trash2,
   Users,
@@ -22,6 +25,7 @@ import {
   SEGMENT_FIELD_LABELS,
   SEGMENT_FIELD_SPECS,
   SEGMENT_FIELDS,
+  SEGMENT_MATCH_PAGE_SIZE,
   SEGMENT_OP_LABELS,
   type SegmentComparisonOp,
   type SegmentCondition,
@@ -31,9 +35,10 @@ import {
 import {
   createSegmentAction,
   deleteSegmentAction,
-  previewSegmentCountAction,
   pushSegmentToCrmAction,
+  querySegmentMatchesAction,
   updateSegmentAction,
+  type SegmentMatchRow,
 } from './actions';
 
 export type SegmentRow = {
@@ -180,6 +185,27 @@ function formatDefinitionSummary(definition: unknown): string {
   }
 }
 
+function formatPersonName(row: SegmentMatchRow): string {
+  const name = `${row.firstName ?? ''} ${row.lastName ?? ''}`.trim();
+  return name || '—';
+}
+
+function statusBadgeClass(status: string): string {
+  switch (status) {
+    case 'CONFIRMED':
+      return 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/30';
+    case 'CHECKED_IN':
+      return 'bg-blue-500/15 text-blue-300 ring-blue-500/30';
+    case 'PENDING':
+    case 'GROUP_RESERVED':
+      return 'bg-amber-500/15 text-amber-300 ring-amber-500/30';
+    case 'CANCELLED':
+      return 'bg-red-500/15 text-red-300 ring-red-500/30';
+    default:
+      return 'bg-gray-500/15 text-gray-300 ring-gray-500/30';
+  }
+}
+
 export default function SegmentsManager({
   eventId,
   slug,
@@ -196,52 +222,85 @@ export default function SegmentsManager({
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
-  const [editorOpen, setEditorOpen] = useState(false);
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [name, setName] = useState('');
+
+  // Filter bar state (always visible — people query surface)
   const [groupOp, setGroupOp] = useState<'and' | 'or'>('and');
   const [conditions, setConditions] = useState<DraftCondition[]>([
     emptyCondition(),
   ]);
-  const [previewCount, setPreviewCount] = useState<number | null>(null);
-  const [previewNote, setPreviewNote] = useState<string | null>(null);
   const [pushNote, setPushNote] = useState<string | null>(null);
   const [pushingId, setPushingId] = useState<string | null>(null);
+  const [loadedSegmentId, setLoadedSegmentId] = useState<string | null>(null);
+  const [loadSelect, setLoadSelect] = useState('');
 
-  const ticketTypeMap = useMemo(
-    () => new Map(ticketTypes.map((t) => [t.id, t.name])),
-    [ticketTypes]
+  // Save-as-segment dialog
+  const [saveOpen, setSaveOpen] = useState(false);
+  const [saveName, setSaveName] = useState('');
+  const [saveAsUpdate, setSaveAsUpdate] = useState(false);
+
+  // Match list
+  const [matchCount, setMatchCount] = useState<number | null>(null);
+  const [matchPage, setMatchPage] = useState(1);
+  const [matchTotalPages, setMatchTotalPages] = useState(0);
+  const [matchRows, setMatchRows] = useState<SegmentMatchRow[]>([]);
+  const [matchLoading, setMatchLoading] = useState(false);
+  const [matchQueried, setMatchQueried] = useState(false);
+  const querySeq = useRef(0);
+
+  // Saved segment edit/delete (list section)
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editName, setEditName] = useState('');
+
+  const definition = useMemo(
+    () => draftsToDefinition(groupOp, conditions),
+    [groupOp, conditions]
   );
 
-  const openCreate = () => {
-    setEditingId(null);
-    setName('');
-    setGroupOp('and');
-    setConditions([emptyCondition()]);
-    setPreviewCount(null);
-    setPreviewNote(null);
-    setError(null);
-    setEditorOpen(true);
-  };
+  const definitionKey = useMemo(
+    () => JSON.stringify(definition),
+    [definition]
+  );
 
-  const openEdit = (segment: SegmentRow) => {
-    const draft = definitionToDrafts(segment.definition);
-    setEditingId(segment.id);
-    setName(segment.name);
-    setGroupOp(draft.groupOp);
-    setConditions(draft.conditions);
-    setPreviewCount(null);
-    setPreviewNote(null);
-    setError(null);
-    setEditorOpen(true);
-  };
+  const runQuery = useCallback(
+    (page: number) => {
+      const seq = ++querySeq.current;
+      setMatchLoading(true);
+      setError(null);
+      startTransition(async () => {
+        const result = await querySegmentMatchesAction(
+          slug,
+          eventId,
+          definition,
+          page
+        );
+        if (seq !== querySeq.current) return;
+        setMatchLoading(false);
+        setMatchQueried(true);
+        if (!result.success) {
+          setError(result.error || 'Failed to load matches');
+          setMatchCount(null);
+          setMatchRows([]);
+          setMatchTotalPages(0);
+          return;
+        }
+        setMatchCount(result.count ?? 0);
+        setMatchPage(result.page ?? 1);
+        setMatchTotalPages(result.totalPages ?? 0);
+        setMatchRows(result.rows ?? []);
+      });
+    },
+    [slug, eventId, definition]
+  );
 
-  const closeEditor = () => {
-    setEditorOpen(false);
-    setEditingId(null);
-    setPreviewCount(null);
-    setPreviewNote(null);
-  };
+  // Live match count + list as filters change (debounced).
+  useEffect(() => {
+    const handle = window.setTimeout(() => {
+      runQuery(1);
+    }, 350);
+    return () => window.clearTimeout(handle);
+    // definitionKey captures filter identity; runQuery closes over definition.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional debounce on filter identity
+  }, [definitionKey]);
 
   const updateCondition = (key: string, patch: Partial<DraftCondition>) => {
     setConditions((prev) =>
@@ -257,56 +316,85 @@ export default function SegmentsManager({
             next.value = 'true';
           }
         }
+        if (patch.op && (patch.op === 'in' || patch.op === 'not_in')) {
+          next.listValue = next.listValue || next.value;
+          next.value = '';
+        }
         return next;
       })
     );
-    setPreviewCount(null);
+    setLoadedSegmentId(null);
   };
 
   const addCondition = () => {
     setConditions((prev) => [...prev, emptyCondition()]);
-    setPreviewCount(null);
+    setLoadedSegmentId(null);
   };
 
   const removeCondition = (key: string) => {
     setConditions((prev) =>
       prev.length <= 1 ? prev : prev.filter((c) => c.key !== key)
     );
-    setPreviewCount(null);
+    setLoadedSegmentId(null);
   };
 
-  const save = (e: React.FormEvent) => {
+  const loadSegment = (segmentId: string) => {
+    if (!segmentId) return;
+    const segment = segments.find((s) => s.id === segmentId);
+    if (!segment) {
+      setError('Segment not found');
+      return;
+    }
+    const draft = definitionToDrafts(segment.definition);
+    setGroupOp(draft.groupOp);
+    setConditions(draft.conditions);
+    setLoadedSegmentId(segment.id);
+    setLoadSelect(segment.id);
+    setSaveName(segment.name);
+    setError(null);
+  };
+
+  const resetFilters = () => {
+    setGroupOp('and');
+    setConditions([emptyCondition()]);
+    setLoadedSegmentId(null);
+    setLoadSelect('');
+    setSaveName('');
+    setError(null);
+  };
+
+  const openSave = (asUpdate: boolean) => {
+    const updating = asUpdate && Boolean(loadedSegmentId);
+    setSaveAsUpdate(updating);
+    const loaded = segments.find((s) => s.id === loadedSegmentId);
+    setSaveName(updating ? (loaded?.name ?? '') : '');
+    setSaveOpen(true);
+    setError(null);
+  };
+
+  const saveSegment = (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    const definition = draftsToDefinition(groupOp, conditions);
+    const name = saveName;
+    const def = draftsToDefinition(groupOp, conditions);
     startTransition(async () => {
-      const result = editingId
-        ? await updateSegmentAction(slug, editingId, { name, definition })
-        : await createSegmentAction(slug, eventId, { name, definition });
+      const result =
+        saveAsUpdate && loadedSegmentId
+          ? await updateSegmentAction(slug, loadedSegmentId, {
+              name,
+              definition: def,
+            })
+          : await createSegmentAction(slug, eventId, { name, definition: def });
       if (!result.success) {
         setError(result.error || 'Failed to save segment');
         return;
       }
-      closeEditor();
-      router.refresh();
-    });
-  };
-
-  const preview = () => {
-    setError(null);
-    setPreviewNote(null);
-    const definition = draftsToDefinition(groupOp, conditions);
-    startTransition(async () => {
-      const result = await previewSegmentCountAction(slug, eventId, definition);
-      if (!result.success) {
-        setError(result.error || 'Failed to preview count');
-        setPreviewCount(null);
-        return;
+      setSaveOpen(false);
+      if (result.id) {
+        setLoadedSegmentId(result.id);
+        setLoadSelect(result.id);
       }
-      setPreviewCount(result.count ?? 0);
-      setPreviewNote(
-        `${result.count ?? 0} registration${result.count === 1 ? '' : 's'} match`
-      );
+      router.refresh();
     });
   };
 
@@ -318,7 +406,11 @@ export default function SegmentsManager({
       if (!result.success) {
         setError(result.error || 'Failed to delete segment');
       } else {
-        if (editingId === segment.id) closeEditor();
+        if (loadedSegmentId === segment.id) {
+          setLoadedSegmentId(null);
+          setLoadSelect('');
+        }
+        if (editingId === segment.id) setEditingId(null);
         router.refresh();
       }
     });
@@ -371,28 +463,40 @@ export default function SegmentsManager({
     });
   };
 
+  const renameSegment = (segment: SegmentRow) => {
+    setError(null);
+    startTransition(async () => {
+      const result = await updateSegmentAction(slug, segment.id, {
+        name: editName,
+        definition: segment.definition,
+      });
+      if (!result.success) {
+        setError(result.error || 'Failed to rename segment');
+        return;
+      }
+      setEditingId(null);
+      router.refresh();
+    });
+  };
+
+  const loadedName = segments.find((s) => s.id === loadedSegmentId)?.name;
+
   return (
     <div className="p-6 space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-white flex items-center gap-2">
             <Filter className="h-6 w-6 text-blue-400" aria-hidden={true} />
-            Saved segments
+            People query
           </h1>
           <p className="text-sm text-gray-400 mt-1">
-            Reusable attendee filters for {eventName}. Definitions compile to a
-            safe Prisma query (never raw SQL). Push current membership to the
-            configured CRM (Monday.com) when ready.
+            Filter attendees for {eventName} with allowlisted fields.
+            Definitions compile to a safe Prisma query (never raw SQL), are
+            event-scoped and paginated server-side. Save a working filter as
+            a reusable segment for messaging and reports, or push current
+            membership to the configured CRM (Monday.com) when ready.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={openCreate}
-          className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-500"
-        >
-          <Plus className="h-4 w-4" aria-hidden={true} />
-          New segment
-        </button>
       </div>
 
       {error && (
@@ -427,373 +531,605 @@ export default function SegmentsManager({
         </div>
       )}
 
-      {editorOpen && (
-        <form
-          onSubmit={save}
-          className="rounded-xl border border-gray-700 bg-gray-800/60 p-4 space-y-4 max-w-3xl"
-          aria-label={editingId ? 'Edit segment' : 'Create segment'}
-        >
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-lg font-semibold text-white">
-              {editingId ? 'Edit segment' : 'New segment'}
-            </h2>
-            <button
-              type="button"
-              onClick={closeEditor}
-              className="rounded p-1 text-gray-400 hover:bg-gray-700 hover:text-gray-200"
-              aria-label="Close editor"
-            >
-              <X className="h-4 w-4" aria-hidden={true} />
-            </button>
-          </div>
-
-          <label className="block text-xs text-gray-400">
-            Name *
-            <input
-              required
-              maxLength={MAX_SEGMENT_NAME_LENGTH}
-              value={name}
-              onChange={(e) => setName(e.target.value)}
+      {/* Filter bar */}
+      <section
+        className="rounded-xl border border-gray-700 bg-gray-800/60 p-4 space-y-4"
+        aria-label="People filter bar"
+      >
+        <div className="flex flex-wrap items-end gap-3">
+          <label className="block text-xs text-gray-400 min-w-[12rem] flex-1">
+            Load segment
+            <select
+              value={loadSelect}
+              onChange={(e) => {
+                const id = e.target.value;
+                setLoadSelect(id);
+                if (id) loadSegment(id);
+              }}
               className={fieldClass}
-              placeholder="e.g. Checked-in VIP scholarship recipients"
-              autoFocus
-            />
+              aria-label="Load saved segment into filter bar"
+            >
+              <option value="">— Build a new filter —</option>
+              {segments.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
           </label>
+          <button
+            type="button"
+            onClick={resetFilters}
+            className="rounded-lg bg-gray-700 px-3 py-2 text-sm text-gray-200 hover:bg-gray-600"
+          >
+            Clear filters
+          </button>
+          <button
+            type="button"
+            onClick={() => openSave(false)}
+            className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-3 py-2 text-sm font-medium text-white hover:bg-blue-500"
+          >
+            <Save className="h-4 w-4" aria-hidden={true} />
+            Save as segment
+          </button>
+          {loadedSegmentId && (
+            <button
+              type="button"
+              onClick={() => openSave(true)}
+              className="inline-flex items-center gap-2 rounded-lg bg-gray-700 px-3 py-2 text-sm font-medium text-gray-100 hover:bg-gray-600"
+            >
+              Update &ldquo;{loadedName}&rdquo;
+            </button>
+          )}
+        </div>
 
-          <fieldset className="space-y-2">
-            <legend className="text-xs text-gray-400">Match mode</legend>
-            <div className="flex gap-4 text-sm text-gray-200">
-              <label className="inline-flex items-center gap-2">
-                <input
-                  type="radio"
-                  name="groupOp"
-                  checked={groupOp === 'and'}
-                  onChange={() => {
-                    setGroupOp('and');
-                    setPreviewCount(null);
-                  }}
-                />
-                Match all conditions (AND)
-              </label>
-              <label className="inline-flex items-center gap-2">
-                <input
-                  type="radio"
-                  name="groupOp"
-                  checked={groupOp === 'or'}
-                  onChange={() => {
-                    setGroupOp('or');
-                    setPreviewCount(null);
-                  }}
-                />
-                Match any condition (OR)
-              </label>
-            </div>
-          </fieldset>
+        <fieldset className="space-y-2">
+          <legend className="text-xs text-gray-400">Match mode</legend>
+          <div className="flex flex-wrap gap-4 text-sm text-gray-200">
+            <label className="inline-flex items-center gap-2">
+              <input
+                type="radio"
+                name="groupOp"
+                checked={groupOp === 'and'}
+                onChange={() => {
+                  setGroupOp('and');
+                  setLoadedSegmentId(null);
+                }}
+              />
+              Match all conditions (AND)
+            </label>
+            <label className="inline-flex items-center gap-2">
+              <input
+                type="radio"
+                name="groupOp"
+                checked={groupOp === 'or'}
+                onChange={() => {
+                  setGroupOp('or');
+                  setLoadedSegmentId(null);
+                }}
+              />
+              Match any condition (OR)
+            </label>
+          </div>
+        </fieldset>
 
-          <div className="space-y-3">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-medium text-gray-300">Conditions</h3>
-              <button
-                type="button"
-                onClick={addCondition}
-                className="text-xs text-blue-400 hover:text-blue-300"
+        <div className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-medium text-gray-300">Conditions</h2>
+            <button
+              type="button"
+              onClick={addCondition}
+              className="text-xs text-blue-400 hover:text-blue-300"
+            >
+              + Add condition
+            </button>
+          </div>
+
+          {conditions.map((c) => {
+            const spec = SEGMENT_FIELD_SPECS[c.field];
+            const ops = spec.ops as readonly SegmentComparisonOp[];
+            const needsValue = c.op !== 'is_null' && c.op !== 'is_not_null';
+            const isList = c.op === 'in' || c.op === 'not_in';
+
+            return (
+              <div
+                key={c.key}
+                className="grid gap-2 rounded-lg border border-gray-700 bg-gray-900/50 p-3 sm:grid-cols-[1fr_1fr_1.4fr_auto]"
               >
-                + Add condition
-              </button>
-            </div>
+                <label className="block text-xs text-gray-400">
+                  Field
+                  <select
+                    value={c.field}
+                    onChange={(e) =>
+                      updateCondition(c.key, {
+                        field: e.target.value as SegmentField,
+                      })
+                    }
+                    className={fieldClass}
+                  >
+                    {SEGMENT_FIELDS.map((f) => (
+                      <option key={f} value={f}>
+                        {SEGMENT_FIELD_LABELS[f]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
 
-            {conditions.map((c) => {
-              const spec = SEGMENT_FIELD_SPECS[c.field];
-              const ops = spec.ops as readonly SegmentComparisonOp[];
-              const needsValue = c.op !== 'is_null' && c.op !== 'is_not_null';
-              const isList = c.op === 'in' || c.op === 'not_in';
+                <label className="block text-xs text-gray-400">
+                  Operator
+                  <select
+                    value={c.op}
+                    onChange={(e) =>
+                      updateCondition(c.key, {
+                        op: e.target.value as SegmentComparisonOp,
+                      })
+                    }
+                    className={fieldClass}
+                  >
+                    {ops.map((op) => (
+                      <option key={op} value={op}>
+                        {SEGMENT_OP_LABELS[op]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
 
-              return (
-                <div
-                  key={c.key}
-                  className="grid gap-2 rounded-lg border border-gray-700 bg-gray-900/50 p-3 sm:grid-cols-[1fr_1fr_1.4fr_auto]"
-                >
-                  <label className="block text-xs text-gray-400">
-                    Field
-                    <select
-                      value={c.field}
-                      onChange={(e) =>
-                        updateCondition(c.key, {
-                          field: e.target.value as SegmentField,
-                        })
-                      }
-                      className={fieldClass}
-                    >
-                      {SEGMENT_FIELDS.map((f) => (
-                        <option key={f} value={f}>
-                          {SEGMENT_FIELD_LABELS[f]}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-
-                  <label className="block text-xs text-gray-400">
-                    Operator
-                    <select
-                      value={c.op}
-                      onChange={(e) =>
-                        updateCondition(c.key, {
-                          op: e.target.value as SegmentComparisonOp,
-                        })
-                      }
-                      className={fieldClass}
-                    >
-                      {ops.map((op) => (
-                        <option key={op} value={op}>
-                          {SEGMENT_OP_LABELS[op]}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-
-                  <div>
-                    {needsValue ? (
-                      isList ? (
-                        <label className="block text-xs text-gray-400">
-                          Values (comma-separated)
-                          <input
-                            value={c.listValue}
-                            onChange={(e) =>
-                              updateCondition(c.key, {
-                                listValue: e.target.value,
-                              })
-                            }
-                            className={fieldClass}
-                            placeholder={
-                              c.field === 'status'
-                                ? 'CONFIRMED, CHECKED_IN'
-                                : 'value1, value2'
-                            }
-                          />
-                        </label>
-                      ) : c.field === 'status' ? (
-                        <label className="block text-xs text-gray-400">
-                          Value
-                          <select
-                            value={c.value}
-                            onChange={(e) =>
-                              updateCondition(c.key, { value: e.target.value })
-                            }
-                            className={fieldClass}
-                          >
-                            {REGISTRATION_STATUSES.map((s) => (
-                              <option key={s} value={s}>
-                                {s}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                      ) : c.field === 'ticketTypeId' ? (
-                        <label className="block text-xs text-gray-400">
-                          Ticket type
-                          <select
-                            value={c.value}
-                            onChange={(e) =>
-                              updateCondition(c.key, { value: e.target.value })
-                            }
-                            className={fieldClass}
-                          >
-                            <option value="">Select…</option>
-                            {ticketTypes.map((t) => (
-                              <option key={t.id} value={t.id}>
-                                {t.name}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                      ) : spec.type === 'boolean' ? (
-                        <label className="block text-xs text-gray-400">
-                          Value
-                          <select
-                            value={c.value}
-                            onChange={(e) =>
-                              updateCondition(c.key, { value: e.target.value })
-                            }
-                            className={fieldClass}
-                          >
-                            <option value="true">Yes</option>
-                            <option value="false">No</option>
-                          </select>
-                        </label>
-                      ) : spec.type === 'datetime' ? (
-                        <label className="block text-xs text-gray-400">
-                          Date (ISO)
-                          <input
-                            type="datetime-local"
-                            value={
-                              c.value
-                                ? (() => {
-                                    try {
-                                      const d = new Date(c.value);
-                                      if (Number.isNaN(d.getTime())) return '';
-                                      return d.toISOString().slice(0, 16);
-                                    } catch {
-                                      return '';
-                                    }
-                                  })()
-                                : ''
-                            }
-                            onChange={(e) => {
-                              const v = e.target.value;
-                              updateCondition(c.key, {
-                                value: v
-                                  ? new Date(v).toISOString()
-                                  : '',
-                              });
-                            }}
-                            className={fieldClass}
-                          />
-                        </label>
-                      ) : (
-                        <label className="block text-xs text-gray-400">
-                          Value
-                          <input
-                            value={c.value}
-                            onChange={(e) =>
-                              updateCondition(c.key, { value: e.target.value })
-                            }
-                            className={fieldClass}
-                          />
-                        </label>
-                      )
+                <div>
+                  {needsValue ? (
+                    isList ? (
+                      <label className="block text-xs text-gray-400">
+                        Values (comma-separated)
+                        <input
+                          value={c.listValue}
+                          onChange={(e) =>
+                            updateCondition(c.key, {
+                              listValue: e.target.value,
+                            })
+                          }
+                          className={fieldClass}
+                          placeholder={
+                            c.field === 'status'
+                              ? 'CONFIRMED, CHECKED_IN'
+                              : 'value1, value2'
+                          }
+                        />
+                      </label>
+                    ) : c.field === 'status' ? (
+                      <label className="block text-xs text-gray-400">
+                        Value
+                        <select
+                          value={c.value}
+                          onChange={(e) =>
+                            updateCondition(c.key, { value: e.target.value })
+                          }
+                          className={fieldClass}
+                        >
+                          {REGISTRATION_STATUSES.map((s) => (
+                            <option key={s} value={s}>
+                              {s}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    ) : c.field === 'ticketTypeId' ? (
+                      <label className="block text-xs text-gray-400">
+                        Ticket type
+                        <select
+                          value={c.value}
+                          onChange={(e) =>
+                            updateCondition(c.key, { value: e.target.value })
+                          }
+                          className={fieldClass}
+                        >
+                          <option value="">Select…</option>
+                          {ticketTypes.map((t) => (
+                            <option key={t.id} value={t.id}>
+                              {t.name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    ) : spec.type === 'boolean' ? (
+                      <label className="block text-xs text-gray-400">
+                        Value
+                        <select
+                          value={c.value}
+                          onChange={(e) =>
+                            updateCondition(c.key, { value: e.target.value })
+                          }
+                          className={fieldClass}
+                        >
+                          <option value="true">Yes</option>
+                          <option value="false">No</option>
+                        </select>
+                      </label>
+                    ) : spec.type === 'datetime' ? (
+                      <label className="block text-xs text-gray-400">
+                        Date (ISO)
+                        <input
+                          type="datetime-local"
+                          value={
+                            c.value
+                              ? (() => {
+                                  try {
+                                    const d = new Date(c.value);
+                                    if (Number.isNaN(d.getTime())) return '';
+                                    return d.toISOString().slice(0, 16);
+                                  } catch {
+                                    return '';
+                                  }
+                                })()
+                              : ''
+                          }
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            updateCondition(c.key, {
+                              value: v ? new Date(v).toISOString() : '',
+                            });
+                          }}
+                          className={fieldClass}
+                        />
+                      </label>
                     ) : (
-                      <p className="mt-6 text-xs text-gray-500">No value needed</p>
-                    )}
-                  </div>
-
-                  <div className="flex items-end justify-end">
-                    <button
-                      type="button"
-                      onClick={() => removeCondition(c.key)}
-                      disabled={conditions.length <= 1}
-                      className="rounded px-2 py-2 text-xs text-red-300 hover:bg-red-500/10 disabled:opacity-40"
-                      aria-label="Remove condition"
-                    >
-                      <Trash2 className="h-4 w-4" aria-hidden={true} />
-                    </button>
-                  </div>
+                      <label className="block text-xs text-gray-400">
+                        Value
+                        <input
+                          value={c.value}
+                          onChange={(e) =>
+                            updateCondition(c.key, { value: e.target.value })
+                          }
+                          className={fieldClass}
+                        />
+                      </label>
+                    )
+                  ) : (
+                    <p className="mt-6 text-xs text-gray-500">No value needed</p>
+                  )}
                 </div>
-              );
-            })}
-          </div>
 
-          <div className="flex flex-wrap items-center gap-3">
-            <button
-              type="button"
-              onClick={preview}
-              disabled={isPending}
-              className="inline-flex items-center gap-2 rounded-lg bg-gray-700 px-4 py-2 text-sm font-medium text-gray-100 hover:bg-gray-600 disabled:opacity-50"
+                <div className="flex items-end justify-end">
+                  <button
+                    type="button"
+                    onClick={() => removeCondition(c.key)}
+                    disabled={conditions.length <= 1}
+                    className="rounded px-2 py-2 text-xs text-red-300 hover:bg-red-500/10 disabled:opacity-40"
+                    aria-label="Remove condition"
+                  >
+                    <Trash2 className="h-4 w-4" aria-hidden={true} />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Matching attendees */}
+      <section
+        className="rounded-xl border border-gray-700 bg-gray-900/40 overflow-hidden"
+        aria-label="Matching attendees"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-800 px-4 py-3">
+          <div className="flex items-center gap-2 text-sm text-gray-200">
+            <Users className="h-4 w-4 text-blue-400" aria-hidden={true} />
+            <span className="font-medium">Matching attendees</span>
+            <span
+              className="tabular-nums text-blue-300"
+              aria-live="polite"
+              aria-atomic="true"
             >
-              <Users className="h-4 w-4" aria-hidden={true} />
-              Preview count
-            </button>
-            {previewNote && (
-              <span
-                className="text-sm text-blue-300 tabular-nums"
-                aria-live="polite"
-              >
-                {previewNote}
-                {previewCount != null && ticketTypeMap.size === 0
-                  ? ''
-                  : ''}
-              </span>
+              {matchLoading && !matchQueried
+                ? 'Loading…'
+                : matchCount == null
+                  ? '—'
+                  : `${matchCount} match${matchCount === 1 ? '' : 'es'}`}
+            </span>
+            {matchLoading && matchQueried && (
+              <span className="text-xs text-gray-500">Updating…</span>
             )}
-            <div className="flex-1" />
-            <button
-              type="button"
-              onClick={closeEditor}
-              className="rounded-lg bg-gray-700 px-4 py-2 text-sm font-medium text-gray-200 hover:bg-gray-600"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={isPending || !name.trim()}
-              className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-500 disabled:opacity-50"
-            >
-              {editingId ? 'Save changes' : 'Create segment'}
-            </button>
           </div>
-        </form>
-      )}
-
-      {segments.length === 0 && !editorOpen ? (
-        <div className="rounded-xl border border-dashed border-gray-700 bg-gray-900/40 px-6 py-12 text-center">
-          <p className="text-gray-300 font-medium">No saved segments yet</p>
-          <p className="text-sm text-gray-500 mt-1">
-            Build a filter from allowlisted registration fields, preview the
-            match count, and save it for messaging or reports.
+          <p className="text-xs text-gray-500">
+            Page size {SEGMENT_MATCH_PAGE_SIZE} · server-side only
           </p>
         </div>
-      ) : segments.length > 0 ? (
-        <div className="overflow-x-auto rounded-xl border border-gray-700">
-          <table className="min-w-full text-sm text-left">
-            <thead className="bg-gray-800/80 text-gray-400 text-xs uppercase tracking-wide">
-              <tr>
-                <th className="px-4 py-3 font-medium">Name</th>
-                <th className="px-4 py-3 font-medium">Filter</th>
-                <th className="px-4 py-3 font-medium">Updated</th>
-                <th className="px-4 py-3 font-medium sr-only">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-800">
-              {segments.map((segment) => (
-                <tr
-                  key={segment.id}
-                  className="bg-gray-900/40 hover:bg-gray-800/40"
-                >
-                  <td className="px-4 py-3 font-medium text-gray-100">
-                    {segment.name}
-                  </td>
-                  <td className="px-4 py-3 text-gray-400 max-w-md truncate">
-                    {formatDefinitionSummary(segment.definition)}
-                  </td>
-                  <td className="px-4 py-3 text-gray-400 tabular-nums whitespace-nowrap">
-                    {new Date(segment.updatedAt).toLocaleString()}
-                  </td>
-                  <td className="px-4 py-3 text-right whitespace-nowrap">
-                    <button
-                      type="button"
-                      onClick={() => pushToCrm(segment)}
-                      disabled={isPending || pushingId === segment.id}
-                      className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-emerald-300 hover:bg-emerald-500/10 disabled:opacity-50"
-                      aria-label={`Push ${segment.name} to CRM`}
+
+        {matchQueried && matchCount === 0 && !matchLoading ? (
+          <div className="px-6 py-12 text-center">
+            <p className="text-gray-300 font-medium">No matching attendees</p>
+            <p className="text-sm text-gray-500 mt-1">
+              Try loosening a condition or switching from AND to OR. The filter
+              is correct — zero registrations match it for this event.
+            </p>
+          </div>
+        ) : matchRows.length === 0 && !matchQueried ? (
+          <div className="px-6 py-12 text-center text-sm text-gray-500">
+            Building filter…
+          </div>
+        ) : matchRows.length === 0 && matchLoading ? (
+          <div className="px-6 py-12 text-center text-sm text-gray-500">
+            Loading matches…
+          </div>
+        ) : (
+          <>
+            <div className="overflow-x-auto">
+              <table className="min-w-full text-sm text-left">
+                <thead className="bg-gray-800/80 text-gray-400 text-xs uppercase tracking-wide">
+                  <tr>
+                    <th className="px-4 py-3 font-medium">Name</th>
+                    <th className="px-4 py-3 font-medium">Email</th>
+                    <th className="px-4 py-3 font-medium">Organization</th>
+                    <th className="px-4 py-3 font-medium">Ticket</th>
+                    <th className="px-4 py-3 font-medium">Status</th>
+                    <th className="px-4 py-3 font-medium">Registered</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-800">
+                  {matchRows.map((row) => (
+                    <tr
+                      key={row.id}
+                      className="bg-gray-900/40 hover:bg-gray-800/40"
                     >
-                      <Share2 className="h-3.5 w-3.5" aria-hidden={true} />
-                      {pushingId === segment.id ? 'Pushing…' : 'Push to CRM'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => openEdit(segment)}
-                      disabled={isPending}
-                      className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-blue-300 hover:bg-blue-500/10 disabled:opacity-50"
-                      aria-label={`Edit ${segment.name}`}
-                    >
-                      <Pencil className="h-3.5 w-3.5" aria-hidden={true} />
-                      Edit
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => remove(segment)}
-                      disabled={isPending}
-                      className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-red-300 hover:bg-red-500/10 disabled:opacity-50"
-                      aria-label={`Delete ${segment.name}`}
-                    >
-                      <Trash2 className="h-3.5 w-3.5" aria-hidden={true} />
-                      Delete
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+                      <td className="px-4 py-3 font-medium text-gray-100">
+                        {formatPersonName(row)}
+                        {row.jobTitle ? (
+                          <div className="text-xs text-gray-500 font-normal">
+                            {row.jobTitle}
+                          </div>
+                        ) : null}
+                      </td>
+                      <td className="px-4 py-3 text-gray-300">{row.email}</td>
+                      <td className="px-4 py-3 text-gray-400">
+                        {row.organization || '—'}
+                      </td>
+                      <td className="px-4 py-3 text-gray-400">
+                        {row.ticketTypeName || '—'}
+                      </td>
+                      <td className="px-4 py-3">
+                        <span
+                          className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset ${statusBadgeClass(row.status)}`}
+                        >
+                          {row.status}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-gray-400 tabular-nums whitespace-nowrap">
+                        {new Date(row.createdAt).toLocaleDateString()}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {matchTotalPages > 1 && (
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-gray-800 px-4 py-3 text-sm text-gray-300">
+                <span className="tabular-nums text-gray-400">
+                  Page {matchPage} of {matchTotalPages}
+                </span>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    disabled={matchPage <= 1 || matchLoading || isPending}
+                    onClick={() => runQuery(matchPage - 1)}
+                    className="inline-flex items-center gap-1 rounded-lg bg-gray-800 px-3 py-1.5 text-xs font-medium hover:bg-gray-700 disabled:opacity-40"
+                  >
+                    <ChevronLeft className="h-3.5 w-3.5" aria-hidden={true} />
+                    Previous
+                  </button>
+                  <button
+                    type="button"
+                    disabled={
+                      matchPage >= matchTotalPages || matchLoading || isPending
+                    }
+                    onClick={() => runQuery(matchPage + 1)}
+                    className="inline-flex items-center gap-1 rounded-lg bg-gray-800 px-3 py-1.5 text-xs font-medium hover:bg-gray-700 disabled:opacity-40"
+                  >
+                    Next
+                    <ChevronRight className="h-3.5 w-3.5" aria-hidden={true} />
+                  </button>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+      </section>
+
+      {/* Save dialog */}
+      {saveOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="save-segment-title"
+        >
+          <form
+            onSubmit={saveSegment}
+            className="w-full max-w-md space-y-4 rounded-xl border border-gray-700 bg-gray-900 p-5 shadow-xl"
+          >
+            <div className="flex items-center justify-between">
+              <h2
+                id="save-segment-title"
+                className="text-lg font-semibold text-white"
+              >
+                {saveAsUpdate ? 'Update segment' : 'Save as segment'}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setSaveOpen(false)}
+                className="rounded p-1 text-gray-400 hover:bg-gray-800"
+                aria-label="Close"
+              >
+                <X className="h-4 w-4" aria-hidden={true} />
+              </button>
+            </div>
+            <label className="block text-xs text-gray-400">
+              Name *
+              <input
+                required
+                maxLength={MAX_SEGMENT_NAME_LENGTH}
+                value={saveName}
+                onChange={(e) => setSaveName(e.target.value)}
+                className={fieldClass}
+                placeholder="e.g. Checked-in VIP scholarship recipients"
+                autoFocus
+              />
+            </label>
+            <p className="text-xs text-gray-500">
+              Current filter: {formatDefinitionSummary(definition)}
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setSaveOpen(false)}
+                className="rounded-lg bg-gray-700 px-4 py-2 text-sm text-gray-200 hover:bg-gray-600"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={isPending || !saveName.trim()}
+                className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-500 disabled:opacity-50"
+              >
+                {saveAsUpdate ? 'Save changes' : 'Create segment'}
+              </button>
+            </div>
+          </form>
         </div>
-      ) : null}
+      )}
+
+      {/* Saved segments library */}
+      <section className="space-y-3" aria-label="Saved segments">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-lg font-semibold text-white">Saved segments</h2>
+          <button
+            type="button"
+            onClick={() => {
+              resetFilters();
+              openSave(false);
+            }}
+            className="inline-flex items-center gap-1 text-xs text-blue-400 hover:text-blue-300"
+          >
+            <Plus className="h-3.5 w-3.5" aria-hidden={true} />
+            New from current filter
+          </button>
+        </div>
+
+        {segments.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-gray-700 bg-gray-900/40 px-6 py-10 text-center">
+            <p className="text-gray-300 font-medium">No saved segments yet</p>
+            <p className="text-sm text-gray-500 mt-1">
+              Build a filter above, then use &ldquo;Save as segment&rdquo; to
+              reuse it later.
+            </p>
+          </div>
+        ) : (
+          <div className="overflow-x-auto rounded-xl border border-gray-700">
+            <table className="min-w-full text-sm text-left">
+              <thead className="bg-gray-800/80 text-gray-400 text-xs uppercase tracking-wide">
+                <tr>
+                  <th className="px-4 py-3 font-medium">Name</th>
+                  <th className="px-4 py-3 font-medium">Filter</th>
+                  <th className="px-4 py-3 font-medium">Updated</th>
+                  <th className="px-4 py-3 font-medium sr-only">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-800">
+                {segments.map((segment) => (
+                  <tr
+                    key={segment.id}
+                    className="bg-gray-900/40 hover:bg-gray-800/40"
+                  >
+                    <td className="px-4 py-3 font-medium text-gray-100">
+                      {editingId === segment.id ? (
+                        <input
+                          value={editName}
+                          onChange={(e) => setEditName(e.target.value)}
+                          className={fieldClass}
+                          maxLength={MAX_SEGMENT_NAME_LENGTH}
+                          aria-label="Segment name"
+                        />
+                      ) : (
+                        segment.name
+                      )}
+                    </td>
+                    <td className="px-4 py-3 text-gray-400 max-w-md truncate">
+                      {formatDefinitionSummary(segment.definition)}
+                    </td>
+                    <td className="px-4 py-3 text-gray-400 tabular-nums whitespace-nowrap">
+                      {new Date(segment.updatedAt).toLocaleString()}
+                    </td>
+                    <td className="px-4 py-3 text-right whitespace-nowrap">
+                      {editingId === segment.id ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => renameSegment(segment)}
+                            disabled={isPending || !editName.trim()}
+                            className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-blue-300 hover:bg-blue-500/10 disabled:opacity-50"
+                          >
+                            Save
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingId(null)}
+                            className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-gray-400 hover:bg-gray-700"
+                          >
+                            Cancel
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => loadSegment(segment.id)}
+                            disabled={isPending}
+                            className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-blue-300 hover:bg-blue-500/10 disabled:opacity-50"
+                            aria-label={`Load ${segment.name} into filter bar`}
+                          >
+                            Load
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => pushToCrm(segment)}
+                            disabled={isPending || pushingId === segment.id}
+                            className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-emerald-300 hover:bg-emerald-500/10 disabled:opacity-50"
+                            aria-label={`Push ${segment.name} to CRM`}
+                          >
+                            <Share2 className="h-3.5 w-3.5" aria-hidden={true} />
+                            {pushingId === segment.id ? 'Pushing…' : 'Push to CRM'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingId(segment.id);
+                              setEditName(segment.name);
+                            }}
+                            disabled={isPending}
+                            className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-gray-300 hover:bg-gray-700 disabled:opacity-50"
+                            aria-label={`Rename ${segment.name}`}
+                          >
+                            <Pencil className="h-3.5 w-3.5" aria-hidden={true} />
+                            Rename
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => remove(segment)}
+                            disabled={isPending}
+                            className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-red-300 hover:bg-red-500/10 disabled:opacity-50"
+                            aria-label={`Delete ${segment.name}`}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" aria-hidden={true} />
+                            Delete
+                          </button>
+                        </>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
     </div>
   );
 }

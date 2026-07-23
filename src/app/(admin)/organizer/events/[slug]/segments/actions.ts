@@ -5,7 +5,7 @@
  */
 'use server';
 
-import type { Prisma } from '@prisma/client';
+import type { Prisma, RegistrationStatus } from '@prisma/client';
 import { revalidatePath } from 'next/cache';
 import { requireAdmin } from '@/lib/auth';
 import {
@@ -17,8 +17,12 @@ import { prisma } from '@/lib/db';
 import { assertNotDemoEvent } from '@/lib/demo-mode-guard';
 import {
   buildSegmentRegistrationWhere,
+  clampSegmentMatchPage,
   normalizeSegmentName,
   parseSegmentDefinition,
+  SEGMENT_MATCH_PAGE_SIZE,
+  segmentMatchPageCount,
+  segmentMatchSkip,
 } from '@/lib/segments';
 
 interface ActionResult {
@@ -36,6 +40,31 @@ export interface PushSegmentToCrmActionResult {
   membershipCount?: number;
   result?: CrmBulkSyncResult;
 }
+
+/** One row in the people-query match list (#471). */
+export type SegmentMatchRow = {
+  id: string;
+  email: string;
+  firstName: string;
+  lastName: string;
+  organization: string | null;
+  jobTitle: string | null;
+  status: RegistrationStatus;
+  ticketTypeId: string | null;
+  ticketTypeName: string | null;
+  checkInAt: string | null;
+  createdAt: string;
+};
+
+export type SegmentMatchesResult = {
+  success: boolean;
+  error?: string;
+  count?: number;
+  page?: number;
+  pageSize?: number;
+  totalPages?: number;
+  rows?: SegmentMatchRow[];
+};
 
 async function resolveEventBySlug(slug: string) {
   return prisma.event.findUnique({
@@ -255,6 +284,92 @@ export async function pushSegmentToCrmAction(
         error instanceof Error
           ? error.message
           : 'Failed to push segment to CRM',
+    };
+  }
+}
+
+/**
+ * #471 people-query: server-side paginated list of registrations matching a
+ * (saved or unsaved) filter definition. Uses compileSegmentFilter via
+ * buildSegmentRegistrationWhere — never loads the full table client-side.
+ * Always event-scoped; requires organizer/admin.
+ */
+export async function querySegmentMatchesAction(
+  slug: string,
+  eventId: string,
+  definition: unknown,
+  page: number = 1
+): Promise<SegmentMatchesResult> {
+  try {
+    await requireAdmin();
+    const event = await resolveEventBySlug(slug);
+    if (!event || event.id !== eventId) {
+      return { success: false, error: 'Event not found' };
+    }
+
+    const parsed = parseSegmentDefinition(definition);
+    if (!parsed.ok) {
+      return { success: false, error: parsed.error };
+    }
+
+    const where = buildSegmentRegistrationWhere(event.id, parsed.value);
+    const pageSize = SEGMENT_MATCH_PAGE_SIZE;
+    const total = await prisma.registration.count({ where });
+    const safePage = clampSegmentMatchPage(page, total, pageSize);
+    const totalPages = segmentMatchPageCount(total, pageSize);
+    const skip = segmentMatchSkip(safePage, pageSize);
+
+    const rows =
+      total === 0
+        ? []
+        : await prisma.registration.findMany({
+            where,
+            orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+            skip,
+            take: pageSize,
+            select: {
+              id: true,
+              email: true,
+              firstName: true,
+              lastName: true,
+              organization: true,
+              jobTitle: true,
+              status: true,
+              ticketTypeId: true,
+              checkInAt: true,
+              createdAt: true,
+              ticketType: { select: { name: true } },
+            },
+          });
+
+    return {
+      success: true,
+      count: total,
+      page: safePage,
+      pageSize,
+      totalPages,
+      rows: rows.map((r) => ({
+        id: r.id,
+        email: r.email,
+        firstName: r.firstName,
+        lastName: r.lastName,
+        organization: r.organization,
+        jobTitle: r.jobTitle,
+        status: r.status,
+        ticketTypeId: r.ticketTypeId,
+        ticketTypeName: r.ticketType?.name ?? null,
+        checkInAt: r.checkInAt ? r.checkInAt.toISOString() : null,
+        createdAt: r.createdAt.toISOString(),
+      })),
+    };
+  } catch (error) {
+    console.error('querySegmentMatchesAction failed:', error);
+    return {
+      success: false,
+      error:
+        error instanceof Error
+          ? error.message
+          : 'Failed to load matching registrations',
     };
   }
 }

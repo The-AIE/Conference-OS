@@ -567,3 +567,66 @@ export function normalizeSegmentName(name: unknown): string | null {
   if (!trimmed || trimmed.length > MAX_SEGMENT_NAME_LENGTH) return null;
   return trimmed;
 }
+
+// ---------------------------------------------------------------------------
+// People-query list pagination (#471)
+// ---------------------------------------------------------------------------
+
+/**
+ * Server-side page size for the organizer people-query match list.
+ * Never return the full registration table client-side (B29 scale bar).
+ */
+export const SEGMENT_MATCH_PAGE_SIZE = 25;
+
+/** Hard ceiling so a bad client cannot request huge windows. */
+export const SEGMENT_MATCH_MAX_PAGE = 10_000;
+
+/**
+ * Normalize a 1-based page number for segment match queries.
+ * Invalid / non-positive values become 1; fractional values floor.
+ */
+export function normalizeSegmentMatchPage(page: unknown): number {
+  const n =
+    typeof page === 'number'
+      ? page
+      : typeof page === 'string' && page.trim()
+        ? Number(page)
+        : NaN;
+  if (!Number.isFinite(n) || n < 1) return 1;
+  return Math.min(SEGMENT_MATCH_MAX_PAGE, Math.floor(n));
+}
+
+export function segmentMatchPageCount(
+  total: number,
+  pageSize: number = SEGMENT_MATCH_PAGE_SIZE
+): number {
+  if (!Number.isFinite(total) || total <= 0) return 0;
+  if (!Number.isFinite(pageSize) || pageSize <= 0) return 0;
+  return Math.ceil(total / pageSize);
+}
+
+/**
+ * Clamp page so it never exceeds the last page for a given total.
+ * Empty result sets always resolve to page 1.
+ */
+export function clampSegmentMatchPage(
+  page: unknown,
+  total: number,
+  pageSize: number = SEGMENT_MATCH_PAGE_SIZE
+): number {
+  const requested = normalizeSegmentMatchPage(page);
+  const pages = segmentMatchPageCount(total, pageSize);
+  if (pages <= 0) return 1;
+  return Math.min(requested, pages);
+}
+
+/**
+ * Offset for Prisma `skip` given a clamped 1-based page.
+ */
+export function segmentMatchSkip(
+  page: number,
+  pageSize: number = SEGMENT_MATCH_PAGE_SIZE
+): number {
+  const p = normalizeSegmentMatchPage(page);
+  return (p - 1) * pageSize;
+}

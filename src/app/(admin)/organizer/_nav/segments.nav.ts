@@ -9,7 +9,7 @@ import type { OrganizerNavRegistration } from './types';
 
 const registration: OrganizerNavRegistration = {
   segment: 'segments',
-  name: 'Segments',
+  name: 'People',
   icon: Filter,
   order: 105,
 };
