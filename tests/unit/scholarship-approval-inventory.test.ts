@@ -1,0 +1,207 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => ({
+  requireAdmin: vi.fn(),
+  applicationFindUnique: vi.fn(),
+  applicationUpdate: vi.fn(),
+  ticketTypeFindUnique: vi.fn(),
+  sendEmail: vi.fn(),
+  notifySlackRegistrationConfirmed: vi.fn(),
+  runInventoryTransaction: vi.fn(),
+  createRegistrationInInventoryTransaction: vi.fn(),
+}));
+
+vi.mock('@/lib/auth', () => ({ requireAdmin: mocks.requireAdmin }));
+vi.mock('@/lib/resend', () => ({ sendEmail: mocks.sendEmail }));
+vi.mock('@/lib/demo-mode-guard', () => ({
+  assertNotDemoEventBySlug: vi.fn(),
+}));
+vi.mock('@/lib/integrations/slack-notifications', () => ({
+  notifySlackRegistrationConfirmed: mocks.notifySlackRegistrationConfirmed,
+}));
+
+vi.mock('@/lib/db', () => ({
+  prisma: {
+    scholarshipApplication: {
+      findUnique: mocks.applicationFindUnique,
+      update: mocks.applicationUpdate,
+    },
+    ticketType: { findUnique: mocks.ticketTypeFindUnique },
+  },
+}));
+
+vi.mock(
+  '@/app/(public)/events/[eventSlug]/register/inventory',
+  async (importOriginal) => {
+    const original = await importOriginal<
+      typeof import('@/app/(public)/events/[eventSlug]/register/inventory')
+    >();
+    return {
+      ...original,
+      runInventoryTransaction: mocks.runInventoryTransaction,
+      createRegistrationInInventoryTransaction:
+        mocks.createRegistrationInInventoryTransaction,
+    };
+  }
+);
+
+import { updateScholarshipStatus } from '@/app/(public)/events/[eventSlug]/scholarships/actions';
+import { TicketInventoryError } from '@/app/(public)/events/[eventSlug]/register/inventory';
+
+const application = {
+  id: 'app-1',
+  firstName: 'Ada',
+  lastName: 'Lovelace',
+  email: 'ada@example.com',
+  organization: 'Analytical Engines Inc',
+  eventId: 'event-1',
+  status: 'PENDING',
+  affiliateOrganizationId: null,
+  affiliateOrganization: null,
+  event: { id: 'event-1', name: 'Test Conf' },
+};
+
+const fakeTx = {
+  scholarshipApplication: {
+    findUnique: vi.fn(),
+    count: vi.fn(),
+    update: vi.fn(),
+  },
+};
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.requireAdmin.mockResolvedValue(undefined);
+  mocks.applicationFindUnique.mockResolvedValue(application);
+  mocks.ticketTypeFindUnique.mockResolvedValue({
+    id: 'ticket-1',
+    eventId: 'event-1',
+    name: 'General admission',
+  });
+  mocks.applicationUpdate.mockResolvedValue({});
+  mocks.sendEmail.mockResolvedValue(undefined);
+  fakeTx.scholarshipApplication.findUnique.mockResolvedValue({
+    status: 'PENDING',
+  });
+  fakeTx.scholarshipApplication.count.mockResolvedValue(0);
+  fakeTx.scholarshipApplication.update.mockResolvedValue({});
+  mocks.runInventoryTransaction.mockImplementation((operation) =>
+    operation(fakeTx)
+  );
+});
+
+describe('scholarship approval — atomic inventory enforcement (#495)', () => {
+  it('creates the registration inside the same serializable transaction the check runs in', async () => {
+    mocks.createRegistrationInInventoryTransaction.mockResolvedValue({
+      id: 'reg-1',
+    });
+
+    const result = await updateScholarshipStatus(
+      'app-1',
+      'APPROVED',
+      undefined,
+      'ticket-1'
+    );
+
+    expect(result.success).toBe(true);
+    expect(mocks.runInventoryTransaction).toHaveBeenCalledTimes(1);
+    expect(
+      mocks.createRegistrationInInventoryTransaction
+    ).toHaveBeenCalledWith(
+      fakeTx,
+      expect.objectContaining({
+        data: expect.objectContaining({
+          eventId: 'event-1',
+          ticketTypeId: 'ticket-1',
+          isScholarship: true,
+          status: 'CONFIRMED',
+        }),
+      })
+    );
+    expect(fakeTx.scholarshipApplication.update).toHaveBeenCalledWith({
+      where: { id: 'app-1' },
+      data: {
+        status: 'APPROVED',
+        approvedTicketTypeId: 'ticket-1',
+        registrationId: 'reg-1',
+      },
+    });
+    // The status write must happen via the transaction client, never the
+    // top-level prisma client — a write outside the transaction would
+    // reopen the same race the transaction exists to close.
+    expect(mocks.applicationUpdate).not.toHaveBeenCalled();
+  });
+
+  it('rejects approval when the transaction reports the ticket is sold out, without approving the application', async () => {
+    mocks.createRegistrationInInventoryTransaction.mockRejectedValue(
+      new TicketInventoryError('TICKET_SOLD_OUT', '"General admission" is sold out')
+    );
+
+    const result = await updateScholarshipStatus(
+      'app-1',
+      'APPROVED',
+      undefined,
+      'ticket-1'
+    );
+
+    expect(result.success).toBe(false);
+    expect(result.error).toContain('no availability left');
+    expect(fakeTx.scholarshipApplication.update).not.toHaveBeenCalled();
+    expect(mocks.applicationUpdate).not.toHaveBeenCalled();
+    expect(mocks.sendEmail).not.toHaveBeenCalled();
+  });
+
+  it('rejects a concurrent double-approve of the same application (re-checked inside the transaction)', async () => {
+    // Simulates two concurrent approval calls for the same application: the
+    // outer findUnique (before the transaction) still sees PENDING, but by
+    // the time this transaction runs, another transaction already flipped
+    // it to APPROVED.
+    fakeTx.scholarshipApplication.findUnique.mockResolvedValue({
+      status: 'APPROVED',
+    });
+
+    const result = await updateScholarshipStatus(
+      'app-1',
+      'APPROVED',
+      undefined,
+      'ticket-1'
+    );
+
+    expect(result.success).toBe(false);
+    expect(result.error).toContain('already approved');
+    expect(
+      mocks.createRegistrationInInventoryTransaction
+    ).not.toHaveBeenCalled();
+    expect(fakeTx.scholarshipApplication.update).not.toHaveBeenCalled();
+  });
+
+  it('rejects approval when the affiliate org quota is exhausted, checked inside the same transaction', async () => {
+    mocks.applicationFindUnique.mockResolvedValue({
+      ...application,
+      affiliateOrganizationId: 'org-1',
+      affiliateOrganization: { id: 'org-1', name: 'Acme Partners', quota: 2 },
+    });
+    fakeTx.scholarshipApplication.count.mockResolvedValue(2);
+
+    const result = await updateScholarshipStatus(
+      'app-1',
+      'APPROVED',
+      undefined,
+      'ticket-1'
+    );
+
+    expect(result.success).toBe(false);
+    expect(result.error).toContain('Acme Partners has used its full quota');
+    expect(
+      mocks.createRegistrationInInventoryTransaction
+    ).not.toHaveBeenCalled();
+    expect(fakeTx.scholarshipApplication.update).not.toHaveBeenCalled();
+    expect(mocks.applicationUpdate).not.toHaveBeenCalled();
+  });
+});

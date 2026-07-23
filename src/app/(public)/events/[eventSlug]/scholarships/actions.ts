@@ -5,6 +5,7 @@
  * via any medium, is strictly prohibited.
  */
 
+import { randomBytes } from 'node:crypto';
 import { prisma } from '@/lib/db';
 import { requireAdmin } from '@/lib/auth';
 import { assertNotDemoEventBySlug } from '@/lib/demo-mode-guard';
@@ -14,6 +15,11 @@ import { z } from 'zod';
 import { notifySlackRegistrationConfirmed } from '@/lib/integrations/slack-notifications';
 import { httpUrlOrEmptySchema } from '@/lib/url-validation';
 import { normalizeOptionalSelfIdValue } from '@/lib/scholarship-self-id';
+import {
+  runInventoryTransaction,
+  createRegistrationInInventoryTransaction,
+  TicketInventoryError,
+} from '@/app/(public)/events/[eventSlug]/register/inventory';
 
 /** Optional string fields — empty string accepted and stored as null. */
 const optionalSelfIdSchema = z.string().optional();
@@ -149,6 +155,9 @@ export async function submitScholarshipApplication(
  * If the application has an affiliateOrganizationId, this also enforces
  * that org's quota (count of its already-APPROVED applications).
  */
+class AffiliateQuotaExceededError extends Error {}
+class AlreadyApprovedError extends Error {}
+
 async function approveApplication(
   applicationId: string,
   approvedTicketTypeId: string,
@@ -172,51 +181,89 @@ async function approveApplication(
 
   const ticketType = await prisma.ticketType.findUnique({
     where: { id: approvedTicketTypeId },
-    include: { _count: { select: { registrations: true } } },
+    select: { id: true, eventId: true, name: true },
   });
 
   if (!ticketType || ticketType.eventId !== application.eventId) {
     return { success: false, error: 'Selected ticket type is invalid for this event' };
   }
 
-  if (ticketType._count.registrations >= ticketType.quantity) {
-    return { success: false, error: `"${ticketType.name}" has no availability left` };
-  }
+  // The already-approved guard, the affiliate-org quota check, the ticket
+  // inventory check, the registration create, AND the application's
+  // status="APPROVED" write all run inside one Serializable transaction —
+  // every read this function's decisions depend on is re-taken and every
+  // write that "consumes" a resource (a ticket slot, an org's quota, this
+  // application itself) happens together, so two concurrent approvals can't
+  // both pass their checks before either commits. Writing the status update
+  // outside this transaction would reopen the same class of race for the
+  // affiliate quota (whose "consumed" signal *is* that status write) even
+  // though the ticket inventory itself is protected by
+  // createRegistrationInInventoryTransaction.
+  let registration;
+  try {
+    registration = await runInventoryTransaction(async (tx) => {
+      const current = await tx.scholarshipApplication.findUnique({
+        where: { id: applicationId },
+        select: { status: true },
+      });
+      if (!current || current.status === 'APPROVED') {
+        throw new AlreadyApprovedError('Application is already approved');
+      }
 
-  if (application.affiliateOrganizationId && application.affiliateOrganization) {
-    const approvedForOrg = await prisma.scholarshipApplication.count({
-      where: { affiliateOrganizationId: application.affiliateOrganizationId, status: 'APPROVED' },
+      if (application.affiliateOrganizationId && application.affiliateOrganization) {
+        const approvedForOrg = await tx.scholarshipApplication.count({
+          where: {
+            affiliateOrganizationId: application.affiliateOrganizationId,
+            status: 'APPROVED',
+          },
+        });
+        if (approvedForOrg >= application.affiliateOrganization.quota) {
+          throw new AffiliateQuotaExceededError(
+            `${application.affiliateOrganization.name} has used its full quota (${application.affiliateOrganization.quota})`
+          );
+        }
+      }
+
+      const reg = await createRegistrationInInventoryTransaction(tx, {
+        data: {
+          eventId: application.eventId,
+          ticketTypeId: approvedTicketTypeId,
+          clerkUserId: `scholarship_${nanoid()}`,
+          firstName: application.firstName,
+          lastName: application.lastName,
+          email: application.email,
+          organization: application.organization,
+          isScholarship: true,
+          status: 'CONFIRMED',
+        },
+      });
+
+      await tx.scholarshipApplication.update({
+        where: { id: applicationId },
+        data: {
+          status: 'APPROVED',
+          approvedTicketTypeId,
+          registrationId: reg.id,
+        },
+      });
+
+      return reg;
     });
-    if (approvedForOrg >= application.affiliateOrganization.quota) {
+  } catch (error) {
+    if (error instanceof TicketInventoryError) {
       return {
         success: false,
-        error: `${application.affiliateOrganization.name} has used its full quota (${application.affiliateOrganization.quota})`,
+        error:
+          error.code === 'TICKET_SOLD_OUT'
+            ? `"${ticketType.name}" has no availability left`
+            : error.message,
       };
     }
+    if (error instanceof AffiliateQuotaExceededError || error instanceof AlreadyApprovedError) {
+      return { success: false, error: error.message };
+    }
+    throw error;
   }
-
-  const registration = await prisma.registration.create({
-    data: {
-      eventId: application.eventId,
-      ticketTypeId: approvedTicketTypeId,
-      clerkUserId: `scholarship_${nanoid()}`,
-      firstName: application.firstName,
-      lastName: application.lastName,
-      email: application.email,
-      organization: application.organization,
-      isScholarship: true,
-      status: 'CONFIRMED',
-    },
-  });
-
-  await prisma.scholarshipApplication.update({
-    where: { id: applicationId },
-    data: {
-      status: 'APPROVED',
-      approvedTicketTypeId,
-      registrationId: registration.id,
-    },
-  });
 
   const approvalHtml = `
     <h2>Congratulations!</h2>
@@ -264,7 +311,7 @@ async function denyApplication(
   let discountCodeId: string | null = null;
 
   if (application.event.scholarshipDenialDiscountPercent) {
-    code = `SORRY-${Date.now()}-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
+    code = `SORRY-${randomBytes(6).toString('hex').toUpperCase()}`;
     const discountCode = await prisma.discountCode.create({
       data: {
         code,
