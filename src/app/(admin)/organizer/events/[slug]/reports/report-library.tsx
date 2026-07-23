@@ -14,8 +14,15 @@ import { Download, FileText, Loader2, Printer, ShieldAlert } from "lucide-react"
 import { useEffect, useState } from "react";
 import { previewReportAction, type ReportPreview } from "./report-actions";
 
+export interface ReportLibrarySegmentOption {
+  id: string;
+  name: string;
+}
+
 interface ReportLibraryProps {
   slug: string;
+  /** Event-scoped SavedSegments for attendee report filters (#474). */
+  savedSegments?: ReportLibrarySegmentOption[];
 }
 
 const CATEGORY_ORDER: ReportCategory[] = [
@@ -42,7 +49,10 @@ const REPORT_GROUPS = (() => {
   );
 })();
 
-export default function ReportLibrary({ slug }: ReportLibraryProps) {
+export default function ReportLibrary({
+  slug,
+  savedSegments = [],
+}: ReportLibraryProps) {
   const [reportKey, setReportKey] = useState(REPORT_CATALOG[0]?.key ?? "");
   const [filters, setFilters] = useState<Record<string, string>>({});
   const [preview, setPreview] = useState<ReportPreview | null>(null);
@@ -50,6 +60,10 @@ export default function ReportLibrary({ slug }: ReportLibraryProps) {
   const [error, setError] = useState<string | null>(null);
 
   const meta = REPORT_CATALOG.find((report) => report.key === reportKey);
+  const segmentOptions = savedSegments.map((segment) => ({
+    value: segment.id,
+    label: segment.name,
+  }));
 
   useEffect(() => {
     let cancelled = false;
@@ -180,6 +194,10 @@ export default function ReportLibrary({ slug }: ReportLibraryProps) {
             <div className="flex flex-wrap gap-3">
               {meta.filters.map((filter) => {
                 const id = `report-filter-${reportKey}-${filter.key}`;
+                const options =
+                  filter.type === "segment"
+                    ? segmentOptions
+                    : (filter.options ?? []);
                 return (
                   <div key={filter.key}>
                     <label
@@ -201,6 +219,9 @@ export default function ReportLibrary({ slug }: ReportLibraryProps) {
                     ) : (
                       <select
                         className="rounded border border-slate-700 bg-slate-900 px-2 py-1.5 text-sm text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        disabled={
+                          filter.type === "segment" && options.length === 0
+                        }
                         id={id}
                         onChange={(event) =>
                           selectFilter(filter.key, event.target.value)
@@ -209,8 +230,16 @@ export default function ReportLibrary({ slug }: ReportLibraryProps) {
                           filters[filter.key] ?? filter.defaultValue ?? ""
                         }
                       >
-                        {!filter.omitAllOption && <option value="">All</option>}
-                        {filter.options?.map((option) => (
+                        {!filter.omitAllOption && (
+                          <option value="">
+                            {filter.type === "segment"
+                              ? options.length === 0
+                                ? "No saved segments"
+                                : "All registrations"
+                              : "All"}
+                          </option>
+                        )}
+                        {options.map((option) => (
                           <option key={option.value} value={option.value}>
                             {option.label}
                           </option>

@@ -50,34 +50,40 @@ export default async function ReportsPage(props: ReportsPageProps) {
     notFound();
   }
 
-  const [reports, registrationGroups, ticketTypes] = await Promise.all([
-    prisma.promoterReport.findMany({
-      where: { eventId: event.id },
-      orderBy: { generatedAt: "desc" },
-      select: {
-        id: true,
-        promoterName: true,
-        promoterEmail: true,
-        reportType: true,
-        periodStart: true,
-        periodEnd: true,
-        generatedAt: true,
-        sentAt: true,
-        token: true,
-        reportData: true,
-      },
-    }),
-    prisma.registration.groupBy({
-      by: ["ticketTypeId"],
-      where: { eventId: event.id },
-      _count: { _all: true },
-    }),
-    prisma.ticketType.findMany({
-      where: { eventId: event.id },
-      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-      select: { id: true, name: true },
-    }),
-  ]);
+  const [reports, registrationGroups, ticketTypes, savedSegments] =
+    await Promise.all([
+      prisma.promoterReport.findMany({
+        where: { eventId: event.id },
+        orderBy: { generatedAt: "desc" },
+        select: {
+          id: true,
+          promoterName: true,
+          promoterEmail: true,
+          reportType: true,
+          periodStart: true,
+          periodEnd: true,
+          generatedAt: true,
+          sentAt: true,
+          token: true,
+          reportData: true,
+        },
+      }),
+      prisma.registration.groupBy({
+        by: ["ticketTypeId"],
+        where: { eventId: event.id },
+        _count: { _all: true },
+      }),
+      prisma.ticketType.findMany({
+        where: { eventId: event.id },
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        select: { id: true, name: true },
+      }),
+      prisma.savedSegment.findMany({
+        where: { eventId: event.id },
+        orderBy: [{ name: "asc" }, { id: "asc" }],
+        select: { id: true, name: true },
+      }),
+    ]);
   const countsByTicketId = new Map(
     registrationGroups.map((group) => [
       group.ticketTypeId,
@@ -103,7 +109,7 @@ export default async function ReportsPage(props: ReportsPageProps) {
         <p className="text-gray-400">Reports & Analytics</p>
       </div>
 
-      <ReportLibrary slug={event.slug} />
+      <ReportLibrary slug={event.slug} savedSegments={savedSegments} />
 
       <ReportsDashboard
         event={{

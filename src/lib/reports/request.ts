@@ -30,6 +30,11 @@ function isIsoDate(value: string): boolean {
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 }
 
+/** Prisma cuid() ids are non-empty, URL-safe strings without path separators. */
+function isSavedSegmentId(value: string): boolean {
+  return /^[a-z][a-z0-9]{7,63}$/i.test(value);
+}
+
 /** Validate every client-controlled report selector against the catalog. */
 export function normalizeReportRequest(
   input: ReportRequestInput
@@ -79,6 +84,12 @@ export function normalizeReportRequest(
       if (!isIsoDate(value)) {
         return { ok: false, error: "Report contains an invalid date filter" };
       }
+    } else if (definition.type === "segment") {
+      // Segment ids are event-scoped; existence is resolved server-side.
+      // Only shape-check here so the catalog stays allowlist-only for keys.
+      if (!isSavedSegmentId(value)) {
+        return { ok: false, error: "Report contains an invalid segment filter" };
+      }
     } else if (!definition.options?.some((option) => option.value === value)) {
       return { ok: false, error: "Report contains an invalid filter value" };
     }
@@ -98,14 +109,17 @@ export function normalizeReportRequest(
   };
 }
 
-/** Date filters constrain source queries and are not comparable row cells. */
+/**
+ * Filters that constrain source queries (date range, SavedSegment) and are
+ * not comparable against materialised row cells.
+ */
 export function comparableReportFilters(
   meta: ReportMeta,
   filters: Record<string, string> = {}
 ): Record<string, string> {
   const comparableKeys = new Set(
     meta.filters
-      .filter((filter) => filter.type !== "date")
+      .filter((filter) => filter.type !== "date" && filter.type !== "segment")
       .map((filter) => filter.key)
   );
   return Object.fromEntries(

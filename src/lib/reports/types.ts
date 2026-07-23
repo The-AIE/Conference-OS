@@ -41,7 +41,13 @@ export interface ReportFilter {
   /** Select filters match a column key; date filters are applied by runners. */
   key: string;
   label: string;
-  type?: "select" | "date";
+  /**
+   * - `select` (default): value must match a catalog option.
+   * - `date`: ISO date; applied by runners, not row cells.
+   * - `segment`: SavedSegment id; options are event-scoped and filled by the
+   *   library UI; existence is validated server-side against the event (#474).
+   */
+  type?: "select" | "date" | "segment";
   /** Discrete select options; the empty value means "no filter". */
   options?: { value: string; label: string }[];
   /** Value represented when the caller has not submitted this filter yet. */

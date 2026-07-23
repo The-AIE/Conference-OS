@@ -5,7 +5,7 @@
  */
 
 import type { ReportRegistration } from "../definition";
-import { YES_NO } from "../filter-options";
+import { SAVED_SEGMENT_FILTER, YES_NO } from "../filter-options";
 
 const registration: ReportRegistration = {
   order: 110,
@@ -27,7 +27,10 @@ const registration: ReportRegistration = {
       { key: "checkedIn", label: "Checked In" },
       { key: "checkInAt", label: "Check-in Time" },
     ],
-    filters: [{ key: "checkedIn", label: "Checked in?", options: YES_NO }],
+    filters: [
+      { key: "checkedIn", label: "Checked in?", options: YES_NO },
+      SAVED_SEGMENT_FILTER,
+    ],
     note: "Populated from ticket types flagged as Vendor / Exhibitor in the Tickets tab.",
     containsPersonalData: true,
   },

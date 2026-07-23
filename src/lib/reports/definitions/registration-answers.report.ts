@@ -5,6 +5,8 @@
  */
 
 import type { ReportRegistration } from "../definition";
+import { SAVED_SEGMENT_FILTER } from "../filter-options";
+
 const registration: ReportRegistration = {
   order: 40,
   meta: {
@@ -21,7 +23,7 @@ const registration: ReportRegistration = {
       { key: "answer", label: "Answer" },
       { key: "answeredAt", label: "Answered" },
     ],
-    filters: [],
+    filters: [SAVED_SEGMENT_FILTER],
     containsPersonalData: true,
   },
 };

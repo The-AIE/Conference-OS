@@ -120,6 +120,56 @@ describe("report request validation", () => {
       }),
     ).toEqual({ touch: "First touch" });
   });
+
+  it("accepts catalog-declared savedSegmentId shape and excludes it from row cells", () => {
+    const meta = getReportMeta("attendees")!;
+    expect(meta.filters.find((filter) => filter.key === "savedSegmentId")).toMatchObject({
+      type: "segment",
+      label: "Saved segment",
+    });
+
+    expect(
+      normalizeReportRequest({
+        reportKey: "attendees",
+        filters: { savedSegmentId: "clxxxxxxxxxxxxxxxx" },
+      })
+    ).toEqual({
+      ok: true,
+      value: {
+        reportKey: "attendees",
+        filters: { savedSegmentId: "clxxxxxxxxxxxxxxxx" },
+      },
+    });
+
+    expect(
+      normalizeReportRequest({
+        reportKey: "attendees",
+        filters: { savedSegmentId: "../etc/passwd" },
+      })
+    ).toEqual({
+      ok: false,
+      error: "Report contains an invalid segment filter",
+    });
+
+    expect(
+      comparableReportFilters(meta, {
+        status: "CONFIRMED",
+        savedSegmentId: "clxxxxxxxxxxxxxxxx",
+      })
+    ).toEqual({ status: "CONFIRMED" });
+  });
+
+  it("does not accept savedSegmentId on reports that omit the filter", () => {
+    expect(
+      normalizeReportRequest({
+        reportKey: "ticket-sales",
+        filters: { savedSegmentId: "clxxxxxxxxxxxxxxxx" },
+      })
+    ).toEqual({
+      ok: false,
+      error: "Report contains an unknown filter",
+    });
+  });
 });
 
 describe("report row projection", () => {

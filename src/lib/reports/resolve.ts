@@ -15,6 +15,7 @@ import {
   subsetReportColumns,
 } from "./request";
 import { boundReportRows } from "./rows";
+import { ReportSegmentError } from "./runner-utils";
 import { summarizeReportRows } from "./summary";
 import {
   REPORT_EXPORT_LIMIT,
@@ -73,34 +74,41 @@ export async function resolveReport(
     return { ok: false, code: "not_found", error: "Event not found" };
   }
 
-  const materialized = await runner({
-    eventId: event.id,
-    timezone: event.timezone,
-    filters: request.value.filters ?? {},
-  });
-  const filtered = applyReportFilters(
-    materialized.rows,
-    comparableReportFilters(meta, request.value.filters)
-  );
-  const bounded = boundReportRows(filtered);
-  const columns = subsetReportColumns(meta.columns, request.value.columns);
+  try {
+    const materialized = await runner({
+      eventId: event.id,
+      timezone: event.timezone,
+      filters: request.value.filters ?? {},
+    });
+    const filtered = applyReportFilters(
+      materialized.rows,
+      comparableReportFilters(meta, request.value.filters)
+    );
+    const bounded = boundReportRows(filtered);
+    const columns = subsetReportColumns(meta.columns, request.value.columns);
 
-  return {
-    ok: true,
-    value: {
-      event,
-      result: {
-        key: meta.key,
-        title: `${meta.label} — ${event.name}`,
-        columns,
-        rows: bounded.rows,
-        rowCount: bounded.rows.length,
-        truncated: materialized.truncated || bounded.truncated,
-        limit: REPORT_EXPORT_LIMIT,
-        summary: summarizeReportRows(meta.key, bounded.rows),
-        generatedAt: new Date().toISOString(),
-        note: meta.note,
+    return {
+      ok: true,
+      value: {
+        event,
+        result: {
+          key: meta.key,
+          title: `${meta.label} — ${event.name}`,
+          columns,
+          rows: bounded.rows,
+          rowCount: bounded.rows.length,
+          truncated: materialized.truncated || bounded.truncated,
+          limit: REPORT_EXPORT_LIMIT,
+          summary: summarizeReportRows(meta.key, bounded.rows),
+          generatedAt: new Date().toISOString(),
+          note: meta.note,
+        },
       },
-    },
-  };
+    };
+  } catch (error) {
+    if (error instanceof ReportSegmentError) {
+      return { ok: false, code: "invalid_request", error: error.message };
+    }
+    throw error;
+  }
 }

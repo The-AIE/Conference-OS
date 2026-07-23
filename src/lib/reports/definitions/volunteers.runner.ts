@@ -7,34 +7,43 @@ import "server-only";
 
 import { prisma } from "@/lib/db";
 import {
+  andRegistrationWhere,
   checkInWhere,
   dt,
   finalize,
   QUERY_LIMIT,
+  resolveSavedSegmentWhere,
 } from "../runner-utils";
 import { REPORT_EXPORT_LIMIT } from "../types";
 import type { ReportRunner } from "../runner-types";
 
 
 const runner: ReportRunner = async ({ eventId, timezone, filters }) => {
+  const segmentWhere = await resolveSavedSegmentWhere(
+    eventId,
+    filters.savedSegmentId
+  );
   const registrations = await prisma.registration.findMany({
-    where: {
-      eventId,
-      ...checkInWhere(filters.checkedIn),
-      ticketType: {
-        is: {
-          OR: [
-            { isComped: true },
-            { name: { contains: "volunteer", mode: "insensitive" } },
-            { name: { contains: "staff", mode: "insensitive" } },
-            { name: { contains: "crew", mode: "insensitive" } },
-            { name: { contains: "organizer", mode: "insensitive" } },
-            { name: { contains: "team", mode: "insensitive" } },
-            { name: { contains: "comp", mode: "insensitive" } },
-          ],
+    where: andRegistrationWhere(
+      {
+        eventId,
+        ...checkInWhere(filters.checkedIn),
+        ticketType: {
+          is: {
+            OR: [
+              { isComped: true },
+              { name: { contains: "volunteer", mode: "insensitive" } },
+              { name: { contains: "staff", mode: "insensitive" } },
+              { name: { contains: "crew", mode: "insensitive" } },
+              { name: { contains: "organizer", mode: "insensitive" } },
+              { name: { contains: "team", mode: "insensitive" } },
+              { name: { contains: "comp", mode: "insensitive" } },
+            ],
+          },
         },
       },
-    },
+      segmentWhere
+    ),
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     take: QUERY_LIMIT,
     select: {

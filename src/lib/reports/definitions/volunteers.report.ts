@@ -5,7 +5,7 @@
  */
 
 import type { ReportRegistration } from "../definition";
-import { YES_NO } from "../filter-options";
+import { SAVED_SEGMENT_FILTER, YES_NO } from "../filter-options";
 
 const registration: ReportRegistration = {
   order: 90,
@@ -25,7 +25,10 @@ const registration: ReportRegistration = {
       { key: "checkedIn", label: "Checked In" },
       { key: "checkInAt", label: "Check-in Time" },
     ],
-    filters: [{ key: "checkedIn", label: "Checked in?", options: YES_NO }],
+    filters: [
+      { key: "checkedIn", label: "Checked in?", options: YES_NO },
+      SAVED_SEGMENT_FILTER,
+    ],
     note: "Volunteers/staff are identified by comped tickets or ticket names matching volunteer, staff, crew, organizer, or team. Create a 'Volunteer' or 'Staff' ticket type to populate this cleanly.",
     containsPersonalData: true,
   },

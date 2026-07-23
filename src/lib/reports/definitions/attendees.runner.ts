@@ -10,24 +10,33 @@ import {
 } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import {
+  andRegistrationWhere,
   checkInWhere,
   dt,
   finalize,
   QUERY_LIMIT,
+  resolveSavedSegmentWhere,
 } from "../runner-utils";
 import { REPORT_EXPORT_LIMIT } from "../types";
 import type { ReportRunner } from "../runner-types";
 
 
 const runner: ReportRunner = async ({ eventId, timezone, filters }) => {
+  const segmentWhere = await resolveSavedSegmentWhere(
+    eventId,
+    filters.savedSegmentId
+  );
   const registrations = await prisma.registration.findMany({
-    where: {
-      eventId,
-      ...(filters.status
-        ? { status: filters.status as RegistrationStatus }
-        : {}),
-      ...checkInWhere(filters.checkedIn),
-    },
+    where: andRegistrationWhere(
+      {
+        eventId,
+        ...(filters.status
+          ? { status: filters.status as RegistrationStatus }
+          : {}),
+        ...checkInWhere(filters.checkedIn),
+      },
+      segmentWhere
+    ),
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     take: QUERY_LIMIT,
     select: {
