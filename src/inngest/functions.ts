@@ -10,6 +10,10 @@ import {
   beehiivAttendanceCron,
   beehiivAttendanceOnDemand,
 } from "./beehiiv-attendance";
+import {
+  morningBriefCron,
+  morningBriefRecipientSend,
+} from "./morning-brief";
 import { sessionSignupReminder } from "./session-reminders";
 
 /**
@@ -55,6 +59,8 @@ export const functions = [
   heartbeat,
   meetupDailySync,
   sessionSignupReminder,
+  morningBriefCron,
+  morningBriefRecipientSend,
   beehiivAttendanceCron,
   beehiivAttendanceOnDemand,
 ];

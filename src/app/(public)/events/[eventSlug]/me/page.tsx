@@ -27,8 +27,10 @@ import {
   ATTENDEE_DIRECTORY_FLAG,
   isFeatureEnabled,
 } from '@/lib/event-features';
+import { loadMorningBriefForUser } from '@/lib/morning-brief-data';
 import { OnboardingChecklistPanel } from './onboarding-checklist';
 import { OnboardingPassCard } from './onboarding-pass';
+import { MorningBriefCard } from './morning-brief-card';
 
 interface AttendeeHomePageProps {
   params: Promise<{ eventSlug: string }>;
@@ -91,8 +93,14 @@ export default async function AttendeeHomePage({
     redirect(`/events/${eventSlug}/register`);
   }
 
-  const [profile, activeSignupCount, capacitySessions, speakerCount, sponsorCount] =
-    await Promise.all([
+  const [
+    profile,
+    activeSignupCount,
+    capacitySessions,
+    speakerCount,
+    sponsorCount,
+    morningBrief,
+  ] = await Promise.all([
       prisma.userProfile.upsert({
         where: { clerkUserId: userId },
         update: {},
@@ -128,6 +136,19 @@ export default async function AttendeeHomePage({
       }),
       prisma.eventSponsor.count({
         where: { eventId: event.id },
+      }),
+      // #68 / B27: role-aware morning brief (shown only on event days).
+      loadMorningBriefForUser({
+        eventSlug: event.slug,
+        clerkUserId: userId,
+        email: registration.email,
+        name:
+          [registration.firstName, registration.lastName]
+            .filter(Boolean)
+            .join(' ') ||
+          user?.firstName ||
+          null,
+        siteRole: user?.role ?? null,
       }),
     ]);
 
@@ -222,6 +243,8 @@ export default async function AttendeeHomePage({
         </header>
 
         <div className="space-y-6">
+          {morningBrief ? <MorningBriefCard brief={morningBrief} /> : null}
+
           <OnboardingPassCard pass={pass} />
 
           {/* #421: personal agenda is a first-class surface off the #53 home. */}

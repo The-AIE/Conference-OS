@@ -1,0 +1,237 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+/**
+ * Morning brief delivery (#68 / B27).
+ *
+ * Email via Resend (CommPreference email × event_updates).
+ * Optional SMS via Twilio (smsConsent + CommPreference sms × event_updates).
+ * Providers unconfigured → log + skip (never throw for config).
+ */
+
+import {
+  canSend,
+  type CommPreferenceDb,
+} from '@/lib/comm-preferences';
+import {
+  assembleMorningBrief,
+  type EventBriefContext,
+} from '@/lib/morning-brief-data';
+import {
+  buildMorningBriefEmailBodies,
+  buildMorningBriefSmsBody,
+  buildMorningBriefSubject,
+  isInQuietHours,
+  morningBriefIdempotencyKey,
+  type MorningBrief,
+  type MorningBriefRecipientData,
+} from '@/lib/morning-brief';
+import { prisma } from '@/lib/db';
+import { resolvePublicAppOrigin } from '@/lib/public-app-url';
+import { isResendConfigured, sendEmail } from '@/lib/resend';
+import {
+  isTwilioConfigured,
+  normalizePhone,
+  sendSms,
+} from '@/lib/twilio';
+
+export type MorningBriefSendResult = {
+  email: string;
+  role: string;
+  emailSent: boolean;
+  emailReason?: string;
+  smsSent: boolean;
+  smsReason?: string;
+};
+
+/**
+ * Assemble + deliver one recipient's morning brief.
+ */
+export async function sendMorningBriefToRecipient(
+  recipient: MorningBriefRecipientData,
+  event: EventBriefContext,
+  now: Date = new Date()
+): Promise<MorningBriefSendResult> {
+  const base: MorningBriefSendResult = {
+    email: recipient.email,
+    role: recipient.role,
+    emailSent: false,
+    smsSent: false,
+  };
+
+  if (isInQuietHours(now, event.timezone || 'UTC')) {
+    return {
+      ...base,
+      emailReason: 'quiet_hours',
+      smsReason: 'quiet_hours',
+    };
+  }
+
+  const brief = await assembleMorningBrief({
+    event,
+    email: recipient.email,
+    name: recipient.name,
+    clerkUserId: recipient.clerkUserId,
+    role: recipient.role,
+    now,
+  });
+
+  if (!brief) {
+    return {
+      ...base,
+      emailReason: 'no_brief',
+      smsReason: 'no_brief',
+    };
+  }
+
+  const emailOutcome = await sendMorningBriefEmail(brief, recipient.email);
+  const smsOutcome = await sendMorningBriefSms(brief, recipient);
+
+  return {
+    email: recipient.email,
+    role: brief.role,
+    emailSent: emailOutcome.sent,
+    emailReason: emailOutcome.reason,
+    smsSent: smsOutcome.sent,
+    smsReason: smsOutcome.reason,
+  };
+}
+
+export async function sendMorningBriefEmail(
+  brief: MorningBrief,
+  toEmail: string
+): Promise<{ sent: boolean; reason: string }> {
+  const email = toEmail.trim().toLowerCase();
+  if (!email) return { sent: false, reason: 'no_email' };
+
+  const allowed = await canSend(
+    email,
+    'email',
+    'event_updates',
+    prisma as unknown as CommPreferenceDb
+  );
+  if (!allowed) {
+    console.info(
+      '[morning-brief] email skipped — CommPreference opt-out',
+      JSON.stringify({ email, eventId: brief.eventId })
+    );
+    return { sent: false, reason: 'opted_out' };
+  }
+
+  if (!isResendConfigured()) {
+    console.info(
+      '[morning-brief] Resend not configured; logging only',
+      JSON.stringify({
+        email,
+        eventId: brief.eventId,
+        role: brief.role,
+        dayKey: brief.dayKey,
+      })
+    );
+    return { sent: false, reason: 'resend_unconfigured' };
+  }
+
+  const baseUrl = resolvePublicAppOrigin();
+  const subject = buildMorningBriefSubject(brief);
+  const { html, text } = buildMorningBriefEmailBodies(brief, baseUrl);
+  const idempotencyKey = morningBriefIdempotencyKey({
+    eventId: brief.eventId,
+    email,
+    dayKey: brief.dayKey,
+    role: brief.role,
+    channel: 'email',
+  });
+
+  const delivery = await sendEmail({
+    to: email,
+    subject,
+    html,
+    text,
+    idempotencyKey,
+  });
+
+  if (!delivery.success) {
+    if ('skipped' in delivery && delivery.skipped) {
+      return { sent: false, reason: 'resend_unconfigured' };
+    }
+    console.error(
+      '[morning-brief] email send failed',
+      JSON.stringify({ email, error: delivery.error })
+    );
+    throw new Error(delivery.error || 'Morning brief email failed');
+  }
+
+  return { sent: true, reason: 'ok' };
+}
+
+export async function sendMorningBriefSms(
+  brief: MorningBrief,
+  recipient: Pick<
+    MorningBriefRecipientData,
+    'email' | 'phone' | 'smsConsent'
+  >
+): Promise<{ sent: boolean; reason: string }> {
+  const phone = normalizePhone(recipient.phone);
+  if (!phone) return { sent: false, reason: 'no_phone' };
+
+  // TCPA: require registration-time consent when we have the flag;
+  // if smsConsent is explicitly false, skip. Null (unknown volunteer/vendor)
+  // still requires CommPreference allow — but we require truthy consent for
+  // registration-sourced SMS. Volunteers without a consent field: only send
+  // if CommPreference sms/event_updates is not opted out AND phone present.
+  if (recipient.smsConsent === false) {
+    return { sent: false, reason: 'no_sms_consent' };
+  }
+  // For registration rows, smsConsent must be true. For other roles without
+  // the flag, require explicit opted-in... defaults are opted-in, so we only
+  // skip when consent is false. Attendee path sets smsConsent from reg.
+  if (recipient.smsConsent !== true && brief.role === 'attendee') {
+    return { sent: false, reason: 'no_sms_consent' };
+  }
+
+  const email = recipient.email.trim().toLowerCase();
+  if (!email) return { sent: false, reason: 'no_email' };
+
+  const allowed = await canSend(
+    email,
+    'sms',
+    'event_updates',
+    prisma as unknown as CommPreferenceDb
+  );
+  if (!allowed) {
+    console.info(
+      '[morning-brief] SMS skipped — CommPreference opt-out',
+      JSON.stringify({ email, eventId: brief.eventId })
+    );
+    return { sent: false, reason: 'opted_out' };
+  }
+
+  if (!isTwilioConfigured()) {
+    console.info(
+      '[morning-brief] Twilio not configured; SMS skipped',
+      JSON.stringify({ email, eventId: brief.eventId })
+    );
+    return { sent: false, reason: 'twilio_unconfigured' };
+  }
+
+  const baseUrl = resolvePublicAppOrigin();
+  const body = buildMorningBriefSmsBody(brief, baseUrl);
+  const result = await sendSms({ to: phone, body });
+
+  if (!result.success) {
+    if (result.skipped) {
+      return { sent: false, reason: 'twilio_unconfigured' };
+    }
+    console.error(
+      '[morning-brief] SMS send failed',
+      JSON.stringify({ email, error: result.error })
+    );
+    // Do not throw — SMS is optional; email may have already succeeded.
+    return { sent: false, reason: 'sms_failed' };
+  }
+
+  return { sent: true, reason: 'ok' };
+}
