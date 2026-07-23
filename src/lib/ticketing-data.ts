@@ -29,6 +29,11 @@ export interface RegistrationListRow {
   amountPaidCents: number | null;
   createdAt: Date;
   checkInAt: Date | null;
+  /** #290: null when never verified */
+  emailVerifiedAt: Date | null;
+  phoneVerifiedAt: Date | null;
+  phone: string | null;
+  smsConsent: boolean | null;
 }
 
 export interface DiscountCodeListRow {
@@ -184,7 +189,11 @@ export async function getRegistrationPageWithClient(
         dc.code AS "discountCode",
         (${registrationAmountSql})::integer AS "amountPaidCents",
         r."createdAt",
-        r."checkInAt"
+        r."checkInAt",
+        r."emailVerifiedAt",
+        r."phoneVerifiedAt",
+        r.phone,
+        r."smsConsent"
       FROM "Registration" r
       INNER JOIN "TicketType" tt ON tt.id = r."ticketTypeId"
       LEFT JOIN "DiscountCode" dc ON dc.id = r."discountCodeId"

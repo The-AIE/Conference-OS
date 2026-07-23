@@ -1,0 +1,237 @@
+'use server';
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import { prisma } from '@/lib/db';
+import { getCurrentUser } from '@/lib/auth';
+import {
+  canAccessRegistrationAsOwner,
+  verifyOutcomeMessage,
+  type VerifyOutcome,
+} from '@/lib/registration-verify';
+import {
+  applyEmailVerification,
+  applyPhoneVerification,
+  issueAndSendContactVerification,
+  type DeliveryStatus,
+} from '@/lib/registration-verify-server';
+
+function validId(value: string): boolean {
+  return /^[A-Za-z0-9_-]{1,100}$/.test(value);
+}
+
+async function loadOwnedRegistration(
+  eventSlug: string,
+  registrationId: string
+) {
+  if (!validId(eventSlug) || !validId(registrationId)) return null;
+  const registration = await prisma.registration.findFirst({
+    where: { id: registrationId, event: { slug: eventSlug } },
+    select: {
+      id: true,
+      clerkUserId: true,
+      email: true,
+      phone: true,
+      smsConsent: true,
+      emailVerifiedAt: true,
+      phoneVerifiedAt: true,
+      emailVerifyExpiresAt: true,
+      phoneVerifyExpiresAt: true,
+    },
+  });
+  if (!registration) return null;
+
+  const user = await getCurrentUser().catch(() => null);
+  if (
+    !canAccessRegistrationAsOwner({
+      registrationClerkUserId: registration.clerkUserId,
+      actorClerkUserId: user?.id ?? null,
+    })
+  ) {
+    return null;
+  }
+  return { registration, user };
+}
+
+export async function verifyEmailTokenAction(input: {
+  eventSlug: string;
+  token: string;
+}): Promise<{ outcome: VerifyOutcome; message: string }> {
+  if (!validId(input.eventSlug) || !input.token?.trim()) {
+    return {
+      outcome: 'invalid',
+      message: verifyOutcomeMessage('email', 'invalid'),
+    };
+  }
+  const result = await applyEmailVerification({
+    token: input.token.trim(),
+    eventSlug: input.eventSlug,
+  });
+  return {
+    outcome: result.outcome,
+    message: verifyOutcomeMessage('email', result.outcome),
+  };
+}
+
+export async function verifyPhoneCodeAction(input: {
+  eventSlug: string;
+  registrationId: string;
+  code: string;
+}): Promise<{ outcome: VerifyOutcome; message: string; error?: string }> {
+  const owned = await loadOwnedRegistration(
+    input.eventSlug,
+    input.registrationId
+  );
+  if (!owned) {
+    return {
+      outcome: 'invalid',
+      message: 'You can only verify contact details for your own registration.',
+      error: 'You can only verify contact details for your own registration.',
+    };
+  }
+
+  const result = await applyPhoneVerification({
+    registrationId: input.registrationId,
+    eventSlug: input.eventSlug,
+    code: input.code ?? '',
+  });
+  return {
+    outcome: result.outcome,
+    message: verifyOutcomeMessage('phone', result.outcome),
+  };
+}
+
+export async function resendContactVerificationAction(input: {
+  eventSlug: string;
+  registrationId: string;
+  channel: 'email' | 'phone';
+}): Promise<{
+  data?: {
+    delivery: DeliveryStatus;
+    message: string;
+  };
+  error?: string;
+}> {
+  const owned = await loadOwnedRegistration(
+    input.eventSlug,
+    input.registrationId
+  );
+  if (!owned) {
+    return {
+      error: 'You can only resend verification for your own registration.',
+    };
+  }
+
+  const { registration } = owned;
+  if (input.channel === 'email' && registration.emailVerifiedAt) {
+    return { data: { delivery: 'already_verified', message: 'Email is already verified.' } };
+  }
+  if (input.channel === 'phone') {
+    if (!registration.phone || registration.smsConsent !== true) {
+      return {
+        error: 'Phone verification is only available when SMS consent was given at registration.',
+      };
+    }
+    if (registration.phoneVerifiedAt) {
+      return {
+        data: {
+          delivery: 'already_verified',
+          message: 'Phone is already verified.',
+        },
+      };
+    }
+  }
+
+  const delivery = await issueAndSendContactVerification({
+    registrationId: registration.id,
+    channels: input.channel,
+  });
+  const status =
+    input.channel === 'email' ? delivery.email : delivery.phone;
+
+  if (status === 'sent') {
+    return {
+      data: {
+        delivery: status,
+        message:
+          input.channel === 'email'
+            ? 'We sent a new verification link to your email.'
+            : 'We sent a new verification code by SMS.',
+      },
+    };
+  }
+  if (status === 'skipped_unconfigured' || status === 'failed') {
+    // Tokens/codes were still generated when possible; surface a clear state.
+    return {
+      data: {
+        delivery: status,
+        message:
+          input.channel === 'email'
+            ? 'Email verification is temporarily unavailable. Contact the event organizer if you need help confirming your address.'
+            : 'SMS verification is temporarily unavailable. Contact the event organizer if you need help confirming your phone number.',
+      },
+    };
+  }
+  if (status === 'already_verified') {
+    return {
+      data: {
+        delivery: status,
+        message:
+          input.channel === 'email'
+            ? 'Email is already verified.'
+            : 'Phone is already verified.',
+      },
+    };
+  }
+  return { error: 'Verification could not be started for this registration.' };
+}
+
+export async function getContactVerificationStatusAction(input: {
+  eventSlug: string;
+  registrationId: string;
+}): Promise<{
+  data?: {
+    email: string;
+    phone: string | null;
+    smsConsent: boolean;
+    emailVerified: boolean;
+    phoneVerified: boolean;
+    emailPending: boolean;
+    phonePending: boolean;
+    resendConfigured: boolean;
+    twilioConfigured: boolean;
+  };
+  error?: string;
+}> {
+  const owned = await loadOwnedRegistration(
+    input.eventSlug,
+    input.registrationId
+  );
+  if (!owned) {
+    return {
+      error: 'You can only view verification status for your own registration.',
+    };
+  }
+  const { registration } = owned;
+  const { isResendConfigured } = await import('@/lib/resend');
+  const { isTwilioConfigured } = await import('@/lib/twilio');
+  return {
+    data: {
+      email: registration.email,
+      phone: registration.phone,
+      smsConsent: registration.smsConsent === true,
+      emailVerified: Boolean(registration.emailVerifiedAt),
+      phoneVerified: Boolean(registration.phoneVerifiedAt),
+      emailPending: !registration.emailVerifiedAt,
+      phonePending:
+        Boolean(registration.phone) &&
+        registration.smsConsent === true &&
+        !registration.phoneVerifiedAt,
+      resendConfigured: isResendConfigured(),
+      twilioConfigured: isTwilioConfigured(),
+    },
+  };
+}

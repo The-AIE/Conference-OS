@@ -1,0 +1,288 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import { prisma } from '@/lib/db';
+import { isResendConfigured, sendEmail } from '@/lib/resend';
+import { isTwilioConfigured, sendSms } from '@/lib/twilio';
+import {
+  buildEmailVerifyUrl,
+  escapeVerifyEmailHtml,
+  evaluateEmailVerification,
+  evaluatePhoneVerification,
+  hashVerifySecret,
+  issueEmailVerifyToken,
+  issuePhoneVerifyCode,
+  type VerifyOutcome,
+} from '@/lib/registration-verify';
+
+export type DeliveryStatus =
+  | 'sent'
+  | 'skipped_unconfigured'
+  | 'failed'
+  | 'not_applicable'
+  | 'already_verified';
+
+export interface IssueContactVerificationResult {
+  email: DeliveryStatus;
+  phone: DeliveryStatus;
+  emailExpiresAt: Date | null;
+  phoneExpiresAt: Date | null;
+}
+
+function publicOrigin(): string {
+  const configured = process.env.NEXT_PUBLIC_APP_URL?.trim();
+  if (configured) {
+    try {
+      return new URL(configured).origin;
+    } catch {
+      /* fall through */
+    }
+  }
+  return 'http://localhost:3000';
+}
+
+/**
+ * Issue (or re-issue) hashed email/phone verification secrets and attempt
+ * delivery. Never throws on provider failure — registration must complete
+ * even when Resend/Twilio are unconfigured or reject the message.
+ */
+export async function issueAndSendContactVerification(input: {
+  registrationId: string;
+  /** When true, only re-issue email. When 'phone', only phone. Default both. */
+  channels?: 'email' | 'phone' | 'both';
+  now?: Date;
+}): Promise<IssueContactVerificationResult> {
+  const now = input.now ?? new Date();
+  const channels = input.channels ?? 'both';
+  const result: IssueContactVerificationResult = {
+    email: 'not_applicable',
+    phone: 'not_applicable',
+    emailExpiresAt: null,
+    phoneExpiresAt: null,
+  };
+
+  const registration = await prisma.registration.findUnique({
+    where: { id: input.registrationId },
+    select: {
+      id: true,
+      email: true,
+      phone: true,
+      smsConsent: true,
+      emailVerifiedAt: true,
+      phoneVerifiedAt: true,
+      event: { select: { slug: true, name: true } },
+    },
+  });
+  if (!registration) return result;
+
+  const doEmail = channels === 'email' || channels === 'both';
+  const doPhone = channels === 'phone' || channels === 'both';
+
+  if (doEmail) {
+    if (registration.emailVerifiedAt) {
+      result.email = 'already_verified';
+    } else {
+      const issued = issueEmailVerifyToken(now);
+      await prisma.registration.update({
+        where: { id: registration.id },
+        data: {
+          emailVerifyTokenHash: issued.tokenHash,
+          emailVerifyExpiresAt: issued.expiresAt,
+        },
+      });
+      result.emailExpiresAt = issued.expiresAt;
+
+      if (!isResendConfigured()) {
+        result.email = 'skipped_unconfigured';
+      } else {
+        const link = buildEmailVerifyUrl(
+          publicOrigin(),
+          registration.event.slug,
+          issued.token
+        );
+        const eventName = escapeVerifyEmailHtml(registration.event.name);
+        const delivery = await sendEmail({
+          to: registration.email,
+          subject: `Verify your email for ${registration.event.name}`,
+          html: `<p>Thanks for registering for <strong>${eventName}</strong>.</p><p><a href="${link}">Confirm your email address</a></p><p>This single-use link expires ${escapeVerifyEmailHtml(issued.expiresAt.toUTCString())}. If you did not register, you can ignore this message.</p>`,
+          text: `Thanks for registering for ${registration.event.name}. Confirm your email: ${link}\nThis single-use link expires ${issued.expiresAt.toUTCString()}.`,
+          idempotencyKey: `email-verify:${registration.id}:${issued.tokenHash.slice(0, 16)}`,
+        });
+        if (delivery.success) result.email = 'sent';
+        else if (delivery.skipped) result.email = 'skipped_unconfigured';
+        else result.email = 'failed';
+      }
+    }
+  }
+
+  if (doPhone) {
+    const consentedPhone =
+      registration.phone && registration.smsConsent === true
+        ? registration.phone
+        : null;
+    if (!consentedPhone) {
+      result.phone = 'not_applicable';
+    } else if (registration.phoneVerifiedAt) {
+      result.phone = 'already_verified';
+    } else {
+      const issued = issuePhoneVerifyCode(now);
+      await prisma.registration.update({
+        where: { id: registration.id },
+        data: {
+          phoneVerifyCodeHash: issued.codeHash,
+          phoneVerifyExpiresAt: issued.expiresAt,
+        },
+      });
+      result.phoneExpiresAt = issued.expiresAt;
+
+      if (!isTwilioConfigured()) {
+        result.phone = 'skipped_unconfigured';
+      } else {
+        const delivery = await sendSms({
+          to: consentedPhone,
+          body: `Your ${registration.event.name} verification code is ${issued.code}. It expires in 15 minutes. If you did not register, ignore this message.`,
+        });
+        if (delivery.success) result.phone = 'sent';
+        else if (delivery.skipped) result.phone = 'skipped_unconfigured';
+        else result.phone = 'failed';
+      }
+    }
+  }
+
+  return result;
+}
+
+export async function applyEmailVerification(input: {
+  token: string;
+  eventSlug: string;
+  now?: Date;
+}): Promise<{ outcome: VerifyOutcome; registrationId?: string }> {
+  const now = input.now ?? new Date();
+  const tokenHash = hashVerifySecret(input.token);
+  const registration = await prisma.registration.findFirst({
+    where: {
+      emailVerifyTokenHash: tokenHash,
+      event: { slug: input.eventSlug },
+    },
+    select: {
+      id: true,
+      emailVerifyTokenHash: true,
+      emailVerifyExpiresAt: true,
+      emailVerifiedAt: true,
+    },
+  });
+
+  if (!registration) {
+    // Already verified + token cleared, or never issued — try soft "reused/invalid"
+    // by scanning already-verified without token is not possible; treat as invalid.
+    return { outcome: 'invalid' };
+  }
+
+  const outcome = evaluateEmailVerification({
+    storedHash: registration.emailVerifyTokenHash,
+    expiresAt: registration.emailVerifyExpiresAt,
+    verifiedAt: registration.emailVerifiedAt,
+    providedToken: input.token,
+    now,
+  });
+
+  if (outcome !== 'ok') {
+    return { outcome, registrationId: registration.id };
+  }
+
+  // Single-use: set verifiedAt and clear token in one conditional update
+  const updated = await prisma.registration.updateMany({
+    where: {
+      id: registration.id,
+      emailVerifyTokenHash: tokenHash,
+      emailVerifiedAt: null,
+      emailVerifyExpiresAt: { gt: now },
+    },
+    data: {
+      emailVerifiedAt: now,
+      emailVerifyTokenHash: null,
+      emailVerifyExpiresAt: null,
+    },
+  });
+
+  if (updated.count !== 1) {
+    // Race: another request won, or expired between check and update
+    const latest = await prisma.registration.findUnique({
+      where: { id: registration.id },
+      select: { emailVerifiedAt: true },
+    });
+    return {
+      outcome: latest?.emailVerifiedAt ? 'already_verified' : 'expired',
+      registrationId: registration.id,
+    };
+  }
+
+  return { outcome: 'ok', registrationId: registration.id };
+}
+
+export async function applyPhoneVerification(input: {
+  registrationId: string;
+  eventSlug: string;
+  code: string;
+  now?: Date;
+}): Promise<{ outcome: VerifyOutcome }> {
+  const now = input.now ?? new Date();
+  const registration = await prisma.registration.findFirst({
+    where: {
+      id: input.registrationId,
+      event: { slug: input.eventSlug },
+    },
+    select: {
+      id: true,
+      phoneVerifyCodeHash: true,
+      phoneVerifyExpiresAt: true,
+      phoneVerifiedAt: true,
+      phone: true,
+      smsConsent: true,
+    },
+  });
+
+  if (!registration || !registration.phone || registration.smsConsent !== true) {
+    return { outcome: 'invalid' };
+  }
+
+  const outcome = evaluatePhoneVerification({
+    storedHash: registration.phoneVerifyCodeHash,
+    expiresAt: registration.phoneVerifyExpiresAt,
+    verifiedAt: registration.phoneVerifiedAt,
+    providedCode: input.code,
+    now,
+  });
+
+  if (outcome !== 'ok') return { outcome };
+
+  const codeHash = hashVerifySecret(input.code.trim());
+  const updated = await prisma.registration.updateMany({
+    where: {
+      id: registration.id,
+      phoneVerifyCodeHash: codeHash,
+      phoneVerifiedAt: null,
+      phoneVerifyExpiresAt: { gt: now },
+    },
+    data: {
+      phoneVerifiedAt: now,
+      phoneVerifyCodeHash: null,
+      phoneVerifyExpiresAt: null,
+    },
+  });
+
+  if (updated.count !== 1) {
+    const latest = await prisma.registration.findUnique({
+      where: { id: registration.id },
+      select: { phoneVerifiedAt: true },
+    });
+    return {
+      outcome: latest?.phoneVerifiedAt ? 'already_verified' : 'expired',
+    };
+  }
+
+  return { outcome: 'ok' };
+}

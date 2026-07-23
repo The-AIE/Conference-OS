@@ -25,6 +25,7 @@ import {
 import { registrationAttributionData } from '@/lib/marketing-attribution-server';
 import type { UtmTouchInput } from '@/lib/marketing-attribution';
 import { notifySlackRegistrationConfirmed } from '@/lib/integrations/slack-notifications';
+import { issueAndSendContactVerification } from '@/lib/registration-verify-server';
 
 interface ValidateDiscountCodeInput {
   eventId: string;
@@ -262,6 +263,20 @@ export async function createRegistration(
         eventId: registration.eventId,
         sourceKey: `registration:${registration.id}`,
       });
+    }
+
+    // Email/phone verification is async and non-blocking: tokens are stored
+    // even when Resend/Twilio are unconfigured; send failures never fail
+    // registration completion (#290).
+    try {
+      await issueAndSendContactVerification({
+        registrationId: registration.id,
+      });
+    } catch (verifyError) {
+      console.error(
+        'Contact verification issue failed (registration still complete):',
+        verifyError instanceof Error ? verifyError.name : 'unknown'
+      );
     }
 
     return { data: registration };

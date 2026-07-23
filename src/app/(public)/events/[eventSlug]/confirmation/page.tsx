@@ -11,6 +11,9 @@ import Link from 'next/link';
 import { format } from 'date-fns';
 import { CheckCircle, Calendar, MapPin, Ticket, Mail } from 'lucide-react';
 import RequestTransferLink from './request-transfer-link';
+import ContactVerification from './contact-verification';
+import { isResendConfigured } from '@/lib/resend';
+import { isTwilioConfigured } from '@/lib/twilio';
 
 interface ConfirmationPageProps {
   params: Promise<{
@@ -267,6 +270,20 @@ export default async function ConfirmationPage({
             View Schedule
           </Link>
         </div>
+
+        <ContactVerification
+          eventSlug={eventSlug}
+          registrationId={registration.id}
+          initial={{
+            email: registration.email,
+            phone: registration.phone,
+            smsConsent: registration.smsConsent === true,
+            emailVerified: Boolean(registration.emailVerifiedAt),
+            phoneVerified: Boolean(registration.phoneVerifiedAt),
+            resendConfigured: isResendConfigured(),
+            twilioConfigured: isTwilioConfigured(),
+          }}
+        />
 
         {transferCutoffLabel && (
           <RequestTransferLink

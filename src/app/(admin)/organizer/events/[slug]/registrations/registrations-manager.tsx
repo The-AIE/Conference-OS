@@ -292,6 +292,7 @@ export default function RegistrationsManagerClient({
               <tr>
                 <SortableHeader label="Name" field="name" currentSort={query.sort} currentDirection={query.direction} basePath={basePath} query={queryValues} />
                 <SortableHeader label="Email" field="email" currentSort={query.sort} currentDirection={query.direction} basePath={basePath} query={queryValues} />
+                <th className="px-4 py-3 text-left font-semibold">Contact verify</th>
                 <SortableHeader label="Ticket" field="ticket" currentSort={query.sort} currentDirection={query.direction} basePath={basePath} query={queryValues} />
                 <SortableHeader label="Status" field="status" currentSort={query.sort} currentDirection={query.direction} basePath={basePath} query={queryValues} />
                 <SortableHeader label="Amount paid" field="amount" currentSort={query.sort} currentDirection={query.direction} basePath={basePath} query={queryValues} />
@@ -305,6 +306,42 @@ export default function RegistrationsManagerClient({
                 <tr key={registration.id} className="border-t border-gray-700">
                   <td className="px-4 py-3">{registration.firstName} {registration.lastName}</td>
                   <td className="px-4 py-3 text-sm">{registration.email}</td>
+                  <td className="px-4 py-3 text-xs">
+                    <div className="flex flex-col gap-1">
+                      <span
+                        className={
+                          registration.emailVerifiedAt
+                            ? 'text-green-400'
+                            : 'text-amber-400'
+                        }
+                        title={
+                          registration.emailVerifiedAt
+                            ? `Email verified ${new Date(registration.emailVerifiedAt).toLocaleString()}`
+                            : 'Email not verified'
+                        }
+                      >
+                        Email: {registration.emailVerifiedAt ? 'Verified' : 'Unverified'}
+                      </span>
+                      {registration.phone && registration.smsConsent ? (
+                        <span
+                          className={
+                            registration.phoneVerifiedAt
+                              ? 'text-green-400'
+                              : 'text-amber-400'
+                          }
+                          title={
+                            registration.phoneVerifiedAt
+                              ? `Phone verified ${new Date(registration.phoneVerifiedAt).toLocaleString()}`
+                              : 'Phone not verified'
+                          }
+                        >
+                          Phone: {registration.phoneVerifiedAt ? 'Verified' : 'Unverified'}
+                        </span>
+                      ) : (
+                        <span className="text-gray-500">Phone: —</span>
+                      )}
+                    </div>
+                  </td>
                   <td className="px-4 py-3 text-sm">{registration.ticketName}</td>
                   <td className="px-4 py-3"><RegistrationStatusBadge status={registration.status} /></td>
                   <td className="px-4 py-3 text-sm">
