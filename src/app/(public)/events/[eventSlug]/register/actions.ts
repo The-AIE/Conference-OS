@@ -33,6 +33,8 @@ import {
   loadEventSponsorTierScope,
 } from '@/lib/sponsor-consent-server';
 import { generateAccessToken } from '@/lib/access-token';
+import { onRegistrationConfirmedForWebinarSync } from '@/lib/esp/webinar-registrant-dispatch';
+
 
 interface ValidateDiscountCodeInput {
   eventId: string;
@@ -295,6 +297,17 @@ export async function createRegistration(
         console.error(
           'Referral conversion attribution failed (registration still complete):',
           referralError instanceof Error ? referralError.name : 'unknown'
+        );
+      }
+
+      // #469: virtual ticket → auto-enroll Beehiiv webinars + enqueue push.
+      // Await so serverless cannot freeze before inngest.send; never fails registration.
+      try {
+        await onRegistrationConfirmedForWebinarSync(registration.id);
+      } catch (webinarSyncError) {
+        console.error(
+          'Webinar registrant sync dispatch failed (registration still complete):',
+          webinarSyncError instanceof Error ? webinarSyncError.name : 'unknown'
         );
       }
     }

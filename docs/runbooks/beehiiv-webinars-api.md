@@ -109,6 +109,34 @@ if (result.status === "ok") {
 Tests may override capabilities and inject `fetchImpl` to exercise the HTTP
 layer without waiting on Beehiiv’s roadmap.
 
+## Registrant sync (#469)
+
+Bidirectional `VirtualRegistration` ↔ Beehiiv webinar registrants:
+
+| Path | Module | Trigger |
+|---|---|---|
+| COS → Beehiiv push | `src/lib/esp/webinar-registrant-sync.ts` + Inngest `webinar-registrant-beehiiv-push` | Public virtual-session register; confirmed event registration with `TicketType.isVirtual` (auto-enroll) |
+| Beehiiv → COS pull | same + Inngest `webinar-registrant-beehiiv-reconcile` / daily cron 14:00 UTC | Event or cron |
+
+**Guards:** `provider === BEEHIIV`, `VirtualSession.externalId` set, Beehiiv env configured.
+
+**Consent (B8):** push skips when `canSend(email, email, event_updates)` is false.
+
+**Fill-empty (pull):** COS-owned name/attendance fields are not overwritten when set; `externalId` + `espSynced` update from Beehiiv.
+
+**Visibility:** `EspSync` rows with `recordType = VIRTUAL_REGISTRATION` (SUCCESS / FAILED / SKIPPED). User-facing register paths never 500 on Beehiiv failure (queue + EspSync).
+
+### Known limitations
+
+**`VirtualRegistration` uniqueness under concurrency.** There is no unique
+constraint on `(virtualSessionId, email)`. Auto-enroll (confirmed registration
+with `TicketType.isVirtual`) and the daily Beehiiv → COS reconcile both use
+read-then-create; concurrent paths for the same session + email can insert
+duplicate rows. Mitigate in a follow-up: additive
+`@@unique([virtualSessionId, email])` plus upsert on both creation paths
+(#578). Schema change must go through the `cos-schema` claimant (not this
+PR / #469).
+
 ## Re-audit checklist (when enabling ops)
 
 1. Confirm path + method on [developers.beehiiv.com](https://developers.beehiiv.com/).

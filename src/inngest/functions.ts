@@ -17,6 +17,11 @@ import {
   morningBriefRecipientSend,
 } from "./morning-brief";
 import { sessionSignupReminder } from "./session-reminders";
+import {
+  webinarRegistrantDailyReconcile,
+  webinarRegistrantPush,
+  webinarRegistrantReconcile,
+} from "./webinar-registrant-sync";
 
 const jobLog = createLogger("inngest");
 
@@ -91,4 +96,7 @@ export const functions = [
   morningBriefRecipientSend,
   beehiivAttendanceCron,
   beehiivAttendanceOnDemand,
+  webinarRegistrantPush,
+  webinarRegistrantReconcile,
+  webinarRegistrantDailyReconcile,
 ];

@@ -1,0 +1,523 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  BEEHIIV_WEBINARS_API_CAPABILITIES,
+  BeehiivWebinarsClient,
+  type BeehiivWebinarsClientOptions,
+  type BeehiivWebinarOperation,
+} from "@/lib/esp/beehiiv-webinars";
+
+const mocks = vi.hoisted(() => ({
+  virtualRegistrationFindUnique: vi.fn(),
+  virtualRegistrationFindFirst: vi.fn(),
+  virtualRegistrationUpdate: vi.fn(),
+  virtualRegistrationCreate: vi.fn(),
+  virtualSessionFindUnique: vi.fn(),
+  virtualSessionFindMany: vi.fn(),
+  registrationFindUnique: vi.fn(),
+  espSyncCreate: vi.fn(),
+  isBeehiivWebinarsConfigured: vi.fn(),
+  canSend: vi.fn(),
+  inngestSend: vi.fn(),
+}));
+
+vi.mock("@/lib/db", () => ({
+  prisma: {
+    virtualRegistration: {
+      findUnique: mocks.virtualRegistrationFindUnique,
+      findFirst: mocks.virtualRegistrationFindFirst,
+      update: mocks.virtualRegistrationUpdate,
+      create: mocks.virtualRegistrationCreate,
+    },
+    virtualSession: {
+      findUnique: mocks.virtualSessionFindUnique,
+      findMany: mocks.virtualSessionFindMany,
+    },
+    registration: {
+      findUnique: mocks.registrationFindUnique,
+    },
+    espSync: {
+      create: mocks.espSyncCreate,
+    },
+  },
+}));
+
+vi.mock("@/lib/esp/beehiiv-webinars", async () => {
+  const actual = await vi.importActual<
+    typeof import("@/lib/esp/beehiiv-webinars")
+  >("@/lib/esp/beehiiv-webinars");
+  return {
+    ...actual,
+    isBeehiivWebinarsConfigured: mocks.isBeehiivWebinarsConfigured,
+  };
+});
+
+vi.mock("@/lib/comm-preferences", () => ({
+  canSend: mocks.canSend,
+}));
+
+vi.mock("@/inngest/client", () => ({
+  inngest: {
+    send: mocks.inngestSend,
+  },
+}));
+
+import {
+  autoEnrollVirtualRegistrationsForRegistration,
+  pullBeehiivRegistrantsForSession,
+  pushVirtualRegistrationToBeehiiv,
+} from "@/lib/esp/webinar-registrant-sync";
+import {
+  enqueueBeehiivRegistrantPush,
+  onRegistrationConfirmedForWebinarSync,
+} from "@/lib/esp/webinar-registrant-dispatch";
+
+const CONFIGURED_ENV = {
+  BEEHIIV_API_KEY: "bh_test_key",
+  BEEHIIV_PUBLICATION_ID: "pub_test",
+};
+
+function enabled(
+  operation: BeehiivWebinarOperation,
+): BeehiivWebinarsClientOptions["capabilities"] {
+  return {
+    [operation]: {
+      ...BEEHIIV_WEBINARS_API_CAPABILITIES[operation],
+      supported: true,
+    },
+  };
+}
+
+function jsonResponse(status: number, body: unknown) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => body,
+  };
+}
+
+const baseVr = {
+  id: "vr_1",
+  email: "Ada@Example.com",
+  firstName: "Ada",
+  lastName: "Lovelace",
+  organization: "Analytical Engines",
+  externalId: null as string | null,
+  espSynced: false,
+  virtualSession: {
+    id: "vs_1",
+    provider: "BEEHIIV" as const,
+    externalId: "webinar_abc",
+    session: { eventId: "evt_1" },
+  },
+};
+
+describe("pushVirtualRegistrationToBeehiiv", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.isBeehiivWebinarsConfigured.mockReturnValue(true);
+    mocks.canSend.mockResolvedValue(true);
+    mocks.espSyncCreate.mockResolvedValue({});
+    mocks.virtualRegistrationUpdate.mockResolvedValue({});
+  });
+
+  it("skips non-Beehiiv sessions", async () => {
+    mocks.virtualRegistrationFindUnique.mockResolvedValue({
+      ...baseVr,
+      virtualSession: {
+        ...baseVr.virtualSession,
+        provider: "ZOOM",
+      },
+    });
+
+    const result = await pushVirtualRegistrationToBeehiiv("vr_1");
+    expect(result).toMatchObject({
+      status: "skipped",
+      reason: "not_beehiiv",
+    });
+  });
+
+  it("skips when VirtualSession.externalId is missing", async () => {
+    mocks.virtualRegistrationFindUnique.mockResolvedValue({
+      ...baseVr,
+      virtualSession: {
+        ...baseVr.virtualSession,
+        externalId: null,
+      },
+    });
+
+    const result = await pushVirtualRegistrationToBeehiiv("vr_1");
+    expect(result).toMatchObject({
+      status: "skipped",
+      reason: "missing_external_id",
+    });
+    expect(mocks.espSyncCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          status: "SKIPPED",
+          recordType: "VIRTUAL_REGISTRATION",
+        }),
+      }),
+    );
+  });
+
+  it("skips push when email/event_updates is opted out", async () => {
+    mocks.virtualRegistrationFindUnique.mockResolvedValue(baseVr);
+    mocks.canSend.mockResolvedValue(false);
+
+    const result = await pushVirtualRegistrationToBeehiiv("vr_1", {
+      canSendFn: async () => false,
+    });
+    expect(result).toMatchObject({
+      status: "skipped",
+      reason: "consent_opted_out",
+    });
+  });
+
+  it("returns alreadySynced when espSynced + externalId set", async () => {
+    mocks.virtualRegistrationFindUnique.mockResolvedValue({
+      ...baseVr,
+      externalId: "reg_beehiiv_1",
+      espSynced: true,
+    });
+
+    const result = await pushVirtualRegistrationToBeehiiv("vr_1");
+    expect(result).toMatchObject({
+      status: "ok",
+      alreadySynced: true,
+      beehiivRegistrantId: "reg_beehiiv_1",
+    });
+  });
+
+  it("pushes via mocked Beehiiv client and marks espSynced", async () => {
+    mocks.virtualRegistrationFindUnique.mockResolvedValue(baseVr);
+
+    const fetchImpl = vi.fn().mockResolvedValue(
+      jsonResponse(200, {
+        data: {
+          id: "reg_beehiiv_9",
+          email: "ada@example.com",
+          first_name: "Ada",
+          last_name: "Lovelace",
+        },
+      }),
+    );
+
+    const client = new BeehiivWebinarsClient({
+      env: CONFIGURED_ENV,
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      capabilities: enabled("add_registrant"),
+    });
+
+    const result = await pushVirtualRegistrationToBeehiiv("vr_1", {
+      client,
+      canSendFn: async () => true,
+    });
+
+    expect(result).toMatchObject({
+      status: "ok",
+      beehiivRegistrantId: "reg_beehiiv_9",
+    });
+    expect(mocks.virtualRegistrationUpdate).toHaveBeenCalledWith({
+      where: { id: "vr_1" },
+      data: { externalId: "reg_beehiiv_9", espSynced: true },
+    });
+    expect(mocks.espSyncCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          status: "SUCCESS",
+          direction: "OUTBOUND",
+          espContactId: "reg_beehiiv_9",
+        }),
+      }),
+    );
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+
+  it("records FAILED EspSync and returns failed on Beehiiv error", async () => {
+    mocks.virtualRegistrationFindUnique.mockResolvedValue(baseVr);
+
+    const fetchImpl = vi.fn().mockResolvedValue(jsonResponse(500, {}));
+    const client = new BeehiivWebinarsClient({
+      env: CONFIGURED_ENV,
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      capabilities: enabled("add_registrant"),
+    });
+
+    const result = await pushVirtualRegistrationToBeehiiv("vr_1", {
+      client,
+      canSendFn: async () => true,
+    });
+
+    expect(result.status).toBe("failed");
+    if (result.status === "failed") {
+      expect(result.reason).toBe("error");
+    }
+    expect(mocks.espSyncCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ status: "FAILED" }),
+      }),
+    );
+    expect(mocks.virtualRegistrationUpdate).not.toHaveBeenCalled();
+  });
+
+  it("returns not_supported without network when capability is off", async () => {
+    mocks.virtualRegistrationFindUnique.mockResolvedValue(baseVr);
+
+    const fetchImpl = vi.fn();
+    const client = new BeehiivWebinarsClient({
+      env: CONFIGURED_ENV,
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      // default capabilities: all unsupported
+    });
+
+    const result = await pushVirtualRegistrationToBeehiiv("vr_1", {
+      client,
+      canSendFn: async () => true,
+    });
+
+    expect(result).toMatchObject({
+      status: "failed",
+      reason: "not_supported",
+    });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+});
+
+describe("pullBeehiivRegistrantsForSession", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.isBeehiivWebinarsConfigured.mockReturnValue(true);
+    mocks.espSyncCreate.mockResolvedValue({});
+  });
+
+  it("creates missing VirtualRegistration rows from Beehiiv list", async () => {
+    mocks.virtualSessionFindUnique.mockResolvedValue({
+      id: "vs_1",
+      provider: "BEEHIIV",
+      externalId: "webinar_abc",
+      session: { eventId: "evt_1" },
+    });
+    mocks.virtualRegistrationFindFirst.mockResolvedValue(null);
+    mocks.virtualRegistrationCreate.mockResolvedValue({ id: "vr_new" });
+
+    const fetchImpl = vi.fn().mockResolvedValue(
+      jsonResponse(200, {
+        data: [
+          {
+            id: "reg_1",
+            email: "new@example.com",
+            first_name: "New",
+            last_name: "Person",
+          },
+        ],
+      }),
+    );
+
+    const client = new BeehiivWebinarsClient({
+      env: CONFIGURED_ENV,
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      capabilities: enabled("list_registrants"),
+    });
+
+    const result = await pullBeehiivRegistrantsForSession("vs_1", { client });
+    expect(result).toMatchObject({
+      status: "ok",
+      listed: 1,
+      created: 1,
+      updated: 0,
+    });
+    expect(mocks.virtualRegistrationCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        virtualSessionId: "vs_1",
+        email: "new@example.com",
+        firstName: "New",
+        lastName: "Person",
+        externalId: "reg_1",
+        espSynced: true,
+      }),
+    });
+  });
+
+  it("fill-empty only: does not overwrite COS-owned names", async () => {
+    mocks.virtualSessionFindUnique.mockResolvedValue({
+      id: "vs_1",
+      provider: "BEEHIIV",
+      externalId: "webinar_abc",
+      session: { eventId: "evt_1" },
+    });
+    mocks.virtualRegistrationFindFirst.mockResolvedValue({
+      id: "vr_1",
+      email: "ada@example.com",
+      firstName: "Ada",
+      lastName: "Lovelace",
+      organization: "COS Org",
+      externalId: null,
+      espSynced: false,
+    });
+    mocks.virtualRegistrationUpdate.mockResolvedValue({});
+
+    const fetchImpl = vi.fn().mockResolvedValue(
+      jsonResponse(200, {
+        data: [
+          {
+            id: "reg_bee",
+            email: "ada@example.com",
+            first_name: "BeehiivFirst",
+            last_name: "BeehiivLast",
+          },
+        ],
+      }),
+    );
+
+    const client = new BeehiivWebinarsClient({
+      env: CONFIGURED_ENV,
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      capabilities: enabled("list_registrants"),
+    });
+
+    const result = await pullBeehiivRegistrantsForSession("vs_1", { client });
+    expect(result.status).toBe("ok");
+    expect(result.updated).toBe(1);
+    expect(mocks.virtualRegistrationUpdate).toHaveBeenCalledWith({
+      where: { id: "vr_1" },
+      data: expect.objectContaining({
+        firstName: "Ada",
+        lastName: "Lovelace",
+        externalId: "reg_bee",
+        espSynced: true,
+      }),
+    });
+  });
+
+  it("skips non-Beehiiv sessions without calling the network", async () => {
+    mocks.virtualSessionFindUnique.mockResolvedValue({
+      id: "vs_1",
+      provider: "ZOOM",
+      externalId: "z_1",
+      session: { eventId: "evt_1" },
+    });
+    const fetchImpl = vi.fn();
+    const client = new BeehiivWebinarsClient({
+      env: CONFIGURED_ENV,
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      capabilities: enabled("list_registrants"),
+    });
+
+    const result = await pullBeehiivRegistrantsForSession("vs_1", { client });
+    expect(result).toMatchObject({
+      status: "skipped",
+      reason: "not_beehiiv",
+    });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+});
+
+describe("autoEnrollVirtualRegistrationsForRegistration", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("skips non-virtual tickets with no linked VR rows", async () => {
+    mocks.registrationFindUnique.mockResolvedValue({
+      id: "reg_1",
+      status: "CONFIRMED",
+      email: "a@example.com",
+      firstName: "A",
+      lastName: "B",
+      organization: null,
+      eventId: "evt_1",
+      ticketType: { isVirtual: false },
+      virtualRegistrations: [],
+    });
+
+    const result = await autoEnrollVirtualRegistrationsForRegistration("reg_1");
+    expect(result).toMatchObject({
+      skippedReason: "not_virtual_ticket",
+      created: 0,
+    });
+    expect(mocks.virtualSessionFindMany).not.toHaveBeenCalled();
+  });
+
+  it("creates VR rows for BEEHIIV sessions when ticket is virtual", async () => {
+    mocks.registrationFindUnique.mockResolvedValue({
+      id: "reg_1",
+      status: "CONFIRMED",
+      email: "Ada@Example.com",
+      firstName: "Ada",
+      lastName: "Lovelace",
+      organization: null,
+      eventId: "evt_1",
+      ticketType: { isVirtual: true },
+      virtualRegistrations: [],
+    });
+    mocks.virtualSessionFindMany.mockResolvedValue([
+      { id: "vs_1", externalId: "w_1" },
+      { id: "vs_2", externalId: null },
+    ]);
+    mocks.virtualRegistrationFindFirst.mockResolvedValue(null);
+    mocks.virtualRegistrationCreate.mockResolvedValue({ id: "vr_new" });
+
+    const result = await autoEnrollVirtualRegistrationsForRegistration("reg_1");
+    expect(result.created).toBe(1);
+    expect(result.virtualRegistrationIds).toEqual(["vr_new"]);
+    expect(mocks.virtualRegistrationCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        virtualSessionId: "vs_1",
+        registrationId: "reg_1",
+        email: "ada@example.com",
+        espSynced: false,
+      }),
+      select: { id: true },
+    });
+  });
+});
+
+describe("dispatch helpers", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.inngestSend.mockResolvedValue({ ids: ["evt"] });
+  });
+
+  it("enqueueBeehiivRegistrantPush sends Inngest event and never throws", async () => {
+    await expect(enqueueBeehiivRegistrantPush("vr_1")).resolves.toBe(true);
+    expect(mocks.inngestSend).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: "virtual-registration/beehiiv.push",
+        data: { virtualRegistrationId: "vr_1" },
+      }),
+    );
+
+    mocks.inngestSend.mockRejectedValueOnce(new Error("inngest down"));
+    await expect(enqueueBeehiivRegistrantPush("vr_1")).resolves.toBe(false);
+  });
+
+  it("onRegistrationConfirmedForWebinarSync auto-enrolls and enqueues", async () => {
+    mocks.registrationFindUnique.mockResolvedValue({
+      id: "reg_1",
+      status: "CONFIRMED",
+      email: "a@example.com",
+      firstName: "A",
+      lastName: "B",
+      organization: null,
+      eventId: "evt_1",
+      ticketType: { isVirtual: true },
+      virtualRegistrations: [],
+    });
+    mocks.virtualSessionFindMany.mockResolvedValue([
+      { id: "vs_1", externalId: "w_1" },
+    ]);
+    mocks.virtualRegistrationFindFirst.mockResolvedValue(null);
+    mocks.virtualRegistrationCreate.mockResolvedValue({ id: "vr_new" });
+
+    const result = await onRegistrationConfirmedForWebinarSync("reg_1");
+    expect(result.enqueued).toBe(1);
+    expect(result.virtualRegistrationIds).toEqual(["vr_new"]);
+    expect(mocks.inngestSend).toHaveBeenCalled();
+  });
+});

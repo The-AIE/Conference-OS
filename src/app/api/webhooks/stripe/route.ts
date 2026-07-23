@@ -19,6 +19,7 @@ import {
 import { tryAttributeReferralOnRegistration } from '@/lib/referral';
 import { errorResponse } from '@/lib/errors';
 import { createLogger } from '@/lib/logger';
+import { onRegistrationConfirmedForWebinarSync } from '@/lib/esp/webinar-registrant-dispatch';
 
 const log = createLogger('stripe-webhook');
 
@@ -305,6 +306,21 @@ export async function POST(request: NextRequest) {
             log.error('Referral conversion on paid confirmation failed', referralError, {
               code: 'ERR_INT_002',
             });
+          }
+
+          // #469: virtual ticket → auto-enroll Beehiiv webinars + enqueue push.
+          // Await so serverless cannot freeze before inngest.send; never fails webhook.
+          try {
+            await onRegistrationConfirmedForWebinarSync(
+              confirmation.registration.id,
+            );
+          } catch (webinarSyncError) {
+            console.error(
+              'Webinar registrant sync dispatch failed (webhook still succeeds):',
+              webinarSyncError instanceof Error
+                ? webinarSyncError.name
+                : 'unknown',
+            );
           }
         } else {
           await retryFailedSlackRegistrationConfirmation({

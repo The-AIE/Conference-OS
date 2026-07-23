@@ -7,6 +7,7 @@
 
 import { prisma } from '@/lib/db';
 import { assertNotDemoEvent } from '@/lib/demo-mode-guard';
+import { enqueueBeehiivRegistrantPush } from '@/lib/esp/webinar-registrant-dispatch';
 import { VirtualSessionStatus } from '@prisma/client';
 
 export interface RegisterVirtualSessionData {
@@ -41,6 +42,10 @@ export async function registerForVirtualSession(
     });
 
     if (existingReg) {
+      // Re-enqueue push if a prior Beehiiv sync never completed (#469).
+      if (!existingReg.espSynced) {
+        void enqueueBeehiivRegistrantPush(existingReg.id);
+      }
       return {
         success: true,
         message: 'You are already registered for this session',
@@ -54,7 +59,7 @@ export async function registerForVirtualSession(
         virtualSessionId,
         firstName: data.firstName,
         lastName: data.lastName,
-        email: data.email,
+        email: data.email.trim().toLowerCase(),
         organization: data.organization || null,
         joinedAt: null,
         leftAt: null,
@@ -72,6 +77,9 @@ export async function registerForVirtualSession(
         },
       },
     });
+
+    // #469: fire-and-forget Beehiiv webinar registrant push (never fails UX).
+    void enqueueBeehiivRegistrantPush(registration.id);
 
     return {
       success: true,
