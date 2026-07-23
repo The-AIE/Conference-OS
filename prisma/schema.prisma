@@ -1202,6 +1202,11 @@ model ApiKey {
   keyHash    String    @unique
   keyPrefix  String
   scopes     String[]
+  // MCP role driving ACL capability tier: speaker_admin | event_admin |
+  // cos_admin. Null = read-only key (existing public MCP keys stay unchanged).
+  // Validated in app code (src/lib/mcp-acl.ts); kept as String to avoid
+  // coupling the generated Prisma client enum to build-time regeneration.
+  mcpRole    String?
   lastUsedAt DateTime?
   expiresAt  DateTime?
   isActive   Boolean   @default(true)

@@ -6,8 +6,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { validateApiKey } from "@/lib/api-auth";
 import { validateJsonRpc, handleMcpRequest } from "@/lib/mcp-server";
+import type { McpAuthContext } from "@/lib/mcp-acl";
 
-// In-memory rate limit tracking (per API key prefix)
+// In-memory rate limit tracking (per API key)
 const rateLimitMap = new Map<string, { count: number; resetAt: number }>();
 const RATE_LIMIT = 60; // requests per minute
 const RATE_WINDOW = 60_000; // 1 minute in ms
@@ -31,7 +32,7 @@ function checkRateLimit(keyId: string): { allowed: boolean; remaining: number; r
 }
 
 export async function POST(req: NextRequest) {
-  // Authenticate
+  // Authenticate — every MCP key must carry the "mcp" scope.
   const authResult = await validateApiKey(req, "mcp");
   if (authResult instanceof NextResponse) {
     return authResult;
@@ -69,8 +70,15 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(validated.error, { status: 400, headers });
   }
 
-  // Handle the request
-  const response = await handleMcpRequest(validated, authResult.eventId, authResult.keyId);
+  // Build the auth context (role + event scope) and dispatch.
+  const ctx: McpAuthContext = {
+    keyId: authResult.keyId,
+    eventId: authResult.eventId,
+    scopes: authResult.scopes,
+    role: authResult.mcpRole,
+  };
+
+  const response = await handleMcpRequest(validated, ctx);
   return NextResponse.json(response, { headers });
 }
 
@@ -78,8 +86,10 @@ export async function POST(req: NextRequest) {
 export async function GET() {
   return NextResponse.json({
     name: "Conference OS MCP Server",
-    version: "1.0.0",
-    description: "MCP endpoint for AI agent connectivity. Send JSON-RPC POST requests with a Bearer token.",
+    version: "2.0.0",
+    description:
+      "MCP endpoint for AI agent connectivity. Send JSON-RPC POST requests with a Bearer token. " +
+      "Capabilities are gated by the key's role: speaker_admin, event_admin, or cos_admin.",
     manifest: "/.well-known/mcp.json",
   });
 }

@@ -5,9 +5,30 @@
  */
 
 /**
- * MCP access-control metadata for the capability reference and (later)
- * role-filtered tools/list. Current production surface is read-only tools
- * gated by the ApiKey `mcp` scope; write tools and finer roles land with F-25/B17.
+ * MCP role-based access control + capability metadata.
+ *
+ * Three mintable MCP roles, as tiers of capability. Each higher tier is a
+ * strict superset of the one below it:
+ *
+ *   speaker_admin  → read + change/update speakers (and the CFP pipeline)
+ *   event_admin    → everything speaker_admin can do, plus update anything
+ *                    scoped to a single event (schedule, event settings, FAQ)
+ *   cos_admin      → everything, across every event, plus system-level
+ *                    operations (create events, mint API keys)
+ *
+ * The role rides on the ApiKey record (ApiKey.mcpRole). A key with no role
+ * is treated as read-only — it can call the read tools and nothing else.
+ * This keeps the existing public read-only MCP keys working unchanged.
+ *
+ * Event scoping is orthogonal to role and enforced by ApiKey.eventId:
+ *   - eventId set  → the key may only touch that one event. speaker_admin
+ *                    and event_admin keys are expected to be event-scoped.
+ *   - eventId null → the key is system-wide. Only cos_admin keys should be
+ *                    minted this way; they may act across events.
+ *
+ * Clerk UserRole authorize() (src/lib/authz.ts / #419) is the human-session
+ * spine; this module is the API-key spine for MCP. They are complementary,
+ * not interchangeable.
  */
 
 /** Whether a tool mutates event data. */
@@ -15,13 +36,212 @@ export type McpAccessMode = "read" | "write";
 
 /**
  * Permission string required on the authenticating principal.
- * Today every MCP call needs the ApiKey scope `"mcp"`. Finer roles
- * (`read_only` → `cos_admin`) are reserved for the RBAC upgrade.
+ * Today every MCP call needs the ApiKey scope `"mcp"`. Role tiers refine
+ * which tools are listed and callable after that gate.
  */
 export type McpPermission = "mcp";
 
-/** Capability tiers planned for ApiKey.mcpRole / EventMember (B17). */
-export type McpRole = "read_only" | "speaker_admin" | "event_admin" | "cos_admin";
+/**
+ * Mintable MCP roles stored on ApiKey.mcpRole.
+ * Null / missing role on a key means read-only (see roleRank).
+ */
+export type McpRole = "speaker_admin" | "event_admin" | "cos_admin";
+
+/**
+ * Documented minimum role for a tool (includes synthetic read_only for
+ * keys with mcpRole = null). Used by the capability reference UI.
+ */
+export type McpMinRole = "read_only" | McpRole;
+
+/** Capability tiers tools declare; roles must reach the tier to call. */
+export type McpToolTier = "read" | "speaker" | "event" | "system";
+
+export const MCP_ROLES: McpRole[] = ["speaker_admin", "event_admin", "cos_admin"];
+
+/** Human-readable labels used in docs, key-minting UI, and error messages. */
+export const MCP_ROLE_LABELS: Record<McpRole, string> = {
+  speaker_admin: "Speaker Administrator",
+  event_admin: "Event Administrator",
+  cos_admin: "Conference OS Administrator",
+};
+
+/** Capability tiers, low → high. A role can call any tool whose tier is <= its own. */
+const CAP_RANK: Record<McpToolTier, number> = {
+  read: 0,
+  speaker: 1,
+  event: 2,
+  system: 3,
+};
+
+/** The highest capability tier each role is allowed to reach. */
+const ROLE_RANK: Record<McpRole, number> = {
+  speaker_admin: CAP_RANK.speaker,
+  event_admin: CAP_RANK.event,
+  cos_admin: CAP_RANK.system,
+};
+
+export function isMcpRole(value: unknown): value is McpRole {
+  return typeof value === "string" && (MCP_ROLES as string[]).includes(value);
+}
+
+/** No role → read-only (rank 0). Otherwise the role's max tier. */
+export function roleRank(role: McpRole | null): number {
+  return role ? ROLE_RANK[role] : CAP_RANK.read;
+}
+
+export function roleCanReach(role: McpRole | null, tier: McpToolTier): boolean {
+  return roleRank(role) >= CAP_RANK[tier];
+}
+
+/** Map a tool tier to the documented minimum mintable/synthetic role. */
+export function minRoleForTier(tier: McpToolTier): McpMinRole {
+  if (tier === "system") return "cos_admin";
+  if (tier === "event") return "event_admin";
+  if (tier === "speaker") return "speaker_admin";
+  return "read_only";
+}
+
+export interface McpAuthContext {
+  keyId: string;
+  /** The key's event scope. null = system-wide (cos_admin). */
+  eventId: string | null;
+  scopes: string[];
+  role: McpRole | null;
+}
+
+export type AuthorizeResult =
+  | { ok: true; eventId: string | null }
+  | { ok: false; code: number; message: string };
+
+/**
+ * Decide whether a tool call is permitted and resolve the effective event
+ * id the handler should operate on.
+ *
+ * @param tier          the tier the tool requires
+ * @param ctx           the caller (from the validated API key)
+ * @param targetEventId the eventId the caller passed in the tool args (or null)
+ */
+export function authorizeToolCall(
+  tier: McpToolTier,
+  ctx: McpAuthContext,
+  targetEventId: string | null
+): AuthorizeResult {
+  // 1) Role must reach the tool's tier.
+  if (!roleCanReach(ctx.role, tier)) {
+    const need =
+      tier === "system"
+        ? MCP_ROLE_LABELS.cos_admin
+        : tier === "event"
+          ? MCP_ROLE_LABELS.event_admin
+          : MCP_ROLE_LABELS.speaker_admin;
+    return {
+      ok: false,
+      code: -32003, // application-defined: forbidden
+      message: `This tool requires the ${need} role or higher.`,
+    };
+  }
+
+  // 2) System-tier tools are cross-event by nature; no event scoping.
+  if (tier === "read" && ctx.eventId === null) {
+    // system-wide read key: honor whatever event the caller named.
+    return { ok: true, eventId: targetEventId };
+  }
+  if (tier === "system") {
+    return { ok: true, eventId: targetEventId };
+  }
+
+  // 3) Event-scoped key: it may only ever act on its own event.
+  if (ctx.eventId) {
+    if (targetEventId && targetEventId !== ctx.eventId) {
+      return {
+        ok: false,
+        code: -32602,
+        message: "eventId does not match this API key's event scope.",
+      };
+    }
+    // Inherit the key's event when the caller omits it.
+    return { ok: true, eventId: ctx.eventId };
+  }
+
+  // 4) System-wide key acting at speaker/event tier (e.g. a cos_admin key):
+  //    an explicit target event is required so we know what to touch.
+  if (!targetEventId) {
+    return {
+      ok: false,
+      code: -32602,
+      message: "eventId is required for this tool when using a system-wide key.",
+    };
+  }
+  return { ok: true, eventId: targetEventId };
+}
+
+/**
+ * For entity-addressed writes (update_speaker by sessionId, set_cfp_status by
+ * submissionId, …) the router can't know the event up front. After the handler
+ * loads the entity, it calls this to confirm the entity's event is inside the
+ * key's scope. A system-wide key (eventId null) passes for any event.
+ */
+export function eventInScope(ctx: McpAuthContext, entityEventId: string | null): boolean {
+  if (ctx.eventId === null) return true;
+  return ctx.eventId === entityEventId;
+}
+
+/**
+ * Default REST scope bundle stamped onto a key when it is minted for a role.
+ * The MCP endpoint itself only requires the "mcp" scope (capability is driven
+ * by mcpRole); these bundles decide what the same key can do against the
+ * granular /api/v1 REST surface.
+ */
+export const DEFAULT_SCOPES_FOR_ROLE: Record<McpRole, string[]> = {
+  speaker_admin: ["mcp", "sessions:read", "sessions:write", "cfp:read", "cfp:write"],
+  event_admin: [
+    "mcp",
+    "events:read",
+    "events:write",
+    "sessions:read",
+    "sessions:write",
+    "cfp:read",
+    "cfp:write",
+    "rooms:read",
+    "rooms:write",
+    "sponsors:read",
+    "sponsors:write",
+    "comms:read",
+    "comms:write",
+    "reports:read",
+    "faq:read",
+    "faq:write",
+    "registrations:read",
+    "scholarships:read",
+    "scholarships:write",
+    "checkin:write",
+  ],
+  cos_admin: [
+    "mcp",
+    "events:read",
+    "events:write",
+    "registrations:read",
+    "registrations:write",
+    "scholarships:read",
+    "scholarships:write",
+    "cfp:read",
+    "cfp:write",
+    "sessions:read",
+    "sessions:write",
+    "rooms:read",
+    "rooms:write",
+    "sponsors:read",
+    "sponsors:write",
+    "comms:read",
+    "comms:write",
+    "reports:read",
+    "faq:read",
+    "faq:write",
+    "checkin:write",
+  ],
+};
+
+// ─── Capability-reference helpers (docs / organizer UI) ───────────────────
 
 export interface McpToolAcl {
   /** Read vs write (and future dry-run annotations live here). */
@@ -29,18 +249,27 @@ export interface McpToolAcl {
   /** ApiKey scope (or future membership capability) required to call the tool. */
   requiredPermission: McpPermission;
   /**
-   * Minimum planned role when role-filtered tools/list ships.
-   * Documented for agents; not enforced until B17.
+   * Minimum role when role-filtered tools/list is active.
+   * Enforced at tools/call via authorizeToolCall + roleCanReach.
    */
-  minRole: McpRole;
+  minRole: McpMinRole;
 }
 
-/** Default ACL for today's production read-only MCP tools. */
+/** Default ACL for production read-only MCP tools. */
 export const MCP_READ_ONLY_ACL: McpToolAcl = {
   access: "read",
   requiredPermission: "mcp",
   minRole: "read_only",
 };
+
+/** Build ACL metadata for a tool from its tier and write flag. */
+export function aclForTool(tier: McpToolTier, write: boolean): McpToolAcl {
+  return {
+    access: write ? "write" : "read",
+    requiredPermission: "mcp",
+    minRole: minRoleForTier(tier),
+  };
+}
 
 export function isWriteAccess(access: McpAccessMode): boolean {
   return access === "write";

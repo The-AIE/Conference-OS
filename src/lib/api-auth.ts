@@ -6,6 +6,7 @@
 import { prisma } from "./db";
 import bcrypt from "bcryptjs";
 import { NextRequest, NextResponse } from "next/server";
+import { isMcpRole, type McpRole } from "./mcp-acl";
 
 export type ApiScope =
   | "events:read" | "events:write"
@@ -25,6 +26,8 @@ export interface ApiAuthResult {
   keyId: string;
   eventId: string | null;
   scopes: string[];
+  /** MCP role carried by this key (null = read-only). */
+  mcpRole: McpRole | null;
 }
 
 export async function validateApiKey(
@@ -82,6 +85,7 @@ export async function validateApiKey(
     keyId: matchedKey.id,
     eventId: matchedKey.eventId,
     scopes: matchedKey.scopes,
+    mcpRole: isMcpRole(matchedKey.mcpRole) ? matchedKey.mcpRole : null,
   };
 }
 

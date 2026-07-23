@@ -5,12 +5,19 @@
  */
 import { describe, expect, it } from "vitest";
 import {
+  authorizeToolCall,
   describeMcpAcl,
   isDeniedMcpTool,
+  isMcpRole,
   isReadAccess,
   isWriteAccess,
   MCP_READ_ONLY_ACL,
+  MCP_ROLES,
+  MCP_ROLE_LABELS,
   MCP_TOOL_DENYLIST,
+  DEFAULT_SCOPES_FOR_ROLE,
+  roleCanReach,
+  type McpAuthContext,
 } from "../../src/lib/mcp-acl";
 import {
   getMcpCapabilityManifest,
@@ -18,6 +25,7 @@ import {
   listMcpCapabilities,
   MCP_TOOLS,
   toProtocolTools,
+  toolsForRole,
   type McpToolDefinition,
 } from "../../src/lib/mcp-server";
 
@@ -36,6 +44,53 @@ describe("mcp-acl", () => {
     expect(MCP_TOOL_DENYLIST.length).toBeGreaterThan(0);
     expect(isDeniedMcpTool("run_shell")).toBe(true);
     expect(isDeniedMcpTool("get_event_info")).toBe(false);
+  });
+
+  it("exports mintable roles, labels, scopes, and isMcpRole", () => {
+    expect(MCP_ROLES).toEqual(["speaker_admin", "event_admin", "cos_admin"]);
+    expect(MCP_ROLE_LABELS.cos_admin).toContain("Administrator");
+    expect(isMcpRole("event_admin")).toBe(true);
+    expect(isMcpRole("read_only")).toBe(false);
+    expect(isMcpRole(null)).toBe(false);
+    expect(DEFAULT_SCOPES_FOR_ROLE.speaker_admin).toContain("mcp");
+    expect(DEFAULT_SCOPES_FOR_ROLE.event_admin).toContain("sessions:write");
+  });
+
+  it("roleCanReach is cumulative and fail-closed for null role", () => {
+    expect(roleCanReach(null, "read")).toBe(true);
+    expect(roleCanReach(null, "speaker")).toBe(false);
+    expect(roleCanReach("speaker_admin", "speaker")).toBe(true);
+    expect(roleCanReach("speaker_admin", "event")).toBe(false);
+    expect(roleCanReach("event_admin", "speaker")).toBe(true);
+    expect(roleCanReach("cos_admin", "system")).toBe(true);
+  });
+
+  it("authorizeToolCall enforces role + event scope", () => {
+    const scoped: McpAuthContext = {
+      keyId: "k1",
+      eventId: "evt_a",
+      scopes: ["mcp"],
+      role: "event_admin",
+    };
+    expect(authorizeToolCall("event", scoped, null).ok).toBe(true);
+    const mismatch = authorizeToolCall("event", scoped, "evt_b");
+    expect(mismatch.ok).toBe(false);
+    if (!mismatch.ok) expect(mismatch.code).toBe(-32602);
+
+    const readOnly: McpAuthContext = { ...scoped, role: null };
+    const denied = authorizeToolCall("speaker", readOnly, "evt_a");
+    expect(denied.ok).toBe(false);
+    if (!denied.ok) expect(denied.code).toBe(-32003);
+
+    const system: McpAuthContext = {
+      keyId: "k2",
+      eventId: null,
+      scopes: ["mcp"],
+      role: "cos_admin",
+    };
+    expect(authorizeToolCall("system", system, null).ok).toBe(true);
+    const needsEvent = authorizeToolCall("event", system, null);
+    expect(needsEvent.ok).toBe(false);
   });
 });
 
@@ -71,8 +126,21 @@ describe("listMcpCapabilities", () => {
     const caps = listMcpCapabilities();
     const { read, write } = groupMcpCapabilitiesByAccess(caps);
     expect(read.length + write.length).toBe(caps.length);
-    expect(write.length).toBe(0);
+    expect(write.length).toBeGreaterThan(0);
     expect(read.every((c) => c.access === "read")).toBe(true);
+    expect(write.every((c) => c.access === "write")).toBe(true);
+    expect(write.map((c) => c.name)).toEqual(
+      expect.arrayContaining([
+        "update_speaker",
+        "set_cfp_status",
+        "update_event",
+        "create_session",
+        "update_session",
+        "upsert_faq",
+        "create_event",
+        "create_api_key",
+      ])
+    );
   });
 
   it("filters denylisted tools if they were ever registered", () => {
@@ -96,8 +164,9 @@ describe("listMcpCapabilities", () => {
     expect(manifest.endpoint).toBe("/api/mcp");
     expect(manifest.auth.requiredScope).toBe("mcp");
     expect(manifest.tools.length).toBe(MCP_TOOLS.length);
-    expect(manifest.accessModes.read).toBe(MCP_TOOLS.length);
-    expect(manifest.accessModes.write).toBe(0);
+    expect(manifest.accessModes.read).toBeGreaterThan(0);
+    expect(manifest.accessModes.write).toBeGreaterThan(0);
+    expect(manifest.accessModes.read + manifest.accessModes.write).toBe(MCP_TOOLS.length);
     expect(manifest.generatedFrom).toContain("MCP_TOOLS");
   });
 
@@ -109,5 +178,25 @@ describe("listMcpCapabilities", () => {
         ["description", "inputSchema", "name"].sort()
       );
     }
+  });
+
+  it("toolsForRole filters by cumulative MCP role", () => {
+    const readOnly = toolsForRole(null).map((t) => t.name);
+    expect(readOnly).toContain("get_event_info");
+    expect(readOnly).not.toContain("update_speaker");
+    expect(readOnly).not.toContain("create_event");
+
+    const speaker = toolsForRole("speaker_admin").map((t) => t.name);
+    expect(speaker).toContain("update_speaker");
+    expect(speaker).toContain("set_cfp_status");
+    expect(speaker).not.toContain("create_session");
+
+    const event = toolsForRole("event_admin").map((t) => t.name);
+    expect(event).toContain("create_session");
+    expect(event).not.toContain("create_api_key");
+
+    const cos = toolsForRole("cos_admin").map((t) => t.name);
+    expect(cos).toContain("create_api_key");
+    expect(cos.length).toBe(MCP_TOOLS.length);
   });
 });
