@@ -143,6 +143,9 @@ vi.mock("@/lib/db", () => ({
       findUnique: mocks.adminClaimFindUnique,
       deleteMany: mocks.adminClaimDeleteMany,
     },
+    auditLog: {
+      create: vi.fn(),
+    },
   },
 }));
 

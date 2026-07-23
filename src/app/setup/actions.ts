@@ -7,6 +7,7 @@
 
 import { createClerkClient } from "@clerk/backend";
 import { auth } from "@clerk/nextjs/server";
+import { prisma } from "@/lib/db";
 import { EULA_VERSION, isEulaAcceptanceSatisfied } from "@/lib/legal/eula";
 import {
   hasAcceptedEulaVersion,
@@ -164,6 +165,22 @@ export async function claimAdminRole(
   // Set the current user as admin (only after winning the atomic claim).
   await clerk.users.updateUserMetadata(userId, {
     publicMetadata: { role: "admin" },
+  });
+
+  await prisma.auditLog.create({
+    data: {
+      actorType: "HUMAN",
+      actorId: userId,
+      action: "admin.claim_first_run",
+      entityType: "User",
+      entityId: userId,
+      diff: {
+        role: "admin",
+        eulaVersion: EULA_VERSION,
+        eulaAcceptedInRequest: acceptedInRequest,
+        eulaAlreadyAccepted: alreadyAcceptedCurrentVersion,
+      },
+    },
   });
 
   return { success: true };

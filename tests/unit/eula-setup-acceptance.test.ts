@@ -37,6 +37,8 @@ vi.mock("@clerk/backend", () => ({
   }),
 }));
 
+const auditLogCreate = vi.hoisted(() => vi.fn());
+
 vi.mock("@/lib/db", () => ({
   prisma: {
     eulaAcceptance: {
@@ -47,6 +49,9 @@ vi.mock("@/lib/db", () => ({
       create: mocks.adminClaimCreate,
       findUnique: mocks.adminClaimFindUnique,
       deleteMany: mocks.adminClaimDeleteMany,
+    },
+    auditLog: {
+      create: auditLogCreate,
     },
   },
 }));
@@ -66,6 +71,7 @@ import {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  auditLogCreate.mockResolvedValue({});
   mocks.auth.mockResolvedValue({ userId: "user_setup_1" });
   mocks.getUserList.mockResolvedValue({ data: [] });
   mocks.getUser.mockResolvedValue({
@@ -184,6 +190,20 @@ describe("claimAdminRole EULA gate", () => {
     expect(mocks.updateUserMetadata).toHaveBeenCalledWith("user_setup_1", {
       publicMetadata: { role: "admin" },
     });
+    // #498 — first-run admin claim must leave an audit trail
+    expect(auditLogCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        actorType: "HUMAN",
+        actorId: "user_setup_1",
+        action: "admin.claim_first_run",
+        entityType: "User",
+        entityId: "user_setup_1",
+        diff: expect.objectContaining({
+          role: "admin",
+          eulaVersion: EULA_VERSION,
+        }),
+      }),
+    });
   });
 
   it("(c) does not re-block when already accepted for current version", async () => {
@@ -195,6 +215,12 @@ describe("claimAdminRole EULA gate", () => {
     expect(mocks.eulaCreate).not.toHaveBeenCalled();
     expect(mocks.updateUserMetadata).toHaveBeenCalledWith("user_setup_1", {
       publicMetadata: { role: "admin" },
+    });
+    expect(auditLogCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        action: "admin.claim_first_run",
+        actorId: "user_setup_1",
+      }),
     });
   });
 
@@ -208,6 +234,7 @@ describe("claimAdminRole EULA gate", () => {
       error: "You must be signed in.",
     });
     expect(mocks.eulaCreate).not.toHaveBeenCalled();
+    expect(auditLogCreate).not.toHaveBeenCalled();
   });
 
   it("does not claim admin when AdminClaim slot is already taken", async () => {
@@ -226,6 +253,7 @@ describe("claimAdminRole EULA gate", () => {
     // Atomic claim fails before EULA ledger write / Clerk metadata.
     expect(mocks.eulaCreate).not.toHaveBeenCalled();
     expect(mocks.updateUserMetadata).not.toHaveBeenCalled();
+    expect(auditLogCreate).not.toHaveBeenCalled();
   });
 });
 

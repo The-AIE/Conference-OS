@@ -335,7 +335,7 @@ export async function deleteTicketType(ticketTypeId: string) {
 
 export async function createDiscountCode(input: CreateDiscountCodeInput) {
   try {
-    await requireAdmin();
+    const actorId = await requireAdmin();
 
     if (!input.code || input.code.trim().length === 0) {
       return { error: 'Discount code is required' };
@@ -386,6 +386,24 @@ export async function createDiscountCode(input: CreateDiscountCodeInput) {
       },
     });
 
+    await prisma.auditLog.create({
+      data: {
+        actorType: 'HUMAN',
+        actorId,
+        action: 'discount_code.create',
+        entityType: 'DiscountCode',
+        entityId: discountCode.id,
+        diff: {
+          eventId: discountCode.eventId,
+          code: discountCode.code,
+          discountPercent: discountCode.discountPercent,
+          discountAmount: discountCode.discountAmount,
+          maxUses: discountCode.maxUses,
+          expiresAt: discountCode.expiresAt?.toISOString() ?? null,
+        },
+      },
+    });
+
     await revalidateEventTickets(input.eventId);
     return { data: discountCode };
   } catch (error) {
@@ -396,7 +414,7 @@ export async function createDiscountCode(input: CreateDiscountCodeInput) {
 
 export async function deleteDiscountCode(discountCodeId: string) {
   try {
-    await requireAdmin();
+    const actorId = await requireAdmin();
 
     const discountCode = await prisma.discountCode.findUnique({
       where: { id: discountCodeId },
@@ -408,6 +426,24 @@ export async function deleteDiscountCode(discountCodeId: string) {
 
     await prisma.discountCode.delete({
       where: { id: discountCodeId },
+    });
+
+    await prisma.auditLog.create({
+      data: {
+        actorType: 'HUMAN',
+        actorId,
+        action: 'discount_code.delete',
+        entityType: 'DiscountCode',
+        entityId: discountCodeId,
+        diff: {
+          eventId: discountCode.eventId,
+          code: discountCode.code,
+          discountPercent: discountCode.discountPercent,
+          discountAmount: discountCode.discountAmount,
+          maxUses: discountCode.maxUses,
+          uses: discountCode.uses,
+        },
+      },
     });
 
     await revalidateEventTickets(discountCode.eventId);
@@ -467,7 +503,7 @@ export async function listRegistrations(
 
 export async function cancelRegistration(registrationId: string) {
   try {
-    await requireAdmin();
+    const actorId = await requireAdmin();
 
     const registration = await prisma.registration.findUnique({
       where: { id: registrationId },
@@ -485,6 +521,22 @@ export async function cancelRegistration(registrationId: string) {
       include: {
         ticketType: true,
         discountCode: true,
+      },
+    });
+
+    await prisma.auditLog.create({
+      data: {
+        actorType: 'HUMAN',
+        actorId,
+        action: 'registration.cancel',
+        entityType: 'Registration',
+        entityId: registrationId,
+        diff: {
+          previousStatus: registration.status,
+          status: 'CANCELLED',
+          eventId: registration.eventId,
+          ticketTypeId: registration.ticketTypeId,
+        },
       },
     });
 

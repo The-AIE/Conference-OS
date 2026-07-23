@@ -73,11 +73,14 @@ const fakeTx = {
     count: vi.fn(),
     update: vi.fn(),
   },
+  auditLog: {
+    create: vi.fn(),
+  },
 };
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.requireAdmin.mockResolvedValue(undefined);
+  mocks.requireAdmin.mockResolvedValue('admin_user_1');
   mocks.applicationFindUnique.mockResolvedValue(application);
   mocks.ticketTypeFindUnique.mockResolvedValue({
     id: 'ticket-1',
@@ -91,6 +94,7 @@ beforeEach(() => {
   });
   fakeTx.scholarshipApplication.count.mockResolvedValue(0);
   fakeTx.scholarshipApplication.update.mockResolvedValue({});
+  fakeTx.auditLog.create.mockResolvedValue({});
   mocks.runInventoryTransaction.mockImplementation((operation) =>
     operation(fakeTx)
   );
@@ -136,6 +140,21 @@ describe('scholarship approval — atomic inventory enforcement (#495)', () => {
     // top-level prisma client — a write outside the transaction would
     // reopen the same race the transaction exists to close.
     expect(mocks.applicationUpdate).not.toHaveBeenCalled();
+    // #498 — privileged approval leaves an audit trail inside the same tx
+    expect(fakeTx.auditLog.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        actorType: 'HUMAN',
+        actorId: 'admin_user_1',
+        action: 'scholarship.approve',
+        entityType: 'ScholarshipApplication',
+        entityId: 'app-1',
+        diff: expect.objectContaining({
+          status: 'APPROVED',
+          approvedTicketTypeId: 'ticket-1',
+          registrationId: 'reg-1',
+        }),
+      }),
+    });
   });
 
   it('rejects approval when the transaction reports the ticket is sold out, without approving the application', async () => {
@@ -153,6 +172,7 @@ describe('scholarship approval — atomic inventory enforcement (#495)', () => {
     expect(result.success).toBe(false);
     expect(result.error).toContain('no availability left');
     expect(fakeTx.scholarshipApplication.update).not.toHaveBeenCalled();
+    expect(fakeTx.auditLog.create).not.toHaveBeenCalled();
     expect(mocks.applicationUpdate).not.toHaveBeenCalled();
     expect(mocks.sendEmail).not.toHaveBeenCalled();
   });

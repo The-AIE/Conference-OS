@@ -213,6 +213,7 @@ class AlreadyApprovedError extends Error {}
 async function approveApplication(
   applicationId: string,
   approvedTicketTypeId: string,
+  actorId: string,
   message?: string
 ): Promise<{ success: boolean; error?: string }> {
   const application = await prisma.scholarshipApplication.findUnique({
@@ -299,6 +300,24 @@ async function approveApplication(
         },
       });
 
+      await tx.auditLog.create({
+        data: {
+          actorType: 'HUMAN',
+          actorId,
+          action: 'scholarship.approve',
+          entityType: 'ScholarshipApplication',
+          entityId: applicationId,
+          diff: {
+            previousStatus: application.status,
+            status: 'APPROVED',
+            approvedTicketTypeId,
+            registrationId: reg.id,
+            eventId: application.eventId,
+            affiliateOrganizationId: application.affiliateOrganizationId,
+          },
+        },
+      });
+
       return reg;
     });
   } catch (error) {
@@ -348,6 +367,7 @@ async function approveApplication(
  */
 async function denyApplication(
   applicationId: string,
+  actorId: string,
   message?: string
 ): Promise<{ success: boolean; error?: string }> {
   const application = await prisma.scholarshipApplication.findUnique({
@@ -381,6 +401,23 @@ async function denyApplication(
     data: { status: 'DENIED', discountCodeId },
   });
 
+  await prisma.auditLog.create({
+    data: {
+      actorType: 'HUMAN',
+      actorId,
+      action: 'scholarship.deny',
+      entityType: 'ScholarshipApplication',
+      entityId: applicationId,
+      diff: {
+        previousStatus: application.status,
+        status: 'DENIED',
+        eventId: application.eventId,
+        discountCodeId,
+        consolationPercent: application.event.scholarshipDenialDiscountPercent,
+      },
+    },
+  });
+
   const denialHtml = `
     <h2>Scholarship Application Update</h2>
     <p>Dear ${application.firstName},</p>
@@ -412,17 +449,17 @@ export async function updateScholarshipStatus(
   approvedTicketTypeId?: string
 ): Promise<{ success: boolean; error?: string }> {
   try {
-    await requireAdmin();
+    const actorId = await requireAdmin();
 
     if (status === 'APPROVED') {
       if (!approvedTicketTypeId) {
         return { success: false, error: 'Pick a ticket type/pool to approve this scholarship against' };
       }
-      return await approveApplication(applicationId, approvedTicketTypeId, message);
+      return await approveApplication(applicationId, approvedTicketTypeId, actorId, message);
     }
 
     if (status === 'DENIED') {
-      return await denyApplication(applicationId, message);
+      return await denyApplication(applicationId, actorId, message);
     }
 
     await prisma.scholarshipApplication.update({ where: { id: applicationId }, data: { status } });
@@ -439,7 +476,7 @@ export async function bulkUpdateStatus(
   approvedTicketTypeId?: string
 ): Promise<{ success: boolean; error?: string; updatedCount?: number; errors?: string[] }> {
   try {
-    await requireAdmin();
+    const actorId = await requireAdmin();
 
     if (status === 'PENDING') {
       const result = await prisma.scholarshipApplication.updateMany({
@@ -461,8 +498,8 @@ export async function bulkUpdateStatus(
     for (const id of applicationIds) {
       const result =
         status === 'APPROVED'
-          ? await approveApplication(id, approvedTicketTypeId!)
-          : await denyApplication(id);
+          ? await approveApplication(id, approvedTicketTypeId!, actorId)
+          : await denyApplication(id, actorId);
       if (result.success) {
         updatedCount++;
       } else {
