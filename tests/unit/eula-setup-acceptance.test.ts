@@ -17,6 +17,9 @@ const mocks = vi.hoisted(() => ({
   updateUserMetadata: vi.fn(),
   eulaFindFirst: vi.fn(),
   eulaCreate: vi.fn(),
+  adminClaimCreate: vi.fn(),
+  adminClaimFindUnique: vi.fn(),
+  adminClaimDeleteMany: vi.fn(),
   headers: vi.fn(),
 }));
 
@@ -39,6 +42,11 @@ vi.mock("@/lib/db", () => ({
     eulaAcceptance: {
       findFirst: mocks.eulaFindFirst,
       create: mocks.eulaCreate,
+    },
+    adminClaim: {
+      create: mocks.adminClaimCreate,
+      findUnique: mocks.adminClaimFindUnique,
+      deleteMany: mocks.adminClaimDeleteMany,
     },
   },
 }));
@@ -69,6 +77,9 @@ beforeEach(() => {
   });
   mocks.updateUserMetadata.mockResolvedValue({});
   mocks.eulaFindFirst.mockResolvedValue(null);
+  mocks.adminClaimCreate.mockResolvedValue({ id: "claim_1" });
+  mocks.adminClaimFindUnique.mockResolvedValue(null);
+  mocks.adminClaimDeleteMany.mockResolvedValue({ count: 0 });
   mocks.eulaCreate.mockImplementation(
     ({
       data,
@@ -199,14 +210,10 @@ describe("claimAdminRole EULA gate", () => {
     expect(mocks.eulaCreate).not.toHaveBeenCalled();
   });
 
-  it("does not claim admin when one already exists (after EULA check)", async () => {
-    mocks.getUserList.mockResolvedValue({
-      data: [
-        {
-          id: "user_admin",
-          publicMetadata: { role: "admin" },
-        },
-      ],
+  it("does not claim admin when AdminClaim slot is already taken", async () => {
+    mocks.adminClaimCreate.mockRejectedValue({ code: "P2002" });
+    mocks.adminClaimFindUnique.mockResolvedValue({
+      claimedByClerkId: "user_admin",
     });
 
     const result = await claimAdminRole({ eulaAccepted: true });
@@ -216,9 +223,7 @@ describe("claimAdminRole EULA gate", () => {
       error:
         "An admin user already exists. Contact your administrator for access.",
     });
-    // Acceptance is only recorded after the admin-exists check in our flow
-    // ... wait, looking at actions: we check EULA first, then admin exists,
-    // then record. So no create if admin exists.
+    // Atomic claim fails before EULA ledger write / Clerk metadata.
     expect(mocks.eulaCreate).not.toHaveBeenCalled();
     expect(mocks.updateUserMetadata).not.toHaveBeenCalled();
   });

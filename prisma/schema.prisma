@@ -2802,3 +2802,20 @@ model MessageReport {
   @@index([reportedRegistrationId])
   @@index([reporterRegistrationId])
 }
+
+// ─── #506: First-run admin claim (TOCTOU-safe singleton) ─────
+// Exactly one claim row may exist. Insert is the atomic compare-and-set that
+// closes the race between checkAdminExists() and the Clerk role write.
+
+/// Singleton first-run admin claim marker. `claimKey` is unique and always
+/// `"admin"` so concurrent claim attempts collapse to one winner (P2002).
+model AdminClaim {
+  id               String   @id @default(cuid())
+  /// Fixed singleton key — unique constraint enforces at most one claim.
+  claimKey         String   @unique @default("admin")
+  claimedByClerkId String
+  claimedAt        DateTime @default(now())
+  createdAt        DateTime @default(now())
+
+  @@index([claimedByClerkId])
+}

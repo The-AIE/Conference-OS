@@ -12,6 +12,11 @@ import {
   hasAcceptedEulaVersion,
   recordEulaAcceptance,
 } from "@/lib/legal/eula-acceptance";
+import {
+  hasAdminClaimMarker,
+  releaseAdminClaimIfOwner,
+  tryClaimAdminSlot,
+} from "@/lib/setup/admin-claim";
 
 const clerk = createClerkClient({
   secretKey: process.env.CLERK_SECRET_KEY!,
@@ -25,8 +30,14 @@ export type ClaimAdminRoleInput = {
   eulaAccepted?: boolean;
 };
 
-export async function checkAdminExists(): Promise<boolean> {
-  // Paginate through users to find one with role: "admin" in publicMetadata
+/**
+ * Whether any Clerk user already has publicMetadata.role === "admin".
+ * Used as a defense-in-depth check for pre-migration installs that may have
+ * an admin without an AdminClaim row.
+ */
+async function checkClerkAdminExists(
+  excludeUserId?: string
+): Promise<boolean> {
   let offset = 0;
   const limit = 100;
 
@@ -38,9 +49,10 @@ export async function checkAdminExists(): Promise<boolean> {
 
     if (users.length === 0) break;
 
-    const adminUser = users.find(
-      (u) => (u.publicMetadata as Record<string, unknown>)?.role === "admin"
-    );
+    const adminUser = users.find((u) => {
+      if (excludeUserId && u.id === excludeUserId) return false;
+      return (u.publicMetadata as Record<string, unknown>)?.role === "admin";
+    });
 
     if (adminUser) return true;
 
@@ -49,6 +61,15 @@ export async function checkAdminExists(): Promise<boolean> {
   }
 
   return false;
+}
+
+/**
+ * True when first-run setup is complete: either the DB claim marker exists
+ * (#506 atomic gate) or a Clerk user already has role admin (legacy / UI).
+ */
+export async function checkAdminExists(): Promise<boolean> {
+  if (await hasAdminClaimMarker()) return true;
+  return checkClerkAdminExists();
 }
 
 /**
@@ -65,6 +86,10 @@ export async function hasAcceptedCurrentEula(): Promise<boolean> {
  * exists yet (first-run path — not requireAdmin, which needs an existing
  * admin). Blocks completion until the current EULA is accepted or already
  * recorded for EULA_VERSION.
+ *
+ * Atomicity (#506): the AdminClaim unique row is the compare-and-set. Only the
+ * winner of that insert may write Clerk admin metadata. Concurrent losers
+ * receive a clear error without ever becoming admin.
  */
 export async function claimAdminRole(
   input: ClaimAdminRoleInput = {}
@@ -92,9 +117,24 @@ export async function claimAdminRole(
     };
   }
 
-  // Double-check that no admin exists yet
-  const adminExists = await checkAdminExists();
-  if (adminExists) {
+  // Atomic claim — unique AdminClaim.claimKey enforces single winner.
+  const slot = await tryClaimAdminSlot(userId);
+  if (slot.outcome === "taken") {
+    return {
+      success: false,
+      error:
+        "An admin user already exists. Contact your administrator for access.",
+    };
+  }
+
+  // Defense-in-depth for pre-#506 installs that already have a Clerk admin
+  // but no AdminClaim row. If we just inserted the marker, release it so a
+  // future legitimate re-claim path stays consistent after ops cleanup.
+  const otherClerkAdmin = await checkClerkAdminExists(userId);
+  if (otherClerkAdmin) {
+    if (slot.outcome === "claimed") {
+      await releaseAdminClaimIfOwner(userId);
+    }
     return {
       success: false,
       error:
@@ -121,7 +161,7 @@ export async function claimAdminRole(
     });
   }
 
-  // Set the current user as admin
+  // Set the current user as admin (only after winning the atomic claim).
   await clerk.users.updateUserMetadata(userId, {
     publicMetadata: { role: "admin" },
   });
