@@ -38,9 +38,11 @@ async function handleSync(req: NextRequest): Promise<NextResponse> {
     const result = await syncMeetupEvents();
     return NextResponse.json({ success: true, ...result });
   } catch (err) {
+    // Log full error server-side only — never echo err.message to the
+    // caller (can leak internal URLs, stack-adjacent text, or credentials).
     console.error("Meetup sync failed", err);
     return NextResponse.json(
-      { success: false, error: err instanceof Error ? err.message : "Unknown error" },
+      { success: false, error: "Meetup sync failed" },
       { status: 502 }
     );
   }
