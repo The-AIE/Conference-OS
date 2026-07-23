@@ -8,11 +8,13 @@
 import { Prisma } from '@prisma/client';
 import { revalidatePath } from 'next/cache';
 import { getCurrentUser } from '@/lib/auth';
+import { tryAwardEligibleBadges } from '@/lib/badges';
 import { prisma } from '@/lib/db';
 import {
   assertNotDemoEventBySlug,
   DemoModeMutationError,
 } from '@/lib/demo-mode-guard';
+import { tryAwardKarma } from '@/lib/karma';
 import { isSchedulePublished } from '@/lib/schedule-visibility';
 import {
   decideSignupStatus,
@@ -240,6 +242,20 @@ export async function signUpForSession(
     if (!result.ok) {
       return { success: false, error: result.error };
     }
+
+    // Best-effort karma for a successful session reservation.
+    await tryAwardKarma(user.id, 'session_signup', {
+      eventId: event.id,
+      metadata: {
+        sessionId: session.id,
+        signupId: result.signup.id,
+        status: result.signup.status,
+        source: 'session_signup',
+      },
+    });
+    await tryAwardEligibleBadges(user.id, {
+      roles: user.role ? [user.role] : [],
+    });
 
     refresh(event.slug, session.id);
     return {

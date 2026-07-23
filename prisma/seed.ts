@@ -773,6 +773,126 @@ async function main() {
     archiveCount++;
   }
 
+  // ─── KARMA + BADGES (idempotent catalog upserts; #54 / #244 / #245) ──
+  const karmaActivities = [
+    {
+      key: 'profile_complete',
+      label: 'Complete profile',
+      points: 50,
+      description: 'Fill out your attendee profile (once).',
+    },
+    {
+      key: 'session_signup',
+      label: 'Session sign-up',
+      points: 10,
+      description: 'Reserve a seat for a capacity-limited session.',
+    },
+    {
+      key: 'review_submit',
+      label: 'Submit a review',
+      points: 25,
+      description: 'Leave a conference review for an event.',
+    },
+    {
+      key: 'refer_signup',
+      label: 'Referral signup',
+      points: 40,
+      description: 'Someone registers using your referral.',
+    },
+    {
+      key: 'share_content',
+      label: 'Share content',
+      points: 15,
+      description: 'Share a session or event (tracked share actions).',
+    },
+    {
+      key: 'cfp_submit',
+      label: 'CFP submission',
+      points: 30,
+      description: 'Submit a talk proposal through the CFP.',
+    },
+  ] as const;
+
+  for (const activity of karmaActivities) {
+    await prisma.karmaActivity.upsert({
+      where: { key: activity.key },
+      create: {
+        key: activity.key,
+        label: activity.label,
+        points: activity.points,
+        description: activity.description,
+        isActive: true,
+      },
+      // Preserve organizer edits on re-seed.
+      update: {},
+    });
+  }
+
+  const badges = [
+    {
+      key: 'liftoff',
+      name: 'Liftoff',
+      description: 'Earn 25 karma points.',
+      criteria: { minKarma: 25 },
+    },
+    {
+      key: 'orbit',
+      name: 'Orbit',
+      description: 'Earn 100 karma points.',
+      criteria: { minKarma: 100 },
+    },
+    {
+      key: 'moonwalker',
+      name: 'Moonwalker',
+      description: 'Earn 250 karma points.',
+      criteria: { minKarma: 250 },
+    },
+    {
+      key: 'voyager',
+      name: 'Voyager',
+      description: 'Earn 500 karma points.',
+      criteria: { minKarma: 500 },
+    },
+    {
+      key: 'interstellar',
+      name: 'Interstellar',
+      description: 'Earn 1,000 karma points.',
+      criteria: { minKarma: 1000 },
+    },
+    {
+      key: 'role_speaker',
+      name: 'Speaker',
+      description: 'Recognized as a conference speaker.',
+      criteria: { role: 'speaker' },
+    },
+    {
+      key: 'role_sponsor',
+      name: 'Sponsor',
+      description: 'Recognized as a sponsor contact.',
+      criteria: { role: 'sponsor' },
+    },
+    {
+      key: 'role_community_partner',
+      name: 'Community Partner',
+      description: 'Recognized as a community partner / promoter.',
+      criteria: { role: 'promoter' },
+    },
+  ] as const;
+
+  for (const badge of badges) {
+    await prisma.badge.upsert({
+      where: { key: badge.key },
+      create: {
+        key: badge.key,
+        name: badge.name,
+        description: badge.description,
+        criteria: badge.criteria,
+        isActive: true,
+      },
+      update: {},
+    });
+  }
+
   console.log('✅ Seed complete!');
   console.log(`   Archive: All Things AI 2026 (slug: all-things-ai-2026) — ${speakers2026.length} speakers, ${archiveCount} sessions, 8 rooms at Durham Convention Center`);
   console.log('   Event: All Things AI 2027 (slug: all-things-ai-2027)');
@@ -780,6 +900,9 @@ async function main() {
   console.log('   3 tracks, 4 ticket types, 12 sessions (2027 placeholder schedule)');
   console.log('   3 sponsors, 5 CFP submissions, 4 scholarship apps');
   console.log('   10 registrations, 3 discount codes, 6 FAQs');
+  console.log(
+    `   Karma: ${karmaActivities.length} activities · Badges: ${badges.length} defaults`
+  );
   console.log(
     '   NOTE: RCC booth geometry is a representative grid — real coordinates need importing.'
   );

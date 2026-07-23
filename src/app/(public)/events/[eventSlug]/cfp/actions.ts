@@ -20,6 +20,8 @@ import {
   matchesCfpRequestId,
 } from '@/lib/cfp-validation';
 import { normalizeSafeText } from '@/lib/input-security';
+import { tryAwardEligibleBadges } from '@/lib/badges';
+import { tryAwardKarma } from '@/lib/karma';
 import { escapeHtml } from '@/lib/safe-html';
 import { normalizeOptionalHttpUrl } from '@/lib/url-validation';
 
@@ -84,6 +86,8 @@ export async function submitCfpProposal(
         talkLevel: true,
       },
     });
+    // Track brand-new creates so karma is not re-awarded on request-id replay.
+    let createdThisRequest = false;
 
     // Verify the event still exists for both new requests and replays.
     const event = await prisma.event.findUnique({
@@ -173,6 +177,7 @@ export async function submitCfpProposal(
             status: 'SUBMITTED',
           },
         });
+        createdThisRequest = true;
       } catch (error) {
         if (!hasPrismaCode(error, 'P2002')) throw error;
 
@@ -304,6 +309,20 @@ export async function submitCfpProposal(
       });
     } catch (error) {
       console.error('Failed to send CFP Slack notification:', error);
+    }
+
+    // Best-effort karma for a brand-new CFP create (never blocks submit).
+    if (createdThisRequest) {
+      const awardUser = await getCurrentUser().catch(() => null);
+      if (awardUser?.id) {
+        await tryAwardKarma(awardUser.id, 'cfp_submit', {
+          eventId: event.id,
+          metadata: { submissionId: submission.id, source: 'cfp_submit' },
+        });
+        await tryAwardEligibleBadges(awardUser.id, {
+          roles: awardUser.role ? [awardUser.role] : [],
+        });
+      }
     }
 
     return {

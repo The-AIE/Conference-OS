@@ -5,9 +5,11 @@
  */
 import Link from "next/link";
 import { format } from "date-fns";
-import { Calendar, ExternalLink, Ticket } from "lucide-react";
+import { Award, Calendar, ExternalLink, Sparkles, Ticket } from "lucide-react";
 import { requireAuth, getCurrentUser } from "@/lib/auth";
+import { listUserBadges, tryAwardEligibleBadges } from "@/lib/badges";
 import { prisma } from "@/lib/db";
+import { karmaScore } from "@/lib/karma";
 import {
   getProfilePortalSections,
   type ProfileRoleSection,
@@ -55,7 +57,7 @@ export default async function ProfilePage() {
   const user = await getCurrentUser();
   const role = user?.role ?? "attendee";
 
-  const [profile, registrations, cfpSubmissions, reviewScoreCount] =
+  const [profile, registrations, cfpSubmissions, reviewScoreCount, score] =
     await Promise.all([
       prisma.userProfile.upsert({
         where: { clerkUserId: userId },
@@ -94,7 +96,15 @@ export default async function ProfilePage() {
       prisma.cfpScore.count({
         where: { reviewerClerkId: userId },
       }),
+      karmaScore(userId),
     ]);
+
+  // Best-effort badge pass on profile view (role thresholds + karma ladder).
+  await tryAwardEligibleBadges(userId, {
+    roles: role ? [role] : [],
+    karmaScore: score,
+  });
+  const earnedBadges = await listUserBadges(userId);
 
   const name =
     [user?.firstName, user?.lastName].filter(Boolean).join(" ") ||
@@ -140,13 +150,70 @@ export default async function ProfilePage() {
           {user?.email ? (
             <p className="mt-1 truncate text-gray-600">{user.email}</p>
           ) : null}
-          <p className="mt-2">
+          <p className="mt-2 flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center rounded-full border border-gray-200 bg-gray-50 px-2.5 py-0.5 text-xs font-medium text-gray-700">
               {roleLabel(role)}
+            </span>
+            <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-900">
+              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+              {score} karma
             </span>
           </p>
         </div>
       </div>
+
+      <section
+        aria-labelledby="profile-rewards-heading"
+        className="mt-8 rounded-lg border border-gray-200 bg-gray-50 p-4"
+      >
+        <h2
+          id="profile-rewards-heading"
+          className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-gray-900"
+        >
+          <Award className="h-4 w-4 text-[#0055FF]" aria-hidden="true" />
+          Rewards
+        </h2>
+        <p className="mt-1 text-sm text-gray-600">
+          Earn karma by completing your profile, submitting CFPs, reviewing
+          events, and signing up for sessions. Badges unlock automatically.
+        </p>
+        <p className="mt-3 text-2xl font-bold tabular-nums text-gray-900">
+          {score}
+          <span className="ml-2 text-sm font-medium text-gray-500">
+            total karma
+          </span>
+        </p>
+        {earnedBadges.length === 0 ? (
+          <p className="mt-3 text-sm text-gray-600">
+            No badges yet — keep engaging to unlock Liftoff and more.
+          </p>
+        ) : (
+          <ul className="mt-4 flex flex-wrap gap-2">
+            {earnedBadges.map((ub) => (
+              <li
+                key={ub.id}
+                className="inline-flex items-center gap-2 rounded-full border border-gray-200 bg-white px-3 py-1.5 text-sm text-gray-800 shadow-sm"
+                title={ub.badge.description ?? undefined}
+              >
+                {ub.badge.iconUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={ub.badge.iconUrl}
+                    alt=""
+                    className="h-5 w-5 rounded-full object-cover"
+                  />
+                ) : (
+                  <Award
+                    className="h-4 w-4 text-amber-500"
+                    aria-hidden="true"
+                  />
+                )}
+                <span className="font-medium">{ub.badge.name}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
 
       <RolePortalCards sections={portalSections} statusById={statusById} />
 

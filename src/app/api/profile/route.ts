@@ -6,6 +6,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { isClerkConfigured, getCurrentUser } from "@/lib/auth";
+import { tryAwardEligibleBadges } from "@/lib/badges";
+import {
+  isProfileCompleteEnough,
+  tryAwardKarma,
+} from "@/lib/karma";
 import { parseProfileInput } from "@/lib/profile-validation";
 import { resolveAvatarUrl } from "@/lib/person-avatar";
 
@@ -86,6 +91,17 @@ export async function PUT(req: NextRequest) {
     where: { clerkUserId: user.id },
     update: parsed.data,
     create: { clerkUserId: user.id, ...parsed.data },
+  });
+
+  // Best-effort karma (#54): one-time profile_complete when the profile
+  // looks complete enough. Never blocks the save. Then evaluate badges.
+  if (isProfileCompleteEnough(profile)) {
+    await tryAwardKarma(user.id, "profile_complete", {
+      metadata: { source: "profile_put" },
+    });
+  }
+  await tryAwardEligibleBadges(user.id, {
+    roles: user.role ? [user.role] : [],
   });
 
   return NextResponse.json({

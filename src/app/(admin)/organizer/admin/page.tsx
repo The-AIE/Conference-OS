@@ -8,11 +8,13 @@ export const dynamic = 'force-dynamic';
 import Link from 'next/link';
 import { requireAdmin } from '@/lib/auth';
 import {
+  Award,
   Building2,
   Calendar,
   MapPin,
   Palette,
   Plug,
+  Sparkles,
   Users,
 } from 'lucide-react';
 
@@ -107,6 +109,30 @@ export default async function SiteAdminPage() {
               <h3 className="font-semibold text-white">Data-subject rights</h3>
               <p className="mt-1 text-sm text-gray-400">
                 Export or erase/anonymize attendee PII for GDPR/CCPA requests.
+              </p>
+            </div>
+          </Link>
+          <Link
+            href="/organizer/admin/karma"
+            className="flex gap-4 rounded-lg border border-gray-700 bg-gray-800 p-5 transition-colors hover:border-blue-600/50 hover:bg-gray-800/80"
+          >
+            <Sparkles className="h-6 w-6 shrink-0 text-blue-400" aria-hidden={true} />
+            <div>
+              <h3 className="font-semibold text-white">Karma activities</h3>
+              <p className="mt-1 text-sm text-gray-400">
+                Point catalog for engagement actions (profile, CFP, reviews, more).
+              </p>
+            </div>
+          </Link>
+          <Link
+            href="/organizer/admin/badges"
+            className="flex gap-4 rounded-lg border border-gray-700 bg-gray-800 p-5 transition-colors hover:border-blue-600/50 hover:bg-gray-800/80"
+          >
+            <Award className="h-6 w-6 shrink-0 text-blue-400" aria-hidden={true} />
+            <div>
+              <h3 className="font-semibold text-white">Achievement badges</h3>
+              <p className="mt-1 text-sm text-gray-400">
+                Threshold and role badges auto-awarded from karma and roles.
               </p>
             </div>
           </Link>

@@ -8,6 +8,7 @@
 import { revalidatePath } from 'next/cache';
 import { ReviewSource, ReviewStatus } from '@prisma/client';
 import { getCurrentUser } from '@/lib/auth';
+import { tryAwardEligibleBadges } from '@/lib/badges';
 import { prisma } from '@/lib/db';
 import { assertNotDemoEventBySlug } from '@/lib/demo-mode-guard';
 import {
@@ -15,6 +16,7 @@ import {
   validateEventReviewInput,
   type EventReviewInput,
 } from '@/lib/event-reviews';
+import { tryAwardKarma } from '@/lib/karma';
 
 export type SubmitEventReviewResult =
   | { success: true; id: string; action: 'create' | 'update' }
@@ -99,6 +101,15 @@ export async function submitEventReview(
         status: ReviewStatus.PENDING,
         source: ReviewSource.WEB,
       },
+    });
+
+    // Best-effort karma on first review create only (updates do not re-award).
+    await tryAwardKarma(user.id, 'review_submit', {
+      eventId: event.id,
+      metadata: { reviewId: created.id, source: 'event_review' },
+    });
+    await tryAwardEligibleBadges(user.id, {
+      roles: user.role ? [user.role] : [],
     });
 
     revalidatePath(`/events/${event.slug}`);
