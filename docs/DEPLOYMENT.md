@@ -19,10 +19,17 @@ Single source of truth for where ConferenceOS deploys. Verified from the live Ve
   variable. Legacy `conferenceos_*` credentials from the Production Neon
   integration are project-scoped to Production only; never substitute
   `conferenceos_DATABASE_URL` or `conferenceos_POSTGRES_URL` in nonproduction.
-  The integration's owner-only **Allowed Environments → Production only**
-  control **must** be enabled and its credentials rotated under open
-  blocks-launch issue #229. Until then, reverify the legacy aliases after any
-  resource reconnect or rotation.
+  (As of 2026-07-23 the live project no longer lists `conferenceos_*` keys;
+  Production carries the unprefixed Neon Marketplace sidecar set —
+  `DATABASE_URL`, `POSTGRES_*`, `PG*`, `NEON_PROJECT_ID` — Production scope
+  only. Older docs’ `conferenceos_*` wording means those Production Neon
+  sidecars.)
+  The Marketplace resource **`neon-aquamarine-mountain`** owner-only
+  **Allowed Environments → Production only** control **must** be enabled and
+  its credentials rotated under open blocks-launch issue #229. Follow
+  [`docs/runbooks/issue-229-neon-marketplace-restrict-and-rotate.md`](./runbooks/issue-229-neon-marketplace-restrict-and-rotate.md).
+  Until then, reverify Production Neon aliases after any resource reconnect
+  or rotation.
 - Production's Prisma `_prisma_migrations` table has never been reconciled with `prisma/migrations/` — `prisma migrate deploy` against prod is unsafe until that reconciliation is done. Schema currently ships via `prisma db push` inside the Vercel build.
 
 ## Preview and Development database: `conference-os-nonprod`

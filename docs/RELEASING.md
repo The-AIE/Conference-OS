@@ -98,4 +98,8 @@ Ship a fix to production **without** dragging in unfinished `main` work:
 
 - Production DB applies migrations via `prisma migrate deploy` (post-#89) with the
   additive guard + post-verify in `scripts/build.mjs`.
-- Prod = Neon `quiet-dust-32833531`; staging/preview = `late-bird-18331789`.
+- Prod = Neon `quiet-dust-32833531` (Vercel Marketplace resource
+  `neon-aquamarine-mountain`); staging/preview = `late-bird-18331789`
+  (Marketplace resource `conference-os-nonprod`). Owner-only restriction +
+  credential rotation for the Production resource: #229 and
+  `docs/runbooks/issue-229-neon-marketplace-restrict-and-rotate.md`.

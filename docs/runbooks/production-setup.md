@@ -74,11 +74,16 @@ any Preview or Development scope points at Production.
 
 The unprefixed `DATABASE_URL` is canonical. Legacy `conferenceos_*` credentials
 from the Production resource are project-scoped to Production only and must
-never be substituted in Preview or Development. A Vercel team Owner must also
-set the legacy resource's **Allowed Environments** setting to **Production
-environment only**, rotate those credentials, and then reverify all three
-environment scopes. That resource-level hardening remains a blocks-launch item
-under #229.
+never be substituted in Preview or Development. (Live inventory 2026-07-23:
+`conferenceos_*` keys are gone; Production uses the unprefixed Neon Marketplace
+sidecar set on Production scope only. The Marketplace resource name is
+`neon-aquamarine-mountain`; nonprod is `conference-os-nonprod`.) A Vercel team
+Owner must also set that legacy resource's **Allowed Environments** setting to
+**Production environment only**, rotate those credentials, and then reverify
+all three environment scopes. Procedure:
+[issue-229-neon-marketplace-restrict-and-rotate.md](./issue-229-neon-marketplace-restrict-and-rotate.md).
+That resource-level hardening remains a blocks-launch item under #229 until
+Mark executes the runbook and records evidence.
 
 ## 2. Auth (Clerk)
 

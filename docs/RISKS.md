@@ -14,7 +14,7 @@ gates for taking real registrations/payments.
 | Risk | Issue |
 |---|---|
 | Prod migrations reconciled 2026-07-22 (verified `resolve --applied` walk); `build.mjs` cutover from `db push` to `migrate deploy` is in review — full history + rollback lands when it merges | #89 |
-| Legacy Production Neon resource still allows all environment connections; current project aliases are Production-only, but an Owner must lock the resource and rotate credentials | #229 |
+| Legacy Production Neon Marketplace resource (`neon-aquamarine-mountain`) still allows all environment connections; current project aliases are Production-only, but an Owner must lock the resource and rotate credentials — runbook `docs/runbooks/issue-229-neon-marketplace-restrict-and-rotate.md` | #229 |
 | No tested backups/restore (Neon PITR + drill) | #90 |
 | Stripe is a placeholder key + webhook secret unset — can't take real payments | #92 |
 | Checkout compliance: clickwrap Terms of Sale, consent logging, FTC all-in pricing, Stripe Tax | #20 (existing) |
