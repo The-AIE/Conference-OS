@@ -9,6 +9,7 @@ import { ReactNode, useState, useEffect } from 'react';
 import Link from 'next/link';
 import { ConditionalUserButton } from '@/components/clerk-provider-wrapper';
 import { ContextualHelpPanel } from '@/components/contextual-help-panel';
+import { SearchForm } from '@/components/search-form';
 import { Menu, X, Rocket } from 'lucide-react';
 import { useParams } from 'next/navigation';
 import { AnalyticsTracker } from '@/components/analytics-tracker';
@@ -125,7 +126,15 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
             )}
 
             {/* Right side actions */}
-            <div className="flex items-center gap-4">
+            <div className="flex items-center gap-3 sm:gap-4">
+              <SearchForm
+                action="/search"
+                placeholder="Search"
+                variant="public-dark"
+                compact
+                enableShortcut
+                className="hidden sm:flex"
+              />
               <ContextualHelpPanel />
               <ConditionalUserButton />
               {eventSlug && (
@@ -153,6 +162,13 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
               aria-label="Event navigation mobile"
               className="space-y-1 border-t border-white/10 px-2 py-4 md:hidden"
             >
+              <div className="mb-3 sm:hidden">
+                <SearchForm
+                  action="/search"
+                  placeholder="Search"
+                  variant="public-dark"
+                />
+              </div>
               {items.map((item) => (
                 <Link
                   key={`${item.href}:${item.label}`}

@@ -17,6 +17,7 @@
 import Link from 'next/link';
 import { HomeNavAuth } from './home-nav-auth';
 import { HomeNavMobile } from './home-nav-mobile';
+import { SearchForm } from './search-form';
 
 const navLinks = [
   { label: 'Events', href: '/events' },
@@ -51,7 +52,15 @@ export function HomeNav() {
             <span className="block">AI-native, agent-run events</span>
           </p>
         </div>
-        <div className="hidden items-center gap-6 md:flex">
+        <div className="hidden items-center gap-4 lg:gap-6 md:flex">
+          <SearchForm
+            action="/search"
+            placeholder="Search"
+            variant="public-dark"
+            compact
+            enableShortcut
+            className="hidden lg:flex"
+          />
           <nav aria-label="Primary" className="flex items-center gap-6">
             {navLinks.map((link) =>
               link.external ? (

@@ -84,6 +84,8 @@ export const PUBLIC_ROUTE_PATTERNS = [
   // Version-matched help index and one registry-bound guide segment.
   "/help",
   "/help/:guide",
+  // Sitewide public search (#12) — results only include published content.
+  "/search",
   // Demo Mode: unauthenticated visitors may reach event-scoped
   // organizer pages; each page enforces requireAdminOrDemoEvent
   // (admin full access, or demoMode===true read-only). Sitewide

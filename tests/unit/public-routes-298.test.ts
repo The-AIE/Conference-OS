@@ -28,6 +28,8 @@ describe("public route allowlist (#298)", () => {
     // Site-wide speaker directory + retired event-scoped redirect target.
     `/speakers`,
     `/events/${slug}/speakers/directory`,
+    // Sitewide public search (#12).
+    `/search`,
     // Guest checkout must not be bounced to sign-in mid-purchase.
     `/api/checkout`,
     `/api/checkout/group`,

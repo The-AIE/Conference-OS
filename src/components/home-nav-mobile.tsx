@@ -9,6 +9,7 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { Menu, X } from 'lucide-react';
 import { HomeNavAuth } from './home-nav-auth';
+import { SearchForm } from './search-form';
 
 interface HomeNavLink {
   label: string;
@@ -43,6 +44,13 @@ export function HomeNavMobile({ links }: HomeNavMobileProps) {
           id="home-mobile-navigation"
           className="absolute inset-x-4 top-full rounded-2xl border border-white/15 bg-space-900/98 p-3 shadow-2xl backdrop-blur"
         >
+          <div className="mb-3 px-1">
+            <SearchForm
+              action="/search"
+              placeholder="Search"
+              variant="public-dark"
+            />
+          </div>
           <nav aria-label="Primary mobile" className="space-y-1">
             {links.map((link) =>
               link.external ? (

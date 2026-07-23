@@ -10,6 +10,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { ConditionalUserButton } from '@/components/clerk-provider-wrapper';
 import { ContextualHelpPanel } from '@/components/contextual-help-panel';
+import { SearchForm } from '@/components/search-form';
 import {
   isEventWorkspacePath,
   isSiteNavItemActive,
@@ -29,10 +30,23 @@ const NAV_ICONS = {
   'Site Admin': Settings,
 } as const;
 
+function eventSlugFromPath(pathname: string): string | null {
+  const match = pathname.match(/^\/organizer\/events\/([^/]+)/);
+  if (!match) return null;
+  const slug = match[1];
+  // Reserved non-event segments under /organizer/events/
+  if (slug === 'new') return null;
+  return slug;
+}
+
 export default function AdminLayout({ children }: AdminLayoutProps) {
   const pathname = usePathname() ?? '';
   const [mobileOpen, setMobileOpen] = useState(false);
   const inEventWorkspace = isEventWorkspacePath(pathname);
+  const eventSlug = eventSlugFromPath(pathname);
+  const searchAction = eventSlug
+    ? `/organizer/events/${eventSlug}/search`
+    : '/organizer/search';
 
   return (
     <div className="flex min-h-screen flex-col bg-gray-900 text-gray-100">
@@ -87,12 +101,29 @@ export default function AdminLayout({ children }: AdminLayoutProps) {
           </nav>
 
           <div className="ml-auto flex items-center gap-3">
+            {eventSlug ? (
+              <SearchForm
+                action={searchAction}
+                placeholder="Search event"
+                variant="organizer"
+                compact
+                enableShortcut
+                className="hidden md:flex"
+              />
+            ) : (
+              <Link
+                href="/organizer/search"
+                className="hidden text-sm text-gray-300 hover:text-white sm:inline"
+              >
+                Search
+              </Link>
+            )}
             {inEventWorkspace ? (
-              <span className="hidden text-xs font-medium uppercase tracking-wide text-gray-500 sm:inline">
+              <span className="hidden text-xs font-medium uppercase tracking-wide text-gray-500 lg:inline">
                 Event workspace
               </span>
             ) : (
-              <span className="hidden text-xs font-medium uppercase tracking-wide text-gray-500 sm:inline">
+              <span className="hidden text-xs font-medium uppercase tracking-wide text-gray-500 lg:inline">
                 Site admin
               </span>
             )}
