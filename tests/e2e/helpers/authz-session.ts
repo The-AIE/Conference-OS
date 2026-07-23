@@ -1,0 +1,286 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+/**
+ * Authenticated-session helper for role-based route-guard e2e (#588).
+ *
+ * ## Auth simulation pattern (do not invent alternatives)
+ *
+ * ConferenceOS has **no production auth bypass**. Sessions are read only via
+ * Clerk (`auth()` / `currentUser()` from `@clerk/nextjs/server`) and
+ * EventMember / CfpReviewer rows in the database. Existing e2e (smoke,
+ * ticketing) only assert fail-closed / public / DB-backed public flows —
+ * they never mint a signed-in browser session.
+ *
+ * This helper is the minimal authenticated-session path consistent with
+ * that model:
+ *
+ * 1. **Anonymous** — empty browser context (no cookies). Always runnable.
+ * 2. **Signed-in roles** — when real Clerk keys are present (same
+ *    `isClerkConfigured` rules as `src/lib/auth.ts`), use `@clerk/backend`
+ *    (already a runtime dependency; **no new packages**) to:
+ *      - create ephemeral users with the needed `publicMetadata.role`
+ *      - establish a browser session via **Agent Tasks**
+ *        (`clerk.agentTasks.create` → `page.goto(task.url)`), which is
+ *        Clerk's documented Playwright path without `@clerk/testing`
+ * 3. **Event-scoped roles** — seed `EventMember` rows with Prisma against
+ *    the same `DATABASE_URL` the app uses (same fixture style as
+ *    `ticketing-lists.spec.ts`).
+ *
+ * When Clerk keys are missing or placeholder, callers **must**
+ * `test.skip` authenticated rows with a visible reason so CI without
+ * secrets stays green.
+ *
+ * ### Required env for authenticated rows
+ * - `CLERK_SECRET_KEY` (non-placeholder)
+ * - `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` (non-placeholder)
+ * - App under test must be built/started with the same keys
+ * - `DATABASE_URL` for EventMember fixtures (localhost only for mutations)
+ */
+
+import { createClerkClient, type User } from '@clerk/backend';
+import type { BrowserContext, Page } from '@playwright/test';
+
+/** Mirrors `isClerkConfigured` in `src/lib/auth.ts` / middleware. */
+export function isClerkConfiguredForE2e(): boolean {
+  const secret = process.env.CLERK_SECRET_KEY;
+  const publishable = process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
+  return Boolean(
+    secret &&
+      publishable &&
+      !secret.includes('placeholder') &&
+      !publishable.includes('placeholder')
+  );
+}
+
+export function clerkSkipReason(): string {
+  return 'Clerk keys absent or placeholder — authenticated route-guard rows require real CLERK_SECRET_KEY + NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY (same fail-closed gate as production)';
+}
+
+export type AuthzPersona =
+  | 'anonymous'
+  | 'global_admin'
+  | 'event_reviewer'
+  | 'event_admin'
+  | 'event_owner';
+
+export type CreatedClerkUser = {
+  userId: string;
+  email: string;
+  /** Clerk publicMetadata.role (global), not EventMemberRole. */
+  globalRole: string;
+};
+
+function requireClerkSecret(): string {
+  const secret = process.env.CLERK_SECRET_KEY;
+  if (!secret || secret.includes('placeholder')) {
+    throw new Error(clerkSkipReason());
+  }
+  return secret;
+}
+
+export function createE2eClerkClient() {
+  return createClerkClient({ secretKey: requireClerkSecret() });
+}
+
+function uniqueSuffix(): string {
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+/**
+ * Create an ephemeral Clerk user for one e2e run. Callers should delete via
+ * {@link deleteClerkUser} in afterAll/finally.
+ */
+export async function createClerkPersonaUser(opts: {
+  /** Stable label used in email + lastName. */
+  label: string;
+  /** Clerk publicMetadata.role (e.g. admin, attendee). */
+  globalRole: string;
+}): Promise<CreatedClerkUser> {
+  const clerk = createE2eClerkClient();
+  const suffix = uniqueSuffix();
+  const email = `e2e-authz-${opts.label}-${suffix}@example.com`;
+  const password = `E2eAuthz!${suffix}Aa1`;
+
+  const user: User = await clerk.users.createUser({
+    emailAddress: [email],
+    password,
+    firstName: 'E2E',
+    lastName: opts.label.slice(0, 32),
+    publicMetadata: { role: opts.globalRole },
+    skipPasswordChecks: true,
+  });
+
+  // Ensure primary email is marked verified so getCurrentUser / EventMember
+  // email matching behaves like production verified accounts.
+  try {
+    const primary = user.emailAddresses[0];
+    if (primary && primary.verification?.status !== 'verified') {
+      await clerk.emailAddresses.updateEmailAddress(primary.id, {
+        verified: true,
+        primary: true,
+      });
+    }
+  } catch {
+    // Some instances auto-verify; non-fatal for admin-only rows.
+  }
+
+  return {
+    userId: user.id,
+    email: email.toLowerCase(),
+    globalRole: opts.globalRole,
+  };
+}
+
+export async function deleteClerkUser(userId: string): Promise<void> {
+  try {
+    const clerk = createE2eClerkClient();
+    await clerk.users.deleteUser(userId);
+  } catch {
+    // Best-effort cleanup.
+  }
+}
+
+/**
+ * Sign the Playwright page in as the given Clerk user via Agent Tasks.
+ * Leaves the browser on `redirectPath` (default `/`).
+ */
+export async function signInWithClerkUser(
+  page: Page,
+  userId: string,
+  redirectPath = '/'
+): Promise<void> {
+  const clerk = createE2eClerkClient();
+  const baseURL =
+    process.env.BASE_URL?.replace(/\/$/, '') ?? 'http://localhost:3000';
+  const redirectUrl = redirectPath.startsWith('http')
+    ? redirectPath
+    : `${baseURL}${redirectPath.startsWith('/') ? '' : '/'}${redirectPath}`;
+
+  const task = await clerk.agentTasks.create({
+    onBehalfOf: { userId },
+    permissions: '*',
+    agentName: 'conference-os-e2e-authz-matrix',
+    taskDescription: `issue-588 route-guard matrix session for ${userId}`,
+    redirectUrl,
+    sessionMaxDurationInSeconds: 30 * 60,
+  });
+
+  await page.goto(task.url, { waitUntil: 'domcontentloaded' });
+  // Agent task URL hands off to our app; wait until we leave Clerk hosts.
+  await page.waitForURL(
+    (url) => {
+      const host = url.hostname;
+      return (
+        !host.includes('clerk') &&
+        !host.includes('accounts.') &&
+        (url.pathname === redirectPath ||
+          url.href.startsWith(baseURL) ||
+          url.pathname === '/' ||
+          url.pathname.length > 0)
+      );
+    },
+    { timeout: 30_000 }
+  );
+}
+
+/** Clear all cookies so the next persona starts anonymous. */
+export async function clearBrowserSession(
+  context: BrowserContext
+): Promise<void> {
+  await context.clearCookies();
+}
+
+export type RouteOutcome =
+  | 'allow'
+  | 'fail_closed'
+  | 'unauthorized'
+  | 'redirect_reviewer';
+
+const FAIL_CLOSED_PATHS = ['/sign-in', '/setup-required'];
+
+/**
+ * Classify the page after navigating to `path` under the current session.
+ * Does not assert — callers compare against the matrix expected outcome.
+ */
+export async function classifyRouteOutcome(
+  page: Page,
+  path: string
+): Promise<RouteOutcome> {
+  const response = await page.goto(path, {
+    waitUntil: 'domcontentloaded',
+    timeout: 30_000,
+  });
+
+  // Soft wait for client redirects (REVIEWER shell → /reviewer).
+  await page
+    .waitForLoadState('networkidle', { timeout: 5_000 })
+    .catch(() => undefined);
+  // Pure REVIEWER client shell calls router.replace('/reviewer') when the
+  // server layout lacked a pathname header for this request.
+  if (path.startsWith('/organizer/events/')) {
+    await page
+      .waitForURL(
+        (url) => {
+          const p = url.pathname;
+          return (
+            p === '/reviewer' ||
+            p.startsWith('/reviewer/') ||
+            p === '/unauthorized' ||
+            p.startsWith('/sign-in') ||
+            p === '/setup-required' ||
+            p.startsWith(path.split('?')[0]!) ||
+            p.includes('/organizer/')
+          );
+        },
+        { timeout: 4_000 }
+      )
+      .catch(() => undefined);
+  }
+
+  const finalUrl = page.url();
+  const pathname = new URL(finalUrl).pathname;
+  const status = response?.status() ?? 0;
+
+  if (
+    FAIL_CLOSED_PATHS.some(
+      (p) => pathname === p || pathname.startsWith(`${p}/`)
+    )
+  ) {
+    return 'fail_closed';
+  }
+
+  if (pathname === '/unauthorized' || status === 403) {
+    return 'unauthorized';
+  }
+
+  // Pure REVIEWER non-CFP organizer paths redirect to the public portal.
+  const requestedOrganizer =
+    path.startsWith('/organizer') && !path.includes('/cfp');
+  if (
+    requestedOrganizer &&
+    (pathname === '/reviewer' || pathname.startsWith('/reviewer/'))
+  ) {
+    return 'redirect_reviewer';
+  }
+
+  // Layout may bounce REVIEWER off non-CFP even when path had trailing junk.
+  if (
+    path.includes('/organizer/events/') &&
+    !/\/cfp(?:\/|$)/.test(path) &&
+    (pathname === '/reviewer' || pathname.startsWith('/reviewer/'))
+  ) {
+    return 'redirect_reviewer';
+  }
+
+  if (status >= 500) {
+    throw new Error(
+      `Unexpected ${status} for ${path} (final ${pathname}). Server error is not a matrix outcome.`
+    );
+  }
+
+  return 'allow';
+}
