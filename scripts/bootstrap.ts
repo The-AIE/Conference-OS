@@ -19,6 +19,7 @@
  */
 
 import { execSync } from 'child_process';
+import { validateDatabaseUrlTls } from '../src/lib/database-url';
 
 type Level = 'required' | 'required-prod' | 'feature';
 interface Check {
@@ -27,6 +28,18 @@ interface Check {
   feature?: string;
   hint: string;
   validate?: (v: string) => string | null; // return error string or null
+}
+
+/**
+ * DATABASE_URL: postgres scheme + TLS for remote hosts (#503).
+ * Localhost / loopback may omit sslmode; ALLOW_INSECURE_DATABASE_URL=1
+ * is the deliberate escape hatch for non-TLS remote targets.
+ */
+function validateDatabaseUrl(value: string): string | null {
+  if (!value.startsWith('postgres')) return 'not a postgres:// URL';
+  return validateDatabaseUrlTls(value, {
+    allowInsecure: process.env.ALLOW_INSECURE_DATABASE_URL === '1',
+  });
 }
 
 const PLACEHOLDER = /placeholder|changeme|xxx|your[-_]/i;
@@ -102,8 +115,8 @@ function hasValidKey(
 }
 
 const CHECKS: Check[] = [
-  { key: 'DATABASE_URL', level: 'required', hint: 'Neon pooled connection string. Preview/Development must use a verified nonproduction target; never seed or reset Production.',
-    validate: v => v.startsWith('postgres') ? null : 'not a postgres:// URL' },
+  { key: 'DATABASE_URL', level: 'required', hint: 'Neon pooled connection string with sslmode=require. Preview/Development must use a verified nonproduction target; never seed or reset Production.',
+    validate: validateDatabaseUrl },
   { key: 'NEXT_PUBLIC_APP_URL', level: 'required', hint: 'Canonical deployment URL, no trailing slash.',
     validate: v => v.startsWith('http') && !v.endsWith('/') ? null : 'must start with http(s) and have no trailing slash' },
   { key: 'NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY', level: 'required-prod', hint: 'Clerk dashboard → API Keys. Without configured keys, protected routes fail closed to /setup-required.',

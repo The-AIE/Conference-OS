@@ -5,6 +5,11 @@
  */
 import "server-only";
 import { PrismaClient } from "@prisma/client";
+import { assertDatabaseUrlTls } from "@/lib/database-url";
+
+// Fail fast when a remote DATABASE_URL omits TLS (#503). Localhost is
+// exempt; ALLOW_INSECURE_DATABASE_URL=1 is the deliberate opt-out.
+assertDatabaseUrlTls();
 
 const globalForPrisma = globalThis as unknown as {
   prisma: PrismaClient | undefined;
