@@ -5,6 +5,7 @@
  */
 import type { Metadata } from "next";
 import { Geist, Geist_Mono, JetBrains_Mono, Montserrat } from "next/font/google";
+import { BugReporter } from "@/components/bug-reporter";
 import { ClerkProviderWrapper } from "@/components/clerk-provider-wrapper";
 import { SitewideDemoIndicator } from "@/components/demo-discovery";
 import { StickyCountdownBar } from "@/components/sticky-countdown-bar";
@@ -90,6 +91,8 @@ export default function RootLayout({
         <ClerkProviderWrapper>
           {children}
           <StickyCountdownBar />
+          {/* In-app bug reporter (#291): demo session or signed-in users */}
+          <BugReporter />
         </ClerkProviderWrapper>
       </body>
     </html>
