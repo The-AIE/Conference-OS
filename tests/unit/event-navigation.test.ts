@@ -214,7 +214,7 @@ describe('event navigation', () => {
             workspaceMode: 'member',
             eventMemberRole: 'REVIEWER',
             reviewerOnly: true,
-          },
+          } as ComponentProps<typeof EventWorkspaceShell>,
           createElement('p', null, 'Event content')
         )
       );
@@ -240,7 +240,7 @@ describe('event navigation', () => {
             eventName: 'Admin Event',
             eventSlug: 'admin-event',
             workspaceMode: 'admin',
-          },
+          } as ComponentProps<typeof EventWorkspaceShell>,
           createElement('p', null, 'Event content')
         )
       );
