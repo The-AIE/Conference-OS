@@ -21,6 +21,9 @@ type SessionWithReviews = {
   sessionType: string;
   recordingUrl: string | null;
   slidesUrl: string | null;
+  /** #166: only set for organizer-published recaps on the public page. */
+  recapSummary: string | null;
+  recapPublished: boolean;
   track: { name: string; color: string | null } | null;
   room: { name: string } | null;
   reviews: {
@@ -195,8 +198,21 @@ export function RecapClient({
 
                   {isExpanded && (
                     <CardContent className="space-y-4">
-                      {session.description && (
-                        <p className="text-sm text-muted-foreground">{session.description}</p>
+                      {session.recapPublished && session.recapSummary ? (
+                        <div className="rounded-lg border border-primary/20 bg-primary/5 p-4">
+                          <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-primary">
+                            Session recap
+                          </p>
+                          <p className="text-sm leading-relaxed text-foreground">
+                            {session.recapSummary}
+                          </p>
+                        </div>
+                      ) : (
+                        session.description && (
+                          <p className="text-sm text-muted-foreground">
+                            {session.description}
+                          </p>
+                        )
                       )}
 
                       {videoUrl && (

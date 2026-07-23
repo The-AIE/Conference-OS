@@ -249,7 +249,16 @@ export default function SessionModal({
       };
 
       if (mode === 'create') {
-        await onCreate({ ...data, slug: null, slideCount: 0 });
+        await onCreate({
+          ...data,
+          slug: null,
+          slideCount: 0,
+          // #166 recap fields start empty; generation is organizer-gated.
+          recapSummary: null,
+          newsletterSummary: null,
+          recapAiGeneratedAt: null,
+          recapPublished: false,
+        });
       } else if (session) {
         await onUpdate(session.id, data);
       }

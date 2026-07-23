@@ -825,6 +825,15 @@ model Session {
   slidesUrl         String?
   recordingUrl      String?
   isPublished       Boolean            @default(false)
+  /// #166 AI recap pipeline (stage 2) — additive, never auto-published.
+  /// Public recap page paragraph (organizer must set recapPublished=true).
+  recapSummary        String?
+  /// Newsletter-ready summary block for Beehiiv export (same publish gate).
+  newsletterSummary   String?
+  /// Set when AI generation last wrote drafts; null = never AI-generated.
+  recapAiGeneratedAt  DateTime?
+  /// Organizer approval gate — public page and export only use published drafts.
+  recapPublished      Boolean            @default(false)
   cfpSubmission     CfpSubmission?
   virtualSession    VirtualSession?
   reviews           SessionReview[]

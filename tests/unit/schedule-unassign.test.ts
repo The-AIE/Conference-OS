@@ -91,6 +91,10 @@ const sessionBase = {
   slidesUrl: null,
   recordingUrl: null,
   isPublished: false,
+  recapSummary: null,
+  newsletterSummary: null,
+  recapAiGeneratedAt: null,
+  recapPublished: false,
   createdAt: '2027-01-01T00:00:00.000Z',
   track: null,
 };

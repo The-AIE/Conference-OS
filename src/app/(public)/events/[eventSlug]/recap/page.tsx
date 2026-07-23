@@ -81,7 +81,20 @@ export default async function RecapPage({
       eventId: event.id,
       isPublished: true,
     },
-    include: {
+    select: {
+      id: true,
+      title: true,
+      description: true,
+      speakerName: true,
+      speakerPhoto: true,
+      startTime: true,
+      endTime: true,
+      sessionType: true,
+      recordingUrl: true,
+      slidesUrl: true,
+      // #166 — only published recaps surface publicly
+      recapSummary: true,
+      recapPublished: true,
       reviews: {
         where: {
           status: 'APPROVED',
@@ -102,7 +115,12 @@ export default async function RecapPage({
   });
 
   const filteredSessions = highlightsOnly
-    ? sessions.filter((s) => s.reviews.length > 0 || s.recordingUrl)
+    ? sessions.filter(
+        (s) =>
+          s.reviews.length > 0 ||
+          s.recordingUrl ||
+          (s.recapPublished && s.recapSummary)
+      )
     : sessions;
 
   return (
