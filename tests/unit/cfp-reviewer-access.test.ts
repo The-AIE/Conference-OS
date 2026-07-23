@@ -20,6 +20,7 @@ const mocks = {
   currentUser: vi.fn(),
   findFirst: vi.fn(),
   update: vi.fn(),
+  readCfpReviewerSessionPayload: vi.fn(),
 };
 
 vi.mock('@clerk/nextjs/server', () => ({
@@ -34,6 +35,10 @@ vi.mock('@/lib/db', () => ({
       update: mocks.update,
     },
   },
+}));
+
+vi.mock('@/lib/cfp-reviewer-session-server', () => ({
+  readCfpReviewerSessionPayload: () => mocks.readCfpReviewerSessionPayload(),
 }));
 
 async function freshAccess() {
@@ -67,9 +72,11 @@ describe('getEventCfpReviewerAccess', () => {
     mocks.currentUser.mockReset();
     mocks.findFirst.mockReset();
     mocks.update.mockReset();
+    mocks.readCfpReviewerSessionPayload.mockReset();
     process.env.CLERK_SECRET_KEY = 'sk_test_live_configured_key';
     process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY = 'pk_test_live_configured_key';
     mocks.update.mockResolvedValue({});
+    mocks.readCfpReviewerSessionPayload.mockResolvedValue(null);
   });
 
   afterEach(() => {
@@ -107,6 +114,7 @@ describe('getEventCfpReviewerAccess', () => {
       role: 'reviewer',
       clerkUserId: 'user_rev',
       reviewerId: 'cr_1',
+      via: 'clerk',
     });
     expect(mocks.update).not.toHaveBeenCalled();
   });
@@ -127,6 +135,7 @@ describe('getEventCfpReviewerAccess', () => {
       role: 'reviewer',
       clerkUserId: 'user_new',
       reviewerId: 'cr_invite',
+      via: 'clerk',
     });
     expect(mocks.update).toHaveBeenCalledWith({
       where: { id: 'cr_invite' },
@@ -165,16 +174,38 @@ describe('getEventCfpReviewerAccess', () => {
     await expect(getEventCfpReviewerAccess('event_1')).resolves.toBeNull();
   });
 
-  it('returns null when logged out', async () => {
+  it('returns null when logged out and no magic session', async () => {
     mocks.auth.mockResolvedValue({ userId: null });
 
     const { getEventCfpReviewerAccess } = await freshAccess();
     await expect(getEventCfpReviewerAccess('event_1')).resolves.toBeNull();
-    expect(mocks.currentUser).not.toHaveBeenCalled();
-    expect(mocks.findFirst).not.toHaveBeenCalled();
+    expect(mocks.readCfpReviewerSessionPayload).toHaveBeenCalled();
   });
 
-  it('returns null when Clerk is not configured', async () => {
+  it('returns magic-session reviewer when cookie matches event', async () => {
+    mocks.auth.mockResolvedValue({ userId: null });
+    mocks.readCfpReviewerSessionPayload.mockResolvedValue({
+      rid: 'cr_ext',
+      eid: 'event_1',
+      jti: 'jti_1',
+      iat: Date.now(),
+      kind: 'session',
+    });
+    mocks.findFirst.mockResolvedValue({
+      id: 'cr_ext',
+      status: 'ACTIVE',
+    });
+
+    const { getEventCfpReviewerAccess } = await freshAccess();
+    await expect(getEventCfpReviewerAccess('event_1')).resolves.toEqual({
+      role: 'reviewer',
+      clerkUserId: 'cfp_ext_cr_ext',
+      reviewerId: 'cr_ext',
+      via: 'magic',
+    });
+  });
+
+  it('returns null when Clerk is not configured and no magic session', async () => {
     process.env.CLERK_SECRET_KEY = 'placeholder';
     process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY = 'placeholder';
 

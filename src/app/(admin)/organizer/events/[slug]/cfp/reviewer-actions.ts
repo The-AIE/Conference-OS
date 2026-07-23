@@ -7,16 +7,26 @@
 
 import { revalidatePath } from 'next/cache';
 import { prisma } from '@/lib/db';
-import { requireAdmin } from '@/lib/auth';
+import { getCurrentUser, requireAdmin } from '@/lib/auth';
 import { normalizeCfpReviewerEmail } from '@/lib/cfp-reviewer-access';
+import {
+  buildCfpReviewerClaimUrl,
+  buildCfpReviewerInviteEmailHtml,
+  buildCfpReviewerInviteEmailText,
+  issueCfpReviewerInviteToken,
+} from '@/lib/cfp-reviewer-invite';
 import { assertNotDemoEvent, DemoModeMutationError } from '@/lib/demo-mode-guard';
+import { isResendConfigured, sendEmail } from '@/lib/resend';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 async function resolveEventForAdmin(
   slug: string,
   eventId: string
-): Promise<{ id: string; slug: string; adminId: string } | { error: string }> {
+): Promise<
+  | { id: string; slug: string; name: string; adminId: string }
+  | { error: string }
+> {
   const adminId = await requireAdmin().catch(() => null);
   if (!adminId) {
     return { error: 'Unauthorized' };
@@ -24,7 +34,7 @@ async function resolveEventForAdmin(
 
   const event = await prisma.event.findUnique({
     where: { slug },
-    select: { id: true, slug: true },
+    select: { id: true, slug: true, name: true },
   });
   if (!event || event.id !== eventId) {
     return { error: 'Event not found' };
@@ -42,16 +52,38 @@ async function resolveEventForAdmin(
   return { ...event, adminId };
 }
 
+async function resolveOrganizerDisplayName(
+  adminId: string
+): Promise<string | null> {
+  try {
+    const user = await getCurrentUser();
+    if (user?.id === adminId) {
+      const parts = [user.firstName, user.lastName].filter(Boolean);
+      if (parts.length) return parts.join(' ');
+    }
+  } catch {
+    // Best-effort only.
+  }
+  return null;
+}
+
 /**
  * Invite or re-invite a CFP reviewer by email (assignment key).
- * Upserts on @@unique([eventId, email]); re-invite from REMOVED restores INVITED.
+ * Upserts on @@unique([eventId, email]); re-invite from REMOVED restores INVITED,
+ * mints a new HMAC-signed magic-link token, and sends the invite email via Resend.
  */
 export async function addCfpReviewer(
   slug: string,
   eventId: string,
   email: string,
   name?: string | null
-): Promise<{ success: boolean; error?: string; id?: string }> {
+): Promise<{
+  success: boolean;
+  error?: string;
+  id?: string;
+  emailSent?: boolean;
+  emailSkipped?: boolean;
+}> {
   try {
     const event = await resolveEventForAdmin(slug, eventId);
     if ('error' in event) {
@@ -66,6 +98,7 @@ export async function addCfpReviewer(
     const optionalName =
       typeof name === 'string' && name.trim() ? name.trim().slice(0, 120) : null;
 
+    // Upsert first so we have a stable reviewer id for the signed token payload.
     const reviewer = await prisma.cfpReviewer.upsert({
       where: {
         eventId_email: {
@@ -81,16 +114,82 @@ export async function addCfpReviewer(
         invitedByClerkId: event.adminId,
       },
       update: {
-        // Re-invite: clear REMOVED, keep clerkUserId if they previously linked.
+        // Re-invite: clear REMOVED, keep clerkUserId if previously linked.
         status: 'INVITED',
         name: optionalName ?? undefined,
         invitedByClerkId: event.adminId,
+        inviteTokenUsedAt: null,
       },
-      select: { id: true },
+      select: { id: true, name: true },
     });
 
+    const issued = issueCfpReviewerInviteToken({
+      reviewerId: reviewer.id,
+      eventId: event.id,
+    });
+    const now = new Date();
+
+    await prisma.cfpReviewer.update({
+      where: { id: reviewer.id },
+      data: {
+        inviteTokenJti: issued.jti,
+        inviteTokenExpiresAt: issued.expiresAt,
+        inviteTokenUsedAt: null,
+        inviteSentAt: now,
+      },
+    });
+
+    const claimUrl = buildCfpReviewerClaimUrl(event.slug, issued.token);
+    const organizerName = await resolveOrganizerDisplayName(event.adminId);
+    let emailSent = false;
+    let emailSkipped = false;
+
+    if (isResendConfigured()) {
+      try {
+        const result = await sendEmail({
+          to: normalized,
+          subject: `You're invited to review CFP submissions: ${event.name}`,
+          html: buildCfpReviewerInviteEmailHtml({
+            eventName: event.name,
+            reviewerName: optionalName ?? reviewer.name,
+            organizerName,
+            claimUrl,
+          }),
+          text: buildCfpReviewerInviteEmailText({
+            eventName: event.name,
+            reviewerName: optionalName ?? reviewer.name,
+            organizerName,
+            claimUrl,
+          }),
+          idempotencyKey: `cfp-reviewer-invite:${reviewer.id}:${issued.jti.slice(0, 16)}`,
+        });
+        if (result.success) {
+          emailSent = true;
+        } else {
+          emailSkipped = true;
+          console.error(
+            'CFP reviewer invite email failed (non-fatal):',
+            'error' in result ? result.error : 'unknown'
+          );
+        }
+      } catch (err) {
+        emailSkipped = true;
+        console.error(
+          'CFP reviewer invite email failed (non-fatal):',
+          err instanceof Error ? err.message : 'unknown'
+        );
+      }
+    } else {
+      emailSkipped = true;
+    }
+
     revalidatePath(`/organizer/events/${event.slug}/cfp`);
-    return { success: true, id: reviewer.id };
+    return {
+      success: true,
+      id: reviewer.id,
+      emailSent,
+      emailSkipped,
+    };
   } catch (error) {
     if (error instanceof DemoModeMutationError) {
       return { success: false, error: 'Demo mode is read-only' };
@@ -101,7 +200,8 @@ export async function addCfpReviewer(
 }
 
 /**
- * Soft-remove a reviewer (status=REMOVED). Does not hard-delete or cascade scores.
+ * Soft-remove a reviewer (status=REMOVED). Invalidates outstanding invite
+ * tokens. Does not hard-delete or cascade scores.
  */
 export async function removeCfpReviewer(
   slug: string,
@@ -125,6 +225,9 @@ export async function removeCfpReviewer(
       },
       data: {
         status: 'REMOVED',
+        inviteTokenJti: null,
+        inviteTokenExpiresAt: null,
+        inviteTokenUsedAt: new Date(),
       },
     });
 

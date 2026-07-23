@@ -85,7 +85,15 @@ export function ReviewersSection({
         toast.error(result.error || 'Failed to add reviewer');
         return;
       }
-      toast.success(`Invited ${email.trim().toLowerCase()}`);
+      if (result.emailSent) {
+        toast.success(`Invited ${email.trim().toLowerCase()} — email sent`);
+      } else if (result.emailSkipped) {
+        toast.success(
+          `Saved ${email.trim().toLowerCase()} — invite email not sent (Resend not configured or delivery failed)`
+        );
+      } else {
+        toast.success(`Invited ${email.trim().toLowerCase()}`);
+      }
       setEmail('');
       setName('');
       // Optimistic row; page revalidation will reconcile.
@@ -150,8 +158,9 @@ export function ReviewersSection({
           Reviewers
         </h2>
         <p className="mt-1 text-sm text-gray-400">
-          Invite committee members by email. They can score submissions; only
-          organizers can accept or decline proposals.
+          Invite committee members by email. When Resend is configured they get
+          a magic-link invite (no account required to start scoring). They can
+          score submissions; only organizers can accept or decline proposals.
         </p>
       </div>
 

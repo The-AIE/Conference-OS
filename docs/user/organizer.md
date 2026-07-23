@@ -15,6 +15,14 @@ Public event routes use `/events/<event-slug>`. Always test that URL in a signed
 
 - Configure the CFP before sending speakers to `/events/<event-slug>/cfp`.
 - Review proposals in the event CFP workspace.
+- **External CFP reviewers:** under the event CFP page → **Reviewers**, invite
+  by email (optional name). When Resend is configured, ConferenceOS sends a
+  signed magic-link invite. The invitee opens the link to score that event's
+  submissions without needing a full account first (scoped session). Re-invite
+  regenerates the token and re-sends; **Remove** revokes access and invalidates
+  outstanding tokens. Reviewers can score only — accept/decline stays
+  organizer-only. Without Resend, the assignment is still saved (configure email
+  for delivery).
 - Build the schedule under **Schedule**, assigning sessions to rooms and times.
 - Keep the schedule in draft while it is incomplete. Public schedule pages show a coming-soon state until the schedule is published.
 - Check the public schedule and speaker pages after publication.
