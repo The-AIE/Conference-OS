@@ -7,6 +7,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import Anthropic from '@anthropic-ai/sdk';
+import {
+  clampToMaxLength,
+  detectPromptInjection,
+  sanitizeFreeText,
+} from '@/lib/input-security';
 
 /**
  * POST /api/admin/sessions/[sessionId]/suggest-images
@@ -72,13 +77,24 @@ export async function POST(
   }
 
   try {
+    // Bound + strip controls before free text reaches the model. If the stored
+    // description looks like injection bait, fall back to non-LLM keywords.
+    const safeTitle = clampToMaxLength(sanitizeFreeText(session.title), 200);
+    const safeDescription = session.description
+      ? clampToMaxLength(sanitizeFreeText(session.description), 300)
+      : '';
+    const freeTextForModel = `${safeTitle}\n${safeDescription}`;
+    if (detectPromptInjection(freeTextForModel).flagged) {
+      return NextResponse.json({ images: fallbackImages(safeTitle || session.title) });
+    }
+
     const client = new Anthropic({ apiKey });
 
     const prompt = `You are helping an event organizer find a feature image for a conference session.
 
-Session title: ${session.title}
+Session title: ${safeTitle}
 Session type: ${session.sessionType}
-${session.description ? `Description: ${session.description.slice(0, 300)}` : ''}
+${safeDescription ? `Description: ${safeDescription}` : ''}
 ${session.tags?.length ? `Tags: ${session.tags.join(', ')}` : ''}
 
 Generate exactly 6 short, specific Unsplash search keywords (2-3 words each) that would find visually compelling, professional, on-topic images for this session. Return ONLY a JSON array of strings, nothing else. Example: ["machine learning","neural network","data visualization","AI chip","cloud computing","tech conference"]`;

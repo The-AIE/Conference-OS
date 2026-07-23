@@ -202,7 +202,8 @@ export async function POST(request: NextRequest) {
       isNewChat = true;
     }
 
-    // Guardrail: input screening (length + prompt-injection / jailbreak).
+    // Guardrail: input screening (length + prompt-injection / jailbreak) via
+    // shared input-security helpers (through agent-guardrails).
     const screen = screenUserInput(message);
     if (!screen.ok) {
       // Length limit gets a specific, honest message; everything else gets the
@@ -218,7 +219,11 @@ export async function POST(request: NextRequest) {
         screen.reason || ""
       );
       await prisma.supportMessage.create({
-        data: { chatId: supportChat.id, role: "USER", content: String(message).slice(0, MAX_INPUT_CHARS) },
+        data: {
+          chatId: supportChat.id,
+          role: "USER",
+          content: String(message).slice(0, MAX_INPUT_CHARS),
+        },
       });
       await prisma.supportMessage.create({
         data: { chatId: supportChat.id, role: "ASSISTANT", content: refusal },
@@ -235,6 +240,9 @@ export async function POST(request: NextRequest) {
         { created: isNewChat, blocked: isAttack }
       );
     }
+
+    // Only the sanitized, injection-screened text reaches the model / DB.
+    const safeMessage = screen.message ?? String(message).slice(0, MAX_INPUT_CHARS);
 
     const existingMessages = await prisma.supportMessage.findMany({
       where: { chatId: supportChat.id },
@@ -269,7 +277,7 @@ export async function POST(request: NextRequest) {
         role: msg.role.toLowerCase() as "user" | "assistant",
         content: msg.content,
       })),
-      { role: "user" as const, content: message },
+      { role: "user" as const, content: safeMessage },
     ];
 
     const agentResponse = await chatWithAgent(systemPrompt, messages);
@@ -284,7 +292,7 @@ export async function POST(request: NextRequest) {
     const escalated = agentResponse.shouldEscalate && !screened.leaked;
 
     await prisma.supportMessage.create({
-      data: { chatId: supportChat.id, role: "USER", content: message },
+      data: { chatId: supportChat.id, role: "USER", content: safeMessage },
     });
 
     await prisma.supportMessage.create({

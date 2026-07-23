@@ -5,6 +5,7 @@
  */
 
 import { z } from 'zod';
+import { normalizeSafeText } from '@/lib/input-security';
 import { optionalHttpUrlSchema } from '@/lib/url-validation';
 
 export const CFP_URL_MAX_LENGTH = 2_048;
@@ -23,14 +24,23 @@ export const cfpRequestIdSchema = z
   .max(101, 'Invalid submission request')
   .regex(CFP_REQUEST_ID_PATTERN, 'Invalid submission request');
 
+/** Required free text: strip controls/null bytes, then enforce min/max. */
 const requiredText = (minimum: number, maximum: number, message: string) =>
-  z.string().trim().min(minimum, message).max(maximum, message);
+  z
+    .string()
+    .transform((value) => normalizeSafeText(value))
+    .pipe(z.string().min(minimum, message).max(maximum, message));
 
+/** Optional free text: strip controls/null bytes; empty → undefined. */
 const optionalText = (maximum: number) =>
   z
     .string()
-    .trim()
-    .max(maximum, `Must be ${maximum.toLocaleString()} characters or fewer`)
+    .transform((value) => normalizeSafeText(value))
+    .pipe(
+      z
+        .string()
+        .max(maximum, `Must be ${maximum.toLocaleString()} characters or fewer`)
+    )
     .transform((value) => value || undefined)
     .optional();
 

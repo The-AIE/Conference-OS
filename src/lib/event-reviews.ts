@@ -10,6 +10,8 @@
  * Distinct from SessionReview (per-talk) and EventTestimonial (curated marketing).
  */
 
+import { normalizeSafeText } from '@/lib/input-security';
+
 export type EventReviewStatusValue = 'PENDING' | 'APPROVED' | 'REJECTED';
 
 export type NpsBucket = 'promoter' | 'passive' | 'detractor';
@@ -209,13 +211,29 @@ export function validateEventReviewInput(
     npsScore = nps;
   }
 
+  // Sanitize free-text comment (length + control chars). No injection check:
+  // reviews are stored, not fed into an LLM.
   const commentRaw =
-    typeof input.comment === 'string' ? input.comment.trim() : '';
-  const comment = commentRaw ? commentRaw.slice(0, COMMENT_MAX) : null;
+    typeof input.comment === 'string' ? normalizeSafeText(input.comment) : '';
+  if (commentRaw.length > COMMENT_MAX) {
+    return {
+      ok: false,
+      error: `Comment must be ${COMMENT_MAX.toLocaleString()} characters or fewer`,
+    };
+  }
+  const comment = commentRaw ? commentRaw : null;
 
   const nameRaw =
-    typeof input.attendeeName === 'string' ? input.attendeeName.trim() : '';
-  const attendeeName = nameRaw ? nameRaw.slice(0, NAME_MAX) : null;
+    typeof input.attendeeName === 'string'
+      ? normalizeSafeText(input.attendeeName)
+      : '';
+  if (nameRaw.length > NAME_MAX) {
+    return {
+      ok: false,
+      error: `Name must be ${NAME_MAX.toLocaleString()} characters or fewer`,
+    };
+  }
+  const attendeeName = nameRaw ? nameRaw : null;
 
   return {
     ok: true,

@@ -4,8 +4,13 @@
  * via any medium, is strictly prohibited.
  */
 
+import { normalizeSafeText, sanitizeFreeText } from '@/lib/input-security';
+
 export type RegistrationAnswerValue = string | string[];
 export type RegistrationAnswerInput = Record<string, RegistrationAnswerValue>;
+
+/** Public registration free-text answers (TEXT / TEXTAREA). */
+export const REGISTRATION_ANSWER_MAX = 4_000;
 
 export interface PublicRegistrationQuestion {
   id: string;
@@ -66,8 +71,12 @@ function isValidValue(
       value.every((entry) => question.options.includes(entry));
   }
   if (Array.isArray(value)) return false;
-  const normalized = value.trim();
-  if (normalized.length > 4_000) return false;
+  // Free-text answers: strip controls/null bytes; other types just trim.
+  const normalized =
+    question.type === 'TEXT' || question.type === 'TEXTAREA'
+      ? normalizeSafeText(value)
+      : sanitizeFreeText(value);
+  if (normalized.length > REGISTRATION_ANSWER_MAX) return false;
   if (question.type === 'SELECT') return question.options.includes(normalized);
   if (question.type === 'CHECKBOX') return normalized === 'true' || normalized === 'false';
   if (question.type === 'NUMBER') return normalized !== '' && Number.isFinite(Number(normalized));
@@ -84,7 +93,24 @@ function isValidValue(
       return false;
     }
   }
-  return normalized.length <= 4_000;
+  return normalized.length <= REGISTRATION_ANSWER_MAX;
+}
+
+/**
+ * Normalize a registration answer for storage after validation succeeds.
+ * Free-text types get control-char stripping; others are trimmed.
+ */
+export function normalizeRegistrationAnswerValue(
+  question: PublicRegistrationQuestion,
+  value: RegistrationAnswerValue
+): RegistrationAnswerValue {
+  if (Array.isArray(value)) {
+    return value.map((entry) => sanitizeFreeText(entry));
+  }
+  if (question.type === 'TEXT' || question.type === 'TEXTAREA') {
+    return normalizeSafeText(value);
+  }
+  return sanitizeFreeText(value);
 }
 
 export type RegistrationAnswerValidation =
@@ -115,7 +141,10 @@ export function validateRegistrationAnswers(
     if (!isValidValue(question, value!)) {
       return { ok: false, error: `Enter a valid answer for “${question.label}”` };
     }
-    values.push({ questionId: question.id, value: value! });
+    values.push({
+      questionId: question.id,
+      value: normalizeRegistrationAnswerValue(question, value!),
+    });
   }
   return { ok: true, values };
 }

@@ -19,6 +19,7 @@ import {
   cfpSubmissionSchema,
   matchesCfpRequestId,
 } from '@/lib/cfp-validation';
+import { normalizeSafeText } from '@/lib/input-security';
 import { escapeHtml } from '@/lib/safe-html';
 import { normalizeOptionalHttpUrl } from '@/lib/url-validation';
 
@@ -540,10 +541,18 @@ export async function scoreCfpSubmission(
     }
 
     const reviewerClerkId = access.clerkUserId;
-    const notes =
-      typeof scores.notes === 'string' && scores.notes.trim()
-        ? scores.notes.trim().slice(0, 4000)
-        : null;
+    // Review notes: length + control-char sanitization (not AI-facing).
+    let notes: string | null = null;
+    if (typeof scores.notes === 'string' && scores.notes.trim()) {
+      const cleaned = normalizeSafeText(scores.notes);
+      if (cleaned.length > 4000) {
+        return {
+          success: false,
+          error: 'Review notes must be 4,000 characters or fewer',
+        };
+      }
+      notes = cleaned || null;
+    }
 
     // Upsert own score only — never touch other reviewers' rows or CfpStatus.
     const score = await prisma.cfpScore.upsert({

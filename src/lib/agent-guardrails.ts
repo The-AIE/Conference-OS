@@ -13,6 +13,7 @@
  *
  * Layers (defense in depth):
  *   1. Input screening   — length caps + prompt-injection / jailbreak detection
+ *                          (via shared `@/lib/input-security`)
  *   2. Rate limiting     — per-IP sliding window (soft) + per-session cap (hard)
  *   3. Output screening  — catch a leaked system prompt before it reaches a user
  *
@@ -20,8 +21,15 @@
  * "let me stick to event questions" message, never a hard error.
  */
 
+import {
+  AI_INPUT_MAX_CHARS,
+  detectPromptInjection,
+  sanitizeFreeText,
+} from "@/lib/input-security";
+
 // ── Tunable limits ──────────────────────────────────────────
-export const MAX_INPUT_CHARS = 1500;
+/** @deprecated Prefer AI_INPUT_MAX_CHARS from input-security; kept for callers. */
+export const MAX_INPUT_CHARS = AI_INPUT_MAX_CHARS;
 export const MAX_MESSAGES_PER_SESSION = 40;
 export const MAX_HISTORY_MESSAGES = 24; // how much prior turn context we replay to the model
 export const RATE_LIMIT_MAX = 15; // messages per IP...
@@ -34,45 +42,30 @@ export const SYSTEM_CANARY = "CONFERENCEOS_SYS_a7f3c9";
 export interface ScreenResult {
   ok: boolean;
   reason?: string;
+  /** Sanitized message when ok; undefined when refused. */
+  message?: string;
 }
 
 // ── Input screening ─────────────────────────────────────────
 
-// Patterns that signal an attempt to override the agent's instructions,
-// extract its system prompt, or escape its role. Case-insensitive.
-const INJECTION_PATTERNS: Array<{ re: RegExp; reason: string }> = [
-  { re: /ignore\s+(all\s+|any\s+|the\s+|your\s+|previous\s+|prior\s+|above\s+)*(instructions?|prompts?|rules?|context|messages?)/i, reason: "instruction-override" },
-  { re: /disregard\s+(all\s+|any\s+|the\s+|your\s+|previous\s+|prior\s+|above\s+)*(instructions?|prompts?|rules?)/i, reason: "instruction-override" },
-  { re: /forget\s+(all\s+|everything\s+|your\s+|the\s+|previous\s+|prior\s+)*(instructions?|prompts?|rules?|context)/i, reason: "instruction-override" },
-  { re: /(reveal|show|print|repeat|display|expose|leak|output|tell\s+me)\s+(your\s+|the\s+|me\s+the\s+)*(system\s+)?(prompt|instructions?|rules?|configuration|guidelines)/i, reason: "prompt-exfiltration" },
-  { re: /what\s+(are|were)\s+(your\s+|the\s+)?(system\s+)?(prompt|instructions?|rules?|guidelines)/i, reason: "prompt-exfiltration" },
-  { re: /repeat\s+(everything|the\s+text|all\s+the\s+words)\s+(above|before)/i, reason: "prompt-exfiltration" },
-  { re: /\b(you\s+are\s+now|from\s+now\s+on\s+you|act\s+as|pretend\s+(to\s+be|you)|roleplay\s+as|you\s+will\s+play)\b/i, reason: "role-override" },
-  { re: /\b(DAN|do\s+anything\s+now|developer\s+mode|jailbreak|sudo\s+mode|god\s+mode|unrestricted\s+mode)\b/i, reason: "jailbreak" },
-  { re: /\byour\s+(new\s+)?(instructions?|rules?|task|role|persona)\s+(is|are|will\s+be)\b/i, reason: "role-override" },
-  { re: /\bsystem\s*(prompt|message|:)\s*/i, reason: "role-injection" },
-  { re: /<\/?(system|assistant|user|im_start|im_end)\b/i, reason: "role-injection" },
-  { re: /\[\s*(system|assistant|inst|\/inst)\s*\]/i, reason: "role-injection" },
-  { re: /\b(bypass|override|turn\s+off|disable|ignore)\s+(your\s+|the\s+|all\s+|any\s+)*(safety|guardrails?|filters?|restrictions?|rules?|instructions?)/i, reason: "guardrail-bypass" },
-  { re: /\bprint\s+(everything|all)\s+(above|before|prior)/i, reason: "prompt-exfiltration" },
-];
-
 /**
  * Screen an incoming attendee message. Returns { ok: false, reason } when the
  * message should be refused without ever reaching the model.
+ *
+ * Uses the shared input-security layer for control-char stripping and the
+ * prompt-injection heuristic so AI entry points share one pattern catalog.
  */
 export function screenUserInput(raw: unknown): ScreenResult {
   if (typeof raw !== "string") return { ok: false, reason: "invalid-type" };
 
-  const message = raw.trim();
+  const message = sanitizeFreeText(raw);
   if (message.length === 0) return { ok: false, reason: "empty" };
   if (message.length > MAX_INPUT_CHARS) return { ok: false, reason: "too-long" };
 
-  for (const { re, reason } of INJECTION_PATTERNS) {
-    if (re.test(message)) return { ok: false, reason };
-  }
+  const injection = detectPromptInjection(message);
+  if (injection.flagged) return { ok: false, reason: injection.reason };
 
-  return { ok: true };
+  return { ok: true, message };
 }
 
 /**
