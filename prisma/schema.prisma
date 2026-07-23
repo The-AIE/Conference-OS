@@ -196,6 +196,11 @@ model Event {
   directoryProfiles      DirectoryProfile[]
   attendeeMessages       AttendeeMessage[]
   adAssetSets            AdAssetSet[] // #436 promotions foundation
+  // #83 B42 local CRM enrichment layer (notes/tasks/tags/activity)
+  crmNotes               CrmNote[]
+  crmTasks               CrmTask[]
+  crmTags                CrmTag[]
+  crmActivities          CrmActivity[]
 }
 
 enum EventStatus {
@@ -1106,6 +1111,10 @@ model EventSponsor {
   paid            Boolean                @default(false)
   stripePaymentId String?
   notes           String?
+  // #83 B42 local CRM sponsor pipeline. Null = derive from `paid` (true → PAID,
+  // false → COMMITTED when a tier is assigned). Explicit PROSPECT/COMMITTED/PAID
+  // lets organizers run a deal board without a parallel CRM database.
+  pipelineStage   CrmPipelineStage?
   createdAt       DateTime               @default(now())
   benefitStatuses SponsorBenefitStatus[]
   addOns          EventSponsorAddOn[]
@@ -2319,4 +2328,106 @@ model AdAssetVariant {
 
   @@unique([assetSetId, variantIndex])
   @@index([assetSetId])
+}
+
+// ─── #83 B42 LOCAL CRM (layer over existing people/org data) ──────────
+// Enrichment only — people/orgs are still Registration, CfpSubmission,
+// Sponsor/EventSponsor, Vendor, VolunteerSignup. No parallel contact table.
+
+/// Subject kind for local CRM notes/tasks/tags/activity. Maps 1:1 onto an
+/// existing ConferenceOS row id (`subjectId`).
+enum CrmSubjectKind {
+  REGISTRATION
+  SPEAKER
+  SPONSOR_CONTACT
+  EVENT_SPONSOR
+  VENDOR
+  VOLUNTEER
+}
+
+/// Sponsor deal-board stages (B42). Feeds committed-vs-paid style reporting.
+enum CrmPipelineStage {
+  PROSPECT
+  COMMITTED
+  PAID
+}
+
+/// Free-form organizer note on any CRM subject.
+model CrmNote {
+  id               String         @id @default(cuid())
+  eventId          String
+  event            Event          @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  subjectKind      CrmSubjectKind
+  subjectId        String
+  body             String
+  createdByClerkId String?
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+
+  @@index([eventId, subjectKind, subjectId])
+  @@index([eventId, createdAt])
+}
+
+/// Follow-up task on any CRM subject.
+model CrmTask {
+  id               String         @id @default(cuid())
+  eventId          String
+  event            Event          @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  subjectKind      CrmSubjectKind
+  subjectId        String
+  title            String
+  dueAt            DateTime?
+  completedAt      DateTime?
+  createdByClerkId String?
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+
+  @@index([eventId, subjectKind, subjectId])
+  @@index([eventId, completedAt, dueAt])
+}
+
+/// Event-scoped CRM tag definition.
+model CrmTag {
+  id          String             @id @default(cuid())
+  eventId     String
+  event       Event              @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  name        String
+  color       String?
+  createdAt   DateTime           @default(now())
+  assignments CrmTagAssignment[]
+
+  @@unique([eventId, name])
+  @@index([eventId])
+}
+
+/// Tag ↔ subject assignment (many-to-many via denormalized eventId for scope).
+model CrmTagAssignment {
+  id          String         @id @default(cuid())
+  tagId       String
+  tag         CrmTag         @relation(fields: [tagId], references: [id], onDelete: Cascade)
+  eventId     String
+  subjectKind CrmSubjectKind
+  subjectId   String
+  createdAt   DateTime       @default(now())
+
+  @@unique([tagId, subjectKind, subjectId])
+  @@index([eventId, subjectKind, subjectId])
+}
+
+/// Explicit CRM activity (notes/tasks/stage changes). System events
+/// (registered, checked-in, broadcast) are composed at read time from
+/// existing tables and merged into the same timeline.
+model CrmActivity {
+  id           String         @id @default(cuid())
+  eventId      String
+  event        Event          @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  subjectKind  CrmSubjectKind
+  subjectId    String
+  kind         String // note_added | task_created | task_completed | stage_changed | tag_added | tag_removed | manual
+  summary      String
+  payload      Json?
+  actorClerkId String?
+  createdAt    DateTime       @default(now())
+
+  @@index([eventId, subjectKind, subjectId, createdAt])
 }

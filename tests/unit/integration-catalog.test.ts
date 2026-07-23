@@ -150,6 +150,7 @@ describe("integration catalog", () => {
       env: {},
     });
     // F-18 ESP priority: Beehiiv → Monday.com → Mailchimp → Kit.
+    // #83 local CRM is always present (graceful default, no env).
     expect(catalog.map(({ id }) => id)).toEqual([
       "clerk",
       "stripe",
@@ -160,6 +161,7 @@ describe("integration catalog", () => {
       "monday",
       "mailchimp",
       "kit",
+      "local-crm",
       "anthropic",
     ]);
     expect(new Set(catalog.map(({ category }) => category))).toEqual(
@@ -168,6 +170,7 @@ describe("integration catalog", () => {
         "Payments",
         "Communications",
         "ESP & Community",
+        "CRM",
         "Media & AI",
       ]),
     );
@@ -201,5 +204,19 @@ describe("integration catalog", () => {
     );
     expect(serialized).not.toContain("canary-monday-secret-token");
     expect(serialized).toContain("MONDAY_API_TOKEN");
+  });
+
+  it("exposes local CRM as always connected without env keys", () => {
+    const local = card("local-crm");
+    expect(local.status).toBe("connected");
+    expect(local.category).toBe("CRM");
+    expect(local.requiredEnv).toEqual([]);
+    expect(local.missingEnv).toEqual([]);
+    expect(local.enabledForEvent).toBe(true);
+    expect(local.capabilities.configure).toEqual({
+      mode: "in_app",
+      label: "Open local CRM",
+      href: "/organizer/events/demo/crm",
+    });
   });
 });

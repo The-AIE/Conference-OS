@@ -277,6 +277,29 @@ export function buildIntegrationCatalog({
     toggle: deploymentCapability("Event toggle on this page"),
   });
 
+  // #83 B42: built-in local CRM is always available (only DATABASE_URL).
+  // Graceful default when no external CRM adapter is configured.
+  const crmHref = `/organizer/events/${eventSlug}/crm`;
+  const localCrm: IntegrationCardDto = {
+    id: "local-crm",
+    name: "Local CRM",
+    category: "CRM",
+    description:
+      "Built-in contact and relationship management over people and orgs already in ConferenceOS. Always on — no external CRM required.",
+    status: "connected",
+    statusLabel: "Connected",
+    statusDetail:
+      "Uses your ConferenceOS database only. Notes, tasks, tags, activity timeline, and sponsor pipeline are available without any API keys.",
+    requiredEnv: [],
+    missingEnv: [],
+    enabledForEvent: true,
+    capabilities: {
+      configure: inAppCapability("Open local CRM", crmHref),
+      test: unavailableCapability("Always available"),
+      toggle: unavailableCapability("Always on"),
+    },
+  };
+
   return [
     envCard({
       id: "clerk",
@@ -325,6 +348,7 @@ export function buildIntegrationCatalog({
     monday,
     mailchimp,
     kit,
+    localCrm,
     envCard({
       id: "anthropic",
       name: "Anthropic",

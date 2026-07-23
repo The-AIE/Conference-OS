@@ -1,0 +1,118 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+export const dynamic = 'force-dynamic';
+
+import Link from 'next/link';
+import { notFound } from 'next/navigation';
+import { requireAdminOrDemoEvent } from '@/lib/auth';
+import { prisma } from '@/lib/db';
+import {
+  buildSubjectTimeline,
+  loadCrmSubjectEnrichment,
+  resolveCrmSubject,
+} from '@/lib/crm/local';
+import { CRM_PIPELINE_STAGES, CRM_ROLE_LABELS } from '@/lib/crm/local-core';
+import CrmSubjectPanel from './subject-panel';
+
+interface CrmSubjectPageProps {
+  params: Promise<{ slug: string; kind: string; id: string }>;
+}
+
+export default async function CrmSubjectPage({ params }: CrmSubjectPageProps) {
+  const { slug, kind, id } = await params;
+  await requireAdminOrDemoEvent(slug);
+
+  const event = await prisma.event.findUnique({
+    where: { slug },
+    select: { id: true, slug: true, name: true },
+  });
+  if (!event) notFound();
+
+  const detail = await resolveCrmSubject(event.id, kind, id);
+  if (!detail) notFound();
+
+  const [enrichment, timeline] = await Promise.all([
+    loadCrmSubjectEnrichment(event.id, detail.kind, detail.id),
+    buildSubjectTimeline(event.id, detail.kind, detail.id, detail),
+  ]);
+
+  const backHref =
+    detail.kind === 'EVENT_SPONSOR'
+      ? `/organizer/events/${event.slug}/crm/orgs`
+      : `/organizer/events/${event.slug}/crm`;
+
+  return (
+    <div className="min-h-screen bg-gray-900 p-6 text-white">
+      <div className="mx-auto max-w-5xl">
+        <div className="mb-4">
+          <Link
+            href={backHref}
+            className="text-sm text-blue-400 hover:text-blue-300"
+          >
+            ← Back to CRM
+          </Link>
+        </div>
+
+        <header className="mb-6">
+          <p className="text-sm text-gray-400">{event.name} · Local CRM</p>
+          <h1 className="mt-1 text-3xl font-bold">{detail.name}</h1>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {detail.roles.map((role) => (
+              <span
+                key={role}
+                className="rounded bg-gray-700 px-2 py-0.5 text-xs text-gray-200"
+              >
+                {role}
+              </span>
+            ))}
+          </div>
+          <dl className="mt-4 grid gap-2 text-sm sm:grid-cols-2">
+            <div>
+              <dt className="text-gray-500">Email</dt>
+              <dd className="text-gray-200">{detail.email ?? '—'}</dd>
+            </div>
+            <div>
+              <dt className="text-gray-500">Organization</dt>
+              <dd className="text-gray-200">{detail.organization ?? '—'}</dd>
+            </div>
+            {Object.entries(detail.extra)
+              .filter(([, v]) => v != null && v !== '')
+              .map(([key, value]) => (
+                <div key={key}>
+                  <dt className="text-gray-500">{key}</dt>
+                  <dd className="text-gray-200">{value}</dd>
+                </div>
+              ))}
+          </dl>
+        </header>
+
+        <CrmSubjectPanel
+          slug={event.slug}
+          kind={detail.kind}
+          subjectId={detail.id}
+          notes={enrichment.notes}
+          tasks={enrichment.tasks}
+          tags={enrichment.tags}
+          timeline={timeline.map((item) => ({
+            id: item.id,
+            kind: item.kind,
+            summary: item.summary,
+            at: item.at.toISOString(),
+            source: item.source,
+          }))}
+          showPipeline={detail.kind === 'EVENT_SPONSOR'}
+          currentStage={
+            detail.kind === 'EVENT_SPONSOR'
+              ? (detail.extra.stage as string | undefined) ?? null
+              : null
+          }
+          pipelineStages={[...CRM_PIPELINE_STAGES]}
+          roleLabel={CRM_ROLE_LABELS[detail.kind]}
+        />
+      </div>
+    </div>
+  );
+}

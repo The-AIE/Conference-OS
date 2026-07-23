@@ -14,6 +14,7 @@ export const INTEGRATION_CATEGORIES = [
   "Payments",
   "Communications",
   "ESP & Community",
+  "CRM",
   "Media & AI",
 ] as const;
 
@@ -38,6 +39,7 @@ export const INTEGRATION_DISPLAY_PRIORITY: Readonly<Record<string, number>> = {
   monday: 20,
   mailchimp: 30,
   kit: 40,
+  "local-crm": 15,
 };
 
 export interface IntegrationCapabilityDto {
