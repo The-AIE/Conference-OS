@@ -6,11 +6,19 @@
  */
 
 import { useState, useTransition } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { SignInButton } from '@clerk/nextjs';
 import { Users } from 'lucide-react';
 import { formatSignupSummary, remainingSpots } from '@/lib/session-signups';
 import { cancelSessionSignup, signUpForSession } from './actions';
+
+// NEXT_PUBLIC_* is inlined at build time — never mount SignInButton without
+// a ClerkProvider ancestor (CI / local without keys would 500 the page).
+const isClerkConfigured = Boolean(
+  process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY &&
+    !process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY.includes('placeholder'),
+);
 
 export interface SessionSignupView {
   capacity: number;
@@ -161,14 +169,23 @@ export default function SessionSignupForm({
             Sign in to reserve a seat. We use your account so we can promote
             you from the waitlist if a spot opens.
           </p>
-          <SignInButton mode="modal">
-            <button
-              type="button"
+          {isClerkConfigured ? (
+            <SignInButton mode="modal">
+              <button
+                type="button"
+                className="inline-flex items-center rounded-lg bg-nebula-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-nebula-700"
+              >
+                Sign in to reserve
+              </button>
+            </SignInButton>
+          ) : (
+            <Link
+              href="/sign-in"
               className="inline-flex items-center rounded-lg bg-nebula-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-nebula-700"
             >
               Sign in to reserve
-            </button>
-          </SignInButton>
+            </Link>
+          )}
         </div>
       ) : view.mySignup ? (
         <div className="mt-5 space-y-3">

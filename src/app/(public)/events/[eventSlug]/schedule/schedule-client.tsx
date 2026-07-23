@@ -17,6 +17,35 @@ import {
 } from './session-detail';
 import { ScheduleBoardView } from './schedule-board-view';
 
+/** Stable deep-link targets for #session-* / #day-* (speaker cards, breadcrumbs).
+ *  Grid view only mounts the active day, so ids must live outside the day filter. */
+function ScheduleDeepLinkTargets({
+  sessions,
+  timezone,
+}: {
+  sessions: SessionItem[];
+  timezone: string;
+}) {
+  const dayKeys = useMemo(() => {
+    const keys = new Set<string>();
+    for (const session of sessions) {
+      keys.add(sessionDayKey(session.startTime, timezone));
+    }
+    return Array.from(keys);
+  }, [sessions, timezone]);
+
+  return (
+    <div className="sr-only" aria-hidden="true">
+      {dayKeys.map((day) => (
+        <span key={`day-${day}`} id={`day-${day}`} />
+      ))}
+      {sessions.map((session) => (
+        <span key={`session-${session.id}`} id={`session-${session.id}`} />
+      ))}
+    </div>
+  );
+}
+
 interface Track {
   id: string;
   name: string;
@@ -155,7 +184,7 @@ function ListScheduleView({
         }, []);
 
         return (
-          <section key={day.key} id={`day-${day.key}`} className="scroll-mt-24">
+          <section key={day.key} className="scroll-mt-24">
             <h2 className="mb-6 text-2xl font-bold text-gray-900">{day.label}</h2>
             <div className="space-y-8">
               {timeGroups.map((time) => (
@@ -171,7 +200,6 @@ function ListScheduleView({
                       return (
                         <article
                           key={session.id}
-                          id={`session-${session.id}`}
                           data-session-id={session.id}
                           className="scroll-mt-24"
                         >
@@ -289,6 +317,7 @@ export default function ScheduleClient({
 
   return (
     <div className="min-h-screen bg-gray-50">
+      <ScheduleDeepLinkTargets sessions={sessions} timezone={timezone} />
       <div className="mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8">
         <div className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div>

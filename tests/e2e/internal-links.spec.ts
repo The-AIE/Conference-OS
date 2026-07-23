@@ -13,7 +13,10 @@ import {
 } from '@playwright/test';
 
 const CRAWL_CONCURRENCY = 4;
-const MAX_PAGES = 250;
+// Raised after speaker share kit (#58/#429) + per-session schedule detail URLs:
+// seed data alone (2026 archive sessions × share kits + 2027) exceeds 250.
+// Cap remains fail-closed; raise again only with a reviewed page-count audit.
+const MAX_PAGES = 600;
 const NAVIGATION_TIMEOUT_MS = 15_000;
 const HYDRATION_SETTLE_MS = 100;
 const MAX_SITEMAP_BYTES = 512 * 1024;

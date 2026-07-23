@@ -7,6 +7,7 @@ import { prisma } from "@/lib/db";
 import { notFound } from "next/navigation";
 import { SpeakerCard, type SpeakerCardTalk } from "@/components/SpeakerCard";
 import { isSchedulePublished } from "@/lib/schedule-visibility";
+import { isSessionWithinEventWindow } from "@/lib/schedule-editor";
 
 export async function generateMetadata({
   params,
@@ -128,8 +129,17 @@ export default async function SpeakersPage({
 
   if (!event) notFound();
 
+  // Match schedule/sessions: only in-window published talks so speaker cards
+  // never deep-link to #session-/* targets that the schedule omits.
   const publicSessions = isSchedulePublished(event.scheduleStatus)
-    ? event.sessions
+    ? event.sessions.filter((session) =>
+        isSessionWithinEventWindow(
+          session.startTime,
+          session.endTime,
+          event.startDate,
+          event.endDate,
+        ),
+      )
     : [];
   const grouped = groupSpeakers(publicSessions);
   const keynotes = grouped.filter((s) => s.isKeynote);

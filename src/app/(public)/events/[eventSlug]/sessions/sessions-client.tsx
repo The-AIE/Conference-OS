@@ -96,6 +96,13 @@ export default function SessionsGalleryClient({
 
   return (
     <div className="min-h-screen bg-gray-50">
+      {/* Deep-link targets for speaker directory fragments — always present even
+          when client filters hide a card. */}
+      <div className="sr-only" aria-hidden="true">
+        {sessions.map((s) => (
+          <span key={s.id} id={`session-${s.id}`} />
+        ))}
+      </div>
       {/* Hero */}
       <div className="starfield bg-space-900 px-4 py-16 text-center">
         <span className="mb-4 inline-block rounded-full border border-nebula-400/40 bg-nebula-500/10 px-4 py-1 font-mono text-xs tracking-wider text-nebula-300">
@@ -172,7 +179,6 @@ export default function SessionsGalleryClient({
                   return (
                   <article
                     key={s.id}
-                    id={`session-${s.id}`}
                     className="scroll-mt-24 flex flex-col overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm transition-shadow hover:shadow-md"
                   >
                     {/* Thumb */}

@@ -92,16 +92,17 @@ test('legacy event ticket links redirect permanently to registration', async ({
 test('public branding is cleared when client navigation leaves an event', async ({ page }) => {
   await page.goto('/events');
 
+  // #414: default (non-event) brand label is "Conference home", not bare "Conference".
   const headerBrand = page.locator('header').getByRole('link').first();
-  await expect(headerBrand).toHaveAttribute('aria-label', 'Conference');
+  await expect(headerBrand).toHaveAttribute('aria-label', 'Conference home');
 
   await page.locator('a[href="/events/all-things-ai-2027"]').first().click();
   await expect(page).toHaveURL(/\/events\/all-things-ai-2027$/);
-  await expect(headerBrand).not.toHaveAttribute('aria-label', 'Conference');
+  await expect(headerBrand).not.toHaveAttribute('aria-label', 'Conference home');
 
   await page.goBack();
   await expect(page).toHaveURL(/\/events$/);
-  await expect(headerBrand).toHaveAttribute('aria-label', 'Conference');
+  await expect(headerBrand).toHaveAttribute('aria-label', 'Conference home');
 });
 
 test('2026 archive renders sessions', async ({ page }) => {
@@ -136,6 +137,13 @@ test('schedule binds session detail on desktop and routes mobile with breadcrumb
   page,
 }) => {
   await page.goto('/events/all-things-ai-2027/schedule');
+
+  // Default view is Grid (#345); flip-card + mobile detail flow lives on List.
+  await page.getByRole('button', { name: 'List' }).click();
+  await expect(page.getByRole('button', { name: 'List' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
 
   const card = page.locator('[data-session-id]').first();
   await expect(card).toBeVisible();

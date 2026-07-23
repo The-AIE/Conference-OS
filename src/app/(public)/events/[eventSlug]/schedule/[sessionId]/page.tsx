@@ -10,6 +10,7 @@ import { cache } from 'react';
 import { getCurrentUser } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { isSchedulePublished } from '@/lib/schedule-visibility';
+import { isSessionWithinEventWindow } from '@/lib/schedule-editor';
 import {
   resolveSignupCapacity,
   sessionEnforcesOnePerTimeslot,
@@ -80,6 +81,8 @@ const sessionSelect = {
       timezone: true,
       scheduleStatus: true,
       features: true,
+      startDate: true,
+      endDate: true,
     },
   },
 };
@@ -93,7 +96,19 @@ const findPublishedSession = cache(async (eventSlug: string, sessionId: string) 
     },
     select: sessionSelect,
   });
-  return session && isSchedulePublished(session.event.scheduleStatus) ? session : null;
+  if (!session || !isSchedulePublished(session.event.scheduleStatus)) return null;
+  // Keep parity with the schedule list — out-of-window talks are not public.
+  if (
+    !isSessionWithinEventWindow(
+      session.startTime,
+      session.endTime,
+      session.event.startDate,
+      session.event.endDate,
+    )
+  ) {
+    return null;
+  }
+  return session;
 });
 
 export async function generateMetadata({ params }: SessionPageProps) {

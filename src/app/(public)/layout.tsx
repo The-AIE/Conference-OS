@@ -95,14 +95,15 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
         Skip to main content
       </a>
 
-      {/* Header */}
+      {/* Header — flex children use min-w-0 + overflow-x-auto so the 9-item
+          event nav never expands document width (a11y overflow contract). */}
       <header className="sticky top-0 z-40 border-b border-white/10 bg-space-900/95 backdrop-blur">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-          <div className="flex h-16 items-center justify-between">
+          <div className="flex h-16 min-w-0 items-center gap-2">
             {/* Logo/Title */}
             <Link
               href={eventSlug ? `/events/${eventSlug}` : '/events'}
-              className="flex min-h-11 items-center gap-2"
+              className="flex min-h-11 min-w-0 shrink-0 items-center gap-2"
               aria-label={logoLabel}
             >
               {currentBrand?.logoUrl ? (
@@ -110,23 +111,26 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
                 <img
                   src={currentBrand.logoUrl}
                   alt={currentBrand.name}
-                  className="h-8 w-auto"
+                  className="h-8 w-auto max-w-[8rem] object-contain"
                 />
               ) : (
                 <>
-                  <div className="flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br from-nebula-500 to-rocket-400">
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-nebula-500 to-rocket-400">
                     <Rocket className="h-4 w-4 text-white" />
                   </div>
-                  <span className="hidden lg:inline text-lg font-bold tracking-tight text-white">
+                  <span className="hidden max-w-[9rem] truncate text-lg font-bold tracking-tight text-white lg:inline">
                     {currentBrand?.name || 'Conference'}
                   </span>
                 </>
               )}
             </Link>
 
-            {/* Desktop Navigation */}
+            {/* Desktop Navigation — scroll within the header instead of the page */}
             {eventSlug && (
-              <nav aria-label="Event navigation" className="hidden md:flex items-center gap-1">
+              <nav
+                aria-label="Event navigation"
+                className="hidden min-w-0 flex-1 items-center gap-0.5 overflow-x-auto overscroll-x-contain [-ms-overflow-style:none] [scrollbar-width:none] md:flex [&::-webkit-scrollbar]:hidden"
+              >
                 {items.map((item) => {
                   const active = isNavItemActive(pathname, item);
                   return (
@@ -134,7 +138,7 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
                       key={`${item.href}:${item.label}`}
                       href={item.href}
                       aria-current={active ? 'page' : undefined}
-                      className={`rounded-md px-3 py-2 text-sm font-medium transition-colors hover:bg-white/10 hover:text-white ${
+                      className={`shrink-0 rounded-md px-2 py-2 text-sm font-medium whitespace-nowrap transition-colors hover:bg-white/10 hover:text-white ${
                         active ? 'bg-white/10 text-white' : 'text-gray-300'
                       }`}
                       title={
@@ -149,7 +153,7 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
                 })}
                 <Link
                   href={`/events/${eventSlug}/register`}
-                  className="ml-2 rounded-full bg-[#0055FF] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#0044CC]"
+                  className="ml-1 shrink-0 rounded-full bg-[#0055FF] px-3 py-2 text-sm font-semibold whitespace-nowrap text-white transition-colors hover:bg-[#0044CC]"
                   aria-label="Register for this event"
                   aria-current={
                     isNavItemActive(pathname, {
@@ -165,14 +169,14 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
             )}
 
             {/* Right side actions */}
-            <div className="flex items-center gap-3 sm:gap-4">
+            <div className="flex shrink-0 items-center gap-2 sm:gap-3">
               <SearchForm
                 action="/search"
                 placeholder="Search"
                 variant="public-dark"
                 compact
                 enableShortcut
-                className="hidden sm:flex"
+                className="hidden lg:flex"
               />
               <ContextualHelpPanel />
               <ConditionalUserButton />

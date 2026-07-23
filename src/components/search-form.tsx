@@ -34,19 +34,20 @@ const VARIANT_STYLES: Record<
     form: 'flex items-center gap-2 rounded-full border border-gray-200 bg-white px-3 shadow-sm focus-within:ring-2 focus-within:ring-blue-500/40',
     input: 'min-w-0 flex-1 border-0 bg-transparent py-2 text-sm text-gray-900 outline-none placeholder:text-gray-400',
     icon: 'h-4 w-4 shrink-0 text-gray-400',
-    button: 'sr-only',
+    // display:none — not a 1×1 hit target; Enter still submits single-field forms
+    button: 'hidden',
   },
   'public-dark': {
     form: 'flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-3 backdrop-blur focus-within:ring-2 focus-within:ring-nebula-400/50',
     input: 'min-w-0 flex-1 border-0 bg-transparent py-2 text-sm text-white outline-none placeholder:text-white/50',
     icon: 'h-4 w-4 shrink-0 text-white/50',
-    button: 'sr-only',
+    button: 'hidden',
   },
   organizer: {
     form: 'flex items-center gap-2 rounded-md border border-gray-600 bg-gray-900 px-2.5 focus-within:border-blue-500 focus-within:ring-1 focus-within:ring-blue-500',
     input: 'min-w-0 flex-1 border-0 bg-transparent py-1.5 text-sm text-gray-100 outline-none placeholder:text-gray-500',
     icon: 'h-4 w-4 shrink-0 text-gray-500',
-    button: 'sr-only',
+    button: 'hidden',
   },
 };
 

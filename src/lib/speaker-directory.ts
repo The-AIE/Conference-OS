@@ -5,6 +5,7 @@
  */
 
 import { prisma } from "@/lib/db";
+import { isSessionWithinEventWindow } from "@/lib/schedule-editor";
 
 /**
  * Site-wide speaker directory: one card per speaker across all published
@@ -143,7 +144,9 @@ export async function fetchAllPublishedSpeakerSessions(): Promise<
 > {
   // Deliberate select only (no full Session / Event / CfpSubmission rows).
   // Relies on Session (eventId, isPublished) + schedule publish gate (#449).
-  return prisma.session.findMany({
+  // Filter out-of-window talks so directory cards never deep-link to sessions
+  // the public schedule/sessions lists omit.
+  const rows = await prisma.session.findMany({
     where: {
       isPublished: true,
       speakerName: { not: null },
@@ -158,7 +161,11 @@ export async function fetchAllPublishedSpeakerSessions(): Promise<
       speakerName: true,
       speakerPhoto: true,
       sessionType: true,
-      event: { select: { name: true, slug: true, startDate: true } },
+      startTime: true,
+      endTime: true,
+      event: {
+        select: { name: true, slug: true, startDate: true, endDate: true },
+      },
       cfpSubmission: {
         select: {
           organization: true,
@@ -174,4 +181,27 @@ export async function fetchAllPublishedSpeakerSessions(): Promise<
     orderBy: { startTime: "desc" },
     take: SPEAKER_DIRECTORY_SESSION_CAP,
   });
+
+  return rows
+    .filter((row) =>
+      isSessionWithinEventWindow(
+        row.startTime,
+        row.endTime,
+        row.event.startDate,
+        row.event.endDate,
+      ),
+    )
+    .map((row) => ({
+      id: row.id,
+      title: row.title,
+      speakerName: row.speakerName,
+      speakerPhoto: row.speakerPhoto,
+      sessionType: row.sessionType,
+      event: {
+        name: row.event.name,
+        slug: row.event.slug,
+        startDate: row.event.startDate,
+      },
+      cfpSubmission: row.cfpSubmission,
+    }));
 }

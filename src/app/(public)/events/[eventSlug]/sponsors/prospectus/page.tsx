@@ -105,6 +105,7 @@ export default async function ProspectusPage({
           )}
           <a
             href={`/events/${eventSlug}/sponsors/prospectus/pdf`}
+            download
             className="inline-flex items-center gap-2 rounded-md border border-border bg-card px-5 py-2.5 text-sm font-semibold transition-colors hover:bg-muted"
           >
             <Download className="h-4 w-4" /> Download PDF

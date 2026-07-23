@@ -61,7 +61,8 @@ async function expectMinimumTouchTargets(locator: Locator, minimum = 44) {
 
 async function verifyNavigation(page: Page, testInfo: TestInfo, navigation: ResponsiveJourney['navigation']) {
   const isMobile = testInfo.project.name === 'mobile';
-  const buttonName = navigation === 'home' ? /Open navigation menu/i : /Toggle navigation menu/i;
+  // Both org home and event chrome use Open/Close (not "Toggle") — #414 a11y labels.
+  const buttonName = /Open navigation menu/i;
   const desktopNavName = navigation === 'home' ? 'Primary' : 'Event navigation';
   const mobileNavName = navigation === 'home' ? 'Primary mobile' : 'Event navigation mobile';
   const menuButton = page.getByRole('button', { name: buttonName });
@@ -79,7 +80,12 @@ async function verifyNavigation(page: Page, testInfo: TestInfo, navigation: Resp
   await menuButton.click();
   const mobileNav = page.getByRole('navigation', { name: mobileNavName });
   await expect(mobileNav).toBeVisible();
-  const mobileMenu = navigation === 'home' ? page.locator('#home-mobile-navigation') : mobileNav;
+  // Home wraps search + nav in #home-mobile-navigation; event uses the nav itself.
+  // Touch-target gate applies to navigable links/buttons only (skip form chrome).
+  const mobileMenu =
+    navigation === 'home'
+      ? page.locator('#home-mobile-navigation').getByRole('navigation', { name: mobileNavName })
+      : mobileNav;
   await expectMinimumTouchTargets(mobileMenu);
 }
 

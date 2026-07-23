@@ -182,7 +182,6 @@ export function ScheduleBoardView({
           {dayKeys.map((day) => (
             <button
               key={day}
-              id={`day-${day}`}
               type="button"
               aria-pressed={activeDay === day}
               onClick={() => setSelectedDay(day)}
@@ -199,7 +198,7 @@ export function ScheduleBoardView({
       )}
 
       {dayKeys.length === 1 && activeDay && (
-        <h2 id={`day-${activeDay}`} className="scroll-mt-24 text-xl font-bold text-gray-900">
+        <h2 className="scroll-mt-24 text-xl font-bold text-gray-900">
           {sessionDayLabel(
             daySessions[0]?.startTime ??
               zonedScheduleTime(activeDay, 12, 0, timezone).toISOString(),
@@ -209,17 +208,18 @@ export function ScheduleBoardView({
       )}
 
       {/* Fluid board — track columns share the container width and shrink to
-          fit, so it adapts to the page/embed size with no horizontal scroll. */}
-      <div className="w-full max-w-full rounded-lg border border-gray-200 bg-white shadow-sm">
+          fit. overflow-x-auto is a last-resort containment for many tracks so
+          document width never exceeds the viewport (responsive a11y gate). */}
+      <div className="w-full max-w-full overflow-x-auto overscroll-x-contain rounded-lg border border-gray-200 bg-white shadow-sm">
         <div
-          className="grid w-full"
+          className="grid w-full min-w-0"
           style={{
             gridTemplateColumns: `${SCHEDULE_BOARD_TIME_AXIS_WIDTH}px repeat(${columns.length}, minmax(0, 1fr))`,
           }}
           role="grid"
           aria-label="Visual schedule by track"
         >
-          <div className="sticky left-0 z-30 border-b border-r border-gray-200 bg-gray-50 p-3 text-xs font-semibold text-gray-500">
+          <div className="sticky left-0 z-30 border-b border-r border-gray-200 bg-gray-50 p-3 text-xs font-semibold text-gray-600">
             Time
           </div>
           {columns.map((column) => (
@@ -246,7 +246,7 @@ export function ScheduleBoardView({
               >
                 {column.name}
               </p>
-              <p className="text-xs text-gray-500">
+              <p className="text-xs text-gray-700">
                 {column.sessions.length}{' '}
                 {column.sessions.length === 1 ? 'session' : 'sessions'} on this
                 day
@@ -299,7 +299,6 @@ export function ScheduleBoardView({
                   <Link
                     key={session.id}
                     href={detailHref}
-                    id={`session-${session.id}`}
                     data-board-session-id={session.id}
                     aria-label={`${session.title}, ${tzTimeWithZone(session.startTime, timezone)} to ${tzTimeWithZone(session.endTime, timezone)}${session.roomName ? `, ${session.roomName}` : ''}`}
                     className="absolute inset-x-1 z-10 overflow-hidden rounded-md border border-gray-200 border-l-4 bg-white p-2 shadow-sm transition hover:border-nebula-300 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-nebula-500"
