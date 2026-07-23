@@ -4,7 +4,7 @@
  * via any medium, is strictly prohibited.
  */
 import Link from "next/link";
-import { requireAdmin } from "@/lib/auth";
+import { requireAuthorized } from "@/lib/authz";
 import {
   groupMcpCapabilitiesByAccess,
   listMcpCapabilities,
@@ -146,7 +146,8 @@ function CapabilityGroup({
 }
 
 export default async function OrganizerDocsPage() {
-  await requireAdmin();
+  // POC (#419): authorize() spine for a read-only admin surface.
+  await requireAuthorized("organizer:docs");
 
   const capabilities = listMcpCapabilities();
   const { read, write } = groupMcpCapabilitiesByAccess(capabilities);

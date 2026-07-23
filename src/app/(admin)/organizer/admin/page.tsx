@@ -6,7 +6,7 @@
 export const dynamic = 'force-dynamic';
 
 import Link from 'next/link';
-import { requireAdmin } from '@/lib/auth';
+import { requireAuthorized } from '@/lib/authz';
 import {
   Award,
   Building2,
@@ -22,9 +22,10 @@ import {
  * Whole-site Administration landing (#274).
  * Scaffold entry for org/site-level tools. Individual tools are follow-ups;
  * access remains admin-gated until RBAC #233 refines site vs event roles.
+ * POC (#419): gated via authorize() / organizer:admin.
  */
 export default async function SiteAdminPage() {
-  await requireAdmin();
+  await requireAuthorized('organizer:admin');
 
   const futureAreas = [
     {

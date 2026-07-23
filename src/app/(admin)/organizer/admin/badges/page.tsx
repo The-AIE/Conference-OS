@@ -6,7 +6,7 @@
 export const dynamic = 'force-dynamic';
 
 import Link from 'next/link';
-import { requireAdmin } from '@/lib/auth';
+import { requireAuthorized } from '@/lib/authz';
 import { prisma } from '@/lib/db';
 import { BadgesAdminClient, type BadgeRow } from './badges-admin-client';
 
@@ -15,8 +15,9 @@ export const metadata = {
   robots: { index: false, follow: false },
 };
 
+/** POC (#419): read-only list page gated via authorize() badges:manage. */
 export default async function BadgesAdminPage() {
-  await requireAdmin();
+  await requireAuthorized('badges:manage');
 
   const rows = await prisma.badge.findMany({
     orderBy: [{ isActive: 'desc' }, { key: 'asc' }],

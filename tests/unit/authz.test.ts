@@ -1,0 +1,152 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import { describe, expect, it } from "vitest";
+import {
+  AUTH_ACTIONS,
+  DEFAULT_ROLE_HOME_PATH,
+  PERMISSION_MATRIX,
+  ROLE_HOME_PATHS,
+  authorize,
+  isAuthzAction,
+  isUserRole,
+  resolvePostSignInPath,
+  type AuthzAction,
+} from "../../src/lib/authz";
+import type { UserRole } from "../../src/lib/auth";
+
+const ALL_ROLES: UserRole[] = [
+  "admin",
+  "speaker",
+  "sponsor",
+  "attendee",
+  "reviewer",
+  "promoter",
+  "checkin",
+];
+
+describe("PERMISSION_MATRIX (#419)", () => {
+  it("covers every UserRole and only listed AuthzAction values", () => {
+    for (const role of ALL_ROLES) {
+      expect(PERMISSION_MATRIX[role]).toBeDefined();
+      for (const action of PERMISSION_MATRIX[role]) {
+        expect(isAuthzAction(action)).toBe(true);
+      }
+    }
+  });
+
+  it("gives admin every action", () => {
+    for (const action of AUTH_ACTIONS) {
+      expect(authorize("admin", action)).toBe(true);
+    }
+  });
+
+  it("does not grant checkin general organizer access", () => {
+    expect(authorize("checkin", "checkin:kiosk")).toBe(true);
+    expect(authorize("checkin", "organizer:view")).toBe(false);
+    expect(authorize("checkin", "organizer:admin")).toBe(false);
+    expect(authorize("checkin", "reports:view")).toBe(false);
+  });
+
+  it("scopes portal roles to their portal + attendee home", () => {
+    expect(authorize("speaker", "speaker:portal")).toBe(true);
+    expect(authorize("speaker", "sponsor:portal")).toBe(false);
+    expect(authorize("sponsor", "sponsor:portal")).toBe(true);
+    expect(authorize("reviewer", "reviewer:queue")).toBe(true);
+    expect(authorize("promoter", "promoter:dashboard")).toBe(true);
+    expect(authorize("attendee", "attendee:home")).toBe(true);
+    expect(authorize("attendee", "organizer:admin")).toBe(false);
+  });
+});
+
+describe("authorize() fail-closed (#419)", () => {
+  it("allows known role + allowed action", () => {
+    expect(authorize("admin", "reports:view")).toBe(true);
+    expect(authorize("admin", "organizer:docs")).toBe(true);
+    expect(authorize("admin", "badges:manage")).toBe(true);
+  });
+
+  it("denies known role + disallowed action", () => {
+    expect(authorize("speaker", "organizer:admin")).toBe(false);
+    expect(authorize("attendee", "reports:export")).toBe(false);
+    expect(authorize("promoter", "checkin:kiosk")).toBe(false);
+  });
+
+  it("denies unknown action (fail-closed)", () => {
+    expect(authorize("admin", "not:a:real:action")).toBe(false);
+    expect(authorize("admin", "")).toBe(false);
+    expect(authorize("admin", "organizer:view ")).toBe(false);
+  });
+
+  it("denies unknown / missing role (fail-closed)", () => {
+    expect(authorize(undefined, "organizer:view")).toBe(false);
+    expect(authorize(null, "organizer:view")).toBe(false);
+    expect(authorize("", "organizer:view")).toBe(false);
+    expect(authorize("superuser", "organizer:view")).toBe(false);
+    expect(authorize("partner", "attendee:home")).toBe(false);
+  });
+
+  it("does not widen access when a resource is supplied", () => {
+    expect(authorize("attendee", "organizer:admin", { type: "event", id: "e1" })).toBe(
+      false
+    );
+    expect(authorize("admin", "reports:view", "event:slug")).toBe(true);
+  });
+
+  it("type guards recognize roles and actions", () => {
+    expect(isUserRole("admin")).toBe(true);
+    expect(isUserRole("checkin")).toBe(true);
+    expect(isUserRole("nope")).toBe(false);
+    expect(isAuthzAction("organizer:docs")).toBe(true);
+    expect(isAuthzAction("mystery")).toBe(false);
+  });
+});
+
+describe("resolvePostSignInPath (#420)", () => {
+  it("routes each known role to its portal home", () => {
+    const expected: Record<UserRole, string> = {
+      admin: "/organizer",
+      speaker: "/speaker",
+      sponsor: "/sponsor",
+      reviewer: "/reviewer",
+      promoter: "/promoter",
+      checkin: "/checkin",
+      attendee: "/profile",
+    };
+    for (const role of ALL_ROLES) {
+      expect(resolvePostSignInPath(role)).toBe(expected[role]);
+      expect(ROLE_HOME_PATHS[role]).toBe(expected[role]);
+    }
+  });
+
+  it("falls back to attendee default for missing / unrecognized roles", () => {
+    expect(DEFAULT_ROLE_HOME_PATH).toBe("/profile");
+    expect(resolvePostSignInPath(undefined)).toBe("/profile");
+    expect(resolvePostSignInPath(null)).toBe("/profile");
+    expect(resolvePostSignInPath("")).toBe("/profile");
+    expect(resolvePostSignInPath("partner")).toBe("/profile");
+    expect(resolvePostSignInPath("organizer")).toBe("/profile");
+  });
+
+  it("keeps checkin off the organizer workspace", () => {
+    expect(resolvePostSignInPath("checkin")).toBe("/checkin");
+    expect(resolvePostSignInPath("checkin")).not.toBe("/organizer");
+  });
+});
+
+describe("matrix ↔ action catalog consistency", () => {
+  it("every matrix action is in AUTH_ACTIONS", () => {
+    const fromMatrix = new Set<AuthzAction>();
+    for (const role of ALL_ROLES) {
+      for (const action of PERMISSION_MATRIX[role]) {
+        fromMatrix.add(action);
+      }
+    }
+    for (const action of fromMatrix) {
+      expect(AUTH_ACTIONS).toContain(action);
+    }
+  });
+});
