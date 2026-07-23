@@ -12,6 +12,7 @@ import type { ReportMeta } from "../types";
 
 import attendees from "../definitions/attendees.report";
 import broadcast_performance from "../definitions/broadcast-performance.report";
+import cfp_funnel from "../definitions/cfp-funnel.report";
 import check_in_flow from "../definitions/check-in-flow.report";
 import expenses from "../definitions/expenses.report";
 import headcount from "../definitions/headcount.report";
@@ -21,6 +22,9 @@ import no_shows from "../definitions/no-shows.report";
 import opt_in_health from "../definitions/opt-in-health.report";
 import registration_answers from "../definitions/registration-answers.report";
 import scholarships from "../definitions/scholarships.report";
+import session_feedback_scorecards from "../definitions/session-feedback-scorecards.report";
+import session_popularity from "../definitions/session-popularity.report";
+import speaker_readiness from "../definitions/speaker-readiness.report";
 import speakers from "../definitions/speakers.report";
 import special_needs_roster from "../definitions/special-needs-roster.report";
 import sponsor_benefit_fulfillment from "../definitions/sponsor-benefit-fulfillment.report";
@@ -34,6 +38,7 @@ import volunteers from "../definitions/volunteers.report";
 const REGISTRATIONS: ReportRegistration[] = [
   attendees,
   broadcast_performance,
+  cfp_funnel,
   check_in_flow,
   expenses,
   headcount,
@@ -43,6 +48,9 @@ const REGISTRATIONS: ReportRegistration[] = [
   opt_in_health,
   registration_answers,
   scholarships,
+  session_feedback_scorecards,
+  session_popularity,
+  speaker_readiness,
   speakers,
   special_needs_roster,
   sponsor_benefit_fulfillment,

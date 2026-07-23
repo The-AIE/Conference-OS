@@ -129,6 +129,44 @@ export function summarizeReportRows(
         { label: "Speaking slots", value: rows.length },
         { label: "Published", value: count(rows, "published", "Yes") },
       ];
+    case "cfp-funnel":
+      return [
+        { label: "Matching rows", value: rows.length },
+        {
+          label: "Total submissions (sum)",
+          value: sum(rows, "total"),
+        },
+        {
+          label: "Reviewers not started",
+          value: count(rows, "started", "No"),
+        },
+      ];
+    case "speaker-readiness":
+      return [
+        { label: "Speakers", value: rows.length },
+        { label: "Ready", value: count(rows, "ready", "Yes") },
+        {
+          label: "With gaps",
+          value: rows.filter((row) => row.ready !== "Yes").length,
+        },
+      ];
+    case "session-popularity":
+      return [
+        { label: "Sessions", value: rows.length },
+        { label: "Total interest", value: sum(rows, "interest") },
+        { label: "Over capacity", value: count(rows, "overCapacity", "Yes") },
+      ];
+    case "session-feedback-scorecards":
+      return [
+        { label: "Sessions", value: rows.length },
+        { label: "Total reviews", value: sum(rows, "reviews") },
+        {
+          label: "Sessions with reviews",
+          value: rows.filter(
+            (row) => typeof row.reviews === "number" && row.reviews > 0
+          ).length,
+        },
+      ];
     case "scholarships":
       return [
         { label: "Matching applications", value: rows.length },

@@ -15,6 +15,8 @@ import attendeesReport from "../definitions/attendees.report";
 import attendeesRunner from "../definitions/attendees.runner";
 import broadcast_performanceReport from "../definitions/broadcast-performance.report";
 import broadcast_performanceRunner from "../definitions/broadcast-performance.runner";
+import cfp_funnelReport from "../definitions/cfp-funnel.report";
+import cfp_funnelRunner from "../definitions/cfp-funnel.runner";
 import check_in_flowReport from "../definitions/check-in-flow.report";
 import check_in_flowRunner from "../definitions/check-in-flow.runner";
 import expensesReport from "../definitions/expenses.report";
@@ -33,6 +35,12 @@ import registration_answersReport from "../definitions/registration-answers.repo
 import registration_answersRunner from "../definitions/registration-answers.runner";
 import scholarshipsReport from "../definitions/scholarships.report";
 import scholarshipsRunner from "../definitions/scholarships.runner";
+import session_feedback_scorecardsReport from "../definitions/session-feedback-scorecards.report";
+import session_feedback_scorecardsRunner from "../definitions/session-feedback-scorecards.runner";
+import session_popularityReport from "../definitions/session-popularity.report";
+import session_popularityRunner from "../definitions/session-popularity.runner";
+import speaker_readinessReport from "../definitions/speaker-readiness.report";
+import speaker_readinessRunner from "../definitions/speaker-readiness.runner";
 import speakersReport from "../definitions/speakers.report";
 import speakersRunner from "../definitions/speakers.runner";
 import special_needs_rosterReport from "../definitions/special-needs-roster.report";
@@ -55,6 +63,7 @@ import volunteersRunner from "../definitions/volunteers.runner";
 export const REPORT_RUNNERS: Record<string, ReportRunner> = {
   [attendeesReport.meta.key]: attendeesRunner,
   [broadcast_performanceReport.meta.key]: broadcast_performanceRunner,
+  [cfp_funnelReport.meta.key]: cfp_funnelRunner,
   [check_in_flowReport.meta.key]: check_in_flowRunner,
   [expensesReport.meta.key]: expensesRunner,
   [headcountReport.meta.key]: headcountRunner,
@@ -64,6 +73,9 @@ export const REPORT_RUNNERS: Record<string, ReportRunner> = {
   [opt_in_healthReport.meta.key]: opt_in_healthRunner,
   [registration_answersReport.meta.key]: registration_answersRunner,
   [scholarshipsReport.meta.key]: scholarshipsRunner,
+  [session_feedback_scorecardsReport.meta.key]: session_feedback_scorecardsRunner,
+  [session_popularityReport.meta.key]: session_popularityRunner,
+  [speaker_readinessReport.meta.key]: speaker_readinessRunner,
   [speakersReport.meta.key]: speakersRunner,
   [special_needs_rosterReport.meta.key]: special_needs_rosterRunner,
   [sponsor_benefit_fulfillmentReport.meta.key]: sponsor_benefit_fulfillmentRunner,
