@@ -1,0 +1,42 @@
+name: schema-migration-guard
+
+# Fails any PR that edits prisma/schema.prisma without adding a migration.
+# Rationale: the deploy-time drift guard in scripts/build.mjs only fires on
+# Vercel, so schema edits with no migration file pass local tsc/build and CI,
+# then block every production deploy once merged (this happened for ~20
+# consecutive merges after #442 in July 2026). This closes that gap pre-merge.
+
+on:
+  pull_request:
+    branches: [main, release]
+
+jobs:
+  schema-migration-guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Require a migration when schema.prisma changes
+        run: |
+          BASE="origin/${{ github.base_ref }}"
+          git fetch origin "${{ github.base_ref }}" --depth=1 || true
+          CHANGED=$(git diff --name-only "$BASE"...HEAD)
+
+          if ! echo "$CHANGED" | grep -q '^prisma/schema\.prisma$'; then
+            echo "schema.prisma unchanged — guard not applicable."
+            exit 0
+          fi
+
+          if echo "$CHANGED" | grep -q '^prisma/migrations/.*/migration\.sql$'; then
+            echo "schema.prisma changed and a migration is included — OK."
+            exit 0
+          fi
+
+          echo "::error::prisma/schema.prisma was modified but no new file under prisma/migrations/ accompanies it."
+          echo "Generate one against a shadow database:"
+          echo "  createdb cos_shadow && DATABASE_URL=postgresql://\$(whoami)@localhost:5432/cos_shadow npx prisma migrate deploy"
+          echo "  npx prisma migrate dev --create-only --name <change_name>"
+          echo "  npx prisma migrate diff --from-url <shadow-url> --to-schema-datamodel prisma/schema.prisma --script   # must print 'empty migration'"
+          exit 1

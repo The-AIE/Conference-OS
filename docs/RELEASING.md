@@ -11,14 +11,24 @@ in that ADR are met; this runbook is **extended**, not replaced.
 
 ## Branch model
 
-| Branch | Deploys to | Purpose |
+> **⚠️ Doc/infra mismatch (verified 2026-07-23):** the Vercel project's actual
+> configured Production Branch is **`main`**, not `release` — confirmed via the
+> Vercel API (`git-main` production domain alias + per-deployment `target`
+> field). Until the Vercel setting is deliberately changed to `release`, every
+> merge to `main` **deploys to production**, and the table below describes the
+> *intended* model, not current reality. `release` is currently kept
+> fast-forwarded to `main` as a bookkeeping pointer. Treat merges to `main` as
+> production changes.
+
+| Branch | Deploys to (intended) | Purpose |
 |---|---|---|
-| `main` | **Staging / Preview** (Vercel) | Integration. Every merge auto-deploys to staging. |
-| `release` | **Production** (Vercel Production Branch) | Prod only ever deploys from here. Advanced deliberately. |
+| `main` | Staging / Preview (Vercel) — **currently deploys Production, see warning above** | Integration. Every merge auto-deploys. |
+| `release` | Production (intended Vercel Production Branch) | Prod only ever deploys from here. Advanced deliberately. |
 
 > **Vercel setting:** Project → Settings → Git → **Production Branch = `release`**.
-> With this set, merging to `main` no longer touches production — it deploys a
-> staging build. Production changes only when `release` moves.
+> This is the intended configuration; as of 2026-07-23 it is set to `main`.
+> With `release` set, merging to `main` no longer touches production — it
+> deploys a staging build, and production changes only when `release` moves.
 
 ## Versioning
 
