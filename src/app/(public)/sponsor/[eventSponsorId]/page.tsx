@@ -6,6 +6,7 @@
 export const dynamic = "force-dynamic";
 
 import { requireAuth, getCurrentUser } from "@/lib/auth";
+import { buildSignInUrl } from "@/lib/auth-redirect";
 import { prisma } from "@/lib/db";
 import {
   sponsorForUser,
@@ -29,11 +30,11 @@ interface PageProps {
 }
 
 export default async function SponsorshipDetailPage({ params }: PageProps) {
-  await requireAuth();
-  const user = await getCurrentUser();
-  if (!user) redirect("/sign-in");
-
   const { eventSponsorId } = await params;
+  const returnPath = `/sponsor/${eventSponsorId}`;
+  await requireAuth(returnPath);
+  const user = await getCurrentUser();
+  if (!user) redirect(buildSignInUrl(returnPath));
 
   const es = await prisma.eventSponsor.findUnique({
     where: { id: eventSponsorId },

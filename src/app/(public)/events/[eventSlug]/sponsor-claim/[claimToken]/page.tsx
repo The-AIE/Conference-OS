@@ -3,12 +3,13 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
-import { notFound } from "next/navigation";
 import { prisma } from "@/lib/db";
 import {
   findCompTicketByClaimToken,
   compClaimUnavailableReason,
 } from "@/lib/services/sponsorship";
+import { TokenFlowState } from "@/components/token-flow-state";
+import { buildSignInUrl } from "@/lib/auth-redirect";
 import SponsorClaimClient from "./claim-client";
 
 export const dynamic = "force-dynamic";
@@ -24,8 +25,27 @@ export default async function SponsorCompClaimPage({
   params: Promise<{ eventSlug: string; claimToken: string }>;
 }) {
   const { eventSlug, claimToken } = await params;
+  const returnPath = `/events/${eventSlug}/sponsor-claim/${claimToken}`;
+  const signInHref = buildSignInUrl(returnPath);
+
+  const event = await prisma.event.findUnique({
+    where: { slug: eventSlug },
+    select: { name: true, slug: true },
+  });
+
   const seat = await findCompTicketByClaimToken(claimToken);
-  if (!seat || seat.event.slug !== eventSlug) notFound();
+  if (!seat || seat.event.slug !== eventSlug) {
+    return (
+      <TokenFlowState
+        tone="invalid"
+        title="This claim link is invalid or expired"
+        message="Complimentary pass links are single-use and time-limited. Ask your sponsor contact for a new invitation if you still need a pass."
+        eventSlug={event?.slug ?? eventSlug}
+        eventName={event?.name}
+        signInHref={signInHref}
+      />
+    );
+  }
 
   let ticketTypeName = "Event pass";
   if (seat.ticketTypeId) {

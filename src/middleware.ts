@@ -22,16 +22,76 @@ import {
   REFERRAL_COOKIE,
   REFERRAL_COOKIE_MAX_AGE,
 } from "@/lib/referral-core";
+import { buildSignInAbsoluteUrl } from "@/lib/auth-redirect";
+import {
+  DEMO_SESSION_COOKIE,
+  isDemoSessionCookieActive,
+} from "@/lib/demo-mode";
 
 // Type-only import above is erased at compile time, so it's safe even when
 // Clerk isn't configured at runtime — the require() below is the real
 // conditional load and is intentionally CJS (see comment on it).
 type ClerkMiddlewareFn = (req: NextRequest) => Response | Promise<Response>;
 
-// Single source of truth for public (unauthenticated) routes. Used both by
-// Clerk's route matcher when Clerk is configured, and by the manual
-// fallback matcher below when it isn't — so "what's public" can't drift
-// between the two code paths.
+/**
+ * Routes that require authentication (Tier C). Everything else — including
+ * unknown paths — falls through to Next.js so mistyped URLs return 404
+ * instead of a silent bounce to /sign-in (#385).
+ *
+ * Do not list public content here. Event icons, health checks, tokenized
+ * claim/transfer/verify links, and public event pages are intentionally
+ * absent so they stay reachable without auth.
+ */
+export const PROTECTED_ROUTE_PATTERNS = [
+  // Attendee / role portals — use exact + child segments so public
+  // `/speakers` (directory) is never matched by `/speaker(.*)` (#385).
+  "/dashboard",
+  "/dashboard/(.*)",
+  "/profile",
+  "/profile/(.*)",
+  "/promoter",
+  "/promoter/(.*)",
+  "/reviewer",
+  "/reviewer/(.*)",
+  "/speaker",
+  "/speaker/(.*)",
+  // Sponsor portal (not public /events/.../sponsors booth pages)
+  "/sponsor",
+  "/sponsor/(.*)",
+  // First-run setup wizard
+  "/setup",
+  // Full organizer surface. Event-scoped demo preview is an explicit
+  // exception when the UI-only demo session cookie is active (#387).
+  "/organizer",
+  "/organizer/(.*)",
+  // Event-scoped authenticated attendee surfaces
+  "/events/:eventSlug/me",
+  "/events/:eventSlug/me/(.*)",
+  "/events/:eventSlug/privacy",
+  "/events/:eventSlug/privacy/(.*)",
+  // Admin / privileged APIs
+  "/api/admin",
+  "/api/admin/(.*)",
+  "/api/comms",
+  "/api/comms/(.*)",
+  "/api/profile",
+  "/api/profile/(.*)",
+  "/api/meetup",
+  "/api/meetup/(.*)",
+  "/api/mcp",
+  "/api/mcp/(.*)",
+  "/api/inngest",
+  "/api/inngest/(.*)",
+];
+
+/**
+ * @deprecated Prefer isProtectedRouteFallback / isPublicRouteFallback.
+ * Kept as the historical name used by older tests; now mirrors the
+ * inverted model: a path is "public" when it is NOT protected.
+ *
+ * Historical allowlist retained for documentation of intentional public
+ * surfaces (content pages, webhooks, guest checkout, token flows).
+ */
 export const PUBLIC_ROUTE_PATTERNS = [
   "/",
   "/setup-required",
@@ -39,6 +99,7 @@ export const PUBLIC_ROUTE_PATTERNS = [
   "/sitemap.xml",
   "/sign-in(.*)",
   "/sign-up(.*)",
+  "/api/health",
   "/api/webhooks/(.*)",
   "/api/support/chat",
   "/api/track",
@@ -47,63 +108,49 @@ export const PUBLIC_ROUTE_PATTERNS = [
   "/api/invoices/:token/pdf",
   "/api/v1/(.*)",
   "/api/docs",
-  // Guest checkout: the register + group-register flows navigate here
-  // scoped by registrationId / order accessToken. Without this, Clerk
-  // bounces logged-out buyers to sign-in mid-purchase. See #298.
   "/api/checkout(.*)",
+  "/api/subscribe",
+  "/api/events/:eventSlug/tickets/validate-discount",
+  "/api/events/:eventSlug/notify",
   "/reports/(.*)",
   "/events",
   "/events/:eventSlug",
+  // Next.js generates hashed icon paths like /events/slug/icon-9d2qa4 (#389)
+  "/events/:eventSlug/icon(.*)",
   "/events/:eventSlug/tickets",
   "/events/:eventSlug/venue",
   "/events/:eventSlug/schedule(.*)",
   "/events/:eventSlug/sessions",
-  // Site-wide speaker directory (not event-scoped).
   "/speakers",
-  // Public event content that was previously bounced to sign-in (#298).
   "/events/:eventSlug/tracks(.*)",
   "/events/:eventSlug/recap(.*)",
   "/events/:eventSlug/speakers",
-  // Retired event-scoped directory redirects to /speakers; keep public.
   "/events/:eventSlug/speakers/directory",
   "/events/:eventSlug/speakers/:speakerId/share",
   "/events/:eventSlug/cfp",
   "/events/:eventSlug/scholarships(.*)",
-  // Public volunteer sign-up (issue #29). Guests can list published needs
-  // and submit without signing in.
   "/events/:eventSlug/volunteers(.*)",
-  // Policies index + detail. The index was uncovered (only the `/(.*)`
-  // detail matched), so the footer "Event Policies" link 404'd/bounced
-  // for signed-out visitors. See #298.
   "/events/:eventSlug/policies",
   "/events/:eventSlug/policies/(.*)",
   "/events/:eventSlug/watch(.*)",
   "/events/:eventSlug/register",
   "/events/:eventSlug/register/group(.*)",
-  "/events/:eventSlug/register/transfer/(.*)",
+  "/events/:eventSlug/register/transfer(.*)",
   "/events/:eventSlug/confirmation",
   "/events/:eventSlug/sponsors(.*)",
-  // Demo Mode: /?demo and /events/:slug?demo=ROLE are query-param only,
-  // no separate route needed — the demo flag is handled in the page
-  // components, not middleware. Listed here for documentation.
-  // Version-matched help index and one registry-bound guide segment.
+  // Tokenized / guest flows that must keep tokens through optional sign-in (#384)
+  "/events/:eventSlug/sponsor-claim(.*)",
+  "/events/:eventSlug/verify(.*)",
+  // Soft-public: pages render signed-out explainers with redirect_url (#386)
+  "/events/:eventSlug/virtual(.*)",
+  "/events/:eventSlug/review(.*)",
   "/help",
   "/help/:guide",
-  // Sitewide public search (#12) — results only include published content.
   "/search",
-  // #50: messaging preference matrix (tokenized unsubscribe + signed-in).
   "/preferences",
   "/preferences/(.*)",
-  // Demo Mode: unauthenticated visitors may reach event-scoped
-  // organizer pages; each page enforces requireAdminOrDemoEvent
-  // (admin full access, or demoMode===true read-only). Sitewide
-  // /organizer/* (events list, venues, docs, admin) stays gated.
-  // Two patterns: base event workspace + nested segments. Do not use
-  // `:eventSlug(.*)` — the fallback compiler treats any `:…` segment as
-  // a single path piece and drops the wildcard.
-  "/organizer/events/:eventSlug",
-  "/organizer/events/:eventSlug/(.*)",
-];
+  "/unauthorized",
+] as const;
 
 // Check if Clerk is properly configured (not placeholder keys)
 const isClerkConfigured =
@@ -121,20 +168,24 @@ if (isClerkConfigured) {
     // this async and change when/whether it's actually skipped.
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const clerk = require("@clerk/nextjs/server");
-    const isPublicRoute = clerk.createRouteMatcher(PUBLIC_ROUTE_PATTERNS);
+    const isProtectedRoute = clerk.createRouteMatcher(PROTECTED_ROUTE_PATTERNS);
 
     clerkMw = clerk.clerkMiddleware(
       async (auth: ClerkMiddlewareAuth, request: NextRequest) => {
-        if (!isPublicRoute(request)) {
-          // Explicit unauthenticatedUrl: without it, Clerk's default for
-          // protected page routes with no signInUrl configured is a 404
-          // rewrite (not a redirect) — invisible to users, looks like the
-          // route doesn't exist. We always want a visible redirect to
-          // sign-in instead.
-          await auth.protect({
-            unauthenticatedUrl: new URL("/sign-in", request.url).toString(),
-          });
+        if (!isProtectedRoute(request)) {
+          return;
         }
+        // Explicit demo-preview session may view event-scoped organizer
+        // pages without a Clerk session; page-level requireAdminOrDemoEvent
+        // still requires Event.demoMode === true (#387).
+        if (isDemoOrganizerPreviewBypass(request)) {
+          return;
+        }
+        const returnPath =
+          request.nextUrl.pathname + request.nextUrl.search;
+        await auth.protect({
+          unauthenticatedUrl: buildSignInAbsoluteUrl(request.url, returnPath),
+        });
       }
     );
   } catch {
@@ -162,10 +213,36 @@ function compilePattern(pattern: string): RegExp {
   return new RegExp(`^${source}$`);
 }
 
-const PUBLIC_ROUTE_REGEXPS = PUBLIC_ROUTE_PATTERNS.map(compilePattern);
+const PROTECTED_ROUTE_REGEXPS = PROTECTED_ROUTE_PATTERNS.map(compilePattern);
 
+export function isProtectedRouteFallback(pathname: string): boolean {
+  return PROTECTED_ROUTE_REGEXPS.some((re) => re.test(pathname));
+}
+
+/**
+ * True when the path is not a known protected surface. Unknown paths are
+ * treated as public so Next can render not-found (#385).
+ */
 export function isPublicRouteFallback(pathname: string): boolean {
-  return PUBLIC_ROUTE_REGEXPS.some((re) => re.test(pathname));
+  return !isProtectedRouteFallback(pathname);
+}
+
+/** Event-scoped organizer path with an active UI-only demo session cookie. */
+export function isDemoOrganizerPreviewBypass(req: NextRequest): boolean {
+  const { pathname } = req.nextUrl;
+  if (!/^\/organizer\/events\/[^/]+(\/.*)?$/.test(pathname)) {
+    return false;
+  }
+  // Sitewide organizer list/new stay gated even with a demo cookie.
+  if (
+    pathname === "/organizer/events" ||
+    pathname === "/organizer/events/" ||
+    pathname.startsWith("/organizer/events/new")
+  ) {
+    return false;
+  }
+  const session = req.cookies.get(DEMO_SESSION_COOKIE)?.value;
+  return isDemoSessionCookieActive(session);
 }
 
 function captureMarketingAttribution(req: NextRequest, response: NextResponse) {
@@ -291,17 +368,19 @@ export default async function middleware(req: NextRequest) {
     );
   }
 
-  // Fail closed: Clerk isn't configured (or failed to init). Only the
-  // explicit public routes above are reachable; everything else —
-  // /organizer, /api/admin, portals, etc. — is redirected. Never a
-  // passthrough.
-  if (isPublicRouteFallback(req.nextUrl.pathname)) {
-    return applyPublicCacheHeaders(
-      req,
-      captureMarketingAttribution(req, NextResponse.next())
-    );
+  // Fail closed: Clerk isn't configured (or failed to init). Only
+  // non-protected routes are reachable; protected surfaces redirect to
+  // setup-required. Unknown paths fall through (Next 404) — not setup (#385).
+  if (
+    isProtectedRouteFallback(req.nextUrl.pathname) &&
+    !isDemoOrganizerPreviewBypass(req)
+  ) {
+    return NextResponse.redirect(new URL("/setup-required", req.url));
   }
-  return NextResponse.redirect(new URL("/setup-required", req.url));
+  return applyPublicCacheHeaders(
+    req,
+    captureMarketingAttribution(req, NextResponse.next())
+  );
 }
 
 export const config = {

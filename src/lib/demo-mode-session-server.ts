@@ -15,8 +15,11 @@ import {
 
 /**
  * Read the UI-only demo session cookies on the server.
- * Never use this for authorization — access still goes through
- * requireAdminOrDemoEvent / Event.demoMode.
+ *
+ * Presence of the session cookie is the explicit "demo-preview opt-in"
+ * signal used by requireAdminOrDemoEvent together with Event.demoMode
+ * (#387). The cookie alone never grants access to non-demo events and
+ * never authorizes mutations.
  */
 export async function readDemoSessionCookies(): Promise<{
   active: boolean;

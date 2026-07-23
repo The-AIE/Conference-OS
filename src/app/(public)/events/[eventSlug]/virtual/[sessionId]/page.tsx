@@ -5,12 +5,15 @@
  */
 export const dynamic = 'force-dynamic';
 
+import Link from 'next/link';
 import { prisma } from '@/lib/db';
 import { notFound } from 'next/navigation';
 import { format } from 'date-fns';
 import VirtualSessionClient from './virtual-session-client';
 import { PersonAvatar } from '@/components/person-avatar';
 import { isSchedulePublished } from '@/lib/schedule-visibility';
+import { getCurrentUser } from '@/lib/auth';
+import { buildSignInUrl } from '@/lib/auth-redirect';
 
 interface VirtualSessionPageProps {
   params: Promise<{
@@ -48,6 +51,8 @@ export async function generateMetadata({ params }: VirtualSessionPageProps) {
 
 export default async function VirtualSessionPage({ params }: VirtualSessionPageProps) {
   const { eventSlug, sessionId } = await params;
+  const returnPath = `/events/${eventSlug}/virtual/${sessionId}`;
+  const user = await getCurrentUser();
 
   const session = await prisma.session.findUnique({
     where: { id: sessionId },
@@ -80,6 +85,22 @@ export default async function VirtualSessionPage({ params }: VirtualSessionPageP
     notFound();
   }
 
+  // Soft explainer for signed-out visitors (#386) — never a bare /sign-in
+  // bounce with no context. Registration form still works below for guests.
+  const signInUrl = buildSignInUrl(returnPath);
+  const signedOutBanner = !user ? (
+    <div className="mb-6 rounded-lg border border-nebula-200 bg-nebula-50 px-4 py-3 text-sm text-nebula-900">
+      <p className="font-medium">Virtual access works best when you&apos;re signed in</p>
+      <p className="mt-1 text-nebula-800/90">
+        Registered attendees can join live sessions and keep their place across devices.{' '}
+        <Link href={signInUrl} className="font-semibold underline underline-offset-2">
+          Sign in to continue
+        </Link>
+        , or register below as a guest if the host allows it.
+      </p>
+    </div>
+  ) : null;
+
   // Serialize dates
   const serializedSession = {
     ...session,
@@ -101,6 +122,7 @@ export default async function VirtualSessionPage({ params }: VirtualSessionPageP
   return (
     <div className="min-h-screen bg-gray-50">
       <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
+        {signedOutBanner}
         {/* Breadcrumb */}
         <div className="mb-8">
           <a

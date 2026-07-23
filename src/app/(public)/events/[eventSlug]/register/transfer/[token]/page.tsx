@@ -7,7 +7,6 @@ export const dynamic = 'force-dynamic';
 
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { notFound } from 'next/navigation';
 import { CheckCircle2, ShieldAlert } from 'lucide-react';
 import { prisma } from '@/lib/db';
 import {
@@ -15,6 +14,8 @@ import {
   isTransferTokenShape,
   transferUnavailableReason,
 } from '@/lib/ticket-transfer';
+import { TokenFlowState } from '@/components/token-flow-state';
+import { buildSignInUrl } from '@/lib/auth-redirect';
 import TransferClient from './transfer-client';
 
 export const metadata: Metadata = {
@@ -29,7 +30,27 @@ interface TransferPageProps {
 
 export default async function TransferPage({ params }: TransferPageProps) {
   const { eventSlug, token } = await params;
-  if (!isTransferTokenShape(token)) notFound();
+  const returnPath = `/events/${eventSlug}/register/transfer/${token}`;
+  const signInHref = buildSignInUrl(returnPath);
+
+  const event = await prisma.event.findUnique({
+    where: { slug: eventSlug },
+    select: { name: true, slug: true },
+  });
+
+  if (!isTransferTokenShape(token)) {
+    return (
+      <TokenFlowState
+        tone="invalid"
+        title="This transfer link is invalid"
+        message="The link may be incomplete or mistyped. Open the full transfer link from your email to continue."
+        eventSlug={event?.slug ?? eventSlug}
+        eventName={event?.name}
+        signInHref={signInHref}
+      />
+    );
+  }
+
   const tokenHash = hashTransferToken(token);
 
   const registration = await prisma.registration.findFirst({
@@ -56,12 +77,34 @@ export default async function TransferPage({ params }: TransferPageProps) {
       },
       select: { entityId: true },
     });
-    if (!completed) notFound();
+    if (!completed) {
+      return (
+        <TokenFlowState
+          tone="invalid"
+          title="This transfer link is invalid or expired"
+          message="We could not find an open transfer for this link. Request a new transfer from your confirmation email if you still need one."
+          eventSlug={event?.slug ?? eventSlug}
+          eventName={event?.name}
+          signInHref={signInHref}
+        />
+      );
+    }
     const completedRegistration = await prisma.registration.findFirst({
       where: { id: completed.entityId, event: { slug: eventSlug } },
       select: { id: true },
     });
-    if (!completedRegistration) notFound();
+    if (!completedRegistration) {
+      return (
+        <TokenFlowState
+          tone="invalid"
+          title="This transfer link is invalid or expired"
+          message="We could not find an open transfer for this link."
+          eventSlug={event?.slug ?? eventSlug}
+          eventName={event?.name}
+          signInHref={signInHref}
+        />
+      );
+    }
     return (
       <main className="mx-auto min-h-screen max-w-2xl px-4 py-16">
         <div className="rounded-2xl border border-green-200 bg-white p-8 text-center shadow-sm">
@@ -81,7 +124,18 @@ export default async function TransferPage({ params }: TransferPageProps) {
     );
   }
 
-  if (registration.event.slug !== eventSlug) notFound();
+  if (registration.event.slug !== eventSlug) {
+    return (
+      <TokenFlowState
+        tone="invalid"
+        title="This transfer link is for a different event"
+        message="Open the transfer link from the email for the correct event."
+        eventSlug={eventSlug}
+        eventName={event?.name}
+      />
+    );
+  }
+
   const now = new Date();
   const unavailable =
     !registration.transferTokenExpiresAt ||

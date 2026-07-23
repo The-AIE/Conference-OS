@@ -333,7 +333,11 @@ describe('speaker share middleware exposure', () => {
 
     expect(share.status).toBe(200);
     expect(og.status).toBe(200);
-    expect(adjacentOg.status).toBe(307);
-    expect(adjacentShare.status).toBe(307);
+    // #385: unknown adjacent paths fall through to Next (404), not
+    // setup-required / sign-in. Only known protected prefixes redirect.
+    expect(adjacentOg.status).toBe(200);
+    expect(adjacentOg.headers.get('location')).toBeNull();
+    expect(adjacentShare.status).toBe(200);
+    expect(adjacentShare.headers.get('location')).toBeNull();
   });
 });

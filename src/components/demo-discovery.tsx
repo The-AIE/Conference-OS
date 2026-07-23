@@ -117,21 +117,23 @@ export function DemoDiscovery({ events }: DemoDiscoveryProps) {
                   <LayoutDashboard className="h-3.5 w-3.5 text-blue-400" aria-hidden={true} />
                   Organizer view
                   <span className="font-normal normal-case tracking-normal text-gray-500">
-                    (read only)
+                    (read only · explicit opt-in)
                   </span>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   <Link
                     href={`/organizer/events/${event.slug}`}
+                    onClick={() => setDemoSessionClient(event.slug)}
                     className="inline-flex items-center gap-1 rounded-md bg-blue-500 px-2.5 py-1 text-xs font-bold text-white transition-colors hover:bg-blue-400"
                   >
                     <LayoutDashboard className="h-3.5 w-3.5" aria-hidden={true} />
-                    Open Admin Panel →
+                    Explore the organizer side →
                   </Link>
                   {getDemoOrganizerNav(event.slug).map((item) => (
                     <Link
                       key={item.href}
                       href={item.href}
+                      onClick={() => setDemoSessionClient(event.slug)}
                       className="rounded-md border border-gray-600 bg-gray-900/60 px-2.5 py-1 text-xs font-medium text-gray-200 transition-colors hover:border-blue-500/50 hover:text-white"
                     >
                       {item.label}
@@ -156,11 +158,50 @@ export function DemoDiscovery({ events }: DemoDiscoveryProps) {
 }
 
 /**
- * Sticky high-contrast demo role bar — shown on demoMode event pages
- * (public event layout + organizer event layout). Role is read from the
- * optional server prop, then `?demo=` URL, then localStorage.
- * Mounting sets the UI-only demo session cookie so the compact sitewide
- * indicator follows navigation to /organizer, venues, etc.
+ * Compact opt-in for demoMode events when the visitor has NOT entered an
+ * explicit demo-preview session. Keeps the default public attendee view
+ * clean — no organizer chrome, no auto cookie (#387).
+ */
+export function DemoOptInBanner({ eventSlug }: { eventSlug: string }) {
+  const handleExplore = () => {
+    setDemoSessionClient(eventSlug);
+    const url = new URL(window.location.href);
+    if (!url.searchParams.get('demo')) {
+      url.searchParams.set('demo', 'attendee');
+    }
+    window.location.href = url.toString();
+  };
+
+  return (
+    <div
+      className="border-b border-orange-200 bg-orange-50 text-orange-950"
+      role="region"
+      aria-label="Demo event notice"
+      data-demo-opt-in="true"
+    >
+      <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-3 px-4 py-2">
+        <Eye className="h-4 w-4 text-orange-700" aria-hidden={true} />
+        <p className="text-sm text-orange-900">
+          This is a <strong>demo event</strong> with sample data for product
+          previews.
+        </p>
+        <button
+          type="button"
+          onClick={handleExplore}
+          className="ml-auto rounded-md bg-orange-600 px-3 py-1 text-xs font-semibold text-white hover:bg-orange-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
+        >
+          Explore Demo Mode →
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Sticky high-contrast demo role bar — only after explicit demo-preview
+ * opt-in (session cookie, `?demo=` role, or discovery entry). Role is read
+ * from the optional server prop, then `?demo=` URL, then localStorage.
+ * Does not auto-activate merely because Event.demoMode is true (#387).
  */
 export function DemoRoleSelector({
   eventSlug,
@@ -182,7 +223,8 @@ export function DemoRoleSelector({
     currentRoleProp ?? null
   );
 
-  // Activate the UI-only demo session whenever this bar mounts on a demo event.
+  // Refresh the UI-only demo session while the full bar is shown (visitor
+  // already opted in). Never call this from the default public layout.
   useEffect(() => {
     setDemoSessionClient(eventSlug);
   }, [eventSlug]);
@@ -190,6 +232,7 @@ export function DemoRoleSelector({
   useEffect(() => {
     if (currentRoleProp !== undefined && currentRoleProp !== null) {
       setCurrentRole(currentRoleProp);
+      setDemoSessionClient(eventSlug);
       return;
     }
     if (typeof window === 'undefined') return;

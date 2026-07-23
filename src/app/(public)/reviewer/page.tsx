@@ -6,6 +6,7 @@
 import { redirect } from 'next/navigation';
 import { prisma } from '@/lib/db';
 import { getCurrentUser, isClerkConfigured, requireAuth } from '@/lib/auth';
+import { buildSignInUrl } from '@/lib/auth-redirect';
 import { ReviewerQueueClient } from './reviewer-queue-client';
 
 export const dynamic = 'force-dynamic';
@@ -25,10 +26,10 @@ export default async function ReviewerPage() {
     redirect('/setup-required');
   }
 
-  await requireAuth();
+  await requireAuth('/reviewer');
   const user = await getCurrentUser();
   if (!user) {
-    redirect('/sign-in');
+    redirect(buildSignInUrl('/reviewer'));
   }
 
   const isAdmin = user.role === 'admin';

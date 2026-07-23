@@ -40,11 +40,15 @@ afterEach(() => {
 });
 
 describe('help route boundaries', () => {
-  it('allows only the help index and one guide segment when Clerk is absent', async () => {
+  it('allows help routes through; unknown paths 404-fallthrough; dashboard stays gated', async () => {
     delete process.env.CLERK_SECRET_KEY;
     delete process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
     vi.resetModules();
-    const { default: middleware, isPublicRouteFallback } = await import('../../src/middleware');
+    const {
+      default: middleware,
+      isPublicRouteFallback,
+      isProtectedRouteFallback,
+    } = await import('../../src/middleware');
 
     for (const pathname of ['/help', '/help/attendee']) {
       expect(isPublicRouteFallback(pathname)).toBe(true);
@@ -52,8 +56,18 @@ describe('help route boundaries', () => {
       expect(response.headers.get('x-middleware-next')).toBe('1');
     }
 
-    for (const pathname of ['/helpful', '/helpdesk/private', '/help/attendee/private', '/dashboard/help']) {
-      expect(isPublicRouteFallback(pathname)).toBe(false);
+    // #385: unknown / mistyped paths fall through to Next (not setup-required
+    // or sign-in). Only known protected prefixes redirect when Clerk is absent.
+    for (const pathname of ['/helpful', '/helpdesk/private', '/help/attendee/private']) {
+      expect(isProtectedRouteFallback(pathname)).toBe(false);
+      expect(isPublicRouteFallback(pathname)).toBe(true);
+      const response = await middleware(new NextRequest(`http://localhost${pathname}`));
+      expect(response.headers.get('x-middleware-next')).toBe('1');
+      expect(response.headers.get('location')).toBeNull();
+    }
+
+    for (const pathname of ['/dashboard/help', '/dashboard']) {
+      expect(isProtectedRouteFallback(pathname)).toBe(true);
       const response = await middleware(new NextRequest(`http://localhost${pathname}`));
       expect(response.headers.get('location')).toBe('http://localhost/setup-required');
     }

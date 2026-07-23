@@ -7,7 +7,11 @@ import { ReactNode } from 'react';
 import Script from 'next/script';
 import { prisma } from '@/lib/db';
 import { buildThemeCss, THEME_FONTS } from '@/lib/theme';
-import { DemoRoleSelector } from '@/components/demo-discovery';
+import {
+  DemoOptInBanner,
+  DemoRoleSelector,
+} from '@/components/demo-discovery';
+import { readDemoSessionCookies } from '@/lib/demo-mode-session-server';
 
 interface EventPublicLayoutProps {
   children: ReactNode;
@@ -39,6 +43,15 @@ export default async function EventPublicLayout({
   if (!event) {
     return <>{children}</>;
   }
+
+  // #387: default public view stays a clean attendee experience. Full Demo
+  // Mode chrome (role selector + organizer deep links) only after explicit
+  // opt-in via the UI-only demo session cookie (set from /?demo discovery
+  // or the compact Explore banner below).
+  const demoSession = event.demoMode
+    ? await readDemoSessionCookies()
+    : { active: false, eventSlug: null as string | null };
+  const showFullDemoBar = event.demoMode === true && demoSession.active;
 
   const themeCss = buildThemeCss(event);
   const font = event.themeFont ? THEME_FONTS[event.themeFont] : null;
@@ -105,8 +118,13 @@ s.parentNode.insertBefore(b,s)})(window.lintrk);`}
         />
       )}
 
-      {/* Site-wide demo banner for demoMode events (all public event pages). */}
-      {event.demoMode === true && <DemoRoleSelector eventSlug={eventSlug} />}
+      {/* Demo chrome: full bar only after explicit opt-in; otherwise a
+          compact non-organizer notice on demoMode events (#387). */}
+      {showFullDemoBar ? (
+        <DemoRoleSelector eventSlug={eventSlug} />
+      ) : event.demoMode === true ? (
+        <DemoOptInBanner eventSlug={eventSlug} />
+      ) : null}
 
       {children}
     </div>

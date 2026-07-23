@@ -8,6 +8,7 @@ export const dynamic = 'force-dynamic';
 import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
 import { getCurrentUser, requireAuth } from '@/lib/auth';
+import { buildSignInUrl } from '@/lib/auth-redirect';
 import { prisma } from '@/lib/db';
 import {
   buildSponsorConsentText,
@@ -33,11 +34,11 @@ export async function generateMetadata({ params }: PrivacyPageProps) {
 }
 
 export default async function EventPrivacyPage({ params }: PrivacyPageProps) {
-  await requireAuth();
-  const user = await getCurrentUser();
-  if (!user) redirect('/sign-in');
-
   const { eventSlug } = await params;
+  const returnPath = `/events/${eventSlug}/privacy`;
+  await requireAuth(returnPath);
+  const user = await getCurrentUser();
+  if (!user) redirect(buildSignInUrl(returnPath));
   const event = await prisma.event.findUnique({
     where: { slug: eventSlug },
     select: { id: true, name: true, slug: true },

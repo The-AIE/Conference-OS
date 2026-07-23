@@ -5,12 +5,15 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { isPublicRouteFallback } from "../../src/middleware";
+import {
+  isProtectedRouteFallback,
+  isPublicRouteFallback,
+} from "../../src/middleware";
 
-// The fallback matcher compiles the SAME PUBLIC_ROUTE_PATTERNS that Clerk's
-// route matcher uses, so asserting on it verifies "what is public" for both
-// code paths. See #298.
-describe("public route allowlist (#298)", () => {
+// Middleware uses a protected-route denylist (#385). isPublicRouteFallback
+// is the inverse: anything not protected falls through (including unknowns).
+// See #298 for the original public content surfaces.
+describe("public route surfaces (#298 + #385 invert)", () => {
   const slug = "acme-2027";
 
   it.each([
@@ -33,25 +36,30 @@ describe("public route allowlist (#298)", () => {
     // Guest checkout must not be bounced to sign-in mid-purchase.
     `/api/checkout`,
     `/api/checkout/group`,
-    // Demo Mode: event-scoped organizer pages are middleware-public;
-    // requireAdminOrDemoEvent enforces admin or demoMode===true per page.
-    `/organizer/events/${slug}`,
-    `/organizer/events/${slug}/analytics`,
-    `/organizer/events/${slug}/settings`,
-    `/organizer/events/${slug}/reports`,
+    // Event favicon / health (#389 #385).
+    `/events/${slug}/icon-9d2qa4`,
+    `/api/health`,
   ])("treats %s as public", (path) => {
     expect(isPublicRouteFallback(path)).toBe(true);
+    expect(isProtectedRouteFallback(path)).toBe(false);
   });
 
   it.each([
-    // Sitewide organizer surfaces stay auth-gated (not event-scoped).
+    // Sitewide organizer surfaces stay auth-gated.
     `/organizer/events`,
     `/organizer/venues`,
     `/organizer/docs`,
     `/organizer/admin`,
+    // Event-scoped organizer is protected by default; demo session cookie
+    // is the only middleware bypass (#387) — still not "public".
+    `/organizer/events/${slug}`,
+    `/organizer/events/${slug}/analytics`,
+    `/organizer/events/${slug}/settings`,
+    `/organizer/events/${slug}/reports`,
     `/api/admin/reviews/rev_1`,
     `/dashboard`,
   ])("keeps %s protected", (path) => {
     expect(isPublicRouteFallback(path)).toBe(false);
+    expect(isProtectedRouteFallback(path)).toBe(true);
   });
 });

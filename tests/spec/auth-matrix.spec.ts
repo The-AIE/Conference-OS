@@ -100,6 +100,15 @@ describe('fail-closed authentication (BACKLOG B-1)', () => {
     await expect(requireAdmin()).rejects.toMatchObject({
       digest: expect.stringContaining('NEXT_REDIRECT;replace;/setup-required'),
     });
+
+    // #385: unknown paths and health must not redirect to setup-required.
+    for (const path of ['/no-such-page', '/api/health', '/events/x/icon-abc']) {
+      const unknownRes = await middleware(
+        new NextRequest(new URL(`http://localhost${path}`))
+      );
+      expect(unknownRes.status).toBe(200);
+      expect(unknownRes.headers.get('location')).toBeNull();
+    }
   });
 
   test('placeholder Clerk keys → same fail-closed behavior', async () => {

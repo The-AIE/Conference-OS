@@ -4,7 +4,9 @@
  * via any medium, is strictly prohibited.
  */
 import { redirect } from "next/navigation";
+import { headers } from "next/headers";
 import { NextResponse } from "next/server";
+import { buildSignInUrl } from "@/lib/auth-redirect";
 
 export type UserRole = "admin" | "speaker" | "sponsor" | "attendee" | "reviewer" | "promoter";
 
@@ -21,26 +23,60 @@ export const isClerkConfigured = Boolean(
     !process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY.includes("placeholder")
 );
 
-export async function requireAuth() {
+/**
+ * Best-effort return path for post-sign-in redirect. Prefers an explicit
+ * path; falls back to Next.js request URL headers when present.
+ */
+async function resolveReturnPath(returnPath?: string): Promise<string> {
+  if (returnPath && returnPath.startsWith("/")) return returnPath;
+  try {
+    const h = await headers();
+    const full =
+      h.get("x-url") ||
+      h.get("x-invoke-path") ||
+      h.get("next-url") ||
+      "";
+    if (full.startsWith("/")) return full;
+    if (full.startsWith("http")) {
+      const u = new URL(full);
+      return `${u.pathname}${u.search}`;
+    }
+    const path = h.get("x-pathname") || h.get("x-matched-path");
+    if (path?.startsWith("/")) {
+      const search = h.get("x-search") || "";
+      return `${path}${search}`;
+    }
+  } catch {
+    // headers() unavailable outside a request — bare sign-in is fine.
+  }
+  return "";
+}
+
+async function redirectToSignIn(returnPath?: string): Promise<never> {
+  const path = await resolveReturnPath(returnPath);
+  redirect(buildSignInUrl(path));
+}
+
+export async function requireAuth(returnPath?: string) {
   if (!isClerkConfigured) {
     redirect("/setup-required");
   }
   const { auth } = await import("@clerk/nextjs/server");
   const { userId } = await auth();
   if (!userId) {
-    redirect("/sign-in");
+    await redirectToSignIn(returnPath);
   }
-  return userId;
+  return userId!;
 }
 
-export async function requireRole(role: UserRole) {
+export async function requireRole(role: UserRole, returnPath?: string) {
   if (!isClerkConfigured) {
     redirect("/setup-required");
   }
   const { auth, currentUser } = await import("@clerk/nextjs/server");
   const { userId } = await auth();
   if (!userId) {
-    redirect("/sign-in");
+    await redirectToSignIn(returnPath);
   }
 
   // Read the role straight off the user object rather than
@@ -54,7 +90,7 @@ export async function requireRole(role: UserRole) {
   if (userRole !== role && userRole !== "admin") {
     redirect("/unauthorized");
   }
-  return userId;
+  return userId!;
 }
 
 export async function requireAdmin() {
@@ -63,10 +99,11 @@ export async function requireAdmin() {
 
 /**
  * Event-scoped page gate for organizer views: real admins get full access;
- * unauthenticated/non-admin visitors may VIEW only when Event.demoMode is
- * definitively true in the DB. Fail-closed otherwise (same redirects as
- * requireAdmin). Does NOT authorize mutations — server actions and API
- * routes must keep requireAdmin / requireAdminApi.
+ * non-admins may VIEW only when Event.demoMode is true AND an explicit
+ * demo-preview session cookie is active (#387). Anonymous visitors without
+ * that opt-in never see the organizer workspace. Fail-closed otherwise.
+ * Does NOT authorize mutations — server actions and API routes must keep
+ * requireAdmin / requireAdminApi.
  */
 export async function requireAdminOrDemoEvent(
   eventSlug: string
@@ -88,9 +125,10 @@ export async function requireAdminOrDemoEvent(
     }
   }
 
-  // Demo path: only when the DB confirms demoMode === true for this slug.
-  // Import prisma lazily so client bundles that re-export auth helpers are
-  // unaffected; this function is server-only (page/layout callers).
+  // Demo path: DB must confirm demoMode AND the visitor must have opted
+  // into demo preview (UI-only session cookie). Never auto-grant on mere
+  // presence of demoMode — that exposed the organizer workspace to every
+  // anonymous visitor on the demo event (#387).
   try {
     const { prisma } = await import("@/lib/db");
     const event = await prisma.event.findUnique({
@@ -98,10 +136,16 @@ export async function requireAdminOrDemoEvent(
       select: { demoMode: true },
     });
     if (event?.demoMode === true) {
-      return { mode: "demo", readOnly: true };
+      const { readDemoSessionCookies } = await import(
+        "@/lib/demo-mode-session-server"
+      );
+      const session = await readDemoSessionCookies();
+      if (session.active) {
+        return { mode: "demo", readOnly: true };
+      }
     }
   } catch {
-    // DB error: fail closed below.
+    // DB / cookie error: fail closed below.
   }
 
   // Fail closed — identical outcomes to requireAdmin on failure.
@@ -111,7 +155,7 @@ export async function requireAdminOrDemoEvent(
   const { auth } = await import("@clerk/nextjs/server");
   const { userId } = await auth();
   if (!userId) {
-    redirect("/sign-in");
+    await redirectToSignIn(`/organizer/events/${eventSlug}`);
   }
   redirect("/unauthorized");
 }

@@ -1,0 +1,206 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { NextRequest as NextRequestType } from "next/server";
+import {
+  isProtectedRouteFallback,
+  isPublicRouteFallback,
+} from "../../src/middleware";
+import {
+  buildSignInAbsoluteUrl,
+  buildSignInUrl,
+  normalizeReturnPath,
+} from "../../src/lib/auth-redirect";
+import {
+  DEMO_SESSION_COOKIE,
+  DEMO_SESSION_COOKIE_VALUE,
+} from "../../src/lib/demo-mode";
+
+const SNAPSHOT_ENV = { ...process.env };
+
+function restoreEnv() {
+  for (const key of Object.keys(process.env)) {
+    if (!(key in SNAPSHOT_ENV)) delete process.env[key];
+  }
+  Object.assign(process.env, SNAPSHOT_ENV);
+}
+
+async function freshMiddleware() {
+  vi.resetModules();
+  const [{ default: middleware }, { NextRequest }] = await Promise.all([
+    import("../../src/middleware"),
+    import("next/server"),
+  ]);
+  return { middleware, NextRequest: NextRequest as typeof NextRequestType };
+}
+
+describe("auth-redirect helpers (#386)", () => {
+  it("buildSignInUrl preserves path and query as redirect_url", () => {
+    expect(buildSignInUrl("/events/ai-space-jam/virtual/s1")).toBe(
+      "/sign-in?redirect_url=%2Fevents%2Fai-space-jam%2Fvirtual%2Fs1"
+    );
+    expect(
+      buildSignInUrl(
+        "/events/ai-space-jam/register/transfer/tok?x=1"
+      )
+    ).toContain("redirect_url=");
+    expect(
+      decodeURIComponent(
+        buildSignInUrl(
+          "/events/ai-space-jam/register/transfer/tok?x=1"
+        ).split("redirect_url=")[1]!
+      )
+    ).toBe("/events/ai-space-jam/register/transfer/tok?x=1");
+  });
+
+  it("buildSignInAbsoluteUrl is absolute and keeps the token path", () => {
+    const url = buildSignInAbsoluteUrl(
+      "https://example.com/events/x/review",
+      "/events/x/sponsor-claim/abc123"
+    );
+    expect(url.startsWith("https://example.com/sign-in")).toBe(true);
+    expect(url).toContain("redirect_url=");
+    expect(decodeURIComponent(url.split("redirect_url=")[1]!)).toBe(
+      "/events/x/sponsor-claim/abc123"
+    );
+  });
+
+  it("normalizeReturnPath rejects open redirects", () => {
+    expect(normalizeReturnPath("//evil.com")).toBe("");
+    expect(normalizeReturnPath("https://evil.com/phish")).toBe("/phish");
+    expect(normalizeReturnPath("/events/ok")).toBe("/events/ok");
+  });
+});
+
+describe("protected-route invert (#385 #389)", () => {
+  it("does not treat unknown paths as protected (→ Next 404, not sign-in)", () => {
+    for (const path of [
+      "/no-such-page",
+      "/foo/bar",
+      "/about",
+      "/agenda",
+      "/events/ai-space-jam/this-does-not-exist",
+    ]) {
+      expect(isProtectedRouteFallback(path)).toBe(false);
+      expect(isPublicRouteFallback(path)).toBe(true);
+    }
+  });
+
+  it("keeps genuinely protected surfaces protected", () => {
+    for (const path of [
+      "/dashboard",
+      "/organizer",
+      "/organizer/events",
+      "/organizer/venues",
+      "/organizer/docs",
+      "/profile",
+      "/speaker",
+      "/sponsor",
+      "/api/admin/reviews/rev_1",
+      "/events/ai-space-jam/me",
+      "/events/ai-space-jam/privacy",
+    ]) {
+      expect(isProtectedRouteFallback(path)).toBe(true);
+      expect(isPublicRouteFallback(path)).toBe(false);
+    }
+  });
+
+  it("treats health, event icons, and tokenized flows as public", () => {
+    for (const path of [
+      "/api/health",
+      "/events/ai-space-jam/icon",
+      "/events/ai-space-jam/icon-9d2qa4",
+      "/events/ai-space-jam/register/group/claim",
+      "/events/ai-space-jam/register/group/claim/tok",
+      "/events/ai-space-jam/register/transfer",
+      "/events/ai-space-jam/register/transfer/tok",
+      "/events/ai-space-jam/sponsor-claim",
+      "/events/ai-space-jam/sponsor-claim/tok",
+      "/events/ai-space-jam/verify",
+      "/events/ai-space-jam/verify/email",
+      "/events/ai-space-jam/virtual/session-1",
+      "/events/ai-space-jam/review",
+      "/events/ai-space-jam/confirmation",
+    ]) {
+      expect(isProtectedRouteFallback(path)).toBe(false);
+      expect(isPublicRouteFallback(path)).toBe(true);
+    }
+  });
+
+  it("event-scoped organizer is protected without demo session (#387)", () => {
+    expect(
+      isProtectedRouteFallback("/organizer/events/ai-space-jam")
+    ).toBe(true);
+    expect(
+      isProtectedRouteFallback("/organizer/events/ai-space-jam/revenue")
+    ).toBe(true);
+  });
+});
+
+describe("middleware fail-closed without Clerk (#385 #386)", () => {
+  afterEach(restoreEnv);
+
+  it("unknown route and /api/health pass through; protected redirects to setup-required", async () => {
+    delete process.env.CLERK_SECRET_KEY;
+    delete process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
+
+    const { middleware, NextRequest } = await freshMiddleware();
+
+    for (const path of [
+      "/no-such-page",
+      "/api/health",
+      "/events/ai-space-jam/icon-9d2qa4",
+      "/events/ai-space-jam/register/transfer/tok123",
+    ]) {
+      const res = await middleware(
+        new NextRequest(new URL(`http://localhost${path}`))
+      );
+      expect(res.status).toBe(200);
+      expect(res.headers.get("location")).toBeNull();
+      expect(res.headers.get("x-middleware-next")).toBe("1");
+    }
+
+    const adminRes = await middleware(
+      new NextRequest(new URL("http://localhost/organizer/events"))
+    );
+    expect(adminRes.status).toBe(307);
+    expect(adminRes.headers.get("location")).toContain("/setup-required");
+  });
+
+  it("demo session cookie bypasses middleware protect for event organizer only (#387)", async () => {
+    delete process.env.CLERK_SECRET_KEY;
+    delete process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
+
+    const { middleware, NextRequest } = await freshMiddleware();
+
+    const withCookie = new NextRequest(
+      new URL("http://localhost/organizer/events/ai-space-jam/analytics")
+    );
+    // NextRequest cookies are set via the Cookie header in tests.
+    const headers = new Headers();
+    headers.set("cookie", `${DEMO_SESSION_COOKIE}=${DEMO_SESSION_COOKIE_VALUE}`);
+    const bypassRes = await middleware(
+      new NextRequest(
+        new URL("http://localhost/organizer/events/ai-space-jam/analytics"),
+        { headers }
+      )
+    );
+    expect(bypassRes.status).toBe(200);
+    expect(bypassRes.headers.get("location")).toBeNull();
+
+    // Sitewide organizer stays gated even with the cookie.
+    const sitewide = await middleware(
+      new NextRequest(new URL("http://localhost/organizer/venues"), {
+        headers,
+      })
+    );
+    expect(sitewide.status).toBe(307);
+    expect(sitewide.headers.get("location")).toContain("/setup-required");
+
+    void withCookie;
+  });
+});

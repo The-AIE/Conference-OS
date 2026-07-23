@@ -19,6 +19,7 @@ const mocks = {
   auth: vi.fn(),
   currentUser: vi.fn(),
   findUnique: vi.fn(),
+  readDemoSessionCookies: vi.fn(),
 };
 
 vi.mock("@clerk/nextjs/server", () => ({
@@ -34,6 +35,10 @@ vi.mock("@/lib/db", () => ({
   },
 }));
 
+vi.mock("@/lib/demo-mode-session-server", () => ({
+  readDemoSessionCookies: () => mocks.readDemoSessionCookies(),
+}));
+
 async function freshAuth() {
   vi.resetModules();
   return import("../../src/lib/auth");
@@ -45,6 +50,12 @@ describe("requireAdminOrDemoEvent", () => {
     mocks.auth.mockReset();
     mocks.currentUser.mockReset();
     mocks.findUnique.mockReset();
+    mocks.readDemoSessionCookies.mockReset();
+    // Default: no demo-preview opt-in unless a test enables it (#387).
+    mocks.readDemoSessionCookies.mockResolvedValue({
+      active: false,
+      eventSlug: null,
+    });
     // Must not contain the substring "placeholder" — isClerkConfigured rejects those.
     process.env.CLERK_SECRET_KEY = "sk_test_live_configured_key";
     process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY = "pk_test_live_configured_key";
@@ -71,9 +82,13 @@ describe("requireAdminOrDemoEvent", () => {
     expect(mocks.findUnique).not.toHaveBeenCalled();
   });
 
-  it("returns demo mode (readOnly true) for non-admin when demoMode is true", async () => {
+  it("returns demo mode (readOnly true) only with demo session cookie + demoMode", async () => {
     mocks.auth.mockResolvedValue({ userId: null });
     mocks.findUnique.mockResolvedValue({ demoMode: true });
+    mocks.readDemoSessionCookies.mockResolvedValue({
+      active: true,
+      eventSlug: "demo-event",
+    });
 
     const { requireAdminOrDemoEvent } = await freshAuth();
     await expect(requireAdminOrDemoEvent("demo-event")).resolves.toEqual({
@@ -86,13 +101,31 @@ describe("requireAdminOrDemoEvent", () => {
     });
   });
 
-  it("returns demo mode for signed-in non-admin when demoMode is true", async () => {
+  it("denies anonymous demoMode event without demo session cookie (#387)", async () => {
+    mocks.auth.mockResolvedValue({ userId: null });
+    mocks.findUnique.mockResolvedValue({ demoMode: true });
+    mocks.readDemoSessionCookies.mockResolvedValue({
+      active: false,
+      eventSlug: null,
+    });
+
+    const { requireAdminOrDemoEvent } = await freshAuth();
+    await expect(requireAdminOrDemoEvent("demo-event")).rejects.toMatchObject({
+      digest: expect.stringContaining("NEXT_REDIRECT;replace;/sign-in"),
+    });
+  });
+
+  it("returns demo mode for signed-in non-admin when demoMode + session cookie", async () => {
     mocks.auth.mockResolvedValue({ userId: "user_attendee" });
     mocks.currentUser.mockResolvedValue({
       id: "user_attendee",
       publicMetadata: { role: "attendee" },
     });
     mocks.findUnique.mockResolvedValue({ demoMode: true });
+    mocks.readDemoSessionCookies.mockResolvedValue({
+      active: true,
+      eventSlug: "demo-event",
+    });
 
     const { requireAdminOrDemoEvent } = await freshAuth();
     await expect(requireAdminOrDemoEvent("demo-event")).resolves.toEqual({
@@ -147,10 +180,14 @@ describe("requireAdminOrDemoEvent", () => {
     });
   });
 
-  it("fail-closed: unconfigured Clerk still allows confirmed demoMode events", async () => {
+  it("fail-closed: unconfigured Clerk still allows confirmed demoMode + session", async () => {
     delete process.env.CLERK_SECRET_KEY;
     delete process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
     mocks.findUnique.mockResolvedValue({ demoMode: true });
+    mocks.readDemoSessionCookies.mockResolvedValue({
+      active: true,
+      eventSlug: "demo-event",
+    });
 
     const { requireAdminOrDemoEvent, isClerkConfigured } = await freshAuth();
     expect(isClerkConfigured).toBe(false);

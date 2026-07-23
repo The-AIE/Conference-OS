@@ -21,6 +21,8 @@ interface ConfirmationPageProps {
   }>;
   searchParams: Promise<{
     registrationId?: string;
+    /** Alias used by some checkout deep links / emails (#383). */
+    orderId?: string;
   }>;
 }
 
@@ -28,19 +30,91 @@ function transferWindowIsOpen(cutoff: Date): boolean {
   return cutoff.getTime() > Date.now();
 }
 
+function OrderNotFoundState({
+  eventSlug,
+  eventName,
+  supportEmail,
+}: {
+  eventSlug: string;
+  eventName?: string | null;
+  supportEmail?: string | null;
+}) {
+  return (
+    <div className="mx-auto flex min-h-[60vh] max-w-2xl flex-col items-center justify-center px-4 py-20 text-center">
+      <div className="mb-6 flex h-16 w-16 items-center justify-center rounded-full bg-amber-100">
+        <Ticket className="h-8 w-8 text-amber-700" aria-hidden />
+      </div>
+      <h1 className="mb-2 text-3xl font-bold text-gray-900">
+        We couldn&apos;t find this order
+      </h1>
+      <p className="mb-2 max-w-md text-gray-600">
+        The confirmation link may be incomplete, expired, or for a different
+        event
+        {eventName ? ` than ${eventName}` : ''}. Your registration is not lost
+        if you completed checkout — check your email for the original
+        confirmation.
+      </p>
+      {supportEmail && (
+        <p className="mb-8 text-sm text-gray-500">
+          Need help?{' '}
+          <a
+            href={`mailto:${supportEmail}`}
+            className="font-medium text-nebula-600 hover:text-nebula-700"
+          >
+            {supportEmail}
+          </a>
+        </p>
+      )}
+      {!supportEmail && <div className="mb-8" />}
+      <div className="flex flex-col gap-3 sm:flex-row">
+        <Link
+          href={`/events/${eventSlug}`}
+          className="inline-flex items-center justify-center rounded-full bg-nebula-500 px-6 py-3 text-sm font-semibold text-white hover:bg-nebula-600"
+        >
+          Back to event
+        </Link>
+        <Link
+          href={`/events/${eventSlug}/register`}
+          className="inline-flex items-center justify-center rounded-full border border-gray-300 px-6 py-3 text-sm font-semibold text-gray-800 hover:bg-gray-50"
+        >
+          Register again
+        </Link>
+      </div>
+    </div>
+  );
+}
+
 export default async function ConfirmationPage({
   params,
   searchParams,
 }: ConfirmationPageProps) {
   const { eventSlug } = await params;
-  const { registrationId } = await searchParams;
+  const { registrationId, orderId } = await searchParams;
+  // Accept orderId as an alias for registrationId (checkout/email deep links).
+  const lookupId = (registrationId || orderId || '').trim();
 
-  if (!registrationId) {
+  const eventMeta = await prisma.event.findUnique({
+    where: { slug: eventSlug },
+    select: { name: true, supportEmail: true, slug: true },
+  });
+  // Unknown event → real 404. Unknown order for a known event → friendly
+  // empty state (#383) so checkout return links never look like a broken site.
+  if (!eventMeta) {
     notFound();
   }
 
+  if (!lookupId) {
+    return (
+      <OrderNotFoundState
+        eventSlug={eventSlug}
+        eventName={eventMeta.name}
+        supportEmail={eventMeta.supportEmail}
+      />
+    );
+  }
+
   const registration = await prisma.registration.findUnique({
-    where: { id: registrationId },
+    where: { id: lookupId },
     include: {
       event: {
         include: {
@@ -53,7 +127,13 @@ export default async function ConfirmationPage({
   });
 
   if (!registration || registration.event.slug !== eventSlug) {
-    notFound();
+    return (
+      <OrderNotFoundState
+        eventSlug={eventSlug}
+        eventName={eventMeta.name}
+        supportEmail={eventMeta.supportEmail}
+      />
+    );
   }
 
   if (registration.status === 'PENDING') {
@@ -81,7 +161,13 @@ export default async function ConfirmationPage({
   }
 
   if (registration.status !== 'CONFIRMED') {
-    notFound();
+    return (
+      <OrderNotFoundState
+        eventSlug={eventSlug}
+        eventName={registration.event.name}
+        supportEmail={registration.event.supportEmail}
+      />
+    );
   }
 
   const ticketPrice = registration.ticketType.price;
