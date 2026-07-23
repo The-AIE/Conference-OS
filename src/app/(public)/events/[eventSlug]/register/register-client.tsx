@@ -24,6 +24,10 @@ import {
 import { utmTouchFromSearchParams } from '@/lib/marketing-attribution';
 import { FieldHelp, fieldHelpDescribedById } from '@/components/field-help';
 import {
+  StripeTestCardHelp,
+  StripeTestModeBanner,
+} from '@/components/stripe-test-mode';
+import {
   formatTicketRemainingLabel,
   getCapacityAvailabilityMessage,
 } from '@/lib/public-availability-messaging';
@@ -237,6 +241,8 @@ export default function RegisterClient({
   return (
     <div className="min-h-screen bg-gray-50 py-12 px-4 sm:px-6 lg:px-8">
       <div className="mx-auto max-w-2xl">
+        <StripeTestModeBanner />
+
         {/* Header */}
         <div className="mb-8">
           <h1 className="text-3xl font-bold text-gray-900">{event.name}</h1>
@@ -245,6 +251,8 @@ export default function RegisterClient({
             Buying two or more seats? Start a group order
           </Link>
         </div>
+
+        <StripeTestCardHelp />
 
         {/* Capacity — honest states only (no fake scarcity / N of N) */}
         <div

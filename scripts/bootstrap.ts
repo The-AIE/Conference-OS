@@ -50,6 +50,44 @@ function validateKeyPrefix(
     : `should start with ${defaultPrefix}`;
 }
 
+/**
+ * Stripe secret keys: production requires sk_live_; non-production requires
+ * sk_test_ and hard-rejects sk_live_ so beta can never take real money (#309).
+ */
+function validateStripeSecretKey(value: string): string | null {
+  if (isProd) {
+    if (value.startsWith('sk_live_')) return null;
+    return 'production key must start with sk_live_';
+  }
+  if (value.startsWith('sk_live_')) {
+    return 'non-production must not use live Stripe keys (sk_live_); use sk_test_';
+  }
+  if (value.startsWith('sk_test_')) return null;
+  return 'should start with sk_test_';
+}
+
+/**
+ * Stripe publishable keys: production requires pk_live_; non-production
+ * requires pk_test_ and hard-rejects pk_live_ (#309).
+ */
+function validateStripePublishableKey(value: string): string | null {
+  if (isProd) {
+    if (value.startsWith('pk_live_')) return null;
+    return 'production key must start with pk_live_';
+  }
+  if (value.startsWith('pk_live_')) {
+    return 'non-production must not use live Stripe keys (pk_live_); use pk_test_';
+  }
+  if (value.startsWith('pk_test_')) return null;
+  return 'should start with pk_test_';
+}
+
+/** Stripe key misconfiguration is always a hard failure when the var is set. */
+const STRIPE_HARD_FAIL_KEYS = new Set([
+  'STRIPE_SECRET_KEY',
+  'NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY',
+]);
+
 function hasValidKey(
   value: string | undefined,
   defaultPrefix: string,
@@ -72,8 +110,10 @@ const CHECKS: Check[] = [
     validate: v => validateKeyPrefix(v, 'pk_', 'pk_live_') },
   { key: 'CLERK_SECRET_KEY', level: 'required-prod', hint: 'Clerk dashboard → API Keys.',
     validate: v => validateKeyPrefix(v, 'sk_', 'sk_live_') },
-  { key: 'STRIPE_SECRET_KEY', level: 'required-prod', hint: 'Stripe dashboard → Developers → API keys. Use sk_live_ in production.',
-    validate: v => validateKeyPrefix(v, 'sk_', 'sk_live_') },
+  { key: 'STRIPE_SECRET_KEY', level: 'required-prod', hint: 'Stripe dashboard → Developers → API keys. Use sk_live_ in production; sk_test_ only outside production.',
+    validate: validateStripeSecretKey },
+  { key: 'NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY', level: 'required-prod', hint: 'Stripe dashboard → Developers → API keys. Use pk_live_ in production; pk_test_ only outside production.',
+    validate: validateStripePublishableKey },
   { key: 'STRIPE_WEBHOOK_SECRET', level: 'required-prod', hint: 'Create webhook endpoint for /api/webhooks/stripe, copy signing secret (whsec_...).',
     validate: v => v.startsWith('whsec_') ? null : 'should start with whsec_' },
   { key: 'RESEND_API_KEY', level: 'required-prod', hint: 'resend.com → API Keys; verify sending domain first.',
@@ -123,8 +163,10 @@ for (const c of CHECKS) {
   } else {
     const err = c.validate?.(raw) ?? null;
     if (err) {
-      status = treatRequired ? '✗ INVALID' : '△ check';
-      if (treatRequired) missingRequired++;
+      // Stripe live keys off production are never soft-warn-only (#309).
+      const hardFail = treatRequired || STRIPE_HARD_FAIL_KEYS.has(c.key);
+      status = hardFail ? '✗ INVALID' : '△ check';
+      if (hardFail) missingRequired++;
       note = err;
     } else {
       status = '✓';

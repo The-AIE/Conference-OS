@@ -9,6 +9,10 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { createGroupOrder, updateGroupSeat } from "./actions";
 import { utmTouchFromSearchParams } from "@/lib/marketing-attribution";
+import {
+  StripeTestCardHelp,
+  StripeTestModeBanner,
+} from "@/components/stripe-test-mode";
 
 type EventData = {
   id: string;
@@ -61,6 +65,7 @@ export default function GroupRegistrationClient({
     const claimed = groupOrder.seats.filter((seat) => seat.claimedAt).length;
     return (
       <main className="mx-auto max-w-4xl px-4 py-12 text-gray-900">
+        <StripeTestModeBanner />
         <h1 className="text-3xl font-bold">Manage group seats</h1>
         <p className="mt-2">
           {groupOrder.ticketType.name} · {claimed}/{groupOrder.quantity} claimed
@@ -80,12 +85,17 @@ export default function GroupRegistrationClient({
         )}
         {groupOrder.paymentMethod === "STRIPE" &&
           groupOrder.paymentStatus === "PENDING" && (
-            <a
-              className="mt-3 ml-4 inline-block rounded bg-blue-600 px-4 py-2 text-white"
-              href={`/api/checkout/group?order=${groupOrder.accessToken}&eventSlug=${event.slug}`}
-            >
-              Pay group order
-            </a>
+            <>
+              <a
+                className="mt-3 ml-4 inline-block rounded bg-blue-600 px-4 py-2 text-white"
+                href={`/api/checkout/group?order=${groupOrder.accessToken}&eventSlug=${event.slug}`}
+              >
+                Pay group order
+              </a>
+              <div className="mt-4">
+                <StripeTestCardHelp />
+              </div>
+            </>
           )}
         <div className="mt-8 space-y-3">
           {groupOrder.seats.map((seat, index) => (
@@ -180,11 +190,13 @@ export default function GroupRegistrationClient({
 
   return (
     <main className="mx-auto max-w-2xl px-4 py-12 text-gray-900">
+      <StripeTestModeBanner />
       <h1 className="text-3xl font-bold">Group registration — {event.name}</h1>
       <p className="mt-2 text-gray-600">
         Buy 2–100 seats in one card payment or invoice, then invite each
         attendee.
       </p>
+      <StripeTestCardHelp />
       <form
         className="mt-8 space-y-4 rounded border bg-white p-6"
         onSubmit={async (e) => {
