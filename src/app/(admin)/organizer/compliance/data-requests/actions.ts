@@ -1,0 +1,117 @@
+'use server';
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import { revalidatePath } from 'next/cache';
+import { requireAdmin } from '@/lib/auth';
+import { prisma } from '@/lib/db';
+import {
+  eraseDataSubject,
+  exportDataSubject,
+  isValidSubjectEmail,
+  normalizeSubjectEmail,
+} from '@/lib/data-subject-rights';
+
+const COMPLIANCE_PATH = '/organizer/compliance/data-requests';
+
+export type ExportActionResult =
+  | {
+      success: true;
+      requestId: string;
+      alreadyEmpty: boolean;
+      json: string;
+      csv: string;
+      filenameBase: string;
+    }
+  | { success: false; error: string };
+
+export type EraseActionResult =
+  | {
+      success: true;
+      requestId: string;
+      alreadyErased: boolean;
+      anonymizedEmail: string;
+      registrationsUpdated: number;
+    }
+  | { success: false; error: string };
+
+export async function exportDataSubjectAction(
+  subjectEmailRaw: string
+): Promise<ExportActionResult> {
+  try {
+    const clerkUserId = await requireAdmin();
+    const subjectEmail = normalizeSubjectEmail(subjectEmailRaw);
+    if (!isValidSubjectEmail(subjectEmail)) {
+      return { success: false, error: 'Enter a valid email address.' };
+    }
+
+    const result = await exportDataSubject(prisma, {
+      subjectEmail,
+      requestedByClerkId: clerkUserId,
+    });
+
+    revalidatePath(COMPLIANCE_PATH);
+    const safe = subjectEmail.replace(/[^a-z0-9._-]+/gi, '_').slice(0, 64);
+    return {
+      success: true,
+      requestId: result.requestId,
+      alreadyEmpty: result.alreadyEmpty,
+      json: result.json,
+      csv: result.csv,
+      filenameBase: `dsar-export-${safe}-${result.requestId.slice(0, 8)}`,
+    };
+  } catch (err) {
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : 'Export failed',
+    };
+  }
+}
+
+/**
+ * Destructive: anonymizes PII in place. `confirmPhrase` must equal
+ * `ERASE ${subjectEmail}` (case-insensitive email) after the UI confirm step.
+ */
+export async function eraseDataSubjectAction(
+  subjectEmailRaw: string,
+  confirmPhrase: string
+): Promise<EraseActionResult> {
+  try {
+    const clerkUserId = await requireAdmin();
+    const subjectEmail = normalizeSubjectEmail(subjectEmailRaw);
+    if (!isValidSubjectEmail(subjectEmail)) {
+      return { success: false, error: 'Enter a valid email address.' };
+    }
+
+    const expected = `ERASE ${subjectEmail}`;
+    if (confirmPhrase.trim().toLowerCase() !== expected.toLowerCase()) {
+      return {
+        success: false,
+        error: `Type "${expected}" exactly to confirm irreversible erasure.`,
+      };
+    }
+
+    const result = await eraseDataSubject(prisma, {
+      subjectEmail,
+      requestedByClerkId: clerkUserId,
+      confirm: true,
+    });
+
+    revalidatePath(COMPLIANCE_PATH);
+    return {
+      success: true,
+      requestId: result.requestId,
+      alreadyErased: result.alreadyErased,
+      anonymizedEmail: result.anonymizedEmail,
+      registrationsUpdated: result.registrationsUpdated,
+    };
+  } catch (err) {
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : 'Erasure failed',
+    };
+  }
+}

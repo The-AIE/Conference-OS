@@ -98,6 +98,18 @@ export default async function SiteAdminPage() {
               </p>
             </div>
           </Link>
+          <Link
+            href="/organizer/compliance/data-requests"
+            className="flex gap-4 rounded-lg border border-gray-700 bg-gray-800 p-5 transition-colors hover:border-blue-600/50 hover:bg-gray-800/80"
+          >
+            <Users className="h-6 w-6 shrink-0 text-blue-400" aria-hidden={true} />
+            <div>
+              <h3 className="font-semibold text-white">Data-subject rights</h3>
+              <p className="mt-1 text-sm text-gray-400">
+                Export or erase/anonymize attendee PII for GDPR/CCPA requests.
+              </p>
+            </div>
+          </Link>
         </div>
       </section>
 

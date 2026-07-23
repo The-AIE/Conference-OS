@@ -21,6 +21,11 @@ export const SITE_ADMIN_NAV: readonly SiteNavItem[] = [
   { href: '/organizer/events', label: 'Events', matchPrefix: true },
   { href: '/organizer/venues', label: 'Venues', matchPrefix: true },
   { href: '/organizer/reviews', label: 'Reviews', matchPrefix: true },
+  {
+    href: '/organizer/compliance/data-requests',
+    label: 'Compliance',
+    matchPrefix: true,
+  },
   { href: '/organizer/docs', label: 'API Docs', matchPrefix: true },
   { href: '/organizer/admin', label: 'Site Admin', matchPrefix: true },
 ] as const;
