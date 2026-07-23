@@ -22,6 +22,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
+    "test:load": "k6 run tests/load/event-day-spike.js",
     "test:lh": "lhci autorun",
     "security:gate": "bash scripts/security-gate.sh",
     "gen:reports": "node scripts/gen-report-registry.mjs",
