@@ -30,6 +30,13 @@ import {
   resolveTicketRoleFields,
   type TicketRoleKind,
 } from '@/lib/ticket-role';
+import {
+  isEncryptedSecret,
+  isSecretsEncryptionConfigured,
+  openSecret,
+  sealSecret,
+  SECRET_AAD,
+} from '@/lib/secrets-encryption';
 
 export async function updateEventDetails(
   eventId: string,
@@ -495,10 +502,29 @@ export async function updateSlackIntegration(
     select: { webhookUrl: true },
   });
   const suppliedUrl = data.webhookUrl?.trim() ?? '';
-  const webhookUrl = suppliedUrl
-    ? normalizeSlackWebhookUrl(suppliedUrl)
-    : existing?.webhookUrl ?? null;
-  if (!webhookUrl) {
+
+  // Persist AES-256-GCM ciphertext when SECRETS_ENCRYPTION_KEY is set (#502).
+  // Re-saving without a new URL keeps the existing sealed value; opportunistic
+  // upgrade seals legacy plaintext rows when the key is configured.
+  let webhookUrlAtRest: string | null = null;
+  if (suppliedUrl) {
+    const normalized = normalizeSlackWebhookUrl(suppliedUrl);
+    if (!normalized) {
+      return {
+        success: false,
+        error:
+          'Enter a valid Slack Incoming Webhook URL before saving this integration',
+      };
+    }
+    webhookUrlAtRest = sealSecret(normalized, SECRET_AAD.SLACK_WEBHOOK_URL);
+  } else if (existing?.webhookUrl) {
+    webhookUrlAtRest =
+      !isEncryptedSecret(existing.webhookUrl) && isSecretsEncryptionConfigured()
+        ? sealSecret(existing.webhookUrl, SECRET_AAD.SLACK_WEBHOOK_URL)
+        : existing.webhookUrl;
+  }
+
+  if (!webhookUrlAtRest) {
     return {
       success: false,
       error:
@@ -511,12 +537,14 @@ export async function updateSlackIntegration(
       where: { eventId },
       create: {
         eventId,
-        webhookUrl,
+        webhookUrl: webhookUrlAtRest,
         enabled: data.enabled,
         triggers,
       },
       update: {
-        ...(suppliedUrl ? { webhookUrl } : {}),
+        // Always write webhookUrl so opportunistic re-seal of legacy plaintext
+        // lands even when the organizer did not paste a new URL.
+        webhookUrl: webhookUrlAtRest,
         enabled: data.enabled,
         triggers,
       },
@@ -578,8 +606,21 @@ export async function testSlackIntegration(
   });
   if (!event) return { success: false, error: 'Event not found' };
 
+  let webhookUrl: string | null = null;
+  try {
+    webhookUrl = openSecret(
+      event.slackIntegration?.webhookUrl,
+      SECRET_AAD.SLACK_WEBHOOK_URL
+    );
+  } catch {
+    return {
+      success: false,
+      error: 'Stored Slack webhook could not be decrypted',
+    };
+  }
+
   const result = await sendSlackMessage({
-    webhookUrl: event.slackIntegration?.webhookUrl,
+    webhookUrl,
     message: {
       eventName: event.name,
       title: 'ConferenceOS test message',

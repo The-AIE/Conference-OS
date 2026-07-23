@@ -139,8 +139,10 @@ Mark executes the runbook and records evidence.
 ## 8. Integrations (optional, feature-gated)
 
 - Slack Incoming Webhook: configured per event in **Settings → Slack**; no
-  environment variable required. Follow [the Slack integration runbook](./slack-integration.md)
-  to create, validate, test, replace, or revoke the saved webhook credential.
+  per-event environment variable. The URL is sealed at rest with
+  `SECRETS_ENCRYPTION_KEY` (AES-256-GCM). Follow [the Slack integration
+  runbook](./slack-integration.md) to create, validate, test, replace, revoke,
+  or backfill legacy plaintext rows.
 - Beehiiv: `BEEHIIV_API_KEY`, `BEEHIIV_PUBLICATION_ID` (Kit/Mailchimp equivalents if used).
 - Monday.com: `MONDAY_API_TOKEN`, `MONDAY_BOARD_ID` (chatbot escalation tickets).
 - HubSpot lead sync: private app token with `crm.objects.contacts` write → `HUBSPOT_ACCESS_TOKEN`.

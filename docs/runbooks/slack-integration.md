@@ -68,3 +68,50 @@ Only HTTPS URLs on the exact `hooks.slack.com` or `hooks.slack-gov.com` hosts
 with the three-segment `/services/.../.../...` webhook path are accepted.
 Credentials, custom ports, queries, fragments, extra path segments, and
 redirects are rejected to prevent server-side request forgery or host pivots.
+
+### Encrypt-at-rest (`SECRETS_ENCRYPTION_KEY`, #502)
+
+When `SECRETS_ENCRYPTION_KEY` is set (required in production via bootstrap),
+`SlackIntegration.webhookUrl` is stored as an AES-256-GCM ciphertext blob
+(`enc:v1:<base64url(iv||ciphertext||tag)>`), not the raw Incoming Webhook
+URL. Server-only read paths open the secret just before posting to Slack.
+Settings UI never receives the plaintext (or ciphertext) after save.
+
+Generate a key once and reuse it for the life of the deployment:
+
+```bash
+openssl rand -base64 32
+```
+
+Set the same value in every environment that reads or writes Slack
+integrations (Production, Preview if webhooks are tested there). Rotating the
+key without re-sealing existing rows will break delivery until organizers
+paste a new webhook or a re-encrypt migration is run.
+
+#### Deploy / backfill step
+
+1. Ensure `SECRETS_ENCRYPTION_KEY` is present in the target environment.
+2. Deploy the release that includes seal-on-write / open-on-read.
+3. New saves encrypt automatically. Pre-existing plaintext rows dual-read
+   until sealed.
+4. Run the one-time backfill against that database (dry-run first):
+
+```bash
+# Non-production DATABASE_URL; SECRETS_ENCRYPTION_KEY must match the app
+npx tsx scripts/backfill-slack-webhook-encryption.ts          # dry-run
+npx tsx scripts/backfill-slack-webhook-encryption.ts --apply  # write
+
+# Production only after explicit ops approval (key match verified):
+# BACKFILL_FORCE=1 npx tsx scripts/backfill-slack-webhook-encryption.ts --apply
+```
+
+The script refuses the production Neon host unless `BACKFILL_FORCE=1`. Do not
+run it against live data casually; unit tests cover the planner without a
+database.
+
+#### Residual plaintext integration secrets
+
+Org-level OAuth tokens on `MetaMarketingConnection`, `GoogleAdsConnection`,
+and `LinkedInMarketingConnection` remain plaintext today (tracked with the
+broader field-level encryption work under #95). This issue seals Slack
+webhooks as the first consumer of `SECRETS_ENCRYPTION_KEY`.

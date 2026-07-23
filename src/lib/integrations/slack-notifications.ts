@@ -13,6 +13,7 @@ import {
   type SendSlackResult,
   type SlackMessageInput,
 } from '@/lib/integrations/slack';
+import { openSecret, SECRET_AAD } from '@/lib/secrets-encryption';
 
 const TICKET_MILESTONES = [25, 50, 75, 100] as const;
 const CONFIRMED_REGISTRATION_STATUSES = [
@@ -178,8 +179,21 @@ export async function deliverSlackEvent(
       return { success: false, skipped: true, duplicate: true };
     }
 
+    let webhookUrl: string | null;
+    try {
+      webhookUrl = openSecret(
+        integration.webhookUrl,
+        SECRET_AAD.SLACK_WEBHOOK_URL
+      );
+    } catch {
+      return {
+        success: false,
+        error: 'Stored Slack webhook could not be decrypted',
+      };
+    }
+
     const result = await sendSlackMessage({
-      webhookUrl: integration.webhookUrl,
+      webhookUrl,
       message: input.message,
     });
     const status = result.success ? 'SENT' : 'FAILED';
