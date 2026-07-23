@@ -265,7 +265,7 @@ export default async function AttendeeHomePage({
           <OnboardingChecklistPanel checklist={checklist} />
         </div>
 
-        <div className="mt-10 flex flex-col gap-3 sm:flex-row sm:justify-center">
+        <div className="mt-10 flex flex-col gap-3 sm:flex-row sm:justify-center sm:flex-wrap">
           <Link
             href={`/events/${eventSlug}`}
             className="inline-flex items-center justify-center rounded-lg border-2 border-gray-300 px-6 py-3 text-sm font-semibold text-gray-700 hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-nebula-500 focus-visible:ring-offset-2"
@@ -280,6 +280,12 @@ export default async function AttendeeHomePage({
               Directory settings
             </Link>
           )}
+          <Link
+            href={`/events/${eventSlug}/me/messages`}
+            className="inline-flex items-center justify-center rounded-lg border-2 border-gray-300 px-6 py-3 text-sm font-semibold text-gray-700 hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-nebula-500 focus-visible:ring-offset-2"
+          >
+            Messages
+          </Link>
           <Link
             href={`/events/${eventSlug}/privacy`}
             className="inline-flex items-center justify-center rounded-lg border-2 border-gray-300 px-6 py-3 text-sm font-semibold text-gray-700 hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-nebula-500 focus-visible:ring-offset-2"

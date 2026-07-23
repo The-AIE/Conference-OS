@@ -192,8 +192,9 @@ model Event {
   // Product feature flags (schema-delta §Y). Json map of flag → boolean.
   // Missing / null = all off. Checked via isFeatureEnabled(event, flag).
   features               Json?
-  // #442: attendee directory profiles for this event.
+  // #442/#443: opt-in directory + peer messaging (additive)
   directoryProfiles      DirectoryProfile[]
+  attendeeMessages       AttendeeMessage[]
 }
 
 enum EventStatus {
@@ -345,8 +346,10 @@ model Registration {
   scholarshipApplication  ScholarshipApplication?
   answers                 RegistrationAnswer[]
   groupSeat               GroupSeat?
-  // #442: opt-in attendee directory profile (privacy-first, default off).
+  // #442/#443: directory profile + peer messages (additive)
   directoryProfile        DirectoryProfile?
+  messagesSent            AttendeeMessage[]       @relation("AttendeeMessageFrom")
+  messagesReceived        AttendeeMessage[]       @relation("AttendeeMessageTo")
 
   @@index([eventId, status])
   @@index([transferTokenHash])
@@ -2189,6 +2192,11 @@ model CrmSync {
   @@index([provider, status])
 }
 
+// ─── #442/#443: Directory + peer messaging ───────────────────
+// Privacy-first defaults: not visible, contactPolicy NOBODY.
+// #442 owns attendee settings UI; #443 consumes contactPolicy for
+// AttendeeMessage send gates. #454 will add block/report/moderation.
+
 /// #442: who may initiate peer contact with this attendee via the platform
 /// relay. Default NOBODY keeps privacy-first posture until the attendee opts in.
 enum DirectoryContactPolicy {
@@ -2224,4 +2232,39 @@ model DirectoryProfile {
   updatedAt       DateTime               @updatedAt
 
   @@index([eventId, visible])
+  @@index([eventId, contactPolicy])
+}
+
+enum AttendeeMessageStatus {
+  PENDING
+  DELIVERED
+  FAILED
+  BLOCKED
+}
+
+/// Platform-relay peer DM. Sender never sees recipient email/phone.
+model AttendeeMessage {
+  id                 String                @id @default(cuid())
+  eventId            String
+  event              Event                 @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  fromRegistrationId String
+  fromRegistration   Registration          @relation("AttendeeMessageFrom", fields: [fromRegistrationId], references: [id], onDelete: Cascade)
+  toRegistrationId   String
+  toRegistration     Registration          @relation("AttendeeMessageTo", fields: [toRegistrationId], references: [id], onDelete: Cascade)
+  body               String
+  status             AttendeeMessageStatus @default(PENDING)
+  /// Optional link to the message being replied to (pairs stay attributable).
+  inReplyToId        String?
+  inReplyTo          AttendeeMessage?      @relation("AttendeeMessageReplies", fields: [inReplyToId], references: [id], onDelete: SetNull)
+  replies            AttendeeMessage[]     @relation("AttendeeMessageReplies")
+  deliveredAt        DateTime?
+  failureReason      String?
+  createdAt          DateTime              @default(now())
+  updatedAt          DateTime              @updatedAt
+
+  @@index([eventId, toRegistrationId, createdAt])
+  @@index([eventId, fromRegistrationId, createdAt])
+  @@index([fromRegistrationId, toRegistrationId])
+  @@index([toRegistrationId, status])
+  @@index([inReplyToId])
 }
