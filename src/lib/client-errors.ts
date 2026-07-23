@@ -9,7 +9,8 @@
  *
  * Safe for client bundles — does not import server-only modules. Tags
  * console errors with registry codes so support can match
- * docs/TROUBLESHOOTING.md. External reporting (Sentry) layers on later.
+ * docs/TROUBLESHOOTING.md. When Sentry is env-gated (#589), also forward
+ * via dynamic import so unconfigured deploys stay console-only.
  */
 
 import {
@@ -19,6 +20,7 @@ import {
   formatErrorForUser,
   isErrorCode,
 } from "@/lib/errors";
+import { captureException } from "@/lib/sentry/capture";
 
 export type ClientErrorPayload = {
   code: ErrorCode | string;
@@ -45,6 +47,14 @@ export function captureClientError(payload: ClientErrorPayload): void {
   };
   // eslint-disable-next-line no-console
   console.error(JSON.stringify(entry));
+
+  // Best-effort Sentry forward (no-op without DSN). Never await — boundaries
+  // and event handlers must stay sync/non-blocking.
+  void captureException(new Error(payload.message || String(code)), {
+    code,
+    source: payload.source ?? "client",
+    ...payload.context,
+  });
 }
 
 /** Parse a standard API error body (`{ error, code }`). */

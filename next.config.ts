@@ -1,12 +1,28 @@
 import type { NextConfig } from "next";
+import { withSentryConfig } from "@sentry/nextjs";
 import {
   buildSecurityHeaders,
   PUBLIC_EVENT_HTML_CACHE,
   PUBLIC_MARKETING_ASSET_CACHE,
 } from "./src/lib/security-headers";
 
+const sentryDsn =
+  process.env.SENTRY_DSN?.trim() ||
+  process.env.NEXT_PUBLIC_SENTRY_DSN?.trim() ||
+  "";
+
 const nextConfig: NextConfig = {
   /* config options here */
+
+  // Forward server DSN to the browser build only when set. The DSN is public
+  // by design (it only authorizes event *ingest*, not project admin).
+  ...(sentryDsn
+    ? {
+        env: {
+          NEXT_PUBLIC_SENTRY_DSN: sentryDsn,
+        },
+      }
+    : {}),
 
   images: {
     remotePatterns: [
@@ -152,4 +168,20 @@ const nextConfig: NextConfig = {
   },
 };
 
-export default nextConfig;
+// Only apply Sentry webpack/turbopack wiring when a DSN is present so local
+// and unconfigured deploys behave identically to pre-Sentry builds.
+const exportedConfig = sentryDsn
+  ? withSentryConfig(nextConfig, {
+      // Source-map upload is optional — set SENTRY_AUTH_TOKEN + org/project.
+      org: process.env.SENTRY_ORG?.trim() || undefined,
+      project: process.env.SENTRY_PROJECT?.trim() || undefined,
+      authToken: process.env.SENTRY_AUTH_TOKEN?.trim() || undefined,
+      silent: !process.env.CI,
+      // Avoid widening upload surface / noise when token is absent.
+      widenClientFileUpload: false,
+      disableLogger: true,
+      automaticVercelMonitors: false,
+    })
+  : nextConfig;
+
+export default exportedConfig;
