@@ -24,6 +24,9 @@ export async function GET(
     if (!event) {
       return apiError("Event not found", 404);
     }
+    if (auth.eventId !== null && auth.eventId !== event.id) {
+      return apiError("API key is not authorized for this event", 403);
+    }
 
     // Fetch all stats in parallel
     const [

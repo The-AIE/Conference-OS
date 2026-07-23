@@ -31,6 +31,9 @@ export async function GET(
     if (!event) {
       return apiError("Event not found", 404);
     }
+    if (auth.eventId !== null && auth.eventId !== event.id) {
+      return apiError("API key is not authorized for this event", 403);
+    }
 
     if (!event.venueId) {
       return apiResponse([], {
@@ -94,6 +97,9 @@ export async function POST(
 
     if (!event) {
       return apiError("Event not found", 404);
+    }
+    if (auth.eventId !== null && auth.eventId !== event.id) {
+      return apiError("API key is not authorized for this event", 403);
     }
 
     if (!event.venueId) {

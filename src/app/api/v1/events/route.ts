@@ -21,7 +21,7 @@ export async function GET(request: NextRequest) {
   const search = url.searchParams.get("search");
 
   try {
-    const where = search
+    const searchWhere = search
       ? {
           OR: [
             { name: { contains: search, mode: "insensitive" as const } },
@@ -29,6 +29,10 @@ export async function GET(request: NextRequest) {
           ],
         }
       : {};
+    // Event-scoped keys must never see the full event list — restrict to the
+    // one event they're bound to.
+    const where =
+      auth.eventId !== null ? { ...searchWhere, id: auth.eventId } : searchWhere;
 
     const [events, total] = await Promise.all([
       prisma.event.findMany({
@@ -67,6 +71,12 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   const auth = await validateApiKey(request, "events:write");
   if (auth instanceof Response) return auth;
+
+  // Creating a new event is an account-level action; a key scoped to one
+  // event must not be able to mint another.
+  if (auth.eventId !== null) {
+    return apiError("API key is not authorized to create events", 403);
+  }
 
   try {
     const body = await request.json();
