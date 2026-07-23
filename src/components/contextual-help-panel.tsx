@@ -41,9 +41,6 @@ function RouteContextualHelpPanel({ pathname }: { pathname: string }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const requestRef = useRef<AbortController | null>(null);
-  // Keep a stable ref of the latest help entry for the open-event listener.
-  const helpRef = useRef(help);
-  helpRef.current = help;
 
   useEffect(() => {
     return () => requestRef.current?.abort();
@@ -88,13 +85,13 @@ function RouteContextualHelpPanel({ pathname }: { pathname: string }) {
       return;
     }
 
-    const entry = helpRef.current;
-    if (!entry) {
+    // `help` is closed over from render — no ref needed for the click path.
+    if (!help) {
       setOpen(false);
       return;
     }
 
-    loadHelp(entry);
+    loadHelp(help);
   };
 
   // Field-level "Learn more" deep-link: open this panel for a feature key.

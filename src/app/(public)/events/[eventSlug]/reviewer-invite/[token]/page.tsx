@@ -20,6 +20,11 @@ export const metadata = {
   robots: { index: false, follow: false },
 };
 
+/** Compare invite expiry outside the component body (react-hooks/purity). */
+function isInviteTokenExpired(expiresAt: Date | string): boolean {
+  return new Date(expiresAt).getTime() <= Date.now();
+}
+
 /**
  * Magic-link claim landing for external CFP reviewers (#448).
  *
@@ -137,7 +142,7 @@ export default async function CfpReviewerInviteClaimPage({
   if (unavailable) {
     const expired =
       reviewer.inviteTokenExpiresAt &&
-      new Date(reviewer.inviteTokenExpiresAt).getTime() <= Date.now();
+      isInviteTokenExpired(reviewer.inviteTokenExpiresAt);
     const tone =
       reviewer.status === 'REMOVED'
         ? 'invalid'

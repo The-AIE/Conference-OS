@@ -87,9 +87,32 @@ export default function ContactVerification({
     setTwilioConfigured(result.data.twilioConfigured);
   }, [eventSlug, registrationId]);
 
+  // Initial refresh: fetch external verification status; setState only after await.
   useEffect(() => {
-    void refresh();
-  }, [refresh]);
+    let cancelled = false;
+    void (async () => {
+      const result = await getContactVerificationStatusAction({
+        eventSlug,
+        registrationId,
+      });
+      if (cancelled || !result.data) return;
+      setEmailState((s) => ({
+        ...s,
+        verified: result.data!.emailVerified,
+        pending: result.data!.emailPending,
+      }));
+      setPhoneState((s) => ({
+        ...s,
+        verified: result.data!.phoneVerified,
+        pending: result.data!.phonePending,
+      }));
+      setResendConfigured(result.data.resendConfigured);
+      setTwilioConfigured(result.data.twilioConfigured);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [eventSlug, registrationId]);
 
   async function resend(channel: 'email' | 'phone') {
     const setState = channel === 'email' ? setEmailState : setPhoneState;

@@ -36,6 +36,21 @@ function urlBase64ToUint8Array(base64String: string): BufferSource {
   return output;
 }
 
+/** Sync environment capability — derived each render, no setState-in-effect. */
+function getEnvironmentStatus(vapidConfigured: boolean): Status {
+  if (!vapidConfigured) return 'unavailable';
+  if (typeof window === 'undefined') return 'idle';
+  if (
+    !('serviceWorker' in navigator) ||
+    !('PushManager' in window) ||
+    !('Notification' in window)
+  ) {
+    return 'unsupported';
+  }
+  if (Notification.permission === 'denied') return 'denied';
+  return 'idle';
+}
+
 /**
  * Captures a Web Push subscription after the attendee has opted into alerts.
  * Does not prompt on first page load — only when the user clicks Enable.
@@ -48,34 +63,22 @@ export function PushEnableButton({
   token,
   vapidConfigured,
 }: Props) {
-  const [status, setStatus] = useState<Status>('idle');
+  const environmentStatus = getEnvironmentStatus(vapidConfigured);
+  // Interaction + async subscription discovery override the derived env status.
+  const [overrideStatus, setOverrideStatus] = useState<Status | null>(null);
   const [message, setMessage] = useState<string | null>(null);
 
+  // Discover an existing subscription after mount (setState only after await).
   useEffect(() => {
-    if (!vapidConfigured) {
-      setStatus('unavailable');
-      return;
-    }
-    if (
-      typeof window === 'undefined' ||
-      !('serviceWorker' in navigator) ||
-      !('PushManager' in window) ||
-      !('Notification' in window)
-    ) {
-      setStatus('unsupported');
-      return;
-    }
-    if (Notification.permission === 'denied') {
-      setStatus('denied');
-      return;
-    }
+    if (environmentStatus !== 'idle') return;
+    if (typeof window === 'undefined') return;
 
     let cancelled = false;
     (async () => {
       try {
         const reg = await navigator.serviceWorker.ready;
         const existing = await reg.pushManager.getSubscription();
-        if (!cancelled && existing) setStatus('subscribed');
+        if (!cancelled && existing) setOverrideStatus('subscribed');
       } catch {
         // leave idle
       }
@@ -83,15 +86,17 @@ export function PushEnableButton({
     return () => {
       cancelled = true;
     };
-  }, [vapidConfigured]);
+  }, [environmentStatus, vapidConfigured]);
+
+  const status = overrideStatus ?? environmentStatus;
 
   const enable = useCallback(async () => {
     setMessage(null);
-    setStatus('loading');
+    setOverrideStatus('loading');
     try {
       const keyRes = await fetch('/api/push/vapid-key', { cache: 'no-store' });
       if (!keyRes.ok) {
-        setStatus('unavailable');
+        setOverrideStatus('unavailable');
         setMessage('Push is not configured on this server yet.');
         return;
       }
@@ -100,14 +105,14 @@ export function PushEnableButton({
         publicKey?: string;
       };
       if (!keyJson.configured || !keyJson.publicKey) {
-        setStatus('unavailable');
+        setOverrideStatus('unavailable');
         setMessage('Push is not configured on this server yet.');
         return;
       }
 
       const permission = await Notification.requestPermission();
       if (permission !== 'granted') {
-        setStatus('denied');
+        setOverrideStatus('denied');
         setMessage(
           'Notification permission was not granted. You can still use email or SMS alerts.'
         );
@@ -135,15 +140,15 @@ export function PushEnableButton({
 
       if (!res.ok) {
         const body = (await res.json().catch(() => ({}))) as { error?: string };
-        setStatus('error');
+        setOverrideStatus('error');
         setMessage(body.error || 'Could not save push subscription.');
         return;
       }
 
-      setStatus('subscribed');
+      setOverrideStatus('subscribed');
       setMessage('Push notifications enabled for this device.');
     } catch (err) {
-      setStatus('error');
+      setOverrideStatus('error');
       setMessage(
         err instanceof Error
           ? err.message
@@ -154,7 +159,7 @@ export function PushEnableButton({
 
   const disable = useCallback(async () => {
     setMessage(null);
-    setStatus('loading');
+    setOverrideStatus('loading');
     try {
       const reg = await navigator.serviceWorker.ready;
       const subscription = await reg.pushManager.getSubscription();
@@ -171,10 +176,10 @@ export function PushEnableButton({
           }),
         }).catch(() => undefined);
       }
-      setStatus('idle');
+      setOverrideStatus('idle');
       setMessage('Push notifications disabled on this device.');
     } catch {
-      setStatus('error');
+      setOverrideStatus('error');
       setMessage('Could not disable push on this device.');
     }
   }, [email, token]);

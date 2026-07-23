@@ -203,6 +203,15 @@ export function DemoOptInBanner({ eventSlug }: { eventSlug: string }) {
  * from the optional server prop, then `?demo=` URL, then localStorage.
  * Does not auto-activate merely because Event.demoMode is true (#387).
  */
+function readClientDemoRole(): string | null {
+  if (typeof window === 'undefined') return null;
+  const fromUrl = parseDemoRole(
+    new URLSearchParams(window.location.search).get('demo')
+  );
+  if (fromUrl) return fromUrl;
+  return parseDemoRole(window.localStorage.getItem(DEMO_ROLE_STORAGE_KEY));
+}
+
 export function DemoRoleSelector({
   eventSlug,
   currentRole: currentRoleProp,
@@ -219,39 +228,17 @@ export function DemoRoleSelector({
     { value: 'promoter', label: 'Promoter' },
   ];
   const organizerNav = getDemoOrganizerNav(eventSlug);
-  const [currentRole, setCurrentRole] = useState<string | null>(
-    currentRoleProp ?? null
-  );
+
+  // Prop is source of truth when provided (including explicit null). When
+  // omitted, read URL/localStorage during render (role changes navigate fully).
+  const currentRole =
+    currentRoleProp !== undefined ? currentRoleProp : readClientDemoRole();
 
   // Refresh the UI-only demo session while the full bar is shown (visitor
   // already opted in). Never call this from the default public layout.
   useEffect(() => {
     setDemoSessionClient(eventSlug);
   }, [eventSlug]);
-
-  useEffect(() => {
-    if (currentRoleProp !== undefined && currentRoleProp !== null) {
-      setCurrentRole(currentRoleProp);
-      setDemoSessionClient(eventSlug);
-      return;
-    }
-    if (typeof window === 'undefined') return;
-    const fromUrl = parseDemoRole(
-      new URLSearchParams(window.location.search).get('demo')
-    );
-    if (fromUrl) {
-      setCurrentRole(fromUrl);
-      setDemoSessionClient(eventSlug);
-      return;
-    }
-    if (currentRoleProp === null) {
-      setCurrentRole(null);
-      return;
-    }
-    setCurrentRole(
-      parseDemoRole(window.localStorage.getItem(DEMO_ROLE_STORAGE_KEY))
-    );
-  }, [currentRoleProp, eventSlug]);
 
   const handleRoleChange = (role: string) => {
     if (typeof window !== 'undefined') {
@@ -384,24 +371,17 @@ export function SitewideDemoIndicator({
   scope?: 'all' | 'admin' | 'public';
 }) {
   const pathname = usePathname() ?? '';
-  const [active, setActive] = useState(activeProp ?? false);
-  const [eventSlug, setEventSlug] = useState<string | null>(
-    eventSlugProp ?? null
-  );
 
-  useEffect(() => {
-    if (activeProp !== undefined) {
-      setActive(activeProp);
-      setEventSlug(eventSlugProp ?? null);
-      return;
-    }
-    // Client fallback: keep the bar visible after SPA navigations without
-    // forcing cookies() into the root layout (preserves homepage ISR).
-    const sessionVal = readDemoCookieClient(DEMO_SESSION_COOKIE);
-    const slugVal = readDemoCookieClient(DEMO_EVENT_SLUG_COOKIE);
-    setActive(isDemoSessionCookieActive(sessionVal));
-    setEventSlug(parseDemoEventSlugCookie(slugVal));
-  }, [activeProp, eventSlugProp, pathname]);
+  // Derive from props when provided; otherwise read cookies during render so
+  // SPA navigations (pathname changes) re-check without setState-in-effect.
+  const active =
+    activeProp !== undefined
+      ? activeProp
+      : isDemoSessionCookieActive(readDemoCookieClient(DEMO_SESSION_COOKIE));
+  const eventSlug =
+    activeProp !== undefined
+      ? (eventSlugProp ?? null)
+      : parseDemoEventSlugCookie(readDemoCookieClient(DEMO_EVENT_SLUG_COOKIE));
 
   // Split ownership between root (public/site) and admin layout.
   if (scope === 'public' && pathname.startsWith('/organizer')) {
