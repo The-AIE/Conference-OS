@@ -9,12 +9,17 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   requireRole: vi.fn(),
   requireAdmin: vi.fn(),
+  requireAuthorized: vi.fn(),
   redirect: vi.fn(),
 }));
 
 vi.mock('@/lib/auth', () => ({
   requireRole: mocks.requireRole,
   requireAdmin: mocks.requireAdmin,
+}));
+// Organizer docs page uses the authz spine (requireAuthorized), not requireAdmin.
+vi.mock('@/lib/authz', () => ({
+  requireAuthorized: mocks.requireAuthorized,
 }));
 vi.mock('next/navigation', async (importOriginal) => ({
   ...(await importOriginal<typeof import('next/navigation')>()),
@@ -76,11 +81,11 @@ describe('help route boundaries', () => {
   it('gates the organizer docs page behind admin auth', async () => {
     // The legacy /organizer/docs URL now serves the MCP capability reference
     // (feat(docs) #281) instead of redirecting to /help/organizer. The route
-    // must stay admin-gated: it awaits requireAdmin() before rendering and
-    // never leaks content by redirecting elsewhere.
-    mocks.requireAdmin.mockResolvedValue('user_admin');
+    // must stay admin-gated: it awaits requireAuthorized("organizer:docs")
+    // before rendering and never leaks content by redirecting elsewhere.
+    mocks.requireAuthorized.mockResolvedValue('user_admin');
     const result = await OrganizerDocsPage();
-    expect(mocks.requireAdmin).toHaveBeenCalled();
+    expect(mocks.requireAuthorized).toHaveBeenCalledWith('organizer:docs');
     expect(mocks.redirect).not.toHaveBeenCalled();
     expect(result).toBeTruthy();
   });

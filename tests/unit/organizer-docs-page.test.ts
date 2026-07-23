@@ -8,12 +8,12 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  requireAdmin: vi.fn(),
+  requireAuthorized: vi.fn(),
 }));
 
-vi.mock("@/lib/auth", () => ({
-  requireAdmin: mocks.requireAdmin,
-  requireRole: mocks.requireAdmin,
+// Page gates via requireAuthorized("organizer:docs") from the authz spine (#419).
+vi.mock("@/lib/authz", () => ({
+  requireAuthorized: mocks.requireAuthorized,
 }));
 
 import OrganizerDocsPage from "../../src/app/(admin)/organizer/docs/page";
@@ -22,12 +22,13 @@ import { listMcpCapabilities } from "../../src/lib/mcp-server";
 describe("organizer docs page (MCP capability reference)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.requireAdmin.mockResolvedValue("admin-1");
+    mocks.requireAuthorized.mockResolvedValue("admin-1");
   });
 
   it("requires admin before rendering", async () => {
     await OrganizerDocsPage();
-    expect(mocks.requireAdmin).toHaveBeenCalledTimes(1);
+    expect(mocks.requireAuthorized).toHaveBeenCalledTimes(1);
+    expect(mocks.requireAuthorized).toHaveBeenCalledWith("organizer:docs");
   });
 
   it("renders MCP tools from the registry (not a redirect)", async () => {

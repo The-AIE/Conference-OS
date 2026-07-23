@@ -11,7 +11,8 @@ const registration: OrganizerNavRegistration = {
   segment: 'crm',
   name: 'CRM',
   icon: ContactRound,
-  order: 55,
+  // Between CFP (50) and Session Reviews (55) — must stay unique vs other tabs.
+  order: 52,
   matchSegments: ['/crm/'],
 };
 
