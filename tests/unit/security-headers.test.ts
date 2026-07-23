@@ -22,8 +22,20 @@ describe("security headers", () => {
     expect(map["Referrer-Policy"]).toBe("strict-origin-when-cross-origin");
     expect(map["Permissions-Policy"]).toContain("camera=()");
     expect(map["X-Frame-Options"]).toBe("DENY");
+    expect(map["Strict-Transport-Security"]).toBe(
+      "max-age=63072000; includeSubDomains; preload",
+    );
     // CSP must not be dual-emitted from next.config (#505).
     expect(map["Content-Security-Policy"]).toBeUndefined();
+  });
+
+  it("includes HSTS with preload-ready directives", () => {
+    const headers = buildSecurityHeaders();
+    const hsts = headers.find((h) => h.key === "Strict-Transport-Security");
+    expect(hsts).toBeDefined();
+    expect(hsts!.value).toMatch(/max-age=63072000/);
+    expect(hsts!.value).toContain("includeSubDomains");
+    expect(hsts!.value).toContain("preload");
   });
 
   it("builds a nonce CSP without script-src unsafe-inline (#505)", () => {
