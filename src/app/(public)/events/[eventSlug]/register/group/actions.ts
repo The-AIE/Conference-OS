@@ -30,6 +30,7 @@ import {
   captureSponsorConsentAfterRegistration,
   loadEventSponsorTierScope,
 } from "@/lib/sponsor-consent-server";
+import { generateAccessToken } from "@/lib/access-token";
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const DAY = 24 * 60 * 60 * 1000;
@@ -151,6 +152,8 @@ export async function createGroupOrder(input: CreateGroupOrderInput) {
       const groupOrder = await tx.groupOrder.create({
         data: {
           requestKey: input.requestKey,
+          // Crypto-random URL secret (#507); do not rely on cuid() default.
+          accessToken: generateAccessToken(),
           eventId: input.eventId,
           ticketTypeId: input.ticketTypeId,
           purchaserFirstName: firstName,
@@ -187,6 +190,8 @@ export async function createGroupOrder(input: CreateGroupOrderInput) {
             invoice: {
               create: {
                 number: invoiceNumber,
+                // Crypto-random URL secret (#507); do not rely on cuid() default.
+                accessToken: generateAccessToken(),
                 amountCents,
                 dueAt: inventoryExpiresAt,
               },

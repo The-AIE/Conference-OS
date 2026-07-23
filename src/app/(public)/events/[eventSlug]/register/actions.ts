@@ -32,6 +32,7 @@ import {
   captureSponsorConsentAfterRegistration,
   loadEventSponsorTierScope,
 } from '@/lib/sponsor-consent-server';
+import { generateAccessToken } from '@/lib/access-token';
 
 interface ValidateDiscountCodeInput {
   eventId: string;
@@ -439,7 +440,13 @@ export async function requestInvoiceRegistration(
           amountCents,
           dueAt,
           invoice: {
-            create: { number: invoiceNumber, amountCents, dueAt },
+            create: {
+              number: invoiceNumber,
+              // Crypto-random URL secret (#507); do not rely on cuid() default.
+              accessToken: generateAccessToken(),
+              amountCents,
+              dueAt,
+            },
           },
         },
         include: { invoice: { select: { accessToken: true } } },
