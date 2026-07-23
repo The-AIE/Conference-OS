@@ -3,11 +3,12 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono, JetBrains_Mono, Montserrat } from "next/font/google";
 import { BugReporter } from "@/components/bug-reporter";
 import { ClerkProviderWrapper } from "@/components/clerk-provider-wrapper";
 import { SitewideDemoIndicator } from "@/components/demo-discovery";
+import { PwaRegister } from "@/components/pwa-register";
 import { StickyCountdownBar } from "@/components/sticky-countdown-bar";
 import { resolvePublicAppOrigin } from "@/lib/public-app-url";
 import "./globals.css";
@@ -46,6 +47,20 @@ export const metadata: Metadata = {
   applicationName: "ConferenceOS",
   creator: "Mark R. Hinkle",
   publisher: "ConferenceOS",
+  // #74 B33: installable attendee PWA (distinct from booth-staff /scan).
+  manifest: "/manifest.webmanifest",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "black-translucent",
+    title: "ConferenceOS",
+  },
+  icons: {
+    icon: [
+      { url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
+      { url: "/icons/icon-512.png", sizes: "512x512", type: "image/png" },
+    ],
+    apple: [{ url: "/icons/apple-touch-icon.png", sizes: "180x180" }],
+  },
   keywords: [
     "AI-native conference platform",
     "agent-run conference operations",
@@ -68,6 +83,12 @@ export const metadata: Metadata = {
   // Staging must never be indexed (NEXT.md 1.7) — see also the
   // X-Robots-Tag header in next.config.ts for non-meta-reading crawlers.
   ...(isStaging ? { robots: { index: false, follow: false } } : {}),
+};
+
+export const viewport: Viewport = {
+  themeColor: "#0f172a",
+  width: "device-width",
+  initialScale: 1,
 };
 
 export default function RootLayout({
@@ -95,6 +116,8 @@ export default function RootLayout({
           <StickyCountdownBar />
           {/* In-app bug reporter (#291): demo session or signed-in users */}
           <BugReporter />
+          {/* #74 B33: register attendee PWA service worker */}
+          <PwaRegister />
         </ClerkProviderWrapper>
       </body>
     </html>

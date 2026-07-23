@@ -1,0 +1,244 @@
+'use client';
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import { useCallback, useEffect, useState } from 'react';
+
+type Props = {
+  /** Contact email already authorized for preferences (signed-in or token). */
+  email: string;
+  /** Preference token when managing via email link (optional). */
+  token?: string | null;
+  /** Server-side VAPID configured? When false we show a quiet unavailable state. */
+  vapidConfigured: boolean;
+};
+
+type Status =
+  | 'idle'
+  | 'unsupported'
+  | 'denied'
+  | 'subscribed'
+  | 'loading'
+  | 'error'
+  | 'unavailable';
+
+function urlBase64ToUint8Array(base64String: string): BufferSource {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const raw = atob(base64);
+  const output = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i += 1) {
+    output[i] = raw.charCodeAt(i);
+  }
+  return output;
+}
+
+/**
+ * Captures a Web Push subscription after the attendee has opted into alerts.
+ * Does not prompt on first page load — only when the user clicks Enable.
+ *
+ * Reality check (B33): push works broadly on Android/desktop; on iOS only for
+ * installed PWAs (Safari 16.4+). Always keep email/SMS as fallback.
+ */
+export function PushEnableButton({
+  email,
+  token,
+  vapidConfigured,
+}: Props) {
+  const [status, setStatus] = useState<Status>('idle');
+  const [message, setMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!vapidConfigured) {
+      setStatus('unavailable');
+      return;
+    }
+    if (
+      typeof window === 'undefined' ||
+      !('serviceWorker' in navigator) ||
+      !('PushManager' in window) ||
+      !('Notification' in window)
+    ) {
+      setStatus('unsupported');
+      return;
+    }
+    if (Notification.permission === 'denied') {
+      setStatus('denied');
+      return;
+    }
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const reg = await navigator.serviceWorker.ready;
+        const existing = await reg.pushManager.getSubscription();
+        if (!cancelled && existing) setStatus('subscribed');
+      } catch {
+        // leave idle
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [vapidConfigured]);
+
+  const enable = useCallback(async () => {
+    setMessage(null);
+    setStatus('loading');
+    try {
+      const keyRes = await fetch('/api/push/vapid-key', { cache: 'no-store' });
+      if (!keyRes.ok) {
+        setStatus('unavailable');
+        setMessage('Push is not configured on this server yet.');
+        return;
+      }
+      const keyJson = (await keyRes.json()) as {
+        configured?: boolean;
+        publicKey?: string;
+      };
+      if (!keyJson.configured || !keyJson.publicKey) {
+        setStatus('unavailable');
+        setMessage('Push is not configured on this server yet.');
+        return;
+      }
+
+      const permission = await Notification.requestPermission();
+      if (permission !== 'granted') {
+        setStatus('denied');
+        setMessage(
+          'Notification permission was not granted. You can still use email or SMS alerts.'
+        );
+        return;
+      }
+
+      const reg = await navigator.serviceWorker.ready;
+      const subscription = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(keyJson.publicKey),
+      });
+
+      const json = subscription.toJSON();
+      const res = await fetch('/api/push/subscribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          endpoint: json.endpoint,
+          keys: json.keys,
+          expirationTime: json.expirationTime ?? null,
+          email,
+          token: token ?? undefined,
+        }),
+      });
+
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        setStatus('error');
+        setMessage(body.error || 'Could not save push subscription.');
+        return;
+      }
+
+      setStatus('subscribed');
+      setMessage('Push notifications enabled for this device.');
+    } catch (err) {
+      setStatus('error');
+      setMessage(
+        err instanceof Error
+          ? err.message
+          : 'Could not enable push notifications on this device.'
+      );
+    }
+  }, [email, token]);
+
+  const disable = useCallback(async () => {
+    setMessage(null);
+    setStatus('loading');
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      const subscription = await reg.pushManager.getSubscription();
+      if (subscription) {
+        const endpoint = subscription.endpoint;
+        await subscription.unsubscribe().catch(() => undefined);
+        await fetch('/api/push/subscribe', {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            endpoint,
+            email,
+            token: token ?? undefined,
+          }),
+        }).catch(() => undefined);
+      }
+      setStatus('idle');
+      setMessage('Push notifications disabled on this device.');
+    } catch {
+      setStatus('error');
+      setMessage('Could not disable push on this device.');
+    }
+  }, [email, token]);
+
+  if (status === 'unavailable') {
+    return (
+      <p className="text-sm text-white/55">
+        Web push is not configured on this environment yet. Email and SMS still
+        work when those providers are set up.
+      </p>
+    );
+  }
+
+  if (status === 'unsupported') {
+    return (
+      <p className="text-sm text-white/55">
+        This browser does not support web push. On iPhone/iPad, install the app
+        to your Home Screen first (Safari 16.4+), then return here. Otherwise
+        keep email or SMS alerts on.
+      </p>
+    );
+  }
+
+  return (
+    <div className="space-y-2">
+      {status === 'denied' ? (
+        <p className="text-sm text-amber-200/90">
+          Notifications are blocked in browser settings. You can still use email
+          or SMS for alerts.
+        </p>
+      ) : null}
+      {status === 'subscribed' ? (
+        <div className="flex flex-wrap items-center gap-3">
+          <p className="text-sm text-green-200/90">
+            Push is enabled on this device.
+          </p>
+          <button
+            type="button"
+            onClick={disable}
+            className="rounded-md border border-white/20 px-3 py-1.5 text-xs font-medium text-white hover:bg-white/5 disabled:opacity-60"
+          >
+            Disable on this device
+          </button>
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={enable}
+          disabled={status === 'loading' || status === 'denied'}
+          className="inline-flex items-center rounded-md bg-rocket-500 px-3 py-2 text-sm font-semibold text-white hover:bg-rocket-400 disabled:opacity-60"
+        >
+          {status === 'loading' ? 'Working…' : 'Enable push on this device'}
+        </button>
+      )}
+      {message ? (
+        <p role="status" className="text-xs text-white/60">
+          {message}
+        </p>
+      ) : null}
+      <p className="text-xs leading-relaxed text-white/45">
+        Push is a bonus channel — not available on every device. Keep email or
+        SMS opted in as a fallback. On iOS, push only works after you add this
+        site to your Home Screen.
+      </p>
+    </div>
+  );
+}

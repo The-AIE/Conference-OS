@@ -329,7 +329,7 @@ describe('upsertCommPreference', () => {
     const matrix = await getPreferenceMatrix('ada@example.com', db);
     expect(matrix?.email).toBe('ada@example.com');
     expect(matrix?.phone).toBe('+15551212');
-    expect(matrix?.cells).toHaveLength(8); // 2 channels × 4 categories
+    expect(matrix?.cells).toHaveLength(12); // 3 channels × 4 categories
     const smsMarketing = matrix?.cells.find(
       (c) => c.channel === 'sms' && c.category === 'marketing'
     );

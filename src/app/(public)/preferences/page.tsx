@@ -16,6 +16,7 @@ import {
   type CommPreferenceDb,
 } from '@/lib/comm-preferences';
 import { prisma } from '@/lib/db';
+import { isWebPushConfigured } from '@/lib/web-push';
 import { PreferencesClient } from './preferences-client';
 
 export const metadata = {
@@ -73,9 +74,11 @@ export default async function PreferencesPage({ searchParams }: PageProps) {
       <header className="mb-8">
         <h1 className="text-3xl font-bold text-white">Messaging preferences</h1>
         <p className="mt-2 max-w-2xl text-white/65">
-          Choose which email and SMS messages you want from ConferenceOS
-          organizers. Transactional service messages stay on so we can deliver
-          receipts, security notices, and ticket logistics (CAN-SPAM).
+          Choose which email, SMS, and web push messages you want from
+          ConferenceOS organizers. Transactional service messages stay on so we
+          can deliver receipts, security notices, and ticket logistics
+          (CAN-SPAM). Install the app (Add to Home Screen) for the best push
+          experience — especially on iPhone.
         </p>
       </header>
 
@@ -85,6 +88,7 @@ export default async function PreferencesPage({ searchParams }: PageProps) {
         phone={matrix?.phone ?? null}
         cells={cells}
         accessMode={accessMode}
+        vapidConfigured={isWebPushConfigured()}
       />
     </div>
   );

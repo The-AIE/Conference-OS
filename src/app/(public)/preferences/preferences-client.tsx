@@ -6,6 +6,7 @@
  */
 
 import { useMemo, useState, useTransition } from 'react';
+import { PushEnableButton } from '@/components/push-enable-button';
 import {
   CATEGORY_DESCRIPTIONS,
   CATEGORY_LABELS,
@@ -27,6 +28,8 @@ type Props = {
   phone: string | null;
   cells: PreferenceCell[];
   accessMode: 'signed-in' | 'token';
+  /** Server-side VAPID keys present. */
+  vapidConfigured: boolean;
 };
 
 function cellKey(channel: CommChannel, category: CommCategory): string {
@@ -39,6 +42,7 @@ export function PreferencesClient({
   phone: initialPhone,
   cells,
   accessMode,
+  vapidConfigured,
 }: Props) {
   const initialMap = useMemo(() => {
     const map = new Map<string, boolean>();
@@ -217,9 +221,32 @@ export function PreferencesClient({
       <p className="text-xs leading-relaxed text-white/50">
         Transactional messages are service notices required to run your
         registration or account (CAN-SPAM). You can opt out of marketing,
-        event updates, and community messages on email and SMS. For SMS, you
-        can also reply STOP to any text.
+        event updates, and community messages on email, SMS, and web push. For
+        SMS, you can also reply STOP to any text. Web push is a bonus channel
+        (not available on every device — iOS requires the installed Home Screen
+        app); keep email or SMS on as a fallback.
       </p>
+
+      <section
+        aria-labelledby="push-device-heading"
+        className="rounded-xl border border-white/10 bg-white/5 p-4"
+      >
+        <h2
+          id="push-device-heading"
+          className="text-base font-semibold text-white"
+        >
+          This device — web push
+        </h2>
+        <p className="mt-1 mb-3 text-sm text-white/60">
+          After you opt into alerts above, enable push on this browser. We only
+          ask for permission when you click the button — never on first load.
+        </p>
+        <PushEnableButton
+          email={email}
+          token={token}
+          vapidConfigured={vapidConfigured}
+        />
+      </section>
 
       {message ? (
         <p

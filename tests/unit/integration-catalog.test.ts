@@ -156,6 +156,7 @@ describe("integration catalog", () => {
       "stripe",
       "resend",
       "twilio",
+      "web-push",
       "slack",
       "beehiiv",
       "monday",

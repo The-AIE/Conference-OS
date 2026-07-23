@@ -15,7 +15,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { normalizePhone } from '@/lib/twilio';
 
-export const COMM_CHANNELS = ['email', 'sms'] as const;
+export const COMM_CHANNELS = ['email', 'sms', 'push'] as const;
 export type CommChannel = (typeof COMM_CHANNELS)[number];
 
 export const COMM_CATEGORIES = [
@@ -56,6 +56,7 @@ export const CATEGORY_DESCRIPTIONS: Record<CommCategory, string> = {
 export const CHANNEL_LABELS: Record<CommChannel, string> = {
   email: 'Email',
   sms: 'SMS / text',
+  push: 'Web push',
 };
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;

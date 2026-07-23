@@ -343,6 +343,15 @@ export function buildIntegrationCatalog({
       ],
       env,
     }),
+    envCard({
+      id: "web-push",
+      name: "Web Push (VAPID)",
+      category: "Communications",
+      description:
+        "Browser push notifications for the installable attendee PWA (session reminders, schedule alerts). Fallback to email/SMS when push is unavailable.",
+      groups: [["VAPID_PUBLIC_KEY"], ["VAPID_PRIVATE_KEY"]],
+      env,
+    }),
     slack,
     beehiiv,
     monday,

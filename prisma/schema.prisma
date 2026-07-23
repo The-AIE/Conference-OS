@@ -2088,7 +2088,7 @@ model CommPreference {
   clerkUserId String?
   email       String
   phone       String?
-  channel     String // "email" | "sms"
+  channel     String // "email" | "sms" | "push"
   category    String // "transactional" | "marketing" | "event_updates" | "community"
   optedIn     Boolean  @default(true)
   createdAt   DateTime @default(now())
@@ -2430,4 +2430,26 @@ model CrmActivity {
   createdAt    DateTime       @default(now())
 
   @@index([eventId, subjectKind, subjectId, createdAt])
+}
+
+/// #74 B33: Web Push subscription for an attendee browser/device.
+/// One endpoint = one row. Keys (p256dh/auth) are public push subscription
+/// material, not secrets. VAPID private key stays in env only. Additive.
+model PushSubscription {
+  id             String   @id @default(cuid())
+  endpoint       String   @unique
+  p256dh         String
+  auth           String
+  email          String?
+  clerkUserId    String?
+  registrationId String?
+  userAgent      String?
+  /// Push subscription expirationTime (ms since epoch), when the browser sets one.
+  expirationTime BigInt?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([email])
+  @@index([clerkUserId])
+  @@index([registrationId])
 }
