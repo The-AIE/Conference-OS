@@ -16,6 +16,7 @@ import {
   morningBriefCron,
   morningBriefRecipientSend,
 } from "./morning-brief";
+import { beehiivCommunityInvite } from "./beehiiv-community-invite";
 import { sessionSignupReminder } from "./session-reminders";
 import {
   webinarRegistrantDailyReconcile,
@@ -99,4 +100,5 @@ export const functions = [
   webinarRegistrantPush,
   webinarRegistrantReconcile,
   webinarRegistrantDailyReconcile,
+  beehiivCommunityInvite,
 ];

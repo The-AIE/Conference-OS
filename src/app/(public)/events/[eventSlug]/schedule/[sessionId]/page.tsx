@@ -25,6 +25,7 @@ import {
   type ScheduleSessionDetail,
 } from '../session-detail';
 import SessionSignupForm from '../session-signup-form';
+import { loadSessionDiscussLink } from '@/lib/esp/beehiiv-community-surface';
 
 interface SessionPageProps {
   params: Promise<{
@@ -78,6 +79,7 @@ const sessionSelect = {
       slug: true,
       timezone: true,
       scheduleStatus: true,
+      features: true,
     },
   },
 };
@@ -173,6 +175,14 @@ export default async function ScheduleSessionPage({ params }: SessionPageProps) 
     : '';
   const defaultEmail = user?.email ?? '';
 
+  // #21: "Discuss in the community" when Beehiiv Community is enabled.
+  const discussUrl = await loadSessionDiscussLink({
+    eventId: session.event.id,
+    eventFeatures: session.event.features,
+    sessionId: session.id,
+    sessionTitle: session.title,
+  });
+
   return (
     <main className="min-h-screen bg-gray-50 px-4 py-8 sm:px-6 sm:py-12">
       <div className="mx-auto max-w-4xl">
@@ -245,6 +255,16 @@ export default async function ScheduleSessionPage({ params }: SessionPageProps) 
           >
             ← Back to the full schedule
           </Link>
+          {discussUrl ? (
+            <a
+              href={discussUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex text-sm font-semibold text-nebula-700 hover:underline"
+            >
+              Discuss in the community
+            </a>
+          ) : null}
           {session.speakerName && (
             <Link
               href={`/events/${session.event.slug}/speakers/${session.id}/share`}

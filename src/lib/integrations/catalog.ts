@@ -206,6 +206,20 @@ export function buildIntegrationCatalog({
     "BEEHIIV",
     event,
   );
+  // #21 Beehiiv Community — EventIntegration.config (no new schema). API key
+  // is env-gated; community URL / invite / channel settings are non-secret.
+  const beehiivCommunity = envCard({
+    id: "beehiiv_community",
+    name: "Beehiiv Community",
+    category: "ESP & Community",
+    description:
+      "Invite registrants, post broadcasts, and surface the publication community on the event site. Config is per-event; BEEHIIV_API_KEY stays in deployment env.",
+    groups: [["BEEHIIV_API_KEY"]],
+    env,
+    configure: deploymentCapability("Configure community settings"),
+    test: unavailableCapability("Configure then test via invite / posts"),
+    toggle: deploymentCapability("Event toggle on this page"),
+  });
   const kit = withEventEspState(
     envCard({
       id: "kit",
@@ -357,6 +371,7 @@ export function buildIntegrationCatalog({
     }),
     slack,
     beehiiv,
+    beehiivCommunity,
     monday,
     mailchimp,
     kit,

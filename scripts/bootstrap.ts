@@ -153,7 +153,7 @@ const CHECKS: Check[] = [
   { key: 'NEXT_PUBLIC_UMAMI_SCRIPT_URL', level: 'feature', feature: 'Umami analytics', hint: 'Your Umami instance script URL.' },
   { key: 'NEXT_PUBLIC_POSTHOG_KEY', level: 'feature', feature: 'PostHog product analytics', hint: 'PostHog project API key (phc_...).' },
   { key: 'NEXT_PUBLIC_UMAMI_WEBSITE_ID', level: 'feature', feature: 'Umami analytics', hint: 'Website ID from Umami.' },
-  { key: 'BEEHIIV_API_KEY', level: 'feature', feature: 'ESP: Beehiiv', hint: 'developers.beehiiv.com.' },
+  { key: 'BEEHIIV_API_KEY', level: 'feature', feature: 'ESP: Beehiiv / Community', hint: 'developers.beehiiv.com. Also gates Community invites + posts (#21).' },
   { key: 'MONDAY_API_TOKEN', level: 'feature', feature: 'Monday.com tickets/CRM', hint: 'monday.com admin → API.' },
   { key: 'HUBSPOT_ACCESS_TOKEN', level: 'feature', feature: 'Lead sync: HubSpot', hint: 'HubSpot private app token with crm.objects.contacts write.' },
 ];

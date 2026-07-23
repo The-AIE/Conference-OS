@@ -25,9 +25,11 @@ import {
 } from '@/lib/session-signups';
 import {
   ATTENDEE_DIRECTORY_FLAG,
+  COMMUNITY_FLAG,
   isFeatureEnabled,
 } from '@/lib/event-features';
 import { loadMorningBriefForUser } from '@/lib/morning-brief-data';
+import { loadCommunityUrlForEvent } from '@/lib/esp/beehiiv-community-surface';
 import { OnboardingChecklistPanel } from './onboarding-checklist';
 import { OnboardingPassCard } from './onboarding-pass';
 import { MorningBriefCard } from './morning-brief-card';
@@ -157,9 +159,13 @@ export default async function AttendeeHomePage({
     (s) => resolveSessionCapacity(s.capacityOverride, s.room?.capacity) != null
   );
 
-  // Prefer event website as community link; fall back to platform Meetup group.
+  // #21: prefer Beehiiv Community config; then website; then Meetup group.
   const communityUrl =
-    event.websiteUrl?.trim() || MEETUP_GROUP_URL || null;
+    (await loadCommunityUrlForEvent(
+      event.id,
+      event.websiteUrl?.trim() || MEETUP_GROUP_URL || null
+    )) || null;
+  const communityFeatureOn = isFeatureEnabled(event, COMMUNITY_FLAG);
 
   // Best-effort karma when profile already looks complete (e.g. filled before
   // this event). Never blocks the page.
@@ -310,6 +316,14 @@ export default async function AttendeeHomePage({
                 Directory settings
               </Link>
             </>
+          )}
+          {communityFeatureOn && (
+            <Link
+              href={`/events/${eventSlug}/community`}
+              className="inline-flex items-center justify-center rounded-lg border-2 border-gray-300 px-6 py-3 text-sm font-semibold text-gray-700 hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-nebula-500 focus-visible:ring-offset-2"
+            >
+              Community
+            </Link>
           )}
           <Link
             href={`/events/${eventSlug}/me/messages`}

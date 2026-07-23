@@ -60,6 +60,7 @@ import {
   searchBroadcastAttendees,
   type BroadcastAttendeeRow,
 } from '@/lib/broadcast-recipients';
+import { postBroadcastToCommunity } from '@/lib/esp/beehiiv-community-broadcast';
 
 interface SendBroadcastInput {
   requestId: string;
@@ -71,6 +72,8 @@ interface SendBroadcastInput {
   bodyFormat?: EmailBodyFormat;
   smsBody?: string;
   audience: unknown;
+  /** #21: also post body to Beehiiv Community when integration is enabled. */
+  postToCommunity?: boolean;
 }
 
 interface SendTestBroadcastInput {
@@ -89,6 +92,9 @@ export interface SendBroadcastResult {
   smsSent?: number;
   failed?: number;
   smsSkippedUnconfigured?: boolean;
+  /** #21 community post outcome when postToCommunity was requested. */
+  communityPostStatus?: 'posted' | 'skipped' | 'error';
+  communityPostMessage?: string;
 }
 
 /**
@@ -730,6 +736,24 @@ export async function sendBroadcast(
     });
   }
 
+  // #21: optional community post (same composer). Never fails the broadcast.
+  let communityPostStatus: SendBroadcastResult['communityPostStatus'];
+  let communityPostMessage: string | undefined;
+  if (input.postToCommunity === true) {
+    const community = await postBroadcastToCommunity({
+      eventId: event.id,
+      subject,
+      bodyText: content.text,
+    });
+    communityPostStatus = community.status;
+    communityPostMessage =
+      community.status === 'posted'
+        ? `Posted to community (${community.postId})`
+        : community.status === 'skipped'
+          ? community.message || community.reason
+          : community.message;
+  }
+
   revalidatePath(`/organizer/events/${event.slug}/messaging`);
   return {
     success: summary.emailSent + summary.smsSent > 0,
@@ -742,6 +766,8 @@ export async function sendBroadcast(
     smsSent: summary.smsSent,
     failed: summary.failed,
     smsSkippedUnconfigured: wantsSms && !isTwilioConfigured(),
+    communityPostStatus,
+    communityPostMessage,
   };
 }
 
