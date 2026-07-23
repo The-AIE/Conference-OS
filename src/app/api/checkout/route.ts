@@ -11,7 +11,14 @@ import {
   effectiveInventoryExpiresAt,
   hasActiveInventoryReservation,
 } from '@/app/(public)/events/[eventSlug]/register/inventory';
+import {
+  errorResponse,
+  formatErrorForUser,
+  type ErrorCode,
+} from '@/lib/errors';
+import { createLogger } from '@/lib/logger';
 
+const log = createLogger('checkout');
 const STRIPE_MINIMUM_EXPIRY_MS = 30 * 60 * 1000;
 
 export async function GET(request: NextRequest) {
@@ -19,25 +26,22 @@ export async function GET(request: NextRequest) {
   const appUrl = process.env.NEXT_PUBLIC_APP_URL || origin;
   const { searchParams } = new URL(request.url);
   const slugForRedirect = searchParams.get('eventSlug') || '';
-  const fail = (message: string) =>
+  const fail = (code: ErrorCode, message?: string) =>
     NextResponse.redirect(
-      `${appUrl}/events/${slugForRedirect}/register?error=${encodeURIComponent(message)}`
+      `${appUrl}/events/${slugForRedirect}/register?error=${encodeURIComponent(
+        formatErrorForUser(code, message)
+      )}`
     );
   try {
     const registrationId = searchParams.get('registrationId');
     const eventSlug = searchParams.get('eventSlug');
 
     if (!registrationId || !eventSlug) {
-      return NextResponse.json(
-        { error: 'Missing required parameters' },
-        { status: 400 }
-      );
+      return errorResponse('ERR_REG_004');
     }
 
     if (!process.env.STRIPE_SECRET_KEY) {
-      return fail(
-        'Online payment is not configured yet. Please contact the event organizers.'
-      );
+      return fail('ERR_PAY_001');
     }
 
     // Fetch registration with related data
@@ -51,11 +55,11 @@ export async function GET(request: NextRequest) {
     });
 
     if (!registration) {
-      return fail('Registration not found. Please register again.');
+      return fail('ERR_REG_001', 'Registration not found. Please register again.');
     }
 
     if (registration.event.slug !== eventSlug) {
-      return fail('Registration does not match this event.');
+      return fail('ERR_REG_001', 'Registration does not match this event.');
     }
 
     // Already paid/confirmed? Send straight to the confirmation page.
@@ -66,7 +70,10 @@ export async function GET(request: NextRequest) {
     }
 
     if (registration.status !== 'PENDING') {
-      return fail('This registration can no longer be paid. Please register again.');
+      return fail(
+        'ERR_REG_002',
+        'This registration can no longer be paid. Please register again.'
+      );
     }
 
     const now = new Date();
@@ -75,7 +82,7 @@ export async function GET(request: NextRequest) {
         where: { id: registration.id, status: 'PENDING' },
         data: { status: 'CANCELLED' },
       });
-      return fail('Your reserved spot expired. Please register again.');
+      return fail('ERR_REG_003');
     }
 
     if (registration.stripeCheckoutSessionId) {
@@ -98,7 +105,10 @@ export async function GET(request: NextRequest) {
         where: { id: registration.id, status: 'PENDING' },
         data: { status: 'CANCELLED' },
       });
-      return fail('Your checkout session expired. Please register again.');
+      return fail(
+        'ERR_REG_002',
+        'Your checkout session expired. Please register again.'
+      );
     }
 
     // Calculate final price with discount
@@ -120,7 +130,7 @@ export async function GET(request: NextRequest) {
         where: { id: registration.id, status: 'PENDING' },
         data: { status: 'CANCELLED' },
       });
-      return fail('Your reserved spot expired. Please register again.');
+      return fail('ERR_REG_003');
     }
 
     // A stable expiration and idempotency key make retries return the same
@@ -160,7 +170,10 @@ export async function GET(request: NextRequest) {
     });
 
     if (!session.url) {
-      return fail('Could not start checkout. Please try again.');
+      return fail(
+        'ERR_PAY_007',
+        'Could not start checkout. Please try again.'
+      );
     }
 
     const linked = await prisma.registration.updateMany({
@@ -176,12 +189,18 @@ export async function GET(request: NextRequest) {
     });
     if (linked.count !== 1) {
       await stripe.checkout.sessions.expire(session.id).catch(() => null);
-      return fail('This registration changed while checkout was opening. Please register again.');
+      return fail(
+        'ERR_REG_002',
+        'This registration changed while checkout was opening. Please register again.'
+      );
     }
 
     return NextResponse.redirect(session.url);
   } catch (error) {
-    console.error('Checkout error:', error);
-    return fail('Could not start checkout. Please try again or contact the organizers.');
+    log.error('Checkout error', error, { code: 'ERR_PAY_007' });
+    return fail(
+      'ERR_PAY_007',
+      'Could not start checkout. Please try again or contact the organizers.'
+    );
   }
 }

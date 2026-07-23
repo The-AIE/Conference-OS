@@ -5,6 +5,8 @@
  */
 import { inngest } from "./client";
 import { prisma } from "@/lib/db";
+import { appError, mapDatabaseError } from "@/lib/errors";
+import { createLogger } from "@/lib/logger";
 import { syncMeetupEvents } from "@/lib/meetup";
 import {
   beehiivAttendanceCron,
@@ -16,6 +18,8 @@ import {
 } from "./morning-brief";
 import { sessionSignupReminder } from "./session-reminders";
 
+const jobLog = createLogger("inngest");
+
 /**
  * Hello-world / infra-check function (NEXT.md 1.6). Runs hourly and writes
  * a DomainEvent row via the transactional-outbox model (schema-delta §G)
@@ -26,14 +30,25 @@ export const heartbeat = inngest.createFunction(
   { id: "app-health-heartbeat", triggers: { cron: "0 * * * *" } },
   async ({ step }) => {
     const event = await step.run("write-domain-event", async () => {
-      return prisma.domainEvent.create({
-        data: {
-          name: "app.health.heartbeat",
-          payload: { source: "inngest", at: new Date().toISOString() },
-          actorType: "SYSTEM",
-          dispatchedAt: new Date(),
-        },
-      });
+      try {
+        return await prisma.domainEvent.create({
+          data: {
+            name: "app.health.heartbeat",
+            payload: { source: "inngest", at: new Date().toISOString() },
+            actorType: "SYSTEM",
+            dispatchedAt: new Date(),
+          },
+        });
+      } catch (error) {
+        const mapped =
+          mapDatabaseError(error) ??
+          appError("ERR_JOB_001", {
+            message: "Heartbeat domain event write failed",
+            cause: error,
+          });
+        jobLog.appError(mapped, { functionId: "app-health-heartbeat" });
+        throw mapped;
+      }
     });
 
     return { domainEventId: event.id };
@@ -51,7 +66,20 @@ export const heartbeat = inngest.createFunction(
 export const meetupDailySync = inngest.createFunction(
   { id: "meetup-daily-sync", triggers: { cron: "0 13 * * *" } },
   async ({ step }) => {
-    return step.run("sync-meetup-events", async () => syncMeetupEvents());
+    return step.run("sync-meetup-events", async () => {
+      try {
+        return await syncMeetupEvents();
+      } catch (error) {
+        const mapped =
+          mapDatabaseError(error) ??
+          appError("ERR_JOB_001", {
+            message: "Meetup daily sync failed",
+            cause: error,
+          });
+        jobLog.appError(mapped, { functionId: "meetup-daily-sync" });
+        throw mapped;
+      }
+    });
   }
 );
 

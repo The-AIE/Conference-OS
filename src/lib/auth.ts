@@ -7,6 +7,7 @@ import { redirect } from "next/navigation";
 import { headers } from "next/headers";
 import { NextResponse } from "next/server";
 import { buildSignInUrl } from "@/lib/auth-redirect";
+import { errorResponse } from "@/lib/errors";
 
 export type UserRole =
   | "admin"
@@ -133,17 +134,17 @@ export async function requireCheckinOrAdmin(returnPath?: string) {
  */
 export async function requireCheckinOrAdminApi(): Promise<NextResponse | null> {
   if (!isClerkConfigured) {
-    return NextResponse.json({ error: "Setup required" }, { status: 503 });
+    return errorResponse("ERR_AUTH_003");
   }
   const { auth, currentUser } = await import("@clerk/nextjs/server");
   const { userId } = await auth();
   if (!userId) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    return errorResponse("ERR_AUTH_001");
   }
   const user = await currentUser();
   const userRole = (user?.publicMetadata as { role?: string })?.role;
   if (userRole !== "checkin" && userRole !== "admin") {
-    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    return errorResponse("ERR_AUTH_002");
   }
   return null;
 }
@@ -221,17 +222,17 @@ export async function requireAdminOrDemoEvent(
  */
 export async function requireAdminApi(): Promise<NextResponse | null> {
   if (!isClerkConfigured) {
-    return NextResponse.json({ error: "Setup required" }, { status: 503 });
+    return errorResponse("ERR_AUTH_003");
   }
   const { auth, currentUser } = await import("@clerk/nextjs/server");
   const { userId } = await auth();
   if (!userId) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    return errorResponse("ERR_AUTH_001");
   }
   const user = await currentUser();
   const userRole = (user?.publicMetadata as { role?: string })?.role;
   if (userRole !== "admin") {
-    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    return errorResponse("ERR_AUTH_002");
   }
   return null;
 }

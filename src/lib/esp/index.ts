@@ -71,7 +71,12 @@ export async function getEspProvider(
         return null;
     }
   } catch (error) {
-    console.error(`Failed to initialize ESP provider ${provider}:`, error);
+    const { createLogger } = await import("@/lib/logger");
+    createLogger("esp").error(
+      `Failed to initialize ESP provider ${provider}`,
+      error,
+      { code: "ERR_INT_003", provider }
+    );
     return null;
   }
 }

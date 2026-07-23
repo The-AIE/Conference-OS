@@ -17,6 +17,10 @@ import {
   retryFailedSlackRegistrationConfirmation,
 } from '@/lib/integrations/slack-notifications';
 import { tryAttributeReferralOnRegistration } from '@/lib/referral';
+import { errorResponse } from '@/lib/errors';
+import { createLogger } from '@/lib/logger';
+
+const log = createLogger('stripe-webhook');
 
 function paymentIntentId(session: Stripe.Checkout.Session): string | null {
   if (typeof session.payment_intent === 'string') return session.payment_intent;
@@ -200,30 +204,25 @@ export async function POST(request: NextRequest) {
     const signature = request.headers.get('stripe-signature');
 
     if (!signature) {
-      return NextResponse.json(
-        { error: 'Missing stripe-signature header' },
-        { status: 400 }
-      );
+      return errorResponse('ERR_PAY_006');
     }
 
     const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
     if (!webhookSecret) {
-      console.error('STRIPE_WEBHOOK_SECRET is not configured');
-      return NextResponse.json(
-        { error: 'Webhook secret not configured' },
-        { status: 500 }
-      );
+      log.error('STRIPE_WEBHOOK_SECRET is not configured', undefined, {
+        code: 'ERR_PAY_004',
+      });
+      return errorResponse('ERR_PAY_004');
     }
 
     let event: Stripe.Event;
     try {
       event = stripe.webhooks.constructEvent(body, signature, webhookSecret);
     } catch (err) {
-      console.error('Webhook signature verification failed:', err);
-      return NextResponse.json(
-        { error: 'Invalid signature' },
-        { status: 400 }
-      );
+      log.error('Webhook signature verification failed', err, {
+        code: 'ERR_PAY_003',
+      });
+      return errorResponse('ERR_PAY_003');
     }
 
     // Handle checkout.session.completed event
@@ -231,7 +230,9 @@ export async function POST(request: NextRequest) {
       const session = event.data.object as Stripe.Checkout.Session;
 
       if (session.metadata?.groupOrderId) {
-        if (session.payment_status !== 'paid') return NextResponse.json({ error: 'Payment not completed' }, { status: 400 });
+        if (session.payment_status !== 'paid') {
+          return errorResponse('ERR_PAY_002');
+        }
         const confirmation = await confirmPaidGroupOrder(session);
         if (confirmation.newlyConfirmed) {
           await notifySlackRegistrationConfirmed({
@@ -250,28 +251,29 @@ export async function POST(request: NextRequest) {
       }
 
       if (!session.metadata?.registrationId || !session.metadata.eventId) {
-        console.error('Missing registration metadata on Checkout Session');
-        return NextResponse.json(
-          { error: 'Missing registration metadata' },
-          { status: 400 }
-        );
+        log.error('Missing registration metadata on Checkout Session', undefined, {
+          code: 'ERR_PAY_005',
+          sessionId: session.id,
+        });
+        return errorResponse('ERR_PAY_005');
       }
 
       // Verify payment status
       if (session.payment_status !== 'paid') {
-        console.warn(
-          `Payment not completed for session ${session.id}, status: ${session.payment_status}`
-        );
-        return NextResponse.json(
-          { error: 'Payment not completed' },
-          { status: 400 }
-        );
+        log.warn('Payment not completed for Checkout Session', {
+          code: 'ERR_PAY_002',
+          sessionId: session.id,
+          paymentStatus: session.payment_status,
+        });
+        return errorResponse('ERR_PAY_002');
       }
 
       try {
         const confirmation = await confirmPaidRegistration(session);
 
-        console.log(`Registration ${confirmation.registration.id} confirmed with payment`);
+        log.info('Registration confirmed with payment', {
+          registrationId: confirmation.registration.id,
+        });
         if (confirmation.newlyConfirmed) {
           await notifySlackRegistrationConfirmed({
             eventId: confirmation.registration.eventId,
@@ -300,10 +302,9 @@ export async function POST(request: NextRequest) {
               });
             }
           } catch (referralError) {
-            console.error(
-              'Referral conversion on paid confirmation failed:',
-              referralError instanceof Error ? referralError.name : 'unknown'
-            );
+            log.error('Referral conversion on paid confirmation failed', referralError, {
+              code: 'ERR_INT_002',
+            });
           }
         } else {
           await retryFailedSlackRegistrationConfirmation({
@@ -312,11 +313,15 @@ export async function POST(request: NextRequest) {
           });
         }
       } catch (error) {
-        console.error('Failed to update registration:', error);
-        return NextResponse.json(
-          { error: 'Failed to update registration' },
-          { status: 500 }
-        );
+        // Local DB/validation failure while confirming the registration — an
+        // internal error (500), not a Stripe upstream failure (502). Keeps
+        // pre-#516 webhook retry semantics and the existing test contract.
+        log.error('Failed to update registration', error, {
+          code: 'ERR_API_004',
+        });
+        return errorResponse('ERR_API_004', {
+          message: 'Failed to update registration',
+        });
       }
     }
 
@@ -344,7 +349,7 @@ export async function POST(request: NextRequest) {
           data: { status: 'CANCELLED' },
         });
         if (cancelled.count > 0) {
-          console.log(`Expired registration ${registrationId} released`);
+          log.info('Expired registration released', { registrationId });
         }
       }
     }
@@ -354,23 +359,23 @@ export async function POST(request: NextRequest) {
       const paymentIntent = event.data.object as Stripe.PaymentIntent;
 
       if (!paymentIntent.metadata?.registrationId) {
-        console.warn('Missing registrationId in payment intent metadata');
+        log.warn('Missing registrationId in payment intent metadata', {
+          code: 'ERR_PAY_005',
+        });
         return NextResponse.json({ received: true });
       }
 
       // The reservation stays PENDING until Checkout expires, allowing a card
       // retry without reviving a cancelled or already-confirmed registration.
-      console.warn(
-        `Payment failed for registration ${paymentIntent.metadata.registrationId}`
-      );
+      log.warn('Payment failed for registration', {
+        code: 'ERR_PAY_007',
+        registrationId: paymentIntent.metadata.registrationId,
+      });
     }
 
     return NextResponse.json({ received: true });
   } catch (error) {
-    console.error('Webhook handler error:', error);
-    return NextResponse.json(
-      { error: 'Internal server error' },
-      { status: 500 }
-    );
+    log.error('Webhook handler error', error, { code: 'ERR_API_004' });
+    return errorResponse('ERR_API_004');
   }
 }

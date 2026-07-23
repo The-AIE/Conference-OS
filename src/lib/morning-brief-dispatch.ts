@@ -30,6 +30,8 @@ import {
   type MorningBriefRecipientData,
 } from '@/lib/morning-brief';
 import { prisma } from '@/lib/db';
+import { appError } from '@/lib/errors';
+import { createLogger } from '@/lib/logger';
 import { resolvePublicAppOrigin } from '@/lib/public-app-url';
 import { isResendConfigured, sendEmail } from '@/lib/resend';
 import {
@@ -37,6 +39,8 @@ import {
   normalizePhone,
   sendSms,
 } from '@/lib/twilio';
+
+const morningBriefLog = createLogger('morning-brief');
 
 export type MorningBriefSendResult = {
   email: string;
@@ -114,23 +118,21 @@ export async function sendMorningBriefEmail(
     prisma as unknown as CommPreferenceDb
   );
   if (!allowed) {
-    console.info(
-      '[morning-brief] email skipped — CommPreference opt-out',
-      JSON.stringify({ email, eventId: brief.eventId })
-    );
+    morningBriefLog.info('email skipped — CommPreference opt-out', {
+      email,
+      eventId: brief.eventId,
+    });
     return { sent: false, reason: 'opted_out' };
   }
 
   if (!isResendConfigured()) {
-    console.info(
-      '[morning-brief] Resend not configured; logging only',
-      JSON.stringify({
-        email,
-        eventId: brief.eventId,
-        role: brief.role,
-        dayKey: brief.dayKey,
-      })
-    );
+    morningBriefLog.info('Resend not configured; logging only', {
+      code: 'ERR_JOB_002',
+      email,
+      eventId: brief.eventId,
+      role: brief.role,
+      dayKey: brief.dayKey,
+    });
     return { sent: false, reason: 'resend_unconfigured' };
   }
 
@@ -157,11 +159,12 @@ export async function sendMorningBriefEmail(
     if ('skipped' in delivery && delivery.skipped) {
       return { sent: false, reason: 'resend_unconfigured' };
     }
-    console.error(
-      '[morning-brief] email send failed',
-      JSON.stringify({ email, error: delivery.error })
-    );
-    throw new Error(delivery.error || 'Morning brief email failed');
+    const err = appError('ERR_JOB_003', {
+      message: delivery.error || 'Morning brief email failed',
+      context: { email, channel: 'email', eventId: brief.eventId },
+    });
+    morningBriefLog.appError(err);
+    throw err;
   }
 
   return { sent: true, reason: 'ok' };
@@ -202,18 +205,19 @@ export async function sendMorningBriefSms(
     prisma as unknown as CommPreferenceDb
   );
   if (!allowed) {
-    console.info(
-      '[morning-brief] SMS skipped — CommPreference opt-out',
-      JSON.stringify({ email, eventId: brief.eventId })
-    );
+    morningBriefLog.info('SMS skipped — CommPreference opt-out', {
+      email,
+      eventId: brief.eventId,
+    });
     return { sent: false, reason: 'opted_out' };
   }
 
   if (!isTwilioConfigured()) {
-    console.info(
-      '[morning-brief] Twilio not configured; SMS skipped',
-      JSON.stringify({ email, eventId: brief.eventId })
-    );
+    morningBriefLog.info('Twilio not configured; SMS skipped', {
+      code: 'ERR_JOB_002',
+      email,
+      eventId: brief.eventId,
+    });
     return { sent: false, reason: 'twilio_unconfigured' };
   }
 
@@ -225,10 +229,11 @@ export async function sendMorningBriefSms(
     if (result.skipped) {
       return { sent: false, reason: 'twilio_unconfigured' };
     }
-    console.error(
-      '[morning-brief] SMS send failed',
-      JSON.stringify({ email, error: result.error })
-    );
+    morningBriefLog.error('SMS send failed', undefined, {
+      code: result.code ?? 'ERR_JOB_003',
+      email,
+      error: result.error,
+    });
     // Do not throw — SMS is optional; email may have already succeeded.
     return { sent: false, reason: 'sms_failed' };
   }

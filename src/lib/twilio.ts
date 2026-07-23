@@ -20,6 +20,10 @@
  */
 
 import { createHmac, timingSafeEqual } from 'crypto';
+import { ERROR_CODES } from '@/lib/errors';
+import { createLogger } from '@/lib/logger';
+
+const log = createLogger('twilio');
 
 interface TwilioConfig {
   accountSid: string;
@@ -88,6 +92,8 @@ export interface SendSmsResult {
   skipped?: boolean;
   sid?: string;
   error?: string;
+  /** Registry code when success is false (#516). */
+  code?: string;
 }
 
 /**
@@ -121,16 +127,29 @@ export async function sendSms({
     !config.authToken ||
     (!config.messagingServiceSid && !config.fromNumber)
   ) {
-    return { success: false, skipped: true, error: 'Twilio not configured' };
+    return {
+      success: false,
+      skipped: true,
+      error: ERROR_CODES.ERR_SMS_001.message,
+      code: 'ERR_SMS_001',
+    };
   }
 
   const normalized = normalizePhone(to);
   if (!normalized) {
-    return { success: false, error: 'Invalid phone number' };
+    return {
+      success: false,
+      error: ERROR_CODES.ERR_SMS_002.message,
+      code: 'ERR_SMS_002',
+    };
   }
   const text = body.trim();
   if (!text || text.length > 1_600) {
-    return { success: false, error: 'SMS body must be 1 to 1600 characters' };
+    return {
+      success: false,
+      error: ERROR_CODES.ERR_SMS_004.message,
+      code: 'ERR_SMS_004',
+    };
   }
 
   const params = new URLSearchParams();
@@ -163,22 +182,24 @@ export async function sendSms({
     };
 
     if (!res.ok) {
-      console.error('Twilio rejected SMS delivery with status', res.status);
+      log.error('Twilio rejected SMS delivery', undefined, {
+        code: 'ERR_SMS_003',
+        status: res.status,
+      });
       return {
         success: false,
         error: `Twilio rejected the message (${res.status})`,
+        code: 'ERR_SMS_003',
       };
     }
 
     return { success: true, sid: data.sid };
   } catch (error) {
-    console.error(
-      'sendSms failed:',
-      error instanceof Error ? error.name : 'unknown error'
-    );
+    log.error('sendSms failed', error, { code: 'ERR_SMS_003' });
     return {
       success: false,
-      error: 'SMS provider request failed',
+      error: ERROR_CODES.ERR_SMS_003.message,
+      code: 'ERR_SMS_003',
     };
   }
 }

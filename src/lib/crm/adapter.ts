@@ -425,7 +425,12 @@ export async function getCrmAdapter(
         return null;
     }
   } catch (error) {
-    console.error(`Failed to initialize CRM provider ${provider}:`, error);
+    const { createLogger } = await import("@/lib/logger");
+    createLogger("crm").error(
+      `Failed to initialize CRM provider ${provider}`,
+      error,
+      { code: "ERR_INT_003", provider }
+    );
     return null;
   }
 }

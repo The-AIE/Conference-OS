@@ -49,7 +49,8 @@ describe('Twilio SMS adapter', () => {
       {
         success: false,
         skipped: true,
-        error: 'Twilio not configured',
+        error: 'SMS is not configured',
+        code: 'ERR_SMS_001',
       }
     );
   });
@@ -72,6 +73,7 @@ describe('Twilio SMS adapter', () => {
     await expect(sendSms({ to: '919-555-0123', body: 'Update' })).resolves.toEqual({
       success: false,
       error: 'Twilio rejected the message (400)',
+      code: 'ERR_SMS_003',
     });
     const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(String(init.body)).toContain('To=%2B19195550123');

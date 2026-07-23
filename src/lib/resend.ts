@@ -4,6 +4,10 @@
  * via any medium, is strictly prohibited.
  */
 import { Resend } from 'resend';
+import { ERROR_CODES } from '@/lib/errors';
+import { createLogger } from '@/lib/logger';
+
+const log = createLogger('resend');
 
 export function isResendConfigured(): boolean {
   return Boolean(process.env.RESEND_API_KEY?.trim());
@@ -32,7 +36,8 @@ export async function sendEmail({
     return {
       success: false as const,
       skipped: true as const,
-      error: 'Resend not configured',
+      error: ERROR_CODES.ERR_EMAIL_001.message,
+      code: 'ERR_EMAIL_001' as const,
     };
   }
 
@@ -63,18 +68,23 @@ export async function sendEmail({
       { idempotencyKey }
     );
     if (result.error) {
-      console.error('Resend rejected email delivery:', result.error.name);
+      log.error('Resend rejected email delivery', undefined, {
+        code: 'ERR_EMAIL_002',
+        providerError: result.error.name,
+      });
       return {
         success: false as const,
-        error: 'Email provider rejected the message',
+        error: ERROR_CODES.ERR_EMAIL_002.message,
+        code: 'ERR_EMAIL_002' as const,
       };
     }
     return { success: true as const, data: result.data };
   } catch (error) {
-    console.error(
-      'Failed to send email:',
-      error instanceof Error ? error.name : 'unknown error'
-    );
-    return { success: false as const, error: 'Email provider request failed' };
+    log.error('Failed to send email', error, { code: 'ERR_EMAIL_002' });
+    return {
+      success: false as const,
+      error: ERROR_CODES.ERR_EMAIL_002.message,
+      code: 'ERR_EMAIL_002' as const,
+    };
   }
 }

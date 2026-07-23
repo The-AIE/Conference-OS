@@ -4,13 +4,17 @@
  * via any medium, is strictly prohibited.
  */
 import Stripe from "stripe";
+import { appError } from "@/lib/errors";
 
 let _stripe: Stripe | null = null;
 
 export function getStripe(): Stripe {
   if (!_stripe) {
     if (!process.env.STRIPE_SECRET_KEY) {
-      throw new Error("STRIPE_SECRET_KEY is not set");
+      throw appError("ERR_PAY_001", {
+        message: "STRIPE_SECRET_KEY is not set",
+        context: { env: "STRIPE_SECRET_KEY" },
+      });
     }
     _stripe = new Stripe(process.env.STRIPE_SECRET_KEY, {
       typescript: true,

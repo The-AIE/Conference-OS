@@ -8,6 +8,7 @@ import { Geist, Geist_Mono, JetBrains_Mono, Montserrat } from "next/font/google"
 import { BugReporter } from "@/components/bug-reporter";
 import { ClerkProviderWrapper } from "@/components/clerk-provider-wrapper";
 import { SitewideDemoIndicator } from "@/components/demo-discovery";
+import { AppErrorBoundary } from "@/components/error-boundary";
 import { PwaRegister } from "@/components/pwa-register";
 import { StickyCountdownBar } from "@/components/sticky-countdown-bar";
 import { resolvePublicAppOrigin } from "@/lib/public-app-url";
@@ -112,12 +113,14 @@ export default function RootLayout({
             for zero-flash on /organizer/* (scope split avoids double bars). */}
         <SitewideDemoIndicator scope="public" />
         <ClerkProviderWrapper>
-          {children}
-          <StickyCountdownBar />
-          {/* In-app bug reporter (#291): demo session or signed-in users */}
-          <BugReporter />
-          {/* #74 B33: register attendee PWA service worker */}
-          <PwaRegister />
+          <AppErrorBoundary source="root">
+            {children}
+            <StickyCountdownBar />
+            {/* In-app bug reporter (#291): demo session or signed-in users */}
+            <BugReporter />
+            {/* #74 B33: register attendee PWA service worker */}
+            <PwaRegister />
+          </AppErrorBoundary>
         </ClerkProviderWrapper>
       </body>
     </html>

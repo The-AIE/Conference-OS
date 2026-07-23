@@ -40,7 +40,8 @@ describe('Resend email adapter', () => {
     ).resolves.toEqual({
       success: false,
       skipped: true,
-      error: 'Resend not configured',
+      error: 'Email is not configured',
+      code: 'ERR_EMAIL_001',
     });
   });
 

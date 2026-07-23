@@ -276,7 +276,11 @@ export async function submitCfpProposal(
         });
       } catch (error) {
         console.error('Unexpected CFP confirmation delivery failure:', error);
-        delivery = { success: false, error: 'Email provider request failed' };
+        delivery = {
+          success: false,
+          error: 'Email delivery failed',
+          code: 'ERR_EMAIL_002',
+        };
       }
 
       try {

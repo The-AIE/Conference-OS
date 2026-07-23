@@ -13,6 +13,7 @@ import {
 } from "@/lib/karma";
 import { parseProfileInput } from "@/lib/profile-validation";
 import { resolveAvatarUrl } from "@/lib/person-avatar";
+import { errorResponse } from "@/lib/errors";
 
 // Route Handler auth gate, matching requireAdminApi's fail-closed shape in
 // src/lib/auth.ts (503 unconfigured, 401 unauthenticated) but without a role
@@ -26,14 +27,14 @@ async function requireProfileUser(): Promise<
 > {
   if (!isClerkConfigured) {
     return {
-      error: NextResponse.json({ error: "Setup required" }, { status: 503 }),
+      error: errorResponse("ERR_AUTH_003"),
       user: null,
     };
   }
   const user = await getCurrentUser();
   if (!user) {
     return {
-      error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
+      error: errorResponse("ERR_AUTH_001"),
       user: null,
     };
   }
@@ -79,12 +80,12 @@ export async function PUT(req: NextRequest) {
   try {
     body = await req.json();
   } catch {
-    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+    return errorResponse("ERR_API_003");
   }
 
   const parsed = parseProfileInput(body);
   if (!parsed.success) {
-    return NextResponse.json({ error: parsed.error }, { status: 400 });
+    return errorResponse("ERR_API_001", { message: parsed.error });
   }
 
   const profile = await prisma.userProfile.upsert({
