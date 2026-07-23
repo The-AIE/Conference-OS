@@ -81,6 +81,14 @@ export type EventLandingSectionsProps = {
   cfpOpen: boolean;
   scholarshipOpen: boolean;
   hasPublishedVolunteerNeeds: boolean;
+  /** Type-driven presentation (#117). */
+  showScheduleCta?: boolean;
+  emphasizeVenue?: boolean;
+  scheduleSectionTitle?: string;
+  scheduleCtaLabel?: string;
+  registerCtaLabel?: string;
+  ticketsSectionTitle?: string;
+  ticketsSectionBody?: string;
   featuredSpeakers: FeaturedSpeaker[];
   featuredSessions: FeaturedSession[];
   sponsorsByTier: SponsorCard[];
@@ -141,6 +149,60 @@ function SecondaryCta({
   );
 }
 
+function VenueHighlight({
+  eventSlug,
+  venue,
+  emphasize,
+}: {
+  eventSlug: string;
+  venue: NonNullable<LandingVenue>;
+  emphasize: boolean;
+}) {
+  return (
+    <div className={emphasize ? 'bg-nebula-50 py-12' : 'bg-white py-12'}>
+      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+        <div
+          className={`flex flex-col gap-4 rounded-xl border p-6 sm:flex-row sm:items-center sm:justify-between ${
+            emphasize
+              ? 'border-nebula-200 bg-white shadow-sm ring-1 ring-nebula-100'
+              : 'border-gray-200 bg-gray-50'
+          }`}
+        >
+          <div className="flex items-start gap-3">
+            <MapPin
+              className="mt-0.5 h-6 w-6 shrink-0 text-nebula-600"
+              aria-hidden="true"
+            />
+            <div>
+              {emphasize ? (
+                <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-nebula-700">
+                  Venue & travel
+                </p>
+              ) : null}
+              <p className="text-xl font-semibold text-gray-900">{venue.name}</p>
+              <p className="text-gray-600">
+                {venue.city}, {venue.state}
+              </p>
+              {emphasize ? (
+                <p className="mt-2 max-w-xl text-sm text-gray-600">
+                  Plan travel and lodging around this location. Details and
+                  floor maps are on the venue page.
+                </p>
+              ) : null}
+            </div>
+          </div>
+          <Link
+            href={`/events/${eventSlug}/venue`}
+            className="inline-flex min-h-11 items-center justify-center rounded-full border border-nebula-600 px-5 py-2.5 text-sm font-semibold text-nebula-700 transition-colors hover:bg-nebula-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-nebula-600"
+          >
+            {emphasize ? 'Venue, travel & lodging →' : 'View venue & floor maps →'}
+          </Link>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function HeroSection(props: EventLandingSectionsProps) {
   const {
     eventSlug,
@@ -158,12 +220,21 @@ function HeroSection(props: EventLandingSectionsProps) {
     cfpOpen,
     scholarshipOpen,
     hasPublishedVolunteerNeeds,
+    showScheduleCta = true,
+    emphasizeVenue = false,
+    scheduleCtaLabel = 'View Schedule',
+    registerCtaLabel = 'Register',
   } = props;
 
   const customCta =
     resolved.heroCtaLabel && resolved.heroCtaHref
       ? { label: resolved.heroCtaLabel, href: resolved.heroCtaHref }
       : null;
+
+  const registerLabel = resolved.heroCtaLabel || registerCtaLabel;
+  const scheduleLabel = scheduleIsPublished
+    ? scheduleCtaLabel
+    : 'Schedule coming soon';
 
   return (
     <>
@@ -238,7 +309,9 @@ function HeroSection(props: EventLandingSectionsProps) {
               <div className="flex items-start gap-3">
                 <MapPin className="mt-1 h-6 w-6 flex-shrink-0 text-nebula-400" aria-hidden="true" />
                 <div>
-                  <p className="text-sm font-medium text-gray-400">Location</p>
+                  <p className="text-sm font-medium text-gray-400">
+                    {emphasizeVenue ? 'Destination' : 'Location'}
+                  </p>
                   <p className="text-lg font-semibold text-white">{venue.name}</p>
                   <p className="text-sm text-gray-400">
                     {venue.city}, {venue.state}
@@ -250,7 +323,13 @@ function HeroSection(props: EventLandingSectionsProps) {
               <div className="flex items-start gap-3">
                 <Users className="mt-1 h-6 w-6 flex-shrink-0 text-nebula-400" aria-hidden="true" />
                 <div>
-                  <p className="text-sm font-medium text-gray-400">Registration</p>
+                  <p className="text-sm font-medium text-gray-400">
+                    {registerCtaLabel === 'RSVP'
+                      ? 'Seats'
+                      : registerCtaLabel === 'Enroll'
+                        ? 'Enrollment'
+                        : 'Registration'}
+                  </p>
                   <p className="text-lg font-semibold text-white">
                     {capacityAvailability.message}
                   </p>
@@ -276,7 +355,7 @@ function HeroSection(props: EventLandingSectionsProps) {
             ) : (
               ticketSaleOpen && (
                 <PrimaryCta href={`/events/${eventSlug}/register`} resolved={resolved}>
-                  Register
+                  {registerLabel}
                 </PrimaryCta>
               )
             )}
@@ -304,9 +383,11 @@ function HeroSection(props: EventLandingSectionsProps) {
                 Volunteer
               </Link>
             )}
-            <SecondaryCta href={`/events/${eventSlug}/schedule`}>
-              {scheduleIsPublished ? 'View Schedule' : 'Schedule coming soon'}
-            </SecondaryCta>
+            {showScheduleCta ? (
+              <SecondaryCta href={`/events/${eventSlug}/schedule`}>
+                {scheduleLabel}
+              </SecondaryCta>
+            ) : null}
             <SecondaryCta href={`/events/${eventSlug}/review`}>
               Leave a review
             </SecondaryCta>
@@ -359,32 +440,11 @@ function HeroSection(props: EventLandingSectionsProps) {
         </div>
       </header>
 
-      {venue && (
-        <div className="bg-white py-12">
-          <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-            <div className="flex flex-col gap-4 rounded-xl border border-gray-200 bg-gray-50 p-6 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex items-start gap-3">
-                <MapPin
-                  className="mt-0.5 h-6 w-6 shrink-0 text-nebula-600"
-                  aria-hidden="true"
-                />
-                <div>
-                  <p className="text-xl font-semibold text-gray-900">{venue.name}</p>
-                  <p className="text-gray-600">
-                    {venue.city}, {venue.state}
-                  </p>
-                </div>
-              </div>
-              <Link
-                href={`/events/${eventSlug}/venue`}
-                className="inline-flex min-h-11 items-center justify-center rounded-full border border-nebula-600 px-5 py-2.5 text-sm font-semibold text-nebula-700 transition-colors hover:bg-nebula-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-nebula-600"
-              >
-                View venue & floor maps →
-              </Link>
-            </div>
-          </div>
-        </div>
-      )}
+      {venue && emphasizeVenue ? (
+        <VenueHighlight eventSlug={eventSlug} venue={venue} emphasize />
+      ) : venue ? (
+        <VenueHighlight eventSlug={eventSlug} venue={venue} emphasize={false} />
+      ) : null}
     </>
   );
 }
@@ -559,7 +619,14 @@ function TracksSection(props: EventLandingSectionsProps) {
 }
 
 function ScheduleSection(props: EventLandingSectionsProps) {
-  const { eventSlug, featuredSessions, formatSessionTime, resolved } = props;
+  const {
+    eventSlug,
+    featuredSessions,
+    formatSessionTime,
+    resolved,
+    scheduleSectionTitle = 'Featured Sessions',
+    scheduleCtaLabel = 'View Full Schedule',
+  } = props;
   if (featuredSessions.length === 0) return null;
   return (
     <section className="py-16" aria-labelledby="featured-sessions-heading">
@@ -568,7 +635,7 @@ function ScheduleSection(props: EventLandingSectionsProps) {
           id="featured-sessions-heading"
           className="mb-12 text-3xl font-bold text-gray-900"
         >
-          Featured Sessions
+          {scheduleSectionTitle}
         </h2>
         <div className="space-y-4">
           {featuredSessions.map((session) => (
@@ -624,7 +691,7 @@ function ScheduleSection(props: EventLandingSectionsProps) {
         </div>
         <div className="mt-8 text-center">
           <PrimaryCta href={`/events/${eventSlug}/schedule`} resolved={resolved}>
-            View Full Schedule
+            {scheduleCtaLabel}
           </PrimaryCta>
         </div>
       </div>
@@ -682,13 +749,19 @@ function CtaBand({
 }
 
 function TicketsSection(props: EventLandingSectionsProps) {
+  const title = props.ticketsSectionTitle || 'Tickets';
+  const body =
+    props.ticketsSectionBody ||
+    'Secure your seat — registration is open now.';
+  const label =
+    props.resolved.heroCtaLabel || props.registerCtaLabel || 'Register';
   return (
     <CtaBand
       id="tickets-heading"
-      title="Tickets"
-      body="Secure your seat — registration is open now."
+      title={title}
+      body={body}
       href={`/events/${props.eventSlug}/register`}
-      label={props.resolved.heroCtaLabel || 'Register'}
+      label={label}
       icon={<Ticket className="h-10 w-10 text-nebula-500" />}
       resolved={props.resolved}
     />

@@ -7,7 +7,11 @@
 
 import { requireAdmin } from '@/lib/auth';
 import { prisma } from '@/lib/db';
-import { EventFormat, EventStatus } from '@prisma/client';
+import { EventFormat, EventStatus, EventType } from '@prisma/client';
+import {
+  getSuggestedEventFormat,
+  isEventType,
+} from '@/lib/event-type';
 
 interface CreateEventInput {
   name: string;
@@ -17,6 +21,7 @@ interface CreateEventInput {
   endDate: Date;
   status: EventStatus;
   eventFormat?: EventFormat;
+  eventType?: EventType;
   venueId?: string | null;
   timezone?: string;
 }
@@ -43,10 +48,15 @@ export async function createEvent(input: CreateEventInput): Promise<CreateEventR
       return { success: false, error: 'End date must be after start date' };
     }
 
+    const eventType: EventType = isEventType(input.eventType)
+      ? input.eventType
+      : 'CONFERENCE';
+
+    const suggestedFormat = getSuggestedEventFormat(eventType);
     const eventFormat =
       input.eventFormat && EVENT_FORMATS.includes(input.eventFormat)
         ? input.eventFormat
-        : 'IN_PERSON';
+        : suggestedFormat ?? 'IN_PERSON';
 
     const venueId = input.venueId?.trim() || null;
     if (venueId) {
@@ -78,6 +88,7 @@ export async function createEvent(input: CreateEventInput): Promise<CreateEventR
         endDate: input.endDate,
         status: input.status,
         eventFormat,
+        eventType,
         venueId,
         timezone: input.timezone?.trim() || 'America/New_York',
         scheduleStatus: 'DRAFT',

@@ -9,7 +9,7 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
-import type { EventFormat, EventStatus } from "@prisma/client";
+import type { EventFormat, EventStatus, EventType } from "@prisma/client";
 import { createEvent } from "./actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -24,6 +24,11 @@ import {
 } from "@/components/ui/select";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { toast } from "sonner";
+import {
+  EVENT_TYPE_OPTIONS,
+  getEventTypeHelpText,
+  getSuggestedEventFormat,
+} from "@/lib/event-type";
 
 function slugify(str: string): string {
   return str
@@ -45,11 +50,23 @@ export function NewEventForm({ venues }: { venues: Venue[] }) {
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
   const [slugEdited, setSlugEdited] = useState(false);
+  const [eventType, setEventType] = useState<EventType>("CONFERENCE");
+  const [eventFormat, setEventFormat] = useState<EventFormat>("IN_PERSON");
+  const [formatTouched, setFormatTouched] = useState(false);
 
   function handleNameChange(value: string) {
     setName(value);
     if (!slugEdited) {
       setSlug(slugify(value));
+    }
+  }
+
+  function handleEventTypeChange(value: EventType) {
+    setEventType(value);
+    // VIRTUAL type prefers VIRTUAL format unless the organizer already chose.
+    if (!formatTouched) {
+      const suggested = getSuggestedEventFormat(value);
+      setEventFormat(suggested ?? "IN_PERSON");
     }
   }
 
@@ -64,8 +81,8 @@ export function NewEventForm({ venues }: { venues: Venue[] }) {
           startDate: new Date(formData.get("startDate") as string),
           endDate: new Date(formData.get("endDate") as string),
           status: (formData.get("status") as EventStatus) || "DRAFT",
-          eventFormat:
-            (formData.get("eventFormat") as EventFormat) || "IN_PERSON",
+          eventType,
+          eventFormat,
           venueId:
             typeof venueIdRaw === "string" && venueIdRaw.length > 0
               ? venueIdRaw
@@ -167,11 +184,41 @@ export function NewEventForm({ venues }: { venues: Venue[] }) {
 
             <div className="border-t pt-4 mt-2"><h3 className="text-sm font-medium text-muted-foreground mb-3">Configuration</h3></div>
 
+            <div className="space-y-2">
+              <Label htmlFor="eventType">Event type</Label>
+              <Select
+                name="eventType"
+                value={eventType}
+                onValueChange={(v) => handleEventTypeChange(v as EventType)}
+              >
+                <SelectTrigger className="w-full" id="eventType">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {EVENT_TYPE_OPTIONS.map((opt) => (
+                    <SelectItem key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="text-xs text-muted-foreground">
+                {getEventTypeHelpText(eventType)}
+              </p>
+            </div>
+
             <div className="grid grid-cols-2 gap-4">
               <div className="space-y-2">
                 <Label htmlFor="eventFormat">Format</Label>
-                <Select name="eventFormat" defaultValue="IN_PERSON">
-                  <SelectTrigger className="w-full">
+                <Select
+                  name="eventFormat"
+                  value={eventFormat}
+                  onValueChange={(v) => {
+                    setFormatTouched(true);
+                    setEventFormat(v as EventFormat);
+                  }}
+                >
+                  <SelectTrigger className="w-full" id="eventFormat">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -180,6 +227,9 @@ export function NewEventForm({ venues }: { venues: Venue[] }) {
                     <SelectItem value="HYBRID">Hybrid</SelectItem>
                   </SelectContent>
                 </Select>
+                <p className="text-xs text-muted-foreground">
+                  Delivery modality — separate from event type above.
+                </p>
               </div>
               <div className="space-y-2">
                 <Label htmlFor="status">Status</Label>

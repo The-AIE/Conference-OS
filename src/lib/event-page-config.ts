@@ -14,8 +14,9 @@
 
 import { getReadableTextColor, isValidHex } from '@/lib/theme';
 import { escapeHtml } from '@/lib/safe-html';
+import { getDefaultSectionEntriesForEventType } from '@/lib/event-type';
 
-/** Default section order when EventPageConfig.sections is null. */
+/** Default section order when EventPageConfig.sections is null (conference). */
 export const DEFAULT_SECTION_ORDER = [
   'hero',
   'about',
@@ -114,15 +115,32 @@ function nonEmpty(value: string | null | undefined): string | null {
 }
 
 /**
- * Parse EventPageConfig.sections JSON into a complete ordered list.
- * Unknown keys are dropped; missing default keys are appended (visible: true)
- * so partial configs never leave sections stranded.
+ * Type-aware default section order + visibility (#117).
+ * Conference (and unknown types) match the historical all-visible order.
  */
-export function parseSectionConfig(sections: unknown): SectionConfigEntry[] {
-  const defaults: SectionConfigEntry[] = DEFAULT_SECTION_ORDER.map((key) => ({
-    key,
-    visible: true,
+export function getDefaultSectionConfig(
+  eventType?: string | null
+): SectionConfigEntry[] {
+  return getDefaultSectionEntriesForEventType(eventType).map((entry) => ({
+    key: entry.key as EventPageSectionKey,
+    visible: entry.visible,
   }));
+}
+
+/**
+ * Parse EventPageConfig.sections JSON into a complete ordered list.
+ * Unknown keys are dropped; missing default keys are appended with
+ * type-aware visibility so partial configs never leave sections stranded.
+ *
+ * When `sections` is null/invalid, defaults vary by `eventType` (e.g. Dinner
+ * hides CFP/tracks/sponsors). Explicit saved entries always win for keys
+ * present in the JSON.
+ */
+export function parseSectionConfig(
+  sections: unknown,
+  eventType?: string | null
+): SectionConfigEntry[] {
+  const defaults = getDefaultSectionConfig(eventType);
 
   if (sections == null) {
     return defaults;
@@ -132,6 +150,9 @@ export function parseSectionConfig(sections: unknown): SectionConfigEntry[] {
     return defaults;
   }
 
+  const defaultVisibility = new Map(
+    defaults.map((entry) => [entry.key, entry.visible] as const)
+  );
   const seen = new Set<EventPageSectionKey>();
   const ordered: SectionConfigEntry[] = [];
 
@@ -147,9 +168,13 @@ export function parseSectionConfig(sections: unknown): SectionConfigEntry[] {
     });
   }
 
+  // Append missing keys using type-aware default visibility (not always true).
   for (const key of DEFAULT_SECTION_ORDER) {
     if (!seen.has(key)) {
-      ordered.push({ key, visible: true });
+      ordered.push({
+        key,
+        visible: defaultVisibility.get(key) !== false,
+      });
     }
   }
 
@@ -159,13 +184,20 @@ export function parseSectionConfig(sections: unknown): SectionConfigEntry[] {
 /**
  * Resolve public-page config: merge EventPageConfig over event defaults,
  * filter to visible + data-backed sections, pick WCAG-safe accent text color.
+ *
+ * Pass `eventType` so unconfigured events get type-sensible section defaults
+ * (Dinner hides CFP/tracks/sponsors; Cohort hides expo/CFP; etc.).
  */
 export function resolveEventPageConfig(
   config: EventPageConfigFields,
   fallback: EventPageFallbackFields,
-  data: EventPageDataAvailability = {}
+  data: EventPageDataAvailability = {},
+  eventType?: string | null
 ): ResolvedEventPageConfig {
-  const sectionEntries = parseSectionConfig(config?.sections ?? null);
+  const sectionEntries = parseSectionConfig(
+    config?.sections ?? null,
+    eventType
+  );
 
   const sections = sectionEntries
     .filter((entry) => entry.visible)

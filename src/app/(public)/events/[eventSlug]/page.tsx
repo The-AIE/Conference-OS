@@ -18,7 +18,10 @@ import { isSchedulePublished } from '@/lib/schedule-visibility';
 import { isSessionWithinEventWindow } from '@/lib/schedule-editor';
 import { parseDemoRole, projectEventForDemoRole } from '@/lib/demo-mode';
 import { getCapacityAvailabilityMessage } from '@/lib/public-availability-messaging';
-import { getEventTypePresentation } from '@/lib/event-type';
+import {
+  getEventTypeCapabilities,
+  getEventTypePresentation,
+} from '@/lib/event-type';
 import {
   loadCrossEventHighlightedTestimonials,
   loadEventApprovedTestimonials,
@@ -195,6 +198,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
   const eventEndDate = format(event.endDate, 'MMMM d, yyyy');
   const scheduleIsPublished = isSchedulePublished(event.scheduleStatus);
   const typePresentation = getEventTypePresentation(event.eventType);
+  const typeCapabilities = getEventTypeCapabilities(event.eventType);
   const hasPublishedVolunteerNeeds = event._count.volunteerNeeds > 0;
   const capacityAvailability = event.totalCapacity
     ? getCapacityAvailabilityMessage({
@@ -242,9 +246,11 @@ export default async function EventPage({ params, searchParams }: EventPageProps
     hasAboutBody: Boolean(event.pageConfig?.aboutBody?.trim()),
     hasFeaturedSessions: scheduleIsPublished && featuredSessions.length > 0,
     hasFeaturedSpeakers: featuredSpeakers.length > 0,
-    hasSponsors: sponsorsByTier.length > 0,
+    // Type gates still apply via section visibility defaults; data flags
+    // remain truthful so an organizer can re-enable a section if wanted.
+    hasSponsors: typeCapabilities.showSponsors && sponsorsByTier.length > 0,
     ticketSaleOpen: event.ticketSaleOpen,
-    cfpOpen: event.cfpOpen,
+    cfpOpen: typeCapabilities.showCfp && event.cfpOpen,
     scholarshipOpen: event.scholarshipOpen,
     hasTracks,
     isCompleted: event.status === 'COMPLETED',
@@ -260,7 +266,8 @@ export default async function EventPage({ params, searchParams }: EventPageProps
       themeAccentColor: event.themeAccentColor,
       themePrimaryColor: event.themePrimaryColor,
     },
-    dataAvailability
+    dataAvailability,
+    event.eventType
   );
 
   // Demo Mode: role is validated server-side for landing-page projection.
@@ -308,9 +315,16 @@ export default async function EventPage({ params, searchParams }: EventPageProps
             websiteUrl: event.websiteUrl,
           }}
           ticketSaleOpen={event.ticketSaleOpen}
-          cfpOpen={event.cfpOpen}
+          cfpOpen={typeCapabilities.showCfp && event.cfpOpen}
           scholarshipOpen={event.scholarshipOpen}
           hasPublishedVolunteerNeeds={hasPublishedVolunteerNeeds}
+          showScheduleCta={typeCapabilities.showScheduleCta}
+          emphasizeVenue={typeCapabilities.emphasizeVenue}
+          scheduleSectionTitle={typeCapabilities.scheduleSectionTitle}
+          scheduleCtaLabel={typeCapabilities.scheduleCtaLabel}
+          registerCtaLabel={typeCapabilities.registerCtaLabel}
+          ticketsSectionTitle={typeCapabilities.ticketsSectionTitle}
+          ticketsSectionBody={typeCapabilities.ticketsSectionBody}
           featuredSpeakers={featuredSpeakers}
           featuredSessions={featuredSessions.map((s) => ({
             id: s.id,
@@ -324,20 +338,28 @@ export default async function EventPage({ params, searchParams }: EventPageProps
             room: s.room ? { name: s.room.name } : null,
             virtualSession: s.virtualSession,
           }))}
-          sponsorsByTier={sponsorsByTier.map((es) => ({
-            id: es.id,
-            logoUrl: es.logoUrl,
-            sponsor: {
-              companyName: es.sponsor.companyName,
-              logoUrl: es.sponsor.logoUrl,
-            },
-          }))}
-          tracks={event.tracks.map((t) => ({
-            id: t.id,
-            name: t.name,
-            description: t.description,
-            color: t.color,
-          }))}
+          sponsorsByTier={
+            typeCapabilities.showSponsors
+              ? sponsorsByTier.map((es) => ({
+                  id: es.id,
+                  logoUrl: es.logoUrl,
+                  sponsor: {
+                    companyName: es.sponsor.companyName,
+                    logoUrl: es.sponsor.logoUrl,
+                  },
+                }))
+              : []
+          }
+          tracks={
+            typePresentation.showTracksSection
+              ? event.tracks.map((t) => ({
+                  id: t.id,
+                  name: t.name,
+                  description: t.description,
+                  color: t.color,
+                }))
+              : []
+          }
           tracksSectionTitle={typePresentation.tracksSectionTitle}
           formatSessionTime={(startTime) =>
             tzDateTime(startTime, event.timezone)

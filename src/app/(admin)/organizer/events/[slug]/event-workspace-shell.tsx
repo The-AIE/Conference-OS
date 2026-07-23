@@ -13,6 +13,7 @@ import { ChevronLeft, ChevronRight, Menu } from 'lucide-react';
 // Tabs are auto-discovered from src/app/(admin)/organizer/_nav/*.nav.ts (issue
 // #254). Adding an organizer tab is a one-file drop there — never an edit here.
 import { ORGANIZER_NAV_REGISTRATIONS } from '@/app/(admin)/organizer/_nav/generated';
+import { filterOrganizerNavForEventType } from '@/lib/event-type';
 import {
   DemoReadOnlyBanner,
   DemoReadOnlyContent,
@@ -71,6 +72,8 @@ interface EventWorkspaceShellProps {
   children: ReactNode;
   eventName: string;
   eventSlug: string;
+  /** EventType drives which tabs show and schedule/tickets labels (#117). */
+  eventType?: string;
   /** When true, visitor is in demoMode read-only (not an admin). */
   readOnly?: boolean;
 }
@@ -90,6 +93,7 @@ export default function EventWorkspaceShell({
   children,
   eventName,
   eventSlug,
+  eventType = 'CONFERENCE',
   readOnly = false,
 }: EventWorkspaceShellProps) {
   const pathname = usePathname();
@@ -146,21 +150,24 @@ export default function EventWorkspaceShell({
   // `order`. Active-state semantics are unchanged from the former inline list:
   // a tab lights up when the path includes `/<segment>` (or, for the root
   // Overview tab, on an exact base match) plus any declared matchSegments.
-  const navItems: NavItem[] = [...ORGANIZER_NAV_REGISTRATIONS]
-    .sort((a, b) => a.order - b.order)
-    .map((reg) => {
-      const selfActive = reg.isRoot
-        ? pathname === eventBase
-        : pathname.includes(`/${reg.segment}`);
-      const extraActive =
-        reg.matchSegments?.some((seg) => pathname.includes(seg)) ?? false;
-      return {
-        name: reg.name,
-        href: reg.isRoot ? eventBase : `${eventBase}/${reg.segment}`,
-        icon: reg.icon,
-        isActive: selfActive || extraActive,
-      };
-    });
+  // #117: filter/relabel tabs by eventType (e.g. Dinner hides CFP/Sponsors;
+  // Cohort renames Schedule → Meetings).
+  const navItems: NavItem[] = filterOrganizerNavForEventType(
+    [...ORGANIZER_NAV_REGISTRATIONS].sort((a, b) => a.order - b.order),
+    eventType
+  ).map((reg) => {
+    const selfActive = reg.isRoot
+      ? pathname === eventBase
+      : pathname.includes(`/${reg.segment}`);
+    const extraActive =
+      reg.matchSegments?.some((seg) => pathname.includes(seg)) ?? false;
+    return {
+      name: reg.name,
+      href: reg.isRoot ? eventBase : `${eventBase}/${reg.segment}`,
+      icon: reg.icon,
+      isActive: selfActive || extraActive,
+    };
+  });
 
   const scopeHeader = (opts: { collapsed: boolean; onNavigate?: () => void }) => (
     <div

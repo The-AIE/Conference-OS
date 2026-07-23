@@ -10,12 +10,13 @@ import type { Event, EventPageConfig } from '@prisma/client';
 import { ChevronDown, ChevronUp, ExternalLink, Eye, EyeOff } from 'lucide-react';
 import { toast } from 'sonner';
 import {
-  DEFAULT_SECTION_ORDER,
   EVENT_PAGE_SECTION_LABELS,
+  getDefaultSectionConfig,
   parseSectionConfig,
   type EventPageSectionKey,
   type SectionConfigEntry,
 } from '@/lib/event-page-config';
+import { getEventTypeLabel } from '@/lib/event-type';
 import { getReadableTextColor } from '@/lib/theme';
 import { updateEventPageConfig } from '../actions';
 
@@ -87,7 +88,7 @@ export default function PublicPageSection({
 }: PublicPageSectionProps) {
   const [isLoading, setIsLoading] = useState(false);
   const [sections, setSections] = useState<SectionConfigEntry[]>(() =>
-    parseSectionConfig(pageConfig?.sections ?? null)
+    parseSectionConfig(pageConfig?.sections ?? null, event.eventType)
   );
   const [heroHeadline, setHeroHeadline] = useState(
     pageConfig?.heroHeadline ?? ''
@@ -134,9 +135,8 @@ export default function PublicPageSection({
   };
 
   const resetSections = () => {
-    setSections(
-      DEFAULT_SECTION_ORDER.map((key) => ({ key, visible: true }))
-    );
+    // Reset to type-aware defaults (Dinner hides CFP/tracks/sponsors, etc.).
+    setSections(getDefaultSectionConfig(event.eventType));
   };
 
   const handleSave = async () => {
@@ -178,7 +178,9 @@ export default function PublicPageSection({
           <p className="mt-1 text-sm text-gray-400">
             Control section order and visibility, hero copy, About, and branding
             for the public event landing page. Empty fields fall back to event
-            defaults; sections without data never show placeholders.
+            defaults; sections without data never show placeholders. Unconfigured
+            section visibility defaults follow this event&apos;s type (
+            {getEventTypeLabel(event.eventType)}).
           </p>
         </div>
         <a
@@ -203,7 +205,7 @@ export default function PublicPageSection({
             onClick={resetSections}
             className="text-xs text-gray-500 hover:text-gray-300"
           >
-            Reset to default order
+            Reset to {getEventTypeLabel(event.eventType)} defaults
           </button>
         </div>
         <ul className="divide-y divide-gray-700 rounded-lg border border-gray-700 bg-gray-900/50">

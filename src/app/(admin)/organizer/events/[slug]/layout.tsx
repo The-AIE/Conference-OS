@@ -28,7 +28,7 @@ export default async function EventLayout({ children, params }: EventLayoutProps
 
   const event = await prisma.event.findUnique({
     where: { slug },
-    select: { name: true, slug: true, demoMode: true },
+    select: { name: true, slug: true, demoMode: true, eventType: true },
   });
 
   const eventSlug = event?.slug ?? slug;
@@ -40,6 +40,7 @@ export default async function EventLayout({ children, params }: EventLayoutProps
       <EventWorkspaceShell
         eventName={event?.name ?? slug}
         eventSlug={eventSlug}
+        eventType={event?.eventType ?? 'CONFERENCE'}
         readOnly={access.readOnly}
       >
         {children}
