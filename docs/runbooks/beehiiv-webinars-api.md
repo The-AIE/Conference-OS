@@ -1,0 +1,97 @@
+# Beehiiv Webinars API surface (ConferenceOS)
+
+**Issue:** #467 (foundation for #468 → #469 → #470 under EPIC #77 / B36)  
+**Code:** `src/lib/esp/beehiiv-webinars.ts`  
+**Credentials:** env-gated `BEEHIIV_API_KEY` + `BEEHIIV_PUBLICATION_ID` (same as ESP)  
+**Last audit:** 2026-07-23
+
+## Why this exists
+
+ConferenceOS already supports **Beehiiv Webinars** as a *manual URL* virtual-session
+provider (`WebinarProvider.BEEHIIV`, issue #175). This module is the **API foundation**
+so later work can create/link webinars, sync registrants, and pull attendance without
+re-implementing HTTP auth or result shapes.
+
+Community membership / channels / posts are **out of scope** here (see #21).
+
+## Official Beehiiv API v2 — webinars?
+
+**No public webinar endpoints** appear in Beehiiv’s developer surface as of the
+2026-07-23 audit:
+
+| Source | Finding |
+|---|---|
+| [developers.beehiiv.com/llms.txt](https://developers.beehiiv.com/llms.txt) | Full API index: publications, subscriptions, posts, segments, tiers, webhooks, etc. **No “webinar” resource.** |
+| OpenAPI (`/openapi.json`, `/openapi.yaml`) | Same catalog; zero paths matching webinar / live session / registrant-for-webinar. |
+| Product UI (All Things AI Live / Beehiiv Webinars) | Webinars exist as a product feature with registration pages; **programmatic control is not exposed on public API v2.** |
+
+Implication for the All Things AI Live plan: webinars can still be run and linked
+manually via registration/join URLs. Deep automation (create webinar, push
+registrants, pull attendance/recording) **degrades** until Beehiiv ships those
+routes (or grants a private/beta API).
+
+## Capability matrix (default)
+
+All operations default to **`supported: false`**. The client returns a typed
+`not_supported` result and **does not** call the network for unsupported ops.
+Provisional path templates follow Beehiiv’s publication-scoped REST style so we
+can flip flags when endpoints land.
+
+| Operation | HTTP | Provisional path | Default |
+|---|---|---|---|
+| `list_webinars` | `GET` | `/v2/publications/{publicationId}/webinars` | not_supported |
+| `get_webinar` | `GET` | `/v2/publications/{publicationId}/webinars/{webinarId}` | not_supported |
+| `create_webinar` | `POST` | `/v2/publications/{publicationId}/webinars` | not_supported |
+| `update_webinar` | `PATCH` | `/v2/publications/{publicationId}/webinars/{webinarId}` | not_supported |
+| `add_registrant` | `POST` | `/v2/publications/{publicationId}/webinars/{webinarId}/registrants` | not_supported |
+| `list_registrants` | `GET` | `/v2/publications/{publicationId}/webinars/{webinarId}/registrants` | not_supported |
+| `get_attendance` | `GET` | `/v2/publications/{publicationId}/webinars/{webinarId}/attendance` | not_supported |
+
+Attendance / recording / metrics: **not** on public API v2. Recording stays
+manual (`VirtualSession.recordingUrl`) until a supported path exists.
+
+## Env + security
+
+| Env var | Role |
+|---|---|
+| `BEEHIIV_API_KEY` | Bearer token (deployment-managed only) |
+| `BEEHIIV_PUBLICATION_ID` | Publication scope for paths |
+
+Rules (aligned with `beehiiv-connection.ts`):
+
+- Never accept, return, persist, display, or log the API key value.
+- Status is only `connected | not_configured | error`.
+- Missing credentials → every method returns `{ status: "not_configured", ... }`
+  without throwing (honors “only DATABASE_URL required; every integration degrades”).
+
+## Client usage
+
+```ts
+import { createBeehiivWebinarsClient } from "@/lib/esp/beehiiv-webinars";
+
+const client = createBeehiivWebinarsClient();
+const result = await client.listWebinars();
+
+if (result.status === "not_configured") {
+  // degrade: manual URL provider still works
+}
+if (result.status === "not_supported") {
+  // public API has no webinar resource yet
+}
+if (result.status === "ok") {
+  // result.data: BeehiivWebinar[]
+}
+```
+
+Tests may override capabilities and inject `fetchImpl` to exercise the HTTP
+layer without waiting on Beehiiv’s roadmap.
+
+## Re-audit checklist (when enabling ops)
+
+1. Confirm path + method on [developers.beehiiv.com](https://developers.beehiiv.com/).
+2. Flip `supported: true` on the matching entry in
+   `BEEHIIV_WEBINARS_API_CAPABILITIES` (or ship a config override).
+3. Adjust DTO mappers if field names differ from the provisional snake_case.
+4. Extend unit tests for the new happy path; keep not_configured coverage.
+5. Unblock #468 (virtual-session link / externalId), #469 (registrant sync),
+   #470 (attendance) as each capability becomes real.
