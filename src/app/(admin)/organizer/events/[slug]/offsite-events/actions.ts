@@ -1,0 +1,119 @@
+'use server';
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import { revalidatePath } from 'next/cache';
+import { requireAdmin } from '@/lib/auth';
+import { prisma } from '@/lib/db';
+import { assertNotDemoEvent } from '@/lib/demo-mode-guard';
+import {
+  parseOffsiteEventInput,
+  type OffsiteEventFormInput,
+} from '@/lib/offsite-events-core';
+import {
+  createOffsiteEvent,
+  deleteOffsiteEvent,
+  updateOffsiteEvent,
+} from '@/lib/offsite-events';
+
+interface ActionResult {
+  success: boolean;
+  error?: string;
+  id?: string;
+}
+
+async function resolveEventBySlug(slug: string) {
+  return prisma.event.findUnique({
+    where: { slug },
+    select: { id: true, slug: true },
+  });
+}
+
+function refresh(slug: string) {
+  revalidatePath(`/organizer/events/${slug}/offsite-events`);
+  revalidatePath(`/events/${slug}/offsite`);
+  revalidatePath(`/events/${slug}`);
+}
+
+export async function createOffsiteEventAction(
+  slug: string,
+  eventId: string,
+  input: OffsiteEventFormInput
+): Promise<ActionResult> {
+  try {
+    await requireAdmin();
+    const event = await resolveEventBySlug(slug);
+    if (!event || event.id !== eventId) {
+      return { success: false, error: 'Event not found' };
+    }
+    await assertNotDemoEvent(event.id);
+
+    const parsed = parseOffsiteEventInput(input);
+    if (!parsed.ok) return { success: false, error: parsed.error };
+
+    const created = await createOffsiteEvent(event.id, parsed.value);
+    refresh(slug);
+    return { success: true, id: created.id };
+  } catch (error) {
+    console.error('createOffsiteEventAction failed:', error);
+    return {
+      success: false,
+      error:
+        error instanceof Error ? error.message : 'Failed to create offsite event',
+    };
+  }
+}
+
+export async function updateOffsiteEventAction(
+  slug: string,
+  offsiteId: string,
+  input: OffsiteEventFormInput
+): Promise<ActionResult> {
+  try {
+    await requireAdmin();
+    const event = await resolveEventBySlug(slug);
+    if (!event) return { success: false, error: 'Event not found' };
+    await assertNotDemoEvent(event.id);
+
+    const parsed = parseOffsiteEventInput(input);
+    if (!parsed.ok) return { success: false, error: parsed.error };
+
+    await updateOffsiteEvent(event.id, offsiteId, parsed.value);
+    refresh(slug);
+    revalidatePath(`/events/${slug}/offsite/${offsiteId}`);
+    return { success: true, id: offsiteId };
+  } catch (error) {
+    console.error('updateOffsiteEventAction failed:', error);
+    return {
+      success: false,
+      error:
+        error instanceof Error ? error.message : 'Failed to update offsite event',
+    };
+  }
+}
+
+export async function deleteOffsiteEventAction(
+  slug: string,
+  offsiteId: string
+): Promise<ActionResult> {
+  try {
+    await requireAdmin();
+    const event = await resolveEventBySlug(slug);
+    if (!event) return { success: false, error: 'Event not found' };
+    await assertNotDemoEvent(event.id);
+
+    await deleteOffsiteEvent(event.id, offsiteId);
+    refresh(slug);
+    return { success: true };
+  } catch (error) {
+    console.error('deleteOffsiteEventAction failed:', error);
+    return {
+      success: false,
+      error:
+        error instanceof Error ? error.message : 'Failed to delete offsite event',
+    };
+  }
+}

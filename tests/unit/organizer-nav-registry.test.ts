@@ -19,6 +19,7 @@ const EXPECTED: Array<{ name: string; segment: string; isRoot?: boolean }> = [
   { name: 'Overview', segment: '', isRoot: true },
   { name: 'Traffic', segment: 'traffic' },
   { name: 'Schedule', segment: 'schedule' },
+  { name: 'Offsite', segment: 'offsite-events' },
   { name: 'Tickets', segment: 'tickets' },
   { name: 'Invites', segment: 'invites' },
   { name: 'CFP', segment: 'cfp' },
