@@ -42,14 +42,15 @@ vi.mock('@/lib/karma', () => ({
 import {
   attributeReferralConversion,
   ensureReferral,
+  generateReferralCode,
   recordReferralClick,
   recordShareIntent,
 } from '@/lib/referral';
 import {
   buildPlatformShareIntentUrl,
   buildTrackedShareUrl,
-  generateReferralCode,
   normalizeReferralCode,
+  REFERRAL_CODE_ALPHABET,
   resolveReferralCodeFromAttribution,
   utcDayKey,
 } from '@/lib/referral-core';
@@ -66,10 +67,21 @@ describe('referral-core pure helpers', () => {
     expect(normalizeReferralCode(null)).toBeNull();
   });
 
-  it('generates short alphanumeric codes', () => {
+  it('generates short alphanumeric codes via node:crypto randomBytes', () => {
     const code = generateReferralCode(8);
     expect(code).toHaveLength(8);
     expect(normalizeReferralCode(code)).toBe(code);
+    for (const ch of code) {
+      expect(REFERRAL_CODE_ALPHABET).toContain(ch);
+    }
+  });
+
+  it('clamps generated code length to 6–16 and yields unique samples', () => {
+    expect(generateReferralCode(2)).toHaveLength(6);
+    expect(generateReferralCode(32)).toHaveLength(16);
+    const samples = new Set(Array.from({ length: 40 }, () => generateReferralCode(8)));
+    // Extremely unlikely to collide with CSPRNG over 40 draws of 32^8 space.
+    expect(samples.size).toBe(40);
   });
 
   it('builds tracked URLs with ref + UTM', () => {

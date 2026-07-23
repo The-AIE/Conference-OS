@@ -16,14 +16,16 @@
 
 import 'server-only';
 
+import { randomBytes } from 'node:crypto';
+
 import { prisma } from '@/lib/db';
 import { tryAwardKarma } from '@/lib/karma';
 import {
   buildPlatformShareIntentUrl,
   buildTrackedShareUrl,
-  generateReferralCode,
   isReferralChannel,
   normalizeReferralCode,
+  REFERRAL_CODE_ALPHABET,
   resolveReferralCodeFromAttribution,
   utcDayKey,
   type ReferralChannel,
@@ -36,13 +38,26 @@ export {
   REFERRAL_COOKIE_MAX_AGE,
   buildPlatformShareIntentUrl,
   buildTrackedShareUrl,
-  generateReferralCode,
   isReferralChannel,
   normalizeReferralCode,
   resolveReferralCodeFromAttribution,
   utcDayKey,
   type ReferralChannel,
 } from '@/lib/referral-core';
+
+/**
+ * Generate a short unique referral code (collision handled by caller).
+ * Uses node:crypto randomBytes only — no Math.random fallback (#510).
+ */
+export function generateReferralCode(length = 8): string {
+  const len = Math.min(Math.max(length, 6), 16);
+  const bytes = randomBytes(len);
+  let out = '';
+  for (let i = 0; i < len; i++) {
+    out += REFERRAL_CODE_ALPHABET[bytes[i]! % REFERRAL_CODE_ALPHABET.length]!;
+  }
+  return out;
+}
 
 export type EnsureReferralInput = {
   referrerClerkId: string;

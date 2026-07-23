@@ -5,7 +5,8 @@
  */
 
 /**
- * Pure referral helpers (edge-safe). DB work lives in `@/lib/referral`.
+ * Pure referral helpers (edge-safe — no node:crypto).
+ * Code generation and DB work live in `@/lib/referral` (server-only).
  * Used by middleware (cookie capture) and share URL builders.
  */
 
@@ -33,8 +34,13 @@ export type ReferralChannel = (typeof REFERRAL_CHANNELS)[number];
 /** Short URL-safe codes: 6–16 alphanumerics (case-insensitive stored upper). */
 const CODE_PATTERN = /^[A-Za-z0-9]{6,16}$/;
 
-const CODE_ALPHABET =
-  'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no ambiguous 0/O/1/I
+/**
+ * Alphabet for generated referral codes (no ambiguous 0/O/1/I).
+ * Length is 32 so byte % alphabet.length is unbiased over 0–255.
+ * Code generation lives in `@/lib/referral` (server-only, node:crypto).
+ */
+export const REFERRAL_CODE_ALPHABET =
+  'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 export function isReferralChannel(value: string): value is ReferralChannel {
   return (REFERRAL_CHANNELS as readonly string[]).includes(value);
@@ -48,23 +54,6 @@ export function normalizeReferralCode(
   const cleaned = raw.trim().toUpperCase();
   if (!CODE_PATTERN.test(cleaned)) return null;
   return cleaned;
-}
-
-/** Generate a short unique referral code (collision handled by caller). */
-export function generateReferralCode(length = 8): string {
-  const len = Math.min(Math.max(length, 6), 16);
-  let out = '';
-  const bytes = new Uint8Array(len);
-  // Prefer Web Crypto (edge + node); fall back for unit tests without crypto.
-  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
-    crypto.getRandomValues(bytes);
-  } else {
-    for (let i = 0; i < len; i++) bytes[i] = Math.floor(Math.random() * 256);
-  }
-  for (let i = 0; i < len; i++) {
-    out += CODE_ALPHABET[bytes[i]! % CODE_ALPHABET.length];
-  }
-  return out;
 }
 
 /**
