@@ -1,8 +1,13 @@
 # Releasing ConferenceOS
 
-Lightweight release process (the near-term scope of #293). Full "core as a
-versioned dependency" extraction is deliberately deferred until we run more
-than one independent live deployment.
+Lightweight release process (the near-term / Phase A scope of #293). This
+document remains the authoritative runbook for cutting releases, hotfixes,
+freeze windows, and rollback on the single production deployment.
+
+**See also:** [ADR-001: Core packaging + pin/upgrade model](./adr/001-core-as-versioned-dependency.md)
+— decides how live event sites **pin** a core version (exact git tag) and
+**upgrade deliberately**. npm/package extraction is deferred until go criteria
+in that ADR are met; this runbook is **extended**, not replaced.
 
 ## Branch model
 
