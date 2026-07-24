@@ -1,3 +1,4 @@
+"use client"
 /**
  * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
  * Unauthorized copying, modification, or distribution of this file,

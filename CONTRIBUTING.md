@@ -31,6 +31,13 @@ fails when a sign-off is missing, malformed, or belongs to someone other than
 the commit author. A `Co-Authored-By` trailer may still document AI assistance,
 but it does not replace the human author's sign-off.
 
+As a local safety net, this repository ships a managed `prepare-commit-msg`
+hook under `.githooks/` that appends a `Signed-off-by` trailer from your git
+committer identity when one is missing. After `npm install` / `npm ci`,
+`postinstall` runs `scripts/setup-hooks.sh`, which sets `core.hooksPath` to
+`.githooks`. Prefer `git commit -s` still; run `bash scripts/setup-hooks.sh`
+once if you skip install so unsigned commits never leave the machine.
+
 Submitting a contribution does **not** grant you any license to the Software beyond `LICENSE` and `docs/EULA.md`.
 
 Contact: **mrhinkle@peripety.com**
