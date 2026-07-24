@@ -228,6 +228,8 @@ model Event {
   embedConfigs           EmbedConfig[] // #137
   discordIntegration     DiscordIntegration? // #115
   discordDeliveries      DiscordDelivery[] // #115
+  cePrograms             CeProgram[]              // #519
+  ceParticipantProfiles  CeParticipantProfile[]   // #519
 }
 
 enum EventStatus {
@@ -413,6 +415,7 @@ model Registration {
   directoryConnectTokens  DirectoryConnectToken[]
   connectionsFrom         DirectoryConnection[]   @relation("DirectoryConnectionFrom")
   connectionsTo           DirectoryConnection[]   @relation("DirectoryConnectionTo")
+  ceParticipantProfile    CeParticipantProfile?   // #519
 
   @@index([eventId, status])
   @@index([transferTokenHash])
@@ -3046,6 +3049,134 @@ model EmbedConfig {
   createdBy      String?
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
+
+  @@index([eventId])
+}
+
+// ─── #519: CE readiness / provider governance (Wave B spine) ─
+// CeProgram is the anchor for #520–#524. CompletionAward.serial lives on
+// #521 — not here. Relation arrays for #521/#524 models are added when
+// those issues land (additive back-relations only).
+
+/// #519/#524: credential bodies the platform understands. OTHER + the
+/// body-name string on approvals covers unlisted bodies without migrations.
+enum CreditBodyKind {
+  SHRM
+  PMI
+  ISACA
+  NASBA
+  NC_CLE
+  IACET
+  OTHER
+}
+
+enum CeProgramStatus {
+  DRAFT
+  READY      // preflight green
+  PUBLISHED  // advertised to attendees
+  ARCHIVED
+}
+
+/// #519: a credit-bearing education program for an event. The anchor row for
+/// the whole CE spine; everything in #520–#524 hangs off it directly or
+/// through CompletionAward.
+model CeProgram {
+  id            String          @id @default(cuid())
+  eventId       String
+  event         Event           @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  name          String
+  description   String?
+  status        CeProgramStatus @default(DRAFT)
+  /// Latest preflight result snapshot {check, pass, detail}[] — display only,
+  /// recomputed on demand; gates are enforced in app code from live data.
+  preflightJson Json?
+  /// Attendee-facing completion criteria + credit disclaimers, generated from
+  /// configured truth and editable copy.
+  attendeeCopy  String?
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+
+  approvals CeProviderApproval[]
+  roles     CeProgramRole[]
+  // #521 will add: offerings, sessions, rules, assessments, awards, awardBatches
+  // #524 will add: reportBatches
+
+  @@index([eventId, status])
+}
+
+/// #519: provider/program approval evidence + deadline calendar for one
+/// credential body. "Credit-bearing sessions cannot be published as approved
+/// when required approval evidence is absent or expired" is enforced in app
+/// code against these rows.
+model CeProviderApproval {
+  id                  String         @id @default(cuid())
+  programId           String
+  program             CeProgram      @relation(fields: [programId], references: [id], onDelete: Cascade)
+  body                CreditBodyKind
+  /// Free-text body name when body = OTHER.
+  bodyName            String?
+  providerLegalName   String
+  /// Provider/sponsor number issued by the body (e.g. NASBA sponsor id).
+  providerExternalId  String?
+  /// Program/activity id where the body issues one.
+  activityExternalId  String?
+  /// PLANNED | APPLIED | APPROVED | DENIED | EXPIRED
+  status              String         @default("PLANNED")
+  approvedAt          DateTime?
+  expiresAt           DateTime?
+  applicationDeadline DateTime?
+  reportingDeadline   DateTime?
+  evidenceUrl         String?
+  notes               String?
+  createdAt           DateTime       @default(now())
+  updatedAt           DateTime       @updatedAt
+
+  @@index([programId, body])
+  @@index([status, expiresAt])
+}
+
+enum CeProgramRoleKind {
+  PROGRAM_ADMIN     // may approve award batches
+  CONTENT_REVIEWER
+  EVENT_MONITOR
+  PRIVACY_OWNER
+}
+
+/// #519: required human roles. Email is the assignment key (may predate
+/// sign-in), same pattern as CfpReviewer/EventMember.
+model CeProgramRole {
+  id          String            @id @default(cuid())
+  programId   String
+  program     CeProgram         @relation(fields: [programId], references: [id], onDelete: Cascade)
+  role        CeProgramRoleKind
+  email       String
+  clerkUserId String?
+  name        String?
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+
+  @@unique([programId, role, email])
+  @@index([programId])
+}
+
+/// #519 (consumed by #524): optional registration-time CE discovery —
+/// profession, jurisdiction, requested bodies, and body-required license ids.
+/// Structured (not a RegistrationQuestion) because #524 roster exports need
+/// typed access. licenseIdsJson is a {bodyKey: licenseId} map, server-only,
+/// collected ONLY for bodies that require roster reporting (data
+/// minimization); candidates for field-level encryption when #95 lands.
+model CeParticipantProfile {
+  id              String           @id @default(cuid())
+  eventId         String
+  event           Event            @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  registrationId  String           @unique
+  registration    Registration     @relation(fields: [registrationId], references: [id], onDelete: Cascade)
+  profession      String?
+  jurisdiction    String?
+  requestedBodies CreditBodyKind[] @default([])
+  licenseIdsJson  Json?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
 
   @@index([eventId])
 }

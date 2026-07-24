@@ -10,6 +10,7 @@
 import type { OrganizerNavRegistration } from './types';
 
 import budget from './budget.nav';
+import ce_readiness from './ce-readiness.nav';
 import cfp from './cfp.nav';
 import checkin from './checkin.nav';
 import community_partners from './community-partners.nav';
@@ -42,6 +43,7 @@ import volunteers from './volunteers.nav';
 // applied where this array is consumed — not by position here.
 export const ORGANIZER_NAV_REGISTRATIONS: OrganizerNavRegistration[] = [
   budget,
+  ce_readiness,
   cfp,
   checkin,
   community_partners,
