@@ -6,7 +6,6 @@
  */
 
 import { randomBytes } from 'node:crypto';
-import { headers } from 'next/headers';
 import { prisma } from '@/lib/db';
 import { requireAdmin } from '@/lib/auth';
 import { assertNotDemoEventBySlug } from '@/lib/demo-mode-guard';
@@ -22,39 +21,7 @@ import {
   createRegistrationInInventoryTransaction,
   TicketInventoryError,
 } from '@/app/(public)/events/[eventSlug]/register/inventory';
-
-// In-memory rate limit: 20 requests/min/IP. Resets on redeploy — fine for
-// this endpoint's threat model (email-bombing / form spam), not a durable
-// rate limiter. Matches the pattern in src/app/api/subscribe/route.ts and
-// validate-discount/route.ts. (#499)
-const hits = new Map<string, { count: number; resetAt: number }>();
-const WINDOW_MS = 60_000;
-const LIMIT = 20;
-
-function isRateLimited(ip: string): boolean {
-  const now = Date.now();
-  const entry = hits.get(ip);
-  if (!entry || now > entry.resetAt) {
-    hits.set(ip, { count: 1, resetAt: now + WINDOW_MS });
-    return false;
-  }
-  entry.count += 1;
-  return entry.count > LIMIT;
-}
-
-/** Best-effort client IP for rate-limit keying (x-forwarded-for / x-real-ip). */
-async function clientIp(): Promise<string> {
-  try {
-    const h = await headers();
-    return (
-      h.get('x-forwarded-for')?.split(',')[0]?.trim() ||
-      h.get('x-real-ip')?.trim() ||
-      'unknown'
-    );
-  } catch {
-    return 'unknown';
-  }
-}
+import { assertPublicActionRateLimit } from '@/lib/rate-limit';
 
 /** Optional string fields — empty string accepted and stored as null. */
 const optionalSelfIdSchema = z.string().optional();
@@ -101,13 +68,13 @@ export async function submitScholarshipApplication(
   data: ScholarshipFormData
 ): Promise<{ success: boolean; applicationId?: string; error?: string }> {
   // Rate limit before any DB/email work — blocks email-bombing via attacker-
-  // controlled recipient (#499).
-  const ip = await clientIp();
-  if (isRateLimited(ip)) {
-    return {
-      success: false,
-      error: 'Too many requests. Try again in a minute.',
-    };
+  // controlled recipient (#499 / #94).
+  const rl = await assertPublicActionRateLimit(
+    'public:scholarship-submit',
+    'publicBurst'
+  );
+  if (!rl.ok) {
+    return { success: false, error: rl.error };
   }
 
   // Honeypot — a hidden field bots fill in but humans never see. Pretend

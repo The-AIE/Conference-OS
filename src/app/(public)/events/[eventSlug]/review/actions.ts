@@ -17,6 +17,7 @@ import {
   type EventReviewInput,
 } from '@/lib/event-reviews';
 import { tryAwardKarma } from '@/lib/karma';
+import { assertPublicActionRateLimit } from '@/lib/rate-limit';
 
 export type SubmitEventReviewResult =
   | { success: true; id: string; action: 'create' | 'update' }
@@ -31,6 +32,12 @@ export async function submitEventReview(
   eventSlug: string,
   input: EventReviewInput
 ): Promise<SubmitEventReviewResult> {
+  const rl = await assertPublicActionRateLimit(
+    'public:event-review',
+    'publicForm'
+  );
+  if (!rl.ok) return { success: false, error: rl.error };
+
   try {
     await assertNotDemoEventBySlug(eventSlug);
 

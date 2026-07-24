@@ -18,6 +18,11 @@ import {
   upsertPushSubscription,
 } from '@/lib/push-subscriptions';
 import { isWebPushConfigured } from '@/lib/web-push';
+import {
+  checkRateLimitPreset,
+  clientIpFromRequest,
+  rateLimitResponse,
+} from '@/lib/rate-limit';
 
 type Body = {
   endpoint?: string;
@@ -75,6 +80,12 @@ async function resolveIdentity(input: {
  * Prompting for permission is client-side only after opt-in.
  */
 export async function POST(request: NextRequest) {
+  const ip = clientIpFromRequest(request);
+  const rl = checkRateLimitPreset('public:push-subscribe', ip, 'publicBurst');
+  if (!rl.allowed) {
+    return rateLimitResponse(rl);
+  }
+
   if (!isWebPushConfigured()) {
     return NextResponse.json(
       { error: 'Web push is not configured' },

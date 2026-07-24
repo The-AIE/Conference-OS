@@ -13,6 +13,7 @@ import {
   verifyCfpReviewerInviteToken,
 } from '@/lib/cfp-reviewer-invite';
 import { setCfpReviewerSessionCookie } from '@/lib/cfp-reviewer-session-server';
+import { assertPublicActionRateLimit } from '@/lib/rate-limit';
 
 export type ClaimCfpReviewerInviteResult =
   | {
@@ -37,6 +38,12 @@ export async function claimCfpReviewerInviteAction(input: {
   eventSlug: string;
   token: string;
 }): Promise<ClaimCfpReviewerInviteResult> {
+  const rl = await assertPublicActionRateLimit(
+    'public:reviewer-invite-claim',
+    'publicForm'
+  );
+  if (!rl.ok) return { success: false, error: rl.error };
+
   try {
     const rawToken = decodeURIComponent(input.token?.trim() || '');
     const payload = verifyCfpReviewerInviteToken(rawToken);

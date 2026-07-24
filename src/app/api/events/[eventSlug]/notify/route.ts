@@ -13,26 +13,12 @@ import {
   parseInterestKind,
   type InterestKind,
 } from "@/lib/event-interest";
+import {
+  checkRateLimitPreset,
+  clientIpFromRequest,
+  rateLimitResponse,
+} from "@/lib/rate-limit";
 import { NextRequest, NextResponse } from "next/server";
-
-// In-memory rate limit: 20 requests/min/IP. Resets on redeploy — fine for
-// this endpoint's threat model (form spam / list pollution), not a durable
-// rate limiter. Matches the pattern in src/app/api/subscribe/route.ts and
-// validate-discount.
-const hits = new Map<string, { count: number; resetAt: number }>();
-const WINDOW_MS = 60_000;
-const LIMIT = 20;
-
-function isRateLimited(ip: string): boolean {
-  const now = Date.now();
-  const entry = hits.get(ip);
-  if (!entry || now > entry.resetAt) {
-    hits.set(ip, { count: 1, resetAt: now + WINDOW_MS });
-    return false;
-  }
-  entry.count += 1;
-  return entry.count > LIMIT;
-}
 
 function canAcceptInterest(
   kind: InterestKind,
@@ -73,14 +59,10 @@ export async function POST(
   { params }: { params: Promise<{ eventSlug: string }> }
 ) {
   try {
-    const ip =
-      request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-      "unknown";
-    if (isRateLimited(ip)) {
-      return NextResponse.json(
-        { error: "Too many requests. Try again in a minute." },
-        { status: 429 }
-      );
+    const ip = clientIpFromRequest(request);
+    const rl = checkRateLimitPreset("public:notify", ip, "publicBurst");
+    if (!rl.allowed) {
+      return rateLimitResponse(rl);
     }
 
     const { eventSlug } = await params;

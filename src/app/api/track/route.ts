@@ -16,12 +16,23 @@ import {
   normalizeUtmTouch,
   pageViewUtmData,
 } from '@/lib/marketing-attribution';
+import {
+  checkRateLimitPreset,
+  clientIpFromRequest,
+  rateLimitResponse,
+} from '@/lib/rate-limit';
 
 const BOT_RE =
   /bot|crawler|spider|crawling|facebookexternalhit|preview|headless|lighthouse|pingdom|uptime/i;
 
 export async function POST(request: NextRequest) {
   try {
+    const ip = clientIpFromRequest(request);
+    const rl = checkRateLimitPreset('public:track', ip, 'publicTrack');
+    if (!rl.allowed) {
+      return rateLimitResponse(rl);
+    }
+
     const body = await request.json().catch(() => null);
     if (!body?.path || typeof body.path !== 'string') {
       return new Response(null, { status: 204 });

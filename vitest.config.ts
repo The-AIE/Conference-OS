@@ -12,6 +12,13 @@ if (process.env.NODE_ENV === 'production') {
   (process.env as { NODE_ENV: string }).NODE_ENV = 'test';
 }
 
+// Public action/API unit tests call the same in-memory rate limiter many times
+// under one synthetic IP ("unknown"). Disable by default so business-logic
+// suites stay stable; rate-limit-specific tests re-enable via env.
+if (process.env.RATE_LIMIT_DISABLED === undefined) {
+  process.env.RATE_LIMIT_DISABLED = 'true';
+}
+
 export default defineConfig({
   resolve: {
     alias: {

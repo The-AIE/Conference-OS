@@ -7,6 +7,7 @@
 
 import { claimCompTicket } from "@/lib/services/sponsorship";
 import type { RegistrationAnswerInput } from "@/lib/registration-questions";
+import { assertPublicActionRateLimit } from "@/lib/rate-limit";
 
 export async function claimSponsorCompTicketAction(input: {
   claimToken: string;
@@ -19,6 +20,12 @@ export async function claimSponsorCompTicketAction(input: {
   | { data: { registrationId: string; eventId: string; eventSlug: string }; error?: undefined }
   | { error: string; data?: undefined }
 > {
+  const rl = await assertPublicActionRateLimit(
+    "public:sponsor-claim",
+    "publicForm"
+  );
+  if (!rl.ok) return { error: rl.error };
+
   try {
     const data = await claimCompTicket(input);
     return { data };

@@ -23,6 +23,7 @@ import {
   TicketInventoryError,
 } from '@/app/(public)/events/[eventSlug]/register/inventory';
 import { publiclyPurchasableTicketTypeWhere } from '@/lib/public-tickets';
+import { assertPublicActionRateLimit } from '@/lib/rate-limit';
 
 export async function claimInviteRegistrationAction(input: {
   claimToken: string;
@@ -43,6 +44,12 @@ export async function claimInviteRegistrationAction(input: {
     }
   | { error: string; data?: undefined }
 > {
+  const rl = await assertPublicActionRateLimit(
+    'public:invite-claim',
+    'publicForm'
+  );
+  if (!rl.ok) return { error: rl.error };
+
   try {
     const firstName = input.firstName.trim();
     const lastName = input.lastName.trim();

@@ -3,7 +3,16 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+// Re-enable rate limiting for this suite (vitest defaults it off).
+const _prevRateLimitDisabled = process.env.RATE_LIMIT_DISABLED;
+process.env.RATE_LIMIT_DISABLED = 'false';
+afterAll(() => {
+  if (_prevRateLimitDisabled === undefined) delete process.env.RATE_LIMIT_DISABLED;
+  else process.env.RATE_LIMIT_DISABLED = _prevRateLimitDisabled;
+});
+
 import { NextRequest } from 'next/server';
 
 const mocks = vi.hoisted(() => ({

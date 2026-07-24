@@ -9,6 +9,7 @@ import { prisma } from '@/lib/db';
 import { assertNotDemoEvent } from '@/lib/demo-mode-guard';
 import { enqueueBeehiivRegistrantPush } from '@/lib/esp/webinar-registrant-dispatch';
 import { VirtualSessionStatus } from '@prisma/client';
+import { assertPublicActionRateLimit } from '@/lib/rate-limit';
 
 export interface RegisterVirtualSessionData {
   firstName: string;
@@ -21,6 +22,12 @@ export async function registerForVirtualSession(
   virtualSessionId: string,
   data: RegisterVirtualSessionData
 ) {
+  const rl = await assertPublicActionRateLimit(
+    'public:virtual-register',
+    'publicForm'
+  );
+  if (!rl.ok) return { success: false, error: rl.error };
+
   // Demo Mode: resolve the event for this virtual session and reject if
   // demo-enabled. Uses the server-side DB flag, not any client-supplied param.
   // Placed before the try/catch so the DemoModeMutationError propagates directly.

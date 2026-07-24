@@ -10,6 +10,11 @@ import {
   MODERATION_REJECTION_MESSAGE,
   detectDisallowedContent,
 } from "@/lib/moderation";
+import {
+  checkRateLimitPreset,
+  clientIpFromRequest,
+  rateLimitResponse,
+} from "@/lib/rate-limit";
 import { auth } from "@clerk/nextjs/server";
 
 // GET - list approved reviews for a session
@@ -47,6 +52,12 @@ export async function POST(
   req: NextRequest,
   { params }: { params: Promise<{ slug: string; id: string }> }
 ) {
+  const ip = clientIpFromRequest(req);
+  const rl = checkRateLimitPreset("public:session-reviews", ip, "publicForm");
+  if (!rl.allowed) {
+    return rateLimitResponse(rl);
+  }
+
   const { slug, id: sessionId } = await params;
   const { userId } = await auth();
 

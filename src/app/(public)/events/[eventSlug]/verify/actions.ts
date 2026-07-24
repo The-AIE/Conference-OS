@@ -18,6 +18,7 @@ import {
   issueAndSendContactVerification,
   type DeliveryStatus,
 } from '@/lib/registration-verify-server';
+import { assertPublicActionRateLimit } from '@/lib/rate-limit';
 
 function validId(value: string): boolean {
   return /^[A-Za-z0-9_-]{1,100}$/.test(value);
@@ -60,6 +61,14 @@ export async function verifyEmailTokenAction(input: {
   eventSlug: string;
   token: string;
 }): Promise<{ outcome: VerifyOutcome; message: string }> {
+  const rl = await assertPublicActionRateLimit(
+    'public:verify-email',
+    'publicForm'
+  );
+  if (!rl.ok) {
+    return { outcome: 'invalid', message: rl.error };
+  }
+
   if (!validId(input.eventSlug) || !input.token?.trim()) {
     return {
       outcome: 'invalid',
@@ -81,6 +90,14 @@ export async function verifyPhoneCodeAction(input: {
   registrationId: string;
   code: string;
 }): Promise<{ outcome: VerifyOutcome; message: string; error?: string }> {
+  const rl = await assertPublicActionRateLimit(
+    'public:verify-phone',
+    'publicSensitive'
+  );
+  if (!rl.ok) {
+    return { outcome: 'invalid', message: rl.error, error: rl.error };
+  }
+
   const owned = await loadOwnedRegistration(
     input.eventSlug,
     input.registrationId
@@ -115,6 +132,12 @@ export async function resendContactVerificationAction(input: {
   };
   error?: string;
 }> {
+  const rl = await assertPublicActionRateLimit(
+    'public:verify-resend',
+    'publicSensitive'
+  );
+  if (!rl.ok) return { error: rl.error };
+
   const owned = await loadOwnedRegistration(
     input.eventSlug,
     input.registrationId

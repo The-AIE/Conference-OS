@@ -15,25 +15,11 @@ import {
   HttpUrlValidationError,
   normalizeOptionalHttpUrl,
 } from "@/lib/url-validation";
-
-// In-memory rate limit: 20 requests/min/IP. Resets on redeploy — fine for
-// this endpoint's threat model (application spam / review-queue flooding),
-// not a durable rate limiter. Matches the pattern in
-// src/app/api/subscribe/route.ts and validate-discount/route.ts. (#499)
-const hits = new Map<string, { count: number; resetAt: number }>();
-const WINDOW_MS = 60_000;
-const LIMIT = 20;
-
-function isRateLimited(ip: string): boolean {
-  const now = Date.now();
-  const entry = hits.get(ip);
-  if (!entry || now > entry.resetAt) {
-    hits.set(ip, { count: 1, resetAt: now + WINDOW_MS });
-    return false;
-  }
-  entry.count += 1;
-  return entry.count > LIMIT;
-}
+import {
+  checkRateLimitPreset,
+  clientIpFromRequest,
+  rateLimitResponse,
+} from "@/lib/rate-limit";
 
 export async function GET(
   request: NextRequest,
@@ -122,13 +108,11 @@ export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ slug: string }> }
 ) {
-  // Rate limit before auth/DB work — blocks scripted application spam (#499).
-  const ip =
-    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-    request.headers.get("x-real-ip")?.trim() ||
-    "unknown";
-  if (isRateLimited(ip)) {
-    return apiError("Too many requests. Try again in a minute.", 429);
+  // Rate limit before auth/DB work — blocks scripted application spam (#499 / #94).
+  const ip = clientIpFromRequest(request);
+  const rl = checkRateLimitPreset("public:v1-scholarships", ip, "publicBurst");
+  if (!rl.allowed) {
+    return rateLimitResponse(rl);
   }
 
   const auth = await validateApiKey(request, "scholarships:write");

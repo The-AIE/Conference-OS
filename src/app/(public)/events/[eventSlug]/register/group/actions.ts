@@ -32,6 +32,7 @@ import {
   loadEventSponsorTierScope,
 } from "@/lib/sponsor-consent-server";
 import { generateAccessToken } from "@/lib/access-token";
+import { assertPublicActionRateLimit } from "@/lib/rate-limit";
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const DAY = 24 * 60 * 60 * 1000;
@@ -56,6 +57,12 @@ export interface CreateGroupOrderInput {
 }
 
 export async function createGroupOrder(input: CreateGroupOrderInput) {
+  const rl = await assertPublicActionRateLimit(
+    "public:group-order",
+    "publicForm",
+  );
+  if (!rl.ok) return { error: rl.error };
+
   try {
     const firstName = input.purchaserFirstName.trim();
     const lastName = input.purchaserLastName.trim();
@@ -291,6 +298,12 @@ export async function claimGroupSeat(
     sponsorDataSharingConsent?: boolean;
   },
 ) {
+  const rl = await assertPublicActionRateLimit(
+    "public:group-claim",
+    "publicForm",
+  );
+  if (!rl.ok) return { error: rl.error };
+
   try {
     const firstName = input.firstName.trim();
     const lastName = input.lastName.trim();

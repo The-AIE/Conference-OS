@@ -27,6 +27,7 @@ import { tryAwardKarma } from '@/lib/karma';
 import { escapeHtml } from '@/lib/safe-html';
 import { normalizeOptionalHttpUrl } from '@/lib/url-validation';
 import { revalidatePath } from 'next/cache';
+import { assertPublicActionRateLimit } from '@/lib/rate-limit';
 
 const RETRYABLE_CONFIRMATION_STATUSES: CommStatus[] = ['PENDING', 'FAILED'];
 
@@ -54,6 +55,9 @@ export async function submitCfpProposal(
   requestId: unknown,
   data: unknown
 ) {
+  const rl = await assertPublicActionRateLimit('public:cfp', 'publicForm');
+  if (!rl.ok) return { success: false, error: rl.error };
+
   try {
     const parsedEventId = cfpEventIdSchema.safeParse(eventId);
     const parsedRequestId = cfpRequestIdSchema.safeParse(requestId);

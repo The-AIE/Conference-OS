@@ -8,8 +8,14 @@
  * #499 — rate limit + honeypot on scholarship application submission.
  * Covers the public server action (email-bombing vector) and the v1 API POST.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
+import { _resetRateLimitForTests } from '@/lib/rate-limit';
+
+// Re-enable rate limiting for this suite (vitest defaults it off).
+const _prevRateLimitDisabled = process.env.RATE_LIMIT_DISABLED;
+process.env.RATE_LIMIT_DISABLED = 'false';
+
 
 const mocks = vi.hoisted(() => ({
   headers: vi.fn(),
@@ -59,6 +65,11 @@ vi.mock('@/lib/api-auth', async (importOriginal) => {
 import { submitScholarshipApplication } from '@/app/(public)/events/[eventSlug]/scholarships/actions';
 import { POST as scholarshipsPOST } from '@/app/api/v1/events/[slug]/scholarships/route';
 
+afterAll(() => {
+  if (_prevRateLimitDisabled === undefined) delete process.env.RATE_LIMIT_DISABLED;
+  else process.env.RATE_LIMIT_DISABLED = _prevRateLimitDisabled;
+});
+
 const VALID_FORM = {
   firstName: 'Jane',
   lastName: 'Doe',
@@ -106,6 +117,7 @@ const paramsFor = (slug: string) => ({
 
 beforeEach(() => {
   vi.clearAllMocks();
+  _resetRateLimitForTests();
   mocks.assertNotDemoEventBySlug.mockResolvedValue(undefined);
   mocks.eventFindUnique.mockResolvedValue({
     id: 'event-1',

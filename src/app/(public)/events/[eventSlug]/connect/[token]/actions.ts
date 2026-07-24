@@ -17,6 +17,7 @@ import {
   ATTENDEE_DIRECTORY_FLAG,
   isFeatureEnabled,
 } from '@/lib/event-features';
+import { assertPublicActionRateLimit } from '@/lib/rate-limit';
 
 export type ConnectViaQrResult =
   | { success: true; mutual: boolean; alreadyConnected: boolean }
@@ -30,6 +31,12 @@ export async function connectViaQrAction(input: {
   eventSlug: string;
   token: string;
 }): Promise<ConnectViaQrResult> {
+  const rl = await assertPublicActionRateLimit(
+    'public:connect-qr',
+    'publicForm'
+  );
+  if (!rl.ok) return { success: false, error: rl.error };
+
   const eventSlug =
     typeof input?.eventSlug === 'string' ? input.eventSlug.trim() : '';
   const token = typeof input?.token === 'string' ? input.token.trim() : '';

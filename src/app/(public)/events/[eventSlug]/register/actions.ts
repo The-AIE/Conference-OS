@@ -35,6 +35,7 @@ import {
 } from '@/lib/sponsor-consent-server';
 import { generateAccessToken } from '@/lib/access-token';
 import { onRegistrationConfirmedForWebinarSync } from '@/lib/esp/webinar-registrant-dispatch';
+import { assertPublicActionRateLimit } from '@/lib/rate-limit';
 
 interface ValidateDiscountCodeInput {
   eventId: string;
@@ -125,6 +126,12 @@ function discountedPrice(
 export async function validateDiscountCode(
   input: ValidateDiscountCodeInput
 ): Promise<{ data?: DiscountCode; error?: string }> {
+  const rl = await assertPublicActionRateLimit(
+    'public:register-validate-discount',
+    'publicBurst'
+  );
+  if (!rl.ok) return { error: rl.error };
+
   try {
     const discountCode = await prisma.discountCode.findFirst({
       where: {
@@ -167,6 +174,12 @@ export async function validateDiscountCode(
 export async function createRegistration(
   input: CreateRegistrationInput
 ): Promise<{ data?: Registration; error?: string }> {
+  const rl = await assertPublicActionRateLimit(
+    'public:register',
+    'publicForm'
+  );
+  if (!rl.ok) return { error: rl.error };
+
   // Demo Mode: reject all mutations against demo-enabled events before any
   // DB write. The check reads the server-side `demoMode` flag — not any
   // client-supplied parameter — so it cannot be forged. Placed before the
@@ -358,6 +371,12 @@ export async function createRegistration(
 export async function requestInvoiceRegistration(
   input: RequestInvoiceInput
 ): Promise<{ data?: { registrationId: string; invoiceToken: string }; error?: string }> {
+  const rl = await assertPublicActionRateLimit(
+    'public:register-invoice',
+    'publicForm'
+  );
+  if (!rl.ok) return { error: rl.error };
+
   // Demo Mode: reject all mutations against demo-enabled events.
   await assertNotDemoEvent(input.eventId);
 

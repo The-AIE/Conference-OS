@@ -15,6 +15,7 @@ import {
   parseVolunteerSignupInput,
   type VolunteerSignupInput,
 } from '@/lib/volunteers-core';
+import { assertPublicActionRateLimit } from '@/lib/rate-limit';
 
 interface SignupResult {
   success: boolean;
@@ -30,6 +31,12 @@ export async function submitVolunteerSignup(
   eventSlug: string,
   input: VolunteerSignupInput
 ): Promise<SignupResult> {
+  const rl = await assertPublicActionRateLimit(
+    'public:volunteer-signup',
+    'publicForm'
+  );
+  if (!rl.ok) return { success: false, error: rl.error };
+
   try {
     await assertNotDemoEventBySlug(eventSlug);
 

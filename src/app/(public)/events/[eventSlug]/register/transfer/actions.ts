@@ -22,6 +22,7 @@ import {
   validateTransferIdentity,
   type TransferIdentityInput,
 } from '@/lib/ticket-transfer';
+import { assertPublicActionRateLimit } from '@/lib/rate-limit';
 
 const TRANSFER_ACTION = 'REGISTRATION_TRANSFERRED';
 const GENERIC_LINK_MESSAGE =
@@ -74,6 +75,12 @@ function transferUrl(origin: string, eventSlug: string, token: string) {
 export async function requestTicketTransferLink(
   input: RequestTransferLinkInput,
 ): Promise<{ data?: { message: string }; error?: string }> {
+  const rl = await assertPublicActionRateLimit(
+    'public:transfer-request-link',
+    'publicSensitive',
+  );
+  if (!rl.ok) return { error: rl.error };
+
   if (!validIdentifier(input.registrationId) || !validIdentifier(input.eventSlug)) {
     return { data: { message: GENERIC_LINK_MESSAGE } };
   }
@@ -312,6 +319,12 @@ async function performTransfer(input: TransferTicketInput) {
 export async function transferTicket(
   input: TransferTicketInput,
 ): Promise<{ data?: { completed: true; emailWarning?: string }; error?: string }> {
+  const rl = await assertPublicActionRateLimit(
+    'public:transfer-ticket',
+    'publicForm',
+  );
+  if (!rl.ok) return { error: rl.error };
+
   if (!validIdentifier(input.eventSlug) || !isTransferTokenShape(input.token)) {
     return { error: 'This transfer link is invalid or has expired' };
   }
