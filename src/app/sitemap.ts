@@ -6,6 +6,10 @@
 import { MetadataRoute } from "next";
 import { prisma } from "@/lib/db";
 import { resolvePublicAppOrigin } from "@/lib/public-app-url";
+import {
+  eventPublicOrigin,
+  normalizeCustomDomain,
+} from "@/lib/custom-domain-core";
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const baseUrl = resolvePublicAppOrigin();
@@ -40,60 +44,65 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
         cfpOpen: true,
         scholarshipOpen: true,
         ticketSaleOpen: true,
+        customDomain: true,
       },
     });
 
     const eventPages: MetadataRoute.Sitemap = events.flatMap((event) => {
-      const pages: MetadataRoute.Sitemap = [
-        {
-          url: `${baseUrl}/events/${event.slug}`,
-          lastModified: event.updatedAt,
-          changeFrequency: "weekly",
-          priority: 0.8,
-        },
-        {
-          url: `${baseUrl}/events/${event.slug}/schedule`,
-          lastModified: event.updatedAt,
-          changeFrequency: "daily",
-          priority: 0.7,
-        },
-        {
-          url: `${baseUrl}/events/${event.slug}/speakers`,
-          lastModified: event.updatedAt,
-          changeFrequency: "weekly",
-          priority: 0.7,
-        },
+      const custom = normalizeCustomDomain(event.customDomain);
+      // Prefer custom-domain URLs when active (#3); keep platform path as well
+      // so existing /events/{slug} links stay indexed until redirects harden.
+      const origins = custom
+        ? [eventPublicOrigin(custom), baseUrl]
+        : [baseUrl];
+
+      const pathSuffixes: Array<{
+        path: string;
+        changeFrequency: MetadataRoute.Sitemap[0]["changeFrequency"];
+        priority: number;
+      }> = [
+        { path: "", changeFrequency: "weekly", priority: 0.8 },
+        { path: "/schedule", changeFrequency: "daily", priority: 0.7 },
+        { path: "/speakers", changeFrequency: "weekly", priority: 0.7 },
       ];
 
       if (event.ticketSaleOpen) {
-        pages.push({
-          url: `${baseUrl}/events/${event.slug}/register`,
-          lastModified: event.updatedAt,
+        pathSuffixes.push({
+          path: "/register",
           changeFrequency: "daily",
           priority: 0.8,
         });
       }
-
       if (event.cfpOpen) {
-        pages.push({
-          url: `${baseUrl}/events/${event.slug}/cfp`,
-          lastModified: event.updatedAt,
+        pathSuffixes.push({
+          path: "/cfp",
           changeFrequency: "weekly",
           priority: 0.6,
         });
       }
-
       if (event.scholarshipOpen) {
-        pages.push({
-          url: `${baseUrl}/events/${event.slug}/scholarships`,
-          lastModified: event.updatedAt,
+        pathSuffixes.push({
+          path: "/scholarships",
           changeFrequency: "weekly",
           priority: 0.5,
         });
       }
 
-      // Networking directory isn't built yet (parked per architecture-notes.md
-      // Phase 0 recon) — no /networking route to list until it exists.
+      const pages: MetadataRoute.Sitemap = [];
+      for (const origin of origins) {
+        const isCustom = custom != null && origin === eventPublicOrigin(custom);
+        for (const entry of pathSuffixes) {
+          const url = isCustom
+            ? `${origin}${entry.path || ""}` || origin
+            : `${origin}/events/${event.slug}${entry.path}`;
+          pages.push({
+            url: url === origin || url === `${origin}/` ? origin : url,
+            lastModified: event.updatedAt,
+            changeFrequency: entry.changeFrequency,
+            priority: entry.priority,
+          });
+        }
+      }
 
       return pages;
     });

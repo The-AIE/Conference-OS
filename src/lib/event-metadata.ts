@@ -7,6 +7,10 @@
 import type { Metadata } from "next";
 import { format } from "date-fns";
 import { publicAppUrl, resolvePublicAppOrigin } from "@/lib/public-app-url";
+import {
+  eventPublicOrigin,
+  normalizeCustomDomain,
+} from "@/lib/custom-domain-core";
 
 export type EventMetadataSource = {
   name: string;
@@ -17,6 +21,8 @@ export type EventMetadataSource = {
   startDate?: Date | string | null;
   endDate?: Date | string | null;
   websiteUrl?: string | null;
+  /** #3: when set, canonical/OG URLs use https://{customDomain}. */
+  customDomain?: string | null;
   venue?: {
     city?: string | null;
     state?: string | null;
@@ -95,9 +101,23 @@ export function buildEventMetadata(
     path?: string;
   }
 ): Metadata {
-  const origin = resolvePublicAppOrigin();
+  const custom = normalizeCustomDomain(event.customDomain);
+  const origin = custom
+    ? eventPublicOrigin(custom)
+    : resolvePublicAppOrigin();
   const path = options?.path ?? `/events/${event.slug}`;
-  const canonical = publicAppUrl(path);
+  // On a custom domain, prefer root-relative public paths when the path is
+  // the event home so `https://conf.example.com/` is canonical, not
+  // `https://conf.example.com/events/slug`.
+  let canonicalPath = path;
+  if (custom && path === `/events/${event.slug}`) {
+    canonicalPath = "/";
+  } else if (custom && path.startsWith(`/events/${event.slug}/`)) {
+    canonicalPath = path.slice(`/events/${event.slug}`.length) || "/";
+  }
+  const canonical = custom
+    ? `${origin}${canonicalPath === "/" ? "" : canonicalPath}` || origin
+    : publicAppUrl(path);
   const section = options?.section?.trim();
   const title = section ? `${section} · ${event.name}` : event.name;
   const description = buildDescription(event);

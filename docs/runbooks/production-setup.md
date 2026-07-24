@@ -92,6 +92,7 @@ Mark executes the runbook and records evidence.
 3. Add production domain to Clerk allowed origins.
 4. Missing or placeholder keys fail closed to `/setup-required`; protected routes do not become public. Configure a matched live key pair before authenticated production use.
 5. Grant yourself admin: Clerk dashboard → user → public metadata → `{"role": "admin"}`.
+6. **Custom event domains (#3):** when an organizer activates `Event.customDomain`, also (a) attach that hostname on the Vercel project for `conference-os-vercel`, and (b) add the same origin to Clerk **Allowed origins** / satellite domains so sign-in cookies and redirects work on the custom host. Keep `NEXT_PUBLIC_APP_URL` as the org/platform domain — do not point it at a single event custom domain. DNS ownership is proven in-app via TXT at `_conferenceos-challenge.<domain>` before the field is stored.
 
 ## 3. Payments (Stripe)
 

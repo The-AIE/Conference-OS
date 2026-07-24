@@ -116,6 +116,8 @@ function makeEvent(overrides: Partial<Event> = {}): Event {
     // #116: public vs private visibility
     visibility: 'PUBLIC',
     accessPasswordHash: null,
+    // #3 custom domain; null = default /[slug] path.
+    customDomain: null,
     // Product feature flags map (schema-delta §Y); null = all off.
     features: null,
     // #454 peer messaging daily cap; null = default

@@ -32,6 +32,17 @@ import {
   createCspNonce,
   CSP_NONCE_HEADER,
 } from "@/lib/security-headers";
+import {
+  isPlatformHost,
+  mapCustomDomainPath,
+  normalizeHostHeader,
+} from "@/lib/custom-domain-core";
+import {
+  buildFrameAncestorsCsp,
+  clientIpFromHeaders,
+  evaluateEmbedAccess,
+  hostFromOriginOrReferer,
+} from "@/lib/embed-access";
 
 // Type-only import above is erased at compile time, so it's safe even when
 // Clerk isn't configured at runtime — the require() below is the real
@@ -423,6 +434,186 @@ function applyPublicCacheHeaders(
   return response;
 }
 
+/**
+ * Embed routes (#137): allow framing only for configured ancestors.
+ * Global CSP uses frame-ancestors 'none'; we replace it for /embed/*.
+ * X-Frame-Options DENY from next.config is cleared so CSP can control framing.
+ */
+function applyEmbedSecurityHeaders(
+  response: NextResponse,
+  frameAncestorsDirective: string,
+): NextResponse {
+  const existingCsp = response.headers.get("Content-Security-Policy");
+  if (existingCsp) {
+    const parts = existingCsp
+      .split(";")
+      .map((p) => p.trim())
+      .filter(Boolean)
+      .filter((p) => !p.toLowerCase().startsWith("frame-ancestors"));
+    parts.push(frameAncestorsDirective);
+    response.headers.set("Content-Security-Policy", parts.join("; "));
+  } else {
+    response.headers.set("Content-Security-Policy", frameAncestorsDirective);
+  }
+  response.headers.delete("X-Frame-Options");
+  return response;
+}
+
+const EMBED_SCHEDULE_PATH =
+  /^\/embed\/([^/]+)\/schedule\/?$/;
+
+/**
+ * Best-effort middleware gate for embed routes. Full enforcement also runs
+ * in the page (DB-backed). Middleware denies when token is present in the
+ * edge cache of allowlists via a same-origin public API lookup.
+ */
+async function handleEmbedRoute(req: NextRequest): Promise<NextResponse | null> {
+  const match = EMBED_SCHEDULE_PATH.exec(req.nextUrl.pathname);
+  if (!match) return null;
+
+  const token = match[1];
+  if (!token || token.length < 16) {
+    return withCspHeader(
+      new NextResponse("Not found", { status: 404 }),
+      req,
+    );
+  }
+
+  // Look up allowlist via public API so middleware stays free of Prisma/Node.
+  let allowedDomains: string[] = [];
+  let allowedCidrs: string[] = [];
+  let enabled = false;
+  try {
+    const lookupUrl = new URL(
+      `/api/public/embed-access?token=${encodeURIComponent(token)}`,
+      req.nextUrl.origin,
+    );
+    const res = await fetch(lookupUrl, {
+      headers: { accept: "application/json" },
+      // Avoid caching deny decisions across token rotations for too long.
+      next: { revalidate: 30 },
+    });
+    if (res.ok) {
+      const body = (await res.json()) as {
+        enabled?: boolean;
+        allowedDomains?: string[];
+        allowedCidrs?: string[];
+      };
+      enabled = Boolean(body.enabled);
+      allowedDomains = Array.isArray(body.allowedDomains)
+        ? body.allowedDomains
+        : [];
+      allowedCidrs = Array.isArray(body.allowedCidrs) ? body.allowedCidrs : [];
+    }
+  } catch {
+    // Fall through to page-level enforcement if lookup fails.
+    const response = nextWithCsp(req);
+    return applyEmbedSecurityHeaders(
+      response,
+      "frame-ancestors 'none'",
+    );
+  }
+
+  const requestHost = hostFromOriginOrReferer(
+    req.headers.get("origin"),
+    req.headers.get("referer"),
+  );
+  const clientIp = clientIpFromHeaders({
+    get: (name) => req.headers.get(name),
+  });
+  const access = evaluateEmbedAccess({
+    enabled,
+    allowedDomains,
+    allowedCidrs,
+    requestHost,
+    clientIp,
+  });
+
+  const frameAncestors = buildFrameAncestorsCsp(
+    access.allowed ? allowedDomains : [],
+  );
+
+  // Always continue to the page so it can render the authorized schedule or
+  // a clear unauthorized state. Middleware only adjusts framing headers.
+  const response = nextWithCsp(req);
+  return applyEmbedSecurityHeaders(response, frameAncestors);
+}
+
+/**
+ * Host-based rewrite for Event.customDomain (#3). Platform hosts are ignored.
+ */
+async function rewriteCustomDomainHost(
+  req: NextRequest,
+): Promise<NextResponse | null> {
+  const host = normalizeHostHeader(
+    req.headers.get("x-forwarded-host") ?? req.headers.get("host"),
+  );
+  if (!host || isPlatformHost(host)) return null;
+
+  // Never rewrite API, static, or auth surfaces through the event path.
+  const { pathname } = req.nextUrl;
+  if (
+    pathname.startsWith("/api/") ||
+    pathname.startsWith("/_next") ||
+    pathname.startsWith("/sign-in") ||
+    pathname.startsWith("/sign-up") ||
+    pathname.startsWith("/embed/") ||
+    pathname.startsWith("/organizer")
+  ) {
+    return null;
+  }
+
+  try {
+    const lookupUrl = new URL(
+      `/api/public/custom-domain?host=${encodeURIComponent(host)}`,
+      req.nextUrl.origin,
+    );
+    const res = await fetch(lookupUrl, {
+      headers: { accept: "application/json" },
+      next: { revalidate: 60 },
+    });
+    if (!res.ok) return null;
+    const body = (await res.json()) as { slug?: string | null };
+    if (!body.slug) return null;
+
+    const mapped = mapCustomDomainPath(pathname, body.slug);
+    if (mapped === pathname) {
+      // Still attach a marker header for debugging / SEO helpers.
+      const response = nextWithCsp(req);
+      response.headers.set("x-event-custom-domain", host);
+      response.headers.set("x-event-slug", body.slug);
+      return response;
+    }
+
+    const url = req.nextUrl.clone();
+    url.pathname = mapped;
+    const response = NextResponse.rewrite(url, {
+      request: {
+        headers: (() => {
+          const h = new Headers(req.headers);
+          const nonce = createCspNonce();
+          const csp = buildContentSecurityPolicy({ nonce });
+          h.set(CSP_NONCE_HEADER, nonce);
+          h.set("Content-Security-Policy", csp);
+          h.set("x-event-custom-domain", host);
+          h.set("x-event-slug", body.slug);
+          return h;
+        })(),
+      },
+    });
+    const nonce = response.headers.get(CSP_NONCE_HEADER) ?? createCspNonce();
+    response.headers.set(
+      "Content-Security-Policy",
+      buildContentSecurityPolicy({ nonce }),
+    );
+    response.headers.set("x-event-custom-domain", host);
+    response.headers.set("x-event-slug", body.slug);
+    return withRequestId(response, resolveRequestId(req));
+  } catch {
+    return null;
+  }
+}
+
 export default async function middleware(req: NextRequest) {
   // Next.js 16 drops a valueless query key from the Page `searchParams`
   // object. Preserve the documented `/?demo` shorthand by normalizing it
@@ -435,6 +626,21 @@ export default async function middleware(req: NextRequest) {
     const normalizedUrl = req.nextUrl.clone();
     normalizedUrl.searchParams.set("demo", "1");
     return withCspHeader(NextResponse.redirect(normalizedUrl), req);
+  }
+
+  // #137 embed framing headers (before Clerk so unauthenticated embeds work).
+  const embedResponse = await handleEmbedRoute(req);
+  if (embedResponse) {
+    return embedResponse;
+  }
+
+  // #3 custom domain host → /events/{slug}/... rewrite.
+  const domainRewrite = await rewriteCustomDomainHost(req);
+  if (domainRewrite) {
+    return applyPublicCacheHeaders(
+      req,
+      captureMarketingAttribution(req, domainRewrite),
+    );
   }
 
   if (clerkMw) {

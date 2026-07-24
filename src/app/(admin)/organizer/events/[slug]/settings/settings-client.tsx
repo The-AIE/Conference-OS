@@ -33,7 +33,10 @@ import ReviewsSection from './sections/reviews';
 import DangerZoneSection from './sections/danger-zone';
 import DemoModeSection from './sections/demo-mode';
 import VisibilitySection from './sections/visibility';
+import CustomDomainSection from './sections/custom-domain';
+import EmbedsSection from './sections/embeds';
 import type { SlackSettingsDto } from '@/lib/integrations/slack';
+import type { EmbedConfigDto } from '@/lib/embed-config';
 
 type EventWithRelations = Event & {
   venue: (Venue & { rooms: Room[] }) | null;
@@ -51,6 +54,7 @@ interface SettingsPageClientProps {
   venues: (Venue & { rooms: Room[] })[];
   slackSettings: SlackSettingsDto;
   testimonials: EventTestimonial[];
+  embedConfigs: EmbedConfigDto[];
   initialTab?: string;
 }
 
@@ -66,6 +70,8 @@ type SectionTab =
   | 'policies'
   | 'esp'
   | 'slack'
+  | 'embeds'
+  | 'custom-domain'
   | 'agent'
   | 'knowledge'
   | 'reviews'
@@ -77,6 +83,7 @@ const SECTIONS: { id: SectionTab; label: string }[] = [
   { id: 'visibility', label: 'Visibility' },
   { id: 'branding', label: 'Branding & Theme' },
   { id: 'public-page', label: 'Public page' },
+  { id: 'custom-domain', label: 'Custom domain' },
   { id: 'tracking', label: 'Tracking & Pixels' },
   { id: 'venue-rooms', label: 'Venue & Rooms' },
   { id: 'tickets', label: 'Tickets' },
@@ -84,6 +91,7 @@ const SECTIONS: { id: SectionTab; label: string }[] = [
   { id: 'policies', label: 'Policies' },
   { id: 'esp', label: 'ESP Integration' },
   { id: 'slack', label: 'Slack' },
+  { id: 'embeds', label: 'Embeds' },
   { id: 'agent', label: 'AI Agent' },
   { id: 'knowledge', label: 'Knowledge Base' },
   { id: 'reviews', label: 'Reviews' },
@@ -100,6 +108,7 @@ export default function SettingsPageClient({
   venues,
   slackSettings,
   testimonials,
+  embedConfigs,
   initialTab,
 }: SettingsPageClientProps) {
   const [activeTab, setActiveTab] = useState<SectionTab>(
@@ -159,6 +168,12 @@ export default function SettingsPageClient({
           {activeTab === 'public-page' && (
             <PublicPageSection event={event} pageConfig={event.pageConfig} />
           )}
+          {activeTab === 'custom-domain' && (
+            <CustomDomainSection
+              eventId={event.id}
+              initialDomain={event.customDomain}
+            />
+          )}
           {activeTab === 'tracking' && (
             <TrackingSection event={event} />
           )}
@@ -182,6 +197,9 @@ export default function SettingsPageClient({
               eventId={event.id}
               initialSettings={slackSettings}
             />
+          )}
+          {activeTab === 'embeds' && (
+            <EmbedsSection eventId={event.id} initialConfigs={embedConfigs} />
           )}
           {activeTab === 'agent' && (
             <AiAgentSection event={event} />

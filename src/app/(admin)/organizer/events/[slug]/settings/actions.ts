@@ -39,6 +39,19 @@ import {
   sealSecret,
   SECRET_AAD,
 } from '@/lib/secrets-encryption';
+import {
+  customDomainChallengeHostname,
+  customDomainTxtRecordValue,
+  normalizeCustomDomain,
+  verifyCustomDomainDns,
+} from '@/lib/custom-domain';
+import {
+  generateEmbedToken,
+  normalizeCidrList,
+  normalizeDomainList,
+  toEmbedConfigDto,
+  type EmbedConfigDto,
+} from '@/lib/embed-config';
 
 export async function updateEventDetails(
   eventId: string,
@@ -987,4 +1000,260 @@ export async function updateEventVisibility(
     hasAccessPassword: Boolean(updated.accessPasswordHash),
     slug: updated.slug,
   };
+}
+
+// ─── CUSTOM DOMAIN (#3) ────────────────────────────────────
+
+export type CustomDomainSettingsDto = {
+  customDomain: string | null;
+  /** Domain the organizer is about to verify (not stored until verified). */
+  challengeHostname: string | null;
+  txtRecordValue: string | null;
+};
+
+export async function getCustomDomainChallenge(
+  eventId: string,
+  domainInput: string,
+): Promise<
+  | { success: true; domain: string; challengeHostname: string; txtRecordValue: string }
+  | { success: false; error: string }
+> {
+  await requireAdmin();
+  const event = await prisma.event.findUnique({
+    where: { id: eventId },
+    select: { id: true },
+  });
+  if (!event) return { success: false, error: 'Event not found' };
+
+  const domain = normalizeCustomDomain(domainInput);
+  if (!domain) {
+    return {
+      success: false,
+      error: 'Enter a valid hostname (e.g. conference.example.com), without https://',
+    };
+  }
+
+  const taken = await prisma.event.findFirst({
+    where: { customDomain: domain, NOT: { id: eventId } },
+    select: { id: true },
+  });
+  if (taken) {
+    return { success: false, error: 'That domain is already assigned to another event' };
+  }
+
+  return {
+    success: true,
+    domain,
+    challengeHostname: customDomainChallengeHostname(domain),
+    txtRecordValue: customDomainTxtRecordValue(eventId, domain),
+  };
+}
+
+/**
+ * Verify DNS TXT ownership, then store Event.customDomain (or clear when empty).
+ */
+export async function verifyAndSetCustomDomain(
+  eventId: string,
+  domainInput: string | null,
+): Promise<
+  | { success: true; customDomain: string | null }
+  | { success: false; error: string }
+> {
+  await requireAdmin();
+
+  const event = await prisma.event.findUnique({
+    where: { id: eventId },
+    select: { id: true, slug: true },
+  });
+  if (!event) return { success: false, error: 'Event not found' };
+
+  // Clear
+  if (domainInput == null || domainInput.trim() === '') {
+    await prisma.event.update({
+      where: { id: eventId },
+      data: { customDomain: null },
+    });
+    revalidatePath(`/organizer/events/${event.slug}/settings`);
+    revalidatePath(`/events/${event.slug}`);
+    revalidatePath('/sitemap.xml');
+    return { success: true, customDomain: null };
+  }
+
+  const domain = normalizeCustomDomain(domainInput);
+  if (!domain) {
+    return {
+      success: false,
+      error: 'Enter a valid hostname (e.g. conference.example.com), without https://',
+    };
+  }
+
+  const taken = await prisma.event.findFirst({
+    where: { customDomain: domain, NOT: { id: eventId } },
+    select: { id: true },
+  });
+  if (taken) {
+    return { success: false, error: 'That domain is already assigned to another event' };
+  }
+
+  const dns = await verifyCustomDomainDns(eventId, domain);
+  if (!dns.ok) {
+    return { success: false, error: dns.reason };
+  }
+
+  await prisma.event.update({
+    where: { id: eventId },
+    data: { customDomain: domain },
+  });
+
+  revalidatePath(`/organizer/events/${event.slug}/settings`);
+  revalidatePath(`/events/${event.slug}`);
+  revalidatePath('/sitemap.xml');
+  return { success: true, customDomain: domain };
+}
+
+// ─── EMBEDS (#137) ─────────────────────────────────────────
+
+export async function listEmbedConfigs(
+  eventId: string,
+): Promise<EmbedConfigDto[]> {
+  await requireAdmin();
+  const configs = await prisma.embedConfig.findMany({
+    where: { eventId },
+    orderBy: { createdAt: 'desc' },
+  });
+  return configs.map((c) => toEmbedConfigDto(c));
+}
+
+export async function createEmbedConfig(
+  eventId: string,
+  data: {
+    allowedDomains: string[] | string;
+    allowedCidrs?: string[] | string;
+    enabled?: boolean;
+  },
+): Promise<
+  | { success: true; config: EmbedConfigDto }
+  | { success: false; error: string }
+> {
+  const userId = await requireAdmin();
+
+  const event = await prisma.event.findUnique({
+    where: { id: eventId },
+    select: { id: true, slug: true },
+  });
+  if (!event) return { success: false, error: 'Event not found' };
+
+  const allowedDomains = normalizeDomainList(data.allowedDomains);
+  const allowedCidrs = normalizeCidrList(data.allowedCidrs ?? []);
+
+  if (allowedDomains.length === 0 && allowedCidrs.length === 0) {
+    return {
+      success: false,
+      error:
+        'Add at least one allowed domain or CIDR. Empty allowlists deny all embeds.',
+    };
+  }
+
+  const config = await prisma.embedConfig.create({
+    data: {
+      eventId,
+      kind: 'SCHEDULE',
+      token: generateEmbedToken(),
+      allowedDomains,
+      allowedCidrs,
+      enabled: data.enabled !== false,
+      createdBy: userId,
+    },
+  });
+
+  revalidatePath(`/organizer/events/${event.slug}/settings`);
+  return { success: true, config: toEmbedConfigDto(config) };
+}
+
+export async function updateEmbedConfig(
+  embedId: string,
+  data: {
+    allowedDomains?: string[] | string;
+    allowedCidrs?: string[] | string;
+    enabled?: boolean;
+  },
+): Promise<
+  | { success: true; config: EmbedConfigDto }
+  | { success: false; error: string }
+> {
+  await requireAdmin();
+
+  const existing = await prisma.embedConfig.findUnique({
+    where: { id: embedId },
+    include: { event: { select: { slug: true } } },
+  });
+  if (!existing) return { success: false, error: 'Embed not found' };
+
+  const allowedDomains =
+    data.allowedDomains !== undefined
+      ? normalizeDomainList(data.allowedDomains)
+      : existing.allowedDomains;
+  const allowedCidrs =
+    data.allowedCidrs !== undefined
+      ? normalizeCidrList(data.allowedCidrs)
+      : existing.allowedCidrs;
+
+  if (allowedDomains.length === 0 && allowedCidrs.length === 0) {
+    return {
+      success: false,
+      error:
+        'Add at least one allowed domain or CIDR. Empty allowlists deny all embeds.',
+    };
+  }
+
+  const config = await prisma.embedConfig.update({
+    where: { id: embedId },
+    data: {
+      allowedDomains,
+      allowedCidrs,
+      ...(data.enabled !== undefined ? { enabled: data.enabled } : {}),
+    },
+  });
+
+  revalidatePath(`/organizer/events/${existing.event.slug}/settings`);
+  return { success: true, config: toEmbedConfigDto(config) };
+}
+
+export async function deleteEmbedConfig(
+  embedId: string,
+): Promise<{ success: true } | { success: false; error: string }> {
+  await requireAdmin();
+
+  const existing = await prisma.embedConfig.findUnique({
+    where: { id: embedId },
+    include: { event: { select: { slug: true } } },
+  });
+  if (!existing) return { success: false, error: 'Embed not found' };
+
+  await prisma.embedConfig.delete({ where: { id: embedId } });
+  revalidatePath(`/organizer/events/${existing.event.slug}/settings`);
+  return { success: true };
+}
+
+export async function rotateEmbedToken(
+  embedId: string,
+): Promise<
+  | { success: true; config: EmbedConfigDto }
+  | { success: false; error: string }
+> {
+  await requireAdmin();
+
+  const existing = await prisma.embedConfig.findUnique({
+    where: { id: embedId },
+    include: { event: { select: { slug: true } } },
+  });
+  if (!existing) return { success: false, error: 'Embed not found' };
+
+  const config = await prisma.embedConfig.update({
+    where: { id: embedId },
+    data: { token: generateEmbedToken() },
+  });
+
+  revalidatePath(`/organizer/events/${existing.event.slug}/settings`);
+  return { success: true, config: toEmbedConfigDto(config) };
 }

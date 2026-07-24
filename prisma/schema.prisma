@@ -146,6 +146,9 @@ model Event {
   /// #116: bcrypt hash of shared access password; never plaintext; server-only.
   /// Null = no password (private+no-password = unlisted-but-linkable).
   accessPasswordHash               String?
+  /// #3: apex or subdomain served for this event (host-based routing in
+  /// middleware). Stored lowercase, no scheme. Null = default /[slug] path.
+  customDomain                     String?          @unique
   createdAt                        DateTime         @default(now())
   updatedAt                        DateTime         @updatedAt
 
@@ -222,6 +225,7 @@ model Event {
   /// Max new peer messages a registration may send per UTC day. Null = default (20).
   peerMessageDailyLimit  Int?
   eventMembers           EventMember[] // #446 event-scoped membership spine
+  embedConfigs           EmbedConfig[] // #137
 }
 
 enum EventStatus {
@@ -2962,4 +2966,31 @@ model EventMember {
   @@index([eventId])
   @@index([userId])
   @@index([eventId, role])
+}
+
+// ─── EMBEDS (#137) ────────────────────────────────────────
+
+enum EmbedKind {
+  SCHEDULE
+}
+
+/// #137: one embeddable surface configuration. token identifies the config
+/// server-side (allowlist is never trusted from the client). Empty
+/// allowedDomains = deny all (fail-closed).
+model EmbedConfig {
+  id             String    @id @default(cuid())
+  eventId        String
+  event          Event     @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  kind           EmbedKind @default(SCHEDULE)
+  token          String    @unique
+  /// Exact hosts or wildcard subdomains ("*.example.com").
+  allowedDomains String[]  @default([])
+  /// CIDR ranges, e.g. "203.0.113.0/24".
+  allowedCidrs   String[]  @default([])
+  enabled        Boolean   @default(true)
+  createdBy      String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([eventId])
 }

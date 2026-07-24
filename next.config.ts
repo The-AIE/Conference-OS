@@ -71,6 +71,8 @@ const nextConfig: NextConfig = {
 
     return [
       // Global security headers (and staging noindex).
+      // Note: X-Frame-Options DENY is global; middleware deletes it on
+      // `/embed/*` and sets CSP frame-ancestors for allowlisted hosts (#137).
       {
         source: "/:path*",
         headers: [...security, ...stagingRobots],

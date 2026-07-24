@@ -9,6 +9,7 @@ import { requireAdminOrDemoEvent } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { notFound } from 'next/navigation';
 import { toSlackSettingsDto } from '@/lib/integrations/slack';
+import { toEmbedConfigDto } from '@/lib/embed-config';
 import SettingsPageClient from './settings-client';
 
 interface SettingsPageProps {
@@ -68,27 +69,32 @@ export default async function SettingsPage({ params, searchParams }: SettingsPag
     hasAccessPassword,
   };
 
-  const [venues, slackIntegration, testimonials] = await Promise.all([
-    prisma.venue.findMany({
-      include: {
-        rooms: {
-          where: { isActive: true },
-          orderBy: { name: 'asc' },
+  const [venues, slackIntegration, testimonials, embedConfigs] =
+    await Promise.all([
+      prisma.venue.findMany({
+        include: {
+          rooms: {
+            where: { isActive: true },
+            orderBy: { name: 'asc' },
+          },
         },
-      },
-      orderBy: { name: 'asc' },
-    }),
-    // Never select webhookUrl in the render path. React receives only the
-    // redacted status DTO produced below.
-    prisma.slackIntegration.findUnique({
-      where: { eventId: event.id },
-      select: { enabled: true, triggers: true },
-    }),
-    prisma.eventTestimonial.findMany({
-      where: { eventId: event.id },
-      orderBy: [{ isHighlighted: 'desc' }, { createdAt: 'desc' }],
-    }),
-  ]);
+        orderBy: { name: 'asc' },
+      }),
+      // Never select webhookUrl in the render path. React receives only the
+      // redacted status DTO produced below.
+      prisma.slackIntegration.findUnique({
+        where: { eventId: event.id },
+        select: { enabled: true, triggers: true },
+      }),
+      prisma.eventTestimonial.findMany({
+        where: { eventId: event.id },
+        orderBy: [{ isHighlighted: 'desc' }, { createdAt: 'desc' }],
+      }),
+      prisma.embedConfig.findMany({
+        where: { eventId: event.id },
+        orderBy: { createdAt: 'desc' },
+      }),
+    ]);
 
   return (
     <SettingsPageClient
@@ -96,6 +102,7 @@ export default async function SettingsPage({ params, searchParams }: SettingsPag
       venues={venues}
       slackSettings={toSlackSettingsDto(slackIntegration)}
       testimonials={testimonials}
+      embedConfigs={embedConfigs.map((c) => toEmbedConfigDto(c))}
       initialTab={initialTab}
     />
   );
