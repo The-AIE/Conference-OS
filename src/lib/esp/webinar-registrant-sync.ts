@@ -99,6 +99,16 @@ function emptyToNull(value: string | null | undefined): string | null {
   return t ? t : null;
 }
 
+/** Prisma P2002 unique constraint violation (e.g. concurrent second writer). */
+function isUniqueConstraintError(error: unknown): boolean {
+  return Boolean(
+    error &&
+      typeof error === "object" &&
+      "code" in error &&
+      (error as { code?: string }).code === "P2002",
+  );
+}
+
 async function logEspSync(input: {
   eventId: string;
   direction: "OUTBOUND" | "INBOUND";
@@ -507,6 +517,11 @@ export async function pullBeehiivRegistrantsForSession(
   };
 }
 
+/**
+ * Upsert a Beehiiv registrant into VirtualRegistration by
+ * (virtualSessionId, normalized email). Uses the #578 unique constraint:
+ * findUnique + create with P2002 recovery, then fill-empty update.
+ */
 async function upsertFromBeehiivRegistrant(
   virtualSessionId: string,
   registrant: BeehiivWebinarRegistrant,
@@ -517,28 +532,37 @@ async function upsertFromBeehiivRegistrant(
   const beehiivId =
     registrant.id?.trim() || `email:${email}`;
 
-  // Match case-insensitively: store lowercased email; also check original casing.
-  const existing = await prisma.virtualRegistration.findFirst({
+  let existing = await prisma.virtualRegistration.findUnique({
     where: {
-      virtualSessionId,
-      email: { equals: email, mode: "insensitive" },
+      virtualSessionId_email: { virtualSessionId, email },
     },
   });
 
   if (!existing) {
-    await prisma.virtualRegistration.create({
-      data: {
-        virtualSessionId,
-        email,
-        firstName: emptyToNull(registrant.firstName) ?? "Guest",
-        lastName: emptyToNull(registrant.lastName) ?? "",
-        organization: null,
-        externalId: beehiivId,
-        espSynced: true,
-        watchTimeSeconds: 0,
-      },
-    });
-    return "created";
+    try {
+      await prisma.virtualRegistration.create({
+        data: {
+          virtualSessionId,
+          email,
+          firstName: emptyToNull(registrant.firstName) ?? "Guest",
+          lastName: emptyToNull(registrant.lastName) ?? "",
+          organization: null,
+          externalId: beehiivId,
+          espSynced: true,
+          watchTimeSeconds: 0,
+        },
+      });
+      return "created";
+    } catch (err) {
+      if (!isUniqueConstraintError(err)) throw err;
+      // Concurrent writer (auto-enroll or parallel reconcile) won the insert.
+      existing = await prisma.virtualRegistration.findUnique({
+        where: {
+          virtualSessionId_email: { virtualSessionId, email },
+        },
+      });
+      if (!existing) return "unchanged";
+    }
   }
 
   const nextFirst =
@@ -713,10 +737,12 @@ export async function autoEnrollVirtualRegistrationsForRegistration(
   const email = normalizeEmail(registration.email);
 
   for (const virtualSessionId of targetSessionIds) {
-    const found = await prisma.virtualRegistration.findFirst({
+    // #578: upsert on @@unique([virtualSessionId, email]). Find first for the
+    // common path; create with P2002 recovery closes the concurrent gap with
+    // Beehiiv reconcile.
+    const found = await prisma.virtualRegistration.findUnique({
       where: {
-        virtualSessionId,
-        email: { equals: email, mode: "insensitive" },
+        virtualSessionId_email: { virtualSessionId, email },
       },
       select: { id: true, registrationId: true },
     });
@@ -750,10 +776,29 @@ export async function autoEnrollVirtualRegistrationsForRegistration(
       created += 1;
       allIds.push(row.id);
     } catch (err) {
-      console.error(
-        "[webinar-registrant-sync] auto-enroll create failed",
-        err instanceof Error ? err.message : "unknown",
-      );
+      if (!isUniqueConstraintError(err)) {
+        console.error(
+          "[webinar-registrant-sync] auto-enroll create failed",
+          err instanceof Error ? err.message : "unknown",
+        );
+        continue;
+      }
+      // Second writer lost the race — load the winner and link if needed.
+      const winner = await prisma.virtualRegistration.findUnique({
+        where: {
+          virtualSessionId_email: { virtualSessionId, email },
+        },
+        select: { id: true, registrationId: true },
+      });
+      if (!winner) continue;
+      existing += 1;
+      allIds.push(winner.id);
+      if (!winner.registrationId) {
+        await prisma.virtualRegistration.update({
+          where: { id: winner.id },
+          data: { registrationId: registration.id },
+        });
+      }
     }
   }
 

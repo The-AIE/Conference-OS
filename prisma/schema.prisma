@@ -1337,6 +1337,9 @@ model VirtualRegistration {
   externalId       String?
   espSynced        Boolean        @default(false)
   createdAt        DateTime       @default(now())
+
+  /// #578: one registrant per session+email (auto-enroll + Beehiiv reconcile concurrency).
+  @@unique([virtualSessionId, email])
 }
 
 enum VirtualSessionStatus {

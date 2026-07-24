@@ -47,6 +47,15 @@ vi.mock("@/lib/db", () => ({
   },
 }));
 
+/** Prisma-shaped unique violation (@@unique virtualSessionId+email). */
+function uniqueViolation() {
+  const err = new Error("Unique constraint failed") as Error & {
+    code: string;
+  };
+  err.code = "P2002";
+  return err;
+}
+
 vi.mock("@/lib/esp/beehiiv-webinars", async () => {
   const actual = await vi.importActual<
     typeof import("@/lib/esp/beehiiv-webinars")
@@ -303,7 +312,8 @@ describe("pullBeehiivRegistrantsForSession", () => {
       externalId: "webinar_abc",
       session: { eventId: "evt_1" },
     });
-    mocks.virtualRegistrationFindFirst.mockResolvedValue(null);
+    // #578: findUnique on composite unique; miss then create.
+    mocks.virtualRegistrationFindUnique.mockResolvedValue(null);
     mocks.virtualRegistrationCreate.mockResolvedValue({ id: "vr_new" });
 
     const fetchImpl = vi.fn().mockResolvedValue(
@@ -332,6 +342,14 @@ describe("pullBeehiivRegistrantsForSession", () => {
       created: 1,
       updated: 0,
     });
+    expect(mocks.virtualRegistrationFindUnique).toHaveBeenCalledWith({
+      where: {
+        virtualSessionId_email: {
+          virtualSessionId: "vs_1",
+          email: "new@example.com",
+        },
+      },
+    });
     expect(mocks.virtualRegistrationCreate).toHaveBeenCalledWith({
       data: expect.objectContaining({
         virtualSessionId: "vs_1",
@@ -351,7 +369,7 @@ describe("pullBeehiivRegistrantsForSession", () => {
       externalId: "webinar_abc",
       session: { eventId: "evt_1" },
     });
-    mocks.virtualRegistrationFindFirst.mockResolvedValue({
+    mocks.virtualRegistrationFindUnique.mockResolvedValue({
       id: "vr_1",
       email: "ada@example.com",
       firstName: "Ada",
@@ -390,6 +408,66 @@ describe("pullBeehiivRegistrantsForSession", () => {
         firstName: "Ada",
         lastName: "Lovelace",
         externalId: "reg_bee",
+        espSynced: true,
+      }),
+    });
+  });
+
+  it("second writer on create recovers via P2002 and fill-empty updates", async () => {
+    mocks.virtualSessionFindUnique.mockResolvedValue({
+      id: "vs_1",
+      provider: "BEEHIIV",
+      externalId: "webinar_abc",
+      session: { eventId: "evt_1" },
+    });
+    // First findUnique: miss. Create throws unique. Second findUnique: winner.
+    mocks.virtualRegistrationFindUnique
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({
+        id: "vr_winner",
+        email: "race@example.com",
+        firstName: "Ada",
+        lastName: "Lovelace",
+        organization: null,
+        externalId: null,
+        espSynced: false,
+      });
+    mocks.virtualRegistrationCreate.mockRejectedValue(uniqueViolation());
+    mocks.virtualRegistrationUpdate.mockResolvedValue({});
+
+    const fetchImpl = vi.fn().mockResolvedValue(
+      jsonResponse(200, {
+        data: [
+          {
+            id: "reg_race",
+            email: "race@example.com",
+            first_name: "Bee",
+            last_name: "Hive",
+          },
+        ],
+      }),
+    );
+
+    const client = new BeehiivWebinarsClient({
+      env: CONFIGURED_ENV,
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      capabilities: enabled("list_registrants"),
+    });
+
+    const result = await pullBeehiivRegistrantsForSession("vs_1", { client });
+    expect(result).toMatchObject({
+      status: "ok",
+      listed: 1,
+      created: 0,
+      updated: 1,
+    });
+    expect(mocks.virtualRegistrationCreate).toHaveBeenCalled();
+    expect(mocks.virtualRegistrationUpdate).toHaveBeenCalledWith({
+      where: { id: "vr_winner" },
+      data: expect.objectContaining({
+        firstName: "Ada",
+        lastName: "Lovelace",
+        externalId: "reg_race",
         espSynced: true,
       }),
     });
@@ -460,12 +538,21 @@ describe("autoEnrollVirtualRegistrationsForRegistration", () => {
       { id: "vs_1", externalId: "w_1" },
       { id: "vs_2", externalId: null },
     ]);
-    mocks.virtualRegistrationFindFirst.mockResolvedValue(null);
+    mocks.virtualRegistrationFindUnique.mockResolvedValue(null);
     mocks.virtualRegistrationCreate.mockResolvedValue({ id: "vr_new" });
 
     const result = await autoEnrollVirtualRegistrationsForRegistration("reg_1");
     expect(result.created).toBe(1);
     expect(result.virtualRegistrationIds).toEqual(["vr_new"]);
+    expect(mocks.virtualRegistrationFindUnique).toHaveBeenCalledWith({
+      where: {
+        virtualSessionId_email: {
+          virtualSessionId: "vs_1",
+          email: "ada@example.com",
+        },
+      },
+      select: { id: true, registrationId: true },
+    });
     expect(mocks.virtualRegistrationCreate).toHaveBeenCalledWith({
       data: expect.objectContaining({
         virtualSessionId: "vs_1",
@@ -475,6 +562,65 @@ describe("autoEnrollVirtualRegistrationsForRegistration", () => {
       }),
       select: { id: true },
     });
+  });
+
+  it("second writer on auto-enroll recovers via P2002 and links registrationId", async () => {
+    mocks.registrationFindUnique.mockResolvedValue({
+      id: "reg_1",
+      status: "CONFIRMED",
+      email: "ada@example.com",
+      firstName: "Ada",
+      lastName: "Lovelace",
+      organization: null,
+      eventId: "evt_1",
+      ticketType: { isVirtual: true },
+      virtualRegistrations: [],
+    });
+    mocks.virtualSessionFindMany.mockResolvedValue([
+      { id: "vs_1", externalId: "w_1" },
+    ]);
+    // Miss, then after P2002 the winner row (from Beehiiv reconcile) has no registrationId.
+    mocks.virtualRegistrationFindUnique
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ id: "vr_winner", registrationId: null });
+    mocks.virtualRegistrationCreate.mockRejectedValue(uniqueViolation());
+    mocks.virtualRegistrationUpdate.mockResolvedValue({});
+
+    const result = await autoEnrollVirtualRegistrationsForRegistration("reg_1");
+    expect(result.created).toBe(0);
+    expect(result.existing).toBe(1);
+    expect(result.virtualRegistrationIds).toEqual(["vr_winner"]);
+    expect(mocks.virtualRegistrationUpdate).toHaveBeenCalledWith({
+      where: { id: "vr_winner" },
+      data: { registrationId: "reg_1" },
+    });
+  });
+
+  it("treats already-present VR as existing without create", async () => {
+    mocks.registrationFindUnique.mockResolvedValue({
+      id: "reg_1",
+      status: "CONFIRMED",
+      email: "ada@example.com",
+      firstName: "Ada",
+      lastName: "Lovelace",
+      organization: null,
+      eventId: "evt_1",
+      ticketType: { isVirtual: true },
+      virtualRegistrations: [],
+    });
+    mocks.virtualSessionFindMany.mockResolvedValue([
+      { id: "vs_1", externalId: "w_1" },
+    ]);
+    mocks.virtualRegistrationFindUnique.mockResolvedValue({
+      id: "vr_existing",
+      registrationId: "reg_1",
+    });
+
+    const result = await autoEnrollVirtualRegistrationsForRegistration("reg_1");
+    expect(result.created).toBe(0);
+    expect(result.existing).toBe(1);
+    expect(result.virtualRegistrationIds).toEqual(["vr_existing"]);
+    expect(mocks.virtualRegistrationCreate).not.toHaveBeenCalled();
   });
 });
 
@@ -512,7 +658,7 @@ describe("dispatch helpers", () => {
     mocks.virtualSessionFindMany.mockResolvedValue([
       { id: "vs_1", externalId: "w_1" },
     ]);
-    mocks.virtualRegistrationFindFirst.mockResolvedValue(null);
+    mocks.virtualRegistrationFindUnique.mockResolvedValue(null);
     mocks.virtualRegistrationCreate.mockResolvedValue({ id: "vr_new" });
 
     const result = await onRegistrationConfirmedForWebinarSync("reg_1");
