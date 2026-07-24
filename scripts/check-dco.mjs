@@ -12,6 +12,17 @@ const SHA_PATTERN = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
 const TRAILER_PATTERN = /^([A-Za-z0-9-]+):\s*(.+)$/;
 const IDENTITY_PATTERN = /^(.+?)\s+<([^<>\s]+@[^<>\s]+)>$/;
 
+// GitHub's Dependabot always commits as the numeric-id noreply address but
+// signs off with a fixed support address — same bot, two consistent emails.
+// Recognize this one well-known automated identity rather than requiring
+// exact author/signoff email equality for it.
+const KNOWN_BOT_IDENTITIES = [
+  {
+    authorEmailPattern: /^\d+\+dependabot\[bot\]@users\.noreply\.github\.com$/i,
+    signoffEmail: "support@github.com",
+  },
+];
+
 function normalizeName(value) {
   return value.trim().replace(/\s+/g, " ").toLowerCase();
 }
@@ -59,10 +70,19 @@ export function validateCommitSignoff({ message, authorName, authorEmail }) {
   const signoffs = parseSignoffs(message);
   const expectedName = normalizeName(authorName);
   const expectedEmail = normalizeEmail(authorEmail);
+
+  const acceptableEmails = new Set([expectedEmail]);
+  const knownBot = KNOWN_BOT_IDENTITIES.find((bot) =>
+    bot.authorEmailPattern.test(authorEmail)
+  );
+  if (knownBot) {
+    acceptableEmails.add(normalizeEmail(knownBot.signoffEmail));
+  }
+
   const valid = signoffs.some(
     ({ name, email }) =>
       normalizeName(name) === expectedName &&
-      normalizeEmail(email) === expectedEmail
+      acceptableEmails.has(normalizeEmail(email))
   );
 
   return { valid, signoffs };

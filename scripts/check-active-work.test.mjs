@@ -9,6 +9,7 @@ import test from "node:test";
 
 import {
   CLAIM_RENEWAL_WINDOW_MS,
+  isExemptFromActiveWorkGate,
   parseActiveWorkTable,
   parsePullRequestMetadata,
   validateActiveWorkGate,
@@ -186,4 +187,17 @@ test("accepts a claim at the renewal boundary and rejects an older claim", () =>
 test("rejects a malformed canonical table header", () => {
   const result = parseActiveWorkTable("| Claimed at | Slug | Scope | Session |\n|---|---|---|---|");
   assert.match(result.errors.join("\n"), /missing its canonical/i);
+});
+
+test("exempts dependabot[bot] PRs from the active-work claim/isolation protocol", () => {
+  assert.equal(
+    isExemptFromActiveWorkGate({ user: { login: "dependabot[bot]" } }),
+    true
+  );
+  assert.equal(
+    isExemptFromActiveWorkGate({ user: { login: "some-human" } }),
+    false
+  );
+  assert.equal(isExemptFromActiveWorkGate({}), false);
+  assert.equal(isExemptFromActiveWorkGate(undefined), false);
 });

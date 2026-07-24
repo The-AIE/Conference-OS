@@ -242,6 +242,12 @@ function escapeWorkflowCommand(value) {
     .replace(/\n/g, "%0A");
 }
 
+// Dependabot PRs are fully automated dependency bumps, not worktree-based
+// mutating work — the active-work claim/isolation protocol doesn't apply.
+export function isExemptFromActiveWorkGate(pullRequest) {
+  return pullRequest?.user?.login === "dependabot[bot]";
+}
+
 function main() {
   const eventPath = process.env.GITHUB_EVENT_PATH;
   if (!eventPath) {
@@ -254,6 +260,11 @@ function main() {
     const event = JSON.parse(readFileSync(eventPath, "utf8"));
     if (!event.pull_request) {
       throw new Error("The GitHub event does not contain pull_request metadata.");
+    }
+
+    if (isExemptFromActiveWorkGate(event.pull_request)) {
+      console.log("Active-work gate skipped for dependabot[bot] PR.");
+      return;
     }
 
     const activeWorkMarkdown = readFileSync(
