@@ -22,6 +22,9 @@ import no_shows from "../definitions/no-shows.report";
 import opt_in_health from "../definitions/opt-in-health.report";
 import paid_promo_roi from "../definitions/paid-promo-roi.report";
 import registration_answers from "../definitions/registration-answers.report";
+import registration_velocity from "../definitions/registration-velocity.report";
+import revenue_realization from "../definitions/revenue-realization.report";
+import revenue_summary from "../definitions/revenue-summary.report";
 import scholarships from "../definitions/scholarships.report";
 import session_feedback_scorecards from "../definitions/session-feedback-scorecards.report";
 import session_popularity from "../definitions/session-popularity.report";
@@ -49,6 +52,9 @@ const REGISTRATIONS: ReportRegistration[] = [
   opt_in_health,
   paid_promo_roi,
   registration_answers,
+  registration_velocity,
+  revenue_realization,
+  revenue_summary,
   scholarships,
   session_feedback_scorecards,
   session_popularity,

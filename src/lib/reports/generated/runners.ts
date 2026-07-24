@@ -35,6 +35,12 @@ import paid_promo_roiReport from "../definitions/paid-promo-roi.report";
 import paid_promo_roiRunner from "../definitions/paid-promo-roi.runner";
 import registration_answersReport from "../definitions/registration-answers.report";
 import registration_answersRunner from "../definitions/registration-answers.runner";
+import registration_velocityReport from "../definitions/registration-velocity.report";
+import registration_velocityRunner from "../definitions/registration-velocity.runner";
+import revenue_realizationReport from "../definitions/revenue-realization.report";
+import revenue_realizationRunner from "../definitions/revenue-realization.runner";
+import revenue_summaryReport from "../definitions/revenue-summary.report";
+import revenue_summaryRunner from "../definitions/revenue-summary.runner";
 import scholarshipsReport from "../definitions/scholarships.report";
 import scholarshipsRunner from "../definitions/scholarships.runner";
 import session_feedback_scorecardsReport from "../definitions/session-feedback-scorecards.report";
@@ -75,6 +81,9 @@ export const REPORT_RUNNERS: Record<string, ReportRunner> = {
   [opt_in_healthReport.meta.key]: opt_in_healthRunner,
   [paid_promo_roiReport.meta.key]: paid_promo_roiRunner,
   [registration_answersReport.meta.key]: registration_answersRunner,
+  [registration_velocityReport.meta.key]: registration_velocityRunner,
+  [revenue_realizationReport.meta.key]: revenue_realizationRunner,
+  [revenue_summaryReport.meta.key]: revenue_summaryRunner,
   [scholarshipsReport.meta.key]: scholarshipsRunner,
   [session_feedback_scorecardsReport.meta.key]: session_feedback_scorecardsRunner,
   [session_popularityReport.meta.key]: session_popularityRunner,

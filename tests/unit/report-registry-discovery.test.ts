@@ -26,6 +26,9 @@ import { REPORT_RUNNERS } from "@/lib/reports/registry";
 const EXPECTED_REPORT_KEYS = [
   "attendees",
   "ticket-sales",
+  "revenue-realization",
+  "revenue-summary",
+  "registration-velocity",
   "marketing-attribution",
   "paid-promo-roi",
   "registration-answers",

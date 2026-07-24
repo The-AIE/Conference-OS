@@ -58,6 +58,101 @@ export function summarizeReportRows(
           value: usd(sum(rows, "__grossFaceValueCents")),
         },
       ];
+    case "revenue-realization": {
+      const detailRows = rows.filter((row) => row.stream !== "Total");
+      const totalRow = rows.find((row) => row.stream === "Total");
+      return [
+        { label: "Inventory lines", value: detailRows.length },
+        {
+          label: "Potential",
+          value: usd(
+            typeof totalRow?.__potentialCents === "number"
+              ? totalRow.__potentialCents
+              : sum(detailRows, "__potentialCents")
+          ),
+        },
+        {
+          label: "Committed",
+          value: usd(
+            typeof totalRow?.__committedCents === "number"
+              ? totalRow.__committedCents
+              : sum(detailRows, "__committedCents")
+          ),
+        },
+        {
+          label: "Collected",
+          value: usd(
+            typeof totalRow?.__collectedCents === "number"
+              ? totalRow.__collectedCents
+              : sum(detailRows, "__collectedCents")
+          ),
+        },
+      ];
+    }
+    case "revenue-summary": {
+      const net = rows.find((row) => row.section === "Net");
+      return [
+        { label: "Rows", value: rows.length },
+        {
+          label: "Face value (gross)",
+          value: usd(
+            typeof net?.__faceValueCents === "number"
+              ? net.__faceValueCents
+              : sum(
+                  rows.filter((row) => row.section === "Gross"),
+                  "__faceValueCents"
+                )
+          ),
+        },
+        {
+          label: "Net collected",
+          value: usd(
+            typeof net?.__collectedCents === "number"
+              ? net.__collectedCents
+              : sum(rows, "__collectedCents")
+          ),
+        },
+        {
+          label: "Forgone (lower bound)",
+          value: usd(
+            typeof net?.__forgoneCents === "number"
+              ? net.__forgoneCents
+              : sum(rows, "__forgoneCents")
+          ),
+        },
+      ];
+    }
+    case "registration-velocity": {
+      const last = rows[rows.length - 1];
+      const capacity =
+        typeof last?.__capacity === "number"
+          ? last.__capacity
+          : typeof last?.capacity === "number"
+            ? last.capacity
+            : 0;
+      return [
+        { label: "Periods", value: rows.length },
+        {
+          label: "Registrations (sum)",
+          value: sum(rows, "registrations"),
+        },
+        {
+          label: "Cumulative",
+          value:
+            typeof last?.__cumulative === "number"
+              ? last.__cumulative
+              : sum(rows, "registrations"),
+        },
+        { label: "Capacity", value: capacity },
+        {
+          label: "Projected sellout",
+          value:
+            typeof last?.projectedSellout === "string"
+              ? last.projectedSellout
+              : "—",
+        },
+      ];
+    }
     case "marketing-attribution":
       return [
         { label: "Attribution groups", value: rows.length },

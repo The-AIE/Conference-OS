@@ -50,6 +50,85 @@ describe("filtered report summaries", () => {
     ]);
   });
 
+  it("summarizes revenue realization potential vs committed vs collected", () => {
+    expect(
+      summarizeReportRows("revenue-realization", [
+        {
+          __rowId: "ticket:1",
+          stream: "Ticket",
+          __potentialCents: 100_000,
+          __committedCents: 40_000,
+          __collectedCents: 35_000,
+        },
+        {
+          __rowId: "total",
+          stream: "Total",
+          __potentialCents: 100_000,
+          __committedCents: 40_000,
+          __collectedCents: 35_000,
+        },
+      ])
+    ).toEqual([
+      { label: "Inventory lines", value: 1 },
+      { label: "Potential", value: "$1,000" },
+      { label: "Committed", value: "$400" },
+      { label: "Collected", value: "$350" },
+    ]);
+  });
+
+  it("summarizes revenue summary net collected", () => {
+    expect(
+      summarizeReportRows("revenue-summary", [
+        {
+          __rowId: "gross:1",
+          section: "Gross",
+          __faceValueCents: 50_000,
+          __collectedCents: 45_000,
+          __forgoneCents: 0,
+        },
+        {
+          __rowId: "net",
+          section: "Net",
+          __faceValueCents: 50_000,
+          __collectedCents: 40_000,
+          __forgoneCents: 10_000,
+        },
+      ])
+    ).toEqual([
+      { label: "Rows", value: 2 },
+      { label: "Face value (gross)", value: "$500" },
+      { label: "Net collected", value: "$400" },
+      { label: "Forgone (lower bound)", value: "$100" },
+    ]);
+  });
+
+  it("summarizes registration velocity cumulative and projection", () => {
+    expect(
+      summarizeReportRows("registration-velocity", [
+        {
+          __rowId: "2026-01-06",
+          registrations: 10,
+          __cumulative: 10,
+          __capacity: 100,
+          projectedSellout: "—",
+        },
+        {
+          __rowId: "2026-01-13",
+          registrations: 15,
+          __cumulative: 25,
+          __capacity: 100,
+          projectedSellout: "2026-03-10",
+        },
+      ])
+    ).toEqual([
+      { label: "Periods", value: 2 },
+      { label: "Registrations (sum)", value: 25 },
+      { label: "Cumulative", value: 25 },
+      { label: "Capacity", value: 100 },
+      { label: "Projected sellout", value: "2026-03-10" },
+    ]);
+  });
+
   it("summarizes paid and outstanding invoice value", () => {
     expect(
       summarizeReportRows("invoices", [
