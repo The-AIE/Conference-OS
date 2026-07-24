@@ -5,12 +5,13 @@
  * via any medium, is strictly prohibited.
  */
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { TicketType } from '@prisma/client';
-import { Edit2, Plus, Trash2 } from 'lucide-react';
+import { ChevronDown, ChevronUp, Edit2, Plus, Trash2 } from 'lucide-react';
 import {
   createTicketType,
   deleteTicketType,
+  reorderTicketTierGroup,
   updateTicketType,
 } from './actions';
 import { toDateInputValue } from '@/lib/optional-date';
@@ -24,6 +25,11 @@ import {
   ticketRoleBadgeLabel,
   type TicketRoleKind,
 } from '@/lib/ticket-role';
+import {
+  TIER_PROGRESSION_RULES,
+  isTierProgressionRule,
+  type TierProgressionRule,
+} from '@/lib/ticket-tiers';
 
 type TicketTypeWithInventory = TicketType & {
   sold: number;
@@ -41,6 +47,9 @@ interface TicketFormData {
   roleKind: TicketRoleKind;
   saleStartsAt: string;
   saleEndsAt: string;
+  tierGroup: string;
+  tierOrder: string;
+  tierProgressionRule: TierProgressionRule | '';
 }
 
 const EMPTY_FORM: TicketFormData = {
@@ -52,6 +61,14 @@ const EMPTY_FORM: TicketFormData = {
   roleKind: 'ATTENDEE',
   saleStartsAt: '',
   saleEndsAt: '',
+  tierGroup: '',
+  tierOrder: '',
+  tierProgressionRule: '',
+};
+
+const PROGRESSION_LABELS: Record<TierProgressionRule, string> = {
+  SOLD_OUT: 'Unlock next when sold out',
+  SOLD_OUT_OR_EXPIRED: 'Unlock next when sold out or sale ends',
 };
 
 export default function TicketTypesManagerClient({
@@ -67,6 +84,20 @@ export default function TicketTypesManagerClient({
   const [form, setForm] = useState<TicketFormData>(EMPTY_FORM);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const ladderGroups = useMemo(() => {
+    const groups = new Map<string, TicketTypeWithInventory[]>();
+    for (const ticket of ticketTypes) {
+      if (!ticket.tierGroup) continue;
+      const list = groups.get(ticket.tierGroup) ?? [];
+      list.push(ticket);
+      groups.set(ticket.tierGroup, list);
+    }
+    for (const list of groups.values()) {
+      list.sort((a, b) => (a.tierOrder ?? 0) - (b.tierOrder ?? 0));
+    }
+    return [...groups.entries()].sort(([a], [b]) => a.localeCompare(b));
+  }, [ticketTypes]);
 
   const addTicket = () => {
     setEditingTicket(null);
@@ -91,8 +122,24 @@ export default function TicketTypesManagerClient({
       // before formatting so edit does not throw (#301).
       saleStartsAt: toDateInputValue(ticket.saleStartsAt),
       saleEndsAt: toDateInputValue(ticket.saleEndsAt),
+      tierGroup: ticket.tierGroup ?? '',
+      tierOrder: ticket.tierOrder != null ? String(ticket.tierOrder) : '',
+      tierProgressionRule: isTierProgressionRule(ticket.tierProgressionRule)
+        ? ticket.tierProgressionRule
+        : '',
     });
     setShowForm(true);
+  };
+
+  const parseLadderFields = () => {
+    const tierGroup = form.tierGroup.trim() || null;
+    const tierOrderRaw = form.tierOrder.trim();
+    const tierOrder =
+      tierOrderRaw === '' ? null : Number.parseInt(tierOrderRaw, 10);
+    const tierProgressionRule = form.tierProgressionRule
+      ? form.tierProgressionRule
+      : null;
+    return { tierGroup, tierOrder, tierProgressionRule };
   };
 
   const submitTicket = async (event_: React.FormEvent) => {
@@ -100,6 +147,7 @@ export default function TicketTypesManagerClient({
     setIsLoading(true);
     setError(null);
     const roleFields = resolveTicketRoleFields({ roleKind: form.roleKind });
+    const ladder = parseLadderFields();
     const shared = {
       name: form.name,
       description: form.description || undefined,
@@ -110,6 +158,9 @@ export default function TicketTypesManagerClient({
       isVendor: roleFields.isVendor,
       saleStartsAt: form.saleStartsAt ? new Date(form.saleStartsAt) : undefined,
       saleEndsAt: form.saleEndsAt ? new Date(form.saleEndsAt) : undefined,
+      tierGroup: ladder.tierGroup,
+      tierOrder: ladder.tierOrder,
+      tierProgressionRule: ladder.tierProgressionRule,
     };
 
     try {
@@ -176,6 +227,49 @@ export default function TicketTypesManagerClient({
     }
   };
 
+  const moveInGroup = async (
+    tierGroup: string,
+    ticketId: string,
+    direction: -1 | 1
+  ) => {
+    const group = ticketTypes
+      .filter((t) => t.tierGroup === tierGroup)
+      .sort((a, b) => (a.tierOrder ?? 0) - (b.tierOrder ?? 0));
+    const index = group.findIndex((t) => t.id === ticketId);
+    const swapWith = index + direction;
+    if (index < 0 || swapWith < 0 || swapWith >= group.length) return;
+
+    const ordered = group.map((t) => t.id);
+    const tmp = ordered[index]!;
+    ordered[index] = ordered[swapWith]!;
+    ordered[swapWith] = tmp;
+
+    setIsLoading(true);
+    setError(null);
+    try {
+      const result = await reorderTicketTierGroup({
+        eventId: event.id,
+        tierGroup,
+        orderedTicketTypeIds: ordered,
+      });
+      if (result.error) {
+        setError(result.error);
+        return;
+      }
+      setTicketTypes((tickets) =>
+        tickets.map((ticket) => {
+          if (ticket.tierGroup !== tierGroup) return ticket;
+          const order = ordered.indexOf(ticket.id) + 1;
+          return order > 0 ? { ...ticket, tierOrder: order } : ticket;
+        })
+      );
+    } catch {
+      setError('Failed to reorder tiers');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
   const focusRing =
     'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 focus-visible:ring-offset-2 focus-visible:ring-offset-gray-900';
 
@@ -185,7 +279,7 @@ export default function TicketTypesManagerClient({
         <div>
           <h2 className="text-2xl font-bold tracking-tight">Ticket types</h2>
           <p className="mt-1 text-sm text-gray-400">
-            Configure pricing, inventory, and sale windows.
+            Configure pricing, inventory, sale windows, and sequential tier ladders.
           </p>
         </div>
         <button
@@ -274,6 +368,59 @@ export default function TicketTypesManagerClient({
               event ticket sales open; leave the end blank to keep it available until
               event ticket sales close.
             </p>
+            <label className="text-sm font-medium">
+              Tier group
+              <input
+                aria-describedby="ticket-tier-help"
+                value={form.tierGroup}
+                onChange={(e) => setForm({ ...form, tierGroup: e.target.value })}
+                placeholder="e.g. day-2 or leave blank"
+                className={`mt-2 w-full rounded border border-gray-600 bg-gray-700 px-3 py-2 ${focusRing}`}
+              />
+            </label>
+            <label className="text-sm font-medium">
+              Tier order
+              <input
+                aria-describedby="ticket-tier-help"
+                min="1"
+                type="number"
+                value={form.tierOrder}
+                onChange={(e) => setForm({ ...form, tierOrder: e.target.value })}
+                placeholder="1, 2, 3…"
+                disabled={!form.tierGroup.trim()}
+                className={`mt-2 w-full rounded border border-gray-600 bg-gray-700 px-3 py-2 disabled:opacity-50 ${focusRing}`}
+              />
+            </label>
+            <label className="text-sm font-medium md:col-span-2">
+              Progression rule
+              <select
+                aria-describedby="ticket-tier-help"
+                value={form.tierProgressionRule}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    tierProgressionRule: isTierProgressionRule(e.target.value)
+                      ? e.target.value
+                      : '',
+                  })
+                }
+                disabled={!form.tierGroup.trim()}
+                className={`mt-2 w-full rounded border border-gray-600 bg-gray-700 px-3 py-2 disabled:opacity-50 ${focusRing}`}
+              >
+                <option value="">— Standalone (no ladder) —</option>
+                {TIER_PROGRESSION_RULES.map((rule) => (
+                  <option key={rule} value={rule}>
+                    {PROGRESSION_LABELS[rule]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <p id="ticket-tier-help" className="text-xs text-gray-400 md:col-span-2">
+              Leave tier group blank for a standalone ticket. Tickets that share a
+              group form a sequential ladder: only the lowest open tier is purchasable
+              until it sells out (or its sale window ends, when that rule is selected).
+              Order must be unique and positive within the group.
+            </p>
           </div>
           <div className="mb-6 flex flex-wrap items-end gap-6">
             <label className="text-sm font-medium">
@@ -330,6 +477,65 @@ export default function TicketTypesManagerClient({
         </form>
       )}
 
+      {ladderGroups.length > 0 ? (
+        <div className="space-y-4 rounded-xl border border-gray-700 bg-gray-800/60 p-5">
+          <div>
+            <h3 className="text-lg font-semibold">Tier ladders</h3>
+            <p className="mt-1 text-sm text-gray-400">
+              Reorder steps within a group. Purchase paths only sell the active tier.
+            </p>
+          </div>
+          {ladderGroups.map(([groupName, members]) => (
+            <div key={groupName} className="rounded-lg border border-gray-700 bg-gray-900/40 p-4">
+              <p className="mb-3 text-sm font-medium text-blue-300">
+                Group: {groupName}
+                {members[0]?.tierProgressionRule ? (
+                  <span className="ml-2 font-normal text-gray-400">
+                    · {PROGRESSION_LABELS[members[0].tierProgressionRule as TierProgressionRule]}
+                  </span>
+                ) : null}
+              </p>
+              <ol className="space-y-2">
+                {members.map((ticket, index) => (
+                  <li
+                    key={ticket.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-gray-700 bg-gray-800 px-3 py-2 text-sm"
+                  >
+                    <span>
+                      <span className="mr-2 font-mono text-gray-500">#{ticket.tierOrder ?? index + 1}</span>
+                      {ticket.name}
+                      <span className="ml-2 text-gray-400">
+                        ${(ticket.price / 100).toFixed(2)} · {ticket.remaining}/{ticket.quantity} left
+                      </span>
+                    </span>
+                    <span className="flex gap-1">
+                      <button
+                        type="button"
+                        aria-label={`Move ${ticket.name} up in ladder`}
+                        disabled={isLoading || index === 0}
+                        onClick={() => moveInGroup(groupName, ticket.id, -1)}
+                        className={`rounded bg-gray-700 p-1.5 hover:bg-gray-600 disabled:opacity-40 ${focusRing}`}
+                      >
+                        <ChevronUp size={16} aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Move ${ticket.name} down in ladder`}
+                        disabled={isLoading || index === members.length - 1}
+                        onClick={() => moveInGroup(groupName, ticket.id, 1)}
+                        className={`rounded bg-gray-700 p-1.5 hover:bg-gray-600 disabled:opacity-40 ${focusRing}`}
+                      >
+                        <ChevronDown size={16} aria-hidden="true" />
+                      </button>
+                    </span>
+                  </li>
+                ))}
+              </ol>
+            </div>
+          ))}
+        </div>
+      ) : null}
+
       {ticketTypes.length === 0 ? (
         <EmptyState
           title="No ticket types yet"
@@ -377,6 +583,16 @@ export default function TicketTypesManagerClient({
                     return roleLabel ? ` · ${roleLabel}` : '';
                   })()}
                 </p>
+                {ticket.tierGroup ? (
+                  <p className="text-blue-300">
+                    Ladder: {ticket.tierGroup} · order {ticket.tierOrder}
+                    {ticket.tierProgressionRule
+                      ? ` · ${PROGRESSION_LABELS[ticket.tierProgressionRule as TierProgressionRule]}`
+                      : ''}
+                  </p>
+                ) : (
+                  <p className="text-gray-500">Standalone (no ladder)</p>
+                )}
               </div>
               {ticket.saleStartsAt && (
                 <p className="mb-1 text-xs text-gray-500">

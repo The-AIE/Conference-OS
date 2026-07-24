@@ -70,6 +70,8 @@ describe('group discount code privacy (#381)', () => {
 
   it('individual register page does not ship a discount code catalog in props', () => {
     expect(registerPage).not.toMatch(/discountCodes/);
-    expect(registerPage).toMatch(/publiclyPurchasableTicketTypeWhere/);
+    // #198: catalog uses publicCatalogTicketTypeWhere + ladder annotation
+    // (purchasability is evaluated, not only sale-window WHERE).
+    expect(registerPage).toMatch(/publicCatalogTicketTypeWhere/);
   });
 });

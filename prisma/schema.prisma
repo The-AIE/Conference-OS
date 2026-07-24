@@ -271,6 +271,13 @@ model EventPolicy {
 
 // ─── TICKETING ────────────────────────────────────────────
 
+/// #198: progression rule for a tier ladder. Stored on each member row and
+/// validated app-side to be uniform within a (eventId, tierGroup).
+enum TierProgressionRule {
+  SOLD_OUT // next tier unlocks only when prior tier sells out
+  SOLD_OUT_OR_EXPIRED // ...or when the prior tier's sale window ends
+}
+
 model TicketType {
   id                      String                   @id @default(cuid())
   eventId                 String
@@ -291,10 +298,17 @@ model TicketType {
   saleStartsAt            DateTime?
   saleEndsAt              DateTime?
   espTagId                String?
+  /// #198: ladder membership. Null = standalone ticket type (today's behavior).
+  tierGroup               String?
+  /// #198: 1-based position within tierGroup; unique per (event, group), app-validated.
+  tierOrder               Int?
+  tierProgressionRule     TierProgressionRule?
   createdAt               DateTime                 @default(now())
   registrations           Registration[]
   groupOrders             GroupOrder[]
   scholarshipApplications ScholarshipApplication[]
+
+  @@index([eventId, tierGroup, tierOrder])
 }
 
 model Registration {

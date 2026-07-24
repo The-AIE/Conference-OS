@@ -70,6 +70,7 @@ const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
   ticketTypeCreate: vi.fn(),
   ticketTypeFindUnique: vi.fn(),
+  ticketTypeFindMany: vi.fn(),
   ticketTypeUpdate: vi.fn(),
   eventFindUnique: vi.fn(),
   getTicketInventoryCounts: vi.fn(),
@@ -84,6 +85,7 @@ vi.mock('@/lib/db', () => ({
     ticketType: {
       create: mocks.ticketTypeCreate,
       findUnique: mocks.ticketTypeFindUnique,
+      findMany: mocks.ticketTypeFindMany,
       update: mocks.ticketTypeUpdate,
     },
     event: {
@@ -122,6 +124,8 @@ describe('ticket type actions persist roleKind (#48)', () => {
     vi.clearAllMocks();
     mocks.requireAdmin.mockResolvedValue('admin_1');
     mocks.eventFindUnique.mockResolvedValue({ slug: 'ata-2026' });
+    // #198 ladder validation loads event siblings before create/update.
+    mocks.ticketTypeFindMany.mockResolvedValue([]);
     mocks.getTicketInventoryCounts.mockResolvedValue(
       new Map([['tt_1', { occupied: 0, sold: 0, held: 0, remaining: 100 }]])
     );

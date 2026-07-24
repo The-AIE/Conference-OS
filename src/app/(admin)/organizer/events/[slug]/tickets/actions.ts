@@ -23,6 +23,12 @@ import {
   resolveTicketRoleFields,
   type TicketRoleKind,
 } from '@/lib/ticket-role';
+import {
+  assignTierOrdersByPosition,
+  normalizeTierGroup,
+  validateLadderMembership,
+  type TierProgressionRule,
+} from '@/lib/ticket-tiers';
 
 /** Revalidate organizer tickets UI by slug (not eventId cuid). See #301. */
 async function revalidateEventTickets(eventId: string) {
@@ -48,6 +54,12 @@ interface CreateTicketTypeInput {
   roleKind?: TicketRoleKind;
   saleStartsAt?: Date;
   saleEndsAt?: Date;
+  /** #198 ladder membership key; null/empty = standalone. */
+  tierGroup?: string | null;
+  /** #198 1-based order within tierGroup. */
+  tierOrder?: number | null;
+  /** #198 progression rule; required when tierGroup is set. */
+  tierProgressionRule?: TierProgressionRule | null;
 }
 
 interface UpdateTicketTypeInput {
@@ -63,6 +75,30 @@ interface UpdateTicketTypeInput {
   roleKind?: TicketRoleKind;
   saleStartsAt?: Date | null;
   saleEndsAt?: Date | null;
+  /** #198 ladder membership key; null/empty = standalone. */
+  tierGroup?: string | null;
+  /** #198 1-based order within tierGroup. */
+  tierOrder?: number | null;
+  /** #198 progression rule; required when tierGroup is set. */
+  tierProgressionRule?: TierProgressionRule | null;
+}
+
+async function loadLadderSiblings(eventId: string, excludeId?: string) {
+  const rows = await prisma.ticketType.findMany({
+    where: { eventId, ...(excludeId ? { id: { not: excludeId } } : {}) },
+    select: {
+      id: true,
+      tierGroup: true,
+      tierOrder: true,
+      tierProgressionRule: true,
+    },
+  });
+  return rows.map((row) => ({
+    id: row.id,
+    tierGroup: row.tierGroup,
+    tierOrder: row.tierOrder,
+    tierProgressionRule: row.tierProgressionRule as TierProgressionRule | null,
+  }));
 }
 
 interface CreateDiscountCodeInput {
@@ -204,6 +240,17 @@ export async function createTicketType(input: CreateTicketTypeInput) {
       isVendor: input.isVendor,
     });
 
+    const siblings = await loadLadderSiblings(input.eventId);
+    const ladder = validateLadderMembership(
+      {
+        tierGroup: input.tierGroup,
+        tierOrder: input.tierOrder,
+        tierProgressionRule: input.tierProgressionRule,
+      },
+      siblings
+    );
+    if (!ladder.ok) return { error: ladder.error };
+
     const ticketType = await prisma.ticketType.create({
       data: {
         eventId: input.eventId,
@@ -216,6 +263,9 @@ export async function createTicketType(input: CreateTicketTypeInput) {
         roleKind,
         saleStartsAt: input.saleStartsAt,
         saleEndsAt: input.saleEndsAt,
+        tierGroup: ladder.tierGroup,
+        tierOrder: ladder.tierOrder,
+        tierProgressionRule: ladder.tierProgressionRule,
       },
     });
 
@@ -275,6 +325,43 @@ export async function updateTicketType(input: UpdateTicketTypeInput) {
           })
         : null;
 
+    const ladderTouched =
+      input.tierGroup !== undefined ||
+      input.tierOrder !== undefined ||
+      input.tierProgressionRule !== undefined;
+    let ladderData: {
+      tierGroup: string | null;
+      tierOrder: number | null;
+      tierProgressionRule: TierProgressionRule | null;
+    } | null = null;
+    if (ladderTouched) {
+      const siblings = await loadLadderSiblings(ticketType.eventId, ticketType.id);
+      const ladder = validateLadderMembership(
+        {
+          id: ticketType.id,
+          tierGroup:
+            input.tierGroup !== undefined
+              ? input.tierGroup
+              : ticketType.tierGroup,
+          tierOrder:
+            input.tierOrder !== undefined
+              ? input.tierOrder
+              : ticketType.tierOrder,
+          tierProgressionRule:
+            input.tierProgressionRule !== undefined
+              ? input.tierProgressionRule
+              : (ticketType.tierProgressionRule as TierProgressionRule | null),
+        },
+        siblings
+      );
+      if (!ladder.ok) return { error: ladder.error };
+      ladderData = {
+        tierGroup: ladder.tierGroup,
+        tierOrder: ladder.tierOrder,
+        tierProgressionRule: ladder.tierProgressionRule,
+      };
+    }
+
     const updated = await prisma.ticketType.update({
       where: { id: input.id },
       data: {
@@ -291,6 +378,13 @@ export async function updateTicketType(input: UpdateTicketTypeInput) {
           : {}),
         saleStartsAt: input.saleStartsAt,
         saleEndsAt: input.saleEndsAt,
+        ...(ladderData
+          ? {
+              tierGroup: ladderData.tierGroup,
+              tierOrder: ladderData.tierOrder,
+              tierProgressionRule: ladderData.tierProgressionRule,
+            }
+          : {}),
       },
     });
 
@@ -299,6 +393,66 @@ export async function updateTicketType(input: UpdateTicketTypeInput) {
   } catch (error) {
     console.error('Error updating ticket type:', error);
     return { error: 'Failed to update ticket type' };
+  }
+}
+
+/**
+ * #198: reorder members of a tier group by ticket type id list (1-based).
+ * Validates the set matches the group and renumbers atomically.
+ */
+export async function reorderTicketTierGroup(input: {
+  eventId: string;
+  tierGroup: string;
+  orderedTicketTypeIds: string[];
+}) {
+  try {
+    await requireAdmin();
+    const tierGroup = normalizeTierGroup(input.tierGroup);
+    if (!tierGroup) return { error: 'Tier group is required' };
+    if (
+      !Array.isArray(input.orderedTicketTypeIds) ||
+      input.orderedTicketTypeIds.length === 0
+    ) {
+      return { error: 'Provide the ordered list of ticket types in this group' };
+    }
+
+    const members = await prisma.ticketType.findMany({
+      where: { eventId: input.eventId, tierGroup },
+      select: {
+        id: true,
+        tierGroup: true,
+        tierOrder: true,
+        tierProgressionRule: true,
+      },
+      orderBy: { tierOrder: 'asc' },
+    });
+    if (members.length === 0) {
+      return { error: `No ticket types found in group "${tierGroup}"` };
+    }
+
+    const memberIds = new Set(members.map((m) => m.id));
+    const ordered = input.orderedTicketTypeIds;
+    if (ordered.length !== members.length || ordered.some((id) => !memberIds.has(id))) {
+      return {
+        error: 'Ordered list must include each ticket type in the group exactly once',
+      };
+    }
+
+    const orders = assignTierOrdersByPosition(ordered);
+    await prisma.$transaction(
+      ordered.map((id) =>
+        prisma.ticketType.update({
+          where: { id },
+          data: { tierOrder: orders.get(id)! },
+        })
+      )
+    );
+
+    await revalidateEventTickets(input.eventId);
+    return { success: true as const };
+  } catch (error) {
+    console.error('Error reordering ticket tiers:', error);
+    return { error: 'Failed to reorder ticket tiers' };
   }
 }
 

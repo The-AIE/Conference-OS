@@ -112,6 +112,18 @@ export const FIELD_HELP = {
     hint: 'Optional local end for this type. Leave blank to keep selling until event ticket sales close.',
     learnMoreKey: 'event-operations',
   },
+  'tickets.tierGroup': {
+    hint: 'Optional ladder key. Ticket types that share a group unlock in order (early bird → standard). Leave blank for a standalone ticket.',
+    learnMoreKey: 'event-operations',
+  },
+  'tickets.tierOrder': {
+    hint: '1-based position in the ladder group. Must be unique and positive within the group.',
+    learnMoreKey: 'event-operations',
+  },
+  'tickets.tierProgressionRule': {
+    hint: 'When the next tier unlocks: only when this tier sells out, or also when its sale window ends. All members of a group must use the same rule.',
+    learnMoreKey: 'event-operations',
+  },
   'tickets.transfersEnabled': {
     hint: 'Lets buyers transfer a ticket before check-in. Transfers rotate the QR and change attendee identity.',
     learnMoreKey: 'event-operations',

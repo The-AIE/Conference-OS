@@ -4,6 +4,11 @@
  * via any medium, is strictly prohibited.
  */
 import { Prisma, type Registration } from '@prisma/client';
+import {
+  isTicketTypePurchasableOnLadder,
+  type LadderInventoryTicket,
+  type TierProgressionRule,
+} from '@/lib/ticket-tiers';
 
 const CHECKOUT_MINIMUM_LIFETIME_MS = 32 * 60 * 1000;
 const CHECKOUT_EXPIRY_BUCKET_MS = 5 * 60 * 1000;
@@ -25,7 +30,8 @@ export class TicketInventoryError extends Error {
       | 'SALES_CLOSED'
       | 'TICKET_NOT_FOUND'
       | 'TICKET_SOLD_OUT'
-      | 'EVENT_SOLD_OUT',
+      | 'EVENT_SOLD_OUT'
+      | 'TIER_LOCKED',
     message: string
   ) {
     super(message);
@@ -210,6 +216,11 @@ export async function createRegistrationInInventoryTransaction(
       id: true,
       name: true,
       quantity: true,
+      tierGroup: true,
+      tierOrder: true,
+      tierProgressionRule: true,
+      saleStartsAt: true,
+      saleEndsAt: true,
       event: {
         select: {
           id: true,
@@ -255,6 +266,54 @@ export async function createRegistrationInInventoryTransaction(
       'EVENT_SOLD_OUT',
       'This event has reached its total capacity'
     );
+  }
+
+  // #198: sequential ladders — reject locked tiers inside the serializable txn
+  // so concurrent last-seat rollover and direct posts cannot bypass display.
+  if (ticketType.tierGroup) {
+    const ladderMembers = await tx.ticketType.findMany({
+      where: { eventId, tierGroup: ticketType.tierGroup },
+      select: {
+        id: true,
+        name: true,
+        quantity: true,
+        tierGroup: true,
+        tierOrder: true,
+        tierProgressionRule: true,
+        saleStartsAt: true,
+        saleEndsAt: true,
+      },
+      orderBy: { tierOrder: 'asc' },
+    });
+    const occupiedByType = await Promise.all(
+      ladderMembers.map(async (member) => {
+        const occupied =
+          member.id === ticketTypeId
+            ? ticketOccupied
+            : await tx.registration.count({
+                where: occupyingInventoryWhere({ ticketTypeId: member.id }, now),
+              });
+        return [member.id, occupied] as const;
+      })
+    );
+    const occupiedMap = new Map(occupiedByType);
+    const ladderInput: LadderInventoryTicket[] = ladderMembers.map((member) => ({
+      id: member.id,
+      name: member.name,
+      quantity: member.quantity,
+      tierGroup: member.tierGroup,
+      tierOrder: member.tierOrder,
+      tierProgressionRule: member.tierProgressionRule as TierProgressionRule | null,
+      saleStartsAt: member.saleStartsAt,
+      saleEndsAt: member.saleEndsAt,
+      occupied: occupiedMap.get(member.id) ?? 0,
+    }));
+    if (!isTicketTypePurchasableOnLadder(ladderInput, ticketTypeId, now)) {
+      throw new TicketInventoryError(
+        'TIER_LOCKED',
+        `"${ticketType.name}" is not the active tier in its ladder`
+      );
+    }
   }
 
   const status = input.data.status ?? 'CONFIRMED';

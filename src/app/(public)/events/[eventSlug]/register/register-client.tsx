@@ -31,11 +31,21 @@ import {
   formatTicketRemainingLabel,
   getCapacityAvailabilityMessage,
 } from '@/lib/public-availability-messaging';
+import {
+  TIER_LADDER_STATUS_LABELS,
+  type TierLadderStatus,
+} from '@/lib/ticket-tiers';
 
 interface RegisterClientProps {
   event: Event;
   ticketTypes: Array<
-    TicketType & { sold: number; held: number; remaining: number }
+    TicketType & {
+      sold: number;
+      held: number;
+      remaining: number;
+      ladderStatus?: TierLadderStatus;
+      purchasable?: boolean;
+    }
   >;
   registrationCount: number;
   totalCapacity: number;
@@ -51,9 +61,12 @@ export default function RegisterClient({
 }: RegisterClientProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const [selectedTicketTypeId, setSelectedTicketTypeId] = useState<string>(
-    ticketTypes[0]?.id || ''
-  );
+  const defaultTicketId =
+    ticketTypes.find((t) => t.purchasable !== false)?.id ||
+    ticketTypes[0]?.id ||
+    '';
+  const [selectedTicketTypeId, setSelectedTicketTypeId] =
+    useState<string>(defaultTicketId);
   const [discountCode, setDiscountCode] = useState('');
   const [appliedDiscount, setAppliedDiscount] = useState<DiscountCode | null>(
     null
@@ -448,13 +461,21 @@ export default function RegisterClient({
                   remaining: ticket.remaining,
                   quantity: ticket.quantity,
                 });
+                const purchasable = ticket.purchasable !== false;
+                const status = ticket.ladderStatus ?? 'standalone';
+                const statusLabel =
+                  status === 'standalone' || status === 'active'
+                    ? null
+                    : TIER_LADDER_STATUS_LABELS[status];
                 return (
                   <label
                     key={ticket.id}
-                    className={`flex items-start gap-3 p-4 rounded-lg border cursor-pointer transition-colors ${
-                      selectedTicketTypeId === ticket.id
-                        ? 'border-nebula-500 bg-nebula-50'
-                        : 'border-gray-300 bg-white hover:border-gray-400'
+                    className={`flex items-start gap-3 p-4 rounded-lg border transition-colors ${
+                      !purchasable
+                        ? 'cursor-not-allowed border-gray-200 bg-gray-50 opacity-80'
+                        : selectedTicketTypeId === ticket.id
+                          ? 'cursor-pointer border-nebula-500 bg-nebula-50'
+                          : 'cursor-pointer border-gray-300 bg-white hover:border-gray-400'
                     }`}
                   >
                     <input
@@ -462,6 +483,7 @@ export default function RegisterClient({
                       name="ticket"
                       value={ticket.id}
                       checked={selectedTicketTypeId === ticket.id}
+                      disabled={!purchasable}
                       onChange={(e) => {
                         setSelectedTicketTypeId(e.target.value);
                         setAnswers({});
@@ -475,13 +497,20 @@ export default function RegisterClient({
                           {ticket.description}
                         </p>
                       )}
+                      {statusLabel ? (
+                        <p className="mt-1 text-sm font-medium text-slate-600">
+                          {statusLabel}
+                        </p>
+                      ) : null}
                       <div className="mt-2 flex items-center justify-between gap-3">
-                        {remainingLabel ? (
+                        {purchasable && remainingLabel ? (
                           <p className="text-sm font-medium text-amber-800">
                             {remainingLabel}
                           </p>
                         ) : (
-                          <span className="sr-only">Available</span>
+                          <span className="sr-only">
+                            {purchasable ? 'Available' : statusLabel ?? 'Unavailable'}
+                          </span>
                         )}
                         <p className="text-lg font-semibold text-gray-900">
                           ${(ticket.price / 100).toFixed(2)}

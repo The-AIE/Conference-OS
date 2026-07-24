@@ -17,8 +17,8 @@ import {
 } from './inventory';
 import { captureReferralClickFromRequest } from '@/lib/referral-click-server';
 import {
-  filterPubliclyPurchasableTicketTypes,
-  publiclyPurchasableTicketTypeWhere,
+  annotatePublicTicketsWithLadders,
+  publicCatalogTicketTypeWhere,
 } from '@/lib/public-tickets';
 import { RegistrationUnavailable } from './registration-unavailable';
 
@@ -56,8 +56,10 @@ export default async function RegisterPage({
     where: { slug: eventSlug },
     include: {
       ticketTypes: {
-        where: publiclyPurchasableTicketTypeWhere(now),
-        orderBy: { createdAt: 'asc' },
+        // Include ladder siblings outside the sale window so the UI can show
+        // active / upcoming / sold-out / closed states (#198).
+        where: publicCatalogTicketTypeWhere(),
+        orderBy: [{ tierGroup: 'asc' }, { tierOrder: 'asc' }, { createdAt: 'asc' }],
       },
       registrationQuestions: {
         where: { active: true },
@@ -88,7 +90,7 @@ export default async function RegisterPage({
     { eventId: event.id },
     now
   );
-  const availableTicketTypes = filterPubliclyPurchasableTicketTypes(
+  const catalogTicketTypes = annotatePublicTicketsWithLadders(
     event.ticketTypes.map((ticket) => ({
       ...ticket,
       sold: inventory.get(ticket.id)?.sold ?? 0,
@@ -98,10 +100,12 @@ export default async function RegisterPage({
     new Map(
       [...inventory.entries()].map(([id, count]) => [
         id,
-        { remaining: count.remaining },
+        { occupied: count.occupied, remaining: count.remaining },
       ])
-    )
+    ),
+    now
   );
+  const purchasableCount = catalogTicketTypes.filter((t) => t.purchasable).length;
   const occupied = [...inventory.values()].reduce(
     (total, count) => total + count.occupied,
     0
@@ -109,7 +113,7 @@ export default async function RegisterPage({
 
   const availability = getRegistrationAvailability({
     ticketSaleOpen: event.ticketSaleOpen,
-    activeTicketTypeCount: availableTicketTypes.length,
+    activeTicketTypeCount: purchasableCount,
   });
 
   if (availability !== 'open') {
@@ -125,7 +129,7 @@ export default async function RegisterPage({
   return (
     <RegisterClient
       event={event}
-      ticketTypes={availableTicketTypes}
+      ticketTypes={catalogTicketTypes}
       questions={event.registrationQuestions}
       registrationCount={occupied}
       totalCapacity={

@@ -14,8 +14,8 @@ import {
 import { getRegistrationAvailability } from "../availability";
 import { RegistrationUnavailable } from "../registration-unavailable";
 import {
-  filterPubliclyPurchasableTicketTypes,
-  publiclyPurchasableTicketTypeWhere,
+  filterPublicCatalogWithLadders,
+  publicCatalogTicketTypeWhere,
 } from "@/lib/public-tickets";
 
 export const dynamic = "force-dynamic";
@@ -57,8 +57,8 @@ export default async function GroupRegistrationPage({
       ticketSaleOpen: true,
       totalCapacity: true,
       ticketTypes: {
-        where: publiclyPurchasableTicketTypeWhere(now),
-        orderBy: { createdAt: "asc" },
+        where: publicCatalogTicketTypeWhere(),
+        orderBy: [{ tierGroup: "asc" }, { tierOrder: "asc" }, { createdAt: "asc" }],
         select: {
           id: true,
           name: true,
@@ -67,6 +67,11 @@ export default async function GroupRegistrationPage({
           quantity: true,
           isComped: true,
           isScholarship: true,
+          saleStartsAt: true,
+          saleEndsAt: true,
+          tierGroup: true,
+          tierOrder: true,
+          tierProgressionRule: true,
         },
       },
     },
@@ -128,14 +133,16 @@ export default async function GroupRegistrationPage({
     { eventId: event.id },
     now
   );
-  const availableTicketTypes = filterPubliclyPurchasableTicketTypes(
+  // Group purchase only lists currently purchasable ladder tiers (#198).
+  const availableTicketTypes = filterPublicCatalogWithLadders(
     event.ticketTypes,
     new Map(
       [...inventory.entries()].map(([id, count]) => [
         id,
-        { remaining: count.remaining },
+        { occupied: count.occupied, remaining: count.remaining },
       ])
-    )
+    ),
+    now
   ).map((ticket) => ({
     id: ticket.id,
     name: ticket.name,

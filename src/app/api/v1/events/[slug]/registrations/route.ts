@@ -48,6 +48,7 @@ function inventoryErrorResponse(error: TicketInventoryError) {
     case "TICKET_SOLD_OUT":
     case "EVENT_SOLD_OUT":
     case "SALES_CLOSED":
+    case "TIER_LOCKED":
       return apiError(error.message, 409, error.code);
     case "TICKET_NOT_FOUND":
       return apiError("Invalid ticket type for this event", 400, error.code);
