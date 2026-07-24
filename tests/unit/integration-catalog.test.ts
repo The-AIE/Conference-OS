@@ -17,6 +17,8 @@ const event: IntegrationEventSnapshot = {
   agentEnabled: true,
   slackConfigured: false,
   slackEnabled: false,
+  discordConfigured: false,
+  discordEnabled: false,
 };
 
 function card(
@@ -125,6 +127,20 @@ describe("integration catalog", () => {
     );
   });
 
+  it("derives Discord status without accepting or returning a webhook value", () => {
+    const discord = card(
+      "discord",
+      {},
+      { ...event, discordConfigured: true, discordEnabled: false },
+    );
+    expect(discord.status).toBe("connected");
+    expect(discord.enabledForEvent).toBe(false);
+    expect(discord.statusDetail).toContain("paused");
+    expect(discord.capabilities.test.href).toBe(
+      "/organizer/events/demo/settings?tab=discord",
+    );
+  });
+
   it("never serializes injected credential values into the secret-free DTOs", () => {
     const secrets = {
       CLERK_SECRET_KEY: "canary-clerk-secret",
@@ -158,6 +174,7 @@ describe("integration catalog", () => {
       "twilio",
       "web-push",
       "slack",
+      "discord",
       "beehiiv",
       "monday",
       "mailchimp",

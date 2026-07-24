@@ -46,6 +46,12 @@ vi.mock('@/lib/person-avatar', () => ({ resolveAvatarUrl: mocks.resolveAvatarUrl
 vi.mock('@/lib/integrations/slack-notifications', () => ({
   notifySlackCfpSubmission: mocks.notifySlackCfpSubmission,
 }));
+vi.mock('@/lib/integrations/discord-notifications', () => ({
+  notifyDiscordRegistrationConfirmed: vi.fn(),
+  notifyDiscordCfpSubmission: vi.fn(),
+  notifyDiscordAnnouncement: vi.fn(),
+  retryFailedDiscordRegistrationConfirmation: vi.fn(),
+}));
 
 import { submitCfpProposal } from '../../src/app/(public)/events/[eventSlug]/cfp/actions';
 

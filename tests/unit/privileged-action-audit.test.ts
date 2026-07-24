@@ -35,6 +35,12 @@ vi.mock('@/lib/demo-mode-guard', () => ({
 vi.mock('@/lib/integrations/slack-notifications', () => ({
   notifySlackRegistrationConfirmed: vi.fn(),
 }));
+vi.mock('@/lib/integrations/discord-notifications', () => ({
+  notifyDiscordRegistrationConfirmed: vi.fn(),
+  notifyDiscordCfpSubmission: vi.fn(),
+  notifyDiscordAnnouncement: vi.fn(),
+  retryFailedDiscordRegistrationConfirmation: vi.fn(),
+}));
 vi.mock('next/cache', () => ({ revalidatePath: mocks.revalidatePath }));
 vi.mock('@/lib/stripe', () => ({ getStripe: vi.fn() }));
 

@@ -232,4 +232,5 @@ export function secretsEqual(
 /** AAD constants for known encrypted fields. */
 export const SECRET_AAD = {
   SLACK_WEBHOOK_URL: 'SlackIntegration.webhookUrl',
+  DISCORD_WEBHOOK_URL: 'DiscordIntegration.webhookUrl',
 } as const;

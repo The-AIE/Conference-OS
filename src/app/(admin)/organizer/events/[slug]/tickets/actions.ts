@@ -18,6 +18,7 @@ import {
   TicketInventoryError,
 } from '@/app/(public)/events/[eventSlug]/register/inventory';
 import { notifySlackRegistrationConfirmed } from '@/lib/integrations/slack-notifications';
+import { notifyDiscordRegistrationConfirmed } from '@/lib/integrations/discord-notifications';
 import {
   isTicketRoleKind,
   resolveTicketRoleFields,
@@ -792,6 +793,11 @@ export async function markInvoicePaid(invoiceId: string, eventId: string) {
     });
     if (!result.alreadyPaid && result.registrationCount > 0) {
       await notifySlackRegistrationConfirmed({
+        eventId: result.eventId,
+        sourceKey: `ticket-order:${result.ticketOrderId}`,
+        registrationCount: result.registrationCount,
+      });
+      await notifyDiscordRegistrationConfirmed({
         eventId: result.eventId,
         sourceKey: `ticket-order:${result.ticketOrderId}`,
         registrationCount: result.registrationCount,

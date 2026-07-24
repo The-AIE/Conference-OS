@@ -38,6 +38,9 @@ export default async function IntegrationsPage({
         // serialize the webhook credential on this render path.
         select: { enabled: true },
       },
+      discordIntegration: {
+        select: { enabled: true },
+      },
       integrations: {
         select: {
           integrationId: true,
@@ -66,6 +69,8 @@ export default async function IntegrationsPage({
       agentEnabled: event.agentEnabled,
       slackConfigured: event.slackIntegration !== null,
       slackEnabled: event.slackIntegration?.enabled === true,
+      discordConfigured: event.discordIntegration !== null,
+      discordEnabled: event.discordIntegration?.enabled === true,
     },
   });
 

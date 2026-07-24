@@ -7,6 +7,7 @@ import { NextRequest } from "next/server";
 import { RegistrationStatus, type Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { notifySlackRegistrationConfirmed } from "@/lib/integrations/slack-notifications";
+import { notifyDiscordRegistrationConfirmed } from "@/lib/integrations/discord-notifications";
 import {
   createRegistrationWithInventory,
   isInventorySerializationFailure,
@@ -280,6 +281,10 @@ export async function POST(
 
     if (registration.status === RegistrationStatus.CONFIRMED) {
       await notifySlackRegistrationConfirmed({
+        eventId: event.id,
+        sourceKey: `registration:${registration.id}`,
+      });
+      await notifyDiscordRegistrationConfirmed({
         eventId: event.id,
         sourceKey: `registration:${registration.id}`,
       });

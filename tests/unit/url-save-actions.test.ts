@@ -41,6 +41,12 @@ vi.mock('@/lib/integrations/slack', () => ({
   SLACK_TRIGGERS: [],
   toSlackSettingsDto: vi.fn(),
 }));
+vi.mock('@/lib/integrations/discord', () => ({
+  normalizeDiscordWebhookUrl: vi.fn(),
+  sendDiscordMessage: vi.fn(),
+  DISCORD_TRIGGERS: [],
+  toDiscordSettingsDto: vi.fn(),
+}));
 vi.mock('@/lib/integrations/slack-notifications', () => ({
   reachedTicketMilestones: vi.fn(() => []),
 }));

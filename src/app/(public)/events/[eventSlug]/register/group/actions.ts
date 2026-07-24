@@ -26,6 +26,7 @@ import {
 import { registrationAttributionData } from "@/lib/marketing-attribution-server";
 import type { UtmTouchInput } from "@/lib/marketing-attribution";
 import { notifySlackRegistrationConfirmed } from "@/lib/integrations/slack-notifications";
+import { notifyDiscordRegistrationConfirmed } from "@/lib/integrations/discord-notifications";
 import {
   captureSponsorConsentAfterRegistration,
   loadEventSponsorTierScope,
@@ -242,6 +243,11 @@ export async function createGroupOrder(input: CreateGroupOrderInput) {
     });
     if (amountCents === 0) {
       await notifySlackRegistrationConfirmed({
+        eventId: input.eventId,
+        sourceKey: `group-order:${result.groupOrderId}`,
+        registrationCount: input.quantity,
+      });
+      await notifyDiscordRegistrationConfirmed({
         eventId: input.eventId,
         sourceKey: `group-order:${result.groupOrderId}`,
         registrationCount: input.quantity,

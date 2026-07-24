@@ -68,6 +68,12 @@ vi.mock('@/lib/twilio', () => ({
 vi.mock('@/lib/integrations/slack-notifications', () => ({
   notifySlackAnnouncement: mocks.notifySlackAnnouncement,
 }));
+vi.mock('@/lib/integrations/discord-notifications', () => ({
+  notifyDiscordRegistrationConfirmed: vi.fn(),
+  notifyDiscordCfpSubmission: vi.fn(),
+  notifyDiscordAnnouncement: vi.fn(),
+  retryFailedDiscordRegistrationConfirmation: vi.fn(),
+}));
 
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 

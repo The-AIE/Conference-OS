@@ -226,6 +226,8 @@ model Event {
   peerMessageDailyLimit  Int?
   eventMembers           EventMember[] // #446 event-scoped membership spine
   embedConfigs           EmbedConfig[] // #137
+  discordIntegration     DiscordIntegration? // #115
+  discordDeliveries      DiscordDelivery[] // #115
 }
 
 enum EventStatus {
@@ -1517,6 +1519,59 @@ enum SlackTrigger {
 }
 
 enum SlackDeliveryStatus {
+  PENDING
+  SENT
+  FAILED
+  SKIPPED
+}
+
+/// #115: per-event Discord Incoming Webhook configuration. The webhook URL is a
+/// credential and must only be read by server-only integration code; settings
+/// surfaces receive a redacted DTO instead of this model.
+model DiscordIntegration {
+  id         String            @id @default(cuid())
+  eventId    String            @unique
+  event      Event             @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  webhookUrl String
+  enabled    Boolean           @default(false)
+  triggers   DiscordTrigger[]  @default([])
+  createdAt  DateTime          @default(now())
+  updatedAt  DateTime          @updatedAt
+  deliveries DiscordDelivery[]
+
+  @@unique([id, eventId])
+}
+
+/// #115: secret-free delivery ledger. The event-scoped idempotency key atomically
+/// claims each domain occurrence so provider retries cannot duplicate posts.
+model DiscordDelivery {
+  id             String                @id @default(cuid())
+  eventId        String
+  event          Event                 @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  integrationId  String
+  integration    DiscordIntegration    @relation(fields: [integrationId, eventId], references: [id, eventId], onDelete: Cascade)
+  trigger        DiscordTrigger
+  idempotencyKey String
+  status         DiscordDeliveryStatus @default(PENDING)
+  attempts       Int                   @default(1)
+  claimedAt      DateTime              @default(now())
+  sentAt         DateTime?
+  lastError      String?
+  createdAt      DateTime              @default(now())
+  updatedAt      DateTime              @updatedAt
+
+  @@unique([eventId, idempotencyKey])
+  @@index([eventId, status, createdAt])
+}
+
+enum DiscordTrigger {
+  ANNOUNCEMENT
+  NEW_REGISTRATION
+  CFP_SUBMISSION
+  TICKET_MILESTONE
+}
+
+enum DiscordDeliveryStatus {
   PENDING
   SENT
   FAILED

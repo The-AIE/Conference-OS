@@ -25,6 +25,7 @@ import {
 import { registrationAttributionData } from '@/lib/marketing-attribution-server';
 import type { UtmTouchInput } from '@/lib/marketing-attribution';
 import { notifySlackRegistrationConfirmed } from '@/lib/integrations/slack-notifications';
+import { notifyDiscordRegistrationConfirmed } from '@/lib/integrations/discord-notifications';
 import { issueAndSendContactVerification } from '@/lib/registration-verify-server';
 import { tryAttributeReferralOnRegistration } from '@/lib/referral';
 import { readReferralCookieCode } from '@/lib/referral-click-server';
@@ -277,6 +278,10 @@ export async function createRegistration(
 
     if (finalPrice === 0) {
       await notifySlackRegistrationConfirmed({
+        eventId: registration.eventId,
+        sourceKey: `registration:${registration.id}`,
+      });
+      await notifyDiscordRegistrationConfirmed({
         eventId: registration.eventId,
         sourceKey: `registration:${registration.id}`,
       });

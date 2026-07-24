@@ -16,6 +16,10 @@ import {
   notifySlackRegistrationConfirmed,
   retryFailedSlackRegistrationConfirmation,
 } from '@/lib/integrations/slack-notifications';
+import {
+  notifyDiscordRegistrationConfirmed,
+  retryFailedDiscordRegistrationConfirmation,
+} from '@/lib/integrations/discord-notifications';
 import { tryAttributeReferralOnRegistration } from '@/lib/referral';
 import { errorResponse } from '@/lib/errors';
 import { createLogger } from '@/lib/logger';
@@ -241,8 +245,18 @@ export async function POST(request: NextRequest) {
             sourceKey: `group-order:${confirmation.order.id}`,
             registrationCount: confirmation.order.quantity,
           });
+          await notifyDiscordRegistrationConfirmed({
+            eventId: confirmation.order.eventId,
+            sourceKey: `group-order:${confirmation.order.id}`,
+            registrationCount: confirmation.order.quantity,
+          });
         } else {
           await retryFailedSlackRegistrationConfirmation({
+            eventId: confirmation.order.eventId,
+            sourceKey: `group-order:${confirmation.order.id}`,
+            registrationCount: confirmation.order.quantity,
+          });
+          await retryFailedDiscordRegistrationConfirmation({
             eventId: confirmation.order.eventId,
             sourceKey: `group-order:${confirmation.order.id}`,
             registrationCount: confirmation.order.quantity,
@@ -277,6 +291,10 @@ export async function POST(request: NextRequest) {
         });
         if (confirmation.newlyConfirmed) {
           await notifySlackRegistrationConfirmed({
+            eventId: confirmation.registration.eventId,
+            sourceKey: `registration:${confirmation.registration.id}`,
+          });
+          await notifyDiscordRegistrationConfirmed({
             eventId: confirmation.registration.eventId,
             sourceKey: `registration:${confirmation.registration.id}`,
           });
@@ -324,6 +342,10 @@ export async function POST(request: NextRequest) {
           }
         } else {
           await retryFailedSlackRegistrationConfirmation({
+            eventId: confirmation.registration.eventId,
+            sourceKey: `registration:${confirmation.registration.id}`,
+          });
+          await retryFailedDiscordRegistrationConfirmation({
             eventId: confirmation.registration.eventId,
             sourceKey: `registration:${confirmation.registration.id}`,
           });

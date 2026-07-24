@@ -41,6 +41,7 @@ import {
 import { sendEmail } from '@/lib/resend';
 import { isTwilioConfigured, normalizePhone, sendSms } from '@/lib/twilio';
 import { notifySlackAnnouncement } from '@/lib/integrations/slack-notifications';
+import { notifyDiscordAnnouncement } from '@/lib/integrations/discord-notifications';
 import {
   BROADCAST_COMM_CATEGORY,
   getOptedOutEmails,
@@ -721,6 +722,14 @@ export async function sendBroadcast(
 
   if (summary.emailSent + summary.smsSent > 0) {
     await notifySlackAnnouncement({
+      eventId: event.id,
+      eventName: event.name,
+      broadcastId: broadcast.id,
+      subject,
+      body: content.text,
+      audienceLabel,
+    });
+    await notifyDiscordAnnouncement({
       eventId: event.id,
       eventName: event.name,
       broadcastId: broadcast.id,

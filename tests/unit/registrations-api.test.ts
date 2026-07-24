@@ -38,6 +38,12 @@ vi.mock('@/lib/db', () => ({
 vi.mock('@/lib/integrations/slack-notifications', () => ({
   notifySlackRegistrationConfirmed: mocks.notifySlackRegistrationConfirmed,
 }));
+vi.mock('@/lib/integrations/discord-notifications', () => ({
+  notifyDiscordRegistrationConfirmed: vi.fn(),
+  notifyDiscordCfpSubmission: vi.fn(),
+  notifyDiscordAnnouncement: vi.fn(),
+  retryFailedDiscordRegistrationConfirmation: vi.fn(),
+}));
 
 vi.mock(
   '@/app/(public)/events/[eventSlug]/register/inventory',

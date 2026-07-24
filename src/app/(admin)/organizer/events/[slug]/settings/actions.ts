@@ -14,6 +14,7 @@ import {
   EventType,
   EventVisibility,
   EspProvider,
+  type DiscordTrigger,
   type SlackTrigger,
 } from '@prisma/client';
 import { hashEventAccessPassword } from '@/lib/event-access';
@@ -24,6 +25,13 @@ import {
   toSlackSettingsDto,
   type SlackSettingsDto,
 } from '@/lib/integrations/slack';
+import {
+  normalizeDiscordWebhookUrl,
+  sendDiscordMessage,
+  DISCORD_TRIGGERS,
+  toDiscordSettingsDto,
+  type DiscordSettingsDto,
+} from '@/lib/integrations/discord';
 import { reachedTicketMilestones } from '@/lib/integrations/slack-notifications';
 import { normalizeOptionalHttpUrl } from '@/lib/url-validation';
 import { isEventType } from '@/lib/event-type';
@@ -640,6 +648,181 @@ export async function testSlackIntegration(
       eventName: event.name,
       title: 'ConferenceOS test message',
       body: 'Slack is connected. Event notifications can be delivered here.',
+    },
+  });
+  return {
+    success: result.success,
+    skipped: result.skipped,
+    error: result.error,
+  };
+}
+
+export async function updateDiscordIntegration(
+  eventId: string,
+  data: {
+    webhookUrl?: string;
+    enabled: boolean;
+    triggers: string[];
+  }
+): Promise<
+  | { success: true; settings: DiscordSettingsDto }
+  | { success: false; error: string }
+> {
+  await requireAdmin();
+
+  if (!eventId || !Array.isArray(data.triggers)) {
+    return { success: false, error: 'Invalid Discord configuration' };
+  }
+  const triggers = [...new Set(data.triggers)].filter(
+    (trigger): trigger is DiscordTrigger =>
+      DISCORD_TRIGGERS.includes(trigger as (typeof DISCORD_TRIGGERS)[number])
+  );
+  if (triggers.length !== data.triggers.length) {
+    return {
+      success: false,
+      error: 'Choose valid Discord notification triggers',
+    };
+  }
+
+  const event = await prisma.event.findUnique({
+    where: { id: eventId },
+    select: {
+      id: true,
+      slug: true,
+      totalCapacity: true,
+      ticketTypes: { select: { quantity: true } },
+    },
+  });
+  if (!event) return { success: false, error: 'Event not found' };
+
+  const existing = await prisma.discordIntegration.findUnique({
+    where: { eventId },
+    select: { webhookUrl: true },
+  });
+  const suppliedUrl = data.webhookUrl?.trim() ?? '';
+
+  // Persist AES-256-GCM ciphertext when SECRETS_ENCRYPTION_KEY is set (#502).
+  // Re-saving without a new URL keeps the existing sealed value; opportunistic
+  // upgrade seals legacy plaintext rows when the key is configured.
+  let webhookUrlAtRest: string | null = null;
+  if (suppliedUrl) {
+    const normalized = normalizeDiscordWebhookUrl(suppliedUrl);
+    if (!normalized) {
+      return {
+        success: false,
+        error:
+          'Enter a valid Discord Incoming Webhook URL before saving this integration',
+      };
+    }
+    webhookUrlAtRest = sealSecret(normalized, SECRET_AAD.DISCORD_WEBHOOK_URL);
+  } else if (existing?.webhookUrl) {
+    webhookUrlAtRest =
+      !isEncryptedSecret(existing.webhookUrl) && isSecretsEncryptionConfigured()
+        ? sealSecret(existing.webhookUrl, SECRET_AAD.DISCORD_WEBHOOK_URL)
+        : existing.webhookUrl;
+  }
+
+  if (!webhookUrlAtRest) {
+    return {
+      success: false,
+      error:
+        'Enter a valid Discord Incoming Webhook URL before saving this integration',
+    };
+  }
+
+  const saved = await prisma.$transaction(async (tx) => {
+    const integration = await tx.discordIntegration.upsert({
+      where: { eventId },
+      create: {
+        eventId,
+        webhookUrl: webhookUrlAtRest,
+        enabled: data.enabled,
+        triggers,
+      },
+      update: {
+        // Always write webhookUrl so opportunistic re-seal of legacy plaintext
+        // lands even when the organizer did not paste a new URL.
+        webhookUrl: webhookUrlAtRest,
+        enabled: data.enabled,
+        triggers,
+      },
+      select: { id: true, enabled: true, triggers: true },
+    });
+
+    if (data.enabled && triggers.includes('TICKET_MILESTONE')) {
+      const confirmedCount = await tx.registration.count({
+        where: {
+          eventId,
+          status: { in: ['GROUP_RESERVED', 'CONFIRMED', 'CHECKED_IN'] },
+        },
+      });
+      const capacity =
+        event.totalCapacity && event.totalCapacity > 0
+          ? event.totalCapacity
+          : event.ticketTypes.reduce(
+              (total, ticketType) => total + Math.max(0, ticketType.quantity),
+              0
+            );
+      const historicalMilestones = reachedTicketMilestones({
+        confirmedCount,
+        capacity,
+      });
+      if (historicalMilestones.length > 0) {
+        const now = new Date();
+        await tx.discordDelivery.createMany({
+          data: historicalMilestones.map((percentage) => ({
+            eventId,
+            integrationId: integration.id,
+            trigger: 'TICKET_MILESTONE' as const,
+            idempotencyKey: `ticket-milestone:${percentage}`,
+            status: 'SKIPPED' as const,
+            claimedAt: now,
+          })),
+          skipDuplicates: true,
+        });
+      }
+    }
+
+    return integration;
+  });
+
+  revalidatePath(`/organizer/events/${event.slug}/settings`);
+  return { success: true, settings: toDiscordSettingsDto(saved) };
+}
+
+export async function testDiscordIntegration(
+  eventId: string
+): Promise<{ success: boolean; skipped?: boolean; error?: string }> {
+  await requireAdmin();
+
+  const event = await prisma.event.findUnique({
+    where: { id: eventId },
+    select: {
+      name: true,
+      discordIntegration: { select: { webhookUrl: true } },
+    },
+  });
+  if (!event) return { success: false, error: 'Event not found' };
+
+  let webhookUrl: string | null = null;
+  try {
+    webhookUrl = openSecret(
+      event.discordIntegration?.webhookUrl,
+      SECRET_AAD.DISCORD_WEBHOOK_URL
+    );
+  } catch {
+    return {
+      success: false,
+      error: 'Stored Discord webhook could not be decrypted',
+    };
+  }
+
+  const result = await sendDiscordMessage({
+    webhookUrl,
+    message: {
+      eventName: event.name,
+      title: 'ConferenceOS test message',
+      body: 'Discord is connected. Event notifications can be delivered here.',
     },
   });
   return {

@@ -10,6 +10,7 @@ import { prisma } from '@/lib/db';
 import { notFound } from 'next/navigation';
 import { toSlackSettingsDto } from '@/lib/integrations/slack';
 import { toEmbedConfigDto } from '@/lib/embed-config';
+import { toDiscordSettingsDto } from '@/lib/integrations/discord';
 import SettingsPageClient from './settings-client';
 
 interface SettingsPageProps {
@@ -69,7 +70,7 @@ export default async function SettingsPage({ params, searchParams }: SettingsPag
     hasAccessPassword,
   };
 
-  const [venues, slackIntegration, testimonials, embedConfigs] =
+  const [venues, slackIntegration, discordIntegration, testimonials, embedConfigs] =
     await Promise.all([
       prisma.venue.findMany({
         include: {
@@ -83,6 +84,10 @@ export default async function SettingsPage({ params, searchParams }: SettingsPag
       // Never select webhookUrl in the render path. React receives only the
       // redacted status DTO produced below.
       prisma.slackIntegration.findUnique({
+        where: { eventId: event.id },
+        select: { enabled: true, triggers: true },
+      }),
+      prisma.discordIntegration.findUnique({
         where: { eventId: event.id },
         select: { enabled: true, triggers: true },
       }),
@@ -101,6 +106,7 @@ export default async function SettingsPage({ params, searchParams }: SettingsPag
       event={clientEvent}
       venues={venues}
       slackSettings={toSlackSettingsDto(slackIntegration)}
+      discordSettings={toDiscordSettingsDto(discordIntegration)}
       testimonials={testimonials}
       embedConfigs={embedConfigs.map((c) => toEmbedConfigDto(c))}
       initialTab={initialTab}

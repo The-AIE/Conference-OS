@@ -27,6 +27,7 @@ import PublicPageSection from './sections/public-page';
 import TrackingSection from './sections/tracking';
 import EspIntegrationSection from './sections/esp-integration';
 import SlackIntegrationSection from './sections/slack-integration';
+import DiscordIntegrationSection from './sections/discord-integration';
 import AiAgentSection from './sections/ai-agent';
 import KnowledgeBaseSection from './sections/knowledge-base';
 import ReviewsSection from './sections/reviews';
@@ -37,6 +38,7 @@ import CustomDomainSection from './sections/custom-domain';
 import EmbedsSection from './sections/embeds';
 import type { SlackSettingsDto } from '@/lib/integrations/slack';
 import type { EmbedConfigDto } from '@/lib/embed-config';
+import type { DiscordSettingsDto } from '@/lib/integrations/discord';
 
 type EventWithRelations = Event & {
   venue: (Venue & { rooms: Room[] }) | null;
@@ -53,6 +55,7 @@ interface SettingsPageClientProps {
   event: EventWithRelations;
   venues: (Venue & { rooms: Room[] })[];
   slackSettings: SlackSettingsDto;
+  discordSettings: DiscordSettingsDto;
   testimonials: EventTestimonial[];
   embedConfigs: EmbedConfigDto[];
   initialTab?: string;
@@ -72,6 +75,7 @@ type SectionTab =
   | 'slack'
   | 'embeds'
   | 'custom-domain'
+  | 'discord'
   | 'agent'
   | 'knowledge'
   | 'reviews'
@@ -92,6 +96,7 @@ const SECTIONS: { id: SectionTab; label: string }[] = [
   { id: 'esp', label: 'ESP Integration' },
   { id: 'slack', label: 'Slack' },
   { id: 'embeds', label: 'Embeds' },
+  { id: 'discord', label: 'Discord' },
   { id: 'agent', label: 'AI Agent' },
   { id: 'knowledge', label: 'Knowledge Base' },
   { id: 'reviews', label: 'Reviews' },
@@ -107,6 +112,7 @@ export default function SettingsPageClient({
   event,
   venues,
   slackSettings,
+  discordSettings,
   testimonials,
   embedConfigs,
   initialTab,
@@ -200,6 +206,12 @@ export default function SettingsPageClient({
           )}
           {activeTab === 'embeds' && (
             <EmbedsSection eventId={event.id} initialConfigs={embedConfigs} />
+          )}
+          {activeTab === 'discord' && (
+            <DiscordIntegrationSection
+              eventId={event.id}
+              initialSettings={discordSettings}
+            />
           )}
           {activeTab === 'agent' && (
             <AiAgentSection event={event} />

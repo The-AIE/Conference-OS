@@ -14,6 +14,7 @@ import { sendEmail } from '@/lib/resend';
 import { nanoid } from 'nanoid';
 import { z } from 'zod';
 import { notifySlackRegistrationConfirmed } from '@/lib/integrations/slack-notifications';
+import { notifyDiscordRegistrationConfirmed } from '@/lib/integrations/discord-notifications';
 import { httpUrlOrEmptySchema } from '@/lib/url-validation';
 import { normalizeOptionalSelfIdValue } from '@/lib/scholarship-self-id';
 import {
@@ -352,6 +353,10 @@ async function approveApplication(
   });
 
   await notifySlackRegistrationConfirmed({
+    eventId: application.eventId,
+    sourceKey: `registration:${registration.id}`,
+  });
+  await notifyDiscordRegistrationConfirmed({
     eventId: application.eventId,
     sourceKey: `registration:${registration.id}`,
   });

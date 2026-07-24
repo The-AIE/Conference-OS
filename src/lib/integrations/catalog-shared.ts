@@ -74,4 +74,6 @@ export interface IntegrationEventSnapshot {
   agentEnabled: boolean;
   slackConfigured: boolean;
   slackEnabled: boolean;
+  discordConfigured: boolean;
+  discordEnabled: boolean;
 }

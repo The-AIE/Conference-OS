@@ -41,6 +41,12 @@ vi.mock('@/lib/auth', () => ({
 vi.mock('@/lib/integrations/slack-notifications', () => ({
   notifySlackRegistrationConfirmed: vi.fn(),
 }));
+vi.mock('@/lib/integrations/discord-notifications', () => ({
+  notifyDiscordRegistrationConfirmed: vi.fn(),
+  notifyDiscordCfpSubmission: vi.fn(),
+  notifyDiscordAnnouncement: vi.fn(),
+  retryFailedDiscordRegistrationConfirmation: vi.fn(),
+}));
 
 vi.mock('@/lib/api-auth', async (importOriginal) => {
   const original = await importOriginal<typeof import('@/lib/api-auth')>();

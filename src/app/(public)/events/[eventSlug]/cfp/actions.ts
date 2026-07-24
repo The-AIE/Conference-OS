@@ -14,6 +14,7 @@ import { assertNotDemoEvent, DemoModeMutationError } from '@/lib/demo-mode-guard
 import { resolveAvatarUrl } from '@/lib/person-avatar';
 import type { CfpStatus, CommStatus } from '@prisma/client';
 import { notifySlackCfpSubmission } from '@/lib/integrations/slack-notifications';
+import { notifyDiscordCfpSubmission } from '@/lib/integrations/discord-notifications';
 import {
   cfpEventIdSchema,
   cfpRequestIdSchema,
@@ -315,6 +316,18 @@ export async function submitCfpProposal(
       });
     } catch (error) {
       console.error('Failed to send CFP Slack notification:', error);
+    }
+
+    try {
+      await notifyDiscordCfpSubmission({
+        eventId: event.id,
+        eventName: event.name,
+        submissionId: submission.id,
+        talkTitle: submission.talkTitle,
+        talkFormat: submission.talkFormat,
+      });
+    } catch (error) {
+      console.error('Failed to send CFP Discord notification:', error);
     }
 
     // Best-effort karma for a brand-new CFP create (never blocks submit).

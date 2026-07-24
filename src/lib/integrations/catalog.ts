@@ -189,6 +189,7 @@ export function buildIntegrationCatalog({
 }): IntegrationCardDto[] {
   const settingsHref = `/organizer/events/${eventSlug}/settings`;
   const slackSettingsHref = `${settingsHref}?tab=slack`;
+  const discordSettingsHref = `${settingsHref}?tab=discord`;
   const agentSettingsHref = `${settingsHref}?tab=agent`;
   const espHref = `/organizer/events/${eventSlug}/esp`;
 
@@ -260,6 +261,30 @@ export function buildIntegrationCatalog({
       configure: inAppCapability("Configure Slack", slackSettingsHref),
       test: inAppCapability("Test in settings", slackSettingsHref),
       toggle: inAppCapability("Manage event toggle", slackSettingsHref),
+    },
+  };
+
+  const discordStatus: IntegrationStatus = event.discordConfigured
+    ? "connected"
+    : "not_configured";
+  const discord: IntegrationCardDto = {
+    id: "discord",
+    name: "Discord",
+    category: "Communications",
+    description:
+      "Send selected event notifications through a saved Discord incoming webhook.",
+    status: discordStatus,
+    statusLabel: statusLabel(discordStatus),
+    statusDetail: event.discordConfigured
+      ? `A saved webhook is configured. Event delivery is ${event.discordEnabled ? "enabled" : "paused"}.`
+      : "No event webhook is configured.",
+    requiredEnv: [],
+    missingEnv: [],
+    enabledForEvent: event.discordConfigured && event.discordEnabled,
+    capabilities: {
+      configure: inAppCapability("Configure Discord", discordSettingsHref),
+      test: inAppCapability("Test in settings", discordSettingsHref),
+      toggle: inAppCapability("Manage event toggle", discordSettingsHref),
     },
   };
 
@@ -356,6 +381,7 @@ export function buildIntegrationCatalog({
       env,
     }),
     slack,
+    discord,
     beehiiv,
     monday,
     mailchimp,

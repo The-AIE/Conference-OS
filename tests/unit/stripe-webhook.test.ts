@@ -39,6 +39,12 @@ vi.mock('@/lib/integrations/slack-notifications', () => ({
   retryFailedSlackRegistrationConfirmation:
     mocks.retryFailedSlackRegistrationConfirmation,
 }));
+vi.mock('@/lib/integrations/discord-notifications', () => ({
+  notifyDiscordRegistrationConfirmed: vi.fn(),
+  notifyDiscordCfpSubmission: vi.fn(),
+  notifyDiscordAnnouncement: vi.fn(),
+  retryFailedDiscordRegistrationConfirmation: vi.fn(),
+}));
 
 import { POST } from '@/app/api/webhooks/stripe/route';
 

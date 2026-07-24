@@ -151,6 +151,7 @@ describe("integrations page", () => {
       espListId: null,
       agentEnabled: true,
       slackIntegration: { enabled: true },
+      discordIntegration: { enabled: false },
       integrations: [
         {
           integrationId: "resend",
@@ -182,6 +183,7 @@ describe("integrations page", () => {
         espListId: true,
         agentEnabled: true,
         slackIntegration: { select: { enabled: true } },
+        discordIntegration: { select: { enabled: true } },
         integrations: {
           select: {
             integrationId: true,

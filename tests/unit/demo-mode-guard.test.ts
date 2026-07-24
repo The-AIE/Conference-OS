@@ -124,6 +124,12 @@ vi.mock('@/lib/integrations/slack-notifications', () => ({
   notifySlackCfpSubmission: mocks.notifySlackCfpSubmission,
   notifySlackRegistrationConfirmed: mocks.notifySlackRegistrationConfirmed,
 }));
+vi.mock('@/lib/integrations/discord-notifications', () => ({
+  notifyDiscordRegistrationConfirmed: vi.fn(),
+  notifyDiscordCfpSubmission: vi.fn(),
+  notifyDiscordAnnouncement: vi.fn(),
+  retryFailedDiscordRegistrationConfirmation: vi.fn(),
+}));
 vi.mock('@/lib/cfp-validation', () => ({
   cfpEventIdSchema: { safeParse: (v: unknown) => ({ success: true, data: v }) },
   cfpRequestIdSchema: { safeParse: (v: unknown) => ({ success: true, data: v }) },
