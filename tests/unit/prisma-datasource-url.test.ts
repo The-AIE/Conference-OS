@@ -3,11 +3,20 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { resolvePrismaDatasourceUrl } from "@/lib/db";
 
 describe("resolvePrismaDatasourceUrl", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it("returns undefined for missing input", () => {
+    // The `raw` param defaults to process.env.DATABASE_URL, so passing
+    // `undefined` explicitly still falls through to that default — this
+    // test must control the env var itself, not rely on it being unset
+    // in whichever environment happens to run it.
+    vi.stubEnv("DATABASE_URL", "");
     expect(resolvePrismaDatasourceUrl(undefined)).toBeUndefined();
   });
 
