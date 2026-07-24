@@ -1,0 +1,51 @@
+name: Status refresh
+
+# Regenerates docs/STATUS.md from live GitHub state so it can never go
+# stale — no agent or human needs to remember to update it. Runs on every
+# push to main and on a schedule as a backstop for state that changes
+# without a push (issues closed/opened, other PRs merging).
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch: {}
+
+concurrency:
+  group: status-refresh
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+  issues: read
+  pull-requests: read
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Generate docs/STATUS.md
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: node scripts/generate-status.mjs --write
+
+      - name: Commit if changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if git diff --quiet -- docs/STATUS.md; then
+            echo "docs/STATUS.md unchanged."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/STATUS.md
+          git commit -s -m "docs(status): refresh docs/STATUS.md [skip ci]"
+          git push origin HEAD:main
