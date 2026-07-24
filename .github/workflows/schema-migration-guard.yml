@@ -34,7 +34,7 @@ jobs:
   schema-migration-guard:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # Full history: git diff base...HEAD and merge-base need enough depth.
           fetch-depth: 0
@@ -77,7 +77,7 @@ jobs:
     outputs:
       schema: ${{ steps.detect.outputs.schema }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -131,7 +131,7 @@ jobs:
           fi
           echo "Neon secrets present (values never logged)."
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 1
 
