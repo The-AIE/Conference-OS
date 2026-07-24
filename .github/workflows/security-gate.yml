@@ -30,7 +30,7 @@ jobs:
           fetch-depth: 1
       # No global npm reinstall: lockfileVersion 3 installs cleanly with the
       # npm that ships with Node 22 (verified npm 10.9.8 + node:22 bookworm).
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
