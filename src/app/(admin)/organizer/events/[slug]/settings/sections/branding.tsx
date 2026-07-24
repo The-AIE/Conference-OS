@@ -9,7 +9,13 @@ import { useState } from 'react';
 import { Event } from '@prisma/client';
 import { updateBranding } from '../actions';
 import { toast } from 'sonner';
-import { THEME_FONTS, BUTTON_STYLES } from '@/lib/theme';
+import {
+  THEME_FONTS,
+  BUTTON_STYLES,
+  THEME_PRESETS,
+  matchThemePreset,
+  type ThemePreset,
+} from '@/lib/theme';
 
 interface BrandingSectionProps {
   event: Event;
@@ -68,6 +74,22 @@ export default function BrandingSection({ event }: BrandingSectionProps) {
   const [darkBg, setDarkBg] = useState(event.themeDarkBg || '');
   const [font, setFont] = useState(event.themeFont || 'geist');
   const [buttonStyle, setButtonStyle] = useState(event.themeButtonStyle || 'pill');
+
+  const selectedPresetId = matchThemePreset({
+    themePrimaryColor: primary || null,
+    themeAccentColor: accent || null,
+    themeDarkBg: darkBg || null,
+    themeFont: font === 'geist' ? null : font,
+    themeButtonStyle: buttonStyle === 'pill' ? null : buttonStyle,
+  });
+
+  const applyPreset = (preset: ThemePreset) => {
+    setPrimary(preset.themePrimaryColor);
+    setAccent(preset.themeAccentColor);
+    setDarkBg(preset.themeDarkBg);
+    setFont(preset.themeFont);
+    setButtonStyle(preset.themeButtonStyle);
+  };
 
   const handleSave = async () => {
     for (const [label, v] of [
@@ -130,6 +152,58 @@ export default function BrandingSection({ event }: BrandingSectionProps) {
             <img src={logoUrl} alt="Logo preview" className="h-8 w-auto" />
           </div>
         )}
+      </div>
+
+      {/* Theme library */}
+      <div>
+        <h3 className="text-sm font-medium text-gray-300">Theme presets</h3>
+        <p className="mt-1 text-xs text-gray-500">
+          Start from a preset, then tweak colors, font, and buttons below. Changes apply when you
+          save branding.
+        </p>
+        <div
+          className="mt-3 grid gap-3 sm:grid-cols-2"
+          role="group"
+          aria-label="Theme presets"
+        >
+          {THEME_PRESETS.map((preset) => {
+            const selected = selectedPresetId === preset.id;
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={() => applyPreset(preset)}
+                aria-pressed={selected}
+                className={`rounded-lg border p-4 text-left transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 focus-visible:ring-offset-gray-900 ${
+                  selected
+                    ? 'border-blue-500 bg-gray-800/80 ring-1 ring-blue-500/40'
+                    : 'border-gray-600 bg-gray-800 hover:border-gray-500'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-sm font-semibold text-white">{preset.label}</div>
+                    <p className="mt-0.5 text-xs text-gray-400">{preset.description}</p>
+                  </div>
+                  <div className="flex shrink-0 gap-1" aria-hidden="true">
+                    {[
+                      preset.themePrimaryColor,
+                      preset.themeAccentColor,
+                      preset.themeDarkBg,
+                    ].map((hex) => (
+                      <span
+                        key={hex}
+                        className="h-5 w-5 rounded-full border border-gray-500/60"
+                        style={{ backgroundColor: hex }}
+                        title={hex}
+                      />
+                    ))}
+                  </div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* Colors */}

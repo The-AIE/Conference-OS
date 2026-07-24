@@ -49,6 +49,113 @@ export function isValidHex(c: string | null | undefined): c is string {
   return !!c && HEX_RE.test(c);
 }
 
+/**
+ * Named design-token presets for organizer branding.
+ * Selecting a preset hydrates Event theme fields only — no themeId column.
+ *
+ * Launchpad darkBg is `#0b1426` (matches branding UI fallbacks and marketing
+ * spec). Some seeds use `#0B1220`; those will not auto-match Launchpad until
+ * the organizer re-applies the preset.
+ */
+export type ThemePresetId = 'launchpad' | 'dark' | 'minimal' | 'corporate';
+
+export interface ThemePreset {
+  id: ThemePresetId;
+  label: string;
+  description: string;
+  themePrimaryColor: string;
+  themeAccentColor: string;
+  themeDarkBg: string;
+  themeFont: string;
+  themeButtonStyle: string;
+}
+
+export const THEME_PRESETS: ThemePreset[] = [
+  {
+    id: 'launchpad',
+    label: 'Launchpad',
+    description: 'Nebula Blue + Rocket Orange — the All Things AI default.',
+    themePrimaryColor: '#307fe2',
+    themeAccentColor: '#ef8b39',
+    themeDarkBg: '#0b1426',
+    themeFont: 'geist',
+    themeButtonStyle: 'pill',
+  },
+  {
+    id: 'dark',
+    label: 'Dark Conference',
+    description: 'High-contrast dark stage with indigo and cyan accents.',
+    themePrimaryColor: '#818cf8',
+    themeAccentColor: '#22d3ee',
+    themeDarkBg: '#050505',
+    themeFont: 'space-grotesk',
+    themeButtonStyle: 'rounded',
+  },
+  {
+    id: 'minimal',
+    label: 'Clean & Minimal',
+    description: 'Light editorial look with slate type and a soft blue accent.',
+    themePrimaryColor: '#0f172a',
+    themeAccentColor: '#2563eb',
+    themeDarkBg: '#f8fafc',
+    themeFont: 'inter',
+    themeButtonStyle: 'square',
+  },
+  {
+    id: 'corporate',
+    label: 'Corporate',
+    description: 'Professional B2B navy with a gold accent.',
+    themePrimaryColor: '#1e3a5f',
+    themeAccentColor: '#c9a227',
+    themeDarkBg: '#0c1a2e',
+    themeFont: 'ibm-plex-sans',
+    themeButtonStyle: 'rounded',
+  },
+];
+
+export function getThemePreset(id: string): ThemePreset | undefined {
+  return THEME_PRESETS.find((p) => p.id === id);
+}
+
+function normalizeHex(hex: string | null | undefined): string | null {
+  if (!hex || !isValidHex(hex)) return null;
+  return hex.toLowerCase();
+}
+
+/**
+ * Best-effort: return the preset id when all five theme fields match a
+ * preset exactly (hex case-insensitive). Null font/buttonStyle are treated
+ * as Launchpad defaults (geist / pill) to match branding form semantics.
+ */
+export function matchThemePreset(fields: {
+  themePrimaryColor?: string | null;
+  themeAccentColor?: string | null;
+  themeDarkBg?: string | null;
+  themeFont?: string | null;
+  themeButtonStyle?: string | null;
+}): ThemePresetId | null {
+  const primary = normalizeHex(fields.themePrimaryColor);
+  const accent = normalizeHex(fields.themeAccentColor);
+  const darkBg = normalizeHex(fields.themeDarkBg);
+  if (!primary || !accent || !darkBg) return null;
+
+  const font = fields.themeFont || 'geist';
+  const buttonStyle = fields.themeButtonStyle || 'pill';
+
+  for (const preset of THEME_PRESETS) {
+    if (
+      primary === preset.themePrimaryColor.toLowerCase() &&
+      accent === preset.themeAccentColor.toLowerCase() &&
+      darkBg === preset.themeDarkBg.toLowerCase() &&
+      font === preset.themeFont &&
+      buttonStyle === preset.themeButtonStyle
+    ) {
+      return preset.id;
+    }
+  }
+  return null;
+}
+
 /** Darken a #rrggbb color by a factor (0–1). */
 export function darken(hex: string, factor = 0.15): string {
   const n = parseInt(hex.slice(1), 16);
