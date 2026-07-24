@@ -4,6 +4,10 @@ on:
   pull_request:
     types: [opened, synchronize, reopened]
 
+concurrency:
+  group: dco-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
@@ -15,6 +19,7 @@ jobs:
       - name: Checkout full history
         uses: actions/checkout@v4
         with:
+          # Full history: check-dco.mjs walks every commit between base and head.
           fetch-depth: 0
       - name: Verify commit sign-offs
         env:

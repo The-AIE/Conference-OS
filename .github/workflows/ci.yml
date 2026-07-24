@@ -14,12 +14,15 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
       - name: Active-work isolation gate
         if: github.event_name == 'pull_request'
         run: node scripts/check-active-work.mjs
-      - run: npm install -g npm@11.12.1 # match the npm version the lockfile was generated with; CI's bundled npm resolves optional deps differently and fails npm ci
+      # No global npm reinstall: lockfileVersion 3 installs cleanly with the
+      # npm that ships with Node 22 (verified npm 10.9.8 + node:22 bookworm).
       - run: npm ci
       - run: npx prisma generate
       - name: Organizer nav registry (no drift)
@@ -36,10 +39,18 @@ jobs:
         run: node scripts/audit-check.mjs
 
   build-e2e:
+    name: build-e2e (${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # Independent of quality: both jobs always run so one red check cannot hide
     # the other (issue #586 — quality failures previously skipped e2e).
+    # Sharded across 4 runners via Playwright --shard. Check names become
+    # "build-e2e (1/4)" … "build-e2e (4/4)" — update required-checks if this
+    # job is ever added to branch protection (it is not required today).
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     env:
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/cos_ci
       NEXT_PUBLIC_APP_URL: http://localhost:3000
@@ -53,9 +64,10 @@ jobs:
           --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
-      - run: npm install -g npm@11.12.1 # match the npm version the lockfile was generated with; CI's bundled npm resolves optional deps differently and fails npm ci
       - run: npm ci
       - run: npx prisma generate
       - run: npx prisma migrate deploy   # baseline landed in S-3; CI's postgres is always fresh
@@ -71,12 +83,12 @@ jobs:
       - name: Install Playwright browsers
         run: npx playwright install --with-deps chromium
       - name: E2E + accessibility (axe)
-        run: npx playwright test
+        run: npx playwright test --shard=${{ matrix.shard }}/4
       - name: Upload responsive screenshots and Playwright report
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: responsive-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          name: responsive-evidence-${{ github.run_id }}-${{ github.run_attempt }}-shard-${{ matrix.shard }}
           path: |
             playwright-report/
             test-results/

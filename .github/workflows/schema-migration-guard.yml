@@ -26,12 +26,17 @@ on:
   pull_request:
     branches: [main, release]
 
+concurrency:
+  group: schema-migration-guard-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   schema-migration-guard:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
+          # Full history: git diff base...HEAD and merge-base need enough depth.
           fetch-depth: 0
 
       - name: Require a migration when schema.prisma changes
@@ -127,13 +132,16 @@ jobs:
           echo "Neon secrets present (values never logged)."
 
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
 
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
 
-      - run: npm install -g npm@11.12.1
+      # No global npm reinstall: lockfileVersion 3 installs cleanly with the
+      # npm that ships with Node 22 (verified npm 10.9.8 + node:22 bookworm).
       - run: npm ci
       - run: npx prisma generate
 
