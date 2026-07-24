@@ -13,7 +13,6 @@ import {
 } from '@/lib/broadcasts';
 import { listTicketTypesWithCounts } from '@/lib/broadcast-recipients';
 import { prisma } from '@/lib/db';
-import { BEEHIIV_COMMUNITY_INTEGRATION_ID } from '@/lib/esp/beehiiv-community-config';
 import { isResendConfigured } from '@/lib/resend';
 import { compileSegmentFilter } from '@/lib/segments';
 import { isTwilioConfigured } from '@/lib/twilio';
@@ -52,7 +51,6 @@ export default async function MessagingPage({ params }: MessagingPageProps) {
     attendeeCount,
     sponsorCount,
     volunteerCount,
-    communityIntegration,
   ] = await Promise.all([
     listTicketTypesWithCounts(event.id),
     prisma.broadcast.findMany({
@@ -125,15 +123,6 @@ export default async function MessagingPage({ params }: MessagingPageProps) {
         email: { not: '' },
       },
     }),
-    prisma.eventIntegration.findUnique({
-      where: {
-        eventId_integrationId: {
-          eventId: event.id,
-          integrationId: BEEHIIV_COMMUNITY_INTEGRATION_ID,
-        },
-      },
-      select: { enabled: true },
-    }),
   ]);
 
   const tierCountMap = new Map(
@@ -205,7 +194,6 @@ export default async function MessagingPage({ params }: MessagingPageProps) {
       }))}
       emailEnabled={isResendConfigured()}
       smsEnabled={isTwilioConfigured()}
-      communityPostAvailable={communityIntegration?.enabled === true}
     />
   );
 }

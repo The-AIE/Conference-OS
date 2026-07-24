@@ -159,7 +159,6 @@ describe("integration catalog", () => {
       "web-push",
       "slack",
       "beehiiv",
-      "beehiiv_community",
       "monday",
       "mailchimp",
       "kit",

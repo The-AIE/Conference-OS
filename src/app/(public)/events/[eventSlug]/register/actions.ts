@@ -34,7 +34,6 @@ import {
 } from '@/lib/sponsor-consent-server';
 import { generateAccessToken } from '@/lib/access-token';
 import { onRegistrationConfirmedForWebinarSync } from '@/lib/esp/webinar-registrant-dispatch';
-import { enqueueCommunityInviteIfNeeded } from '@/lib/esp/beehiiv-community-enqueue';
 
 interface ValidateDiscountCodeInput {
   eventId: string;
@@ -310,13 +309,6 @@ export async function createRegistration(
           webinarSyncError instanceof Error ? webinarSyncError.name : 'unknown'
         );
       }
-
-      // #21: Beehiiv Community invite (env-gated Inngest; never fails registration).
-      await enqueueCommunityInviteIfNeeded({
-        registrationId: registration.id,
-        eventId: registration.eventId,
-        status: registration.status,
-      });
     }
 
     // Email/phone verification is async and non-blocking: tokens are stored

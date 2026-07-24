@@ -37,7 +37,6 @@ export const DEFAULT_OPEN_INTEGRATION_CATEGORIES: readonly IntegrationCategory[]
  */
 export const INTEGRATION_DISPLAY_PRIORITY: Readonly<Record<string, number>> = {
   beehiiv: 10,
-  beehiiv_community: 12,
   monday: 20,
   mailchimp: 30,
   kit: 40,

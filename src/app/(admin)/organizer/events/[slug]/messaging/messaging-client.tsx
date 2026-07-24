@@ -94,8 +94,6 @@ interface Props {
   broadcasts: BroadcastLite[];
   emailEnabled: boolean;
   smsEnabled: boolean;
-  /** #21: show “also post to community” when Beehiiv Community integration is on. */
-  communityPostAvailable?: boolean;
 }
 
 const GROUP_LABELS: Record<AudienceGroupKind, string> = {
@@ -131,12 +129,10 @@ export default function MessagingClient({
   broadcasts,
   emailEnabled,
   smsEnabled,
-  communityPostAvailable = false,
 }: Props) {
   const [channel, setChannel] = useState<BroadcastChannel>(() =>
     emailEnabled ? 'EMAIL' : smsEnabled ? 'SMS' : 'EMAIL'
   );
-  const [postToCommunity, setPostToCommunity] = useState(false);
   const [mode, setMode] = useState<AudienceMode>('segment');
   /** Recipient groups for segment mode (#178). Default attendees only. */
   const [groups, setGroups] = useState<AudienceGroupKind[]>(['attendees']);
@@ -446,7 +442,6 @@ export default function MessagingClient({
         body: wantsEmail ? emailBodyHtml : smsBody,
         bodyFormat: wantsEmail ? 'html' : 'plain',
         smsBody: wantsEmail && wantsSms ? smsBody.trim() || undefined : undefined,
-        postToCommunity: communityPostAvailable && postToCommunity,
         audience: {
           mode,
           groups: mode === 'segment' ? groups : undefined,
@@ -475,26 +470,10 @@ export default function MessagingClient({
         );
         if (res.smsSkippedUnconfigured)
           toast.error('SMS was requested but Twilio is not configured.');
-        if (res.communityPostStatus === 'posted') {
-          toast.success(res.communityPostMessage || 'Posted to community');
-        } else if (
-          communityPostAvailable &&
-          postToCommunity &&
-          res.communityPostStatus === 'skipped'
-        ) {
-          toast.message(
-            `Community post skipped: ${res.communityPostMessage || 'not available'}`
-          );
-        } else if (res.communityPostStatus === 'error') {
-          toast.error(
-            res.communityPostMessage || 'Community post failed (broadcast still sent)'
-          );
-        }
         setSubject('');
         setEmailBodyHtml('');
         setEmailBodyText('');
         setSmsBody('');
-        setPostToCommunity(false);
       } else {
         toast.error(res.error || 'Send failed');
       }
@@ -617,26 +596,6 @@ export default function MessagingClient({
                   attendee opt-in. Promotional texting requires the granular
                   preferences tracked in the compliance backlog.
                 </p>
-              )}
-              {communityPostAvailable && (
-                <label className="mt-3 flex items-start gap-3 rounded-lg border border-gray-700 bg-gray-900/60 px-3 py-3 text-sm text-gray-200">
-                  <input
-                    type="checkbox"
-                    className="mt-0.5 h-4 w-4 rounded border-gray-600 bg-gray-900 text-blue-600 focus:ring-blue-500"
-                    checked={postToCommunity}
-                    onChange={(e) => setPostToCommunity(e.target.checked)}
-                  />
-                  <span>
-                    <span className="font-medium text-white">
-                      Also post to community
-                    </span>
-                    <span className="mt-0.5 block text-xs text-gray-400">
-                      One composer feeds email/SMS and Beehiiv Community
-                      (save_community_post) when the community integration is
-                      enabled. Env-gated no-op if the API key is unset.
-                    </span>
-                  </span>
-                </label>
               )}
             </div>
 

@@ -20,7 +20,6 @@ import { tryAttributeReferralOnRegistration } from '@/lib/referral';
 import { errorResponse } from '@/lib/errors';
 import { createLogger } from '@/lib/logger';
 import { onRegistrationConfirmedForWebinarSync } from '@/lib/esp/webinar-registrant-dispatch';
-import { enqueueCommunityInviteIfNeeded } from '@/lib/esp/beehiiv-community-enqueue';
 
 const log = createLogger('stripe-webhook');
 
@@ -323,13 +322,6 @@ export async function POST(request: NextRequest) {
                 : 'unknown',
             );
           }
-
-          // #21: Beehiiv Community invite (env-gated Inngest; never fails webhook).
-          await enqueueCommunityInviteIfNeeded({
-            registrationId: confirmation.registration.id,
-            eventId: confirmation.registration.eventId,
-            status: 'CONFIRMED',
-          });
         } else {
           await retryFailedSlackRegistrationConfirmation({
             eventId: confirmation.registration.eventId,

@@ -25,8 +25,6 @@ export const FEATURE_FLAGS = [
   'chatbot',
   'campaign_pages',
   'community_partners',
-  /** Beehiiv Community public surface + nav (#21). */
-  'community',
   'group_registration',
   'incident_reporting',
   'gamification',
@@ -37,9 +35,6 @@ export const FEATURE_FLAGS = [
 export type FeatureFlag = (typeof FEATURE_FLAGS)[number];
 
 export const ATTENDEE_DIRECTORY_FLAG: FeatureFlag = 'attendee_directory';
-
-/** Public Beehiiv Community surface + attendee nav (#21). */
-export const COMMUNITY_FLAG: FeatureFlag = 'community';
 
 export type EventFeatureSource = {
   features?: unknown;

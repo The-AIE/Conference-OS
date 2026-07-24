@@ -96,82 +96,6 @@ export const INTEGRATION_CONFIG_FIELDS: Readonly<
       helpText: "Optional friendly name shown in organizer UI for this sender.",
     },
   ],
-  // Beehiiv Community (#21): non-secret per-event community settings.
-  // BEEHIIV_API_KEY stays in deployment env; never store secrets here.
-  beehiiv_community: [
-    {
-      key: "publicationId",
-      label: "Publication ID",
-      type: "text",
-      placeholder: "pub_…",
-      helpText:
-        "Beehiiv publication that hosts the community. Falls back to BEEHIIV_PUBLICATION_ID when blank.",
-    },
-    {
-      key: "communityUrl",
-      label: "Community URL",
-      type: "text",
-      placeholder: "https://news.example.com/community",
-      helpText:
-        "Public community surface (usually your publication domain + /community).",
-    },
-    {
-      key: "inviteOnRegistration",
-      label: "Invite on registration",
-      type: "text",
-      placeholder: "true or false",
-      helpText:
-        "When true, confirmed registrants are invited to the community (idempotent Inngest job). Use true/false.",
-    },
-    {
-      key: "segmentId",
-      label: "Invite segment ID",
-      type: "text",
-      placeholder: "seg_…",
-      helpText:
-        "Optional Beehiiv segment used as invite source (create_community_invite source=segment).",
-    },
-    {
-      key: "channelId",
-      label: "Default channel ID",
-      type: "text",
-      placeholder: "Channel id for announcements / broadcast posts",
-      helpText:
-        "Channel used when posting broadcasts to the community (save_community_post).",
-    },
-    {
-      key: "sessionDiscussBaseUrl",
-      label: "Session discuss base URL",
-      type: "text",
-      placeholder: "https://news.example.com/community?channel=sessions",
-      helpText:
-        "Base URL for “Discuss in the community” links on session pages. Session id is appended as a query param.",
-    },
-    {
-      key: "eventsTabMode",
-      label: "Events tab mode",
-      type: "text",
-      placeholder: "deep_link or luma",
-      helpText:
-        "deep_link (default): community Events tab points at this site (canonical). luma: use lumaCalendarUrl for the Beehiiv Events embed.",
-    },
-    {
-      key: "lumaCalendarUrl",
-      label: "Luma calendar URL",
-      type: "text",
-      placeholder: "https://lu.ma/…",
-      helpText:
-        "Only used when eventsTabMode is luma. Our event pages remain the registration source of truth.",
-    },
-    {
-      key: "codeOfConductUrl",
-      label: "Code of Conduct URL",
-      type: "text",
-      placeholder: "https://…/policies#code-of-conduct",
-      helpText:
-        "Linked from community onboarding / invite messaging. Floor incidents stay on ConferenceOS moderation rails.",
-    },
-  ],
   // Monday.com CRM (#47): board mapping only. MONDAY_API_TOKEN stays in env.
   monday: [
     {
@@ -300,9 +224,6 @@ export function getIntegrationEnvStatusMessage(
   }
   if (integrationId === "monday") {
     return "API token: provided via environment (MONDAY_API_TOKEN). Never store the token here.";
-  }
-  if (integrationId === "beehiiv_community") {
-    return "API key: provided via environment (BEEHIIV_API_KEY). Community settings above are non-secret only.";
   }
   if (requiredEnv.length === 0) {
     return "Credentials: configured via environment or provider settings (no secret fields on this form)";
