@@ -29,7 +29,11 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   try {
     // Published events and their public subpages
     const events = await prisma.event.findMany({
-      where: { status: "PUBLISHED" },
+      where: {
+        status: "PUBLISHED",
+        // #116: private events are excluded from the sitemap (noindex + unlisted).
+        OR: [{ visibility: null }, { visibility: "PUBLIC" }],
+      },
       select: {
         slug: true,
         updatedAt: true,

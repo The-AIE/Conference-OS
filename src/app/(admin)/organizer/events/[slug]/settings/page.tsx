@@ -59,6 +59,15 @@ export default async function SettingsPage({ params, searchParams }: SettingsPag
     notFound();
   }
 
+  // #116: never send the password hash to the client — only a boolean flag.
+  // Keep accessPasswordHash: null so Event-typed child sections still typecheck.
+  const hasAccessPassword = Boolean(event.accessPasswordHash);
+  const clientEvent = {
+    ...event,
+    accessPasswordHash: null as string | null,
+    hasAccessPassword,
+  };
+
   const [venues, slackIntegration, testimonials] = await Promise.all([
     prisma.venue.findMany({
       include: {
@@ -83,7 +92,7 @@ export default async function SettingsPage({ params, searchParams }: SettingsPag
 
   return (
     <SettingsPageClient
-      event={event}
+      event={clientEvent}
       venues={venues}
       slackSettings={toSlackSettingsDto(slackIntegration)}
       testimonials={testimonials}

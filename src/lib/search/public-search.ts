@@ -13,6 +13,7 @@ import {
 } from "./ranking";
 import {
   isPublicEventStatus,
+  isPubliclyListedEvent,
   isPublicPage,
   isPublicScheduleStatus,
   isPublicSession,
@@ -50,6 +51,7 @@ type PublicEventRow = {
   slug: string;
   description: string | null;
   status: string;
+  visibility?: string | null;
 };
 
 type PublicSessionRow = {
@@ -165,8 +167,13 @@ export async function searchPublicContent(
   const take = Math.min(limit * 3, 60);
   const q = query;
 
+  // #116: exclude PRIVATE (unlisted) events from public search.
+  // Use AND so text-match OR does not overwrite the visibility OR.
   const publicEventFilter = {
-    status: { in: [...PUBLIC_EVENT_STATUSES] },
+    AND: [
+      { status: { in: [...PUBLIC_EVENT_STATUSES] } },
+      { OR: [{ visibility: null }, { visibility: "PUBLIC" as const }] },
+    ],
   };
 
   const [
@@ -179,8 +186,10 @@ export async function searchPublicContent(
   ] = (await Promise.all([
     db.event.findMany({
       where: {
-        ...publicEventFilter,
-        OR: [{ name: contains(q) }, { description: contains(q) }],
+        AND: [
+          publicEventFilter,
+          { OR: [{ name: contains(q) }, { description: contains(q) }] },
+        ],
       },
       select: {
         id: true,
@@ -188,6 +197,7 @@ export async function searchPublicContent(
         slug: true,
         description: true,
         status: true,
+        visibility: true,
       },
       take,
     }),
@@ -195,8 +205,10 @@ export async function searchPublicContent(
       where: {
         isPublished: true,
         event: {
-          ...publicEventFilter,
-          OR: [{ scheduleStatus: null }, { scheduleStatus: "PUBLISHED" }],
+          AND: [
+            publicEventFilter,
+            { OR: [{ scheduleStatus: null }, { scheduleStatus: "PUBLISHED" }] },
+          ],
         },
         OR: [
           { title: contains(q) },
@@ -232,8 +244,10 @@ export async function searchPublicContent(
     db.track.findMany({
       where: {
         event: {
-          ...publicEventFilter,
-          OR: [{ scheduleStatus: null }, { scheduleStatus: "PUBLISHED" }],
+          AND: [
+            publicEventFilter,
+            { OR: [{ scheduleStatus: null }, { scheduleStatus: "PUBLISHED" }] },
+          ],
         },
         OR: [{ name: contains(q) }, { description: contains(q) }],
       },
@@ -317,7 +331,14 @@ export async function searchPublicContent(
 
   const events: SearchResultItem[] = [];
   for (const e of eventsRaw) {
-    if (!isPublicEventStatus(e.status)) continue;
+    if (
+      !isPubliclyListedEvent({
+        status: e.status,
+        visibility: e.visibility,
+      })
+    ) {
+      continue;
+    }
     const rank = bestFieldRank([e.name, e.description], q);
     if (rank === null) continue;
     events.push({

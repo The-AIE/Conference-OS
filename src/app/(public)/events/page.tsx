@@ -20,7 +20,11 @@ export const metadata = {
 
 export default async function EventsIndexPage() {
   const events = await prisma.event.findMany({
-    where: { status: { in: ['PUBLISHED', 'COMPLETED'] } },
+    where: {
+      status: { in: ['PUBLISHED', 'COMPLETED'] },
+      // #116: private events are unlisted (link-only).
+      OR: [{ visibility: null }, { visibility: 'PUBLIC' }],
+    },
     include: {
       venue: true,
       _count: { select: { registrations: true, sessions: true, tracks: true } },

@@ -71,6 +71,8 @@ function nextWithCsp(req: NextRequest): NextResponse {
   // Next reads CSP from the request during render to attach nonces.
   requestHeaders.set("Content-Security-Policy", csp);
   requestHeaders.set(REQUEST_ID_HEADER, requestId);
+  // Pathname for server layouts that need route-aware gating (#116 access page).
+  requestHeaders.set("x-pathname", req.nextUrl.pathname);
 
   const response = NextResponse.next({
     request: { headers: requestHeaders },

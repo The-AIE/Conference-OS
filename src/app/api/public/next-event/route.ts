@@ -16,7 +16,12 @@ export const dynamic = 'force-dynamic';
 // /organizer, /sign-in, etc.
 export async function GET() {
   const event = await prisma.event.findFirst({
-    where: { status: 'PUBLISHED', startDate: { gte: new Date() } },
+    where: {
+      status: 'PUBLISHED',
+      startDate: { gte: new Date() },
+      // #116: private events are unlisted (countdown bar is public marketing).
+      OR: [{ visibility: null }, { visibility: 'PUBLIC' }],
+    },
     orderBy: { startDate: 'asc' },
     select: { name: true, slug: true, startDate: true },
   });

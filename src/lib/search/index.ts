@@ -18,8 +18,10 @@ export {
 
 export {
   isEventScoped,
+  isPrivateEventVisibility,
   isPublicEventScoped,
   isPublicEventStatus,
+  isPubliclyListedEvent,
   isPublicPage,
   isPublicScheduleStatus,
   isPublicSession,

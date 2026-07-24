@@ -24,7 +24,11 @@ export async function loadHomepageData() {
       speakerCompanyRows,
     ] = await Promise.all([
       prisma.event.findMany({
-        where: { status: "PUBLISHED" },
+        where: {
+          status: "PUBLISHED",
+          // #116: private events are unlisted.
+          OR: [{ visibility: null }, { visibility: "PUBLIC" }],
+        },
         include: {
           venue: true,
           _count: {
@@ -34,14 +38,21 @@ export async function loadHomepageData() {
         orderBy: { startDate: "asc" },
       }),
       prisma.event.findFirst({
-        where: { status: "PUBLISHED", startDate: { gt: new Date() } },
+        where: {
+          status: "PUBLISHED",
+          startDate: { gt: new Date() },
+          OR: [{ visibility: null }, { visibility: "PUBLIC" }],
+        },
         orderBy: { startDate: "asc" },
         include: { venue: true },
       }),
       prisma.event.findFirst({
         where: {
           status: { in: ["PUBLISHED", "COMPLETED"] },
-          OR: [{ scheduleStatus: null }, { scheduleStatus: "PUBLISHED" }],
+          AND: [
+            { OR: [{ scheduleStatus: null }, { scheduleStatus: "PUBLISHED" }] },
+            { OR: [{ visibility: null }, { visibility: "PUBLIC" }] },
+          ],
           sessions: {
             some: { isPublished: true, speakerName: { not: null } },
           },

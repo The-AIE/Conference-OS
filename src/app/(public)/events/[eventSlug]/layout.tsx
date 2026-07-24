@@ -4,7 +4,9 @@
  * via any medium, is strictly prohibited.
  */
 import { ReactNode } from 'react';
+import type { Metadata } from 'next';
 import { headers } from 'next/headers';
+import { redirect } from 'next/navigation';
 import Script from 'next/script';
 import { prisma } from '@/lib/db';
 import { buildThemeCss, THEME_FONTS } from '@/lib/theme';
@@ -17,10 +19,32 @@ import {
   CSP_NONCE_HEADER,
   injectScriptNonces,
 } from '@/lib/security-headers';
+import { isPrivateVisibility } from '@/lib/event-access';
+import {
+  isEventAccessPath,
+  resolveEventAccessGate,
+} from '@/lib/event-access-server';
 
 interface EventPublicLayoutProps {
   children: ReactNode;
   params: Promise<{ eventSlug: string }>;
+}
+
+/** Private events are never indexable (#116). */
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ eventSlug: string }>;
+}): Promise<Metadata> {
+  const { eventSlug } = await params;
+  const event = await prisma.event.findUnique({
+    where: { slug: eventSlug },
+    select: { visibility: true },
+  });
+  if (isPrivateVisibility(event?.visibility)) {
+    return { robots: { index: false, follow: false } };
+  }
+  return {};
 }
 
 export default async function EventPublicLayout({
@@ -33,6 +57,8 @@ export default async function EventPublicLayout({
     where: { slug: eventSlug },
     select: {
       demoMode: true,
+      visibility: true,
+      accessPasswordHash: true,
       themePrimaryColor: true,
       themeAccentColor: true,
       themeDarkBg: true,
@@ -47,6 +73,18 @@ export default async function EventPublicLayout({
 
   if (!event) {
     return <>{children}</>;
+  }
+
+  // #116: PRIVATE + password → gate all public event pages behind unlock cookie.
+  const onAccessPath = await isEventAccessPath(eventSlug);
+  const gate = await resolveEventAccessGate({
+    visibility: event.visibility,
+    accessPasswordHash: event.accessPasswordHash,
+    eventSlug,
+    isAccessPath: onAccessPath,
+  });
+  if (!gate.allowed) {
+    redirect(`/events/${eventSlug}/access`);
   }
 
   // #387: default public view stays a clean attendee experience. Full Demo

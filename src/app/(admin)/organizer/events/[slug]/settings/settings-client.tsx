@@ -32,6 +32,7 @@ import KnowledgeBaseSection from './sections/knowledge-base';
 import ReviewsSection from './sections/reviews';
 import DangerZoneSection from './sections/danger-zone';
 import DemoModeSection from './sections/demo-mode';
+import VisibilitySection from './sections/visibility';
 import type { SlackSettingsDto } from '@/lib/integrations/slack';
 
 type EventWithRelations = Event & {
@@ -41,6 +42,8 @@ type EventWithRelations = Event & {
   customPolicies: EventPolicy[];
   faqItems: FaqItem[];
   pageConfig: EventPageConfig | null;
+  /** #116: whether a password hash is stored (never the hash itself). */
+  hasAccessPassword: boolean;
 };
 
 interface SettingsPageClientProps {
@@ -53,6 +56,7 @@ interface SettingsPageClientProps {
 
 type SectionTab =
   | 'event-details'
+  | 'visibility'
   | 'branding'
   | 'public-page'
   | 'tracking'
@@ -70,6 +74,7 @@ type SectionTab =
 
 const SECTIONS: { id: SectionTab; label: string }[] = [
   { id: 'event-details', label: 'Event Details' },
+  { id: 'visibility', label: 'Visibility' },
   { id: 'branding', label: 'Branding & Theme' },
   { id: 'public-page', label: 'Public page' },
   { id: 'tracking', label: 'Tracking & Pixels' },
@@ -137,6 +142,16 @@ export default function SettingsPageClient({
         <main className="min-h-screen min-w-0 flex-1">
           {activeTab === 'event-details' && (
             <EventDetailsSection event={event} />
+          )}
+          {activeTab === 'visibility' && (
+            <VisibilitySection
+              event={{
+                id: event.id,
+                slug: event.slug,
+                visibility: event.visibility,
+                hasAccessPassword: event.hasAccessPassword,
+              }}
+            />
           )}
           {activeTab === 'branding' && (
             <BrandingSection event={event} />

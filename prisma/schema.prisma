@@ -140,6 +140,12 @@ model Event {
   // "X of Y available" / Sold out is hidden until an organizer enables it.
   // Nullable + default to satisfy the additive-only schema guard.
   showProspectusAvailability       Boolean?         @default(false)
+  // #116: PUBLIC (listed/crawlable) vs PRIVATE (unlisted; optional password).
+  // Null/absent = PUBLIC (today's behavior). Nullable + default for additive guard.
+  visibility                       EventVisibility? @default(PUBLIC)
+  /// #116: bcrypt hash of shared access password; never plaintext; server-only.
+  /// Null = no password (private+no-password = unlisted-but-linkable).
+  accessPasswordHash               String?
   createdAt                        DateTime         @default(now())
   updatedAt                        DateTime         @updatedAt
 
@@ -224,6 +230,12 @@ enum EventStatus {
   PUBLISHED
   CANCELLED
   COMPLETED
+}
+
+/// #116: public (listed/indexable) vs private (unlisted; optional password gate).
+enum EventVisibility {
+  PUBLIC
+  PRIVATE
 }
 
 enum ScheduleStatus {

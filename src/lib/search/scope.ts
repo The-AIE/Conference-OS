@@ -24,6 +24,26 @@ export function isPublicEventStatus(
 }
 
 /**
+ * #116: PRIVATE events are unlisted. Null/PUBLIC = listed (today's default).
+ */
+export function isPrivateEventVisibility(
+  visibility: string | null | undefined
+): boolean {
+  return visibility === "PRIVATE";
+}
+
+/** Status + visibility both required for public index/search listing. */
+export function isPubliclyListedEvent(input: {
+  status: string | null | undefined;
+  visibility?: string | null;
+}): boolean {
+  return (
+    isPublicEventStatus(input.status) &&
+    !isPrivateEventVisibility(input.visibility)
+  );
+}
+
+/**
  * Schedule is public when not explicitly DRAFT.
  * Null is legacy "already live" (see schedule-visibility.ts).
  */

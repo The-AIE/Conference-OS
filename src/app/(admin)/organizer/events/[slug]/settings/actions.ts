@@ -12,9 +12,11 @@ import {
   EventFormat,
   EventStatus,
   EventType,
+  EventVisibility,
   EspProvider,
   type SlackTrigger,
 } from '@prisma/client';
+import { hashEventAccessPassword } from '@/lib/event-access';
 import {
   normalizeSlackWebhookUrl,
   sendSlackMessage,
@@ -917,4 +919,72 @@ export async function updateDemoMode(eventId: string, demoMode: boolean) {
   revalidatePath(`/`);
   revalidatePath(`/events/${updated.slug}`);
   return updated;
+}
+
+/**
+ * #116: organizer visibility + optional shared access password.
+ * Password is hashed with bcrypt before storage; never returned to the client.
+ */
+export async function updateEventVisibility(
+  eventId: string,
+  data: {
+    visibility: EventVisibility;
+    /** New plaintext password; null/empty = leave existing hash unchanged. */
+    password?: string | null;
+    /** Explicitly remove the stored password hash. */
+    clearPassword?: boolean;
+  }
+): Promise<{ visibility: EventVisibility; hasAccessPassword: boolean; slug: string }> {
+  await requireAdmin();
+
+  if (data.visibility !== 'PUBLIC' && data.visibility !== 'PRIVATE') {
+    throw new Error('Invalid visibility');
+  }
+
+  const existing = await prisma.event.findUnique({
+    where: { id: eventId },
+    select: { slug: true, accessPasswordHash: true },
+  });
+  if (!existing) {
+    throw new Error('Event not found');
+  }
+
+  let accessPasswordHash: string | null | undefined = undefined;
+  if (data.visibility === 'PUBLIC' || data.clearPassword) {
+    accessPasswordHash = null;
+  } else if (data.password && data.password.trim().length > 0) {
+    const trimmed = data.password.trim();
+    if (trimmed.length < 4) {
+      throw new Error('Access password must be at least 4 characters');
+    }
+    if (trimmed.length > 200) {
+      throw new Error('Access password is too long');
+    }
+    accessPasswordHash = await hashEventAccessPassword(trimmed);
+  }
+
+  const updated = await prisma.event.update({
+    where: { id: eventId },
+    data: {
+      visibility: data.visibility,
+      ...(accessPasswordHash !== undefined ? { accessPasswordHash } : {}),
+    },
+    select: {
+      slug: true,
+      visibility: true,
+      accessPasswordHash: true,
+    },
+  });
+
+  revalidatePath(`/organizer/events/${updated.slug}/settings`);
+  revalidatePath(`/`);
+  revalidatePath(`/events`);
+  revalidatePath(`/events/${updated.slug}`);
+  revalidatePath('/sitemap.xml');
+
+  return {
+    visibility: updated.visibility ?? 'PUBLIC',
+    hasAccessPassword: Boolean(updated.accessPasswordHash),
+    slug: updated.slug,
+  };
 }

@@ -113,6 +113,9 @@ function makeEvent(overrides: Partial<Event> = {}): Event {
     earlyAccessEmails: [],
     demoMode: false,
     showProspectusAvailability: false,
+    // #116: public vs private visibility
+    visibility: 'PUBLIC',
+    accessPasswordHash: null,
     // Product feature flags map (schema-delta §Y); null = all off.
     features: null,
     // #454 peer messaging daily cap; null = default
