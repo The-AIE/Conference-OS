@@ -128,6 +128,37 @@ test("rejects malformed table rows and placeholder cells", () => {
   assert.match(malformed.errors.join("\n"), /non-placeholder/i);
 });
 
+test("parses claim rows separated by blank lines, not just the first block", () => {
+  const rowA =
+    "| 2026-07-20T00:10Z | issue-first-block | first block scope | session:codex |";
+  const rowB =
+    "| 2026-07-20T00:20Z | issue-second-block | second block scope | session:codex |";
+  const rowC =
+    "| 2026-07-20T00:30Z | issue-third-block | third block scope | session:codex |";
+
+  const markdown = [
+    "# Active work claims",
+    "",
+    "| Claimed at (UTC) | Slug | Scope (files/feature) | Session |",
+    "|---|---|---|---|",
+    rowA,
+    "",
+    rowB,
+    "",
+    "",
+    rowC,
+    "",
+  ].join("\n");
+
+  const result = parseActiveWorkTable(markdown);
+
+  assert.equal(result.errors.length, 0);
+  assert.deepEqual(
+    result.claims.map((claim) => claim.slug),
+    ["issue-first-block", "issue-second-block", "issue-third-block"]
+  );
+});
+
 test("rejects an invalid calendar timestamp", () => {
   const result = parseActiveWorkTable(
     activeWork([

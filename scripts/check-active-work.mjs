@@ -95,7 +95,10 @@ export function parseActiveWorkTable(markdown) {
 
   for (let index = headerIndex + 2; index < lines.length; index += 1) {
     const line = lines[index];
-    if (line.trim() === "") break;
+    // Blank lines are just spacing between claim rows in the file — keep
+    // scanning past them. Only a non-blank, non-pipe line (e.g. the start
+    // of a new markdown section) marks the end of the claim table.
+    if (line.trim() === "") continue;
     if (!line.trim().startsWith("|")) break;
 
     const cells = parseMarkdownRow(line);
