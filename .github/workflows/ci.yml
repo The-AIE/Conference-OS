@@ -86,7 +86,7 @@ jobs:
         run: npx playwright test --shard=${{ matrix.shard }}/4
       - name: Upload responsive screenshots and Playwright report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: responsive-evidence-${{ github.run_id }}-${{ github.run_attempt }}-shard-${{ matrix.shard }}
           path: |
