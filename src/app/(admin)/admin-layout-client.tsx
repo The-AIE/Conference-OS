@@ -60,6 +60,14 @@ export default function AdminLayout({ children }: AdminLayoutProps) {
 
   return (
     <div className="flex min-h-screen flex-col bg-gray-900 text-gray-100">
+      {/* Skip link — first focusable control for keyboard users (WCAG 2.4.1) */}
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-[100] focus:rounded-md focus:bg-white focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-gray-900 focus:shadow-lg focus:outline focus:outline-2 focus:outline-offset-2 focus:outline-blue-500"
+      >
+        Skip to main content
+      </a>
+
       {/* Sitewide horizontal top menu (#274) */}
       <header className="sticky top-0 z-40 border-b border-gray-700 bg-gray-800">
         <div className="flex h-14 items-center gap-3 px-4 sm:px-6">
@@ -180,7 +188,11 @@ export default function AdminLayout({ children }: AdminLayoutProps) {
       </header>
 
       {/* Page content — event workspaces bring their own sidebar via events/[slug]/layout */}
-      <main className="flex min-h-0 flex-1 flex-col overflow-auto bg-gray-900">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="flex min-h-0 flex-1 flex-col overflow-auto bg-gray-900 outline-none"
+      >
         <div
           className={
             inEventWorkspace

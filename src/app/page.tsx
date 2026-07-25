@@ -193,6 +193,14 @@ export default async function Home({
 
   return (
     <div className="ata-theme min-h-screen bg-space-900">
+      {/* Skip link — homepage is outside (public) layout so it must own WCAG 2.4.1 */}
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-[100] focus:rounded-md focus:bg-white focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-space-900 focus:shadow-lg focus:outline focus:outline-2 focus:outline-offset-2 focus:outline-nebula-500"
+      >
+        Skip to main content
+      </a>
+
       {/* Demo Mode discovery modal — shown only when ?demo is present */}
       {demoActive && (
         <DemoDiscovery
@@ -331,7 +339,7 @@ export default async function Home({
         </section>
       )}
 
-      <main>
+      <main id="main-content" tabIndex={-1} className="outline-none">
         {/* Past speakers — real, ported All Things AI 2025/2026 roster */}
         {featuredPastSpeakers.length > 0 && (
           <section className="mx-auto max-w-6xl px-4 py-16 sm:px-6 lg:px-8">

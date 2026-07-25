@@ -5,7 +5,14 @@
  * via any medium, is strictly prohibited.
  */
 
-import { FormEvent, useCallback, useEffect, useId, useState } from 'react';
+import {
+  FormEvent,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from 'react';
 import { usePathname } from 'next/navigation';
 import { useUser } from '@clerk/nextjs';
 import { Bug, Loader2, X } from 'lucide-react';
@@ -79,6 +86,8 @@ function BugReporterInner({ auth }: { auth: AuthPrefill }) {
   const pathname = usePathname() ?? '';
   const titleId = useId();
   const descId = useId();
+  const launcherRef = useRef<HTMLButtonElement>(null);
+  const titleInputRef = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
   const [demoActive, setDemoActive] = useState(false);
   const [title, setTitle] = useState('');
@@ -117,10 +126,34 @@ function BugReporterInner({ auth }: { auth: AuthPrefill }) {
     setOpen(true);
   }, []);
 
-  const handleClose = () => {
+  const handleClose = useCallback(() => {
     if (submitting) return;
     setOpen(false);
-  };
+    requestAnimationFrame(() => {
+      launcherRef.current?.focus();
+    });
+  }, [submitting]);
+
+  // Focus first field on open; Escape closes (no full focus trap — manual checklist).
+  useEffect(() => {
+    if (!open) return;
+    requestAnimationFrame(() => {
+      titleInputRef.current?.focus();
+    });
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        if (!submitting) {
+          setOpen(false);
+          requestAnimationFrame(() => {
+            launcherRef.current?.focus();
+          });
+        }
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [open, submitting]);
 
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -216,6 +249,7 @@ function BugReporterInner({ auth }: { auth: AuthPrefill }) {
                 Title <span className="text-red-400">*</span>
               </label>
               <input
+                ref={titleInputRef}
                 id="bug-report-title"
                 name="title"
                 required
@@ -347,6 +381,7 @@ function BugReporterInner({ auth }: { auth: AuthPrefill }) {
       ) : null}
 
       <button
+        ref={launcherRef}
         type="button"
         onClick={() => (open ? handleClose() : openModal())}
         className="pointer-events-auto inline-flex min-h-11 items-center gap-2 rounded-full border border-gray-600 bg-gray-900/95 px-4 py-2 text-sm font-medium text-white shadow-lg backdrop-blur hover:border-blue-500/60 hover:bg-gray-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500"

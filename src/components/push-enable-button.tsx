@@ -229,7 +229,7 @@ export function PushEnableButton({
           type="button"
           onClick={enable}
           disabled={status === 'loading' || status === 'denied'}
-          className="inline-flex items-center rounded-md bg-rocket-500 px-3 py-2 text-sm font-semibold text-white hover:bg-rocket-400 disabled:opacity-60"
+          className="inline-flex items-center rounded-md bg-rocket-700 px-3 py-2 text-sm font-semibold text-white hover:bg-rocket-600 disabled:opacity-60"
         >
           {status === 'loading' ? 'Working…' : 'Enable push on this device'}
         </button>

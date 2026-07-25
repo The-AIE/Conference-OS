@@ -36,7 +36,11 @@ export function HomeNavMobile({ links }: HomeNavMobileProps) {
         aria-controls="home-mobile-navigation"
         onClick={() => setOpen((current) => !current)}
       >
-        {open ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+        {open ? (
+          <X className="h-5 w-5" aria-hidden="true" />
+        ) : (
+          <Menu className="h-5 w-5" aria-hidden="true" />
+        )}
       </button>
 
       {open && (

@@ -56,19 +56,30 @@ export function DemoDiscovery({ events }: DemoDiscoveryProps) {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
-      <div className="relative max-w-2xl w-full rounded-2xl border border-blue-500/30 bg-space-900 p-8 shadow-2xl">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
+      role="presentation"
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="demo-discovery-title"
+        className="relative max-w-2xl w-full rounded-2xl border border-blue-500/30 bg-space-900 p-8 shadow-2xl"
+      >
         <button
+          type="button"
           onClick={() => setDismissed(true)}
           className="absolute top-4 right-4 text-gray-500 hover:text-white transition-colors"
           aria-label="Close demo discovery"
         >
-          <X className="h-5 w-5" />
+          <X className="h-5 w-5" aria-hidden="true" />
         </button>
 
         <div className="flex items-center gap-2 mb-4">
-          <Eye className="h-5 w-5 text-blue-400" />
-          <h2 className="text-2xl font-bold text-white">Demo Mode</h2>
+          <Eye className="h-5 w-5 text-blue-400" aria-hidden="true" />
+          <h2 id="demo-discovery-title" className="text-2xl font-bold text-white">
+            Demo Mode
+          </h2>
         </div>
 
         <p className="text-sm text-gray-400 mb-6">

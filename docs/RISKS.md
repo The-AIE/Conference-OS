@@ -46,7 +46,7 @@ gates for taking real registrations/payments.
 | Sensitive PII not encrypted at rest (dietary, tokens, contracts) | #95 |
 | No custom domain / DNS plan (on .vercel.app) — SEO, deliverability, trust | #99 |
 | MCP write-tools orphaned in `wip/mcp-rbac-stash` — admin plugin inert until landed | #102 |
-| WCAG 2.1 AA manual/screen-reader pass not done | #103 |
+| WCAG 2.1 AA automated contracts + targeted fixes landed; **manual screen-reader pass still open** (see `docs/runbooks/wcag-screen-reader-checklist.md`) — not certification | #103 |
 | Attendee post-registration dead-end (no guided next steps) | #53 (existing) |
 | No end-user docs / in-app help; `/api/docs` 404s | #44, #45 (existing) |
 

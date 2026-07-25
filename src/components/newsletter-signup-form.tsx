@@ -57,8 +57,13 @@ export function NewsletterSignupForm() {
           <input type="text" id="newsletter-website" name="website" tabIndex={-1} autoComplete="off" />
         </div>
 
+        <label htmlFor="newsletter-email" className="sr-only">
+          Email address
+        </label>
         <input
+          id="newsletter-email"
           type="email"
+          name="email"
           value={email}
           onChange={(e) => setEmail(e.target.value)}
           placeholder="Enter your email"
@@ -66,6 +71,14 @@ export function NewsletterSignupForm() {
           autoComplete="email"
           inputMode="email"
           disabled={loading}
+          aria-invalid={errorMessage ? true : undefined}
+          aria-describedby={
+            errorMessage
+              ? 'newsletter-error'
+              : submitted
+                ? 'newsletter-success'
+                : undefined
+          }
           className="w-full rounded-full border border-white/20 bg-white/10 px-5 py-3.5 text-base text-white placeholder:text-white/40 transition-all duration-150 focus:border-[#0055FF] focus:bg-white/15 focus:outline-none disabled:opacity-50 sm:flex-1"
         />
         <button
@@ -75,32 +88,32 @@ export function NewsletterSignupForm() {
         >
           {loading ? (
             <>
-              <Loader2 size={18} className="animate-spin" />
+              <Loader2 size={18} className="animate-spin" aria-hidden="true" />
               Subscribing...
             </>
           ) : submitted ? (
             <>
-              <CheckCircle size={18} />
+              <CheckCircle size={18} aria-hidden="true" />
               You&rsquo;re in!
             </>
           ) : (
             <>
               Subscribe
-              <ArrowRight size={18} />
+              <ArrowRight size={18} aria-hidden="true" />
             </>
           )}
         </button>
       </form>
 
       {submitted && (
-        <p className="mb-4 text-sm text-green-400">
-          <CheckCircle size={14} className="-mt-0.5 mr-1.5 inline" />
+        <p id="newsletter-success" role="status" className="mb-4 text-sm text-green-400">
+          <CheckCircle size={14} className="-mt-0.5 mr-1.5 inline" aria-hidden="true" />
           You&rsquo;re subscribed!
         </p>
       )}
       {errorMessage && (
-        <p className="mb-4 text-sm text-red-400">
-          <AlertCircle size={14} className="-mt-0.5 mr-1.5 inline" />
+        <p id="newsletter-error" role="alert" className="mb-4 text-sm text-red-400">
+          <AlertCircle size={14} className="-mt-0.5 mr-1.5 inline" aria-hidden="true" />
           {errorMessage}
         </p>
       )}
