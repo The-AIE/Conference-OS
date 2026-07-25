@@ -230,6 +230,8 @@ model Event {
   discordDeliveries      DiscordDelivery[] // #115
   cePrograms             CeProgram[]              // #519
   ceParticipantProfiles  CeParticipantProfile[]   // #519
+  attendanceEvidence     SessionAttendanceEvidence[] // #520
+  attendanceExceptions   AttendanceException[]    // #520
 }
 
 enum EventStatus {
@@ -416,6 +418,7 @@ model Registration {
   connectionsFrom         DirectoryConnection[]   @relation("DirectoryConnectionFrom")
   connectionsTo           DirectoryConnection[]   @relation("DirectoryConnectionTo")
   ceParticipantProfile    CeParticipantProfile?   // #519
+  attendanceEvidence      SessionAttendanceEvidence[] // #520
 
   @@index([eventId, status])
   @@index([transferTokenHash])
@@ -939,6 +942,7 @@ model Session {
   signups           SessionSignup[] // #138
   workshopMaterials WorkshopMaterial[]
   pullQuotes        SessionPullQuote[] // #167
+  attendanceEvidence SessionAttendanceEvidence[] // #520
   createdAt         DateTime           @default(now())
 
   // #449 B29: schedule by track, speaker directory by published, agenda time.
@@ -3179,4 +3183,79 @@ model CeParticipantProfile {
   updatedAt       DateTime         @updatedAt
 
   @@index([eventId])
+}
+
+// ─── #520: session attendance evidence + exception queue ──────
+// Append-only evidence chain. Eligible minutes are NOT stored here — #521's
+// evaluator reconstructs them from the active (non-superseded) evidence.
+// Virtual join/leave is DERIVED from VirtualRegistration into this table so
+// #521 evaluates one shape. Registration.checkInAt and SessionSignup are
+// detector inputs only — never evidence rows.
+
+/// #520: one evidence fact. Append-only; corrections are NEW rows pointing at
+/// the row they supersede — evidence is never edited in place.
+enum AttendanceEvidenceKind {
+  ENTRY_SCAN
+  EXIT_SCAN
+  VIRTUAL_JOIN
+  VIRTUAL_LEAVE
+  CHECKPOINT
+  MANUAL
+}
+
+model SessionAttendanceEvidence {
+  id                  String                 @id @default(cuid())
+  eventId             String
+  event               Event                  @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  sessionId           String
+  session             Session                @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  registrationId      String
+  registration        Registration           @relation(fields: [registrationId], references: [id], onDelete: Cascade)
+  kind                AttendanceEvidenceKind
+  occurredAt          DateTime
+  /// scanner | virtual:<provider> | manual | import
+  source              String
+  deviceId            String?
+  /// Staff/actor identity for scans + manual entries.
+  recordedByClerkId   String?
+  /// Client-generated id for offline-capable scanners; the unique below makes
+  /// offline replay/retry idempotent. Null for server-originated evidence.
+  clientEventId       String?
+  /// For VirtualRegistration-derived telemetry: the source row id (audit).
+  virtualRegistrationId String?
+  /// HIGH | MEDIUM | LOW — e.g. exit inferred from session end vs scanned.
+  confidence          String                 @default("HIGH")
+  /// Correction chain: this row replaces supersededId (reason required app-side).
+  supersededId        String?
+  reason              String?
+  createdAt           DateTime               @default(now())
+
+  @@unique([eventId, clientEventId])
+  @@index([sessionId, registrationId, occurredAt])
+  @@index([eventId, registrationId])
+  @@index([registrationId, kind])
+}
+
+/// #520: anomaly queue row (overlap, duplicate, scan-and-leave, late entry,
+/// early exit, impossible attendance). detail carries detector output incl.
+/// previous/new values for manual corrections.
+model AttendanceException {
+  id                String    @id @default(cuid())
+  eventId           String
+  event             Event     @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  sessionId         String?
+  registrationId    String
+  /// OVERLAP | DUPLICATE | SCAN_AND_LEAVE | LATE_ENTRY | EARLY_EXIT | IMPOSSIBLE
+  kind              String
+  /// OPEN | RESOLVED | DISMISSED
+  status            String    @default("OPEN")
+  detail            Json?
+  resolutionNote    String?
+  resolvedByClerkId String?
+  resolvedAt        DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@index([eventId, status, createdAt])
+  @@index([registrationId])
 }
