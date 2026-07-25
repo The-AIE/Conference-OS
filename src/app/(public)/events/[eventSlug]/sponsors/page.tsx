@@ -67,10 +67,11 @@ export default async function SponsorsPage({
   });
 
   return (
-    <div className="container mx-auto px-4 py-12">
+    <div className="bg-white">
+    <div className="container mx-auto px-4 py-12 text-neutral-900">
       <div className="text-center mb-10">
         <h1 className="text-2xl md:text-3xl font-bold mb-2">Sponsors</h1>
-        <p className="text-muted-foreground mb-4">{event.name}</p>
+        <p className="text-neutral-500 mb-4">{event.name}</p>
         <Link
           href={`/events/${eventSlug}/sponsors/prospectus`}
           className="text-sm font-medium text-primary underline underline-offset-4 hover:no-underline"
@@ -80,7 +81,7 @@ export default async function SponsorsPage({
       </div>
 
       {groups.length === 0 && communityPartners.length === 0 && (
-        <p className="text-center text-muted-foreground">Sponsors will be announced soon.</p>
+        <p className="text-center text-neutral-500">Sponsors will be announced soon.</p>
       )}
 
       {groups.map(({ tier, rows }) => (
@@ -93,7 +94,7 @@ export default async function SponsorsPage({
               <Link
                 key={es.id}
                 href={publicSponsorPath(eventSlug, es.sponsor.companyName)}
-                className="group flex w-64 flex-col items-center rounded-xl border border-border bg-card p-6 text-center transition-shadow hover:shadow-md"
+                className="group flex w-64 flex-col items-center rounded-xl border border-neutral-200 bg-white p-6 text-center transition-shadow hover:shadow-md"
               >
                 {es.logoUrl || es.sponsor.logoUrl ? (
                   <img
@@ -108,7 +109,7 @@ export default async function SponsorsPage({
                 )}
                 <p className="mt-3 font-medium group-hover:text-primary">{es.sponsor.companyName}</p>
                 {es.sponsor.description && (
-                  <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{es.sponsor.description}</p>
+                  <p className="mt-1 line-clamp-2 text-xs text-neutral-500">{es.sponsor.description}</p>
                 )}
                 {es.virtualBooth?.isPublished && (
                   <span className="mt-2 text-xs text-primary">Visit virtual booth →</span>
@@ -125,7 +126,7 @@ export default async function SponsorsPage({
             <h2 id="community-partners-heading" className="text-xl font-bold">
               Community Partners
             </h2>
-            <p className="mt-1 text-sm text-muted-foreground">
+            <p className="mt-1 text-sm text-neutral-500">
               Aligned community organizations supporting the event (logo placement; free tier).
             </p>
           </div>
@@ -142,14 +143,14 @@ export default async function SponsorsPage({
                       className="h-12 w-auto max-w-full object-contain"
                     />
                   ) : (
-                    <span className="text-center text-sm font-medium text-muted-foreground">
+                    <span className="text-center text-sm font-medium text-neutral-500">
                       {es.sponsor.companyName}
                     </span>
                   )}
                 </>
               );
               const className =
-                "flex h-20 w-40 items-center justify-center rounded-lg border border-dashed border-border bg-muted/30 px-3 py-2";
+                "flex h-20 w-40 items-center justify-center rounded-lg border border-dashed border-neutral-200 bg-white px-3 py-2";
               return website ? (
                 <a
                   key={es.id}
@@ -170,6 +171,7 @@ export default async function SponsorsPage({
           </div>
         </section>
       )}
+    </div>
     </div>
   );
 }

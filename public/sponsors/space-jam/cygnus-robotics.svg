@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 340 96" width="340" height="96">
+  
+  <rect x="14" y="40" width="20" height="14" rx="2" fill="#0F766E"/>
+     <rect x="38" y="46" width="16" height="2" fill="#0F766E"/>
+     <circle cx="60" cy="47" r="12" fill="#0F766E"/>
+     <circle cx="60" cy="47" r="4" fill="#FFFFFF"/>
+     <rect x="70" y="46" width="16" height="2" fill="#0F766E"/>
+     <rect x="86" y="40" width="20" height="14" rx="2" fill="#0F766E" opacity="0.55"/>
+     <text x="118" y="44" font-family="ui-sans-serif, 'Helvetica Neue', Arial, sans-serif" font-weight="800" font-size="19" letter-spacing="0.5" fill="#052E2A" text-anchor="start">CYGNUS ROBOTICS</text>
+     <text x="118" y="63" font-family="ui-sans-serif, 'Helvetica Neue', Arial, sans-serif" font-weight="600" font-size="10" letter-spacing="2.4" fill="#0F766E" text-anchor="start" text-transform="uppercase">FLOOR ROBOTICS</text>
+</svg>

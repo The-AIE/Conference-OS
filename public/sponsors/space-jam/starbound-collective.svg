@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 290 92" width="290" height="92">
+  
+  <path d="M 46 24 Q 50.84 41.16 68 46 Q 50.84 50.84 46 68 Q 41.16 50.84 24 46 Q 41.16 41.16 46 24 Z" fill="#2F5FD8" opacity="1"/>
+     <path d="M 74 21 Q 75.1 24.9 79 26 Q 75.1 27.1 74 31 Q 72.9 27.1 69 26 Q 72.9 24.9 74 21 Z" fill="#4A6FD4" opacity="0.7"/>
+     <path d="M 24 62 Q 24.88 65.12 28 66 Q 24.88 66.88 24 70 Q 23.12 66.88 20 66 Q 23.12 65.12 24 62 Z" fill="#4A6FD4" opacity="0.6"/>
+     <text x="100" y="42" font-family="ui-sans-serif, 'Helvetica Neue', Arial, sans-serif" font-weight="800" font-size="20" letter-spacing="0.6" fill="#0B1638" text-anchor="start">STARBOUND</text>
+     <text x="100" y="63" font-family="ui-sans-serif, 'Helvetica Neue', Arial, sans-serif" font-weight="700" font-size="14" letter-spacing="1.6" fill="#4A6FD4" text-anchor="start">COLLECTIVE</text>
+</svg>

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 390 92" width="390" height="92">
+  
+  <circle cx="42" cy="46" r="24" fill="none" stroke="#47637F" stroke-width="2.4"/>
+     <ellipse cx="42" cy="46" rx="9" ry="24" fill="none" stroke="#47637F" stroke-width="1.8"/>
+     <line x1="18" y1="46" x2="66" y2="46" stroke="#47637F" stroke-width="1.8"/>
+     <circle cx="42" cy="22" r="3" fill="#2B6CA3"/>
+     <text x="88" y="42" font-family="ui-sans-serif, 'Helvetica Neue', Arial, sans-serif" font-weight="800" font-size="18" letter-spacing="0.3" fill="#111A26" text-anchor="start">MERIDIAN SPACE SYSTEMS</text>
+     <text x="88" y="62" font-family="ui-sans-serif, 'Helvetica Neue', Arial, sans-serif" font-weight="600" font-size="9.5" letter-spacing="1.8" fill="#2B6CA3" text-anchor="start" text-transform="uppercase">NAVIGATION &amp; WAYFINDING</text>
+</svg>

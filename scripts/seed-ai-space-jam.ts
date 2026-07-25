@@ -65,8 +65,41 @@ function speakerPhotoUrl(name: string): string {
   return `https://api.dicebear.com/9.x/bottts/png?seed=${encodeURIComponent(name)}`;
 }
 
-/** DiceBear shapes mark — unique per sponsor company name. */
+/**
+ * Hand-designed logo lockups under public/sponsors/space-jam/ (see
+ * scripts/generate-space-jam-sponsor-logos.mjs), keyed by the same slug
+ * as the SVG filename. Falls back to the DiceBear placeholder for any
+ * sponsor added later without a matching hand-made asset.
+ */
+const HAND_DESIGNED_SPONSOR_LOGO_SLUGS = new Set([
+  "mars-colonization-project",
+  "helios-dynamics",
+  "kepler-intelligence",
+  "zenith-aerospace",
+  "nova-foundry",
+  "parsec-ventures",
+  "cygnus-robotics",
+  "aether-compute",
+  "redshift-research",
+  "meridian-space-systems",
+  "orbital-freight-co",
+  "andromeda-galaxy-chamber-of-commerce",
+  "the-europa-institute",
+  "starbound-collective",
+]);
+
+function sponsorLogoSlug(companyName: string): string {
+  return companyName
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+}
+
 function sponsorLogoUrl(companyName: string): string {
+  const slug = sponsorLogoSlug(companyName);
+  if (HAND_DESIGNED_SPONSOR_LOGO_SLUGS.has(slug)) {
+    return `/sponsors/space-jam/${slug}.svg`;
+  }
   return `https://api.dicebear.com/9.x/shapes/png?seed=${encodeURIComponent(companyName)}`;
 }
 
