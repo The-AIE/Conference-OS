@@ -8,7 +8,8 @@ name: schema-migration-guard
 #
 # Neon schema rehearsal (#585):
 # When a PR touches prisma/**, a second job creates an instant Neon
-# copy-on-write branch off the production project's default branch, applies
+# copy-on-write branch off a dedicated clean baseline branch (see the
+# "Create Neon COW branch" step for why NOT the project default), applies
 # migrations with `prisma migrate deploy` (same path as scripts/build.mjs),
 # runs `npx vitest run` with DATABASE_URL pointed at that branch, then ALWAYS
 # deletes the branch. This is the pre-merge safety net designed in
@@ -18,7 +19,11 @@ name: schema-migration-guard
 #
 # REQUIRED SECRETS (Mark must provision — schema PRs fail until set):
 #   NEON_API_KEY     — Neon personal/org API key (Bearer token)
-#   NEON_PROJECT_ID  — Production Neon project id (e.g. quiet-dust-32833531)
+#   NEON_PROJECT_ID  — Neon project hosting the rehearsal baseline branch.
+#                      Currently the NONPROD project (conference-os-nonprod),
+#                      not the production project — rehearsals never need to
+#                      touch production, and Neon branches are copy-on-write
+#                      so forking a nonprod baseline is equally valid.
 # Non-schema PRs never require these secrets (detect job skips rehearsal).
 # Full operator notes: docs/release-architecture/neon-rehearsal.md
 
@@ -145,7 +150,7 @@ jobs:
       - run: npm ci
       - run: npx prisma generate
 
-      - name: Create Neon COW branch off production default
+      - name: Create Neon COW branch off the clean rehearsal baseline
         id: neon_branch
         run: |
           set -euo pipefail
@@ -156,13 +161,55 @@ jobs:
 
           echo "Creating Neon branch name=${BRANCH_NAME} expires_at=${EXPIRES_AT}"
 
-          # Omit parent_id → branch from project default (Production main).
+          # Fork from a dedicated, preview-isolated baseline branch — NOT the
+          # project default.
+          #
+          # Why: Vercel preview deploys for schema PRs run `prisma migrate
+          # deploy` against the shared preview database, which is this
+          # project's default branch. So by the time a rehearsal runs, the
+          # default branch already contains the PR's own not-yet-merged
+          # objects. Forking from it made every new-enum/new-table PR fail
+          # with P3018 "type already exists" against what looked like a clean
+          # branch — the rehearsal was colliding with itself.
+          #
+          # BASELINE_BRANCH_NAME is reset to match main's migration history
+          # and is never a preview-deploy target, so it stays clean.
+          # Resolved by name rather than a hardcoded id so the branch can be
+          # recreated without editing this workflow.
+          BASELINE_BRANCH_NAME="schema-rehearsal-baseline"
+
+          HTTP=$(curl -sS -o /tmp/neon-branches.json -w "%{http_code}" \
+            "${NEON_API}/projects/${NEON_PROJECT_ID}/branches" \
+            -H "Accept: application/json" \
+            -H "Authorization: Bearer ${NEON_API_KEY}")
+
+          if [ "$HTTP" != "200" ]; then
+            echo "::error::Neon list branches failed HTTP ${HTTP}"
+            exit 1
+          fi
+
+          PARENT_ID=$(jq -r --arg n "$BASELINE_BRANCH_NAME" \
+            '.branches[] | select(.name == $n) | .id' /tmp/neon-branches.json | head -1)
+          rm -f /tmp/neon-branches.json
+
+          if [ -z "$PARENT_ID" ]; then
+            echo "::error::No Neon branch named '${BASELINE_BRANCH_NAME}' in project ${NEON_PROJECT_ID}."
+            echo "Create it from the project default, then strip any objects that are not in main's"
+            echo "migration history. See docs/release-architecture/neon-rehearsal.md."
+            echo "Refusing to fall back to the project default: that is the shared preview database,"
+            echo "and forking from it reintroduces the self-collision this guard exists to catch."
+            exit 1
+          fi
+
+          echo "Forking rehearsal branch from ${BASELINE_BRANCH_NAME} (${PARENT_ID})"
+
           # Request a read_write endpoint so migrate + tests can connect.
           CREATE_BODY=$(jq -n \
             --arg name "$BRANCH_NAME" \
             --arg expires "$EXPIRES_AT" \
+            --arg parent "$PARENT_ID" \
             '{
-              branch: { name: $name, expires_at: $expires },
+              branch: { name: $name, expires_at: $expires, parent_id: $parent },
               endpoints: [{ type: "read_write" }]
             }')
 
