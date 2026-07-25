@@ -51,12 +51,44 @@ const nextConfig: NextConfig = {
   // flow. Permanent (308) since this is a real, final rename, not a
   // temporary move — matters for any search engines that indexed /admin.
   async redirects() {
+    // Legacy / retired public paths (#15). Prefer 308 redirects over 404s.
+    // Keep in sync with LEGACY_PATH_REDIRECTS in src/lib/not-found-suggestions.ts.
     return [
       { source: "/admin", destination: "/organizer", permanent: true },
       { source: "/admin/:path*", destination: "/organizer/:path*", permanent: true },
       {
         source: "/events/:eventSlug/tickets",
         destination: "/events/:eventSlug/register",
+        permanent: true,
+      },
+      {
+        source: "/events/:eventSlug/ticket",
+        destination: "/events/:eventSlug/register",
+        permanent: true,
+      },
+      {
+        source: "/events/:eventSlug/agenda",
+        destination: "/events/:eventSlug/schedule",
+        permanent: true,
+      },
+      {
+        source: "/events/:eventSlug/talks",
+        destination: "/events/:eventSlug/sessions",
+        permanent: true,
+      },
+      {
+        source: "/events/:eventSlug/speaker",
+        destination: "/events/:eventSlug/speakers",
+        permanent: true,
+      },
+      {
+        source: "/events/:eventSlug/sponsor",
+        destination: "/events/:eventSlug/sponsors",
+        permanent: true,
+      },
+      {
+        source: "/events/:eventSlug/volunteer",
+        destination: "/events/:eventSlug/volunteers",
         permanent: true,
       },
     ];

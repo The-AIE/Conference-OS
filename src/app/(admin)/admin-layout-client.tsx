@@ -16,7 +16,16 @@ import {
   isSiteNavItemActive,
   SITE_ADMIN_NAV,
 } from '@/lib/admin-site-nav';
-import { BookOpen, Bug, Calendar, MapPin, Menu, Settings, X } from 'lucide-react';
+import {
+  Activity,
+  BookOpen,
+  Bug,
+  Calendar,
+  MapPin,
+  Menu,
+  Settings,
+  X,
+} from 'lucide-react';
 
 interface AdminLayoutProps {
   children: ReactNode;
@@ -26,6 +35,7 @@ const NAV_ICONS = {
   Events: Calendar,
   Venues: MapPin,
   'Bug reports': Bug,
+  Health: Activity,
   'API Docs': BookOpen,
   'Site Admin': Settings,
 } as const;

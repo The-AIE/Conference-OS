@@ -22,6 +22,10 @@ import {
   webinarRegistrantPush,
   webinarRegistrantReconcile,
 } from "./webinar-registrant-sync";
+import {
+  notFoundSpikeHourly,
+  outboundLinkCheckWeekly,
+} from "./link-check";
 
 const jobLog = createLogger("inngest");
 
@@ -99,4 +103,6 @@ export const functions = [
   webinarRegistrantPush,
   webinarRegistrantReconcile,
   webinarRegistrantDailyReconcile,
+  outboundLinkCheckWeekly,
+  notFoundSpikeHourly,
 ];

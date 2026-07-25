@@ -52,6 +52,7 @@ const EXPECTED_REPORT_KEYS = [
   "sponsor-comps",
   "broadcast-performance",
   "opt-in-health",
+  "broken-outbound-links",
 ] as const;
 
 const REPO_ROOT = join(__dirname, "../..");

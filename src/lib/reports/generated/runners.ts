@@ -15,6 +15,8 @@ import attendeesReport from "../definitions/attendees.report";
 import attendeesRunner from "../definitions/attendees.runner";
 import broadcast_performanceReport from "../definitions/broadcast-performance.report";
 import broadcast_performanceRunner from "../definitions/broadcast-performance.runner";
+import broken_outbound_linksReport from "../definitions/broken-outbound-links.report";
+import broken_outbound_linksRunner from "../definitions/broken-outbound-links.runner";
 import cfp_funnelReport from "../definitions/cfp-funnel.report";
 import cfp_funnelRunner from "../definitions/cfp-funnel.runner";
 import check_in_flowReport from "../definitions/check-in-flow.report";
@@ -71,6 +73,7 @@ import volunteersRunner from "../definitions/volunteers.runner";
 export const REPORT_RUNNERS: Record<string, ReportRunner> = {
   [attendeesReport.meta.key]: attendeesRunner,
   [broadcast_performanceReport.meta.key]: broadcast_performanceRunner,
+  [broken_outbound_linksReport.meta.key]: broken_outbound_linksRunner,
   [cfp_funnelReport.meta.key]: cfp_funnelRunner,
   [check_in_flowReport.meta.key]: check_in_flowRunner,
   [expensesReport.meta.key]: expensesRunner,

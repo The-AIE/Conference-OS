@@ -12,6 +12,7 @@ import type { ReportMeta } from "../types";
 
 import attendees from "../definitions/attendees.report";
 import broadcast_performance from "../definitions/broadcast-performance.report";
+import broken_outbound_links from "../definitions/broken-outbound-links.report";
 import cfp_funnel from "../definitions/cfp-funnel.report";
 import check_in_flow from "../definitions/check-in-flow.report";
 import expenses from "../definitions/expenses.report";
@@ -42,6 +43,7 @@ import volunteers from "../definitions/volunteers.report";
 const REGISTRATIONS: ReportRegistration[] = [
   attendees,
   broadcast_performance,
+  broken_outbound_links,
   cfp_funnel,
   check_in_flow,
   expenses,

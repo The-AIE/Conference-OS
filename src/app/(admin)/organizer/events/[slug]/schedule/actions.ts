@@ -22,7 +22,25 @@ import {
   trackDeletionBlocker,
 } from '@/lib/track-management';
 import { normalizeSessionRecordingUrl } from '@/lib/session-recording';
+import { liveCheckHttpUrlOnSave } from '@/lib/link-check/probe';
 import { normalizeOptionalHttpUrl } from '@/lib/url-validation';
+
+/**
+ * Format-normalize then optional live HEAD check for outbound content URLs (#14).
+ * Clear 404/410 fail closed; network timeouts soft-pass.
+ */
+async function normalizeAndLiveCheckUrl(
+  value: unknown,
+  label: string
+): Promise<string | null> {
+  const normalized = normalizeOptionalHttpUrl(value, { label });
+  if (!normalized) return null;
+  const live = await liveCheckHttpUrlOnSave(normalized, { label });
+  if (!live.ok) {
+    throw new Error(live.error);
+  }
+  return live.url;
+}
 
 const schedulePlacementSchema = z.object({
   roomId: z.string().min(1).max(200),
@@ -216,10 +234,16 @@ export async function createSession(
   const speakerLinkedin = normalizeOptionalHttpUrl(data.speakerLinkedin, {
     label: 'Speaker LinkedIn URL',
   });
-  const slidesUrl = normalizeOptionalHttpUrl(data.slidesUrl, {
-    label: 'Slides URL',
-  });
-  const recordingUrl = normalizeSessionRecordingUrl(data.recordingUrl);
+  const slidesUrl = await normalizeAndLiveCheckUrl(data.slidesUrl, 'Slides URL');
+  const recordingNormalized = normalizeSessionRecordingUrl(data.recordingUrl);
+  let recordingUrl = recordingNormalized;
+  if (recordingNormalized) {
+    const live = await liveCheckHttpUrlOnSave(recordingNormalized, {
+      label: 'Recording URL',
+    });
+    if (!live.ok) throw new Error(live.error);
+    recordingUrl = live.url;
+  }
   await validateSessionRelations(parsedEventId, {
     trackId: data.trackId,
     roomId: data.roomId,
@@ -344,13 +368,23 @@ export async function updateSession(
   if (data.trackId !== undefined) updateData.trackId = data.trackId;
   if (data.roomId !== undefined) updateData.roomId = data.roomId;
   if (data.slidesUrl !== undefined) {
-    updateData.slidesUrl = normalizeOptionalHttpUrl(data.slidesUrl, {
-      label: 'Slides URL',
-    });
+    updateData.slidesUrl = await normalizeAndLiveCheckUrl(
+      data.slidesUrl,
+      'Slides URL'
+    );
   }
   if (data.slidesBaseUrl !== undefined) updateData.slidesBaseUrl = data.slidesBaseUrl;
   if (data.recordingUrl !== undefined) {
-    updateData.recordingUrl = normalizeSessionRecordingUrl(data.recordingUrl);
+    const recordingNormalized = normalizeSessionRecordingUrl(data.recordingUrl);
+    if (!recordingNormalized) {
+      updateData.recordingUrl = null;
+    } else {
+      const live = await liveCheckHttpUrlOnSave(recordingNormalized, {
+        label: 'Recording URL',
+      });
+      if (!live.ok) throw new Error(live.error);
+      updateData.recordingUrl = live.url;
+    }
   }
   if (data.isPublished !== undefined) updateData.isPublished = data.isPublished;
   if (data.tags !== undefined) updateData.tags = data.tags;
