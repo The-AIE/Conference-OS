@@ -9,6 +9,8 @@ import { requireAdminOrDemoEvent } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { getEventPnl } from '@/lib/services/expenses';
 import { getRevenueDashboard } from '@/lib/services/revenue-dashboard';
+import { buildOrganizerSuccessChecklist } from '@/lib/success-checklists';
+import { SuccessChecklistPanel } from '@/components/success-checklist-panel';
 import { notFound } from 'next/navigation';
 import AnalyticsDashboard from './analytics-dashboard';
 import type { AnalyticsData, AnalyticsPnlSummary } from './actions';
@@ -133,6 +135,10 @@ export default async function AnalyticsPage({ params }: AnalyticsPageProps) {
       slug: true,
       startDate: true,
       endDate: true,
+      status: true,
+      scheduleStatus: true,
+      cfpOpen: true,
+      cfpCloseDate: true,
     },
   });
 
@@ -142,10 +148,50 @@ export default async function AnalyticsPage({ params }: AnalyticsPageProps) {
 
   // Server-fetch KPIs + P&L so the page paints for both admins and demo
   // visitors without calling requireAdmin-gated server actions (#272 + demo).
-  const [pnl, initialAnalytics] = await Promise.all([
+  // #73 organizer checklist counters share this round-trip.
+  const [
+    pnl,
+    initialAnalytics,
+    ticketTypeCount,
+    cfpReviewerCount,
+    cfpSubmissionCount,
+    broadcastCount,
+    checkInCount,
+    eventReviewCount,
+  ] = await Promise.all([
     loadPnlSummary(event.id),
     loadAnalyticsData(event.id),
+    prisma.ticketType.count({ where: { eventId: event.id } }),
+    prisma.cfpReviewer.count({ where: { eventId: event.id } }),
+    prisma.cfpSubmission.count({ where: { eventId: event.id } }),
+    prisma.broadcast.count({ where: { eventId: event.id } }),
+    prisma.registration.count({
+      where: {
+        eventId: event.id,
+        OR: [
+          { checkInAt: { not: null } },
+          { status: 'CHECKED_IN' },
+        ],
+      },
+    }),
+    prisma.eventReview.count({ where: { eventId: event.id } }),
   ]);
+
+  const successChecklist = buildOrganizerSuccessChecklist({
+    eventSlug: event.slug,
+    event: {
+      status: event.status,
+      scheduleStatus: event.scheduleStatus,
+      cfpOpen: event.cfpOpen,
+      cfpCloseDate: event.cfpCloseDate,
+    },
+    ticketTypeCount,
+    cfpReviewerCount,
+    cfpSubmissionCount,
+    broadcastCount,
+    checkInCount,
+    eventReviewCount,
+  });
 
   return (
     <div className="min-h-screen bg-gray-900 text-white">
@@ -157,6 +203,9 @@ export default async function AnalyticsPage({ params }: AnalyticsPageProps) {
             Registration trends, check-in rate, and budget snapshot.
           </p>
         </header>
+        <div className="mb-8 text-gray-900">
+          <SuccessChecklistPanel checklist={successChecklist} />
+        </div>
         <AnalyticsDashboard
           event={event}
           pnl={pnl}

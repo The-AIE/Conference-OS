@@ -39,6 +39,8 @@ import type { EffectiveBenefitSource } from '@/lib/sponsorship-effective-benefit
 import type { CompPassesPanel } from '@/lib/sponsor-comp-passes';
 import { shapeClaimedBenefits } from '@/lib/sponsor-comp-passes';
 import { publicSponsorPath } from '@/lib/sponsor-public-path';
+import type { SuccessChecklist } from '@/lib/success-checklists';
+import { SuccessChecklistPanel } from '@/components/success-checklist-panel';
 import {
   toggleBenefitAction,
   holdBoothAction,
@@ -96,6 +98,8 @@ type TicketTypeOption = {
 
 interface Props {
   eventSponsor: EventSponsorFull;
+  /** #73 prebuilt sponsor success checklist from page-level state. */
+  successChecklist?: SuccessChecklist | null;
   myBooth: BoothSpace | null;
   pickableBooths: PickableBooth[];
   addOns: AddOnWithPurchases[];
@@ -116,6 +120,7 @@ const dollars = (cents: number) =>
 
 export default function SponsorDashboard({
   eventSponsor: es,
+  successChecklist = null,
   myBooth,
   pickableBooths,
   addOns,
@@ -217,6 +222,12 @@ export default function SponsorDashboard({
         {es.sponsor.companyName} · benefits used: {done}/{effectiveBenefits.length}
         {myBooth ? ` · booth ${myBooth.boothNumber} (${myBooth.sizeLabel})` : ''}
       </p>
+
+      {successChecklist ? (
+        <div className="mt-8">
+          <SuccessChecklistPanel checklist={successChecklist} />
+        </div>
+      ) : null}
 
       {error && (
         <div className="mt-4 flex items-center justify-between rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">

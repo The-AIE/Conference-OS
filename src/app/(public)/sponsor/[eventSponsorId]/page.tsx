@@ -17,6 +17,7 @@ import {
   resolveCompAllotment,
 } from "@/lib/services/sponsorship";
 import { shapeCompPasses } from "@/lib/sponsor-comp-passes";
+import { buildSponsorSuccessChecklist } from "@/lib/success-checklists";
 import { notFound, redirect } from "next/navigation";
 import SponsorDashboard from "./sponsor-dashboard";
 
@@ -132,6 +133,30 @@ export default async function SponsorshipDetailPage({ params }: PageProps) {
     customBenefits: es.customBenefits,
   });
 
+  const benefitsCompletedCount = effectiveBenefits.filter((b) =>
+    effectiveStatuses.some((s) => s.benefitId === b.id && s.completed)
+  ).length;
+
+  const successChecklist = buildSponsorSuccessChecklist({
+    eventSponsorId: es.id,
+    eventSlug: es.event.slug,
+    sponsor: {
+      companyName: es.sponsor.companyName,
+      logoUrl: es.sponsor.logoUrl,
+    },
+    eventSponsorLogoUrl: es.logoUrl,
+    booths: es.booths.map((b) => ({ status: b.status })),
+    virtualBooth: es.virtualBooth
+      ? {
+          headline: es.virtualBooth.headline,
+          body: es.virtualBooth.body,
+          assetCount: es.virtualBooth.assets.length,
+        }
+      : null,
+    benefitCount: effectiveBenefits.length,
+    benefitsCompletedCount,
+  });
+
   return (
     <SponsorDashboard
       eventSponsor={{ ...es, benefitStatuses: effectiveStatuses }}
@@ -151,6 +176,7 @@ export default async function SponsorshipDetailPage({ params }: PageProps) {
         overrideAllotment: compUsage.overrideAllotment,
       }}
       ticketTypes={eventTicketTypes}
+      successChecklist={successChecklist}
     />
   );
 }

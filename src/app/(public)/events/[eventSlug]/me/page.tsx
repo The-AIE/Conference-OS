@@ -9,16 +9,11 @@ import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
 import { requireAuth, getCurrentUser } from '@/lib/auth';
 import { prisma } from '@/lib/db';
-import {
-  buildOnboardingChecklist,
-  buildOnboardingPassSummary,
-  withRegistrationHrefs,
-} from '@/lib/attendee-onboarding';
+import { buildOnboardingPassSummary } from '@/lib/attendee-onboarding';
 import {
   isProfileCompleteEnough,
   tryAwardKarma,
 } from '@/lib/karma';
-import { MEETUP_GROUP_URL } from '@/lib/meetup';
 import {
   ACTIVE_SESSION_SIGNUP_STATUSES,
   resolveSessionCapacity,
@@ -28,7 +23,8 @@ import {
   isFeatureEnabled,
 } from '@/lib/event-features';
 import { loadMorningBriefForUser } from '@/lib/morning-brief-data';
-import { OnboardingChecklistPanel } from './onboarding-checklist';
+import { buildAttendeeSuccessChecklist } from '@/lib/success-checklists';
+import { SuccessChecklistPanel } from '@/components/success-checklist-panel';
 import { OnboardingPassCard } from './onboarding-pass';
 import { MorningBriefCard } from './morning-brief-card';
 
@@ -63,7 +59,6 @@ export default async function AttendeeHomePage({
       slug: true,
       startDate: true,
       endDate: true,
-      websiteUrl: true,
       features: true,
       venue: { select: { name: true, city: true, state: true } },
     },
@@ -75,14 +70,16 @@ export default async function AttendeeHomePage({
 
   const directoryEnabled = isFeatureEnabled(event, ATTENDEE_DIRECTORY_FLAG);
 
+  // Ticket holders may be CONFIRMED or already CHECKED_IN (#73 has_ticket).
   const registration = await prisma.registration.findFirst({
     where: {
       eventId: event.id,
       clerkUserId: userId,
-      status: 'CONFIRMED',
+      status: { in: ['CONFIRMED', 'CHECKED_IN'] },
     },
     include: {
       ticketType: { select: { name: true } },
+      directoryProfile: { select: { visible: true } },
     },
     orderBy: { createdAt: 'desc' },
   });
@@ -97,9 +94,9 @@ export default async function AttendeeHomePage({
     profile,
     activeSignupCount,
     capacitySessions,
-    speakerCount,
-    sponsorCount,
     morningBrief,
+    eventReview,
+    eventUpdatesEmailPref,
   ] = await Promise.all([
       prisma.userProfile.upsert({
         where: { clerkUserId: userId },
@@ -124,19 +121,6 @@ export default async function AttendeeHomePage({
         },
         take: 200,
       }),
-      // Speakers may live on SessionSpeaker rows or legacy Session.speakerName.
-      prisma.session.count({
-        where: {
-          eventId: event.id,
-          OR: [
-            { speakers: { some: {} } },
-            { speakerName: { not: null } },
-          ],
-        },
-      }),
-      prisma.eventSponsor.count({
-        where: { eventId: event.id },
-      }),
       // #68 / B27: role-aware morning brief (shown only on event days).
       loadMorningBriefForUser({
         eventSlug: event.slug,
@@ -150,16 +134,32 @@ export default async function AttendeeHomePage({
           null,
         siteRole: user?.role ?? null,
       }),
+      prisma.eventReview.findFirst({
+        where: {
+          eventId: event.id,
+          OR: [
+            { registrationId: registration.id },
+            { clerkUserId: userId },
+          ],
+        },
+        select: { id: true },
+      }),
+      // Explicit opt-in row for event_updates on email (alert_prefs rule).
+      prisma.commPreference.findFirst({
+        where: {
+          email: { equals: registration.email, mode: 'insensitive' },
+          channel: 'email',
+          category: 'event_updates',
+          optedIn: true,
+        },
+        select: { id: true },
+      }),
     ]);
 
   // Capacity-limited = at least one session with a positive resolved capacity.
   const hasCapacityLimitedSessions = capacitySessions.some(
     (s) => resolveSessionCapacity(s.capacityOverride, s.room?.capacity) != null
   );
-
-  // Prefer event website as community link; fall back to platform Meetup group.
-  const communityUrl =
-    event.websiteUrl?.trim() || MEETUP_GROUP_URL || null;
 
   // Best-effort karma when profile already looks complete (e.g. filled before
   // this event). Never blocks the page.
@@ -170,8 +170,10 @@ export default async function AttendeeHomePage({
     });
   }
 
-  let checklist = buildOnboardingChecklist({
+  // #73: supersedes #53 onboarding panel with before/during/after success list.
+  const checklist = buildAttendeeSuccessChecklist({
     eventSlug: event.slug,
+    registrationId: registration.id,
     profile: {
       bio: profile.bio,
       workplace: profile.workplace,
@@ -180,24 +182,20 @@ export default async function AttendeeHomePage({
       state: profile.state,
     },
     registration: {
+      status: registration.status,
       emailVerifiedAt: registration.emailVerifiedAt,
       phoneVerifiedAt: registration.phoneVerifiedAt,
       phone: registration.phone,
       smsConsent: registration.smsConsent,
+      checkInAt: registration.checkInAt,
     },
     activeSessionSignupCount: activeSignupCount,
     hasCapacityLimitedSessions,
-    // Use session-with-speakers as a proxy for "has a speaker lineup"
-    // without requiring a separate public Speakers table query shape.
-    speakerCount,
-    sponsorCount,
-    communityUrl,
+    directoryEnabled,
+    directoryVisible: registration.directoryProfile?.visible ?? false,
+    hasEventUpdatesEmailOptIn: eventUpdatesEmailPref != null,
+    hasEventReview: eventReview != null,
   });
-  checklist = withRegistrationHrefs(
-    checklist,
-    event.slug,
-    registration.id
-  );
 
   const pass = buildOnboardingPassSummary({
     event: {
@@ -285,7 +283,7 @@ export default async function AttendeeHomePage({
             </div>
           </section>
 
-          <OnboardingChecklistPanel checklist={checklist} />
+          <SuccessChecklistPanel checklist={checklist} />
         </div>
 
         <div className="mt-10 flex flex-col gap-3 sm:flex-row sm:justify-center sm:flex-wrap">
