@@ -15,6 +15,7 @@ import {
 } from "./schema-diff-guard.mjs";
 import { retryTransientDatabaseOperation } from "./retry-transient-database.mjs";
 import { assertBuildDatabaseIsolation } from "./database-env-guard.mjs";
+import { assertSecretsEncryptionKey } from "./secrets-encryption-key-guard.mjs";
 
 const repositoryRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -127,6 +128,10 @@ async function main() {
 
   // Issue #229: fail closed if Preview/Development would use Production Neon.
   assertBuildDatabaseIsolation(databaseUrl, vercelEnvironment);
+
+  // Issue #637: production hard-assert for SECRETS_ENCRYPTION_KEY so PII
+  // encryption cannot silently no-op. No-ops outside production.
+  assertSecretsEncryptionKey(process.env);
 
   let databaseHost;
   try {

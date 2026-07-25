@@ -21,6 +21,13 @@ Required in production via `scripts/bootstrap.ts`. Optional in local/dev:
 writers store plaintext when the key is unset so organizers can still use the
 app without configuring crypto.
 
+Production builds and boot hard-assert the key via
+`scripts/secrets-encryption-key-guard.mjs` (and its TypeScript twin wired into
+`instrumentation.ts`) so encryption cannot silently fall back to plaintext
+when `VERCEL_ENV` or `NEXT_PUBLIC_APP_ENV` is `production` (issue #637).
+`NODE_ENV` alone is not treated as production. Emergency break-glass:
+`ALLOW_MISSING_SECRETS_ENCRYPTION_KEY=1` (never leave set on a real deploy).
+
 ## Wire format
 
 ```

@@ -11,8 +11,14 @@
  */
 
 import { isSentryConfigured } from "./src/lib/sentry/init";
+import { assertSecretsEncryptionKey } from "./src/lib/secrets-encryption-key-guard";
 
 export async function register(): Promise<void> {
+  // Issue #637: fail production boot if SECRETS_ENCRYPTION_KEY is missing or
+  // invalid so sealSecret/sealField cannot silently store plaintext. No-ops
+  // outside production (VERCEL_ENV / NEXT_PUBLIC_APP_ENV).
+  assertSecretsEncryptionKey();
+
   if (!isSentryConfigured()) return;
 
   if (process.env.NEXT_RUNTIME === "nodejs") {
