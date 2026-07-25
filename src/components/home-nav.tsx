@@ -15,6 +15,7 @@
  */
 
 import Link from 'next/link';
+import { ATA_LOGO_URL } from '@/lib/brand';
 import { HomeNavAuth } from './home-nav-auth';
 import { HomeNavMobile } from './home-nav-mobile';
 import { SearchForm } from './search-form';
@@ -36,7 +37,7 @@ export function HomeNav() {
             <Link href="/" className="flex min-h-11 items-center" aria-label="All Things AI — Home">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
-                src="https://d2xsxph8kpxj0f.cloudfront.net/310419663031482000/bVqEMEcaoXvLyVkjNSdGTD/allthingsai_horizontal_9f35bb3f.png"
+                src={ATA_LOGO_URL}
                 alt="All Things AI"
                 width={160}
                 height={32}

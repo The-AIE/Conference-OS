@@ -8,5 +8,6 @@
 // public site (nav, footer, and as a fallback event card image when an
 // event has no bannerUrl of its own — e.g. imported past events that
 // predate the platform and were never given a banner asset).
-export const ATA_LOGO_URL =
-  "https://d2xsxph8kpxj0f.cloudfront.net/310419663031482000/bVqEMEcaoXvLyVkjNSdGTD/allthingsai_horizontal_9f35bb3f.png";
+// Same-origin path — covered by CSP img-src 'self' (do not reintroduce a
+// third-party host for this product brand asset; see #628).
+export const ATA_LOGO_URL = "/brand/allthingsai-horizontal.png";

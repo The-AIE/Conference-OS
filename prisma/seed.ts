@@ -500,7 +500,7 @@ async function main() {
   const openai = await prisma.sponsor.create({
     data: {
       companyName: 'OpenAI', website: 'https://openai.com',
-      logoUrl: 'https://upload.wikimedia.org/wikipedia/commons/4/4d/OpenAI_Logo.svg',
+      logoUrl: '/sponsors/seed/openai.svg',
       description: 'AI research and deployment company',
       contactName: 'Dana Li', contactEmail: 'events@openai.com',
     },
@@ -509,7 +509,7 @@ async function main() {
   const anthropic = await prisma.sponsor.create({
     data: {
       companyName: 'Anthropic', website: 'https://anthropic.com',
-      logoUrl: 'https://upload.wikimedia.org/wikipedia/commons/7/78/Anthropic_logo.svg',
+      logoUrl: '/sponsors/seed/anthropic.svg',
       description: 'AI safety company building reliable AI systems',
       contactName: 'Tom Nguyen', contactEmail: 'partnerships@anthropic.com',
     },
@@ -518,7 +518,7 @@ async function main() {
   const databricks = await prisma.sponsor.create({
     data: {
       companyName: 'Databricks', website: 'https://databricks.com',
-      logoUrl: 'https://upload.wikimedia.org/wikipedia/commons/6/63/Databricks_Logo.png',
+      logoUrl: '/sponsors/seed/databricks.svg',
       description: 'Data and AI platform',
       contactName: 'Nina Patel', contactEmail: 'events@databricks.com',
     },

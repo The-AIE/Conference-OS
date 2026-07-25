@@ -62,6 +62,13 @@ describe("security headers", () => {
     expect(scriptSrc).not.toContain("'unsafe-inline'");
     // style-src may still use unsafe-inline (Tailwind/theme); out of #505 scope.
     expect(csp).toMatch(/style-src[^;]+'unsafe-inline'/);
+
+    // #628: product brand + seed logos are same-origin; do not widen img-src
+    // for CloudFront wordmarks or Wikimedia demo sponsor assets.
+    const imgSrc = csp.split(";").find((d) => d.trim().startsWith("img-src"));
+    expect(imgSrc).toBeDefined();
+    expect(imgSrc).not.toContain("upload.wikimedia.org");
+    expect(imgSrc).not.toContain("d2xsxph8kpxj0f.cloudfront.net");
   });
 
   it("rejects empty nonce", () => {

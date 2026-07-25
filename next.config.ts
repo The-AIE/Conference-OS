@@ -83,6 +83,7 @@ const nextConfig: NextConfig = {
         "/hero-space-bg-mobile.webp",
         "/hero-space-bg-opt.webp",
         "/favicon.ico",
+        "/brand/:path*",
         "/sponsors/:path*",
         "/venues/:path*",
       ].map((source) => ({
