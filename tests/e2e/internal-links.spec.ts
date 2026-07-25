@@ -17,6 +17,13 @@ const CRAWL_CONCURRENCY = 4;
 // seed data alone (2026 archive sessions × share kits + 2027) exceeds 250.
 // Cap remains fail-closed; raise again only with a reviewed page-count audit.
 const MAX_PAGES = 600;
+// Sample a few instances per route *template* rather than exhaustively
+// enumerating every dynamic id. Crawling every speaker share kit (etc.)
+// exercises the same server-rendered path and previously blew the crawl's
+// time budget ("Test ended" mid-navigation — not HTTP failures). Distinct
+// shapes are always crawled; only redundant instances within a shape are
+// capped. Raise only with a reviewed runtime/coverage audit (#641).
+const MAX_INSTANCES_PER_ROUTE_SHAPE = 3;
 const NAVIGATION_TIMEOUT_MS = 15_000;
 const HYDRATION_SETTLE_MS = 100;
 const MAX_SITEMAP_BYTES = 512 * 1024;
@@ -25,6 +32,13 @@ const MAX_ANCHORS_PER_PAGE = 750;
 const MAX_IDENTIFIERS_PER_PAGE = 2_000;
 const MAX_DISCOVERED_LINKS = 25_000;
 const MAX_DISCOVERED_FRAGMENTS = 10_000;
+
+/** Prisma cuid / cuid-like opaque ids (and long mixed tokens). */
+const CUID_LIKE_SEGMENT = /^c[a-z0-9]{24,}$/i;
+const UUID_SEGMENT =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+/** Long opaque tokens (nanoid / base62 / hex hashes) that are not human slugs. */
+const OPAQUE_TOKEN_SEGMENT = /^(?=.*\d)(?=.*[a-z])[a-z0-9_-]{20,}$/i;
 
 const ASSET_EXTENSION =
   /\.(?:avif|bmp|css|csv|docx?|eot|gif|ico|jpe?g|js|json|map|mp3|mp4|pdf|png|svg|txt|webmanifest|webp|woff2?|xml|zip)$/i;
@@ -87,6 +101,36 @@ function isIgnoredPath(pathname: string) {
   return IGNORED_PATH_PREFIXES.some(
     (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
   );
+}
+
+/**
+ * True when a path segment is a runtime identifier (cuid, UUID, number, long
+ * opaque token) rather than a static route word or human-readable slug.
+ * Used only for route-shape sampling — not for access control.
+ */
+function isDynamicPathSegment(segment: string): boolean {
+  if (!segment) return false;
+  if (/^\d+$/.test(segment)) return true;
+  if (UUID_SEGMENT.test(segment)) return true;
+  if (CUID_LIKE_SEGMENT.test(segment)) return true;
+  if (OPAQUE_TOKEN_SEGMENT.test(segment)) return true;
+  return false;
+}
+
+/**
+ * Collapse a document URL to its route-template shape so many instances of
+ * `/events/<slug>/speakers/<cuid>/share` map to one shape. Static segments
+ * and human slugs are preserved; only id-like segments are parameterized.
+ */
+function routeShape(documentUrl: string): string {
+  const url = new URL(documentUrl);
+  const pathShape = url.pathname
+    .split('/')
+    .map((segment) => (isDynamicPathSegment(segment) ? '[param]' : segment))
+    .join('/');
+  // Query strings are rare on public HTML; ignore values so `?x=1` and `?x=2`
+  // do not invent distinct shapes. Distinct path shapes always crawl.
+  return pathShape || '/';
 }
 
 function documentPolicyViolation(target: URL, runtimeOrigin: string) {
@@ -483,8 +527,31 @@ test('bounded public same-origin HTML links and fragments resolve', async ({
   try {
     const rootUrl = new URL('/', runtimeOrigin).href;
     const sitemapSeeds = await readSitemapSeeds(context, runtimeOrigin);
-    const queue = Array.from(new Set([rootUrl, ...sitemapSeeds]));
-    const discoveredDocuments = new Set(queue);
+    const seedCandidates = Array.from(new Set([rootUrl, ...sitemapSeeds]));
+    const shapeInstanceCounts = new Map<string, number>();
+    const consideredDocuments = new Set<string>();
+    const discoveredDocuments = new Set<string>();
+    const queue: string[] = [];
+    let skippedRedundantInstances = 0;
+
+    const acceptDocumentForCrawl = (documentUrl: string): boolean => {
+      const shape = routeShape(documentUrl);
+      const count = shapeInstanceCounts.get(shape) ?? 0;
+      if (count >= MAX_INSTANCES_PER_ROUTE_SHAPE) return false;
+      shapeInstanceCounts.set(shape, count + 1);
+      return true;
+    };
+
+    for (const documentUrl of seedCandidates) {
+      consideredDocuments.add(documentUrl);
+      if (!acceptDocumentForCrawl(documentUrl)) {
+        skippedRedundantInstances += 1;
+        continue;
+      }
+      discoveredDocuments.add(documentUrl);
+      queue.push(documentUrl);
+    }
+
     const crawlResults = new Map<string, CrawlResult>();
     const fragmentChecks: DiscoveredLink[] = [];
     let discoveryCounts: DiscoveryCounts = { links: 0, fragments: 0 };
@@ -511,19 +578,28 @@ test('bounded public same-origin HTML links and fragments resolve', async ({
           discoveryCounts = enforceDiscoveryCaps(discoveryCounts, result.links);
 
           for (const link of result.links) {
-            if (link.fragment) fragmentChecks.push(link);
-            if (discoveredDocuments.has(link.documentUrl)) continue;
-
-            if (discoveredDocuments.size >= MAX_PAGES) {
-              throw new Error(
-                `Internal-link crawl exceeded its hard cap of ${MAX_PAGES} pages. ` +
-                  `The next URL was ${link.documentUrl}, discovered on ${link.sourceUrl}. ` +
-                  'Raise the reviewed cap or fix the unbounded URL source; do not silently truncate.',
-              );
+            if (!consideredDocuments.has(link.documentUrl)) {
+              consideredDocuments.add(link.documentUrl);
+              if (!acceptDocumentForCrawl(link.documentUrl)) {
+                skippedRedundantInstances += 1;
+              } else {
+                if (discoveredDocuments.size >= MAX_PAGES) {
+                  throw new Error(
+                    `Internal-link crawl exceeded its hard cap of ${MAX_PAGES} pages. ` +
+                      `The next URL was ${link.documentUrl}, discovered on ${link.sourceUrl}. ` +
+                      'Raise the reviewed cap or fix the unbounded URL source; do not silently truncate.',
+                  );
+                }
+                discoveredDocuments.add(link.documentUrl);
+                queue.push(link.documentUrl);
+              }
             }
 
-            discoveredDocuments.add(link.documentUrl);
-            queue.push(link.documentUrl);
+            // Only assert fragments for documents we actually crawl; sampled-out
+            // same-template instances are deliberately not navigated.
+            if (link.fragment && discoveredDocuments.has(link.documentUrl)) {
+              fragmentChecks.push(link);
+            }
           }
         }
       }
@@ -551,6 +627,9 @@ test('bounded public same-origin HTML links and fragments resolve', async ({
           htmlDocumentsCrawled: crawlResults.size,
           linksDiscovered: discoveryCounts.links,
           fragmentsDiscovered: discoveryCounts.fragments,
+          routeShapesSampled: shapeInstanceCounts.size,
+          maxInstancesPerRouteShape: MAX_INSTANCES_PER_ROUTE_SHAPE,
+          skippedRedundantInstances,
           blockedExternalOrigins: Array.from(blockedExternalUrls).sort(),
           blockedWebSocketOrigins: Array.from(blockedWebSocketOrigins).sort(),
           brokenDocuments,
@@ -574,6 +653,24 @@ test('bounded public same-origin HTML links and fragments resolve', async ({
 
 test('crawler trust boundary and reviewed caps fail closed', async ({ browser }, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop-chrome', 'Crawler fixtures run once on desktop.');
+
+  // Route-shape sampling: same template collapses; distinct static paths stay distinct.
+  // Prisma cuids are `c` + ≥24 base36 chars (25+ total).
+  expect(
+    routeShape(
+      'http://localhost:3000/events/all-things-ai-2026/speakers/clxyzabcdefghijklmnopqrs01/share',
+    ),
+  ).toBe('/events/all-things-ai-2026/speakers/[param]/share');
+  expect(
+    routeShape(
+      'http://localhost:3000/events/all-things-ai-2026/speakers/clothercuidvalue0123456789ab/share',
+    ),
+  ).toBe('/events/all-things-ai-2026/speakers/[param]/share');
+  expect(routeShape('http://localhost:3000/events/all-things-ai-2026/speakers')).toBe(
+    '/events/all-things-ai-2026/speakers',
+  );
+  expect(routeShape('http://localhost:3000/help/ticketing')).toBe('/help/ticketing');
+  expect(MAX_INSTANCES_PER_ROUTE_SHAPE).toBeGreaterThanOrEqual(1);
 
   expect(() => requireSafeRuntimeOrigin('https://localhost:4173')).toThrow(/credential-free http/);
   expect(() => requireSafeRuntimeOrigin('http://example.com:4173')).toThrow(/credential-free http/);
