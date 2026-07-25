@@ -159,7 +159,7 @@ const CHECKS: Check[] = [
     validate: v => v.startsWith('re_') ? null : 'should start with re_' },
   { key: 'CRON_SECRET', level: 'required-prod', hint: 'openssl rand -hex 32 — protects cron endpoints.',
     validate: v => v.length >= 32 ? null : 'use at least 32 chars' },
-  { key: 'SECRETS_ENCRYPTION_KEY', level: 'required-prod', hint: 'openssl rand -base64 32 — encrypts per-tenant integration secrets in DB.' },
+  { key: 'SECRETS_ENCRYPTION_KEY', level: 'required-prod', hint: 'openssl rand -base64 32 — encrypts integration secrets + sensitive fields at rest (#502/#95).' },
   { key: 'INNGEST_EVENT_KEY', level: 'feature', feature: 'Reminders/scheduled jobs', hint: 'app.inngest.com → keys.' },
   { key: 'INNGEST_SIGNING_KEY', level: 'feature', feature: 'Reminders/scheduled jobs', hint: 'app.inngest.com → keys.' },
   { key: 'TWILIO_ACCOUNT_SID', level: 'feature', feature: 'SMS suite', hint: 'console.twilio.com. Remember A2P 10DLC registration for US delivery.' },

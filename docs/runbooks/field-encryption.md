@@ -1,0 +1,134 @@
+# Field-level encryption at rest (#95 / I-14)
+
+Sensitive PII and credentials are sealed with AES-256-GCM before write so a
+database dump or backup alone is not enough to recover them. Neon disk
+encryption remains in place; this is defense in depth (**minimal-access**
+unlock via the deployment key).
+
+## Key material
+
+| Env var | Format | Notes |
+|---|---|---|
+| `SECRETS_ENCRYPTION_KEY` | base64 of 32 random bytes | Same key as Slack/Discord webhook encryption (#502). **Never hardcode or commit.** |
+
+Generate (do not paste the output into git):
+
+```bash
+openssl rand -base64 32
+```
+
+Required in production via `scripts/bootstrap.ts`. Optional in local/dev:
+writers store plaintext when the key is unset so organizers can still use the
+app without configuring crypto.
+
+## Wire format
+
+```
+enc:v1:<base64url(iv || ciphertext || authTag)>
+```
+
+- Algorithm: AES-256-GCM
+- IV: 12 bytes (random per encrypt)
+- Auth tag: 16 bytes
+- Optional AAD binds ciphertext to a field path (e.g.
+  `LinkedInMarketingConnection.accessToken`) so blobs cannot be swapped across
+  columns
+
+Shared with `src/lib/secrets-encryption.ts`. Field catalog and JSON helpers
+live in `src/lib/field-encryption.ts`.
+
+## Dual-read / dual-write
+
+| Stored value | Read | Write (key set) |
+|---|---|---|
+| `enc:v1:…` | Decrypt with AAD | Re-seal under AAD |
+| Legacy plaintext | Pass through | Seal on next write |
+| `''` / `null` | As-is | As-is (never sealed) |
+
+Empty string is intentionally never sealed so disconnect paths that clear
+`accessToken` keep working with simple truthiness checks.
+
+## Field inventory
+
+### Wired in this slice (app-layer, no schema change)
+
+| Field | AAD constant | Module |
+|---|---|---|
+| `LinkedInMarketingConnection.accessToken` | `FIELD_AAD.LINKEDIN_ACCESS_TOKEN` | `promotions/channels/linkedin/connection.ts` |
+| `LinkedInMarketingConnection.refreshToken` | `FIELD_AAD.LINKEDIN_REFRESH_TOKEN` | same |
+| `MetaMarketingConnection.accessToken` | `FIELD_AAD.META_ACCESS_TOKEN` | `promotions/channels/meta/connection.ts` |
+| `GoogleAdsConnection.accessToken` | `FIELD_AAD.GOOGLE_ADS_ACCESS_TOKEN` | `promotions/channels/google/connection.ts` |
+| `GoogleAdsConnection.refreshToken` | `FIELD_AAD.GOOGLE_ADS_REFRESH_TOKEN` | same |
+| `SlackIntegration.webhookUrl` | `SECRET_AAD.SLACK_WEBHOOK_URL` | #502 (`secrets-encryption`) |
+| `DiscordIntegration.webhookUrl` | `SECRET_AAD.DISCORD_WEBHOOK_URL` | #502 / Discord integration |
+
+Schema comments on LinkedIn/Meta marketing connections already pointed at #95
+for these OAuth tokens. Existing plaintext rows dual-read; the next OAuth
+connect/refresh seals them.
+
+### Catalogued, not yet wired (helpers ready)
+
+| Field | AAD constant | Why deferred |
+|---|---|---|
+| `EventSponsor.contractUrl` | `FIELD_AAD.EVENT_SPONSOR_CONTRACT_URL` | Need a single write/read choke-point; contract e-sign path is sparse |
+| `CeParticipantProfile.licenseIdsJson` | `FIELD_AAD.CE_LICENSE_IDS_JSON` | Json column; use `sealJsonField` / `openJsonField` when CE profile write path lands consumers |
+| `RegistrationAnswer.value` (dietary / special-needs) | `FIELD_AAD.REGISTRATION_ANSWER_SENSITIVE` | Many write/read sites; needs question classification + report dual-read |
+| `BoothStaffToken` / lead-capture tokens | `FIELD_AAD.BOOTH_STAFF_TOKEN` / `LEAD_CAPTURE_TOKEN` | Models not on schema yet (F-39) |
+
+## Application API
+
+```ts
+import {
+  FIELD_AAD,
+  sealField,
+  openField,
+  sealJsonField,
+  openJsonField,
+} from '@/lib/field-encryption';
+
+// String columns
+const atRest = sealField(plaintextToken, FIELD_AAD.META_ACCESS_TOKEN);
+const live = openField(row.accessToken, FIELD_AAD.META_ACCESS_TOKEN);
+
+// Json columns (dietary answers, license id maps)
+const sealedJson = sealJsonField(answerValue, FIELD_AAD.REGISTRATION_ANSWER_SENSITIVE);
+const opened = openJsonField(row.value, FIELD_AAD.REGISTRATION_ANSWER_SENSITIVE);
+```
+
+Rules:
+
+1. **Never** put key material in source, fixtures, or docs.
+2. Always pass the field-specific AAD from `FIELD_AAD` (do not invent free-form
+   strings for the same column).
+3. Prefer `sealField` / `openField` over raw encrypt/decrypt so dual-read and
+   empty-string behavior stay consistent.
+4. Do not log opened secrets or sealed blobs in application logs.
+
+## Backfill
+
+No automatic backfill ships in this slice. Legacy plaintext rows remain readable
+via dual-read. To force seal of existing OAuth rows, re-connect the channel or
+run a one-off that reads each row through `openField` and writes through
+`sealField` (non-production first; requires `SECRETS_ENCRYPTION_KEY`).
+
+Dietary / license / contract backfills wait until those write paths are wired.
+
+## Tests
+
+```bash
+npx vitest run tests/unit/field-encryption.test.ts
+npx vitest run tests/unit/secrets-encryption.test.ts
+```
+
+Coverage includes round-trip encrypt/decrypt, random IV, AAD mismatch, tamper
+detection, empty/null handling, dual-read plaintext, missing/invalid key, and
+JSON field seal/open.
+
+## Out of scope (this PR)
+
+- Schema changes / new columns for ciphertext
+- Separate per-tenant or per-field key hierarchy (KMS, envelope encryption)
+- Querying sealed columns (equality search on ciphertext is intentionally broken)
+- BoothStaffToken / Lead models (not present; F-39)
+- Full dietary RegistrationAnswer consumer wiring across register + reports
+- Production data backfill job

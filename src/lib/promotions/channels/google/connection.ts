@@ -7,11 +7,13 @@
 /**
  * Persist and resolve Google Ads OAuth connection (#439).
  * Tokens live in GoogleAdsConnection (not EventIntegration.config).
+ * Access/refresh tokens are sealed at rest with SECRETS_ENCRYPTION_KEY (#95).
  */
 
 import 'server-only';
 
 import { prisma } from '@/lib/db';
+import { FIELD_AAD, openField, sealField } from '@/lib/field-encryption';
 import {
   getGoogleAdsAppConfig,
   getGoogleAdsCustomerId,
@@ -39,13 +41,27 @@ export type GoogleAdsConnectionRow = {
   connectedByClerkId: string | null;
 };
 
+function openGoogleAdsTokens<
+  T extends { accessToken: string; refreshToken: string | null },
+>(row: T): T {
+  return {
+    ...row,
+    accessToken:
+      openField(row.accessToken, FIELD_AAD.GOOGLE_ADS_ACCESS_TOKEN) ?? '',
+    refreshToken: openField(
+      row.refreshToken,
+      FIELD_AAD.GOOGLE_ADS_REFRESH_TOKEN
+    ),
+  };
+}
+
 /** Active connection row, if any (singleton org-level connection). */
 export async function getGoogleAdsConnection(): Promise<GoogleAdsConnectionRow | null> {
   const row = await prisma.googleAdsConnection.findFirst({
     where: { status: { not: 'DISCONNECTED' } },
     orderBy: { updatedAt: 'desc' },
   });
-  return row;
+  return row ? openGoogleAdsTokens(row) : null;
 }
 
 export async function upsertGoogleAdsConnection(input: {
@@ -68,12 +84,15 @@ export async function upsertGoogleAdsConnection(input: {
       ? new Date(Date.now() + input.expiresInSeconds * 1000)
       : existing?.tokenExpiresAt ?? null;
 
+  const refreshPlain =
+    input.refreshToken !== undefined
+      ? input.refreshToken
+      : openField(existing?.refreshToken, FIELD_AAD.GOOGLE_ADS_REFRESH_TOKEN);
+
   const data = {
-    accessToken: input.accessToken,
-    refreshToken:
-      input.refreshToken !== undefined
-        ? input.refreshToken
-        : existing?.refreshToken ?? null,
+    accessToken:
+      sealField(input.accessToken, FIELD_AAD.GOOGLE_ADS_ACCESS_TOKEN) ?? '',
+    refreshToken: sealField(refreshPlain, FIELD_AAD.GOOGLE_ADS_REFRESH_TOKEN),
     tokenExpiresAt,
     scopes: input.scopes ?? existing?.scopes ?? null,
     customerId:
@@ -91,13 +110,15 @@ export async function upsertGoogleAdsConnection(input: {
   };
 
   if (existing) {
-    return prisma.googleAdsConnection.update({
+    const updated = await prisma.googleAdsConnection.update({
       where: { id: existing.id },
       data,
     });
+    return openGoogleAdsTokens(updated);
   }
 
-  return prisma.googleAdsConnection.create({ data });
+  const created = await prisma.googleAdsConnection.create({ data });
+  return openGoogleAdsTokens(created);
 }
 
 export async function disconnectGoogleAdsConnection(): Promise<void> {

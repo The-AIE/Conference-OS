@@ -7,11 +7,13 @@
 /**
  * Persist and resolve Meta Marketing OAuth connection (#438).
  * Tokens live in MetaMarketingConnection (not EventIntegration.config).
+ * Access tokens are sealed at rest with SECRETS_ENCRYPTION_KEY (#95).
  */
 
 import 'server-only';
 
 import { prisma } from '@/lib/db';
+import { FIELD_AAD, openField, sealField } from '@/lib/field-encryption';
 import {
   getMetaAdAccountId,
   getMetaAppConfig,
@@ -34,13 +36,20 @@ export type MetaConnectionRow = {
   connectedByClerkId: string | null;
 };
 
+function openMetaTokens<T extends { accessToken: string }>(row: T): T {
+  return {
+    ...row,
+    accessToken: openField(row.accessToken, FIELD_AAD.META_ACCESS_TOKEN) ?? '',
+  };
+}
+
 /** Active connection row, if any (singleton org-level connection). */
 export async function getMetaConnection(): Promise<MetaConnectionRow | null> {
   const row = await prisma.metaMarketingConnection.findFirst({
     where: { status: { not: 'DISCONNECTED' } },
     orderBy: { updatedAt: 'desc' },
   });
-  return row;
+  return row ? openMetaTokens(row) : null;
 }
 
 export async function upsertMetaConnection(input: {
@@ -63,7 +72,8 @@ export async function upsertMetaConnection(input: {
       : (existing?.tokenExpiresAt ?? null);
 
   const data = {
-    accessToken: input.accessToken,
+    accessToken:
+      sealField(input.accessToken, FIELD_AAD.META_ACCESS_TOKEN) ?? '',
     tokenExpiresAt,
     scopes: input.scopes ?? existing?.scopes ?? null,
     adAccountId:
@@ -81,13 +91,15 @@ export async function upsertMetaConnection(input: {
   };
 
   if (existing) {
-    return prisma.metaMarketingConnection.update({
+    const updated = await prisma.metaMarketingConnection.update({
       where: { id: existing.id },
       data,
     });
+    return openMetaTokens(updated);
   }
 
-  return prisma.metaMarketingConnection.create({ data });
+  const created = await prisma.metaMarketingConnection.create({ data });
+  return openMetaTokens(created);
 }
 
 export async function disconnectMetaConnection(): Promise<void> {

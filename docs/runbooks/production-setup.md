@@ -144,6 +144,10 @@ Mark executes the runbook and records evidence.
   `SECRETS_ENCRYPTION_KEY` (AES-256-GCM). Follow [the Slack integration
   runbook](./slack-integration.md) to create, validate, test, replace, revoke,
   or backfill legacy plaintext rows.
+- Sensitive fields at rest (#95): marketing OAuth tokens (LinkedIn/Meta/Google
+  Ads) are sealed with the same `SECRETS_ENCRYPTION_KEY`. Field catalog,
+  dual-read rules, and deferred PII (dietary answers, contracts,
+  BoothStaffToken) are documented in [field-encryption.md](./field-encryption.md).
 - Beehiiv: `BEEHIIV_API_KEY`, `BEEHIIV_PUBLICATION_ID` (Kit/Mailchimp equivalents if used).
 - Monday.com: `MONDAY_API_TOKEN`, `MONDAY_BOARD_ID` (chatbot escalation tickets).
 - HubSpot lead sync: private app token with `crm.objects.contacts` write → `HUBSPOT_ACCESS_TOKEN`.

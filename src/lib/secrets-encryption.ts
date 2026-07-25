@@ -11,6 +11,9 @@
  * (`openssl rand -base64 32`). Required in production (bootstrap); optional
  * in local/dev so organizers can still save webhooks without the key.
  *
+ * Broader sensitive-field encryption (#95 / I-14) reuses these primitives via
+ * `src/lib/field-encryption.ts` (same key and wire format; field AAD catalog).
+ *
  * Wire format (self-describing, versioned):
  *   enc:v1:<base64url(iv || ciphertext || authTag)>
  *   - iv: 12 bytes (NIST-recommended GCM nonce size)

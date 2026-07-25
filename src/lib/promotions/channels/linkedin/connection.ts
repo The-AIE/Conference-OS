@@ -7,11 +7,13 @@
 /**
  * Persist and resolve LinkedIn Marketing OAuth connection (#440).
  * Tokens live in LinkedInMarketingConnection (not EventIntegration.config).
+ * Access/refresh tokens are sealed at rest with SECRETS_ENCRYPTION_KEY (#95).
  */
 
 import 'server-only';
 
 import { prisma } from '@/lib/db';
+import { FIELD_AAD, openField, sealField } from '@/lib/field-encryption';
 import {
   getLinkedInAdAccountId,
   getLinkedInAppConfig,
@@ -38,13 +40,23 @@ export type ConnectionRow = {
   connectedByClerkId: string | null;
 };
 
+function openLinkedInTokens<T extends { accessToken: string; refreshToken: string | null }>(
+  row: T
+): T {
+  return {
+    ...row,
+    accessToken: openField(row.accessToken, FIELD_AAD.LINKEDIN_ACCESS_TOKEN) ?? '',
+    refreshToken: openField(row.refreshToken, FIELD_AAD.LINKEDIN_REFRESH_TOKEN),
+  };
+}
+
 /** Active connection row, if any (singleton org-level connection). */
 export async function getLinkedInConnection(): Promise<ConnectionRow | null> {
   const row = await prisma.linkedInMarketingConnection.findFirst({
     where: { status: { not: 'DISCONNECTED' } },
     orderBy: { updatedAt: 'desc' },
   });
-  return row;
+  return row ? openLinkedInTokens(row) : null;
 }
 
 export async function upsertLinkedInConnection(input: {
@@ -67,12 +79,15 @@ export async function upsertLinkedInConnection(input: {
       ? new Date(Date.now() + input.expiresInSeconds * 1000)
       : existing?.tokenExpiresAt ?? null;
 
+  const refreshPlain =
+    input.refreshToken !== undefined
+      ? input.refreshToken
+      : openField(existing?.refreshToken, FIELD_AAD.LINKEDIN_REFRESH_TOKEN);
+
   const data = {
-    accessToken: input.accessToken,
-    refreshToken:
-      input.refreshToken !== undefined
-        ? input.refreshToken
-        : existing?.refreshToken ?? null,
+    accessToken:
+      sealField(input.accessToken, FIELD_AAD.LINKEDIN_ACCESS_TOKEN) ?? '',
+    refreshToken: sealField(refreshPlain, FIELD_AAD.LINKEDIN_REFRESH_TOKEN),
     tokenExpiresAt,
     scopes: input.scopes ?? existing?.scopes ?? null,
     adAccountId:
@@ -90,13 +105,15 @@ export async function upsertLinkedInConnection(input: {
   };
 
   if (existing) {
-    return prisma.linkedInMarketingConnection.update({
+    const updated = await prisma.linkedInMarketingConnection.update({
       where: { id: existing.id },
       data,
     });
+    return openLinkedInTokens(updated);
   }
 
-  return prisma.linkedInMarketingConnection.create({ data });
+  const created = await prisma.linkedInMarketingConnection.create({ data });
+  return openLinkedInTokens(created);
 }
 
 export async function disconnectLinkedInConnection(): Promise<void> {
