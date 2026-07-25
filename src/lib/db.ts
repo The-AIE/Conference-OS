@@ -5,11 +5,16 @@
  */
 import "server-only";
 import { PrismaClient } from "@prisma/client";
-import { assertDatabaseUrlTls } from "@/lib/database-url";
+import {
+  assertDatabaseUrlSafety,
+  getCanonicalDatabaseUrl,
+} from "@/lib/database-url";
 
-// Fail fast when a remote DATABASE_URL omits TLS (#503). Localhost is
-// exempt; ALLOW_INSECURE_DATABASE_URL=1 is the deliberate opt-out.
-assertDatabaseUrlTls();
+// Fail fast on TLS gaps (#503), legacy-alias-only env (#229), and
+// Production host leaking into non-Production Vercel envs (#229 / #88).
+// Escape hatches: ALLOW_INSECURE_DATABASE_URL=1,
+// ALLOW_PRODUCTION_DATABASE_URL=1 (never on Preview/Dev).
+assertDatabaseUrlSafety();
 
 const globalForPrisma = globalThis as unknown as {
   prisma: PrismaClient | undefined;
@@ -21,9 +26,10 @@ const globalForPrisma = globalThis as unknown as {
  * at one connection per client when the operator did not set limits.
  *
  * Docs: docs/runbooks/query-indexes.md and docs/DEPLOYMENT.md.
+ * Canonical source is unprefixed DATABASE_URL only (issue #229).
  */
 export function resolvePrismaDatasourceUrl(
-  raw: string | undefined = process.env.DATABASE_URL
+  raw: string | undefined = getCanonicalDatabaseUrl()
 ): string | undefined {
   if (!raw) return undefined;
   try {

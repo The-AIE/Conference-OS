@@ -14,6 +14,7 @@ import {
   summarizeApprovedOperations,
 } from "./schema-diff-guard.mjs";
 import { retryTransientDatabaseOperation } from "./retry-transient-database.mjs";
+import { assertBuildDatabaseIsolation } from "./database-env-guard.mjs";
 
 const repositoryRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -123,6 +124,9 @@ async function main() {
       `DATABASE_URL is required for the ${vercelEnvironment} Vercel build.`
     );
   }
+
+  // Issue #229: fail closed if Preview/Development would use Production Neon.
+  assertBuildDatabaseIsolation(databaseUrl, vercelEnvironment);
 
   let databaseHost;
   try {

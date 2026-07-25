@@ -19,7 +19,14 @@
  */
 
 import { execSync } from 'child_process';
-import { validateDatabaseUrlTls } from '../src/lib/database-url';
+import {
+  databaseAuthFailureHint,
+  isProductionDatabaseHost,
+  listPresentLegacyDatabaseUrlKeys,
+  validateCanonicalDatabaseUrlSource,
+  validateDatabaseUrlTls,
+  validateNonProductionDatabaseIsolation,
+} from '../src/lib/database-url';
 
 type Level = 'required' | 'required-prod' | 'feature';
 interface Check {
@@ -30,18 +37,6 @@ interface Check {
   validate?: (v: string) => string | null; // return error string or null
 }
 
-/**
- * DATABASE_URL: postgres scheme + TLS for remote hosts (#503).
- * Localhost / loopback may omit sslmode; ALLOW_INSECURE_DATABASE_URL=1
- * is the deliberate escape hatch for non-TLS remote targets.
- */
-function validateDatabaseUrl(value: string): string | null {
-  if (!value.startsWith('postgres')) return 'not a postgres:// URL';
-  return validateDatabaseUrlTls(value, {
-    allowInsecure: process.env.ALLOW_INSECURE_DATABASE_URL === '1',
-  });
-}
-
 const PLACEHOLDER = /placeholder|changeme|xxx|your[-_]/i;
 const isProd = process.argv.includes('--prod')
   || process.env.VERCEL_ENV === 'production'
@@ -50,6 +45,29 @@ const isStaging = !isProd && (
   process.argv.includes('--staging')
   || process.env.NEXT_PUBLIC_APP_ENV === 'staging'
 );
+
+/**
+ * DATABASE_URL: postgres scheme + TLS for remote hosts (#503).
+ * Localhost / loopback may omit sslmode; ALLOW_INSECURE_DATABASE_URL=1
+ * is the deliberate escape hatch for non-TLS remote targets.
+ * Isolation soft-check for Production host outside Vercel production (#229).
+ */
+function validateDatabaseUrl(value: string): string | null {
+  if (!value.startsWith('postgres')) return 'not a postgres:// URL';
+  const tlsError = validateDatabaseUrlTls(value, {
+    allowInsecure: process.env.ALLOW_INSECURE_DATABASE_URL === '1',
+  });
+  if (tlsError) return tlsError;
+  // Soft isolation signal for doctor (hard fail is on Vercel via db.ts / build.mjs).
+  // Local Production doctor: ALLOW_PRODUCTION_DATABASE_URL=1 or --prod.
+  const isolationError = validateNonProductionDatabaseIsolation(value, {
+    vercelEnv: process.env.VERCEL_ENV,
+    allowProductionDatabaseUrl:
+      process.env.ALLOW_PRODUCTION_DATABASE_URL === '1' || isProd,
+  });
+  if (isolationError) return isolationError;
+  return null;
+}
 
 function validateKeyPrefix(
   value: string,
@@ -220,7 +238,12 @@ rows.forEach(r => console.log(r));
       }
       await prisma.$disconnect();
     } catch (e) {
-      console.log(`\n✗ Database unreachable: ${(e as Error).message.split('\n')[0]}`);
+      const firstLine = (e as Error).message.split('\n')[0];
+      console.log(`\n✗ Database unreachable: ${firstLine}`);
+      const rotationHint = databaseAuthFailureHint((e as Error).message);
+      if (rotationHint) {
+        console.log(`  → ${rotationHint}`);
+      }
       missingRequired++;
     }
     try {
@@ -232,13 +255,31 @@ rows.forEach(r => console.log(r));
 
   // ── Safety warnings ─────────────────────────────────────────────────────
   console.log('\nWarnings:');
+  const legacySourceError = validateCanonicalDatabaseUrlSource(process.env);
+  if (legacySourceError) {
+    console.log(`⚠ DATABASE_URL ${legacySourceError}`);
+    missingRequired++;
+  } else {
+    const legacyPresent = listPresentLegacyDatabaseUrlKeys(process.env);
+    if (legacyPresent.length > 0 && process.env.DATABASE_URL) {
+      console.log(
+        `○ Legacy/sidecar DB URL keys present but ignored (app reads DATABASE_URL only): ${legacyPresent.join(', ')}`
+      );
+    }
+  }
+  if (!isProd && isProductionDatabaseHost(process.env.DATABASE_URL)) {
+    console.log(
+      '⚠ DATABASE_URL host matches Production Neon marker. Non-prod must use conference-os-nonprod (#88/#229). ' +
+        'NEVER run `npm run seed` against production. Deliberate Production doctor: ALLOW_PRODUCTION_DATABASE_URL=1.'
+    );
+  }
   if (isStaging) {
     if (process.env.STRIPE_SECRET_KEY?.startsWith('sk_live')) console.log('⚠ STAGING is using a LIVE Stripe key — use sk_test_ on staging.');
     if (process.env.DATABASE_URL === process.env.PRODUCTION_DATABASE_URL || process.env.DATABASE_URL?.includes('production'))
       console.log('⚠ STAGING appears to point at the production database. Staging must use a verified Production-isolated nonproduction database.');
   }
   if (isProd && process.env.STRIPE_SECRET_KEY?.startsWith('sk_test')) console.log('⚠ PRODUCTION is using a TEST Stripe key.');
-  if (!isProd && process.env.DATABASE_URL?.includes('prod')) {
+  if (!isProd && process.env.DATABASE_URL?.includes('prod') && !isProductionDatabaseHost(process.env.DATABASE_URL)) {
     console.log('⚠ DATABASE_URL looks like production while running in dev mode. NEVER run `npm run seed` against production — it deletes everything.');
   }
   const dbUrl = process.env.DATABASE_URL ?? '';

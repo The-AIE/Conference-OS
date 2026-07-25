@@ -1,13 +1,13 @@
 # Runbook: Restrict legacy Neon Marketplace resource + rotate credentials (#229)
 
 **Audience:** Mark (Vercel team Owner on `the-aie`).  
-**Agents:** investigation and documentation only. **Do not** change Marketplace
-Allowed Environments, rotate Neon passwords, rewrite Production env values, or
-redeploy Production from this issue unless Mark is executing this runbook in
-person.
+**Agents:** investigation, documentation, and app-side fail-closed guards only.
+**Do not** change Marketplace Allowed Environments, rotate Neon passwords,
+rewrite Production env values, or redeploy Production from this issue unless
+Mark is executing this runbook in person.
 
-**Status:** procedure only — execution incomplete until the evidence table at
-the bottom is filled with dates and redacted fingerprints.
+**Status:** procedure + app guards ready — live execution incomplete until the
+evidence table at the bottom is filled with dates and redacted fingerprints.
 
 Related:
 
@@ -17,6 +17,8 @@ Related:
 - Canonical deploy map: [`docs/DEPLOYMENT.md`](../DEPLOYMENT.md)
 - Install / operator notes: [`docs/runbooks/production-setup.md`](./production-setup.md)
 - Risk register: [`docs/RISKS.md`](../RISKS.md)
+- App guards: `src/lib/database-url.ts`, `scripts/database-env-guard.mjs`,
+  `src/lib/db.ts`, `scripts/build.mjs`, `scripts/bootstrap.ts`
 
 ---
 
@@ -57,23 +59,67 @@ file.
 - Project: **`conference-os-vercel`** (`prj_w7ADWVbL…`)
 - Do **not** use deprecated project `conference-os` (puce)
 
-### Application code safety (pre-check — already true)
+### Application code safety (guards — issue #229)
 
 | Check | Result |
 |---|---|
 | Prisma datasource | `url = env("DATABASE_URL")` only — no hardcoded host or password |
-| App / scripts | Read `process.env.DATABASE_URL` (or explicit `SOURCE_` / `TARGET_` for one-off importers). **No** code path reads `conferenceos_*` or `COS_NONPROD_*` for runtime queries |
-| Seed prod guard | Host marker `ep-noisy-wildflower-amb4t05z` in `prisma/seed.ts` / `scripts/seed-demo.ts` — host identity only, not a credential |
-| Build script | `scripts/build.mjs` uses the environment-scoped `DATABASE_URL`; logs hostname only, never the full URL |
+| Canonical resolver | `getCanonicalDatabaseUrl()` reads **only** unprefixed `DATABASE_URL`. Never falls back to `conferenceos_*`, `POSTGRES_URL`, or `POSTGRES_PRISMA_URL` |
+| Legacy-alias-only misconfig | If `DATABASE_URL` is unset but a sidecar/legacy URL key is set, startup throws a loud error (`assertCanonicalDatabaseUrlSource`) |
+| Non-Production host isolation | If `VERCEL_ENV` is `preview` / `development` (or unset) and the host matches Production marker `ep-noisy-wildflower-amb4t05z`, runtime and Vercel build **fail closed** (`assertNonProductionDatabaseIsolation` / `assertBuildDatabaseIsolation`) |
+| Seed prod guard | Host marker in `prisma/seed.ts` / `scripts/seed-demo.ts` — host identity only, not a credential |
+| Build script | `scripts/build.mjs` uses environment-scoped `DATABASE_URL`; logs hostname only; refuses Production host outside Production |
+| Bootstrap doctor | Auth failures print rotation guidance (`databaseAuthFailureHint`); flags Production host outside prod |
+| Escape hatches | `ALLOW_INSECURE_DATABASE_URL=1` (TLS only); `ALLOW_PRODUCTION_DATABASE_URL=1` (deliberate laptop Production doctor — **never** set on Vercel Preview/Dev) |
 
 **Implication for rotation:** rotating Marketplace passwords is safe for the
 app *as long as* Production’s unprefixed `DATABASE_URL` is updated (or
 auto-refreshed by the integration) and Production is redeployed before old
 secrets are invalidated. The app does **not** hardcode the predecessor secret.
+If a Marketplace resync reintroduces Production credentials into Preview, the
+build/runtime guard fails loudly instead of silently serving Production data.
 
 ---
 
-## 2. Live environment inventory (names only — 2026-07-23)
+## 2. What must be rotated (names only)
+
+Rotate the **database role password** managed by Marketplace resource
+`neon-aquamarine-mountain` (Neon project `quiet-dust-32833531` / db `neondb`).
+After rotation, every secret that embeds that password must be refreshed.
+
+### Production — rotate / refresh these (Production scope only)
+
+| Priority | Env key | Notes |
+|---|---|---|
+| **1 (canonical)** | `DATABASE_URL` | **Required.** Pooled (`…-pooler…`) connection string the app + Prisma use. |
+| 2 | `DATABASE_URL_UNPOOLED` | Sidecar; refresh with integration or drop if unused. |
+| 3 | `POSTGRES_URL`, `POSTGRES_PRISMA_URL`, `POSTGRES_URL_NON_POOLING`, `POSTGRES_URL_NO_SSL` | Marketplace sidecars; app does **not** read them at runtime. |
+| 4 | `POSTGRES_PASSWORD`, `PGPASSWORD` | Password fragments if present. |
+| 5 | `POSTGRES_USER`, `POSTGRES_HOST`, `POSTGRES_DATABASE`, `PGUSER`, `PGHOST`, `PGHOST_UNPOOLED`, `PGDATABASE` | Usually stable; re-sync if integration rewrites them. |
+| 6 | `NEON_PROJECT_ID` | Identity, not a password; should remain Production-scoped. |
+
+### Do **not** rotate as part of this issue
+
+| Resource / key | Why |
+|---|---|
+| `conference-os-nonprod` Marketplace resource | Separate nonprod; leave passwords unless independently compromised. |
+| Preview / Development `DATABASE_URL` | Must stay on nonprod; only re-check host fingerprints. |
+| `COS_NONPROD_*` | Nonprod sidecars; out of scope. |
+| Clerk, Stripe, Resend, etc. | Unrelated secrets. |
+
+### Predecessor secrets to invalidate
+
+- Previous Neon role password for the Production project (password reset
+  invalidates it automatically).
+- Any personal copies of old Production connection strings (1Password /
+  notes): mark **revoked** after verification — do not leave them labeled
+  “still valid.”
+- Do **not** retain Production URLs in Preview/Development “for rollback”
+  (that reopened #88).
+
+---
+
+## 3. Live environment inventory (names only — 2026-07-23)
 
 Read-only: `vercel env list` after linking `the-aie/conference-os-vercel`.
 Values were never copied into git.
@@ -100,7 +146,8 @@ No `conferenceos_*` keys were present.
 ### Preview
 
 - `DATABASE_URL` — default Preview + branch overrides (`staging`,
-  `stabilize/queue-1-2026-07-17`, `design/homepage-events-2026-07-17`,
+  `stabilize/queue-1-2026-07-17`,
+  `design/homepage-events-2026-07-17`,
   `agent/issue-88-nonprod-db-isolation`, …)
 - Full `COS_NONPROD_*` sidecar set (Preview + Development)
 - Clerk Preview keys (unrelated to this runbook)
@@ -119,7 +166,31 @@ resource) or historical `conferenceos_*`.
 
 ---
 
-## 3. Execution order (Mark only)
+## 4. What breaks mid-rotation (expect this)
+
+Execute steps in order so the failure window is short and recoverable.
+Nothing in this section authorizes widening Allowed Environments again.
+
+| Window | Symptom | Why | Operator action |
+|---|---|---|---|
+| **After password reset, before Production `DATABASE_URL` refresh** | Production app 5xx / Prisma `P1000` auth failures; bootstrap prints rotation hint | Live pods still have the old password in env | Let Marketplace refresh Production env vars, or manually set new pooled `DATABASE_URL`; **do not** widen Marketplace scope |
+| **After env refresh, before Production redeploy** | Some instances OK (new deploys), others fail (old env snapshot) | Vercel freezes env at deploy time | Redeploy Production immediately; record new `dpl_…` |
+| **During Preview redeploy if Production host leaked into Preview** | Preview **build fails closed** with “refuses Production Neon host” | App guards (#229) refuse prod host outside `VERCEL_ENV=production` | Remove Production keys from Preview; ensure `DATABASE_URL` is nonprod; redeploy |
+| **Stale laptop `.env` after rotation** | Local doctor: auth failed + rotation hint | Local file still has old password | `vercel env pull` for Development (nonprod) only; never re-copy Production URL into shared local env |
+| **Marketplace resync while Allowed Environments still “All”** | Risk of Production credentials reappearing under Preview/Development | Resource-level control not locked | **Restrict first** (Step B), then rotate (Step D). If leakage appears, treat as #88 incident |
+
+**Will not break (if order is followed):**
+
+- Preview/Development traffic (independent nonprod resource and password).
+- Schema / migrations (this issue forbids schema work).
+- Clerk/Stripe and other non-DB integrations.
+
+**Hard rule:** never “fix” a mid-rotation Production outage by pasting
+Production `DATABASE_URL` into Preview.
+
+---
+
+## 5. Execution order (Mark only)
 
 Do steps **in this order**. Restrict **before** rotate so a rotation/resync
 cannot repaint nonproduction.
@@ -171,7 +242,7 @@ cannot repaint nonproduction.
 ### Step C — Confirm project-level aliases still Production-only
 
 1. Project → Environment Variables.
-2. Every unprefixed Production Neon key listed in §2 must still be scoped
+2. Every unprefixed Production Neon key listed in §2 / §3 must still be scoped
    **Production** only (not Preview, not Development).
 3. If any Production Neon key appears under Preview/Development after Step B,
    **stop**, remove it from nonprod scopes, and redeploy those environments
@@ -211,7 +282,7 @@ Hard rules:
    deployment ID (e.g. `dpl_…`).
 2. **Preview default:** Trigger one clean Preview deploy (empty PR branch or
    redeploy latest Preview) to prove env resolution after the resource scope
-   change. Record deployment ID.
+   change. Record deployment ID. Build must log a **nonprod** hostname.
 3. **Development:** No serverless redeploy required for local; anyone with a
    stale local `.env` that pointed at Production must re-pull Development
    (`vercel env pull`) — they should already be on nonprod after #88.
@@ -223,9 +294,9 @@ Hard rules:
 | Check | How | Pass criteria |
 |---|---|---|
 | `DATABASE_URL` scope | Vercel env UI | Production only |
-| Host fingerprint | Build log hostname **or** dashboard masked URL | Matches Production marker `ep-noisy-wildflower-amb4t05z` (or updated Production endpoint if Neon renamed it — then update seed markers in a **separate** claimed PR) |
+| Host fingerprint | Build log hostname **or** dashboard masked URL | Matches Production marker `ep-noisy-wildflower-amb4t05z` (or updated Production endpoint if Neon renamed it — then update seed markers + `PRODUCTION_DATABASE_HOST_MARKER` in a **separate** claimed PR) |
 | Non-mutating health | `GET https://conference-os-vercel.vercel.app/` (or production domain) | 200; site renders |
-| Optional DB ping | `npm run bootstrap` with **Production** env pulled into a throwaway file, then delete the file | Connects; doctor does not fail on missing `DATABASE_URL` |
+| Optional DB ping | `ALLOW_PRODUCTION_DATABASE_URL=1 npm run bootstrap -- --prod` with **Production** env pulled into a throwaway file, then delete the file | Connects; doctor does not fail on missing `DATABASE_URL` |
 | Sidecar scopes | Env UI | All Production Neon sidecar keys still Production-only |
 
 #### F2. Preview / Development isolation
@@ -237,6 +308,7 @@ Hard rules:
 | No Production sidecar names in Preview/Development | Zero unprefixed `POSTGRES_*` / `PG*` / `NEON_PROJECT_ID` from the Production resource; zero `conferenceos_*` |
 | `COS_NONPROD_*` present | Preview + Development only (expected) |
 | Preview deploy build log hostname | Nonprod host; build green or known non-DB failure only |
+| Guard still armed | A deliberate dry-run mental check: if Preview `DATABASE_URL` were Production host, build would fail with “refuses Production Neon host” |
 
 #### F3. Negative checks
 
@@ -247,7 +319,7 @@ Hard rules:
 
 ### Step G — Record evidence (this file + issue #229)
 
-Fill the table in §5. Comment on #229 with:
+Fill the table in §7. Comment on #229 with:
 
 - Date (UTC)
 - Resource name + new Allowed Environments value
@@ -260,20 +332,23 @@ Then close #229 acceptance criteria checkboxes.
 
 ---
 
-## 4. Rollback / abort
+## 6. Rollback / abort
 
 | Situation | Action |
 |---|---|
-| Production app 5xx after redeploy (auth to DB fails) | Confirm Production `DATABASE_URL` was refreshed; re-copy pooled string from Neon if integration lag; redeploy again. Do **not** widen Allowed Environments back to All. |
+| Production app 5xx after redeploy (auth to DB fails) | Confirm Production `DATABASE_URL` was refreshed to the **new** password; re-copy pooled string from Neon if integration lag; redeploy again. Do **not** widen Allowed Environments back to All. Do **not** paste Production URL into Preview. |
 | Cannot obtain new password / locked out of Neon | Use Vercel Owner + Neon account recovery; PITR is for data loss, not for “remember old password.” |
-| Preview suddenly points at Production host | **Incident:** remove Production-scoped leakage from Preview env, redeploy Preview, reopen #88, delay credential invalidation until isolation is restored if still mid-rotate. |
+| Preview build fails: “refuses Production Neon host” | **Isolation working as designed.** Remove Production host from Preview `DATABASE_URL`; restore nonprod URL; redeploy. Investigate Marketplace resync. |
+| Preview suddenly points at Production host (pre-guard deploys) | **Incident:** remove Production-scoped leakage from Preview env, redeploy Preview, reopen #88, delay credential invalidation until isolation is restored if still mid-rotate. |
 | Wrong resource restricted (`conference-os-nonprod`) | Undo Allowed Environments on nonprod to Preview+Development; leave Production resource restricted. |
+| Need to abort mid-rotation before password reset | Stop; no rollback needed if password not yet rotated. If Allowed Environments already Production-only, **leave it** — that is the desired end state. |
+| Need to abort **after** password reset but env not refreshed | Prioritize refreshing Production `DATABASE_URL` + redeploy; outage continues until that completes. |
 
 Never “fix” isolation by pasting Production `DATABASE_URL` into Preview.
 
 ---
 
-## 5. Evidence log (fill when executed)
+## 7. Evidence log (fill when executed)
 
 | Field | Value |
 |---|---|
@@ -293,21 +368,25 @@ Never “fix” isolation by pasting Production `DATABASE_URL` into Preview.
 
 ---
 
-## 6. Out of scope (do not fold into this change)
+## 8. Out of scope (do not fold into this change)
 
 - #89 Production `_prisma_migrations` reconciliation
 - #90 full PITR restore drill
 - Decommission of deprecated Vercel project `conference-os` (puce) / orphan Neon (#101)
-- Changing Prisma datasource, seed markers, or build guard behavior (only if
-  Production endpoint hostname changes permanently — separate PR)
+- Changing Prisma schema or seed data
+- Updating Production host marker constants if Neon renames the endpoint
+  (separate claimed PR: `PRODUCTION_DATABASE_HOST_MARKER` in
+  `src/lib/database-url.ts` + `scripts/database-env-guard.mjs` + seed guards)
 - Rotating Clerk, Stripe, or non-DB secrets
 
 ---
 
-## 7. Agent / PR checklist when only the runbook ships
+## 9. Agent / PR checklist when only the runbook + guards ship
 
 - [x] No live credential rotation performed by the agent
 - [x] No Allowed Environments change performed by the agent
 - [x] App confirmed to read only `env("DATABASE_URL")` (no hardcoded Neon URL)
+- [x] Fail-closed guards for Production host in non-Production + legacy-alias-only env
 - [x] Live inventory of env **names** and Marketplace resource names documented
-- [ ] Mark executes §§3–5 and closes #229
+- [x] Mid-rotation breakage + rollback tables documented
+- [ ] Mark executes §§5–7 and closes #229

@@ -5,16 +5,26 @@
  */
 
 /**
- * Unit tests for DATABASE_URL TLS enforcement (issue #503).
+ * Unit tests for DATABASE_URL safety helpers (TLS #503, isolation #229).
  * Pure validation — no database required.
  */
 
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  assertDatabaseUrlSafety,
   assertDatabaseUrlTls,
+  assertNonProductionDatabaseIsolation,
+  databaseAuthFailureHint,
+  extractDatabaseHostname,
+  getCanonicalDatabaseUrl,
   hasDatabaseTlsEnforcement,
   isLocalDatabaseHost,
+  isProductionDatabaseHost,
+  listPresentLegacyDatabaseUrlKeys,
+  PRODUCTION_DATABASE_HOST_MARKER,
+  validateCanonicalDatabaseUrlSource,
   validateDatabaseUrlTls,
+  validateNonProductionDatabaseIsolation,
 } from "@/lib/database-url";
 
 const NEON_WITH_TLS =
@@ -23,9 +33,14 @@ const NEON_WITHOUT_TLS =
   "postgresql://user:pass@ep-dev-branch-xxxxx.us-east-1.aws.neon.tech/neondb";
 const LOCAL_NO_TLS = "postgresql://user:pass@localhost:5432/conference_os";
 const LOCAL_IP_NO_TLS = "postgresql://user:pass@127.0.0.1:5432/conference_os";
+const PROD_POOLED = `postgresql://user:pass@${PRODUCTION_DATABASE_HOST_MARKER}-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require`;
+const NONPROD_POOLED =
+  "postgresql://user:pass@ep-little-sound-avxpucoh-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require";
 
 const originalAllowInsecure = process.env.ALLOW_INSECURE_DATABASE_URL;
+const originalAllowProduction = process.env.ALLOW_PRODUCTION_DATABASE_URL;
 const originalDatabaseUrl = process.env.DATABASE_URL;
+const originalVercelEnv = process.env.VERCEL_ENV;
 
 afterEach(() => {
   if (originalAllowInsecure === undefined) {
@@ -33,10 +48,20 @@ afterEach(() => {
   } else {
     process.env.ALLOW_INSECURE_DATABASE_URL = originalAllowInsecure;
   }
+  if (originalAllowProduction === undefined) {
+    delete process.env.ALLOW_PRODUCTION_DATABASE_URL;
+  } else {
+    process.env.ALLOW_PRODUCTION_DATABASE_URL = originalAllowProduction;
+  }
   if (originalDatabaseUrl === undefined) {
     delete process.env.DATABASE_URL;
   } else {
     process.env.DATABASE_URL = originalDatabaseUrl;
+  }
+  if (originalVercelEnv === undefined) {
+    delete process.env.VERCEL_ENV;
+  } else {
+    process.env.VERCEL_ENV = originalVercelEnv;
   }
 });
 
@@ -147,5 +172,199 @@ describe("assertDatabaseUrlTls", () => {
     expect(() =>
       assertDatabaseUrlTls(NEON_WITHOUT_TLS, true),
     ).not.toThrow();
+  });
+});
+
+describe("PRODUCTION_DATABASE_HOST_MARKER / isProductionDatabaseHost", () => {
+  it("uses the documented Production host fragment", () => {
+    expect(PRODUCTION_DATABASE_HOST_MARKER).toBe(
+      "ep-noisy-wildflower-amb4t05z",
+    );
+  });
+
+  it("detects Production pooled and direct hosts", () => {
+    expect(isProductionDatabaseHost(PROD_POOLED)).toBe(true);
+    expect(
+      isProductionDatabaseHost(
+        `postgresql://u:p@${PRODUCTION_DATABASE_HOST_MARKER}.us-east-1.aws.neon.tech/db?sslmode=require`,
+      ),
+    ).toBe(true);
+  });
+
+  it("does not flag nonprod or localhost", () => {
+    expect(isProductionDatabaseHost(NONPROD_POOLED)).toBe(false);
+    expect(isProductionDatabaseHost(LOCAL_NO_TLS)).toBe(false);
+    expect(isProductionDatabaseHost(undefined)).toBe(false);
+  });
+
+  it("extractDatabaseHostname returns host only", () => {
+    expect(extractDatabaseHostname(PROD_POOLED)).toBe(
+      `${PRODUCTION_DATABASE_HOST_MARKER}-pooler.us-east-1.aws.neon.tech`,
+    );
+    expect(extractDatabaseHostname("not-a-url")).toBeNull();
+  });
+});
+
+describe("getCanonicalDatabaseUrl / legacy source", () => {
+  it("reads only DATABASE_URL", () => {
+    expect(
+      getCanonicalDatabaseUrl({
+        DATABASE_URL: NEON_WITH_TLS,
+        POSTGRES_URL: "postgresql://ignored",
+      }),
+    ).toBe(NEON_WITH_TLS);
+  });
+
+  it("treats blank DATABASE_URL as unset", () => {
+    expect(getCanonicalDatabaseUrl({ DATABASE_URL: "   " })).toBeUndefined();
+  });
+
+  it("lists present legacy keys", () => {
+    expect(
+      listPresentLegacyDatabaseUrlKeys({
+        POSTGRES_URL: "postgresql://x",
+        conferenceos_DATABASE_URL: "postgresql://y",
+        DATABASE_URL: NEON_WITH_TLS,
+      }),
+    ).toEqual(
+      expect.arrayContaining([
+        "conferenceos_DATABASE_URL",
+        "POSTGRES_URL",
+      ]),
+    );
+  });
+
+  it("fails loudly when only legacy aliases are set", () => {
+    const err = validateCanonicalDatabaseUrlSource({
+      POSTGRES_URL: "postgresql://sidecar-only",
+      conferenceos_DATABASE_URL: "postgresql://legacy",
+    });
+    expect(err).toMatch(/unprefixed DATABASE_URL/);
+    expect(err).toMatch(/POSTGRES_URL/);
+    expect(err).toMatch(/conferenceos_DATABASE_URL/);
+  });
+
+  it("accepts missing DATABASE_URL when no legacy aliases exist", () => {
+    expect(validateCanonicalDatabaseUrlSource({})).toBeNull();
+  });
+
+  it("accepts DATABASE_URL even if sidecars exist", () => {
+    expect(
+      validateCanonicalDatabaseUrlSource({
+        DATABASE_URL: NEON_WITH_TLS,
+        POSTGRES_URL: "postgresql://ignored",
+      }),
+    ).toBeNull();
+  });
+});
+
+describe("validateNonProductionDatabaseIsolation (#229)", () => {
+  it("allows Production host when VERCEL_ENV=production", () => {
+    expect(
+      validateNonProductionDatabaseIsolation(PROD_POOLED, {
+        vercelEnv: "production",
+      }),
+    ).toBeNull();
+  });
+
+  it("rejects Production host in preview", () => {
+    const err = validateNonProductionDatabaseIsolation(PROD_POOLED, {
+      vercelEnv: "preview",
+    });
+    expect(err).toMatch(/Production Neon host/);
+    expect(err).toMatch(/preview/);
+    expect(err).toMatch(/conference-os-nonprod/);
+  });
+
+  it("rejects Production host in development", () => {
+    const err = validateNonProductionDatabaseIsolation(PROD_POOLED, {
+      vercelEnv: "development",
+    });
+    expect(err).toMatch(/development/);
+  });
+
+  it("rejects Production host when VERCEL_ENV is unset (local)", () => {
+    const err = validateNonProductionDatabaseIsolation(PROD_POOLED, {
+      vercelEnv: undefined,
+    });
+    expect(err).toMatch(/non-production/);
+  });
+
+  it("allows nonprod host in preview", () => {
+    expect(
+      validateNonProductionDatabaseIsolation(NONPROD_POOLED, {
+        vercelEnv: "preview",
+      }),
+    ).toBeNull();
+  });
+
+  it("respects ALLOW_PRODUCTION_DATABASE_URL escape hatch", () => {
+    expect(
+      validateNonProductionDatabaseIsolation(PROD_POOLED, {
+        vercelEnv: "preview",
+        allowProductionDatabaseUrl: true,
+      }),
+    ).toBeNull();
+  });
+
+  it("assertNonProductionDatabaseIsolation throws on preview+prod host", () => {
+    expect(() =>
+      assertNonProductionDatabaseIsolation(PROD_POOLED, {
+        vercelEnv: "preview",
+        allowProductionDatabaseUrl: false,
+      }),
+    ).toThrow(/DATABASE_URL.*Production Neon host/);
+  });
+});
+
+describe("assertDatabaseUrlSafety", () => {
+  it("throws when only legacy aliases are present", () => {
+    expect(() =>
+      assertDatabaseUrlSafety({
+        POSTGRES_URL: "postgresql://x?sslmode=require",
+        VERCEL_ENV: "preview",
+      }),
+    ).toThrow(/unprefixed DATABASE_URL/);
+  });
+
+  it("throws when preview uses Production host", () => {
+    expect(() =>
+      assertDatabaseUrlSafety({
+        DATABASE_URL: PROD_POOLED,
+        VERCEL_ENV: "preview",
+      }),
+    ).toThrow(/Production Neon host/);
+  });
+
+  it("passes for preview + nonprod + TLS", () => {
+    expect(() =>
+      assertDatabaseUrlSafety({
+        DATABASE_URL: NONPROD_POOLED,
+        VERCEL_ENV: "preview",
+      }),
+    ).not.toThrow();
+  });
+
+  it("passes for production + Production host + TLS", () => {
+    expect(() =>
+      assertDatabaseUrlSafety({
+        DATABASE_URL: PROD_POOLED,
+        VERCEL_ENV: "production",
+      }),
+    ).not.toThrow();
+  });
+});
+
+describe("databaseAuthFailureHint", () => {
+  it("returns rotation guidance for auth failures", () => {
+    const hint = databaseAuthFailureHint(
+      "Error: P1000 Authentication failed against database server",
+    );
+    expect(hint).toMatch(/rotated/);
+    expect(hint).toMatch(/issue-229/);
+  });
+
+  it("returns null for unrelated errors", () => {
+    expect(databaseAuthFailureHint("connection timed out")).toBeNull();
   });
 });

@@ -7,7 +7,7 @@ Single source of truth for where ConferenceOS deploys. Verified from the live Ve
 - Team: **the-aie** (`team_uY30O2yqZCvo3E2BptyJQmXi`). Project id `prj_w7ADWVbL…`.
 - Production domain: **https://conference-os-vercel.vercel.app** (the `…-git-main` alias serves `main`).
 - Git-linked to `mrhinkle/conference-os`; **auto-deploys `main` to production** and builds previews for every branch/PR.
-- Holds the full production secret set: `DATABASE_URL` + the Neon integration (`conferenceos_*`), Clerk, Stripe, Anthropic, Resend.
+- Holds the full production secret set: unprefixed `DATABASE_URL` + Production-scoped Neon Marketplace sidecars (`POSTGRES_*` / `PG*` / `NEON_PROJECT_ID`; historical docs said `conferenceos_*`), Clerk, Stripe, Anthropic, Resend.
 
 ## Production database: Neon endpoint `ep-noisy-wildflower-amb4t05z` (db `neondb`)
 
@@ -34,8 +34,11 @@ Single source of truth for where ConferenceOS deploys. Verified from the live Ve
   **Allowed Environments → Production only** control **must** be enabled and
   its credentials rotated under open blocks-launch issue #229. Follow
   [`docs/runbooks/issue-229-neon-marketplace-restrict-and-rotate.md`](./runbooks/issue-229-neon-marketplace-restrict-and-rotate.md).
-  Until then, reverify Production Neon aliases after any resource reconnect
-  or rotation.
+  App-side guards refuse a Production Neon host (`ep-noisy-wildflower-amb4t05z`)
+  when `VERCEL_ENV` is not `production`, and never fall back from missing
+  `DATABASE_URL` to Marketplace sidecar aliases (`src/lib/database-url.ts`).
+  Until the Owner completes #229, reverify Production Neon aliases after any
+  resource reconnect or rotation.
 - Production's Prisma `_prisma_migrations` table has never been reconciled with `prisma/migrations/` — `prisma migrate deploy` against prod is unsafe until that reconciliation is done. Schema currently ships via `prisma db push` inside the Vercel build.
 
 ## Preview and Development database: `conference-os-nonprod`
