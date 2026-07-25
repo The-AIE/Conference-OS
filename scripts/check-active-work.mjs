@@ -214,8 +214,20 @@ export function validateActiveWorkGate({ body, activeWorkMarkdown, now = new Dat
     );
   }
 
+  // Freshness is enforced ONLY against this PR's own claim.
+  //
+  // This loop previously walked every row in the table, which coupled
+  // unrelated work together: because the gate reads docs/active-work.md from
+  // the PR's branch, one forgotten release elsewhere aged past 24h and then
+  // failed EVERY open PR whose branch still carried that row — each of which
+  // had to be rebased to recover. A stale row belonging to someone else is
+  // not this PR's defect and must not block it.
+  //
+  // Structural problems (malformed rows, duplicate slugs) are still validated
+  // table-wide in parseActiveWorkTable — that is genuinely everyone's problem,
+  // since a table that cannot be parsed cannot protect anyone.
   if (!Number.isNaN(currentTime.getTime())) {
-    for (const claim of table.claims) {
+    for (const claim of matchingClaims) {
       const age = currentTime.getTime() - claim.timestamp.getTime();
       if (age < 0) {
         errors.push(
@@ -223,7 +235,7 @@ export function validateActiveWorkGate({ body, activeWorkMarkdown, now = new Dat
         );
       } else if (age > CLAIM_RENEWAL_WINDOW_MS) {
         errors.push(
-          `Active-work claim "${claim.slug}" is older than the 24-hour renewal window (${claim.claimedAt}).`
+          `Active-work claim "${claim.slug}" is older than the 24-hour renewal window (${claim.claimedAt}). Renew it by updating the timestamp on your row in docs/active-work.md.`
         );
       }
     }

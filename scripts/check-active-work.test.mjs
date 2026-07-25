@@ -192,6 +192,38 @@ test("rejects future-dated claims", () => {
   assert.match(result.errors.join("\n"), /future-dated/i);
 });
 
+test("an unrelated stale claim does not block a PR whose own claim is fresh", () => {
+  // Regression for the coupling that blocked PR #647: the gate reads
+  // docs/active-work.md from the PR's branch, so a forgotten release
+  // elsewhere aged past 24h and failed every PR carrying that row.
+  const staleOtherRow =
+    "| 2026-07-18T00:30Z | issue-999-someone-else | unrelated abandoned work | session:other |";
+  const result = validateActiveWorkGate({
+    body: VALID_BODY,
+    activeWorkMarkdown: activeWork([staleOtherRow, VALID_ROW]),
+    now: NOW,
+  });
+
+  assert.equal(
+    result.valid,
+    true,
+    `expected valid, got errors: ${result.errors.join("; ")}`
+  );
+  assert.equal(result.claim?.slug, "issue-104-active-work-gate");
+});
+
+test("still rejects when the PR's OWN claim is the stale one", () => {
+  const staleOwnRow = VALID_ROW.replace("2026-07-20T00:30Z", "2026-07-18T00:30Z");
+  const result = validateActiveWorkGate({
+    body: VALID_BODY,
+    activeWorkMarkdown: activeWork([staleOwnRow]),
+    now: NOW,
+  });
+
+  assert.equal(result.valid, false);
+  assert.match(result.errors.join("\n"), /renewal window/i);
+});
+
 test("accepts a claim at the renewal boundary and rejects an older claim", () => {
   const boundary = new Date(NOW.getTime() - CLAIM_RENEWAL_WINDOW_MS);
   const boundaryTimestamp = `${boundary.toISOString().slice(0, 16)}Z`;
