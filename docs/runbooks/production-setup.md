@@ -88,9 +88,9 @@ Mark executes the runbook and records evidence.
 ## 2. Auth (Clerk)
 
 1. Create application → enable OAuth providers: Google, Microsoft, GitHub, LinkedIn (F-8).
-2. Copy `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` (pk_live_) + `CLERK_SECRET_KEY` (sk_live_).
+2. Copy `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` (pk_live_) + `CLERK_SECRET_KEY` (sk_live_) from the **Production** Clerk instance (same instance for both). Development keys (`pk_test_` / `sk_test_`) are rejected by the Production doctor, Vercel Production build, and app startup hard-assert (issue #120).
 3. Add production domain to Clerk allowed origins.
-4. Missing or placeholder keys fail closed to `/setup-required`; protected routes do not become public. Configure a matched live key pair before authenticated production use.
+4. Missing or placeholder keys fail closed to `/setup-required`; protected routes do not become public. Configure a matched live key pair before authenticated production use. Full owner rotation procedure: [issue-120-clerk-production-keys.md](./issue-120-clerk-production-keys.md).
 5. Grant yourself admin: Clerk dashboard → user → public metadata → `{"role": "admin"}`.
 6. **Custom event domains (#3):** when an organizer activates `Event.customDomain`, also (a) attach that hostname on the Vercel project for `conference-os-vercel`, and (b) add the same origin to Clerk **Allowed origins** / satellite domains so sign-in cookies and redirects work on the custom host. Keep `NEXT_PUBLIC_APP_URL` as the org/platform domain — do not point it at a single event custom domain. DNS ownership is proven in-app via TXT at `_conferenceos-challenge.<domain>` before the field is stored.
 

@@ -7,6 +7,7 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import type { ClerkMiddlewareAuth } from "@clerk/nextjs/server";
+import { assertClerkProductionKeys } from "@/lib/clerk-production-keys";
 import {
   ATTRIBUTION_COOKIE_MAX_AGE,
   ATTRIBUTION_FIRST_COOKIE,
@@ -238,6 +239,10 @@ export const PUBLIC_ROUTE_PATTERNS = [
   "/preferences/(.*)",
   "/unauthorized",
 ] as const;
+
+// Production hard-assert: refuse Clerk development keys (issue #120).
+// No-op for local/preview/staging. See docs/runbooks/issue-120-clerk-production-keys.md.
+assertClerkProductionKeys();
 
 // Check if Clerk is properly configured (not placeholder keys)
 const isClerkConfigured =

@@ -16,6 +16,7 @@ import {
 import { retryTransientDatabaseOperation } from "./retry-transient-database.mjs";
 import { assertBuildDatabaseIsolation } from "./database-env-guard.mjs";
 import { assertSecretsEncryptionKey } from "./secrets-encryption-key-guard.mjs";
+import { assertClerkProductionKeys } from "./clerk-production-keys.mjs";
 
 const repositoryRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -118,6 +119,13 @@ async function main() {
     throw new Error(
       "scripts/build.mjs may apply schema only inside a recognized Vercel build. Use npm run build locally."
     );
+  }
+
+  // Production must not ship with Clerk development keys (issue #120).
+  // Preview/Development keep pk_test_/sk_test_. Local `npm run build` never
+  // reaches this script (VERCEL≠1). See docs/runbooks/issue-120-clerk-production-keys.md.
+  if (vercelEnvironment === "production") {
+    assertClerkProductionKeys(process.env);
   }
 
   if (!databaseUrl) {

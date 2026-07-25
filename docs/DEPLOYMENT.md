@@ -145,9 +145,20 @@ or change Production authentication, customer identities, or data.
 - `npm run build` remains plain `next build` for local development and CI, so it never mutates a database. The schema step runs only when Vercel invokes `scripts/build.mjs` with a recognized `VERCEL_ENV`.
 - This guarded `db push` path is temporary. Issue #89 must reconcile Production's migration history before the project can safely switch to `prisma migrate deploy`.
 
-## Maturity: live demo, not real-money production
+## Maturity: live demo until Production auth keys are rotated
 
-- Clerk = **test** keys (`pk_test_…`), not `pk_live`. Stripe = **placeholder** (`sk_place…`). So auth and payments are not live. Treat `conference-os-vercel` as the working demo until real keys are set.
+- **Clerk (code guard in place — issue #120):** Production builds and startup
+  **hard-refuse** Clerk development key prefixes (`pk_test_` / `sk_test_`) when
+  `VERCEL_ENV=production` or `NEXT_PUBLIC_APP_ENV=production`. Local, Preview,
+  and Development may keep test keys. Operator rotation procedure (owner-only;
+  agents must not set live secrets):
+  [`docs/runbooks/issue-120-clerk-production-keys.md`](./runbooks/issue-120-clerk-production-keys.md).
+  Until Production env carries matched `pk_live_` + `sk_live_` from one Clerk
+  Production instance, treat auth as demo-grade even if public routes return 200.
+- **Stripe:** still may be placeholder / test until #92 go-live. Do not take
+  real money until live keys + webhook secret are configured and verified.
+- Treat `conference-os-vercel` as the working demo for payments until Stripe is
+  live; Clerk Production cutover is a separate owner step under #120.
 
 ## Deprecated / do-not-use: `conference-os` (puce)
 

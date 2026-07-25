@@ -8,6 +8,11 @@ import { headers } from "next/headers";
 import { NextResponse } from "next/server";
 import { buildSignInUrl } from "@/lib/auth-redirect";
 import { errorResponse } from "@/lib/errors";
+import { assertClerkProductionKeys } from "@/lib/clerk-production-keys";
+
+// Production hard-assert: refuse Clerk development keys (issue #120).
+// No-op for local/preview/staging. See docs/runbooks/issue-120-clerk-production-keys.md.
+assertClerkProductionKeys();
 
 export type UserRole =
   | "admin"
