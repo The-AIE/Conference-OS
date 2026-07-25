@@ -5,10 +5,19 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  # Cancel superseded PR runs only. Never cancel on push to main — a concurrent
+  # main run (or a late push) must finish so required checks and deploy-adjacent
+  # signal are not abandoned mid-flight.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # quality is intentionally NOT path-filtered. The active-work isolation gate
+  # reads docs/active-work.md on every PR, and typecheck/lint/unit still matter
+  # for docs/scripts/workflow changes that touch repo scripts or config. Only
+  # the expensive build-e2e job is gated by detect-e2e-paths (issue #648).
+  # Do not "simplify" by adding paths-ignore at the workflow level — that would
+  # skip quality on doc PRs and break the active-work gate.
   quality:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -38,19 +47,87 @@ jobs:
       - name: Dependency audit (fail on high, documented allowlist)
         run: node scripts/audit-check.mjs
 
+  # ---------------------------------------------------------------------------
+  # Detect whether this run touches paths that can break build/e2e/Lighthouse.
+  # Cheap job; gates build-e2e so doc-only and workflow-only PRs skip the
+  # expensive matrix (issue #648). quality always runs (see comment above).
+  # ---------------------------------------------------------------------------
+  detect-e2e-paths:
+    name: Detect e2e-relevant path changes
+    runs-on: ubuntu-latest
+    outputs:
+      e2e: ${{ steps.detect.outputs.e2e }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Need base/before history for a meaningful path diff.
+          fetch-depth: 0
+
+      - id: detect
+        name: Detect e2e-relevant path changes
+        run: |
+          set -euo pipefail
+
+          # Paths that can break build, Playwright e2e, or Lighthouse.
+          # Err toward INCLUDE when uncertain — a false positive costs minutes;
+          # a false negative ships a broken main. Doc-only and workflow-only
+          # changes intentionally do NOT match.
+          PATTERN='^(src/|prisma/|tests/e2e/|public/|playwright\.config\.|lighthouserc\.json$|next\.config\.|package\.json$|package-lock\.json$|tsconfig[^/]*\.json$|postcss\.config\.|tailwind\.config\.|components\.json$)'
+
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            BASE_SHA="${{ github.event.pull_request.base.sha }}"
+            if [ -z "$BASE_SHA" ]; then
+              git fetch origin "${{ github.base_ref }}"
+              BASE_SHA="$(git rev-parse "origin/${{ github.base_ref }}")"
+            fi
+            git fetch --no-tags origin "$BASE_SHA" 2>/dev/null || true
+            MB=$(git merge-base "$BASE_SHA" HEAD)
+            CHANGED=$(git diff --name-only "$MB" HEAD)
+          else
+            # push to main: diff against the previous tip when available.
+            BEFORE="${{ github.event.before }}"
+            if [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ]; then
+              echo "e2e=true" >> "$GITHUB_OUTPUT"
+              echo "No reliable before SHA — running build-e2e."
+              exit 0
+            fi
+            CHANGED=$(git diff --name-only "$BEFORE" HEAD || true)
+            if [ -z "$CHANGED" ]; then
+              # Empty diff or before not in history: run e2e to be safe.
+              echo "e2e=true" >> "$GITHUB_OUTPUT"
+              echo "Empty or unavailable push diff — running build-e2e."
+              exit 0
+            fi
+          fi
+
+          echo "Changed files:"
+          echo "$CHANGED"
+
+          if echo "$CHANGED" | grep -qE "$PATTERN"; then
+            echo "e2e=true" >> "$GITHUB_OUTPUT"
+            echo "e2e-relevant paths changed — build-e2e required."
+          else
+            echo "e2e=false" >> "$GITHUB_OUTPUT"
+            echo "No e2e-relevant path changes — build-e2e skipped (docs/workflow-only)."
+          fi
+
   build-e2e:
-    name: build-e2e (${{ matrix.shard }}/4)
+    name: build-e2e (${{ matrix.shard }}/2)
+    needs: detect-e2e-paths
+    if: needs.detect-e2e-paths.outputs.e2e == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # Independent of quality: both jobs always run so one red check cannot hide
-    # the other (issue #586 — quality failures previously skipped e2e).
-    # Sharded across 4 runners via Playwright --shard. Check names become
-    # "build-e2e (1/4)" … "build-e2e (4/4)" — update required-checks if this
-    # job is ever added to branch protection (it is not required today).
+    # Independent of quality: both jobs run (when e2e paths change) so one red
+    # check cannot hide the other (issue #586 — quality failures previously
+    # skipped e2e). Doc/workflow-only PRs skip this job via detect-e2e-paths
+    # (issue #648). Sharded across 2 runners via Playwright --shard. Check
+    # names become "build-e2e (1/2)" … "build-e2e (2/2)" — update required-
+    # checks if this job is ever added to branch protection (it is not
+    # required today; required = quality, DCO, secrets, dependencies).
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2]
     env:
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/cos_ci
       NEXT_PUBLIC_APP_URL: http://localhost:3000
@@ -83,7 +160,7 @@ jobs:
       - name: Install Playwright browsers
         run: npx playwright install --with-deps chromium
       - name: E2E + accessibility (axe)
-        run: npx playwright test --shard=${{ matrix.shard }}/4
+        run: npx playwright test --shard=${{ matrix.shard }}/2
       - name: Upload responsive screenshots and Playwright report
         if: always()
         uses: actions/upload-artifact@v7
