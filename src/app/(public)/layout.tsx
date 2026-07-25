@@ -273,8 +273,21 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
                 </Link>
               </div>
             )}
+            {/* Real anchor, not a JS-injected link: every public event page is a
+                topically relevant backlink to the marketing site, and crawlers
+                need it in the server-rendered payload. Deliberately not
+                nofollowed — that would defeat the purpose. Destination is
+                conferenceos.io; we do not own the .com. */}
             <p>
-              Powered by ConferenceOS — the first AI-native, agent-run conference operating system.
+              <a
+                href="https://conferenceos.io"
+                target="_blank"
+                rel="noopener"
+                className="underline decoration-white/30 underline-offset-2 transition-colors hover:text-white"
+              >
+                Powered by ConferenceOS
+              </a>{' '}
+              — the first AI-native, agent-run conference operating system.
             </p>
             <p>&copy; 2026 ConferenceOS. All rights reserved.</p>
           </div>
