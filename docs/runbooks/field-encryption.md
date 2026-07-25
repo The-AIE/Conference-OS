@@ -106,10 +106,15 @@ Rules:
 
 ## Backfill
 
-No automatic backfill ships in this slice. Legacy plaintext rows remain readable
-via dual-read. To force seal of existing OAuth rows, re-connect the channel or
-run a one-off that reads each row through `openField` and writes through
-`sealField` (non-production first; requires `SECRETS_ENCRYPTION_KEY`).
+Wired OAuth token columns: use the dry-run-default operator script
+
+`scripts/backfill-field-encryption.ts`
+
+and the ordered procedure in
+`docs/runbooks/pii-field-encryption-backfill.md` (#638). Never run against a
+live database without backup + dry-run review. Agents do not execute it.
+
+Slack/Discord webhooks: `scripts/backfill-slack-webhook-encryption.ts` (#502).
 
 Dietary / license / contract backfills wait until those write paths are wired.
 
