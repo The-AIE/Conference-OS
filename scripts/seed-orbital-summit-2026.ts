@@ -1,0 +1,1512 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+/**
+ * Self-contained past-event seeder: `Orbital Summit 2026` (slug `orbital-summit-2026`).
+ *
+ * Creates the event if missing; if it already exists, clears ONLY that event's
+ * children (scoped to its id) and repopulates. Money is integer cents.
+ *
+ * Theme: a fictional COMPLETED two-day practitioner conference held on the
+ * International Space Station (ISS) — produced under the Space Jam site brand
+ * as a past archive event. Substance-first program (ops, systems, reliability),
+ * tiny rooms (the joke), sold-out headcount of ~2,900. All people, companies,
+ * and sponsors are original fiction.
+ *
+ * Populates: ISS venue (resolve-or-create) + 11 rooms, 6 tracks, ~14 published
+ * sessions with SessionSpeakers, ticket types (sold-out story), event-scoped
+ * sponsor tiers + EventSponsors, a few session recaps/reviews for the recap page.
+ *
+ * HARD SAFETY
+ * ───────────
+ * - Only ever creates/populates the event with slug `orbital-summit-2026`.
+ * - Every deleteMany / create for event children is filtered to THAT event id.
+ * - Never touches other events (including all-things-ai-*, ai-space-jam, demo).
+ * - Never deletes global Sponsor or Venue rows used by other events.
+ * - Venue is resolve-or-create by name; never deleted.
+ * - No unscoped deleteMany.
+ * - Production-host guard (same spirit as scripts/seed-demo.ts): refuses
+ *   DATABASE_URL hosts containing `ep-noisy-wildflower-amb4t05z` or
+ *   `quiet-dust-32833531` unless SEED_FORCE=1.
+ *
+ * Usage (operator-run only — agents must NOT execute this against a DB):
+ *   npm run seed:orbital-summit-2026
+ *   DATABASE_URL="..." npx tsx scripts/seed-orbital-summit-2026.ts
+ */
+
+import { PrismaClient, type RoomType, type SessionType } from "@prisma/client";
+
+// ─── Prod host guard (B-5 — same pattern as scripts/seed-demo.ts) ─────
+// This script is destructive for its event's children. Refuse known
+// production Neon hosts unless the operator explicitly opts in with
+// SEED_FORCE=1.
+
+/** Production Neon endpoint hostname fragments. */
+export const PRODUCTION_HOST_MARKERS = [
+  "ep-noisy-wildflower-amb4t05z",
+  "quiet-dust-32833531",
+] as const;
+
+/**
+ * True when DATABASE_URL points at a forbidden production host and SEED_FORCE
+ * is not exactly `"1"`. Pure — no side effects.
+ */
+export function isForbiddenProductionHost(
+  databaseUrl: string | undefined,
+  seedForce: string | undefined
+): boolean {
+  if (!databaseUrl) return false;
+  let host = "";
+  try {
+    host = new URL(databaseUrl).hostname;
+  } catch {
+    // Malformed URL — let Prisma surface the connection error later.
+    return false;
+  }
+  const hitsProd = PRODUCTION_HOST_MARKERS.some((marker) =>
+    host.includes(marker)
+  );
+  return hitsProd && seedForce !== "1";
+}
+
+/**
+ * Refuse to seed against production Neon hosts (same behavior as
+ * scripts/seed-demo.ts, with both known prod host markers). Injectable
+ * args for unit tests.
+ */
+export function assertNotProductionDatabase(
+  databaseUrl: string | undefined = process.env.DATABASE_URL,
+  seedForce: string | undefined = process.env.SEED_FORCE,
+  exitFn: (code: number) => void = (code) => process.exit(code)
+): void {
+  if (isForbiddenProductionHost(databaseUrl, seedForce)) {
+    let host = "";
+    try {
+      host = new URL(databaseUrl || "").hostname;
+    } catch {
+      host = "(unparseable)";
+    }
+    console.error(
+      "\n🛑 Refusing to seed: DATABASE_URL points at a production Neon host " +
+        `(${host}).\n` +
+        "   This script deletes Orbital Summit event children. Point DATABASE_URL\n" +
+        "   at a dev/staging branch instead, or set SEED_FORCE=1 to override (only\n" +
+        "   ever do this deliberately, never as a habit).\n"
+    );
+    exitFn(1);
+  }
+}
+
+// ─── Constants ─────────────────────────────────────────────
+
+const EVENT_SLUG = "orbital-summit-2026" as const;
+const EVENT_NAME = "Orbital Summit 2026";
+const VENUE_NAME = "International Space Station";
+
+// March 12–13 2026 (past relative to 2026-07-26). UTC for LEO honesty.
+const DAY1 = "2026-03-12";
+const DAY2 = "2026-03-13";
+
+/** ~2,900 sold-out story for the archive/recap. */
+const SOLD_OUT_CAPACITY = 2_900;
+
+function utc(day: string, hhmm: string): Date {
+  // hhmm like "09:00" or "14:30" — UTC
+  return new Date(`${day}T${hhmm}:00.000Z`);
+}
+
+function slugify(title: string): string {
+  return `orbital-summit-2026-${title}`
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "")
+    .slice(0, 80);
+}
+
+/** DiceBear bottts avatar — unique per speaker name (allowlisted in next.config). */
+function speakerPhotoUrl(name: string): string {
+  return `https://api.dicebear.com/9.x/bottts/png?seed=${encodeURIComponent(name)}`;
+}
+
+/** DiceBear shapes mark — unique per sponsor company name. */
+function sponsorLogoUrl(companyName: string): string {
+  return `https://api.dicebear.com/9.x/shapes/png?seed=${encodeURIComponent(companyName)}`;
+}
+
+// ─── Venue rooms (exact names + jokes) ─────────────────────
+
+type RoomSeed = {
+  name: string;
+  capacity: number;
+  softCapacity?: number;
+  roomType: RoomType;
+  notes?: string;
+  floor?: string;
+};
+
+const ROOMS: RoomSeed[] = [
+  {
+    name: "Cupola Observation Dome",
+    capacity: 12,
+    softCapacity: 15,
+    roomType: "KEYNOTE",
+    notes: "Seats 12, standing room for 3.",
+    floor: "Cupola",
+  },
+  {
+    name: "Destiny Lab",
+    capacity: 8,
+    roomType: "WORKSHOP",
+    notes: "Bench space for hands-on modules. Bring a tether.",
+    floor: "US Lab",
+  },
+  {
+    name: "Harmony Node",
+    capacity: 10,
+    roomType: "BREAKOUT",
+    floor: "Node 2",
+  },
+  {
+    name: "Unity Node",
+    capacity: 10,
+    roomType: "BREAKOUT",
+    floor: "Node 1",
+  },
+  {
+    name: "Columbus Module",
+    capacity: 14,
+    roomType: "NETWORKING",
+    notes: "Sponsor lounge",
+    floor: "Columbus",
+  },
+  {
+    name: "Kibō Porch",
+    capacity: 8,
+    roomType: "NETWORKING",
+    notes: "Outdoor terrace. No atmosphere.",
+    floor: "JEM EF",
+  },
+  {
+    name: "Cygnus Cargo Bay",
+    capacity: 20,
+    roomType: "EXPO",
+    notes: "Exhibits in soft stowage. Mind the hatch.",
+    floor: "Cargo",
+  },
+  {
+    name: "Zvezda Galley",
+    capacity: 6,
+    roomType: "NETWORKING",
+    notes: "Coffee, recycled.",
+    floor: "Service Module",
+  },
+  {
+    name: "Quest Airlock",
+    capacity: 6,
+    roomType: "BREAKOUT",
+    notes: "Overflow seating. BYO suit.",
+    floor: "Quest",
+  },
+  {
+    name: "COLBERT Treadmill Nook",
+    capacity: 4,
+    roomType: "NETWORKING",
+    notes: "The hallway track, literally.",
+    floor: "Tranquility",
+  },
+  {
+    name: "Tranquility",
+    capacity: 4,
+    roomType: "REGISTRATION",
+    notes: "The one with the toilet in it.",
+    floor: "Node 3",
+  },
+];
+
+// ─── Tracks ────────────────────────────────────────────────
+
+const TRACKS: Array<{ name: string; description: string; color: string }> = [
+  {
+    name: "Orbital Ops",
+    description:
+      "Day-of production in constrained volume: check-in, room flips, and crew rest when every corridor is a chokepoint.",
+    color: "#307FE2",
+  },
+  {
+    name: "Systems & Reliability",
+    description:
+      "Fault trees, telemetry, and how to keep a live program running when sensors lie and hatch schedules slip.",
+    color: "#7C3AED",
+  },
+  {
+    name: "Human Factors",
+    description:
+      "Cognitive load, sleep debt, and guest experience when the venue is a closed loop with no lobby coffee cart.",
+    color: "#EF8B39",
+  },
+  {
+    name: "Logistics Mesh",
+    description:
+      "Cargo, consumables, and last-minute kit — planning for mass, volume, and the next visiting vehicle.",
+    color: "#F59E0B",
+  },
+  {
+    name: "Compute in Vacuum",
+    description:
+      "Edge inference, downlink budgets, and what operators actually ship when bandwidth is a ration, not a pipe.",
+    color: "#10B981",
+  },
+  {
+    name: "Governance & Safety",
+    description:
+      "Consent, kill switches, and accountability when automation makes decisions faster than a crew can meet.",
+    color: "#EC4899",
+  },
+];
+
+// ─── Speakers (fictional — original names only) ────────────
+
+type Speaker = {
+  name: string;
+  title: string;
+  company: string;
+  bio: string;
+  xHandle?: string;
+  linkedinUrl?: string;
+};
+
+const SPEAKERS: Record<string, Speaker> = {
+  sera: {
+    name: "Sera Voss",
+    title: "Principal Systems Engineer",
+    company: "Perigee Labs",
+    bio: "Builds closed-loop ops stacks for programs that cannot 'open another ballroom.' Former flight-software lead; allergic to slideware without a fault tree.",
+    xHandle: "@SeraVossOrbital",
+    linkedinUrl: "https://linkedin.com/in/sera-voss-demo",
+  },
+  kai: {
+    name: "Kai Morrow",
+    title: "CEO",
+    company: "Deorbit Systems",
+    bio: "Runs end-of-life planning for hardware that outlives its schedule. Speaks in budgets, mass limits, and honest contingency tables.",
+    xHandle: "@KaiMorrow",
+    linkedinUrl: "https://linkedin.com/in/kai-morrow-demo",
+  },
+  lina: {
+    name: "Lina Okoye",
+    title: "Head of Thermal Systems",
+    company: "Vacuum Dynamics",
+    bio: "Keeps heat where it belongs when the audience is twelve people and the projector is a heat source. Writes runbooks operators actually open.",
+    linkedinUrl: "https://linkedin.com/in/lina-okoye-demo",
+  },
+  jonas: {
+    name: "Jonas Kestrel",
+    title: "Founder",
+    company: "Halcyon Robotics",
+    bio: "Ships dexterous tools for cramped modules. Believes every demo needs a safe stow position and a five-minute abort.",
+    xHandle: "@JonasKestrel",
+  },
+  mira: {
+    name: "Mira Solis",
+    title: "Staff Data Scientist",
+    company: "Kuiper Analytics",
+    bio: "Turns sparse telemetry into decisions without inventing confidence. Prefers calibration over dashboards that smile.",
+    linkedinUrl: "https://linkedin.com/in/mira-solis-demo",
+  },
+  theo: {
+    name: "Theo Brandt",
+    title: "Flight Director",
+    company: "Lagrange Point",
+    bio: "Orchestrates multi-crew timelines with veto points humans can find in the dark. Radio discipline optional; decision logs mandatory.",
+    xHandle: "@TheoBrandtFD",
+  },
+  anya: {
+    name: "Anya Cruz",
+    title: "VP Infrastructure",
+    company: "Apogee Cloud",
+    bio: "Designs ground segments that degrade gracefully when the path to orbit is a queue, not a guarantee.",
+    linkedinUrl: "https://linkedin.com/in/anya-cruz-demo",
+  },
+  reed: {
+    name: "Reed Calder",
+    title: "Principal Engineer",
+    company: "Terminal Velocity",
+    bio: "Latency budgets for systems that cannot wait for a perfect link. Still carries a printed contingency card.",
+    xHandle: "@ReedCalder",
+  },
+  priya: {
+    name: "Priya Nadir",
+    title: "Ops Lead, Cargo Programs",
+    company: "Northstar Freight",
+    bio: "Sequences stowage and late swaps when every kilogram is negotiated. Laughs at 'just ship another pallet.'",
+    linkedinUrl: "https://linkedin.com/in/priya-nadir-demo",
+  },
+  ellis: {
+    name: "Ellis Quinn",
+    title: "Research Director",
+    company: "Cascade Compute",
+    bio: "Edge models for constrained power envelopes. Measures success in joules and false-negative rates, not keynote demos.",
+    xHandle: "@EllisQuinn",
+  },
+  noor: {
+    name: "Noor Hale",
+    title: "Product Lead",
+    company: "Ionosphere",
+    bio: "Builds attendee tools for places with bad RF and worse Wi-Fi. Soft tone, hard offline modes.",
+    linkedinUrl: "https://linkedin.com/in/noor-hale-demo",
+  },
+  maren: {
+    name: "Maren Holt",
+    title: "Clinical Systems Architect",
+    company: "Meridian Health",
+    bio: "Applies closed-environment human factors from medical systems to multi-day programs: rest, hydration, and escalation that does not shame the crew.",
+    xHandle: "@MarenHolt",
+  },
+};
+
+// ─── Sessions (~14, mixed types, both days) ────────────────
+
+type SessionBlueprint = {
+  track: string;
+  title: string;
+  description: string;
+  speakerKey: keyof typeof SPEAKERS;
+  coSpeakers?: Array<keyof typeof SPEAKERS>;
+  sessionType: SessionType;
+  day: typeof DAY1 | typeof DAY2;
+  start: string;
+  end: string;
+  roomName: string;
+  tags?: string[];
+  recapSummary?: string;
+};
+
+const SESSIONS: SessionBlueprint[] = [
+  {
+    track: "Orbital Ops",
+    title: "Opening Keynote: Running a Conference in Twelve Seats",
+    description:
+      "Sera Voss on program design when capacity is a hard physical limit: prioritization, overflow discipline, and why standing room still needs a safety plan.",
+    speakerKey: "sera",
+    sessionType: "KEYNOTE",
+    day: DAY1,
+    start: "09:00",
+    end: "10:00",
+    roomName: "Cupola Observation Dome",
+    tags: ["keynote", "ops", "capacity"],
+    recapSummary:
+      "Voss framed capacity as a design constraint, not a marketing problem. The takeaway: publish the overflow rules before ticket one, and keep a human veto on every automated waitlist promotion.",
+  },
+  {
+    track: "Systems & Reliability",
+    title: "Fault Trees for Day-Of Ops",
+    description:
+      "Theo Brandt walks a live fault tree for check-in, AV, and crew rest — and how to pick the one number on the board that actually drives a decision.",
+    speakerKey: "theo",
+    sessionType: "TALK",
+    day: DAY1,
+    start: "10:30",
+    end: "11:15",
+    roomName: "Harmony Node",
+    tags: ["reliability", "ops"],
+    recapSummary:
+      "Brandt's fault tree put crew rest and single-point AV failure at the top of the board. Operators left with a one-page template, not a 40-row spreadsheet.",
+  },
+  {
+    track: "Logistics Mesh",
+    title: "Mass, Volume, and the Late Crate",
+    description:
+      "Priya Nadir on renegotiating stowage when a sponsor kit arrives after the last cargo cut, without breaking the next module's schedule.",
+    speakerKey: "priya",
+    sessionType: "TALK",
+    day: DAY1,
+    start: "10:30",
+    end: "11:15",
+    roomName: "Unity Node",
+    tags: ["logistics", "cargo"],
+  },
+  {
+    track: "Compute in Vacuum",
+    title: "Workshop: Edge Inference on a Power Budget",
+    description:
+      "Hands-on with Ellis Quinn: measure joules, set hard caps, and ship models that degrade before they brown out the bus.",
+    speakerKey: "ellis",
+    sessionType: "WORKSHOP",
+    day: DAY1,
+    start: "11:30",
+    end: "13:00",
+    roomName: "Destiny Lab",
+    tags: ["workshop", "edge", "compute"],
+  },
+  {
+    track: "Human Factors",
+    title: "Cognitive Load After Sleep Debt",
+    description:
+      "Maren Holt on guest experience and staff decision quality when the venue has no lobby and everyone is half a sleep cycle short.",
+    speakerKey: "maren",
+    coSpeakers: ["noor"],
+    sessionType: "TALK",
+    day: DAY1,
+    start: "13:30",
+    end: "14:15",
+    roomName: "Harmony Node",
+    tags: ["human-factors", "ux"],
+  },
+  {
+    track: "Governance & Safety",
+    title: "Lightning: Kill Switches You Can Find in the Dark",
+    description:
+      "Ten minutes on labeled aborts, freeze modes, and why the override must be boring and physical.",
+    speakerKey: "kai",
+    sessionType: "LIGHTNING",
+    day: DAY1,
+    start: "14:30",
+    end: "14:40",
+    roomName: "Quest Airlock",
+    tags: ["lightning", "safety"],
+  },
+  {
+    track: "Systems & Reliability",
+    title: "Panel: When Telemetry Lies",
+    description:
+      "Operators debate ground truth when occupancy sensors, badge scans, and radio traffic disagree — and who owns the call.",
+    speakerKey: "mira",
+    coSpeakers: ["theo", "lina", "reed"],
+    sessionType: "PANEL",
+    day: DAY1,
+    start: "15:00",
+    end: "16:00",
+    roomName: "Cupola Observation Dome",
+    tags: ["panel", "data-quality"],
+    recapSummary:
+      "The panel agreed: pick a single source of truth for capacity, log every override, and never let a smiling dashboard outrank a crew member on the floor.",
+  },
+  {
+    track: "Human Factors",
+    title: "Keynote: Polite Tools, Hard Constraints",
+    description:
+      "Noor Hale on attendee-facing systems that stay useful offline, admit uncertainty, and escalate to a human without ticket-queue theater.",
+    speakerKey: "noor",
+    sessionType: "KEYNOTE",
+    day: DAY2,
+    start: "09:00",
+    end: "10:00",
+    roomName: "Cupola Observation Dome",
+    tags: ["keynote", "product", "offline"],
+    recapSummary:
+      "Hale's rule: if the network is a rumor, the product must still route people to the right hatch. Offline modes and human handoff were the whole keynote.",
+  },
+  {
+    track: "Compute in Vacuum",
+    title: "Downlink Budgets for Live Programs",
+    description:
+      "Anya Cruz on what you stream, what you store, and what you simply do not send when bandwidth is rationed.",
+    speakerKey: "anya",
+    sessionType: "TALK",
+    day: DAY2,
+    start: "10:30",
+    end: "11:15",
+    roomName: "Harmony Node",
+    tags: ["networking", "ops"],
+  },
+  {
+    track: "Logistics Mesh",
+    title: "Panel: Visiting Vehicles and Late Swaps",
+    description:
+      "Cargo leads and ops directors on renegotiating kits, booth crates, and consumables against a rigid vehicle calendar.",
+    speakerKey: "priya",
+    coSpeakers: ["kai", "jonas", "theo"],
+    sessionType: "PANEL",
+    day: DAY2,
+    start: "10:30",
+    end: "11:30",
+    roomName: "Unity Node",
+    tags: ["panel", "logistics"],
+  },
+  {
+    track: "Systems & Reliability",
+    title: "Thermal Reality Check for AV in a Can",
+    description:
+      "Lina Okoye on heat, projectors, and why 'one more light' is a systems problem on a closed thermal loop.",
+    speakerKey: "lina",
+    sessionType: "TALK",
+    day: DAY2,
+    start: "11:45",
+    end: "12:30",
+    roomName: "Destiny Lab",
+    tags: ["thermal", "av"],
+  },
+  {
+    track: "Orbital Ops",
+    title: "Lightning: Badge Lines Without a Lobby",
+    description:
+      "Rapid patterns for staggered check-in when the registration desk is four people and a hatch.",
+    speakerKey: "sera",
+    sessionType: "LIGHTNING",
+    day: DAY2,
+    start: "13:00",
+    end: "13:10",
+    roomName: "Tranquility",
+    tags: ["lightning", "check-in"],
+  },
+  {
+    track: "Governance & Safety",
+    title: "Workshop: Writing the Abort You Will Actually Use",
+    description:
+      "Kai Morrow facilitates tabletop aborts: freeze, partial cancel, full scrub — with scripts staff can read under stress.",
+    speakerKey: "kai",
+    coSpeakers: ["maren"],
+    sessionType: "WORKSHOP",
+    day: DAY2,
+    start: "13:30",
+    end: "15:00",
+    roomName: "Destiny Lab",
+    tags: ["workshop", "safety", "governance"],
+  },
+  {
+    track: "Compute in Vacuum",
+    title: "Closing Talk: Ship the Boring Contingency",
+    description:
+      "Reed Calder closes on latency budgets, printed run cards, and why the best orbital software is the one that fails loud and early.",
+    speakerKey: "reed",
+    coSpeakers: ["ellis", "anya"],
+    sessionType: "TALK",
+    day: DAY2,
+    start: "15:30",
+    end: "16:15",
+    roomName: "Cupola Observation Dome",
+    tags: ["closing", "reliability"],
+    recapSummary:
+      "Calder closed the summit on boring contingencies: printed cards, early fails, and latency budgets that survive a bad pass. No rocket emoji required.",
+  },
+];
+
+// ─── Tickets (sold-out ~2,900 story) ───────────────────────
+
+const TICKET_TYPES: Array<{
+  name: string;
+  description: string;
+  price: number;
+  quantity: number;
+  sold: number;
+  saleStartsAt: Date;
+  saleEndsAt: Date;
+}> = [
+  {
+    name: "Early Bird",
+    description:
+      "Limited early pricing — full access to both days, tracks, and networking modules.",
+    price: 34_900,
+    quantity: 800,
+    sold: 800,
+    saleStartsAt: new Date("2025-09-01T00:00:00.000Z"),
+    saleEndsAt: new Date("2025-12-31T23:59:59.000Z"),
+  },
+  {
+    name: "General Admission",
+    description:
+      "Full conference access — keynotes, tracks, expo cargo bay, and included galley windows.",
+    price: 54_900,
+    quantity: 1_600,
+    sold: 1_600,
+    saleStartsAt: new Date("2026-01-01T00:00:00.000Z"),
+    saleEndsAt: new Date("2026-03-11T23:59:59.000Z"),
+  },
+  {
+    name: "Crew / Ops Pass",
+    description:
+      "Staff and partner ops pass — floor access, mission-control briefings, no keynote seat guarantee.",
+    price: 19_900,
+    quantity: 400,
+    sold: 400,
+    saleStartsAt: new Date("2025-10-01T00:00:00.000Z"),
+    saleEndsAt: new Date("2026-03-11T23:59:59.000Z"),
+  },
+  {
+    name: "Scholarship Comp",
+    description: "Comped pool for approved scholarship recipients (past event — closed).",
+    price: 0,
+    quantity: 100,
+    sold: 100,
+    saleStartsAt: new Date("2025-09-01T00:00:00.000Z"),
+    saleEndsAt: new Date("2026-02-15T23:59:59.000Z"),
+  },
+];
+// sold sum = 800+1600+400+100 = 2900
+
+// ─── Sponsors ──────────────────────────────────────────────
+
+const TIERS: Array<{
+  name: string;
+  description: string;
+  price: number;
+  maxSponsors: number;
+  logoSize: string;
+  boothIncluded: boolean;
+  boothSizeOptions: string[];
+  ticketsIncluded: number;
+  emailMailings: number;
+  displayOrder: number;
+  benefits: Array<{ name: string; description: string; quantity?: number }>;
+}> = [
+  {
+    name: "Presenting",
+    description: "Top-tier partnership for Orbital Summit 2026.",
+    price: 7_500_000, // $75,000
+    maxSponsors: 1,
+    logoSize: "xl",
+    boothIncluded: true,
+    boothSizeOptions: ["10x10"],
+    ticketsIncluded: 12,
+    emailMailings: 2,
+    displayOrder: 0,
+    benefits: [
+      { name: "Opening keynote recognition", description: "Verbal + slide recognition at open." },
+      { name: "Primary logo placement", description: "Largest logo on site and signage." },
+      { name: "Expo bay priority", description: "Preferred location in Cygnus Cargo Bay.", quantity: 1 },
+    ],
+  },
+  {
+    name: "Gold",
+    description: "High-visibility partnership with lounge access.",
+    price: 3_500_000, // $35,000
+    maxSponsors: 4,
+    logoSize: "lg",
+    boothIncluded: true,
+    boothSizeOptions: ["8x8"],
+    ticketsIncluded: 6,
+    emailMailings: 1,
+    displayOrder: 1,
+    benefits: [
+      { name: "Logo on event site", description: "Gold-tier logo block." },
+      { name: "Columbus lounge access", description: "Sponsor lounge passes.", quantity: 4 },
+    ],
+  },
+  {
+    name: "Silver",
+    description: "Supporting partner with brand presence on materials.",
+    price: 1_500_000, // $15,000
+    maxSponsors: 8,
+    logoSize: "md",
+    boothIncluded: false,
+    boothSizeOptions: [],
+    ticketsIncluded: 3,
+    emailMailings: 0,
+    displayOrder: 2,
+    benefits: [
+      { name: "Logo on recap page", description: "Listed with Silver partners." },
+    ],
+  },
+];
+
+const SPONSORS: Array<{
+  companyName: string;
+  website: string;
+  description: string;
+  contactName: string;
+  contactEmail: string;
+  tierName: string;
+  boothNumber?: string;
+  paid: boolean;
+  xHandle?: string;
+}> = [
+  {
+    companyName: "Perigee Labs",
+    website: "https://perigee-labs.demo",
+    description: "Closed-loop ops tooling for constrained venues.",
+    contactName: "Sera Voss",
+    contactEmail: "sponsors@perigee-labs.demo",
+    tierName: "Presenting",
+    boothNumber: "C-01",
+    paid: true,
+    xHandle: "@PerigeeLabs",
+  },
+  {
+    companyName: "Deorbit Systems",
+    website: "https://deorbit-systems.demo",
+    description: "End-of-life planning and safe teardown playbooks.",
+    contactName: "Kai Morrow",
+    contactEmail: "hello@deorbit-systems.demo",
+    tierName: "Gold",
+    boothNumber: "C-02",
+    paid: true,
+  },
+  {
+    companyName: "Apogee Cloud",
+    website: "https://apogee-cloud.demo",
+    description: "Ground-segment infrastructure that degrades gracefully.",
+    contactName: "Anya Cruz",
+    contactEmail: "partners@apogee-cloud.demo",
+    tierName: "Gold",
+    boothNumber: "C-03",
+    paid: true,
+  },
+  {
+    companyName: "Cascade Compute",
+    website: "https://cascade-compute.demo",
+    description: "Edge models for power-constrained programs.",
+    contactName: "Ellis Quinn",
+    contactEmail: "sponsors@cascade-compute.demo",
+    tierName: "Gold",
+    paid: true,
+  },
+  {
+    companyName: "Northstar Freight",
+    website: "https://northstar-freight.demo",
+    description: "Cargo sequencing for late kits and visiting vehicles.",
+    contactName: "Priya Nadir",
+    contactEmail: "sales@northstar-freight.demo",
+    tierName: "Silver",
+    paid: true,
+  },
+  {
+    companyName: "Halcyon Robotics",
+    website: "https://halcyon-robotics.demo",
+    description: "Dexterous tools for cramped modules.",
+    contactName: "Jonas Kestrel",
+    contactEmail: "hello@halcyon-robotics.demo",
+    tierName: "Silver",
+    paid: true,
+  },
+  {
+    companyName: "Meridian Health",
+    website: "https://meridian-health.demo",
+    description: "Human-factors systems for multi-day closed environments.",
+    contactName: "Maren Holt",
+    contactEmail: "partnerships@meridian-health.demo",
+    tierName: "Silver",
+    paid: true,
+  },
+];
+
+const REVIEW_COMMENTS = [
+  "Packed cupola, clear takeaways, zero hype — rare for a keynote.",
+  "Fault-tree session was immediately useful on Monday morning ops.",
+  "Workshop paced for real constraints; left with a power budget sheet.",
+  "Panel stayed honest about bad sensors and who owns the call.",
+  "Lightning on kill switches was the best ten minutes of the day.",
+];
+
+const REVIEW_ATTENDEES = [
+  "Aria Kestrel",
+  "Finn Apogee",
+  "Cyra Valles",
+  "Remy Drift",
+  "Sable Orbit",
+];
+
+// ─── Event copy ────────────────────────────────────────────
+
+const EVENT_DESCRIPTION = `Orbital Summit 2026 was a two-day practitioner conference on running live programs under hard physical constraints — capacity, power, bandwidth, and crew rest.
+
+Sessions covered day-of ops, reliability, logistics, human factors, and governance. Rooms were deliberately small (this is a space station). The program sold out at ${SOLD_OUT_CAPACITY.toLocaleString()} attendees.
+
+Produced by Space Jam as a past archive event. All speakers and sponsors are fictional sample content for ConferenceOS.`;
+
+const AGENT_CONTEXT = `Orbital Summit 2026 (slug orbital-summit-2026) is a COMPLETED fictional two-day conference (March 12–13, 2026) held at the International Space Station venue. Tracks: Orbital Ops, Systems & Reliability, Human Factors, Logistics Mesh, Compute in Vacuum, Governance & Safety. Status COMPLETED, sold out (~2,900). All speakers and sponsors are fictional.`;
+
+// ─── Venue resolve-or-create (+ rooms by name) ─────────────
+
+async function resolveVenue(prisma: PrismaClient): Promise<{
+  id: string;
+  name: string;
+}> {
+  let venue = await prisma.venue.findFirst({
+    where: { name: VENUE_NAME },
+    select: { id: true, name: true },
+  });
+
+  if (venue) {
+    console.log(`   reusing venue: ${venue.name} (${venue.id})`);
+    await prisma.venue.update({
+      where: { id: venue.id },
+      data: {
+        address: "Unity Node Docking Port, Truss Segment S0",
+        city: "Low Earth Orbit",
+        state: "LEO",
+        zip: "00000",
+        country: "US",
+        website: "https://www.nasa.gov/international-space-station/",
+        parkingInfo:
+          "No parking. Visiting vehicles only. Coordinate berthing with Mission Control.",
+        accessibilityInfo:
+          "Handrails throughout. Hatch lip thresholds vary by module. Accessible paths depend on current configuration.",
+        wifiNetwork: "ISS-Crew-Guest",
+        wifiPassword: "demo-only-not-real",
+        emergencyContact: "Mission Control (demo)",
+      },
+    });
+  } else {
+    venue = await prisma.venue.create({
+      data: {
+        name: VENUE_NAME,
+        address: "Unity Node Docking Port, Truss Segment S0",
+        city: "Low Earth Orbit",
+        state: "LEO",
+        zip: "00000",
+        country: "US",
+        website: "https://www.nasa.gov/international-space-station/",
+        parkingInfo:
+          "No parking. Visiting vehicles only. Coordinate berthing with Mission Control.",
+        accessibilityInfo:
+          "Handrails throughout. Hatch lip thresholds vary by module. Accessible paths depend on current configuration.",
+        wifiNetwork: "ISS-Crew-Guest",
+        wifiPassword: "demo-only-not-real",
+        emergencyContact: "Mission Control (demo)",
+      },
+      select: { id: true, name: true },
+    });
+    console.log(`   created fictional venue: ${venue.name} (${venue.id})`);
+  }
+
+  // Resolve-or-create each room by name within this venue (never delete rooms).
+  for (const room of ROOMS) {
+    const existing = await prisma.room.findFirst({
+      where: { venueId: venue.id, name: room.name },
+      select: { id: true },
+    });
+    if (existing) {
+      await prisma.room.update({
+        where: { id: existing.id },
+        data: {
+          capacity: room.capacity,
+          softCapacity: room.softCapacity ?? null,
+          roomType: room.roomType,
+          notes: room.notes ?? null,
+          floor: room.floor ?? null,
+          isActive: true,
+          accessibleEntrance: true,
+        },
+      });
+      console.log(`   room upsert: ${room.name} (updated)`);
+    } else {
+      await prisma.room.create({
+        data: {
+          venueId: venue.id,
+          name: room.name,
+          capacity: room.capacity,
+          softCapacity: room.softCapacity ?? null,
+          roomType: room.roomType,
+          notes: room.notes ?? null,
+          floor: room.floor ?? null,
+          isActive: true,
+          accessibleEntrance: true,
+        },
+      });
+      console.log(`   room upsert: ${room.name} (created)`);
+    }
+  }
+
+  return venue;
+}
+
+// ─── Clear children (event-scoped only) ────────────────────
+
+/**
+ * Deletes only rows belonging to the given event id. Never unscoped
+ * deleteMany. Global Sponsor / Venue rows are intentionally kept.
+ */
+async function clearEventChildren(
+  prisma: PrismaClient,
+  eventId: string
+): Promise<void> {
+  console.log("🧹 Clearing existing rows for this event only…");
+
+  const delSignups = await prisma.sessionSignup.deleteMany({
+    where: { eventId },
+  });
+  console.log(`   sessionSignup: ${delSignups.count}`);
+
+  const delVolSignups = await prisma.volunteerSignup.deleteMany({
+    where: { eventId },
+  });
+  console.log(`   volunteerSignup: ${delVolSignups.count}`);
+  const delVolNeeds = await prisma.volunteerNeed.deleteMany({
+    where: { eventId },
+  });
+  console.log(`   volunteerNeed: ${delVolNeeds.count}`);
+
+  await prisma.scholarshipApplication.updateMany({
+    where: { eventId },
+    data: {
+      registrationId: null,
+      discountCodeId: null,
+      approvedTicketTypeId: null,
+    },
+  });
+  const delScholarships = await prisma.scholarshipApplication.deleteMany({
+    where: { eventId },
+  });
+  console.log(`   scholarshipApplication: ${delScholarships.count}`);
+
+  const registrationIds = (
+    await prisma.registration.findMany({
+      where: { eventId },
+      select: { id: true },
+    })
+  ).map((r) => r.id);
+  if (registrationIds.length > 0) {
+    const delVirtualRegs = await prisma.virtualRegistration.deleteMany({
+      where: { registrationId: { in: registrationIds } },
+    });
+    console.log(`   virtualRegistration: ${delVirtualRegs.count}`);
+  }
+
+  const delRegs = await prisma.registration.deleteMany({ where: { eventId } });
+  console.log(`   registration: ${delRegs.count}`);
+
+  const delGroupOrders = await prisma.groupOrder.deleteMany({
+    where: { eventId },
+  });
+  console.log(`   groupOrder: ${delGroupOrders.count}`);
+
+  const delTicketOrders = await prisma.ticketOrder.deleteMany({
+    where: { eventId },
+  });
+  console.log(`   ticketOrder: ${delTicketOrders.count}`);
+
+  const delCodes = await prisma.discountCode.deleteMany({ where: { eventId } });
+  console.log(`   discountCode: ${delCodes.count}`);
+
+  const delTickets = await prisma.ticketType.deleteMany({ where: { eventId } });
+  console.log(`   ticketType: ${delTickets.count}`);
+
+  const sessionIds = (
+    await prisma.session.findMany({
+      where: { eventId },
+      select: { id: true },
+    })
+  ).map((s) => s.id);
+  if (sessionIds.length > 0) {
+    const delReviews = await prisma.sessionReview.deleteMany({
+      where: { sessionId: { in: sessionIds } },
+    });
+    console.log(`   sessionReview: ${delReviews.count}`);
+
+    await prisma.cfpSubmission.updateMany({
+      where: { eventId, sessionId: { in: sessionIds } },
+      data: { sessionId: null },
+    });
+  } else {
+    console.log("   sessionReview: 0");
+  }
+
+  const delComms = await prisma.speakerComm.deleteMany({ where: { eventId } });
+  console.log(`   speakerComm: ${delComms.count}`);
+
+  const delCfps = await prisma.cfpSubmission.deleteMany({ where: { eventId } });
+  console.log(`   cfpSubmission (+scores cascade): ${delCfps.count}`);
+
+  const delSessions = await prisma.session.deleteMany({ where: { eventId } });
+  console.log(`   session (+speakers cascade): ${delSessions.count}`);
+
+  const delTracks = await prisma.track.deleteMany({ where: { eventId } });
+  console.log(`   track: ${delTracks.count}`);
+
+  const delExpenseCats = await prisma.expenseCategory.deleteMany({
+    where: { eventId },
+  });
+  console.log(`   expenseCategory (+items cascade): ${delExpenseCats.count}`);
+
+  const delComp = await prisma.sponsorCompTicket.deleteMany({
+    where: { eventId },
+  });
+  console.log(`   sponsorCompTicket: ${delComp.count}`);
+
+  const eventSponsorIds = (
+    await prisma.eventSponsor.findMany({
+      where: { eventId },
+      select: { id: true },
+    })
+  ).map((s) => s.id);
+
+  if (eventSponsorIds.length > 0) {
+    await prisma.boothSpace.updateMany({
+      where: { eventId, eventSponsorId: { in: eventSponsorIds } },
+      data: { eventSponsorId: null, status: "AVAILABLE" },
+    });
+
+    const delEventSponsors = await prisma.eventSponsor.deleteMany({
+      where: { eventId },
+    });
+    console.log(`   eventSponsor: ${delEventSponsors.count}`);
+  } else {
+    console.log("   eventSponsor: 0");
+  }
+
+  const delAddOns = await prisma.sponsorAddOn.deleteMany({ where: { eventId } });
+  console.log(`   sponsorAddOn: ${delAddOns.count}`);
+  const delCommitments = await prisma.sponsorInventoryCommitment.deleteMany({
+    where: { eventId },
+  });
+  console.log(`   sponsorInventoryCommitment: ${delCommitments.count}`);
+
+  // Event-scoped tiers only — never touch global/legacy tiers.
+  const delTiers = await prisma.sponsorTier.deleteMany({
+    where: { eventId },
+  });
+  console.log(`   sponsorTier (+benefits cascade): ${delTiers.count}`);
+  // NOTE: global Sponsor and Venue rows are intentionally NOT deleted.
+}
+
+// ─── Main ──────────────────────────────────────────────────
+
+async function main() {
+  assertNotProductionDatabase();
+
+  if (!process.env.DATABASE_URL) {
+    console.error(
+      "🛑 DATABASE_URL is not set. Export it explicitly before running this seeder."
+    );
+    process.exit(1);
+  }
+
+  const prisma = new PrismaClient();
+
+  try {
+    // ── HARD SAFETY: only ever operate on slug orbital-summit-2026 ──
+    let event = await prisma.event.findUnique({
+      where: { slug: EVENT_SLUG },
+      select: {
+        id: true,
+        slug: true,
+        name: true,
+        venueId: true,
+        startDate: true,
+        endDate: true,
+        timezone: true,
+      },
+    });
+
+    if (event && event.slug !== EVENT_SLUG) {
+      throw new Error(
+        `HARD SAFETY: resolved event slug is '${event.slug}', expected '${EVENT_SLUG}'. Aborting.`
+      );
+    }
+
+    console.log("🏟️  Resolving venue…");
+    const venue = await resolveVenue(prisma);
+
+    const eventData = {
+      name: EVENT_NAME,
+      description: EVENT_DESCRIPTION,
+      startDate: utc(DAY1, "08:00"),
+      endDate: utc(DAY2, "18:00"),
+      venueId: venue.id,
+      status: "COMPLETED" as const,
+      eventType: "CONFERENCE" as const,
+      eventFormat: "IN_PERSON" as const,
+      scheduleStatus: "PUBLISHED" as const,
+      schedulePublishedAt: new Date("2026-03-01T00:00:00.000Z"),
+      timezone: "UTC",
+      demoMode: true,
+      totalCapacity: SOLD_OUT_CAPACITY,
+      hashtag: "#OrbitalSummit",
+      themePrimaryColor: "#307FE2",
+      themeAccentColor: "#EF8B39",
+      themeDarkBg: "#0B1220",
+      agentName: "Aiden",
+      agentContext: AGENT_CONTEXT,
+      agentGreeting:
+        "Orbital Summit 2026 is a completed archive event. Ask about tracks, speakers, or the recap.",
+      ticketSaleOpen: false,
+      scholarshipOpen: false,
+      cfpOpen: false,
+      supportEmail: "sponsors@orbital-summit.demo",
+      codeOfConduct: `Orbital Summit Code of Conduct\n\nWe are committed to a harassment-free conference for everyone. Be excellent to each other. Report concerns to sponsors@orbital-summit.demo. Sample past-event policy content.`,
+      privacyPolicy: `Orbital Summit Privacy Policy\n\nWe collected registration data only to operate the event. Contact sponsors@orbital-summit.demo for data requests. Sample past-event policy content.`,
+      termsOfService: `Orbital Summit Terms of Service\n\nTickets and sponsorships were subject to these demo terms. Not a real commercial offer.`,
+      refundPolicy: `Orbital Summit Refund Policy\n\nPast event — registration is closed. Refund windows closed with the event.`,
+    };
+
+    if (!event) {
+      console.log(
+        `\n✨ Creating event slug='${EVENT_SLUG}' (past COMPLETED archive event)…`
+      );
+      event = await prisma.event.create({
+        data: {
+          slug: EVENT_SLUG,
+          ...eventData,
+        },
+        select: {
+          id: true,
+          slug: true,
+          name: true,
+          venueId: true,
+          startDate: true,
+          endDate: true,
+          timezone: true,
+        },
+      });
+      console.log(`   created event id=${event.id}`);
+    } else {
+      console.log(
+        `\n✅ Found existing event id=${event.id} slug=${event.slug} — will clear children and repopulate`
+      );
+      if (event.slug !== EVENT_SLUG) {
+        throw new Error(
+          `HARD SAFETY: event slug mismatch ('${event.slug}' !== '${EVENT_SLUG}'). Aborting.`
+        );
+      }
+      await clearEventChildren(prisma, event.id);
+      await prisma.event.update({
+        where: { id: event.id },
+        data: eventData,
+      });
+      console.log("✏️  Updated event scalars (slug preserved).");
+    }
+
+    if (event.slug !== EVENT_SLUG) {
+      throw new Error(
+        `HARD SAFETY: post-create slug is '${event.slug}', expected '${EVENT_SLUG}'. Aborting.`
+      );
+    }
+    const eventId = event.id;
+    console.log(
+      `\n✅ Safety check passed — seeding ONLY event id=${eventId} slug=${EVENT_SLUG}`
+    );
+    console.log(
+      `   "${EVENT_NAME}" (${utc(DAY1, "08:00").toISOString()} → ${utc(DAY2, "18:00").toISOString()})\n`
+    );
+
+    // Rooms from the event venue
+    const rooms = await prisma.room.findMany({
+      where: { venueId: venue.id, isActive: true },
+      orderBy: { name: "asc" },
+      select: { id: true, name: true, roomType: true, capacity: true },
+    });
+    const roomByName = new Map(rooms.map((r) => [r.name, r]));
+
+    // ═══════════════════════════════════════════════════════
+    // INSERT — tracks
+    // ═══════════════════════════════════════════════════════
+    console.log("🛰️  Creating tracks…");
+    const trackByName = new Map<string, string>();
+    const trackRoomHints = [
+      "Cupola Observation Dome",
+      "Harmony Node",
+      "Unity Node",
+      "Cygnus Cargo Bay",
+      "Destiny Lab",
+      "Quest Airlock",
+    ];
+    for (let i = 0; i < TRACKS.length; i++) {
+      const t = TRACKS[i]!;
+      const hint = trackRoomHints[i];
+      const roomId = (hint && roomByName.get(hint)?.id) ?? rooms[0]?.id ?? null;
+      const created = await prisma.track.create({
+        data: {
+          eventId,
+          name: t.name,
+          description: t.description,
+          color: t.color,
+          roomId,
+        },
+      });
+      trackByName.set(t.name, created.id);
+      console.log(`   + ${t.name} (${t.color})`);
+    }
+
+    // ═══════════════════════════════════════════════════════
+    // INSERT — sessions + SessionSpeakers
+    // ═══════════════════════════════════════════════════════
+    console.log("\n Speakers & sessions…");
+    let sessionCount = 0;
+    let speakerRowCount = 0;
+    const allSessionIds: string[] = [];
+    const speakerKeysUsed = new Set<string>();
+
+    for (const blueprint of SESSIONS) {
+      const trackId = trackByName.get(blueprint.track);
+      if (!trackId) {
+        throw new Error(`Internal: unknown track '${blueprint.track}'`);
+      }
+
+      const primary = SPEAKERS[blueprint.speakerKey];
+      speakerKeysUsed.add(blueprint.speakerKey);
+      const room = roomByName.get(blueprint.roomName);
+      if (!room) {
+        throw new Error(
+          `Internal: unknown room '${blueprint.roomName}' — ensure venue rooms were seeded`
+        );
+      }
+
+      const baseSlug = slugify(blueprint.title);
+      const uniqueSlug = `${baseSlug}-${sessionCount + 1}`;
+      const photo = speakerPhotoUrl(primary.name);
+
+      const session = await prisma.session.create({
+        data: {
+          eventId,
+          trackId,
+          roomId: room.id,
+          title: blueprint.title,
+          slug: uniqueSlug,
+          description: blueprint.description,
+          speakerName: primary.name,
+          speakerTitle: primary.title,
+          speakerCompany: primary.company,
+          speakerBio: primary.bio,
+          speakerPhoto: photo,
+          speakerXHandle: primary.xHandle ?? null,
+          speakerLinkedin: primary.linkedinUrl ?? null,
+          startTime: utc(blueprint.day, blueprint.start),
+          endTime: utc(blueprint.day, blueprint.end),
+          sessionType: blueprint.sessionType,
+          tags: blueprint.tags ?? [],
+          isPublished: true,
+          capacityOverride: room.capacity,
+          recapSummary: blueprint.recapSummary ?? null,
+          recapPublished: Boolean(blueprint.recapSummary),
+        },
+      });
+      sessionCount += 1;
+      allSessionIds.push(session.id);
+
+      await prisma.sessionSpeaker.create({
+        data: {
+          sessionId: session.id,
+          name: primary.name,
+          title: primary.title,
+          company: primary.company,
+          bio: primary.bio,
+          imageUrl: photo,
+          linkedinUrl: primary.linkedinUrl ?? null,
+          displayOrder: 0,
+        },
+      });
+      speakerRowCount += 1;
+
+      if (blueprint.coSpeakers) {
+        let order = 1;
+        for (const key of blueprint.coSpeakers) {
+          const co = SPEAKERS[key];
+          speakerKeysUsed.add(key);
+          await prisma.sessionSpeaker.create({
+            data: {
+              sessionId: session.id,
+              name: co.name,
+              title: co.title,
+              company: co.company,
+              bio: co.bio,
+              imageUrl: speakerPhotoUrl(co.name),
+              linkedinUrl: co.linkedinUrl ?? null,
+              displayOrder: order,
+            },
+          });
+          speakerRowCount += 1;
+          order += 1;
+        }
+      }
+    }
+    console.log(`   sessions: ${sessionCount}`);
+    console.log(`   sessionSpeaker rows: ${speakerRowCount}`);
+    console.log(`   unique speaker keys used: ${speakerKeysUsed.size}`);
+
+    // Ensure any speaker not yet primary on a session still appears on the
+    // grid via a published SessionSpeaker (Jonas may only be a co-speaker).
+    for (const key of Object.keys(SPEAKERS) as Array<keyof typeof SPEAKERS>) {
+      if (speakerKeysUsed.has(key)) continue;
+      // Attach unused speakers as co-speakers on the opening keynote.
+      const anchorId = allSessionIds[0];
+      if (!anchorId) break;
+      const sp = SPEAKERS[key];
+      await prisma.sessionSpeaker.create({
+        data: {
+          sessionId: anchorId,
+          name: sp.name,
+          title: sp.title,
+          company: sp.company,
+          bio: sp.bio,
+          imageUrl: speakerPhotoUrl(sp.name),
+          linkedinUrl: sp.linkedinUrl ?? null,
+          displayOrder: 50,
+        },
+      });
+      speakerRowCount += 1;
+      speakerKeysUsed.add(key);
+      console.log(`   + orphan speaker attached: ${sp.name}`);
+    }
+
+    // ═══════════════════════════════════════════════════════
+    // INSERT — session reviews (for recap highlights)
+    // ═══════════════════════════════════════════════════════
+    console.log("\n⭐ Session reviews…");
+    let reviewCount = 0;
+    const reviewTarget = Math.min(allSessionIds.length, 8);
+    for (let i = 0; i < reviewTarget; i++) {
+      const sessionId = allSessionIds[i]!;
+      const n = 2 + (i % 2);
+      for (let r = 0; r < n; r++) {
+        await prisma.sessionReview.create({
+          data: {
+            sessionId,
+            rating: 4 + ((i + r) % 2),
+            comment: REVIEW_COMMENTS[(i + r) % REVIEW_COMMENTS.length]!,
+            attendeeName: REVIEW_ATTENDEES[(i + r) % REVIEW_ATTENDEES.length]!,
+            status: "APPROVED",
+            source: "WEB",
+            isHighlighted: r === 0 && i % 3 === 0,
+          },
+        });
+        reviewCount += 1;
+      }
+    }
+    console.log(`   session reviews: ${reviewCount}`);
+
+    // ═══════════════════════════════════════════════════════
+    // INSERT — ticket types (sold-out story)
+    // ═══════════════════════════════════════════════════════
+    console.log("\n🎫 Ticket types…");
+    let soldTotal = 0;
+    for (const t of TICKET_TYPES) {
+      await prisma.ticketType.create({
+        data: {
+          eventId,
+          name: t.name,
+          description: t.description,
+          price: t.price,
+          quantity: t.quantity,
+          sold: t.sold,
+          isScholarship: t.name.toLowerCase().includes("scholarship"),
+          saleStartsAt: t.saleStartsAt,
+          saleEndsAt: t.saleEndsAt,
+        },
+      });
+      soldTotal += t.sold;
+      console.log(
+        `   + ${t.name} @ ${t.price}¢ (sold ${t.sold}/${t.quantity})`
+      );
+    }
+    console.log(`   ticket sold total: ${soldTotal} (target ${SOLD_OUT_CAPACITY})`);
+
+    // ═══════════════════════════════════════════════════════
+    // INSERT — sponsor tiers + EventSponsors
+    // ═══════════════════════════════════════════════════════
+    console.log("\n🚀 Sponsor tiers & companies…");
+    const tierByName = new Map<string, string>();
+    for (const tier of TIERS) {
+      const created = await prisma.sponsorTier.create({
+        data: {
+          eventId,
+          name: tier.name,
+          description: tier.description,
+          kind: "LEVEL",
+          price: tier.price,
+          benefits: tier.benefits.map((b) => b.name),
+          maxSponsors: tier.maxSponsors,
+          logoSize: tier.logoSize,
+          boothIncluded: tier.boothIncluded,
+          boothSizeOptions: tier.boothSizeOptions,
+          ticketsIncluded: tier.ticketsIncluded,
+          emailMailings: tier.emailMailings,
+          displayOrder: tier.displayOrder,
+          isPublished: true,
+        },
+      });
+      tierByName.set(tier.name, created.id);
+
+      for (let i = 0; i < tier.benefits.length; i++) {
+        const b = tier.benefits[i]!;
+        await prisma.sponsorBenefit.create({
+          data: {
+            tierId: created.id,
+            name: b.name,
+            description: b.description,
+            quantity: b.quantity ?? null,
+            displayOrder: i,
+          },
+        });
+      }
+      console.log(
+        `   + tier ${tier.name} @ ${tier.price}¢ (${tier.benefits.length} benefits)`
+      );
+    }
+
+    for (const s of SPONSORS) {
+      const tierId = tierByName.get(s.tierName);
+      if (!tierId) {
+        throw new Error(`Unknown tier '${s.tierName}' for sponsor ${s.companyName}`);
+      }
+
+      const logoUrl = sponsorLogoUrl(s.companyName);
+
+      // Reuse global Sponsor by company name when present; never delete globals.
+      let sponsor = await prisma.sponsor.findFirst({
+        where: { companyName: s.companyName },
+      });
+      if (!sponsor) {
+        sponsor = await prisma.sponsor.create({
+          data: {
+            companyName: s.companyName,
+            website: s.website,
+            description: s.description,
+            contactName: s.contactName,
+            contactEmail: s.contactEmail,
+            xHandle: s.xHandle ?? null,
+            logoUrl,
+          },
+        });
+      } else {
+        sponsor = await prisma.sponsor.update({
+          where: { id: sponsor.id },
+          data: {
+            website: s.website,
+            description: s.description,
+            contactName: s.contactName,
+            contactEmail: s.contactEmail,
+            xHandle: s.xHandle ?? null,
+            logoUrl,
+          },
+        });
+      }
+
+      await prisma.eventSponsor.create({
+        data: {
+          eventId,
+          sponsorId: sponsor.id,
+          tierId,
+          boothNumber: s.boothNumber ?? null,
+          logoUrl,
+          paid: s.paid,
+          notes: "Orbital Summit 2026 sample seed — fictional sponsor.",
+        },
+      });
+      console.log(`   + ${s.companyName} → ${s.tierName}`);
+    }
+
+    // ═══════════════════════════════════════════════════════
+    // Summary
+    // ═══════════════════════════════════════════════════════
+    const sessionTypeCounts = await prisma.session.groupBy({
+      by: ["sessionType"],
+      where: { eventId },
+      _count: { _all: true },
+    });
+
+    console.log("\n════════════════════════════════════════");
+    console.log("✨ Orbital Summit 2026 seed complete (event-scoped)");
+    console.log(`   event: ${EVENT_SLUG} (${eventId})`);
+    console.log(`   status: COMPLETED | demoMode: true | capacity: ${SOLD_OUT_CAPACITY}`);
+    console.log(`   venue: ${VENUE_NAME} (${venue.id})`);
+    console.log(`   rooms: ${ROOMS.length}`);
+    console.log(`   tracks: ${TRACKS.length}`);
+    console.log(`   sessions: ${sessionCount}`);
+    console.log(`   session types: ${JSON.stringify(sessionTypeCounts)}`);
+    console.log(`   unique speakers: ${speakerKeysUsed.size}`);
+    console.log(`   ticket sold total: ${soldTotal}`);
+    console.log(`   sponsors: ${SPONSORS.length}`);
+    console.log(`   session reviews: ${reviewCount}`);
+    console.log("════════════════════════════════════════\n");
+  } finally {
+    await prisma.$disconnect();
+  }
+}
+
+main().catch((err: unknown) => {
+  console.error("\n💥 Seed failed:", err);
+  process.exit(1);
+});
