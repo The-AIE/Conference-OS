@@ -5,15 +5,18 @@
  */
 
 /*
- * SpaceJamLogo: constellation wordmark + orbital monogram for the Space Jam
- * brand treatment. Geometry is the approved star-chart alphabet (3×5 grid
- * glyphs) and orbital monogram — do not redesign.
+ * SpaceJamLogo: orbital monogram + Montserrat lockup + constellation wordmark
+ * for the Space Jam brand treatment.
  *
- * - Primary mark: "SPACE JAM" as nodes (white stars) + #66aaff edges
- * - Secondary mark: S/J monogram with #66aaff orbit and #ec7723 satellite
+ * - Primary lockup: monogram + Montserrat set-type "SPACE JAM" (+ optional tagline)
+ * - Display/hero: constellation wordmark (star-chart alphabet, 3×5 grid glyphs)
+ * - Monogram: fat upright S/J inside a tilted #66aaff orbit + #ec7723 satellite
  * - Pure CSS / SMIL animation; no JS timers; respects prefers-reduced-motion
  * - Server-renderable (no 'use client') — animations run in the browser
  *   without hydration
+ *
+ * Monogram geometry is client-approved — do not thin the letter strokes or
+ * resize the orbit without re-checking clearance at 16px.
  */
 
 import type { CSSProperties, ReactNode } from "react";
@@ -503,8 +506,16 @@ export interface SpaceJamMonogramProps {
   title?: string;
 }
 
+/** Approved monogram path data — fat strokes; J sits entirely inside the orbit. */
+export const MONOGRAM_S_PATH =
+  "M58 46 H38 a7.5 7.5 0 0 0 0 15 H50 a7.5 7.5 0 0 1 0 15 H28";
+export const MONOGRAM_J_PATH = "M88 46 V62 a11 11 0 0 1 -22 0";
+/** Satellite animateMotion path (orbit ellipse center 60,60; rx56 ry34). */
+export const MONOGRAM_ORBIT_MOTION_PATH =
+  "M60,26 a56,34 0 1,1 0,68 a56,34 0 1,1 0,-68";
+
 /**
- * Orbital monogram for small sizes where the wordmark cannot survive.
+ * Orbital monogram: fat upright S/J inside a tilted orbit.
  * Server component — SMIL animateMotion needs no hydration; a static twin
  * is shown under prefers-reduced-motion / animate={false}.
  */
@@ -528,39 +539,23 @@ export function SpaceJamMonogram({
     >
       <title>{title}</title>
       <style>{MONOGRAM_STYLE}</style>
-      <g aria-hidden="true" fill="none">
-        {/* S stroke */}
-        <path
-          d="M74 30 H50 a10 10 0 0 0 0 20 h14 a10 10 0 0 1 0 20 H40"
-          stroke="#ffffff"
-          strokeWidth={7}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-        {/* J stroke */}
-        <path
-          d="M84 26 V64 a14 14 0 0 1 -14 14"
-          stroke="#ffffff"
-          strokeWidth={7}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-        {/* Orbit */}
+      {/* Orbit + satellite tilt; letters stay upright outside this group */}
+      <g aria-hidden="true" transform="rotate(-14 60 60)">
         <ellipse
           className="sj-mg-orbit"
           cx={60}
-          cy={68}
-          rx={44}
-          ry={20}
+          cy={60}
+          rx={56}
+          ry={34}
+          fill="none"
           stroke={ORBIT_COLOR}
-          strokeWidth={2}
-          opacity={0.5}
-          transform="rotate(-18 60 68)"
+          strokeWidth={2.4}
+          opacity={0.55}
         />
         {/* Satellite — animated (SMIL) */}
         <circle
           className="sj-mg-sat-animated sj-mg-satellite"
-          r={4.4}
+          r={5}
           fill={SATELLITE_COLOR}
         >
           {animate ? (
@@ -568,7 +563,7 @@ export function SpaceJamMonogram({
               dur="5.5s"
               repeatCount="indefinite"
               rotate="auto"
-              path="M60,48 a44,20 0 1,1 0,40 a44,20 0 1,1 0,-40"
+              path={MONOGRAM_ORBIT_MOTION_PATH}
             />
           ) : null}
         </circle>
@@ -576,10 +571,22 @@ export function SpaceJamMonogram({
         <circle
           className="sj-mg-sat-static sj-mg-satellite"
           cx={60}
-          cy={48}
-          r={4.4}
+          cy={26}
+          r={5}
           fill={SATELLITE_COLOR}
         />
+      </g>
+      {/* Letterforms — upright, fat 12-unit stroke (do not thin) */}
+      <g
+        aria-hidden="true"
+        fill="none"
+        stroke="#ffffff"
+        strokeWidth={12}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <path className="sj-mg-letter-s" d={MONOGRAM_S_PATH} />
+        <path className="sj-mg-letter-j" d={MONOGRAM_J_PATH} />
       </g>
     </svg>
   );
@@ -588,47 +595,91 @@ export function SpaceJamMonogram({
 export interface SpaceJamLockupProps {
   className?: string;
   /**
-   * When true, render the orbital monogram instead of the wordmark.
+   * When true, render monogram only (no set-type wordmark).
    * Use for tight nav / favicon-adjacent slots.
    */
   compact?: boolean;
-  /** Wordmark height (ignored when compact). Default 92. */
-  height?: number;
-  /** Monogram size when compact. Default 48. */
+  /** Monogram size in px. Default 48 (compact) / 64 (full lockup). */
   monogramSize?: number;
-  /** Optional tagline rendered under the mark. */
+  /** Optional tagline rendered under the lockup. */
   tagline?: string;
-  /** Forwarded to mark animations. Default true. */
+  /** Forwarded to monogram animation. Default true. */
   animate?: boolean;
-  /** Accessible name for the mark SVG. Default "Space Jam". */
+  /** Accessible name for the monogram SVG. Default "Space Jam". */
   title?: string;
+  /** Set-type wordmark text. Default "SPACE JAM". */
+  wordmarkText?: string;
   /** Extra content after the tagline (e.g. event year). */
   children?: ReactNode;
 }
 
 /**
- * Brand lockup: wordmark (or monogram when `compact`) plus optional tagline.
+ * Primary brand lockup: orbital monogram + Montserrat set-type wordmark
+ * (+ optional tagline). Not the constellation lettering — that is
+ * SpaceJamWordmark (display/hero only). No glitch/RGB-split effects.
  * Server component.
  */
 export function SpaceJamLockup({
   className,
   compact = false,
-  height = WORDMARK_DEFAULTS.height,
-  monogramSize = 48,
+  monogramSize,
   tagline,
   animate = true,
   title = ACCESSIBLE_NAME,
+  wordmarkText = SPACE_JAM_WORDMARK_TEXT,
   children,
 }: SpaceJamLockupProps) {
+  const size = monogramSize ?? (compact ? 48 : 64);
+
   return (
-    <div className={className}>
-      {compact ? (
-        <SpaceJamMonogram size={monogramSize} animate={animate} title={title} />
-      ) : (
-        <SpaceJamWordmark height={height} animate={animate} title={title} />
-      )}
+    <div
+      className={["sj-lockup", className].filter(Boolean).join(" ")}
+      style={{
+        display: "inline-flex",
+        flexDirection: "column",
+        alignItems: "flex-start",
+        gap: "0.5rem",
+      }}
+    >
+      <div
+        className="sj-lockup-row"
+        style={{
+          display: "inline-flex",
+          alignItems: "center",
+          gap: "0.75rem",
+        }}
+      >
+        <SpaceJamMonogram size={size} animate={animate} title={title} />
+        {!compact ? (
+          <span
+            className="sj-lockup-wordmark"
+            style={{
+              fontFamily:
+                "var(--font-ata-sans), Montserrat, system-ui, sans-serif",
+              fontWeight: 700,
+              textTransform: "uppercase",
+              letterSpacing: "-0.03em",
+              color: "#ffffff",
+              lineHeight: 1,
+              fontSize: Math.max(18, Math.round(size * 0.42)),
+            }}
+          >
+            {wordmarkText}
+          </span>
+        ) : null}
+      </div>
       {tagline ? (
-        <p className="sj-lockup-tagline mt-2 text-sm tracking-wide text-white/80">
+        <p
+          className="sj-lockup-tagline"
+          style={{
+            margin: 0,
+            fontFamily:
+              "var(--font-ata-sans), Montserrat, system-ui, sans-serif",
+            fontSize: "0.875rem",
+            letterSpacing: "0.04em",
+            color: "rgba(255, 255, 255, 0.8)",
+          }}
+        >
           {tagline}
         </p>
       ) : null}

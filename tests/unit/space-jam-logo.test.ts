@@ -7,6 +7,9 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import {
+  MONOGRAM_J_PATH,
+  MONOGRAM_ORBIT_MOTION_PATH,
+  MONOGRAM_S_PATH,
   SPACE_JAM_GLYPHS,
   SPACE_JAM_WORDMARK_TEXT,
   SpaceJamLockup,
@@ -125,7 +128,7 @@ describe("SpaceJamWordmark", () => {
 });
 
 describe("SpaceJamMonogram", () => {
-  it("renders the orbit ellipse and satellite", () => {
+  it("renders the orbit ellipse, satellite animateMotion, and both letter paths", () => {
     const markup = renderToStaticMarkup(
       createElement(SpaceJamMonogram, { animate: true })
     );
@@ -133,15 +136,38 @@ describe("SpaceJamMonogram", () => {
     expect(markup).toContain('role="img"');
     expect(markup).toContain('aria-label="Space Jam"');
     expect(markup).toContain('viewBox="0 0 120 120"');
+
+    // Orbit lives in the tilted group; letters stay upright outside it
+    expect(markup).toContain('transform="rotate(-14 60 60)"');
     expect(markup).toContain("<ellipse");
-    expect(markup).toContain("#66aaff");
-    expect(markup).toContain("#ec7723");
     expect(markup).toContain("sj-mg-orbit");
+    expect(markup).toContain('rx="56"');
+    expect(markup).toContain('ry="34"');
+    expect(markup).toContain('cx="60"');
+    expect(markup).toContain('cy="60"');
+    expect(markup).toContain("#66aaff");
+    expect(markup).toContain('stroke-width="2.4"');
+    expect(markup).toContain('opacity="0.55"');
+
+    // Satellite + SMIL motion path
+    expect(markup).toContain("#ec7723");
     expect(markup).toContain("sj-mg-satellite");
     expect(markup).toContain("animateMotion");
+    expect(markup).toContain(MONOGRAM_ORBIT_MOTION_PATH);
     expect(markup).toContain(
-      "M60,48 a44,20 0 1,1 0,40 a44,20 0 1,1 0,-40"
+      "M60,26 a56,34 0 1,1 0,68 a56,34 0 1,1 0,-68"
     );
+
+    // Fat letter paths (12-unit stroke) — J entirely inside the orbit
+    expect(markup).toContain(MONOGRAM_S_PATH);
+    expect(markup).toContain(MONOGRAM_J_PATH);
+    expect(markup).toContain(
+      "M58 46 H38 a7.5 7.5 0 0 0 0 15 H50 a7.5 7.5 0 0 1 0 15 H28"
+    );
+    expect(markup).toContain("M88 46 V62 a11 11 0 0 1 -22 0");
+    expect(markup).toContain('stroke-width="12"');
+    expect(markup).toContain("sj-mg-letter-s");
+    expect(markup).toContain("sj-mg-letter-j");
   });
 
   it("omits animateMotion when animate is false", () => {
@@ -152,17 +178,41 @@ describe("SpaceJamMonogram", () => {
     expect(markup).toContain("sj-mg-static");
     expect(markup).not.toContain("animateMotion");
     expect(markup).toContain("#ec7723");
+    expect(markup).toContain(MONOGRAM_S_PATH);
+    expect(markup).toContain(MONOGRAM_J_PATH);
   });
 });
 
 describe("SpaceJamLockup", () => {
-  it("renders the wordmark by default and monogram when compact", () => {
+  it("renders monogram plus Montserrat set-type wordmark by default", () => {
     const full = renderToStaticMarkup(
       createElement(SpaceJamLockup, {
         animate: false,
         tagline: "Conference OS",
       })
     );
+
+    // Monogram present
+    expect(full).toContain('viewBox="0 0 120 120"');
+    expect(full).toContain("<ellipse");
+    expect(full).toContain(MONOGRAM_S_PATH);
+
+    // Set-type wordmark (not constellation star-chart lines)
+    expect(full).toContain("sj-lockup-wordmark");
+    expect(full).toContain("SPACE JAM");
+    expect(full).toContain("var(--font-ata-sans)");
+    expect(full).toContain("Montserrat");
+    expect(full).toContain("font-weight:700");
+    expect(full).toContain("text-transform:uppercase");
+    expect(full).toContain("letter-spacing:-0.03em");
+    expect(full).not.toContain("<line");
+
+    // Tagline
+    expect(full).toContain("Conference OS");
+    expect(full).toContain("sj-lockup-tagline");
+  });
+
+  it("renders monogram only when compact", () => {
     const compact = renderToStaticMarkup(
       createElement(SpaceJamLockup, {
         compact: true,
@@ -170,9 +220,8 @@ describe("SpaceJamLockup", () => {
       })
     );
 
-    expect(full).toContain("<line");
-    expect(full).toContain("Conference OS");
     expect(compact).toContain('viewBox="0 0 120 120"');
     expect(compact).toContain("<ellipse");
+    expect(compact).not.toContain("sj-lockup-wordmark");
   });
 });
