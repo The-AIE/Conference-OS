@@ -171,7 +171,7 @@ export async function fetchMeetupIcs(url: string = MEETUP_ICAL_URL): Promise<str
   const res = await fetch(url, {
     headers: {
       "User-Agent":
-        "Mozilla/5.0 (compatible; ConferenceOS/1.0; +https://conference-os-vercel.vercel.app)",
+        "Mozilla/5.0 (compatible; ConferenceOS/1.0; +https://demo.conferenceos.io)",
       Accept: "text/calendar",
     },
     cache: "no-store",
