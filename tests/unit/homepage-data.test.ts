@@ -10,6 +10,8 @@ const mocks = vi.hoisted(() => ({
   eventFindFirst: vi.fn(),
   sponsorFindMany: vi.fn(),
   sessionFindMany: vi.fn(),
+  organizationFindFirst: vi.fn(),
+  postFindMany: vi.fn(),
 }));
 
 vi.mock("@/lib/db", () => ({
@@ -20,6 +22,11 @@ vi.mock("@/lib/db", () => ({
     },
     sponsor: { findMany: mocks.sponsorFindMany },
     session: { findMany: mocks.sessionFindMany },
+    // Organization and Post ship in a migration that may not be applied yet.
+    // They are queried outside the shared batch precisely so a missing table
+    // cannot blank the rest of the page — see loadHomepageData.
+    organization: { findFirst: mocks.organizationFindFirst },
+    post: { findMany: mocks.postFindMany },
   },
 }));
 
@@ -32,6 +39,10 @@ const emptyHomepageData = {
   sponsors: [],
   speakerCompanyRows: [],
   speakerSessions: [],
+  organization: null,
+  pastEvents: [],
+  pastSpeakerSessions: [],
+  posts: [],
 };
 
 describe("loadHomepageData", () => {
@@ -41,6 +52,8 @@ describe("loadHomepageData", () => {
     mocks.eventFindFirst.mockResolvedValue(null);
     mocks.sponsorFindMany.mockResolvedValue([]);
     mocks.sessionFindMany.mockResolvedValue([]);
+    mocks.organizationFindFirst.mockResolvedValue(null);
+    mocks.postFindMany.mockResolvedValue([]);
   });
 
   it("preserves database-backed homepage data when queries succeed", async () => {
@@ -64,10 +77,27 @@ describe("loadHomepageData", () => {
       .mockResolvedValueOnce(nextEvent)
       .mockResolvedValueOnce(latestEventWithSessions);
     mocks.sponsorFindMany.mockResolvedValue(sponsors);
+    // session.findMany is called three times now, and this mock is positional,
+    // so the order matters:
+    //   1. speaker-company roll-up (in the main batch)
+    //   2. past speakers (the query that replaced the hardcoded roster)
+    //   3. speakers for the upcoming event
+    const pastSpeakerRows = [
+      {
+        speakerName: "Grace Hopper",
+        speakerTitle: "Rear Admiral",
+        speakerCompany: "Acme",
+        speakerPhoto: "https://example.com/gh.jpg",
+      },
+    ];
     mocks.sessionFindMany
       .mockResolvedValueOnce(speakerCompanyRows)
+      .mockResolvedValueOnce(pastSpeakerRows)
       .mockResolvedValueOnce(speakerSessions);
 
+    // pastEvents shares the eventFindMany mock, so it resolves to the same
+    // fixture; pastSpeakerSessions shares sessionFindMany and lands after the
+    // two mockResolvedValueOnce values are consumed, hence the default [].
     await expect(loadHomepageData()).resolves.toEqual({
       events,
       nextEvent,
@@ -75,6 +105,10 @@ describe("loadHomepageData", () => {
       sponsors,
       speakerCompanyRows,
       speakerSessions,
+      organization: null,
+      pastEvents: events,
+      pastSpeakerSessions: pastSpeakerRows,
+      posts: [],
     });
   });
 
@@ -105,7 +139,10 @@ describe("loadHomepageData", () => {
 
     expect(result.events[0]._count.sessions).toBe(0);
     expect(result.speakerSessions).toEqual([]);
-    expect(mocks.sessionFindMany).toHaveBeenCalledTimes(1);
+    // Two calls now: the speaker-company roll-up, plus the past-speakers query
+    // that replaced the hardcoded roster. The draft schedule still contributes
+    // nothing, which is what this test actually guards.
+    expect(mocks.sessionFindMany).toHaveBeenCalledTimes(2);
   });
 
   it("renders the static fallback when the upcoming-speaker query fails", async () => {
@@ -113,7 +150,13 @@ describe("loadHomepageData", () => {
     mocks.eventFindFirst
       .mockResolvedValueOnce({ id: "event-2027" })
       .mockResolvedValueOnce(null);
+    // Reject on the THIRD call — the upcoming-speaker query this test names.
+    // Calls 1 and 2 are the speaker-company roll-up and the past-speakers
+    // query; the latter now has its own .catch, so failing it would be
+    // absorbed rather than falling back, and this test would silently stop
+    // testing what it claims to.
     mocks.sessionFindMany
+      .mockResolvedValueOnce([])
       .mockResolvedValueOnce([])
       .mockRejectedValueOnce(new Error("temporary outage"));
 

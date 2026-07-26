@@ -15,12 +15,28 @@ function source(relativePath: string): string {
 }
 
 describe('public page accessible link names (#270)', () => {
-  it('names partner logo links and event cards on the home page', () => {
+  it('names event cards and icon-only links on the home page', () => {
     const home = source('src/app/page.tsx');
+    const nav = source('src/components/home-nav.tsx');
 
-    expect(home).toContain('aria-label="All Things Open"');
-    expect(home).toContain('aria-label="The AIE Network"');
+    // Event cards carry the event name, so "View" is never the whole name.
     expect(home).toContain('aria-label={`View ${event.name}`}');
+
+    // Social links are icon-only, so each needs its own label. The old
+    // partner-logo assertions were dropped with the All Things AI branding:
+    // those links no longer exist, and the site name now comes from the
+    // Organization record rather than being compiled in.
+    expect(home).toContain('aria-label="LinkedIn"');
+    expect(home).toContain('aria-label="YouTube"');
+    expect(home).toContain('aria-label="X"');
+
+    // The home link in the nav is named from the organization.
+    expect(nav).toContain('aria-label={`${siteName} — Home`}');
+
+    // WCAG 2.4.1: the homepage sits outside the (public) layout, so it owns
+    // its own skip link. Regression guard — this was nearly lost in a merge.
+    expect(home).toContain('Skip to main content');
+    expect(home).toContain('id="main-content"');
   });
 
   it('names event cards on the events index', () => {
