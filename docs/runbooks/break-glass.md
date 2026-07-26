@@ -311,9 +311,17 @@ predates a change.
 
 ### 7.1 Known gaps in this repo
 
-- `.env.example` does not exist, though production-setup.md cites it as the
-  canonical variable reference. A successor has no single list of what the app
-  *requires*, only what is currently *set*. ☐ create it.
+- ~~`.env.example` does not exist~~ — created 2026-07-26. It is now the
+  canonical variable reference production-setup.md cites, tiered by what local
+  development actually needs vs what only production requires, and it flags the
+  31 app-runtime variables that are absent from the `scripts/bootstrap.ts`
+  registry (so `npm run bootstrap` cannot warn when they are missing).
+- `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` is `required-prod` in the bootstrap
+  registry, but no application code reads it and `@stripe/stripe-js` is not a
+  dependency — checkout is server-side. A fresh production bootstrap demands a
+  key that does nothing. ☐ either wire it up or drop it to `feature`.
+- `NEXT_PUBLIC_POSTHOG_KEY` is registered as a feature but `posthog-js` is not
+  installed, so it is inert.
 - production-setup.md lists Twilio, Inngest, UploadThing, Umami, Monday.com and
   HubSpot as prerequisites; none are set in Vercel. The export captures current
   state, not required state — so it cannot tell you what is missing.
