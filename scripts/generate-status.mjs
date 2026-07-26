@@ -17,14 +17,18 @@
  * told agents to trust it (#672). A command that always re-derives beats a
  * file carrying a freshness promise it cannot keep.
  *
- * Usage: node scripts/generate-status.mjs [--publish] [--summary] [--write]
- *   (no flag)   print the report to stdout — the canonical read path
- *   --publish   upsert the report into the `status-report`-labeled mirror
- *               issue (needs only `issues: write`; never touches `main`)
- *   --summary   also append the report to $GITHUB_STEP_SUMMARY
- *   --write     write docs/STATUS.md locally. Retained as an escape hatch
- *               for offline inspection; CI must NOT use it, and the result
- *               is deliberately gitignored-by-convention (do not commit it).
+ * Usage: node scripts/generate-status.mjs [options]
+ *   (no flag)          print the report to stdout — the canonical read path.
+ *                      Default issue set is the **active fleet** (M0–M2 +
+ *                      unassigned non-later). Pass --include-later or
+ *                      --milestone all for the full open backlog.
+ *   --milestone M0|M1|M2|M3|all
+ *                      Restrict open issues to one execution milestone.
+ *   --include-later    Include M3 / later-labeled issues in the default view
+ *   --publish          upsert the report into the `status-report`-labeled
+ *                      mirror (always full backlog so the mirror stays complete)
+ *   --summary          also append the report to $GITHUB_STEP_SUMMARY
+ *   --write            write docs/STATUS.md locally (do not commit)
  */
 
 import { execFileSync } from "node:child_process";
@@ -32,6 +36,12 @@ import { writeFileSync, readFileSync, appendFileSync, unlinkSync } from "node:fs
 import { fileURLToPath } from "node:url";
 import { resolve, dirname } from "node:path";
 import { tmpdir } from "node:os";
+
+import {
+  filterIssuesForFleet,
+  milestoneKeyFromIssue,
+  EXECUTION_MILESTONE_TITLES,
+} from "./agent-harness-lib.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -81,9 +91,60 @@ function fetchOpenIssues() {
       "--limit",
       "300",
       "--json",
-      "number,title,labels,body,createdAt",
+      "number,title,labels,body,createdAt,milestone",
     ])
   );
+}
+
+/**
+ * Parse CLI flags for milestone filtering.
+ * @returns {{ milestone: string|null, includeLater: boolean, publish: boolean, write: boolean, summary: boolean }}
+ */
+export function parseStatusArgs(argv = process.argv.slice(2)) {
+  const args = {
+    milestone: null,
+    includeLater: false,
+    publish: false,
+    write: false,
+    summary: false,
+  };
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const a = argv[i];
+    if (a === "--publish") args.publish = true;
+    else if (a === "--write") args.write = true;
+    else if (a === "--summary") args.summary = true;
+    else if (a === "--include-later") args.includeLater = true;
+    else if (a === "--milestone") {
+      const v = (argv[i + 1] ?? "").trim();
+      i += 1;
+      if (!v || !/^(M[0-3]|all)$/i.test(v)) {
+        throw new Error(
+          "--milestone requires M0, M1, M2, M3, or all (see docs/MILESTONES.md)"
+        );
+      }
+      args.milestone = v.toUpperCase() === "ALL" ? "all" : v.toUpperCase();
+    } else if (a === "--help" || a === "-h") {
+      args.help = true;
+    } else {
+      throw new Error(`Unknown argument: ${a}`);
+    }
+  }
+  return args;
+}
+
+/**
+ * Count issues by execution milestone key (plus unassigned).
+ * Exported for tests.
+ */
+export function countByMilestone(issues) {
+  const counts = { M0: 0, M1: 0, M2: 0, M3: 0, unassigned: 0 };
+  for (const issue of Array.isArray(issues) ? issues : []) {
+    const key = milestoneKeyFromIssue(issue);
+    if (key && counts[key] != null) counts[key] += 1;
+    else counts.unassigned += 1;
+  }
+  return counts;
 }
 
 function fetchOpenPrs() {
@@ -172,11 +233,19 @@ function readActiveWorkClaims() {
   }
 }
 
-function render({ issues, prs, merged, claims }) {
+function render({
+  issues,
+  allIssues,
+  prs,
+  merged,
+  claims,
+  filterNote,
+}) {
   const epics = groupEpics(issues);
   const standalone = standaloneIssues(issues, epics);
   const buckets = bucketPrsByGate(prs);
   const now = process.env.STATUS_GENERATED_AT ?? new Date().toISOString();
+  const milestoneCounts = countByMilestone(allIssues ?? issues);
 
   const lines = [];
   lines.push("# ConferenceOS status");
@@ -190,6 +259,10 @@ function render({ issues, prs, merged, claims }) {
   );
   lines.push("");
   lines.push(`_Generated: ${now}_`);
+  if (filterNote) {
+    lines.push("");
+    lines.push(`_Issue filter: ${filterNote}_`);
+  }
   lines.push("");
   lines.push("## Start here (any agent, any session)");
   lines.push("");
@@ -199,19 +272,56 @@ function render({ issues, prs, merged, claims }) {
   );
   lines.push("2. Read `AGENTS.md` — IP posture and repo-wide conventions.");
   lines.push(
-    "3. Read `docs/concurrent-agents.md` — the full claim/worktree protocol " +
+    "3. Read `docs/MILESTONES.md` — execution milestones M0–M3. Fleet " +
+      "default is M0 → M1 → M2; skip M3 unless asked."
+  );
+  lines.push(
+    "4. Before spending model tokens on an issue: " +
+      "`node scripts/agent-preflight.mjs --issue <n>` then " +
+      "`node scripts/agent-dispatch-packet.mjs --issue <n>` " +
+      "(see `docs/runbooks/agent-efficiency.md`)."
+  );
+  lines.push(
+    "5. Read `docs/concurrent-agents.md` — the full claim/worktree protocol " +
       "this status doc's \"In-flight claims\" section reflects."
   );
   lines.push(
-    "4. Check `docs/design/` for the current schema batch plan(s) before " +
+    "6. Check `docs/design/` for the current schema batch plan(s) before " +
       "touching `prisma/schema.prisma` on any epic listed below — a design " +
       "pass already resolved cross-issue field/model coupling for planned " +
       "waves; don't redesign from scratch."
   );
   lines.push(
-    "5. Schema PRs and Tier-C (auth/money/consent/security) PRs never " +
+    "7. Schema PRs and Tier-C (auth/money/consent/security) PRs never " +
       "auto-merge — they need explicit owner authorization. Everything else " +
       "auto-merges on green required checks via `.github/workflows/pr-auto-merge.yml`."
+  );
+  lines.push("");
+
+  lines.push("## Execution milestones (M0–M3)");
+  lines.push("");
+  lines.push(
+    `Open counts (full backlog): **M0** ${milestoneCounts.M0}, **M1** ${milestoneCounts.M1}, **M2** ${milestoneCounts.M2}, **M3** ${milestoneCounts.M3}, unassigned ${milestoneCounts.unassigned}.`
+  );
+  lines.push("");
+  lines.push(
+    `- ${EXECUTION_MILESTONE_TITLES.M0}: https://github.com/mrhinkle/conference-os/milestone/6`
+  );
+  lines.push(
+    `- ${EXECUTION_MILESTONE_TITLES.M1}: https://github.com/mrhinkle/conference-os/milestone/7`
+  );
+  lines.push(
+    `- ${EXECUTION_MILESTONE_TITLES.M2}: https://github.com/mrhinkle/conference-os/milestone/8`
+  );
+  lines.push(
+    `- ${EXECUTION_MILESTONE_TITLES.M3}: https://github.com/mrhinkle/conference-os/milestone/9`
+  );
+  lines.push("");
+  lines.push(
+    "Filter locally: `node scripts/generate-status.mjs --milestone M0` " +
+      "(or M1/M2/M3). Default stdout hides M3; use `--include-later` or " +
+      "`--milestone all` for the full set. Scheduled `--publish` always " +
+      "includes later."
   );
   lines.push("");
 
@@ -399,17 +509,68 @@ function publishMirror(output) {
   }
 }
 
-function main() {
-  const shouldWrite = process.argv.includes("--write");
-  const shouldPublish = process.argv.includes("--publish");
-  const shouldSummarize = process.argv.includes("--summary");
+function main(argv = process.argv.slice(2)) {
+  let args;
+  try {
+    args = parseStatusArgs(argv);
+  } catch (err) {
+    console.error(err.message ?? err);
+    process.exit(2);
+  }
 
-  const issues = fetchOpenIssues();
+  if (args.help) {
+    console.log(`Usage: node scripts/generate-status.mjs [options]
+
+  (default)           Active fleet issues only (M0–M2 + unassigned non-later)
+  --milestone M0|…|all  Filter open issues to one milestone (or all)
+  --include-later     Include M3 / later in the default view
+  --publish           Upsert full-backlog mirror issue (always includes later)
+  --summary           Append to $GITHUB_STEP_SUMMARY
+  --write             Write docs/STATUS.md locally (do not commit)
+`);
+    process.exit(0);
+  }
+
+  const shouldWrite = args.write;
+  const shouldPublish = args.publish;
+  const shouldSummarize = args.summary;
+
+  // Publish always uses the full open set so the mirror issue stays a complete
+  // inventory; interactive default stays token-cheap (active fleet only).
+  const allIssues = fetchOpenIssues();
+  const filterOpts = shouldPublish
+    ? { milestone: "all", includeLater: true }
+    : {
+        milestone: args.milestone,
+        includeLater: args.includeLater || args.milestone === "all",
+      };
+
+  // When --milestone all, filterIssuesForFleet returns everything.
+  const issues = filterIssuesForFleet(allIssues, filterOpts);
+
+  let filterNote = null;
+  if (shouldPublish) {
+    filterNote = "full backlog (publish mode)";
+  } else if (args.milestone && args.milestone !== "all") {
+    filterNote = `milestone ${args.milestone} only`;
+  } else if (args.milestone === "all" || args.includeLater) {
+    filterNote = "full backlog (--include-later / --milestone all)";
+  } else {
+    filterNote = `active fleet only (M0–M2); ${countByMilestone(allIssues).M3} M3 issues hidden — pass --include-later`;
+  }
+
   const prs = fetchOpenPrs();
   const merged = fetchRecentMergedPrs(30);
   const claims = readActiveWorkClaims();
 
-  const output = render({ issues, prs, merged, claims });
+  const output = render({
+    issues,
+    allIssues,
+    prs,
+    merged,
+    claims,
+    filterNote,
+  });
 
   if (shouldSummarize && process.env.GITHUB_STEP_SUMMARY) {
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, output);

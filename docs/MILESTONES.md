@@ -138,8 +138,58 @@ Versioning notes in `docs/RELEASING.md` may still mention planets for past tags;
 
 ---
 
+## Fleet efficiency contract
+
+Milestones choose *what* to work on. This contract keeps **velocity up, quality
+held, and tokens down**. Full doctrine:
+`docs/runbooks/agent-efficiency.md`.
+
+### Before any model call
+
+```bash
+# 1) Live board (default hides M3)
+node scripts/generate-status.mjs
+node scripts/generate-status.mjs --milestone M0
+
+# 2) Deterministic gate — exit 1 means do not dispatch
+node scripts/agent-preflight.mjs --issue <n>
+
+# 3) Bounded worker brief (one issue → one PR contract)
+node scripts/agent-dispatch-packet.mjs --issue <n>
+```
+
+Paste the dispatch packet into the worker. Do **not** paste the full backlog,
+green CI logs, or a re-summary of `AGENTS.md`.
+
+### Parallelism and review depth
+
+| Phase | Mutating lanes | Model | Review |
+|-------|----------------:|-------|--------|
+| **M0** | up to 3 | mid; cheap for pure CI/docs | light on CI; full on auth/encryption |
+| **M1** | 1–2 | strong (Tier C) | mandatory cross-vendor / owner |
+| **M2** | 2–3 | mid default | full on ACL/money; spot-check rest |
+| **M3** | 0 | — | — |
+
+### Session shape
+
+- **Worker:** one issue → one worktree → one PR → exit with the PASS/FAIL contract.
+- **Coordinator:** dispatch + merge queue only; checkpoint before half context; never accumulate a multi-issue merge train in one session.
+- **Push** is a review checkpoint, not an autosave (see agent-efficiency runbook).
+
+### Preflight flags (escape hatches)
+
+| Flag | When |
+|------|------|
+| `--allow-later` | Mark re-prioritized an M3 issue |
+| `--allow-claimed` | Taking over a dead claim (confirm first) |
+| `--allow-existing-pr` | Continuing work on an already-open PR |
+| `--force` on dispatch-packet | Inspect packet despite blockers |
+
+---
+
 ## Change log
 
 | Date | Change |
 |------|--------|
 | 2026-07-26 | Created M0–M3; reassigned all open product issues; parked CE/Credly, matchmaking, ads, 10k, multi-channel reminders, hotel, walkthroughs, IP legal, AI recap stretch, demo avatars into M3. |
+| 2026-07-26 | Agent efficiency harness: `agent-preflight`, `agent-dispatch-packet`, milestone-filtered `generate-status`, fleet efficiency contract. |

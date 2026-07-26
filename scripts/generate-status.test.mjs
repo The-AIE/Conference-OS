@@ -11,7 +11,11 @@ import {
   MIRROR_LABEL,
   findMirrorIssue,
   withoutMirrorIssue,
+  parseStatusArgs,
+  countByMilestone,
 } from "./generate-status.mjs";
+
+import { EXECUTION_MILESTONE_TITLES } from "./agent-harness-lib.mjs";
 
 const labeled = (number) => ({
   number,
@@ -97,4 +101,32 @@ test("keeps ordinary issues that merely reference an epic", () => {
 test("withoutMirrorIssue tolerates a non-array payload", () => {
   assert.deepEqual(withoutMirrorIssue(null), []);
   assert.deepEqual(withoutMirrorIssue(undefined), []);
+});
+
+test("parseStatusArgs accepts milestone filters", () => {
+  assert.deepEqual(parseStatusArgs([]), {
+    milestone: null,
+    includeLater: false,
+    publish: false,
+    write: false,
+    summary: false,
+  });
+  assert.equal(parseStatusArgs(["--milestone", "m0"]).milestone, "M0");
+  assert.equal(parseStatusArgs(["--include-later"]).includeLater, true);
+  assert.equal(parseStatusArgs(["--publish"]).publish, true);
+  assert.throws(() => parseStatusArgs(["--milestone", "nope"]), /M0/);
+  assert.throws(() => parseStatusArgs(["--bogus"]), /Unknown/);
+});
+
+test("countByMilestone tallies execution milestones", () => {
+  const counts = countByMilestone([
+    { milestone: { title: EXECUTION_MILESTONE_TITLES.M0 } },
+    { milestone: { title: EXECUTION_MILESTONE_TITLES.M0 } },
+    { milestone: { title: EXECUTION_MILESTONE_TITLES.M3 } },
+    { milestone: null },
+  ]);
+  assert.equal(counts.M0, 2);
+  assert.equal(counts.M3, 1);
+  assert.equal(counts.unassigned, 1);
+  assert.equal(counts.M1, 0);
 });
