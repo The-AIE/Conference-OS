@@ -21,7 +21,19 @@
  *   npm run seed:org -- --apply      # write it
  */
 
+import { config as loadEnv } from "dotenv";
 import { PrismaClient } from "@prisma/client";
+
+/*
+ * `vercel env pull` writes .env.local by default, but only Next.js loads that
+ * file — a standalone tsx script does not, and Prisma only auto-loads .env.
+ * So the documented workflow (pull, then seed) failed with "Environment
+ * variable not found: DATABASE_URL" even though the operator had just fetched
+ * it. Load .env.local then .env explicitly, without overriding anything
+ * already exported in the shell.
+ */
+loadEnv({ path: ".env.local" });
+loadEnv({ path: ".env" });
 
 const prisma = new PrismaClient();
 
@@ -99,10 +111,33 @@ async function main() {
   console.log(`  mode   : ${apply ? "APPLY" : "dry run (no changes)"}`);
   console.log("");
 
+  if (!databaseUrl) {
+    console.error(
+      "  DATABASE_URL is not set, and no .env.local or .env supplied one.\n\n" +
+        "  Fetch it first:\n" +
+        "    vercel env pull .env.local --environment=development --yes\n"
+    );
+    process.exitCode = 1;
+    return;
+  }
+
   if (apply && isForbiddenProductionHost(databaseUrl, process.env.SEED_FORCE)) {
     console.error(
       "  REFUSED: --apply against a production host.\n" +
         "  Point DATABASE_URL at a dev/staging branch, or set SEED_FORCE=1.\n"
+    );
+    process.exitCode = 1;
+    return;
+  }
+
+  // A client generated before this model existed has no `organization`
+  // delegate, and the failure surfaces as "Cannot read properties of
+  // undefined (reading 'findFirst')" deep in the script. Say what to do.
+  if (typeof (prisma as { organization?: unknown }).organization !== "object") {
+    console.error(
+      "  This Prisma client was generated before the Organization model existed.\n\n" +
+        "  Regenerate it, then re-run:\n" +
+        "    npx prisma generate\n"
     );
     process.exitCode = 1;
     return;
