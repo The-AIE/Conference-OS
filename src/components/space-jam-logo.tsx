@@ -131,6 +131,23 @@ export const SPACE_JAM_GLYPHS: Readonly<Record<string, GlyphDef>> = {
       [4, 5],
     ],
   },
+  // I — serifed: top bar, stem, bottom bar. Three strokes rather than one,
+  // so a lone vertical does not read as a stray connector line.
+  I: {
+    nodes: [
+      [0, 0],
+      [2, 0],
+      [1, 0],
+      [1, 4],
+      [0, 4],
+      [2, 4],
+    ],
+    edges: [
+      [0, 1],
+      [2, 3],
+      [4, 5],
+    ],
+  },
   // J — top stem into curved hook
   J: {
     nodes: [
@@ -164,7 +181,7 @@ export const SPACE_JAM_GLYPHS: Readonly<Record<string, GlyphDef>> = {
 } as const;
 
 /** Default wordmark text. */
-export const SPACE_JAM_WORDMARK_TEXT = "SPACE JAM";
+export const SPACE_JAM_WORDMARK_TEXT = "AI SPACE JAM";
 
 // ---------------------------------------------------------------------------
 // Layout defaults (full-size proportions)
@@ -678,9 +695,13 @@ export function SpaceJamLockup({
             style={{
               fontFamily:
                 "var(--font-ata-sans), Montserrat, system-ui, sans-serif",
-              fontWeight: 700,
+              // Matches public/brand/space-jam-lockup.svg and the event logo
+              // (#665): Montserrat 800 with wide positive tracking. Keep the
+              // three in step — 5.5px at 35px is 0.157em, so the ratio holds
+              // at any size.
+              fontWeight: 800,
               textTransform: "uppercase",
-              letterSpacing: "-0.03em",
+              letterSpacing: "0.157em",
               color: "#ffffff",
               lineHeight: 1,
               fontSize: Math.max(18, Math.round(size * 0.42)),

@@ -28,7 +28,8 @@
     "security:gate": "bash scripts/security-gate.sh",
     "gen:reports": "node scripts/gen-report-registry.mjs",
     "gen:reports:check": "node scripts/gen-report-registry.mjs --check",
-    "purge:demo": "tsx scripts/purge-demo-data.ts"
+    "purge:demo": "tsx scripts/purge-demo-data.ts",
+    "seed:org": "tsx scripts/seed-organization.ts"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"

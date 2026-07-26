@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 620 150" width="620" height="150" role="img" aria-label="AI Space Jam">
+  <title>AI Space Jam</title>
+  <!--
+    The Space Jam lockup: the animated planet mark plus the letterspaced caps
+    treatment from the event logo (#665). No date line — this is the standing
+    brand lockup, so it must not go stale.
+
+    Mark geometry is client-approved and interlocking: star tips reach 14 <
+    planet r25 < orbit ry38, in the mark's own 120-unit space. It is placed
+    here by translate+scale rather than by re-deriving the numbers, so the two
+    can never drift. The planet is deliberately flat: every attempt at
+    modelling it read as a second shape at mark size.
+
+    Type is Montserrat 800 at 35px with 5.5 letter-spacing, matching the event
+    logo exactly so the two marks read as one family.
+  -->
+
+  <!-- Mark: our 120x120 space scaled 1.25x and centred at (92,75) -->
+  <g transform="translate(17,0) scale(1.25)">
+    <circle cx="60" cy="60" r="25" fill="#2e5fa8"/>
+    <path d="M60 46 Q62.2 57.8 74 60 Q62.2 62.2 60 74 Q57.8 62.2 46 60 Q57.8 57.8 60 46 Z" fill="#ffffff"/>
+    <g transform="rotate(-14 60 60)">
+      <ellipse cx="60" cy="60" rx="56" ry="38" fill="none" stroke="#66aaff" stroke-width="2.6" opacity="0.6"/>
+      <circle r="5.2" fill="#ec7723">
+        <animateMotion dur="5.5s" repeatCount="indefinite" rotate="auto"
+          path="M60,22 a56,38 0 1,1 0,76 a56,38 0 1,1 0,-76"/>
+      </circle>
+    </g>
+  </g>
+
+  <!-- Wordmark: vertically centred now that the date line is gone -->
+  <text x="176" y="88" xml:space="preserve"
+      font-family="Montserrat, ui-sans-serif, 'Helvetica Neue', Arial, sans-serif"
+      font-size="35" font-weight="800" letter-spacing="5.5" fill="#ffffff">AI SPACE JAM</text>
+</svg>

@@ -24,6 +24,7 @@ const EXPECTED_COUNTS: Record<string, { nodes: number; edges: number }> = {
   A: { nodes: 5, edges: 3 },
   C: { nodes: 4, edges: 3 },
   E: { nodes: 6, edges: 4 },
+  I: { nodes: 6, edges: 3 },
   J: { nodes: 4, edges: 3 },
   M: { nodes: 5, edges: 4 },
 };
@@ -59,7 +60,7 @@ describe("buildWordmarkGeometry", () => {
   it("lays out SPACE JAM with expected per-letter node and edge counts", () => {
     const geom = buildWordmarkGeometry(SPACE_JAM_WORDMARK_TEXT);
 
-    expect(geom.letterStats.map((s) => s.letter).join("")).toBe("SPACEJAM");
+    expect(geom.letterStats.map((s) => s.letter).join("")).toBe("AISPACEJAM");
 
     for (const stat of geom.letterStats) {
       expect(stat.nodes).toBe(EXPECTED_COUNTS[stat.letter].nodes);
@@ -68,6 +69,8 @@ describe("buildWordmarkGeometry", () => {
 
     // SPACE JAM: A appears twice
     const expectedStars =
+      EXPECTED_COUNTS.A.nodes +
+      EXPECTED_COUNTS.I.nodes +
       EXPECTED_COUNTS.S.nodes +
       EXPECTED_COUNTS.P.nodes +
       EXPECTED_COUNTS.A.nodes +
@@ -77,6 +80,8 @@ describe("buildWordmarkGeometry", () => {
       EXPECTED_COUNTS.A.nodes +
       EXPECTED_COUNTS.M.nodes;
     const expectedEdges =
+      EXPECTED_COUNTS.A.edges +
+      EXPECTED_COUNTS.I.edges +
       EXPECTED_COUNTS.S.edges +
       EXPECTED_COUNTS.P.edges +
       EXPECTED_COUNTS.A.edges +
@@ -107,9 +112,10 @@ describe("SpaceJamWordmark", () => {
     const circles = markup.match(/<circle\b/g) ?? [];
     const lines = markup.match(/<line\b/g) ?? [];
 
-    // 8 letters: S6+P5+A5+C4+E6+J4+A5+M5 = 40 stars; edges 5+4+3+3+4+3+3+4 = 29
-    expect(circles.length).toBe(40);
-    expect(lines.length).toBe(29);
+    // 10 letters: A5+I6+S6+P5+A5+C4+E6+J4+A5+M5 = 51 stars
+    // edges: 3+3+5+4+3+3+4+3+3+4 = 35
+    expect(circles.length).toBe(51);
+    expect(lines.length).toBe(35);
     expect(markup).toContain("#66aaff");
   });
 
@@ -198,9 +204,12 @@ describe("SpaceJamLockup", () => {
     expect(full).toContain("SPACE JAM");
     expect(full).toContain("var(--font-ata-sans)");
     expect(full).toContain("Montserrat");
-    expect(full).toContain("font-weight:700");
+    expect(full).toContain("font-weight:800");
     expect(full).toContain("text-transform:uppercase");
-    expect(full).toContain("letter-spacing:-0.03em");
+    // Wide positive tracking, matching the event logo (#665) and
+    // public/brand/space-jam-lockup.svg. The earlier negative value belonged
+    // to the set-type concept the client did not pick.
+    expect(full).toContain("letter-spacing:0.157em");
     // The wordmark is set type, not constellation lettering. Any <line> in
     // this markup belongs to the mark's AI network, so assert on the glyph
     // geometry rather than on the element name.
