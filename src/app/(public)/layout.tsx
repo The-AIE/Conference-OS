@@ -5,44 +5,153 @@
  * via any medium, is strictly prohibited.
  */
 
-import { ReactNode, useState, useEffect } from 'react';
+import { ReactNode, useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { ConditionalUserButton } from '@/components/clerk-provider-wrapper';
 import { ContextualHelpPanel } from '@/components/contextual-help-panel';
 import { SearchForm } from '@/components/search-form';
-import { Menu, X, Rocket } from 'lucide-react';
+import { Menu, X, Rocket, ChevronDown } from 'lucide-react';
 import { useParams, usePathname } from 'next/navigation';
 import { AnalyticsTracker } from '@/components/analytics-tracker';
 import { SpaceBackground } from '@/components/space-background';
+import {
+  publicEventNav,
+  isNavGroup,
+  isNavItemActive,
+  isNavGroupActive,
+  type NavGroup,
+} from '@/lib/public-event-nav';
 
 interface PublicLayoutProps {
   children: ReactNode;
 }
 
-// Primary conversion CTA is "Register" (styled button). "Tickets" remains a
-// secondary nav item that lands on the same register page so visitors can
-// review pricing/tiers without competing with the primary action label.
-const navItems = (eventSlug: string) => [
-  { href: `/events/${eventSlug}`, label: 'Home', exact: true },
-  { href: `/events/${eventSlug}/schedule`, label: 'Schedule' },
-  { href: `/events/${eventSlug}/sessions`, label: 'Sessions' },
-  { href: `/events/${eventSlug}/speakers`, label: 'Speakers' },
-  { href: `/events/${eventSlug}/sponsors`, label: 'Sponsors' },
-  { href: `/events/${eventSlug}/cfp`, label: 'CFP' },
-  { href: `/events/${eventSlug}/scholarships`, label: 'Scholarships' },
-  // Volunteer is a first-class public surface (parity with Scholarships).
-  { href: `/events/${eventSlug}/volunteers`, label: 'Volunteer' },
-  { href: `/events/${eventSlug}/register`, label: 'Tickets' },
-];
+/**
+ * Desktop "About" menu. A disclosure button rather than a hover menu: hover-only
+ * menus are unreachable by keyboard and hostile on touch, and this same header
+ * renders on tablets.
+ */
+function NavDropdown({
+  group,
+  pathname,
+}: {
+  group: NavGroup;
+  pathname: string;
+}) {
+  // The pathname the panel was opened on, rather than a plain boolean. Openness
+  // is then derived, so navigating away closes the panel for free — no effect
+  // syncing state to a prop, which cascades an extra render on every nav.
+  const [openedAt, setOpenedAt] = useState<string | null>(null);
+  const open = openedAt === pathname;
+  const close = () => setOpenedAt(null);
 
-function isNavItemActive(
-  pathname: string,
-  item: { href: string; exact?: boolean }
-): boolean {
-  if (item.exact) {
-    return pathname === item.href || pathname === `${item.href}/`;
-  }
-  return pathname === item.href || pathname.startsWith(`${item.href}/`);
+  /**
+   * Viewport coordinates for the panel.
+   *
+   * The panel cannot be positioned absolutely against the button. The nav that
+   * contains it sets `overflow-x-auto` for the a11y overflow contract, and
+   * `overflow-x: auto` forces `overflow-y: auto` too, so the nav clips the panel
+   * to its own 40px height — the panel gets a correct box and is simply never
+   * visible. Fixed positioning escapes any clipping ancestor, and the panel
+   * stays a DOM descendant so the handlers below still see it as "inside".
+   *
+   * Measured when opening. The header is `sticky top-0`, so page scroll cannot
+   * move the button; only a resize or a scroll of the nav strip itself can, and
+   * both re-measure.
+   */
+  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const active = isNavGroupActive(pathname, group);
+  const panelId = `nav-group-${group.label.toLowerCase().replace(/\W+/g, '-')}`;
+
+  const measure = () => {
+    const rect = buttonRef.current?.getBoundingClientRect();
+    if (rect) setPos({ left: rect.left, top: rect.bottom + 4 });
+  };
+
+  // Close when focus or a click leaves the menu, and on Escape.
+  useEffect(() => {
+    if (!open) return;
+
+    const onPointerDown = (event: PointerEvent) => {
+      if (!containerRef.current?.contains(event.target as Node)) close();
+    };
+    const onFocusIn = (event: FocusEvent) => {
+      if (!containerRef.current?.contains(event.target as Node)) close();
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      close();
+      buttonRef.current?.focus();
+    };
+
+    const onReflow = () => measure();
+
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('focusin', onFocusIn);
+    document.addEventListener('keydown', onKeyDown);
+    window.addEventListener('resize', onReflow);
+    // The nav strip scrolls horizontally on narrow desktops; if it moves under
+    // an open panel, the panel has to follow.
+    const strip = buttonRef.current?.closest('nav');
+    strip?.addEventListener('scroll', onReflow);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('focusin', onFocusIn);
+      document.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('resize', onReflow);
+      strip?.removeEventListener('scroll', onReflow);
+    };
+  }, [open]);
+
+  return (
+    <div ref={containerRef} className="relative shrink-0">
+      <button
+        ref={buttonRef}
+        type="button"
+        onClick={() => {
+          measure();
+          setOpenedAt(open ? null : pathname);
+        }}
+        aria-expanded={open}
+        aria-controls={panelId}
+        aria-current={active ? 'true' : undefined}
+        className={`inline-flex min-h-11 shrink-0 items-center gap-1 rounded-md px-2 py-2 text-sm font-medium whitespace-nowrap transition-colors hover:bg-white/10 hover:text-white ${
+          active || open ? 'bg-white/10 text-white' : 'text-gray-300'
+        }`}
+      >
+        {group.label}
+        <ChevronDown
+          aria-hidden="true"
+          className={`h-4 w-4 transition-transform ${open ? 'rotate-180' : ''}`}
+        />
+      </button>
+      <div
+        id={panelId}
+        hidden={!open}
+        style={pos ? { left: pos.left, top: pos.top } : undefined}
+        className="fixed z-50 min-w-[13rem] rounded-md border border-white/10 bg-space-900 p-1 shadow-lg"
+      >
+        {group.children.map((child) => {
+          const childActive = isNavItemActive(pathname, child);
+          return (
+            <Link
+              key={child.href}
+              href={child.href}
+              aria-current={childActive ? 'page' : undefined}
+              onClick={close}
+              className={`flex min-h-11 items-center rounded-md px-3 py-2 text-sm font-medium transition-colors hover:bg-white/10 hover:text-white ${
+                childActive ? 'bg-white/10 text-white' : 'text-gray-300'
+              }`}
+            >
+              {child.label}
+            </Link>
+          );
+        })}
+      </div>
+    </div>
+  );
 }
 
 export default function PublicLayout({ children }: PublicLayoutProps) {
@@ -78,7 +187,7 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
   }, [eventSlug]);
 
   const currentBrand = brand?.eventSlug === eventSlug ? brand : null;
-  const items = eventSlug ? navItems(eventSlug) : [];
+  const items = eventSlug ? publicEventNav(eventSlug) : [];
   const logoLabel = currentBrand?.name
     ? `${currentBrand.name} — home`
     : eventSlug
@@ -132,6 +241,15 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
                 className="hidden min-w-0 flex-1 items-center gap-0.5 overflow-x-auto overscroll-x-contain [-ms-overflow-style:none] [scrollbar-width:none] md:flex [&::-webkit-scrollbar]:hidden"
               >
                 {items.map((item) => {
+                  if (isNavGroup(item)) {
+                    return (
+                      <NavDropdown
+                        key={item.label}
+                        group={item}
+                        pathname={pathname}
+                      />
+                    );
+                  }
                   const active = isNavItemActive(pathname, item);
                   return (
                     <Link
@@ -219,6 +337,44 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
                 />
               </div>
               {items.map((item) => {
+                // On mobile the group becomes a labelled section rather than a
+                // nested disclosure — there is vertical room, and one less tap
+                // to reach anything inside it.
+                if (isNavGroup(item)) {
+                  const headingId = `nav-section-${item.label.toLowerCase().replace(/\W+/g, '-')}`;
+                  return (
+                    <section
+                      key={item.label}
+                      aria-labelledby={headingId}
+                      className="pt-2"
+                    >
+                      <h2
+                        id={headingId}
+                        className="px-3 pb-1 text-xs font-semibold tracking-wide text-gray-400 uppercase"
+                      >
+                        {item.label}
+                      </h2>
+                      {item.children.map((child) => {
+                        const childActive = isNavItemActive(pathname, child);
+                        return (
+                          <Link
+                            key={child.href}
+                            href={child.href}
+                            aria-current={childActive ? 'page' : undefined}
+                            className={`flex min-h-11 items-center rounded-md px-3 py-2 text-sm font-medium transition-colors hover:bg-white/10 hover:text-white ${
+                              childActive
+                                ? 'bg-white/10 text-white'
+                                : 'text-gray-300'
+                            }`}
+                            onClick={() => setSidebarOpen(false)}
+                          >
+                            {child.label}
+                          </Link>
+                        );
+                      })}
+                    </section>
+                  );
+                }
                 const active = isNavItemActive(pathname, item);
                 return (
                   <Link

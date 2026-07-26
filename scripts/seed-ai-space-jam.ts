@@ -2162,6 +2162,86 @@ const SCHOLARSHIPS: Array<{
 
 // ─── Volunteer needs ───────────────────────────────────────
 
+// ─── FAQ (organizer-editable knowledge base) ───────────────
+
+/**
+ * Seeds the same FaqItem rows organizers maintain under
+ * Event → Settings → Knowledge Base, so the public /faq page has real content
+ * to render. Categories are deliberately used here — the page groups by them
+ * when present and falls back to a flat list when absent, and the demo should
+ * exercise the grouped path.
+ */
+const FAQ_ITEMS: Array<{
+  question: string;
+  answer: string;
+  category: string;
+  isPublished?: boolean;
+}> = [
+  {
+    category: "Tickets & registration",
+    question: "What is included with a General Admission ticket?",
+    answer:
+      "Both days of keynotes and track sessions, the expo floor, lunch on both days, and the evening reception. Workshops are a separate pass because seats are capped at 40 per lab.",
+  },
+  {
+    category: "Tickets & registration",
+    question: "Can I transfer my ticket to a colleague?",
+    answer:
+      "Yes, up to 48 hours before doors open. Open your registration confirmation and choose Transfer — your colleague gets a fresh badge and you keep the receipt. After the cutoff the badge is already printed, so bring your colleague to the registration desk instead.",
+  },
+  {
+    category: "Tickets & registration",
+    question: "Do you offer scholarship or student pricing?",
+    answer:
+      "Both. Student tickets are open to anyone with a valid student ID at check-in. Scholarship applications cover the full ticket and are reviewed on need and what you plan to do with what you learn — apply from the Scholarships page under About.",
+  },
+  {
+    category: "Getting here",
+    question: "Where is the conference, and where do I park?",
+    answer:
+      "Orbital Assembly Hall, 1 Agent Concourse. The pier garage underneath is the reliable option and validates for the full two days at the registration desk. Street parking on Improbability Drive exists but rarely stays where you left it.",
+  },
+  {
+    category: "Getting here",
+    question: "Is the venue accessible?",
+    answer:
+      "Step-free entry at all main doors, elevators to every breakout level, reserved seating at the front and back of each room, and a quiet room on level 3. If you need something specific, say so on your registration and the ops crew will have it ready rather than improvised.",
+  },
+  {
+    category: "During the event",
+    question: "What is the reception at the Heart of Gold?",
+    answer:
+      "Day one closes offsite at the Heart of Gold, a short walk down the pier. Drinks, small plates, and the whole speaker roster in one room. The restaurant claims its seating chart is recalculated on arrival and insists this is a feature. Bring a towel; the staff will explain at length if you let them.",
+  },
+  {
+    category: "During the event",
+    question: "Will sessions be recorded?",
+    answer:
+      "Keynotes and track talks are recorded and posted to the archive about two weeks after the event. Workshops are not — they depend on people arguing with each other, which does not survive a camera.",
+  },
+  {
+    category: "During the event",
+    question: "How do I get help on site?",
+    answer:
+      "Ask the event assistant in the corner of any page first; it handles wayfinding, schedule changes, and meal questions. Anything it cannot settle escalates to a human on the ops crew, and every staff shirt has a radio.",
+  },
+  {
+    category: "During the event",
+    question: "What is the code of conduct?",
+    answer:
+      "Be the kind of colleague people want to sit next to. Harassment gets you removed without a refund. Reports go to the ops crew in person or through the incident form, and they are read by a human within minutes, not triaged by an agent.",
+  },
+  {
+    // Left unpublished on purpose: exercises the isPublished filter so the demo
+    // proves drafts never leak to the public page.
+    category: "During the event",
+    question: "INTERNAL DRAFT — do not publish",
+    answer:
+      "This item exists so the demo has an unpublished row. If you can read this on the public FAQ page, the isPublished filter has regressed.",
+    isPublished: false,
+  },
+];
+
 const VOLUNTEER_NEEDS: Array<{
   title: string;
   description: string;
@@ -3166,6 +3246,25 @@ async function main() {
       });
       createdRegistrationIds.push(reg.id);
       console.log(`   + ${r.firstName} ${r.lastName} (${r.ticketName})`);
+    }
+
+    // ═══════════════════════════════════════════════════════
+    // INSERT — FAQ / knowledge base
+    // ═══════════════════════════════════════════════════════
+    console.log("\n❓ FAQ items…");
+    for (let i = 0; i < FAQ_ITEMS.length; i++) {
+      const f = FAQ_ITEMS[i]!;
+      await prisma.faqItem.create({
+        data: {
+          eventId,
+          question: f.question,
+          answer: f.answer,
+          category: f.category,
+          isPublished: f.isPublished ?? true,
+          displayOrder: i,
+        },
+      });
+      console.log(`   + ${f.question.slice(0, 56)}${f.isPublished === false ? " [draft]" : ""}`);
     }
 
     // ═══════════════════════════════════════════════════════

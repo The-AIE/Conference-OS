@@ -44,6 +44,7 @@ vi.mock('lucide-react', () => ({
   Menu: (props: object) => createElement('svg', props),
   X: (props: object) => createElement('svg', props),
   Rocket: (props: object) => createElement('svg', props),
+  ChevronDown: (props: object) => createElement('svg', props),
   LayoutGrid: (props: object) => createElement('svg', props),
   List: (props: object) => createElement('svg', props),
   Clock: (props: object) => createElement('svg', props),

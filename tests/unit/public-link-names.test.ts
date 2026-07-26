@@ -43,11 +43,15 @@ describe('public event CTA labels (#271)', () => {
     );
     const eventPage = source('src/app/(public)/events/[eventSlug]/page.tsx');
     const layout = source('src/app/(public)/layout.tsx');
+    // The nav item list moved out of the layout into its own module when the
+    // secondary links were grouped under the About menu; the layout still
+    // owns the primary Register CTA.
+    const nav = source('src/lib/public-event-nav.ts');
 
     expect(eventSections).toContain("|| 'Register'");
     expect(eventSections).not.toContain('Get Tickets');
     expect(eventPage).not.toContain('Get Tickets');
     expect(layout).toContain('aria-label="Register for this event"');
-    expect(layout).toContain("label: 'Tickets'");
+    expect(nav).toContain("label: 'Tickets'");
   });
 });

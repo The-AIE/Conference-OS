@@ -1,0 +1,98 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+import { describe, expect, it } from 'vitest';
+import {
+  publicEventNav,
+  isNavGroup,
+  isNavGroupActive,
+  isNavItemActive,
+  type NavGroup,
+  type NavLink,
+} from '../../src/lib/public-event-nav';
+
+const SLUG = 'ai-space-jam';
+const nav = publicEventNav(SLUG);
+
+const groups = nav.filter(isNavGroup);
+const topLevelLinks = nav.filter((e): e is NavLink => !isNavGroup(e));
+const about = groups.find((g) => g.label === 'About') as NavGroup;
+
+describe('public event navigation', () => {
+  it('shows the browse surfaces at top level, with participation under About', () => {
+    expect(nav.map((e) => e.label)).toEqual([
+      'Home',
+      'Schedule',
+      'Sessions',
+      'Speakers',
+      'Sponsors',
+      'About',
+      'Tickets',
+    ]);
+  });
+
+  it('groups venue/travel, CFP, scholarships and volunteering under About', () => {
+    expect(about).toBeDefined();
+    expect(about.children.map((c) => c.label)).toEqual([
+      'Venue & Travel',
+      'FAQ',
+      'Call for Speakers',
+      'Scholarships',
+      'Volunteer',
+    ]);
+    expect(about.children.map((c) => c.href)).toEqual([
+      `/events/${SLUG}/venue`,
+      `/events/${SLUG}/faq`,
+      `/events/${SLUG}/cfp`,
+      `/events/${SLUG}/scholarships`,
+      `/events/${SLUG}/volunteers`,
+    ]);
+  });
+
+  it('no longer surfaces CFP, Scholarships or Volunteer as top-level items', () => {
+    const topLevelHrefs = topLevelLinks.map((l) => l.href);
+    expect(topLevelHrefs).not.toContain(`/events/${SLUG}/cfp`);
+    expect(topLevelHrefs).not.toContain(`/events/${SLUG}/scholarships`);
+    expect(topLevelHrefs).not.toContain(`/events/${SLUG}/volunteers`);
+  });
+
+  it('keeps every route reachable — grouping must not drop a destination', () => {
+    const reachable = new Set(
+      nav.flatMap((e) => (isNavGroup(e) ? e.children.map((c) => c.href) : [e.href]))
+    );
+    for (const href of [
+      `/events/${SLUG}`,
+      `/events/${SLUG}/schedule`,
+      `/events/${SLUG}/sessions`,
+      `/events/${SLUG}/speakers`,
+      `/events/${SLUG}/sponsors`,
+      `/events/${SLUG}/venue`,
+      `/events/${SLUG}/faq`,
+      `/events/${SLUG}/cfp`,
+      `/events/${SLUG}/scholarships`,
+      `/events/${SLUG}/volunteers`,
+      `/events/${SLUG}/register`,
+    ]) {
+      expect(reachable).toContain(href);
+    }
+  });
+
+  it('marks About current whenever the visitor is on any page inside it', () => {
+    expect(isNavGroupActive(`/events/${SLUG}/cfp`, about)).toBe(true);
+    expect(isNavGroupActive(`/events/${SLUG}/venue`, about)).toBe(true);
+    // Prefix match, so nested pages count too.
+    expect(isNavGroupActive(`/events/${SLUG}/scholarships/confirm`, about)).toBe(
+      true
+    );
+    expect(isNavGroupActive(`/events/${SLUG}/speakers`, about)).toBe(false);
+  });
+
+  it('keeps Home exact so it is not active on every nested page', () => {
+    const home = topLevelLinks[0]!;
+    expect(isNavItemActive(`/events/${SLUG}`, home)).toBe(true);
+    expect(isNavItemActive(`/events/${SLUG}/`, home)).toBe(true);
+    expect(isNavItemActive(`/events/${SLUG}/schedule`, home)).toBe(false);
+  });
+});
