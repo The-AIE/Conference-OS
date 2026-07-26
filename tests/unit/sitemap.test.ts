@@ -35,6 +35,7 @@ describe("sitemap", () => {
         cfpOpen: true,
         scholarshipOpen: false,
         ticketSaleOpen: true,
+        _count: { faqItems: 0 },
       },
     ]);
 
@@ -51,6 +52,41 @@ describe("sitemap", () => {
     ]);
     expect(routes.every((r) => !r.url.includes("conference-os.com"))).toBe(
       true
+    );
+  });
+
+  it("includes /faq only when the event has at least one published FaqItem", async () => {
+    process.env.NEXT_PUBLIC_APP_URL = "https://conference-os-vercel.vercel.app";
+    const updatedAt = new Date("2026-07-18T12:00:00.000Z");
+    mocks.eventFindMany.mockResolvedValue([
+      {
+        slug: "with-faq",
+        updatedAt,
+        cfpOpen: false,
+        scholarshipOpen: false,
+        ticketSaleOpen: false,
+        customDomain: null,
+        _count: { faqItems: 3 },
+      },
+      {
+        slug: "without-faq",
+        updatedAt,
+        cfpOpen: false,
+        scholarshipOpen: false,
+        ticketSaleOpen: false,
+        customDomain: null,
+        _count: { faqItems: 0 },
+      },
+    ]);
+
+    const routes = await sitemap();
+    const urls = routes.map((route) => route.url);
+
+    expect(urls).toContain(
+      "https://conference-os-vercel.vercel.app/events/with-faq/faq"
+    );
+    expect(urls).not.toContain(
+      "https://conference-os-vercel.vercel.app/events/without-faq/faq"
     );
   });
 

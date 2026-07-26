@@ -45,6 +45,13 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
         scholarshipOpen: true,
         ticketSaleOpen: true,
         customDomain: true,
+        // #662: only surface /faq when at least one published FaqItem exists,
+        // matching the public page's isPublished filter (drafts stay private).
+        _count: {
+          select: {
+            faqItems: { where: { isPublished: true } },
+          },
+        },
       },
     });
 
@@ -85,6 +92,13 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
           path: "/scholarships",
           changeFrequency: "weekly",
           priority: 0.5,
+        });
+      }
+      if (event._count.faqItems > 0) {
+        pathSuffixes.push({
+          path: "/faq",
+          changeFrequency: "weekly",
+          priority: 0.6,
         });
       }
 
