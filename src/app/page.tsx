@@ -109,16 +109,29 @@ export default async function Home({
     .filter((c) => Boolean(c.logoUrl))
     .sort((a, b) => a.name.localeCompare(b.name));
 
-  // ─── Past speakers, from the database rather than a hardcoded list ──
-  const pastSpeakers: PastSpeaker[] = pastSpeakerSessions
-    .filter((s) => s.speakerName)
-    .slice(0, 12)
-    .map((s) => ({
-      name: s.speakerName as string,
-      title: s.speakerTitle,
-      company: s.speakerCompany,
-      photo: s.speakerPhoto,
-    }));
+  // ─── Past speakers ──────────────────────────────────────────────────
+  // Curated first: when an organizer has picked speakers, show exactly those,
+  // in the order they chose. Otherwise fall back to whatever recent past
+  // speakers exist, so a fresh install still has a populated grid.
+  //
+  // Speakers are denormalised onto Session, so the curated list is names.
+  const curated = org?.featuredSpeakerNames ?? [];
+  const byName = new Map(
+    pastSpeakerSessions
+      .filter((s) => s.speakerName)
+      .map((s) => [s.speakerName as string, s])
+  );
+
+  const pastSpeakers: PastSpeaker[] = (
+    curated.length > 0
+      ? curated.map((n) => byName.get(n)).filter((s): s is NonNullable<typeof s> => Boolean(s))
+      : pastSpeakerSessions.filter((s) => s.speakerName).slice(0, 12)
+  ).map((s) => ({
+    name: s.speakerName as string,
+    title: s.speakerTitle,
+    company: s.speakerCompany,
+    photo: s.speakerPhoto,
+  }));
 
   const upcoming = events.filter((e) => new Date(e.endDate) >= new Date());
   const reelUrl = org?.sizzleVideoUrl ?? null;

@@ -270,6 +270,15 @@ model Organization {
   featuredEvent     Event?    @relation(fields: [featuredEventId], references: [id], onDelete: SetNull)
   heroHeadline      String?
   heroSubhead       String?
+  /// Curated past speakers for the homepage grid, by speakerName.
+  ///
+  /// Speakers are denormalised onto Session (speakerName/Title/Company/Photo)
+  /// rather than being their own model, so this is a list of names rather than
+  /// a relation. Empty means "not curated" — the homepage then falls back to
+  /// showing recent past speakers automatically, which is what a fresh install
+  /// should do. Order is preserved and drives display order.
+  featuredSpeakerNames String[] @default([])
+
   /// Sizzle reel. The homepage section hides itself when this is null, so an
   /// instance without a film degrades to no section rather than an empty box.
   sizzleVideoUrl    String?

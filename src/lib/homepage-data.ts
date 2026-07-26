@@ -119,7 +119,9 @@ export async function loadHomepageData() {
             speakerPhoto: true,
           },
           distinct: ["speakerName"],
-          take: 24,
+          // Wide enough that a curated pick is not silently missing because it
+          // fell outside the default window.
+          take: 500,
         })
         .catch(() => []),
 

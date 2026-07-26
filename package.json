@@ -29,7 +29,8 @@
     "gen:reports": "node scripts/gen-report-registry.mjs",
     "gen:reports:check": "node scripts/gen-report-registry.mjs --check",
     "purge:demo": "tsx scripts/purge-demo-data.ts",
-    "seed:org": "tsx scripts/seed-organization.ts"
+    "seed:org": "tsx scripts/seed-organization.ts",
+    "purge:ata": "tsx scripts/purge-ata-from-nonprod.ts"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"
