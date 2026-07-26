@@ -1,10 +1,43 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 470 104" width="470" height="104">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 477 104" width="477" height="104">
+  <defs>
+    <filter id="lockupShadow" x="-16%" y="-28%" width="140%" height="176%" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="0.5" stdDeviation="0.5" flood-color="#0B0F16" flood-opacity="0.40"/>
+      <feDropShadow dx="0" dy="2" stdDeviation="2.2" flood-color="#0B0F16" flood-opacity="0.26"/>
+      <feDropShadow dx="0" dy="6" stdDeviation="7" flood-color="#0B0F16" flood-opacity="0.16"/>
+    </filter>
+    <linearGradient id="d0-gloss" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.55"/>
+      <stop offset="0.55" stop-color="#FFFFFF" stop-opacity="0.06"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="d0-g0" x1="0" y1="0" x2="0.85" y2="1">
+      <stop offset="0" stop-color="#d68c76"/>
+      <stop offset="0.45" stop-color="#c1502f"/>
+      <stop offset="1" stop-color="#8b3a22"/>
+    </linearGradient>
+    <linearGradient id="d0-g1" x1="0" y1="0" x2="0.85" y2="1">
+      <stop offset="0" stop-color="#bc7f6d"/>
+      <stop offset="0.45" stop-color="#9a3d22"/>
+      <stop offset="1" stop-color="#6f2c18"/>
+    </linearGradient>
+  </defs>
   
-  <ellipse cx="70" cy="52" rx="40" ry="16.8" fill="none" stroke="#C1502F" stroke-width="2.5" transform="rotate(-14 70 52)"/>
-     <circle cx="70" cy="52" r="24" fill="#C1502F"/>
-     <circle cx="70" cy="52" r="24" fill="none" stroke="#9A3D22" stroke-width="1.5" opacity="0.5"/>
-     <path d="M 112 19 Q 113.1 22.9 117 24 Q 113.1 25.1 112 29 Q 110.9 25.1 107 24 Q 110.9 22.9 112 19 Z" fill="#C1502F" opacity="0.7"/>
-     <path d="M 126 37 Q 126.66 39.34 129 40 Q 126.66 40.66 126 43 Q 125.34 40.66 123 40 Q 125.34 39.34 126 37 Z" fill="#C1502F" opacity="0.45"/>
-     <text x="148" y="46" font-family="ui-sans-serif, 'Helvetica Neue', Arial, sans-serif" font-weight="800" font-size="24" letter-spacing="0.5" fill="#201812" text-anchor="start">MARS COLONIZATION</text>
+  <g filter="url(#lockupShadow)">
+  <ellipse cx="70" cy="52" rx="40" ry="16.8" fill="none" stroke="url(#d0-g0)" stroke-width="2.5" transform="rotate(-14 70 52)"/>
+     <circle cx="70" cy="52" r="24" fill="url(#d0-g0)"/>
+     <circle cx="70" cy="52" r="24" fill="none" stroke="url(#d0-g1)" stroke-width="1.5" opacity="0.5"/>
+     <path d="M 112 19 Q 113.1 22.9 117 24 Q 113.1 25.1 112 29 Q 110.9 25.1 107 24 Q 110.9 22.9 112 19 Z" fill="url(#d0-g0)" opacity="0.7"/>
+     <path d="M 126 37 Q 126.66 39.34 129 40 Q 126.66 40.66 126 43 Q 125.34 40.66 123 40 Q 125.34 39.34 126 37 Z" fill="url(#d0-g0)" opacity="0.45"/>
+     
+  <g aria-hidden="true" style="mix-blend-mode:screen" opacity="0.9">
+  <ellipse cx="70" cy="52" rx="40" ry="16.8" fill="none" stroke="none" stroke-width="2.5" transform="rotate(-14 70 52)"/>
+     <circle cx="70" cy="52" r="24" fill="url(#d0-gloss)"/>
+     <circle cx="70" cy="52" r="24" fill="none" stroke="none" stroke-width="1.5" opacity="0.5"/>
+     <path d="M 112 19 Q 113.1 22.9 117 24 Q 113.1 25.1 112 29 Q 110.9 25.1 107 24 Q 110.9 22.9 112 19 Z" fill="url(#d0-gloss)" opacity="0.7"/>
+     <path d="M 126 37 Q 126.66 39.34 129 40 Q 126.66 40.66 126 43 Q 125.34 40.66 123 40 Q 125.34 39.34 126 37 Z" fill="url(#d0-gloss)" opacity="0.45"/>
+     
+  </g>
+  <text x="148" y="46" font-family="ui-sans-serif, 'Helvetica Neue', Arial, sans-serif" font-weight="800" font-size="24" letter-spacing="0.5" fill="#201812" text-anchor="start">MARS COLONIZATION</text>
      <text x="148" y="68" font-family="ui-sans-serif, 'Helvetica Neue', Arial, sans-serif" font-weight="600" font-size="12" letter-spacing="3" fill="#C1502F" text-anchor="start" text-transform="uppercase">PROJECT</text>
+  </g>
 </svg>

@@ -1,11 +1,45 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 340 96" width="340" height="96">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 357 96" width="357" height="96">
+  <defs>
+    <filter id="lockupShadow" x="-16%" y="-28%" width="140%" height="176%" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="0.5" stdDeviation="0.5" flood-color="#0B0F16" flood-opacity="0.40"/>
+      <feDropShadow dx="0" dy="2" stdDeviation="2.2" flood-color="#0B0F16" flood-opacity="0.26"/>
+      <feDropShadow dx="0" dy="6" stdDeviation="7" flood-color="#0B0F16" flood-opacity="0.16"/>
+    </filter>
+    <linearGradient id="d6-gloss" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.55"/>
+      <stop offset="0.55" stop-color="#FFFFFF" stop-opacity="0.06"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="d6-g0" x1="0" y1="0" x2="0.85" y2="1">
+      <stop offset="0" stop-color="#61a59f"/>
+      <stop offset="0.45" stop-color="#0f766e"/>
+      <stop offset="1" stop-color="#0b554f"/>
+    </linearGradient>
+    <linearGradient id="d6-g1" x1="0" y1="0" x2="0.85" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.45" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#b8b8b8"/>
+    </linearGradient>
+  </defs>
   
-  <rect x="14" y="40" width="20" height="14" rx="2" fill="#0F766E"/>
-     <rect x="38" y="46" width="16" height="2" fill="#0F766E"/>
-     <circle cx="60" cy="47" r="12" fill="#0F766E"/>
-     <circle cx="60" cy="47" r="4" fill="#FFFFFF"/>
-     <rect x="70" y="46" width="16" height="2" fill="#0F766E"/>
-     <rect x="86" y="40" width="20" height="14" rx="2" fill="#0F766E" opacity="0.55"/>
-     <text x="118" y="44" font-family="ui-sans-serif, 'Helvetica Neue', Arial, sans-serif" font-weight="800" font-size="19" letter-spacing="0.5" fill="#052E2A" text-anchor="start">CYGNUS ROBOTICS</text>
+  <g filter="url(#lockupShadow)">
+  <rect x="14" y="40" width="20" height="14" rx="2" fill="url(#d6-g0)"/>
+     <rect x="38" y="46" width="16" height="2" fill="url(#d6-g0)"/>
+     <circle cx="60" cy="47" r="12" fill="url(#d6-g0)"/>
+     <circle cx="60" cy="47" r="4" fill="url(#d6-g1)"/>
+     <rect x="70" y="46" width="16" height="2" fill="url(#d6-g0)"/>
+     <rect x="86" y="40" width="20" height="14" rx="2" fill="url(#d6-g0)" opacity="0.55"/>
+     
+  <g aria-hidden="true" style="mix-blend-mode:screen" opacity="0.9">
+  <rect x="14" y="40" width="20" height="14" rx="2" fill="url(#d6-gloss)"/>
+     <rect x="38" y="46" width="16" height="2" fill="url(#d6-gloss)"/>
+     <circle cx="60" cy="47" r="12" fill="url(#d6-gloss)"/>
+     <circle cx="60" cy="47" r="4" fill="url(#d6-gloss)"/>
+     <rect x="70" y="46" width="16" height="2" fill="url(#d6-gloss)"/>
+     <rect x="86" y="40" width="20" height="14" rx="2" fill="url(#d6-gloss)" opacity="0.55"/>
+     
+  </g>
+  <text x="118" y="44" font-family="ui-sans-serif, 'Helvetica Neue', Arial, sans-serif" font-weight="800" font-size="19" letter-spacing="0.5" fill="#052E2A" text-anchor="start">CYGNUS ROBOTICS</text>
      <text x="118" y="63" font-family="ui-sans-serif, 'Helvetica Neue', Arial, sans-serif" font-weight="600" font-size="10" letter-spacing="2.4" fill="#0F766E" text-anchor="start" text-transform="uppercase">FLOOR ROBOTICS</text>
+  </g>
 </svg>

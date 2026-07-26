@@ -1,8 +1,34 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 340 92" width="340" height="92">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 359 92" width="359" height="92">
+  <defs>
+    <filter id="lockupShadow" x="-16%" y="-28%" width="140%" height="176%" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="0.5" stdDeviation="0.5" flood-color="#0B0F16" flood-opacity="0.40"/>
+      <feDropShadow dx="0" dy="2" stdDeviation="2.2" flood-color="#0B0F16" flood-opacity="0.26"/>
+      <feDropShadow dx="0" dy="6" stdDeviation="7" flood-color="#0B0F16" flood-opacity="0.16"/>
+    </filter>
+    <linearGradient id="d10-gloss" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.55"/>
+      <stop offset="0.55" stop-color="#FFFFFF" stop-opacity="0.06"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="d10-g0" x1="0" y1="0" x2="0.85" y2="1">
+      <stop offset="0" stop-color="#d78e61"/>
+      <stop offset="0.45" stop-color="#c2540f"/>
+      <stop offset="1" stop-color="#8c3c0b"/>
+    </linearGradient>
+  </defs>
   
-  <ellipse cx="42" cy="46" rx="26" ry="10.92" fill="none" stroke="#C2540F" stroke-width="2.2" transform="rotate(-12 42 46)"/>
-     <path d="M 56 30 L 72 38 L 56 46" fill="none" stroke="#C2540F" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" transform="rotate(-12 42 46)"/>
-     <rect x="34" y="42" width="14" height="14" rx="2" fill="#C2540F" transform="rotate(-12 42 46)"/>
-     <text x="92" y="42" font-family="ui-sans-serif, 'Helvetica Neue', Arial, sans-serif" font-weight="800" font-size="18" letter-spacing="0.4" fill="#3A2313" text-anchor="start">ORBITAL FREIGHT CO</text>
+  <g filter="url(#lockupShadow)">
+  <ellipse cx="42" cy="46" rx="26" ry="10.92" fill="none" stroke="url(#d10-g0)" stroke-width="2.2" transform="rotate(-12 42 46)"/>
+     <path d="M 56 30 L 72 38 L 56 46" fill="none" stroke="url(#d10-g0)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" transform="rotate(-12 42 46)"/>
+     <rect x="34" y="42" width="14" height="14" rx="2" fill="url(#d10-g0)" transform="rotate(-12 42 46)"/>
+     
+  <g aria-hidden="true" style="mix-blend-mode:screen" opacity="0.9">
+  <ellipse cx="42" cy="46" rx="26" ry="10.92" fill="none" stroke="none" stroke-width="2.2" transform="rotate(-12 42 46)"/>
+     <path d="M 56 30 L 72 38 L 56 46" fill="none" stroke="none" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" transform="rotate(-12 42 46)"/>
+     <rect x="34" y="42" width="14" height="14" rx="2" fill="url(#d10-gloss)" transform="rotate(-12 42 46)"/>
+     
+  </g>
+  <text x="92" y="42" font-family="ui-sans-serif, 'Helvetica Neue', Arial, sans-serif" font-weight="800" font-size="18" letter-spacing="0.4" fill="#3A2313" text-anchor="start">ORBITAL FREIGHT CO</text>
      <text x="92" y="62" font-family="ui-sans-serif, 'Helvetica Neue', Arial, sans-serif" font-weight="600" font-size="9.5" letter-spacing="2" fill="#C2540F" text-anchor="start" text-transform="uppercase">LOGISTICS &amp; OPS</text>
+  </g>
 </svg>

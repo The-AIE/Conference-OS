@@ -1,7 +1,37 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 92" width="360" height="92">
-  <rect width="360" height="92" fill="#FFFFFF"/>
-  <circle cx="44" cy="46" r="24" fill="#0E7490"/>
-     <circle cx="54" cy="40" r="21" fill="#FFFFFF"/>
-     <text x="92" y="42" font-family="ui-sans-serif, 'Helvetica Neue', Arial, sans-serif" font-weight="800" font-size="18" letter-spacing="0.3" fill="#0B3A47" text-anchor="start">THE EUROPA INSTITUTE</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 384 92" width="384" height="92">
+  <defs>
+    <filter id="lockupShadow" x="-16%" y="-28%" width="140%" height="176%" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="0.5" stdDeviation="0.5" flood-color="#0B0F16" flood-opacity="0.40"/>
+      <feDropShadow dx="0" dy="2" stdDeviation="2.2" flood-color="#0B0F16" flood-opacity="0.26"/>
+      <feDropShadow dx="0" dy="6" stdDeviation="7" flood-color="#0B0F16" flood-opacity="0.16"/>
+    </filter>
+    <linearGradient id="d12-gloss" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.55"/>
+      <stop offset="0.55" stop-color="#FFFFFF" stop-opacity="0.06"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="d12-g0" x1="0" y1="0" x2="0.85" y2="1">
+      <stop offset="0" stop-color="#60a3b6"/>
+      <stop offset="0.45" stop-color="#0e7490"/>
+      <stop offset="1" stop-color="#0a5468"/>
+    </linearGradient>
+    <linearGradient id="d12-g1" x1="0" y1="0" x2="0.85" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.45" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#b8b8b8"/>
+    </linearGradient>
+  </defs>
+  <rect width="384" height="92" fill="#FFFFFF"/>
+  <g filter="url(#lockupShadow)">
+  <circle cx="44" cy="46" r="24" fill="url(#d12-g0)"/>
+     <circle cx="54" cy="40" r="21" fill="url(#d12-g1)"/>
+     
+  <g aria-hidden="true" style="mix-blend-mode:screen" opacity="0.9">
+  <circle cx="44" cy="46" r="24" fill="url(#d12-gloss)"/>
+     <circle cx="54" cy="40" r="21" fill="url(#d12-gloss)"/>
+     
+  </g>
+  <text x="92" y="42" font-family="ui-sans-serif, 'Helvetica Neue', Arial, sans-serif" font-weight="800" font-size="18" letter-spacing="0.3" fill="#0B3A47" text-anchor="start">THE EUROPA INSTITUTE</text>
      <text x="92" y="62" font-family="ui-sans-serif, 'Helvetica Neue', Arial, sans-serif" font-weight="600" font-size="9.5" letter-spacing="2" fill="#0E7490" text-anchor="start" text-transform="uppercase">ETHICS &amp; EDUCATION</text>
+  </g>
 </svg>

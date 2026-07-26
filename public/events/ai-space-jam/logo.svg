@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 150" width="600" height="150" role="img" aria-label="AI Space Jam">
+  <title>AI Space Jam</title>
+  <!--
+    On-dark mark. Both places this renders — the public header (bg-space-900)
+    and the event hero (over the starfield) — are dark, so the wordmark is set
+    light. If it ever needs to sit on white, make a separate light variant
+    rather than compromising the contrast of this one.
+  -->
+  <defs>
+    <!-- Planet body: nebula violet into the rocket orange the site already uses. -->
+    <linearGradient id="sjPlanet" x1="0.15" y1="0" x2="0.85" y2="1">
+      <stop offset="0" stop-color="#A78BFA"/>
+      <stop offset="0.55" stop-color="#6366F1"/>
+      <stop offset="1" stop-color="#F97316"/>
+    </linearGradient>
+    <linearGradient id="sjRing" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#38BDF8"/>
+      <stop offset="1" stop-color="#22D3EE"/>
+    </linearGradient>
+    <!--
+      The ring passes behind the planet. Rather than drawing two arcs and hoping
+      they meet, draw the whole ellipse twice and mask the front pass to the
+      lower half — the geometry stays correct at any size.
+    -->
+    <mask id="sjRingFront">
+      <rect x="0" y="75" width="230" height="150" fill="#fff"/>
+    </mask>
+
+    <!-- Specular highlight: off-centre toward the light, so the disc reads as a sphere. -->
+    <radialGradient id="sjGloss" cx="0.34" cy="0.28" r="0.62">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.55"/>
+      <stop offset="0.45" stop-color="#FFFFFF" stop-opacity="0.10"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <!-- Terminator: the shaded limb opposite the light. -->
+    <radialGradient id="sjShade" cx="0.68" cy="0.76" r="0.72">
+      <stop offset="0.35" stop-color="#0B0F16" stop-opacity="0"/>
+      <stop offset="1" stop-color="#0B0F16" stop-opacity="0.45"/>
+    </radialGradient>
+
+    <!-- Same three-layer shadow the sponsor lockups use, so the set is lit alike. -->
+    <filter id="sjShadow" x="-25%" y="-25%" width="150%" height="150%" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="1" stdDeviation="1" flood-color="#000000" flood-opacity="0.45"/>
+      <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#000000" flood-opacity="0.30"/>
+    </filter>
+  </defs>
+
+  <!-- ── Mark ─────────────────────────────────────────────── -->
+  <g transform="translate(6, 0)" filter="url(#sjShadow)">
+    <ellipse cx="82" cy="75" rx="72" ry="24"
+             fill="none" stroke="url(#sjRing)" stroke-width="7"
+             transform="rotate(-20 82 75)"/>
+
+    <circle cx="82" cy="75" r="44" fill="url(#sjPlanet)"/>
+    <!-- Shade then highlight, in that order: the terminator sits under the
+         specular so the lit side stays the brightest part of the sphere. -->
+    <circle cx="82" cy="75" r="44" fill="url(#sjShade)"/>
+    <circle cx="82" cy="75" r="44" fill="url(#sjGloss)"/>
+
+    <g mask="url(#sjRingFront)">
+      <ellipse cx="82" cy="75" rx="72" ry="24"
+               fill="none" stroke="url(#sjRing)" stroke-width="7"
+               transform="rotate(-20 82 75)"/>
+    </g>
+
+    <!-- Four-point sparkle, sitting proud of the planet's upper-right limb. -->
+    <path d="M 116 34 Q 119.5 44.5 130 48 Q 119.5 51.5 116 62 Q 112.5 51.5 102 48 Q 112.5 44.5 116 34 Z"
+          fill="#FFFFFF"/>
+  </g>
+
+  <!--
+    ── Wordmark ──────────────────────────────────────────────
+    One <text> with tspans, not three positioned <text> elements: the browser
+    computes each run's advance, so word spacing survives font substitution.
+    Hardcoding x per word is what clipped the sponsor lockups.
+  -->
+  <text x="182" y="92" xml:space="preserve"
+        font-family="Montserrat, ui-sans-serif, 'Helvetica Neue', Arial, sans-serif"
+        font-size="46" font-weight="800" letter-spacing="-0.5">
+    <tspan fill="#FB923C">AI</tspan><tspan fill="#FFFFFF"> Space</tspan><tspan fill="#818CF8"> Jam</tspan>
+  </text>
+</svg>

@@ -1,9 +1,41 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 390 92" width="390" height="92">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 406 92" width="406" height="92">
+  <defs>
+    <filter id="lockupShadow" x="-16%" y="-28%" width="140%" height="176%" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="0.5" stdDeviation="0.5" flood-color="#0B0F16" flood-opacity="0.40"/>
+      <feDropShadow dx="0" dy="2" stdDeviation="2.2" flood-color="#0B0F16" flood-opacity="0.26"/>
+      <feDropShadow dx="0" dy="6" stdDeviation="7" flood-color="#0B0F16" flood-opacity="0.16"/>
+    </filter>
+    <linearGradient id="d9-gloss" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.55"/>
+      <stop offset="0.55" stop-color="#FFFFFF" stop-opacity="0.06"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="d9-g0" x1="0" y1="0" x2="0.85" y2="1">
+      <stop offset="0" stop-color="#8698ab"/>
+      <stop offset="0.45" stop-color="#47637f"/>
+      <stop offset="1" stop-color="#33475b"/>
+    </linearGradient>
+    <linearGradient id="d9-g1" x1="0" y1="0" x2="0.85" y2="1">
+      <stop offset="0" stop-color="#739ec2"/>
+      <stop offset="0.45" stop-color="#2b6ca3"/>
+      <stop offset="1" stop-color="#1f4e75"/>
+    </linearGradient>
+  </defs>
   
-  <circle cx="42" cy="46" r="24" fill="none" stroke="#47637F" stroke-width="2.4"/>
-     <ellipse cx="42" cy="46" rx="9" ry="24" fill="none" stroke="#47637F" stroke-width="1.8"/>
-     <line x1="18" y1="46" x2="66" y2="46" stroke="#47637F" stroke-width="1.8"/>
-     <circle cx="42" cy="22" r="3" fill="#2B6CA3"/>
-     <text x="88" y="42" font-family="ui-sans-serif, 'Helvetica Neue', Arial, sans-serif" font-weight="800" font-size="18" letter-spacing="0.3" fill="#111A26" text-anchor="start">MERIDIAN SPACE SYSTEMS</text>
+  <g filter="url(#lockupShadow)">
+  <circle cx="42" cy="46" r="24" fill="none" stroke="url(#d9-g0)" stroke-width="2.4"/>
+     <ellipse cx="42" cy="46" rx="9" ry="24" fill="none" stroke="url(#d9-g0)" stroke-width="1.8"/>
+     <line x1="18" y1="46" x2="66" y2="46" stroke="url(#d9-g0)" stroke-width="1.8"/>
+     <circle cx="42" cy="22" r="3" fill="url(#d9-g1)"/>
+     
+  <g aria-hidden="true" style="mix-blend-mode:screen" opacity="0.9">
+  <circle cx="42" cy="46" r="24" fill="none" stroke="none" stroke-width="2.4"/>
+     <ellipse cx="42" cy="46" rx="9" ry="24" fill="none" stroke="none" stroke-width="1.8"/>
+     <line x1="18" y1="46" x2="66" y2="46" stroke="none" stroke-width="1.8"/>
+     <circle cx="42" cy="22" r="3" fill="url(#d9-gloss)"/>
+     
+  </g>
+  <text x="88" y="42" font-family="ui-sans-serif, 'Helvetica Neue', Arial, sans-serif" font-weight="800" font-size="18" letter-spacing="0.3" fill="#111A26" text-anchor="start">MERIDIAN SPACE SYSTEMS</text>
      <text x="88" y="62" font-family="ui-sans-serif, 'Helvetica Neue', Arial, sans-serif" font-weight="600" font-size="9.5" letter-spacing="1.8" fill="#2B6CA3" text-anchor="start" text-transform="uppercase">NAVIGATION &amp; WAYFINDING</text>
+  </g>
 </svg>

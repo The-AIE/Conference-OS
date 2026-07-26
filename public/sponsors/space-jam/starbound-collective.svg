@@ -1,8 +1,39 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 290 92" width="290" height="92">
+  <defs>
+    <filter id="lockupShadow" x="-16%" y="-28%" width="140%" height="176%" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="0.5" stdDeviation="0.5" flood-color="#0B0F16" flood-opacity="0.40"/>
+      <feDropShadow dx="0" dy="2" stdDeviation="2.2" flood-color="#0B0F16" flood-opacity="0.26"/>
+      <feDropShadow dx="0" dy="6" stdDeviation="7" flood-color="#0B0F16" flood-opacity="0.16"/>
+    </filter>
+    <linearGradient id="d13-gloss" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.55"/>
+      <stop offset="0.55" stop-color="#FFFFFF" stop-opacity="0.06"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="d13-g0" x1="0" y1="0" x2="0.85" y2="1">
+      <stop offset="0" stop-color="#7695e5"/>
+      <stop offset="0.45" stop-color="#2f5fd8"/>
+      <stop offset="1" stop-color="#22449c"/>
+    </linearGradient>
+    <linearGradient id="d13-g1" x1="0" y1="0" x2="0.85" y2="1">
+      <stop offset="0" stop-color="#88a0e3"/>
+      <stop offset="0.45" stop-color="#4a6fd4"/>
+      <stop offset="1" stop-color="#355099"/>
+    </linearGradient>
+  </defs>
   
-  <path d="M 46 24 Q 50.84 41.16 68 46 Q 50.84 50.84 46 68 Q 41.16 50.84 24 46 Q 41.16 41.16 46 24 Z" fill="#2F5FD8" opacity="1"/>
-     <path d="M 74 21 Q 75.1 24.9 79 26 Q 75.1 27.1 74 31 Q 72.9 27.1 69 26 Q 72.9 24.9 74 21 Z" fill="#4A6FD4" opacity="0.7"/>
-     <path d="M 24 62 Q 24.88 65.12 28 66 Q 24.88 66.88 24 70 Q 23.12 66.88 20 66 Q 23.12 65.12 24 62 Z" fill="#4A6FD4" opacity="0.6"/>
-     <text x="100" y="42" font-family="ui-sans-serif, 'Helvetica Neue', Arial, sans-serif" font-weight="800" font-size="20" letter-spacing="0.6" fill="#0B1638" text-anchor="start">STARBOUND</text>
+  <g filter="url(#lockupShadow)">
+  <path d="M 46 24 Q 50.84 41.16 68 46 Q 50.84 50.84 46 68 Q 41.16 50.84 24 46 Q 41.16 41.16 46 24 Z" fill="url(#d13-g0)" opacity="1"/>
+     <path d="M 74 21 Q 75.1 24.9 79 26 Q 75.1 27.1 74 31 Q 72.9 27.1 69 26 Q 72.9 24.9 74 21 Z" fill="url(#d13-g1)" opacity="0.7"/>
+     <path d="M 24 62 Q 24.88 65.12 28 66 Q 24.88 66.88 24 70 Q 23.12 66.88 20 66 Q 23.12 65.12 24 62 Z" fill="url(#d13-g1)" opacity="0.6"/>
+     
+  <g aria-hidden="true" style="mix-blend-mode:screen" opacity="0.9">
+  <path d="M 46 24 Q 50.84 41.16 68 46 Q 50.84 50.84 46 68 Q 41.16 50.84 24 46 Q 41.16 41.16 46 24 Z" fill="url(#d13-gloss)" opacity="1"/>
+     <path d="M 74 21 Q 75.1 24.9 79 26 Q 75.1 27.1 74 31 Q 72.9 27.1 69 26 Q 72.9 24.9 74 21 Z" fill="url(#d13-gloss)" opacity="0.7"/>
+     <path d="M 24 62 Q 24.88 65.12 28 66 Q 24.88 66.88 24 70 Q 23.12 66.88 20 66 Q 23.12 65.12 24 62 Z" fill="url(#d13-gloss)" opacity="0.6"/>
+     
+  </g>
+  <text x="100" y="42" font-family="ui-sans-serif, 'Helvetica Neue', Arial, sans-serif" font-weight="800" font-size="20" letter-spacing="0.6" fill="#0B1638" text-anchor="start">STARBOUND</text>
      <text x="100" y="63" font-family="ui-sans-serif, 'Helvetica Neue', Arial, sans-serif" font-weight="700" font-size="14" letter-spacing="1.6" fill="#4A6FD4" text-anchor="start">COLLECTIVE</text>
+  </g>
 </svg>

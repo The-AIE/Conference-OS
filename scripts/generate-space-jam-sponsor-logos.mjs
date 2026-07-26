@@ -17,6 +17,12 @@
  * `h-16 w-auto object-contain`, so intrinsic aspect ratio drives layout.
  *
  * Run: node scripts/generate-space-jam-sponsor-logos.mjs
+ *
+ * Then ALWAYS run the edge check — these lockups use a font stack, so a canvas
+ * that fits on your machine can clip on someone else's:
+ *   node scripts/check-space-jam-logos.mjs
+ *
+ * Adding a sponsor: docs/runbooks/space-jam-demo-assets.md
  */
 
 import { writeFileSync, mkdirSync } from "node:fs";
@@ -70,10 +76,157 @@ function sub(text, x, y, size, color, spacing = 1.2, anchor = "start") {
   return `<text x="${x}" y="${y}" font-family="${FONT}" font-weight="600" font-size="${size}" letter-spacing="${spacing}" fill="${color}" text-anchor="${anchor}" text-transform="uppercase">${text}</text>`;
 }
 
+/**
+ * Rough advance-width estimate for a run of text, in user units.
+ *
+ * These lockups set a font *stack*, so the glyphs that actually render depend
+ * on the viewer's machine. A hardcoded viewBox that just fits in Helvetica
+ * clips the last character the moment a wider fallback is substituted — which
+ * is exactly how "PARSEC VENTURES" lost its final S. Estimating on the wide
+ * side and sizing the canvas to fit means substitution costs whitespace
+ * instead of letters.
+ */
+const AVG_ADVANCE_EM = 0.72; // upper-case sans, weight 600–800, measured wide
+function estimateTextWidth(text, size, spacing) {
+  return text.length * (size * AVG_ADVANCE_EM + Number(spacing || 0));
+}
+
+/**
+ * Widen `w` until every left-anchored <text> in `inner` fits with a margin.
+ * Left-anchored runs are the only ones that can overflow the right edge.
+ */
+// Wide enough to clear the widest realistic font substitution *and* the
+// ambient drop shadow, which spreads a few units past the glyph edge.
+const RIGHT_MARGIN = 26;
+function widthFittingText(w, inner) {
+  const textRe =
+    /<text\s+x="([\d.]+)"[^>]*?font-size="([\d.]+)"[^>]*?letter-spacing="([\d.-]+)"[^>]*?(?:text-anchor="(\w+)")?[^>]*>([^<]*)<\/text>/g;
+  let needed = w;
+  for (const m of inner.matchAll(textRe)) {
+    const [, x, size, spacing, anchor, text] = m;
+    if (anchor && anchor !== "start") continue;
+    const end =
+      Number(x) + estimateTextWidth(text, Number(size), Number(spacing)) + RIGHT_MARGIN;
+    if (end > needed) needed = Math.ceil(end);
+  }
+  return needed;
+}
+
+/**
+ * Three-layer shadow. A real object casts a tight dark contact shadow where it
+ * meets the surface plus a broad soft one further out; one blur alone reads as
+ * a sticker with a glow behind it.
+ */
+const SHADOW_FILTER = `<filter id="lockupShadow" x="-16%" y="-28%" width="140%" height="176%" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="0.5" stdDeviation="0.5" flood-color="#0B0F16" flood-opacity="0.40"/>
+      <feDropShadow dx="0" dy="2" stdDeviation="2.2" flood-color="#0B0F16" flood-opacity="0.26"/>
+      <feDropShadow dx="0" dy="6" stdDeviation="7" flood-color="#0B0F16" flood-opacity="0.16"/>
+    </filter>`;
+
+// ── dimensional shading ─────────────────────────────────────
+
+/** Mix a hex toward white (amount > 0) or black (amount < 0). */
+function shade(hex, amount) {
+  const n = parseInt(hex.slice(1), 16);
+  const ch = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((c) => {
+    const target = amount >= 0 ? 255 : 0;
+    const v = Math.round(c + (target - c) * Math.abs(amount));
+    return Math.max(0, Math.min(255, v));
+  });
+  return `#${ch.map((c) => c.toString(16).padStart(2, "0")).join("")}`;
+}
+
+/**
+ * Give an icon volume.
+ *
+ * Every flat `fill`/`stroke` colour becomes a three-stop diagonal ramp — a lit
+ * tint at the top-left, the brand colour through the middle, a shaded edge at
+ * the bottom-right — so each shape reads as a form catching a single light
+ * rather than a cut-out. A gloss pass then overlays the same geometry filled
+ * with a white-to-transparent gradient and masked to the upper half, which is
+ * what sells curvature on the spheres and rings.
+ *
+ * Done by rewriting the markup rather than by hand, so all fourteen lockups are
+ * lit identically and a new sponsor gets it for free.
+ */
+function depthify(inner, idPrefix) {
+  const colors = new Map();
+  const register = (hex) => {
+    const key = hex.toLowerCase();
+    if (!colors.has(key)) colors.set(key, `${idPrefix}-g${colors.size}`);
+    return colors.get(key);
+  };
+
+  // `none` and url(...) references must pass through untouched.
+  const isPlainHex = (v) => /^#[0-9a-fA-F]{6}$/.test(v);
+
+  const shaded = inner.replace(
+    /(fill|stroke)="(#[0-9a-fA-F]{6})"/g,
+    (match, attr, hex) => (isPlainHex(hex) ? `${attr}="url(#${register(hex)})"` : match),
+  );
+
+  if (colors.size === 0) return { markup: inner, defs: "" };
+
+  const gradients = [...colors.entries()]
+    .map(
+      ([hex, id]) => `<linearGradient id="${id}" x1="0" y1="0" x2="0.85" y2="1">
+      <stop offset="0" stop-color="${shade(hex, 0.34)}"/>
+      <stop offset="0.45" stop-color="${hex}"/>
+      <stop offset="1" stop-color="${shade(hex, -0.28)}"/>
+    </linearGradient>`,
+    )
+    .join("\n    ");
+
+  // Gloss: the same shapes re-coloured white and faded downward, so solid forms
+  // catch a highlight. Deliberately fills only — laying white over a 2px stroke
+  // just eats its contrast, which visibly washed out the line-art marks
+  // (Meridian, Parsec, Cygnus) on the first pass. Stroked shapes get their
+  // dimension from the gradient ramp alone.
+  const gloss = inner
+    .replace(/(fill)="#[0-9a-fA-F]{6}"/g, `$1="url(#${idPrefix}-gloss)"`)
+    .replace(/(stroke)="#[0-9a-fA-F]{6}"/g, `$1="none"`);
+
+  const defs = `<linearGradient id="${idPrefix}-gloss" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.55"/>
+      <stop offset="0.55" stop-color="#FFFFFF" stop-opacity="0.06"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    ${gradients}`;
+
+  return {
+    markup: `${shaded}
+  <g aria-hidden="true" style="mix-blend-mode:screen" opacity="0.9">
+  ${gloss}
+  </g>`,
+    defs,
+  };
+}
+
+let docSeq = 0;
+
 function doc(w, h, bg, inner) {
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}">
-  ${bg ? `<rect width="${w}" height="${h}" fill="${bg}"/>` : ""}
-  ${inner}
+  const width = widthFittingText(w, inner);
+  const idPrefix = `d${docSeq++}`;
+
+  // Only the icon gets modelled. Running a gradient through the wordmark costs
+  // contrast at small sizes for a effect nobody reads at 16px, so text keeps a
+  // solid fill and takes its depth from the shared shadow.
+  const iconEnd = inner.search(/<text[\s>]/);
+  const iconPart = iconEnd === -1 ? inner : inner.slice(0, iconEnd);
+  const textPart = iconEnd === -1 ? "" : inner.slice(iconEnd);
+
+  const { markup, defs } = depthify(iconPart, idPrefix);
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${h}" width="${width}" height="${h}">
+  <defs>
+    ${SHADOW_FILTER}
+    ${defs}
+  </defs>
+  ${bg ? `<rect width="${width}" height="${h}" fill="${bg}"/>` : ""}
+  <g filter="url(#lockupShadow)">
+  ${markup}
+  ${textPart}
+  </g>
 </svg>
 `;
 }

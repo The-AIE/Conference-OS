@@ -1,8 +1,39 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 250 100" width="250" height="100">
+  <defs>
+    <filter id="lockupShadow" x="-16%" y="-28%" width="140%" height="176%" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="0.5" stdDeviation="0.5" flood-color="#0B0F16" flood-opacity="0.40"/>
+      <feDropShadow dx="0" dy="2" stdDeviation="2.2" flood-color="#0B0F16" flood-opacity="0.26"/>
+      <feDropShadow dx="0" dy="6" stdDeviation="7" flood-color="#0B0F16" flood-opacity="0.16"/>
+    </filter>
+    <linearGradient id="d4-gloss" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.55"/>
+      <stop offset="0.55" stop-color="#FFFFFF" stop-opacity="0.06"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="d4-g0" x1="0" y1="0" x2="0.85" y2="1">
+      <stop offset="0" stop-color="#fcb77e"/>
+      <stop offset="0.45" stop-color="#fb923c"/>
+      <stop offset="1" stop-color="#b5692b"/>
+    </linearGradient>
+    <linearGradient id="d4-g1" x1="0" y1="0" x2="0.85" y2="1">
+      <stop offset="0" stop-color="#fba365"/>
+      <stop offset="0.45" stop-color="#f97316"/>
+      <stop offset="1" stop-color="#b35310"/>
+    </linearGradient>
+  </defs>
   
-  <path d="M 30 30 Q 30.88 33.12 34 34 Q 30.88 34.88 30 38 Q 29.12 34.88 26 34 Q 29.12 33.12 30 30 Z" fill="#FB923C" opacity="0.6"/>
-     <path d="M 46 20 C 50 40, 62 44, 78 48 C 62 52, 50 56, 46 76 C 42 56, 30 52, 14 48 C 30 44, 42 40, 46 20 Z" fill="#FB923C"/>
-     <path d="M 76 23 Q 76.66 25.34 79 26 Q 76.66 26.66 76 29 Q 75.34 26.66 73 26 Q 75.34 25.34 76 23 Z" fill="#F97316" opacity="0.7"/>
-     <text x="100" y="42" font-family="ui-sans-serif, 'Helvetica Neue', Arial, sans-serif" font-weight="800" font-size="22" letter-spacing="0.6" fill="#18181B" text-anchor="start">NOVA</text>
+  <g filter="url(#lockupShadow)">
+  <path d="M 30 30 Q 30.88 33.12 34 34 Q 30.88 34.88 30 38 Q 29.12 34.88 26 34 Q 29.12 33.12 30 30 Z" fill="url(#d4-g0)" opacity="0.6"/>
+     <path d="M 46 20 C 50 40, 62 44, 78 48 C 62 52, 50 56, 46 76 C 42 56, 30 52, 14 48 C 30 44, 42 40, 46 20 Z" fill="url(#d4-g0)"/>
+     <path d="M 76 23 Q 76.66 25.34 79 26 Q 76.66 26.66 76 29 Q 75.34 26.66 73 26 Q 75.34 25.34 76 23 Z" fill="url(#d4-g1)" opacity="0.7"/>
+     
+  <g aria-hidden="true" style="mix-blend-mode:screen" opacity="0.9">
+  <path d="M 30 30 Q 30.88 33.12 34 34 Q 30.88 34.88 30 38 Q 29.12 34.88 26 34 Q 29.12 33.12 30 30 Z" fill="url(#d4-gloss)" opacity="0.6"/>
+     <path d="M 46 20 C 50 40, 62 44, 78 48 C 62 52, 50 56, 46 76 C 42 56, 30 52, 14 48 C 30 44, 42 40, 46 20 Z" fill="url(#d4-gloss)"/>
+     <path d="M 76 23 Q 76.66 25.34 79 26 Q 76.66 26.66 76 29 Q 75.34 26.66 73 26 Q 75.34 25.34 76 23 Z" fill="url(#d4-gloss)" opacity="0.7"/>
+     
+  </g>
+  <text x="100" y="42" font-family="ui-sans-serif, 'Helvetica Neue', Arial, sans-serif" font-weight="800" font-size="22" letter-spacing="0.6" fill="#18181B" text-anchor="start">NOVA</text>
      <text x="100" y="64" font-family="ui-sans-serif, 'Helvetica Neue', Arial, sans-serif" font-weight="700" font-size="15" letter-spacing="2" fill="#C2610E" text-anchor="start">FOUNDRY</text>
+  </g>
 </svg>

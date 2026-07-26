@@ -1,12 +1,47 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 280 130" width="280" height="130">
+  <defs>
+    <filter id="lockupShadow" x="-16%" y="-28%" width="140%" height="176%" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="0.5" stdDeviation="0.5" flood-color="#0B0F16" flood-opacity="0.40"/>
+      <feDropShadow dx="0" dy="2" stdDeviation="2.2" flood-color="#0B0F16" flood-opacity="0.26"/>
+      <feDropShadow dx="0" dy="6" stdDeviation="7" flood-color="#0B0F16" flood-opacity="0.16"/>
+    </filter>
+    <linearGradient id="d11-gloss" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.55"/>
+      <stop offset="0.55" stop-color="#FFFFFF" stop-opacity="0.06"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="d11-g0" x1="0" y1="0" x2="0.85" y2="1">
+      <stop offset="0" stop-color="#9d6bad"/>
+      <stop offset="0.45" stop-color="#6b1f82"/>
+      <stop offset="1" stop-color="#4d165e"/>
+    </linearGradient>
+    <linearGradient id="d11-g1" x1="0" y1="0" x2="0.85" y2="1">
+      <stop offset="0" stop-color="#b878c4"/>
+      <stop offset="0.45" stop-color="#9333a6"/>
+      <stop offset="1" stop-color="#6a2578"/>
+    </linearGradient>
+  </defs>
   
-  <circle cx="52" cy="52" r="5.5" fill="#6B1F82"/>
-     <circle cx="70" cy="46" r="4" fill="#9333A6" opacity="0.9"/>
-     <circle cx="84" cy="34" r="2.8" fill="#9333A6" opacity="0.7"/>
-     <path d="M 52 52 A 24 24 0 0 1 84 34" fill="none" stroke="#9333A6" stroke-width="1.6" opacity="0.5"/>
-     <circle cx="34" cy="62" r="3.2" fill="#9333A6" opacity="0.8"/>
-     <path d="M 52 52 A 20 20 0 0 0 34 62" fill="none" stroke="#9333A6" stroke-width="1.6" opacity="0.5"/>
-     <path d="M 96 21 Q 96.66 23.34 99 24 Q 96.66 24.66 96 27 Q 95.34 24.66 93 24 Q 95.34 23.34 96 21 Z" fill="#9333A6" opacity="0.6"/>
-     <text x="16" y="92" font-family="ui-sans-serif, 'Helvetica Neue', Arial, sans-serif" font-weight="600" font-size="12" letter-spacing="1.6" fill="#7C2D91" text-anchor="start" text-transform="uppercase">ANDROMEDA GALAXY</text>
+  <g filter="url(#lockupShadow)">
+  <circle cx="52" cy="52" r="5.5" fill="url(#d11-g0)"/>
+     <circle cx="70" cy="46" r="4" fill="url(#d11-g1)" opacity="0.9"/>
+     <circle cx="84" cy="34" r="2.8" fill="url(#d11-g1)" opacity="0.7"/>
+     <path d="M 52 52 A 24 24 0 0 1 84 34" fill="none" stroke="url(#d11-g1)" stroke-width="1.6" opacity="0.5"/>
+     <circle cx="34" cy="62" r="3.2" fill="url(#d11-g1)" opacity="0.8"/>
+     <path d="M 52 52 A 20 20 0 0 0 34 62" fill="none" stroke="url(#d11-g1)" stroke-width="1.6" opacity="0.5"/>
+     <path d="M 96 21 Q 96.66 23.34 99 24 Q 96.66 24.66 96 27 Q 95.34 24.66 93 24 Q 95.34 23.34 96 21 Z" fill="url(#d11-g1)" opacity="0.6"/>
+     
+  <g aria-hidden="true" style="mix-blend-mode:screen" opacity="0.9">
+  <circle cx="52" cy="52" r="5.5" fill="url(#d11-gloss)"/>
+     <circle cx="70" cy="46" r="4" fill="url(#d11-gloss)" opacity="0.9"/>
+     <circle cx="84" cy="34" r="2.8" fill="url(#d11-gloss)" opacity="0.7"/>
+     <path d="M 52 52 A 24 24 0 0 1 84 34" fill="none" stroke="none" stroke-width="1.6" opacity="0.5"/>
+     <circle cx="34" cy="62" r="3.2" fill="url(#d11-gloss)" opacity="0.8"/>
+     <path d="M 52 52 A 20 20 0 0 0 34 62" fill="none" stroke="none" stroke-width="1.6" opacity="0.5"/>
+     <path d="M 96 21 Q 96.66 23.34 99 24 Q 96.66 24.66 96 27 Q 95.34 24.66 93 24 Q 95.34 23.34 96 21 Z" fill="url(#d11-gloss)" opacity="0.6"/>
+     
+  </g>
+  <text x="16" y="92" font-family="ui-sans-serif, 'Helvetica Neue', Arial, sans-serif" font-weight="600" font-size="12" letter-spacing="1.6" fill="#7C2D91" text-anchor="start" text-transform="uppercase">ANDROMEDA GALAXY</text>
      <text x="16" y="114" font-family="ui-sans-serif, 'Helvetica Neue', Arial, sans-serif" font-weight="700" font-size="17" letter-spacing="0.2" fill="#2B0E33" text-anchor="start">Chamber of Commerce</text>
+  </g>
 </svg>

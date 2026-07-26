@@ -41,7 +41,9 @@ import {
 } from "@prisma/client";
 
 const EVENT_SLUG = "ai-space-jam" as const;
-const EVENT_NAME = "AI Space Jam";
+// Slug stays `ai-space-jam` — it is linked from docs, tests and prod URLs, and
+// the year belongs in the display name, not the permalink.
+const EVENT_NAME = "AI Space Jam 2027";
 
 // Jun 15–16 2027 (America/New_York; EDT = UTC-4)
 const DAY1 = "2027-06-15";
@@ -60,8 +62,82 @@ function slugify(title: string): string {
     .slice(0, 80);
 }
 
-/** DiceBear bottts avatar — unique per speaker name (allowlisted in next.config). */
+/**
+ * Hand-directed painted portraits under public/avatars/space-jam/, keyed by a
+ * kebab-case slug of the person's full name. Briefs and the locked style spec
+ * live in scripts/space-jam-portrait-briefs.json; scripts/
+ * process-space-jam-portraits.mjs turns raw renders into the committed webp.
+ *
+ * Anyone added to the demo cast later without a matching portrait falls back to
+ * the DiceBear placeholder rather than rendering a broken image. That fallback
+ * is silent, so a slug typo looks like "the art didn't work" — if someone shows
+ * up as a robot they weren't meant to be, check the slug against the filename
+ * first.
+ *
+ * Adding a cast member: docs/runbooks/space-jam-demo-assets.md
+ */
+function portraitSlug(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+}
+
+const PORTRAIT_SLUGS = new Set([
+  // Speakers
+  "dr-nebula-vex",
+  "cmdr-quasar-lune",
+  "prof-comet-ashford",
+  "capt-solara-mink",
+  "zeno-pulsar",
+  "lyra-kest",
+  "orion-vale",
+  "dr-nova-helix",
+  "atlas-rinn",
+  "mira-quill",
+  "juno-drift",
+  "pax-ellara",
+  "rio-celeste",
+  "vex-andromeda",
+  "iris-kalu",
+  "titan-brooks",
+  // Attendees
+  "aria-kepler",
+  "bo-tsiolkovsky",
+  "cyra-valles",
+  "dex-mare",
+  "elara-sagan",
+  "finn-apogee",
+  "gia-rille",
+  "hux-perigee",
+  // Scholarship recipients
+  "ivy-corona",
+  "jules-transit",
+  "kira-apsis",
+  "lex-umbra",
+  // Profile-testing registrant cohort
+  "pip-nova",
+  "jax-helix",
+  "remy-drift",
+  "sable-orbit",
+  "tessa-quark",
+  "odo-marsh",
+  "wren-callisto",
+  "bexx-torro",
+  "sol-ferrier",
+  "nia-ostrom",
+  "kip-halberd",
+  "vala-reyes",
+  "grum-tock",
+  "echo-lindqvist",
+  "tam-osei",
+]);
+
 function speakerPhotoUrl(name: string): string {
+  const slug = portraitSlug(name);
+  if (PORTRAIT_SLUGS.has(slug)) {
+    return `/avatars/space-jam/${slug}.webp`;
+  }
   return `https://api.dicebear.com/9.x/bottts/png?seed=${encodeURIComponent(name)}`;
 }
 
@@ -292,7 +368,22 @@ type SessionBlueprint = {
   start: string;
   end: string;
   tags?: string[];
+  /**
+   * Pin this session to a room by name instead of letting the round-robin
+   * assign one. Used for the offsite reception, which is the only thing in the
+   * demo that happens at a venue other than the event's own — worth having,
+   * because a schedule where every session shares one venue never exercises
+   * the cross-venue path.
+   */
+  roomName?: string;
 };
+
+/**
+ * Room the day-one reception is held in, over at the offsite venue. Declared
+ * here rather than beside resolveOffsiteVenue() because SESSIONS references it
+ * at module-eval time.
+ */
+const OFFSITE_RECEPTION_ROOM = "The Improbability Lounge";
 
 const SESSIONS: SessionBlueprint[] = [
   // ── Agentic Operations ──
@@ -727,6 +818,24 @@ const SESSIONS: SessionBlueprint[] = [
     start: "15:15",
     end: "17:15",
     tags: ["workshop", "concierge", "ux"],
+  },
+
+  // ── Offsite ──
+  // The only session held away from the event venue. Keeps an offsite room on
+  // the demo schedule so venue-aware views have something to disagree about.
+  {
+    track: "Agentic Operations",
+    title: "Welcome Reception at the Heart of Gold",
+    description:
+      "Day one closes offsite at the Heart of Gold, a waterfront restaurant whose seating chart is recalculated on arrival and whose management insists this is a feature, not a fault. Drinks, small plates, and the full speaker roster in one room. The menu is confident. The bill has occasionally arrived first. Bring a towel — the staff will explain, at length, if you let them.",
+    speakerKey: "quasar",
+    coSpeakers: ["solara"],
+    sessionType: "NETWORKING",
+    day: DAY1,
+    start: "18:30",
+    end: "20:30",
+    tags: ["reception", "offsite", "networking"],
+    roomName: OFFSITE_RECEPTION_ROOM,
   },
 ];
 
@@ -1402,6 +1511,12 @@ const TICKET_TYPES: Array<{
   quantity: number;
   sold: number;
   isScholarship?: boolean;
+  /**
+   * Defaults to ATTENDEE in the schema. Set explicitly so the demo event has at
+   * least one ticket type — and one real registration — behind every
+   * TicketRoleKind, which role-scoped views and badge printing need to exercise.
+   */
+  roleKind?: "ATTENDEE" | "VENDOR" | "VOLUNTEER" | "SPEAKER_GUEST";
   saleStartsAt: Date;
   saleEndsAt: Date;
 }> = [
@@ -1464,6 +1579,39 @@ const TICKET_TYPES: Array<{
     isScholarship: true,
     saleStartsAt: new Date("2026-09-01T00:00:00-04:00"),
     saleEndsAt: new Date("2027-06-14T23:59:59-04:00"),
+  },
+  {
+    name: "Vendor Pass",
+    description:
+      "Booth staff credential — expo floor access, load-in windows, and the vendor lounge.",
+    price: 19_900,
+    quantity: 80,
+    sold: 11,
+    roleKind: "VENDOR",
+    saleStartsAt: new Date("2026-10-01T00:00:00-04:00"),
+    saleEndsAt: new Date("2027-06-10T23:59:59-04:00"),
+  },
+  {
+    name: "Volunteer Pass",
+    description:
+      "Comped credential for confirmed volunteers — includes shift meals and the crew shirt.",
+    price: 0,
+    quantity: 60,
+    sold: 9,
+    roleKind: "VOLUNTEER",
+    saleStartsAt: new Date("2026-10-01T00:00:00-04:00"),
+    saleEndsAt: new Date("2027-06-12T23:59:59-04:00"),
+  },
+  {
+    name: "Speaker Guest",
+    description:
+      "Comped guest credential issued to confirmed speakers for a plus-one.",
+    price: 0,
+    quantity: 40,
+    sold: 6,
+    roleKind: "SPEAKER_GUEST",
+    saleStartsAt: new Date("2026-10-01T00:00:00-04:00"),
+    saleEndsAt: new Date("2027-06-12T23:59:59-04:00"),
   },
 ];
 
@@ -1668,7 +1816,16 @@ const REGISTRATIONS: Array<{
   jobTitle: string;
   ticketName: string;
   xHandle?: string;
-  status?: "CONFIRMED" | "CHECKED_IN" | "PENDING";
+  /**
+   * Every RegistrationStatus is represented across this list on purpose, so
+   * status-filtered organizer views and check-in flows all have demo data.
+   */
+  status?:
+    | "CONFIRMED"
+    | "CHECKED_IN"
+    | "PENDING"
+    | "GROUP_RESERVED"
+    | "CANCELLED";
   paidAmountCents?: number;
 }> = [
   {
@@ -1751,6 +1908,195 @@ const REGISTRATIONS: Array<{
     ticketName: "VIP",
     status: "CONFIRMED",
     paidAmountCents: 99_900,
+  },
+
+  // Profile-testing cohort. Between these and the eight above, every ticket
+  // type has at least one registration, every TicketRoleKind is represented,
+  // and every RegistrationStatus appears at least once.
+  {
+    firstName: "Pip",
+    lastName: "Nova",
+    email: "pip.nova@demo.space",
+    organization: "Proximal Transit Guild",
+    jobTitle: "Queue Analyst",
+    ticketName: "General Admission",
+    xHandle: "@PipNova",
+    status: "CHECKED_IN",
+    paidAmountCents: 49_900,
+  },
+  {
+    firstName: "Jax",
+    lastName: "Helix",
+    email: "jax.helix@demo.space",
+    organization: "Stellar Dynamics",
+    jobTitle: "Solutions Engineer",
+    ticketName: "Early Bird",
+    status: "CHECKED_IN",
+    paidAmountCents: 29_900,
+  },
+  {
+    firstName: "Remy",
+    lastName: "Drift",
+    email: "remy.drift@demo.space",
+    organization: "Ring Dust Analytics",
+    jobTitle: "Principal Researcher",
+    ticketName: "VIP",
+    status: "CONFIRMED",
+    paidAmountCents: 99_900,
+  },
+  {
+    firstName: "Sable",
+    lastName: "Orbit",
+    email: "sable.orbit@demo.space",
+    organization: "Orbit Desk Systems",
+    jobTitle: "Field Reliability Engineer",
+    ticketName: "Workshop Pass",
+    xHandle: "@SableOrbit",
+    status: "CONFIRMED",
+    paidAmountCents: 14_900,
+  },
+  {
+    firstName: "Tessa",
+    lastName: "Quark",
+    email: "tessa.quark@demo.space",
+    organization: "Cosmos Cloud",
+    jobTitle: "Staff Data Engineer",
+    ticketName: "General Admission",
+    status: "PENDING",
+  },
+  {
+    firstName: "Odo",
+    lastName: "Marsh",
+    email: "odo.marsh@demo.space",
+    organization: "Orbital Freight Co",
+    jobTitle: "Dock Supervisor",
+    ticketName: "Vendor Pass",
+    status: "CONFIRMED",
+    paidAmountCents: 19_900,
+  },
+  {
+    firstName: "Wren",
+    lastName: "Callisto",
+    email: "wren.callisto@demo.space",
+    organization: "Rural makerspace network",
+    jobTitle: "Program Lead",
+    ticketName: "Student",
+    status: "CONFIRMED",
+    paidAmountCents: 9_900,
+  },
+  {
+    firstName: "Bexx",
+    lastName: "Torro",
+    email: "bexx.torro@demo.space",
+    organization: "Outer Commons Institute",
+    jobTitle: "Standards Liaison",
+    ticketName: "Speaker Guest",
+    status: "CONFIRMED",
+  },
+  {
+    firstName: "Sol",
+    lastName: "Ferrier",
+    email: "sol.ferrier@demo.space",
+    organization: "Robo-Concierge Labs",
+    jobTitle: "Concierge Systems Tech",
+    ticketName: "Volunteer Pass",
+    status: "CHECKED_IN",
+  },
+  {
+    firstName: "Nia",
+    lastName: "Ostrom",
+    email: "nia.ostrom@demo.space",
+    organization: "Horizon Event Corps",
+    jobTitle: "Head of Operations",
+    ticketName: "Vendor Pass",
+    xHandle: "@NiaOstrom",
+    status: "GROUP_RESERVED",
+  },
+  {
+    firstName: "Kip",
+    lastName: "Halberd",
+    email: "kip.halberd@demo.space",
+    organization: "Foldspace Startups",
+    jobTitle: "Shop Foreman",
+    ticketName: "Volunteer Pass",
+    status: "GROUP_RESERVED",
+  },
+  {
+    firstName: "Vala",
+    lastName: "Reyes",
+    email: "vala.reyes@demo.space",
+    organization: "Signal Glass Co",
+    jobTitle: "Interaction Designer",
+    ticketName: "General Admission",
+    status: "CANCELLED",
+  },
+  {
+    firstName: "Grum",
+    lastName: "Tock",
+    email: "grum.tock@demo.space",
+    organization: "Ringside Analytics",
+    jobTitle: "Inventory Modeler",
+    ticketName: "Scholarship Comp",
+    status: "CONFIRMED",
+  },
+  {
+    firstName: "Echo",
+    lastName: "Lindqvist",
+    email: "echo.lindqvist@demo.space",
+    organization: "Aether Ops",
+    jobTitle: "Site Reliability Lead",
+    ticketName: "Speaker Guest",
+    status: "PENDING",
+  },
+  {
+    firstName: "Tam",
+    lastName: "Osei",
+    email: "tam.osei@demo.space",
+    organization: "Kepler Institute of Coordination",
+    jobTitle: "Postdoctoral Fellow",
+    ticketName: "Student",
+    status: "CONFIRMED",
+    paidAmountCents: 9_900,
+  },
+
+  // The four approved scholarship recipients, registered against the comped
+  // ticket their award grants. ScholarshipApplication has no avatar column, so
+  // this registration is also what gives each recipient a face in the UI.
+  {
+    firstName: "Ivy",
+    lastName: "Corona",
+    email: "ivy.corona@demo.space",
+    organization: "Community College of the Outer Banks",
+    jobTitle: "Student",
+    ticketName: "Scholarship Comp",
+    status: "CONFIRMED",
+  },
+  {
+    firstName: "Jules",
+    lastName: "Transit",
+    email: "jules.transit@demo.space",
+    organization: "Career switcher (ex-hospitality)",
+    jobTitle: "Career Switcher",
+    ticketName: "Scholarship Comp",
+    status: "CONFIRMED",
+  },
+  {
+    firstName: "Kira",
+    lastName: "Apsis",
+    email: "kira.apsis@demo.space",
+    organization: "Veterans in Orbit nonprofit",
+    jobTitle: "Program Coordinator",
+    ticketName: "Scholarship Comp",
+    status: "CHECKED_IN",
+  },
+  {
+    firstName: "Lex",
+    lastName: "Umbra",
+    email: "lex.umbra@demo.space",
+    organization: "Rural makerspace network",
+    jobTitle: "Makerspace Organizer",
+    ticketName: "Scholarship Comp",
+    status: "PENDING",
   },
 ];
 
@@ -1926,6 +2272,63 @@ async function resolveVenue(prisma: PrismaClient): Promise<{
     select: { id: true, name: true },
   });
   console.log(`   created fictional venue: ${created.name} (${created.id})`);
+  return created;
+}
+
+/**
+ * A second venue, deliberately not the event's own, so the demo exercises an
+ * offsite session. Flavour is a nod to Douglas Adams; the copy is original.
+ */
+async function resolveOffsiteVenue(prisma: PrismaClient): Promise<{
+  id: string;
+  name: string;
+}> {
+  const existing = await prisma.venue.findFirst({
+    where: { name: "The Heart of Gold" },
+    select: { id: true, name: true },
+  });
+  if (existing) {
+    console.log(`   reusing offsite venue: ${existing.name} (${existing.id})`);
+    return existing;
+  }
+
+  const created = await prisma.venue.create({
+    data: {
+      name: "The Heart of Gold",
+      address: "42 Improbability Drive",
+      city: "Raleigh",
+      state: "NC",
+      zip: "27601",
+      country: "US",
+      website: "https://heart-of-gold.demo",
+      mapUrl: "https://maps.demo/heart-of-gold",
+      parkingInfo:
+        "Valet exists and is very proud of itself. Street parking on Improbability Drive is technically available, though the space you find is rarely the space you were aiming for. The pier garage underneath is reassuringly ordinary and four minutes' walk.",
+      accessibilityInfo:
+        "Step-free entry from the pier, lift to the observation deck, and quiet seating at the stern. Staff have been asked not to recite the specials unless invited to.",
+      wifiNetwork: "HeartOfGold-Guest",
+      wifiPassword: "bring-a-towel",
+      emergencyContact: "Reception desk, +1 555 0142 (answers on the second ring, always)",
+      rooms: {
+        create: [
+          {
+            name: OFFSITE_RECEPTION_ROOM,
+            capacity: 180,
+            roomType: "NETWORKING",
+            floor: "Pier",
+          },
+          {
+            name: "Panorama Deck",
+            capacity: 120,
+            roomType: "NETWORKING",
+            floor: "Upper",
+          },
+        ],
+      },
+    },
+    select: { id: true, name: true },
+  });
+  console.log(`   created offsite venue: ${created.name} (${created.id})`);
   return created;
 }
 
@@ -2113,6 +2516,7 @@ async function main() {
 
     console.log("🏟️  Resolving venue…");
     const venue = await resolveVenue(prisma);
+    const offsiteVenue = await resolveOffsiteVenue(prisma);
 
     if (!event) {
       console.log(
@@ -2127,6 +2531,9 @@ async function main() {
           startDate: et(DAY1, "08:00"),
           endDate: et(DAY2, "18:00"),
           venueId: venue.id,
+          // On-dark mark; both render sites (public header, event hero)
+          // sit on dark. See public/events/ai-space-jam/logo.svg.
+          logoUrl: "/events/ai-space-jam/logo.svg",
           status: "PUBLISHED",
           scheduleStatus: "PUBLISHED",
           schedulePublishedAt: new Date(),
@@ -2180,6 +2587,9 @@ async function main() {
           startDate: et(DAY1, "08:00"),
           endDate: et(DAY2, "18:00"),
           venueId: venue.id,
+          // On-dark mark; both render sites (public header, event hero)
+          // sit on dark. See public/events/ai-space-jam/logo.svg.
+          logoUrl: "/events/ai-space-jam/logo.svg",
           hashtag: "#AISpaceJam",
           themePrimaryColor: "#307FE2",
           themeAccentColor: "#EF8B39",
@@ -2226,6 +2636,17 @@ async function main() {
       orderBy: { name: "asc" },
       select: { id: true, name: true, roomType: true },
     });
+
+    // Offsite rooms are kept out of `rooms` on purpose — they must never be
+    // picked up by the round-robin that assigns talks. A blueprint reaches them
+    // only by naming one explicitly via `roomName`.
+    const offsiteRooms = await prisma.room.findMany({
+      where: { venueId: offsiteVenue.id, isActive: true },
+      select: { id: true, name: true },
+    });
+    const roomIdByName = new Map(
+      [...rooms, ...offsiteRooms].map((r) => [r.name, r.id])
+    );
 
     const mainRoom =
       rooms.find((r) => r.roomType === "MAIN_STAGE" || r.roomType === "KEYNOTE") ??
@@ -2292,7 +2713,17 @@ async function main() {
       const primary = SPEAKERS[blueprint.speakerKey];
       const trackIndex = trackNames.indexOf(blueprint.track);
       let roomId: string | null = null;
-      if (blueprint.sessionType === "KEYNOTE") {
+      if (blueprint.roomName) {
+        // Explicit pin (offsite reception). Fail loudly rather than silently
+        // dropping the session into the main venue's round-robin.
+        const pinned = roomIdByName.get(blueprint.roomName);
+        if (!pinned) {
+          throw new Error(
+            `Session '${blueprint.title}' pins room '${blueprint.roomName}', which does not exist`
+          );
+        }
+        roomId = pinned;
+      } else if (blueprint.sessionType === "KEYNOTE") {
         roomId = mainRoom?.id ?? null;
       } else if (blueprint.sessionType === "WORKSHOP") {
         // Round-robin workshop-capable rooms so concurrent workshops never
@@ -2538,6 +2969,7 @@ async function main() {
           quantity: t.quantity,
           sold: t.sold,
           isScholarship: t.isScholarship ?? false,
+          roleKind: t.roleKind ?? "ATTENDEE",
           saleStartsAt: t.saleStartsAt,
           saleEndsAt: t.saleEndsAt,
         },
@@ -2723,6 +3155,7 @@ async function main() {
           organization: r.organization,
           jobTitle: r.jobTitle,
           xHandle: r.xHandle ?? null,
+          avatarUrl: speakerPhotoUrl(`${r.firstName} ${r.lastName}`),
           status: r.status ?? "CONFIRMED",
           paidAmountCents: r.paidAmountCents ?? ticket.price,
           checkInAt:
