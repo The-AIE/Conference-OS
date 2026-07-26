@@ -560,7 +560,19 @@ export default async function Home({
         <div className="border-t border-white/[0.06]">
           <div className="mx-auto flex max-w-6xl flex-col gap-3 px-4 py-5 text-xs text-white/45 sm:flex-row sm:items-center sm:justify-between sm:px-6 lg:px-8">
             <span>&copy; {new Date().getFullYear()} {siteName}. All rights reserved.</span>
-            <span className="font-mono-stat text-[10px] uppercase tracking-[0.1em]">Powered by ConferenceOS</span>
+            {/*
+              Product attribution, linked. This install runs on ConferenceOS and
+              the footer is where that belongs — it stays out of the event
+              branding above, which is organizer-owned.
+            */}
+            <a
+              href="https://conferenceos.io"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-mono-stat inline-flex items-center gap-1 text-[10px] tracking-[0.1em] uppercase transition hover:text-white"
+            >
+              Powered by conferenceos.io <ArrowUpRight size={10} aria-hidden={true} />
+            </a>
           </div>
         </div>
       </footer>

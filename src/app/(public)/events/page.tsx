@@ -9,7 +9,6 @@ import { prisma } from '@/lib/db';
 import Link from 'next/link';
 import { format } from 'date-fns';
 import { Calendar, MapPin, Users, ArrowRight, Archive, ExternalLink } from 'lucide-react';
-import { ATA_LOGO_URL } from '@/lib/brand';
 import { fetchDisplayMeetupEvents, MEETUP_GROUP_URL } from '@/lib/meetup';
 import { formatEventCardStatsLine } from '@/lib/public-availability-messaging';
 
@@ -68,13 +67,21 @@ export default async function EventsIndexPage() {
             // eslint-disable-next-line @next/next/no-img-element
             <img src={event.bannerUrl} alt={event.name} className="h-full w-full object-cover" />
           ) : (
-            <div className="flex h-full w-full items-center justify-center bg-[#0B1426] p-8">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={ATA_LOGO_URL}
-                alt="All Things AI"
-                className="h-8 w-auto opacity-70 brightness-0 invert"
-              />
+            /*
+             * Banner fallback. This was the All Things AI wordmark, which put one
+             * conference's brand on every bannerless event card — including other
+             * organizers' events and the demo. A typographic placeholder names the
+             * event it stands in for instead, and cannot go stale when branding
+             * changes. aria-hidden because the card's own <h3> already carries the
+             * name to assistive tech.
+             */
+            <div
+              aria-hidden={true}
+              className="flex h-full w-full items-center justify-center bg-[#0B1426] px-6 text-center"
+            >
+              <span className="line-clamp-3 text-sm font-semibold tracking-wide text-white/40 uppercase">
+                {event.name}
+              </span>
             </div>
           )}
         </div>
