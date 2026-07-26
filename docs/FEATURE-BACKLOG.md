@@ -1,9 +1,24 @@
 # ConferenceOS Backlog
 
-**Updated:** July 23, 2026 (rev 32 — added B45 CE Operations + Credly by Pearson digital credentials)
+**Updated:** July 26, 2026 (rev 33 — agent quality contract suggestions AQ-1–AQ-7)
 **Relationship to ROADMAP.md:** The roadmap is the phased industry-gap plan. This backlog holds owner-requested features not yet slotted into a phase. Each item notes where it touches the existing architecture (cos-agent tree).
 
 ---
+
+## B46. Agent quality contract (machine-checkable harness)
+
+Turn agent quality policy into enforceable feedforward/feedback so multi-agent velocity does not silently erode maintainability or Tier C safety. Research + packages: `docs/research/agentic-code-quality.md`, `docs/design/agent-quality-contract.md`.
+
+- **AQ-1** Harden dispatch return contract + `agent-return-validate` (PASS requires SHA/PR/Verify/Tier_C/Reviewer_platform).
+- **AQ-2** PR template: implementer platform ≠ reviewer platform (exact-head).
+- **AQ-3** Script/CI gate for Tier C same-platform review (depends AQ-2).
+- **AQ-4** Spec-todo delta check (`new-spec` label to allow increases).
+- **AQ-5** Fail PR on silent test deletion (heuristic + intentional marker).
+- **AQ-6** Harness-steering write-back checklist (docs).
+- **AQ-7** Weekly AI-ready pure-extraction process (docs).
+- **Touches:** `scripts/agent-*.mjs` (coordinate with any live harness claim), `.github/pull_request_template.md`, CI optional, runbooks.
+- **Effort:** Small packages; ship one PR per AQ id. Prefer Codex; cross-vendor review on the harness itself.
+- **No schema.**
 
 ## B1. Default profile avatar from OAuth login
 
