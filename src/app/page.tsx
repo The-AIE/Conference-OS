@@ -408,7 +408,12 @@ export default async function Home({
                     </span>
                     <span className="flex-1">
                       <span className="block text-base font-semibold text-white">{event.name}</span>
-                      <span className="mt-0.5 block text-xs text-white/45">
+                      {/* white/50, not white/45. This section's background is
+                          #0d1a30 rather than the page's darker space-900, and
+                          at 12px white/45 composites to #7a818d for 4.43:1 —
+                          under the 4.5:1 WCAG AA floor. white/50 gives 5.20:1.
+                          The sibling "Recap" label below already uses /50. */}
+                      <span className="mt-0.5 block text-xs text-white/50">
                         {format(new Date(event.startDate), 'yyyy')}
                         {event.venue ? ` · ${event.venue.city}` : ''}
                         {event._count.sessions > 0 ? ` · ${event._count.sessions} sessions` : ''}
