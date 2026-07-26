@@ -8,8 +8,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import {
   MONOGRAM_LIMB_PATH,
-  MONOGRAM_NETWORK_EDGES,
-  MONOGRAM_NETWORK_NODES,
+  MONOGRAM_AI_STAR_PATH,
   MONOGRAM_ORBIT_MOTION_PATH,
   SPACE_JAM_GLYPHS,
   SPACE_JAM_WORDMARK_TEXT,
@@ -231,43 +230,36 @@ describe("SpaceJamLockup", () => {
 });
 
 describe("SpaceJamMonogram — AI planet", () => {
-  it("renders the planet, its lit limb and the full network at detail size", () => {
+  it("renders the planet, its lit limb, the AI star and its halo", () => {
     const markup = renderToStaticMarkup(
       createElement(SpaceJamMonogram, { animate: false })
     );
-    // Planet body and the orbit it must stay clear of.
     expect(markup).toContain('r="32"');
     expect(markup).toContain('ry="38"');
     expect(markup).toContain(MONOGRAM_LIMB_PATH);
-    // Every node and edge of the network is drawn.
-    for (const [cx, cy] of MONOGRAM_NETWORK_NODES) {
-      expect(markup).toContain(`cx="${cx}"`);
-      expect(markup).toContain(`cy="${cy}"`);
-    }
-    const lineCount = (markup.match(/<line /g) ?? []).length;
-    expect(lineCount).toBe(MONOGRAM_NETWORK_EDGES.length);
+    expect(markup).toContain(MONOGRAM_AI_STAR_PATH);
+    expect(markup).toContain('r="15"');
+    // The old node/line network is gone for good.
+    expect(markup).not.toContain("<line");
   });
 
-  it("collapses the network to a single lit core when detail is off", () => {
+  it("keeps the star but drops the halo when detail is off", () => {
     const markup = renderToStaticMarkup(
       createElement(SpaceJamMonogram, { animate: false, detail: false })
     );
-    expect((markup.match(/<line /g) ?? []).length).toBe(0);
-    expect(markup).toContain('r="5"');
-    // Planet and orbit survive at every size.
+    // The star is the point of the mark — it survives at every size.
+    expect(markup).toContain(MONOGRAM_AI_STAR_PATH);
+    expect(markup).not.toContain('r="15"');
     expect(markup).toContain('r="32"');
     expect(markup).toContain('ry="38"');
   });
 
-  it("keeps the planet clear of the orbit's narrow axis", () => {
-    // Load-bearing invariant: planet radius must be smaller than the orbit's
-    // minor radius, or the ring cuts through the planet face.
+  it("keeps the star inside the planet and the planet inside the orbit", () => {
+    // Load-bearing geometry: change one number, re-check the others.
     const PLANET_R = 32;
     const ORBIT_RY = 38;
+    const STAR_TIP_REACH = 18;
     expect(PLANET_R).toBeLessThan(ORBIT_RY);
-    // And every network node must sit inside the planet.
-    for (const [x, y] of MONOGRAM_NETWORK_NODES) {
-      expect(Math.hypot(x - 60, y - 60)).toBeLessThan(PLANET_R);
-    }
+    expect(STAR_TIP_REACH).toBeLessThan(PLANET_R);
   });
 });

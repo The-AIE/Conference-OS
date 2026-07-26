@@ -10,8 +10,8 @@
  *
  * - Primary lockup: monogram + Montserrat set-type "SPACE JAM" (+ optional tagline)
  * - Display/hero: constellation wordmark (star-chart alphabet, 3×5 grid glyphs)
- * - Mark: AI planet (node/line network) inside a tilted #66aaff orbit + #ec7723
- *   satellite. No letterforms — the wordmark carries the name.
+ * - Mark: planet with a centred four-pointed AI star, inside a tilted #66aaff
+ *   orbit + #ec7723 satellite. No letterforms — the wordmark carries the name.
  * - Pure CSS / SMIL animation; no JS timers; respects prefers-reduced-motion
  * - Server-renderable (no 'use client') — animations run in the browser
  *   without hydration
@@ -535,15 +535,12 @@ export const MONOGRAM_ORBIT_MOTION_PATH =
 /** Lit limb of the planet — one light source, upper left. */
 export const MONOGRAM_LIMB_PATH = "M37 39 A32 32 0 0 1 83 39";
 /**
- * The AI network on the planet face. Deliberately sparse: five nodes, three
- * edges. Placed clear of the letter box so it never competes with the SJ.
+ * The AI star: a four-pointed sparkle centred on the planet. This is the one
+ * glyph that reads as "AI" instantly at any size, with nothing to decode.
+ * Tips reach 18 units from centre, so it sits well inside the planet face.
  */
-export const MONOGRAM_NETWORK_NODES: ReadonlyArray<readonly [number, number]> = [
-  [48, 48], [64, 42], [74, 54], [52, 64], [68, 70], [58, 78], [42, 62],
-];
-export const MONOGRAM_NETWORK_EDGES: ReadonlyArray<readonly [number, number]> = [
-  [0, 1], [1, 2], [0, 3], [3, 4], [2, 4], [3, 6], [4, 5],
-];
+export const MONOGRAM_AI_STAR_PATH =
+  "M60 42 Q62.8 57.2 78 60 Q62.8 62.8 60 78 Q57.2 62.8 42 60 Q57.2 57.2 60 42 Z";
 
 /**
  * Orbital monogram: fat upright S/J inside a tilted orbit.
@@ -585,37 +582,13 @@ export function SpaceJamMonogram({
           strokeLinecap="round"
           opacity={0.45}
         />
-        {/* The AI tell. Dropped below ~28px, where it becomes noise. */}
+        {/* Soft halo lifts the star off the planet without an SVG filter,
+            keeping the whole mark flat so it scales anywhere. Dropped at
+            favicon size where it just muddies the disc. */}
         {detail ? (
-          <g>
-            {MONOGRAM_NETWORK_EDGES.map(([a, b]) => (
-              <line
-                key={`${a}-${b}`}
-                x1={MONOGRAM_NETWORK_NODES[a][0]}
-                y1={MONOGRAM_NETWORK_NODES[a][1]}
-                x2={MONOGRAM_NETWORK_NODES[b][0]}
-                y2={MONOGRAM_NETWORK_NODES[b][1]}
-                stroke={ORBIT_COLOR}
-                strokeWidth={1.4}
-                strokeLinecap="round"
-                opacity={0.7}
-              />
-            ))}
-            {MONOGRAM_NETWORK_NODES.map(([cx, cy], i) => (
-              <circle
-                key={`${cx}-${cy}`}
-                cx={cx}
-                cy={cy}
-                r={i === 3 ? 3.4 : 2.6}
-                fill={i === 3 ? "#ffffff" : ORBIT_COLOR}
-              />
-            ))}
-          </g>
-        ) : (
-          /* At favicon size the graph collapses to a single lit core, so the
-             planet still reads as active rather than as a plain disc. */
-          <circle cx={56} cy={58} r={5} fill={ORBIT_COLOR} opacity={0.9} />
-        )}
+          <circle cx={60} cy={60} r={15} fill={ORBIT_COLOR} opacity={0.16} />
+        ) : null}
+        <path d={MONOGRAM_AI_STAR_PATH} fill="#ffffff" />
       </g>
       {/* Orbit + satellite tilt; letters stay upright outside this group */}
       <g aria-hidden="true" transform="rotate(-14 60 60)">
