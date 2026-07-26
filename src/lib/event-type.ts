@@ -43,6 +43,8 @@ export type EventTypeSectionKey = (typeof EVENT_TYPE_SECTION_KEYS)[number];
 
 export const EVENT_TYPES = [
   'CONFERENCE',
+  'WEBINAR',
+  'MEETUP',
   'VIRTUAL',
   'DINNER',
   'COHORT',
@@ -71,6 +73,20 @@ export const EVENT_TYPE_META: Record<EventTypeKey, EventTypeMeta> = {
     helpText:
       'Multi-session event with tracks, CFP, sponsors, and a full schedule.',
     badgeClassName: 'bg-blue-900/80 text-blue-100',
+  },
+  WEBINAR: {
+    value: 'WEBINAR',
+    label: 'Webinar',
+    helpText:
+      'Single online session with free or low-friction registration. No venue, no tracks — one talk and a link.',
+    badgeClassName: 'bg-sky-900/80 text-sky-100',
+  },
+  MEETUP: {
+    value: 'MEETUP',
+    label: 'Meetup',
+    helpText:
+      'Recurring community gathering. Small, venue-led, RSVP rather than ticketing, and no CFP.',
+    badgeClassName: 'bg-emerald-900/80 text-emerald-100',
   },
   VIRTUAL: {
     value: 'VIRTUAL',
@@ -260,6 +276,97 @@ const CAPABILITIES: Record<EventTypeKey, EventTypeCapabilities> = {
     registerCtaLabel: 'Register',
     ticketsSectionTitle: 'Tickets',
     ticketsSectionBody: 'Secure your seat — registration is open now.',
+  }),
+  WEBINAR: buildCapabilities({
+    showTracksSection: false,
+    showSponsors: true,
+    showCfp: false,
+    // One session, so there is no schedule to link out to.
+    showScheduleCta: false,
+    emphasizeVenue: false,
+    preferVirtual: true,
+    suggestedEventFormat: 'VIRTUAL',
+    tracksSectionTitle: 'Tracks',
+    scheduleSectionTitle: "What we'll cover",
+    scheduleCtaLabel: 'View details',
+    registerCtaLabel: 'Save your seat',
+    ticketsSectionTitle: 'Registration',
+    ticketsSectionBody:
+      "Free to attend — register and we'll email you the link.",
+    hideOrganizerNavSegments: ['cfp'],
+    organizerNavLabels: {
+      schedule: 'Run of show',
+      tickets: 'Registrations',
+    },
+    defaultSectionVisibility: {
+      hero: true,
+      about: true,
+      schedule: true,
+      speakers: true,
+      sponsors: true,
+      tickets: true,
+      cfp: false,
+      scholarships: false,
+      tracks: false,
+      recap: true,
+    },
+    // Registration first: the whole page exists to get the seat booked.
+    defaultSectionOrder: [
+      'hero',
+      'about',
+      'tickets',
+      'speakers',
+      'schedule',
+      'sponsors',
+      'recap',
+      'cfp',
+      'scholarships',
+      'tracks',
+    ],
+  }),
+  MEETUP: buildCapabilities({
+    showTracksSection: false,
+    showSponsors: true,
+    showCfp: false,
+    emphasizeVenue: true,
+    preferVirtual: false,
+    tracksSectionTitle: 'Tracks',
+    scheduleSectionTitle: 'Agenda',
+    scheduleCtaLabel: 'View agenda',
+    registerCtaLabel: 'RSVP',
+    ticketsSectionTitle: 'RSVP',
+    ticketsSectionBody:
+      'Free to attend — RSVP so we can plan the space.',
+    hideOrganizerNavSegments: ['cfp'],
+    organizerNavLabels: {
+      schedule: 'Agenda',
+      tickets: 'RSVPs',
+    },
+    defaultSectionVisibility: {
+      hero: true,
+      about: true,
+      schedule: true,
+      speakers: true,
+      sponsors: true,
+      tickets: true,
+      cfp: false,
+      scholarships: false,
+      tracks: false,
+      recap: true,
+    },
+    // Where and when carry a meetup, so venue-adjacent detail leads.
+    defaultSectionOrder: [
+      'hero',
+      'about',
+      'schedule',
+      'speakers',
+      'tickets',
+      'sponsors',
+      'recap',
+      'cfp',
+      'scholarships',
+      'tracks',
+    ],
   }),
   VIRTUAL: buildCapabilities({
     showTracksSection: true,
