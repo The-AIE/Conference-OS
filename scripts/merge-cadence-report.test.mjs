@@ -38,7 +38,7 @@ function successfulChecks() {
       conclusion: "SUCCESS",
     },
     {
-      name: "build-e2e",
+      name: "build-e2e-required",
       workflowPath: ".github/workflows/ci.yml",
       workflowEvent: "pull_request",
       workflowHeadSha: HEAD_SHA,
@@ -141,7 +141,7 @@ test("uses an in-progress CheckRun status when GitHub sends an empty conclusion"
   const result = classifyPullRequest(
     pullRequest({
       statusCheckRollup: successfulChecks()
-        .filter((check) => check.name !== "build-e2e")
+        .filter((check) => check.name !== "build-e2e-required")
         .map((check) =>
           check.name === "quality"
             ? { ...check, conclusion: "", status: "IN_PROGRESS" }

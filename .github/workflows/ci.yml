@@ -73,7 +73,7 @@ jobs:
           # Err toward INCLUDE when uncertain — a false positive costs minutes;
           # a false negative ships a broken main. Doc-only and workflow-only
           # changes intentionally do NOT match.
-          PATTERN='^(src/|prisma/|tests/e2e/|public/|playwright\.config\.|lighthouserc\.json$|next\.config\.|package\.json$|package-lock\.json$|tsconfig[^/]*\.json$|postcss\.config\.|tailwind\.config\.|components\.json$)'
+          PATTERN='^(src/|prisma/|tests/e2e/|public/|scripts/build\.mjs$|scripts/schema-diff-guard\.mjs$|scripts/database-env-guard\.mjs$|vercel\.json$|playwright\.config\.|lighthouserc\.json$|next\.config\.|package\.json$|package-lock\.json$|tsconfig[^/]*\.json$|postcss\.config\.|tailwind\.config\.|components\.json$)'
 
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             BASE_SHA="${{ github.event.pull_request.base.sha }}"
@@ -145,9 +145,9 @@ jobs:
     # check cannot hide the other (issue #586 — quality failures previously
     # skipped e2e). Doc/workflow-only PRs skip this job via detect-e2e-paths
     # (issue #648). Sharded across 2 runners via Playwright --shard. Check
-    # names become "build-e2e (1/2)" … "build-e2e (2/2)" — update required-
-    # checks if this job is ever added to branch protection (it is not
-    # required today; required = quality, DCO, secrets, dependencies).
+    # names become "build-e2e (1/2)" … "build-e2e (2/2)". Branch protection
+    # must require the stable build-e2e-required aggregate below, not the
+    # individual matrix-expanded names.
     strategy:
       fail-fast: false
       matrix:
@@ -214,3 +214,25 @@ jobs:
       - name: Server logs
         if: always()
         run: cat /tmp/server.log || true
+
+  # Stable branch-protection check name: build-e2e-required
+  # This job is cheap and always reports a result. It accepts only the two
+  # honest terminal states: a legitimate path skip, or collective success of
+  # every required matrix shard. Detection failures, cancellations, failures,
+  # and any unexpected/non-success state fail closed.
+  build-e2e-required:
+    name: build-e2e-required
+    needs: [detect-e2e-paths, build-e2e]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+      - name: Enforce required E2E result
+        env:
+          PATH_DETECTION_RESULT: ${{ needs.detect-e2e-paths.result }}
+          E2E_REQUIRED: ${{ needs.detect-e2e-paths.outputs.e2e }}
+          E2E_RESULT: ${{ needs.build-e2e.result }}
+        run: node scripts/ci-e2e-required.mjs

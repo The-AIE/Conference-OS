@@ -31,9 +31,9 @@ export const REQUIRED_CHECKS = [
   },
   {
     key: "build",
-    label: "build-e2e",
+    label: "build-e2e-required",
     matches: (check) =>
-      checkName(check) === "build-e2e" &&
+      checkName(check) === "build-e2e-required" &&
       check.workflowPath === ".github/workflows/ci.yml" &&
       check.workflowEvent === "pull_request",
   },
@@ -45,7 +45,11 @@ export const REQUIRED_CHECKS = [
 ];
 
 const IGNORED_OVERLAP_FILES = new Set(["docs/active-work.md"]);
-const REQUIRED_ACTION_CHECK_NAMES = new Set(["DCO", "quality", "build-e2e"]);
+const REQUIRED_ACTION_CHECK_NAMES = new Set([
+  "DCO",
+  "quality",
+  "build-e2e-required",
+]);
 const SUCCESS_STATES = new Set(["SUCCESS"]);
 const PENDING_STATES = new Set(["EXPECTED", "PENDING", "IN_PROGRESS", "QUEUED"]);
 
@@ -536,7 +540,7 @@ export function renderReport({
       ])
     ).trimEnd(),
     "",
-    "Required automated checks: DCO, quality, build-e2e, and the canonical `conference-os-vercel` preview. The separate exact-head review gate requires Vercel Agent Review or the documented independent Codex replacement. See `docs/runbooks/merge-cadence.md` for the owner gate and cleanup protocol.",
+    "Required automated checks: DCO, quality, build-e2e-required, and the canonical `conference-os-vercel` preview. The separate exact-head review gate requires Vercel Agent Review or the documented independent Codex replacement. See `docs/runbooks/merge-cadence.md` for the owner gate and cleanup protocol.",
     "",
   ];
 
