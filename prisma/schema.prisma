@@ -1730,6 +1730,8 @@ enum EventType {
   DINNER
   COHORT
   DESTINATION
+  MEETUP
+  WEBINAR
 }
 
 /// #138: attendee sign-ups for a session with capacity + waitlist. Capacity
