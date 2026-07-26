@@ -57,6 +57,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       e2e: ${{ steps.detect.outputs.e2e }}
+      lighthouse: ${{ steps.detect.outputs.lighthouse }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -109,6 +110,29 @@ jobs:
           else
             echo "e2e=false" >> "$GITHUB_OUTPUT"
             echo "No e2e-relevant path changes — build-e2e skipped (docs/workflow-only)."
+          fi
+
+          # Lighthouse audits exactly two routes: / and /events/all-things-ai-2026.
+          # Their markup, and therefore their performance, accessibility and SEO
+          # scores, are produced by src/ plus the build config. If none of those
+          # changed, those two pages render identically and Lighthouse can only
+          # re-measure the runner — which is what blocked PR #665, an SVG-and-
+          # generator change with zero runtime code.
+          #
+          # Deliberately NARROWER than $PATTERN: asset-only, script-only and
+          # test-only diffs skip the audit, while anything touching rendered
+          # output still runs it. Residual gap: replacing an asset the two
+          # audited pages already reference (e.g. public/hero-*.webp) would be
+          # skipped. Accept that knowingly — those files are rare, reviewed, and
+          # the perf assertion is a warn now, so the cost is a missed warning.
+          PERF_PATTERN='^(src/|prisma/|next\.config\.|package\.json$|package-lock\.json$|tsconfig[^/]*\.json$|postcss\.config\.|tailwind\.config\.|lighthouserc\.json$|public/hero-)'
+
+          if echo "$CHANGED" | grep -qE "$PERF_PATTERN"; then
+            echo "lighthouse=true" >> "$GITHUB_OUTPUT"
+            echo "Rendered-output paths changed — Lighthouse audit required."
+          else
+            echo "lighthouse=false" >> "$GITHUB_OUTPUT"
+            echo "No rendered-output changes — Lighthouse audit skipped (asset/script/test-only)."
           fi
 
   build-e2e:
@@ -172,16 +196,20 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
       - name: Warm Lighthouse routes
+        if: needs.detect-e2e-paths.outputs.lighthouse == 'true'
         run: |
           for route in / /events/all-things-ai-2026; do
             curl --fail --silent --show-error --max-time 15 --output /dev/null "http://localhost:3000${route}"
           done
       - name: Pin Lighthouse browser to Playwright Chromium
+        if: needs.detect-e2e-paths.outputs.lighthouse == 'true'
         run: |
           echo "CHROME_PATH=$(node -e 'process.stdout.write(require("@playwright/test").chromium.executablePath())')" >> "$GITHUB_ENV"
       - name: Validate Lighthouse configuration
+        if: needs.detect-e2e-paths.outputs.lighthouse == 'true'
         run: npx --no-install lhci healthcheck
       - name: Lighthouse CI (Core Web Vitals + a11y + SEO budgets)
+        if: needs.detect-e2e-paths.outputs.lighthouse == 'true'
         run: npx --no-install lhci autorun
       - name: Server logs
         if: always()

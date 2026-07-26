@@ -1,4 +1,15 @@
 {
+  "_comment": [
+    "categories:performance is deliberately 'warn', not 'error' (Mark, 2026-07-26).",
+    "It scored 0.68-0.84 run-to-run on shared, CPU-throttled GitHub runners with no code change, while",
+    "local `npm run start` measured server response at 3-90ms. The decisive case was PR #665: one static",
+    "SVG plus a Node generator script, zero runtime code, and it still failed the minScore assertion.",
+    "A gate that blocks a change physically incapable of affecting performance is measuring the runner,",
+    "not the app. Kept as a warn so real regressions stay visible in the log rather than disappearing.",
+    "Accessibility, SEO and cumulative-layout-shift remain hard errors — those are stable across runs.",
+    "If performance is worth enforcing again, use a less noisy harness (self-hosted runner, or a trend",
+    "check against a stored baseline) rather than re-arming this assertion."
+  ],
   "ci": {
     "collect": {
       "url": ["http://localhost:3000/", "http://localhost:3000/events/all-things-ai-2026"],
@@ -7,7 +18,7 @@
     },
     "assert": {
       "assertions": {
-        "categories:performance": ["error", { "minScore": 0.85 }],
+        "categories:performance": ["warn", { "minScore": 0.85 }],
         "categories:accessibility": ["error", { "minScore": 0.95 }],
         "categories:seo": ["error", { "minScore": 0.95 }],
         "largest-contentful-paint": ["warn", { "maxNumericValue": 2500 }],
