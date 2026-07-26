@@ -1,0 +1,10 @@
+{
+  "trustedCheckProviders": [],
+  "trustedCommentProviders": [
+    {
+      "appId": 1144995,
+      "appSlug": "chatgpt-codex-connector",
+      "actor": "mrhinkle"
+    }
+  ]
+}

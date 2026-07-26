@@ -1,0 +1,140 @@
+name: PR review evidence
+
+# Every PR requires authenticated review evidence tied to the exact current
+# head. Schema/Tier-C PRs also retain their owner/manual merge gate.
+# This workflow always executes trusted default-branch code, never PR code.
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize, edited, ready_for_review, labeled, unlabeled]
+  issue_comment:
+    types: [created, edited, deleted]
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+  statuses: write
+
+concurrency:
+  group: pr-review-evidence-${{ github.event.pull_request.number || github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  review-evidence:
+    # This pull_request_target job runs against trusted base code. Keep its
+    # check-run display name distinct from the custom PR-head commit status
+    # context `review-evidence`, which is the branch-protection target.
+    name: Evaluate review evidence (trusted base)
+    if: >-
+      (github.event_name != 'issue_comment' ||
+      (github.event.issue.pull_request &&
+      (github.event.action == 'deleted' ||
+      github.event.action == 'edited' ||
+      contains(github.event.comment.body, 'review-evidence:v1') ||
+      contains(github.event.comment.body, 'owner-review-attestation:v1'))))
+    runs-on: ubuntu-latest
+    env:
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Resolve current pull-request head
+        id: pull
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
+          EVENT_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          COMMENT_BODY: ${{ github.event.comment.body }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$PR_NUMBER" =~ ^[0-9]+$ ]]; then
+            echo "::error::Event did not identify a pull request."
+            exit 1
+          fi
+
+          comment_head_sha="$(
+            node -e '
+              const body = process.env.COMMENT_BODY ?? "";
+              const match = body.match(
+                /<!--\s*(?:review-evidence:v1|owner-review-attestation:v1)\s*\r?\nhead-sha:\s*([0-9a-f]{40})\s*\r?\nresult:\s*(?:pass|fail)\s*\r?\n?-->/i
+              );
+              process.stdout.write(match?.[1]?.toLowerCase() ?? "");
+            '
+          )"
+
+          if head_sha="$(gh api "repos/$GH_REPO/pulls/$PR_NUMBER" --jq '.head.sha')"; then
+            :
+          elif [[ "$EVENT_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            head_sha="$EVENT_HEAD_SHA"
+            echo "::warning::Current-head lookup failed; invalidating the event head before failing closed in later evaluation."
+          elif [[ "$comment_head_sha" =~ ^[0-9a-f]{40}$ ]]; then
+            head_sha="$comment_head_sha"
+            echo "::warning::Current-head lookup failed; invalidating the structured comment head before failing closed in later evaluation."
+          else
+            echo "::error::Could not resolve a full pull-request head from the API, event, or structured comment; prior status is not authoritative and manual review is required."
+            exit 1
+          fi
+          if ! [[ "$head_sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::GitHub did not return a full pull-request head SHA."
+            exit 1
+          fi
+          echo "pr_number=$PR_NUMBER" >> "$GITHUB_OUTPUT"
+          echo "head_sha=$head_sha" >> "$GITHUB_OUTPUT"
+
+      - name: Invalidate prior exact-head status
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ steps.pull.outputs.head_sha }}
+          TARGET_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          gh api --method POST "repos/$GH_REPO/statuses/$HEAD_SHA" \
+            -f state="pending" \
+            -f context="review-evidence" \
+            -f description="re-evaluating authenticated review evidence for current head" \
+            -f target_url="$TARGET_URL" >/dev/null
+
+      - name: Checkout trusted gate
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Evaluate current-head review evidence
+        id: evidence
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ steps.pull.outputs.pr_number }}
+        run: |
+          node scripts/pr-review-evidence.mjs \
+            --repo "$GH_REPO" \
+            --pr "$PR_NUMBER" \
+            --owner "${{ github.repository_owner }}" \
+            --expected-head "${{ steps.pull.outputs.head_sha }}" \
+            --github-output "$GITHUB_OUTPUT"
+
+      - name: Publish exact-head status
+        if: always() && (steps.evidence.outputs.head_sha != '' || steps.pull.outputs.head_sha != '')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ steps.evidence.outputs.head_sha || steps.pull.outputs.head_sha }}
+          RESULT: ${{ steps.evidence.outputs.result }}
+          REASON: ${{ steps.evidence.outputs.reason || 'review evidence evaluation failed closed' }}
+          TARGET_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          state=failure
+          if [ "$RESULT" = "pass" ]; then state=success; fi
+          gh api --method POST "repos/$GH_REPO/statuses/$HEAD_SHA" \
+            -f state="$state" \
+            -f context="review-evidence" \
+            -f description="$REASON" \
+            -f target_url="$TARGET_URL" >/dev/null
+
+      - name: Enforce exact-head review evidence
+        if: steps.evidence.outcome == 'failure'
+        env:
+          REASON: ${{ steps.evidence.outputs.reason || 'review evidence evaluation failed closed' }}
+        run: |
+          echo "::error::$REASON"
+          exit 1

@@ -1,26 +1,29 @@
-name: Dependabot auto-merge
+name: Dependabot risk triage
 
 # Event-driven: fires on Dependabot's own pull_request events. Uses
-# GitHub's official metadata action to read the actual semver bump —
-# not a path guess — so a major version bump (e.g. a Prisma 6->7 jump
-# that touches the schema toolchain) is structurally excluded from
-# auto-merge, not just remembered to be excluded.
+# GitHub's official metadata action to read the actual semver bump, then applies
+# advisory labels. It never merges or enables auto-merge: dependency PRs follow
+# the same authenticated exact-head review and merge-captain lifecycle as every
+# other PR.
 
 on:
-  pull_request:
-    types: [opened, reopened, synchronize]
+  # Write-capable labeling runs only from the trusted default-branch workflow.
+  # No pull-request code is checked out or executed.
+  pull_request_target:
+    types: [opened, reopened, synchronize, labeled, unlabeled]
 
 permissions:
-  contents: write
+  contents: read
+  issues: write
   pull-requests: write
 
 concurrency:
-  group: dependabot-auto-merge-${{ github.event.pull_request.number }}
+  group: dependabot-risk-triage-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
 jobs:
-  auto-merge:
-    if: github.actor == 'dependabot[bot]'
+  triage:
+    if: github.event.pull_request.user.login == 'dependabot[bot]'
     runs-on: ubuntu-latest
     env:
       GH_REPO: ${{ github.repository }}
@@ -39,12 +42,13 @@ jobs:
         run: |
           set -euo pipefail
           gh label create owner-gate-major-bump --color "B60205" --force >/dev/null 2>&1 || true
+          gh pr edit "$PR_NUMBER" --remove-label routine >/dev/null 2>&1 || true
           gh pr edit "$PR_NUMBER" --add-label owner-gate-major-bump
           if ! gh pr view "$PR_NUMBER" --json comments -q '.comments[].body' | grep -q "major version bump"; then
-            gh pr comment "$PR_NUMBER" --body "🔒 Major version bump (${{ steps.metadata.outputs.dependency-names }}: ${{ steps.metadata.outputs.previous-version }} → ${{ steps.metadata.outputs.new-version }}). Not auto-merged — needs deliberate review before landing."
+            gh pr comment "$PR_NUMBER" --body "🔒 Major version bump (${{ steps.metadata.outputs.dependency-names }}: ${{ steps.metadata.outputs.previous-version }} → ${{ steps.metadata.outputs.new-version }}). Needs authenticated exact-head review evidence and explicit owner authorization before landing."
           fi
 
-      - name: Auto-merge patch/minor bumps
+      - name: Label patch/minor bumps for review
         if: steps.metadata.outputs.update-type == 'version-update:semver-patch' || steps.metadata.outputs.update-type == 'version-update:semver-minor'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -52,5 +56,5 @@ jobs:
         run: |
           set -euo pipefail
           gh label create routine --color "0E8A16" --force >/dev/null 2>&1 || true
+          gh pr edit "$PR_NUMBER" --remove-label owner-gate-major-bump >/dev/null 2>&1 || true
           gh pr edit "$PR_NUMBER" --add-label routine || true
-          gh pr merge "$PR_NUMBER" --auto --squash --delete-branch

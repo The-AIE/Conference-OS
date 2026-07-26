@@ -292,9 +292,10 @@ function render({
       "waves; don't redesign from scratch."
   );
   lines.push(
-    "7. Schema PRs and Tier-C (auth/money/consent/security) PRs never " +
-      "auto-merge — they need explicit owner authorization. Everything else " +
-      "auto-merges on green required checks via `.github/workflows/pr-auto-merge.yml`."
+    "7. Every PR needs authenticated review evidence for its exact current " +
+      "head before merge. `.github/workflows/pr-risk-triage.yml` labels risk " +
+      "but never merges; schema and Tier-C (auth/money/consent/security) PRs " +
+      "also need explicit owner authorization."
   );
   lines.push("");
 
@@ -368,7 +369,7 @@ function render({
       `${buckets.tierc.length} Tier-C (owner-gated), ` +
       `${buckets.majorBump.length} major dependency bump (owner-gated), ` +
       `${buckets.draft.length} draft, ${buckets.routine.length} routine ` +
-      `(auto-merges on green).`
+      `(exact-head review required).`
   );
   lines.push("");
 
@@ -396,10 +397,10 @@ function render({
   prSection(
     "Major dependency bump — owner review required",
     buckets.majorBump,
-    "Dependabot major-version bumps are excluded from auto-merge by design; review before landing."
+    "Dependabot major-version bumps require exact-head review plus explicit owner authorization before landing."
   );
   prSection("Draft", buckets.draft);
-  prSection("Routine — auto-merges on green required checks", buckets.routine);
+  prSection("Routine — exact-head review required", buckets.routine);
 
   lines.push("## In-flight claims (docs/active-work.md)");
   lines.push("");

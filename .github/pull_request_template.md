@@ -9,6 +9,8 @@ Closes #
 ## Risk and overlap
 
 - Tier: A / B / C
+- Implementer platform (metadata only; not authenticated identity):
+- Reviewer platform (metadata only; not authenticated identity):
 - Active-work claim: <exact-claim-slug>
 - Isolation: dedicated worktree / isolated hosted checkout (choose one)
 - Overlapping open PRs or hot files: none / explain
@@ -26,10 +28,12 @@ Closes #
 - [ ] Focused tests added/run where warranted
 - [ ] DCO, quality, and build-e2e checks are green
 - [ ] Canonical `conference-os-vercel` preview is READY and exercised
-- [ ] Exact-head review gate passed: Vercel Agent, or the documented additional Codex gate reviewer (`CODEX REVIEW RESULT`)
-- Gate provider/reviewer identity and result URL:
+- [ ] Exact-head human review passed: Vercel Agent, or the documented additional Codex gate reviewer (`CODEX REVIEW RESULT`)
+- [ ] Machine `review-evidence` status is green through a configured trusted comment or explicit owner attestation
+- `review-evidence` status and authenticated evidence URL:
+- Gate provider/reviewer identity (metadata only):
 - [ ] Separate correctness/adversarial review completed by a different reviewer; Tier C domain review also completed when required
-- Correctness/adversarial reviewer identity and result URL:
+- Correctness/adversarial reviewer identity (metadata only) and result URL:
 
 ## After merge
 

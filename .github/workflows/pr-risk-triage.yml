@@ -1,0 +1,90 @@
+name: PR risk triage
+
+# Event-driven, not polled: classify and label a PR whenever its risk-relevant
+# state changes. This workflow never merges a PR, enables auto-merge, or executes
+# pull-request code. Every class still requires authenticated exact-head review
+# evidence and a merge-captain decision. Schema/Tier-C PRs also remain explicitly
+# owner-gated because a schema merge can apply a live Production database change
+# and Tier-C work affects auth, money, consent, or security surfaces.
+
+on:
+  # `pull_request_target` keeps the write-capable triage logic on trusted
+  # default-branch code. The workflow never checks out or executes PR code.
+  pull_request_target:
+    types: [opened, reopened, synchronize, edited, ready_for_review, labeled, unlabeled]
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+concurrency:
+  group: pr-risk-triage-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  triage:
+    if: github.event.pull_request.draft == false && github.actor != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    env:
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Checkout trusted classifier
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Classify PR risk
+        id: classify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: node scripts/pr-risk-classifier.mjs --repo "$GH_REPO" --pr "$PR_NUMBER" --github-output "$GITHUB_OUTPUT"
+
+      - name: Owner-gate schema/Tier-C PRs
+        if: steps.classify.outputs.schema == 'true' || steps.classify.outputs.tierc == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          SCHEMA: ${{ steps.classify.outputs.schema }}
+          TIERC: ${{ steps.classify.outputs.tierc }}
+        run: |
+          set -euo pipefail
+          for label in owner-gate-schema owner-gate-tierc; do
+            gh label create "$label" --color "B60205" --force >/dev/null 2>&1 || true
+          done
+
+          gh pr edit "$PR_NUMBER" --remove-label routine >/dev/null 2>&1 || true
+
+          reasons=""
+          if [ "$SCHEMA" = "true" ]; then
+            gh pr edit "$PR_NUMBER" --add-label owner-gate-schema
+            reasons="schema (merging fires a live \`prisma db push\` at production)"
+          else
+            gh pr edit "$PR_NUMBER" --remove-label owner-gate-schema >/dev/null 2>&1 || true
+          fi
+          if [ "$TIERC" = "true" ]; then
+            gh pr edit "$PR_NUMBER" --add-label owner-gate-tierc
+            reasons="${reasons:+$reasons, }Tier-C (auth/money/consent/security surface)"
+          else
+            gh pr edit "$PR_NUMBER" --remove-label owner-gate-tierc >/dev/null 2>&1 || true
+          fi
+
+          # Only comment once per PR.
+          if ! gh pr view "$PR_NUMBER" --json comments -q '.comments[].body' | grep -q "owner-gated"; then
+            gh pr comment "$PR_NUMBER" --body "🔒 This PR is owner-gated ($reasons). Awaiting authenticated exact-head review evidence and explicit owner authorization."
+          fi
+
+      - name: Label routine PRs for review
+        if: steps.classify.outputs.owner_gated == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          gh label create routine --color "0E8A16" --force >/dev/null 2>&1 || true
+          gh pr edit "$PR_NUMBER" --remove-label owner-gate-schema >/dev/null 2>&1 || true
+          gh pr edit "$PR_NUMBER" --remove-label owner-gate-tierc >/dev/null 2>&1 || true
+          gh pr edit "$PR_NUMBER" --add-label routine || true
