@@ -4,7 +4,16 @@
  * via any medium, is strictly prohibited.
  */
 
+/** Default backoff between connection (P1001) retries. */
 const defaultDelaysMs = [1_000, 2_000, 4_000];
+
+/**
+ * Longer backoff for migrate deploy advisory-lock contention (P1002).
+ * Prisma's lock wait is a fixed 10s and is not configurable; overlapping
+ * preview builds must release and retry after the holder finishes.
+ * See issue #678 and https://pris.ly/d/migrate-advisory-locking
+ */
+export const MIGRATE_DEPLOY_RETRY_DELAYS_MS = [5_000, 15_000, 30_000];
 
 function commandOutput(error) {
   if (typeof error !== "object" || error === null || !("result" in error)) {
@@ -21,8 +30,33 @@ function commandOutput(error) {
   return `${stdout}\n${stderr}`;
 }
 
+/**
+ * True when Prisma failed for a transient connection error (P1001).
+ */
 export function isTransientDatabaseConnectionFailure(error) {
   return /(?:^|\s)P1001(?:\s|$)/.test(commandOutput(error));
+}
+
+/**
+ * True when Prisma failed waiting on the migrate advisory lock (P1002).
+ * Concurrent preview builds sharing nonprod hit this; retry is the fix.
+ */
+export function isTransientMigrateAdvisoryLockFailure(error) {
+  const output = commandOutput(error);
+  return (
+    /(?:^|\s)P1002(?:\s|$)/.test(output) ||
+    /timed out trying to acquire a postgres advisory lock/i.test(output)
+  );
+}
+
+/**
+ * Transient failures safe to retry: unreachable DB or migrate lock timeout.
+ */
+export function isTransientDatabaseFailure(error) {
+  return (
+    isTransientDatabaseConnectionFailure(error) ||
+    isTransientMigrateAdvisoryLockFailure(error)
+  );
 }
 
 export async function retryTransientDatabaseOperation(
@@ -34,6 +68,7 @@ export async function retryTransientDatabaseOperation(
         setTimeout(resolve, delayMs);
       }),
     onRetry = () => {},
+    isRetryable = isTransientDatabaseFailure,
   } = {}
 ) {
   const maxAttempts = delaysMs.length + 1;
@@ -43,7 +78,7 @@ export async function retryTransientDatabaseOperation(
       return await operation();
     } catch (error) {
       const finalAttempt = attempt === maxAttempts;
-      if (!isTransientDatabaseConnectionFailure(error) || finalAttempt) {
+      if (!isRetryable(error) || finalAttempt) {
         throw error;
       }
 
@@ -53,6 +88,7 @@ export async function retryTransientDatabaseOperation(
         nextAttempt: attempt + 1,
         maxAttempts,
         delayMs,
+        error,
       });
       await wait(delayMs);
     }
