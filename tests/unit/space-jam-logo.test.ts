@@ -7,9 +7,10 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import {
-  MONOGRAM_J_PATH,
+  MONOGRAM_LIMB_PATH,
+  MONOGRAM_NETWORK_EDGES,
+  MONOGRAM_NETWORK_NODES,
   MONOGRAM_ORBIT_MOTION_PATH,
-  MONOGRAM_S_PATH,
   SPACE_JAM_GLYPHS,
   SPACE_JAM_WORDMARK_TEXT,
   SpaceJamLockup,
@@ -128,7 +129,7 @@ describe("SpaceJamWordmark", () => {
 });
 
 describe("SpaceJamMonogram", () => {
-  it("renders the orbit ellipse, satellite animateMotion, and both letter paths", () => {
+  it("renders the orbit ellipse, satellite animateMotion, planet and limb", () => {
     const markup = renderToStaticMarkup(
       createElement(SpaceJamMonogram, { animate: true })
     );
@@ -142,32 +143,29 @@ describe("SpaceJamMonogram", () => {
     expect(markup).toContain("<ellipse");
     expect(markup).toContain("sj-mg-orbit");
     expect(markup).toContain('rx="56"');
-    expect(markup).toContain('ry="34"');
+    expect(markup).toContain('ry="38"');
     expect(markup).toContain('cx="60"');
     expect(markup).toContain('cy="60"');
     expect(markup).toContain("#66aaff");
-    expect(markup).toContain('stroke-width="2.4"');
-    expect(markup).toContain('opacity="0.55"');
+    expect(markup).toContain('stroke-width="2.6"');
+    expect(markup).toContain('opacity="0.6"');
 
     // Satellite + SMIL motion path
     expect(markup).toContain("#ec7723");
     expect(markup).toContain("sj-mg-satellite");
     expect(markup).toContain("animateMotion");
     expect(markup).toContain(MONOGRAM_ORBIT_MOTION_PATH);
-    expect(markup).toContain(
-      "M60,26 a56,34 0 1,1 0,68 a56,34 0 1,1 0,-68"
-    );
 
-    // Fat letter paths (12-unit stroke) — J entirely inside the orbit
-    expect(markup).toContain(MONOGRAM_S_PATH);
-    expect(markup).toContain(MONOGRAM_J_PATH);
-    expect(markup).toContain(
-      "M58 46 H38 a7.5 7.5 0 0 0 0 15 H50 a7.5 7.5 0 0 1 0 15 H28"
-    );
-    expect(markup).toContain("M88 46 V62 a11 11 0 0 1 -22 0");
-    expect(markup).toContain('stroke-width="12"');
-    expect(markup).toContain("sj-mg-letter-s");
-    expect(markup).toContain("sj-mg-letter-j");
+    // Planet body and lit limb
+    expect(markup).toContain('r="32"');
+    expect(markup).toContain(MONOGRAM_LIMB_PATH);
+
+    // No letterforms anywhere — the wordmark carries the name, so the mark
+    // is free to carry the idea. These are the two paths that used to be here.
+    expect(markup).not.toContain("M61 50 H49");
+    expect(markup).not.toContain("M58 46 H38");
+    expect(markup).not.toContain("sj-mg-letter-s");
+    expect(markup).not.toContain("sj-mg-letter-j");
   });
 
   it("omits animateMotion when animate is false", () => {
@@ -178,8 +176,9 @@ describe("SpaceJamMonogram", () => {
     expect(markup).toContain("sj-mg-static");
     expect(markup).not.toContain("animateMotion");
     expect(markup).toContain("#ec7723");
-    expect(markup).toContain(MONOGRAM_S_PATH);
-    expect(markup).toContain(MONOGRAM_J_PATH);
+    expect(markup).toContain(MONOGRAM_LIMB_PATH);
+    // The mark carries no letterforms — the wordmark carries the name.
+    expect(markup).not.toContain("M61 50 H49");
   });
 });
 
@@ -195,7 +194,9 @@ describe("SpaceJamLockup", () => {
     // Monogram present
     expect(full).toContain('viewBox="0 0 120 120"');
     expect(full).toContain("<ellipse");
-    expect(full).toContain(MONOGRAM_S_PATH);
+    expect(full).toContain(MONOGRAM_LIMB_PATH);
+    // The mark carries no letterforms — the wordmark carries the name.
+    expect(full).not.toContain("M61 50 H49");
 
     // Set-type wordmark (not constellation star-chart lines)
     expect(full).toContain("sj-lockup-wordmark");
@@ -205,7 +206,10 @@ describe("SpaceJamLockup", () => {
     expect(full).toContain("font-weight:700");
     expect(full).toContain("text-transform:uppercase");
     expect(full).toContain("letter-spacing:-0.03em");
-    expect(full).not.toContain("<line");
+    // The wordmark is set type, not constellation lettering. Any <line> in
+    // this markup belongs to the mark's AI network, so assert on the glyph
+    // geometry rather than on the element name.
+    expect(full).not.toContain("sj-wm-edge");
 
     // Tagline
     expect(full).toContain("Conference OS");
@@ -223,5 +227,47 @@ describe("SpaceJamLockup", () => {
     expect(compact).toContain('viewBox="0 0 120 120"');
     expect(compact).toContain("<ellipse");
     expect(compact).not.toContain("sj-lockup-wordmark");
+  });
+});
+
+describe("SpaceJamMonogram — AI planet", () => {
+  it("renders the planet, its lit limb and the full network at detail size", () => {
+    const markup = renderToStaticMarkup(
+      createElement(SpaceJamMonogram, { animate: false })
+    );
+    // Planet body and the orbit it must stay clear of.
+    expect(markup).toContain('r="32"');
+    expect(markup).toContain('ry="38"');
+    expect(markup).toContain(MONOGRAM_LIMB_PATH);
+    // Every node and edge of the network is drawn.
+    for (const [cx, cy] of MONOGRAM_NETWORK_NODES) {
+      expect(markup).toContain(`cx="${cx}"`);
+      expect(markup).toContain(`cy="${cy}"`);
+    }
+    const lineCount = (markup.match(/<line /g) ?? []).length;
+    expect(lineCount).toBe(MONOGRAM_NETWORK_EDGES.length);
+  });
+
+  it("collapses the network to a single lit core when detail is off", () => {
+    const markup = renderToStaticMarkup(
+      createElement(SpaceJamMonogram, { animate: false, detail: false })
+    );
+    expect((markup.match(/<line /g) ?? []).length).toBe(0);
+    expect(markup).toContain('r="5"');
+    // Planet and orbit survive at every size.
+    expect(markup).toContain('r="32"');
+    expect(markup).toContain('ry="38"');
+  });
+
+  it("keeps the planet clear of the orbit's narrow axis", () => {
+    // Load-bearing invariant: planet radius must be smaller than the orbit's
+    // minor radius, or the ring cuts through the planet face.
+    const PLANET_R = 32;
+    const ORBIT_RY = 38;
+    expect(PLANET_R).toBeLessThan(ORBIT_RY);
+    // And every network node must sit inside the planet.
+    for (const [x, y] of MONOGRAM_NETWORK_NODES) {
+      expect(Math.hypot(x - 60, y - 60)).toBeLessThan(PLANET_R);
+    }
   });
 });

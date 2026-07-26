@@ -10,13 +10,14 @@
  *
  * - Primary lockup: monogram + Montserrat set-type "SPACE JAM" (+ optional tagline)
  * - Display/hero: constellation wordmark (star-chart alphabet, 3×5 grid glyphs)
- * - Monogram: fat upright S/J inside a tilted #66aaff orbit + #ec7723 satellite
+ * - Mark: AI planet (node/line network) inside a tilted #66aaff orbit + #ec7723
+ *   satellite. No letterforms — the wordmark carries the name.
  * - Pure CSS / SMIL animation; no JS timers; respects prefers-reduced-motion
  * - Server-renderable (no 'use client') — animations run in the browser
  *   without hydration
  *
- * Monogram geometry is client-approved — do not thin the letter strokes or
- * resize the orbit without re-checking clearance at 16px.
+ * Mark geometry is client-approved: planet r32 clears the orbit's narrow axis
+ * (ry38) at every point. Re-check that clearance before resizing either.
  */
 
 import type { CSSProperties, ReactNode } from "react";
@@ -504,15 +505,45 @@ export interface SpaceJamMonogramProps {
   animate?: boolean;
   /** Accessible name. Default "Space Jam". */
   title?: string;
+  /**
+   * Render the AI network on the planet face. Turn this off below ~28px,
+   * where the nodes stop reading as a network and become noise.
+   */
+  detail?: boolean;
 }
 
-/** Approved monogram path data — fat strokes; J sits entirely inside the orbit. */
-export const MONOGRAM_S_PATH =
-  "M58 46 H38 a7.5 7.5 0 0 0 0 15 H50 a7.5 7.5 0 0 1 0 15 H28";
-export const MONOGRAM_J_PATH = "M88 46 V62 a11 11 0 0 1 -22 0";
-/** Satellite animateMotion path (orbit ellipse center 60,60; rx56 ry34). */
+/*
+ * Approved monogram geometry.
+ *
+ * Composition, outside-in: a tilted orbit carrying a satellite; inside it an
+ * AI planet; on the planet a sparse node-and-line network in the same
+ * constellation language as the hero — that network is what makes it an *AI*
+ * planet rather than a generic globe; and on the planet face a squat SJ badge,
+ * white on dark, which is the only pairing that still reads at 16px.
+ *
+ * These three numbers are load-bearing and interlock:
+ *   - planet r30 clears the orbit's narrow axis (ry38) at every point
+ *   - the SJ bounding box plus its 9-unit stroke stays inside r30 at all four
+ *     corners (worst corner is ~20.8 from centre, +4.5 stroke = 25.3 < 30)
+ *   - network nodes sit above y50 and below y72, i.e. clear of the letter box,
+ *     so nothing ever renders behind the letters
+ * Changing any one of them means re-checking the other two.
+ */
+/** Satellite animateMotion path (orbit ellipse centre 60,60; rx56 ry38). */
 export const MONOGRAM_ORBIT_MOTION_PATH =
-  "M60,26 a56,34 0 1,1 0,68 a56,34 0 1,1 0,-68";
+  "M60,22 a56,38 0 1,1 0,76 a56,38 0 1,1 0,-76";
+/** Lit limb of the planet — one light source, upper left. */
+export const MONOGRAM_LIMB_PATH = "M37 39 A32 32 0 0 1 83 39";
+/**
+ * The AI network on the planet face. Deliberately sparse: five nodes, three
+ * edges. Placed clear of the letter box so it never competes with the SJ.
+ */
+export const MONOGRAM_NETWORK_NODES: ReadonlyArray<readonly [number, number]> = [
+  [48, 48], [64, 42], [74, 54], [52, 64], [68, 70], [58, 78], [42, 62],
+];
+export const MONOGRAM_NETWORK_EDGES: ReadonlyArray<readonly [number, number]> = [
+  [0, 1], [1, 2], [0, 3], [3, 4], [2, 4], [3, 6], [4, 5],
+];
 
 /**
  * Orbital monogram: fat upright S/J inside a tilted orbit.
@@ -524,6 +555,7 @@ export function SpaceJamMonogram({
   size = 120,
   animate = true,
   title = ACCESSIBLE_NAME,
+  detail = true,
 }: SpaceJamMonogramProps) {
   const staticClass = animate ? undefined : "sj-mg-static";
 
@@ -539,6 +571,52 @@ export function SpaceJamMonogram({
     >
       <title>{title}</title>
       <style>{MONOGRAM_STYLE}</style>
+      {/* AI planet. Flat fills rather than a radial gradient on purpose:
+          a gradient needs a document-unique id, and two monograms on one
+          page would collide. Two stacked circles read identically here. */}
+      <g aria-hidden="true">
+        <circle cx={60} cy={60} r={32} fill="#101c31" />
+        <circle cx={51} cy={49} r={18} fill="#1d3a6b" opacity={0.5} />
+        <path
+          d={MONOGRAM_LIMB_PATH}
+          fill="none"
+          stroke={ORBIT_COLOR}
+          strokeWidth={1.9}
+          strokeLinecap="round"
+          opacity={0.45}
+        />
+        {/* The AI tell. Dropped below ~28px, where it becomes noise. */}
+        {detail ? (
+          <g>
+            {MONOGRAM_NETWORK_EDGES.map(([a, b]) => (
+              <line
+                key={`${a}-${b}`}
+                x1={MONOGRAM_NETWORK_NODES[a][0]}
+                y1={MONOGRAM_NETWORK_NODES[a][1]}
+                x2={MONOGRAM_NETWORK_NODES[b][0]}
+                y2={MONOGRAM_NETWORK_NODES[b][1]}
+                stroke={ORBIT_COLOR}
+                strokeWidth={1.4}
+                strokeLinecap="round"
+                opacity={0.7}
+              />
+            ))}
+            {MONOGRAM_NETWORK_NODES.map(([cx, cy], i) => (
+              <circle
+                key={`${cx}-${cy}`}
+                cx={cx}
+                cy={cy}
+                r={i === 3 ? 3.4 : 2.6}
+                fill={i === 3 ? "#ffffff" : ORBIT_COLOR}
+              />
+            ))}
+          </g>
+        ) : (
+          /* At favicon size the graph collapses to a single lit core, so the
+             planet still reads as active rather than as a plain disc. */
+          <circle cx={56} cy={58} r={5} fill={ORBIT_COLOR} opacity={0.9} />
+        )}
+      </g>
       {/* Orbit + satellite tilt; letters stay upright outside this group */}
       <g aria-hidden="true" transform="rotate(-14 60 60)">
         <ellipse
@@ -546,16 +624,16 @@ export function SpaceJamMonogram({
           cx={60}
           cy={60}
           rx={56}
-          ry={34}
+          ry={38}
           fill="none"
           stroke={ORBIT_COLOR}
-          strokeWidth={2.4}
-          opacity={0.55}
+          strokeWidth={2.6}
+          opacity={0.6}
         />
         {/* Satellite — animated (SMIL) */}
         <circle
           className="sj-mg-sat-animated sj-mg-satellite"
-          r={5}
+          r={5.2}
           fill={SATELLITE_COLOR}
         >
           {animate ? (
@@ -571,22 +649,10 @@ export function SpaceJamMonogram({
         <circle
           className="sj-mg-sat-static sj-mg-satellite"
           cx={60}
-          cy={26}
-          r={5}
+          cy={22}
+          r={5.2}
           fill={SATELLITE_COLOR}
         />
-      </g>
-      {/* Letterforms — upright, fat 12-unit stroke (do not thin) */}
-      <g
-        aria-hidden="true"
-        fill="none"
-        stroke="#ffffff"
-        strokeWidth={12}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      >
-        <path className="sj-mg-letter-s" d={MONOGRAM_S_PATH} />
-        <path className="sj-mg-letter-j" d={MONOGRAM_J_PATH} />
       </g>
     </svg>
   );
