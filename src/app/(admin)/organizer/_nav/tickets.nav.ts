@@ -12,6 +12,7 @@ const registration: OrganizerNavRegistration = {
   name: 'Tickets',
   icon: Ticket,
   order: 40,
+  group: 'audience',
   // Registrations and discount codes live as sibling routes with TicketingNav
   // sub-tabs; keep the Tickets sidebar entry active on those paths.
   matchSegments: ['/registrations', '/discount-codes'],

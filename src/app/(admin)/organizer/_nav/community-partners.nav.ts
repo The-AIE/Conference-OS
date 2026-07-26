@@ -12,6 +12,7 @@ const registration: OrganizerNavRegistration = {
   name: 'Partners',
   icon: Handshake,
   order: 72,
+  group: 'partners',
 };
 
 export default registration;

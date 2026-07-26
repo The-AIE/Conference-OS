@@ -12,6 +12,7 @@ const registration: OrganizerNavRegistration = {
   name: 'Offsite',
   icon: MapPinned,
   order: 35,
+  group: 'program',
 };
 
 export default registration;

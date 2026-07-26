@@ -12,6 +12,7 @@ const registration: OrganizerNavRegistration = {
   name: 'Invites',
   icon: MailPlus,
   order: 45,
+  group: 'audience',
 };
 
 export default registration;

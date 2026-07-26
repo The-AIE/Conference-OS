@@ -9,10 +9,14 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import type { ComponentType, KeyboardEvent, ReactNode } from 'react';
-import { ChevronLeft, ChevronRight, Menu } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, Menu } from 'lucide-react';
 // Tabs are auto-discovered from src/app/(admin)/organizer/_nav/*.nav.ts (issue
 // #254). Adding an organizer tab is a one-file drop there — never an edit here.
 import { ORGANIZER_NAV_REGISTRATIONS } from '@/app/(admin)/organizer/_nav/generated';
+import {
+  ORGANIZER_NAV_GROUPS,
+  type OrganizerNavGroupId,
+} from '@/app/(admin)/organizer/_nav/types';
 import {
   filterOrganizerNavForWorkspaceAccess,
   type EventMemberNavRole,
@@ -30,6 +34,8 @@ export interface NavItem {
   href: string;
   icon: ComponentType<{ className?: string; 'aria-hidden'?: boolean }>;
   isActive: boolean;
+  /** Undefined pins the item above every group (Overview). */
+  group?: OrganizerNavGroupId;
 }
 
 interface NavContentProps {
@@ -40,6 +46,51 @@ interface NavContentProps {
   ariaLabel: string;
 }
 
+function NavLink({
+  item,
+  collapsed,
+  onItemClick,
+}: {
+  item: NavItem;
+  collapsed: boolean;
+  onItemClick: () => void;
+}) {
+  const Icon = item.icon;
+  return (
+    <Link
+      href={item.href}
+      onClick={onItemClick}
+      aria-current={item.isActive ? 'page' : undefined}
+      className={`flex min-h-11 items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 ${
+        item.isActive
+          ? 'bg-blue-600/20 text-blue-400'
+          : 'text-gray-400 hover:bg-gray-800 hover:text-gray-200'
+      }`}
+      title={collapsed ? item.name : undefined}
+    >
+      <Icon className="h-4 w-4 shrink-0" aria-hidden={true} />
+      <span className={collapsed ? 'sr-only' : undefined}>{item.name}</span>
+    </Link>
+  );
+}
+
+const GROUP_STATE_KEY = 'cos.organizer.navGroups';
+
+/**
+ * Whatever the visitor last left open. A nav that re-collapses on every click
+ * is worse than the flat list it replaced (#655).
+ */
+function storedOpenGroups(): Record<string, boolean> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const stored = window.localStorage.getItem(GROUP_STATE_KEY);
+    return stored ? (JSON.parse(stored) as Record<string, boolean>) : {};
+  } catch {
+    // Private mode or a corrupt value — defaults are fine.
+    return {};
+  }
+}
+
 export function NavContent({
   items,
   collapsed,
@@ -47,26 +98,89 @@ export function NavContent({
   id,
   ariaLabel,
 }: NavContentProps) {
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(
+    storedOpenGroups
+  );
+
+  const activeGroup = items.find((i) => i.isActive && i.group)?.group;
+
+  const toggle = (groupId: string) => {
+    setOpenGroups((prev) => {
+      const next = { ...prev, [groupId]: !prev[groupId] };
+      try {
+        window.localStorage.setItem(GROUP_STATE_KEY, JSON.stringify(next));
+      } catch {
+        // Persistence is a nicety; never let it break navigation.
+      }
+      return next;
+    });
+  };
+
+  const pinned = items.filter((i) => !i.group);
+  const grouped = ORGANIZER_NAV_GROUPS.map((g) => ({
+    ...g,
+    items: items.filter((i) => i.group === g.id),
+  })).filter((g) => g.items.length > 0);
+
+  // The icon rail has no room for section headers, and hiding tabs behind a
+  // label nobody can read would strand them. Render flat when collapsed.
+  if (collapsed) {
+    return (
+      <nav id={id} aria-label={ariaLabel} className="flex flex-col gap-1 py-4">
+        {items.map((item) => (
+          <NavLink
+            key={item.name}
+            item={item}
+            collapsed
+            onItemClick={onItemClick}
+          />
+        ))}
+      </nav>
+    );
+  }
+
   return (
     <nav id={id} aria-label={ariaLabel} className="flex flex-col gap-1 py-4">
-      {items.map((item) => {
-        const Icon = item.icon;
+      {pinned.map((item) => (
+        <NavLink
+          key={item.name}
+          item={item}
+          collapsed={false}
+          onItemClick={onItemClick}
+        />
+      ))}
+
+      {grouped.map((group) => {
+        // Derived, not synced in an effect: the group holding the current page
+        // defaults to open, and an explicit toggle overrides that default.
+        const open = openGroups[group.id] ?? group.id === activeGroup;
+        const panelId = `${id}-group-${group.id}`;
         return (
-          <Link
-            key={item.name}
-            href={item.href}
-            onClick={onItemClick}
-            aria-current={item.isActive ? 'page' : undefined}
-            className={`flex min-h-11 items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 ${
-              item.isActive
-                ? 'bg-blue-600/20 text-blue-400'
-                : 'text-gray-400 hover:bg-gray-800 hover:text-gray-200'
-            }`}
-            title={collapsed ? item.name : undefined}
-          >
-            <Icon className="h-4 w-4 shrink-0" aria-hidden={true} />
-            <span className={collapsed ? 'sr-only' : undefined}>{item.name}</span>
-          </Link>
+          <div key={group.id} className="mt-1">
+            <button
+              type="button"
+              onClick={() => toggle(group.id)}
+              aria-expanded={open}
+              aria-controls={panelId}
+              className="flex min-h-11 w-full items-center justify-between gap-2 rounded-md px-3 py-2 text-xs font-semibold uppercase tracking-wide text-gray-500 transition-colors hover:bg-gray-800 hover:text-gray-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+            >
+              <span>{group.label}</span>
+              <ChevronDown
+                aria-hidden={true}
+                className={`h-4 w-4 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`}
+              />
+            </button>
+            <div id={panelId} hidden={!open} className="flex flex-col gap-1">
+              {group.items.map((item) => (
+                <NavLink
+                  key={item.name}
+                  item={item}
+                  collapsed={false}
+                  onItemClick={onItemClick}
+                />
+              ))}
+            </div>
+          </div>
         );
       })}
     </nav>
@@ -209,6 +323,7 @@ export default function EventWorkspaceShell({
       href: reg.isRoot ? eventBase : `${eventBase}/${reg.segment}`,
       icon: reg.icon,
       isActive: selfActive || extraActive,
+      group: reg.group,
     };
   });
 

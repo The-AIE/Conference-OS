@@ -12,6 +12,7 @@ const registration: OrganizerNavRegistration = {
   name: 'Virtual',
   icon: Radio,
   order: 140,
+  group: 'operations',
 };
 
 export default registration;

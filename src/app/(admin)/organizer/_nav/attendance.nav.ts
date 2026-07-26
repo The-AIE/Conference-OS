@@ -12,6 +12,7 @@ const registration: OrganizerNavRegistration = {
   name: 'Attendance',
   icon: ClipboardCheck,
   order: 63,
+  group: 'audience',
 };
 
 export default registration;

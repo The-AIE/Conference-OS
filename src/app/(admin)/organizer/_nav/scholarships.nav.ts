@@ -12,6 +12,7 @@ const registration: OrganizerNavRegistration = {
   name: 'Scholarships',
   icon: GraduationCap,
   order: 60,
+  group: 'audience',
 };
 
 export default registration;

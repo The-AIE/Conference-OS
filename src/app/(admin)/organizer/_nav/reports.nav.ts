@@ -12,6 +12,7 @@ const registration: OrganizerNavRegistration = {
   name: 'Reports',
   icon: ClipboardList,
   order: 120,
+  group: 'operations',
 };
 
 export default registration;

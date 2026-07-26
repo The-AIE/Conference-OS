@@ -12,6 +12,7 @@ const registration: OrganizerNavRegistration = {
   name: 'Check-in',
   icon: QrCode,
   order: 100,
+  group: 'audience',
 };
 
 export default registration;

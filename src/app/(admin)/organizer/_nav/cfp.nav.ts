@@ -12,6 +12,7 @@ const registration: OrganizerNavRegistration = {
   name: 'CFP',
   icon: FileText,
   order: 50,
+  group: 'program',
 };
 
 export default registration;

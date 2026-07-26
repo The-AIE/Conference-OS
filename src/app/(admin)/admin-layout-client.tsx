@@ -68,8 +68,15 @@ export default function AdminLayout({ children }: AdminLayoutProps) {
         Skip to main content
       </a>
 
-      {/* Sitewide horizontal top menu (#274) */}
+      {/*
+        Sitewide horizontal top menu (#274), split into two rows (#654).
+        Everything used to share one 56px row: brand, eight nav items, search,
+        the workspace context label, help and the avatar. Below ~1500px they
+        overlapped rather than reflowing. Utility controls now sit on their own
+        row above, so the nav gets the full width.
+      */}
       <header className="sticky top-0 z-40 border-b border-gray-700 bg-gray-800">
+        {/* Row 1 — identity and utilities */}
         <div className="flex h-14 items-center gap-3 px-4 sm:px-6">
           <button
             type="button"
@@ -93,9 +100,43 @@ export default function AdminLayout({ children }: AdminLayoutProps) {
             Conference OS
           </Link>
 
+          {/*
+            The context label belongs with the brand, not wedged between search
+            and help where it competed for the most contended space in the bar.
+          */}
+          <span className="hidden shrink-0 border-l border-gray-700 pl-3 text-xs font-medium uppercase tracking-wide text-gray-500 sm:inline">
+            {inEventWorkspace ? 'Event workspace' : 'Site admin'}
+          </span>
+
+          <div className="ml-auto flex min-w-0 items-center gap-3">
+            {eventSlug ? (
+              <SearchForm
+                action={searchAction}
+                placeholder="Search event"
+                variant="organizer"
+                compact
+                enableShortcut
+                className="hidden md:flex"
+              />
+            ) : (
+              <Link
+                href="/organizer/search"
+                className="hidden text-sm text-gray-300 hover:text-white sm:inline"
+              >
+                Search
+              </Link>
+            )}
+            <ContextualHelpPanel />
+            {/* Shared role-aware account menu from #307 */}
+            <ConditionalUserButton />
+          </div>
+        </div>
+
+        {/* Row 2 — the nav, with the whole width to itself */}
+        <div className="hidden border-t border-gray-700/60 px-4 sm:px-6 md:block">
           <nav
             aria-label="Site administration"
-            className="hidden min-w-0 flex-1 items-center gap-1 md:flex"
+            className="flex min-w-0 items-center gap-1 overflow-x-auto overscroll-x-contain py-1 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
           >
             {SITE_ADMIN_NAV.map((item) => {
               const active = isSiteNavItemActive(pathname, item);
@@ -117,38 +158,6 @@ export default function AdminLayout({ children }: AdminLayoutProps) {
               );
             })}
           </nav>
-
-          <div className="ml-auto flex items-center gap-3">
-            {eventSlug ? (
-              <SearchForm
-                action={searchAction}
-                placeholder="Search event"
-                variant="organizer"
-                compact
-                enableShortcut
-                className="hidden md:flex"
-              />
-            ) : (
-              <Link
-                href="/organizer/search"
-                className="hidden text-sm text-gray-300 hover:text-white sm:inline"
-              >
-                Search
-              </Link>
-            )}
-            {inEventWorkspace ? (
-              <span className="hidden text-xs font-medium uppercase tracking-wide text-gray-500 lg:inline">
-                Event workspace
-              </span>
-            ) : (
-              <span className="hidden text-xs font-medium uppercase tracking-wide text-gray-500 lg:inline">
-                Site admin
-              </span>
-            )}
-            <ContextualHelpPanel />
-            {/* Shared role-aware account menu from #307 */}
-            <ConditionalUserButton />
-          </div>
         </div>
 
         {/* Mobile sitewide nav panel */}

@@ -12,6 +12,7 @@ const registration: OrganizerNavRegistration = {
   name: 'People',
   icon: Filter,
   order: 105,
+  group: 'audience',
 };
 
 export default registration;

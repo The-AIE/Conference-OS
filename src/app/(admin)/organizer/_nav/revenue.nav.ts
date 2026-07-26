@@ -12,6 +12,7 @@ const registration: OrganizerNavRegistration = {
   name: 'Revenue',
   icon: TrendingUp,
   order: 90,
+  group: 'money',
 };
 
 export default registration;

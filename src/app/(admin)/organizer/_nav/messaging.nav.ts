@@ -12,6 +12,7 @@ const registration: OrganizerNavRegistration = {
   name: 'Messaging',
   icon: MessageSquare,
   order: 110,
+  group: 'outreach',
 };
 
 export default registration;

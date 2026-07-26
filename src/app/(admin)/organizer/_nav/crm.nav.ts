@@ -13,6 +13,7 @@ const registration: OrganizerNavRegistration = {
   icon: ContactRound,
   // Between CFP (50) and Session Reviews (55) — must stay unique vs other tabs.
   order: 52,
+  group: 'audience',
   matchSegments: ['/crm/'],
 };
 

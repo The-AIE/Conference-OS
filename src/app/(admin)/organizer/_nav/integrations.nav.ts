@@ -12,6 +12,7 @@ const registration: OrganizerNavRegistration = {
   name: 'Integrations',
   icon: Plug,
   order: 150,
+  group: 'operations',
 };
 
 export default registration;

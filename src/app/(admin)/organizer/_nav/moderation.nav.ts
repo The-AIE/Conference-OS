@@ -12,6 +12,7 @@ const registration: OrganizerNavRegistration = {
   name: 'Moderation',
   icon: ShieldAlert,
   order: 112,
+  group: 'outreach',
 };
 
 export default registration;

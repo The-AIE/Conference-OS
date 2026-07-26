@@ -12,6 +12,7 @@ const registration: OrganizerNavRegistration = {
   name: 'Traffic',
   icon: Globe,
   order: 20,
+  group: 'outreach',
 };
 
 export default registration;

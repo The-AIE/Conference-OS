@@ -34,4 +34,30 @@ export interface OrganizerNavRegistration {
   matchSegments?: string[];
   /** True only for the Overview tab whose href is the event root. */
   isRoot?: boolean;
+  /**
+   * Collapsible sidebar section this tab belongs to (issue #655). Omit to pin
+   * the tab above every group — Overview is the only one that should.
+   *
+   * A tab with no group still renders, so a feature that has not been migrated
+   * cannot silently vanish from the sidebar.
+   */
+  group?: OrganizerNavGroupId;
 }
+
+/**
+ * Sidebar sections, in render order.
+ *
+ * Thirty flat tabs meant a third of the nav was visible at a typical laptop
+ * height and the rest cost a scroll (#655). The ordering already implied this
+ * grouping; these ids just make it renderable.
+ */
+export const ORGANIZER_NAV_GROUPS = [
+  { id: 'program', label: 'Program' },
+  { id: 'audience', label: 'Audience' },
+  { id: 'partners', label: 'Partners' },
+  { id: 'money', label: 'Money' },
+  { id: 'outreach', label: 'Outreach' },
+  { id: 'operations', label: 'Operations' },
+] as const;
+
+export type OrganizerNavGroupId = (typeof ORGANIZER_NAV_GROUPS)[number]['id'];

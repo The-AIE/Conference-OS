@@ -12,6 +12,7 @@ const registration: OrganizerNavRegistration = {
   name: 'Volunteers',
   icon: HandHelping,
   order: 65,
+  group: 'audience',
 };
 
 export default registration;

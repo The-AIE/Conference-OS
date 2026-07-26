@@ -12,6 +12,7 @@ const registration: OrganizerNavRegistration = {
   name: 'ESP',
   icon: Mail,
   order: 130,
+  group: 'outreach',
 };
 
 export default registration;

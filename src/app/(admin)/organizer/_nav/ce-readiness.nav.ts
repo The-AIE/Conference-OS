@@ -12,6 +12,7 @@ const registration: OrganizerNavRegistration = {
   name: 'CE readiness',
   icon: GraduationCap,
   order: 62,
+  group: 'operations',
 };
 
 export default registration;

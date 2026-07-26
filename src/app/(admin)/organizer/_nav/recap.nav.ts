@@ -12,6 +12,7 @@ const registration: OrganizerNavRegistration = {
   name: 'Recap',
   icon: Newspaper,
   order: 58,
+  group: 'program',
 };
 
 export default registration;

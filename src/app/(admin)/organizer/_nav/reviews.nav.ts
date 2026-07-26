@@ -12,6 +12,7 @@ const registration: OrganizerNavRegistration = {
   name: 'Session Reviews',
   icon: Star,
   order: 55,
+  group: 'program',
 };
 
 export default registration;

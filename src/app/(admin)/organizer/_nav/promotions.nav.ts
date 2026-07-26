@@ -12,6 +12,7 @@ const registration: OrganizerNavRegistration = {
   name: 'Promotions',
   icon: Megaphone,
   order: 115,
+  group: 'outreach',
 };
 
 export default registration;

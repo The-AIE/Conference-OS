@@ -12,6 +12,7 @@ const registration: OrganizerNavRegistration = {
   name: 'Budget',
   icon: Wallet,
   order: 80,
+  group: 'money',
 };
 
 export default registration;

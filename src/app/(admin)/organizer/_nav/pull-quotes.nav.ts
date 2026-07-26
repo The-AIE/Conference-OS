@@ -12,6 +12,7 @@ const registration: OrganizerNavRegistration = {
   name: 'Pull Quotes',
   icon: Quote,
   order: 56,
+  group: 'program',
 };
 
 export default registration;

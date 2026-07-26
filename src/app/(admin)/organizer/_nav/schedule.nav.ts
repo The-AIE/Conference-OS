@@ -12,6 +12,7 @@ const registration: OrganizerNavRegistration = {
   name: 'Schedule',
   icon: Calendar,
   order: 30,
+  group: 'program',
 };
 
 export default registration;
