@@ -1,0 +1,159 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+/**
+ * Generates the AI Space Jam event logo.
+ *
+ * Single-colour by design. The previous version used a gradient planet and a
+ * three-tone wordmark, which meant it only worked on one backdrop — the
+ * near-black word vanished on the dark header. One ink reads on anything, so
+ * this emits the same artwork twice:
+ *
+ *   logo.svg            white ink, for the dark header and the starfield hero
+ *   logo-on-light.svg   deep indigo ink, for white surfaces (sponsor sheets,
+ *                       badges, print, light-theme embeds)
+ *
+ * Both come from the geometry below so the two can never drift apart. Every
+ * coordinate is computed rather than eyeballed.
+ *
+ * Run: node scripts/generate-space-jam-event-logo.mjs
+ */
+
+import { writeFileSync, mkdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const OUT_DIR = join(
+  dirname(fileURLToPath(import.meta.url)),
+  '..',
+  'public',
+  'events',
+  'ai-space-jam'
+);
+
+const W = 620;
+const H = 150;
+
+// Mark geometry. cx/cy is the centre of the orbital cluster.
+const CX = 92;
+const CY = 75;
+
+/** A four-point star (diamond with pinched waist) centred at x,y. */
+function star(x, y, r, opacity = 1) {
+  const w = r * 0.26;
+  const d = [
+    `M ${x} ${y - r}`,
+    `Q ${x + w} ${y - w} ${x + r} ${y}`,
+    `Q ${x + w} ${y + w} ${x} ${y + r}`,
+    `Q ${x - w} ${y + w} ${x - r} ${y}`,
+    `Q ${x - w} ${y - w} ${x} ${y - r}`,
+    'Z',
+  ].join(' ');
+  return `<path d="${d}" fill="currentColor"${opacity < 1 ? ` opacity="${opacity}"` : ''}/>`;
+}
+
+/** A tall narrow orbit ring, rotated about the cluster centre. */
+function orbit(rotate, rx = 23, ry = 52, width = 4.6) {
+  return `<ellipse cx="${CX}" cy="${CY}" rx="${rx}" ry="${ry}" fill="none" stroke="currentColor" stroke-width="${width}" transform="rotate(${rotate} ${CX} ${CY})"/>`;
+}
+
+/**
+ * A light-ray streak: a very elongated lens, tapering to points at both ends.
+ * Drawn as two quadratic curves rather than a stroked line so the taper is real
+ * geometry and survives any scaling.
+ */
+function streak(rotate, len, thick, opacity = 1) {
+  const d = [
+    `M ${CX - len} ${CY}`,
+    `Q ${CX} ${CY - thick} ${CX + len} ${CY}`,
+    `Q ${CX} ${CY + thick} ${CX - len} ${CY}`,
+    'Z',
+  ].join(' ');
+  return `<path d="${d}" fill="currentColor" opacity="${opacity}" transform="rotate(${rotate} ${CX} ${CY})"/>`;
+}
+
+function dot(x, y, r, opacity = 1) {
+  return `<circle cx="${x}" cy="${y}" r="${r}" fill="currentColor" opacity="${opacity}"/>`;
+}
+
+const mark = [
+  // Three woven orbits. The outer two lean symmetrically off the vertical, so
+  // the cluster reads as one dimensional object rather than three flat rings.
+  orbit(-26),
+  orbit(0),
+  orbit(26),
+
+  // Crossed light rays. Longer than the orbits so they break the silhouette and
+  // stop the mark reading as a closed blob. Length is bounded by the canvas: a
+  // ray of half-length L rotated by t reaches L*cos(t) horizontally, so at 21
+  // degrees, 84 reaches ~78 — inside CX with margin to spare.
+  streak(-21, 84, 5.2),
+  streak(24, 74, 4.2, 0.9),
+
+  // A planet on the middle orbit's upper limb, plus companion dots.
+  dot(CX + 2, CY - 50, 7),
+  dot(CX + 44, CY + 34, 4),
+  dot(CX - 46, CY + 20, 3, 0.8),
+
+  // Stars, largest at the top-right where the eye lands first.
+  star(CX + 52, CY - 34, 10.5),
+  star(CX - 40, CY - 40, 6.5, 0.9),
+  star(CX + 34, CY + 52, 5.5, 0.85),
+].join('\n    ');
+
+/**
+ * Wordmark. Letterspaced caps in a single weight — at this scale the elegance
+ * comes from the spacing, not from a second colour or weight.
+ *
+ * "AI" is tracked slightly wider so the two-letter cluster does not read as one
+ * glyph next to the long words.
+ */
+const wordmark = `<text x="176" y="70" xml:space="preserve"
+        font-family="Montserrat, ui-sans-serif, 'Helvetica Neue', Arial, sans-serif"
+        font-size="35" font-weight="800" letter-spacing="5.5" fill="currentColor">AI SPACE JAM</text>
+    <text x="178" y="99" xml:space="preserve"
+        font-family="Montserrat, ui-sans-serif, 'Helvetica Neue', Arial, sans-serif"
+        font-size="13.5" font-weight="700" letter-spacing="5.8" fill="currentColor" opacity="0.8">JUNE 15–16 · 2027</text>`;
+
+/**
+ * `color` sets the CSS `color` property on the root, and every shape uses
+ * `currentColor`. One attribute recolours the whole mark — and if the file is
+ * ever inlined into the DOM rather than used via <img>, it inherits the
+ * surrounding text colour for free.
+ */
+function doc(color, note) {
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="AI Space Jam 2027" style="color:${color}">
+  <title>AI Space Jam 2027</title>
+  <!--
+    GENERATED by scripts/generate-space-jam-event-logo.mjs — do not edit by hand.
+    ${note}
+    Single ink throughout, via currentColor: the mark carries no gradient and no
+    second colour, so it holds up on any backdrop and in one-colour print.
+  -->
+  <g>
+    ${mark}
+    ${wordmark}
+  </g>
+</svg>
+`;
+}
+
+mkdirSync(OUT_DIR, { recursive: true });
+
+const variants = [
+  ['logo.svg', '#FFFFFF', 'White ink — for the dark header and the starfield hero.'],
+  [
+    'logo-on-light.svg',
+    '#1E1B4B',
+    'Deep indigo ink — for white surfaces. Complements the orange accent and stays legible in greyscale.',
+  ],
+];
+
+for (const [file, color, note] of variants) {
+  writeFileSync(join(OUT_DIR, file), doc(color, note), 'utf8');
+  console.log(`   + ${file} (${color})`);
+}
+console.log(`\nWrote ${variants.length} logo variants to ${OUT_DIR}`);
