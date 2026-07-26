@@ -7,17 +7,7 @@ export const dynamic = 'force-dynamic';
 
 import Link from 'next/link';
 import { requireAuthorized } from '@/lib/authz';
-import {
-  Award,
-  Building2,
-  Calendar,
-  KeyRound,
-  MapPin,
-  Palette,
-  Plug,
-  Sparkles,
-  Users,
-} from 'lucide-react';
+import { Award, Building2, Calendar, Globe, KeyRound, MapPin, Palette, Plug, Sparkles, Users } from 'lucide-react';
 
 /**
  * Whole-site Administration landing (#274).
@@ -87,6 +77,18 @@ export default async function SiteAdminPage() {
               <p className="mt-1 text-sm text-gray-400">
                 Create and open event workspaces for schedule, tickets, CFP, and
                 more.
+              </p>
+            </div>
+          </Link>
+          <Link
+            href="/organizer/organization"
+            className="flex gap-4 rounded-lg border border-gray-700 bg-gray-800 p-5 transition-colors hover:border-blue-600/50 hover:bg-gray-800/80"
+          >
+            <Globe className="h-6 w-6 shrink-0 text-blue-400" aria-hidden={true} />
+            <div>
+              <h3 className="font-semibold text-white">Site settings</h3>
+              <p className="mt-1 text-sm text-gray-400">
+                Name, logo, featured event and social links for the public site.
               </p>
             </div>
           </Link>

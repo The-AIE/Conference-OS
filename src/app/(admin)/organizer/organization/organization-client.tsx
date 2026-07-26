@@ -1,0 +1,224 @@
+'use client';
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import { useState } from 'react';
+import { toast } from 'sonner';
+import type { Organization } from '@prisma/client';
+import { saveOrganization } from './actions';
+import type { OrganizationFieldErrors, OrganizationTextField } from '@/lib/organization';
+
+export interface EventOption {
+  id: string;
+  name: string;
+  status: string;
+}
+
+interface Props {
+  organization: Organization | null;
+  events: EventOption[];
+}
+
+type FormState = Record<OrganizationTextField, string> & { featuredEventId: string };
+
+function initialState(org: Organization | null): FormState {
+  const v = (x: string | null | undefined) => x ?? '';
+  return {
+    name: v(org?.name),
+    tagline: v(org?.tagline),
+    logoUrl: v(org?.logoUrl),
+    faviconUrl: v(org?.faviconUrl),
+    location: v(org?.location),
+    blurb: v(org?.blurb),
+    heroHeadline: v(org?.heroHeadline),
+    heroSubhead: v(org?.heroSubhead),
+    sizzleVideoUrl: v(org?.sizzleVideoUrl),
+    sizzlePosterUrl: v(org?.sizzlePosterUrl),
+    contactEmail: v(org?.contactEmail),
+    newsletterUrl: v(org?.newsletterUrl),
+    linkedinUrl: v(org?.linkedinUrl),
+    youtubeUrl: v(org?.youtubeUrl),
+    xUrl: v(org?.xUrl),
+    instagramUrl: v(org?.instagramUrl),
+    facebookUrl: v(org?.facebookUrl),
+    featuredEventId: v(org?.featuredEventId),
+  };
+}
+
+const SECTIONS: Array<{
+  title: string;
+  hint: string;
+  fields: Array<{
+    key: OrganizationTextField;
+    label: string;
+    help?: string;
+    multiline?: boolean;
+    placeholder?: string;
+  }>;
+}> = [
+  {
+    title: 'Identity',
+    hint: 'Shown in the site nav, footer and page titles.',
+    fields: [
+      { key: 'name', label: 'Site name', help: 'Required. Appears wherever the site names itself.', placeholder: 'AI Space Jam' },
+      { key: 'tagline', label: 'Tagline', help: 'Site copy, not part of the logo lockup.', placeholder: 'The Spacial AI Community' },
+      { key: 'logoUrl', label: 'Logo', help: 'Full URL or a site path such as /brand/space-jam-lockup.svg.', placeholder: '/brand/space-jam-lockup.svg' },
+      { key: 'faviconUrl', label: 'Favicon / square mark', placeholder: '/brand/space-jam-mark.svg' },
+      { key: 'location', label: 'Location', placeholder: 'Low Earth Orbit · 408 km' },
+      { key: 'blurb', label: 'Footer blurb', multiline: true, help: 'One or two sentences under the logo in the footer.' },
+    ],
+  },
+  {
+    title: 'Homepage',
+    hint: 'The hero leads with the featured event. Leave the headline blank to use the event’s own name.',
+    fields: [
+      { key: 'heroHeadline', label: 'Hero headline', help: 'Overrides the event name in the hero.' },
+      { key: 'heroSubhead', label: 'Hero subhead', multiline: true, help: 'Overrides the event description.' },
+      { key: 'sizzleVideoUrl', label: 'Sizzle reel URL', help: 'Leave blank and the reel section hides itself.' },
+      { key: 'sizzlePosterUrl', label: 'Sizzle poster image' },
+    ],
+  },
+  {
+    title: 'Contact & social',
+    hint: 'Each link appears only when filled in — blank means the icon is omitted, not broken.',
+    fields: [
+      { key: 'contactEmail', label: 'Contact email', placeholder: 'hello@example.com' },
+      { key: 'newsletterUrl', label: 'Newsletter URL' },
+      { key: 'linkedinUrl', label: 'LinkedIn' },
+      { key: 'youtubeUrl', label: 'YouTube' },
+      { key: 'xUrl', label: 'X' },
+      { key: 'instagramUrl', label: 'Instagram' },
+      { key: 'facebookUrl', label: 'Facebook' },
+    ],
+  },
+];
+
+export default function OrganizationClient({ organization, events }: Props) {
+  const [form, setForm] = useState<FormState>(() => initialState(organization));
+  const [errors, setErrors] = useState<OrganizationFieldErrors>({});
+  const [saving, setSaving] = useState(false);
+
+  const set = (key: keyof FormState, value: string) => {
+    setForm((f) => ({ ...f, [key]: value }));
+    if (key !== 'featuredEventId' && errors[key as OrganizationTextField]) {
+      setErrors((e) => ({ ...e, [key]: undefined }));
+    }
+  };
+
+  const onSave = async () => {
+    setSaving(true);
+    setErrors({});
+    try {
+      const result = await saveOrganization(form);
+      if (result.ok) {
+        toast.success('Site settings saved. The homepage now reflects these values.');
+      } else if (result.errors) {
+        setErrors(result.errors);
+        toast.error('Some fields need attention.');
+      } else {
+        toast.error(result.message ?? 'Could not save.');
+      }
+    } catch {
+      toast.error('Could not save. Please try again.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="space-y-8">
+      {SECTIONS.map((section) => (
+        <section key={section.title} className="rounded-lg border border-gray-700 bg-gray-800 p-6">
+          <h2 className="text-lg font-semibold text-white">{section.title}</h2>
+          <p className="mt-1 text-sm text-gray-400">{section.hint}</p>
+
+          <div className="mt-5 grid gap-5 sm:grid-cols-2">
+            {section.fields.map((f) => {
+              const err = errors[f.key];
+              const describedBy = [
+                f.help ? `${f.key}-help` : null,
+                err ? `${f.key}-error` : null,
+              ].filter(Boolean).join(' ') || undefined;
+              return (
+                <div key={f.key} className={f.multiline ? 'sm:col-span-2' : undefined}>
+                  <label htmlFor={f.key} className="block text-sm font-medium text-gray-200">
+                    {f.label}
+                    {f.key === 'name' && <span className="ml-1 text-red-400" aria-hidden={true}>*</span>}
+                  </label>
+                  {f.multiline ? (
+                    <textarea
+                      id={f.key}
+                      rows={3}
+                      value={form[f.key]}
+                      onChange={(e) => set(f.key, e.target.value)}
+                      aria-invalid={err ? true : undefined}
+                      aria-describedby={describedBy}
+                      className="mt-1 w-full rounded-md border border-gray-600 bg-gray-900 px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none"
+                    />
+                  ) : (
+                    <input
+                      id={f.key}
+                      type="text"
+                      value={form[f.key]}
+                      placeholder={f.placeholder}
+                      onChange={(e) => set(f.key, e.target.value)}
+                      aria-invalid={err ? true : undefined}
+                      aria-describedby={describedBy}
+                      className="mt-1 w-full rounded-md border border-gray-600 bg-gray-900 px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none"
+                    />
+                  )}
+                  {f.help && (
+                    <p id={`${f.key}-help`} className="mt-1 text-xs text-gray-500">{f.help}</p>
+                  )}
+                  {err && (
+                    <p id={`${f.key}-error`} role="alert" className="mt-1 text-xs text-red-400">{err}</p>
+                  )}
+                </div>
+              );
+            })}
+
+            {section.title === 'Homepage' && (
+              <div className="sm:col-span-2">
+                <label htmlFor="featuredEventId" className="block text-sm font-medium text-gray-200">
+                  Featured event
+                </label>
+                <select
+                  id="featuredEventId"
+                  value={form.featuredEventId}
+                  onChange={(e) => set('featuredEventId', e.target.value)}
+                  aria-describedby="featuredEventId-help"
+                  className="mt-1 w-full rounded-md border border-gray-600 bg-gray-900 px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none"
+                >
+                  <option value="">None — use the next upcoming event</option>
+                  {events.map((e) => (
+                    <option key={e.id} value={e.id}>
+                      {e.name} ({e.status.toLowerCase()})
+                    </option>
+                  ))}
+                </select>
+                <p id="featuredEventId-help" className="mt-1 text-xs text-gray-500">
+                  With none selected the hero falls back to the soonest upcoming event.
+                </p>
+              </div>
+            )}
+          </div>
+        </section>
+      ))}
+
+      <div className="flex items-center gap-3">
+        <button
+          type="button"
+          onClick={onSave}
+          disabled={saving}
+          className="rounded-md bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-blue-500 disabled:opacity-60"
+        >
+          {saving ? 'Saving…' : 'Save site settings'}
+        </button>
+        <p className="text-sm text-gray-500">Changes appear on the public homepage immediately.</p>
+      </div>
+    </div>
+  );
+}
