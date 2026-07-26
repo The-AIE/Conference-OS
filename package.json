@@ -17,6 +17,7 @@
     "lint": "eslint",
     "seed": "tsx prisma/seed.ts",
     "seed:demo": "tsx scripts/seed-demo.ts",
+    "seed:orbital-summit-2026": "tsx scripts/seed-orbital-summit-2026.ts",
     "bootstrap": "tsx scripts/bootstrap.ts",
     "import:past-events": "node scripts/import-past-events.mjs",
     "test": "vitest run",
