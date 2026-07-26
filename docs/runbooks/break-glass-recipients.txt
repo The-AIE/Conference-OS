@@ -1,0 +1,30 @@
+# Break-glass export recipients
+#
+# age PUBLIC keys only. Public keys are not secrets -- this file is committed
+# on purpose so the recipient set is reviewable in git history.
+#
+# Every key listed here can independently decrypt the encrypted export at
+# ~/.conference-os/break-glass/cos-break-glass-*.json.age
+#
+# The Mac's own Keychain identity is ALWAYS a recipient and is not listed here.
+# Add keys below for anyone who must be able to recover the instance without
+# this Mac -- that is the entire point of the exercise.
+#
+# Format:  <age1... public key>    <label>
+#
+# To generate a successor key, the SUCCESSOR (not an agent) runs:
+#
+#     age-keygen -o successor.key          # private key -- store off this Mac
+#     age-keygen -y successor.key          # public key  -- paste below
+#
+# Then store successor.key somewhere that survives you: a safe, a lawyer's
+# file, a co-owner's password manager. Do NOT put it back in this repo, and do
+# not paste it into an agent session -- the whole value of this key is that no
+# agent and no single machine has ever seen it.
+#
+# After adding a key here, re-run the export so the new recipient is included:
+#     node scripts/export-credentials.mjs
+#
+# --- recipients -------------------------------------------------------------
+
+# (none yet -- see docs/runbooks/break-glass.md step 3)
