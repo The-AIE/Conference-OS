@@ -74,4 +74,38 @@ describe('sitewide admin nav (#274)', () => {
     // Sitewide chrome is a top header, not the old left sidebar shell.
     expect(layoutSource).not.toContain('fixed inset-y-0 left-0 z-40 w-64');
   });
+
+  /**
+   * #654 — admin header must not pack brand, eight nav items, search, the
+   * workspace label, help and the avatar into a single flex row. Source
+   * contracts keep the two-row split and the relocated context label from
+   * regressing without needing a live screenshot suite.
+   */
+  it('splits identity/utilities from the site nav so items never share one crowded row (#654)', async () => {
+    const layoutSource = await readFile('src/app/(admin)/admin-layout-client.tsx', 'utf8');
+
+    // Two-row structure: utilities (search/help/avatar) live above the nav.
+    expect(layoutSource).toMatch(/Row 1 — identity and utilities/);
+    expect(layoutSource).toMatch(/Row 2 — the nav/);
+
+    // Context label sits with the brand, not between search and help.
+    const brandIdx = layoutSource.indexOf('Conference OS');
+    const contextIdx = layoutSource.indexOf("inEventWorkspace ? 'Event workspace' : 'Site admin'");
+    const searchIdx = layoutSource.indexOf('<SearchForm');
+    const helpIdx = layoutSource.indexOf('<ContextualHelpPanel');
+    expect(brandIdx).toBeGreaterThan(-1);
+    expect(contextIdx).toBeGreaterThan(brandIdx);
+    expect(searchIdx).toBeGreaterThan(contextIdx);
+    expect(helpIdx).toBeGreaterThan(searchIdx);
+
+    // Nav gets the a11y overflow contract (mirrors the public header).
+    expect(layoutSource).toMatch(
+      /className="flex min-w-0 items-center gap-1 overflow-x-auto overscroll-x-contain/
+    );
+
+    // Behaviour preserved: ⌘K search focus, active nav, mobile panel.
+    expect(layoutSource).toContain('enableShortcut');
+    expect(layoutSource).toContain("aria-current={active ? 'page' : undefined}");
+    expect(layoutSource).toContain('id="sitewide-admin-nav-mobile"');
+  });
 });
