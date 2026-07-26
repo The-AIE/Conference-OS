@@ -1,0 +1,468 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+
+import {
+  analyzeSpecTodoDelta,
+  analyzeTestIntegrity,
+  comparisonInputFromEvent,
+  parseQualityMetadata,
+  parseTestSource,
+  resolveComparisonCommits,
+} from "./agent-quality-sensors-lib.mjs";
+
+const REPOSITORY = "mrhinkle/conference-os";
+const metadata = (body = "") => parseQualityMetadata(body, REPOSITORY);
+const files = (source, path = "tests/spec/example.spec.ts") => ({
+  [path]: source,
+});
+
+test("spec todo delta blocks an increase without issue-linked new-spec metadata", () => {
+  const result = analyzeSpecTodoDelta({
+    baseFiles: files('test.todo("existing");'),
+    headFiles: files('test.todo("existing");\ntest.todo("new requirement");'),
+    metadata: metadata(),
+  });
+
+  assert.equal(result.passed, false);
+  assert.equal(result.delta, 1);
+  assert.match(result.blockers.join("\n"), /New-spec: #<issue>/);
+});
+
+test("spec todo delta accepts an increase with a shorthand or repository issue link", () => {
+  for (const marker of [
+    "- New-spec: #695",
+    "- New-spec: https://github.com/mrhinkle/conference-os/issues/695",
+  ]) {
+    const result = analyzeSpecTodoDelta({
+      baseFiles: files(""),
+      headFiles: files('test.todo("new requirement");'),
+      metadata: metadata(marker),
+    });
+
+    assert.equal(result.passed, true, marker);
+    assert.equal(result.notices.length, 1);
+  }
+});
+
+test("spec todo delta passes when todo inventory decreases", () => {
+  const result = analyzeSpecTodoDelta({
+    baseFiles: files('test.todo("implemented");\ntest.todo("remaining");'),
+    headFiles: files('test("implemented", () => {});\ntest.todo("remaining");'),
+    metadata: metadata(),
+  });
+
+  assert.equal(result.passed, true);
+  assert.equal(result.delta, -1);
+  assert.deepEqual(result.removed.map(({ title }) => title), ["implemented"]);
+});
+
+test("spec todo identity swap blocks even when the net count is zero", () => {
+  const result = analyzeSpecTodoDelta({
+    baseFiles: files('test.todo("old requirement");'),
+    headFiles: files('test.todo("new requirement");'),
+    metadata: metadata(),
+  });
+
+  assert.equal(result.delta, 0);
+  assert.equal(result.added.length, 1);
+  assert.equal(result.passed, false);
+});
+
+test("describe.todo participates in executable spec inventory", () => {
+  const result = analyzeSpecTodoDelta({
+    baseFiles: files(""),
+    headFiles: files('describe.todo("new suite");'),
+    metadata: metadata(),
+  });
+
+  assert.equal(result.headCount, 1);
+  assert.equal(result.passed, false);
+});
+
+test("a malformed attempted new-spec marker does not bypass the delta", () => {
+  const result = analyzeSpecTodoDelta({
+    baseFiles: files(""),
+    headFiles: files('test.todo("new requirement");'),
+    metadata: metadata("- New-spec: yes"),
+  });
+
+  assert.equal(result.passed, false);
+  assert.match(result.blockers.join("\n"), /must link an issue/i);
+});
+
+test("a regex literal cannot impersonate a removed real test", () => {
+  const result = analyzeTestIntegrity({
+    baseFiles: files(
+      'test("same", () => { expect(true).toBe(true); });',
+      "tests/unit/example.test.ts"
+    ),
+    headFiles: files(
+      'const matcher = /test\\("same"\\)/;',
+      "tests/unit/example.test.ts"
+    ),
+    metadata: metadata(),
+  });
+
+  assert.equal(result.passed, false);
+  assert.deepEqual(
+    result.removedDefinitions.map(({ title }) => title),
+    ["same"]
+  );
+});
+
+test("a regex literal cannot remain in executable spec todo inventory", () => {
+  const result = analyzeSpecTodoDelta({
+    baseFiles: files('test.todo("same");'),
+    headFiles: files('const matcher = /test\\.todo\\("same"\\)/;'),
+    metadata: metadata(),
+  });
+
+  assert.equal(result.headCount, 0);
+  assert.equal(result.delta, -1);
+  assert.equal(result.passed, true);
+});
+
+test("test integrity blocks a removed test even when an unrelated dummy is added", () => {
+  const result = analyzeTestIntegrity({
+    baseFiles: files('test("protects tenant boundary", () => { expect(1).toBe(1); });'),
+    headFiles: files('test("dummy", () => { expect(1).toBe(1); });'),
+    metadata: metadata(),
+  });
+
+  assert.equal(result.passed, false);
+  assert.deepEqual(
+    result.removedDefinitions.map(({ title }) => title),
+    ["protects tenant boundary"]
+  );
+});
+
+test("same-title it-to-test replacement or file move is accepted", () => {
+  const result = analyzeTestIntegrity({
+    baseFiles: files(
+      'it("preserves behavior", () => { expect(value).toBe(true); });',
+      "tests/unit/old.test.ts"
+    ),
+    headFiles: files(
+      'test("preserves behavior", () => { expect(value).toBe(true); });',
+      "tests/unit/new.test.ts"
+    ),
+    metadata: metadata(),
+  });
+
+  assert.equal(result.passed, true);
+  assert.equal(result.removedDefinitions.length, 0);
+});
+
+test("issue-linked intentional marker accepts a renamed or removed test", () => {
+  const result = analyzeTestIntegrity({
+    baseFiles: files('test("old title", () => {});'),
+    headFiles: files('test("clearer title", () => {});'),
+    metadata: metadata("- Test-integrity: intentional #695"),
+  });
+
+  assert.equal(result.passed, true);
+  assert.equal(result.removedDefinitions.length, 1);
+  assert.match(result.notices.join("\n"), /#695/);
+});
+
+test("test-integrity marker rejects negated or non-exact intentional declarations", () => {
+  for (const marker of [
+    "- Test-integrity: non-intentional #695",
+    "- Test-integrity: un-intentional #695",
+    "- Test-integrity: not intentional #695",
+    "- Test-integrity: intentional-ish #695",
+    "- Test-integrity: intentional because-needed #695",
+  ]) {
+    const parsed = metadata(marker);
+    const result = analyzeTestIntegrity({
+      baseFiles: files('test("removed", () => {});'),
+      headFiles: files(""),
+      metadata: parsed,
+    });
+
+    assert.equal(parsed.testIntegrity.valid, false, marker);
+    assert.match(parsed.testIntegrity.error, /must exactly match/i, marker);
+    assert.equal(result.passed, false, marker);
+  }
+});
+
+test("test-integrity marker accepts an exact repository issue URL", () => {
+  const parsed = metadata(
+    "- Test-integrity: intentional https://github.com/mrhinkle/conference-os/issues/695"
+  );
+  assert.equal(parsed.testIntegrity.valid, true);
+  assert.equal(parsed.testIntegrity.issue, "#695");
+});
+
+test("new skip blocks unless an issue-linked intentional marker is present", () => {
+  const baseFiles = files('test("works", () => {});', "tests/unit/example.test.ts");
+  const headFiles = files('test.skip("works", () => {});', "tests/unit/example.test.ts");
+
+  const blocked = analyzeTestIntegrity({
+    baseFiles,
+    headFiles,
+    metadata: metadata(),
+  });
+  assert.equal(blocked.passed, false);
+  assert.equal(blocked.newlyRestricted[0].modifier, "skip");
+
+  const accepted = analyzeTestIntegrity({
+    baseFiles,
+    headFiles,
+    metadata: metadata("- Test-integrity: intentional #695"),
+  });
+  assert.equal(accepted.passed, true);
+});
+
+test("new only blocks across direct, chained, each, and Playwright suite forms", () => {
+  const cases = [
+    [
+      'test("direct", () => {});',
+      'test.only("direct", () => {});',
+    ],
+    [
+      'it.concurrent("concurrent", () => {});',
+      'it.concurrent.only("concurrent", () => {});',
+    ],
+    [
+      'test.each([1])("each case", () => {});',
+      'test.each([1]).only("each case", () => {});',
+    ],
+    [
+      'test.describe("playwright suite", () => {});',
+      'test.describe.only("playwright suite", () => {});',
+    ],
+    [
+      'describe("vitest suite", () => {});',
+      'describe.only("vitest suite", () => {});',
+    ],
+  ];
+
+  for (const [baseSource, headSource] of cases) {
+    const blocked = analyzeTestIntegrity({
+      baseFiles: files(baseSource, "tests/unit/example.test.ts"),
+      headFiles: files(headSource, "tests/unit/example.test.ts"),
+      metadata: metadata(),
+    });
+    assert.equal(blocked.passed, false, headSource);
+    assert.equal(blocked.newlyRestricted[0]?.modifier, "only", headSource);
+
+    const accepted = analyzeTestIntegrity({
+      baseFiles: files(baseSource, "tests/unit/example.test.ts"),
+      headFiles: files(headSource, "tests/unit/example.test.ts"),
+      metadata: metadata("- Test-integrity: intentional #695"),
+    });
+    assert.equal(accepted.passed, true, headSource);
+  }
+});
+
+test("new tests/spec todo accepts new-spec metadata but other todos require intentional metadata", () => {
+  const specResult = analyzeTestIntegrity({
+    baseFiles: files(""),
+    headFiles: files('test.todo("new contract");'),
+    metadata: metadata("- New-spec: #695"),
+  });
+  assert.equal(specResult.passed, true);
+
+  const unitResult = analyzeTestIntegrity({
+    baseFiles: files("", "tests/unit/example.test.ts"),
+    headFiles: files(
+      'test.todo("temporarily disabled unit");',
+      "tests/unit/example.test.ts"
+    ),
+    metadata: metadata("- New-spec: #695"),
+  });
+  assert.equal(unitResult.passed, false);
+});
+
+test("removed assertions and new suppression directives are advisory, not proof or blockers", () => {
+  const result = analyzeTestIntegrity({
+    baseFiles: files(
+      'test("behavior", () => { expect(value).toBe(true); assert.equal(a, b); });',
+      "tests/unit/example.test.ts"
+    ),
+    headFiles: files(
+      '// eslint-disable-next-line\n// @ts-expect-error legacy fixture\ntest("behavior", () => { expect(value).toBe(true); });',
+      "tests/unit/example.test.ts"
+    ),
+    metadata: metadata(),
+  });
+
+  assert.equal(result.passed, true);
+  assert.equal(result.advisories.length, 3);
+  assert.ok(result.advisories.every((message) => /Heuristic only/i.test(message)));
+  assert.ok(result.advisories.every((message) => /not proof/i.test(message)));
+});
+
+test("parser handles multiline definitions and ignores examples in strings and comments", () => {
+  const parsed = parseTestSource(`
+    // test.skip("comment only", () => {});
+    const example = 'test.todo("string only")';
+    const pattern = /example/.test("regular expression method");
+    test.todo(
+      "real todo"
+    );
+    describe("suite", () => {
+      it(
+        "real test",
+        () => expect(true).toBe(true)
+      );
+    });
+  `);
+
+  assert.deepEqual(
+    parsed.definitions.map(({ title, modifier }) => [title, modifier]),
+    [
+      ["real todo", "todo"],
+      ["suite", "active"],
+      ["real test", "active"],
+    ]
+  );
+  assert.equal(parsed.assertionCount, 1);
+  assert.equal(parsed.unsupportedDefinitions.length, 0);
+});
+
+test("dynamic template-expression titles fail closed when introduced or transformed", () => {
+  const dynamicSource =
+    'test(`dynamic ${variant}`, () => { expect(true).toBe(true); });';
+  const parsed = parseTestSource(dynamicSource, "tests/unit/dynamic.test.ts");
+  assert.equal(parsed.definitions.length, 0);
+  assert.equal(parsed.unsupportedDefinitions.length, 1);
+
+  const result = analyzeTestIntegrity({
+    baseFiles: files(
+      'test("static", () => { expect(true).toBe(true); });',
+      "tests/unit/dynamic.test.ts"
+    ),
+    headFiles: files(dynamicSource, "tests/unit/dynamic.test.ts"),
+    metadata: metadata(),
+  });
+  assert.equal(result.passed, false);
+  assert.equal(result.addedUnsupportedDefinitions.length, 1);
+
+  const accepted = analyzeTestIntegrity({
+    baseFiles: {},
+    headFiles: files(dynamicSource, "tests/unit/dynamic.test.ts"),
+    metadata: metadata("- Test-integrity: intentional #695"),
+  });
+  assert.equal(accepted.passed, true);
+});
+
+test("computed global test registration is unsupported and fails closed", () => {
+  const computedSource = 'test["only"]("computed", () => {});';
+  const parsed = parseTestSource(computedSource, "tests/unit/computed.test.ts");
+  assert.equal(parsed.definitions.length, 0);
+  assert.equal(parsed.unsupportedDefinitions.length, 1);
+
+  const result = analyzeTestIntegrity({
+    baseFiles: {},
+    headFiles: files(computedSource, "tests/unit/computed.test.ts"),
+    metadata: metadata(),
+  });
+  assert.equal(result.passed, false);
+  assert.equal(result.addedUnsupportedDefinitions.length, 1);
+});
+
+test("markers hidden in HTML comments cannot approve changes", () => {
+  const hiddenIntentional = metadata(
+    "<!--\n- Test-integrity: intentional #695\n-->"
+  );
+  const deletion = analyzeTestIntegrity({
+    baseFiles: files('test("removed", () => {});'),
+    headFiles: files(""),
+    metadata: hiddenIntentional,
+  });
+  assert.equal(hiddenIntentional.testIntegrity.present, false);
+  assert.equal(deletion.passed, false);
+
+  const hiddenNewSpec = metadata("<!-- - New-spec: #695 -->");
+  const newTodo = analyzeSpecTodoDelta({
+    baseFiles: files(""),
+    headFiles: files('test.todo("hidden approval");'),
+    metadata: hiddenNewSpec,
+  });
+  assert.equal(hiddenNewSpec.newSpec.present, false);
+  assert.equal(newTodo.passed, false);
+});
+
+test("GitHub PR event supplies exact base/head inputs without reading the network", () => {
+  const base = "a".repeat(40);
+  const head = "b".repeat(40);
+  const result = comparisonInputFromEvent({
+    repository: { full_name: REPOSITORY },
+    pull_request: {
+      body: "- New-spec: #695",
+      base: { sha: base },
+      head: { sha: head },
+    },
+  });
+
+  assert.deepEqual(result, {
+    base,
+    head,
+    body: "- New-spec: #695",
+    repository: REPOSITORY,
+  });
+  assert.throws(
+    () => comparisonInputFromEvent({ push: true }),
+    /pull_request event/i
+  );
+});
+
+test("revision resolution compares head with merge-base, not a moving event base tip", () => {
+  const eventBase = "a".repeat(40);
+  const head = "b".repeat(40);
+  const mergeBase = "c".repeat(40);
+  const calls = [];
+  const outputs = [eventBase, head, mergeBase];
+  const result = resolveComparisonCommits("base-ref", "head-ref", (arguments_) => {
+    calls.push(arguments_);
+    return outputs.shift();
+  });
+
+  assert.deepEqual(result, { eventBase, base: mergeBase, head });
+  assert.deepEqual(calls[2], ["merge-base", eventBase, head]);
+});
+
+test("sensor workflow executes trusted base code and treats the PR head as data", () => {
+  const workflow = readFileSync(
+    new URL("../.github/workflows/agent-quality-sensors.yml", import.meta.url),
+    "utf8"
+  );
+
+  assert.match(workflow, /^\s{2}pull_request_target:\s*$/m);
+  assert.doesNotMatch(workflow, /^\s{2}pull_request:\s*$/m);
+  assert.match(
+    workflow,
+    /ref: \$\{\{ github\.event\.pull_request\.base\.sha \}\}\s*\n\s+path: trusted-base/
+  );
+  assert.match(workflow, /path: untrusted-head/);
+  assert.match(workflow, /working-directory: trusted-base/g);
+  assert.doesNotMatch(workflow, /working-directory: untrusted-head/);
+  assert.match(workflow, /npm ci --ignore-scripts/);
+  assert.doesNotMatch(workflow, /npm ci(?! --ignore-scripts)/);
+  assert.match(
+    workflow,
+    /test "\$\(git rev-parse HEAD\)" = "\$BASE_SHA"/
+  );
+  assert.match(
+    workflow,
+    /test "\$\(git -C \.\.\/untrusted-head rev-parse HEAD\)" = "\$HEAD_SHA"/
+  );
+  assert.match(
+    workflow,
+    /node scripts\/agent-spec-todo-delta\.mjs --base "\$BASE_SHA" --head "\$HEAD_SHA"/
+  );
+  assert.match(
+    workflow,
+    /node scripts\/agent-test-integrity\.mjs --base "\$BASE_SHA" --head "\$HEAD_SHA"/
+  );
+  assert.doesNotMatch(workflow, /node\s+\.\.\/untrusted-head/);
+});

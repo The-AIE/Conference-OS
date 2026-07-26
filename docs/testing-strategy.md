@@ -92,6 +92,53 @@ Coverage is generated from three sources, in order:
 
 Rules: no silent caps (if a generator samples, it logs what it skipped); every bug fixed gets a regression test in the same PR; flaky tests are quarantined within 24h or deleted — a red suite nobody trusts is worse than no suite.
 
+## Agent quality regression sensors
+
+The PR-only `Agent quality regression sensors` workflow runs under
+`pull_request_target` from the trusted default branch. It installs and executes
+the analyzer from the immutable PR base checkout; the separately checked-out PR
+head is never installed or executed and supplies Git objects only. The analyzer
+compares that exact head with its merge-base against the immutable GitHub event
+base. It blocks every new
+executable `tests/spec/**` todo identity, including a net-zero title swap,
+unless the visible PR body includes `- New-spec: #<issue>`. It also blocks
+statically named test or suite definitions that disappear and newly introduced
+`skip`, `todo`, or `only` definitions unless the visible PR body includes
+`- Test-integrity: intentional #<issue>`. The test-integrity value must match
+that declaration exactly; negated or qualified forms do not count. A full
+repository issue URL is accepted in place of `#<issue>`; HTML-commented markers
+are ignored.
+
+The TypeScript-AST inventory recognizes these exact, statically titled shapes:
+
+- bare `test`, `it`, and `describe`;
+- `test`/`it` chains composed of `skip`, `todo`, `only`, `concurrent`,
+  `sequential`, or `fails`;
+- `describe` chains composed of `skip`, `todo`, `only`, `concurrent`,
+  `sequential`, or `shuffle`;
+- Playwright `test.describe` plus `skip`, `todo`, `only`, `parallel`, or
+  `serial`; and
+- one curried `each` builder in those chains, including a modifier before or
+  after `each`.
+
+Titles must be string literals or no-substitution template literals.
+Introduced or removed registrations using identifier/template-expression
+titles or computed properties rooted in the global test APIs fail closed and
+require the intentional marker because the sensor cannot compare their identity
+safely. Transforming a supported registration into any other shape also fails
+as a removed definition. Entirely new namespace-aliased test APIs are outside
+the inventory; do not introduce them without first extending the sensor and its
+fixtures.
+
+These are high-confidence regression tripwires, not proof of behavioral
+coverage. Same-title `it`/`test` replacements and moves are recognized. Lower
+recognizable assertion counts and new lint, TypeScript, or
+coverage-suppression directives are advisory warnings only. Issue links are
+syntax-checked traceability metadata, not authenticated approval or proof that
+the linked issue authorizes the change. The merge captain reviews the issue and
+warnings in context and must not describe a clean heuristic result as proof
+that coverage stayed equivalent.
+
 ## Agentic QA toolchain (suggested)
 
 See `docs/runbooks/agent-qa-playbook.md` for the full loop. Short version:

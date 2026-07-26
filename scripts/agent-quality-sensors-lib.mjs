@@ -1,0 +1,782 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import ts from "typescript";
+
+const SOURCE_EXTENSION = /\.(?:[cm]?[jt]sx?)$/i;
+const ISSUE_SHORTHAND = /(?:^|[\s(])#([1-9]\d*)\b/;
+const MARKER_LABELS = {
+  newSpec: "New-spec",
+  testIntegrity: "Test-integrity",
+};
+const WEAKENING_DIRECTIVES = [
+  { label: "eslint-disable", pattern: /\beslint-disable\b/g },
+  { label: "@ts-ignore", pattern: /@ts-ignore\b/g },
+  { label: "@ts-expect-error", pattern: /@ts-expect-error\b/g },
+  { label: "coverage-ignore", pattern: /\b(?:istanbul|c8)\s+ignore\b/g },
+];
+
+function normalizeTitle(value) {
+  return value
+    .replace(/\\(["'`\\])/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function scriptKindForPath(path) {
+  if (/\.tsx$/i.test(path)) return ts.ScriptKind.TSX;
+  if (/\.jsx$/i.test(path)) return ts.ScriptKind.JSX;
+  if (/\.[cm]?js$/i.test(path)) return ts.ScriptKind.JS;
+  return ts.ScriptKind.TS;
+}
+
+function propertyChain(expression) {
+  if (ts.isIdentifier(expression)) return [expression.text];
+  if (ts.isPropertyAccessExpression(expression)) {
+    const prefix = propertyChain(expression.expression);
+    return prefix ? [...prefix, expression.name.text] : null;
+  }
+  return null;
+}
+
+function rootIdentifier(expression) {
+  if (ts.isIdentifier(expression)) return expression.text;
+  if (
+    ts.isPropertyAccessExpression(expression) ||
+    ts.isElementAccessExpression(expression)
+  ) {
+    return rootIdentifier(expression.expression);
+  }
+  if (ts.isCallExpression(expression)) {
+    return rootIdentifier(expression.expression);
+  }
+  return null;
+}
+
+function unwrapRegistrationExpression(expression) {
+  const trailing = [];
+  let current = expression;
+  while (ts.isPropertyAccessExpression(current)) {
+    trailing.unshift(current.name.text);
+    current = current.expression;
+  }
+
+  if (ts.isCallExpression(current)) {
+    const innerChain = propertyChain(current.expression);
+    if (!innerChain?.includes("each")) return null;
+    return { chain: [...innerChain, ...trailing], curried: true };
+  }
+
+  const chain = propertyChain(expression);
+  return chain ? { chain, curried: false } : null;
+}
+
+function isNestedEachBuilder(call) {
+  if (!propertyChain(call.expression)?.includes("each")) return false;
+  let current = call;
+  let parent = current.parent;
+  while (
+    parent &&
+    ts.isPropertyAccessExpression(parent) &&
+    parent.expression === current
+  ) {
+    current = parent;
+    parent = current.parent;
+  }
+  return Boolean(
+    parent && ts.isCallExpression(parent) && parent.expression === current
+  );
+}
+
+function classifyRegistrationChain(chain, curried) {
+  const [root, ...members] = chain;
+  if (!["test", "it", "describe"].includes(root)) return null;
+  if (members.includes("each") !== curried) return null;
+
+  const playwrightDescribe = root === "test" && members[0] === "describe";
+  const kind = root === "describe" || playwrightDescribe ? "describe" : "test";
+  const modifiers = new Set(["skip", "todo", "only"]);
+  const allowed = playwrightDescribe
+    ? new Set(["describe", "skip", "todo", "only", "each", "parallel", "serial"])
+    : kind === "describe"
+      ? new Set([
+          "skip",
+          "todo",
+          "only",
+          "each",
+          "concurrent",
+          "sequential",
+          "shuffle",
+        ])
+      : new Set([
+          "skip",
+          "todo",
+          "only",
+          "each",
+          "concurrent",
+          "sequential",
+          "fails",
+        ]);
+  if (members.some((member) => !allowed.has(member))) return null;
+  if (members.filter((member) => member === "each").length > 1) return null;
+  if (members.filter((member) => member === "describe").length > 1) return null;
+
+  return {
+    root,
+    kind,
+    modifier: members.find((member) => modifiers.has(member)) ?? "active",
+  };
+}
+
+function staticTitle(argument) {
+  if (
+    argument &&
+    (ts.isStringLiteral(argument) ||
+      ts.isNoSubstitutionTemplateLiteral(argument))
+  ) {
+    return normalizeTitle(argument.text);
+  }
+  return null;
+}
+
+function isAssertionCall(call) {
+  const expression = call.expression;
+  if (ts.isIdentifier(expression)) {
+    return expression.text === "expect" || expression.text === "assert";
+  }
+  const chain = propertyChain(expression);
+  return chain?.[0] === "assert";
+}
+
+export function parseTestSource(source, path = "<fixture>") {
+  const sourceFile = ts.createSourceFile(
+    path,
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    scriptKindForPath(path)
+  );
+  const definitions = [];
+  const unsupportedDefinitions = [];
+  let assertionCount = 0;
+
+  function visit(node) {
+    if (ts.isCallExpression(node)) {
+      if (isAssertionCall(node)) assertionCount += 1;
+      if (!isNestedEachBuilder(node)) {
+        const registration = unwrapRegistrationExpression(node.expression);
+        const classification = registration
+          ? classifyRegistrationChain(
+              registration.chain,
+              registration.curried
+            )
+          : null;
+        const root = rootIdentifier(node.expression);
+        const ignoredUtility =
+          registration &&
+          [
+            "afterAll",
+            "afterEach",
+            "beforeAll",
+            "beforeEach",
+            "configure",
+            "extend",
+            "info",
+            "setTimeout",
+            "step",
+            "use",
+          ].includes(registration.chain.at(-1));
+        if (classification) {
+          const line =
+            sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile))
+              .line + 1;
+          const callee = registration.chain.join(".");
+          const title = staticTitle(node.arguments[0]);
+          if (title) {
+            definitions.push({
+              path,
+              line,
+              callee,
+              kind: classification.kind,
+              modifier: classification.modifier,
+              title,
+              signature: `${classification.kind}:${title}`,
+            });
+          } else {
+            const titleExpression =
+              node.arguments[0]?.getText(sourceFile).replace(/\s+/g, " ") ??
+              "<missing>";
+            unsupportedDefinitions.push({
+              path,
+              line,
+              callee,
+              kind: classification.kind,
+              modifier: classification.modifier,
+              title: titleExpression,
+              signature: `${classification.kind}:${callee}:${titleExpression}`,
+            });
+          }
+        } else if (
+          ["test", "it", "describe"].includes(root) &&
+          !ignoredUtility
+        ) {
+          const line =
+            sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile))
+              .line + 1;
+          const callee = node.expression
+            .getText(sourceFile)
+            .replace(/\s+/g, " ");
+          const titleExpression =
+            node.arguments[0]?.getText(sourceFile).replace(/\s+/g, " ") ??
+            "<missing>";
+          unsupportedDefinitions.push({
+            path,
+            line,
+            callee,
+            kind: root === "describe" ? "describe" : "test",
+            modifier: "unsupported",
+            title: titleExpression,
+            signature: `unsupported:${root}:${callee}:${titleExpression}`,
+          });
+        }
+      }
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(sourceFile);
+
+  const weakeningDirectives = Object.fromEntries(
+    WEAKENING_DIRECTIVES.map(({ label, pattern }) => [
+      label,
+      [...source.matchAll(pattern)].length,
+    ])
+  );
+
+  return {
+    definitions,
+    unsupportedDefinitions,
+    assertionCount,
+    weakeningDirectives,
+  };
+}
+
+export function collectTestInventory(files) {
+  const definitions = [];
+  const unsupportedDefinitions = [];
+  let assertionCount = 0;
+  const fileInventory = {};
+  const weakeningDirectives = Object.fromEntries(
+    WEAKENING_DIRECTIVES.map(({ label }) => [label, 0])
+  );
+
+  for (const [path, source] of Object.entries(files).sort(([left], [right]) =>
+    left.localeCompare(right)
+  )) {
+    const parsed = parseTestSource(source, path);
+    definitions.push(...parsed.definitions);
+    unsupportedDefinitions.push(...parsed.unsupportedDefinitions);
+    assertionCount += parsed.assertionCount;
+    fileInventory[path] = parsed;
+    for (const [label, count] of Object.entries(parsed.weakeningDirectives)) {
+      weakeningDirectives[label] += count;
+    }
+  }
+
+  return {
+    definitions,
+    unsupportedDefinitions,
+    assertionCount,
+    weakeningDirectives,
+    files: fileInventory,
+  };
+}
+
+function multisetDifference(left, right, key) {
+  const rightCounts = new Map();
+  for (const value of right) {
+    const identity = key(value);
+    rightCounts.set(identity, (rightCounts.get(identity) ?? 0) + 1);
+  }
+
+  const difference = [];
+  for (const value of left) {
+    const identity = key(value);
+    const available = rightCounts.get(identity) ?? 0;
+    if (available > 0) {
+      rightCounts.set(identity, available - 1);
+    } else {
+      difference.push(value);
+    }
+  }
+  return difference;
+}
+
+function markerLines(body, label) {
+  const visibleBody = body.replace(/<!--[\s\S]*?(?:-->|$)/g, "");
+  const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const pattern = new RegExp(`^\\s*-\\s+${escaped}:\\s*(.*?)\\s*$`, "gim");
+  return [...visibleBody.matchAll(pattern)].map((match) => match[1].trim());
+}
+
+function issueReference(value, repository) {
+  const shorthand = value.match(ISSUE_SHORTHAND);
+  if (shorthand) return `#${shorthand[1]}`;
+
+  if (repository) {
+    const escapedRepository = repository.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const repositoryIssue = value.match(
+      new RegExp(
+        `https://github\\.com/${escapedRepository}/issues/([1-9]\\d*)\\b`,
+        "i"
+      )
+    );
+    if (repositoryIssue) return `#${repositoryIssue[1]}`;
+  }
+
+  return null;
+}
+
+function exactIssueReference(value, repository) {
+  const shorthand = value.match(/^#([1-9]\d*)$/);
+  if (shorthand) return `#${shorthand[1]}`;
+
+  if (repository) {
+    const escapedRepository = repository.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const repositoryIssue = value.match(
+      new RegExp(
+        `^https://github\\.com/${escapedRepository}/issues/([1-9]\\d*)/?$`,
+        "i"
+      )
+    );
+    if (repositoryIssue) return `#${repositoryIssue[1]}`;
+  }
+
+  return null;
+}
+
+function parseMarker(body, label, repository, { intentional = false } = {}) {
+  const values = markerLines(body, label);
+  if (values.length === 0) {
+    return { present: false, valid: false, issue: null, value: "" };
+  }
+  if (values.length > 1) {
+    return {
+      present: true,
+      valid: false,
+      issue: null,
+      value: values.join(" | "),
+      error: `PR body must contain at most one "- ${label}:" marker.`,
+    };
+  }
+
+  const [value] = values;
+  const intentionalMatch = intentional
+    ? value.match(/^intentional\s+(.+)$/i)
+    : null;
+  const issue = intentional
+    ? exactIssueReference(intentionalMatch?.[1]?.trim() ?? "", repository)
+    : issueReference(value, repository);
+  if (!issue) {
+    return {
+      present: true,
+      valid: false,
+      issue: null,
+      value,
+      error: intentional
+        ? `"- ${label}:" must exactly match "intentional #123" or "intentional <repository issue URL>".`
+        : `"- ${label}:" must link an issue as #123 or a repository issue URL.`,
+    };
+  }
+
+  return { present: true, valid: true, issue, value };
+}
+
+export function parseQualityMetadata(body = "", repository = "") {
+  return {
+    newSpec: parseMarker(body, MARKER_LABELS.newSpec, repository),
+    testIntegrity: parseMarker(
+      body,
+      MARKER_LABELS.testIntegrity,
+      repository,
+      { intentional: true }
+    ),
+  };
+}
+
+function todoDefinitions(inventory) {
+  return inventory.definitions.filter(
+    ({ kind, modifier, path }) =>
+      ["test", "describe"].includes(kind) &&
+      modifier === "todo" &&
+      path.replaceAll("\\", "/").startsWith("tests/spec/")
+  );
+}
+
+export function analyzeSpecTodoDelta({
+  baseFiles,
+  headFiles,
+  metadata = parseQualityMetadata(),
+}) {
+  const baseTodos = todoDefinitions(collectTestInventory(baseFiles));
+  const headTodos = todoDefinitions(collectTestInventory(headFiles));
+  const identity = ({ signature }) => signature;
+  const added = multisetDifference(headTodos, baseTodos, identity);
+  const removed = multisetDifference(baseTodos, headTodos, identity);
+  const delta = headTodos.length - baseTodos.length;
+  const blockers = [];
+  const notices = [];
+
+  if (added.length > 0 && !metadata.newSpec.valid) {
+    blockers.push(
+      `${added.length} executable spec todo identity/identities were added (${baseTodos.length} -> ${headTodos.length}, delta ${delta >= 0 ? "+" : ""}${delta}). Add "- New-spec: #<issue>" to the PR body.`
+    );
+    if (metadata.newSpec.error) blockers.push(metadata.newSpec.error);
+  } else if (added.length > 0) {
+    notices.push(
+      `Accepted ${added.length} new executable spec todo identity/identities under issue ${metadata.newSpec.issue}.`
+    );
+  }
+
+  return {
+    passed: blockers.length === 0,
+    blockers,
+    advisories: [],
+    notices,
+    baseCount: baseTodos.length,
+    headCount: headTodos.length,
+    delta,
+    added,
+    removed,
+  };
+}
+
+export function analyzeTestIntegrity({
+  baseFiles,
+  headFiles,
+  metadata = parseQualityMetadata(),
+}) {
+  const base = collectTestInventory(baseFiles);
+  const head = collectTestInventory(headFiles);
+  const identity = ({ signature }) => signature;
+  const removedDefinitions = multisetDifference(
+    base.definitions,
+    head.definitions,
+    identity
+  );
+  const restrictedIdentity = ({ signature, modifier }) =>
+    `${signature}:${modifier}`;
+  const baseRestricted = base.definitions.filter(({ modifier }) =>
+    ["skip", "todo", "only"].includes(modifier)
+  );
+  const headRestricted = head.definitions.filter(({ modifier }) =>
+    ["skip", "todo", "only"].includes(modifier)
+  );
+  const newlyRestricted = multisetDifference(
+    headRestricted,
+    baseRestricted,
+    restrictedIdentity
+  );
+  const unapprovedRestricted = newlyRestricted.filter((definition) => {
+    const isSpecTodo =
+      definition.modifier === "todo" &&
+      definition.path.replaceAll("\\", "/").startsWith("tests/spec/");
+    return !metadata.testIntegrity.valid && !(isSpecTodo && metadata.newSpec.valid);
+  });
+  const blockers = [];
+  const advisories = [];
+  const notices = [];
+  const assertionDrops = [];
+  const addedWeakeningDirectives = [];
+  const unsupportedIdentity = ({ signature }) => signature;
+  const removedUnsupportedDefinitions = multisetDifference(
+    base.unsupportedDefinitions,
+    head.unsupportedDefinitions,
+    unsupportedIdentity
+  );
+  const addedUnsupportedDefinitions = multisetDifference(
+    head.unsupportedDefinitions,
+    base.unsupportedDefinitions,
+    unsupportedIdentity
+  );
+
+  if (removedDefinitions.length > 0 && !metadata.testIntegrity.valid) {
+    blockers.push(
+      `${removedDefinitions.length} direct, statically named test definition(s) disappeared. Restore them or add "- Test-integrity: intentional #<issue>" to the PR body.`
+    );
+    if (metadata.testIntegrity.error) blockers.push(metadata.testIntegrity.error);
+  } else if (removedDefinitions.length > 0) {
+    notices.push(
+      `Accepted ${removedDefinitions.length} intentional test definition change(s) under issue ${metadata.testIntegrity.issue}.`
+    );
+  }
+
+  if (unapprovedRestricted.length > 0) {
+    blockers.push(
+      `${unapprovedRestricted.length} statically named test/suite definition(s) became newly skip/todo/only. Use an issue-linked New-spec marker for new tests/spec todos or "- Test-integrity: intentional #<issue>" for an intentional test change.`
+    );
+    if (
+      metadata.testIntegrity.present &&
+      !metadata.testIntegrity.valid &&
+      metadata.testIntegrity.error &&
+      !blockers.includes(metadata.testIntegrity.error)
+    ) {
+      blockers.push(metadata.testIntegrity.error);
+    }
+  } else if (newlyRestricted.length > 0) {
+    notices.push(
+      `Accepted ${newlyRestricted.length} new skip/todo/only definition(s) with issue-linked metadata.`
+    );
+  }
+
+  if (
+    (removedUnsupportedDefinitions.length > 0 ||
+      addedUnsupportedDefinitions.length > 0) &&
+    !metadata.testIntegrity.valid
+  ) {
+    blockers.push(
+      `${removedUnsupportedDefinitions.length + addedUnsupportedDefinitions.length} unsupported dynamic/parameterized test registration change(s) cannot be compared safely. Use a supported static title or add "- Test-integrity: intentional #<issue>".`
+    );
+    if (
+      metadata.testIntegrity.error &&
+      !blockers.includes(metadata.testIntegrity.error)
+    ) {
+      blockers.push(metadata.testIntegrity.error);
+    }
+  } else if (
+    removedUnsupportedDefinitions.length > 0 ||
+    addedUnsupportedDefinitions.length > 0
+  ) {
+    notices.push(
+      `Accepted ${removedUnsupportedDefinitions.length + addedUnsupportedDefinitions.length} unsupported registration change(s) under issue ${metadata.testIntegrity.issue}.`
+    );
+  }
+
+  for (const [path, baseFile] of Object.entries(base.files)) {
+    const headCount = head.files[path]?.assertionCount ?? 0;
+    if (headCount < baseFile.assertionCount) {
+      assertionDrops.push({
+        path,
+        baseCount: baseFile.assertionCount,
+        headCount,
+        delta: headCount - baseFile.assertionCount,
+      });
+    }
+  }
+  if (assertionDrops.length > 0) {
+    const removedCount = assertionDrops.reduce(
+      (total, { delta }) => total - delta,
+      0
+    );
+    advisories.push(
+      `Heuristic only: ${removedCount} recognizable assertion call(s) disappeared across ${assertionDrops.length} test file(s). Review the diff; this is not proof of reduced coverage.`
+    );
+  }
+
+  for (const [path, headFile] of Object.entries(head.files)) {
+    const baseFile = base.files[path];
+    for (const { label } of WEAKENING_DIRECTIVES) {
+      const delta =
+        headFile.weakeningDirectives[label] -
+        (baseFile?.weakeningDirectives[label] ?? 0);
+      if (delta > 0) {
+        addedWeakeningDirectives.push({ path, label, delta });
+      }
+    }
+  }
+  for (const { label } of WEAKENING_DIRECTIVES) {
+    const additions = addedWeakeningDirectives.filter(
+      (entry) => entry.label === label
+    );
+    if (additions.length === 0) continue;
+    const addedCount = additions.reduce((total, { delta }) => total + delta, 0);
+    advisories.push(
+      `Heuristic only: ${addedCount} additional ${label} directive(s) detected across ${additions.length} test file(s). Review intent; this is not proof of weakened behavior.`
+    );
+  }
+
+  return {
+    passed: blockers.length === 0,
+    blockers,
+    advisories,
+    notices,
+    removedDefinitions,
+    newlyRestricted,
+    unapprovedRestricted,
+    removedUnsupportedDefinitions,
+    addedUnsupportedDefinitions,
+    assertionDrops,
+    addedWeakeningDirectives,
+    baseAssertionCount: base.assertionCount,
+    headAssertionCount: head.assertionCount,
+  };
+}
+
+function parseArguments(argv) {
+  const options = {};
+  for (let index = 0; index < argv.length; index += 1) {
+    const argument = argv[index];
+    if (!["--base", "--head", "--event", "--body-file"].includes(argument)) {
+      throw new Error(`Unknown argument: ${argument}`);
+    }
+    const value = argv[index + 1];
+    if (!value || value.startsWith("--")) {
+      throw new Error(`${argument} requires a value.`);
+    }
+    options[argument.slice(2)] = value;
+    index += 1;
+  }
+  return options;
+}
+
+export function comparisonInputFromEvent(event) {
+  if (!event?.pull_request?.base?.sha || !event?.pull_request?.head?.sha) {
+    throw new Error(
+      "Agent quality sensors require a GitHub pull_request event or explicit --base and --head refs."
+    );
+  }
+  return {
+    base: event.pull_request.base.sha,
+    head: event.pull_request.head.sha,
+    body: event.pull_request.body ?? "",
+    repository: event.repository?.full_name ?? "",
+  };
+}
+
+function validateRevisionReference(reference) {
+  if (
+    typeof reference !== "string" ||
+    reference.startsWith("-") ||
+    !/^[A-Za-z0-9._/-]+$/.test(reference) ||
+    reference.includes("..")
+  ) {
+    throw new Error(`Unsafe Git revision: ${reference}`);
+  }
+}
+
+function gitText(arguments_) {
+  return execFileSync("git", arguments_, {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  }).trim();
+}
+
+function requireFullCommit(value, label) {
+  const resolved = value.trim();
+  if (!/^[0-9a-f]{40}$/i.test(resolved)) {
+    throw new Error(`${label} did not resolve to a full commit SHA.`);
+  }
+  return resolved;
+}
+
+export function resolveComparisonCommits(
+  baseReference,
+  headReference,
+  runGit = gitText
+) {
+  validateRevisionReference(baseReference);
+  validateRevisionReference(headReference);
+  const eventBase = requireFullCommit(
+    runGit([
+      "rev-parse",
+      "--verify",
+      "--end-of-options",
+      `${baseReference}^{commit}`,
+    ]),
+    "Base revision"
+  );
+  const head = requireFullCommit(
+    runGit([
+      "rev-parse",
+      "--verify",
+      "--end-of-options",
+      `${headReference}^{commit}`,
+    ]),
+    "Head revision"
+  );
+  const base = requireFullCommit(
+    runGit(["merge-base", eventBase, head]),
+    "Base/head merge-base"
+  );
+  return { eventBase, base, head };
+}
+
+function readRevisionFiles(revision, prefix) {
+  const names = execFileSync(
+    "git",
+    ["ls-tree", "-r", "-z", "--name-only", revision, "--", prefix],
+    { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 }
+  )
+    .split("\0")
+    .filter((path) => path && SOURCE_EXTENSION.test(path));
+  const files = {};
+  for (const path of names) {
+    files[path] = execFileSync("git", ["show", `${revision}:${path}`], {
+      encoding: "utf8",
+      maxBuffer: 16 * 1024 * 1024,
+    });
+  }
+  return files;
+}
+
+export function loadComparison(argv, env = process.env) {
+  const options = parseArguments(argv);
+  const eventPath = options.event ?? env.GITHUB_EVENT_PATH;
+  const event = eventPath ? JSON.parse(readFileSync(eventPath, "utf8")) : null;
+  const eventInput = event ? comparisonInputFromEvent(event) : {};
+  const revisions = resolveComparisonCommits(
+    options.base ?? eventInput.base,
+    options.head ?? eventInput.head
+  );
+  const body = options["body-file"]
+    ? readFileSync(options["body-file"], "utf8")
+    : (eventInput.body ?? "");
+  const repository = eventInput.repository ?? env.GITHUB_REPOSITORY ?? "";
+
+  return {
+    ...revisions,
+    body,
+    repository,
+    baseTestFiles: readRevisionFiles(revisions.base, "tests"),
+    headTestFiles: readRevisionFiles(revisions.head, "tests"),
+  };
+}
+
+function workflowEscape(value) {
+  return String(value)
+    .replace(/%/g, "%25")
+    .replace(/\r/g, "%0D")
+    .replace(/\n/g, "%0A");
+}
+
+function definitionLabel(definition) {
+  return `${definition.path}:${definition.line} ${definition.callee}("${definition.title}") [${definition.modifier}]`;
+}
+
+export function reportAnalysis(title, analysis, details = []) {
+  console.log(`${title}: ${analysis.passed ? "PASS" : "FAIL"}`);
+  for (const notice of analysis.notices) {
+    console.log(`NOTICE: ${notice}`);
+  }
+  for (const advisory of analysis.advisories) {
+    console.log(`ADVISORY: ${advisory}`);
+    if (process.env.GITHUB_ACTIONS === "true") {
+      console.log(`::warning::${workflowEscape(advisory)}`);
+    }
+  }
+  for (const blocker of analysis.blockers) {
+    console.error(`BLOCKER: ${blocker}`);
+    if (process.env.GITHUB_ACTIONS === "true") {
+      console.error(`::error::${workflowEscape(blocker)}`);
+    }
+  }
+  for (const [label, definitions] of details) {
+    for (const definition of definitions) {
+      console.log(`${label}: ${definitionLabel(definition)}`);
+    }
+  }
+}

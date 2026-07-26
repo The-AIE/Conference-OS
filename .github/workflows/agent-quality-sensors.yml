@@ -1,0 +1,80 @@
+name: Agent quality regression sensors
+
+on:
+  # pull_request_target loads this workflow from the trusted default branch.
+  # The job never executes files from the PR checkout: that checkout only
+  # supplies immutable Git objects for the trusted base analyzer to inspect.
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-quality-sensors-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  spec-and-test-integrity:
+    name: Agent quality sensors (spec todo + test integrity)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out trusted base analyzer
+        uses: actions/checkout@v7
+        with:
+          # Execute only the analyzer version already present in the PR's
+          # immutable base commit.
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: trusted-base
+
+      - name: Check out untrusted PR head as data only
+        uses: actions/checkout@v7
+        with:
+          # Nothing in this directory is installed or executed. The separate
+          # checkout makes the exact head object available even for fork PRs.
+          fetch-depth: 0
+          persist-credentials: false
+          repository: ${{ github.event.pull_request.head.repo.full_name }}
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: untrusted-head
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: trusted-base/package-lock.json
+
+      - name: Verify and import immutable comparison commits
+        working-directory: trusted-base
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$BASE_SHA"
+          test "$(git -C ../untrusted-head rev-parse HEAD)" = "$HEAD_SHA"
+          git fetch --no-tags ../untrusted-head "$HEAD_SHA"
+          test "$(git rev-parse FETCH_HEAD)" = "$HEAD_SHA"
+          git cat-file -e "${BASE_SHA}^{commit}"
+          git cat-file -e "${HEAD_SHA}^{commit}"
+
+      - name: Install trusted analyzer dependencies
+        working-directory: trusted-base
+        run: npm ci --ignore-scripts
+
+      - name: Executable spec todo delta
+        working-directory: trusted-base
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/agent-spec-todo-delta.mjs --base "$BASE_SHA" --head "$HEAD_SHA" --event "$GITHUB_EVENT_PATH"
+
+      - name: Test integrity
+        working-directory: trusted-base
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/agent-test-integrity.mjs --base "$BASE_SHA" --head "$HEAD_SHA" --event "$GITHUB_EVENT_PATH"
