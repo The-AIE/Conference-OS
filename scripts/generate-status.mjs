@@ -35,6 +35,10 @@ import { tmpdir } from "node:os";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
+/** Label identifying the mirror issue this script publishes into. */
+export const MIRROR_LABEL = "status-report";
+export const MIRROR_TITLE = "ConferenceOS status (auto-generated mirror)";
+
 function gh(args) {
   return execFileSync("gh", args, {
     encoding: "utf8",
@@ -51,17 +55,35 @@ function formatDate(iso) {
   return iso ? iso.slice(0, 10) : "unknown";
 }
 
+/**
+ * Drop the mirror issue from the issue set.
+ *
+ * The mirror's body IS this whole report, so it necessarily mentions every
+ * epic number — and `groupEpics` treats any body matching `#<epic>` as a child
+ * of that epic. Left in, the report lists itself as a child of all 12 epics
+ * and makes childless epics look occupied (#680). The mirror is a rendering
+ * surface, not project work, so it is filtered at the source rather than
+ * special-cased in each section.
+ */
+export function withoutMirrorIssue(issues) {
+  return (Array.isArray(issues) ? issues : []).filter(
+    (issue) => !(issue.labels ?? []).some((label) => label.name === MIRROR_LABEL)
+  );
+}
+
 function fetchOpenIssues() {
-  return ghJson([
-    "issue",
-    "list",
-    "--state",
-    "open",
-    "--limit",
-    "300",
-    "--json",
-    "number,title,labels,body,createdAt",
-  ]);
+  return withoutMirrorIssue(
+    ghJson([
+      "issue",
+      "list",
+      "--state",
+      "open",
+      "--limit",
+      "300",
+      "--json",
+      "number,title,labels,body,createdAt",
+    ])
+  );
 }
 
 function fetchOpenPrs() {
@@ -298,9 +320,6 @@ function render({ issues, prs, merged, claims }) {
 
   return lines.join("\n") + "\n";
 }
-
-export const MIRROR_LABEL = "status-report";
-export const MIRROR_TITLE = "ConferenceOS status (auto-generated mirror)";
 
 /**
  * Find the mirror issue by label. Returns its number, or null.

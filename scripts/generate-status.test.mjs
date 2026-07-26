@@ -10,6 +10,7 @@ import test from "node:test";
 import {
   MIRROR_LABEL,
   findMirrorIssue,
+  withoutMirrorIssue,
 } from "./generate-status.mjs";
 
 const labeled = (number) => ({
@@ -60,4 +61,40 @@ test("tolerates issues with a missing labels array", () => {
 test("tolerates a non-array payload instead of throwing", () => {
   assert.equal(findMirrorIssue(null), null);
   assert.equal(findMirrorIssue(undefined), null);
+});
+
+test("excludes the mirror issue from the reported issue set (#680)", () => {
+  // The mirror's body is the whole report, so it mentions every epic number.
+  // groupEpics treats `#<epic>` in a body as a child link — so leaving the
+  // mirror in made the report a child of all 12 epics and made childless
+  // epics look occupied.
+  const issues = [
+    { number: 49, title: "Segment engine (EPIC)", labels: [], body: "" },
+    {
+      number: 673,
+      title: "ConferenceOS status (auto-generated mirror)",
+      labels: [{ name: MIRROR_LABEL }],
+      body: "### #49 — Segment engine (EPIC)\n### #51 — Directory (EPIC)",
+    },
+  ];
+
+  const kept = withoutMirrorIssue(issues);
+  assert.deepEqual(
+    kept.map((i) => i.number),
+    [49]
+  );
+});
+
+test("keeps ordinary issues that merely reference an epic", () => {
+  // The filter must key on the label, not on "looks self-referential" — a real
+  // child issue also quotes its epic number.
+  const issues = [
+    { number: 700, title: "Child work", labels: [{ name: "bug" }], body: "Part of #49." },
+  ];
+  assert.equal(withoutMirrorIssue(issues).length, 1);
+});
+
+test("withoutMirrorIssue tolerates a non-array payload", () => {
+  assert.deepEqual(withoutMirrorIssue(null), []);
+  assert.deepEqual(withoutMirrorIssue(undefined), []);
 });
