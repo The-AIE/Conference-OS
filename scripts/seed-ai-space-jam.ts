@@ -2775,7 +2775,7 @@ async function main() {
     }
 
     // ═══════════════════════════════════════════════════════
-    // INSERT — sessions + SessionSpeakers (with DiceBear photos)
+    // INSERT — sessions + SessionSpeakers (painted portraits via speakerPhotoUrl)
     // ═══════════════════════════════════════════════════════
     console.log("\n Speakers & sessions…");
     const workshopSessionIds: string[] = [];
