@@ -85,6 +85,8 @@ describe('public site header composition (#676)', () => {
     expect(nav()).toContain("label: 'Events'");
     expect(nav()).toContain("label: 'News'");
     expect(nav()).toContain("label: 'About'");
+    expect(nav()).toContain("href: '/about'");
+    expect(nav()).not.toContain("href: '#about'");
   });
 
   it('no longer imports the retired ATA logo constant', () => {

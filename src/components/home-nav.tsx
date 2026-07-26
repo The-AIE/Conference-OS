@@ -36,7 +36,7 @@ const BASE_NAV_LINKS: NavLink[] = [
   { label: 'Events', href: '/events' },
   // News is served from this site now, not a third-party newsletter host.
   { label: 'News', href: '/news' },
-  { label: 'About', href: '#about' },
+  { label: 'About', href: '/about' },
 ];
 
 export interface HomeNavProps {
