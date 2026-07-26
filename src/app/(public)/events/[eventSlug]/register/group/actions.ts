@@ -31,6 +31,7 @@ import {
   captureSponsorConsentAfterRegistration,
   loadEventSponsorTierScope,
 } from "@/lib/sponsor-consent-server";
+import { captureCommunityOptInAfterRegistration } from "@/lib/community-opt-in";
 import { generateAccessToken } from "@/lib/access-token";
 import { assertPublicActionRateLimit } from "@/lib/rate-limit";
 
@@ -296,6 +297,11 @@ export async function claimGroupSeat(
     answers?: RegistrationAnswerInput;
     /** Optional sponsor data-sharing opt-in (#200). Unchecked by default. */
     sponsorDataSharingConsent?: boolean;
+    /**
+     * Optional community / Beehiiv community invite opt-in (#579).
+     * Unchecked by default — only true writes CommPreference email×community.
+     */
+    communityInviteConsent?: boolean;
   },
 ) {
   const rl = await assertPublicActionRateLimit(
@@ -392,6 +398,13 @@ export async function claimGroupSeat(
       clerkUserId: result.clerkUserId,
       sponsorDataSharingConsent: input.sponsorDataSharingConsent === true,
       sponsorTierIds: tierScope,
+    });
+
+    // #579: community invite opt-in after successful claim; never fails seat.
+    await captureCommunityOptInAfterRegistration({
+      attendeeEmail: email,
+      communityInviteConsent: input.communityInviteConsent === true,
+      clerkUserId: result.clerkUserId,
     });
 
     return { data: result };

@@ -39,6 +39,8 @@ export default function ClaimSeatClient({ seat }: { seat: SeatData }) {
   const [loading, setLoading] = useState(false);
   const [sponsorDataSharingConsent, setSponsorDataSharingConsent] =
     useState(false);
+  /** Community / Beehiiv invite opt-in (#579) — unchecked by default. */
+  const [communityInviteConsent, setCommunityInviteConsent] = useState(false);
   const unavailable = seat.claimedAt
     ? "This seat has already been claimed."
     : seat.revokedAt
@@ -75,6 +77,7 @@ export default function ClaimSeatClient({ seat }: { seat: SeatData }) {
             email: String(form.get("email")),
             answers,
             sponsorDataSharingConsent,
+            communityInviteConsent,
           });
           setLoading(false);
           if (result.error) return setError(result.error);
@@ -211,6 +214,23 @@ export default function ClaimSeatClient({ seat }: { seat: SeatData }) {
             registration details (name, email, organization, and job title) with
             the event&apos;s sponsors for networking and legitimate
             event-related outreach. Optional — does not affect my ticket.
+          </span>
+        </label>
+        <label className="flex items-start gap-2 text-sm text-gray-600">
+          <input
+            type="checkbox"
+            checked={communityInviteConsent}
+            onChange={(e) => setCommunityInviteConsent(e.target.checked)}
+            className="mt-0.5 rounded"
+          />
+          <span>
+            <span className="font-medium text-gray-700">
+              Join the community (optional)
+            </span>
+            {" — "}I want to receive community messages and invites by email
+            (including Beehiiv community invites when enabled). Optional — not
+            required to claim your seat. Change anytime via messaging
+            preferences.
           </span>
         </label>
         {error && (
