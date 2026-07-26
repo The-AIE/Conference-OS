@@ -31,14 +31,20 @@
  *   # Apply merges + deletes
  *   npx tsx scripts/dedupe-virtual-registration-session-email.ts --apply
  *
- * Production host (ep-noisy-wildflower-amb4t05z) is refused unless
+ * Protected hosts (config/protected-database-hosts.json, overridable with
+ * PROTECTED_DATABASE_HOSTS) are refused unless
  * DEDUP_FORCE=1.
  */
 
 import { PrismaClient } from "@prisma/client";
+import {
+  DEFAULT_PROTECTED_DATABASE_HOSTS,
+  matchesProtectedDatabaseHost,
+} from "../src/lib/protected-database-hosts";
 
 /** Production Neon endpoint hostname fragment (same as seed guards). */
-export const PRODUCTION_HOST_MARKER = "ep-noisy-wildflower-amb4t05z";
+export const PRODUCTION_HOST_MARKER: string =
+  DEFAULT_PROTECTED_DATABASE_HOSTS[0];
 
 export function isForbiddenProductionHost(
   databaseUrl: string | undefined,
@@ -51,7 +57,7 @@ export function isForbiddenProductionHost(
   } catch {
     return false;
   }
-  return host.includes(PRODUCTION_HOST_MARKER) && force !== "1";
+  return matchesProtectedDatabaseHost(host) && force !== "1";
 }
 
 export function assertNotProductionDatabase(

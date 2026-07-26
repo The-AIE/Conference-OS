@@ -23,6 +23,12 @@
  * See docs/runbooks/issue-229-neon-marketplace-restrict-and-rotate.md.
  */
 
+import {
+  DEFAULT_PROTECTED_DATABASE_HOSTS,
+  matchesProtectedDatabaseHost,
+  resolveProtectedDatabaseHosts,
+} from "./protected-database-hosts";
+
 /** libpq / Prisma sslmode values that require an encrypted connection. */
 const TLS_REQUIRED_SSLMODES = new Set([
   "require",
@@ -39,11 +45,16 @@ const LOCAL_DATABASE_HOSTS = new Set([
 ]);
 
 /**
- * Production Neon endpoint hostname fragment (docs/DEPLOYMENT.md).
- * Host identity only — not a credential. Keep in lockstep with seed guards
- * (`prisma/seed.ts`, `scripts/seed-demo.ts`) and the #229 runbook.
+ * Primary protected database host fragment (docs/DEPLOYMENT.md).
+ * Host identity only — not a credential.
+ *
+ * The value is no longer written here: it comes from
+ * config/protected-database-hosts.json via `src/lib/protected-database-hosts`,
+ * and each install may override the whole list with PROTECTED_DATABASE_HOSTS.
+ * Re-exported so existing callers expecting a single marker keep working.
  */
-export const PRODUCTION_DATABASE_HOST_MARKER = "ep-noisy-wildflower-amb4t05z";
+export const PRODUCTION_DATABASE_HOST_MARKER: string =
+  DEFAULT_PROTECTED_DATABASE_HOSTS[0];
 
 /**
  * Env keys that Marketplace / older docs may set but that the application
@@ -95,11 +106,13 @@ export function extractDatabaseHostname(
  */
 export function isProductionDatabaseHost(
   databaseUrl: string | undefined,
-  marker: string = PRODUCTION_DATABASE_HOST_MARKER,
+  marker?: string,
 ): boolean {
   const host = extractDatabaseHostname(databaseUrl);
   if (!host) return false;
-  return host.toLowerCase().includes(marker.toLowerCase());
+  const hosts =
+    marker === undefined ? resolveProtectedDatabaseHosts() : [marker];
+  return matchesProtectedDatabaseHost(host, hosts);
 }
 
 /**
@@ -264,9 +277,7 @@ export function validateNonProductionDatabaseIsolation(
     return null;
   }
 
-  const marker =
-    options.productionHostMarker ?? PRODUCTION_DATABASE_HOST_MARKER;
-  if (!isProductionDatabaseHost(databaseUrl, marker)) {
+  if (!isProductionDatabaseHost(databaseUrl, options.productionHostMarker)) {
     return null;
   }
 

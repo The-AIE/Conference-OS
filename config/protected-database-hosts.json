@@ -1,0 +1,4 @@
+{
+  "_comment": "Canonical list of database host markers that non-production environments must never point at. Each install overrides this with the PROTECTED_DATABASE_HOSTS env var (comma-separated). Keep docs/DEPLOYMENT.md in sync.",
+  "hosts": ["ep-noisy-wildflower-amb4t05z"]
+}

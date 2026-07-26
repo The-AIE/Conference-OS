@@ -49,9 +49,14 @@ import {
   openField,
   SecretsEncryptionError,
 } from '../src/lib/field-encryption';
+import {
+  DEFAULT_PROTECTED_DATABASE_HOSTS,
+  matchesProtectedDatabaseHost,
+} from '../src/lib/protected-database-hosts';
 
 /** Production Neon endpoint hostname fragment (same as seed / slack backfill). */
-export const PRODUCTION_HOST_MARKER = 'ep-noisy-wildflower-amb4t05z';
+export const PRODUCTION_HOST_MARKER: string =
+  DEFAULT_PROTECTED_DATABASE_HOSTS[0];
 
 export const DEFAULT_BATCH_SIZE = 50;
 
@@ -142,7 +147,7 @@ export function isForbiddenProductionHost(
   } catch {
     return false;
   }
-  return host.includes(PRODUCTION_HOST_MARKER) && force !== '1';
+  return matchesProtectedDatabaseHost(host) && force !== '1';
 }
 
 export function assertNotProductionDatabase(

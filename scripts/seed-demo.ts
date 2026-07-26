@@ -20,7 +20,8 @@
  * HARD SAFETY
  * ───────────
  * - Reuses the same production-host seed guard as prisma/seed.ts (B-5):
- *   refuses DATABASE_URL host `ep-noisy-wildflower-amb4t05z` unless
+ *   refuses any host in config/protected-database-hosts.json (override
+ *   with PROTECTED_DATABASE_HOSTS) unless
  *   SEED_FORCE=1.
  * - Only ever creates/populates the event with slug `conferenceos-demo`.
  * - Every deleteMany / create for event children is filtered to THAT
@@ -42,14 +43,23 @@ import {
   type ScholarshipCategory,
   type ScholarshipStatus,
 } from "@prisma/client";
+import {
+  DEFAULT_PROTECTED_DATABASE_HOSTS,
+  matchesProtectedDatabaseHost,
+} from "../src/lib/protected-database-hosts";
 
 // ─── Prod host guard (B-5 — same marker as prisma/seed.ts) ─────
 // This script is destructive for its demo event's children. Refuse the
 // production Neon host unless the operator explicitly opts in with
 // SEED_FORCE=1. Keep this in lockstep with prisma/seed.ts.
 
-/** Production Neon endpoint hostname fragment (B-5 / docs/DEPLOYMENT.md). */
-export const PRODUCTION_HOST_MARKER = "ep-noisy-wildflower-amb4t05z";
+/**
+ * Primary protected host fragment (B-5 / docs/DEPLOYMENT.md).
+ * Sourced from config/protected-database-hosts.json; override the whole list
+ * per install with PROTECTED_DATABASE_HOSTS.
+ */
+export const PRODUCTION_HOST_MARKER: string =
+  DEFAULT_PROTECTED_DATABASE_HOSTS[0];
 
 /**
  * True when DATABASE_URL points at the production host and SEED_FORCE is
@@ -67,7 +77,7 @@ export function isForbiddenProductionHost(
     // Malformed URL — let Prisma surface the connection error later.
     return false;
   }
-  return host.includes(PRODUCTION_HOST_MARKER) && seedForce !== "1";
+  return matchesProtectedDatabaseHost(host) && seedForce !== "1";
 }
 
 /**

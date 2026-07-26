@@ -6,13 +6,17 @@
 import { PrismaClient } from '@prisma/client';
 import fs from 'fs';
 import { parseTimeRange } from '../src/lib/parse-time-range';
+import { matchesProtectedDatabaseHost } from '../src/lib/protected-database-hosts';
 import path from 'path';
 
 // ─── SEED GUARD (BACKLOG B-5, NEXT.md 1.3) ─────────────────────
 // This script is destructive (see the deleteMany() calls in main() below —
 // it wipes every table it touches). Refuse to run against the production
 // Neon host unless the operator explicitly opts in with SEED_FORCE=1.
-const PRODUCTION_HOST_MARKER = 'ep-noisy-wildflower-amb4t05z';
+//
+// The protected host list comes from config/protected-database-hosts.json and
+// is overridable per install via PROTECTED_DATABASE_HOSTS — it is deliberately
+// not written here, so standing up a second install is an env change.
 
 function assertNotProductionDatabase() {
   const url = process.env.DATABASE_URL || '';
@@ -25,7 +29,7 @@ function assertNotProductionDatabase() {
     return;
   }
 
-  if (host.includes(PRODUCTION_HOST_MARKER) && process.env.SEED_FORCE !== '1') {
+  if (matchesProtectedDatabaseHost(host) && process.env.SEED_FORCE !== '1') {
     console.error(
       '\n🛑 Refusing to seed: DATABASE_URL points at the production Neon host ' +
         `(${host}).\n` +

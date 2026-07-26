@@ -10,14 +10,30 @@
  * Mirrors src/lib/database-url.ts isolation rules so Vercel builds fail closed
  * when Preview/Development point at the Production Neon host.
  *
- * Keep PRODUCTION_DATABASE_HOST_MARKER in lockstep with:
+ * The protected host list is no longer written here. It lives in
+ * config/protected-database-hosts.json and is overridable per install via the
+ * PROTECTED_DATABASE_HOSTS env var — see scripts/protected-database-hosts.mjs
+ * and src/lib/protected-database-hosts.ts.
+ *
+ * Keep in lockstep with:
  * - src/lib/database-url.ts
  * - docs/DEPLOYMENT.md
  * - docs/runbooks/issue-229-neon-marketplace-restrict-and-rotate.md
  */
 
-/** @type {string} */
-export const PRODUCTION_DATABASE_HOST_MARKER = "ep-noisy-wildflower-amb4t05z";
+import {
+  PRODUCTION_DATABASE_HOST_MARKER as DEFAULT_PRODUCTION_DATABASE_HOST_MARKER,
+  matchesProtectedDatabaseHost,
+  resolveProtectedDatabaseHosts,
+} from "./protected-database-hosts.mjs";
+
+/**
+ * Primary protected host. Re-exported for back-compat with callers and tests
+ * that expect a single marker; the guards below match the full resolved list.
+ * @type {string}
+ */
+export const PRODUCTION_DATABASE_HOST_MARKER =
+  DEFAULT_PRODUCTION_DATABASE_HOST_MARKER;
 
 /**
  * @param {string | undefined} databaseUrl
@@ -33,17 +49,22 @@ export function extractDatabaseHostname(databaseUrl) {
 }
 
 /**
+ * Match a DATABASE_URL against the protected host list.
+ *
+ * When `marker` is omitted the full resolved list is used (so an install that
+ * sets PROTECTED_DATABASE_HOSTS protects every host it names). An explicit
+ * `marker` still narrows to that one value, preserving the original contract.
+ *
  * @param {string | undefined} databaseUrl
  * @param {string} [marker]
  * @returns {boolean}
  */
-export function isProductionDatabaseHost(
-  databaseUrl,
-  marker = PRODUCTION_DATABASE_HOST_MARKER,
-) {
+export function isProductionDatabaseHost(databaseUrl, marker) {
   const host = extractDatabaseHostname(databaseUrl);
   if (!host) return false;
-  return host.toLowerCase().includes(String(marker).toLowerCase());
+  const hosts =
+    marker === undefined ? resolveProtectedDatabaseHosts() : [marker];
+  return matchesProtectedDatabaseHost(host, hosts);
 }
 
 /**
@@ -73,9 +94,7 @@ export function validateNonProductionDatabaseIsolation(
     return null;
   }
 
-  const marker =
-    options.productionHostMarker ?? PRODUCTION_DATABASE_HOST_MARKER;
-  if (!isProductionDatabaseHost(databaseUrl, marker)) {
+  if (!isProductionDatabaseHost(databaseUrl, options.productionHostMarker)) {
     return null;
   }
 
