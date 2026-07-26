@@ -10,14 +10,15 @@
  *
  * - Primary lockup: monogram + Montserrat set-type "SPACE JAM" (+ optional tagline)
  * - Display/hero: constellation wordmark (star-chart alphabet, 3×5 grid glyphs)
- * - Mark: planet with a centred four-pointed AI star, inside a tilted #66aaff
+ * - Mark: small flat high-contrast planet with a centred four-pointed AI star,
+ *   inside a tilted #66aaff
  *   orbit + #ec7723 satellite. No letterforms — the wordmark carries the name.
  * - Pure CSS / SMIL animation; no JS timers; respects prefers-reduced-motion
  * - Server-renderable (no 'use client') — animations run in the browser
  *   without hydration
  *
- * Mark geometry is client-approved: planet r32 clears the orbit's narrow axis
- * (ry38) at every point. Re-check that clearance before resizing either.
+ * Mark geometry is client-approved and interlocking: star tips reach 14 <
+ * planet r25 < orbit ry38. Change one number and re-check the other two.
  */
 
 import type { CSSProperties, ReactNode } from "react";
@@ -505,11 +506,6 @@ export interface SpaceJamMonogramProps {
   animate?: boolean;
   /** Accessible name. Default "Space Jam". */
   title?: string;
-  /**
-   * Render the AI network on the planet face. Turn this off below ~28px,
-   * where the nodes stop reading as a network and become noise.
-   */
-  detail?: boolean;
 }
 
 /*
@@ -532,15 +528,13 @@ export interface SpaceJamMonogramProps {
 /** Satellite animateMotion path (orbit ellipse centre 60,60; rx56 ry38). */
 export const MONOGRAM_ORBIT_MOTION_PATH =
   "M60,22 a56,38 0 1,1 0,76 a56,38 0 1,1 0,-76";
-/** Lit limb of the planet — one light source, upper left. */
-export const MONOGRAM_LIMB_PATH = "M37 39 A32 32 0 0 1 83 39";
 /**
  * The AI star: a four-pointed sparkle centred on the planet. This is the one
  * glyph that reads as "AI" instantly at any size, with nothing to decode.
- * Tips reach 18 units from centre, so it sits well inside the planet face.
+ * Tips reach 14 units from centre, so it sits well inside the planet face.
  */
 export const MONOGRAM_AI_STAR_PATH =
-  "M60 42 Q62.8 57.2 78 60 Q62.8 62.8 60 78 Q57.2 62.8 42 60 Q57.2 57.2 60 42 Z";
+  "M60 46 Q62.2 57.8 74 60 Q62.2 62.2 60 74 Q57.8 62.2 46 60 Q57.8 57.8 60 46 Z";
 
 /**
  * Orbital monogram: fat upright S/J inside a tilted orbit.
@@ -552,7 +546,6 @@ export function SpaceJamMonogram({
   size = 120,
   animate = true,
   title = ACCESSIBLE_NAME,
-  detail = true,
 }: SpaceJamMonogramProps) {
   const staticClass = animate ? undefined : "sj-mg-static";
 
@@ -571,23 +564,13 @@ export function SpaceJamMonogram({
       {/* AI planet. Flat fills rather than a radial gradient on purpose:
           a gradient needs a document-unique id, and two monograms on one
           page would collide. Two stacked circles read identically here. */}
+      {/* Planet: one flat disc and one star, nothing else. Every attempt at
+          modelling became a second shape at mark size — an inner overlay read
+          as a circle inside a circle, a limb arc read as a stray line. Flat
+          and bright is what holds, and the white star needs no dark seat
+          against mid-blue. */}
       <g aria-hidden="true">
-        <circle cx={60} cy={60} r={32} fill="#101c31" />
-        <circle cx={51} cy={49} r={18} fill="#1d3a6b" opacity={0.5} />
-        <path
-          d={MONOGRAM_LIMB_PATH}
-          fill="none"
-          stroke={ORBIT_COLOR}
-          strokeWidth={1.9}
-          strokeLinecap="round"
-          opacity={0.45}
-        />
-        {/* Soft halo lifts the star off the planet without an SVG filter,
-            keeping the whole mark flat so it scales anywhere. Dropped at
-            favicon size where it just muddies the disc. */}
-        {detail ? (
-          <circle cx={60} cy={60} r={15} fill={ORBIT_COLOR} opacity={0.16} />
-        ) : null}
+        <circle cx={60} cy={60} r={25} fill="#2e5fa8" />
         <path d={MONOGRAM_AI_STAR_PATH} fill="#ffffff" />
       </g>
       {/* Orbit + satellite tilt; letters stay upright outside this group */}

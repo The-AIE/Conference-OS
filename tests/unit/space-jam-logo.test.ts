@@ -7,7 +7,6 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import {
-  MONOGRAM_LIMB_PATH,
   MONOGRAM_AI_STAR_PATH,
   MONOGRAM_ORBIT_MOTION_PATH,
   SPACE_JAM_GLYPHS,
@@ -156,8 +155,7 @@ describe("SpaceJamMonogram", () => {
     expect(markup).toContain(MONOGRAM_ORBIT_MOTION_PATH);
 
     // Planet body and lit limb
-    expect(markup).toContain('r="32"');
-    expect(markup).toContain(MONOGRAM_LIMB_PATH);
+    expect(markup).toContain('r="25"');
 
     // No letterforms anywhere — the wordmark carries the name, so the mark
     // is free to carry the idea. These are the two paths that used to be here.
@@ -175,7 +173,6 @@ describe("SpaceJamMonogram", () => {
     expect(markup).toContain("sj-mg-static");
     expect(markup).not.toContain("animateMotion");
     expect(markup).toContain("#ec7723");
-    expect(markup).toContain(MONOGRAM_LIMB_PATH);
     // The mark carries no letterforms — the wordmark carries the name.
     expect(markup).not.toContain("M61 50 H49");
   });
@@ -193,7 +190,6 @@ describe("SpaceJamLockup", () => {
     // Monogram present
     expect(full).toContain('viewBox="0 0 120 120"');
     expect(full).toContain("<ellipse");
-    expect(full).toContain(MONOGRAM_LIMB_PATH);
     // The mark carries no letterforms — the wordmark carries the name.
     expect(full).not.toContain("M61 50 H49");
 
@@ -230,35 +226,40 @@ describe("SpaceJamLockup", () => {
 });
 
 describe("SpaceJamMonogram — AI planet", () => {
-  it("renders the planet, its lit limb, the AI star and its halo", () => {
+  it("renders a flat planet and the AI star, and nothing else on the face", () => {
     const markup = renderToStaticMarkup(
       createElement(SpaceJamMonogram, { animate: false })
     );
-    expect(markup).toContain('r="32"');
+    expect(markup).toContain('r="25"');
     expect(markup).toContain('ry="38"');
-    expect(markup).toContain(MONOGRAM_LIMB_PATH);
     expect(markup).toContain(MONOGRAM_AI_STAR_PATH);
-    expect(markup).toContain('r="15"');
-    // The old node/line network is gone for good.
+
+    // Nothing may sit on the planet face. Every attempt at modelling read as
+    // a second shape, so this asserts the face stays clean: no network lines,
+    // and exactly three circles — the planet plus the animated and static
+    // satellite twins. A fourth means an inner circle crept back in.
     expect(markup).not.toContain("<line");
+    expect((markup.match(/<circle/g) ?? []).length).toBe(3);
   });
 
-  it("keeps the star but drops the halo when detail is off", () => {
-    const markup = renderToStaticMarkup(
-      createElement(SpaceJamMonogram, { animate: false, detail: false })
+  it("renders identically regardless of size — nothing to drop", () => {
+    const big = renderToStaticMarkup(
+      createElement(SpaceJamMonogram, { animate: false, size: 120 })
     );
-    // The star is the point of the mark — it survives at every size.
-    expect(markup).toContain(MONOGRAM_AI_STAR_PATH);
-    expect(markup).not.toContain('r="15"');
-    expect(markup).toContain('r="32"');
-    expect(markup).toContain('ry="38"');
+    const small = renderToStaticMarkup(
+      createElement(SpaceJamMonogram, { animate: false, size: 16 })
+    );
+    // The mark is already as simple as it goes, so the small rendering has no
+    // reduced variant — only the width/height attributes differ.
+    expect(small.replace(/(width|height)="16"/g, 'X')).toBe(
+      big.replace(/(width|height)="120"/g, 'X')
+    );
   });
 
   it("keeps the star inside the planet and the planet inside the orbit", () => {
-    // Load-bearing geometry: change one number, re-check the others.
-    const PLANET_R = 32;
+    const PLANET_R = 25;
     const ORBIT_RY = 38;
-    const STAR_TIP_REACH = 18;
+    const STAR_TIP_REACH = 14;
     expect(PLANET_R).toBeLessThan(ORBIT_RY);
     expect(STAR_TIP_REACH).toBeLessThan(PLANET_R);
   });
