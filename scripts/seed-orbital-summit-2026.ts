@@ -126,9 +126,34 @@ function slugify(title: string): string {
     .slice(0, 80);
 }
 
-/** DiceBear bottts avatar — unique per speaker name (allowlisted in next.config). */
+/**
+ * Speaker avatar. Reuses the hand-directed painted demo cast
+ * (public/avatars/space-jam/*.webp) so this archive event matches the Space
+ * Jam demo instead of showing DiceBear robots. Every seeded speaker is mapped;
+ * DiceBear remains only as a defensive fallback for a speaker added later
+ * without an assigned portrait.
+ */
+const SPEAKER_AVATARS: Record<string, string> = {
+  "Sera Voss": "/avatars/space-jam/aria-kepler.webp",
+  "Kai Morrow": "/avatars/space-jam/titan-brooks.webp",
+  "Lina Okoye": "/avatars/space-jam/iris-kalu.webp",
+  "Jonas Kestrel": "/avatars/space-jam/atlas-rinn.webp",
+  "Mira Solis": "/avatars/space-jam/mira-quill.webp",
+  "Theo Brandt": "/avatars/space-jam/orion-vale.webp",
+  "Anya Cruz": "/avatars/space-jam/vex-andromeda.webp",
+  "Reed Calder": "/avatars/space-jam/dex-mare.webp",
+  "Priya Nadir": "/avatars/space-jam/kira-apsis.webp",
+  "Ellis Quinn": "/avatars/space-jam/finn-apogee.webp",
+  "Noor Hale": "/avatars/space-jam/elara-sagan.webp",
+  "Maren Holt": "/avatars/space-jam/rio-celeste.webp",
+};
+
+/** DiceBear bottts fallback — unique per speaker name (allowlisted in next.config). */
 function speakerPhotoUrl(name: string): string {
-  return `https://api.dicebear.com/9.x/bottts/png?seed=${encodeURIComponent(name)}`;
+  return (
+    SPEAKER_AVATARS[name] ??
+    `https://api.dicebear.com/9.x/bottts/png?seed=${encodeURIComponent(name)}`
+  );
 }
 
 /** DiceBear shapes mark — unique per sponsor company name. */
@@ -1302,6 +1327,7 @@ async function main() {
       demoMode: true,
       totalCapacity: SOLD_OUT_CAPACITY,
       hashtag: "#OrbitalSummit",
+      logoUrl: "/events/orbital-summit-2026/logo.svg",
       themePrimaryColor: "#307FE2",
       themeAccentColor: "#EF8B39",
       themeDarkBg: "#0B1220",
