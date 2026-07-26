@@ -384,6 +384,145 @@ type SessionBlueprint = {
   recapSummary?: string;
 };
 
+/**
+ * Conference-level reviews for the recap page and public social proof.
+ *
+ * Ratings run 5 down to 2 on purpose. Seeding all fives would leave the
+ * average, the sort, the filter, and the moderation queue untested, and it
+ * would make the public rollup read as fabricated. The low scores complain
+ * about capacity, queueing, and an overrunning workshop — the things that
+ * actually go wrong at a sold-out event — rather than being hostile.
+ *
+ * One entry is left PENDING so the organizer moderation queue has something
+ * in it on first run.
+ */
+type EventReviewBlueprint = {
+  rating: number;
+  npsScore?: number;
+  comment: string;
+  attendeeName: string;
+  isHighlighted?: boolean;
+  status?: "PENDING" | "APPROVED" | "REJECTED";
+};
+
+const EVENT_REVIEWS: EventReviewBlueprint[] = [
+  {
+    rating: 5,
+    npsScore: 10,
+    comment:
+      "Best conference I have been to in five years, and nobody tried to sell me anything. Every talk had a number in it that someone had actually measured.",
+    attendeeName: "Dara Whitlock",
+    isHighlighted: true,
+  },
+  {
+    rating: 5,
+    npsScore: 10,
+    comment:
+      "Zen and the Art of Spaceship Repair was worth the ticket on its own. Stripping the coolant loop a second time without the manual is the only time a workshop has ever actually changed how I debug.",
+    attendeeName: "Emeka Sorenson",
+    isHighlighted: true,
+  },
+  {
+    rating: 5,
+    npsScore: 9,
+    comment:
+      "The hallway track is literally a treadmill nook and it was still the best networking I have had all year. Small venue forces conversations that a convention centre lets you avoid.",
+    attendeeName: "Priyanka Oyelaran",
+  },
+  {
+    rating: 5,
+    npsScore: 9,
+    comment:
+      "Came for the sessions, stayed for the fault tree argument that broke out in the Zvezda Galley at 11pm. Three of us have since rewritten our on-call escalation because of it.",
+    attendeeName: "Tomas Ferreira",
+  },
+  {
+    rating: 4,
+    npsScore: 9,
+    comment:
+      "Excellent programming. The only reason this is not a five is that I could not get into two of the sessions I flew in for. Please stream the Cupola talks next year even if it is just audio.",
+    attendeeName: "Sadie Kwon",
+  },
+  {
+    rating: 4,
+    npsScore: 8,
+    comment:
+      "How to Build Your Robot delivered exactly what it promised, including the part where my robot dropped everything for two hours. Mixed teams was the right call.",
+    attendeeName: "Idris Lambert",
+  },
+  {
+    rating: 4,
+    npsScore: 8,
+    comment:
+      "Strong signal-to-noise. Would have liked more time between sessions — ten minutes is not enough when the corridor is single file.",
+    attendeeName: "Renata Vuković",
+  },
+  {
+    rating: 4,
+    npsScore: 8,
+    comment:
+      "The closing talk on boring contingencies should be required viewing. Docking my own review a point because the schedule app did not reflect the room change until after it happened.",
+    attendeeName: "Marcus Adeyemi",
+  },
+  {
+    rating: 4,
+    npsScore: 7,
+    comment:
+      "Good value and genuinely practitioner-led. The AI for the 4th Dimension pre-read went out late, so a chunk of the first hour was spent on environment setup instead of the actual material.",
+    attendeeName: "Hana Lindqvist",
+  },
+  {
+    rating: 4,
+    npsScore: 8,
+    comment:
+      "Second year attending and the quality held up as it got bigger, which I did not expect. The sponsor floor in the cargo bay is refreshingly low-pressure.",
+    attendeeName: "Beatriz Nakamura",
+  },
+  {
+    rating: 3,
+    npsScore: 6,
+    comment:
+      "Content was strong but the logistics were rough. Registration in Tranquility means a queue that backs into the room people are trying to leave. Worth fixing before you sell this many tickets again.",
+    attendeeName: "Colin Rafferty",
+  },
+  {
+    rating: 3,
+    npsScore: 6,
+    comment:
+      "Solid talks, but calling twelve seats a keynote hall is a stretch. I watched the opening from a corridor on a phone screen.",
+    attendeeName: "Yusuf El-Amin",
+  },
+  {
+    rating: 3,
+    npsScore: 7,
+    comment:
+      "Enjoyed it overall. Wifi dropped during the afternoon block on day one, which was awkward for a workshop that needed package installs.",
+    attendeeName: "Greta Sollandsen",
+  },
+  {
+    rating: 2,
+    npsScore: 4,
+    comment:
+      "The tabletop aborts workshop ran forty minutes over and I missed my transport window. If a session is ninety minutes, end it at ninety minutes — some of us cannot simply catch the next one.",
+    attendeeName: "Anselm Duarte",
+  },
+  {
+    rating: 2,
+    npsScore: 3,
+    comment:
+      "Sold out means sold out. Selling standing room for a room that seats twelve is not a capacity strategy, it is an apology in advance. The content deserved a better venue.",
+    attendeeName: "Frances Oyelowo",
+  },
+  {
+    rating: 5,
+    npsScore: 10,
+    comment:
+      "Third year running and still the only event where I leave with things I ship the following week rather than a tote bag.",
+    attendeeName: "Nikolai Brandt",
+    status: "PENDING",
+  },
+];
+
 const SESSIONS: SessionBlueprint[] = [
   {
     track: "Orbital Ops",
@@ -581,6 +720,59 @@ const SESSIONS: SessionBlueprint[] = [
     tags: ["closing", "reliability"],
     recapSummary:
       "Calder closed the summit on boring contingencies: printed cards, early fails, and latency budgets that survive a bad pass. No rocket emoji required.",
+  },
+
+  // ─── Named hands-on workshops ──────────────────────────────────────────
+  // Longer-form, seat-limited sessions. The Session model has no dedicated
+  // prerequisites/materials fields, so those are folded into the description
+  // the way an organizer would actually write a workshop listing.
+  {
+    track: "Systems & Reliability",
+    title: "Zen and the Art of Spaceship Repair",
+    description:
+      "Pirsig argued that you cannot maintain a machine you resent, and three hours in a cramped module will test that. You will strip and rebuild a coolant loop assembly by hand, working from a fault tree rather than a checklist, and you will do it twice — once with the manual and once without. The point is not the loop; it is learning to tell the difference between a system telling you something and a system merely making noise, which is the same judgment call you make every time an alert fires at 2am. Sera Voss and Ellis Frame facilitate, and both have opinions about torque specs. Prerequisites: comfort with basic hand tools; no aerospace background needed. Bring: closed-toe shoes, and a real failure from your own stack that still bothers you — we will work several of them in the last hour.",
+    speakerKey: "sera",
+    coSpeakers: ["ellis"],
+    sessionType: "WORKSHOP",
+    day: DAY1,
+    start: "13:30",
+    end: "16:30",
+    roomName: "Destiny Lab",
+    tags: ["workshop", "hands-on", "maintenance", "reliability"],
+    recapSummary:
+      "Voss and Frame ran the coolant loop twice — once by the manual, once by feel — and the room's own failure stories filled the last hour. The recurring lesson: most teams escalate noise and ignore signal because the checklist never taught them which was which.",
+  },
+  {
+    track: "Logistics Mesh",
+    title: "How to Build Your Robot",
+    description:
+      "You will leave with a working robot, and it will be worse than you hoped, which is the lesson. Starting from a bin of actuators, a controller board, and no instructions, small teams build a machine that can pick up an object, move it across a table, and set it down without dropping it — a task that sounds trivial until the gripper meets an object it was not designed for. Jonas Kestrel walks the room through the three failure modes that kill most builds, and every robot must demonstrate a safe stow position and a five-second abort before it is allowed to run. Expect to redesign at least once. Prerequisites: none; teams are mixed on purpose so mechanical and software people have to explain themselves to each other. Bring: a laptop; all hardware is supplied and stays with the venue.",
+    speakerKey: "jonas",
+    coSpeakers: ["anya"],
+    sessionType: "WORKSHOP",
+    day: DAY1,
+    start: "10:30",
+    end: "13:00",
+    roomName: "Quest Airlock",
+    tags: ["workshop", "hands-on", "robotics", "build"],
+    recapSummary:
+      "Eleven teams, nine working grippers, and one memorable failure that dropped its payload every single time until someone questioned the assumption in the spec rather than the code. Kestrel's abort-before-you-run rule caught two builds that would have damaged the bench.",
+  },
+  {
+    track: "Compute in Vacuum",
+    title: "Artificial Intelligence for the 4th Dimension",
+    description:
+      "Most production models are trained as though time is just another column, and then behave strangely the moment the world moves underneath them. This workshop is about the fourth dimension as a first-class modeling problem: drift, delayed labels, seasonality that is not annual, and the awkward fact that your training set knows the future relative to the moment you are predicting. You will take a deliberately leaky time-series pipeline, find the leak, fix it, and watch the accuracy drop to something honest. Noor Alvi and Mira Sandoval then walk through backtesting that survives contact with a real operations calendar. Prerequisites: working Python and some exposure to model training; this is not an introduction to machine learning. Bring: a laptop with Python 3.11+ and the environment from the pre-read, which goes out a week ahead.",
+    speakerKey: "noor",
+    coSpeakers: ["mira"],
+    sessionType: "WORKSHOP",
+    day: DAY2,
+    start: "12:00",
+    end: "15:00",
+    roomName: "Harmony Node",
+    tags: ["workshop", "hands-on", "machine-learning", "time-series"],
+    recapSummary:
+      "Every team found the leak; most were unhappy about what the honest accuracy number turned out to be. Alvi's line stuck: a model that looks great in backtest and bad in production is not a broken model, it is a broken backtest.",
   },
 ];
 
@@ -954,6 +1146,11 @@ async function clearEventChildren(
     });
     console.log(`   virtualRegistration: ${delVirtualRegs.count}`);
   }
+
+  const delEventReviews = await prisma.eventReview.deleteMany({
+    where: { eventId },
+  });
+  console.log(`   eventReview: ${delEventReviews.count}`);
 
   const delRegs = await prisma.registration.deleteMany({ where: { eventId } });
   console.log(`   registration: ${delRegs.count}`);
@@ -1356,6 +1553,42 @@ async function main() {
       }
     }
     console.log(`   session reviews: ${reviewCount}`);
+
+    // ═══════════════════════════════════════════════════════
+    // INSERT — event reviews (conference-level social proof)
+    // ═══════════════════════════════════════════════════════
+    // Deliberately NOT all fives. A test dataset where every rating is
+    // perfect never exercises averaging, sorting, filtering, or the
+    // moderation queue — and it makes the public rollup look fake. The
+    // spread below is 5/4/3/2 with two genuinely critical entries, and the
+    // complaints are operational (capacity, queueing, overrun) rather than
+    // hostile, which is what real post-event feedback actually looks like.
+    console.log("\n🌟 Event reviews…");
+    let eventReviewCount = 0;
+    for (const r of EVENT_REVIEWS) {
+      await prisma.eventReview.create({
+        data: {
+          eventId,
+          rating: r.rating,
+          npsScore: r.npsScore,
+          comment: r.comment,
+          attendeeName: r.attendeeName,
+          status: r.status ?? "APPROVED",
+          isHighlighted: r.isHighlighted ?? false,
+          source: "WEB",
+          // Spread across the fortnight after the event so "recent first"
+          // ordering has something real to sort.
+          createdAt: new Date(`2026-03-${String(14 + (eventReviewCount % 14)).padStart(2, "0")}T12:00:00Z`),
+        },
+      });
+      eventReviewCount += 1;
+    }
+    const ratingSpread = EVENT_REVIEWS.reduce<Record<number, number>>((acc, r) => {
+      acc[r.rating] = (acc[r.rating] ?? 0) + 1;
+      return acc;
+    }, {});
+    console.log(`   event reviews: ${eventReviewCount}`);
+    console.log(`   rating spread: ${JSON.stringify(ratingSpread)}`);
 
     // ═══════════════════════════════════════════════════════
     // INSERT — ticket types (sold-out story)
