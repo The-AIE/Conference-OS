@@ -26,7 +26,8 @@
     "test:lh": "lhci autorun",
     "security:gate": "bash scripts/security-gate.sh",
     "gen:reports": "node scripts/gen-report-registry.mjs",
-    "gen:reports:check": "node scripts/gen-report-registry.mjs --check"
+    "gen:reports:check": "node scripts/gen-report-registry.mjs --check",
+    "purge:demo": "tsx scripts/purge-demo-data.ts"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"
