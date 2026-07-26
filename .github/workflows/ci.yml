@@ -195,21 +195,23 @@ jobs:
             test-results/
           if-no-files-found: warn
           retention-days: 14
+      # Lighthouse measures the same two public routes on every shard. Run it
+      # only on shard 1 so a 2-shard matrix does not double LHCI minutes (#648).
       - name: Warm Lighthouse routes
-        if: needs.detect-e2e-paths.outputs.lighthouse == 'true'
+        if: needs.detect-e2e-paths.outputs.lighthouse == 'true' && matrix.shard == 1
         run: |
           for route in / /events/all-things-ai-2026; do
             curl --fail --silent --show-error --max-time 15 --output /dev/null "http://localhost:3000${route}"
           done
       - name: Pin Lighthouse browser to Playwright Chromium
-        if: needs.detect-e2e-paths.outputs.lighthouse == 'true'
+        if: needs.detect-e2e-paths.outputs.lighthouse == 'true' && matrix.shard == 1
         run: |
           echo "CHROME_PATH=$(node -e 'process.stdout.write(require("@playwright/test").chromium.executablePath())')" >> "$GITHUB_ENV"
       - name: Validate Lighthouse configuration
-        if: needs.detect-e2e-paths.outputs.lighthouse == 'true'
+        if: needs.detect-e2e-paths.outputs.lighthouse == 'true' && matrix.shard == 1
         run: npx --no-install lhci healthcheck
       - name: Lighthouse CI (Core Web Vitals + a11y + SEO budgets)
-        if: needs.detect-e2e-paths.outputs.lighthouse == 'true'
+        if: needs.detect-e2e-paths.outputs.lighthouse == 'true' && matrix.shard == 1
         run: npx --no-install lhci autorun
       - name: Server logs
         if: always()
