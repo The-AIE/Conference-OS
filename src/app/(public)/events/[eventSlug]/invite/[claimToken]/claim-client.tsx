@@ -52,6 +52,8 @@ export default function InviteClaimClient({ invite }: { invite: InviteData }) {
   const [answers, setAnswers] = useState<RegistrationAnswerInput>({});
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  /** Community / Beehiiv invite opt-in (#579) — unchecked by default. */
+  const [communityInviteConsent, setCommunityInviteConsent] = useState(false);
   const [ticketTypeId, setTicketTypeId] = useState(
     invite.tickets[0]?.id ?? ''
   );
@@ -93,6 +95,7 @@ export default function InviteClaimClient({ invite }: { invite: InviteData }) {
             email: String(form.get('email') ?? ''),
             ticketTypeId,
             answers,
+            communityInviteConsent,
           });
           setLoading(false);
           if (result.error) {
@@ -242,6 +245,22 @@ export default function InviteClaimClient({ invite }: { invite: InviteData }) {
               </div>
             );
           })}
+        <label className="flex items-start gap-2 text-sm text-gray-600">
+          <input
+            type="checkbox"
+            checked={communityInviteConsent}
+            onChange={(e) => setCommunityInviteConsent(e.target.checked)}
+            className="mt-0.5 rounded"
+          />
+          <span>
+            <span className="font-medium text-gray-700">
+              Join the community (optional)
+            </span>
+            {' — '}I want to receive community messages and invites by email
+            (including Beehiiv community invites when enabled). Optional — not
+            required to register. Change anytime via messaging preferences.
+          </span>
+        </label>
         {error && (
           <p role="alert" className="text-red-700">
             {error}

@@ -24,6 +24,7 @@ import {
 } from '@/app/(public)/events/[eventSlug]/register/inventory';
 import { publiclyPurchasableTicketTypeWhere } from '@/lib/public-tickets';
 import { assertPublicActionRateLimit } from '@/lib/rate-limit';
+import { captureCommunityOptInAfterRegistration } from '@/lib/community-opt-in';
 
 export async function claimInviteRegistrationAction(input: {
   claimToken: string;
@@ -33,6 +34,11 @@ export async function claimInviteRegistrationAction(input: {
   email: string;
   ticketTypeId: string;
   answers?: RegistrationAnswerInput;
+  /**
+   * Optional community / Beehiiv community invite opt-in (#579).
+   * Unchecked by default — only true writes CommPreference email×community.
+   */
+  communityInviteConsent?: boolean;
 }): Promise<
   | {
       data: {
@@ -199,10 +205,24 @@ export async function claimInviteRegistrationAction(input: {
         registrationId: registration.id,
         eventId,
         eventSlug: invitee.inviteList.event.slug,
+        clerkUserId: `invite_claim_${invitee.id}`,
       };
     });
 
-    return { data: result };
+    // #579: community invite opt-in after successful claim; never fails reg.
+    await captureCommunityOptInAfterRegistration({
+      attendeeEmail: email,
+      communityInviteConsent: input.communityInviteConsent === true,
+      clerkUserId: result.clerkUserId,
+    });
+
+    return {
+      data: {
+        registrationId: result.registrationId,
+        eventId: result.eventId,
+        eventSlug: result.eventSlug,
+      },
+    };
   } catch (error) {
     if (error instanceof Error && error.message.startsWith('CLAIM:')) {
       return { error: error.message.slice(6) };

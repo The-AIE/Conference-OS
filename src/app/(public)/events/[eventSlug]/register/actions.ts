@@ -33,6 +33,7 @@ import {
   captureSponsorConsentAfterRegistration,
   loadEventSponsorTierScope,
 } from '@/lib/sponsor-consent-server';
+import { captureCommunityOptInAfterRegistration } from '@/lib/community-opt-in';
 import { generateAccessToken } from '@/lib/access-token';
 import { onRegistrationConfirmedForWebinarSync } from '@/lib/esp/webinar-registrant-dispatch';
 import { assertPublicActionRateLimit } from '@/lib/rate-limit';
@@ -53,6 +54,11 @@ interface CreateRegistrationInput {
   smsConsent?: boolean;
   /** Optional sponsor data-sharing opt-in (#200). Unchecked by default. */
   sponsorDataSharingConsent?: boolean;
+  /**
+   * Optional community / Beehiiv community invite opt-in (#579).
+   * Unchecked by default — only true writes CommPreference email×community.
+   */
+  communityInviteConsent?: boolean;
   answers?: RegistrationAnswerInput;
   attribution?: UtmTouchInput;
 }
@@ -358,6 +364,14 @@ export async function createRegistration(
       sponsorTierIds: tierScope,
     });
 
+    // #579: community invite opt-in (explicit CommPreference; never fails reg).
+    await captureCommunityOptInAfterRegistration({
+      attendeeEmail: email,
+      communityInviteConsent: input.communityInviteConsent === true,
+      phone: smsPreferences.value.phone,
+      clerkUserId: registration.clerkUserId,
+    });
+
     return { data: registration };
   } catch (error) {
     if (error instanceof Error && error.message.startsWith('REGISTRATION_ANSWERS:')) {
@@ -575,6 +589,14 @@ export async function requestInvoiceRegistration(
         clerkUserId: reg?.clerkUserId,
         sponsorDataSharingConsent: input.sponsorDataSharingConsent === true,
         sponsorTierIds: tierScope,
+      });
+
+      // #579: community invite opt-in on first create only.
+      await captureCommunityOptInAfterRegistration({
+        attendeeEmail: email,
+        communityInviteConsent: input.communityInviteConsent === true,
+        phone: smsPreferences.value.phone,
+        clerkUserId: reg?.clerkUserId,
       });
     }
 

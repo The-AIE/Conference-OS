@@ -198,6 +198,10 @@ export const FIELD_HELP = {
     hint: 'Optional texts for event reminders. Not required to buy a ticket. Reply STOP anytime to opt out.',
     learnMoreKey: 'public-registration',
   },
+  'register.communityOptIn': {
+    hint: 'Optional. Opt in only if you want community / Beehiiv community invites by email. Unchecked by default — not required to register.',
+    learnMoreKey: 'public-registration',
+  },
   'register.ticketType': {
     hint: 'Choose the ticket that matches how you will attend. Availability updates as seats sell.',
     learnMoreKey: 'public-registration',

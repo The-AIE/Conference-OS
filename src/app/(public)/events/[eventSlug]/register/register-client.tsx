@@ -79,6 +79,8 @@ export default function RegisterClient({
   /** Sponsor data-sharing opt-in (#200) — unchecked by default. */
   const [sponsorDataSharingConsent, setSponsorDataSharingConsent] =
     useState(false);
+  /** Community / Beehiiv invite opt-in (#579) — unchecked by default. */
+  const [communityInviteConsent, setCommunityInviteConsent] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<'card' | 'invoice'>('card');
   const [billingCompany, setBillingCompany] = useState('');
   const [billingContactName, setBillingContactName] = useState('');
@@ -203,6 +205,7 @@ export default function RegisterClient({
       phone: phone.trim() || undefined,
       smsConsent,
       sponsorDataSharingConsent,
+      communityInviteConsent,
       answers,
       attribution: utmTouchFromSearchParams(searchParams),
     };
@@ -441,6 +444,38 @@ export default function RegisterClient({
                   event privacy page
                 </Link>
                 .
+              </span>
+            </label>
+            <label className="mt-4 flex items-start gap-2 text-sm text-gray-600">
+              <input
+                type="checkbox"
+                checked={communityInviteConsent}
+                onChange={(e) => setCommunityInviteConsent(e.target.checked)}
+                aria-describedby={fieldHelpDescribedById(
+                  'register.communityOptIn'
+                )}
+                className="mt-0.5 rounded"
+              />
+              <span>
+                <span className="inline-flex items-center gap-1.5 font-medium text-gray-700">
+                  Join the community (optional)
+                  <FieldHelp
+                    fieldKey="register.communityOptIn"
+                    label="Community opt-in"
+                  />
+                </span>
+                {' — '}
+                I want to receive community messages and invites by email
+                (including Beehiiv community invites when the organizer enables
+                them). This is optional and not required to register. You can
+                change this anytime on the{' '}
+                <Link
+                  href="/preferences"
+                  className="underline hover:text-gray-900"
+                >
+                  messaging preferences
+                </Link>{' '}
+                page.
               </span>
             </label>
           </div>

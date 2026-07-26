@@ -50,7 +50,7 @@ export const CATEGORY_DESCRIPTIONS: Record<CommCategory, string> = {
   event_updates:
     'Event logistics and organizer announcements (schedule changes, reminders, broadcasts).',
   community:
-    'Community newsletters, meetups, and optional non-event messaging.',
+    'Community newsletters, meetups, Beehiiv community invites, and optional non-event messaging. Community invites require an explicit opt-in (not on by default).',
 };
 
 export const CHANNEL_LABELS: Record<CommChannel, string> = {
