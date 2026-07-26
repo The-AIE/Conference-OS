@@ -255,3 +255,207 @@ describe('event navigation', () => {
     ).not.toBeNull();
   });
 });
+
+describe('event navigation collapsible groups (#655)', () => {
+  const GROUP_STATE_KEY = 'cos.organizer.navGroups';
+
+  let container: HTMLDivElement;
+  let root: Root;
+  let storage: Record<string, string>;
+
+  const sampleItems: NavItem[] = [
+    {
+      name: 'Overview',
+      href: '/organizer/events/demo',
+      icon: TestIcon,
+      isActive: false,
+    },
+    {
+      name: 'Schedule',
+      href: '/organizer/events/demo/schedule',
+      icon: TestIcon,
+      isActive: true,
+      group: 'program',
+    },
+    {
+      name: 'CFP',
+      href: '/organizer/events/demo/cfp',
+      icon: TestIcon,
+      isActive: false,
+      group: 'program',
+    },
+    {
+      name: 'Tickets',
+      href: '/organizer/events/demo/tickets',
+      icon: TestIcon,
+      isActive: false,
+      group: 'audience',
+    },
+    {
+      name: 'Budget',
+      href: '/organizer/events/demo/expenses',
+      icon: TestIcon,
+      isActive: false,
+      group: 'money',
+    },
+    {
+      // No group — must still render above sections (un-migrated feature guard).
+      name: 'Orphan Tab',
+      href: '/organizer/events/demo/orphan',
+      icon: TestIcon,
+      isActive: false,
+    },
+  ];
+
+  beforeEach(() => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    storage = {};
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => storage[key] ?? null,
+      setItem: (key: string, value: string) => {
+        storage[key] = value;
+      },
+      removeItem: (key: string) => {
+        delete storage[key];
+      },
+      clear: () => {
+        storage = {};
+      },
+    });
+    (
+      globalThis as typeof globalThis & {
+        IS_REACT_ACT_ENVIRONMENT: boolean;
+      }
+    ).IS_REACT_ACT_ENVIRONMENT = true;
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    vi.unstubAllGlobals();
+  });
+
+  function renderNav(items: NavItem[] = sampleItems, collapsed = false) {
+    act(() => {
+      root.render(
+        createElement(NavContent, {
+          id: 'event-desktop-navigation',
+          ariaLabel: 'Event pages',
+          items,
+          collapsed,
+          onItemClick: () => {},
+        })
+      );
+    });
+  }
+
+  it('pins ungrouped tabs above collapsible sections and marks the active page', () => {
+    renderNav();
+
+    const nav = container.querySelector('#event-desktop-navigation');
+    expect(nav).not.toBeNull();
+
+    const topLevelLinks = Array.from(
+      nav!.querySelectorAll<HTMLAnchorElement>(':scope > a')
+    );
+    expect(topLevelLinks.map((a) => a.textContent)).toEqual([
+      'Overview',
+      'Orphan Tab',
+    ]);
+
+    const active = container.querySelector('a[aria-current="page"]');
+    expect(active?.textContent).toContain('Schedule');
+  });
+
+  it('renders real group toggle buttons with aria-expanded and aria-controls', () => {
+    renderNav();
+
+    const programToggle = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('button[aria-expanded]')
+    ).find((b) => b.textContent?.includes('Program'));
+    expect(programToggle).toBeDefined();
+    expect(programToggle?.getAttribute('aria-expanded')).toBe('true');
+    expect(programToggle?.type).toBe('button');
+
+    const panelId = programToggle?.getAttribute('aria-controls');
+    expect(panelId).toBe('event-desktop-navigation-group-program');
+    const panel = container.querySelector(`#${panelId}`);
+    expect(panel).not.toBeNull();
+    expect(panel?.hasAttribute('hidden')).toBe(false);
+    expect(panel?.textContent).toContain('Schedule');
+    expect(panel?.textContent).toContain('CFP');
+
+    // Groups without the active tab default closed when unset in storage.
+    const audienceToggle = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('button[aria-expanded]')
+    ).find((b) => b.textContent?.includes('Audience'));
+    expect(audienceToggle?.getAttribute('aria-expanded')).toBe('false');
+    const audiencePanel = container.querySelector(
+      `#${audienceToggle?.getAttribute('aria-controls')}`
+    );
+    expect(audiencePanel?.hasAttribute('hidden')).toBe(true);
+  });
+
+  it('toggles a group open/closed and persists the choice to localStorage', () => {
+    renderNav();
+
+    const audienceToggle = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('button[aria-expanded]')
+    ).find((b) => b.textContent?.includes('Audience'));
+    expect(audienceToggle?.getAttribute('aria-expanded')).toBe('false');
+
+    act(() => {
+      audienceToggle?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(audienceToggle?.getAttribute('aria-expanded')).toBe('true');
+    expect(JSON.parse(storage[GROUP_STATE_KEY] ?? '{}')).toMatchObject({
+      audience: true,
+    });
+
+    act(() => {
+      audienceToggle?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(audienceToggle?.getAttribute('aria-expanded')).toBe('false');
+    expect(JSON.parse(storage[GROUP_STATE_KEY] ?? '{}')).toMatchObject({
+      audience: false,
+    });
+  });
+
+  it('restores expanded/collapsed group state from localStorage on mount', () => {
+    storage[GROUP_STATE_KEY] = JSON.stringify({ program: false, audience: true });
+    renderNav();
+
+    const programToggle = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('button[aria-expanded]')
+    ).find((b) => b.textContent?.includes('Program'));
+    const audienceToggle = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('button[aria-expanded]')
+    ).find((b) => b.textContent?.includes('Audience'));
+
+    // Explicit stored false wins over the active-group default.
+    expect(programToggle?.getAttribute('aria-expanded')).toBe('false');
+    expect(audienceToggle?.getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('renders a flat link list when the icon rail is collapsed', () => {
+    renderNav(sampleItems, true);
+
+    expect(container.querySelector('button[aria-expanded]')).toBeNull();
+    const links = Array.from(
+      container.querySelectorAll<HTMLAnchorElement>('#event-desktop-navigation a')
+    );
+    expect(links.map((a) => a.textContent)).toEqual([
+      'Overview',
+      'Schedule',
+      'CFP',
+      'Tickets',
+      'Budget',
+      'Orphan Tab',
+    ]);
+    expect(
+      container.querySelector('a[aria-current="page"] span')?.className
+    ).toBe('sr-only');
+  });
+});
