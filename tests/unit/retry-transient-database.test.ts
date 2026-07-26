@@ -6,6 +6,9 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   isTransientDatabaseConnectionFailure,
+  isTransientDatabaseFailure,
+  isTransientMigrateAdvisoryLockFailure,
+  MIGRATE_DEPLOY_RETRY_DELAYS_MS,
   retryTransientDatabaseOperation,
 } from "../../scripts/retry-transient-database.mjs";
 
@@ -27,6 +30,27 @@ describe("transient database retry", () => {
         commandError("Error: P3005\nThe database schema is not empty")
       )
     ).toBe(false);
+  });
+
+  it("recognizes Prisma P1002 migrate advisory lock timeouts", () => {
+    const lockError = commandError(
+      "Error: P1002\nThe database server was reached but timed out.\n" +
+        "Context: Timed out trying to acquire a postgres advisory lock " +
+        "(SELECT pg_advisory_lock(72707369)). Timeout: 10000ms."
+    );
+    expect(isTransientMigrateAdvisoryLockFailure(lockError)).toBe(true);
+    expect(isTransientDatabaseFailure(lockError)).toBe(true);
+    expect(isTransientDatabaseConnectionFailure(lockError)).toBe(false);
+    expect(
+      isTransientMigrateAdvisoryLockFailure(
+        commandError("Error: P3005\nThe database schema is not empty")
+      )
+    ).toBe(false);
+  });
+
+  it("exposes longer default delays for migrate deploy lock retries", () => {
+    expect(MIGRATE_DEPLOY_RETRY_DELAYS_MS.length).toBeGreaterThanOrEqual(3);
+    expect(MIGRATE_DEPLOY_RETRY_DELAYS_MS[0]).toBeGreaterThanOrEqual(5_000);
   });
 
   it("returns immediately when the operation succeeds", async () => {
@@ -65,7 +89,43 @@ describe("transient database retry", () => {
       nextAttempt: 2,
       maxAttempts: 4,
       delayMs: 10,
+      error: expect.any(Error),
     });
+  });
+
+  it("retries P1002 advisory lock timeouts with migrate delays", async () => {
+    const lockError = commandError(
+      "Error: P1002\nTimed out trying to acquire a postgres advisory lock"
+    );
+    const operation = vi
+      .fn()
+      .mockRejectedValueOnce(lockError)
+      .mockResolvedValue({ code: 0, stdout: "migrations applied", stderr: "" });
+    const wait = vi.fn().mockResolvedValue(undefined);
+    const onRetry = vi.fn();
+
+    await expect(
+      retryTransientDatabaseOperation(operation, {
+        delaysMs: MIGRATE_DEPLOY_RETRY_DELAYS_MS,
+        wait,
+        onRetry,
+      })
+    ).resolves.toEqual({
+      code: 0,
+      stdout: "migrations applied",
+      stderr: "",
+    });
+
+    expect(operation).toHaveBeenCalledTimes(2);
+    expect(wait).toHaveBeenCalledWith(MIGRATE_DEPLOY_RETRY_DELAYS_MS[0]);
+    expect(onRetry).toHaveBeenCalledWith(
+      expect.objectContaining({
+        attempt: 1,
+        nextAttempt: 2,
+        delayMs: MIGRATE_DEPLOY_RETRY_DELAYS_MS[0],
+        error: lockError,
+      })
+    );
   });
 
   it("fails immediately for non-connection errors", async () => {
@@ -82,6 +142,21 @@ describe("transient database retry", () => {
 
   it("fails closed after the bounded connection retries are exhausted", async () => {
     const error = commandError("Error: P1001");
+    const operation = vi.fn().mockRejectedValue(error);
+    const wait = vi.fn().mockResolvedValue(undefined);
+
+    await expect(
+      retryTransientDatabaseOperation(operation, {
+        delaysMs: [10, 20],
+        wait,
+      })
+    ).rejects.toBe(error);
+    expect(operation).toHaveBeenCalledTimes(3);
+    expect(wait).toHaveBeenCalledTimes(2);
+  });
+
+  it("fails closed after P1002 retries are exhausted", async () => {
+    const error = commandError("Error: P1002\nadvisory lock");
     const operation = vi.fn().mockRejectedValue(error);
     const wait = vi.fn().mockResolvedValue(undefined);
 

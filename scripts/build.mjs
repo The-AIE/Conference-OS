@@ -13,7 +13,15 @@ import {
   redactDatabaseCredentials,
   summarizeApprovedOperations,
 } from "./schema-diff-guard.mjs";
-import { retryTransientDatabaseOperation } from "./retry-transient-database.mjs";
+import {
+  isTransientMigrateAdvisoryLockFailure,
+  MIGRATE_DEPLOY_RETRY_DELAYS_MS,
+  retryTransientDatabaseOperation,
+} from "./retry-transient-database.mjs";
+import {
+  shouldRunMigrateDeploy,
+  skipMigrateDeployMessage,
+} from "./migrate-deploy-policy.mjs";
 import { assertBuildDatabaseIsolation } from "./database-env-guard.mjs";
 import { assertSecretsEncryptionKey } from "./secrets-encryption-key-guard.mjs";
 import { assertClerkProductionKeys } from "./clerk-production-keys.mjs";
@@ -81,6 +89,13 @@ function printCommandOutput(result) {
   }
 }
 
+function describeTransientRetry(error) {
+  if (isTransientMigrateAdvisoryLockFailure(error)) {
+    return "migrate advisory lock busy (P1002)";
+  }
+  return "database connection unavailable";
+}
+
 async function readSchemaDiff(databaseUrl) {
   return retryTransientDatabaseOperation(
     () =>
@@ -98,9 +113,9 @@ async function readSchemaDiff(databaseUrl) {
         databaseUrl
       ),
     {
-      onRetry: ({ nextAttempt, maxAttempts, delayMs }) => {
+      onRetry: ({ nextAttempt, maxAttempts, delayMs, error }) => {
         console.warn(
-          `[schema] Database connection unavailable; retrying drift check in ${delayMs / 1_000}s (attempt ${nextAttempt}/${maxAttempts}).`
+          `[schema] ${describeTransientRetry(error)}; retrying drift check in ${delayMs / 1_000}s (attempt ${nextAttempt}/${maxAttempts}).`
         );
       },
     }
@@ -166,7 +181,7 @@ async function main() {
 
   if (inspection.approved.length === 0) {
     console.log(
-      "[schema] Database already matches prisma/schema.prisma; running migrate deploy to apply any unrecorded migrations."
+      "[schema] Database already matches prisma/schema.prisma."
     );
   } else {
     console.log(
@@ -182,29 +197,50 @@ async function main() {
   // no rollback. The additive gate above still refuses any non-additive drift
   // before we apply; the post-verify below confirms the database matches
   // prisma/schema.prisma afterward. Never reintroduce `db push` here.
-  const deployResult = await retryTransientDatabaseOperation(
-    () => run(prismaExecutable, ["migrate", "deploy"], databaseUrl),
-    {
-      onRetry: ({ nextAttempt, maxAttempts, delayMs }) => {
-        console.warn(
-          `[schema] Database connection unavailable; retrying migrate deploy in ${delayMs / 1_000}s (attempt ${nextAttempt}/${maxAttempts}).`
-        );
-      },
+  //
+  // Issue #678: preview/dev skip migrate deploy when there is no additive
+  // drift so overlapping non-schema builds do not contend on the Prisma
+  // advisory lock. Production always runs migrate deploy. When we do run it,
+  // P1002 lock timeouts are retried with longer backoff.
+  if (
+    !shouldRunMigrateDeploy({
+      vercelEnvironment,
+      approvedDriftCount: inspection.approved.length,
+    })
+  ) {
+    console.log(skipMigrateDeployMessage(vercelEnvironment));
+  } else {
+    if (inspection.approved.length === 0) {
+      console.log(
+        "[schema] Running migrate deploy to apply any unrecorded migrations."
+      );
     }
-  );
-  printCommandOutput(deployResult);
 
-  const verification = inspectSchemaDiff(
-    (await readSchemaDiff(databaseUrl)).stdout
-  );
-  if (verification.approved.length > 0 || verification.rejected.length > 0) {
-    throw new Error(
-      "[schema] migrate deploy completed, but the database still differs from prisma/schema.prisma. A migration may be missing for a schema change — add it and redeploy."
+    const deployResult = await retryTransientDatabaseOperation(
+      () => run(prismaExecutable, ["migrate", "deploy"], databaseUrl),
+      {
+        delaysMs: MIGRATE_DEPLOY_RETRY_DELAYS_MS,
+        onRetry: ({ nextAttempt, maxAttempts, delayMs, error }) => {
+          console.warn(
+            `[schema] ${describeTransientRetry(error)}; retrying migrate deploy in ${delayMs / 1_000}s (attempt ${nextAttempt}/${maxAttempts}).`
+          );
+        },
+      }
+    );
+    printCommandOutput(deployResult);
+
+    const verification = inspectSchemaDiff(
+      (await readSchemaDiff(databaseUrl)).stdout
+    );
+    if (verification.approved.length > 0 || verification.rejected.length > 0) {
+      throw new Error(
+        "[schema] migrate deploy completed, but the database still differs from prisma/schema.prisma. A migration may be missing for a schema change — add it and redeploy."
+      );
+    }
+    console.log(
+      "[schema] Migrations applied via migrate deploy; database matches prisma/schema.prisma."
     );
   }
-  console.log(
-    "[schema] Migrations applied via migrate deploy; database matches prisma/schema.prisma."
-  );
 
   console.log("[build] Starting Next.js production build.");
   const buildResult = await run(
