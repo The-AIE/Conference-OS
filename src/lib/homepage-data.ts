@@ -71,6 +71,68 @@ export async function loadHomepageData() {
         select: { speakerCompany: true },
         distinct: ["speakerCompany"],
       }),
+
+    ]);
+
+
+    // The four queries below are deliberately NOT in the batch above.
+    //
+    // Organization and Post ship in a migration that may not be applied yet,
+    // and a shared Promise.all fails as a unit: one missing table would blank
+    // the events, the speakers and the sponsors along with it. Each of these
+    // now degrades on its own, so a half-migrated database still renders
+    // everything it actually has.
+    const [organization, pastEvents, pastSpeakerSessions, posts] = await Promise.all([
+      prisma.organization
+        .findFirst({ include: { featuredEvent: { include: { venue: true } } } })
+        .catch((error: unknown) => {
+          console.warn(`[homepage] organization unavailable (${databaseErrorCode(error)}); using defaults.`);
+          return null;
+        }),
+
+      prisma.event
+        .findMany({
+          where: { status: "COMPLETED" },
+          include: {
+            venue: true,
+            _count: { select: { sessions: true, registrations: true } },
+          },
+          orderBy: { startDate: "desc" },
+          take: 12,
+        })
+        .catch(() => []),
+
+      // Past speakers, from the database rather than a hardcoded roster.
+      // Only speakers with a photo — a grid of blank tiles reads as broken.
+      prisma.session
+        .findMany({
+          where: {
+            isPublished: true,
+            speakerName: { not: null },
+            speakerPhoto: { not: null },
+            event: { status: "COMPLETED" },
+          },
+          select: {
+            speakerName: true,
+            speakerTitle: true,
+            speakerCompany: true,
+            speakerPhoto: true,
+          },
+          distinct: ["speakerName"],
+          take: 24,
+        })
+        .catch(() => []),
+
+      prisma.post
+        .findMany({
+          where: { status: "PUBLISHED", publishedAt: { not: null } },
+          orderBy: { publishedAt: "desc" },
+          take: 3,
+        })
+        .catch((error: unknown) => {
+          console.warn(`[homepage] posts unavailable (${databaseErrorCode(error)}); hiding the news section.`);
+          return [];
+        }),
     ]);
 
     const speakerSessions = nextEvent && isSchedulePublished(nextEvent.scheduleStatus)
@@ -101,6 +163,10 @@ export async function loadHomepageData() {
       sponsors,
       speakerCompanyRows,
       speakerSessions,
+      organization,
+      pastEvents,
+      pastSpeakerSessions,
+      posts,
     };
   } catch (error) {
     console.error(
@@ -114,6 +180,10 @@ export async function loadHomepageData() {
       sponsors: [],
       speakerCompanyRows: [],
       speakerSessions: [],
+      organization: null,
+      pastEvents: [],
+      pastSpeakerSessions: [],
+      posts: [],
     };
   }
 }

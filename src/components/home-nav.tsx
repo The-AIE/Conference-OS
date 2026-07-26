@@ -20,29 +20,68 @@ import { HomeNavAuth } from './home-nav-auth';
 import { HomeNavMobile } from './home-nav-mobile';
 import { SearchForm } from './search-form';
 
-const navLinks = [
+interface NavLink {
+  label: string;
+  href: string;
+  /** Renders as a plain anchor (new tab, or mailto) rather than a Link. */
+  external?: boolean;
+}
+
+const BASE_NAV_LINKS: NavLink[] = [
   { label: 'Events', href: '/events' },
   { label: 'Speakers', href: '/speakers' },
-  { label: 'News', href: 'https://news.allthingsai.org', external: true },
+  // News is served from this site now, not a third-party newsletter host.
+  { label: 'News', href: '/news' },
   { label: 'About', href: '#about' },
-  { label: 'Contact', href: 'mailto:info@allthingsai.org', external: true },
 ];
 
-export function HomeNav() {
+export interface HomeNavProps {
+  /** Site name from the Organization singleton. Falls back to the product name. */
+  siteName?: string;
+  /** Site logo. When absent the name is set as type rather than showing a broken image. */
+  logoUrl?: string | null;
+  /** mailto target for the Contact link. Omitted entirely when unset. */
+  contactEmail?: string | null;
+}
+
+/**
+ * Public site header.
+ *
+ * Branding is passed in from the Organization record rather than compiled in.
+ * The previous version hardcoded an All Things AI wordmark on a CloudFront URL
+ * and linked News/Contact at allthingsai.org, which meant every deployment of
+ * this codebase advertised one specific conference.
+ */
+export function HomeNav({
+  siteName = 'ConferenceOS',
+  logoUrl = null,
+  contactEmail = null,
+}: HomeNavProps = {}) {
+  // Contact only appears when the organization actually has an address —
+  // a nav item that opens a blank mail draft is worse than no nav item.
+  const navLinks: NavLink[] = contactEmail
+    ? [...BASE_NAV_LINKS, { label: 'Contact', href: `mailto:${contactEmail}`, external: true }]
+    : BASE_NAV_LINKS;
+
   return (
     <header className="absolute inset-x-0 top-0 z-20">
       <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-6 sm:px-6">
         <div className="flex items-center gap-4">
           <div className="flex flex-col items-start">
-            <Link href="/" className="flex min-h-11 items-center" aria-label="All Things AI — Home">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={ATA_LOGO_URL}
-                alt="All Things AI"
-                width={160}
-                height={32}
-                className="h-7 w-auto brightness-0 invert sm:h-8"
-              />
+            <Link href="/" className="flex min-h-11 items-center gap-2.5" aria-label={`${siteName} — Home`}>
+              {logoUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={logoUrl}
+                  alt={siteName}
+                  width={36}
+                  height={36}
+                  className="h-8 w-auto sm:h-9"
+                />
+              ) : null}
+              <span className="text-lg font-bold leading-none tracking-tight text-white sm:text-xl">
+                {siteName}
+              </span>
             </Link>
             <p className="-mt-1 text-[8px] uppercase tracking-[0.12em] text-white/50 xl:hidden">
               Powered by ConferenceOS · AI-native, agent-run
