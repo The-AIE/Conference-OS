@@ -7,19 +7,17 @@
 /**
  * Generates the Orbital Summit 2026 event logo.
  *
- * Same single-ink discipline as the AI Space Jam mark (scripts/
- * generate-space-jam-event-logo.mjs): one colour throughout via
- * `currentColor`, so the artwork holds on any backdrop and in one-colour
- * print. Where Space Jam is three woven orbits, Orbital Summit is a ringed
- * planet on a faint orbit — a distinct silhouette for a distinct event.
+ * Multicolour mark in the event palette — Nebula Blue planet, Rocket Orange
+ * ring/moon/stars — with a neutral wordmark that flips per backdrop so the
+ * lockup reads on both dark and light. No tagline: the wordmark stands alone.
  *
  * Emits the same artwork twice:
- *   logo.svg            white ink, for the dark header and starfield hero
- *   logo-on-light.svg   deep navy ink, for white surfaces (sponsor sheets,
+ *   logo.svg            white wordmark, for the dark header and starfield hero
+ *   logo-on-light.svg   deep-navy wordmark, for white surfaces (sponsor sheets,
  *                       badges, print, light-theme embeds)
  *
- * Both come from the geometry below so the two can never drift apart. Every
- * coordinate is computed rather than eyeballed.
+ * The coloured mark is identical in both; only the neutral ink (outer orbit +
+ * wordmark, via `currentColor`) changes. Every coordinate is computed.
  *
  * Run: node scripts/generate-orbital-summit-event-logo.mjs
  */
@@ -36,15 +34,19 @@ const OUT_DIR = join(
   'orbital-summit-2026'
 );
 
-const W = 700;
+const W = 620;
 const H = 150;
+
+// Event palette.
+const NEBULA = '#307FE2'; // primary — planet
+const ROCKET = '#EF8B39'; // accent — ring, moon, stars
 
 // Mark geometry. cx/cy is the centre of the planet.
 const CX = 94;
 const CY = 75;
 
 /** A four-point star (diamond with pinched waist) centred at x,y. */
-function star(x, y, r, opacity = 1) {
+function star(x, y, r, fill, opacity = 1) {
   const w = r * 0.26;
   const d = [
     `M ${x} ${y - r}`,
@@ -54,67 +56,54 @@ function star(x, y, r, opacity = 1) {
     `Q ${x - w} ${y - w} ${x} ${y - r}`,
     'Z',
   ].join(' ');
-  return `<path d="${d}" fill="currentColor"${opacity < 1 ? ` opacity="${opacity}"` : ''}/>`;
+  return `<path d="${d}" fill="${fill}"${opacity < 1 ? ` opacity="${opacity}"` : ''}/>`;
 }
 
-function dot(x, y, r, opacity = 1) {
-  return `<circle cx="${x}" cy="${y}" r="${r}" fill="currentColor" opacity="${opacity}"/>`;
+function dot(x, y, r, fill, opacity = 1) {
+  return `<circle cx="${x}" cy="${y}" r="${r}" fill="${fill}"${opacity < 1 ? ` opacity="${opacity}"` : ''}/>`;
 }
 
-/** The planet body. */
-const PLANET_R = 27;
-
-/**
- * A Saturn-style ring: an elongated ellipse rotated about the planet centre.
- * Stroked (not filled) so the single ink still reads as a ring wrapping the
- * body rather than a solid disc.
- */
-function ring(rx, ry, rotate, width, opacity = 1) {
-  return `<ellipse cx="${CX}" cy="${CY}" rx="${rx}" ry="${ry}" fill="none" stroke="currentColor" stroke-width="${width}" transform="rotate(${rotate} ${CX} ${CY})"${opacity < 1 ? ` opacity="${opacity}"` : ''}/>`;
+/** An ellipse ring rotated about the planet centre. */
+function ring(rx, ry, rotate, width, stroke, opacity = 1) {
+  return `<ellipse cx="${CX}" cy="${CY}" rx="${rx}" ry="${ry}" fill="none" stroke="${stroke}" stroke-width="${width}" transform="rotate(${rotate} ${CX} ${CY})"${opacity < 1 ? ` opacity="${opacity}"` : ''}/>`;
 }
 
 const RING_ROTATE = -20;
 
 const mark = [
-  // Faint outer orbit — a thin ellipse that lets the mark breathe and reads as
-  // a path the moon travels, without competing with the ring.
-  ring(70, 40, 12, 2, 0.32),
+  // Faint outer orbit — neutral ink so it recedes on any backdrop.
+  ring(70, 40, 12, 2, 'currentColor', 0.3),
 
-  // The planet body.
-  dot(CX, CY, PLANET_R),
+  // The planet body — Nebula Blue.
+  dot(CX, CY, 27, NEBULA),
 
-  // Saturn ring. Elongated and tilted; the same ink over the body reads as a
-  // ring wrapping the planet.
-  ring(56, 18, RING_ROTATE, 5),
+  // Saturn ring — Rocket Orange, wrapping the body.
+  ring(56, 18, RING_ROTATE, 5, ROCKET),
 
   // A moon riding the outer orbit, upper right where the eye lands first.
-  dot(CX + 60, CY - 33, 6),
+  dot(CX + 60, CY - 33, 6, ROCKET),
 
-  // Small companion satellite.
-  dot(CX - 52, CY + 26, 3.5, 0.85),
+  // Small companion satellite — blue.
+  dot(CX - 52, CY + 26, 3.5, NEBULA, 0.9),
 
-  // Stars, largest at the top-right.
-  star(CX + 44, CY - 52, 10),
-  star(CX - 44, CY - 40, 6.5, 0.9),
-  star(CX + 30, CY + 56, 5.5, 0.85),
+  // Stars — mixed palette, largest at the top-right.
+  star(CX + 44, CY - 52, 10, ROCKET),
+  star(CX - 44, CY - 40, 6.5, NEBULA, 0.95),
+  star(CX + 30, CY + 56, 5.5, ROCKET, 0.9),
 ].join('\n    ');
 
 /**
- * Wordmark. Letterspaced caps in a single weight — at this scale the elegance
- * comes from the spacing, not from a second colour or weight. Slightly tighter
- * size than Space Jam because "ORBITAL SUMMIT" is the longer word.
+ * Wordmark. Letterspaced caps, single weight, no tagline — vertically centred
+ * on the mark. Neutral ink via `currentColor` so it flips per backdrop.
  */
-const wordmark = `<text x="182" y="70" xml:space="preserve"
+const wordmark = `<text x="182" y="88" xml:space="preserve"
         font-family="Montserrat, ui-sans-serif, 'Helvetica Neue', Arial, sans-serif"
-        font-size="33" font-weight="800" letter-spacing="4.6" fill="currentColor">ORBITAL SUMMIT</text>
-    <text x="184" y="99" xml:space="preserve"
-        font-family="Montserrat, ui-sans-serif, 'Helvetica Neue', Arial, sans-serif"
-        font-size="13.5" font-weight="700" letter-spacing="5.2" fill="currentColor" opacity="0.8">MARCH 12–13 · 2026 · LOW EARTH ORBIT</text>`;
+        font-size="34" font-weight="800" letter-spacing="4.4" fill="currentColor">ORBITAL SUMMIT</text>`;
 
 /**
- * `color` sets the CSS `color` property on the root, and every shape uses
- * `currentColor`. One attribute recolours the whole mark — and if inlined into
- * the DOM rather than used via <img>, it inherits the surrounding text colour.
+ * `color` sets the root CSS `color`; neutral elements use `currentColor` while
+ * the planet/ring/stars carry fixed palette colours. One attribute recolours
+ * the wordmark + orbit for a given backdrop.
  */
 function doc(color, note) {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="Orbital Summit 2026" style="color:${color}">
@@ -122,8 +111,8 @@ function doc(color, note) {
   <!--
     GENERATED by scripts/generate-orbital-summit-event-logo.mjs — do not edit by hand.
     ${note}
-    Single ink throughout, via currentColor: the mark carries no gradient and no
-    second colour, so it holds up on any backdrop and in one-colour print.
+    Multicolour mark (Nebula Blue planet, Rocket Orange ring/stars); only the
+    neutral ink (wordmark + outer orbit) flips per backdrop via currentColor.
   -->
   <g>
     ${mark}
@@ -136,11 +125,11 @@ function doc(color, note) {
 mkdirSync(OUT_DIR, { recursive: true });
 
 const variants = [
-  ['logo.svg', '#FFFFFF', 'White ink — for the dark header and the starfield hero.'],
+  ['logo.svg', '#FFFFFF', 'White wordmark — for the dark header and the starfield hero.'],
   [
     'logo-on-light.svg',
     '#10243F',
-    'Deep navy ink — for white surfaces. Complements the nebula-blue / rocket-orange theme and stays legible in greyscale.',
+    'Deep-navy wordmark — for white surfaces. The coloured mark is unchanged.',
   ],
 ];
 
