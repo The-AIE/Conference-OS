@@ -68,6 +68,11 @@ interface DiscoveryCounts {
   fragments: number;
 }
 
+interface DocumentFailureClassification {
+  brokenDocuments: string[];
+  transientDocuments: string[];
+}
+
 function requireSafeRuntimeOrigin(baseURL: string | undefined) {
   if (!baseURL) {
     throw new Error('BASE_URL must be a credential-free loopback HTTP URL with an explicit port');
@@ -216,6 +221,69 @@ function findMissingFragments(
       }),
     ),
   );
+}
+
+function describeDocumentFailure(result: CrawlResult): string | null {
+  if (result.error) {
+    return `${result.documentUrl}: navigation failed (${result.error})`;
+  }
+  if (result.status === null || result.status < 200 || result.status >= 300) {
+    return `${result.documentUrl}: HTTP ${result.status ?? 'no response'} (final URL ${result.finalUrl})`;
+  }
+  return null;
+}
+
+function isMissingDocument404(result: CrawlResult): boolean {
+  return Boolean(
+    result.error?.includes(
+      'Final document response must be a body-bearing HTTP 2xx; received 404',
+    ),
+  );
+}
+
+/**
+ * A parallel E2E worker can publish a short-lived fixture between two crawler
+ * snapshots, then remove it before this worker reaches the discovered URL.
+ * Treat that narrow case as test-data churn only when every original source
+ * can be re-read successfully and no longer advertises the missing document.
+ * Persistent links, unavailable sources, and every non-404 failure remain
+ * fail-closed.
+ */
+function classifyDocumentFailures(
+  crawlResults: Map<string, CrawlResult>,
+  sourceUrlsByDocument: Map<string, Set<string>>,
+  refreshedSourceResults: Map<string, CrawlResult>,
+): DocumentFailureClassification {
+  const brokenDocuments: string[] = [];
+  const transientDocuments: string[] = [];
+
+  for (const result of crawlResults.values()) {
+    const failure = describeDocumentFailure(result);
+    if (!failure) continue;
+
+    const sourceUrls = Array.from(sourceUrlsByDocument.get(result.documentUrl) ?? []);
+    const sourceNoLongerAdvertisesDocument =
+      isMissingDocument404(result) &&
+      sourceUrls.length > 0 &&
+      sourceUrls.every((sourceUrl) => {
+        const refreshedSource = refreshedSourceResults.get(sourceUrl);
+        return (
+          refreshedSource !== undefined &&
+          describeDocumentFailure(refreshedSource) === null &&
+          !refreshedSource.links.some((link) => link.documentUrl === result.documentUrl)
+        );
+      });
+
+    if (sourceNoLongerAdvertisesDocument) {
+      transientDocuments.push(
+        `${result.documentUrl}: disappeared after discovery and was absent from all refreshed sources`,
+      );
+    } else {
+      brokenDocuments.push(failure);
+    }
+  }
+
+  return { brokenDocuments, transientDocuments };
 }
 
 function validateRedirectChain(response: PlaywrightResponse, runtimeOrigin: string) {
@@ -553,6 +621,7 @@ test('bounded public same-origin HTML links and fragments resolve', async ({
     }
 
     const crawlResults = new Map<string, CrawlResult>();
+    const sourceUrlsByDocument = new Map<string, Set<string>>();
     const fragmentChecks: DiscoveredLink[] = [];
     let discoveryCounts: DiscoveryCounts = { links: 0, fragments: 0 };
 
@@ -578,6 +647,10 @@ test('bounded public same-origin HTML links and fragments resolve', async ({
           discoveryCounts = enforceDiscoveryCaps(discoveryCounts, result.links);
 
           for (const link of result.links) {
+            const sourceUrls = sourceUrlsByDocument.get(link.documentUrl) ?? new Set<string>();
+            sourceUrls.add(link.sourceUrl);
+            sourceUrlsByDocument.set(link.documentUrl, sourceUrls);
+
             if (!consideredDocuments.has(link.documentUrl)) {
               consideredDocuments.add(link.documentUrl);
               if (!acceptDocumentForCrawl(link.documentUrl)) {
@@ -607,17 +680,30 @@ test('bounded public same-origin HTML links and fragments resolve', async ({
       await Promise.all(crawlerPages.map((page) => page.close()));
     }
 
-    const brokenDocuments = Array.from(crawlResults.values()).flatMap((result) => {
-      if (result.error) {
-        return [`${result.documentUrl}: navigation failed (${result.error})`];
-      }
-      if (result.status === null || result.status < 200 || result.status >= 300) {
-        return [
-          `${result.documentUrl}: HTTP ${result.status ?? 'no response'} (final URL ${result.finalUrl})`,
-        ];
-      }
-      return [];
-    });
+    const missing404Documents = Array.from(crawlResults.values()).filter(isMissingDocument404);
+    const sourceUrlsToRefresh = Array.from(
+      new Set(
+        missing404Documents.flatMap((result) =>
+          Array.from(sourceUrlsByDocument.get(result.documentUrl) ?? []),
+        ),
+      ),
+    );
+    const refreshedSourceResults = new Map<string, CrawlResult>();
+    for (let offset = 0; offset < sourceUrlsToRefresh.length; offset += CRAWL_CONCURRENCY) {
+      const sourceBatch = sourceUrlsToRefresh.slice(offset, offset + CRAWL_CONCURRENCY);
+      const refreshedSources = await Promise.all(
+        sourceBatch.map((sourceUrl) => crawlPage(context, sourceUrl, runtimeOrigin)),
+      );
+      sourceBatch.forEach((sourceUrl, index) => {
+        refreshedSourceResults.set(sourceUrl, refreshedSources[index]);
+      });
+    }
+
+    const { brokenDocuments, transientDocuments } = classifyDocumentFailures(
+      crawlResults,
+      sourceUrlsByDocument,
+      refreshedSourceResults,
+    );
 
     const missingFragments = findMissingFragments(fragmentChecks, crawlResults);
 
@@ -633,6 +719,7 @@ test('bounded public same-origin HTML links and fragments resolve', async ({
           blockedExternalOrigins: Array.from(blockedExternalUrls).sort(),
           blockedWebSocketOrigins: Array.from(blockedWebSocketOrigins).sort(),
           brokenDocuments,
+          transientDocuments,
           missingFragments,
         },
         null,
@@ -671,6 +758,65 @@ test('crawler trust boundary and reviewed caps fail closed', async ({ browser },
   );
   expect(routeShape('http://localhost:3000/help/ticketing')).toBe('/help/ticketing');
   expect(MAX_INSTANCES_PER_ROUTE_SHAPE).toBeGreaterThanOrEqual(1);
+
+  const sourceUrl = 'http://localhost:3000/';
+  const missingDocumentUrl = 'http://localhost:3000/events/transient-fixture';
+  const missingDocument: CrawlResult = {
+    documentUrl: missingDocumentUrl,
+    finalUrl: missingDocumentUrl,
+    status: null,
+    identifiers: [],
+    links: [],
+    error: 'Final document response must be a body-bearing HTTP 2xx; received 404',
+  };
+  const sourceUrlsByDocument = new Map([
+    [missingDocumentUrl, new Set([sourceUrl])],
+  ]);
+  const crawlResults = new Map([[missingDocumentUrl, missingDocument]]);
+  const refreshedSourceWithoutLink: CrawlResult = {
+    documentUrl: sourceUrl,
+    finalUrl: sourceUrl,
+    status: 200,
+    identifiers: ['main-content'],
+    links: [],
+  };
+  expect(
+    classifyDocumentFailures(
+      crawlResults,
+      sourceUrlsByDocument,
+      new Map([[sourceUrl, refreshedSourceWithoutLink]]),
+    ),
+  ).toEqual({
+    brokenDocuments: [],
+    transientDocuments: [
+      `${missingDocumentUrl}: disappeared after discovery and was absent from all refreshed sources`,
+    ],
+  });
+
+  const refreshedSourceWithPersistentLink: CrawlResult = {
+    ...refreshedSourceWithoutLink,
+    links: [{ documentUrl: missingDocumentUrl, sourceUrl }],
+  };
+  expect(
+    classifyDocumentFailures(
+      crawlResults,
+      sourceUrlsByDocument,
+      new Map([[sourceUrl, refreshedSourceWithPersistentLink]]),
+    ),
+  ).toEqual({
+    brokenDocuments: [
+      `${missingDocumentUrl}: navigation failed (Final document response must be a body-bearing HTTP 2xx; received 404)`,
+    ],
+    transientDocuments: [],
+  });
+
+  // Failure to re-read the source cannot be used to waive a broken link.
+  expect(classifyDocumentFailures(crawlResults, sourceUrlsByDocument, new Map())).toEqual({
+    brokenDocuments: [
+      `${missingDocumentUrl}: navigation failed (Final document response must be a body-bearing HTTP 2xx; received 404)`,
+    ],
+    transientDocuments: [],
+  });
 
   expect(() => requireSafeRuntimeOrigin('https://localhost:4173')).toThrow(/credential-free http/);
   expect(() => requireSafeRuntimeOrigin('http://example.com:4173')).toThrow(/credential-free http/);
