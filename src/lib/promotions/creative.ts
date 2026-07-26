@@ -8,17 +8,49 @@ import {
   clampToMaxLength,
   sanitizeFreeText,
 } from '@/lib/input-security';
+import { isValidHex, THEME_PRESETS } from '@/lib/theme';
 import type { AdCopyVariant, AdCreativeAsset, EventAdContext } from './types';
 import type { CampaignIntent } from './types';
 import { intentLabel } from './types';
 
+/** Launchpad preset — product-default palette when an event has no theme. */
+const DEFAULT_THEME = THEME_PRESETS.find((p) => p.id === 'launchpad')!;
+
+const HEX6 = /^#([0-9a-f]{6})$/i;
+
+function themeHex(
+  value: string | null | undefined,
+  fallback: string
+): string {
+  return value && (isValidHex(value) || HEX6.test(value))
+    ? value
+    : fallback;
+}
+
 /**
- * Shared style suffix aligned with B22 session-image catalog defaults
- * (docs/session-images/prompt-library.json). Keeps ad creative on-brand
- * with the same palette language as session feature images.
+ * Style suffix for ad creative prompts. Palette comes from the event theme
+ * (or Launchpad defaults) so generated images match organizer branding
+ * rather than a hard-coded conference brand.
  */
-export const AD_CREATIVE_STYLE_SUFFIX =
-  'Cinematic editorial photograph, modern, high-contrast, photorealistic, shallow depth of field. All Things AI palette: nebula blue (#307fe2) and rocket orange (#ef8b39) accent lighting on a deep navy (#0B1426) background. Optimistic, sleek, 2026 tech-forward. No text, no logos, no watermark.';
+export function buildAdCreativeStyleSuffix(event?: EventAdContext | null): string {
+  const primary = themeHex(
+    event?.themePrimaryColor,
+    DEFAULT_THEME.themePrimaryColor
+  );
+  const accent = themeHex(
+    event?.themeAccentColor,
+    DEFAULT_THEME.themeAccentColor
+  );
+  const dark = themeHex(event?.themeDarkBg, DEFAULT_THEME.themeDarkBg);
+  return (
+    `Cinematic editorial photograph, modern, high-contrast, photorealistic, shallow depth of field. ` +
+    `Event palette: primary (${primary}) and accent (${accent}) lighting on a deep (${dark}) background. ` +
+    `Optimistic, sleek, tech-forward. No text, no logos, no watermark.`
+  );
+}
+
+/** @deprecated Prefer buildAdCreativeStyleSuffix(event) — kept for tests/import stability. */
+export const AD_CREATIVE_STYLE_SUFFIX = buildAdCreativeStyleSuffix(null);
 
 const NANO_BANANA_ENDPOINT =
   'https://api.nanobanana.com/v1/images/generate';
@@ -47,7 +79,7 @@ export function buildAdCreativePrompt(input: {
       : '',
   ].filter(Boolean);
 
-  const prompt = `${sceneHints.join(' ')} ${AD_CREATIVE_STYLE_SUFFIX}`;
+  const prompt = `${sceneHints.join(' ')} ${buildAdCreativeStyleSuffix(input.event)}`;
   return clampToMaxLength(prompt, 1_800);
 }
 

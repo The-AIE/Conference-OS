@@ -108,6 +108,12 @@ export interface EventAdContext {
   sponsors?: Array<{ companyName: string; tierName?: string | null }>;
   ticketSaleOpen?: boolean | null;
   cfpOpen?: boolean | null;
+  /** Event theme primary (hex). Used for promo creative palette. */
+  themePrimaryColor?: string | null;
+  /** Event theme accent (hex). Used for promo creative palette. */
+  themeAccentColor?: string | null;
+  /** Event theme dark background (hex). Used for promo creative palette. */
+  themeDarkBg?: string | null;
 }
 
 export function isCampaignIntent(value: string): value is CampaignIntent {

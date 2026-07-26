@@ -305,7 +305,7 @@ export default function ExpensesManager({
             <code className="mx-1 rounded bg-gray-900 px-1.5 py-0.5 text-xs">
               npx tsx scripts/seed-expenses.ts {slug} --apply
             </code>
-            to load the All Things AI 2027 budget estimate.
+            to load a sample budget estimate for this event.
           </p>
         )}
       </div>

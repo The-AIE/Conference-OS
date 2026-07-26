@@ -16,10 +16,10 @@ import {
 
 export const runtime = 'edge';
 
-/** All Things AI / Launchpad defaults when event theme is unset. */
-const ATA_PRIMARY = '#307fe2';
-const ATA_ACCENT = '#ef8b39';
-const ATA_DARK = '#0f0f23';
+/** Launchpad / product defaults when event theme is unset. */
+const DEFAULT_PRIMARY = '#307fe2';
+const DEFAULT_ACCENT = '#ef8b39';
+const DEFAULT_DARK = '#0f0f23';
 
 const HEX = /^#([0-9a-f]{6})$/i;
 
@@ -76,8 +76,8 @@ export async function GET(req: NextRequest) {
     return new Response('Quote card data unavailable', { status: 404 });
   }
 
-  const primary = safeHex(data.themePrimaryColor, ATA_PRIMARY);
-  const accent = safeHex(data.themeAccentColor, ATA_ACCENT);
+  const primary = safeHex(data.themePrimaryColor, DEFAULT_PRIMARY);
+  const accent = safeHex(data.themeAccentColor, DEFAULT_ACCENT);
   const speakerName = data.speakerName;
   const roleLine = [data.speakerTitle, data.speakerCompany]
     .filter(Boolean)
@@ -95,7 +95,7 @@ export async function GET(req: NextRequest) {
         style={{
           width: '1200px',
           height: '630px',
-          background: `linear-gradient(135deg, ${ATA_DARK} 0%, #1a1a3e 55%, #0f1729 100%)`,
+          background: `linear-gradient(135deg, ${DEFAULT_DARK} 0%, #1a1a3e 55%, #0f1729 100%)`,
           display: 'flex',
           flexDirection: 'column',
           position: 'relative',

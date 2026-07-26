@@ -27,16 +27,6 @@ const nextConfig: NextConfig = {
   images: {
     remotePatterns: [
       {
-        protocol: "https",
-        hostname: "2025.allthingsai.org",
-        pathname: "/wp-content/uploads/**",
-      },
-      {
-        protocol: "https",
-        hostname: "2026.allthingsai.org",
-        pathname: "/wp-content/uploads/**",
-      },
-      {
         // Demo/dummy avatars + sponsor marks for the space-themed seed data.
         protocol: "https",
         hostname: "api.dicebear.com",

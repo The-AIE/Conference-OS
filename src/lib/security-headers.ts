@@ -121,8 +121,6 @@ export function buildContentSecurityPolicy(
       "https://img.clerk.com",
       "https://*.clerk.com",
       "https://*.clerk.accounts.dev",
-      "https://2025.allthingsai.org",
-      "https://2026.allthingsai.org",
       "https://www.facebook.com",
       "https://www.googletagmanager.com",
       "https://*.public.blob.vercel-storage.com",
