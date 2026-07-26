@@ -6,24 +6,32 @@
  */
 
 /**
- * Regenerates docs/STATUS.md from live GitHub state (issues, PRs,
- * docs/active-work.md) via `gh`. This file is the source of truth for
- * "what's the current state of this repo" — for a human or for any AI
+ * Renders "what's the current state of this repo" from live GitHub state
+ * (issues, PRs, docs/active-work.md) via `gh` — for a human or for any AI
  * agent (Claude, Codex, Hermes, etc.) picking up work here cold.
  *
- * It is regenerated automatically by .github/workflows/status-refresh.yml
- * on every push to main and on a schedule, so it cannot go stale the way
- * a hand-written snapshot doc does. Never hand-edit docs/STATUS.md —
- * edit this script instead.
+ * THIS SCRIPT is the source of truth, not a file it writes. Derived state
+ * is not committed: an earlier design pushed docs/STATUS.md to `main` on
+ * every run, which branch protection now rejects (GH006), so the committed
+ * file went silently stale for two days while docs/CODEX-HANDOFF.md still
+ * told agents to trust it (#672). A command that always re-derives beats a
+ * file carrying a freshness promise it cannot keep.
  *
- * Usage: node scripts/generate-status.mjs [--write]
- *   (no flag) prints to stdout; --write writes docs/STATUS.md.
+ * Usage: node scripts/generate-status.mjs [--publish] [--summary] [--write]
+ *   (no flag)   print the report to stdout — the canonical read path
+ *   --publish   upsert the report into the `status-report`-labeled mirror
+ *               issue (needs only `issues: write`; never touches `main`)
+ *   --summary   also append the report to $GITHUB_STEP_SUMMARY
+ *   --write     write docs/STATUS.md locally. Retained as an escape hatch
+ *               for offline inspection; CI must NOT use it, and the result
+ *               is deliberately gitignored-by-convention (do not commit it).
  */
 
 import { execFileSync } from "node:child_process";
-import { writeFileSync, readFileSync } from "node:fs";
+import { writeFileSync, readFileSync, appendFileSync, unlinkSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { resolve, dirname } from "node:path";
+import { tmpdir } from "node:os";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -153,9 +161,10 @@ function render({ issues, prs, merged, claims }) {
   lines.push("");
   lines.push(
     "**Auto-generated. Do not hand-edit — edit `scripts/generate-status.mjs` " +
-      "instead.** Regenerated on every push to `main` and on a schedule by " +
-      "`.github/workflows/status-refresh.yml`, so this always reflects live " +
-      "GitHub state, not a point-in-time snapshot."
+      "instead.** This report is a point-in-time render, refreshed by " +
+      "`.github/workflows/status-refresh.yml` on every push to `main` and " +
+      "on a schedule. If the timestamp below is not recent, do not trust it " +
+      "— re-derive with `node scripts/generate-status.mjs` (#672)."
   );
   lines.push("");
   lines.push(`_Generated: ${now}_`);
@@ -290,8 +299,91 @@ function render({ issues, prs, merged, claims }) {
   return lines.join("\n") + "\n";
 }
 
+export const MIRROR_LABEL = "status-report";
+export const MIRROR_TITLE = "ConferenceOS status (auto-generated mirror)";
+
+/**
+ * Find the mirror issue by label. Returns its number, or null.
+ *
+ * Matched by label rather than title so a retitle by hand does not orphan
+ * the mirror and start a duplicate. Only open issues are considered: if the
+ * mirror is deliberately closed, publishing should open a fresh one rather
+ * than resurrect it.
+ */
+export function findMirrorIssue(listJson) {
+  const issues = Array.isArray(listJson) ? listJson : [];
+  const withLabel = issues.filter((issue) =>
+    (issue.labels ?? []).some((label) => label.name === MIRROR_LABEL)
+  );
+  if (withLabel.length === 0) return null;
+  // Oldest wins, so repeated runs converge on one mirror instead of
+  // ping-ponging between duplicates if two ever exist.
+  return withLabel.sort((a, b) => a.number - b.number)[0].number;
+}
+
+function publishMirror(output) {
+  // The label must exist before it can be applied. `gh label create` exits
+  // non-zero and writes to stderr when it already does — which is the normal
+  // steady state, so stderr is discarded. Letting that surface would print an
+  // "error" line on every scheduled run, and a log that cries wolf is a log
+  // nobody reads.
+  try {
+    execFileSync(
+      "gh",
+      [
+        "label",
+        "create",
+        MIRROR_LABEL,
+        "--description",
+        "Auto-generated repo status mirror (#672)",
+        "--color",
+        "0e8a16",
+      ],
+      { cwd: repoRoot, stdio: "ignore" }
+    );
+  } catch {
+    // Already present — nothing to do.
+  }
+
+  // Staged outside the repo so a failed run can never leave an untracked
+  // artifact behind for the next agent to trip over.
+  const bodyPath = resolve(tmpdir(), `cos-status-mirror-${process.pid}.md`);
+  writeFileSync(bodyPath, output);
+
+  try {
+    const existing = findMirrorIssue(
+      ghJson(["issue", "list", "--state", "open", "--label", MIRROR_LABEL, "--json", "number,labels"])
+    );
+
+    if (existing) {
+      gh(["issue", "edit", String(existing), "--body-file", bodyPath]);
+      console.log(`Updated mirror issue #${existing}.`);
+    } else {
+      const url = gh([
+        "issue",
+        "create",
+        "--title",
+        MIRROR_TITLE,
+        "--label",
+        MIRROR_LABEL,
+        "--body-file",
+        bodyPath,
+      ]).trim();
+      console.log(`Created mirror issue ${url}. Pin it once by hand so it stays discoverable.`);
+    }
+  } finally {
+    try {
+      unlinkSync(bodyPath);
+    } catch {
+      // Best effort; a leftover file in tmpdir is harmless.
+    }
+  }
+}
+
 function main() {
   const shouldWrite = process.argv.includes("--write");
+  const shouldPublish = process.argv.includes("--publish");
+  const shouldSummarize = process.argv.includes("--summary");
 
   const issues = fetchOpenIssues();
   const prs = fetchOpenPrs();
@@ -300,12 +392,25 @@ function main() {
 
   const output = render({ issues, prs, merged, claims });
 
+  if (shouldSummarize && process.env.GITHUB_STEP_SUMMARY) {
+    appendFileSync(process.env.GITHUB_STEP_SUMMARY, output);
+  }
+
+  if (shouldPublish) {
+    publishMirror(output);
+  }
+
   if (shouldWrite) {
     writeFileSync(resolve(repoRoot, "docs/STATUS.md"), output);
     console.log("Wrote docs/STATUS.md");
-  } else {
+  }
+
+  // Default read path: no side-effect flags means print the report.
+  if (!shouldWrite && !shouldPublish && !shouldSummarize) {
     process.stdout.write(output);
   }
 }
 
-main();
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main();
+}

@@ -1,9 +1,22 @@
 name: Status refresh
 
-# Regenerates docs/STATUS.md from live GitHub state so it can never go
-# stale — no agent or human needs to remember to update it. Runs on every
-# push to main and on a schedule as a backstop for state that changes
-# without a push (issues closed/opened, other PRs merging).
+# Refreshes the repo status report from live GitHub state. Runs on every push
+# to main and on a schedule as a backstop for state that changes without a
+# push (issues closed/opened, other PRs merging).
+#
+# This workflow deliberately performs NO git push. It previously committed
+# docs/STATUS.md to main, which branch protection rejects (GH006: 4 of 4
+# required status checks are expected), so the committed file went silently
+# stale for two days while docs/CODEX-HANDOFF.md still told agents to trust
+# it (#672). Derived state is not committed here; it is published to two
+# surfaces that need no write access to main:
+#
+#   1. the `status-report`-labeled mirror issue (needs only `issues: write`)
+#   2. this run's job summary
+#
+# Do not "restore" the push with a bypass PAT. That would let any workflow
+# able to read secrets commit unreviewed to main — a far worse trade than a
+# docs generator that has to publish somewhere else.
 
 on:
   push:
@@ -17,8 +30,8 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: write
-  issues: read
+  contents: read
+  issues: write
   pull-requests: read
 
 jobs:
@@ -29,23 +42,8 @@ jobs:
         with:
           fetch-depth: 1
 
-      - name: Generate docs/STATUS.md
+      - name: Publish status to the mirror issue and job summary
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: node scripts/generate-status.mjs --write
-
-      - name: Commit if changed
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          if git diff --quiet -- docs/STATUS.md; then
-            echo "docs/STATUS.md unchanged."
-            exit 0
-          fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add docs/STATUS.md
-          git commit -s -m "docs(status): refresh docs/STATUS.md [skip ci]"
-          git push origin HEAD:main
+        run: node scripts/generate-status.mjs --publish --summary
