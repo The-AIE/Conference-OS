@@ -8,6 +8,9 @@ import bcrypt from "bcryptjs";
 import { NextRequest, NextResponse } from "next/server";
 import { isMcpRole, type McpRole } from "./mcp-acl";
 
+const API_KEY_PATTERN = /^cos_[0-9a-f]{48}$/;
+const API_KEY_PREFIX_LENGTH = 12;
+
 export type ApiScope =
   | "events:read" | "events:write"
   | "registrations:read" | "registrations:write"
@@ -43,12 +46,29 @@ export async function validateApiKey(
   }
 
   const token = authHeader.slice(7);
+  if (!API_KEY_PATTERN.test(token)) {
+    return NextResponse.json(
+      { success: false, data: null, meta: null, error: "Invalid API key" },
+      { status: 401 }
+    );
+  }
 
-  // Find all active keys and compare hashes
+  const now = new Date();
+  const keyPrefix = token.slice(0, API_KEY_PREFIX_LENGTH);
+
+  // The prefix narrows bcrypt work to the small set of colliding active keys.
   const keys = await prisma.apiKey.findMany({
     where: {
+      keyPrefix,
       isActive: true,
-      OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+      OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+    },
+    select: {
+      id: true,
+      eventId: true,
+      keyHash: true,
+      scopes: true,
+      mcpRole: true,
     },
   });
 
