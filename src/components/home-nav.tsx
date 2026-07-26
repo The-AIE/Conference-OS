@@ -5,17 +5,22 @@
  */
 
 /*
- * HomeNav: minimal public landing-page nav — Events, Speakers, News, About, Contact,
- * plus restrained ConferenceOS product attribution and an auth slot
- * (HomeNavAuth) that shows "Log In" / "Sign Up" links to
- * the Clerk-backed /sign-in and /sign-up flows when signed out, or a
- * profile button (with Sign Out built in) when signed in. The auth slot is
- * the only client-rendered piece — everything else here stays server
- * rendered, so the ISR-cached homepage around it is unaffected.
+ * HomeNav: minimal public landing-page nav — Events, News, About, Contact, with
+ * search on its own row above the nav, and an auth slot (HomeNavAuth) that
+ * shows "Sign Up" / "Log In" links to the Clerk-backed /sign-up and /sign-in
+ * flows when signed out, or a profile button (with Sign Out built in) when
+ * signed in. The auth slot is the only client-rendered piece — everything else
+ * here stays server rendered, so the ISR-cached homepage around it is
+ * unaffected.
+ *
+ * Deliberately NOT in this header (#676): a text wordmark next to the logo, the
+ * "Powered by ConferenceOS / AI-native, agent-run events" attribution, a
+ * Speakers link, and the "Get the Edge" CTA. The logo already spells the site
+ * name, and the old left-hand block ate roughly a third of the header on its
+ * own. Product attribution still belongs in the footer (#646), not here.
  */
 
 import Link from 'next/link';
-import { ATA_LOGO_URL } from '@/lib/brand';
 import { HomeNavAuth } from './home-nav-auth';
 import { HomeNavMobile } from './home-nav-mobile';
 import { SearchForm } from './search-form';
@@ -29,7 +34,6 @@ interface NavLink {
 
 const BASE_NAV_LINKS: NavLink[] = [
   { label: 'Events', href: '/events' },
-  { label: 'Speakers', href: '/speakers' },
   // News is served from this site now, not a third-party newsletter host.
   { label: 'News', href: '/news' },
   { label: 'About', href: '#about' },
@@ -48,9 +52,12 @@ export interface HomeNavProps {
  * Public site header.
  *
  * Branding is passed in from the Organization record rather than compiled in.
- * The previous version hardcoded an All Things AI wordmark on a CloudFront URL
+ * An earlier version hardcoded an All Things AI wordmark on a CloudFront URL
  * and linked News/Contact at allthingsai.org, which meant every deployment of
  * this codebase advertised one specific conference.
+ *
+ * The left side is the logo lockup alone. `siteName` renders as type only when
+ * there is no logo to render instead — showing both duplicated the name.
  */
 export function HomeNav({
   siteName = 'ConferenceOS',
@@ -66,71 +73,61 @@ export function HomeNav({
   return (
     <header className="absolute inset-x-0 top-0 z-20">
       <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-6 sm:px-6">
-        <div className="flex items-center gap-4">
-          <div className="flex flex-col items-start">
-            <Link href="/" className="flex min-h-11 items-center gap-2.5" aria-label={`${siteName} — Home`}>
-              {logoUrl ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={logoUrl}
-                  alt={siteName}
-                  width={36}
-                  height={36}
-                  className="h-8 w-auto sm:h-9"
-                />
-              ) : null}
-              <span className="text-lg font-bold leading-none tracking-tight text-white sm:text-xl">
-                {siteName}
-              </span>
-            </Link>
-            <p className="-mt-1 text-[8px] uppercase tracking-[0.12em] text-white/50 xl:hidden">
-              Powered by ConferenceOS · AI-native, agent-run
-            </p>
-          </div>
-          <p className="hidden border-l border-white/15 pl-4 text-[10px] uppercase leading-relaxed tracking-wider text-white/50 xl:block">
-            <span className="block text-white/65">Powered by ConferenceOS</span>
-            <span className="block">AI-native, agent-run events</span>
-          </p>
-        </div>
-        <div className="hidden items-center gap-4 lg:gap-6 md:flex">
+        <Link href="/" className="flex min-h-11 items-center gap-2.5" aria-label={`${siteName} — Home`}>
+          {logoUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={logoUrl}
+              alt={siteName}
+              width={36}
+              height={36}
+              className="h-8 w-auto sm:h-9"
+            />
+          ) : (
+            // Without a logo the name must still render, or removing the
+            // wordmark would leave a link with no visible content at all.
+            <span className="text-lg font-bold leading-none tracking-tight text-white sm:text-xl">
+              {siteName}
+            </span>
+          )}
+        </Link>
+        {/* Search gets its own row above the nav so neither has to compete for
+            horizontal space with the other (#676). */}
+        <div className="hidden flex-col items-end gap-3 md:flex">
           <SearchForm
             action="/search"
             placeholder="Search"
             variant="public-dark"
             compact
             enableShortcut
-            className="hidden lg:flex"
+            className="w-full max-w-xs"
           />
-          <nav aria-label="Primary" className="flex items-center gap-6">
-            {navLinks.map((link) =>
-              link.external ? (
-                <a
-                  key={link.label}
-                  href={link.href}
-                  target={link.href.startsWith('mailto:') ? undefined : '_blank'}
-                  rel={link.href.startsWith('mailto:') ? undefined : 'noopener noreferrer'}
-                  className="inline-flex min-h-11 items-center text-sm font-medium text-white/70 transition-colors duration-150 hover:text-white"
-                >
-                  {link.label}
-                </a>
-              ) : (
-                <Link
-                  key={link.label}
-                  href={link.href}
-                  className="inline-flex min-h-11 items-center text-sm font-medium text-white/70 transition-colors duration-150 hover:text-white"
-                >
-                  {link.label}
-                </Link>
-              )
-            )}
-          </nav>
-          <HomeNavAuth />
-          <a
-            href="#subscribe"
-            className="inline-flex min-h-11 items-center rounded-full bg-[#0055FF] px-4 py-2 text-sm font-semibold text-white transition-colors duration-150 hover:bg-[#0044CC]"
-          >
-            Get the Edge
-          </a>
+          <div className="flex items-center gap-4 lg:gap-6">
+            <nav aria-label="Primary" className="flex items-center gap-6">
+              {navLinks.map((link) =>
+                link.external ? (
+                  <a
+                    key={link.label}
+                    href={link.href}
+                    target={link.href.startsWith('mailto:') ? undefined : '_blank'}
+                    rel={link.href.startsWith('mailto:') ? undefined : 'noopener noreferrer'}
+                    className="inline-flex min-h-11 items-center text-sm font-medium text-white/70 transition-colors duration-150 hover:text-white"
+                  >
+                    {link.label}
+                  </a>
+                ) : (
+                  <Link
+                    key={link.label}
+                    href={link.href}
+                    className="inline-flex min-h-11 items-center text-sm font-medium text-white/70 transition-colors duration-150 hover:text-white"
+                  >
+                    {link.label}
+                  </Link>
+                )
+              )}
+            </nav>
+            <HomeNavAuth />
+          </div>
         </div>
         <HomeNavMobile links={navLinks} />
       </div>

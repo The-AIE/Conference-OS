@@ -80,15 +80,10 @@ export function HomeNavMobile({ links }: HomeNavMobileProps) {
               )
             )}
           </nav>
+          {/* No "Get the Edge" CTA here — removed from the header on both
+              breakpoints so mobile and desktop agree (#676). */}
           <div className="mt-3 flex flex-col gap-2 border-t border-white/10 pt-3">
             <HomeNavAuth variant="mobile" />
-            <a
-              href="#subscribe"
-              className="flex min-h-11 items-center justify-center rounded-full bg-[#0055FF] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#0044CC]"
-              onClick={close}
-            >
-              Get the Edge
-            </a>
           </div>
         </div>
       )}

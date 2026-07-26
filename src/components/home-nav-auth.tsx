@@ -10,7 +10,7 @@
  * own client component so the rest of HomeNav (and the ISR-cached homepage
  * around it) can stay server-rendered.
  *
- * Signed out: "Log In" + "Sign Up" links, same as before.
+ * Signed out: "Sign Up" then "Log In" links (order set in #676).
  * Signed in: shared <AccountUserButton /> — avatar menu with Profile, My
  * events, Help, role-portal links, account management, and Sign Out (#307).
  */
@@ -46,13 +46,15 @@ function SignedOutLinks({ variant = 'desktop' }: HomeNavAuthProps) {
   const loginClass = variant === 'mobile' ? mobileLinkClass : linkClass;
   const signupClass = variant === 'mobile' ? mobilePillClass : pillClass;
 
+  // Sign Up leads, Log In follows (#676). Each keeps its own treatment — the
+  // pill stays on Sign Up, so swapping the order does not restyle either one.
   return (
     <>
-      <Link href="/sign-in" className={loginClass}>
-        Log In
-      </Link>
       <Link href="/sign-up" className={signupClass}>
         Sign Up
+      </Link>
+      <Link href="/sign-in" className={loginClass}>
+        Log In
       </Link>
     </>
   );
