@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120" role="img" aria-label="Space Jam">
+  <title>Space Jam</title>
+  <!--
+    The Space Jam mark: a flat planet carrying a single four-pointed AI star,
+    inside a tilted orbit with a satellite.
+
+    Static twin of src/components/space-jam-logo.tsx. This file exists because
+    Organization.logoUrl and Event.logoUrl need a real asset, not a React
+    component. Keep the two in sync — the geometry below is load-bearing and
+    interlocking: star tips reach 14 < planet r25 < orbit ry38. Change one
+    number and re-check the other two.
+
+    The planet is deliberately flat. Every attempt at modelling it became a
+    second shape at mark size: an inner overlay read as a circle inside a
+    circle, a limb arc read as a stray line.
+  -->
+  <circle cx="60" cy="60" r="25" fill="#2e5fa8"/>
+  <path d="M60 46 Q62.2 57.8 74 60 Q62.2 62.2 60 74 Q57.8 62.2 46 60 Q57.8 57.8 60 46 Z" fill="#ffffff"/>
+  <g transform="rotate(-14 60 60)">
+    <ellipse cx="60" cy="60" rx="56" ry="38" fill="none" stroke="#66aaff" stroke-width="2.6" opacity="0.6"/>
+    <circle r="5.2" fill="#ec7723">
+      <animateMotion dur="5.5s" repeatCount="indefinite" rotate="auto"
+        path="M60,22 a56,38 0 1,1 0,76 a56,38 0 1,1 0,-76"/>
+    </circle>
+  </g>
+</svg>

@@ -213,6 +213,90 @@ model Event {
   messageReports         MessageReport[]
   /// Max new peer messages a registration may send per UTC day. Null = default (20).
   peerMessageDailyLimit  Int?
+  /// Back-relation for Organization.featuredEvent — the one event the public
+  /// homepage leads with. At most one Organization can point at a given Event.
+  featuredByOrganization Organization?
+}
+
+/// Site-wide identity for a single ConferenceOS deployment.
+///
+/// This is a SINGLETON: exactly one row per instance. It exists so the public
+/// site's branding — name, logo, tagline, socials, which event the homepage
+/// leads with — is data an organizer edits, not strings compiled into
+/// src/app/page.tsx. That hardcoding is what made this codebase serve exactly
+/// one conference; without it there is no second tenant.
+///
+/// Deliberately not multi-tenant-by-row: separate customers get separate
+/// deployments with separate databases, so one bad query can never leak
+/// another organization's attendee data. If that changes, this model is the
+/// seam where a tenant key would go.
+model Organization {
+  id                String    @id @default(cuid())
+  /// Display name, e.g. "Space Jam". Drives nav, footer, and page titles.
+  name              String
+  /// Short line beneath the name in site copy. NOT part of the logo lockup.
+  tagline           String?
+  /// Site logo. Same asset the featured event uses, so the two never drift.
+  logoUrl           String?
+  faviconUrl        String?
+  /// Free-text location shown in the footer, e.g. "Low Earth Orbit".
+  location          String?
+  /// One-paragraph description for the footer and social cards.
+  blurb             String?
+
+  // ─── Homepage ────────────────────────────────────────────────────────
+  /// The event the hero leads with. SetNull so deleting an event never
+  /// cascades into deleting the organization.
+  featuredEventId   String?   @unique
+  featuredEvent     Event?    @relation(fields: [featuredEventId], references: [id], onDelete: SetNull)
+  heroHeadline      String?
+  heroSubhead       String?
+  /// Sizzle reel. The homepage section hides itself when this is null, so an
+  /// instance without a film degrades to no section rather than an empty box.
+  sizzleVideoUrl    String?
+  sizzlePosterUrl   String?
+
+  // ─── Contact and social ──────────────────────────────────────────────
+  contactEmail      String?
+  newsletterUrl     String?
+  linkedinUrl       String?
+  youtubeUrl        String?
+  xUrl              String?
+  instagramUrl      String?
+  facebookUrl       String?
+
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+}
+
+/// News and blog posts served from this site, replacing the outbound links to
+/// a third-party newsletter host. Body is sanitized HTML produced by the
+/// organizer-side rich text editor — sanitize on SAVE, not only on render, so
+/// nothing unsafe is ever persisted.
+model Post {
+  id            String     @id @default(cuid())
+  slug          String     @unique
+  title         String
+  /// Short summary for cards and social previews.
+  excerpt       String?
+  /// Sanitized HTML.
+  body          String
+  /// Free-text kicker shown above the title, e.g. "Recap", "Announcement".
+  category      String?
+  authorName    String?
+  coverImageUrl String?
+  status        PostStatus @default(DRAFT)
+  /// Null until first published. Drives ordering and the public filter.
+  publishedAt   DateTime?
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+
+  @@index([status, publishedAt])
+}
+
+enum PostStatus {
+  DRAFT
+  PUBLISHED
 }
 
 enum EventStatus {
