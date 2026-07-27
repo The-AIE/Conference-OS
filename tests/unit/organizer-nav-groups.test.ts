@@ -52,4 +52,12 @@ describe('organizer sidebar groups (#655)', () => {
     expect(sorted[0]?.name).toBe('Overview');
     expect(sorted[0]?.isRoot).toBe(true);
   });
+
+  // #729 — Traffic is an ops concern (analytics), not outreach.
+  it('places Traffic under Operations, not Outreach', () => {
+    const traffic = ORGANIZER_NAV_REGISTRATIONS.find((r) => r.segment === 'traffic');
+    expect(traffic).toBeDefined();
+    expect(traffic!.group).toBe('operations');
+    expect(traffic!.group).not.toBe('outreach');
+  });
 });
