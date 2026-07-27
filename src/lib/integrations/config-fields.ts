@@ -123,6 +123,26 @@ export const INTEGRATION_CONFIG_FIELDS: Readonly<
         "Optional board for sponsor / deal pushes. Falls back to the default board.",
     },
   ],
+  // Luma checkout path (#781): non-secret event/calendar ids only.
+  // LUMA_API_KEY stays in deployment env (calendar key, 200 req/min).
+  luma: [
+    {
+      key: "lumaEventId",
+      label: "Luma event ID",
+      type: "text",
+      placeholder: "evt-…",
+      helpText:
+        "Luma event id for this ConferenceOS event (usually starts with evt-). Find it in the Luma event URL or API. The calendar API key stays in LUMA_API_KEY.",
+    },
+    {
+      key: "lumaCalendarId",
+      label: "Luma calendar ID",
+      type: "text",
+      placeholder: "cal-…",
+      helpText:
+        "Optional calendar id when you manage multiple Luma calendars. Leave blank if the deployment key is already scoped to the right calendar.",
+    },
+  ],
 };
 
 /** Fallback fields for integrations without a dedicated form. */
@@ -224,6 +244,9 @@ export function getIntegrationEnvStatusMessage(
   }
   if (integrationId === "monday") {
     return "API token: provided via environment (MONDAY_API_TOKEN). Never store the token here.";
+  }
+  if (integrationId === "luma") {
+    return "Calendar API key: provided via environment (LUMA_API_KEY). Never store the key here. Rate limit: 200 requests/minute per calendar.";
   }
   if (requiredEnv.length === 0) {
     return "Credentials: configured via environment or provider settings (no secret fields on this form)";

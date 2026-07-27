@@ -347,6 +347,22 @@ export function buildIntegrationCatalog({
       groups: [["STRIPE_SECRET_KEY"], ["STRIPE_WEBHOOK_SECRET"]],
       env,
     }),
+    // #781: Luma calendar API key is deployment-managed; per-event Luma event
+    // / calendar ids are non-secret EventIntegration.config (see config-fields).
+    envCard({
+      id: "luma",
+      name: "Luma",
+      category: "Payments",
+      description:
+        "Read guests, ticket types, and calendar events from Luma for paid registration. Calendar API key stays in LUMA_API_KEY (200 req/min); link this event’s Luma ids in Configure.",
+      groups: [["LUMA_API_KEY"]],
+      env,
+      // Configure uses the inventory config popout (event/calendar ids). Toggle
+      // is the EventIntegration.enabled switch on this page.
+      configure: deploymentCapability("Configure Luma event ids"),
+      test: unavailableCapability("No in-app test"),
+      toggle: deploymentCapability("Event toggle on this page"),
+    }),
     envCard({
       id: "resend",
       name: "Resend",

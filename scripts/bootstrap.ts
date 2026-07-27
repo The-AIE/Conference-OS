@@ -172,6 +172,7 @@ const CHECKS: Check[] = [
   { key: 'NEXT_PUBLIC_POSTHOG_KEY', level: 'feature', feature: 'PostHog product analytics', hint: 'PostHog project API key (phc_...).' },
   { key: 'NEXT_PUBLIC_UMAMI_WEBSITE_ID', level: 'feature', feature: 'Umami analytics', hint: 'Website ID from Umami.' },
   { key: 'BEEHIIV_API_KEY', level: 'feature', feature: 'ESP: Beehiiv', hint: 'developers.beehiiv.com.' },
+  { key: 'LUMA_API_KEY', level: 'feature', feature: 'Luma paid registration', hint: 'luma.com/calendar/manage/api-keys — Luma Plus calendar key; 200 req/min; never client-expose.' },
   { key: 'MONDAY_API_TOKEN', level: 'feature', feature: 'Monday.com tickets/CRM', hint: 'monday.com admin → API.' },
   { key: 'HUBSPOT_ACCESS_TOKEN', level: 'feature', feature: 'Lead sync: HubSpot', hint: 'HubSpot private app token with crm.objects.contacts write.' },
 ];

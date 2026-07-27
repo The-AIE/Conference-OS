@@ -74,13 +74,24 @@ describe("integration config field registry", () => {
       "sponsorsBoardId",
     ]);
 
+    const lumaKeys = getConfigFieldsForIntegration("luma").map((f) => f.key);
+    expect(lumaKeys).toEqual(["lumaEventId", "lumaCalendarId"]);
+
     const generic = getConfigFieldsForIntegration("future-provider");
     expect(generic.map((f) => f.key)).toEqual(["notes"]);
     expect(getAllowlistedConfigKeys("stripe").has("notes")).toBe(true);
   });
 
   it("never allowlists secret-looking keys on any known form", () => {
-    for (const id of ["resend", "twilio", "monday", "beehiiv", "slack", "unknown-x"]) {
+    for (const id of [
+      "resend",
+      "twilio",
+      "monday",
+      "luma",
+      "beehiiv",
+      "slack",
+      "unknown-x",
+    ]) {
       for (const key of getAllowlistedConfigKeys(id)) {
         expect(isSecretLookingConfigKey(key)).toBe(false);
       }
@@ -92,6 +103,9 @@ describe("integration config field registry", () => {
     expect(getIntegrationEnvStatusMessage("twilio")).toMatch(/Account SID/i);
     expect(getIntegrationEnvStatusMessage("monday")).toContain("MONDAY_API_TOKEN");
     expect(getIntegrationEnvStatusMessage("monday")).toMatch(/Never store/i);
+    expect(getIntegrationEnvStatusMessage("luma")).toContain("LUMA_API_KEY");
+    expect(getIntegrationEnvStatusMessage("luma")).toMatch(/Never store/i);
+    expect(getIntegrationEnvStatusMessage("luma")).toMatch(/200/);
     expect(
       getIntegrationEnvStatusMessage("beehiiv", ["BEEHIIV_API_KEY"]),
     ).toContain("BEEHIIV_API_KEY");
@@ -172,6 +186,30 @@ describe("sanitizeIntegrationConfig", () => {
         "apiKey",
         "token",
         "MONDAY_API_TOKEN",
+        "notes",
+      ]),
+    );
+    assertNoSecretLeak(result);
+  });
+
+  it("persists only Luma event/calendar ids and rejects API keys (#781)", () => {
+    const result = sanitizeIntegrationConfig("luma", {
+      lumaEventId: "  evt-abc  ",
+      lumaCalendarId: "cal-1",
+      apiKey: SECRET_VALUE,
+      LUMA_API_KEY: SECRET_VALUE,
+      accessToken: SECRET_VALUE,
+      notes: "not on luma form",
+    });
+    expect(result.config).toEqual({
+      lumaEventId: "evt-abc",
+      lumaCalendarId: "cal-1",
+    });
+    expect(result.rejectedKeys).toEqual(
+      expect.arrayContaining([
+        "apiKey",
+        "LUMA_API_KEY",
+        "accessToken",
         "notes",
       ]),
     );
