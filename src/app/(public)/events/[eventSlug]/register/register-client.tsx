@@ -31,6 +31,7 @@ import {
   formatTicketRemainingLabel,
   getCapacityAvailabilityMessage,
 } from '@/lib/public-availability-messaging';
+import { isEventRegistrationClosed } from '@/lib/external-ticket';
 import {
   TIER_LADDER_STATUS_LABELS,
   type TierLadderStatus,
@@ -101,6 +102,11 @@ export default function RegisterClient({
   const capacityAvailability = getCapacityAvailabilityMessage({
     capacity: totalCapacity,
     occupied: registrationCount,
+    // #745: same closed predicate as hero label / ticket CTAs.
+    registrationClosed: isEventRegistrationClosed({
+      status: event.status,
+      endDate: event.endDate,
+    }),
   });
 
   const calculatePrice = useMemo(() => {
@@ -276,7 +282,8 @@ export default function RegisterClient({
         {/* Capacity — honest states only (no fake scarcity / N of N) */}
         <div
           className={
-            capacityAvailability.state === 'sold-out'
+            capacityAvailability.state === 'sold-out' ||
+            capacityAvailability.state === 'closed'
               ? 'mb-6 rounded-lg border border-red-200 bg-red-50 p-4'
               : capacityAvailability.state === 'limited'
                 ? 'mb-6 rounded-lg border border-amber-200 bg-amber-50 p-4'
@@ -285,7 +292,8 @@ export default function RegisterClient({
         >
           <p
             className={
-              capacityAvailability.state === 'sold-out'
+              capacityAvailability.state === 'sold-out' ||
+              capacityAvailability.state === 'closed'
                 ? 'text-sm font-semibold text-red-900'
                 : capacityAvailability.state === 'limited'
                   ? 'text-sm font-semibold text-amber-950'

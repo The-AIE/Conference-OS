@@ -117,6 +117,98 @@ describe("getCapacityAvailabilityMessage (#269)", () => {
   });
 });
 
+describe("getCapacityAvailabilityMessage closed/past event (#745)", () => {
+  it("never shows Registration open when registrationClosed (uncapped)", () => {
+    expect(
+      getCapacityAvailabilityMessage({
+        capacity: null,
+        occupied: 0,
+        registrationClosed: true,
+      })
+    ).toMatchObject({
+      state: "closed",
+      remaining: null,
+      capacity: null,
+      message: "Registration closed",
+      showScarcity: false,
+    });
+    expect(
+      getCapacityAvailabilityMessage({
+        capacity: null,
+        occupied: 12,
+        registrationClosed: true,
+      }).message
+    ).not.toMatch(/open/i);
+  });
+
+  it("never shows Registration open when registrationClosed (capped, remaining)", () => {
+    expect(
+      getCapacityAvailabilityMessage({
+        capacity: 3000,
+        occupied: 100,
+        registrationClosed: true,
+      })
+    ).toMatchObject({
+      state: "closed",
+      remaining: 2900,
+      capacity: 3000,
+      message: "Registration closed",
+      showScarcity: false,
+    });
+  });
+
+  it("prefers closed over sold-out and scarcity copy", () => {
+    expect(
+      getCapacityAvailabilityMessage({
+        capacity: 100,
+        occupied: 100,
+        registrationClosed: true,
+      })
+    ).toMatchObject({
+      state: "closed",
+      message: "Registration closed",
+      showScarcity: false,
+    });
+    expect(
+      getCapacityAvailabilityMessage({
+        capacity: 3000,
+        occupied: 2990,
+        registrationClosed: true,
+      }).message
+    ).toBe("Registration closed");
+  });
+
+  it("leaves live events unchanged when registrationClosed is false/omitted", () => {
+    expect(
+      getCapacityAvailabilityMessage({
+        capacity: null,
+        occupied: 0,
+        registrationClosed: false,
+      })
+    ).toMatchObject({
+      state: "uncapped",
+      message: "Registration open",
+    });
+    expect(
+      getCapacityAvailabilityMessage({ capacity: 3000, occupied: 0 })
+    ).toMatchObject({
+      state: "open",
+      message: "Registration open",
+    });
+    expect(
+      getCapacityAvailabilityMessage({
+        capacity: 3000,
+        occupied: 2950,
+        registrationClosed: false,
+      })
+    ).toMatchObject({
+      state: "limited",
+      message: "Only 50 spots left",
+      showScarcity: true,
+    });
+  });
+});
+
 describe("formatPublicRegisteredCount (#269)", () => {
   it("hides zero registered (no empty social proof)", () => {
     expect(formatPublicRegisteredCount(0)).toBeNull();

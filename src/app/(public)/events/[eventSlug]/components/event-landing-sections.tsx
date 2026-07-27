@@ -81,6 +81,11 @@ export type EventLandingSectionsProps = {
   eventFormatLabel: string;
   venue: LandingVenue;
   capacityAvailability: CapacityAvailabilityMessage | null;
+  /**
+   * #745: past endDate / COMPLETED / CANCELLED — hide hero share and keep
+   * capacity label consistent with ticket CTAs (`isEventRegistrationClosed`).
+   */
+  registrationClosed?: boolean;
   scheduleIsPublished: boolean;
   social: {
     xHandle: string | null;
@@ -229,6 +234,7 @@ function HeroSection(props: EventLandingSectionsProps) {
     eventFormatLabel,
     venue,
     capacityAvailability,
+    registrationClosed = false,
     social,
     ticketSaleOpen,
     ticketCtaHref = null,
@@ -389,15 +395,18 @@ function HeroSection(props: EventLandingSectionsProps) {
             </div>
           </div>
 
-          <div className="mb-6">
-            <ShareButtons
-              eventId={eventId}
-              eventSlug={eventSlug}
-              title={eventName}
-              path={`/events/${eventSlug}`}
-              variant="hero"
-            />
-          </div>
+          {/* #745: share only makes sense while the event is still open. */}
+          {!registrationClosed ? (
+            <div className="mb-6">
+              <ShareButtons
+                eventId={eventId}
+                eventSlug={eventSlug}
+                title={eventName}
+                path={`/events/${eventSlug}`}
+                variant="hero"
+              />
+            </div>
+          ) : null}
 
           {(social.xHandle || social.linkedinUrl || social.websiteUrl) && (
             <div className="flex flex-wrap gap-4 border-b border-white/10 pb-8">

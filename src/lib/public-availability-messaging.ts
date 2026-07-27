@@ -29,7 +29,9 @@ export type CapacityAvailabilityState =
   | "sold-out"
   | "limited"
   | "open"
-  | "uncapped";
+  | "uncapped"
+  /** Event ended / registration closed (#745) — never "Registration open". */
+  | "closed";
 
 export type CapacityAvailabilityMessage = {
   state: CapacityAvailabilityState;
@@ -79,19 +81,42 @@ export function isMeaningfullyLimited(
 
 /**
  * Event-level capacity banner copy for public register / tickets surfaces.
+ *
+ * When `registrationClosed` is true (past endDate, COMPLETED, or CANCELLED —
+ * see {@link isEventRegistrationClosed} in `external-ticket`), capacity is
+ * irrelevant: never claim "Registration open" / scarcity for a closed event.
  */
 export function getCapacityAvailabilityMessage(input: {
   capacity: number | null | undefined;
   occupied: number;
+  /**
+   * #745: event ended or registration closed. Callers should derive this from
+   * the shared predicate (`isEventRegistrationClosed`) so hero labels, share
+   * buttons, and register CTAs stay consistent.
+   */
+  registrationClosed?: boolean;
 }): CapacityAvailabilityMessage {
   const occupied = normalizeNonNegativeInt(input.occupied);
   const rawCapacity = input.capacity;
+  const capacityNormalized =
+    rawCapacity == null || !Number.isFinite(rawCapacity) || rawCapacity <= 0
+      ? null
+      : normalizeNonNegativeInt(rawCapacity);
 
-  if (
-    rawCapacity == null ||
-    !Number.isFinite(rawCapacity) ||
-    rawCapacity <= 0
-  ) {
+  if (input.registrationClosed) {
+    return {
+      state: "closed",
+      remaining:
+        capacityNormalized == null
+          ? null
+          : Math.max(0, capacityNormalized - occupied),
+      capacity: capacityNormalized,
+      message: "Registration closed",
+      showScarcity: false,
+    };
+  }
+
+  if (capacityNormalized == null) {
     return {
       state: "uncapped",
       remaining: null,
@@ -101,7 +126,7 @@ export function getCapacityAvailabilityMessage(input: {
     };
   }
 
-  const capacity = normalizeNonNegativeInt(rawCapacity);
+  const capacity = capacityNormalized;
   const remaining = Math.max(0, capacity - occupied);
 
   if (remaining <= 0) {

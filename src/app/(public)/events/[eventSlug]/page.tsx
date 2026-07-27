@@ -37,7 +37,10 @@ import {
 import { EventLandingSections } from './components/event-landing-sections';
 import { captureReferralClickFromRequest } from '@/lib/referral-click-server';
 import { buildEventMetadata } from '@/lib/event-metadata';
-import { resolvePublicTicketCta } from '@/lib/external-ticket';
+import {
+  isEventRegistrationClosed,
+  resolvePublicTicketCta,
+} from '@/lib/external-ticket';
 
 const FEATURED_SPEAKER_LIMIT = 8;
 const NON_SPEAKER_SESSION_TYPES = new Set(['BREAK', 'LUNCH', 'NETWORKING']);
@@ -202,12 +205,21 @@ export default async function EventPage({ params, searchParams }: EventPageProps
   const typePresentation = getEventTypePresentation(event.eventType);
   const typeCapabilities = getEventTypeCapabilities(event.eventType);
   const hasPublishedVolunteerNeeds = event._count.volunteerNeeds > 0;
-  const capacityAvailability = event.totalCapacity
-    ? getCapacityAvailabilityMessage({
-        capacity: event.totalCapacity,
-        occupied: event._count.registrations,
-      })
-    : null;
+  // #745: one closed predicate for capacity label, ticket CTA, and hero share.
+  const registrationClosed = isEventRegistrationClosed({
+    status: event.status,
+    endDate: event.endDate,
+  });
+  // Always surface capacity copy when closed (including uncapped), so past
+  // events never omit the closed state or fall through to "Registration open".
+  const capacityAvailability =
+    event.totalCapacity || registrationClosed
+      ? getCapacityAvailabilityMessage({
+          capacity: event.totalCapacity,
+          occupied: event._count.registrations,
+          registrationClosed,
+        })
+      : null;
   // Hide sessions that fall outside the event window so public visitors never
   // see a featured talk dated the day before (or after) the event.
   const featuredSessions = event.sessions
@@ -326,6 +338,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
               : null
           }
           capacityAvailability={capacityAvailability}
+          registrationClosed={registrationClosed}
           scheduleIsPublished={scheduleIsPublished}
           social={{
             xHandle: event.xHandle,

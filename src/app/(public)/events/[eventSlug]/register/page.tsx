@@ -23,6 +23,7 @@ import {
 import { RegistrationUnavailable } from './registration-unavailable';
 import {
   hasExternalTicketConfigured,
+  isEventRegistrationClosed,
   readExternalTicketUrl,
 } from '@/lib/external-ticket';
 
@@ -130,6 +131,24 @@ export default async function RegisterPage({
     (total, count) => total + count.occupied,
     0
   );
+
+  // #745: past/completed/cancelled events cannot take native registrations even
+  // if ticketSaleOpen was left true in organizer settings.
+  if (
+    isEventRegistrationClosed({
+      status: event.status,
+      endDate: event.endDate,
+      now,
+    })
+  ) {
+    return (
+      <RegistrationUnavailable
+        eventName={event.name}
+        eventSlug={event.slug}
+        availability="sales-closed"
+      />
+    );
+  }
 
   const availability = getRegistrationAvailability({
     ticketSaleOpen: event.ticketSaleOpen,
