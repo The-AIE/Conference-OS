@@ -10,10 +10,10 @@ import {
   screenUserInput,
   screenAgentOutput,
   safeRefusal,
-  rateLimit,
-  clientKey,
   MAX_INPUT_CHARS,
   MAX_MESSAGES_PER_SESSION,
+  RATE_LIMIT_MAX,
+  RATE_LIMIT_WINDOW_MS,
 } from "@/lib/agent-guardrails";
 import { isSchedulePublished } from "@/lib/schedule-visibility";
 import {
@@ -22,6 +22,7 @@ import {
   clientOwnsSupportChatSession,
   supportChatOwnershipCookieOptions,
 } from "@/lib/support-chat-session";
+import { checkRateLimit, clientIpFromRequest } from "@/lib/rate-limit";
 
 type JsonBody = {
   success: boolean;
@@ -196,9 +197,15 @@ export async function POST(request: NextRequest) {
 
     const agentName = event.agentName || "Conference Assistant";
 
-    // Guardrail: per-IP rate limit (soft, in-memory).
-    const rl = rateLimit(clientKey(request, event.id), Date.now());
-    if (!rl.ok) {
+    // Guardrail: durable per-IP spend-bearing AI limit (#688).
+    const rl = await checkRateLimit({
+      bucket: `public:support-chat:${event.id}`,
+      key: clientIpFromRequest(request),
+      limit: RATE_LIMIT_MAX,
+      windowMs: RATE_LIMIT_WINDOW_MS,
+      failOpenOnBackendError: false,
+    });
+    if (!rl.allowed) {
       return jsonResponse(
         {
           success: false,

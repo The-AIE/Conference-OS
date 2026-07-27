@@ -7,17 +7,30 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   _resetRateLimitForTests,
+  _setRateLimitBackendForTests,
+  _setRateLimitStoreForTests,
   checkRateLimit,
+  clientIpFromRequest,
+  isRateLimitProductionRuntime,
   rateLimitResponse,
+  resolveRateLimitBackend,
 } from '@/lib/rate-limit';
 
 const originalDisabled = process.env.RATE_LIMIT_DISABLED;
 const originalEnabled = process.env.RATE_LIMIT_ENABLED;
+const originalBackend = process.env.RATE_LIMIT_BACKEND;
+const originalAllowMemory = process.env.RATE_LIMIT_ALLOW_MEMORY_IN_PRODUCTION;
+const originalVercelEnv = process.env.VERCEL_ENV;
+const originalAppEnv = process.env.NEXT_PUBLIC_APP_ENV;
 
 beforeEach(() => {
   _resetRateLimitForTests();
   delete process.env.RATE_LIMIT_DISABLED;
   delete process.env.RATE_LIMIT_ENABLED;
+  delete process.env.RATE_LIMIT_BACKEND;
+  delete process.env.RATE_LIMIT_ALLOW_MEMORY_IN_PRODUCTION;
+  delete process.env.VERCEL_ENV;
+  delete process.env.NEXT_PUBLIC_APP_ENV;
 });
 
 afterEach(() => {
@@ -26,13 +39,24 @@ afterEach(() => {
   else process.env.RATE_LIMIT_DISABLED = originalDisabled;
   if (originalEnabled === undefined) delete process.env.RATE_LIMIT_ENABLED;
   else process.env.RATE_LIMIT_ENABLED = originalEnabled;
+  if (originalBackend === undefined) delete process.env.RATE_LIMIT_BACKEND;
+  else process.env.RATE_LIMIT_BACKEND = originalBackend;
+  if (originalAllowMemory === undefined) {
+    delete process.env.RATE_LIMIT_ALLOW_MEMORY_IN_PRODUCTION;
+  } else {
+    process.env.RATE_LIMIT_ALLOW_MEMORY_IN_PRODUCTION = originalAllowMemory;
+  }
+  if (originalVercelEnv === undefined) delete process.env.VERCEL_ENV;
+  else process.env.VERCEL_ENV = originalVercelEnv;
+  if (originalAppEnv === undefined) delete process.env.NEXT_PUBLIC_APP_ENV;
+  else process.env.NEXT_PUBLIC_APP_ENV = originalAppEnv;
 });
 
 describe('checkRateLimit', () => {
-  it('allows requests under the limit', () => {
+  it('allows requests under the limit', async () => {
     const now = 1_000_000;
     for (let i = 0; i < 5; i++) {
-      const result = checkRateLimit({
+      const result = await checkRateLimit({
         bucket: 'test:under',
         key: '10.0.0.1',
         limit: 5,
@@ -45,7 +69,7 @@ describe('checkRateLimit', () => {
     }
   });
 
-  it('blocks over limit with remaining=0', () => {
+  it('blocks over limit with remaining=0', async () => {
     const now = 2_000_000;
     const opts = {
       bucket: 'test:over',
@@ -55,11 +79,11 @@ describe('checkRateLimit', () => {
       now,
     } as const;
 
-    expect(checkRateLimit(opts).allowed).toBe(true);
-    expect(checkRateLimit(opts).allowed).toBe(true);
-    expect(checkRateLimit(opts).allowed).toBe(true);
+    expect((await checkRateLimit(opts)).allowed).toBe(true);
+    expect((await checkRateLimit(opts)).allowed).toBe(true);
+    expect((await checkRateLimit(opts)).allowed).toBe(true);
 
-    const blocked = checkRateLimit(opts);
+    const blocked = await checkRateLimit(opts);
     expect(blocked.allowed).toBe(false);
     expect(blocked.remaining).toBe(0);
     expect(blocked.limit).toBe(3);
@@ -67,13 +91,46 @@ describe('checkRateLimit', () => {
     expect(blocked.resetAt).toBe(now + 60_000);
   });
 
-  it('does not share counters across buckets', () => {
+  it('resets after the window boundary', async () => {
+    const windowMs = 60_000;
+    const t0 = 10_000_000;
+    const optsBase = {
+      bucket: 'test:window',
+      key: '10.0.0.9',
+      limit: 1,
+      windowMs,
+    } as const;
+
+    expect(
+      (await checkRateLimit({ ...optsBase, now: t0 })).allowed
+    ).toBe(true);
+    expect(
+      (await checkRateLimit({ ...optsBase, now: t0 + 1 })).allowed
+    ).toBe(false);
+
+    // Exactly at resetAt the previous entry is expired (now > resetAt is false
+    // at equality for the memory store: now > entry.resetAt). Move past it.
+    const after = await checkRateLimit({
+      ...optsBase,
+      now: t0 + windowMs + 1,
+    });
+    expect(after.allowed).toBe(true);
+    expect(after.remaining).toBe(0);
+  });
+
+  it('does not share counters across buckets', async () => {
     const now = 3_000_000;
     const key = '10.0.0.3';
     for (let i = 0; i < 2; i++) {
-      checkRateLimit({ bucket: 'bucket-a', key, limit: 2, windowMs: 60_000, now });
+      await checkRateLimit({
+        bucket: 'bucket-a',
+        key,
+        limit: 2,
+        windowMs: 60_000,
+        now,
+      });
     }
-    const blockedA = checkRateLimit({
+    const blockedA = await checkRateLimit({
       bucket: 'bucket-a',
       key,
       limit: 2,
@@ -82,7 +139,7 @@ describe('checkRateLimit', () => {
     });
     expect(blockedA.allowed).toBe(false);
 
-    const otherBucket = checkRateLimit({
+    const otherBucket = await checkRateLimit({
       bucket: 'bucket-b',
       key,
       limit: 2,
@@ -92,11 +149,11 @@ describe('checkRateLimit', () => {
     expect(otherBucket.allowed).toBe(true);
   });
 
-  it('does not share counters across IPs', () => {
+  it('does not share counters across IPs', async () => {
     const now = 4_000_000;
     const bucket = 'test:ips';
     for (let i = 0; i < 2; i++) {
-      checkRateLimit({
+      await checkRateLimit({
         bucket,
         key: '203.0.113.1',
         limit: 2,
@@ -105,31 +162,35 @@ describe('checkRateLimit', () => {
       });
     }
     expect(
-      checkRateLimit({
-        bucket,
-        key: '203.0.113.1',
-        limit: 2,
-        windowMs: 60_000,
-        now,
-      }).allowed
+      (
+        await checkRateLimit({
+          bucket,
+          key: '203.0.113.1',
+          limit: 2,
+          windowMs: 60_000,
+          now,
+        })
+      ).allowed
     ).toBe(false);
 
     expect(
-      checkRateLimit({
-        bucket,
-        key: '203.0.113.2',
-        limit: 2,
-        windowMs: 60_000,
-        now,
-      }).allowed
+      (
+        await checkRateLimit({
+          bucket,
+          key: '203.0.113.2',
+          limit: 2,
+          windowMs: 60_000,
+          now,
+        })
+      ).allowed
     ).toBe(true);
   });
 
-  it('always allows when RATE_LIMIT_DISABLED=true', () => {
+  it('always allows when RATE_LIMIT_DISABLED=true', async () => {
     process.env.RATE_LIMIT_DISABLED = 'true';
     const now = 5_000_000;
     for (let i = 0; i < 50; i++) {
-      const result = checkRateLimit({
+      const result = await checkRateLimit({
         bucket: 'test:disabled',
         key: '10.0.0.4',
         limit: 1,
@@ -141,7 +202,7 @@ describe('checkRateLimit', () => {
     }
   });
 
-  it('_resetRateLimitForTests clears state', () => {
+  it('_resetRateLimitForTests clears state', async () => {
     const now = 6_000_000;
     const opts = {
       bucket: 'test:reset',
@@ -150,11 +211,170 @@ describe('checkRateLimit', () => {
       windowMs: 60_000,
       now,
     } as const;
-    expect(checkRateLimit(opts).allowed).toBe(true);
-    expect(checkRateLimit(opts).allowed).toBe(false);
+    expect((await checkRateLimit(opts)).allowed).toBe(true);
+    expect((await checkRateLimit(opts)).allowed).toBe(false);
 
     _resetRateLimitForTests();
-    expect(checkRateLimit(opts).allowed).toBe(true);
+    expect((await checkRateLimit(opts)).allowed).toBe(true);
+  });
+});
+
+describe('backend failure policy', () => {
+  it('fails closed on store errors for mutation class', async () => {
+    _setRateLimitStoreForTests({
+      hit: async () => {
+        throw new Error('simulated db outage');
+      },
+    });
+
+    const result = await checkRateLimit({
+      bucket: 'test:fail-closed',
+      key: '10.0.0.6',
+      limit: 5,
+      windowMs: 60_000,
+      now: 7_000_000,
+      failOpenOnBackendError: false,
+    });
+
+    expect(result.allowed).toBe(false);
+    expect(result.backendError).toBe(true);
+    expect(result.remaining).toBe(0);
+    expect(result.retryAfterSec).toBeGreaterThan(0);
+  });
+
+  it('fails open on store errors for analytics class', async () => {
+    _setRateLimitStoreForTests({
+      hit: async () => {
+        throw new Error('simulated db outage');
+      },
+    });
+
+    const result = await checkRateLimit({
+      bucket: 'test:fail-open',
+      key: '10.0.0.7',
+      limit: 5,
+      windowMs: 60_000,
+      now: 8_000_000,
+      failOpenOnBackendError: true,
+    });
+
+    expect(result.allowed).toBe(true);
+    expect(result.backendError).toBe(true);
+    expect(result.remaining).toBe(5);
+  });
+
+  it('never soft-falls-back to memory when the injected durable store fails', async () => {
+    // Even with a working memory map available, a store failure must not
+    // silently switch to in-process counters.
+    _setRateLimitBackendForTests('db');
+    _setRateLimitStoreForTests({
+      hit: async () => {
+        throw new Error('db path broken');
+      },
+    });
+
+    const denied = await checkRateLimit({
+      bucket: 'test:no-soft-fallback',
+      key: '10.0.0.8',
+      limit: 100,
+      windowMs: 60_000,
+      now: 9_000_000,
+      failOpenOnBackendError: false,
+    });
+    expect(denied.allowed).toBe(false);
+    expect(denied.backendError).toBe(true);
+
+    // Clear the broken store but keep backend=db so real dbHit would run —
+    // here we only assert the failure path did not populate memory by
+    // switching to memoryHit under the hood.
+    _setRateLimitStoreForTests(null);
+    _setRateLimitBackendForTests('memory');
+    const underMemory = await checkRateLimit({
+      bucket: 'test:no-soft-fallback',
+      key: '10.0.0.8',
+      limit: 100,
+      windowMs: 60_000,
+      now: 9_000_000,
+    });
+    // Fresh memory bucket starts at count=1 — proves prior fail-closed path
+    // did not leave a inflated soft counter for the same key.
+    expect(underMemory.allowed).toBe(true);
+    expect(underMemory.remaining).toBe(99);
+  });
+});
+
+describe('resolveRateLimitBackend', () => {
+  it('defaults to memory outside production', () => {
+    expect(resolveRateLimitBackend({})).toBe('memory');
+    expect(resolveRateLimitBackend({ VERCEL_ENV: 'preview' })).toBe('memory');
+  });
+
+  it('defaults to db in production', () => {
+    expect(resolveRateLimitBackend({ VERCEL_ENV: 'production' })).toBe('db');
+    expect(
+      resolveRateLimitBackend({ NEXT_PUBLIC_APP_ENV: 'production' })
+    ).toBe('db');
+  });
+
+  it('refuses explicit memory in production without break-glass', () => {
+    expect(
+      resolveRateLimitBackend({
+        VERCEL_ENV: 'production',
+        RATE_LIMIT_BACKEND: 'memory',
+      })
+    ).toBe('db');
+  });
+
+  it('allows memory in production only with break-glass flag', () => {
+    expect(
+      resolveRateLimitBackend({
+        VERCEL_ENV: 'production',
+        RATE_LIMIT_BACKEND: 'memory',
+        RATE_LIMIT_ALLOW_MEMORY_IN_PRODUCTION: 'true',
+      })
+    ).toBe('memory');
+  });
+
+  it('honors explicit db outside production', () => {
+    expect(resolveRateLimitBackend({ RATE_LIMIT_BACKEND: 'db' })).toBe('db');
+  });
+});
+
+describe('isRateLimitProductionRuntime', () => {
+  it('detects VERCEL_ENV and NEXT_PUBLIC_APP_ENV', () => {
+    expect(isRateLimitProductionRuntime({})).toBe(false);
+    expect(isRateLimitProductionRuntime({ VERCEL_ENV: 'production' })).toBe(
+      true
+    );
+    expect(
+      isRateLimitProductionRuntime({ NEXT_PUBLIC_APP_ENV: 'production' })
+    ).toBe(true);
+  });
+});
+
+describe('clientIpFromRequest', () => {
+  it('prefers x-vercel-forwarded-for over x-forwarded-for', () => {
+    const headers = new Map<string, string>([
+      ['x-vercel-forwarded-for', '198.51.100.10'],
+      ['x-forwarded-for', '203.0.113.1, 10.0.0.1'],
+      ['x-real-ip', '192.0.2.1'],
+    ]);
+    expect(
+      clientIpFromRequest({
+        headers: { get: (n) => headers.get(n) ?? null },
+      })
+    ).toBe('198.51.100.10');
+  });
+
+  it('uses first hop of x-forwarded-for when vercel header absent', () => {
+    const headers = new Map<string, string>([
+      ['x-forwarded-for', '203.0.113.1, 10.0.0.1'],
+    ]);
+    expect(
+      clientIpFromRequest({
+        headers: { get: (n) => headers.get(n) ?? null },
+      })
+    ).toBe('203.0.113.1');
   });
 });
 

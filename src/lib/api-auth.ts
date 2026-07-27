@@ -7,6 +7,11 @@ import { prisma } from "./db";
 import bcrypt from "bcryptjs";
 import { NextRequest, NextResponse } from "next/server";
 import { isMcpRole, type McpRole } from "./mcp-acl";
+import {
+  checkRateLimitPreset,
+  clientIpFromRequest,
+  rateLimitResponse,
+} from "./rate-limit";
 
 const API_KEY_PATTERN = /^cos_[0-9a-f]{48}$/;
 const API_KEY_PREFIX_LENGTH = 12;
@@ -33,12 +38,27 @@ export interface ApiAuthResult {
   mcpRole: McpRole | null;
 }
 
+/**
+ * #688: throttle failed API-key attempts per client IP (credential stuffing).
+ * Fail closed on limiter backend errors. Does not consume budget on success.
+ */
+async function assertApiKeyFailureBudget(
+  request: NextRequest
+): Promise<NextResponse | null> {
+  const ip = clientIpFromRequest(request);
+  const rl = await checkRateLimitPreset("api:key-fail", ip, "apiKeyFail");
+  if (rl.allowed) return null;
+  return rateLimitResponse(rl, "Too many authentication failures. Try again later.");
+}
+
 export async function validateApiKey(
   request: NextRequest,
   requiredScope: ApiScope
 ): Promise<ApiAuthResult | NextResponse> {
   const authHeader = request.headers.get("authorization");
   if (!authHeader?.startsWith("Bearer ")) {
+    const limited = await assertApiKeyFailureBudget(request);
+    if (limited) return limited;
     return NextResponse.json(
       { success: false, data: null, meta: null, error: "Missing or invalid Authorization header" },
       { status: 401 }
@@ -47,6 +67,8 @@ export async function validateApiKey(
 
   const token = authHeader.slice(7);
   if (!API_KEY_PATTERN.test(token)) {
+    const limited = await assertApiKeyFailureBudget(request);
+    if (limited) return limited;
     return NextResponse.json(
       { success: false, data: null, meta: null, error: "Invalid API key" },
       { status: 401 }
@@ -81,6 +103,8 @@ export async function validateApiKey(
   }
 
   if (!matchedKey) {
+    const limited = await assertApiKeyFailureBudget(request);
+    if (limited) return limited;
     return NextResponse.json(
       { success: false, data: null, meta: null, error: "Invalid API key" },
       { status: 401 }

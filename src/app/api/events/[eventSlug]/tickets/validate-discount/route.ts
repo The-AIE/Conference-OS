@@ -16,7 +16,7 @@ export async function GET(
   { params }: { params: Promise<{ eventSlug: string }> }
 ) {
   const ip = clientIpFromRequest(request);
-  const rl = checkRateLimitPreset("public:validate-discount", ip, "publicBurst");
+  const rl = await checkRateLimitPreset("public:validate-discount", ip, "publicBurst");
   if (!rl.allowed) {
     return rateLimitResponse(rl);
   }

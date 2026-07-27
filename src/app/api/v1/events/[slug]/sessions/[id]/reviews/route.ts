@@ -53,7 +53,7 @@ export async function POST(
   { params }: { params: Promise<{ slug: string; id: string }> }
 ) {
   const ip = clientIpFromRequest(req);
-  const rl = checkRateLimitPreset("public:session-reviews", ip, "publicForm");
+  const rl = await checkRateLimitPreset("public:session-reviews", ip, "publicForm");
   if (!rl.allowed) {
     return rateLimitResponse(rl);
   }

@@ -7,29 +7,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { resolveMcpAuth } from "@/lib/mcp-auth";
 import { validateJsonRpc, handleMcpRequest } from "@/lib/mcp-server";
 import type { McpAuthContext } from "@/lib/mcp-acl";
+import { checkRateLimit } from "@/lib/rate-limit";
 
-// In-memory rate limit tracking (per principal: API key id or Clerk user id)
-const rateLimitMap = new Map<string, { count: number; resetAt: number }>();
 const RATE_LIMIT = 60; // requests per minute
 const RATE_WINDOW = 60_000; // 1 minute in ms
-
-function checkRateLimit(keyId: string): { allowed: boolean; remaining: number; resetAt: number } {
-  const now = Date.now();
-  const entry = rateLimitMap.get(keyId);
-
-  if (!entry || now > entry.resetAt) {
-    const resetAt = now + RATE_WINDOW;
-    rateLimitMap.set(keyId, { count: 1, resetAt });
-    return { allowed: true, remaining: RATE_LIMIT - 1, resetAt };
-  }
-
-  entry.count++;
-  if (entry.count > RATE_LIMIT) {
-    return { allowed: false, remaining: 0, resetAt: entry.resetAt };
-  }
-
-  return { allowed: true, remaining: RATE_LIMIT - entry.count, resetAt: entry.resetAt };
-}
 
 export async function POST(req: NextRequest) {
   // Dual auth: API key (cos_…) or Clerk session/JWT with mcpAdmin (#59).
@@ -40,8 +21,14 @@ export async function POST(req: NextRequest) {
 
   const ctx: McpAuthContext = authResult;
 
-  // Rate limit per principal
-  const rl = checkRateLimit(ctx.keyId);
+  // Durable per-principal limit (#688) — shared across serverless instances.
+  const rl = await checkRateLimit({
+    bucket: "mcp:principal",
+    key: ctx.keyId,
+    limit: RATE_LIMIT,
+    windowMs: RATE_WINDOW,
+    failOpenOnBackendError: false,
+  });
   const headers = {
     "X-RateLimit-Limit": String(RATE_LIMIT),
     "X-RateLimit-Remaining": String(rl.remaining),

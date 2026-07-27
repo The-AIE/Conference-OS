@@ -14,7 +14,7 @@ import { NextRequest, NextResponse } from 'next/server';
 export async function POST(request: NextRequest) {
   try {
     const ip = clientIpFromRequest(request);
-    const rl = checkRateLimitPreset('public:subscribe', ip, 'publicSensitive');
+    const rl = await checkRateLimitPreset('public:subscribe', ip, 'publicSensitive');
     if (!rl.allowed) {
       return rateLimitResponse(rl);
     }

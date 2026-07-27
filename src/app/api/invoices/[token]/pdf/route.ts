@@ -24,7 +24,7 @@ export async function GET(
   context: { params: Promise<{ token: string }> }
 ) {
   const ip = clientIpFromRequest(request);
-  const rl = checkRateLimitPreset('public:invoice-pdf', ip, 'publicBurst');
+  const rl = await checkRateLimitPreset('public:invoice-pdf', ip, 'publicBurst');
   if (!rl.allowed) {
     return rateLimitResponse(rl);
   }

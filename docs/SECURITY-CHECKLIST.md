@@ -32,8 +32,9 @@ feedback; it is never the authoritative boundary.
 - Validate before any write, fetch with side effects, or provider call.
 - Bind reads and writes to the owning event/account and test cross-scope IDs.
 - Make retries idempotent when a request can create or send more than once.
-- Apply the public-endpoint rate-limit policy when #94 lands; until then, flag
-  every new unauthenticated mutation for explicit abuse review.
+- Apply the shared public rate-limit policy via `@/lib/rate-limit` (#94 / #688).
+  Production uses the durable Neon backend; do not invent a second in-memory
+  limiter for new public mutations. See `docs/runbooks/rate-limiting.md`.
 - Preserve consent, unsubscribe, retention, and audit requirements for personal
   data and outbound communications.
 

@@ -110,7 +110,7 @@ export async function POST(
 ) {
   // Rate limit before auth/DB work — blocks scripted application spam (#499 / #94).
   const ip = clientIpFromRequest(request);
-  const rl = checkRateLimitPreset("public:v1-scholarships", ip, "publicBurst");
+  const rl = await checkRateLimitPreset("public:v1-scholarships", ip, "publicBurst");
   if (!rl.allowed) {
     return rateLimitResponse(rl);
   }

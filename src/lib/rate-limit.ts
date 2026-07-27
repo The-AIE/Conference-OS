@@ -5,11 +5,27 @@
  */
 
 /**
- * Shared fixed-window in-memory rate limiter for public POST / mutation surfaces.
+ * Shared fixed-window rate limiter for public POST / mutation surfaces (#94, #688).
  *
- * Soft layer only: on serverless each instance has its own Map, so counters
- * reset on cold start / redeploy. That is intentional — prefer no new schema
- * or Redis dependency (issue #94 / Backlog I-7).
+ * Backend selection (#688):
+ * - Production (`VERCEL_ENV=production` or `NEXT_PUBLIC_APP_ENV=production`)
+ *   uses the durable Neon/Postgres bucket store. It never silently falls back
+ *   to the in-memory soft limiter.
+ * - Local / test / preview default to in-memory (per-instance) unless
+ *   `RATE_LIMIT_BACKEND=db` is set.
+ * - Explicit `RATE_LIMIT_BACKEND=memory` in production is refused unless
+ *   `RATE_LIMIT_ALLOW_MEMORY_IN_PRODUCTION=true` (break-glass only).
+ *
+ * Fail policy by route class:
+ * - public mutations, auth-failure, spend-bearing (AI/email/SMS): fail closed
+ *   on backend errors (deny the request).
+ * - analytics / low-cost publicTrack: fail open on backend errors (allow)
+ *   while still logging the limiter error.
+ *
+ * Trusted client IP (Vercel):
+ * Prefer `x-vercel-forwarded-for` (platform-set), then the left-most hop of
+ * `x-forwarded-for`, then `x-real-ip`. Untrusted clients can spoof XFF on
+ * non-Vercel deployments; production sits behind Vercel.
  *
  * Env gate: rate limiting is ON unless RATE_LIMIT_DISABLED=true or
  * RATE_LIMIT_ENABLED=false. Tests can disable via env or call
@@ -20,23 +36,27 @@
  *   transfer, invite claim, session ratings
  * - publicSensitive: 5/min — subscribe, SMS/verify resend, expensive contact paths
  * - publicBurst: 20/min — notify, scholarship, discount validate, PDF, push
- * - publicTrack: 60/min — analytics track (higher volume, low cost)
+ * - publicTrack: 60/min — analytics track (higher volume, low cost; fail-open)
  * - publicApi: 30/min — unauthenticated-facing abuse-prone API POSTs
+ * - apiKeyFail: 20/min — failed API-key auth attempts per IP
+ * - aiSpend: 15/min — support chat / spend-bearing AI
  *
  * Explicitly NOT covered here (keep domain-specific or skip):
  * - Webhooks (stripe, twilio) — signature-verified; 429 breaks payments/SMS
  * - Authenticated admin routes
- * - MCP route — principal-based limit in mcp/route.ts
  * - Integration OAuth disconnect (session-required admin)
  * - Inngest, health, cron-style endpoints
  * - event-access password gate (checkEventAccessRateLimit — 10/15min)
- * - agent-guardrails chat sliding window (RATE_LIMIT_MAX=15/60s)
- * - v1 API key write routes other than public scholarships apply
+ * - peer messaging daily caps (message-safety DB counter)
+ *
+ * Ops: docs/runbooks/rate-limiting.md
  */
 
 import 'server-only';
+import { createHash } from 'node:crypto';
 import { headers } from 'next/headers';
 import { NextResponse } from 'next/server';
+import { logError, logWarn } from '@/lib/logger';
 
 export type RateLimitResult = {
   allowed: boolean;
@@ -45,6 +65,10 @@ export type RateLimitResult = {
   /** Epoch ms when the current window ends. */
   resetAt: number;
   retryAfterSec: number;
+  /** Which store produced the decision (for tests/ops). */
+  backend?: RateLimitBackend;
+  /** True when the decision came from a backend failure path. */
+  backendError?: boolean;
 };
 
 export type RateLimitOptions = {
@@ -57,6 +81,11 @@ export type RateLimitOptions = {
   /** Window length ms (default 60_000) */
   windowMs?: number;
   now?: number;
+  /**
+   * When the durable store errors, allow the request (true) or deny (false).
+   * Defaults by preset: publicTrack fails open; mutations/spend fail closed.
+   */
+  failOpenOnBackendError?: boolean;
 };
 
 export type RateLimitPreset =
@@ -64,40 +93,140 @@ export type RateLimitPreset =
   | 'publicSensitive'
   | 'publicBurst'
   | 'publicTrack'
-  | 'publicApi';
+  | 'publicApi'
+  | 'apiKeyFail'
+  | 'aiSpend';
+
+export type RateLimitBackend = 'memory' | 'db';
 
 const DEFAULT_WINDOW_MS = 60_000;
 
 /** Preset limits (per window). */
 export const RATE_LIMIT_PRESETS: Record<
   RateLimitPreset,
-  { limit: number; windowMs: number }
+  { limit: number; windowMs: number; failOpenOnBackendError: boolean }
 > = {
-  publicForm: { limit: 10, windowMs: DEFAULT_WINDOW_MS },
-  publicSensitive: { limit: 5, windowMs: DEFAULT_WINDOW_MS },
-  publicBurst: { limit: 20, windowMs: DEFAULT_WINDOW_MS },
-  publicTrack: { limit: 60, windowMs: DEFAULT_WINDOW_MS },
-  publicApi: { limit: 30, windowMs: DEFAULT_WINDOW_MS },
+  publicForm: { limit: 10, windowMs: DEFAULT_WINDOW_MS, failOpenOnBackendError: false },
+  publicSensitive: {
+    limit: 5,
+    windowMs: DEFAULT_WINDOW_MS,
+    failOpenOnBackendError: false,
+  },
+  publicBurst: {
+    limit: 20,
+    windowMs: DEFAULT_WINDOW_MS,
+    failOpenOnBackendError: false,
+  },
+  publicTrack: {
+    limit: 60,
+    windowMs: DEFAULT_WINDOW_MS,
+    failOpenOnBackendError: true,
+  },
+  publicApi: {
+    limit: 30,
+    windowMs: DEFAULT_WINDOW_MS,
+    failOpenOnBackendError: false,
+  },
+  apiKeyFail: {
+    limit: 20,
+    windowMs: DEFAULT_WINDOW_MS,
+    failOpenOnBackendError: false,
+  },
+  aiSpend: {
+    limit: 15,
+    windowMs: DEFAULT_WINDOW_MS,
+    failOpenOnBackendError: false,
+  },
 };
 
 const DEFAULT_LIMIT = RATE_LIMIT_PRESETS.publicForm.limit;
 
 type HitEntry = { count: number; resetAt: number };
 
-/** Composite key → fixed-window counter. */
+/** Composite key → fixed-window counter (memory backend only). */
 const hits = new Map<string, HitEntry>();
 
 const MAX_MAP_SIZE = 10_000;
 
+/** Optional injected store for unit tests (overrides backend resolution). */
+type RateLimitStore = {
+  hit(
+    id: string,
+    windowMs: number,
+    now: number
+  ): Promise<{ count: number; resetAt: number }>;
+  reset?(): void | Promise<void>;
+};
+
+let testStoreOverride: RateLimitStore | null = null;
+let testBackendOverride: RateLimitBackend | null = null;
+/** Avoid log spam if misconfigured production keeps resolving backend. */
+let loggedMemoryRefused = false;
+
+/** Env bag for pure policy helpers (tests pass plain objects). */
+export type RateLimitEnv = Record<string, string | undefined>;
+
 /** Rate limiting is ON unless explicitly disabled. */
-export function isRateLimitEnabled(): boolean {
-  if (process.env.RATE_LIMIT_DISABLED === 'true') return false;
-  if (process.env.RATE_LIMIT_ENABLED === 'false') return false;
+export function isRateLimitEnabled(
+  env: RateLimitEnv = process.env as RateLimitEnv
+): boolean {
+  if (env.RATE_LIMIT_DISABLED === 'true') return false;
+  if (env.RATE_LIMIT_ENABLED === 'false') return false;
   return true;
 }
 
+/** True when this process is considered a production runtime for limiter policy. */
+export function isRateLimitProductionRuntime(
+  env: RateLimitEnv = process.env as RateLimitEnv
+): boolean {
+  return (
+    env.VERCEL_ENV === 'production' ||
+    env.NEXT_PUBLIC_APP_ENV === 'production'
+  );
+}
+
+/**
+ * Resolve durable vs soft backend. Production never silently uses memory.
+ */
+export function resolveRateLimitBackend(
+  env: RateLimitEnv = process.env as RateLimitEnv
+): RateLimitBackend {
+  if (testBackendOverride) return testBackendOverride;
+
+  const explicit = (env.RATE_LIMIT_BACKEND || '').trim().toLowerCase();
+  const production = isRateLimitProductionRuntime(env);
+
+  if (explicit === 'memory') {
+    if (
+      production &&
+      env.RATE_LIMIT_ALLOW_MEMORY_IN_PRODUCTION !== 'true'
+    ) {
+      if (!loggedMemoryRefused) {
+        loggedMemoryRefused = true;
+        logError(
+          'RATE_LIMIT_BACKEND=memory refused in production; using durable db store',
+          undefined,
+          { scope: 'rate-limit', code: 'RATE_LIMIT_MEMORY_REFUSED' }
+        );
+      }
+      return 'db';
+    }
+    return 'memory';
+  }
+
+  if (explicit === 'db') return 'db';
+
+  // auto
+  return production ? 'db' : 'memory';
+}
+
 function compositeKey(bucket: string, key: string): string {
-  return `${bucket}\0${key}`;
+  const subject = key || 'unknown';
+  const raw = `${bucket}\0${subject}`;
+  // Keep primary keys bounded for the Postgres VARCHAR PK.
+  if (raw.length <= 240) return raw;
+  const digest = createHash('sha256').update(subject).digest('hex');
+  return `${bucket}\0h:${digest}`;
 }
 
 function maybeCleanup(now: number): void {
@@ -105,7 +234,6 @@ function maybeCleanup(now: number): void {
   for (const [k, entry] of hits) {
     if (now > entry.resetAt) hits.delete(k);
   }
-  // If still oversized after expiry cleanup, drop oldest by resetAt.
   if (hits.size > MAX_MAP_SIZE) {
     const sorted = [...hits.entries()].sort((a, b) => a[1].resetAt - b[1].resetAt);
     const toDrop = sorted.length - Math.floor(MAX_MAP_SIZE * 0.75);
@@ -115,14 +243,160 @@ function maybeCleanup(now: number): void {
   }
 }
 
+function memoryHit(
+  id: string,
+  windowMs: number,
+  now: number
+): { count: number; resetAt: number } {
+  let entry = hits.get(id);
+  if (!entry || now > entry.resetAt) {
+    entry = { count: 1, resetAt: now + windowMs };
+    hits.set(id, entry);
+    maybeCleanup(now);
+    return { count: entry.count, resetAt: entry.resetAt };
+  }
+  entry.count += 1;
+  return { count: entry.count, resetAt: entry.resetAt };
+}
+
+/**
+ * Atomic fixed-window increment in Postgres.
+ * Window starts on first hit (resetAt = now + windowMs); concurrent first hits
+ * serialize via ON CONFLICT so multi-instance counters stay consistent.
+ */
+async function dbHit(
+  id: string,
+  windowMs: number,
+  now: number
+): Promise<{ count: number; resetAt: number }> {
+  const { prisma } = await import('@/lib/db');
+  const resetAtDate = new Date(now + windowMs);
+  const nowDate = new Date(now);
+
+  const rows = await prisma.$queryRaw<Array<{ count: number; resetAt: Date }>>`
+    INSERT INTO "RateLimitBucket" ("id", "count", "resetAt", "updatedAt")
+    VALUES (${id}, 1, ${resetAtDate}, NOW())
+    ON CONFLICT ("id") DO UPDATE SET
+      "count" = CASE
+        WHEN "RateLimitBucket"."resetAt" <= ${nowDate} THEN 1
+        ELSE "RateLimitBucket"."count" + 1
+      END,
+      "resetAt" = CASE
+        WHEN "RateLimitBucket"."resetAt" <= ${nowDate} THEN ${resetAtDate}
+        ELSE "RateLimitBucket"."resetAt"
+      END,
+      "updatedAt" = NOW()
+    RETURNING "count", "resetAt"
+  `;
+
+  const row = rows[0];
+  if (!row) {
+    throw new Error('RateLimitBucket upsert returned no row');
+  }
+
+  const resetAt =
+    row.resetAt instanceof Date ? row.resetAt.getTime() : Number(row.resetAt);
+
+  return { count: Number(row.count), resetAt };
+}
+
+function resultFromCount(
+  count: number,
+  limit: number,
+  resetAt: number,
+  now: number,
+  backend: RateLimitBackend
+): RateLimitResult {
+  const allowed = count <= limit;
+  const remaining = Math.max(0, limit - count);
+  const retryAfterSec = allowed
+    ? 0
+    : Math.max(1, Math.ceil((resetAt - now) / 1000));
+
+  if (!allowed) {
+    // Sustained rejects surface in logs for monitoring / alerting.
+    logWarn('rate_limit_rejected', {
+      scope: 'rate-limit',
+      code: 'RATE_LIMIT_REJECTED',
+      backend,
+      limit,
+      count,
+      retryAfterSec,
+    });
+  }
+
+  return {
+    allowed,
+    remaining,
+    limit,
+    resetAt,
+    retryAfterSec,
+    backend,
+  };
+}
+
+function backendFailureResult(
+  limit: number,
+  windowMs: number,
+  now: number,
+  failOpen: boolean,
+  backend: RateLimitBackend,
+  err: unknown
+): RateLimitResult {
+  logError('rate_limit_backend_error', err, {
+    scope: 'rate-limit',
+    code: 'RATE_LIMIT_BACKEND_ERROR',
+    backend,
+    failOpen,
+  });
+
+  // Fire-and-forget Sentry when configured — never block the request path.
+  void import('@/lib/sentry/capture')
+    .then(({ captureException }) =>
+      captureException(err, {
+        scope: 'rate-limit',
+        backend,
+        failOpen,
+      })
+    )
+    .catch(() => {
+      /* ignore */
+    });
+
+  if (failOpen) {
+    return {
+      allowed: true,
+      remaining: limit,
+      limit,
+      resetAt: now + windowMs,
+      retryAfterSec: 0,
+      backend,
+      backendError: true,
+    };
+  }
+
+  return {
+    allowed: false,
+    remaining: 0,
+    limit,
+    resetAt: now + windowMs,
+    retryAfterSec: Math.max(1, Math.ceil(windowMs / 1000)),
+    backend,
+    backendError: true,
+  };
+}
+
 /**
  * Check + consume one hit. Returns allowed:false when over limit.
- * Fail-closed for callers: treat !allowed as 429 / structured error.
+ * Fail-closed for mutation callers: treat !allowed as 429 / structured error.
  */
-export function checkRateLimit(opts: RateLimitOptions): RateLimitResult {
+export async function checkRateLimit(
+  opts: RateLimitOptions
+): Promise<RateLimitResult> {
   const limit = opts.limit ?? DEFAULT_LIMIT;
   const windowMs = opts.windowMs ?? DEFAULT_WINDOW_MS;
   const now = opts.now ?? Date.now();
+  const failOpen = opts.failOpenOnBackendError === true;
 
   if (!isRateLimitEnabled()) {
     return {
@@ -131,59 +405,60 @@ export function checkRateLimit(opts: RateLimitOptions): RateLimitResult {
       limit,
       resetAt: now + windowMs,
       retryAfterSec: 0,
+      backend: 'memory',
     };
   }
 
-  const mapKey = compositeKey(opts.bucket, opts.key || 'unknown');
-  let entry = hits.get(mapKey);
+  const id = compositeKey(opts.bucket, opts.key || 'unknown');
+  const backend = resolveRateLimitBackend();
 
-  if (!entry || now > entry.resetAt) {
-    entry = { count: 1, resetAt: now + windowMs };
-    hits.set(mapKey, entry);
-    maybeCleanup(now);
-    return {
-      allowed: true,
-      remaining: Math.max(0, limit - 1),
-      limit,
-      resetAt: entry.resetAt,
-      retryAfterSec: 0,
-    };
+  try {
+    let hit: { count: number; resetAt: number };
+    if (testStoreOverride) {
+      hit = await testStoreOverride.hit(id, windowMs, now);
+    } else if (backend === 'db') {
+      hit = await dbHit(id, windowMs, now);
+    } else {
+      hit = memoryHit(id, windowMs, now);
+    }
+    return resultFromCount(hit.count, limit, hit.resetAt, now, backend);
+  } catch (err) {
+    // Production durable path: never soft-fallback to memory on error.
+    return backendFailureResult(limit, windowMs, now, failOpen, backend, err);
   }
-
-  entry.count += 1;
-  const allowed = entry.count <= limit;
-  const remaining = Math.max(0, limit - entry.count);
-  const retryAfterSec = allowed
-    ? 0
-    : Math.max(1, Math.ceil((entry.resetAt - now) / 1000));
-
-  return {
-    allowed,
-    remaining,
-    limit,
-    resetAt: entry.resetAt,
-    retryAfterSec,
-  };
 }
 
 /** Check using a named preset. */
-export function checkRateLimitPreset(
+export async function checkRateLimitPreset(
   bucket: string,
   key: string,
   preset: RateLimitPreset = 'publicForm',
   now?: number
-): RateLimitResult {
-  const { limit, windowMs } = RATE_LIMIT_PRESETS[preset];
-  return checkRateLimit({ bucket, key, limit, windowMs, now });
+): Promise<RateLimitResult> {
+  const { limit, windowMs, failOpenOnBackendError } = RATE_LIMIT_PRESETS[preset];
+  return checkRateLimit({
+    bucket,
+    key,
+    limit,
+    windowMs,
+    now,
+    failOpenOnBackendError,
+  });
 }
 
 /**
- * Best-effort IP from NextRequest (or any headers-like object).
- * Prefer first hop of x-forwarded-for, then x-real-ip.
+ * Best-effort client IP from NextRequest (or any headers-like object).
+ * Prefer platform-set x-vercel-forwarded-for, then first hop of
+ * x-forwarded-for, then x-real-ip.
  */
 export function clientIpFromRequest(request: {
   headers: { get(name: string): string | null };
 }): string {
+  const vercelFwd = request.headers.get('x-vercel-forwarded-for');
+  if (vercelFwd) {
+    const first = vercelFwd.split(',')[0]?.trim();
+    if (first) return first;
+  }
   const fwd = request.headers.get('x-forwarded-for');
   if (fwd) {
     const first = fwd.split(',')[0]?.trim();
@@ -199,6 +474,11 @@ export function clientIpFromRequest(request: {
 export async function clientIpFromHeaders(): Promise<string> {
   try {
     const h = await headers();
+    const vercelFwd = h.get('x-vercel-forwarded-for');
+    if (vercelFwd) {
+      const first = vercelFwd.split(',')[0]?.trim();
+      if (first) return first;
+    }
     const fwd = h.get('x-forwarded-for');
     if (fwd) {
       const first = fwd.split(',')[0]?.trim();
@@ -252,12 +532,27 @@ export async function assertPublicActionRateLimit(
   preset: RateLimitPreset = 'publicForm'
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const ip = await clientIpFromHeaders();
-  const result = checkRateLimitPreset(bucket, ip, preset);
+  const result = await checkRateLimitPreset(bucket, ip, preset);
   if (result.allowed) return { ok: true };
   return { ok: false, ...rateLimitActionError(result) };
 }
 
-/** Test-only: clear all buckets. */
+/** Test-only: clear memory buckets and store overrides. */
 export function _resetRateLimitForTests(): void {
   hits.clear();
+  testStoreOverride = null;
+  testBackendOverride = null;
+  loggedMemoryRefused = false;
+}
+
+/** Test-only: force a backend (memory/db) regardless of env. */
+export function _setRateLimitBackendForTests(
+  backend: RateLimitBackend | null
+): void {
+  testBackendOverride = backend;
+}
+
+/** Test-only: inject a store implementation (for failure/isolation tests). */
+export function _setRateLimitStoreForTests(store: RateLimitStore | null): void {
+  testStoreOverride = store;
 }

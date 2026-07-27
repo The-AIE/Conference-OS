@@ -101,12 +101,15 @@ export function screenAgentOutput(text: string, agentName: string, supportEmail?
 }
 
 // ── Rate limiting ───────────────────────────────────────────
-// Best-effort in-memory sliding window. On serverless this is per-instance,
-// so it is a soft layer; the hard cap is MAX_MESSAGES_PER_SESSION enforced
-// against the database in the route.
+// Public support chat now uses the shared durable limiter in
+// `@/lib/rate-limit` (preset aiSpend / RATE_LIMIT_MAX). These helpers remain
+// for unit tests and any in-process callers that cannot await the durable path.
+// On serverless the in-memory path is still per-instance — do not use it as the
+// production abuse boundary (#688).
 
 const hits = new Map<string, number[]>();
 
+/** @deprecated Prefer `checkRateLimit` from `@/lib/rate-limit` for production paths. */
 export function rateLimit(key: string, now: number): ScreenResult {
   const windowStart = now - RATE_LIMIT_WINDOW_MS;
   const recent = (hits.get(key) || []).filter((t) => t > windowStart);

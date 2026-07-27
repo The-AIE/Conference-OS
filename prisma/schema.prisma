@@ -3354,3 +3354,17 @@ model AttendanceException {
   @@index([eventId, status, createdAt])
   @@index([registrationId])
 }
+
+/// #688: durable fixed-window rate-limit counters shared across serverless
+/// instances (Neon). Operational state only — not product data. Rows may be
+/// pruned after resetAt. Keyed by composite id (`bucket\\0subject`).
+model RateLimitBucket {
+  /// Composite: `${bucket}\\0${subject}` (hashed when subject is long).
+  id        String   @id @db.VarChar(256)
+  count     Int      @default(0)
+  /// When the current fixed window ends.
+  resetAt   DateTime
+  updatedAt DateTime @updatedAt
+
+  @@index([resetAt])
+}

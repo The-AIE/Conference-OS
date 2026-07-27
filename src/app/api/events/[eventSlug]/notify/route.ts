@@ -60,7 +60,7 @@ export async function POST(
 ) {
   try {
     const ip = clientIpFromRequest(request);
-    const rl = checkRateLimitPreset("public:notify", ip, "publicBurst");
+    const rl = await checkRateLimitPreset("public:notify", ip, "publicBurst");
     if (!rl.allowed) {
       return rateLimitResponse(rl);
     }

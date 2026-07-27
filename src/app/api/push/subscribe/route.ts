@@ -81,7 +81,7 @@ async function resolveIdentity(input: {
  */
 export async function POST(request: NextRequest) {
   const ip = clientIpFromRequest(request);
-  const rl = checkRateLimitPreset('public:push-subscribe', ip, 'publicBurst');
+  const rl = await checkRateLimitPreset('public:push-subscribe', ip, 'publicBurst');
   if (!rl.allowed) {
     return rateLimitResponse(rl);
   }

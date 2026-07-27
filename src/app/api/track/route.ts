@@ -28,7 +28,7 @@ const BOT_RE =
 export async function POST(request: NextRequest) {
   try {
     const ip = clientIpFromRequest(request);
-    const rl = checkRateLimitPreset('public:track', ip, 'publicTrack');
+    const rl = await checkRateLimitPreset('public:track', ip, 'publicTrack');
     if (!rl.allowed) {
       return rateLimitResponse(rl);
     }
