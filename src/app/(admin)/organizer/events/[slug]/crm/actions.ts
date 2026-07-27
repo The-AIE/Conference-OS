@@ -21,6 +21,8 @@ import {
   pipelineStageWriteSideEffects,
 } from '@/lib/crm/local-core';
 import { recordCrmActivity, resolveCrmSubject } from '@/lib/crm/local';
+import { ACTIVITY_EVENT_NAMES } from '@/lib/activity-write';
+import { recordActivity } from '@/lib/activity-write-server';
 
 interface ActionResult {
   success: boolean;
@@ -413,6 +415,23 @@ export async function setPipelineStageAction(
       summary: `Pipeline stage → ${stage}`,
       actorClerkId: clerkUserId,
       payload: { stage, paid: side.paid },
+    });
+
+    // #789: organizer feed (DomainEvent). Separate from CrmActivity subject timeline.
+    await recordActivity({
+      eventId: event.id,
+      name: ACTIVITY_EVENT_NAMES.sponsorStageChanged,
+      summary: `Sponsor pipeline → ${stage}`,
+      subject: { kind: 'event_sponsor', id: deal.id },
+      fields: {
+        stage,
+        paid: side.paid,
+        previousStage: deal.pipelineStage,
+      },
+      actorType: 'HUMAN',
+      actorId: clerkUserId,
+      // One row per (deal, from→to) transition so retries do not duplicate.
+      idempotencyKey: `${ACTIVITY_EVENT_NAMES.sponsorStageChanged}:${deal.id}:${deal.pipelineStage ?? 'none'}->${stage}`,
     });
 
     refreshCrm(slug, 'EVENT_SPONSOR', deal.id);

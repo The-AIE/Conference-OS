@@ -9,6 +9,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   findFirst: vi.fn(),
   updateMany: vi.fn(),
+  recordActivity: vi.fn(),
 }));
 
 vi.mock('@/lib/db', () => ({
@@ -18,6 +19,10 @@ vi.mock('@/lib/db', () => ({
       updateMany: mocks.updateMany,
     },
   },
+}));
+
+vi.mock('@/lib/activity-write-server', () => ({
+  recordActivity: mocks.recordActivity,
 }));
 
 import {
@@ -53,6 +58,7 @@ function scan(overrides: Record<string, unknown> = {}) {
 describe('check-in reconciliation', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.recordActivity.mockResolvedValue({ ok: true, id: 'act_1', created: true });
   });
 
   it('atomically checks in a confirmed attendee with the offline capture time', async () => {
@@ -78,6 +84,25 @@ describe('check-in reconciliation', () => {
         checkInAt: new Date('2026-07-19T15:55:00.000Z'),
       },
     });
+    expect(mocks.recordActivity).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventId: 'event-1',
+        name: 'checkin.completed',
+        subject: { kind: 'registration', id: 'registration-1' },
+        idempotencyKey: 'checkin.completed:registration-1',
+      })
+    );
+  });
+
+  it('does not write activity for already-checked-in or failed scans', async () => {
+    mocks.findFirst.mockResolvedValue(
+      registration({
+        status: RegistrationStatus.CHECKED_IN,
+        checkInAt: new Date('2026-07-19T15:40:00.000Z'),
+      })
+    );
+    await reconcileCheckInScan('event-1', scan(), now);
+    expect(mocks.recordActivity).not.toHaveBeenCalled();
   });
 
   it('blocks a cancelled or refunded registration as a visible conflict', async () => {

@@ -24,6 +24,8 @@ import { tryAttributeReferralOnRegistration } from '@/lib/referral';
 import { errorResponse } from '@/lib/errors';
 import { createLogger } from '@/lib/logger';
 import { onRegistrationConfirmedForWebinarSync } from '@/lib/esp/webinar-registrant-dispatch';
+import { ACTIVITY_EVENT_NAMES } from '@/lib/activity-write';
+import { recordActivity } from '@/lib/activity-write-server';
 
 const log = createLogger('stripe-webhook');
 
@@ -300,18 +302,43 @@ export async function POST(request: NextRequest) {
           });
 
           // #246: paid conversion — attribute referral from UTM content / stored fields.
+          // Also loads name/email for the #789 activity row.
           try {
             const reg = await prisma.registration.findUnique({
               where: { id: confirmation.registration.id },
               select: {
                 id: true,
                 eventId: true,
+                email: true,
+                firstName: true,
+                lastName: true,
+                status: true,
                 clerkUserId: true,
                 lastTouchUtmContent: true,
                 firstTouchUtmContent: true,
               },
             });
             if (reg) {
+              const paidName = `${reg.firstName} ${reg.lastName}`.trim();
+              await recordActivity({
+                eventId: reg.eventId,
+                name: ACTIVITY_EVENT_NAMES.registrationCompleted,
+                summary: paidName
+                  ? `${paidName} registered`
+                  : 'Registration completed',
+                subject: { kind: 'registration', id: reg.id },
+                fields: {
+                  email: reg.email,
+                  firstName: reg.firstName,
+                  lastName: reg.lastName,
+                  attendeeName: paidName || null,
+                  status: reg.status,
+                  source: 'stripe_checkout',
+                },
+                actorType: 'SYSTEM',
+                idempotencyKey: `${ACTIVITY_EVENT_NAMES.registrationCompleted}:${reg.id}`,
+              });
+
               await tryAttributeReferralOnRegistration({
                 registrationId: reg.id,
                 eventId: reg.eventId,

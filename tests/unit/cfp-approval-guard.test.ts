@@ -77,6 +77,10 @@ vi.mock('next/cache', () => ({
   revalidatePath: mocks.revalidatePath,
 }));
 
+vi.mock('@/lib/activity-write-server', () => ({
+  recordActivity: vi.fn().mockResolvedValue({ ok: true, id: 'act_test', created: true }),
+}));
+
 import {
   clearCfpRecusal,
   recuseCfpSubmission,

@@ -28,6 +28,8 @@ import { escapeHtml } from '@/lib/safe-html';
 import { normalizeOptionalHttpUrl } from '@/lib/url-validation';
 import { revalidatePath } from 'next/cache';
 import { assertPublicActionRateLimit } from '@/lib/rate-limit';
+import { ACTIVITY_EVENT_NAMES } from '@/lib/activity-write';
+import { recordActivity } from '@/lib/activity-write-server';
 
 const RETRYABLE_CONFIRMATION_STATUSES: CommStatus[] = ['PENDING', 'FAILED'];
 
@@ -346,6 +348,30 @@ export async function submitCfpProposal(
           roles: awardUser.role ? [awardUser.role] : [],
         });
       }
+
+      // #789: feed-visible CFP submission (only on true creates, not request-id replay).
+      const speakerName =
+        `${submission.firstName} ${submission.lastName}`.trim();
+      await recordActivity({
+        eventId: event.id,
+        name: ACTIVITY_EVENT_NAMES.cfpSubmitted,
+        summary: submission.talkTitle
+          ? `CFP submitted: ${submission.talkTitle}`
+          : 'CFP submitted',
+        subject: { kind: 'cfp_submission', id: submission.id },
+        fields: {
+          email: submission.email,
+          firstName: submission.firstName,
+          lastName: submission.lastName,
+          speakerName: speakerName || null,
+          talkTitle: submission.talkTitle,
+          talkFormat: submission.talkFormat,
+          talkLevel: submission.talkLevel,
+        },
+        actorType: awardUser?.id ? 'HUMAN' : 'SYSTEM',
+        actorId: awardUser?.id ?? null,
+        idempotencyKey: `${ACTIVITY_EVENT_NAMES.cfpSubmitted}:${submission.id}`,
+      });
     }
 
     return {
@@ -407,6 +433,34 @@ export async function updateCfpSubmissionStatus(
         },
       },
     });
+
+    // #789: feed-visible CFP decision (accept / decline / waitlist / other).
+    // Idempotent per (submission, status) so re-saves do not duplicate rows.
+    if (
+      status === 'ACCEPTED' ||
+      status === 'DECLINED' ||
+      status === 'WAITLISTED'
+    ) {
+      const speakerName =
+        `${submission.firstName} ${submission.lastName}`.trim();
+      await recordActivity({
+        eventId: submission.eventId,
+        name: ACTIVITY_EVENT_NAMES.cfpDecided,
+        summary: submission.talkTitle
+          ? `CFP ${status.toLowerCase()}: ${submission.talkTitle}`
+          : `CFP ${status.toLowerCase()}`,
+        subject: { kind: 'cfp_submission', id: submission.id },
+        fields: {
+          email: submission.email,
+          speakerName: speakerName || null,
+          talkTitle: submission.talkTitle,
+          status,
+        },
+        actorType: 'HUMAN',
+        actorId: adminId,
+        idempotencyKey: `${ACTIVITY_EVENT_NAMES.cfpDecided}:${submission.id}:${status}`,
+      });
+    }
 
     // Send notification email based on status
     let emailSubject = '';

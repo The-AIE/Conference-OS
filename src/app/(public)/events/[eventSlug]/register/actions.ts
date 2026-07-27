@@ -38,6 +38,8 @@ import { generateAccessToken } from '@/lib/access-token';
 import { onRegistrationConfirmedForWebinarSync } from '@/lib/esp/webinar-registrant-dispatch';
 import { assertPublicActionRateLimit } from '@/lib/rate-limit';
 import { nativePaidCheckoutBlockedReason } from '@/lib/external-ticket';
+import { ACTIVITY_EVENT_NAMES } from '@/lib/activity-write';
+import { recordActivity } from '@/lib/activity-write-server';
 
 interface ValidateDiscountCodeInput {
   eventId: string;
@@ -321,6 +323,29 @@ export async function createRegistration(
       await notifyDiscordRegistrationConfirmed({
         eventId: registration.eventId,
         sourceKey: `registration:${registration.id}`,
+      });
+
+      // #789: free registration completion → organizer activity feed.
+      // recordActivity never throws; retries are idempotent on registration id.
+      const regName = `${registration.firstName} ${registration.lastName}`.trim();
+      await recordActivity({
+        eventId: registration.eventId,
+        name: ACTIVITY_EVENT_NAMES.registrationCompleted,
+        summary: regName
+          ? `${regName} registered`
+          : 'Registration completed',
+        subject: { kind: 'registration', id: registration.id },
+        fields: {
+          email: registration.email,
+          firstName: registration.firstName,
+          lastName: registration.lastName,
+          attendeeName: regName || null,
+          ticketTypeId: registration.ticketTypeId,
+          status: registration.status,
+          source: 'public_register_free',
+        },
+        actorType: 'SYSTEM',
+        idempotencyKey: `${ACTIVITY_EVENT_NAMES.registrationCompleted}:${registration.id}`,
       });
 
       // #246: free registration is confirmed immediately — award referrer.

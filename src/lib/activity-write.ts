@@ -1,0 +1,265 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+/**
+ * Unified activity write-path types + pure helpers (#789 / C1).
+ *
+ * Backing store is `DomainEvent` (same table the organizer feed in #790
+ * already reads). Do not introduce a third activity model. Call sites
+ * should go through `recordActivity` in `activity-write-server.ts` only —
+ * never ad-hoc `prisma.domainEvent.create` for feed-visible product events.
+ *
+ * Infra / outbox rows (heartbeat, link checks, 404 samples, logistics
+ * notifications) may still write DomainEvent directly; they are filtered
+ * out of the feed by `categoryForEventName`.
+ */
+
+import { createHash } from 'node:crypto';
+
+import {
+  categoryForEventName,
+  type ActivityActorType,
+  type ActivityCategory,
+} from '@/lib/activity-feed';
+
+export type { ActivityActorType, ActivityCategory };
+
+/**
+ * Canonical DomainEvent.name values for 1.0 product activity.
+ * Prefixes must stay compatible with `categoryForEventName` in activity-feed.
+ */
+export const ACTIVITY_EVENT_NAMES = {
+  registrationImported: 'registration.imported',
+  registrationCompleted: 'registration.completed',
+  registrationCreated: 'registration.created',
+  checkInCompleted: 'checkin.completed',
+  webinarRegistrantImported: 'webinar.registration.imported',
+  virtualRegistrationCreated: 'virtual_registration.created',
+  virtualRegistrationUpdated: 'virtual_registration.updated',
+  mediaApplicationSubmitted: 'media.application.submitted',
+  mediaApplicationApproved: 'media.application.approved',
+  mediaAssetDownloaded: 'media.asset.downloaded',
+  sponsorStageChanged: 'sponsor.stage_changed',
+  speakerAssetSubmitted: 'speaker.asset.submitted',
+  cfpSubmitted: 'cfp.submitted',
+  cfpDecided: 'cfp.decided',
+} as const;
+
+export type ActivityEventName =
+  (typeof ACTIVITY_EVENT_NAMES)[keyof typeof ACTIVITY_EVENT_NAMES];
+
+/** Subject kinds stored on the activity payload for feed deep-links. */
+export const ACTIVITY_SUBJECT_KINDS = [
+  'registration',
+  'virtual_registration',
+  'cfp_submission',
+  'event_sponsor',
+  'sponsor',
+  'speaker',
+  'session',
+  'media_application',
+  'media_asset',
+] as const;
+
+export type ActivitySubjectKind = (typeof ACTIVITY_SUBJECT_KINDS)[number];
+
+export type ActivitySubject = {
+  kind: ActivitySubjectKind | (string & {});
+  id: string;
+};
+
+export type ActivityPayloadInput = {
+  summary: string;
+  subject?: ActivitySubject | null;
+  /** Stable key for retry-safe writes (also stored on the payload). */
+  idempotencyKey?: string | null;
+  /** Extra structured fields (email, sessionId, stage, …). */
+  fields?: Record<string, unknown> | null;
+};
+
+export type RecordActivityInput = {
+  /** Conference scope — required for the organizer feed. */
+  eventId: string;
+  /** Dotted DomainEvent name (prefer ACTIVITY_EVENT_NAMES). */
+  name: string;
+  /** Human-readable one-liner; preferred by the feed summarizer. */
+  summary: string;
+  subject?: ActivitySubject | null;
+  /** Free-form structured fields merged into payload (no PII secrets). */
+  fields?: Record<string, unknown> | null;
+  actorType?: ActivityActorType;
+  actorId?: string | null;
+  /**
+   * When set, the DomainEvent id is derived so retries and concurrent
+   * writers produce exactly one row for (eventId, name, key).
+   */
+  idempotencyKey?: string | null;
+  /**
+   * Activity is feed-visible, not an outbox job. Default true so rows
+   * do not clog pending-outbox scans (dispatchedAt null).
+   */
+  markDispatched?: boolean;
+};
+
+export type RecordActivityResult =
+  | { ok: true; id: string; created: boolean }
+  | { ok: false; error: string };
+
+const SUMMARY_MAX = 280;
+const NAME_MAX = 120;
+const KEY_MAX = 200;
+const SUBJECT_ID_MAX = 128;
+
+function asTrimmedString(value: unknown, max: number): string | null {
+  if (typeof value !== 'string') return null;
+  const t = value.trim();
+  if (!t) return null;
+  return t.slice(0, max);
+}
+
+/**
+ * Deterministic DomainEvent primary key for idempotent activity rows.
+ * Prefix keeps these distinguishable from cuid() rows in operators' eyes.
+ */
+export function activityRowId(
+  eventId: string,
+  name: string,
+  idempotencyKey: string
+): string {
+  const digest = createHash('sha256')
+    .update(`${eventId}\0${name}\0${idempotencyKey}`, 'utf8')
+    .digest('hex')
+    .slice(0, 32);
+  return `act_${digest}`;
+}
+
+/**
+ * Normalize call-site input into the JSON payload contract the feed reads:
+ * `summary`, optional subject, idempotencyKey, plus caller fields.
+ */
+export function buildActivityPayload(
+  input: ActivityPayloadInput
+): Record<string, unknown> {
+  const summary =
+    asTrimmedString(input.summary, SUMMARY_MAX) ?? 'Activity recorded';
+  const payload: Record<string, unknown> = { summary };
+
+  const subject = input.subject;
+  if (subject?.id && subject.kind) {
+    const kind = asTrimmedString(subject.kind, 64);
+    const id = asTrimmedString(subject.id, SUBJECT_ID_MAX);
+    if (kind && id) {
+      payload.subjectKind = kind;
+      payload.subjectId = id;
+      // Convenience aliases used by buildActivityHref.
+      if (kind === 'registration') payload.registrationId = id;
+      if (kind === 'cfp_submission') {
+        payload.cfpSubmissionId = id;
+        payload.submissionId = id;
+      }
+      if (kind === 'event_sponsor' || kind === 'sponsor') {
+        payload.eventSponsorId = id;
+        payload.sponsorId = id;
+      }
+      if (kind === 'speaker') payload.speakerId = id;
+      if (kind === 'session') payload.sessionId = id;
+      if (kind === 'virtual_registration') {
+        payload.virtualRegistrationId = id;
+      }
+      if (kind === 'media_application') payload.mediaApplicationId = id;
+      if (kind === 'media_asset') payload.mediaAssetId = id;
+    }
+  }
+
+  const key = asTrimmedString(input.idempotencyKey ?? null, KEY_MAX);
+  if (key) payload.idempotencyKey = key;
+
+  const fields = input.fields;
+  if (fields && typeof fields === 'object' && !Array.isArray(fields)) {
+    for (const [k, v] of Object.entries(fields)) {
+      if (k === 'summary' || k === 'idempotencyKey') continue;
+      if (v === undefined) continue;
+      // Keep payload JSON-serializable and bounded for common string fields.
+      if (typeof v === 'string') {
+        payload[k] = v.slice(0, 500);
+      } else if (
+        typeof v === 'number' ||
+        typeof v === 'boolean' ||
+        v === null
+      ) {
+        payload[k] = v;
+      } else if (Array.isArray(v)) {
+        payload[k] = v.slice(0, 50);
+      } else if (typeof v === 'object') {
+        payload[k] = v;
+      }
+    }
+  }
+
+  return payload;
+}
+
+export type NormalizedActivityWrite = {
+  eventId: string;
+  name: string;
+  category: ActivityCategory | null;
+  actorType: ActivityActorType;
+  actorId: string | null;
+  payload: Record<string, unknown>;
+  idempotencyKey: string | null;
+  rowId: string | null;
+  markDispatched: boolean;
+};
+
+/**
+ * Validate + normalize a write request. Pure — safe for unit tests without DB.
+ * Returns an error string when required fields are missing.
+ */
+export function normalizeActivityWrite(
+  input: RecordActivityInput
+): { ok: true; value: NormalizedActivityWrite } | { ok: false; error: string } {
+  const eventId = asTrimmedString(input.eventId, 128);
+  if (!eventId) return { ok: false, error: 'eventId is required' };
+
+  const name = asTrimmedString(input.name, NAME_MAX);
+  if (!name) return { ok: false, error: 'name is required' };
+
+  const summary = asTrimmedString(input.summary, SUMMARY_MAX);
+  if (!summary) return { ok: false, error: 'summary is required' };
+
+  const idempotencyKey = asTrimmedString(input.idempotencyKey ?? null, KEY_MAX);
+  const actorType: ActivityActorType = input.actorType ?? 'SYSTEM';
+  const actorId = asTrimmedString(input.actorId ?? null, 128);
+
+  const payload = buildActivityPayload({
+    summary,
+    subject: input.subject,
+    idempotencyKey,
+    fields: input.fields,
+  });
+
+  return {
+    ok: true,
+    value: {
+      eventId,
+      name,
+      category: categoryForEventName(name),
+      actorType,
+      actorId,
+      payload,
+      idempotencyKey,
+      rowId: idempotencyKey
+        ? activityRowId(eventId, name, idempotencyKey)
+        : null,
+      markDispatched: input.markDispatched !== false,
+    },
+  };
+}
+
+/** True when the name lands in an organizer feed category. */
+export function isFeedVisibleActivityName(name: string): boolean {
+  return categoryForEventName(name) !== null;
+}

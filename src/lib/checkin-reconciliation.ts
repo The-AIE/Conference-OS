@@ -12,6 +12,8 @@ import type {
   CheckInScanInput,
   CheckInScanResult,
 } from '@/lib/checkin-contract';
+import { ACTIVITY_EVENT_NAMES } from '@/lib/activity-write';
+import { recordActivity } from '@/lib/activity-write-server';
 
 const MAX_IDENTIFIER_LENGTH = 512;
 const MAX_OFFLINE_AGE_MS = 7 * 24 * 60 * 60 * 1000;
@@ -203,6 +205,27 @@ export async function reconcileCheckInScan(
   });
 
   if (updated.count === 1) {
+    // #789: feed-visible check-in activity. Never fails the scan.
+    const fullName = `${registration.firstName} ${registration.lastName}`.trim();
+    await recordActivity({
+      eventId,
+      name: ACTIVITY_EVENT_NAMES.checkInCompleted,
+      summary: fullName
+        ? `${fullName} checked in`
+        : 'Attendee checked in',
+      subject: { kind: 'registration', id: registration.id },
+      fields: {
+        email: registration.email,
+        firstName: registration.firstName,
+        lastName: registration.lastName,
+        attendeeName: fullName || null,
+        ticketTypeName: registration.ticketType.name,
+        checkInAt: checkInAt.toISOString(),
+      },
+      actorType: 'SYSTEM',
+      idempotencyKey: `${ACTIVITY_EVENT_NAMES.checkInCompleted}:${registration.id}`,
+    });
+
     return {
       clientScanId: value.clientScanId,
       status: 'checked_in',
