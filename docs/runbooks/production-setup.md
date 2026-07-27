@@ -26,6 +26,16 @@ Project: `quiet-dust-32833531` (`neon-aquamarine-mountain`, team `the-aie`, regi
 
 To get a branch's pooled connection string: `neonctl connection-string --project-id quiet-dust-32833531 --branch <name> --database-name neondb --pooled`.
 
+### Backups / PITR (#90)
+
+Neon **instant restore** is the production backup mechanism (no separate app-level dump job). Free plan history is only **6 hours** — too short for event week.
+
+1. **Mark (billing/console):** upgrade the Neon org off Free if needed, then set project `quiet-dust-32833531` → **Settings → Instant restore** → history window **≥ 7 days**.
+2. **Anyone with `neonctl` or `NEON_API_KEY`:** `npm run neon:pitr-status` (must exit 0 before freeze).
+3. **Rehearse restore on nonprod only:** `npm run neon:restore-drill` (creates + deletes a disposable PITR branch on `late-bird-18331789`; never rewrites prod `main`).
+
+Full emergency steps and freeze checklist: [neon-pitr-restore.md](./neon-pitr-restore.md).
+
 Production migration history is not reconciled with `prisma/migrations/`. Until issue #89 resolves that history, do not run `prisma migrate deploy` against production.
 
 The canonical Vercel build runs `node scripts/build.mjs`. It performs a read-only schema diff, rejects destructive, required-field, or unknown SQL, and applies only approved additive drift with `prisma db push --skip-generate` before building. Do not bypass that guard.

@@ -129,7 +129,13 @@ Ship a fix to production **without** dragging in unfinished `main` work:
 - Stop promoting `main` → `release`. Only **hotfixes** flow to production.
 - No non-additive schema. Additive migrations apply via the #89 guarded pipeline
   (additive-diff guard + post-deploy zero-drift verify).
-- Confirm a recent Neon PITR backup exists before the event (#90).
+- Confirm Neon PITR readiness before the event (#90):
+  - `npm run neon:pitr-status` exits 0 (production history ≥ 7 days; paid plan).
+  - A nonprod restore drill has succeeded in the last 14 days:
+    `npm run neon:restore-drill` (save the JSON receipt).
+  - On-call has skimmed [docs/runbooks/neon-pitr-restore.md](./runbooks/neon-pitr-restore.md).
+  - If status fails on Free / 6h history: Mark upgrades Neon and sets
+    **Settings → Instant restore** on `quiet-dust-32833531` (not automatable).
 - Full operator checklist for schema-touching work during or near freeze:
   [migration-safety-checklist.md](./release-architecture/migration-safety-checklist.md).
   Freeze signal + promote stages:
