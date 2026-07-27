@@ -58,6 +58,15 @@ describe('not-found path suggestions (#15)', () => {
       destination: '/events/demo/schedule',
       permanent: true,
     });
+    // #719: Sessions (and talks) permanently fold into Schedule.
+    expect(resolveLegacyRedirect('/events/demo/sessions')).toEqual({
+      destination: '/events/demo/schedule',
+      permanent: true,
+    });
+    expect(resolveLegacyRedirect('/events/demo/talks')).toEqual({
+      destination: '/events/demo/schedule',
+      permanent: true,
+    });
     expect(resolveLegacyRedirect('/events/demo/speaker')).toEqual({
       destination: '/events/demo/speakers',
       permanent: true,

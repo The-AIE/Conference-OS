@@ -61,9 +61,15 @@ const nextConfig: NextConfig = {
         destination: "/events/:eventSlug/schedule",
         permanent: true,
       },
+      // #719: Schedule is the single public session listing surface.
+      {
+        source: "/events/:eventSlug/sessions",
+        destination: "/events/:eventSlug/schedule",
+        permanent: true,
+      },
       {
         source: "/events/:eventSlug/talks",
-        destination: "/events/:eventSlug/sessions",
+        destination: "/events/:eventSlug/schedule",
         permanent: true,
       },
       {

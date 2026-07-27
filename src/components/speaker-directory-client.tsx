@@ -178,7 +178,7 @@ export function SpeakerDirectoryClient({
                   </Badge>
                   <div className="min-w-0">
                     <Link
-                      href={`/events/${talk.eventSlug}/sessions#session-${talk.sessionId}`}
+                      href={`/events/${talk.eventSlug}/schedule#session-${talk.sessionId}`}
                       className="hover:underline font-medium text-sm line-clamp-1"
                     >
                       {talk.title}

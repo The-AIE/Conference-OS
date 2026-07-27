@@ -22,15 +22,23 @@ const about = groups.find((g) => g.label === 'About') as NavGroup;
 
 describe('public event navigation', () => {
   it('shows the browse surfaces at top level, with participation under About', () => {
+    // #719: Sessions is no longer top-level — Schedule is the single session listing.
     expect(nav.map((e) => e.label)).toEqual([
       'Home',
       'Schedule',
-      'Sessions',
       'Speakers',
       'Sponsors',
       'About',
       'Tickets',
     ]);
+  });
+
+  it('does not surface Sessions as a top-level item (Schedule owns session listings)', () => {
+    const topLevelLabels = topLevelLinks.map((l) => l.label);
+    const topLevelHrefs = topLevelLinks.map((l) => l.href);
+    expect(topLevelLabels).not.toContain('Sessions');
+    expect(topLevelHrefs).not.toContain(`/events/${SLUG}/sessions`);
+    expect(topLevelHrefs).toContain(`/events/${SLUG}/schedule`);
   });
 
   it('groups venue/travel, CFP, scholarships and volunteering under About', () => {
@@ -65,7 +73,6 @@ describe('public event navigation', () => {
     for (const href of [
       `/events/${SLUG}`,
       `/events/${SLUG}/schedule`,
-      `/events/${SLUG}/sessions`,
       `/events/${SLUG}/speakers`,
       `/events/${SLUG}/sponsors`,
       `/events/${SLUG}/venue`,

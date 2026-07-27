@@ -33,7 +33,6 @@ export const EVENT_SECTION_CANDIDATES: ReadonlyArray<{
 }> = [
   { sub: '', label: 'Event home' },
   { sub: '/schedule', label: 'Schedule' },
-  { sub: '/sessions', label: 'Sessions' },
   { sub: '/tracks', label: 'Tracks' },
   { sub: '/speakers', label: 'Speakers' },
   { sub: '/sponsors', label: 'Sponsors' },
@@ -71,9 +70,15 @@ export const LEGACY_PATH_REDIRECTS: ReadonlyArray<{
     destination: '/events/:eventSlug/schedule',
     permanent: true,
   },
+  // #719: Sessions (and talks) fold into Schedule.
+  {
+    source: '/events/:eventSlug/sessions',
+    destination: '/events/:eventSlug/schedule',
+    permanent: true,
+  },
   {
     source: '/events/:eventSlug/talks',
-    destination: '/events/:eventSlug/sessions',
+    destination: '/events/:eventSlug/schedule',
     permanent: true,
   },
   {

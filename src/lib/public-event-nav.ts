@@ -39,8 +39,9 @@ export const isNavGroup = (entry: NavEntry): entry is NavGroup =>
  */
 export const publicEventNav = (eventSlug: string): NavEntry[] => [
   { href: `/events/${eventSlug}`, label: 'Home', exact: true },
+  // Schedule is the single entry point for session listings (#719).
+  // /events/[slug]/sessions permanently redirects to /schedule.
   { href: `/events/${eventSlug}/schedule`, label: 'Schedule' },
-  { href: `/events/${eventSlug}/sessions`, label: 'Sessions' },
   { href: `/events/${eventSlug}/speakers`, label: 'Speakers' },
   { href: `/events/${eventSlug}/sponsors`, label: 'Sponsors' },
   {

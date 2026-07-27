@@ -208,8 +208,8 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
           event nav never expands document width (a11y overflow contract). */}
       <header className="sticky top-0 z-40 border-b border-white/10 bg-space-900/95 backdrop-blur">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-          <div className="flex h-16 min-w-0 items-center gap-2">
-            {/* Logo/Title */}
+          <div className="flex h-16 min-w-0 items-center gap-3 sm:gap-4">
+            {/* Logo/Title — stays left; nav is right-justified so it clears the mark (#719) */}
             <Link
               href={eventSlug ? `/events/${eventSlug}` : '/events'}
               className="flex min-h-11 min-w-0 shrink-0 items-center gap-2"
@@ -234,11 +234,13 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
               )}
             </Link>
 
-            {/* Desktop Navigation — scroll within the header instead of the page */}
+            {/* Desktop Navigation — right-justified within flex-1 so items sit
+                away from the logo; still scrolls inside the header on overflow
+                (a11y overflow contract). */}
             {eventSlug && (
               <nav
                 aria-label="Event navigation"
-                className="hidden min-w-0 flex-1 items-center gap-0.5 overflow-x-auto overscroll-x-contain [-ms-overflow-style:none] [scrollbar-width:none] md:flex [&::-webkit-scrollbar]:hidden"
+                className="hidden min-w-0 flex-1 items-center justify-end gap-0.5 overflow-x-auto overscroll-x-contain [-ms-overflow-style:none] [scrollbar-width:none] md:flex [&::-webkit-scrollbar]:hidden"
               >
                 {items.map((item) => {
                   if (isNavGroup(item)) {
