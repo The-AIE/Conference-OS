@@ -36,6 +36,7 @@ export const EVENT_SECTION_CANDIDATES: ReadonlyArray<{
   { sub: '/tracks', label: 'Tracks' },
   { sub: '/speakers', label: 'Speakers' },
   { sub: '/sponsors', label: 'Sponsors' },
+  { sub: '/partners', label: 'Partners' },
   { sub: '/register', label: 'Tickets & register' },
   { sub: '/cfp', label: 'Call for proposals' },
   { sub: '/scholarships', label: 'Scholarships' },

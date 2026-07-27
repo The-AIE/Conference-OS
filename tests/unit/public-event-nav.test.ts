@@ -26,14 +26,27 @@ describe('public event navigation', () => {
     // #719: Sessions is no longer top-level — Schedule is the single session listing.
     // #720: participation actions move under Get Involved; Tickets top-level drops
     // because Register lives in that menu (header still has a Register CTA).
+    // #736: Partners is a dedicated top-level browse surface (community partners).
     expect(nav.map((e) => e.label)).toEqual([
       'Home',
       'Schedule',
       'Speakers',
       'Sponsors',
+      'Partners',
       'About',
       'Get Involved',
     ]);
+  });
+
+  it('surfaces Partners as a top-level item routing to /partners (#736)', () => {
+    const partners = topLevelLinks.find((l) => l.label === 'Partners');
+    expect(partners).toEqual({
+      href: `/events/${SLUG}/partners`,
+      label: 'Partners',
+    });
+    expect(topLevelLinks.map((l) => l.href)).toContain(
+      `/events/${SLUG}/partners`
+    );
   });
 
   it('does not surface Sessions as a top-level item (Schedule owns session listings)', () => {
@@ -120,6 +133,7 @@ describe('public event navigation', () => {
       `/events/${SLUG}/schedule`,
       `/events/${SLUG}/speakers`,
       `/events/${SLUG}/sponsors`,
+      `/events/${SLUG}/partners`,
       `/events/${SLUG}/venue`,
       `/events/${SLUG}/faq`,
       `/events/${SLUG}/cfp`,

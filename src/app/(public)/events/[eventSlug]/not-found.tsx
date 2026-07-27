@@ -21,6 +21,7 @@ import {
   Ticket,
   Users,
   HeartHandshake,
+  Handshake,
   GraduationCap,
   Building2,
 } from 'lucide-react';
@@ -40,6 +41,7 @@ const EVENT_SECTIONS: SiteLink[] = [
   { label: 'Tracks', sub: '/tracks', icon: Route },
   { label: 'Speakers', sub: '/speakers', icon: Mic },
   { label: 'Sponsors', sub: '/sponsors', icon: Building2 },
+  { label: 'Partners', sub: '/partners', icon: Handshake },
   { label: 'Tickets & register', sub: '/register', icon: Ticket },
   { label: 'Call for proposals', sub: '/cfp', icon: Users },
   { label: 'Scholarships', sub: '/scholarships', icon: GraduationCap },

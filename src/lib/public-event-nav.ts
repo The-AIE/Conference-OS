@@ -44,7 +44,7 @@ export type PublicEventNavOptions = {
 };
 
 /**
- * Browse surfaces (Schedule, Speakers, Sponsors) stay top-level.
+ * Browse surfaces (Schedule, Speakers, Sponsors, Partners) stay top-level.
  * Info pages live under "About". Participation actions are grouped under
  * "Get Involved" (#720) so the hero can stay focused on Get Tickets +
  * Subscribe. The layout still renders a separate primary Register CTA.
@@ -82,6 +82,8 @@ export const publicEventNav = (
     { href: `/events/${eventSlug}/schedule`, label: 'Schedule' },
     { href: `/events/${eventSlug}/speakers`, label: 'Speakers' },
     { href: `/events/${eventSlug}/sponsors`, label: 'Sponsors' },
+    // #736: dedicated Partners destination (community-partner tier logos).
+    { href: `/events/${eventSlug}/partners`, label: 'Partners' },
     {
       label: 'About',
       children: [
