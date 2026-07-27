@@ -6,7 +6,7 @@
 export const dynamic = 'force-dynamic';
 
 import { prisma } from '@/lib/db';
-import { notFound } from 'next/navigation';
+import { notFound, redirect } from 'next/navigation';
 import RegisterClient from './register-client';
 import {
   getRegistrationAvailability,
@@ -21,6 +21,10 @@ import {
   publicCatalogTicketTypeWhere,
 } from '@/lib/public-tickets';
 import { RegistrationUnavailable } from './registration-unavailable';
+import {
+  hasExternalTicketConfigured,
+  readExternalTicketUrl,
+} from '@/lib/external-ticket';
 
 interface RegisterPageProps {
   params: Promise<{
@@ -82,6 +86,22 @@ export default async function RegisterPage({
 
   if (!event) {
     notFound();
+  }
+
+  // #784: when a third-party ticket URL is configured, native /register is not
+  // reachable. Prefer an external redirect when the URL is still valid HTTPS.
+  if (hasExternalTicketConfigured(event.externalTicketUrl)) {
+    const external = readExternalTicketUrl(event.externalTicketUrl);
+    if (external) {
+      redirect(external);
+    }
+    return (
+      <RegistrationUnavailable
+        eventName={event.name}
+        eventSlug={event.slug}
+        availability="sales-closed"
+      />
+    );
   }
 
   await cleanupExpiredPendingRegistrations({ eventId: event.id }, now);

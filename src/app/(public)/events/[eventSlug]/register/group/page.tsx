@@ -3,7 +3,7 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { prisma } from "@/lib/db";
 import { eventPageTitle } from "@/lib/page-title";
 import GroupRegistrationClient from "./group-client";
@@ -17,6 +17,10 @@ import {
   filterPublicCatalogWithLadders,
   publicCatalogTicketTypeWhere,
 } from "@/lib/public-tickets";
+import {
+  hasExternalTicketConfigured,
+  readExternalTicketUrl,
+} from "@/lib/external-ticket";
 
 export const dynamic = "force-dynamic";
 
@@ -55,6 +59,7 @@ export default async function GroupRegistrationPage({
       slug: true,
       name: true,
       ticketSaleOpen: true,
+      externalTicketUrl: true,
       totalCapacity: true,
       ticketTypes: {
         where: publicCatalogTicketTypeWhere(),
@@ -77,6 +82,23 @@ export default async function GroupRegistrationPage({
     },
   });
   if (!event) notFound();
+
+  // #784: block new native group checkout when third-party ticketing is on.
+  // Existing orders (accessToken) remain manageable so in-flight purchases
+  // are not orphaned if the organizer flips the switch mid-sale.
+  if (!accessToken && hasExternalTicketConfigured(event.externalTicketUrl)) {
+    const external = readExternalTicketUrl(event.externalTicketUrl);
+    if (external) {
+      redirect(external);
+    }
+    return (
+      <RegistrationUnavailable
+        eventName={event.name}
+        eventSlug={event.slug}
+        availability="sales-closed"
+      />
+    );
+  }
 
   // Existing group orders must still be manageable even if public sales closed.
   const groupOrder = accessToken

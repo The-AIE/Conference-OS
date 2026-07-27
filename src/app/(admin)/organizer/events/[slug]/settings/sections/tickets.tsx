@@ -47,6 +47,9 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
     event.totalCapacity?.toString() || ''
   );
   const [ticketSaleOpen, setTicketSaleOpen] = useState(event.ticketSaleOpen);
+  const [externalTicketUrl, setExternalTicketUrl] = useState(
+    event.externalTicketUrl || ''
+  );
   const [ticketTransfersEnabled, setTicketTransfersEnabled] = useState(
     event.ticketTransfersEnabled ?? false,
   );
@@ -73,6 +76,7 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
       await updateEventTicketConfig(event.id, {
         totalCapacity: totalCapacity ? parseInt(totalCapacity) : null,
         ticketSaleOpen,
+        externalTicketUrl: externalTicketUrl.trim() || null,
         ticketTransfersEnabled,
         ticketTransferCutoffAt: ticketTransferCutoff
           ? new Date(ticketTransferCutoff)
@@ -80,7 +84,11 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
       });
       toast.success('Ticket configuration updated');
     } catch (error) {
-      toast.error('Failed to update ticket configuration');
+      const message =
+        error instanceof Error && error.message
+          ? error.message
+          : 'Failed to update ticket configuration';
+      toast.error(message);
       console.error(error);
     } finally {
       setIsLoading(false);
@@ -202,6 +210,37 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
                   label="Ticket Sales Open"
                 />
               </label>
+            </div>
+
+            <div>
+              <label
+                htmlFor="event-settings-external-ticket-url"
+                className="mb-2 flex items-center gap-1.5 text-sm font-medium text-gray-300"
+              >
+                External ticket URL
+                <FieldHelp
+                  fieldKey="event-settings.externalTicketUrl"
+                  label="External ticket URL"
+                />
+              </label>
+              <input
+                id="event-settings-external-ticket-url"
+                type="url"
+                inputMode="url"
+                autoComplete="url"
+                value={externalTicketUrl}
+                onChange={(e) => setExternalTicketUrl(e.target.value)}
+                placeholder="https://luma.com/your-event"
+                aria-describedby={fieldHelpDescribedById(
+                  'event-settings.externalTicketUrl'
+                )}
+                className="w-full rounded-lg bg-gray-700 border border-gray-600 px-4 py-2 text-white placeholder-gray-400 focus:border-blue-500 focus:outline-none"
+              />
+              <p className="mt-1.5 text-xs text-gray-400">
+                Optional. When set, public Register / Get Tickets buttons open this
+                HTTPS page in a new tab and native cart/checkout is disabled.
+                Comped paths (media, staff, volunteers) still use ConferenceOS.
+              </p>
             </div>
 
             <div className="border-t border-gray-700 pt-4">

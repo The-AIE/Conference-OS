@@ -88,6 +88,7 @@ describe('field help registry', () => {
       'event-settings.status',
       'event-settings.totalCapacity',
       'event-settings.ticketSaleOpen',
+      'event-settings.externalTicketUrl',
       'event-settings.cfpOpen',
       'event-settings.cfpCloseDate',
       'event-settings.supportEmail',

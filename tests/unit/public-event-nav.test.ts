@@ -72,6 +72,34 @@ describe('public event navigation', () => {
     ]);
   });
 
+  it('rewrites Register to the third-party ticket URL when provided (#784)', () => {
+    const withExternal = publicEventNav(SLUG, {
+      externalTicketUrl: 'https://lu.ma/space-jam',
+    });
+    const involved = withExternal.filter(isNavGroup).find(
+      (g) => g.label === 'Get Involved'
+    ) as NavGroup;
+    const register = involved.children.find((c) => c.label === 'Register');
+    expect(register).toEqual({
+      href: 'https://lu.ma/space-jam',
+      label: 'Register',
+      external: true,
+    });
+  });
+
+  it('omits Register when showRegister is false (closed/past) (#784)', () => {
+    const closed = publicEventNav(SLUG, { showRegister: false });
+    const involved = closed.filter(isNavGroup).find(
+      (g) => g.label === 'Get Involved'
+    ) as NavGroup;
+    expect(involved.children.map((c) => c.label)).not.toContain('Register');
+    expect(involved.children.map((c) => c.label)).toEqual([
+      'Submit a Talk',
+      'Apply for a Scholarship',
+      'Volunteer',
+    ]);
+  });
+
   it('does not surface CFP, Scholarships or Volunteer as top-level items', () => {
     const topLevelHrefs = topLevelLinks.map((l) => l.href);
     expect(topLevelHrefs).not.toContain(`/events/${SLUG}/cfp`);

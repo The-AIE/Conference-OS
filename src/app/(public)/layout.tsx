@@ -134,11 +134,12 @@ function NavDropdown({
         className="fixed z-50 min-w-[13rem] rounded-md border border-white/10 bg-space-900 p-1 shadow-lg"
       >
         {group.children.map((child) => {
-          const childActive = isNavItemActive(pathname, child);
+          const childActive = !child.external && isNavItemActive(pathname, child);
           return (
-            <Link
-              key={child.href}
+            <NavAnchor
+              key={`${child.href}:${child.label}`}
               href={child.href}
+              external={child.external}
               aria-current={childActive ? 'page' : undefined}
               onClick={close}
               className={`flex min-h-11 items-center rounded-md px-3 py-2 text-sm font-medium transition-colors hover:bg-white/10 hover:text-white ${
@@ -146,7 +147,7 @@ function NavDropdown({
               }`}
             >
               {child.label}
-            </Link>
+            </NavAnchor>
           );
         })}
       </div>
@@ -154,13 +155,66 @@ function NavDropdown({
   );
 }
 
+type BrandPayload = {
+  eventSlug: string;
+  name: string;
+  logoUrl: string | null;
+  registerCta?: { href: string; external: boolean } | null;
+  externalTicketUrl?: string | null;
+  showRegisterCta?: boolean;
+};
+
+function NavAnchor({
+  href,
+  external,
+  className,
+  children,
+  onClick,
+  'aria-label': ariaLabel,
+  'aria-current': ariaCurrent,
+  title,
+}: {
+  href: string;
+  external?: boolean;
+  className?: string;
+  children: ReactNode;
+  onClick?: () => void;
+  'aria-label'?: string;
+  'aria-current'?: 'page' | undefined;
+  title?: string;
+}) {
+  if (external) {
+    return (
+      <a
+        href={href}
+        target="_blank"
+        rel="noopener noreferrer"
+        className={className}
+        onClick={onClick}
+        aria-label={ariaLabel}
+        title={title}
+      >
+        {children}
+      </a>
+    );
+  }
+  return (
+    <Link
+      href={href}
+      className={className}
+      onClick={onClick}
+      aria-label={ariaLabel}
+      aria-current={ariaCurrent}
+      title={title}
+    >
+      {children}
+    </Link>
+  );
+}
+
 export default function PublicLayout({ children }: PublicLayoutProps) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [brand, setBrand] = useState<{
-    eventSlug: string;
-    name: string;
-    logoUrl: string | null;
-  } | null>(null);
+  const [brand, setBrand] = useState<BrandPayload | null>(null);
   const params = useParams();
   const pathname = usePathname() || '';
   const eventSlug = (params?.eventSlug as string) || '';
@@ -187,7 +241,22 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
   }, [eventSlug]);
 
   const currentBrand = brand?.eventSlug === eventSlug ? brand : null;
-  const items = eventSlug ? publicEventNav(eventSlug) : [];
+  // Default: show native Register until brand payload arrives (matches prior
+  // always-on CTA). Brand then hides for closed/past or rewrites to external.
+  const showRegisterCta = currentBrand
+    ? currentBrand.showRegisterCta !== false && currentBrand.registerCta != null
+    : Boolean(eventSlug);
+  const registerHref =
+    currentBrand?.registerCta?.href ??
+    (eventSlug ? `/events/${eventSlug}/register` : '/');
+  const registerExternal = Boolean(currentBrand?.registerCta?.external);
+  const items = eventSlug
+    ? publicEventNav(eventSlug, {
+        externalTicketUrl:
+          showRegisterCta && registerExternal ? registerHref : null,
+        showRegister: showRegisterCta,
+      })
+    : [];
   const logoLabel = currentBrand?.name
     ? `${currentBrand.name} — home`
     : eventSlug
@@ -271,20 +340,24 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
                     </Link>
                   );
                 })}
-                <Link
-                  href={`/events/${eventSlug}/register`}
-                  className="ml-1 shrink-0 rounded-full bg-[#0055FF] px-3 py-2 text-sm font-semibold whitespace-nowrap text-white transition-colors hover:bg-[#0044CC]"
-                  aria-label="Register for this event"
-                  aria-current={
-                    isNavItemActive(pathname, {
-                      href: `/events/${eventSlug}/register`,
-                    })
-                      ? 'page'
-                      : undefined
-                  }
-                >
-                  Register
-                </Link>
+                {showRegisterCta ? (
+                  <NavAnchor
+                    href={registerHref}
+                    external={registerExternal}
+                    className="ml-1 shrink-0 rounded-full bg-[#0055FF] px-3 py-2 text-sm font-semibold whitespace-nowrap text-white transition-colors hover:bg-[#0044CC]"
+                    aria-label="Register for this event"
+                    aria-current={
+                      !registerExternal &&
+                      isNavItemActive(pathname, {
+                        href: `/events/${eventSlug}/register`,
+                      })
+                        ? 'page'
+                        : undefined
+                    }
+                  >
+                    Register
+                  </NavAnchor>
+                ) : null}
               </nav>
             )}
 
@@ -357,11 +430,13 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
                         {item.label}
                       </h2>
                       {item.children.map((child) => {
-                        const childActive = isNavItemActive(pathname, child);
+                        const childActive =
+                          !child.external && isNavItemActive(pathname, child);
                         return (
-                          <Link
-                            key={child.href}
+                          <NavAnchor
+                            key={`${child.href}:${child.label}`}
                             href={child.href}
+                            external={child.external}
                             aria-current={childActive ? 'page' : undefined}
                             className={`flex min-h-11 items-center rounded-md px-3 py-2 text-sm font-medium transition-colors hover:bg-white/10 hover:text-white ${
                               childActive
@@ -371,7 +446,7 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
                             onClick={() => setSidebarOpen(false)}
                           >
                             {child.label}
-                          </Link>
+                          </NavAnchor>
                         );
                       })}
                     </section>
@@ -392,21 +467,25 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
                   </Link>
                 );
               })}
-              <Link
-                href={`/events/${eventSlug}/register`}
-                className="mt-2 flex min-h-11 items-center justify-center rounded-full bg-[#0055FF] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#0044CC]"
-                aria-label="Register for this event"
-                aria-current={
-                  isNavItemActive(pathname, {
-                    href: `/events/${eventSlug}/register`,
-                  })
-                    ? 'page'
-                    : undefined
-                }
-                onClick={() => setSidebarOpen(false)}
-              >
-                Register
-              </Link>
+              {showRegisterCta ? (
+                <NavAnchor
+                  href={registerHref}
+                  external={registerExternal}
+                  className="mt-2 flex min-h-11 items-center justify-center rounded-full bg-[#0055FF] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#0044CC]"
+                  aria-label="Register for this event"
+                  aria-current={
+                    !registerExternal &&
+                    isNavItemActive(pathname, {
+                      href: `/events/${eventSlug}/register`,
+                    })
+                      ? 'page'
+                      : undefined
+                  }
+                  onClick={() => setSidebarOpen(false)}
+                >
+                  Register
+                </NavAnchor>
+              ) : null}
             </nav>
           )}
         </div>

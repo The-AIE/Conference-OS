@@ -88,6 +88,13 @@ export type EventLandingSectionsProps = {
     websiteUrl: string | null;
   };
   ticketSaleOpen: boolean;
+  /**
+   * #784: when external, public ticket CTAs open this HTTPS URL in a new tab.
+   * When null/omitted with ticketSaleOpen, CTAs use native /register.
+   * Parent should pass a CTA already gated for closed/past events.
+   */
+  ticketCtaHref?: string | null;
+  ticketCtaExternal?: boolean;
   cfpOpen: boolean;
   scholarshipOpen: boolean;
   hasPublishedVolunteerNeeds: boolean;
@@ -122,23 +129,36 @@ function PrimaryCta({
   children,
   resolved,
   className = '',
+  external = false,
 }: {
   href: string;
   children: ReactNode;
   resolved: ResolvedEventPageConfig;
   className?: string;
+  /** #784: third-party ticket URLs open in a new tab with rel=noopener. */
+  external?: boolean;
 }) {
   const style = primaryButtonStyle(resolved);
+  const classNameFull = `inline-flex items-center justify-center rounded-full px-6 py-3 font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-nebula-400 ${
+    style
+      ? 'hover:opacity-90'
+      : 'bg-nebula-600 text-white hover:bg-nebula-700'
+  } ${className}`;
+  if (external) {
+    return (
+      <a
+        href={href}
+        target="_blank"
+        rel="noopener noreferrer"
+        className={classNameFull}
+        style={style}
+      >
+        {children}
+      </a>
+    );
+  }
   return (
-    <Link
-      href={href}
-      className={`inline-flex items-center justify-center rounded-full px-6 py-3 font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-nebula-400 ${
-        style
-          ? 'hover:opacity-90'
-          : 'bg-nebula-600 text-white hover:bg-nebula-700'
-      } ${className}`}
-      style={style}
-    >
+    <Link href={href} className={classNameFull} style={style}>
       {children}
     </Link>
   );
@@ -211,6 +231,8 @@ function HeroSection(props: EventLandingSectionsProps) {
     capacityAvailability,
     social,
     ticketSaleOpen,
+    ticketCtaHref = null,
+    ticketCtaExternal = false,
     emphasizeVenue = false,
     registerCtaLabel = 'Register',
   } = props;
@@ -218,12 +240,17 @@ function HeroSection(props: EventLandingSectionsProps) {
   // #720: hero is exactly two CTAs — Get Tickets + Subscribe.
   // Organizer custom CTA href still wins when both label + href are set;
   // label is forced to "Get Tickets" so the hero stays focused.
-  const ticketsHref =
-    resolved.heroCtaLabel && resolved.heroCtaHref
-      ? resolved.heroCtaHref
-      : `/events/${eventSlug}/register`;
+  // #784: when externalTicketUrl is set (and event is open), parent passes
+  // ticketCtaHref/external so we link out instead of native /register.
+  const customHeroCta = Boolean(resolved.heroCtaLabel && resolved.heroCtaHref);
+  const ticketsHref = customHeroCta
+    ? resolved.heroCtaHref!
+    : ticketCtaHref || `/events/${eventSlug}/register`;
+  const ticketsExternal = customHeroCta
+    ? /^https?:\/\//i.test(resolved.heroCtaHref || '')
+    : ticketCtaExternal;
   const showTicketsCta =
-    (resolved.heroCtaLabel && resolved.heroCtaHref) || ticketSaleOpen;
+    customHeroCta || Boolean(ticketCtaHref) || ticketSaleOpen;
 
   return (
     <>
@@ -345,6 +372,7 @@ function HeroSection(props: EventLandingSectionsProps) {
                 href={ticketsHref}
                 resolved={resolved}
                 className="shrink-0"
+                external={ticketsExternal}
               >
                 Get Tickets
               </PrimaryCta>
@@ -745,6 +773,7 @@ function CtaBand({
   icon,
   resolved,
   tone = 'light',
+  external = false,
 }: {
   id: string;
   title: string;
@@ -754,6 +783,7 @@ function CtaBand({
   icon: ReactNode;
   resolved: ResolvedEventPageConfig;
   tone?: 'light' | 'dark';
+  external?: boolean;
 }) {
   const isDark = tone === 'dark';
   return (
@@ -777,7 +807,7 @@ function CtaBand({
         >
           {body}
         </p>
-        <PrimaryCta href={href} resolved={resolved}>
+        <PrimaryCta href={href} resolved={resolved} external={external}>
           {label}
         </PrimaryCta>
       </div>
@@ -792,15 +822,18 @@ function TicketsSection(props: EventLandingSectionsProps) {
     'Secure your seat — registration is open now.';
   const label =
     props.resolved.heroCtaLabel || props.registerCtaLabel || 'Register';
+  const href =
+    props.ticketCtaHref || `/events/${props.eventSlug}/register`;
   return (
     <CtaBand
       id="tickets-heading"
       title={title}
       body={body}
-      href={`/events/${props.eventSlug}/register`}
+      href={href}
       label={label}
       icon={<Ticket className="h-10 w-10 text-nebula-500" />}
       resolved={props.resolved}
+      external={Boolean(props.ticketCtaExternal)}
     />
   );
 }

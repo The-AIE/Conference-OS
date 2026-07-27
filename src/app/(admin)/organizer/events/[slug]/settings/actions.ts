@@ -34,6 +34,7 @@ import {
 } from '@/lib/integrations/discord';
 import { reachedTicketMilestones } from '@/lib/integrations/slack-notifications';
 import { normalizeOptionalHttpUrl } from '@/lib/url-validation';
+import { normalizeExternalTicketUrl } from '@/lib/external-ticket';
 import { isEventType } from '@/lib/event-type';
 import { isPlaceholderEmail } from '@/lib/placeholder-contact';
 import {
@@ -256,6 +257,7 @@ export async function updateEventTicketConfig(
   data: {
     totalCapacity: number | null;
     ticketSaleOpen: boolean;
+    externalTicketUrl: string | null;
     ticketTransfersEnabled: boolean;
     ticketTransferCutoffAt: Date | null;
   }
@@ -270,17 +272,29 @@ export async function updateEventTicketConfig(
     throw new Error('Set a valid ticket transfer cutoff before enabling transfers');
   }
 
+  let externalTicketUrl: string | null;
+  try {
+    externalTicketUrl = normalizeExternalTicketUrl(data.externalTicketUrl);
+  } catch (error) {
+    throw new Error(
+      error instanceof Error ? error.message : 'Invalid external ticket URL'
+    );
+  }
+
   const updated = await prisma.event.update({
     where: { id: eventId },
     data: {
       totalCapacity: data.totalCapacity,
       ticketSaleOpen: data.ticketSaleOpen,
+      externalTicketUrl,
       ticketTransfersEnabled: data.ticketTransfersEnabled,
       ticketTransferCutoffAt: data.ticketTransferCutoffAt,
     },
   });
 
   revalidatePath(`/organizer/events/${updated.slug}/settings`);
+  revalidatePath(`/events/${updated.slug}`);
+  revalidatePath(`/events/${updated.slug}/register`);
   return updated;
 }
 

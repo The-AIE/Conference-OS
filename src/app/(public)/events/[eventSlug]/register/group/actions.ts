@@ -34,6 +34,7 @@ import {
 import { captureCommunityOptInAfterRegistration } from "@/lib/community-opt-in";
 import { generateAccessToken } from "@/lib/access-token";
 import { assertPublicActionRateLimit } from "@/lib/rate-limit";
+import { nativePaidCheckoutBlockedReason } from "@/lib/external-ticket";
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const DAY = 24 * 60 * 60 * 1000;
@@ -83,6 +84,17 @@ export async function createGroupOrder(input: CreateGroupOrderInput) {
     ) {
       return { error: "Company and billing address are required for invoices" };
     }
+
+    // #784: refuse new native group orders when third-party ticketing is on.
+    const eventGate = await prisma.event.findUnique({
+      where: { id: input.eventId },
+      select: { externalTicketUrl: true },
+    });
+    if (!eventGate) return { error: "Event not found" };
+    const externalBlock = nativePaidCheckoutBlockedReason(
+      eventGate.externalTicketUrl,
+    );
+    if (externalBlock) return { error: externalBlock };
 
     const existing = await prisma.groupOrder.findUnique({
       where: { requestKey: input.requestKey },

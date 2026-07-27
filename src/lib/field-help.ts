@@ -78,6 +78,10 @@ export const FIELD_HELP = {
     hint: 'When on, the public site accepts ticket purchases. Turn off to pause sales without deleting types.',
     learnMoreKey: 'event-operations',
   },
+  'event-settings.externalTicketUrl': {
+    hint: 'HTTPS link to Luma, Eventbrite, or another ticket page. When set, public Buy/Register buttons open it and native checkout turns off.',
+    learnMoreKey: 'event-operations',
+  },
   'event-settings.cfpOpen': {
     hint: 'When on, speakers can submit proposals. Turn off to close intake while you review.',
     learnMoreKey: 'event-program',

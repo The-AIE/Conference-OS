@@ -26,6 +26,7 @@ import {
   type ScheduleSessionDetail,
 } from '../session-detail';
 import SessionSignupForm from '../session-signup-form';
+import { resolvePublicTicketCta } from '@/lib/external-ticket';
 
 interface SessionPageProps {
   params: Promise<{
@@ -92,6 +93,9 @@ const sessionSelect = {
       scheduleStatus: true,
       startDate: true,
       endDate: true,
+      status: true,
+      ticketSaleOpen: true,
+      externalTicketUrl: true,
     },
   },
 };
@@ -144,6 +148,14 @@ export default async function ScheduleSessionPage({ params }: SessionPageProps) 
     ? projectWorkshopMaterialsForViewer(session.workshopMaterials, hasTicketAccess)
     : undefined;
 
+  const ticketCta = resolvePublicTicketCta({
+    eventSlug: session.event.slug,
+    ticketSaleOpen: session.event.ticketSaleOpen,
+    externalTicketUrl: session.event.externalTicketUrl,
+    status: session.event.status,
+    endDate: session.event.endDate,
+  });
+
   const detail: ScheduleSessionDetail = {
     id: session.id,
     title: session.title,
@@ -168,6 +180,8 @@ export default async function ScheduleSessionPage({ params }: SessionPageProps) 
     hasVirtualSession: !!session.virtualSession,
     workshopMaterials,
     hasTicketAccess: isWorkshop ? hasTicketAccess : undefined,
+    ticketCtaHref: ticketCta.kind === 'hidden' ? null : ticketCta.href,
+    ticketCtaExternal: ticketCta.kind === 'external',
   };
   const dayKey = sessionDayKey(detail.startTime, session.event.timezone);
   const dayLabel = sessionDayLabel(detail.startTime, session.event.timezone);

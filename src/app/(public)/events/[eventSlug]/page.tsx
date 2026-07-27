@@ -37,6 +37,7 @@ import {
 import { EventLandingSections } from './components/event-landing-sections';
 import { captureReferralClickFromRequest } from '@/lib/referral-click-server';
 import { buildEventMetadata } from '@/lib/event-metadata';
+import { resolvePublicTicketCta } from '@/lib/external-ticket';
 
 const FEATURED_SPEAKER_LIMIT = 8;
 const NON_SPEAKER_SESSION_TYPES = new Set(['BREAK', 'LUNCH', 'NETWORKING']);
@@ -248,6 +249,14 @@ export default async function EventPage({ params, searchParams }: EventPageProps
     scheduleIsPublished &&
     event.tracks.length > 0;
 
+  // #784: single predicate for public ticket CTAs (hero, tickets band).
+  const ticketCta = resolvePublicTicketCta({
+    eventSlug,
+    ticketSaleOpen: event.ticketSaleOpen,
+    externalTicketUrl: event.externalTicketUrl,
+    status: event.status,
+    endDate: event.endDate,
+  });
   const dataAvailability = buildEventPageDataAvailability({
     hasAboutBody: Boolean(event.pageConfig?.aboutBody?.trim()),
     hasFeaturedSessions: scheduleIsPublished && featuredSessions.length > 0,
@@ -257,7 +266,8 @@ export default async function EventPage({ params, searchParams }: EventPageProps
     hasSponsors:
       typeCapabilities.showSponsors &&
       (sponsorsByTier.length > 0 || communityPartnerRows.length > 0),
-    ticketSaleOpen: event.ticketSaleOpen,
+    // Show tickets band when sales are open (native or third-party).
+    ticketSaleOpen: ticketCta.kind !== 'hidden',
     cfpOpen: typeCapabilities.showCfp && event.cfpOpen,
     scholarshipOpen: event.scholarshipOpen,
     hasTracks,
@@ -322,7 +332,9 @@ export default async function EventPage({ params, searchParams }: EventPageProps
             linkedinUrl: event.linkedinUrl,
             websiteUrl: event.websiteUrl,
           }}
-          ticketSaleOpen={event.ticketSaleOpen}
+          ticketSaleOpen={ticketCta.kind !== 'hidden'}
+          ticketCtaHref={ticketCta.kind === 'hidden' ? null : ticketCta.href}
+          ticketCtaExternal={ticketCta.kind === 'external'}
           cfpOpen={typeCapabilities.showCfp && event.cfpOpen}
           scholarshipOpen={event.scholarshipOpen}
           hasPublishedVolunteerNeeds={hasPublishedVolunteerNeeds}

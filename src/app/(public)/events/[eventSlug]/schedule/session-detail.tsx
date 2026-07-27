@@ -57,6 +57,12 @@ export interface ScheduleSessionDetail {
   workshopMaterials?: PublicWorkshopMaterial[];
   /** Whether the viewer holds a non-cancelled event ticket. */
   hasTicketAccess?: boolean;
+  /**
+   * #784: register/buy destination for gated workshop materials.
+   * Absolute HTTPS when third-party; relative /register when native.
+   */
+  ticketCtaHref?: string | null;
+  ticketCtaExternal?: boolean;
 }
 
 /**
@@ -250,6 +256,8 @@ export function SessionDetail({
             eventSlug={eventSlug}
             materials={session.workshopMaterials ?? []}
             hasTicketAccess={session.hasTicketAccess === true}
+            ticketCtaHref={session.ticketCtaHref}
+            ticketCtaExternal={session.ticketCtaExternal}
           />
         )}
 
@@ -280,10 +288,14 @@ function WorkshopMaterialsSection({
   eventSlug,
   materials,
   hasTicketAccess,
+  ticketCtaHref,
+  ticketCtaExternal,
 }: {
   eventSlug: string;
   materials: PublicWorkshopMaterial[];
   hasTicketAccess: boolean;
+  ticketCtaHref?: string | null;
+  ticketCtaExternal?: boolean;
 }) {
   const publicMaterials = materials.filter((m) => !m.isGated);
   const gatedMaterials = materials.filter((m) => m.isGated);
@@ -351,12 +363,32 @@ function WorkshopMaterialsSection({
                   </li>
                 ))}
               </ul>
-              <Link
-                href={`/events/${eventSlug}/register`}
-                className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-nebula-500 px-4 py-2 text-sm font-semibold text-white hover:bg-nebula-600"
-              >
-                Register / buy a ticket to unlock workshop materials
-              </Link>
+              {ticketCtaHref ? (
+                ticketCtaExternal ? (
+                  <a
+                    href={ticketCtaHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-nebula-500 px-4 py-2 text-sm font-semibold text-white hover:bg-nebula-600"
+                  >
+                    Register / buy a ticket to unlock workshop materials
+                  </a>
+                ) : (
+                  <Link
+                    href={ticketCtaHref}
+                    className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-nebula-500 px-4 py-2 text-sm font-semibold text-white hover:bg-nebula-600"
+                  >
+                    Register / buy a ticket to unlock workshop materials
+                  </Link>
+                )
+              ) : (
+                <Link
+                  href={`/events/${eventSlug}/register`}
+                  className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-nebula-500 px-4 py-2 text-sm font-semibold text-white hover:bg-nebula-600"
+                >
+                  Register / buy a ticket to unlock workshop materials
+                </Link>
+              )}
             </div>
           </div>
         </div>

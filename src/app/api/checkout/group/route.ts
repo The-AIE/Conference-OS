@@ -6,6 +6,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { stripe } from "@/lib/stripe";
+import {
+  hasExternalTicketConfigured,
+  nativePaidCheckoutBlockedReason,
+  readExternalTicketUrl,
+} from "@/lib/external-ticket";
 
 export async function GET(request: NextRequest) {
   const url = new URL(request.url);
@@ -39,6 +44,18 @@ export async function GET(request: NextRequest) {
       order.paymentMethod !== "STRIPE"
     )
       return fail("Group order not found");
+
+    // #784: refuse native group Stripe checkout when third-party ticketing is on.
+    if (hasExternalTicketConfigured(order.event.externalTicketUrl)) {
+      const external = readExternalTicketUrl(order.event.externalTicketUrl);
+      if (external) {
+        return NextResponse.redirect(external);
+      }
+      return fail(
+        nativePaidCheckoutBlockedReason(order.event.externalTicketUrl) ??
+          "Native checkout is disabled for this event.",
+      );
+    }
     if (order.paymentStatus === "PAID")
       return NextResponse.redirect(
         `${appUrl}/events/${eventSlug}/register/group?order=${accessToken}`,

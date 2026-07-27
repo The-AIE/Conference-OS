@@ -103,6 +103,10 @@ model Event {
   // organizers can decide the consolation offer without a code change.
   scholarshipDenialDiscountPercent Int?
   ticketSaleOpen                   Boolean          @default(false)
+  // #784: third-party ticket page (Luma/Eventbrite/etc). When set, public
+  // register/buy CTAs link out and native paid cart/checkout is blocked
+  // server-side. Null = native ConferenceOS ticketing. HTTPS only (app-validated).
+  externalTicketUrl                String?
   ticketTransfersEnabled           Boolean?         @default(false)
   ticketTransferCutoffAt           DateTime?
   codeOfConduct                    String?

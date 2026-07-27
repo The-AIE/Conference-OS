@@ -37,6 +37,7 @@ import { captureCommunityOptInAfterRegistration } from '@/lib/community-opt-in';
 import { generateAccessToken } from '@/lib/access-token';
 import { onRegistrationConfirmedForWebinarSync } from '@/lib/esp/webinar-registrant-dispatch';
 import { assertPublicActionRateLimit } from '@/lib/rate-limit';
+import { nativePaidCheckoutBlockedReason } from '@/lib/external-ticket';
 
 interface ValidateDiscountCodeInput {
   eventId: string;
@@ -198,6 +199,23 @@ export async function createRegistration(
     const email = input.email?.trim().toLowerCase();
     if (!firstName || !lastName || !email || !EMAIL.test(email)) {
       return { error: 'Enter a valid name and email address' };
+    }
+
+    // #784: public paid/free catalog registration is native checkout — refuse
+    // when the event sells tickets on a third-party page. Comped admin paths
+    // (media, staff, volunteers) do not call this action.
+    const eventGate = await prisma.event.findUnique({
+      where: { id: input.eventId },
+      select: { externalTicketUrl: true },
+    });
+    if (!eventGate) {
+      return { error: 'Event not found' };
+    }
+    const externalBlock = nativePaidCheckoutBlockedReason(
+      eventGate.externalTicketUrl
+    );
+    if (externalBlock) {
+      return { error: externalBlock };
     }
 
     const smsPreferences = parseRegistrationSmsPreferences(
@@ -409,6 +427,21 @@ export async function requestInvoiceRegistration(
       !/^[a-zA-Z0-9-]{16,80}$/.test(input.requestKey)
     ) {
       return { error: 'Complete all required attendee and billing fields' };
+    }
+
+    // #784: invoice checkout is native paid path — refuse when external tickets.
+    const eventGate = await prisma.event.findUnique({
+      where: { id: input.eventId },
+      select: { externalTicketUrl: true },
+    });
+    if (!eventGate) {
+      return { error: 'Event not found' };
+    }
+    const externalBlock = nativePaidCheckoutBlockedReason(
+      eventGate.externalTicketUrl
+    );
+    if (externalBlock) {
+      return { error: externalBlock };
     }
 
     const smsPreferences = parseRegistrationSmsPreferences(input.phone, input.smsConsent);

@@ -87,6 +87,7 @@ function makeEvent(overrides: Partial<Event> = {}): Event {
     scholarshipOpen: false,
     scholarshipDenialDiscountPercent: null,
     ticketSaleOpen: false,
+    externalTicketUrl: null,
     ticketTransfersEnabled: false,
     ticketTransferCutoffAt: null,
     codeOfConduct: null,

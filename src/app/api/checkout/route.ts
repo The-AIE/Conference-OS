@@ -17,6 +17,11 @@ import {
   type ErrorCode,
 } from '@/lib/errors';
 import { createLogger } from '@/lib/logger';
+import {
+  hasExternalTicketConfigured,
+  nativePaidCheckoutBlockedReason,
+  readExternalTicketUrl,
+} from '@/lib/external-ticket';
 
 const log = createLogger('checkout');
 const STRIPE_MINIMUM_EXPIRY_MS = 30 * 60 * 1000;
@@ -60,6 +65,19 @@ export async function GET(request: NextRequest) {
 
     if (registration.event.slug !== eventSlug) {
       return fail('ERR_REG_001', 'Registration does not match this event.');
+    }
+
+    // #784: refuse native Stripe checkout when third-party ticketing is on.
+    if (hasExternalTicketConfigured(registration.event.externalTicketUrl)) {
+      const external = readExternalTicketUrl(registration.event.externalTicketUrl);
+      if (external) {
+        return NextResponse.redirect(external);
+      }
+      return fail(
+        'ERR_REG_002',
+        nativePaidCheckoutBlockedReason(registration.event.externalTicketUrl) ??
+          'Native checkout is disabled for this event.'
+      );
     }
 
     // Already paid/confirmed? Send straight to the confirmation page.
