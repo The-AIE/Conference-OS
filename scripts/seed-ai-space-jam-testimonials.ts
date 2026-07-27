@@ -11,7 +11,13 @@
  *  - Clears ONLY that event's testimonials before reseeding — never a global deleteMany.
  *  - All content is ORIGINAL and FICTIONAL: invented people and invented orgs.
  *    No real brands, no real people, no copyrighted properties.
- *  - Avatars are generated (DiceBear bottts) — no real headshots.
+ *  - Avatars reuse the hand-directed painted portraits (public/avatars/space-jam)
+ *    and hand-designed sponsor logos (public/sponsors/space-jam) that already
+ *    dress the rest of the demo, so the social-proof row matches the speaker grid
+ *    instead of showing DiceBear robots. The invented author names are kept; each
+ *    is mapped to an existing asset (people → a non-speaker portrait so no face
+ *    collides with a named speaker; orgs → a real sponsor logo). DiceBear stays
+ *    only as a silent fallback for any testimonial added later without an asset.
  *
  * Run:
  *   DATABASE_URL="…" npx tsx scripts/seed-ai-space-jam-testimonials.ts
@@ -21,11 +27,9 @@ import { PrismaClient } from '@prisma/client'
 const prisma = new PrismaClient()
 const SLUG = 'ai-space-jam'
 
+// Fallback only — every seeded testimonial below carries an explicit `asset`.
 const avatar = (seed: string) =>
   `https://api.dicebear.com/9.x/bottts/png?seed=${encodeURIComponent(seed)}`
-// A themed "UGC clip" thumbnail stand-in (generated, domain already whitelisted).
-const clipThumb = (seed: string) =>
-  `https://api.dicebear.com/9.x/shapes/png?seed=${encodeURIComponent(seed)}&backgroundColor=1e1b4b,312e81,4c1d95`
 
 type T = {
   authorName: string
@@ -36,6 +40,11 @@ type T = {
   isHighlighted?: boolean
   source: string
   media?: boolean
+  /**
+   * Local asset under public/ — a painted portrait (people) or a sponsor logo
+   * (orgs). Used for both the avatar and, when `media` is set, the clip poster.
+   */
+  asset: string
 }
 
 const TESTIMONIALS: T[] = [
@@ -49,6 +58,7 @@ const TESTIMONIALS: T[] = [
     isHighlighted: true,
     source: 'attendee',
     media: true,
+    asset: '/avatars/space-jam/nia-ostrom.webp',
   },
   {
     authorName: 'Caz Nebulon',
@@ -59,6 +69,7 @@ const TESTIMONIALS: T[] = [
     rating: 5,
     isHighlighted: true,
     source: 'attendee',
+    asset: '/avatars/space-jam/grum-tock.webp',
   },
   {
     authorName: 'Mira Pulsar',
@@ -69,6 +80,7 @@ const TESTIMONIALS: T[] = [
     rating: 5,
     source: 'attendee',
     media: true,
+    asset: '/avatars/space-jam/vala-reyes.webp',
   },
   {
     authorName: 'Orin Vasquez',
@@ -78,6 +90,7 @@ const TESTIMONIALS: T[] = [
       'Loved the depth of the agent-orchestration track. Real architectures, real failure modes, no fluff. Already told my whole team to come next year.',
     rating: 4,
     source: 'attendee',
+    asset: '/avatars/space-jam/sol-ferrier.webp',
   },
   {
     authorName: 'Dr. Sela Andromeda',
@@ -88,6 +101,7 @@ const TESTIMONIALS: T[] = [
     rating: 5,
     isHighlighted: true,
     source: 'attendee',
+    asset: '/avatars/space-jam/tessa-quark.webp',
   },
   {
     authorName: 'Juno Castellan',
@@ -97,6 +111,7 @@ const TESTIMONIALS: T[] = [
       'The most well-run conference I have keynoted. Everything from green-room to stage was on rails, and the audience questions were genuinely sharp.',
     rating: 5,
     source: 'attendee',
+    asset: '/avatars/space-jam/kip-halberd.webp',
   },
   {
     authorName: 'Mars Colonization Project',
@@ -108,6 +123,7 @@ const TESTIMONIALS: T[] = [
     isHighlighted: true,
     source: 'sponsor',
     media: true,
+    asset: '/sponsors/space-jam/mars-colonization-project.svg',
   },
   {
     authorName: 'Andromeda Galaxy Chamber of Commerce',
@@ -117,6 +133,7 @@ const TESTIMONIALS: T[] = [
       'The organizers made sponsoring effortless — benefits delivered exactly as promised, and the audience was precisely who we wanted to reach. A genuinely great partner.',
     rating: 5,
     source: 'sponsor',
+    asset: '/sponsors/space-jam/andromeda-galaxy-chamber-of-commerce.svg',
   },
   {
     authorName: 'Halcyon Propulsion Guild',
@@ -126,6 +143,7 @@ const TESTIMONIALS: T[] = [
       'We tried a small package to test the waters and walked away with more qualified conversations than trade shows ten times the size. Upgrading our tier next cycle.',
     rating: 4,
     source: 'sponsor',
+    asset: '/sponsors/space-jam/zenith-aerospace.svg',
   },
   {
     authorName: 'Pax Orbison',
@@ -136,6 +154,7 @@ const TESTIMONIALS: T[] = [
     rating: 5,
     source: 'attendee',
     media: true,
+    asset: '/avatars/space-jam/echo-lindqvist.webp',
   },
   {
     authorName: 'Lyra Fenn',
@@ -145,6 +164,7 @@ const TESTIMONIALS: T[] = [
       'Great content, zero friction. Registration to recap, everything just worked. My only complaint is that I now expect every other event to be this good.',
     rating: 5,
     source: 'attendee',
+    asset: '/avatars/space-jam/cyra-valles.webp',
   },
   {
     authorName: 'Rhea Solveig',
@@ -154,6 +174,7 @@ const TESTIMONIALS: T[] = [
       'We co-hosted a satellite meetup and the coordination was seamless. Shared attendee flows, synced schedules, one point of truth. Exactly how partnerships should feel.',
     rating: 5,
     source: 'import',
+    asset: '/avatars/space-jam/gia-rille.webp',
   },
 ]
 
@@ -184,14 +205,14 @@ async function main() {
         authorName: t.authorName,
         authorRole: t.authorRole,
         authorTitle: t.authorTitle,
-        avatarUrl: avatar(t.authorName),
+        avatarUrl: t.asset ?? avatar(t.authorName),
         quote: t.quote,
         rating: t.rating,
         isHighlighted: t.isHighlighted ?? false,
         status: 'APPROVED',
         source: t.source,
         ...(t.media
-          ? { mediaUrl: clipThumb(t.authorName), mediaType: 'image' }
+          ? { mediaUrl: t.asset ?? avatar(t.authorName), mediaType: 'image' }
           : {}),
       },
     })
