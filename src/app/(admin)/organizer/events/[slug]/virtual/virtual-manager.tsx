@@ -21,6 +21,7 @@ import {
   Link2,
   CloudUpload,
   AlertCircle,
+  Upload,
 } from 'lucide-react';
 import {
   createVirtualSession,
@@ -33,6 +34,7 @@ import {
   setVirtualLinkOnlyMode,
   type BeehiivWebinarUiStatus,
 } from './actions';
+import WebinarCsvImportPanel from './webinar-csv-import-panel';
 import type { WebinarProvider, VirtualSessionStatus } from '@prisma/client';
 import { getWebinarProviderLabel } from '@/lib/webinar-providers';
 import { FieldHelp, fieldHelpDescribedById } from '@/components/field-help';
@@ -106,6 +108,11 @@ export default function VirtualManagerComponent({
   const [linkWebinarId, setLinkWebinarId] = useState('');
   const [linkOnly, setLinkOnly] = useState(initialLinkOnly);
   const [linkOnlyBusy, setLinkOnlyBusy] = useState(false);
+  const [showCsvImport, setShowCsvImport] = useState(false);
+  const [csvImportVirtualSessionId, setCsvImportVirtualSessionId] = useState<
+    string | null
+  >(null);
+  const [csvImportSessionTitle, setCsvImportSessionTitle] = useState('');
 
   // Form states for create/edit
   const [formData, setFormData] = useState<{
@@ -360,6 +367,12 @@ export default function VirtualManagerComponent({
     } finally {
       setIsLoading(false);
     }
+  };
+
+  const handleOpenCsvImport = (virtualSessionId: string, sessionTitle: string) => {
+    setCsvImportVirtualSessionId(virtualSessionId);
+    setCsvImportSessionTitle(sessionTitle);
+    setShowCsvImport(true);
   };
 
   const handleDeleteVirtualSession = async (
@@ -698,6 +711,20 @@ export default function VirtualManagerComponent({
                     >
                       <Users className="h-4 w-4" />
                       <span className="hidden sm:inline">Attendees</span>
+                    </button>
+
+                    <button
+                      onClick={() =>
+                        handleOpenCsvImport(
+                          session.virtualSession!.id,
+                          session.title
+                        )
+                      }
+                      className="flex items-center gap-2 rounded-lg bg-indigo-600 px-3 py-2 text-sm font-medium text-white hover:bg-indigo-700 transition-colors"
+                      title="Import WebinarJam registrant CSV"
+                    >
+                      <Upload className="h-4 w-4" />
+                      <span className="hidden sm:inline">Import CSV</span>
                     </button>
 
                     <div className="relative group">
@@ -1258,7 +1285,27 @@ export default function VirtualManagerComponent({
               <X className="h-6 w-6" />
             </button>
 
-            <h2 className="text-2xl font-bold text-white mb-6">Virtual Session Attendees</h2>
+            <div className="mb-6 flex flex-wrap items-center justify-between gap-3 pr-10">
+              <h2 className="text-2xl font-bold text-white">Virtual Session Attendees</h2>
+              {selectedVirtualSessionId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const session = virtualSessions.find(
+                      (s) => s.virtualSession?.id === selectedVirtualSessionId
+                    );
+                    handleOpenCsvImport(
+                      selectedVirtualSessionId,
+                      session?.title ?? 'Virtual session'
+                    );
+                  }}
+                  className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-3 py-2 text-sm font-medium text-white hover:bg-indigo-700"
+                >
+                  <Upload className="h-4 w-4" aria-hidden={true} />
+                  Import WebinarJam CSV
+                </button>
+              )}
+            </div>
 
             <div className="overflow-x-auto">
               <table className="w-full text-sm text-gray-300">
@@ -1313,6 +1360,27 @@ export default function VirtualManagerComponent({
             </div>
           </div>
         </div>
+      )}
+
+      {csvImportVirtualSessionId && (
+        <WebinarCsvImportPanel
+          slug={event.slug}
+          virtualSessionId={csvImportVirtualSessionId}
+          sessionTitle={csvImportSessionTitle}
+          open={showCsvImport}
+          onClose={() => {
+            setShowCsvImport(false);
+            setCsvImportVirtualSessionId(null);
+          }}
+          onImported={() => {
+            if (
+              showRegistrationsModal &&
+              selectedVirtualSessionId === csvImportVirtualSessionId
+            ) {
+              void handleViewRegistrations(csvImportVirtualSessionId);
+            }
+          }}
+        />
       )}
     </div>
   );
