@@ -3,9 +3,9 @@
 # ConferenceOS release security gate (see docs/RELEASING.md).
 #
 # HARD-FAILS the release on CRITICAL dependency CVEs. Reports high/moderate
-# without blocking (yet): there are pre-existing high findings — including an
-# unfixable transitive sharp/libvips CVE — tracked for remediation. Once those
-# are cleared, set AUDIT_FAIL_LEVEL=high (or export it in CI) to enforce highs.
+# without blocking (yet). The old "unfixable sharp/libvips" rationale is obsolete
+# (package.json targets sharp ^0.35.0). Once remaining High findings are cleared,
+# set AUDIT_FAIL_LEVEL=high (or export it in CI) to enforce highs.
 #
 # CI (.github/workflows/security-gate.yml) additionally runs OSV-Scanner
 # (report) and gitleaks (hard-fail on leaked secrets). Run this locally before

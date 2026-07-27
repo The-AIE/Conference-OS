@@ -1,13 +1,164 @@
 # Snyk (https://snyk.io) policy file, patches or ignores known vulnerabilities
 version: v1.25.0
+#
+# ConferenceOS Snyk Code false-positive policy (#860).
+# Scope every entry to rule + path. Do NOT use bare HardcodedSecret or src/**
+# — that would swallow real High findings (HMAC fallbacks, demo cookies).
+# Permanent ignores: no expires (structural FPs). Reasons required on every entry.
 
-# Permanent ignore: Mailchimp Marketing API subscriber hash is defined as
-# MD5(lowercase(email)). This is a wire-format identifier, not a security control.
-# See issue #859.
 ignore:
+  # ---------------------------------------------------------------------------
+  # Mailchimp MD5 (#859) — API wire-format subscriber hash, not a security control
+  # ---------------------------------------------------------------------------
   javascript/InsecureHash:
     - src/lib/esp/providers/mailchimp.ts:
         reason: >-
           Mailchimp API requires MD5 of lowercase email as subscriber hash;
-          not a security control.
+          not a security control. See issue #859.
         created: 2026-07-27T18:46:00.000Z
+
+  # ---------------------------------------------------------------------------
+  # Test fixture secrets (~89) — fake keys/webhooks/hashes under tests/**
+  # Rule IDs already use the /test suffix; path-scoped so production code still
+  # trips HardcodedSecret / NoHardcodedPasswords / etc.
+  # ---------------------------------------------------------------------------
+  javascript/HardcodedNonCryptoSecret/test:
+    - tests/**:
+        reason: >-
+          Vitest/Playwright fixtures use fake API keys, Slack webhooks, and
+          password hashes. Not production credentials. Permanent structural FP.
+        created: 2026-07-27T19:30:00.000Z
+  javascript/HardcodedSecret/test:
+    - tests/**:
+        reason: >-
+          Test fixtures only: intentional fake secrets for unit/e2e coverage.
+          Permanent structural FP. See issue #860.
+        created: 2026-07-27T19:30:00.000Z
+  javascript/NoHardcodedPasswords/test:
+    - tests/**:
+        reason: >-
+          Fake password strings in test fixtures, not deployable credentials.
+          Permanent structural FP.
+        created: 2026-07-27T19:30:00.000Z
+  javascript/NoHardcodedCredentials/test:
+    - tests/**:
+        reason: >-
+          Fake credential material in tests/unit and tests/e2e only.
+          Permanent structural FP.
+        created: 2026-07-27T19:30:00.000Z
+
+  # Local http.createServer in Playwright fixture (HTTP-not-HTTPS / CWE-319).
+  javascript/HttpToHttps:
+    - tests/**:
+        reason: >-
+          Local http.createServer in Playwright fixtures (e.g. internal-links
+          e2e). Loopback-only test harness, not production traffic.
+        created: 2026-07-27T19:30:00.000Z
+
+  # ---------------------------------------------------------------------------
+  # DOM XSS FPs (~12) — URLs validated via normalizeOptionalHttpUrl / zod
+  # schemas (http:/https: only; images force https:). Rule+path only so a new
+  # component that renders unvalidated URLs still trips the scanner. #223, #860.
+  # ---------------------------------------------------------------------------
+  javascript/DOMXSS:
+    - src/components/speaker-directory-client.tsx:
+        reason: >-
+          href/src values are constrained to http:/https: by
+          normalizeOptionalHttpUrl (src/lib/url-validation.ts) and optionalHttpUrlSchema
+          at save boundaries. javascript: scheme vector is not reachable.
+        created: 2026-07-27T19:30:00.000Z
+    - src/app/(admin)/organizer/events/[slug]/cfp/cfp-management-client.tsx:
+        reason: >-
+          CFP URLs validated via optionalHttpUrlSchema / httpUrlOrEmptySchema
+          (src/lib/cfp-validation.ts) before persist; DOM only renders stored values.
+        created: 2026-07-27T19:30:00.000Z
+    - src/app/(admin)/organizer/events/[slug]/settings/sections/custom-domain.tsx:
+        reason: >-
+          Domain/URL fields pass through normalizeOptionalHttpUrl validation
+          before use as href; not raw user-controlled javascript: URLs.
+        created: 2026-07-27T19:30:00.000Z
+    - src/app/(admin)/organizer/events/[slug]/settings/sections/ai-agent.tsx:
+        reason: >-
+          Agent URL fields constrained to http:/https: via normalizeOptionalHttpUrl
+          at the settings save boundary.
+        created: 2026-07-27T19:30:00.000Z
+    - src/app/(admin)/organizer/events/[slug]/settings/sections/branding.tsx:
+        reason: >-
+          Branding image/logo URLs force https: via url-validation (image path)
+          and optionalHttpUrlSchema; Snyk cannot see the server-side boundary.
+        created: 2026-07-27T19:30:00.000Z
+    - src/app/(admin)/organizer/events/[slug]/settings/sections/public-page.tsx:
+        reason: >-
+          Public page link fields validated with normalizeOptionalHttpUrl /
+          optionalHttpUrlSchema before render into href.
+        created: 2026-07-27T19:30:00.000Z
+    - src/app/(admin)/organizer/bug-reports/bug-reports-client.tsx:
+        reason: >-
+          Download helper sets a.href = URL.createObjectURL(blob) for a blob we
+          construct ourselves — not a user-controlled URL / XSS vector.
+        created: 2026-07-27T19:30:00.000Z
+    - src/app/(admin)/organizer/compliance/data-requests/data-requests-client.tsx:
+        reason: >-
+          Download helper sets a.href = URL.createObjectURL(blob) for an export
+          blob we construct — not user-controlled URL injection.
+        created: 2026-07-27T19:30:00.000Z
+
+  # ---------------------------------------------------------------------------
+  # Clerk test key prefixes — detection strings used to REFUSE building with
+  # pk_test_/sk_test_ in production. Not credentials.
+  # ---------------------------------------------------------------------------
+  javascript/HardcodedSecret:
+    - src/lib/clerk-production-keys.ts:
+        reason: >-
+          Literals are "pk_test_" / "sk_test_" detection prefixes used to identify
+          Clerk development keys and refuse production builds. Not secrets.
+        created: 2026-07-27T19:30:00.000Z
+    - scripts/clerk-production-keys.mjs:
+        reason: >-
+          Same Clerk test-key prefix detection as src/lib/clerk-production-keys.ts;
+          guard strings, not credentials.
+        created: 2026-07-27T19:30:00.000Z
+    - src/app/api/mcp/route.ts:
+        reason: >-
+          Documentation text in a JSON response body
+          ("Authorization: Bearer cos_<token>"), not a live credential.
+        created: 2026-07-27T19:30:00.000Z
+  javascript/HardcodedNonCryptoSecret:
+    - src/lib/clerk-production-keys.ts:
+        reason: >-
+          Clerk pk_test_/sk_test_ detection prefixes only; key-leak guard, not a key.
+        created: 2026-07-27T19:30:00.000Z
+    - scripts/clerk-production-keys.mjs:
+        reason: >-
+          Clerk pk_test_/sk_test_ detection prefixes only; key-leak guard, not a key.
+        created: 2026-07-27T19:30:00.000Z
+    - src/app/api/mcp/route.ts:
+        reason: >-
+          MCP auth docs string in API metadata JSON, not a stored secret.
+        created: 2026-07-27T19:30:00.000Z
+
+  # ---------------------------------------------------------------------------
+  # Demo seed wifi password — demo data only
+  # ---------------------------------------------------------------------------
+  javascript/NoHardcodedPasswords:
+    - prisma/seed.ts:
+        reason: >-
+          wifiPassword field is demo seed data for a fictional event venue, not
+          a production credential. Permanent structural FP for seed content.
+        created: 2026-07-27T19:30:00.000Z
+
+  # ---------------------------------------------------------------------------
+  # Path traversal (CWE-23) in maintainer CLI scripts — attacker == operator
+  # ---------------------------------------------------------------------------
+  javascript/PT:
+    - scripts/export-ata-archive.mjs:
+        reason: >-
+          Local maintainer script: argv flows into writeFileSync. The "attacker"
+          is whoever is already typing the command on their machine. Not a
+          network-exposed surface.
+        created: 2026-07-27T19:30:00.000Z
+    - scripts/agent-dispatch-packet.mjs:
+        reason: >-
+          Local maintainer script: optional --out path written by the operator
+          who invoked the CLI. Not a remote path-traversal vulnerability.
+        created: 2026-07-27T19:30:00.000Z
