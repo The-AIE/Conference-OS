@@ -59,8 +59,10 @@ describe('WCAG AA automated audit — source contracts (#103)', () => {
 
   it('newsletter form associates a label with the email input', () => {
     const form = source('src/components/newsletter-signup-form.tsx');
-    expect(form).toMatch(/htmlFor=["']newsletter-email["']/);
-    expect(form).toMatch(/id=["']newsletter-email["']/);
+    // #720: ids are `${idPrefix}-email` so homepage + event heroes do not
+    // collide; association is still label htmlFor ↔ input id.
+    expect(form).toMatch(/htmlFor=\{`\$\{idPrefix\}-email`\}/);
+    expect(form).toMatch(/id=\{`\$\{idPrefix\}-email`\}/);
     expect(form).toMatch(/role=["']status["']/);
     expect(form).toMatch(/role=["']alert["']/);
   });

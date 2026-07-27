@@ -105,27 +105,28 @@ describe('All Things AI de-branding stays de-branded', () => {
   });
 });
 
-describe('public event CTA labels (#271)', () => {
-  it('uses Register as the primary conversion CTA on hero and nav', () => {
+describe('public event CTA labels (#271 / #720)', () => {
+  it('uses Get Tickets + Subscribe on the hero; Register stays a header CTA', () => {
     // #318 moved the configurable public-page sections (incl. the hero/primary
     // CTA) into event-landing-sections.tsx; page.tsx now delegates to it.
-    // #117 made the CTA label type-aware (e.g. a DINNER event may say
-    // "RSVP") with 'Register' as the default fallback, so the label is no
-    // longer literal JSX text — assert the fallback default instead.
+    // #720: hero is exactly Get Tickets + Beehiiv subscribe. Type-aware
+    // register labels remain for non-hero bands (tickets section).
     const eventSections = source(
       'src/app/(public)/events/[eventSlug]/components/event-landing-sections.tsx'
     );
-    const eventPage = source('src/app/(public)/events/[eventSlug]/page.tsx');
     const layout = source('src/app/(public)/layout.tsx');
-    // The nav item list moved out of the layout into its own module when the
-    // secondary links were grouped under the About menu; the layout still
-    // owns the primary Register CTA.
     const nav = source('src/lib/public-event-nav.ts');
 
-    expect(eventSections).toContain("|| 'Register'");
-    expect(eventSections).not.toContain('Get Tickets');
-    expect(eventPage).not.toContain('Get Tickets');
+    expect(eventSections).toContain('Get Tickets');
+    expect(eventSections).toContain('Subscribe to stay in the loop');
+    expect(eventSections).toContain('NewsletterSignupForm');
+    // Participation buttons must not clutter the hero.
+    expect(eventSections).not.toMatch(
+      /HeroSection[\s\S]*Submit a Talk[\s\S]*function AboutSection/
+    );
     expect(layout).toContain('aria-label="Register for this event"');
-    expect(nav).toContain("label: 'Tickets'");
+    expect(nav).toContain("label: 'Get Involved'");
+    expect(nav).toContain("label: 'Register'");
+    expect(nav).not.toContain("label: 'Tickets'");
   });
 });

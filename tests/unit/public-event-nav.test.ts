@@ -19,17 +19,20 @@ const nav = publicEventNav(SLUG);
 const groups = nav.filter(isNavGroup);
 const topLevelLinks = nav.filter((e): e is NavLink => !isNavGroup(e));
 const about = groups.find((g) => g.label === 'About') as NavGroup;
+const getInvolved = groups.find((g) => g.label === 'Get Involved') as NavGroup;
 
 describe('public event navigation', () => {
-  it('shows the browse surfaces at top level, with participation under About', () => {
+  it('shows browse surfaces top-level with About + Get Involved menus (#720)', () => {
     // #719: Sessions is no longer top-level — Schedule is the single session listing.
+    // #720: participation actions move under Get Involved; Tickets top-level drops
+    // because Register lives in that menu (header still has a Register CTA).
     expect(nav.map((e) => e.label)).toEqual([
       'Home',
       'Schedule',
       'Speakers',
       'Sponsors',
       'About',
-      'Tickets',
+      'Get Involved',
     ]);
   });
 
@@ -41,29 +44,40 @@ describe('public event navigation', () => {
     expect(topLevelHrefs).toContain(`/events/${SLUG}/schedule`);
   });
 
-  it('groups venue/travel, CFP, scholarships and volunteering under About', () => {
+  it('keeps Venue & FAQ under About', () => {
     expect(about).toBeDefined();
     expect(about.children.map((c) => c.label)).toEqual([
       'Venue & Travel',
       'FAQ',
-      'Call for Speakers',
-      'Scholarships',
-      'Volunteer',
     ]);
     expect(about.children.map((c) => c.href)).toEqual([
       `/events/${SLUG}/venue`,
       `/events/${SLUG}/faq`,
+    ]);
+  });
+
+  it('groups Register, Submit a Talk, Scholarship, Volunteer under Get Involved (#720)', () => {
+    expect(getInvolved).toBeDefined();
+    expect(getInvolved.children.map((c) => c.label)).toEqual([
+      'Register',
+      'Submit a Talk',
+      'Apply for a Scholarship',
+      'Volunteer',
+    ]);
+    expect(getInvolved.children.map((c) => c.href)).toEqual([
+      `/events/${SLUG}/register`,
       `/events/${SLUG}/cfp`,
       `/events/${SLUG}/scholarships`,
       `/events/${SLUG}/volunteers`,
     ]);
   });
 
-  it('no longer surfaces CFP, Scholarships or Volunteer as top-level items', () => {
+  it('does not surface CFP, Scholarships or Volunteer as top-level items', () => {
     const topLevelHrefs = topLevelLinks.map((l) => l.href);
     expect(topLevelHrefs).not.toContain(`/events/${SLUG}/cfp`);
     expect(topLevelHrefs).not.toContain(`/events/${SLUG}/scholarships`);
     expect(topLevelHrefs).not.toContain(`/events/${SLUG}/volunteers`);
+    expect(topLevelHrefs).not.toContain(`/events/${SLUG}/register`);
   });
 
   it('keeps every route reachable — grouping must not drop a destination', () => {
@@ -87,13 +101,24 @@ describe('public event navigation', () => {
   });
 
   it('marks About current whenever the visitor is on any page inside it', () => {
-    expect(isNavGroupActive(`/events/${SLUG}/cfp`, about)).toBe(true);
     expect(isNavGroupActive(`/events/${SLUG}/venue`, about)).toBe(true);
-    // Prefix match, so nested pages count too.
-    expect(isNavGroupActive(`/events/${SLUG}/scholarships/confirm`, about)).toBe(
+    expect(isNavGroupActive(`/events/${SLUG}/faq`, about)).toBe(true);
+    expect(isNavGroupActive(`/events/${SLUG}/cfp`, about)).toBe(false);
+    expect(isNavGroupActive(`/events/${SLUG}/speakers`, about)).toBe(false);
+  });
+
+  it('marks Get Involved current on participation pages', () => {
+    expect(isNavGroupActive(`/events/${SLUG}/cfp`, getInvolved)).toBe(true);
+    expect(isNavGroupActive(`/events/${SLUG}/register`, getInvolved)).toBe(true);
+    expect(
+      isNavGroupActive(`/events/${SLUG}/scholarships/confirm`, getInvolved)
+    ).toBe(true);
+    expect(isNavGroupActive(`/events/${SLUG}/volunteers`, getInvolved)).toBe(
       true
     );
-    expect(isNavGroupActive(`/events/${SLUG}/speakers`, about)).toBe(false);
+    expect(isNavGroupActive(`/events/${SLUG}/speakers`, getInvolved)).toBe(
+      false
+    );
   });
 
   it('keeps Home exact so it is not active on every nested page', () => {

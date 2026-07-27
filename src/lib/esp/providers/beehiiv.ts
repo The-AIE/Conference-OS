@@ -25,14 +25,23 @@ interface BeehiivApiError {
   errors?: Record<string, string[]>;
 }
 
+export type BeehiivProviderOptions = {
+  /** Override publication/list id (defaults to BEEHIIV_PUBLICATION_ID). */
+  publicationId?: string | null;
+  /** Override API key (defaults to BEEHIIV_API_KEY). Never log this value. */
+  apiKey?: string | null;
+};
+
 export class BeehiivProvider implements EspProviderInterface {
   private apiKey: string;
   private publicationId: string;
   private baseUrl = "https://api.beehiiv.com/v2";
 
-  constructor() {
-    const apiKey = process.env.BEEHIIV_API_KEY;
-    const publicationId = process.env.BEEHIIV_PUBLICATION_ID;
+  constructor(options: BeehiivProviderOptions = {}) {
+    const apiKey = options.apiKey?.trim() || process.env.BEEHIIV_API_KEY?.trim();
+    const publicationId =
+      options.publicationId?.trim() ||
+      process.env.BEEHIIV_PUBLICATION_ID?.trim();
 
     if (!apiKey || !publicationId) {
       throw new Error(

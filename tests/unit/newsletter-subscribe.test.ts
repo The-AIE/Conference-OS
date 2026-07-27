@@ -1,0 +1,175 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+import { describe, expect, it, vi } from 'vitest';
+import {
+  newsletterSourceForEvent,
+  pushEmailToBeehiiv,
+  resolveBeehiivSubscribeTarget,
+} from '../../src/lib/esp/newsletter-subscribe';
+
+describe('resolveBeehiivSubscribeTarget (#720)', () => {
+  it('returns null when API key is missing (graceful degrade)', () => {
+    expect(
+      resolveBeehiivSubscribeTarget(
+        {
+          slug: 'ai-space-jam',
+          espEnabled: true,
+          espProvider: 'BEEHIIV',
+          espListId: 'pub_event',
+        },
+        { BEEHIIV_PUBLICATION_ID: 'pub_env' }
+      )
+    ).toBeNull();
+  });
+
+  it('prefers the event espListId when ESP is enabled for Beehiiv', () => {
+    expect(
+      resolveBeehiivSubscribeTarget(
+        {
+          slug: 'ai-space-jam',
+          espEnabled: true,
+          espProvider: 'BEEHIIV',
+          espListId: 'pub_event',
+        },
+        {
+          BEEHIIV_API_KEY: 'key',
+          BEEHIIV_PUBLICATION_ID: 'pub_env',
+        }
+      )
+    ).toEqual({ publicationId: 'pub_event', fromEvent: true });
+  });
+
+  it('falls back to env publication when event ESP is off or incomplete', () => {
+    expect(
+      resolveBeehiivSubscribeTarget(
+        {
+          slug: 'ai-space-jam',
+          espEnabled: false,
+          espProvider: 'BEEHIIV',
+          espListId: 'pub_event',
+        },
+        {
+          BEEHIIV_API_KEY: 'key',
+          BEEHIIV_PUBLICATION_ID: 'pub_env',
+        }
+      )
+    ).toEqual({ publicationId: 'pub_env', fromEvent: false });
+
+    expect(
+      resolveBeehiivSubscribeTarget(null, {
+        BEEHIIV_API_KEY: 'key',
+        BEEHIIV_PUBLICATION_ID: 'pub_env',
+      })
+    ).toEqual({ publicationId: 'pub_env', fromEvent: false });
+  });
+
+  it('returns null when key is set but no publication can be resolved', () => {
+    expect(
+      resolveBeehiivSubscribeTarget(
+        {
+          slug: 'ai-space-jam',
+          espEnabled: true,
+          espProvider: 'MAILCHIMP',
+          espListId: 'list_mc',
+        },
+        { BEEHIIV_API_KEY: 'key' }
+      )
+    ).toBeNull();
+  });
+});
+
+describe('pushEmailToBeehiiv (#720)', () => {
+  it('adds a new contact when Beehiiv has no match', async () => {
+    const getContact = vi.fn().mockResolvedValue(null);
+    const addContact = vi.fn().mockResolvedValue({
+      externalId: 'sub_1',
+      email: 'ada@example.com',
+    });
+    const applyTag = vi.fn();
+
+    const result = await pushEmailToBeehiiv({
+      email: 'ada@example.com',
+      eventSlug: 'ai-space-jam',
+      publicationId: 'pub_1',
+      tags: ['event:ai-space-jam'],
+      createProvider: () =>
+        ({
+          getContact,
+          addContact,
+          applyTag,
+        }) as never,
+    });
+
+    expect(result).toEqual({ ok: true, externalId: 'sub_1' });
+    expect(addContact).toHaveBeenCalledWith(
+      expect.objectContaining({
+        email: 'ada@example.com',
+        eventSlug: 'ai-space-jam',
+        tags: ['event:ai-space-jam'],
+      })
+    );
+    expect(applyTag).not.toHaveBeenCalled();
+  });
+
+  it('reuses an existing contact and applies tags best-effort', async () => {
+    const getContact = vi.fn().mockResolvedValue({
+      externalId: 'sub_existing',
+      email: 'ada@example.com',
+      tags: [],
+      customFields: {},
+    });
+    const addContact = vi.fn();
+    const applyTag = vi.fn().mockResolvedValue(undefined);
+
+    const result = await pushEmailToBeehiiv({
+      email: 'ada@example.com',
+      publicationId: 'pub_1',
+      tags: ['stay-in-the-loop'],
+      createProvider: () =>
+        ({
+          getContact,
+          addContact,
+          applyTag,
+        }) as never,
+    });
+
+    expect(result).toEqual({ ok: true, externalId: 'sub_existing' });
+    expect(addContact).not.toHaveBeenCalled();
+    expect(applyTag).toHaveBeenCalledWith('sub_existing', 'stay-in-the-loop');
+  });
+
+  it('returns skipped when publication id is empty', async () => {
+    const result = await pushEmailToBeehiiv({
+      email: 'ada@example.com',
+      publicationId: '   ',
+    });
+    expect(result).toEqual({
+      ok: false,
+      error: 'Beehiiv publication not configured',
+      skipped: true,
+    });
+  });
+
+  it('returns failure without throwing when provider errors', async () => {
+    const result = await pushEmailToBeehiiv({
+      email: 'ada@example.com',
+      publicationId: 'pub_1',
+      createProvider: () => {
+        throw new Error('BEEHIIV_API_KEY missing');
+      },
+    });
+    expect(result).toEqual({
+      ok: false,
+      error: 'BEEHIIV_API_KEY missing',
+    });
+  });
+});
+
+describe('newsletterSourceForEvent', () => {
+  it('encodes event slug in the local source tag', () => {
+    expect(newsletterSourceForEvent('ai-space-jam')).toBe('event:ai-space-jam');
+  });
+});

@@ -1,0 +1,183 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const _prevRateLimitDisabled = process.env.RATE_LIMIT_DISABLED;
+process.env.RATE_LIMIT_DISABLED = 'false';
+afterAll(() => {
+  if (_prevRateLimitDisabled === undefined) delete process.env.RATE_LIMIT_DISABLED;
+  else process.env.RATE_LIMIT_DISABLED = _prevRateLimitDisabled;
+});
+
+import { NextRequest } from 'next/server';
+
+const mocks = vi.hoisted(() => ({
+  upsert: vi.fn(),
+  findUnique: vi.fn(),
+  resolveBeehiivSubscribeTarget: vi.fn(),
+  pushEmailToBeehiiv: vi.fn(),
+}));
+
+vi.mock('@/lib/db', () => ({
+  prisma: {
+    newsletterSubscriber: {
+      upsert: mocks.upsert,
+    },
+    event: {
+      findUnique: mocks.findUnique,
+    },
+  },
+}));
+
+vi.mock('@/lib/esp/newsletter-subscribe', async () => {
+  const actual = await vi.importActual<
+    typeof import('../../src/lib/esp/newsletter-subscribe')
+  >('../../src/lib/esp/newsletter-subscribe');
+  return {
+    ...actual,
+    resolveBeehiivSubscribeTarget: mocks.resolveBeehiivSubscribeTarget,
+    pushEmailToBeehiiv: mocks.pushEmailToBeehiiv,
+  };
+});
+
+import { POST } from '../../src/app/api/subscribe/route';
+
+let testIpCounter = 0;
+
+function makeRequest(body: unknown) {
+  const ip = `198.51.100.${(testIpCounter++ % 200) + 1}`;
+  return new NextRequest('https://events.example/api/subscribe', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-forwarded-for': ip,
+    },
+    body: JSON.stringify(body),
+  });
+}
+
+describe('POST /api/subscribe (#720)', () => {
+  beforeEach(() => {
+    mocks.upsert.mockReset();
+    mocks.findUnique.mockReset();
+    mocks.resolveBeehiivSubscribeTarget.mockReset();
+    mocks.pushEmailToBeehiiv.mockReset();
+    mocks.upsert.mockResolvedValue({});
+    mocks.resolveBeehiivSubscribeTarget.mockReturnValue(null);
+  });
+
+  it('stores homepage subscribers locally when Beehiiv is not configured', async () => {
+    const res = await POST(makeRequest({ email: 'Ada@Example.COM', website: '' }));
+    const json = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(json.success).toBe(true);
+    expect(json.beehiiv).toBe('skipped');
+    expect(mocks.upsert).toHaveBeenCalledWith({
+      where: { email: 'ada@example.com' },
+      update: { source: 'homepage' },
+      create: { email: 'ada@example.com', source: 'homepage' },
+    });
+    expect(mocks.pushEmailToBeehiiv).not.toHaveBeenCalled();
+  });
+
+  it('scopes to an event and pushes to Beehiiv when configured', async () => {
+    mocks.findUnique.mockResolvedValue({
+      slug: 'ai-space-jam',
+      espEnabled: true,
+      espProvider: 'BEEHIIV',
+      espListId: 'pub_event',
+    });
+    mocks.resolveBeehiivSubscribeTarget.mockReturnValue({
+      publicationId: 'pub_event',
+      fromEvent: true,
+    });
+    mocks.pushEmailToBeehiiv.mockResolvedValue({
+      ok: true,
+      externalId: 'sub_1',
+    });
+
+    const res = await POST(
+      makeRequest({
+        email: 'bee@example.com',
+        website: '',
+        eventSlug: 'ai-space-jam',
+      })
+    );
+    const json = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(json.success).toBe(true);
+    expect(json.beehiiv).toBe('synced');
+    expect(mocks.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: {
+          email: 'bee@example.com',
+          source: 'event:ai-space-jam',
+        },
+      })
+    );
+    expect(mocks.pushEmailToBeehiiv).toHaveBeenCalledWith(
+      expect.objectContaining({
+        email: 'bee@example.com',
+        eventSlug: 'ai-space-jam',
+        publicationId: 'pub_event',
+      })
+    );
+  });
+
+  it('returns 404 for unknown eventSlug', async () => {
+    mocks.findUnique.mockResolvedValue(null);
+    const res = await POST(
+      makeRequest({ email: 'x@example.com', eventSlug: 'missing' })
+    );
+    expect(res.status).toBe(404);
+    expect(mocks.upsert).not.toHaveBeenCalled();
+  });
+
+  it('still succeeds when Beehiiv push fails (local upsert already done)', async () => {
+    mocks.findUnique.mockResolvedValue({
+      slug: 'ai-space-jam',
+      espEnabled: true,
+      espProvider: 'BEEHIIV',
+      espListId: 'pub_event',
+    });
+    mocks.resolveBeehiivSubscribeTarget.mockReturnValue({
+      publicationId: 'pub_event',
+      fromEvent: true,
+    });
+    mocks.pushEmailToBeehiiv.mockResolvedValue({
+      ok: false,
+      error: 'upstream down',
+    });
+
+    const res = await POST(
+      makeRequest({
+        email: 'soft@example.com',
+        eventSlug: 'ai-space-jam',
+      })
+    );
+    const json = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(json.success).toBe(true);
+    expect(json.beehiiv).toBe('failed');
+    expect(json.warning).toMatch(/temporarily unavailable/i);
+  });
+
+  it('honeypot pretends success without writing', async () => {
+    const res = await POST(
+      makeRequest({ email: 'bot@example.com', website: 'http://spam' })
+    );
+    expect(res.status).toBe(200);
+    expect(mocks.upsert).not.toHaveBeenCalled();
+  });
+
+  it('rejects invalid email', async () => {
+    const res = await POST(makeRequest({ email: 'not-an-email' }));
+    expect(res.status).toBe(400);
+  });
+});

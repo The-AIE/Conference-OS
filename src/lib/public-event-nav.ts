@@ -29,13 +29,10 @@ export const isNavGroup = (entry: NavEntry): entry is NavGroup =>
   'children' in entry;
 
 /**
- * Primary conversion CTA is "Register" (a styled button rendered separately).
- * "Tickets" stays a secondary nav item pointing at the same register page, so
- * visitors can review pricing without competing with the primary action label.
- *
- * Participation surfaces — venue/travel, the CFP, scholarships, volunteering —
- * live under one "About" menu. Flat, they pushed the bar to nine items and
- * crowded out the pages most visitors actually came for.
+ * Browse surfaces (Schedule, Speakers, Sponsors) stay top-level.
+ * Info pages live under "About". Participation actions are grouped under
+ * "Get Involved" (#720) so the hero can stay focused on Get Tickets +
+ * Subscribe. The layout still renders a separate primary Register CTA.
  */
 export const publicEventNav = (eventSlug: string): NavEntry[] => [
   { href: `/events/${eventSlug}`, label: 'Home', exact: true },
@@ -49,12 +46,20 @@ export const publicEventNav = (eventSlug: string): NavEntry[] => [
     children: [
       { href: `/events/${eventSlug}/venue`, label: 'Venue & Travel' },
       { href: `/events/${eventSlug}/faq`, label: 'FAQ' },
-      { href: `/events/${eventSlug}/cfp`, label: 'Call for Speakers' },
-      { href: `/events/${eventSlug}/scholarships`, label: 'Scholarships' },
+    ],
+  },
+  {
+    label: 'Get Involved',
+    children: [
+      { href: `/events/${eventSlug}/register`, label: 'Register' },
+      { href: `/events/${eventSlug}/cfp`, label: 'Submit a Talk' },
+      {
+        href: `/events/${eventSlug}/scholarships`,
+        label: 'Apply for a Scholarship',
+      },
       { href: `/events/${eventSlug}/volunteers`, label: 'Volunteer' },
     ],
   },
-  { href: `/events/${eventSlug}/register`, label: 'Tickets' },
 ];
 
 export function isNavItemActive(

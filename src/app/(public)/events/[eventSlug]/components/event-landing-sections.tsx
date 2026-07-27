@@ -11,6 +11,7 @@ import { SpaceHeroBg } from '@/components/space-hero-bg';
 import { SocialIcon } from '@/components/social-icon';
 import { PersonAvatar } from '@/components/person-avatar';
 import { ShareButtons } from '@/components/share-buttons';
+import { NewsletterSignupForm } from '@/components/newsletter-signup-form';
 import { getReadableTextColor } from '@/lib/theme';
 import {
   aboutBodyToSafeHtml,
@@ -143,23 +144,6 @@ function PrimaryCta({
   );
 }
 
-function SecondaryCta({
-  href,
-  children,
-}: {
-  href: string;
-  children: ReactNode;
-}) {
-  return (
-    <Link
-      href={href}
-      className="inline-flex items-center justify-center rounded-full border border-white/30 px-6 py-3 font-semibold text-white transition-colors hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
-    >
-      {children}
-    </Link>
-  );
-}
-
 function VenueHighlight({
   eventSlug,
   venue,
@@ -225,27 +209,21 @@ function HeroSection(props: EventLandingSectionsProps) {
     eventFormatLabel,
     venue,
     capacityAvailability,
-    scheduleIsPublished,
     social,
     ticketSaleOpen,
-    cfpOpen,
-    scholarshipOpen,
-    hasPublishedVolunteerNeeds,
-    showScheduleCta = true,
     emphasizeVenue = false,
-    scheduleCtaLabel = 'View Schedule',
     registerCtaLabel = 'Register',
   } = props;
 
-  const customCta =
+  // #720: hero is exactly two CTAs — Get Tickets + Subscribe.
+  // Organizer custom CTA href still wins when both label + href are set;
+  // label is forced to "Get Tickets" so the hero stays focused.
+  const ticketsHref =
     resolved.heroCtaLabel && resolved.heroCtaHref
-      ? { label: resolved.heroCtaLabel, href: resolved.heroCtaHref }
-      : null;
-
-  const registerLabel = resolved.heroCtaLabel || registerCtaLabel;
-  const scheduleLabel = scheduleIsPublished
-    ? scheduleCtaLabel
-    : 'Schedule coming soon';
+      ? resolved.heroCtaHref
+      : `/events/${eventSlug}/register`;
+  const showTicketsCta =
+    (resolved.heroCtaLabel && resolved.heroCtaHref) || ticketSaleOpen;
 
   return (
     <>
@@ -358,50 +336,29 @@ function HeroSection(props: EventLandingSectionsProps) {
             </div>
           </div>
 
-          <div className="mb-8 flex flex-wrap gap-3">
-            {customCta ? (
-              <PrimaryCta href={customCta.href} resolved={resolved}>
-                {customCta.label}
+          {/* #720: two hero CTAs only — Get Tickets + Beehiiv subscribe form.
+              Participation (Register/CFP/Scholarship/Volunteer) lives under
+              Get Involved in the public nav. */}
+          <div className="mb-8 flex flex-col gap-4 lg:flex-row lg:items-start lg:gap-5">
+            {showTicketsCta ? (
+              <PrimaryCta
+                href={ticketsHref}
+                resolved={resolved}
+                className="shrink-0"
+              >
+                Get Tickets
               </PrimaryCta>
-            ) : (
-              ticketSaleOpen && (
-                <PrimaryCta href={`/events/${eventSlug}/register`} resolved={resolved}>
-                  {registerLabel}
-                </PrimaryCta>
-              )
-            )}
-            {cfpOpen && (
-              <Link
-                href={`/events/${eventSlug}/cfp`}
-                className="inline-flex items-center justify-center rounded-full bg-rocket-700 px-6 py-3 font-semibold text-white transition-colors hover:bg-rocket-800"
-              >
-                Submit a Talk
-              </Link>
-            )}
-            {scholarshipOpen && (
-              <Link
-                href={`/events/${eventSlug}/scholarships`}
-                className="inline-flex items-center justify-center rounded-full bg-rocket-700 px-6 py-3 font-semibold text-white transition-colors hover:bg-rocket-800"
-              >
-                Apply for Scholarship
-              </Link>
-            )}
-            {hasPublishedVolunteerNeeds && (
-              <Link
-                href={`/events/${eventSlug}/volunteers`}
-                className="inline-flex items-center justify-center rounded-full bg-rocket-700 px-6 py-3 font-semibold text-white transition-colors hover:bg-rocket-800"
-              >
-                Volunteer
-              </Link>
-            )}
-            {showScheduleCta ? (
-              <SecondaryCta href={`/events/${eventSlug}/schedule`}>
-                {scheduleLabel}
-              </SecondaryCta>
             ) : null}
-            <SecondaryCta href={`/events/${eventSlug}/review`}>
-              Leave a review
-            </SecondaryCta>
+            <div className="min-w-0 flex-1">
+              <NewsletterSignupForm
+                eventSlug={eventSlug}
+                buttonLabel="Subscribe to stay in the loop"
+                variant="hero"
+              />
+              <p className="mt-2 text-xs text-white/50">
+                Event news and speaker announcements. No spam.
+              </p>
+            </div>
           </div>
 
           <div className="mb-6">
