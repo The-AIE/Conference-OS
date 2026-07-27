@@ -90,7 +90,9 @@ test('legacy event ticket links redirect permanently to registration', async ({
 });
 
 test('public branding is cleared when client navigation leaves an event', async ({ page }) => {
-  await page.goto('/events');
+  // The directory lives at `/` now and `/events` 308s there (#657), so the
+  // journey starts — and goBack() lands — on the root.
+  await page.goto('/');
 
   // #414: default (non-event) brand label is "Conference home", not bare "Conference".
   const headerBrand = page.locator('header').getByRole('link').first();
@@ -101,7 +103,7 @@ test('public branding is cleared when client navigation leaves an event', async 
   await expect(headerBrand).not.toHaveAttribute('aria-label', 'Conference home');
 
   await page.goBack();
-  await expect(page).toHaveURL(/\/events$/);
+  await expect(page).toHaveURL(/\/$/);
   await expect(headerBrand).toHaveAttribute('aria-label', 'Conference home');
 });
 

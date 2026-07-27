@@ -69,11 +69,12 @@ function slugify(title: string): string {
  * live in scripts/space-jam-portrait-briefs.json; scripts/
  * process-space-jam-portraits.mjs turns raw renders into the committed webp.
  *
- * Anyone added to the demo cast later without a matching portrait falls back to
- * the DiceBear placeholder rather than rendering a broken image. That fallback
- * is silent, so a slug typo looks like "the art didn't work" — if someone shows
- * up as a robot they weren't meant to be, check the slug against the filename
- * first.
+ * Anyone added to the demo cast without a matching portrait FAILS THE SEED
+ * (2026-07-27, Mark): the old DiceBear fallback was silent, so a slug typo
+ * looked like "the art didn't work", and placeholder robots kept leaking
+ * into demo databases and onto the homepage marquee. In-repo painted assets
+ * are the only permitted source — paint the portrait (or fix the slug)
+ * before growing the cast.
  *
  * Adding a cast member: docs/runbooks/space-jam-demo-assets.md
  */
@@ -139,7 +140,22 @@ function speakerPhotoUrl(name: string): string {
   if (PORTRAIT_SLUGS.has(slug)) {
     return `/avatars/space-jam/${slug}.webp`;
   }
-  return `https://api.dicebear.com/9.x/bottts/png?seed=${encodeURIComponent(name)}`;
+  throw new Error(
+    `No painted portrait for "${name}" (expected public/avatars/space-jam/${slug}.webp). ` +
+      `DiceBear placeholders are banned from seeds — add the portrait per ` +
+      `docs/runbooks/space-jam-demo-assets.md, or fix the slug.`
+  );
+}
+
+/**
+ * Lenient variant for casts that legitimately outgrow the portrait set —
+ * CFP submitters include walk-on characters who never reach a public
+ * surface. Unmapped names store null (the UI renders initials), never a
+ * placeholder service URL.
+ */
+function speakerPhotoUrlOrNull(name: string): string | null {
+  const slug = portraitSlug(name);
+  return PORTRAIT_SLUGS.has(slug) ? `/avatars/space-jam/${slug}.webp` : null;
 }
 
 /**
@@ -3138,7 +3154,7 @@ async function main() {
           lastName: c.lastName,
           email: c.email,
           bio: c.bio,
-          photoUrl: speakerPhotoUrl(fullName),
+          photoUrl: speakerPhotoUrlOrNull(fullName),
           organization: c.organization,
           jobTitle: c.jobTitle,
           talkTitle: c.talkTitle,

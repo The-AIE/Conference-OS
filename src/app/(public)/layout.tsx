@@ -32,6 +32,17 @@ interface PublicLayoutProps {
 }
 
 /**
+ * Header links for site-level pages (no event in context). The homepage
+ * moved into this route group (#657) and gave up its own HomeNav header,
+ * so the layout carries the site nav now. Deliberately short: Events IS
+ * the root page, and Contact lives in the homepage's site directory.
+ */
+const SITE_NAV_LINKS = [
+  { label: 'News', href: '/news' },
+  { label: 'About', href: '/about' },
+];
+
+/**
  * Desktop "About" menu. A disclosure button rather than a hover menu: hover-only
  * menus are unreachable by keyboard and hostile on touch, and this same header
  * renders on tablets.
@@ -363,8 +374,10 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
             }`}
           >
             {/* Logo/Title — stays left; nav is right-justified so it clears the mark (#719) */}
+            {/* Site-level pages link the brand to `/` — the directory lives
+                there now, and `/events` is a 308 back to it (#657). */}
             <Link
-              href={eventSlug ? `/events/${eventSlug}` : '/events'}
+              href={eventSlug ? `/events/${eventSlug}` : '/'}
               className="vt-nav-brand flex min-h-11 min-w-0 shrink-0 items-center gap-2"
               aria-label={logoLabel}
             >
@@ -456,6 +469,32 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
               </nav>
             )}
 
+            {/* Site navigation — non-event pages (home, news, about, legal).
+                The search box sits inline with these in the same header row
+                (2026-07-27, Mark). "Primary" / "Primary mobile" are the
+                accessible names the responsive e2e gate keys on for the
+                org home (tests/e2e/responsive.spec.ts). */}
+            {!eventSlug && (
+              <nav
+                aria-label="Primary"
+                className="hidden min-w-0 flex-1 items-center justify-end gap-0.5 md:flex"
+              >
+                {SITE_NAV_LINKS.map((item) => {
+                  const active = isNavItemActive(pathname, item);
+                  return (
+                    <Link
+                      key={item.href}
+                      href={item.href}
+                      aria-current={active ? 'page' : undefined}
+                      className={navLinkClass(active)}
+                    >
+                      {item.label}
+                    </Link>
+                  );
+                })}
+              </nav>
+            )}
+
             {/* Right side actions */}
             <div className="flex shrink-0 items-center gap-2 sm:gap-3">
               <SearchForm
@@ -468,30 +507,68 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
               />
               <ContextualHelpPanel />
               <ConditionalUserButton />
-              {eventSlug && (
-                <button
-                  type="button"
-                  onClick={() => setSidebarOpen(!sidebarOpen)}
-                  className={`vt-nav-menu-btn inline-flex min-h-11 min-w-11 items-center justify-center rounded-md md:hidden ${
-                    isBroadside
-                      ? 'text-stone-700 hover:bg-stone-900/5 hover:text-stone-900'
-                      : 'text-gray-300 hover:bg-white/10 hover:text-white'
-                  }`}
-                  aria-label={
-                    sidebarOpen ? 'Close navigation menu' : 'Open navigation menu'
-                  }
-                  aria-expanded={sidebarOpen}
-                  aria-controls="event-mobile-navigation"
-                >
-                  {sidebarOpen ? (
-                    <X className="h-6 w-6" />
-                  ) : (
-                    <Menu className="h-6 w-6" />
-                  )}
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => setSidebarOpen(!sidebarOpen)}
+                className={`vt-nav-menu-btn inline-flex min-h-11 min-w-11 items-center justify-center rounded-md md:hidden ${
+                  isBroadside
+                    ? 'text-stone-700 hover:bg-stone-900/5 hover:text-stone-900'
+                    : 'text-gray-300 hover:bg-white/10 hover:text-white'
+                }`}
+                aria-label={
+                  sidebarOpen ? 'Close navigation menu' : 'Open navigation menu'
+                }
+                aria-expanded={sidebarOpen}
+                aria-controls={
+                  eventSlug ? 'event-mobile-navigation' : 'home-mobile-navigation'
+                }
+              >
+                {sidebarOpen ? (
+                  <X className="h-6 w-6" />
+                ) : (
+                  <Menu className="h-6 w-6" />
+                )}
+              </button>
             </div>
           </div>
+
+          {/* Mobile site navigation — non-event pages. Same open/close state
+              as the event menu; #home-mobile-navigation and "Primary mobile"
+              are contract names for the responsive e2e gate. Always in DOM
+              so the button's aria-controls target exists. */}
+          {!eventSlug && (
+            <div
+              id="home-mobile-navigation"
+              hidden={!sidebarOpen}
+              className={`border-t px-2 py-4 md:hidden ${
+                isBroadside ? 'border-stone-200' : 'border-white/10'
+              } ${sidebarOpen ? '' : 'hidden'}`}
+            >
+              <div className="mb-3 sm:hidden">
+                <SearchForm
+                  action="/search"
+                  placeholder="Search"
+                  variant={isBroadside ? 'public' : 'public-dark'}
+                />
+              </div>
+              <nav aria-label="Primary mobile" className="space-y-1">
+                {SITE_NAV_LINKS.map((item) => {
+                  const active = isNavItemActive(pathname, item);
+                  return (
+                    <Link
+                      key={item.href}
+                      href={item.href}
+                      aria-current={active ? 'page' : undefined}
+                      className={mobileNavLinkClass(active)}
+                      onClick={() => setSidebarOpen(false)}
+                    >
+                      {item.label}
+                    </Link>
+                  );
+                })}
+              </nav>
+            </div>
+          )}
 
           {/* Mobile Navigation — always in DOM so aria-controls targets exist */}
           {eventSlug && (

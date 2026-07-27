@@ -232,9 +232,12 @@
   100% { opacity: 0; transform: translate(-250px, 150px) rotate(-35deg); }
 }
 
-/* Company-logo/name marquee ticker */
+/* Company-logo/speaker-portrait marquee ticker. 150s, not 75s: Mark asked
+   for a slower scroll (2026-07-27), and the strip also carries more items
+   now (portraits joined the logos), which at a fixed duration would have
+   made the apparent px/s speed faster, not slower. */
 .ata-ticker-track {
-  animation: ata-ticker 75s linear infinite;
+  animation: ata-ticker 150s linear infinite;
   will-change: transform;
 }
 

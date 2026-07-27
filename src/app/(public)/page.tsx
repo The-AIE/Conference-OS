@@ -19,31 +19,41 @@
  * `loadHomepageData()` swallows database errors for the same reason: a missing
  * table must degrade, not 500.
  *
- * Section order is client-approved (2026-07-26):
- *   hero → sizzle reel → organizations → past speakers → upcoming events →
- *   past events → news → newsletter → footer
- * The reel sits directly beneath the hero because the film is the strongest
- * argument the page has, and it should run before anything asks the reader to
- * scroll further.
+ * Section order (2026-07-27, revised for #657):
+ *   hero → events directory → sizzle reel → speakers & organizations →
+ *   past speakers → news → newsletter → site directory
+ *
+ * The directory leads because `/` is the site home and its job is to get
+ * people to an event; the marketing sections support that rather than gating
+ * it. It replaces the separate upcoming-events and past-events sections that
+ * used to sit mid-page — `<EventsDirectory />` renders upcoming, the archive
+ * and the community Meetup feed from one shared implementation, so `/` and
+ * any future listing surface cannot drift apart.
+ *
+ * Chrome comes from the (public) layout (#657): this page moved INTO the
+ * route group, so the sticky header (brand, inline search, help, account),
+ * the skip link, `main#main-content` and the attribution footer are all
+ * layout-owned. The page must NOT render its own skip link, `<main>`, nav
+ * or copyright bar — that would duplicate landmarks and ids. The old
+ * HomeNav header and footer bottom bar were deleted with this move.
  */
 export const revalidate = 60;
 
 import Link from 'next/link';
 import { format } from 'date-fns';
-import { Calendar, MapPin, Users, ArrowRight, ArrowUpRight, Play, Clock } from 'lucide-react';
+import { Calendar, MapPin, ArrowUpRight, Play } from 'lucide-react';
 import { SpaceHeroBg } from '@/components/space-hero-bg';
-import { HomeNav } from '@/components/home-nav';
 import { CountdownTimer } from '@/components/countdown-timer';
-import { CompanyMarquee, type MarqueeCompany } from '@/components/company-marquee';
+import { CompanyMarquee, type MarqueeEntry } from '@/components/company-marquee';
 import { NewsletterSignupForm } from '@/components/newsletter-signup-form';
-import { PastSpeakers, type PastSpeaker } from '@/components/past-speakers';
+import { PastSpeakers, isUsableSpeakerPhoto, type PastSpeaker } from '@/components/past-speakers';
 import { SocialIcon } from '@/components/social-icon';
 import { loadHomepageData } from '@/lib/homepage-data';
-import { formatEventCardStatsLine } from '@/lib/public-availability-messaging';
 import { getEventTypeCapabilities, getEventTypeLabel } from '@/lib/event-type';
 import { isDemoFlagActive } from '@/lib/demo-mode';
 import { getDemoEnabledEvents } from '@/lib/demo-mode-server';
 import { DemoDiscovery } from '@/components/demo-discovery';
+import { EventsDirectory } from '@/components/events-directory';
 
 /** Literal non-company strings that appear in real speakerCompany data. */
 const NON_COMPANY_STRINGS = new Set([
@@ -69,12 +79,10 @@ export default async function Home({
   searchParams?: Promise<{ demo?: string | string[] }>;
 }) {
   const {
-    events,
     nextEvent,
     sponsors,
     speakerCompanyRows,
     organization,
-    pastEvents,
     pastSpeakerSessions,
     posts,
   } = await loadHomepageData();
@@ -94,19 +102,29 @@ export default async function Home({
   const featured = org?.featuredEvent ?? nextEvent ?? null;
   const featuredCaps = getEventTypeCapabilities(featured?.eventType);
 
-  // ─── Organizations: real logos only ─────────────────────────────────
+  // ─── Marquee: sponsor logos + speaker portraits, real assets only ───
   // Text wordmark fallbacks were dropped on request — a row of set type reads
-  // as missing assets. A sponsor without a logoUrl is simply not shown.
+  // as missing assets. A sponsor without a logoUrl is simply not shown, and a
+  // speaker without a usable photo stays out of the strip.
   const sponsorLogoByName = new Map(sponsors.map((s) => [s.companyName, s.logoUrl]));
-  const marqueeCompanies: MarqueeCompany[] = Array.from(
+  const marqueeCompanies: MarqueeEntry[] = Array.from(
     new Set([
       ...sponsors.map((s) => s.companyName),
       ...speakerCompanyRows.map((s) => s.speakerCompany as string),
     ])
   )
     .filter((name) => !NON_COMPANY_STRINGS.has(name.trim()))
-    .map((name) => ({ name, logoUrl: sponsorLogoByName.get(name) ?? null }))
-    .filter((c) => Boolean(c.logoUrl))
+    .map((name) => {
+      const logo = sponsorLogoByName.get(name) ?? null;
+      return {
+        name,
+        // DiceBear URLs are seed placeholders, not marks — a database seeded
+        // before #718/#822 may still carry them. Drop, never render.
+        imageUrl: logo && !logo.includes('dicebear.com') ? logo : null,
+        kind: 'company' as const,
+      };
+    })
+    .filter((c) => Boolean(c.imageUrl))
     .sort((a, b) => a.name.localeCompare(b.name));
 
   // ─── Past speakers ──────────────────────────────────────────────────
@@ -133,20 +151,26 @@ export default async function Home({
     photo: s.speakerPhoto,
   }));
 
-  const upcoming = events.filter((e) => new Date(e.endDate) >= new Date());
+  // Speaker portraits ride the marquee alongside sponsor logos (2026-07-27,
+  // Mark): the strip shows the people as well as the organizations. Interleave
+  // so faces and logos alternate rather than clumping by kind. Photos reuse
+  // the PastSpeakers usability gate, so retired hosts never resurface here.
+  const speakerFaces: MarqueeEntry[] = pastSpeakers
+    .filter((s) => s.photo && isUsableSpeakerPhoto(s.photo))
+    .map((s) => ({ name: s.name, imageUrl: s.photo as string, kind: 'person' as const }));
+
+  const marqueeItems: MarqueeEntry[] = [];
+  for (let i = 0; i < Math.max(marqueeCompanies.length, speakerFaces.length); i++) {
+    if (i < marqueeCompanies.length) marqueeItems.push(marqueeCompanies[i]);
+    if (i < speakerFaces.length) marqueeItems.push(speakerFaces[i]);
+  }
+
   const reelUrl = org?.sizzleVideoUrl ?? null;
 
   return (
-    <div className="ata-theme min-h-screen bg-space-900">
-      {/* Skip link — the homepage sits outside the (public) layout, so it must
-          own WCAG 2.4.1 itself. Preserved from #635; do not remove. */}
-      <a
-        href="#main-content"
-        className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-[100] focus:rounded-md focus:bg-white focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-space-900 focus:shadow-lg focus:outline focus:outline-2 focus:outline-offset-2 focus:outline-nebula-500"
-      >
-        Skip to main content
-      </a>
-
+    <div className="min-h-screen bg-space-900">
+      {/* No skip link and no <main> here — the (public) layout owns both
+          (WCAG 2.4.1). A second #main-content would be a duplicate id. */}
       {demoActive && (
         <DemoDiscovery
           events={demoEvents.map((e: { id: string; slug: string; name: string; description: string | null; startDate: Date; endDate: Date }) => ({
@@ -160,9 +184,10 @@ export default async function Home({
         />
       )}
 
-      {/* ─── 1. Hero — the featured event ───────────────────────────── */}
-      <header className="relative flex min-h-screen items-center justify-center overflow-hidden" style={{ backgroundColor: '#0B1426' }}>
-        <HomeNav siteName={siteName} logoUrl={org?.logoUrl} contactEmail={org?.contactEmail} />
+      {/* ─── 1. Hero — the featured event. The (public) layout's sticky
+              header sits above, so the hero fills the remaining viewport
+              rather than layering its own nav on top. ─────────────────── */}
+      <section className="relative flex min-h-[calc(100vh-4rem)] items-center justify-center overflow-hidden" style={{ backgroundColor: '#0B1426' }}>
         <SpaceHeroBg seed={42} starCount={45} shootingStarCount={2} preload />
 
         <div className="relative z-10 mx-auto max-w-4xl px-4 pb-16 pt-24 text-center sm:px-6 sm:pb-20 sm:pt-28">
@@ -235,10 +260,27 @@ export default async function Home({
         </div>
 
         <div className="absolute bottom-0 left-0 right-0 h-32 bg-gradient-to-t from-[#0B1426] to-transparent" />
-      </header>
+      </section>
 
-      <main id="main-content" tabIndex={-1} className="outline-none">
-        {/* ─── 2. Sizzle reel — directly under the hero ─────────────── */}
+      <div>
+        {/* ─── 2. Events directory — leads the page ──────────────────
+             `/` is the site home and its job is to get people to an event
+             (#657), so the listing comes first and the marketing sections
+             below support it rather than gating it. The directory is shared
+             with any other surface that needs a listing, so the two cannot
+             drift; it carries the upcoming cards, the archive, and the
+             community Meetup feed together. ─────────────────────────── */}
+        <section id="events" className="mx-auto max-w-6xl px-4 py-16 sm:px-6 sm:py-20 lg:px-8">
+          <div className="mb-10 text-center">
+            <span className="text-xs uppercase tracking-widest text-white/55">What&rsquo;s next</span>
+            <h2 className="mt-3 text-3xl font-bold text-white sm:text-4xl">
+              Upcoming <span className="text-[#66AAFF]">Events</span>
+            </h2>
+          </div>
+          <EventsDirectory />
+        </section>
+
+        {/* ─── 3. Sizzle reel ────────────────────────────────────────── */}
         {reelUrl && (
           <section className="border-b border-white/10 bg-space-900 py-16 sm:py-20">
             <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
@@ -274,17 +316,17 @@ export default async function Home({
           </section>
         )}
 
-        {/* ─── 3. Organizations ─────────────────────────────────────── */}
-        {marqueeCompanies.length > 0 && (
+        {/* ─── 4. Speakers & organizations marquee ──────────────────── */}
+        {marqueeItems.length > 0 && (
           <section className="border-b border-white/10 bg-space-900 py-8">
             <p className="mb-4 text-center text-xs uppercase tracking-widest text-white/55">
-              Organizations represented at {siteName}
+              Speakers and organizations at {siteName}
             </p>
-            <CompanyMarquee companies={marqueeCompanies} />
+            <CompanyMarquee items={marqueeItems} />
           </section>
         )}
 
-        {/* ─── 4. Past speakers ─────────────────────────────────────── */}
+        {/* ─── 5. Past speakers ─────────────────────────────────────── */}
         {pastSpeakers.length > 0 && (
           <section className="bg-[#0d1a30] py-16 sm:py-20">
             <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
@@ -307,134 +349,7 @@ export default async function Home({
           </section>
         )}
 
-        {/* ─── 5. Upcoming events ───────────────────────────────────── */}
-        {upcoming.length > 0 && (
-          <section id="events" className="mx-auto max-w-6xl px-4 py-16 sm:px-6 sm:py-20 lg:px-8">
-            <div className="mb-10 text-center">
-              <span className="text-xs uppercase tracking-widest text-white/55">What&rsquo;s next</span>
-              <h2 className="mt-3 text-3xl font-bold text-white sm:text-4xl">
-                Upcoming <span className="text-[#66AAFF]">Events</span>
-              </h2>
-            </div>
-            <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
-              {upcoming.map((event) => {
-                const caps = getEventTypeCapabilities(event.eventType);
-                return (
-                  <Link
-                    key={event.id}
-                    href={`/events/${event.slug}`}
-                    aria-label={`View ${event.name}`}
-                    className="group flex flex-col overflow-hidden rounded-xl border border-white/10 bg-space-800 transition-all hover:-translate-y-0.5 hover:border-nebula-400/60 hover:shadow-lg hover:shadow-nebula-900/40"
-                  >
-                    {/* Feature image. A card without one reads as dead, so a
-                        gradient stands in rather than a blank box. */}
-                    <div className="relative flex h-40 items-end overflow-hidden bg-gradient-to-br from-nebula-900 to-space-700">
-                      {event.bannerUrl && (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img src={event.bannerUrl} alt="" className="absolute inset-0 h-full w-full object-cover" />
-                      )}
-                      <span className="absolute inset-0 bg-gradient-to-t from-space-900/85 to-transparent" />
-                      <span className="relative z-10 w-full px-4 pb-3 font-mono-stat text-[10px] uppercase tracking-[0.16em] text-white/70">
-                        {getEventTypeLabel(event.eventType)}
-                      </span>
-                    </div>
-
-                    <div className="flex flex-1 flex-col gap-2 p-5">
-                      <h3 className="text-lg font-semibold text-white transition-colors group-hover:text-nebula-300">
-                        {event.name}
-                      </h3>
-                      {event.description && (
-                        <p className="line-clamp-2 text-sm text-gray-400">{event.description}</p>
-                      )}
-                      <div className="mt-auto flex flex-col gap-2 border-t border-white/[0.06] pt-4 text-sm text-gray-400">
-                        <span className="flex items-center gap-2">
-                          <Calendar className="h-4 w-4 shrink-0 text-nebula-400" />
-                          {format(new Date(event.startDate), 'MMM d, yyyy')}
-                        </span>
-                        {event.venue ? (
-                          <span className="flex items-center gap-2">
-                            <MapPin className="h-4 w-4 shrink-0 text-nebula-400" />
-                            {event.venue.name}, {event.venue.city}
-                          </span>
-                        ) : (
-                          <span className="flex items-center gap-2">
-                            <Clock className="h-4 w-4 shrink-0 text-nebula-400" />
-                            Online
-                          </span>
-                        )}
-                        <span className="flex items-center gap-2">
-                          <Users className="h-4 w-4 shrink-0 text-nebula-400" />
-                          {formatEventCardStatsLine({
-                            registered: event._count.registrations,
-                            sessions: event._count.sessions,
-                            tracks: event._count.tracks,
-                          })}
-                        </span>
-                      </div>
-                      <span className="mt-3 inline-flex items-center gap-1 text-sm font-medium text-nebula-300 transition-all group-hover:gap-2">
-                        {caps.registerCtaLabel} <ArrowRight className="h-4 w-4" />
-                      </span>
-                    </div>
-                  </Link>
-                );
-              })}
-            </div>
-          </section>
-        )}
-
-        {/* ─── 6. Past events — deliberately quieter than the cards
-                 above, so the eye lands on "upcoming" first ─────────── */}
-        {pastEvents.length > 0 && (
-          <section id="past" className="bg-[#0d1a30] py-16 sm:py-20">
-            <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
-              <div className="mb-10 text-center">
-                <span className="text-xs uppercase tracking-widest text-white/55">The archive</span>
-                <h2 className="mt-3 text-3xl font-bold text-white sm:text-4xl">
-                  Past <span className="text-[#66AAFF]">Events</span>
-                </h2>
-              </div>
-              <div className="overflow-hidden rounded-xl border border-white/10">
-                {pastEvents.map((event) => (
-                  <Link
-                    key={event.id}
-                    href={`/events/${event.slug}`}
-                    className="flex items-center gap-5 border-b border-white/[0.06] px-5 py-4 transition last:border-b-0 hover:bg-white/[0.03]"
-                  >
-                    <span className="hidden h-[52px] w-[88px] shrink-0 overflow-hidden rounded bg-gradient-to-br from-space-700 to-space-900 sm:block">
-                      {event.bannerUrl && (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img src={event.bannerUrl} alt="" className="h-full w-full object-cover" />
-                      )}
-                    </span>
-                    <span className="flex-1">
-                      <span className="block text-base font-semibold text-white">{event.name}</span>
-                      {/* white/50, not white/45. This section's background is
-                          #0d1a30 rather than the page's darker space-900, and
-                          at 12px white/45 composites to #7a818d for 4.43:1 —
-                          under the 4.5:1 WCAG AA floor. white/50 gives 5.20:1.
-                          The sibling "Recap" label below already uses /50. */}
-                      <span className="mt-0.5 block text-xs text-white/50">
-                        {format(new Date(event.startDate), 'yyyy')}
-                        {event.venue ? ` · ${event.venue.city}` : ''}
-                        {event._count.sessions > 0 ? ` · ${event._count.sessions} sessions` : ''}
-                      </span>
-                    </span>
-                    <span className="hidden font-mono-stat text-[10px] uppercase tracking-[0.14em] text-white/50 sm:inline">
-                      Recap
-                    </span>
-                  </Link>
-                ))}
-              </div>
-              <p className="mt-8 text-center">
-                <Link href="/events" className="text-sm font-medium text-[#66AAFF] hover:text-white">
-                  Browse the full archive →
-                </Link>
-              </p>
-            </div>
-          </section>
-        )}
-
-        {/* ─── 7. News — onsite, replacing outbound newsletter links ── */}
+        {/* ─── 6. News — onsite, replacing outbound newsletter links ── */}
         {posts.length > 0 && (
           <section id="news" className="mx-auto max-w-6xl px-4 py-16 sm:px-6 sm:py-20 lg:px-8">
             <div className="mb-10 text-center">
@@ -472,7 +387,7 @@ export default async function Home({
           </section>
         )}
 
-        {/* ─── 8. Newsletter ────────────────────────────────────────── */}
+        {/* ─── 7. Newsletter ────────────────────────────────────────── */}
         <section id="subscribe" className="relative overflow-hidden py-20 sm:py-24" style={{ backgroundColor: '#0B1426' }}>
           <SpaceHeroBg seed={256} starCount={20} shootingStarCount={1} imageOpacity={0.4} />
           <div className="relative z-10 mx-auto max-w-3xl px-4 text-center sm:px-6 lg:px-8">
@@ -489,10 +404,12 @@ export default async function Home({
             <p className="mt-3 text-xs text-white/55">No spam, unsubscribe anytime.</p>
           </div>
         </section>
-      </main>
+      </div>
 
-      {/* ─── 9. Footer ──────────────────────────────────────────────── */}
-      <footer className="border-t border-white/10 bg-space-900">
+      {/* ─── 8. Site directory — the fat-footer link grid. Copyright and
+              product attribution are NOT here: the (public) layout footer
+              renders both once, directly below this section. ──────────── */}
+      <section aria-label="Site directory" className="border-t border-white/10 bg-space-900">
         <div className="mx-auto grid max-w-6xl gap-10 px-4 py-14 sm:grid-cols-2 sm:px-6 lg:grid-cols-4 lg:px-8">
           <div className="sm:col-span-2 lg:col-span-1">
             {org?.logoUrl && (
@@ -525,12 +442,17 @@ export default async function Home({
           <div>
             <h4 className="mb-4 text-[11px] font-bold uppercase tracking-[0.14em] text-white">Events</h4>
             <ul className="flex flex-col gap-3">
-              <li><Link href="/events" className="text-sm text-white/45 transition hover:text-white">Upcoming Events</Link></li>
-              <li><Link href="/events?filter=past" className="text-sm text-white/45 transition hover:text-white">Past Events</Link></li>
+              {/* The listing lives on this page now (#657), so these are
+                  in-page anchors rather than links to /events, which 308s here. */}
+              <li><Link href="/#events" className="text-sm text-white/45 transition hover:text-white">Upcoming Events</Link></li>
+              <li><Link href="/#past" className="text-sm text-white/45 transition hover:text-white">Past Events</Link></li>
               <li><Link href="/speakers" className="text-sm text-white/45 transition hover:text-white">Speakers</Link></li>
             </ul>
           </div>
 
+          {/* Hidden entirely when every entry is absent — a heading over an
+              empty list reads as a broken page, not a small community. */}
+          {(posts.length > 0 || org?.newsletterUrl || org?.contactEmail) && (
           <div>
             <h4 className="mb-4 text-[11px] font-bold uppercase tracking-[0.14em] text-white">Community</h4>
             <ul className="flex flex-col gap-3">
@@ -549,6 +471,7 @@ export default async function Home({
               )}
             </ul>
           </div>
+          )}
 
           <div>
             <h4 className="mb-4 text-[11px] font-bold uppercase tracking-[0.14em] text-white">Legal</h4>
@@ -561,26 +484,7 @@ export default async function Home({
             </ul>
           </div>
         </div>
-
-        <div className="border-t border-white/[0.06]">
-          <div className="mx-auto flex max-w-6xl flex-col gap-3 px-4 py-5 text-xs text-white/45 sm:flex-row sm:items-center sm:justify-between sm:px-6 lg:px-8">
-            <span>&copy; {new Date().getFullYear()} {siteName}. All rights reserved.</span>
-            {/*
-              Product attribution, linked. This install runs on ConferenceOS and
-              the footer is where that belongs — it stays out of the event
-              branding above, which is organizer-owned.
-            */}
-            <a
-              href="https://conferenceos.io"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="font-mono-stat inline-flex items-center gap-1 text-[10px] tracking-[0.1em] uppercase transition hover:text-white"
-            >
-              Powered by conferenceos.io <ArrowUpRight size={10} aria-hidden={true} />
-            </a>
-          </div>
-        </div>
-      </footer>
+      </section>
     </div>
   );
 }

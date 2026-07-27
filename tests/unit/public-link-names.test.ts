@@ -15,12 +15,8 @@ function source(relativePath: string): string {
 }
 
 describe('public page accessible link names (#270)', () => {
-  it('names event cards and icon-only links on the home page', () => {
-    const home = source('src/app/page.tsx');
-    const nav = source('src/components/home-nav.tsx');
-
-    // Event cards carry the event name, so "View" is never the whole name.
-    expect(home).toContain('aria-label={`View ${event.name}`}');
+  it('names icon-only links on the home page', () => {
+    const home = source('src/app/(public)/page.tsx');
 
     // Social links are icon-only, so each needs its own label. The old
     // partner-logo assertions were dropped with the All Things AI branding:
@@ -30,20 +26,45 @@ describe('public page accessible link names (#270)', () => {
     expect(home).toContain('aria-label="YouTube"');
     expect(home).toContain('aria-label="X"');
 
-    // The home link in the nav is named from the organization.
-    expect(nav).toContain('aria-label={`${siteName} — Home`}');
-
-    // WCAG 2.4.1: the homepage sits outside the (public) layout, so it owns
-    // its own skip link. Regression guard — this was nearly lost in a merge.
-    expect(home).toContain('Skip to main content');
-    expect(home).toContain('id="main-content"');
+    // WCAG 2.4.1: the homepage lives inside the (public) route group (#657),
+    // so the skip link and #main-content are layout-owned. The page must NOT
+    // add its own — that would duplicate the landmark and the id.
+    const layout = source('src/app/(public)/layout.tsx');
+    expect(layout).toContain('Skip to main content');
+    expect(layout).toContain('id="main-content"');
+    expect(home).not.toContain('id="main-content"');
+    expect(home).not.toContain('Skip to main content');
   });
 
-  it('names event cards on the events index', () => {
-    const eventsIndex = source('src/app/(public)/events/page.tsx');
+  it('keeps the (public) layout header contract for site-level pages', () => {
+    // Successor to the deleted home-nav.test.ts (#657): the (public) layout
+    // owns the site header now, so its composition rules are guarded here.
+    const layout = source('src/app/(public)/layout.tsx');
 
-    expect(eventsIndex).toContain('aria-label={actionLabel}');
-    expect(eventsIndex).toContain('View ${event.name}');
+    // Brand links to `/` on site-level pages — never `/events`, which 308s
+    // back to `/` and would loop the primary nav affordance.
+    expect(layout).toContain("href={eventSlug ? `/events/${eventSlug}` : '/'}");
+    expect(layout).not.toContain(": '/events'}");
+
+    // Site nav is exactly News + About; Events IS the root page, and the
+    // header carries no product attribution (that lives in the footer).
+    // "Primary" / "Primary mobile" are the contract names the responsive
+    // e2e gate expects on the org home.
+    expect(layout).toMatch(/SITE_NAV_LINKS = \[\s*\{ label: 'News', href: '\/news' \},\s*\{ label: 'About', href: '\/about' \},\s*\]/);
+    expect(layout).toContain('aria-label="Primary"');
+    expect(layout).toContain('aria-label="Primary mobile"');
+    expect(layout).toContain('id="home-mobile-navigation"');
+    const header = layout.slice(0, layout.indexOf('</header>'));
+    expect(header).not.toContain('Powered by');
+  });
+
+  it('names event cards in the shared events directory', () => {
+    // The listing moved from the /events page (now a 308 to /) into the
+    // shared EventsDirectory component (#657).
+    const directory = source('src/components/events-directory.tsx');
+
+    expect(directory).toContain('aria-label={actionLabel}');
+    expect(directory).toContain('View ${event.name}');
   });
 });
 
@@ -65,10 +86,10 @@ describe('All Things AI de-branding stays de-branded', () => {
    * cheaper than re-auditing it each time.
    */
   const PUBLIC_SURFACES = [
-    'src/app/page.tsx',
+    'src/app/(public)/page.tsx',
     'src/app/(public)/events/page.tsx',
-    'src/components/home-nav.tsx',
-    'src/components/home-nav-mobile.tsx',
+    'src/app/(public)/layout.tsx',
+    'src/components/events-directory.tsx',
   ];
 
   const BANNED = [
@@ -89,19 +110,22 @@ describe('All Things AI de-branding stays de-branded', () => {
   }
 
   it('attributes the platform in the footer, as a real link', () => {
-    const home = source('src/app/page.tsx');
+    // The homepage moved into (public) (#657), so attribution renders once,
+    // from the layout footer — the page's own copyright bar was removed.
+    const layout = source('src/app/(public)/layout.tsx');
 
-    expect(home).toContain('https://conferenceos.io');
-    expect(home).toContain('Powered by conferenceos.io');
+    expect(layout).toContain('https://conferenceos.io');
+    expect(layout).toContain('Powered by ConferenceOS');
   });
 
   it('falls back to the event name, not a conference logo, on bannerless cards', () => {
     // The ATA wordmark used to fill this slot, branding every organizer's
-    // bannerless event — and the demo — as All Things AI.
-    const eventsIndex = source('src/app/(public)/events/page.tsx');
+    // bannerless event — and the demo — as All Things AI. The listing lives
+    // in the shared EventsDirectory now (#657).
+    const directory = source('src/components/events-directory.tsx');
 
-    expect(eventsIndex).not.toContain('ATA_LOGO_URL');
-    expect(eventsIndex).toContain('event.bannerUrl ?');
+    expect(directory).not.toContain('ATA_LOGO_URL');
+    expect(directory).toContain('event.bannerUrl ?');
   });
 });
 

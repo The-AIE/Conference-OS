@@ -22,12 +22,9 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       changeFrequency: "weekly",
       priority: 1.0,
     },
-    {
-      url: `${baseUrl}/events`,
-      lastModified: new Date(),
-      changeFrequency: "daily",
-      priority: 0.9,
-    },
+    // `/events` is deliberately absent: it now 308s to `/` (#657), and listing
+    // a redirect in a sitemap tells crawlers to index a URL that immediately
+    // sends them elsewhere. The root entry above is the canonical listing.
   ];
 
   try {

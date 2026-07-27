@@ -3,7 +3,7 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
-// See src/app/page.tsx for why this changed from force-dynamic to ISR —
+// See src/app/(public)/page.tsx for why this changed from force-dynamic to ISR —
 // same fix, same reasoning (this route is one of the two Lighthouse CI
 // URLs that failed the performance budget on PR #19). Nothing here is
 // per-request personalized.

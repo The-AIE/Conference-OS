@@ -30,14 +30,27 @@ function isSameOriginPhoto(photo: string): boolean {
   return photo.startsWith('/') && !photo.startsWith('//');
 }
 
-/** Drop hotlinks to hosts we no longer control for product branding. */
-function isUsableSpeakerPhoto(photo: string): boolean {
+/**
+ * Drop hotlinks to hosts we no longer control for product branding.
+ * Exported: the homepage marquee applies the same gate before putting a
+ * portrait in the scroller, so the two surfaces cannot disagree about
+ * which photos are usable.
+ */
+export function isUsableSpeakerPhoto(photo: string): boolean {
   if (isSameOriginPhoto(photo)) return true;
   try {
     const { hostname, protocol } = new URL(photo);
     // External photos must be HTTPS only (no mixed-content http:).
     if (protocol !== 'https:') return false;
     if (hostname === 'allthingsai.org' || hostname.endsWith('.allthingsai.org')) {
+      return false;
+    }
+    // DiceBear robots are seed placeholders, not portraits. Current seeds
+    // ship painted assets under public/avatars/ (#717), but a database
+    // seeded before that still carries these URLs — degrade to initials
+    // (grid) / drop (marquee) rather than advertising placeholder bots
+    // (2026-07-27, Mark).
+    if (hostname === 'api.dicebear.com' || hostname.endsWith('.dicebear.com')) {
       return false;
     }
     return true;

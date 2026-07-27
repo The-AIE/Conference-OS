@@ -41,9 +41,10 @@ describe("sitemap", () => {
 
     const routes = await sitemap();
 
+    // `/events` is deliberately absent (#657): it 308s to `/` now, and a
+    // sitemap must not send crawlers to a URL that immediately redirects.
     expect(routes.map((route) => route.url)).toEqual([
       "https://conference-os-vercel.vercel.app",
-      "https://conference-os-vercel.vercel.app/events",
       "https://conference-os-vercel.vercel.app/events/all-things-ai-2027",
       "https://conference-os-vercel.vercel.app/events/all-things-ai-2027/schedule",
       "https://conference-os-vercel.vercel.app/events/all-things-ai-2027/speakers",
@@ -97,9 +98,9 @@ describe("sitemap", () => {
 
     const routes = await sitemap();
 
+    // Root only — `/events` left the sitemap when it became a 308 (#657).
     expect(routes.map((route) => route.url)).toEqual([
       "https://conference-os-vercel.vercel.app",
-      "https://conference-os-vercel.vercel.app/events",
     ]);
     expect(errorSpy).toHaveBeenCalledWith(
       "[sitemap] Database query failed; returning static routes only."

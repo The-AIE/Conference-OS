@@ -13,11 +13,10 @@
  * see docs/runbooks/wcag-screen-reader-checklist.md.
  *
  * Covered by this file (auto-verifiable contracts):
- *   - Homepage (src/app/page.tsx) skip link + main id
+ *   - Public layout ((public)/layout.tsx) skip link + main id
  *   - Organizer/admin shell (admin-layout-client.tsx) skip link + main id
  *   - Newsletter signup form label + status/alert regions
  *   - Chat widget dialog semantics + live region + button types
- *   - Home mobile nav decorative icons
  *   - Demo discovery dialog naming
  *   - Push enable button contrast class (rocket-700, not rocket-500)
  *   - Event reviews filter chips: non-selected black text + gray-900 outline
@@ -42,12 +41,14 @@ function source(rel: string): string {
 // ─── Source contracts (no render) ─────────────────────────────────────
 
 describe('WCAG AA automated audit — source contracts (#103)', () => {
-  it('homepage has skip link to #main-content and main target with tabIndex', () => {
-    const page = source('src/app/page.tsx');
-    expect(page).toMatch(/href=["']#main-content["']/);
-    expect(page).toMatch(/Skip to main content/);
-    expect(page).toMatch(/id=["']main-content["']/);
-    expect(page).toMatch(/tabIndex=\{-1\}/);
+  it('public layout has skip link to #main-content and main target with tabIndex', () => {
+    // The homepage moved inside the (public) route group (#657), so the
+    // skip link and main landmark it used to own are the layout's contract.
+    const layout = source('src/app/(public)/layout.tsx');
+    expect(layout).toMatch(/href=["']#main-content["']/);
+    expect(layout).toMatch(/Skip to main content/);
+    expect(layout).toMatch(/id=["']main-content["']/);
+    expect(layout).toMatch(/tabIndex=\{-1\}/);
   });
 
   it('admin layout has skip link to #main-content and main target with tabIndex', () => {
@@ -80,12 +81,6 @@ describe('WCAG AA automated audit — source contracts (#103)', () => {
     expect(chat).toMatch(/type=["']button["']/);
     expect(chat).toMatch(/aria-hidden=["']true["']/);
     expect(chat).toMatch(/Escape/);
-  });
-
-  it('home mobile nav marks Menu/X icons aria-hidden', () => {
-    const nav = source('src/components/home-nav-mobile.tsx');
-    expect(nav).toMatch(/Menu[\s\S]*aria-hidden=["']true["']/);
-    expect(nav).toMatch(/X[\s\S]*aria-hidden=["']true["']/);
   });
 
   it('demo discovery is a named modal dialog with decorative close icon', () => {
@@ -266,11 +261,10 @@ describe('WCAG AA automated audit — coverage inventory (#103)', () => {
   it('documents auto-covered vs manual-only routes for maintainers', () => {
     // This is an intentional living inventory, not a runtime check of pages.
     const autoCovered = [
-      'GET / (homepage source contracts + skip/main)',
+      'GET / (homepage source contracts; skip/main owned by (public) layout)',
       'organizer shell (admin-layout-client skip/main)',
       'NewsletterSignupForm (label + status/alert)',
       'ChatWidget on event public pages (dialog + live region)',
-      'HomeNavMobile decorative icons',
       'DemoDiscovery modal naming',
       'PushEnableButton contrast class',
       'BugReporter Escape + dialog naming (source)',
