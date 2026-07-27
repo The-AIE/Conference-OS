@@ -145,8 +145,9 @@ function speakerPhotoUrl(name: string): string {
 /**
  * Hand-designed logo lockups under public/sponsors/space-jam/ (see
  * scripts/generate-space-jam-sponsor-logos.mjs), keyed by the same slug
- * as the SVG filename. Falls back to the DiceBear placeholder for any
- * sponsor added later without a matching hand-made asset.
+ * as the SVG filename. Unknown sponsors store null — public surfaces use
+ * resolvePublicSponsorLogoUrl (#718) for hand marks / company-name wordmarks.
+ * Never seed DiceBear geometric placeholders into logoUrl.
  */
 const HAND_DESIGNED_SPONSOR_LOGO_SLUGS = new Set([
   "mars-colonization-project",
@@ -172,12 +173,12 @@ function sponsorLogoSlug(companyName: string): string {
     .replace(/^-|-$/g, "");
 }
 
-function sponsorLogoUrl(companyName: string): string {
+function sponsorLogoUrl(companyName: string): string | null {
   const slug = sponsorLogoSlug(companyName);
   if (HAND_DESIGNED_SPONSOR_LOGO_SLUGS.has(slug)) {
     return `/sponsors/space-jam/${slug}.svg`;
   }
-  return `https://api.dicebear.com/9.x/shapes/png?seed=${encodeURIComponent(companyName)}`;
+  return null;
 }
 
 // ─── Track catalog ─────────────────────────────────────────

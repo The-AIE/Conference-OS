@@ -98,6 +98,34 @@ describe("toPublicSponsorBoothView", () => {
     expect(view.logoUrl).toBe("https://cdn.example/event-logo.png");
   });
 
+  it("strips DiceBear placeholder logos (#718) and substitutes hand marks when known", () => {
+    const dicebear =
+      "https://api.dicebear.com/9.x/shapes/png?seed=Helios%20Dynamics";
+    expect(
+      toPublicSponsorBoothView({
+        ...baseEs,
+        logoUrl: dicebear,
+        sponsor: {
+          ...baseEs.sponsor,
+          companyName: "Unknown Corp",
+          logoUrl: dicebear,
+        },
+      }).logoUrl
+    ).toBeNull();
+
+    expect(
+      toPublicSponsorBoothView({
+        ...baseEs,
+        logoUrl: dicebear,
+        sponsor: {
+          ...baseEs.sponsor,
+          companyName: "Helios Dynamics",
+          logoUrl: dicebear,
+        },
+      }).logoUrl
+    ).toBe("/sponsors/space-jam/helios-dynamics.svg");
+  });
+
   it("never includes private fields even if source had extra keys", () => {
     const dirty = {
       ...baseEs,

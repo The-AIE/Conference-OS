@@ -8,7 +8,12 @@
  * Pure public-booth view model. Intentionally excludes private sponsor-portal
  * fields (comp tickets, benefit statuses, registrations, clerkUserId).
  * Used by the public booth page and by a guard unit test.
+ *
+ * Logo URLs are resolved through #718's public sponsor-logo guard so DiceBear
+ * geometric placeholders never reach the booth hero (same as the wall).
  */
+
+import { resolvePublicSponsorLogoUrl } from "@/lib/sponsor-logo";
 
 export type PublicBoothOffer = {
   id: string;
@@ -98,7 +103,10 @@ export function toPublicSponsorBoothView(
     eventName: es.event.name,
     eventSponsorId: es.id,
     companyName: es.sponsor.companyName,
-    logoUrl: es.logoUrl || es.sponsor.logoUrl || null,
+    logoUrl: resolvePublicSponsorLogoUrl({
+      logoUrl: es.logoUrl || es.sponsor.logoUrl,
+      companyName: es.sponsor.companyName,
+    }),
     website: es.sponsor.website,
     linkedinUrl: es.sponsor.linkedinUrl,
     xHandle: es.sponsor.xHandle,

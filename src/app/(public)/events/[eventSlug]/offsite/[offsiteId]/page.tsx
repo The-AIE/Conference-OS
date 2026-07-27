@@ -19,6 +19,7 @@ import {
   mapsQueryFromLocation,
   resolveOpenInMapsUrl,
 } from '@/lib/offsite-events-core';
+import { resolvePublicSponsorLogoUrl } from '@/lib/sponsor-logo';
 /* eslint-disable @next/next/no-img-element */
 
 interface OffsiteDetailPageProps {
@@ -83,6 +84,12 @@ export default async function OffsiteDetailPage({
     query != null
       ? buildGoogleMapsEmbedUrl(query, getGoogleMapsApiKey())
       : null;
+  const hostLogo = offsite.sponsor
+    ? resolvePublicSponsorLogoUrl({
+        logoUrl: offsite.sponsor.logoUrl,
+        companyName: offsite.sponsor.companyName,
+      })
+    : null;
 
   return (
     <div className="bg-white py-12 sm:py-16">
@@ -126,9 +133,9 @@ export default async function OffsiteDetailPage({
 
         {offsite.sponsor && (
           <div className="mt-6 flex items-center gap-4 rounded-xl border border-gray-200 bg-gray-50 px-4 py-3">
-            {offsite.sponsor.logoUrl ? (
+            {hostLogo ? (
               <img
-                src={offsite.sponsor.logoUrl}
+                src={hostLogo}
                 alt=""
                 className="h-10 w-auto max-w-[140px] object-contain"
               />

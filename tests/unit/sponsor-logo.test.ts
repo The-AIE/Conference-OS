@@ -4,6 +4,8 @@
  * via any medium, is strictly prohibited.
  */
 
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   handDesignedSponsorLogoPath,
@@ -140,5 +142,29 @@ describe("sponsorLogoSlug", () => {
       "the-europa-institute"
     );
     expect(sponsorLogoSlug("Orbital Freight Co")).toBe("orbital-freight-co");
+  });
+});
+
+describe("demo seeds never write DiceBear sponsor logos (#718)", () => {
+  const root = join(__dirname, "..", "..");
+
+  it("AI Space Jam sponsorLogoUrl falls back to null, not shapes", () => {
+    const src = readFileSync(join(root, "scripts/seed-ai-space-jam.ts"), "utf8");
+    const fnStart = src.indexOf("function sponsorLogoUrl");
+    expect(fnStart).toBeGreaterThan(-1);
+    const fnBody = src.slice(fnStart, src.indexOf("\n}", fnStart) + 2);
+    expect(fnBody).not.toMatch(/dicebear/i);
+    expect(fnBody).toMatch(/return null/);
+  });
+
+  it("Orbital Summit sponsorLogoUrl never points at DiceBear", () => {
+    const src = readFileSync(
+      join(root, "scripts/seed-orbital-summit-2026.ts"),
+      "utf8"
+    );
+    const fnStart = src.indexOf("function sponsorLogoUrl");
+    expect(fnStart).toBeGreaterThan(-1);
+    const fnBody = src.slice(fnStart, src.indexOf("\n}", fnStart) + 2);
+    expect(fnBody).not.toMatch(/dicebear/i);
   });
 });

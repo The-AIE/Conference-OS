@@ -17,6 +17,7 @@ import {
   mapsQueryFromLocation,
   resolveOpenInMapsUrl,
 } from '@/lib/offsite-events-core';
+import { resolvePublicSponsorLogoUrl } from '@/lib/sponsor-logo';
 /* eslint-disable @next/next/no-img-element */
 
 interface OffsiteListPageProps {
@@ -96,6 +97,12 @@ export default async function OffsiteListPage({ params }: OffsiteListPageProps) 
               const mapsHref = resolveOpenInMapsUrl(item);
               const query = mapsQueryFromLocation(item);
               const appleHref = query ? buildAppleMapsUrl(query) : null;
+              const hostLogo = item.sponsor
+                ? resolvePublicSponsorLogoUrl({
+                    logoUrl: item.sponsor.logoUrl,
+                    companyName: item.sponsor.companyName,
+                  })
+                : null;
 
               return (
                 <li
@@ -148,9 +155,9 @@ export default async function OffsiteListPage({ params }: OffsiteListPageProps) 
 
                       {item.sponsor && (
                         <div className="mt-4 flex items-center gap-3">
-                          {item.sponsor.logoUrl ? (
+                          {hostLogo ? (
                             <img
-                              src={item.sponsor.logoUrl}
+                              src={hostLogo}
                               alt=""
                               className="h-8 w-auto max-w-[120px] object-contain"
                             />

@@ -156,9 +156,12 @@ function speakerPhotoUrl(name: string): string {
   );
 }
 
-/** DiceBear shapes mark — unique per sponsor company name. */
-function sponsorLogoUrl(companyName: string): string {
-  return `https://api.dicebear.com/9.x/shapes/png?seed=${encodeURIComponent(companyName)}`;
+/**
+ * Demo sponsor logos: no geometric DiceBear placeholders (#718).
+ * Null → public surfaces render company-name wordmarks (or hand marks when known).
+ */
+function sponsorLogoUrl(_companyName: string): string | null {
+  return null;
 }
 
 // ─── Venue rooms (exact names + jokes) ─────────────────────
