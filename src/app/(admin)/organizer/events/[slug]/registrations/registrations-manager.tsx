@@ -7,14 +7,14 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { useState, useTransition } from 'react';
 import type {
   RegistrationQuestion,
   RegistrationQuestionType,
   TicketInvoice,
   TicketOrder,
 } from '@prisma/client';
-import { Plus, Search } from 'lucide-react';
+import { Download, Plus, Search } from 'lucide-react';
 import type {
   PaginatedResult,
   RegistrationListRow,
@@ -32,6 +32,7 @@ import {
   RegistrationStatusBadge,
   SortableHeader,
 } from '../ticketing-ui';
+import { importLumaGuestsNowAction } from './actions';
 
 type InvoiceOrder = TicketOrder & {
   invoice: TicketInvoice | null;
@@ -74,6 +75,7 @@ export default function RegistrationsManagerClient({
   registrationQuestions: initialQuestions,
   invoiceOrders: initialInvoiceOrders,
   stripeConfigured,
+  lumaImportAvailable = false,
 }: {
   event: { id: string; name: string };
   slug: string;
@@ -84,6 +86,8 @@ export default function RegistrationsManagerClient({
   registrationQuestions: RegistrationQuestion[];
   invoiceOrders: InvoiceOrder[];
   stripeConfigured: boolean;
+  /** When true, show Luma "Import now" (env + integration + event id ready). */
+  lumaImportAvailable?: boolean;
 }) {
   const router = useRouter();
   const [invoiceOrders, setInvoiceOrders] = useState(initialInvoiceOrders);
@@ -95,6 +99,8 @@ export default function RegistrationsManagerClient({
     useState<QuestionForm>(EMPTY_QUESTION);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [lumaMessage, setLumaMessage] = useState<string | null>(null);
+  const [lumaPending, startLumaImport] = useTransition();
   const basePath = `/organizer/events/${slug}/registrations`;
   const queryValues = {
     sort: query.sort,
@@ -229,6 +235,20 @@ export default function RegistrationsManagerClient({
     }
   };
 
+  const importLumaGuests = () => {
+    setError(null);
+    setLumaMessage(null);
+    startLumaImport(async () => {
+      const result = await importLumaGuestsNowAction(slug);
+      if (!result.success) {
+        setError(result.error);
+        return;
+      }
+      setLumaMessage(result.message);
+      router.refresh();
+    });
+  };
+
   return (
     <div className="space-y-12">
       {error && (
@@ -236,13 +256,34 @@ export default function RegistrationsManagerClient({
           {error}
         </div>
       )}
+      {lumaMessage && (
+        <div
+          role="status"
+          className="rounded border border-emerald-700 bg-emerald-950 px-4 py-3 text-emerald-100"
+        >
+          {lumaMessage}
+        </div>
+      )}
 
       <section>
-        <div className="mb-6">
-          <h2 className="text-2xl font-bold">Registrations</h2>
-          <p className="text-sm text-gray-400">
-            Search, sort, and review attendee payment and check-in status.
-          </p>
+        <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <h2 className="text-2xl font-bold">Registrations</h2>
+            <p className="text-sm text-gray-400">
+              Search, sort, and review attendee payment and check-in status.
+            </p>
+          </div>
+          {lumaImportAvailable && (
+            <button
+              type="button"
+              onClick={importLumaGuests}
+              disabled={lumaPending || isLoading}
+              className="inline-flex items-center gap-2 rounded border border-violet-600 bg-violet-900/40 px-4 py-2 text-sm font-medium text-violet-100 hover:bg-violet-800/50 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              <Download size={16} aria-hidden />
+              {lumaPending ? 'Importing from Luma…' : 'Import from Luma now'}
+            </button>
+          )}
         </div>
 
         {query.codeId && (

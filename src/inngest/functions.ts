@@ -26,6 +26,10 @@ import {
   notFoundSpikeHourly,
   outboundLinkCheckWeekly,
 } from "./link-check";
+import {
+  lumaGuestImportCron,
+  lumaGuestImportOnDemand,
+} from "./luma-guest-import";
 
 const jobLog = createLogger("inngest");
 
@@ -105,4 +109,6 @@ export const functions = [
   webinarRegistrantDailyReconcile,
   outboundLinkCheckWeekly,
   notFoundSpikeHourly,
+  lumaGuestImportCron,
+  lumaGuestImportOnDemand,
 ];

@@ -8,6 +8,7 @@ export const dynamic = 'force-dynamic';
 import { notFound } from 'next/navigation';
 import { requireAdminOrDemoEvent } from '@/lib/auth';
 import { prisma } from '@/lib/db';
+import { isLumaConfigured, LUMA_INTEGRATION_ID, parseLumaEventConfig } from '@/lib/luma';
 import { getRegistrationPage } from '@/lib/ticketing-data-server';
 import {
   parseRegistrationQuery,
@@ -34,8 +35,14 @@ export default async function RegistrationsPage({
   if (!event) notFound();
 
   await cleanupExpiredPendingRegistrations({ eventId: event.id });
-  const [registrationPage, ticketTypes, registrationQuestions, invoiceOrders, selectedCode] =
-    await Promise.all([
+  const [
+    registrationPage,
+    ticketTypes,
+    registrationQuestions,
+    invoiceOrders,
+    selectedCode,
+    lumaIntegration,
+  ] = await Promise.all([
       getRegistrationPage(event.id, query),
       prisma.ticketType.findMany({
         where: { eventId: event.id },
@@ -61,7 +68,34 @@ export default async function RegistrationsPage({
             select: { id: true, code: true },
           })
         : Promise.resolve(null),
+      prisma.eventIntegration.findUnique({
+        where: {
+          eventId_integrationId: {
+            eventId: event.id,
+            integrationId: LUMA_INTEGRATION_ID,
+          },
+        },
+        select: { enabled: true, config: true },
+      }),
     ]);
+
+  const lumaConfig = parseLumaEventConfig(
+    lumaIntegration?.config &&
+      typeof lumaIntegration.config === 'object' &&
+      !Array.isArray(lumaIntegration.config)
+      ? Object.fromEntries(
+          Object.entries(lumaIntegration.config as Record<string, unknown>).filter(
+            (entry): entry is [string, string] => typeof entry[1] === 'string'
+          )
+        )
+      : null
+  );
+  const lumaImportAvailable = Boolean(
+    isLumaConfigured() &&
+      lumaIntegration?.enabled &&
+      lumaConfig.lumaEventId &&
+      ticketTypes.length > 0
+  );
 
   return (
     <div className="min-h-screen bg-gray-900 p-6 text-white">
@@ -80,7 +114,9 @@ export default async function RegistrationsPage({
           ticketTypes={ticketTypes}
           registrationQuestions={registrationQuestions}
           invoiceOrders={invoiceOrders}
-          stripeConfigured={Boolean(process.env.STRIPE_SECRET_KEY)}/>
+          stripeConfigured={Boolean(process.env.STRIPE_SECRET_KEY)}
+          lumaImportAvailable={lumaImportAvailable}
+        />
       </div>
     </div>
   );
