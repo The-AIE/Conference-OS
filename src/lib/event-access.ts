@@ -18,6 +18,7 @@
 
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import bcrypt from 'bcryptjs';
+import { resolveSigningSecret } from '@/lib/hmac-signing-secret';
 
 /** Cookie Max-Age / token TTL: 24 hours (short-lived unlock). */
 export const EVENT_ACCESS_COOKIE_MAX_AGE_SEC = 60 * 60 * 24;
@@ -44,11 +45,10 @@ export type EventAccessCookiePayload = {
 };
 
 function accessSecret(env: EventAccessCookieEnv = process.env): string {
-  return (
-    env['EVENT_ACCESS_SECRET']?.trim() ||
-    env['NEXTAUTH_SECRET']?.trim() ||
-    env['CLERK_SECRET_KEY']?.trim() ||
-    'event-access-dev-only'
+  return resolveSigningSecret(
+    ['EVENT_ACCESS_SECRET', 'NEXTAUTH_SECRET', 'CLERK_SECRET_KEY'],
+    'event-access-dev-only',
+    env
   );
 }
 

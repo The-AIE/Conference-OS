@@ -20,6 +20,7 @@
  */
 
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { resolveSigningSecret } from '@/lib/hmac-signing-secret';
 
 /** Invite magic-link TTL (14 days — email delivery window). */
 export const CFP_REVIEWER_INVITE_TTL_MS = 14 * 24 * 60 * 60 * 1000;
@@ -54,11 +55,10 @@ export interface CfpReviewerSessionPayload {
 }
 
 function inviteSecret(env: CfpReviewerInviteEnv = process.env): string {
-  return (
-    env['CFP_REVIEWER_INVITE_SECRET']?.trim() ||
-    env['NEXTAUTH_SECRET']?.trim() ||
-    env['CLERK_SECRET_KEY']?.trim() ||
-    'cfp-reviewer-invite-dev-only'
+  return resolveSigningSecret(
+    ['CFP_REVIEWER_INVITE_SECRET', 'NEXTAUTH_SECRET', 'CLERK_SECRET_KEY'],
+    'cfp-reviewer-invite-dev-only',
+    env
   );
 }
 

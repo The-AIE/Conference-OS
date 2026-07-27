@@ -16,15 +16,15 @@ import {
   type GoogleAdsEnv,
 } from './config';
 import { publicAppUrl } from '@/lib/public-app-url';
+import { resolveSigningSecret } from '@/lib/hmac-signing-secret';
 
 const STATE_TTL_MS = 15 * 60 * 1000;
 
 function stateSecret(env: GoogleAdsEnv = process.env): string {
-  return (
-    env.GOOGLE_ADS_CLIENT_SECRET?.trim() ||
-    env.NEXTAUTH_SECRET?.trim() ||
-    env.CLERK_SECRET_KEY?.trim() ||
-    'google-ads-oauth-dev-only'
+  return resolveSigningSecret(
+    ['GOOGLE_ADS_CLIENT_SECRET', 'NEXTAUTH_SECRET', 'CLERK_SECRET_KEY'],
+    'google-ads-oauth-dev-only',
+    env
   );
 }
 

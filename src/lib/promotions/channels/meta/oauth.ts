@@ -17,16 +17,20 @@ import {
   type MetaEnv,
 } from './config';
 import { publicAppUrl } from '@/lib/public-app-url';
+import { resolveSigningSecret } from '@/lib/hmac-signing-secret';
 
 const STATE_TTL_MS = 15 * 60 * 1000;
 
 function stateSecret(env: MetaEnv = process.env): string {
-  return (
-    env.META_APP_SECRET?.trim() ||
-    env.FACEBOOK_APP_SECRET?.trim() ||
-    env.NEXTAUTH_SECRET?.trim() ||
-    env.CLERK_SECRET_KEY?.trim() ||
-    'meta-oauth-dev-only'
+  return resolveSigningSecret(
+    [
+      'META_APP_SECRET',
+      'FACEBOOK_APP_SECRET',
+      'NEXTAUTH_SECRET',
+      'CLERK_SECRET_KEY',
+    ],
+    'meta-oauth-dev-only',
+    env
   );
 }
 

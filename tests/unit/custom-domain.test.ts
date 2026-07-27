@@ -88,6 +88,16 @@ describe("verification token", () => {
     expect(a).not.toBe(b);
     expect(a).not.toBe(c);
   });
+
+  it("throws in production auth env when no signing secrets are set (#852)", () => {
+    expect(() =>
+      buildCustomDomainVerificationToken(
+        "evt_1",
+        "conf.example.com",
+        { VERCEL_ENV: "production" } as unknown as NodeJS.ProcessEnv,
+      ),
+    ).toThrow(/CUSTOM_DOMAIN_VERIFY_SECRET/);
+  });
 });
 
 describe("mapCustomDomainPath", () => {

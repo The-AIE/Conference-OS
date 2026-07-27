@@ -16,15 +16,15 @@ import {
   type LinkedInEnv,
 } from './config';
 import { publicAppUrl } from '@/lib/public-app-url';
+import { resolveSigningSecret } from '@/lib/hmac-signing-secret';
 
 const STATE_TTL_MS = 15 * 60 * 1000;
 
 function stateSecret(env: LinkedInEnv = process.env): string {
-  return (
-    env.LINKEDIN_CLIENT_SECRET?.trim() ||
-    env.NEXTAUTH_SECRET?.trim() ||
-    env.CLERK_SECRET_KEY?.trim() ||
-    'linkedin-oauth-dev-only'
+  return resolveSigningSecret(
+    ['LINKEDIN_CLIENT_SECRET', 'NEXTAUTH_SECRET', 'CLERK_SECRET_KEY'],
+    'linkedin-oauth-dev-only',
+    env
   );
 }
 

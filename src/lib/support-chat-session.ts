@@ -24,6 +24,7 @@
  */
 
 import { createHmac, timingSafeEqual } from 'node:crypto';
+import { resolveSigningSecret } from '@/lib/hmac-signing-secret';
 
 /** Cookie that carries the signed ownership token. */
 export const SUPPORT_CHAT_OWNERSHIP_COOKIE = 'cos_support_chat';
@@ -51,11 +52,10 @@ export type SupportChatCookieEnv = {
 };
 
 function ownershipSecret(env: SupportChatCookieEnv = process.env): string {
-  return (
-    env.SUPPORT_CHAT_SECRET?.trim() ||
-    env.NEXTAUTH_SECRET?.trim() ||
-    env.CLERK_SECRET_KEY?.trim() ||
-    'support-chat-dev-only'
+  return resolveSigningSecret(
+    ['SUPPORT_CHAT_SECRET', 'NEXTAUTH_SECRET', 'CLERK_SECRET_KEY'],
+    'support-chat-dev-only',
+    env
   );
 }
 

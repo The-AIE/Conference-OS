@@ -90,6 +90,25 @@ describe('event access (#116)', () => {
       ).toBe(false);
     });
 
+    it('throws in production auth env when no signing secrets are set (#852)', () => {
+      expect(() =>
+        issueEventAccessToken('private-dinner', NOW, {
+          VERCEL_ENV: 'production',
+        })
+      ).toThrow(/EVENT_ACCESS_SECRET/);
+      expect(() =>
+        issueEventAccessToken('private-dinner', NOW, {
+          NEXT_PUBLIC_APP_ENV: 'production',
+        })
+      ).toThrow(/EVENT_ACCESS_SECRET/);
+      // Dev / NODE_ENV alone still issues with public fallback.
+      expect(() =>
+        issueEventAccessToken('private-dinner', NOW, {
+          NODE_ENV: 'production',
+        })
+      ).not.toThrow();
+    });
+
     it('rejects tampered, forged, wrong-secret, and expired tokens', () => {
       const token = issueEventAccessToken('private-dinner', NOW, ENV);
       const [body, sig] = token.split('.');

@@ -16,6 +16,7 @@ import {
   customDomainChallengeHostname,
   normalizeCustomDomain,
 } from "@/lib/custom-domain-core";
+import { resolveSigningSecret } from "@/lib/hmac-signing-secret";
 
 export {
   CUSTOM_DOMAIN_CHALLENGE_PREFIX,
@@ -29,11 +30,14 @@ export {
 } from "@/lib/custom-domain-core";
 
 function verificationSecret(env: NodeJS.ProcessEnv = process.env): string {
-  return (
-    env.CUSTOM_DOMAIN_VERIFY_SECRET?.trim() ||
-    env.CLERK_SECRET_KEY?.trim() ||
-    env.NEXTAUTH_SECRET?.trim() ||
-    "conferenceos-custom-domain-dev-only"
+  return resolveSigningSecret(
+    [
+      "CUSTOM_DOMAIN_VERIFY_SECRET",
+      "CLERK_SECRET_KEY",
+      "NEXTAUTH_SECRET",
+    ],
+    "conferenceos-custom-domain-dev-only",
+    env,
   );
 }
 
