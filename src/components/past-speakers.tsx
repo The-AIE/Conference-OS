@@ -35,7 +35,8 @@ function isUsableSpeakerPhoto(photo: string): boolean {
   if (isSameOriginPhoto(photo)) return true;
   try {
     const { hostname, protocol } = new URL(photo);
-    if (protocol !== 'https:' && protocol !== 'http:') return false;
+    // External photos must be HTTPS only (no mixed-content http:).
+    if (protocol !== 'https:') return false;
     if (hostname === 'allthingsai.org' || hostname.endsWith('.allthingsai.org')) {
       return false;
     }

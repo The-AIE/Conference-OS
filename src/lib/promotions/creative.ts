@@ -16,15 +16,13 @@ import { intentLabel } from './types';
 /** Launchpad preset — product-default palette when an event has no theme. */
 const DEFAULT_THEME = THEME_PRESETS.find((p) => p.id === 'launchpad')!;
 
-const HEX6 = /^#([0-9a-f]{6})$/i;
-
 function themeHex(
   value: string | null | undefined,
   fallback: string
 ): string {
-  return value && (isValidHex(value) || HEX6.test(value))
-    ? value
-    : fallback;
+  // isValidHex already requires #RRGGBB — reject anything else so ad prompts
+  // never interpolate free-form organizer strings into the model input.
+  return value && isValidHex(value) ? value : fallback;
 }
 
 /**

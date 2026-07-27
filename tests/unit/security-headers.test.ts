@@ -65,10 +65,14 @@ describe("security headers", () => {
 
     // #628: product brand + seed logos are same-origin; do not widen img-src
     // for CloudFront wordmarks or Wikimedia demo sponsor assets.
+    // #684: legacy conference brand hosts stay off img-src (pure shrinkage).
     const imgSrc = csp.split(";").find((d) => d.trim().startsWith("img-src"));
     expect(imgSrc).toBeDefined();
     expect(imgSrc).not.toContain("upload.wikimedia.org");
     expect(imgSrc).not.toContain("d2xsxph8kpxj0f.cloudfront.net");
+    expect(imgSrc).not.toContain("allthingsai.org");
+    expect(imgSrc).not.toContain("2025.allthingsai.org");
+    expect(imgSrc).not.toContain("2026.allthingsai.org");
   });
 
   it("rejects empty nonce", () => {
