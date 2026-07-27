@@ -11,6 +11,10 @@ import Script from 'next/script';
 import { prisma } from '@/lib/db';
 import { buildThemeCss, THEME_FONTS } from '@/lib/theme';
 import {
+  resolveVisualTemplate,
+  visualTemplateDataAttr,
+} from '@/lib/visual-templates';
+import {
   DemoOptInBanner,
   DemoRoleSelector,
 } from '@/components/demo-discovery';
@@ -64,6 +68,7 @@ export default async function EventPublicLayout({
       themeDarkBg: true,
       themeFont: true,
       themeButtonStyle: true,
+      features: true,
       gaMeasurementId: true,
       metaPixelId: true,
       linkedinPartnerId: true,
@@ -74,6 +79,8 @@ export default async function EventPublicLayout({
   if (!event) {
     return <>{children}</>;
   }
+
+  const visualTemplate = resolveVisualTemplate(event.features);
 
   // #116: PRIVATE + password → gate all public event pages behind unlock cookie.
   const onAccessPath = await isEventAccessPath(eventSlug);
@@ -111,11 +118,25 @@ export default async function EventPublicLayout({
       : event.customHeadScripts
     : null;
 
+  // Broadside prefers a serif display face when the organizer has not set a font.
+  const broadsideNeedsLora =
+    visualTemplate === 'broadside' &&
+    (!event.themeFont || event.themeFont === 'geist');
+  const loraCss =
+    'https://fonts.googleapis.com/css2?family=Lora:wght@400;500;600;700&display=swap';
+
   return (
-    <div data-event-theme="">
+    <div
+      data-event-theme=""
+      data-visual-template={visualTemplateDataAttr(visualTemplate)}
+    >
       {font?.googleCss && (
         // eslint-disable-next-line @next/next/no-page-custom-font
         <link rel="stylesheet" href={font.googleCss} />
+      )}
+      {broadsideNeedsLora && (
+        // eslint-disable-next-line @next/next/no-page-custom-font
+        <link rel="stylesheet" href={loraCss} />
       )}
       {themeCss && <style dangerouslySetInnerHTML={{ __html: themeCss }} />}
 

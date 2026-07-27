@@ -42,6 +42,7 @@ import {
   isEventRegistrationClosed,
   resolvePublicTicketCta,
 } from '@/lib/external-ticket';
+import { resolveVisualTemplate } from '@/lib/visual-templates';
 
 const FEATURED_SPEAKER_LIMIT = 8;
 const NON_SPEAKER_SESSION_TYPES = new Set(['BREAK', 'LUNCH', 'NETWORKING']);
@@ -412,6 +413,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
           formatSessionTime={(startTime) =>
             tzDateTime(startTime, event.timezone)
           }
+          visualTemplate={resolveVisualTemplate(event.features)}
         />
 
         {/* Conference EventReviews — APPROVED only aggregate + featured quotes */}

@@ -9,6 +9,7 @@ import {
   readExternalTicketUrl,
   resolvePublicTicketCta,
 } from '@/lib/external-ticket';
+import { resolveVisualTemplate } from '@/lib/visual-templates';
 
 export async function GET(request: NextRequest) {
   const slug = new URL(request.url).searchParams.get('slug');
@@ -25,6 +26,7 @@ export async function GET(request: NextRequest) {
       externalTicketUrl: true,
       status: true,
       endDate: true,
+      features: true,
     },
   });
   if (!event) {
@@ -57,6 +59,8 @@ export async function GET(request: NextRequest) {
           ? readExternalTicketUrl(event.externalTicketUrl)
           : null,
       showRegisterCta: ticketCta.kind !== 'hidden',
+      // #661: public header/nav must be template-aware.
+      visualTemplate: resolveVisualTemplate(event.features),
     },
     {
       headers: { 'Cache-Control': 'public, max-age=60' },

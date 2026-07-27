@@ -243,10 +243,198 @@
   100% { transform: translateX(-50%); }
 }
 
+/* ─── Visual templates (#661): Orbit / Broadside ───────────────────────────
+ * Structure is selected by [data-visual-template]. Brand colors still flow
+ * through [data-event-theme] CSS variables from Event.theme*.
+ */
+
+/* Orbit — formalizes the current mission-control look */
+[data-visual-template="orbit"] {
+  --vt-shell-bg: var(--color-space-900, #0b1426);
+  --vt-nav-bg: color-mix(in srgb, var(--color-space-900, #0b1426) 95%, transparent);
+  --vt-nav-fg: #e5e7eb;
+  --vt-nav-fg-muted: #d1d5db;
+  --vt-nav-hover-bg: rgba(255, 255, 255, 0.1);
+  --vt-nav-border: rgba(255, 255, 255, 0.1);
+  --vt-footer-bg: var(--color-space-900, #0b1426);
+  --vt-display-weight: 700;
+  --vt-card-lift: translateY(-2px);
+  --vt-section-y: 4rem;
+}
+
+[data-visual-template="orbit"] .vt-nav-link {
+  border-radius: 0.375rem;
+}
+
+[data-visual-template="orbit"] .vt-speaker-card {
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+[data-visual-template="orbit"] .vt-speaker-card:hover {
+  transform: var(--vt-card-lift);
+  box-shadow: 0 10px 24px -8px rgba(15, 23, 42, 0.35);
+}
+
+[data-visual-template="orbit"] .vt-schedule-row {
+  transition: background-color 0.15s ease, transform 0.15s ease;
+}
+
+[data-visual-template="orbit"] .vt-schedule-row:hover {
+  transform: translateY(-1px);
+}
+
+/* Broadside — publication / ink-on-paper */
+[data-visual-template="broadside"] {
+  --vt-shell-bg: #faf9f7;
+  --vt-nav-bg: rgba(250, 249, 247, 0.96);
+  --vt-nav-fg: #1c1917;
+  --vt-nav-fg-muted: #57534e;
+  --vt-nav-hover-bg: rgba(28, 25, 23, 0.06);
+  --vt-nav-border: rgba(28, 25, 23, 0.12);
+  --vt-footer-bg: #f5f2eb;
+  --vt-display-weight: 600;
+  --vt-section-y: 5.5rem;
+  --vt-display-family: "Lora", "Georgia", "Times New Roman", serif;
+  --vt-measure: 42rem;
+}
+
+[data-visual-template="broadside"] .vt-public-shell {
+  background-color: var(--vt-shell-bg);
+  color: #1c1917;
+}
+
+[data-visual-template="broadside"] .vt-public-header {
+  background-color: var(--vt-nav-bg) !important;
+  border-bottom-color: var(--vt-nav-border) !important;
+  backdrop-filter: blur(8px);
+}
+
+[data-visual-template="broadside"] .vt-nav-link {
+  color: var(--vt-nav-fg-muted) !important;
+  border-radius: 0;
+  font-weight: 500;
+}
+
+[data-visual-template="broadside"] .vt-nav-link:hover,
+[data-visual-template="broadside"] .vt-nav-link[aria-current="page"],
+[data-visual-template="broadside"] .vt-nav-link[aria-current="true"] {
+  color: var(--vt-nav-fg) !important;
+  background-color: transparent !important;
+  text-decoration: underline;
+  text-underline-offset: 0.35em;
+  text-decoration-thickness: 1.5px;
+}
+
+[data-visual-template="broadside"] .vt-nav-brand {
+  color: var(--vt-nav-fg) !important;
+}
+
+[data-visual-template="broadside"] .vt-nav-menu-btn {
+  color: var(--vt-nav-fg-muted) !important;
+}
+
+[data-visual-template="broadside"] .vt-nav-menu-btn:hover {
+  color: var(--vt-nav-fg) !important;
+  background-color: var(--vt-nav-hover-bg) !important;
+}
+
+[data-visual-template="broadside"] .vt-nav-panel {
+  background-color: #faf9f7 !important;
+  border-color: var(--vt-nav-border) !important;
+  color: var(--vt-nav-fg);
+}
+
+[data-visual-template="broadside"] .vt-register-cta {
+  background-color: var(--color-nebula-700, #1d4f9e) !important;
+  border-radius: 0.125rem !important;
+}
+
+[data-visual-template="broadside"] .vt-public-footer {
+  background-color: var(--vt-footer-bg) !important;
+  border-top-color: var(--vt-nav-border) !important;
+  color: #57534e !important;
+}
+
+[data-visual-template="broadside"] .vt-public-footer a {
+  color: #1c1917;
+}
+
+[data-visual-template="broadside"] .vt-public-footer .vt-footer-starfield {
+  display: none;
+}
+
+[data-visual-template="broadside"] .vt-hero {
+  background-color: #faf9f7 !important;
+  color: #1c1917;
+}
+
+[data-visual-template="broadside"] .vt-hero-display {
+  font-family: var(--vt-display-family);
+  font-weight: var(--vt-display-weight);
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+  color: #0c0a09;
+}
+
+[data-visual-template="broadside"] .vt-hero-sub {
+  color: #44403c !important;
+  max-width: var(--vt-measure);
+  font-size: 1.125rem;
+  line-height: 1.7;
+}
+
+[data-visual-template="broadside"] .vt-meta-label {
+  font-family: ui-sans-serif, system-ui, sans-serif;
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #78716c;
+}
+
+[data-visual-template="broadside"] .vt-speaker-card {
+  max-width: none;
+  transition: none;
+}
+
+[data-visual-template="broadside"] .vt-speaker-card:hover {
+  transform: none;
+  box-shadow: none;
+}
+
+[data-visual-template="broadside"] .vt-schedule-timeline {
+  border-left: 2px solid #e7e5e4;
+  padding-left: 1.5rem;
+}
+
+[data-visual-template="broadside"] .vt-schedule-row {
+  min-height: 5.5rem;
+  border-bottom: 1px solid #e7e5e4;
+  transition: none;
+}
+
+[data-visual-template="broadside"] .vt-schedule-row:hover {
+  transform: none;
+  background-color: transparent;
+}
+
+[data-visual-template="broadside"] .vt-schedule-row:hover .vt-schedule-title {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .star-twinkle { animation: none; }
   .ata-shooting-star { display: none; }
   .ata-ticker-track { animation: none; overflow-x: auto; }
+
+  [data-visual-template="orbit"] .vt-speaker-card,
+  [data-visual-template="orbit"] .vt-speaker-card:hover,
+  [data-visual-template="orbit"] .vt-schedule-row,
+  [data-visual-template="orbit"] .vt-schedule-row:hover {
+    transition: none !important;
+    transform: none !important;
+  }
 }
 
 /* Subtle starfield for dark hero sections */

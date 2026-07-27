@@ -38,6 +38,11 @@ import { normalizeExternalTicketUrl } from '@/lib/external-ticket';
 import { isEventType } from '@/lib/event-type';
 import { isPlaceholderEmail } from '@/lib/placeholder-contact';
 import {
+  DEFAULT_VISUAL_TEMPLATE,
+  isVisualTemplateId,
+  mergeVisualTemplateIntoFeatures,
+} from '@/lib/visual-templates';
+import {
   resolveTicketRoleFields,
   type TicketRoleKind,
 } from '@/lib/ticket-role';
@@ -903,6 +908,8 @@ export async function updateBranding(
     themeDarkBg: string | null;
     themeFont: string | null;
     themeButtonStyle: string | null;
+    /** #661: Orbit | Broadside — stored on Event.features.visual_template. */
+    visualTemplate?: 'orbit' | 'broadside';
   }
 ) {
   await requireAdmin();
@@ -919,6 +926,22 @@ export async function updateBranding(
     });
   })();
 
+  const existing = await prisma.event.findUnique({
+    where: { id: eventId },
+    select: { features: true },
+  });
+  if (!existing) {
+    throw new Error('Event not found');
+  }
+
+  const template = isVisualTemplateId(data.visualTemplate)
+    ? data.visualTemplate
+    : DEFAULT_VISUAL_TEMPLATE;
+  const features = mergeVisualTemplateIntoFeatures(
+    existing.features,
+    template
+  ) as import('@prisma/client').Prisma.InputJsonValue;
+
   const updated = await prisma.event.update({
     where: { id: eventId },
     data: {
@@ -928,12 +951,14 @@ export async function updateBranding(
       themeFont: data.themeFont,
       themeButtonStyle: data.themeButtonStyle,
       logoUrl: logoParsed,
+      features,
     },
   });
 
   revalidatePath(`/organizer/events/${updated.slug}/settings`);
   revalidatePath(`/events/${updated.slug}`);
   revalidatePath(`/${updated.slug}`);
+  revalidatePath(`/api/public/brand`);
   return updated;
 }
 

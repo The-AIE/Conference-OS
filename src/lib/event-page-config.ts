@@ -13,6 +13,7 @@
  */
 
 import { getReadableTextColor, isValidHex } from '@/lib/theme';
+import { resolveCanonicalAccent } from '@/lib/visual-templates';
 import { escapeHtml } from '@/lib/safe-html';
 import { getDefaultSectionEntriesForEventType } from '@/lib/event-type';
 
@@ -229,15 +230,14 @@ export function resolveEventPageConfig(
   const heroImageUrl =
     nonEmpty(config?.heroImageUrl) ?? nonEmpty(fallback.bannerUrl);
 
-  // Prefer config accent when it is a valid hex; invalid/blank values fall
-  // through to event theme colors so partial config never blanks branding.
-  const accentCandidates = [
-    nonEmpty(config?.accentColor),
-    nonEmpty(fallback.themeAccentColor),
-    nonEmpty(fallback.themePrimaryColor),
-  ];
-  const accentColor =
-    accentCandidates.find((c): c is string => isValidHex(c)) ?? null;
+  // #661 accent authority: Event.themeAccentColor is canonical;
+  // EventPageConfig.accentColor is legacy fallback only when Event is null.
+  const accentColor = resolveCanonicalAccent({
+    themeAccentColor: fallback.themeAccentColor,
+    pageConfigAccentColor: config?.accentColor,
+    themePrimaryColor: fallback.themePrimaryColor,
+    isValidHex,
+  });
   const accentTextColor = getReadableTextColor(accentColor);
 
   return {

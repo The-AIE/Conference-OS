@@ -105,9 +105,10 @@ export default function PublicPageSection({
   const [heroImageUrl, setHeroImageUrl] = useState(
     pageConfig?.heroImageUrl ?? event.bannerUrl ?? ''
   );
+  // #661: Event.themeAccentColor is canonical; pageConfig.accentColor is legacy.
   const [accentColor, setAccentColor] = useState(
-    pageConfig?.accentColor ??
-      event.themeAccentColor ??
+    event.themeAccentColor ??
+      pageConfig?.accentColor ??
       event.themePrimaryColor ??
       ''
   );

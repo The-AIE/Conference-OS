@@ -9,6 +9,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
   revalidatePath: vi.fn(),
+  eventFindUnique: vi.fn(),
   eventUpdate: vi.fn(),
   venueCreate: vi.fn(),
   venueUpdate: vi.fn(),
@@ -22,7 +23,10 @@ vi.mock('@/lib/auth', () => ({ requireAdmin: mocks.requireAdmin }));
 vi.mock('next/cache', () => ({ revalidatePath: mocks.revalidatePath }));
 vi.mock('@/lib/db', () => ({
   prisma: {
-    event: { update: mocks.eventUpdate },
+    event: {
+      findUnique: mocks.eventFindUnique,
+      update: mocks.eventUpdate,
+    },
     venue: {
       create: mocks.venueCreate,
       update: mocks.venueUpdate,
@@ -78,6 +82,8 @@ describe('URL save action boundaries', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.requireAdmin.mockResolvedValue('admin-1');
+    // #661 updateBranding reads features before update for visual_template merge
+    mocks.eventFindUnique.mockResolvedValue({ id: 'event-1', features: {} });
     mocks.eventUpdate.mockImplementation(({ data }) =>
       Promise.resolve({ id: 'event-1', slug: 'cosmic-2027', ...data })
     );

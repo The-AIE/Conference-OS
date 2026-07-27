@@ -8,6 +8,7 @@ import { notFound } from "next/navigation";
 import { SpeakerCard, type SpeakerCardTalk } from "@/components/SpeakerCard";
 import { isSchedulePublished } from "@/lib/schedule-visibility";
 import { isSessionWithinEventWindow } from "@/lib/schedule-editor";
+import { resolveVisualTemplate } from "@/lib/visual-templates";
 
 export async function generateMetadata({
   params,
@@ -144,23 +145,60 @@ export default async function SpeakersPage({
   const grouped = groupSpeakers(publicSessions);
   const keynotes = grouped.filter((s) => s.isKeynote);
   const regularSpeakers = grouped.filter((s) => !s.isKeynote);
+  const visualTemplate = resolveVisualTemplate(event.features);
+  const isBroadside = visualTemplate === "broadside";
 
   return (
-    <div className="container mx-auto px-4 py-12">
-      <div className="text-center mb-10">
-        <h1 className="text-2xl md:text-3xl font-bold mb-2">Speakers</h1>
-        <p className="text-muted-foreground mb-4">{event.name}</p>
+    <div
+      className={
+        isBroadside
+          ? "mx-auto max-w-4xl px-4 py-16 sm:px-6"
+          : "container mx-auto px-4 py-12"
+      }
+      data-speaker-variant={
+        isBroadside ? "portrait-editorial" : "flip-dense"
+      }
+    >
+      <div className={isBroadside ? "mb-12" : "mb-10 text-center"}>
+        <h1
+          className={
+            isBroadside
+              ? "vt-hero-display mb-3 text-4xl text-stone-950 sm:text-5xl"
+              : "mb-2 text-2xl font-bold md:text-3xl"
+          }
+        >
+          Speakers
+        </h1>
+        <p
+          className={
+            isBroadside
+              ? "text-base text-stone-600"
+              : "mb-4 text-muted-foreground"
+          }
+        >
+          {event.name}
+        </p>
       </div>
 
       {keynotes.length > 0 && (
         <section className="mb-14" aria-labelledby="keynote-speakers-heading">
           <h2
             id="keynote-speakers-heading"
-            className="text-xl font-bold mb-6 text-center"
+            className={
+              isBroadside
+                ? "vt-meta-label mb-6"
+                : "mb-6 text-center text-xl font-bold"
+            }
           >
             Keynote Speakers
           </h2>
-          <div className="flex flex-wrap justify-center gap-6">
+          <div
+            className={
+              isBroadside
+                ? "divide-y divide-stone-200"
+                : "flex flex-wrap justify-center gap-6"
+            }
+          >
             {keynotes.map((speaker) => (
               <SpeakerCard
                 key={speaker.name}
@@ -170,6 +208,7 @@ export default async function SpeakersPage({
                 organization={speaker.organization}
                 talks={speaker.talks}
                 eventSlug={event.slug}
+                visualTemplate={visualTemplate}
               />
             ))}
           </div>
@@ -178,10 +217,23 @@ export default async function SpeakersPage({
 
       {regularSpeakers.length > 0 && (
         <section className="mb-14" aria-labelledby="speakers-heading">
-          <h2 id="speakers-heading" className="text-xl font-bold mb-6 text-center">
+          <h2
+            id="speakers-heading"
+            className={
+              isBroadside
+                ? "vt-meta-label mb-6"
+                : "mb-6 text-center text-xl font-bold"
+            }
+          >
             Speakers
           </h2>
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-6">
+          <div
+            className={
+              isBroadside
+                ? "divide-y divide-stone-200"
+                : "grid grid-cols-1 gap-6 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5"
+            }
+          >
             {regularSpeakers.map((speaker) => (
               <SpeakerCard
                 key={speaker.name}
@@ -191,6 +243,7 @@ export default async function SpeakersPage({
                 organization={speaker.organization}
                 talks={speaker.talks}
                 eventSlug={event.slug}
+                visualTemplate={visualTemplate}
               />
             ))}
           </div>
@@ -198,7 +251,7 @@ export default async function SpeakersPage({
       )}
 
       {publicSessions.length === 0 && (
-        <p className="text-center text-muted-foreground py-12">
+        <p className="py-12 text-center text-muted-foreground">
           Speakers will be announced soon. Stay tuned!
         </p>
       )}

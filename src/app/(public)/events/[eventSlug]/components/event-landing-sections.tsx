@@ -119,6 +119,8 @@ export type EventLandingSectionsProps = {
   tracks: TrackCard[];
   tracksSectionTitle: string;
   formatSessionTime: (startTime: Date) => string;
+  /** #661 visual template — structural art direction for hero/speakers. */
+  visualTemplate?: 'orbit' | 'broadside';
 };
 
 function primaryButtonStyle(resolved: ResolvedEventPageConfig): CSSProperties | undefined {
@@ -223,6 +225,91 @@ function VenueHighlight({
   );
 }
 
+function HeroMetaGrid({
+  dateRange,
+  venue,
+  capacityAvailability,
+  eventFormatLabel,
+  emphasizeVenue,
+  registerCtaLabel,
+  variant,
+}: {
+  dateRange: string;
+  venue: LandingVenue;
+  capacityAvailability: EventLandingSectionsProps['capacityAvailability'];
+  eventFormatLabel: string;
+  emphasizeVenue: boolean;
+  registerCtaLabel: string;
+  variant: 'orbit' | 'broadside';
+}) {
+  const isBroadside = variant === 'broadside';
+  const iconClass = isBroadside
+    ? 'mt-1 h-5 w-5 flex-shrink-0 text-stone-500'
+    : 'mt-1 h-6 w-6 flex-shrink-0 text-nebula-400';
+  const labelClass = isBroadside
+    ? 'vt-meta-label'
+    : 'text-sm font-medium text-gray-400';
+  const valueClass = isBroadside
+    ? 'text-base font-semibold text-stone-900'
+    : 'text-lg font-semibold text-white';
+  const subClass = isBroadside ? 'text-sm text-stone-500' : 'text-sm text-gray-400';
+
+  return (
+    <div
+      className={
+        isBroadside
+          ? 'mb-10 grid grid-cols-1 gap-6 border-y border-stone-200 py-6 sm:grid-cols-2'
+          : 'mb-8 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4'
+      }
+      data-hero-meta={variant}
+    >
+      <div className="flex items-start gap-3">
+        <Calendar className={iconClass} aria-hidden="true" />
+        <div>
+          <p className={labelClass}>Date</p>
+          <p className={valueClass}>{dateRange}</p>
+        </div>
+      </div>
+      {venue && (
+        <div className="flex items-start gap-3">
+          <MapPin className={iconClass} aria-hidden="true" />
+          <div>
+            <p className={labelClass}>
+              {emphasizeVenue ? 'Destination' : 'Location'}
+            </p>
+            <p className={valueClass}>{venue.name}</p>
+            <p className={subClass}>
+              {venue.city}, {venue.state}
+            </p>
+          </div>
+        </div>
+      )}
+      {capacityAvailability ? (
+        <div className="flex items-start gap-3">
+          <Users className={iconClass} aria-hidden="true" />
+          <div>
+            <p className={labelClass}>
+              {registerCtaLabel === 'RSVP'
+                ? 'Seats'
+                : registerCtaLabel === 'Enroll'
+                  ? 'Enrollment'
+                  : 'Registration'}
+            </p>
+            <p className={valueClass}>{capacityAvailability.message}</p>
+          </div>
+        </div>
+      ) : null}
+      <div className="flex items-start gap-3">
+        <Clock className={iconClass} aria-hidden="true" />
+        <div>
+          <p className={labelClass}>Format</p>
+          <p className={`${valueClass} capitalize`}>{eventFormatLabel}</p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function HeroSection(props: EventLandingSectionsProps) {
   const {
     eventSlug,
@@ -241,6 +328,7 @@ function HeroSection(props: EventLandingSectionsProps) {
     ticketCtaExternal = false,
     emphasizeVenue = false,
     registerCtaLabel = 'Register',
+    visualTemplate = 'orbit',
   } = props;
 
   // #720: hero is exactly two CTAs — Get Tickets + Subscribe.
@@ -257,7 +345,142 @@ function HeroSection(props: EventLandingSectionsProps) {
     : ticketCtaExternal;
   const showTicketsCta =
     customHeroCta || Boolean(ticketCtaHref) || ticketSaleOpen;
+  const isBroadside = visualTemplate === 'broadside';
 
+  // Broadside: typographic / split magazine hero — no wallpaper, light ground.
+  if (isBroadside) {
+    return (
+      <>
+        <header
+          className="vt-hero relative overflow-hidden bg-[#faf9f7]"
+          aria-labelledby="event-hero-heading"
+          data-hero-variant="typographic-split"
+          data-testid="event-hero"
+        >
+          <div className="mx-auto max-w-7xl px-4 py-16 sm:px-6 sm:py-24 lg:px-8">
+            <div className="grid gap-12 lg:grid-cols-12 lg:gap-16">
+              <div className="lg:col-span-7">
+                {resolved.logoUrl && (
+                  <div className="mb-8">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={resolved.logoUrl}
+                      alt=""
+                      width={200}
+                      height={48}
+                      decoding="async"
+                      className="h-9 w-auto max-w-[180px] object-contain opacity-90"
+                    />
+                  </div>
+                )}
+                <p className="vt-meta-label mb-4">
+                  {getEventTypeLabel(eventType)}
+                </p>
+                <h1
+                  id="event-hero-heading"
+                  className="vt-hero-display mb-6 text-4xl text-stone-950 sm:text-5xl lg:text-6xl"
+                >
+                  {resolved.heroHeadline}
+                </h1>
+                {resolved.heroSubhead && (
+                  <p className="vt-hero-sub mb-10 text-lg leading-relaxed text-stone-600">
+                    {resolved.heroSubhead}
+                  </p>
+                )}
+                <div className="mb-10 flex flex-col gap-4 sm:flex-row sm:items-center">
+                  {showTicketsCta ? (
+                    <PrimaryCta
+                      href={ticketsHref}
+                      resolved={resolved}
+                      className="shrink-0 !rounded-sm"
+                      external={ticketsExternal}
+                    >
+                      Get Tickets
+                    </PrimaryCta>
+                  ) : null}
+                  <div className="min-w-0 flex-1">
+                    <NewsletterSignupForm
+                      eventSlug={eventSlug}
+                      buttonLabel="Subscribe"
+                      variant="default"
+                    />
+                  </div>
+                </div>
+                {!registrationClosed ? (
+                  <ShareButtons
+                    eventId={eventId}
+                    eventSlug={eventSlug}
+                    title={eventName}
+                    path={`/events/${eventSlug}`}
+                    variant="card"
+                  />
+                ) : null}
+              </div>
+              <div className="lg:col-span-5">
+                <HeroMetaGrid
+                  dateRange={dateRange}
+                  venue={venue}
+                  capacityAvailability={capacityAvailability}
+                  eventFormatLabel={eventFormatLabel}
+                  emphasizeVenue={emphasizeVenue}
+                  registerCtaLabel={registerCtaLabel}
+                  variant="broadside"
+                />
+                {(social.xHandle || social.linkedinUrl || social.websiteUrl) && (
+                  <div className="flex flex-wrap gap-4 pt-2">
+                    {social.xHandle && (
+                      <a
+                        href={`https://x.com/${social.xHandle.replace(/^@/, '')}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex min-h-11 items-center gap-2 text-sm font-medium text-stone-700 underline-offset-4 hover:underline"
+                      >
+                        <SocialIcon platform="x" className="h-4 w-4" /> X
+                      </a>
+                    )}
+                    {social.linkedinUrl && (
+                      <a
+                        href={social.linkedinUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex min-h-11 items-center gap-2 text-sm font-medium text-stone-700 underline-offset-4 hover:underline"
+                      >
+                        <SocialIcon platform="linkedin" className="h-4 w-4" />{' '}
+                        LinkedIn
+                      </a>
+                    )}
+                    {social.websiteUrl && (
+                      <a
+                        href={social.websiteUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex min-h-11 items-center gap-2 text-sm font-medium text-stone-700 underline-offset-4 hover:underline"
+                      >
+                        <SocialIcon platform="website" className="h-4 w-4" />{' '}
+                        Website
+                      </a>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </header>
+
+        {venue && emphasizeVenue ? (
+          <VenueHighlight eventSlug={eventSlug} venue={venue} emphasize />
+        ) : venue ? (
+          <VenueHighlight
+            eventSlug={eventSlug}
+            venue={venue}
+            emphasize={false}
+          />
+        ) : null}
+      </>
+    );
+  }
+
+  // Orbit — full-bleed layered mission-control hero (current look, formalized).
   return (
     <>
       {resolved.heroImageUrl && (
@@ -273,9 +496,11 @@ function HeroSection(props: EventLandingSectionsProps) {
       )}
 
       <header
-        className="relative overflow-hidden"
+        className="vt-hero relative overflow-hidden"
         style={{ backgroundColor: '#0B1426' }}
         aria-labelledby="event-hero-heading"
+        data-hero-variant="full-bleed-layered"
+        data-testid="event-hero"
       >
         <SpaceHeroBg
           seed={100}
@@ -309,65 +534,25 @@ function HeroSection(props: EventLandingSectionsProps) {
           </div>
           <h1
             id="event-hero-heading"
-            className="mb-4 text-4xl font-bold text-white sm:text-5xl"
+            className="vt-hero-display mb-4 text-4xl font-bold text-white sm:text-5xl"
           >
             {resolved.heroHeadline}
           </h1>
           {resolved.heroSubhead && (
-            <p className="mb-8 max-w-3xl text-lg leading-relaxed text-gray-300">
+            <p className="vt-hero-sub mb-8 max-w-3xl text-lg leading-relaxed text-gray-300">
               {resolved.heroSubhead}
             </p>
           )}
 
-          <div className="mb-8 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="flex items-start gap-3">
-              <Calendar className="mt-1 h-6 w-6 flex-shrink-0 text-nebula-400" aria-hidden="true" />
-              <div>
-                <p className="text-sm font-medium text-gray-400">Date</p>
-                <p className="text-lg font-semibold text-white">{dateRange}</p>
-              </div>
-            </div>
-            {venue && (
-              <div className="flex items-start gap-3">
-                <MapPin className="mt-1 h-6 w-6 flex-shrink-0 text-nebula-400" aria-hidden="true" />
-                <div>
-                  <p className="text-sm font-medium text-gray-400">
-                    {emphasizeVenue ? 'Destination' : 'Location'}
-                  </p>
-                  <p className="text-lg font-semibold text-white">{venue.name}</p>
-                  <p className="text-sm text-gray-400">
-                    {venue.city}, {venue.state}
-                  </p>
-                </div>
-              </div>
-            )}
-            {capacityAvailability ? (
-              <div className="flex items-start gap-3">
-                <Users className="mt-1 h-6 w-6 flex-shrink-0 text-nebula-400" aria-hidden="true" />
-                <div>
-                  <p className="text-sm font-medium text-gray-400">
-                    {registerCtaLabel === 'RSVP'
-                      ? 'Seats'
-                      : registerCtaLabel === 'Enroll'
-                        ? 'Enrollment'
-                        : 'Registration'}
-                  </p>
-                  <p className="text-lg font-semibold text-white">
-                    {capacityAvailability.message}
-                  </p>
-                </div>
-              </div>
-            ) : null}
-            <div className="flex items-start gap-3">
-              <Clock className="mt-1 h-6 w-6 flex-shrink-0 text-nebula-400" aria-hidden="true" />
-              <div>
-                <p className="text-sm font-medium text-gray-400">Format</p>
-                <p className="text-lg font-semibold capitalize text-white">
-                  {eventFormatLabel}
-                </p>
-              </div>
-            </div>
-          </div>
+          <HeroMetaGrid
+            dateRange={dateRange}
+            venue={venue}
+            capacityAvailability={capacityAvailability}
+            eventFormatLabel={eventFormatLabel}
+            emphasizeVenue={emphasizeVenue}
+            registerCtaLabel={registerCtaLabel}
+            variant="orbit"
+          />
 
           {/* #720: two hero CTAs only — Get Tickets + Beehiiv subscribe form.
               Participation (Register/CFP/Scholarship/Volunteer) lives under
@@ -474,46 +659,93 @@ function AboutSection({ resolved }: { resolved: ResolvedEventPageConfig }) {
 }
 
 function SpeakersSection(props: EventLandingSectionsProps) {
-  const { eventSlug, featuredSpeakers } = props;
+  const { eventSlug, featuredSpeakers, visualTemplate = 'orbit' } = props;
   if (featuredSpeakers.length === 0) return null;
+  const isBroadside = visualTemplate === 'broadside';
   return (
-    <section className="bg-gray-50 py-16" aria-labelledby="featured-speakers-heading">
+    <section
+      className={
+        isBroadside ? 'bg-[#faf9f7] py-20' : 'bg-gray-50 py-16'
+      }
+      aria-labelledby="featured-speakers-heading"
+      data-speaker-variant={
+        isBroadside ? 'portrait-editorial' : 'flip-dense'
+      }
+    >
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         <div className="mb-10 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <h2
             id="featured-speakers-heading"
-            className="text-3xl font-bold text-gray-900"
+            className={
+              isBroadside
+                ? 'vt-hero-display text-3xl text-stone-950 sm:text-4xl'
+                : 'text-3xl font-bold text-gray-900'
+            }
           >
             Featured Speakers
           </h2>
           <Link
             href={`/events/${eventSlug}/speakers`}
-            className="inline-flex min-h-11 items-center text-sm font-semibold text-nebula-600 hover:text-nebula-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-nebula-600"
+            className={
+              isBroadside
+                ? 'inline-flex min-h-11 items-center text-sm font-medium text-stone-700 underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-stone-700'
+                : 'inline-flex min-h-11 items-center text-sm font-semibold text-nebula-600 hover:text-nebula-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-nebula-600'
+            }
           >
             See all speakers →
           </Link>
         </div>
-        <ul className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-4">
+        <ul
+          className={
+            isBroadside
+              ? 'grid grid-cols-1 gap-10 sm:grid-cols-2 lg:grid-cols-3'
+              : 'grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-4'
+          }
+        >
           {featuredSpeakers.map((speaker) => {
             const subtitle = [speaker.title, speaker.company]
               .filter(Boolean)
               .join(' · ');
             return (
               <li key={speaker.name}>
-                <article className="flex h-full flex-col items-center rounded-xl border border-gray-200 bg-white p-5 text-center shadow-sm">
+                <article
+                  className={
+                    isBroadside
+                      ? 'vt-speaker-card flex h-full flex-col gap-4 border-b border-stone-200 pb-8 sm:flex-row sm:items-start'
+                      : 'vt-speaker-card flex h-full flex-col items-center rounded-xl border border-gray-200 bg-white p-5 text-center shadow-sm'
+                  }
+                >
                   <PersonAvatar
                     name={speaker.name}
                     uploadedAvatarUrl={speaker.photo}
-                    className="mb-3 h-20 w-20 text-xl ring-2 ring-nebula-100 sm:h-24 sm:w-24 sm:text-2xl"
+                    className={
+                      isBroadside
+                        ? 'h-28 w-28 shrink-0 text-2xl ring-1 ring-stone-200 sm:h-32 sm:w-32 sm:text-3xl'
+                        : 'mb-3 h-20 w-20 text-xl ring-2 ring-nebula-100 sm:h-24 sm:w-24 sm:text-2xl'
+                    }
                   />
-                  <h3 className="text-sm font-semibold text-gray-900 sm:text-base">
-                    {speaker.name}
-                  </h3>
-                  {subtitle ? (
-                    <p className="mt-1 line-clamp-2 text-xs text-gray-600 sm:text-sm">
-                      {subtitle}
-                    </p>
-                  ) : null}
+                  <div className={isBroadside ? 'min-w-0 flex-1' : ''}>
+                    <h3
+                      className={
+                        isBroadside
+                          ? 'vt-hero-display text-xl text-stone-950'
+                          : 'text-sm font-semibold text-gray-900 sm:text-base'
+                      }
+                    >
+                      {speaker.name}
+                    </h3>
+                    {subtitle ? (
+                      <p
+                        className={
+                          isBroadside
+                            ? 'mt-2 text-sm leading-relaxed text-stone-600'
+                            : 'mt-1 line-clamp-2 text-xs text-gray-600 sm:text-sm'
+                        }
+                      >
+                        {subtitle}
+                      </p>
+                    ) : null}
+                  </div>
                 </article>
               </li>
             );

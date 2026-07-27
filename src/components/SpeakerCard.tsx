@@ -40,6 +40,11 @@ export interface SpeakerCardProps {
   /** For returning speakers */
   appearances?: number;
   years?: number[];
+  /**
+   * #661: Orbit = dense flip card; Broadside = large editorial portrait
+   * with bio-style talk list (no flip, minimal motion).
+   */
+  visualTemplate?: 'orbit' | 'broadside';
 }
 
 function formatSessionTime(startTime: string): string {
@@ -66,8 +71,10 @@ export function SpeakerCard({
   talks: talksProp,
   appearances,
   years,
+  visualTemplate = "orbit",
 }: SpeakerCardProps) {
   const [flipped, setFlipped] = useState(false);
+  const isBroadside = visualTemplate === "broadside";
 
   const talks: SpeakerCardTalk[] =
     talksProp && talksProp.length > 0
@@ -90,17 +97,79 @@ export function SpeakerCard({
   const speakerAnchor = slugify(speakerName);
   const profileHref = `/events/${eventSlug}/speakers/${speakerAnchor}`;
 
+  // Broadside: editorial portrait — large face, talk list, no flip motion.
+  if (isBroadside) {
+    return (
+      <article
+        id={speakerAnchor}
+        className="vt-speaker-card scroll-mt-24 w-full border-b border-stone-200 py-8"
+        data-speaker-variant="portrait-editorial"
+        data-testid="speaker-card"
+      >
+        <div className="flex flex-col gap-6 sm:flex-row sm:items-start">
+          <PersonAvatar
+            name={speakerName}
+            uploadedAvatarUrl={speakerPhoto}
+            className="h-36 w-36 shrink-0 text-3xl ring-1 ring-stone-200 sm:h-40 sm:w-40 sm:text-4xl"
+          />
+          <div className="min-w-0 flex-1">
+            <p className="vt-meta-label mb-2">
+              {badgeType.replace(/_/g, " ")}
+            </p>
+            <h3 className="vt-hero-display text-2xl text-stone-950 sm:text-3xl">
+              <Link
+                href={profileHref}
+                className="underline-offset-4 hover:underline"
+              >
+                {speakerName}
+              </Link>
+            </h3>
+            {subtitle ? (
+              <p className="mt-2 text-base text-stone-600">{subtitle}</p>
+            ) : null}
+            {talks.length > 0 ? (
+              <ul className="mt-4 space-y-3">
+                {talks.map((talk) => (
+                  <li key={talk.sessionId}>
+                    <Link
+                      href={`/events/${eventSlug}/schedule#session-${talk.sessionId}`}
+                      className="vt-schedule-title text-base font-medium leading-snug text-stone-900 underline-offset-4 hover:underline"
+                    >
+                      {talk.title}
+                    </Link>
+                    <p className="mt-1 text-sm text-stone-500">
+                      {formatSessionTime(talk.startTime)}
+                      {talk.roomName ? ` · ${talk.roomName}` : ""}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            {appearances && appearances > 1 ? (
+              <p className="mt-3 text-xs font-medium tracking-wide text-stone-500 uppercase">
+                {appearances}x Speaker
+                {years && years.length > 0 ? ` (${years.join(", ")})` : ""}
+              </p>
+            ) : null}
+          </div>
+        </div>
+      </article>
+    );
+  }
+
   return (
     <div
       id={speakerAnchor}
-      className="group w-full max-w-[200px] sm:max-w-[250px] mx-auto scroll-mt-24"
+      className="vt-speaker-card group mx-auto w-full max-w-[200px] scroll-mt-24 sm:max-w-[250px]"
       style={{ perspective: "1000px" }}
+      data-speaker-variant="flip-dense"
+      data-testid="speaker-card"
       onClick={() => setFlipped((f) => !f)}
       onMouseEnter={() => setFlipped(true)}
       onMouseLeave={() => setFlipped(false)}
     >
       <div
-        className="relative w-full aspect-[3/4] cursor-pointer transition-transform duration-500"
+        className="relative aspect-[3/4] w-full cursor-pointer transition-transform duration-500 motion-reduce:transition-none"
         style={{
           transformStyle: "preserve-3d",
           transform: flipped ? "rotateY(180deg)" : "rotateY(0deg)",

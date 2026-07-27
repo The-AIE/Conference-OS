@@ -67,6 +67,8 @@ interface ScheduleClientProps {
   sessions: SessionItem[];
   /** When true, show a link to the attendee directory (#453). */
   directoryEnabled?: boolean;
+  /** #661: Orbit dense grid/table vs Broadside timeline column. */
+  visualTemplate?: 'orbit' | 'broadside';
 }
 
 type ScheduleViewMode = 'grid' | 'table';
@@ -139,6 +141,102 @@ function SortHeaderButton({
   );
 }
 
+function TimelineScheduleView({
+  eventSlug,
+  timezone,
+  filteredSessions,
+  selectedTrackId,
+}: {
+  eventSlug: string;
+  timezone: string;
+  filteredSessions: SessionItem[];
+  selectedTrackId: string | null;
+}) {
+  const sortedSessions = useMemo(
+    () =>
+      sortScheduleSessions(filteredSessions, {
+        column: 'time',
+        direction: 'asc',
+      }),
+    [filteredSessions]
+  );
+
+  if (filteredSessions.length === 0) {
+    return (
+      <div className="rounded-lg border border-stone-200 bg-white p-12 text-center">
+        <p className="text-stone-600">
+          {selectedTrackId
+            ? 'No sessions found for this track'
+            : 'No sessions have been published yet'}
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <ol
+      className="vt-schedule-timeline space-y-0"
+      data-schedule-variant="timeline-column"
+      data-testid="schedule-timeline"
+    >
+      {sortedSessions.map((session) => {
+        const href = sessionDetailHref(eventSlug, session.id);
+        return (
+          <li
+            key={session.id}
+            data-session-id={session.id}
+            className="vt-schedule-row relative scroll-mt-24 py-6 pl-2"
+          >
+            <span
+              className="absolute top-8 -left-[1.4rem] h-3 w-3 rounded-full border-2 border-stone-400 bg-[#faf9f7]"
+              aria-hidden
+            />
+            <Link
+              href={href}
+              aria-label={`View session details for ${session.title}`}
+              className="block focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-stone-500"
+            >
+              <p className="vt-meta-label mb-2">
+                {tzDate(session.startTime, timezone)} ·{' '}
+                {formatSessionTimeRange(session, timezone)}
+              </p>
+              <p className="vt-schedule-title text-xl font-semibold text-stone-950 sm:text-2xl">
+                {session.title}
+              </p>
+              {session.speakerName ? (
+                <p className="mt-2 text-base text-stone-600">
+                  {session.speakerName}
+                </p>
+              ) : null}
+              <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-stone-500">
+                {session.trackName ? (
+                  <span className="inline-flex items-center gap-1.5">
+                    <span
+                      className="h-2 w-2 rounded-full"
+                      style={{
+                        backgroundColor: session.trackColor || '#57534e',
+                      }}
+                      aria-hidden
+                    />
+                    {session.trackName}
+                  </span>
+                ) : null}
+                {session.roomName ? <span>{session.roomName}</span> : null}
+                {session.hasVirtualSession ? (
+                  <span className="inline-flex items-center gap-1">
+                    <Video className="h-3.5 w-3.5" aria-hidden />
+                    Virtual
+                  </span>
+                ) : null}
+              </div>
+            </Link>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
 function TableScheduleView({
   eventSlug,
   timezone,
@@ -177,7 +275,7 @@ function TableScheduleView({
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4" data-schedule-variant="dense-grid">
       {/* Mobile sort controls (column headers are desktop-only). */}
       <div className="flex flex-wrap items-center gap-2 md:hidden">
         <label
@@ -309,7 +407,7 @@ function TableScheduleView({
                 <tr
                   key={session.id}
                   data-session-id={session.id}
-                  className="scroll-mt-24 transition-colors hover:bg-nebula-50/60"
+                  className="vt-schedule-row scroll-mt-24 transition-colors hover:bg-nebula-50/60"
                 >
                   <td className="whitespace-nowrap px-3 py-3 align-top text-gray-700 sm:px-4">
                     <div className="font-medium text-gray-900">
@@ -385,9 +483,12 @@ export default function ScheduleClient({
   sessions,
   timezone,
   directoryEnabled = false,
+  visualTemplate = 'orbit',
 }: ScheduleClientProps) {
   const [selectedTrackId, setSelectedTrackId] = useState<string | null>(null);
   // #721: schedule renders as a sortable table by default; board remains opt-in.
+  // Broadside prefers the timeline column and hides the dense grid toggle.
+  const isBroadside = visualTemplate === 'broadside';
   const [viewMode, setViewMode] = useState<ScheduleViewMode>('table');
   const [scrollToTrackId, setScrollToTrackId] = useState<string | null>(null);
 
@@ -413,12 +514,31 @@ export default function ScheduleClient({
   };
 
   return (
-    <div className="min-h-screen bg-gray-50">
+    <div
+      className={
+        isBroadside ? 'min-h-screen bg-[#faf9f7]' : 'min-h-screen bg-gray-50'
+      }
+      data-schedule-variant={
+        isBroadside ? 'timeline-column' : 'dense-grid'
+      }
+    >
       <ScheduleDeepLinkTargets sessions={sessions} timezone={timezone} />
-      <div className="mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8">
+      <div
+        className={`mx-auto px-4 py-12 sm:px-6 lg:px-8 ${
+          isBroadside ? 'max-w-3xl' : 'max-w-7xl'
+        }`}
+      >
         <div className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <h1 className="text-4xl font-bold text-gray-900">Conference Schedule</h1>
+            <h1
+              className={
+                isBroadside
+                  ? 'vt-hero-display text-4xl text-stone-950 sm:text-5xl'
+                  : 'text-4xl font-bold text-gray-900'
+              }
+            >
+              Conference Schedule
+            </h1>
             {sessions[0] && (
               <p className="mt-2 text-sm text-gray-500" data-testid="schedule-timezone-note">
                 {allTimesInZoneLabel(timezone, sessions[0].startTime)}
@@ -436,6 +556,7 @@ export default function ScheduleClient({
             )}
           </div>
 
+          {!isBroadside ? (
           <div
             className="inline-flex rounded-lg border border-gray-300 bg-white p-1 shadow-sm"
             role="group"
@@ -468,6 +589,7 @@ export default function ScheduleClient({
               Table
             </button>
           </div>
+          ) : null}
         </div>
 
         {tracks.length > 0 && (
@@ -525,7 +647,14 @@ export default function ScheduleClient({
           </div>
         )}
 
-        {viewMode === 'grid' ? (
+        {isBroadside ? (
+          <TimelineScheduleView
+            eventSlug={eventSlug}
+            timezone={timezone}
+            filteredSessions={filteredSessions}
+            selectedTrackId={selectedTrackId}
+          />
+        ) : viewMode === 'grid' ? (
           <ScheduleBoardView
             eventSlug={eventSlug}
             timezone={timezone}

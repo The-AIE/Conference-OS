@@ -16,6 +16,12 @@ import {
   matchThemePreset,
   type ThemePreset,
 } from '@/lib/theme';
+import {
+  VISUAL_TEMPLATES,
+  VISUAL_TEMPLATE_IDS,
+  resolveVisualTemplate,
+  type VisualTemplateId,
+} from '@/lib/visual-templates';
 
 interface BrandingSectionProps {
   event: Event;
@@ -77,6 +83,9 @@ export default function BrandingSection({ event }: BrandingSectionProps) {
   const [darkBg, setDarkBg] = useState(event.themeDarkBg || '');
   const [font, setFont] = useState(event.themeFont || 'geist');
   const [buttonStyle, setButtonStyle] = useState(event.themeButtonStyle || 'pill');
+  const [visualTemplate, setVisualTemplate] = useState<VisualTemplateId>(() =>
+    resolveVisualTemplate(event.features)
+  );
 
   const selectedPresetId = matchThemePreset({
     themePrimaryColor: primary || null,
@@ -138,6 +147,7 @@ export default function BrandingSection({ event }: BrandingSectionProps) {
         themeDarkBg: darkBg || null,
         themeFont: font === 'geist' ? null : font,
         themeButtonStyle: buttonStyle === 'pill' ? null : buttonStyle,
+        visualTemplate,
       });
       toast.success('Branding updated');
     } catch (error) {
@@ -281,6 +291,52 @@ export default function BrandingSection({ event }: BrandingSectionProps) {
               No logo yet — public pages use a letter mark until you set one.
             </p>
           )}
+        </div>
+      </div>
+
+      {/* #661 visual template chooser — structural art direction, not colors. */}
+      <div>
+        <h3 className="text-sm font-medium text-gray-300">Visual template</h3>
+        <p className="mt-1 text-xs text-gray-500">
+          Two distinct art directions for the public site. Brand colors below still
+          apply inside the chosen template. Default is Orbit (current look).
+        </p>
+        <div
+          className="mt-3 grid gap-3 sm:grid-cols-2"
+          role="radiogroup"
+          aria-label="Visual template"
+          data-testid="visual-template-picker"
+        >
+          {VISUAL_TEMPLATE_IDS.map((id) => {
+            const def = VISUAL_TEMPLATES[id];
+            const selected = visualTemplate === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                onClick={() => setVisualTemplate(id)}
+                className={`rounded-lg border p-4 text-left transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 focus-visible:ring-offset-gray-900 ${
+                  selected
+                    ? 'border-blue-500 bg-gray-800/80 ring-1 ring-blue-500/40'
+                    : 'border-gray-600 bg-gray-800 hover:border-gray-500'
+                }`}
+              >
+                <div className="text-sm font-semibold text-white">{def.label}</div>
+                <p className="mt-1 text-xs text-gray-400">{def.description}</p>
+                <p className="mt-2 text-[11px] leading-relaxed text-gray-500">
+                  {def.artDirection}
+                </p>
+                <ul className="mt-3 space-y-0.5 text-[11px] text-gray-500">
+                  <li>Nav: {def.structure.navVariant}</li>
+                  <li>Hero: {def.structure.heroVariant}</li>
+                  <li>Speakers: {def.structure.speakerCardVariant}</li>
+                  <li>Schedule: {def.structure.scheduleRowVariant}</li>
+                </ul>
+              </button>
+            );
+          })}
         </div>
       </div>
 

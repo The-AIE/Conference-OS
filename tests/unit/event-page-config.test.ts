@@ -123,6 +123,21 @@ describe('resolveEventPageConfig — merge + per-field fallback', () => {
     expect(resolved.logoUrl).toBe('https://cdn.example.com/override-logo.png');
     // null override falls back to banner
     expect(resolved.heroImageUrl).toBe('https://cdn.example.com/banner.jpg');
+    // #661 accent authority: Event.themeAccentColor is canonical; config
+    // accent is legacy fallback only when Event accent is null.
+    expect(resolved.accentColor).toBe('#ef8b39');
+  });
+
+  it('uses legacy EventPageConfig.accentColor only when Event accent is null', () => {
+    const resolved = resolveEventPageConfig(
+      { accentColor: '#112233' },
+      {
+        name: 'No accent event',
+        themeAccentColor: null,
+        themePrimaryColor: '#307fe2',
+      },
+      { hero: true }
+    );
     expect(resolved.accentColor).toBe('#112233');
   });
 
@@ -195,14 +210,15 @@ describe('getReadableTextColor accent contrast (WCAG-AA helper)', () => {
   });
 
   it('wires accentTextColor through the resolver', () => {
+    // Pass Event accent so authority is on Event.themeAccentColor (#661).
     const light = resolveEventPageConfig(
-      { accentColor: '#ffffff' },
-      FALLBACK,
+      null,
+      { ...FALLBACK, themeAccentColor: '#ffffff', themePrimaryColor: null },
       { hero: true }
     );
     const dark = resolveEventPageConfig(
-      { accentColor: '#0b1426' },
-      FALLBACK,
+      null,
+      { ...FALLBACK, themeAccentColor: '#0b1426', themePrimaryColor: null },
       { hero: true }
     );
     expect(light.accentTextColor).toBe('#000000');

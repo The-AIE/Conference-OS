@@ -21,6 +21,11 @@ import {
   isNavGroupActive,
   type NavGroup,
 } from '@/lib/public-event-nav';
+import {
+  DEFAULT_VISUAL_TEMPLATE,
+  isVisualTemplateId,
+  type VisualTemplateId,
+} from '@/lib/visual-templates';
 
 interface PublicLayoutProps {
   children: ReactNode;
@@ -34,10 +39,13 @@ interface PublicLayoutProps {
 function NavDropdown({
   group,
   pathname,
+  template,
 }: {
   group: NavGroup;
   pathname: string;
+  template: VisualTemplateId;
 }) {
+  const isBroadside = template === 'broadside';
   // The pathname the panel was opened on, rather than a plain boolean. Openness
   // is then derived, so navigating away closes the panel for free — no effect
   // syncing state to a prop, which cascades an extra render on every nav.
@@ -117,8 +125,14 @@ function NavDropdown({
         aria-expanded={open}
         aria-controls={panelId}
         aria-current={active ? 'true' : undefined}
-        className={`inline-flex min-h-11 shrink-0 items-center gap-1 rounded-md px-2 py-2 text-sm font-medium whitespace-nowrap transition-colors hover:bg-white/10 hover:text-white ${
-          active || open ? 'bg-white/10 text-white' : 'text-gray-300'
+        className={`vt-nav-link inline-flex min-h-11 shrink-0 items-center gap-1 px-2 py-2 text-sm font-medium whitespace-nowrap transition-colors ${
+          isBroadside
+            ? active || open
+              ? 'text-stone-900 underline decoration-stone-900 underline-offset-[0.35em]'
+              : 'text-stone-600 hover:text-stone-900'
+            : active || open
+              ? 'rounded-md bg-white/10 text-white'
+              : 'rounded-md text-gray-300 hover:bg-white/10 hover:text-white'
         }`}
       >
         {group.label}
@@ -131,7 +145,11 @@ function NavDropdown({
         id={panelId}
         hidden={!open}
         style={pos ? { left: pos.left, top: pos.top } : undefined}
-        className="fixed z-50 min-w-[13rem] rounded-md border border-white/10 bg-space-900 p-1 shadow-lg"
+        className={`vt-nav-panel fixed z-50 min-w-[13rem] border p-1 shadow-lg ${
+          isBroadside
+            ? 'rounded-sm border-stone-200 bg-[#faf9f7]'
+            : 'rounded-md border-white/10 bg-space-900'
+        }`}
       >
         {group.children.map((child) => {
           const childActive = !child.external && isNavItemActive(pathname, child);
@@ -142,8 +160,14 @@ function NavDropdown({
               external={child.external}
               aria-current={childActive ? 'page' : undefined}
               onClick={close}
-              className={`flex min-h-11 items-center rounded-md px-3 py-2 text-sm font-medium transition-colors hover:bg-white/10 hover:text-white ${
-                childActive ? 'bg-white/10 text-white' : 'text-gray-300'
+              className={`vt-nav-link flex min-h-11 items-center px-3 py-2 text-sm font-medium transition-colors ${
+                isBroadside
+                  ? childActive
+                    ? 'text-stone-900 underline underline-offset-[0.35em]'
+                    : 'text-stone-600 hover:text-stone-900'
+                  : childActive
+                    ? 'rounded-md bg-white/10 text-white'
+                    : 'rounded-md text-gray-300 hover:bg-white/10 hover:text-white'
               }`}
             >
               {child.label}
@@ -162,6 +186,8 @@ type BrandPayload = {
   registerCta?: { href: string; external: boolean } | null;
   externalTicketUrl?: string | null;
   showRegisterCta?: boolean;
+  /** #661: Orbit | Broadside — drives header/nav/footer structure. */
+  visualTemplate?: VisualTemplateId;
 };
 
 function NavAnchor({
@@ -263,8 +289,52 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
       ? 'Event home'
       : 'Conference home';
 
+  // #661: template-aware shell. Default Orbit until brand payload arrives so
+  // existing events keep the dark sticky nav without a flash of Broadside.
+  const visualTemplate: VisualTemplateId =
+    currentBrand?.visualTemplate && isVisualTemplateId(currentBrand.visualTemplate)
+      ? currentBrand.visualTemplate
+      : DEFAULT_VISUAL_TEMPLATE;
+  const isBroadside = visualTemplate === 'broadside';
+  const navLinkClass = (active: boolean) =>
+    isBroadside
+      ? `vt-nav-link shrink-0 px-2 py-2 text-sm font-medium whitespace-nowrap transition-colors ${
+          active
+            ? 'text-stone-900 underline decoration-stone-900 underline-offset-[0.35em]'
+            : 'text-stone-600 hover:text-stone-900'
+        }`
+      : `vt-nav-link shrink-0 rounded-md px-2 py-2 text-sm font-medium whitespace-nowrap transition-colors ${
+          active
+            ? 'bg-white/10 text-white'
+            : 'text-gray-300 hover:bg-white/10 hover:text-white'
+        }`;
+  const mobileNavLinkClass = (active: boolean) =>
+    isBroadside
+      ? `vt-nav-link flex min-h-11 items-center px-3 py-2 text-sm font-medium transition-colors ${
+          active
+            ? 'text-stone-900 underline underline-offset-[0.35em]'
+            : 'text-stone-600 hover:text-stone-900'
+        }`
+      : `vt-nav-link flex min-h-11 items-center rounded-md px-3 py-2 text-sm font-medium transition-colors ${
+          active
+            ? 'bg-white/10 text-white'
+            : 'text-gray-300 hover:bg-white/10 hover:text-white'
+        }`;
+  const registerCtaClass = isBroadside
+    ? 'vt-register-cta ml-1 shrink-0 rounded-sm bg-nebula-700 px-3 py-2 text-sm font-semibold whitespace-nowrap text-white transition-colors hover:bg-nebula-800'
+    : 'vt-register-cta ml-1 shrink-0 rounded-full bg-[#0055FF] px-3 py-2 text-sm font-semibold whitespace-nowrap text-white transition-colors hover:bg-[#0044CC]';
+  const mobileRegisterCtaClass = isBroadside
+    ? 'vt-register-cta mt-2 flex min-h-11 items-center justify-center rounded-sm bg-nebula-700 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-nebula-800'
+    : 'vt-register-cta mt-2 flex min-h-11 items-center justify-center rounded-full bg-[#0055FF] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#0044CC]';
+
   return (
-    <div className="ata-theme flex min-h-screen flex-col bg-white">
+    <div
+      className={`ata-theme vt-public-shell flex min-h-screen flex-col ${
+        isBroadside ? 'bg-[#faf9f7]' : 'bg-white'
+      }`}
+      data-visual-template={visualTemplate}
+      data-testid="public-shell"
+    >
       {/* Skip link — first focusable control for keyboard users (WCAG 2.4.1) */}
       <a
         href="#main-content"
@@ -274,14 +344,28 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
       </a>
 
       {/* Header — flex children use min-w-0 + overflow-x-auto so the 9-item
-          event nav never expands document width (a11y overflow contract). */}
-      <header className="sticky top-0 z-40 border-b border-white/10 bg-space-900/95 backdrop-blur">
+          event nav never expands document width (a11y overflow contract).
+          Template-aware (#661): Orbit = compact dark sticky; Broadside =
+          editorial light ink-on-paper. */}
+      <header
+        className={`vt-public-header sticky top-0 z-40 border-b backdrop-blur ${
+          isBroadside
+            ? 'border-stone-200/80 bg-[#faf9f7]/96'
+            : 'border-white/10 bg-space-900/95'
+        }`}
+        data-nav-variant={isBroadside ? 'editorial-light' : 'compact-dark'}
+        data-testid="public-header"
+      >
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-          <div className="flex h-16 min-w-0 items-center gap-3 sm:gap-4">
+          <div
+            className={`flex min-w-0 items-center gap-3 sm:gap-4 ${
+              isBroadside ? 'h-[4.25rem]' : 'h-16'
+            }`}
+          >
             {/* Logo/Title — stays left; nav is right-justified so it clears the mark (#719) */}
             <Link
               href={eventSlug ? `/events/${eventSlug}` : '/events'}
-              className="flex min-h-11 min-w-0 shrink-0 items-center gap-2"
+              className="vt-nav-brand flex min-h-11 min-w-0 shrink-0 items-center gap-2"
               aria-label={logoLabel}
             >
               {currentBrand?.logoUrl ? (
@@ -293,10 +377,22 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
                 />
               ) : (
                 <>
-                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-nebula-500 to-rocket-400">
+                  <div
+                    className={`flex h-8 w-8 shrink-0 items-center justify-center ${
+                      isBroadside
+                        ? 'rounded-sm bg-stone-900'
+                        : 'rounded-full bg-gradient-to-br from-nebula-500 to-rocket-400'
+                    }`}
+                  >
                     <Rocket className="h-4 w-4 text-white" />
                   </div>
-                  <span className="hidden max-w-[9rem] truncate text-lg font-bold tracking-tight text-white lg:inline">
+                  <span
+                    className={`hidden max-w-[9rem] truncate text-lg tracking-tight lg:inline ${
+                      isBroadside
+                        ? 'font-semibold text-stone-900'
+                        : 'font-bold text-white'
+                    }`}
+                  >
                     {currentBrand?.name || 'Conference'}
                   </span>
                 </>
@@ -318,6 +414,7 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
                         key={item.label}
                         group={item}
                         pathname={pathname}
+                        template={visualTemplate}
                       />
                     );
                   }
@@ -327,9 +424,7 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
                       key={`${item.href}:${item.label}`}
                       href={item.href}
                       aria-current={active ? 'page' : undefined}
-                      className={`shrink-0 rounded-md px-2 py-2 text-sm font-medium whitespace-nowrap transition-colors hover:bg-white/10 hover:text-white ${
-                        active ? 'bg-white/10 text-white' : 'text-gray-300'
-                      }`}
+                      className={navLinkClass(active)}
                       title={
                         item.label === 'Tickets'
                           ? 'View ticket pricing and tiers'
@@ -344,7 +439,7 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
                   <NavAnchor
                     href={registerHref}
                     external={registerExternal}
-                    className="ml-1 shrink-0 rounded-full bg-[#0055FF] px-3 py-2 text-sm font-semibold whitespace-nowrap text-white transition-colors hover:bg-[#0044CC]"
+                    className={registerCtaClass}
                     aria-label="Register for this event"
                     aria-current={
                       !registerExternal &&
@@ -366,7 +461,7 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
               <SearchForm
                 action="/search"
                 placeholder="Search"
-                variant="public-dark"
+                variant={isBroadside ? 'public' : 'public-dark'}
                 compact
                 enableShortcut
                 className="hidden lg:flex"
@@ -377,7 +472,11 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
                 <button
                   type="button"
                   onClick={() => setSidebarOpen(!sidebarOpen)}
-                  className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md text-gray-300 hover:bg-white/10 hover:text-white md:hidden"
+                  className={`vt-nav-menu-btn inline-flex min-h-11 min-w-11 items-center justify-center rounded-md md:hidden ${
+                    isBroadside
+                      ? 'text-stone-700 hover:bg-stone-900/5 hover:text-stone-900'
+                      : 'text-gray-300 hover:bg-white/10 hover:text-white'
+                  }`}
                   aria-label={
                     sidebarOpen ? 'Close navigation menu' : 'Open navigation menu'
                   }
@@ -400,15 +499,15 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
               id="event-mobile-navigation"
               aria-label="Event navigation mobile"
               hidden={!sidebarOpen}
-              className={`space-y-1 border-t border-white/10 px-2 py-4 md:hidden ${
-                sidebarOpen ? '' : 'hidden'
-              }`}
+              className={`space-y-1 border-t px-2 py-4 md:hidden ${
+                isBroadside ? 'border-stone-200' : 'border-white/10'
+              } ${sidebarOpen ? '' : 'hidden'}`}
             >
               <div className="mb-3 sm:hidden">
                 <SearchForm
                   action="/search"
                   placeholder="Search"
-                  variant="public-dark"
+                  variant={isBroadside ? 'public' : 'public-dark'}
                 />
               </div>
               {items.map((item) => {
@@ -425,7 +524,9 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
                     >
                       <h2
                         id={headingId}
-                        className="px-3 pb-1 text-xs font-semibold tracking-wide text-gray-400 uppercase"
+                        className={`px-3 pb-1 text-xs font-semibold tracking-wide uppercase ${
+                          isBroadside ? 'text-stone-500' : 'text-gray-400'
+                        }`}
                       >
                         {item.label}
                       </h2>
@@ -438,11 +539,7 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
                             href={child.href}
                             external={child.external}
                             aria-current={childActive ? 'page' : undefined}
-                            className={`flex min-h-11 items-center rounded-md px-3 py-2 text-sm font-medium transition-colors hover:bg-white/10 hover:text-white ${
-                              childActive
-                                ? 'bg-white/10 text-white'
-                                : 'text-gray-300'
-                            }`}
+                            className={mobileNavLinkClass(childActive)}
                             onClick={() => setSidebarOpen(false)}
                           >
                             {child.label}
@@ -458,9 +555,7 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
                     key={`${item.href}:${item.label}`}
                     href={item.href}
                     aria-current={active ? 'page' : undefined}
-                    className={`flex min-h-11 items-center rounded-md px-3 py-2 text-sm font-medium transition-colors hover:bg-white/10 hover:text-white ${
-                      active ? 'bg-white/10 text-white' : 'text-gray-300'
-                    }`}
+                    className={mobileNavLinkClass(active)}
                     onClick={() => setSidebarOpen(false)}
                   >
                     {item.label}
@@ -471,7 +566,7 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
                 <NavAnchor
                   href={registerHref}
                   external={registerExternal}
-                  className="mt-2 flex min-h-11 items-center justify-center rounded-full bg-[#0055FF] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#0044CC]"
+                  className={mobileRegisterCtaClass}
                   aria-label="Register for this event"
                   aria-current={
                     !registerExternal &&
@@ -497,15 +592,35 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
         {children}
       </main>
 
-      {/* Footer — subtle star field for continuity with the hero, matching
-          allthingsai.org's FooterSection treatment. */}
-      <footer className="relative overflow-hidden border-t border-white/10 bg-space-900">
-        <SpaceBackground starCount={25} shootingStarCount={0} showConstellations={false} seed={512} />
+      {/* Footer — Orbit keeps star field; Broadside is ink-on-paper. */}
+      <footer
+        className={`vt-public-footer relative overflow-hidden border-t ${
+          isBroadside
+            ? 'border-stone-200 bg-[#f5f2eb] text-stone-600'
+            : 'border-white/10 bg-space-900 text-gray-400'
+        }`}
+        data-testid="public-footer"
+      >
+        {!isBroadside ? (
+          <div className="vt-footer-starfield">
+            <SpaceBackground
+              starCount={25}
+              shootingStarCount={0}
+              showConstellations={false}
+              seed={512}
+            />
+          </div>
+        ) : null}
         <div className="relative z-10 mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
-          <div className="flex flex-col items-center gap-3 text-center text-sm text-gray-400">
+          <div className="flex flex-col items-center gap-3 text-center text-sm">
             {eventSlug && (
               <div className="flex flex-wrap justify-center gap-x-6 gap-y-2">
-                <Link href={`/events/${eventSlug}/policies`} className="hover:text-white">
+                <Link
+                  href={`/events/${eventSlug}/policies`}
+                  className={
+                    isBroadside ? 'hover:text-stone-900' : 'hover:text-white'
+                  }
+                >
                   Event Policies
                 </Link>
               </div>
@@ -520,7 +635,11 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
                 href="https://conferenceos.io"
                 target="_blank"
                 rel="noopener"
-                className="underline decoration-white/30 underline-offset-2 transition-colors hover:text-white"
+                className={
+                  isBroadside
+                    ? 'underline decoration-stone-400 underline-offset-2 transition-colors hover:text-stone-900'
+                    : 'underline decoration-white/30 underline-offset-2 transition-colors hover:text-white'
+                }
               >
                 Powered by ConferenceOS
               </a>{' '}

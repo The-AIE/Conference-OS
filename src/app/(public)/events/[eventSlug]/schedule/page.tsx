@@ -12,6 +12,7 @@ import {
   ATTENDEE_DIRECTORY_FLAG,
   isFeatureEnabled,
 } from '@/lib/event-features';
+import { resolveVisualTemplate } from '@/lib/visual-templates';
 import ScheduleClient from './schedule-client';
 
 interface SchedulePageProps {
@@ -105,6 +106,7 @@ export default async function SchedulePage({ params }: SchedulePageProps) {
   );
 
   const directoryEnabled = isFeatureEnabled(event, ATTENDEE_DIRECTORY_FLAG);
+  const visualTemplate = resolveVisualTemplate(event.features);
 
   return (
     <ScheduleClient
@@ -140,6 +142,7 @@ export default async function SchedulePage({ params }: SchedulePageProps) {
       }))}
       timezone={event.timezone}
       directoryEnabled={directoryEnabled}
+      visualTemplate={visualTemplate}
     />
   );
 }
