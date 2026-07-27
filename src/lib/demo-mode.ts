@@ -33,16 +33,29 @@ import type { Event } from '@prisma/client';
 
 // ─── Types ───────────────────────────────────────────────
 
-/** Product-supported event roles that a visitor can preview in Demo Mode. */
+/**
+ * Product personas previewable in Demo Mode (#741).
+ * Ordered for the role selector: organizer → staff → volunteer → sponsor → attendee.
+ * (Replaces the earlier attendee/speaker/sponsor/reviewer/promoter set.)
+ */
 export const DEMO_ROLES = [
-  'attendee',
-  'speaker',
+  'organizer',
+  'staff',
+  'volunteer',
   'sponsor',
-  'reviewer',
-  'promoter',
+  'attendee',
 ] as const;
 
 export type DemoRole = (typeof DEMO_ROLES)[number];
+
+/** Display labels for {@link DEMO_ROLES}. */
+export const DEMO_ROLE_LABELS: Readonly<Record<DemoRole, string>> = {
+  organizer: 'Organizer',
+  staff: 'Staff',
+  volunteer: 'Volunteer',
+  sponsor: 'Sponsor',
+  attendee: 'Attendee',
+};
 
 /** A safe, redacted projection of an event for Demo Mode consumption. */
 export interface DemoEventProjection {
@@ -117,59 +130,94 @@ export function isDemoFlagActive(searchParams: { demo?: string | string[] } | nu
 
 /**
  * Returns the navigation items a given role would see in the real app.
- * This is reused from the real permission semantics, but projected through
- * the demo allowlist — no admin-only items, no mutation links.
+ * Projected through the demo allowlist — no mutation links, no secrets.
+ * Labels are UI-only; default deep links live in {@link getDemoDefaultProfileHref}.
  */
 export function getDemoRoleNav(role: DemoRole): DemoRoleNav {
-  const baseNav = [
-    { label: 'Schedule', href: 'schedule' },
-    { label: 'Speakers', href: 'speakers' },
-    { label: 'Sponsors', href: 'sponsors' },
-  ];
-
   switch (role) {
-    case 'speaker':
+    case 'organizer':
       return {
         items: [
-          ...baseNav,
-          { label: 'My Sessions (Demo)', href: 'sessions' },
-          { label: 'Speaker Resources (Demo)', href: 'resources' },
+          { label: 'Event overview (Demo)', href: 'overview' },
+          { label: 'Schedule builder (Demo)', href: 'schedule' },
+          { label: 'Tickets (Demo)', href: 'tickets' },
+          { label: 'Reports (Demo)', href: 'reports' },
+          { label: 'Settings (Demo)', href: 'settings' },
+        ],
+      };
+    case 'staff':
+      return {
+        items: [
+          { label: 'Check-in kiosk (Demo)', href: 'checkin' },
+          { label: 'Attendee search (Demo)', href: 'search' },
+          { label: 'Day-of ops (Demo)', href: 'ops' },
+        ],
+      };
+    case 'volunteer':
+      return {
+        items: [
+          { label: 'Volunteer shifts (Demo)', href: 'volunteers' },
+          { label: 'My assignments (Demo)', href: 'assignments' },
+          { label: 'Schedule (Demo)', href: 'schedule' },
         ],
       };
     case 'sponsor':
       return {
         items: [
-          ...baseNav,
-          { label: 'Sponsor Dashboard (Demo)', href: 'sponsor-dashboard' },
-          { label: 'Lead Retrieval (Demo)', href: 'leads' },
-        ],
-      };
-    case 'reviewer':
-      return {
-        items: [
-          ...baseNav,
-          { label: 'CFP Review (Demo)', href: 'cfp-review' },
-          { label: 'Session Feedback (Demo)', href: 'feedback' },
-        ],
-      };
-    case 'promoter':
-      return {
-        items: [
-          ...baseNav,
-          { label: 'Promoter Report (Demo)', href: 'promoter-report' },
-          { label: 'Affiliate Links (Demo)', href: 'affiliate' },
+          { label: 'Sponsors page (Demo)', href: 'sponsors' },
+          { label: 'Sponsor dashboard (Demo)', href: 'sponsor-dashboard' },
+          { label: 'Lead retrieval (Demo)', href: 'leads' },
         ],
       };
     case 'attendee':
     default:
       return {
         items: [
-          ...baseNav,
+          { label: 'Schedule', href: 'schedule' },
+          { label: 'Speakers', href: 'speakers' },
+          { label: 'Sponsors', href: 'sponsors' },
           { label: 'Register (Demo)', href: 'register' },
           { label: 'My Ticket (Demo)', href: 'ticket' },
         ],
       };
   }
+}
+
+/**
+ * Deep link into each persona's default demo profile/view for an event (#741).
+ * Pure / UI-only — never grants auth. Callers that need the demo session
+ * cookie (organizer/staff backend) should call {@link setDemoSessionClient}
+ * before navigation.
+ */
+export function getDemoDefaultProfileHref(
+  role: DemoRole,
+  eventSlug: string
+): string {
+  switch (role) {
+    case 'organizer':
+      return `/organizer/events/${eventSlug}`;
+    case 'staff':
+      // Event check-in is reachable via requireAdminOrDemoEvent (read-only demo).
+      return `/organizer/events/${eventSlug}/checkin`;
+    case 'volunteer':
+      return `/events/${eventSlug}/volunteers?demo=volunteer`;
+    case 'sponsor':
+      return `/events/${eventSlug}/sponsors?demo=sponsor`;
+    case 'attendee':
+    default:
+      return `/events/${eventSlug}?demo=attendee`;
+  }
+}
+
+/** All default-profile links for a demo event (ordered like {@link DEMO_ROLES}). */
+export function getDemoDefaultProfileLinks(
+  eventSlug: string
+): { role: DemoRole; label: string; href: string }[] {
+  return DEMO_ROLES.map((role) => ({
+    role,
+    label: DEMO_ROLE_LABELS[role],
+    href: getDemoDefaultProfileHref(role, eventSlug),
+  }));
 }
 
 /**

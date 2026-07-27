@@ -1,0 +1,141 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import { readFile } from "node:fs/promises";
+import { renderToStaticMarkup } from "react-dom/server";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  requireAdmin: vi.fn(),
+  eventFindMany: vi.fn(),
+}));
+
+vi.mock("@/lib/auth", () => ({
+  requireAdmin: mocks.requireAdmin,
+}));
+
+vi.mock("@/lib/db", () => ({
+  prisma: {
+    event: { findMany: mocks.eventFindMany },
+  },
+}));
+
+import AdminDemoModePage from "../../src/app/(admin)/organizer/admin/demo-mode/page";
+
+describe("Site Admin Demo Mode hub (#741)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.requireAdmin.mockResolvedValue("admin-1");
+    mocks.eventFindMany.mockResolvedValue([
+      {
+        id: "evt_1",
+        name: "AI Space Jam",
+        slug: "ai-space-jam",
+        status: "PUBLISHED",
+        startDate: new Date("2026-06-01"),
+        demoMode: true,
+      },
+      {
+        id: "evt_2",
+        name: "Other Event",
+        slug: "other",
+        status: "DRAFT",
+        startDate: new Date("2026-07-01"),
+        demoMode: false,
+      },
+    ]);
+  });
+
+  it("requires admin before listing events", async () => {
+    const result = await AdminDemoModePage();
+    const markup = renderToStaticMarkup(result);
+
+    expect(mocks.requireAdmin).toHaveBeenCalled();
+    expect(mocks.requireAdmin.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.eventFindMany.mock.invocationCallOrder[0]
+    );
+    expect(markup).toContain("Demo Mode");
+    expect(markup).toContain("AI Space Jam");
+    expect(markup).toContain('data-demo-role="organizer"');
+    expect(markup).toContain('data-demo-role="staff"');
+    expect(markup).toContain('data-demo-role="volunteer"');
+    expect(markup).toContain('data-demo-role="sponsor"');
+    expect(markup).toContain('data-demo-role="attendee"');
+    // Enabled event exposes default-profile deep links
+    expect(markup).toContain('data-demo-default-profile="organizer"');
+    expect(markup).toContain('data-demo-default-profile="staff"');
+    expect(markup).toContain('data-demo-default-profile="volunteer"');
+    expect(markup).toContain('data-demo-default-profile="sponsor"');
+    expect(markup).toContain('data-demo-default-profile="attendee"');
+    expect(markup).toContain("/organizer/events/ai-space-jam");
+    expect(markup).toContain("/organizer/events/ai-space-jam/checkin");
+    expect(markup).toContain("/events/ai-space-jam/volunteers?demo=volunteer");
+    expect(markup).toContain("/events/ai-space-jam/sponsors?demo=sponsor");
+    expect(markup).toContain("/events/ai-space-jam?demo=attendee");
+    expect(markup).toContain("1 enabled · 2 events");
+  });
+
+  it("stops before database access when authorization fails", async () => {
+    mocks.requireAdmin.mockRejectedValue(new Error("Unauthorized"));
+
+    await expect(AdminDemoModePage()).rejects.toThrow("Unauthorized");
+    expect(mocks.eventFindMany).not.toHaveBeenCalled();
+  });
+
+  it("selects only non-secret demo fields", async () => {
+    await AdminDemoModePage();
+
+    expect(mocks.eventFindMany).toHaveBeenCalledWith({
+      orderBy: [{ startDate: "desc" }, { name: "asc" }],
+      select: {
+        id: true,
+        name: true,
+        slug: true,
+        status: true,
+        startDate: true,
+        demoMode: true,
+      },
+    });
+    expect(JSON.stringify(mocks.eventFindMany.mock.calls)).not.toMatch(
+      /apiKey|webhook|secret|token|password/i
+    );
+  });
+});
+
+describe("Demo Mode not reachable from organizer settings (#741)", () => {
+  it("settings client has no Demo Mode tab", async () => {
+    const source = await readFile(
+      "src/app/(admin)/organizer/events/[slug]/settings/settings-client.tsx",
+      "utf8"
+    );
+    expect(source).not.toMatch(/DemoModeSection/);
+    expect(source).not.toMatch(/id: 'demo-mode'/);
+    expect(source).toMatch(/Demo Mode moved to Site Admin \(#741\)/);
+  });
+
+  it("site admin landing links to Demo Mode hub", async () => {
+    const source = await readFile(
+      "src/app/(admin)/organizer/admin/page.tsx",
+      "utf8"
+    );
+    expect(source).toContain('href="/organizer/admin/demo-mode"');
+    expect(source).toContain("Demo Mode");
+  });
+
+  it("updateDemoMode remains requireAdmin-gated (server action)", async () => {
+    const source = await readFile(
+      "src/app/(admin)/organizer/events/[slug]/settings/actions.ts",
+      "utf8"
+    );
+    const fnStart = source.indexOf("export async function updateDemoMode");
+    expect(fnStart).toBeGreaterThan(-1);
+    const snippet = source.slice(fnStart, fnStart + 500);
+    expect(snippet).toMatch(/await requireAdmin\(\)/);
+    expect(snippet).toMatch(
+      /revalidatePath\(`\/organizer\/admin\/demo-mode`\)/
+    );
+  });
+});

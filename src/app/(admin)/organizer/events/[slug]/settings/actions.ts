@@ -1127,6 +1127,12 @@ export async function deleteFaqItem(faqItemId: string) {
   return faqItem;
 }
 
+/**
+ * Toggle Event.demoMode (#741). Admin-only — the control lives under Site
+ * Administration (`/organizer/admin/demo-mode`), not organizer event settings.
+ * Flag stays per-event (no schema change); public demo discovery and mutation
+ * guards still read this column.
+ */
 export async function updateDemoMode(eventId: string, demoMode: boolean) {
   await requireAdmin();
 
@@ -1135,6 +1141,8 @@ export async function updateDemoMode(eventId: string, demoMode: boolean) {
     data: { demoMode },
   });
 
+  revalidatePath(`/organizer/admin/demo-mode`);
+  revalidatePath(`/organizer/admin`);
   revalidatePath(`/organizer/events/${updated.slug}/settings`);
   revalidatePath(`/`);
   revalidatePath(`/events/${updated.slug}`);

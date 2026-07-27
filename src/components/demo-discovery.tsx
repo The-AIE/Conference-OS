@@ -12,15 +12,20 @@ import { Calendar, Eye, LayoutDashboard, X } from 'lucide-react';
 import { format } from 'date-fns';
 import {
   DEMO_EVENT_SLUG_COOKIE,
+  DEMO_ROLES,
+  DEMO_ROLE_LABELS,
   DEMO_ROLE_STORAGE_KEY,
   DEMO_SESSION_COOKIE,
   clearDemoSessionClient,
+  getDemoDefaultProfileHref,
+  getDemoDefaultProfileLinks,
   getDemoOrganizerNav,
   isDemoSessionCookieActive,
   parseDemoEventSlugCookie,
   parseDemoRole,
   setDemoSessionClient,
   shouldSuppressSitewideDemoBar,
+  type DemoRole,
 } from '@/lib/demo-mode';
 
 function readDemoCookieClient(name: string): string | null {
@@ -91,8 +96,8 @@ export function DemoDiscovery({ events }: DemoDiscoveryProps) {
         <div className="space-y-3">
           {events.length === 0 ? (
             <p className="rounded-lg border border-gray-700 bg-gray-800/50 p-4 text-sm text-gray-300">
-              No events are currently available in Demo Mode. An event owner or
-              admin can enable one from its event settings.
+              No events are currently available in Demo Mode. A platform admin
+              can enable one from Site Administration → Demo Mode.
             </p>
           ) : events.map((event) => (
             <div
@@ -100,7 +105,7 @@ export function DemoDiscovery({ events }: DemoDiscoveryProps) {
               className="rounded-lg border border-gray-700 bg-gray-800/50 p-4"
             >
               <Link
-                href={`/events/${event.slug}?demo=attendee`}
+                href={getDemoDefaultProfileHref('attendee', event.slug)}
                 className="block transition-all hover:opacity-90"
               >
                 <div className="flex items-start justify-between">
@@ -126,28 +131,28 @@ export function DemoDiscovery({ events }: DemoDiscoveryProps) {
               <div className="mt-4 border-t border-gray-700/80 pt-3">
                 <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-gray-400">
                   <LayoutDashboard className="h-3.5 w-3.5 text-blue-400" aria-hidden={true} />
-                  Organizer view
+                  Default profiles
                   <span className="font-normal normal-case tracking-normal text-gray-500">
-                    (read only · explicit opt-in)
+                    (read only · one click per persona)
                   </span>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
-                  <Link
-                    href={`/organizer/events/${event.slug}`}
-                    onClick={() => setDemoSessionClient(event.slug)}
-                    className="inline-flex items-center gap-1 rounded-md bg-blue-500 px-2.5 py-1 text-xs font-bold text-white transition-colors hover:bg-blue-400"
-                  >
-                    <LayoutDashboard className="h-3.5 w-3.5" aria-hidden={true} />
-                    Explore the organizer side →
-                  </Link>
-                  {getDemoOrganizerNav(event.slug).map((item) => (
+                  {getDemoDefaultProfileLinks(event.slug).map((link) => (
                     <Link
-                      key={item.href}
-                      href={item.href}
+                      key={link.role}
+                      href={link.href}
                       onClick={() => setDemoSessionClient(event.slug)}
-                      className="rounded-md border border-gray-600 bg-gray-900/60 px-2.5 py-1 text-xs font-medium text-gray-200 transition-colors hover:border-blue-500/50 hover:text-white"
+                      className={
+                        link.role === 'organizer'
+                          ? 'inline-flex items-center gap-1 rounded-md bg-blue-500 px-2.5 py-1 text-xs font-bold text-white transition-colors hover:bg-blue-400'
+                          : 'rounded-md border border-gray-600 bg-gray-900/60 px-2.5 py-1 text-xs font-medium text-gray-200 transition-colors hover:border-blue-500/50 hover:text-white'
+                      }
+                      data-demo-default-profile={link.role}
                     >
-                      {item.label}
+                      {link.role === 'organizer' ? (
+                        <LayoutDashboard className="h-3.5 w-3.5" aria-hidden={true} />
+                      ) : null}
+                      {link.label}
                     </Link>
                   ))}
                 </div>
@@ -231,19 +236,18 @@ export function DemoRoleSelector({
   /** Optional server-parsed role; when omitted, client reads URL/localStorage. */
   currentRole?: string | null;
 }) {
-  const roles = [
-    { value: 'attendee', label: 'Attendee' },
-    { value: 'speaker', label: 'Speaker' },
-    { value: 'sponsor', label: 'Sponsor' },
-    { value: 'reviewer', label: 'Reviewer' },
-    { value: 'promoter', label: 'Promoter' },
-  ];
+  const roles = DEMO_ROLES.map((value) => ({
+    value,
+    label: DEMO_ROLE_LABELS[value],
+  }));
+  const defaultProfiles = getDemoDefaultProfileLinks(eventSlug);
   const organizerNav = getDemoOrganizerNav(eventSlug);
 
   // Prop is source of truth when provided (including explicit null). When
   // omitted, read URL/localStorage during render (role changes navigate fully).
   const currentRole =
     currentRoleProp !== undefined ? currentRoleProp : readClientDemoRole();
+  const currentDemoRole = parseDemoRole(currentRole);
 
   // Refresh the UI-only demo session while the full bar is shown (visitor
   // already opted in). Never call this from the default public layout.
@@ -251,24 +255,19 @@ export function DemoRoleSelector({
     setDemoSessionClient(eventSlug);
   }, [eventSlug]);
 
-  const handleRoleChange = (role: string) => {
-    if (typeof window !== 'undefined') {
-      if (role) {
-        window.localStorage.setItem(DEMO_ROLE_STORAGE_KEY, role);
-        setDemoSessionClient(eventSlug);
-      } else {
-        // Exit: clear role + demo session cookies.
-        clearDemoSessionClient();
-      }
-      // Update URL to reflect the demo role
-      const url = new URL(window.location.href);
-      if (role) {
-        url.searchParams.set('demo', role);
-      } else {
-        url.searchParams.delete('demo');
-      }
-      window.location.href = url.toString();
+  const navigateToRole = (role: DemoRole | '') => {
+    if (typeof window === 'undefined') return;
+    if (role) {
+      window.localStorage.setItem(DEMO_ROLE_STORAGE_KEY, role);
+      setDemoSessionClient(eventSlug);
+      // Load that persona's default profile (full path), not just a query flag.
+      window.location.href = getDemoDefaultProfileHref(role, eventSlug);
+      return;
     }
+    clearDemoSessionClient();
+    const url = new URL(window.location.href);
+    url.searchParams.delete('demo');
+    window.location.href = url.toString();
   };
 
   return (
@@ -290,7 +289,11 @@ export function DemoRoleSelector({
           {currentRole && (
             <span className="text-sm text-white">
               Viewing as:{' '}
-              <strong className="capitalize text-white">{currentRole}</strong>{' '}
+              <strong className="capitalize text-white">
+                {currentDemoRole
+                  ? DEMO_ROLE_LABELS[currentDemoRole]
+                  : currentRole}
+              </strong>{' '}
               (read-only)
             </span>
           )}
@@ -300,8 +303,10 @@ export function DemoRoleSelector({
             </label>
             <select
               id="demo-role"
-              value={currentRole || ''}
-              onChange={(e) => handleRoleChange(e.target.value)}
+              value={currentDemoRole || ''}
+              onChange={(e) =>
+                navigateToRole((e.target.value || '') as DemoRole | '')
+              }
               className="rounded-md border border-white/50 bg-orange-900 px-3 py-1.5 text-sm text-white focus:border-white focus:outline-none focus:ring-2 focus:ring-white/60"
             >
               <option value="" className="bg-gray-900 text-gray-100">
@@ -317,9 +322,19 @@ export function DemoRoleSelector({
                 </option>
               ))}
             </select>
+            {currentDemoRole ? (
+              <Link
+                href={getDemoDefaultProfileHref(currentDemoRole, eventSlug)}
+                onClick={() => setDemoSessionClient(eventSlug)}
+                className="rounded-md bg-white px-2.5 py-1 text-xs font-bold text-orange-900 transition-colors hover:bg-orange-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                data-demo-default-profile={currentDemoRole}
+              >
+                Load default profile
+              </Link>
+            ) : null}
             <button
               type="button"
-              onClick={() => handleRoleChange('')}
+              onClick={() => navigateToRole('')}
               className="text-sm font-medium text-white underline-offset-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-white/70 rounded"
               title="Exit demo role preview"
             >
@@ -331,24 +346,35 @@ export function DemoRoleSelector({
         <div className="flex flex-wrap items-center gap-2 border-t border-white/25 pt-2">
           <span className="inline-flex items-center gap-1 text-xs font-semibold uppercase tracking-wide text-white">
             <LayoutDashboard className="h-3.5 w-3.5" aria-hidden={true} />
-            Organizer view
+            Default profiles
           </span>
-          <Link
-            href={`/organizer/events/${eventSlug}`}
-            className="inline-flex items-center gap-1 rounded-md bg-white px-2.5 py-0.5 text-xs font-bold text-orange-900 transition-colors hover:bg-orange-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
-          >
-            <LayoutDashboard className="h-3.5 w-3.5" aria-hidden={true} />
-            Open Admin Panel →
-          </Link>
-          {organizerNav.map((item) => (
+          {defaultProfiles.map((link) => (
             <Link
-              key={item.href}
-              href={item.href}
-              className="rounded-md border border-white/50 bg-orange-900/40 px-2 py-0.5 text-xs font-medium text-white transition-colors hover:bg-orange-900/70 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              key={link.role}
+              href={link.href}
+              onClick={() => setDemoSessionClient(eventSlug)}
+              className={
+                link.role === currentDemoRole
+                  ? 'inline-flex items-center gap-1 rounded-md bg-white px-2.5 py-0.5 text-xs font-bold text-orange-900 transition-colors hover:bg-orange-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-white'
+                  : 'rounded-md border border-white/50 bg-orange-900/40 px-2 py-0.5 text-xs font-medium text-white transition-colors hover:bg-orange-900/70 focus:outline-none focus-visible:ring-2 focus-visible:ring-white'
+              }
+              data-demo-default-profile={link.role}
             >
-              {item.label}
+              {link.label}
             </Link>
           ))}
+          {currentDemoRole === 'organizer'
+            ? organizerNav.map((item) => (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  onClick={() => setDemoSessionClient(eventSlug)}
+                  className="rounded-md border border-white/50 bg-orange-900/40 px-2 py-0.5 text-xs font-medium text-white transition-colors hover:bg-orange-900/70 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                >
+                  {item.label}
+                </Link>
+              ))
+            : null}
         </div>
       </div>
     </div>

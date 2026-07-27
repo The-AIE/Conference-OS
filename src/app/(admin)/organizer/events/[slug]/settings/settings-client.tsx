@@ -31,7 +31,6 @@ import AiAgentSection from './sections/ai-agent';
 import KnowledgeBaseSection from './sections/knowledge-base';
 import ReviewsSection from './sections/reviews';
 import DangerZoneSection from './sections/danger-zone';
-import DemoModeSection from './sections/demo-mode';
 import VisibilitySection from './sections/visibility';
 import CustomDomainSection from './sections/custom-domain';
 import EmbedsSection from './sections/embeds';
@@ -77,7 +76,6 @@ type SectionTab =
   | 'agent'
   | 'knowledge'
   | 'reviews'
-  | 'demo-mode'
   | 'danger-zone';
 
 const SECTIONS: { id: SectionTab; label: string }[] = [
@@ -98,7 +96,7 @@ const SECTIONS: { id: SectionTab; label: string }[] = [
   { id: 'agent', label: 'AI Agent' },
   { id: 'knowledge', label: 'Knowledge Base' },
   { id: 'reviews', label: 'Reviews' },
-  { id: 'demo-mode', label: 'Demo Mode' },
+  // Demo Mode moved to Site Admin (#741) — not an organizer settings tab.
   { id: 'danger-zone', label: 'Danger Zone' },
 ];
 
@@ -216,9 +214,6 @@ export default function SettingsPageClient({
           )}
           {activeTab === 'reviews' && (
             <ReviewsSection event={event} testimonials={testimonials} />
-          )}
-          {activeTab === 'demo-mode' && (
-            <DemoModeSection event={event} />
           )}
           {activeTab === 'danger-zone' && (
             <DangerZoneSection event={event} />

@@ -7,10 +7,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   DEMO_ROLES,
+  DEMO_ROLE_LABELS,
   isDemoRole,
   parseDemoRole,
   isDemoFlagActive,
   getDemoRoleNav,
+  getDemoDefaultProfileHref,
+  getDemoDefaultProfileLinks,
   projectEventForDemoRole,
   rejectIfDemoMode,
   extractDemoRoleFromRequest,
@@ -208,17 +211,24 @@ describe('Demo Mode — default-off behavior', () => {
   it('isDemoFlagActive returns true when demo param present (any value)', () => {
     expect(isDemoFlagActive({ demo: '' })).toBe(true);
     expect(isDemoFlagActive({ demo: 'attendee' })).toBe(true);
-    expect(isDemoFlagActive({ demo: ['speaker'] })).toBe(true);
+    expect(isDemoFlagActive({ demo: ['organizer'] })).toBe(true);
   });
 });
 
-describe('Demo Mode — role selection', () => {
-  it('DEMO_ROLES contains all product-supported roles', () => {
-    expect(DEMO_ROLES).toContain('attendee');
-    expect(DEMO_ROLES).toContain('speaker');
-    expect(DEMO_ROLES).toContain('sponsor');
-    expect(DEMO_ROLES).toContain('reviewer');
-    expect(DEMO_ROLES).toContain('promoter');
+describe('Demo Mode — role selection (#741)', () => {
+  it('DEMO_ROLES is the full persona set in display order', () => {
+    expect([...DEMO_ROLES]).toEqual([
+      'organizer',
+      'staff',
+      'volunteer',
+      'sponsor',
+      'attendee',
+    ]);
+    expect(DEMO_ROLE_LABELS.organizer).toBe('Organizer');
+    expect(DEMO_ROLE_LABELS.staff).toBe('Staff');
+    expect(DEMO_ROLE_LABELS.volunteer).toBe('Volunteer');
+    expect(DEMO_ROLE_LABELS.sponsor).toBe('Sponsor');
+    expect(DEMO_ROLE_LABELS.attendee).toBe('Attendee');
   });
 
   it('admin is NOT a demo role — admins are never impersonated', () => {
@@ -227,12 +237,17 @@ describe('Demo Mode — role selection', () => {
 
   it('isDemoRole validates known roles', () => {
     expect(isDemoRole('attendee')).toBe(true);
-    expect(isDemoRole('speaker')).toBe(true);
+    expect(isDemoRole('organizer')).toBe(true);
+    expect(isDemoRole('staff')).toBe(true);
+    expect(isDemoRole('volunteer')).toBe(true);
     expect(isDemoRole('sponsor')).toBe(true);
   });
 
-  it('isDemoRole rejects unknown roles', () => {
+  it('isDemoRole rejects unknown / retired demo roles', () => {
     expect(isDemoRole('admin')).toBe(false);
+    expect(isDemoRole('speaker')).toBe(false);
+    expect(isDemoRole('reviewer')).toBe(false);
+    expect(isDemoRole('promoter')).toBe(false);
     expect(isDemoRole('superuser')).toBe(false);
     expect(isDemoRole('')).toBe(false);
     expect(isDemoRole(null)).toBe(false);
@@ -243,10 +258,14 @@ describe('Demo Mode — role selection', () => {
   it('parseDemoRole returns the role for valid input', () => {
     expect(parseDemoRole('attendee')).toBe('attendee');
     expect(parseDemoRole('sponsor')).toBe('sponsor');
+    expect(parseDemoRole('organizer')).toBe('organizer');
+    expect(parseDemoRole('staff')).toBe('staff');
+    expect(parseDemoRole('volunteer')).toBe('volunteer');
   });
 
   it('parseDemoRole returns null for invalid input', () => {
     expect(parseDemoRole('admin')).toBe(null);
+    expect(parseDemoRole('speaker')).toBe(null);
     expect(parseDemoRole('')).toBe(null);
     expect(parseDemoRole(null)).toBe(null);
     expect(parseDemoRole(undefined)).toBe(null);
@@ -256,26 +275,51 @@ describe('Demo Mode — role selection', () => {
     const attendeeNav = getDemoRoleNav('attendee');
     expect(attendeeNav.items.some((i) => i.label.includes('Register'))).toBe(true);
 
-    const speakerNav = getDemoRoleNav('speaker');
-    expect(speakerNav.items.some((i) => i.label.includes('Speaker'))).toBe(true);
+    const organizerNav = getDemoRoleNav('organizer');
+    expect(organizerNav.items.some((i) => i.label.includes('overview'))).toBe(
+      true
+    );
+
+    const staffNav = getDemoRoleNav('staff');
+    expect(staffNav.items.some((i) => i.label.includes('Check-in'))).toBe(true);
+
+    const volunteerNav = getDemoRoleNav('volunteer');
+    expect(volunteerNav.items.some((i) => i.label.includes('Volunteer'))).toBe(
+      true
+    );
 
     const sponsorNav = getDemoRoleNav('sponsor');
-    expect(sponsorNav.items.some((i) => i.label.includes('Sponsor Dashboard'))).toBe(true);
-
-    const reviewerNav = getDemoRoleNav('reviewer');
-    expect(reviewerNav.items.some((i) => i.label.includes('CFP Review'))).toBe(true);
-
-    const promoterNav = getDemoRoleNav('promoter');
-    expect(promoterNav.items.some((i) => i.label.includes('Promoter Report'))).toBe(true);
+    expect(
+      sponsorNav.items.some((i) => i.label.toLowerCase().includes('sponsor'))
+    ).toBe(true);
   });
 
-  it('all role navs include base items (Schedule, Speakers, Sponsors)', () => {
+  it('every role has a non-empty nav projection', () => {
     for (const role of DEMO_ROLES) {
       const nav = getDemoRoleNav(role);
-      expect(nav.items.some((i) => i.label === 'Schedule')).toBe(true);
-      expect(nav.items.some((i) => i.label === 'Speakers')).toBe(true);
-      expect(nav.items.some((i) => i.label === 'Sponsors')).toBe(true);
+      expect(nav.items.length).toBeGreaterThan(0);
     }
+  });
+
+  it('default profile links cover every role for an event', () => {
+    const slug = 'conferenceos-demo';
+    const links = getDemoDefaultProfileLinks(slug);
+    expect(links.map((l) => l.role)).toEqual([...DEMO_ROLES]);
+    expect(getDemoDefaultProfileHref('organizer', slug)).toBe(
+      `/organizer/events/${slug}`
+    );
+    expect(getDemoDefaultProfileHref('staff', slug)).toBe(
+      `/organizer/events/${slug}/checkin`
+    );
+    expect(getDemoDefaultProfileHref('volunteer', slug)).toBe(
+      `/events/${slug}/volunteers?demo=volunteer`
+    );
+    expect(getDemoDefaultProfileHref('sponsor', slug)).toBe(
+      `/events/${slug}/sponsors?demo=sponsor`
+    );
+    expect(getDemoDefaultProfileHref('attendee', slug)).toBe(
+      `/events/${slug}?demo=attendee`
+    );
   });
 });
 
@@ -283,7 +327,7 @@ describe('Demo Mode — ?demo query flag', () => {
   it('isDemoFlagActive detects the flag from search params', () => {
     expect(isDemoFlagActive({ demo: 'attendee' })).toBe(true);
     expect(isDemoFlagActive({ demo: '' })).toBe(true);
-    expect(isDemoFlagActive({ demo: ['speaker'] })).toBe(true);
+    expect(isDemoFlagActive({ demo: ['staff'] })).toBe(true);
   });
 
   it('isDemoFlagActive returns false without the flag', () => {
@@ -486,8 +530,9 @@ describe('Demo Mode — mutation denial', () => {
   });
 
   it('extractDemoRoleFromRequest detects demo role from demoRole param', () => {
-    expect(extractDemoRoleFromRequest({ demoRole: 'speaker' })).toBe('speaker');
+    expect(extractDemoRoleFromRequest({ demoRole: 'staff' })).toBe('staff');
     expect(extractDemoRoleFromRequest({ demoRole: 'admin' })).toBe(null);
+    expect(extractDemoRoleFromRequest({ demoRole: 'speaker' })).toBe(null);
     expect(extractDemoRoleFromRequest({ demoRole: null })).toBe(null);
   });
 
@@ -518,13 +563,12 @@ describe('Demo Mode — cross-event isolation', () => {
 
   it('getDemoRoleNav does not carry event-scoped state across calls', () => {
     const nav1 = getDemoRoleNav('attendee');
-    const nav2 = getDemoRoleNav('speaker');
+    const nav2 = getDemoRoleNav('organizer');
 
     // Different roles produce different nav, no cross-contamination
     expect(nav1.items).not.toEqual(nav2.items);
-    // But both contain the base items
-    expect(nav1.items.some((i) => i.label === 'Schedule')).toBe(true);
-    expect(nav2.items.some((i) => i.label === 'Schedule')).toBe(true);
+    expect(nav1.items.length).toBeGreaterThan(0);
+    expect(nav2.items.length).toBeGreaterThan(0);
   });
 });
 
