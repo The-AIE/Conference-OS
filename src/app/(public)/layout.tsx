@@ -197,6 +197,8 @@ type BrandPayload = {
   registerCta?: { href: string; external: boolean } | null;
   externalTicketUrl?: string | null;
   showRegisterCta?: boolean;
+  /** #851: when true, Get Involved includes Submit a Talk. */
+  cfpOpen?: boolean;
   /** #661: Orbit | Broadside — drives header/nav/footer structure. */
   visualTemplate?: VisualTemplateId;
 };
@@ -295,11 +297,14 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
     currentBrand?.registerCta?.href ??
     (eventSlug ? `/events/${eventSlug}/register` : '/');
   const registerExternal = Boolean(currentBrand?.registerCta?.external);
+  // #851: fail-closed — omit Submit a Talk until brand payload confirms CFP open.
+  const cfpOpen = currentBrand?.cfpOpen === true;
   const items = eventSlug
     ? publicEventNav(eventSlug, {
         externalTicketUrl:
           showRegisterCta && registerExternal ? registerHref : null,
         showRegister: showRegisterCta,
+        cfpOpen,
       })
     : [];
   const logoLabel = currentBrand?.name

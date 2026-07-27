@@ -30,6 +30,7 @@ export async function GET(request: NextRequest) {
         registerCta: null,
         externalTicketUrl: null,
         showRegisterCta: false,
+        cfpOpen: false,
         visualTemplate: resolveVisualTemplate(null),
       },
       { headers: { 'Cache-Control': 'public, max-age=60' } }
@@ -46,6 +47,8 @@ export async function GET(request: NextRequest) {
       status: true,
       endDate: true,
       features: true,
+      // #851: gate Get Involved → Submit a Talk on the public nav.
+      cfpOpen: true,
     },
   });
   if (!event) {
@@ -78,6 +81,8 @@ export async function GET(request: NextRequest) {
           ? readExternalTicketUrl(event.externalTicketUrl)
           : null,
       showRegisterCta: ticketCta.kind !== 'hidden',
+      // #851: client publicEventNav omits Submit a Talk unless true.
+      cfpOpen: event.cfpOpen === true,
       // #661: public header/nav must be template-aware.
       visualTemplate: resolveVisualTemplate(event.features),
     },

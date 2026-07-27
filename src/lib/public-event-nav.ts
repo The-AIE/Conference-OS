@@ -46,6 +46,12 @@ export type PublicEventNavOptions = {
   externalTicketUrl?: string | null;
   /** When false, Register is omitted (closed/past or sales paused). */
   showRegister?: boolean;
+  /**
+   * #851: when true, Get Involved includes "Submit a Talk". Default omit
+   * (fail-closed) so a closed CFP never surfaces a dead link unless the
+   * caller explicitly opts in with Event.cfpOpen.
+   */
+  cfpOpen?: boolean;
 };
 
 /**
@@ -68,6 +74,7 @@ export const publicEventNav = (
   options: PublicEventNavOptions = {}
 ): NavEntry[] => {
   const showRegister = options.showRegister !== false;
+  const cfpOpen = options.cfpOpen === true;
   const external = options.externalTicketUrl?.trim() || null;
   const registerLink: NavLink | null = showRegister
     ? external
@@ -78,10 +85,15 @@ export const publicEventNav = (
         }
       : { href: `/events/${eventSlug}/register`, label: 'Register' }
     : null;
+  // #851: lead with Submit a Talk while CFP is live so the conversion path
+  // is the first Get Involved child, ahead of Register.
+  const cfpLink: NavLink | null = cfpOpen
+    ? { href: `/events/${eventSlug}/cfp`, label: 'Submit a Talk' }
+    : null;
 
   const getInvolvedChildren: NavLink[] = [
+    ...(cfpLink ? [cfpLink] : []),
     ...(registerLink ? [registerLink] : []),
-    { href: `/events/${eventSlug}/cfp`, label: 'Submit a Talk' },
     {
       href: `/events/${eventSlug}/scholarships`,
       label: 'Apply for a Scholarship',
