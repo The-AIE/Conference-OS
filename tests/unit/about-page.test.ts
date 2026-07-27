@@ -29,8 +29,23 @@ describe('public About page (#751)', () => {
   });
 
   it('keeps navigation on same-origin public routes', () => {
-    expect(aboutPage).toContain('href="/events"');
+    // "Browse events" points at `/`, not `/events` — the directory moved to
+    // the root in #657 and /events is a 308 back to it, so linking the old
+    // path would send visitors through a redirect on every click.
+    expect(aboutPage).toContain('href="/"');
+    expect(aboutPage).not.toContain('href="/events"');
     expect(aboutPage).toContain('href="/news"');
     expect(aboutPage).not.toContain('target="_blank"');
+  });
+
+  it('describes the organization rather than the product', () => {
+    // The page used to ship hardcoded ConferenceOS marketing copy on what is
+    // the organizer's own site. Identity now comes from the Organization
+    // singleton, so it is editable at /organizer/organization.
+    expect(aboutPage).toContain('prisma.organization.findFirst');
+    expect(aboutPage).toContain('org?.tagline');
+    expect(aboutPage).toContain('org.blurb');
+    // ...and a fresh install with no Organization row still renders.
+    expect(aboutPage).toContain('Events organized with clarity');
   });
 });

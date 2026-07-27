@@ -11,12 +11,28 @@ import { prisma } from '@/lib/db';
 
 export const dynamic = 'force-dynamic';
 
-export const metadata: Metadata = {
-  title: 'News & Notes — ConferenceOS',
-  description: 'News, event recaps, and product notes from ConferenceOS.',
-};
+/** Site name from the Organization singleton, falling back to the product. */
+async function siteName(): Promise<string> {
+  try {
+    const org = await prisma.organization.findFirst({ select: { name: true } });
+    return org?.name ?? 'ConferenceOS';
+  } catch {
+    return 'ConferenceOS';
+  }
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  // The newsroom belongs to the organizer, not to us — an AI Space Jam
+  // visitor should not read "notes from the ConferenceOS team".
+  const name = await siteName();
+  return {
+    title: `News & Notes — ${name}`,
+    description: `News, event recaps, and practical notes from ${name}.`,
+  };
+}
 
 export default async function NewsIndexPage() {
+  const name = await siteName();
   const posts = await prisma.post
     .findMany({
       where: { status: 'PUBLISHED', publishedAt: { not: null } },
@@ -46,8 +62,7 @@ export default async function NewsIndexPage() {
             News &amp; Notes
           </h1>
           <p className="mt-4 max-w-2xl text-base leading-relaxed text-white/65 sm:text-lg">
-            Event updates, recaps, and practical notes from the ConferenceOS
-            team.
+            Event updates, recaps, and practical notes from the {name} team.
           </p>
         </div>
       </header>
