@@ -9,9 +9,11 @@ import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db';
 import { createLogger } from '@/lib/logger';
 import {
+  buildVirtualRegistrationActivityInput,
   normalizeActivityWrite,
   type RecordActivityInput,
   type RecordActivityResult,
+  type VirtualRegistrationActivityParams,
 } from '@/lib/activity-write';
 
 const log = createLogger('activity-write');
@@ -117,4 +119,14 @@ export async function recordActivity(
           : 'activity write failed',
     };
   }
+}
+
+/**
+ * Record feed-visible activity for a VirtualRegistration create/update (#788).
+ * Fail-soft — never throws; callers must not gate registration I/O on this.
+ */
+export async function recordVirtualRegistrationActivity(
+  params: VirtualRegistrationActivityParams
+): Promise<RecordActivityResult> {
+  return recordActivity(buildVirtualRegistrationActivityInput(params));
 }

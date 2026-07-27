@@ -10,6 +10,7 @@ import {
   ACTIVITY_EVENT_NAMES,
   activityRowId,
   buildActivityPayload,
+  buildVirtualRegistrationActivityInput,
   isFeedVisibleActivityName,
   normalizeActivityWrite,
 } from '@/lib/activity-write';
@@ -204,5 +205,143 @@ describe('activity write path (#789 / C1)', () => {
       expect(ok.value.category).toBeNull();
       expect(ok.value.rowId).toBeNull();
     }
+  });
+});
+
+describe('virtual registration activity (#788 / B3)', () => {
+  it('builds a native create row under the Webinar feed category', () => {
+    const input = buildVirtualRegistrationActivityInput({
+      eventId: 'evt_1',
+      action: 'created',
+      source: 'native',
+      virtualRegistrationId: 'vr_1',
+      virtualSessionId: 'vs_9',
+      firstName: 'Ada',
+      lastName: 'Lovelace',
+      email: 'ada@example.com',
+      sessionTitle: 'AI Live',
+      espSynced: false,
+    });
+
+    expect(input.name).toBe(ACTIVITY_EVENT_NAMES.virtualRegistrationCreated);
+    expect(input.summary).toBe('Ada Lovelace registered for webinar');
+    expect(input.subject).toEqual({
+      kind: 'virtual_registration',
+      id: 'vr_1',
+    });
+    expect(input.fields).toMatchObject({
+      virtualSessionId: 'vs_9',
+      sessionId: 'vs_9',
+      sessionTitle: 'AI Live',
+      email: 'ada@example.com',
+      attendeeName: 'Ada Lovelace',
+      source: 'native',
+      espSynced: false,
+      beehiivSyncStatus: 'PENDING',
+    });
+    expect(input.idempotencyKey).toBe(
+      `${ACTIVITY_EVENT_NAMES.virtualRegistrationCreated}:vr_1`
+    );
+
+    const normalized = normalizeActivityWrite(input);
+    expect(normalized.ok).toBe(true);
+    if (normalized.ok) {
+      expect(normalized.value.category).toBe('webinar');
+      expect(normalized.value.payload.virtualRegistrationId).toBe('vr_1');
+    }
+  });
+
+  it('uses imported event name for Beehiiv pull and CSV create sources', () => {
+    const beehiiv = buildVirtualRegistrationActivityInput({
+      eventId: 'evt_1',
+      action: 'created',
+      source: 'beehiiv_pull',
+      virtualRegistrationId: 'vr_2',
+      virtualSessionId: 'vs_1',
+      email: 'grace@example.com',
+      firstName: 'Grace',
+      lastName: 'Hopper',
+      espSynced: true,
+      beehiivSyncStatus: 'SUCCESS',
+      externalId: 'bh_1',
+    });
+    expect(beehiiv.name).toBe(ACTIVITY_EVENT_NAMES.webinarRegistrantImported);
+    expect(beehiiv.summary).toMatch(/Beehiiv/);
+    expect(beehiiv.fields).toMatchObject({
+      source: 'beehiiv_pull',
+      beehiivSyncStatus: 'SUCCESS',
+      espSynced: true,
+      externalId: 'bh_1',
+    });
+
+    const csv = buildVirtualRegistrationActivityInput({
+      eventId: 'evt_1',
+      action: 'created',
+      source: 'csv_import',
+      virtualRegistrationId: 'vr_3',
+      virtualSessionId: 'vs_1',
+      email: 'alan@example.com',
+      firstName: 'Alan',
+      lastName: 'Turing',
+      espSynced: false,
+    });
+    expect(csv.name).toBe(ACTIVITY_EVENT_NAMES.webinarRegistrantImported);
+    expect(csv.summary).toMatch(/CSV/);
+    expect(csv.fields).toMatchObject({ source: 'csv_import' });
+  });
+
+  it('surfaces Beehiiv push failures with sync error fields', () => {
+    const input = buildVirtualRegistrationActivityInput({
+      eventId: 'evt_1',
+      action: 'updated',
+      source: 'native',
+      virtualRegistrationId: 'vr_1',
+      virtualSessionId: 'vs_1',
+      firstName: 'Ada',
+      lastName: 'Lovelace',
+      email: 'ada@example.com',
+      espSynced: false,
+      beehiivSyncStatus: 'FAILED',
+      beehiivSyncError: 'Beehiiv 500',
+      updateKind: 'esp_failed',
+    });
+
+    expect(input.name).toBe(ACTIVITY_EVENT_NAMES.virtualRegistrationUpdated);
+    expect(input.summary).toMatch(/Beehiiv sync failed/);
+    expect(input.summary).toMatch(/Beehiiv 500/);
+    expect(input.fields).toMatchObject({
+      beehiivSyncStatus: 'FAILED',
+      beehiivSyncError: 'Beehiiv 500',
+      source: 'native',
+      espSynced: false,
+    });
+    expect(input.idempotencyKey).toBe(
+      `${ACTIVITY_EVENT_NAMES.virtualRegistrationUpdated}:vr_1:esp_failed`
+    );
+    expect(categoryForEventName(input.name)).toBe('webinar');
+  });
+
+  it('records esp_success updates separately from creates', () => {
+    const input = buildVirtualRegistrationActivityInput({
+      eventId: 'evt_1',
+      action: 'updated',
+      source: 'native',
+      virtualRegistrationId: 'vr_1',
+      virtualSessionId: 'vs_1',
+      firstName: 'Ada',
+      lastName: 'Lovelace',
+      email: 'ada@example.com',
+      espSynced: true,
+      beehiivSyncStatus: 'SUCCESS',
+      externalId: 'reg_9',
+      updateKind: 'esp_success',
+    });
+    expect(input.summary).toMatch(/Beehiiv sync succeeded/);
+    expect(input.idempotencyKey).toContain('esp_success');
+    expect(input.fields).toMatchObject({
+      espSynced: true,
+      beehiivSyncStatus: 'SUCCESS',
+      externalId: 'reg_9',
+    });
   });
 });

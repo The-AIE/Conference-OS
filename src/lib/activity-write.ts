@@ -263,3 +263,143 @@ export function normalizeActivityWrite(
 export function isFeedVisibleActivityName(name: string): boolean {
   return categoryForEventName(name) !== null;
 }
+
+// ─── VirtualRegistration activity (#788 / B3) ─────────────────
+
+/**
+ * Provenance of a webinar registration write.
+ * Keep these three values stable — organizers filter/read them in the feed.
+ */
+export const VIRTUAL_REGISTRATION_SOURCES = [
+  'native',
+  'beehiiv_pull',
+  'csv_import',
+] as const;
+
+export type VirtualRegistrationSource =
+  (typeof VIRTUAL_REGISTRATION_SOURCES)[number];
+
+export type BeehiivSyncStatus =
+  | 'SUCCESS'
+  | 'FAILED'
+  | 'SKIPPED'
+  | 'PENDING';
+
+export type VirtualRegistrationActivityParams = {
+  eventId: string;
+  action: 'created' | 'updated';
+  source: VirtualRegistrationSource;
+  virtualRegistrationId: string;
+  virtualSessionId: string;
+  firstName?: string | null;
+  lastName?: string | null;
+  email?: string | null;
+  sessionTitle?: string | null;
+  espSynced?: boolean | null;
+  beehiivSyncStatus?: BeehiivSyncStatus | null;
+  beehiivSyncError?: string | null;
+  externalId?: string | null;
+  actorType?: ActivityActorType;
+  actorId?: string | null;
+  /**
+   * Distinguishes multiple updates of the same VR so retries of the same
+   * logical op stay idempotent (e.g. `esp_success`, `esp_failed`, `link_reg`).
+   */
+  updateKind?: string | null;
+};
+
+function personLabel(params: {
+  firstName?: string | null;
+  lastName?: string | null;
+  email?: string | null;
+}): { attendeeName: string | null; display: string } {
+  const attendeeName =
+    [params.firstName, params.lastName]
+      .map((s) => (typeof s === 'string' ? s.trim() : ''))
+      .filter(Boolean)
+      .join(' ')
+      .trim() || null;
+  const email =
+    typeof params.email === 'string' ? params.email.trim() : '';
+  return {
+    attendeeName,
+    display: attendeeName || email || 'Registrant',
+  };
+}
+
+/**
+ * Build a feed-visible activity write for a VirtualRegistration mutation.
+ * Callers pass this to `recordActivity` (fail-soft) so registration I/O never
+ * fails because of activity I/O.
+ */
+export function buildVirtualRegistrationActivityInput(
+  params: VirtualRegistrationActivityParams
+): RecordActivityInput {
+  const { attendeeName, display } = personLabel(params);
+
+  let name: string;
+  if (params.action === 'created') {
+    name =
+      params.source === 'native'
+        ? ACTIVITY_EVENT_NAMES.virtualRegistrationCreated
+        : ACTIVITY_EVENT_NAMES.webinarRegistrantImported;
+  } else {
+    name = ACTIVITY_EVENT_NAMES.virtualRegistrationUpdated;
+  }
+
+  const syncStatus: BeehiivSyncStatus =
+    params.beehiivSyncStatus ??
+    (params.espSynced ? 'SUCCESS' : 'PENDING');
+
+  let summary: string;
+  if (syncStatus === 'FAILED') {
+    summary = params.beehiivSyncError
+      ? `${display} — Beehiiv sync failed: ${params.beehiivSyncError}`
+      : `${display} — Beehiiv sync failed`;
+  } else if (params.action === 'created') {
+    if (params.source === 'beehiiv_pull') {
+      summary = `${display} registered for webinar (Beehiiv)`;
+    } else if (params.source === 'csv_import') {
+      summary = `${display} imported to webinar (CSV)`;
+    } else {
+      summary = `${display} registered for webinar`;
+    }
+  } else if (syncStatus === 'SUCCESS' && params.updateKind?.includes('esp')) {
+    summary = `${display} — Beehiiv sync succeeded`;
+  } else {
+    summary = `${display} — webinar registration updated`;
+  }
+
+  const idempotencyKey =
+    params.action === 'created'
+      ? `${name}:${params.virtualRegistrationId}`
+      : `${name}:${params.virtualRegistrationId}:${params.updateKind ?? syncStatus}`;
+
+  return {
+    eventId: params.eventId,
+    name,
+    summary: summary.slice(0, 280),
+    subject: {
+      kind: 'virtual_registration',
+      id: params.virtualRegistrationId,
+    },
+    fields: {
+      virtualSessionId: params.virtualSessionId,
+      // activity-feed webinar href also looks for sessionId
+      sessionId: params.virtualSessionId,
+      sessionTitle: params.sessionTitle ?? null,
+      firstName: params.firstName ?? null,
+      lastName: params.lastName ?? null,
+      attendeeName,
+      email: params.email ?? null,
+      source: params.source,
+      espSynced: params.espSynced ?? false,
+      beehiivSyncStatus: syncStatus,
+      beehiivSyncError: params.beehiivSyncError ?? null,
+      externalId: params.externalId ?? null,
+    },
+    actorType: params.actorType ?? 'SYSTEM',
+    actorId: params.actorId ?? null,
+    idempotencyKey,
+  };
+}

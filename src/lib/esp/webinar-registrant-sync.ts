@@ -40,6 +40,7 @@ import {
   type BeehiivWebinarsClient,
   type BeehiivWebinarRegistrant,
 } from "@/lib/esp/beehiiv-webinars";
+import { recordVirtualRegistrationActivity } from "@/lib/activity-write-server";
 
 export type PushSkipReason =
   | "not_found"
@@ -342,6 +343,22 @@ export async function pushVirtualRegistrationToBeehiiv(
       status: "FAILED",
       errorMessage: result.message,
     });
+    // #788: failed Beehiiv pushes must surface in the organizer feed, not only EspSync.
+    await recordVirtualRegistrationActivity({
+      eventId,
+      action: "updated",
+      source: "native",
+      virtualRegistrationId: id,
+      virtualSessionId: row.virtualSession.id,
+      firstName: row.firstName,
+      lastName: row.lastName,
+      email: row.email,
+      espSynced: false,
+      beehiivSyncStatus: "FAILED",
+      beehiivSyncError: result.message,
+      externalId: row.externalId,
+      updateKind: "esp_failed",
+    });
     return {
       status: "failed",
       reason: "error",
@@ -369,6 +386,21 @@ export async function pushVirtualRegistrationToBeehiiv(
     recordId: id,
     status: "SUCCESS",
     espContactId: beehiivId,
+  });
+
+  await recordVirtualRegistrationActivity({
+    eventId,
+    action: "updated",
+    source: "native",
+    virtualRegistrationId: id,
+    virtualSessionId: row.virtualSession.id,
+    firstName: row.firstName,
+    lastName: row.lastName,
+    email: row.email,
+    espSynced: true,
+    beehiivSyncStatus: "SUCCESS",
+    externalId: beehiivId,
+    updateKind: "esp_success",
   });
 
   return {
@@ -492,6 +524,7 @@ export async function pullBeehiivRegistrantsForSession(
   for (const registrant of listedResult.data) {
     const outcome = await upsertFromBeehiivRegistrant(
       session.id,
+      session.session.eventId,
       registrant,
     );
     if (outcome === "created") created += 1;
@@ -524,6 +557,7 @@ export async function pullBeehiivRegistrantsForSession(
  */
 async function upsertFromBeehiivRegistrant(
   virtualSessionId: string,
+  eventId: string,
   registrant: BeehiivWebinarRegistrant,
 ): Promise<"created" | "updated" | "unchanged"> {
   const email = normalizeEmail(registrant.email ?? "");
@@ -540,7 +574,7 @@ async function upsertFromBeehiivRegistrant(
 
   if (!existing) {
     try {
-      await prisma.virtualRegistration.create({
+      const created = await prisma.virtualRegistration.create({
         data: {
           virtualSessionId,
           email,
@@ -551,6 +585,27 @@ async function upsertFromBeehiivRegistrant(
           espSynced: true,
           watchTimeSeconds: 0,
         },
+        select: {
+          id: true,
+          firstName: true,
+          lastName: true,
+          email: true,
+          externalId: true,
+          espSynced: true,
+        },
+      });
+      await recordVirtualRegistrationActivity({
+        eventId,
+        action: "created",
+        source: "beehiiv_pull",
+        virtualRegistrationId: created.id,
+        virtualSessionId,
+        firstName: created.firstName,
+        lastName: created.lastName,
+        email: created.email,
+        espSynced: created.espSynced,
+        beehiivSyncStatus: "SUCCESS",
+        externalId: created.externalId,
       });
       return "created";
     } catch (err) {
@@ -583,7 +638,7 @@ async function upsertFromBeehiivRegistrant(
 
   if (!needsUpdate) return "unchanged";
 
-  await prisma.virtualRegistration.update({
+  const updated = await prisma.virtualRegistration.update({
     where: { id: existing.id },
     data: {
       email,
@@ -592,6 +647,28 @@ async function upsertFromBeehiivRegistrant(
       externalId: nextExternal,
       espSynced: true,
     },
+    select: {
+      id: true,
+      firstName: true,
+      lastName: true,
+      email: true,
+      externalId: true,
+      espSynced: true,
+    },
+  });
+  await recordVirtualRegistrationActivity({
+    eventId,
+    action: "updated",
+    source: "beehiiv_pull",
+    virtualRegistrationId: updated.id,
+    virtualSessionId,
+    firstName: updated.firstName,
+    lastName: updated.lastName,
+    email: updated.email,
+    espSynced: updated.espSynced,
+    beehiivSyncStatus: "SUCCESS",
+    externalId: updated.externalId,
+    updateKind: "beehiiv_pull",
   });
   return "updated";
 }
@@ -755,6 +832,19 @@ export async function autoEnrollVirtualRegistrationsForRegistration(
           where: { id: found.id },
           data: { registrationId: registration.id },
         });
+        await recordVirtualRegistrationActivity({
+          eventId: registration.eventId,
+          action: "updated",
+          source: "native",
+          virtualRegistrationId: found.id,
+          virtualSessionId,
+          firstName: registration.firstName,
+          lastName: registration.lastName,
+          email,
+          espSynced: false,
+          beehiivSyncStatus: "PENDING",
+          updateKind: "link_registration",
+        });
       }
       continue;
     }
@@ -775,6 +865,18 @@ export async function autoEnrollVirtualRegistrationsForRegistration(
       });
       created += 1;
       allIds.push(row.id);
+      await recordVirtualRegistrationActivity({
+        eventId: registration.eventId,
+        action: "created",
+        source: "native",
+        virtualRegistrationId: row.id,
+        virtualSessionId,
+        firstName: registration.firstName,
+        lastName: registration.lastName,
+        email,
+        espSynced: false,
+        beehiivSyncStatus: "PENDING",
+      });
     } catch (err) {
       if (!isUniqueConstraintError(err)) {
         console.error(
@@ -797,6 +899,19 @@ export async function autoEnrollVirtualRegistrationsForRegistration(
         await prisma.virtualRegistration.update({
           where: { id: winner.id },
           data: { registrationId: registration.id },
+        });
+        await recordVirtualRegistrationActivity({
+          eventId: registration.eventId,
+          action: "updated",
+          source: "native",
+          virtualRegistrationId: winner.id,
+          virtualSessionId,
+          firstName: registration.firstName,
+          lastName: registration.lastName,
+          email,
+          espSynced: false,
+          beehiivSyncStatus: "PENDING",
+          updateKind: "link_registration",
         });
       }
     }

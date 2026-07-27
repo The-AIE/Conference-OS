@@ -24,6 +24,7 @@ const mocks = vi.hoisted(() => ({
   isBeehiivWebinarsConfigured: vi.fn(),
   canSend: vi.fn(),
   inngestSend: vi.fn(),
+  recordVirtualRegistrationActivity: vi.fn(),
 }));
 
 vi.mock("@/lib/db", () => ({
@@ -68,6 +69,10 @@ vi.mock("@/lib/esp/beehiiv-webinars", async () => {
 
 vi.mock("@/lib/comm-preferences", () => ({
   canSend: mocks.canSend,
+}));
+
+vi.mock("@/lib/activity-write-server", () => ({
+  recordVirtualRegistrationActivity: mocks.recordVirtualRegistrationActivity,
 }));
 
 vi.mock("@/inngest/client", () => ({
@@ -133,6 +138,11 @@ describe("pushVirtualRegistrationToBeehiiv", () => {
     mocks.canSend.mockResolvedValue(true);
     mocks.espSyncCreate.mockResolvedValue({});
     mocks.virtualRegistrationUpdate.mockResolvedValue({});
+    mocks.recordVirtualRegistrationActivity.mockResolvedValue({
+      ok: true,
+      id: "act_1",
+      created: true,
+    });
   });
 
   it("skips non-Beehiiv sessions", async () => {
@@ -246,6 +256,18 @@ describe("pushVirtualRegistrationToBeehiiv", () => {
       }),
     );
     expect(fetchImpl).toHaveBeenCalledOnce();
+    expect(mocks.recordVirtualRegistrationActivity).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventId: "evt_1",
+        action: "updated",
+        virtualRegistrationId: "vr_1",
+        virtualSessionId: "vs_1",
+        beehiivSyncStatus: "SUCCESS",
+        espSynced: true,
+        externalId: "reg_beehiiv_9",
+        updateKind: "esp_success",
+      }),
+    );
   });
 
   it("records FAILED EspSync and returns failed on Beehiiv error", async () => {
@@ -273,6 +295,41 @@ describe("pushVirtualRegistrationToBeehiiv", () => {
       }),
     );
     expect(mocks.virtualRegistrationUpdate).not.toHaveBeenCalled();
+    // #788: failure is feed-visible, not EspSync-only.
+    expect(mocks.recordVirtualRegistrationActivity).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventId: "evt_1",
+        action: "updated",
+        virtualRegistrationId: "vr_1",
+        beehiivSyncStatus: "FAILED",
+        espSynced: false,
+        updateKind: "esp_failed",
+      }),
+    );
+  });
+
+  it("still returns failed when activity write returns ok:false (fail-soft)", async () => {
+    mocks.virtualRegistrationFindUnique.mockResolvedValue(baseVr);
+    // Production recordActivity never throws; ok:false must not break the push result.
+    mocks.recordVirtualRegistrationActivity.mockResolvedValueOnce({
+      ok: false,
+      error: "activity boom",
+    });
+
+    const fetchImpl = vi.fn().mockResolvedValue(jsonResponse(500, {}));
+    const client = new BeehiivWebinarsClient({
+      env: CONFIGURED_ENV,
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      capabilities: enabled("add_registrant"),
+    });
+
+    const result = await pushVirtualRegistrationToBeehiiv("vr_1", {
+      client,
+      canSendFn: async () => true,
+    });
+    expect(result.status).toBe("failed");
+    expect(mocks.virtualRegistrationUpdate).not.toHaveBeenCalled();
+    expect(mocks.recordVirtualRegistrationActivity).toHaveBeenCalled();
   });
 
   it("returns not_supported without network when capability is off", async () => {
@@ -303,6 +360,11 @@ describe("pullBeehiivRegistrantsForSession", () => {
     vi.clearAllMocks();
     mocks.isBeehiivWebinarsConfigured.mockReturnValue(true);
     mocks.espSyncCreate.mockResolvedValue({});
+    mocks.recordVirtualRegistrationActivity.mockResolvedValue({
+      ok: true,
+      id: "act_1",
+      created: true,
+    });
   });
 
   it("creates missing VirtualRegistration rows from Beehiiv list", async () => {
@@ -314,7 +376,14 @@ describe("pullBeehiivRegistrantsForSession", () => {
     });
     // #578: findUnique on composite unique; miss then create.
     mocks.virtualRegistrationFindUnique.mockResolvedValue(null);
-    mocks.virtualRegistrationCreate.mockResolvedValue({ id: "vr_new" });
+    mocks.virtualRegistrationCreate.mockResolvedValue({
+      id: "vr_new",
+      firstName: "New",
+      lastName: "Person",
+      email: "new@example.com",
+      externalId: "reg_1",
+      espSynced: true,
+    });
 
     const fetchImpl = vi.fn().mockResolvedValue(
       jsonResponse(200, {
@@ -359,7 +428,19 @@ describe("pullBeehiivRegistrantsForSession", () => {
         externalId: "reg_1",
         espSynced: true,
       }),
+      select: expect.any(Object),
     });
+    expect(mocks.recordVirtualRegistrationActivity).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventId: "evt_1",
+        action: "created",
+        source: "beehiiv_pull",
+        virtualRegistrationId: "vr_new",
+        virtualSessionId: "vs_1",
+        beehiivSyncStatus: "SUCCESS",
+        espSynced: true,
+      }),
+    );
   });
 
   it("fill-empty only: does not overwrite COS-owned names", async () => {
@@ -378,7 +459,14 @@ describe("pullBeehiivRegistrantsForSession", () => {
       externalId: null,
       espSynced: false,
     });
-    mocks.virtualRegistrationUpdate.mockResolvedValue({});
+    mocks.virtualRegistrationUpdate.mockResolvedValue({
+      id: "vr_1",
+      firstName: "Ada",
+      lastName: "Lovelace",
+      email: "ada@example.com",
+      externalId: "reg_bee",
+      espSynced: true,
+    });
 
     const fetchImpl = vi.fn().mockResolvedValue(
       jsonResponse(200, {
@@ -410,7 +498,17 @@ describe("pullBeehiivRegistrantsForSession", () => {
         externalId: "reg_bee",
         espSynced: true,
       }),
+      select: expect.any(Object),
     });
+    expect(mocks.recordVirtualRegistrationActivity).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventId: "evt_1",
+        action: "updated",
+        source: "beehiiv_pull",
+        virtualRegistrationId: "vr_1",
+        updateKind: "beehiiv_pull",
+      }),
+    );
   });
 
   it("second writer on create recovers via P2002 and fill-empty updates", async () => {
@@ -433,7 +531,14 @@ describe("pullBeehiivRegistrantsForSession", () => {
         espSynced: false,
       });
     mocks.virtualRegistrationCreate.mockRejectedValue(uniqueViolation());
-    mocks.virtualRegistrationUpdate.mockResolvedValue({});
+    mocks.virtualRegistrationUpdate.mockResolvedValue({
+      id: "vr_winner",
+      firstName: "Ada",
+      lastName: "Lovelace",
+      email: "race@example.com",
+      externalId: "reg_race",
+      espSynced: true,
+    });
 
     const fetchImpl = vi.fn().mockResolvedValue(
       jsonResponse(200, {
@@ -470,6 +575,7 @@ describe("pullBeehiivRegistrantsForSession", () => {
         externalId: "reg_race",
         espSynced: true,
       }),
+      select: expect.any(Object),
     });
   });
 
@@ -499,6 +605,11 @@ describe("pullBeehiivRegistrantsForSession", () => {
 describe("autoEnrollVirtualRegistrationsForRegistration", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.recordVirtualRegistrationActivity.mockResolvedValue({
+      ok: true,
+      id: "act_1",
+      created: true,
+    });
   });
 
   it("skips non-virtual tickets with no linked VR rows", async () => {
@@ -562,6 +673,17 @@ describe("autoEnrollVirtualRegistrationsForRegistration", () => {
       }),
       select: { id: true },
     });
+    expect(mocks.recordVirtualRegistrationActivity).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventId: "evt_1",
+        action: "created",
+        source: "native",
+        virtualRegistrationId: "vr_new",
+        virtualSessionId: "vs_1",
+        beehiivSyncStatus: "PENDING",
+        espSynced: false,
+      }),
+    );
   });
 
   it("second writer on auto-enroll recovers via P2002 and links registrationId", async () => {
@@ -594,6 +716,15 @@ describe("autoEnrollVirtualRegistrationsForRegistration", () => {
       where: { id: "vr_winner" },
       data: { registrationId: "reg_1" },
     });
+    expect(mocks.recordVirtualRegistrationActivity).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventId: "evt_1",
+        action: "updated",
+        source: "native",
+        virtualRegistrationId: "vr_winner",
+        updateKind: "link_registration",
+      }),
+    );
   });
 
   it("treats already-present VR as existing without create", async () => {

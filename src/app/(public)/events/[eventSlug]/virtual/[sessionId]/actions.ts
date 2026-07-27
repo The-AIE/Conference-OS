@@ -8,6 +8,7 @@
 import { prisma } from '@/lib/db';
 import { assertNotDemoEvent } from '@/lib/demo-mode-guard';
 import { enqueueBeehiivRegistrantPush } from '@/lib/esp/webinar-registrant-dispatch';
+import { recordVirtualRegistrationActivity } from '@/lib/activity-write-server';
 import { VirtualSessionStatus } from '@prisma/client';
 import { assertPublicActionRateLimit } from '@/lib/rate-limit';
 import { isVirtualLinkOnlyMode } from '@/lib/virtual-link-only';
@@ -101,6 +102,27 @@ export async function registerForVirtualSession(
         },
       },
     });
+
+    // #788: feed-visible webinar registration activity (fail-soft).
+    const eventId =
+      registration.virtualSession?.session?.eventId ??
+      registration.virtualSession?.session?.event?.id;
+    if (eventId) {
+      await recordVirtualRegistrationActivity({
+        eventId,
+        action: 'created',
+        source: 'native',
+        virtualRegistrationId: registration.id,
+        virtualSessionId,
+        firstName: registration.firstName,
+        lastName: registration.lastName,
+        email: registration.email,
+        sessionTitle: registration.virtualSession?.session?.title ?? null,
+        espSynced: registration.espSynced,
+        beehiivSyncStatus: registration.espSynced ? 'SUCCESS' : 'PENDING',
+        externalId: registration.externalId,
+      });
+    }
 
     // #469: fire-and-forget Beehiiv webinar registrant push (never fails UX).
     void enqueueBeehiivRegistrantPush(registration.id);

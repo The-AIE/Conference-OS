@@ -27,6 +27,7 @@ import {
 } from '@/lib/esp/beehiiv-virtual-session-map';
 import { mergeEventFeatures } from '@/lib/event-features';
 import { VIRTUAL_LINK_ONLY_FEATURE } from '@/lib/virtual-link-only';
+import { recordVirtualRegistrationActivity } from '@/lib/activity-write-server';
 
 export interface CreateVirtualSessionData {
   provider: WebinarProvider;
@@ -353,7 +354,7 @@ export async function recordAttendance(
     });
 
     if (existingReg) {
-      // Update existing registration
+      // Update existing registration (attendance fields only — not a registration rewrite).
       const updated = await prisma.virtualRegistration.update({
         where: { id: existingReg.id },
         data: {
@@ -384,6 +385,31 @@ export async function recordAttendance(
         watchTimeSeconds: data.watchTimeSeconds || 0,
       },
     });
+
+    // #788: native organizer-recorded webinar registration → activity feed.
+    const vs = await prisma.virtualSession.findUnique({
+      where: { id: virtualSessionId },
+      select: {
+        session: { select: { eventId: true, title: true } },
+      },
+    });
+    if (vs?.session.eventId) {
+      await recordVirtualRegistrationActivity({
+        eventId: vs.session.eventId,
+        action: 'created',
+        source: 'native',
+        virtualRegistrationId: created.id,
+        virtualSessionId,
+        firstName: created.firstName,
+        lastName: created.lastName,
+        email: created.email,
+        sessionTitle: vs.session.title,
+        espSynced: created.espSynced,
+        beehiivSyncStatus: created.espSynced ? 'SUCCESS' : 'PENDING',
+        externalId: created.externalId,
+        actorType: 'HUMAN',
+      });
+    }
 
     return {
       success: true,
