@@ -1,4 +1,11 @@
-# Dependabot: weekly grouped version updates + security updates (enabled repo-side).
+# Dependabot policy (canonical prose): docs/runbooks/backlog-triage.md
+#
+# - minor/patch: weekly group PR(s); labeled `routine` by dependabot-risk-triage;
+#   expedited merge when CI is green (merge captain; optional future auto-merge
+#   only for routine, never for majors).
+# - major: always a separate PR (this group does NOT include major); labeled
+#   `owner-gate-major-bump`; owner decision within 14 days.
+# - The minor-and-patch group must never carry a major version bump.
 version: 2
 updates:
   - package-ecosystem: npm
@@ -7,6 +14,7 @@ updates:
       interval: weekly
       day: monday
     groups:
+      # Intentionally minor+patch only — majors open outside this group.
       minor-and-patch:
         update-types: ["minor", "patch"]
     open-pull-requests-limit: 5

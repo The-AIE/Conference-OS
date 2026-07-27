@@ -55,7 +55,10 @@ suspect.
 
 ### Planning
 `docs/BACKLOG.md` and GitHub issues are the live plan. `docs/STATUS.md` is
-generated. `docs/MILESTONES.md` is the phase view.
+generated. `docs/MILESTONES.md` is the phase view. Triage open issues by
+**decision** (build / park / decline / needs-decision), not only by
+implementation: [`runbooks/backlog-triage.md`](./runbooks/backlog-triage.md)
+(#777).
 
 ## Facts that are settled, so nothing should contradict them
 

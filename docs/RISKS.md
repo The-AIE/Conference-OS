@@ -2,6 +2,10 @@
 
 Known blind spots, risks, and usability gaps for ConferenceOS, each mapped to a tracking issue. Compiled 2026-07-18 from the QA report, the backlog, the live infra config, and observed dev-workflow behavior. Filter issues by the `risk` and `blocks-launch` labels.
 
+**`blocks-launch` policy** (money-taking / real-registration gates only; review
+membership when the launch milestone moves; do not use for process work):
+`docs/runbooks/backlog-triage.md`.
+
 Issue #88 isolated Preview and Development from Production. Schema changes reach
 Production through the guarded Vercel build. Production's `_prisma_migrations`
 was reconciled on 2026-07-22 (issue #89) via a verified `migrate resolve

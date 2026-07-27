@@ -92,6 +92,12 @@ Personal **agenda UI** is largely shipped (#421 closed). Multi-channel **reminde
 
 Parked by product decision (2026-07-26). Labeled `later` where applicable.
 
+**`later` is out of the agent dispatch pool** — not “someday if idle.” Preflight
+blocks it unless Mark passes `--allow-later`. Prefer closing as `wontfix` when
+the answer is no. Full decision taxonomy (build / park / decline /
+needs-decision), `blocks-launch` membership rules, Dependabot policy, and the
+monthly triage pass: **`docs/runbooks/backlog-triage.md`** (#777).
+
 | Area | Issues (open) |
 |------|----------------|
 | CE + Credly + pro credits | #518, #521–524, #142 |
@@ -131,10 +137,11 @@ Versioning notes in `docs/RELEASING.md` may still mention planets for past tags;
 ## Agent rules
 
 1. **Claim scope** in `docs/active-work.md` before mutating; one worktree per session (`docs/concurrent-agents.md`).
-2. Prefer issues in **M0**, then **M1**, then **M2**. Skip M3 unless explicitly asked.
+2. Prefer issues in **M0**, then **M1**, then **M2** (live boards may read **1.0 / 1.1** — same intent: active Build only). Skip M3 / `later` unless explicitly asked.
 3. **Schema** stays single-claimant and additive-only.
 4. **Tier C** (Stripe, Clerk live cutover, Luma webhooks, encryption, consent) needs review — not a firehose merge.
 5. Re-check the milestone board before fan-out; this doc can lag GitHub by a day.
+6. **Decision triage** (`docs/runbooks/backlog-triage.md`): do not treat the open-issue list as a todo of equal weight. Park (`later`) and decline (`wontfix`) are valid exits. Review `blocks-launch` when the launch milestone moves — money path only, not process.
 
 ---
 
@@ -193,3 +200,4 @@ green CI logs, or a re-summary of `AGENTS.md`.
 |------|--------|
 | 2026-07-26 | Created M0–M3; reassigned all open product issues; parked CE/Credly, matchmaking, ads, 10k, multi-channel reminders, hotel, walkthroughs, IP legal, AI recap stretch, demo avatars into M3. |
 | 2026-07-26 | Agent efficiency harness: `agent-preflight`, `agent-dispatch-packet`, milestone-filtered `generate-status`, fleet efficiency contract. |
+| 2026-07-27 | #777: decision triage runbook; `later` defined as out of dispatch pool; link live 1.0/1.1 boards. |

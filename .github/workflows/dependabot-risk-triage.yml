@@ -2,9 +2,12 @@ name: Dependabot risk triage
 
 # Event-driven: fires on Dependabot's own pull_request events. Uses
 # GitHub's official metadata action to read the actual semver bump, then applies
-# advisory labels. It never merges or enables auto-merge: dependency PRs follow
-# the same authenticated exact-head review and merge-captain lifecycle as every
-# other PR.
+# advisory labels. Policy: docs/runbooks/backlog-triage.md (Dependabot section).
+# - patch/minor → `routine` (expedited merge when green; group PR is minor+patch only)
+# - major → `owner-gate-major-bump` (owner decision within 14 days)
+# This workflow never merges or enables auto-merge; the merge captain applies the
+# policy. Dependency PRs still follow authenticated exact-head review rules in
+# docs/runbooks/merge-cadence.md.
 
 on:
   # Write-capable labeling runs only from the trusted default-branch workflow.
