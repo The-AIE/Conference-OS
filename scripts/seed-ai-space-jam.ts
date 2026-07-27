@@ -2170,6 +2170,11 @@ const SCHOLARSHIPS: Array<{
  * to render. Categories are deliberately used here — the page groups by them
  * when present and falls back to a flat list when absent, and the demo should
  * exercise the grouped path.
+ *
+ * #740: exactly 10 published FAQs covering attendee staples (attendance,
+ * tickets, schedule, venue/parking, code of conduct, accessibility,
+ * refunds/transfers, sponsors, CFP, virtual access), plus one unpublished
+ * draft that must never appear on the public page.
  */
 const FAQ_ITEMS: Array<{
   question: string;
@@ -2179,21 +2184,27 @@ const FAQ_ITEMS: Array<{
 }> = [
   {
     category: "Tickets & registration",
+    question: "Who should attend AI Space Jam?",
+    answer:
+      "Builders, operators, and curious product people who ship agentic systems — or want to. Engineers, PMs, founders, researcher-adjacent folks, and students are all welcome. You do not need a security clearance or a rocket; you do need an interest in agents that do real work.",
+  },
+  {
+    category: "Tickets & registration",
     question: "What is included with a General Admission ticket?",
     answer:
-      "Both days of keynotes and track sessions, the expo floor, lunch on both days, and the evening reception. Workshops are a separate pass because seats are capped at 40 per lab.",
+      "Both days of keynotes and track sessions, the expo floor, lunch on both days, and the evening reception at the Heart of Gold. Workshops are a separate pass because seats are capped at 40 per lab.",
   },
   {
     category: "Tickets & registration",
-    question: "Can I transfer my ticket to a colleague?",
+    question: "Can I transfer or refund my ticket?",
     answer:
-      "Yes, up to 48 hours before doors open. Open your registration confirmation and choose Transfer — your colleague gets a fresh badge and you keep the receipt. After the cutoff the badge is already printed, so bring your colleague to the registration desk instead.",
+      "Transfers are free up to 48 hours before doors open — open your registration confirmation and choose Transfer so your colleague gets a fresh badge and you keep the receipt. Refunds are available through the same cutoff minus a processing fee; after the badge is printed we can still reassign on-site at the registration desk but cannot refund.",
   },
   {
-    category: "Tickets & registration",
-    question: "Do you offer scholarship or student pricing?",
+    category: "Schedule",
+    question: "Where do I find the schedule, and will it change?",
     answer:
-      "Both. Student tickets are open to anyone with a valid student ID at check-in. Scholarship applications cover the full ticket and are reviewed on need and what you plan to do with what you learn — apply from the Scholarships page under About.",
+      "The live schedule lives under Schedule in the event nav — filter by day, track, or speaker there. We freeze the published grid one week out; last-minute room swaps and speaker substitutions land as banner notices on the schedule page and in the morning brief email. Workshops stay waitlist-aware, so check your confirmation the night before.",
   },
   {
     category: "Getting here",
@@ -2205,25 +2216,7 @@ const FAQ_ITEMS: Array<{
     category: "Getting here",
     question: "Is the venue accessible?",
     answer:
-      "Step-free entry at all main doors, elevators to every breakout level, reserved seating at the front and back of each room, and a quiet room on level 3. If you need something specific, say so on your registration and the ops crew will have it ready rather than improvised.",
-  },
-  {
-    category: "During the event",
-    question: "What is the reception at the Heart of Gold?",
-    answer:
-      "Day one closes offsite at the Heart of Gold, a short walk down the pier. Drinks, small plates, and the whole speaker roster in one room. The restaurant claims its seating chart is recalculated on arrival and insists this is a feature. Bring a towel; the staff will explain at length if you let them.",
-  },
-  {
-    category: "During the event",
-    question: "Will sessions be recorded?",
-    answer:
-      "Keynotes and track talks are recorded and posted to the archive about two weeks after the event. Workshops are not — they depend on people arguing with each other, which does not survive a camera.",
-  },
-  {
-    category: "During the event",
-    question: "How do I get help on site?",
-    answer:
-      "Ask the event assistant in the corner of any page first; it handles wayfinding, schedule changes, and meal questions. Anything it cannot settle escalates to a human on the ops crew, and every staff shirt has a radio.",
+      "Step-free entry at all main doors, elevators to every breakout level, reserved seating at the front and back of each room, and a quiet room on level 3. ASL interpreters and captioning can be arranged if you note the need on registration at least two weeks out. Service animals are welcome.",
   },
   {
     category: "During the event",
@@ -2232,8 +2225,26 @@ const FAQ_ITEMS: Array<{
       "Be the kind of colleague people want to sit next to. Harassment gets you removed without a refund. Reports go to the ops crew in person or through the incident form, and they are read by a human within minutes, not triaged by an agent.",
   },
   {
+    category: "Sponsors & partners",
+    question: "How do I become a sponsor or partner?",
+    answer:
+      "Start on the Sponsors page for the public tier matrix, then email partners@aispacejam.example with your goals (booth, workshop, scholarship underwrite, or brand film). We still have a few Community Partner logo slots and one remaining workshop lab underwrite for this year.",
+  },
+  {
+    category: "CFP & speaking",
+    question: "How do I submit a talk or workshop?",
+    answer:
+      "Open Get Involved → Submit a Talk and pitch a 25-minute track talk, a 45-minute deep dive, or a hands-on workshop lab. We care more about a concrete demo or war story than a vendor pitch. The CFP closes six weeks before doors; decisions go out about two weeks later with a speaker kit if you are accepted.",
+  },
+  {
+    category: "Virtual access",
+    question: "Is there a virtual or remote attendance option?",
+    answer:
+      "Yes — the Virtual ticket streams keynotes and selected track sessions live, with a moderated chat and a shared expo booth corridor. Workshops and the Heart of Gold reception stay in-person only. Recordings of streamed sessions land in the attendee archive about two weeks after the event; virtual badge holders get the same archive access as General Admission.",
+  },
+  {
     // Left unpublished on purpose: exercises the isPublished filter so the demo
-    // proves drafts never leak to the public page.
+    // proves drafts never leak to the public page (#740 / #662).
     category: "During the event",
     question: "INTERNAL DRAFT — do not publish",
     answer:

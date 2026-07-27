@@ -44,7 +44,7 @@ describe('public event navigation', () => {
     expect(topLevelHrefs).toContain(`/events/${SLUG}/schedule`);
   });
 
-  it('keeps Venue & FAQ under About', () => {
+  it('surfaces FAQ under the About menu so attendees can find it (#740)', () => {
     expect(about).toBeDefined();
     expect(about.children.map((c) => c.label)).toEqual([
       'Venue & Travel',
@@ -54,6 +54,9 @@ describe('public event navigation', () => {
       `/events/${SLUG}/venue`,
       `/events/${SLUG}/faq`,
     ]);
+    // Primary gap for #740: FAQ must not require a direct URL.
+    const faq = about.children.find((c) => c.label === 'FAQ');
+    expect(faq?.href).toBe(`/events/${SLUG}/faq`);
   });
 
   it('groups Register, Submit a Talk, Scholarship, Volunteer under Get Involved (#720)', () => {
