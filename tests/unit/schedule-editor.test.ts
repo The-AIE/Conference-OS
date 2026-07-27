@@ -66,9 +66,9 @@ describe('schedule placement guards', () => {
     ]);
   });
 
-  it('warns when the same speaker overlaps in a different room', () => {
+  it('hard-blocks when the same speaker overlaps in a different room (#743)', () => {
     const result = evaluateSchedulePlacement(
-      { ...session, id: 'session_two', roomId: null },
+      { ...session, id: 'session_two', title: 'Second Stage', roomId: null },
       {
         roomId: 'room_breakout',
         startTime: '2027-04-08T14:30:00.000Z',
@@ -78,10 +78,70 @@ describe('schedule placement guards', () => {
       [room, { ...room, id: 'room_breakout', name: 'Breakout' }]
     );
 
-    expect(result.blocked).toBe(false);
-    expect(result.warnings).toContain(
-      'This speaker is already scheduled in an overlapping slot.'
+    expect(result.blocked).toBe(true);
+    expect(result.errors).toContain(
+      'Ada Lovelace is already scheduled for "Opening Keynote" in this time slot.'
     );
+  });
+
+  it('hard-blocks speaker overlap even when the candidate is unassigned', () => {
+    const result = evaluateSchedulePlacement(
+      { ...session, id: 'session_two', title: 'Unassigned talk', roomId: null },
+      {
+        roomId: null,
+        startTime: '2027-04-08T14:15:00.000Z',
+        endTime: '2027-04-08T14:45:00.000Z',
+      },
+      [session],
+      [room]
+    );
+
+    expect(result.blocked).toBe(true);
+    expect(result.errors[0]).toMatch(/Ada Lovelace is already scheduled/);
+  });
+
+  it('allows adjacent back-to-back sessions for the same room and speaker', () => {
+    const result = evaluateSchedulePlacement(
+      {
+        ...session,
+        id: 'session_two',
+        title: 'Follow-up',
+        capacityOverride: null,
+      },
+      {
+        roomId: room.id,
+        startTime: '2027-04-08T15:00:00.000Z',
+        endTime: '2027-04-08T16:00:00.000Z',
+      },
+      [session],
+      [room]
+    );
+
+    expect(result.blocked).toBe(false);
+    expect(result.errors).toEqual([]);
+  });
+
+  it('allows non-overlapping concurrent sessions for different rooms and speakers', () => {
+    const result = evaluateSchedulePlacement(
+      {
+        ...session,
+        id: 'session_two',
+        title: 'Parallel track',
+        speakerName: 'Grace Hopper',
+        capacityOverride: null,
+        sessionType: 'TALK' as const,
+      },
+      {
+        roomId: 'room_breakout',
+        startTime: '2027-04-08T14:00:00.000Z',
+        endTime: '2027-04-08T15:00:00.000Z',
+      },
+      [session],
+      [room, { ...room, id: 'room_breakout', name: 'Breakout', roomType: 'WORKSHOP' as const }]
+    );
+
+    expect(result.blocked).toBe(false);
+    expect(result.errors).toEqual([]);
   });
 });
 

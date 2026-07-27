@@ -103,17 +103,24 @@ export function isRoomTypeMismatch(
   return Boolean(roomTypes && !roomTypes.includes(roomType));
 }
 
+/**
+ * Hard guards for schedule save / drag placement (#390 room, #743 speaker).
+ * Room and speaker time overlaps block; capacity / room-type mismatches warn only.
+ * `placement.roomId` may be null (unassigned) — speaker overlap is still enforced.
+ */
 export function evaluateSchedulePlacement(
   candidate: ScheduleSessionSnapshot,
-  placement: ScheduledRoomPlacement,
+  placement: SchedulePlacement,
   sessions: readonly ScheduleSessionSnapshot[],
   rooms: readonly ScheduleRoomSnapshot[]
 ): ScheduleGuardResult {
   const errors: string[] = [];
   const warnings: string[] = [];
-  const room = rooms.find((item) => item.id === placement.roomId);
+  const room = placement.roomId
+    ? rooms.find((item) => item.id === placement.roomId)
+    : undefined;
 
-  if (!room) {
+  if (placement.roomId && !room) {
     errors.push('The selected room is not available for this event.');
   }
   if (asTime(placement.endTime) <= asTime(placement.startTime)) {
@@ -121,31 +128,40 @@ export function evaluateSchedulePlacement(
   }
 
   const otherSessions = sessions.filter((session) => session.id !== candidate.id);
-  const roomConflict = otherSessions.find(
-    (session) =>
-      session.roomId === placement.roomId &&
-      hasTimeOverlap(session, placement)
-  );
-  if (roomConflict) {
-    const roomLabel = room?.name?.trim() || 'That room';
-    const conflictTitle = roomConflict.title?.trim();
-    errors.push(
-      conflictTitle
-        ? `${roomLabel} is already booked for "${conflictTitle}" in this time slot.`
-        : `${roomLabel} already has a session in this time slot.`
+
+  if (placement.roomId) {
+    const roomConflict = otherSessions.find(
+      (session) =>
+        session.roomId === placement.roomId &&
+        hasTimeOverlap(session, placement)
     );
+    if (roomConflict) {
+      const roomLabel = room?.name?.trim() || 'That room';
+      const conflictTitle = roomConflict.title?.trim();
+      errors.push(
+        conflictTitle
+          ? `${roomLabel} is already booked for "${conflictTitle}" in this time slot.`
+          : `${roomLabel} already has a session in this time slot.`
+      );
+    }
   }
 
   const speaker = normalizeSpeakerName(candidate.speakerName);
-  if (
-    speaker &&
-    otherSessions.some(
+  if (speaker) {
+    const speakerConflict = otherSessions.find(
       (session) =>
         normalizeSpeakerName(session.speakerName) === speaker &&
         hasTimeOverlap(session, placement)
-    )
-  ) {
-    warnings.push('This speaker is already scheduled in an overlapping slot.');
+    );
+    if (speakerConflict) {
+      const displayName = candidate.speakerName?.trim() || 'This speaker';
+      const conflictTitle = speakerConflict.title?.trim();
+      errors.push(
+        conflictTitle
+          ? `${displayName} is already scheduled for "${conflictTitle}" in this time slot.`
+          : `${displayName} is already scheduled in an overlapping slot.`
+      );
+    }
   }
 
   if (

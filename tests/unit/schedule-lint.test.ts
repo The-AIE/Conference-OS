@@ -90,15 +90,18 @@ describe('full-schedule lint', () => {
     expect(first).toHaveLength(9);
     expect(first.map((finding) => finding.id)).toEqual([
       'room-overlap:session-alpha:session-beta',
-      'invalid-time:session-incomplete',
-      'room-capacity:session-alpha:room-main',
       'speaker-overlap:session-alpha:session-beta:ada%20lovelace',
       'speaker-overlap:session-alpha:session-beta:grace%20hopper',
+      'invalid-time:session-incomplete',
+      'room-capacity:session-alpha:room-main',
       'track-audience-overlap:session-alpha:session-beta',
       'missing-room:session-incomplete',
       'missing-speaker:session-incomplete',
       'missing-title:session-incomplete',
     ]);
+    expect(first.find((finding) => finding.code === 'speaker-overlap')?.severity).toBe(
+      'error'
+    );
     expect(first.find((finding) => finding.code === 'track-audience-overlap')?.message).toContain(
       'not measured popularity'
     );

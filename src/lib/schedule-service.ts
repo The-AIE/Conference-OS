@@ -124,8 +124,9 @@ async function placementContext(
 }
 
 /**
- * Hard-block room double-bookings for create/edit session actions (#390).
- * No-op when roomId is null (unassigned sessions may share an empty slot).
+ * Hard-block room and speaker double-bookings for create/edit session actions
+ * (#390 room, #743 speaker). Unassigned sessions (null roomId) still enforce
+ * speaker time conflicts; room checks run only when a room is selected.
  * Throws ScheduleMutationError INVALID_PLACEMENT with a clear conflict message.
  */
 export async function assertSessionRoomPlacement(input: {
@@ -140,7 +141,6 @@ export async function assertSessionRoomPlacement(input: {
   capacityOverride?: number | null;
   title?: string | null;
 }): Promise<string[]> {
-  if (!input.roomId) return [];
   if (input.endTime.getTime() <= input.startTime.getTime()) {
     throw new ScheduleMutationError(
       'INVALID_PLACEMENT',
@@ -148,17 +148,40 @@ export async function assertSessionRoomPlacement(input: {
     );
   }
 
-  const { room, sessions } = await placementContext(
-    prisma,
-    input.eventId,
-    input.candidateId,
-    input.roomId
-  );
+  const roomId = input.roomId ?? null;
+  let sessions: Awaited<ReturnType<typeof placementContext>>['sessions'];
+  let rooms: Awaited<ReturnType<typeof placementContext>>['room'][] = [];
+
+  if (roomId) {
+    const context = await placementContext(
+      prisma,
+      input.eventId,
+      input.candidateId,
+      roomId
+    );
+    sessions = context.sessions;
+    rooms = [context.room];
+  } else {
+    sessions = await prisma.session.findMany({
+      where: { eventId: input.eventId, id: { not: input.candidateId } },
+      select: {
+        id: true,
+        title: true,
+        roomId: true,
+        startTime: true,
+        endTime: true,
+        speakerName: true,
+        sessionType: true,
+        capacityOverride: true,
+      },
+    });
+  }
+
   const guards = evaluateSchedulePlacement(
     {
       id: input.candidateId,
       title: input.title ?? null,
-      roomId: input.roomId,
+      roomId,
       startTime: input.startTime,
       endTime: input.endTime,
       speakerName: input.speakerName ?? null,
@@ -166,12 +189,12 @@ export async function assertSessionRoomPlacement(input: {
       capacityOverride: input.capacityOverride ?? null,
     },
     {
-      roomId: input.roomId,
+      roomId,
       startTime: input.startTime,
       endTime: input.endTime,
     },
     sessions,
-    [room]
+    rooms
   );
   if (guards.blocked) {
     throw new ScheduleMutationError(
@@ -195,6 +218,14 @@ export async function moveScheduledSession(
       throw new ScheduleMutationError('NOT_FOUND', 'Session not found.');
     }
 
+    if (new Date(input.target.endTime) <= new Date(input.target.startTime)) {
+      throw new ScheduleMutationError(
+        'INVALID_PLACEMENT',
+        'A session must end after it starts.'
+      );
+    }
+
+    // Room overlaps when assigned; speaker overlaps always (#743).
     const guards = input.target.roomId
       ? await (async () => {
           const { room, sessions } = await placementContext(
@@ -210,13 +241,31 @@ export async function moveScheduledSession(
             [room]
           );
         })()
-      : { blocked: false, errors: [], warnings: [] };
-    if (new Date(input.target.endTime) <= new Date(input.target.startTime)) {
-      throw new ScheduleMutationError(
-        'INVALID_PLACEMENT',
-        'A session must end after it starts.'
-      );
-    }
+      : await (async () => {
+          const sessions = await tx.session.findMany({
+            where: { eventId: input.eventId, id: { not: current.id } },
+            select: {
+              id: true,
+              title: true,
+              roomId: true,
+              startTime: true,
+              endTime: true,
+              speakerName: true,
+              sessionType: true,
+              capacityOverride: true,
+            },
+          });
+          return evaluateSchedulePlacement(
+            current,
+            {
+              roomId: null,
+              startTime: input.target.startTime,
+              endTime: input.target.endTime,
+            },
+            sessions,
+            []
+          );
+        })();
     if (guards.blocked) {
       throw new ScheduleMutationError(
         'INVALID_PLACEMENT',
