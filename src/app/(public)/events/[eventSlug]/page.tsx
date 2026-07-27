@@ -30,6 +30,7 @@ import { loadPublicEventReviewSocialProof } from '@/lib/event-reviews-data';
 import { TestimonialsSection } from '@/components/testimonials-section';
 import { ConferenceReviewsSection } from '@/components/conference-reviews-section';
 import { isCommunityPartnerTier } from '@/lib/community-partners-core';
+import { filterPublicEventSponsors } from '@/lib/public-sponsors';
 import {
   buildEventPageDataAvailability,
   resolveEventPageConfig,
@@ -236,9 +237,13 @@ export default async function EventPage({ params, searchParams }: EventPageProps
     ? pickFeaturedSpeakers(event.sessions)
     : [];
 
+  // #735: COMMITTED + PAID only on public surfaces; PROSPECTs are organizer-only.
   // Paid / organizing sponsors only — community partners (free tier) render separately.
-  const paidSponsors = event.sponsors.filter((es) => !isCommunityPartnerTier(es.tier));
-  const communityPartnerRows = event.sponsors.filter((es) =>
+  const publicSponsors = filterPublicEventSponsors(event.sponsors);
+  const paidSponsors = publicSponsors.filter(
+    (es) => !isCommunityPartnerTier(es.tier)
+  );
+  const communityPartnerRows = publicSponsors.filter((es) =>
     isCommunityPartnerTier(es.tier)
   );
   // Sponsors ordered by tier (ORGANIZING first, then displayOrder), then company.

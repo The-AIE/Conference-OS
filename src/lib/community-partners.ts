@@ -21,6 +21,7 @@ import {
   syntheticPartnerContactEmail,
   type CommunityPartnerParsedInput,
 } from '@/lib/community-partners-core';
+import { publicEventSponsorWhere } from '@/lib/public-sponsors';
 
 export type CommunityPartnerRow = {
   /** AffiliateOrganization id — primary handle for quota. */
@@ -158,7 +159,12 @@ export async function listPublicCommunityPartners(eventId: string): Promise<
   if (cpTierIds.length === 0) return [];
 
   const rows = await prisma.eventSponsor.findMany({
-    where: { eventId, tierId: { in: cpTierIds } },
+    where: {
+      eventId,
+      tierId: { in: cpTierIds },
+      // #735: public partners page hides unpaid PROSPECT deals.
+      ...publicEventSponsorWhere(),
+    },
     include: { sponsor: true },
     orderBy: { createdAt: 'asc' },
   });

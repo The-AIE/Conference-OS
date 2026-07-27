@@ -1033,12 +1033,22 @@ type SponsorSeed = {
   xHandle?: string;
   tierName: string;
   paid: boolean;
+  /**
+   * #735: explicit CRM pipeline stage so the organizer deal board shows a
+   * realistic spread (PROSPECT / COMMITTED / PAID) across tiers. Keep `paid`
+   * aligned with stage (PAID ↔ paid true).
+   */
+  pipelineStage?: "PROSPECT" | "COMMITTED" | "PAID";
   boothNumber?: string;
 };
 
-/** Iconic 14-sponsor demo lineup (fictional / copyright-safe). */
+/**
+ * Iconic 14-sponsor demo lineup (fictional / copyright-safe).
+ * #735 pipeline spread: PAID + COMMITTED across Presenting/Gold/Silver/Community,
+ * plus ≥1 PROSPECT (organizer-only until commit).
+ */
 const SPONSORS: SponsorSeed[] = [
-  // Presenting (2)
+  // Presenting (2) — one PAID, one COMMITTED
   {
     companyName: "Mars Colonization Project",
     website: "https://mars-colonization.demo",
@@ -1049,6 +1059,7 @@ const SPONSORS: SponsorSeed[] = [
     xHandle: "@MarsColonyDemo",
     tierName: "Presenting",
     paid: true,
+    pipelineStage: "PAID",
     boothNumber: "P1",
   },
   {
@@ -1060,10 +1071,11 @@ const SPONSORS: SponsorSeed[] = [
     contactEmail: "sol@helios-dynamics.demo",
     xHandle: "@HeliosDynamics",
     tierName: "Presenting",
-    paid: true,
+    paid: false,
+    pipelineStage: "COMMITTED",
     boothNumber: "P2",
   },
-  // Gold (4)
+  // Gold (4) — PAID, COMMITTED, PAID, PROSPECT
   {
     companyName: "Kepler Intelligence",
     website: "https://kepler-intelligence.demo",
@@ -1074,6 +1086,7 @@ const SPONSORS: SponsorSeed[] = [
     xHandle: "@KeplerIntel",
     tierName: "Gold",
     paid: true,
+    pipelineStage: "PAID",
     boothNumber: "G1",
   },
   {
@@ -1085,7 +1098,8 @@ const SPONSORS: SponsorSeed[] = [
     contactEmail: "zed@zenith-aerospace.demo",
     xHandle: "@ZenithAero",
     tierName: "Gold",
-    paid: true,
+    paid: false,
+    pipelineStage: "COMMITTED",
     boothNumber: "G2",
   },
   {
@@ -1098,6 +1112,7 @@ const SPONSORS: SponsorSeed[] = [
     xHandle: "@NovaFoundry",
     tierName: "Gold",
     paid: true,
+    pipelineStage: "PAID",
     boothNumber: "G3",
   },
   {
@@ -1109,10 +1124,11 @@ const SPONSORS: SponsorSeed[] = [
     contactEmail: "atlas@parsec-ventures.demo",
     xHandle: "@ParsecVentures",
     tierName: "Gold",
-    paid: true,
+    paid: false,
+    pipelineStage: "PROSPECT",
     boothNumber: "G4",
   },
-  // Silver (5)
+  // Silver (5) — mix of PAID / COMMITTED / PROSPECT
   {
     companyName: "Cygnus Robotics",
     website: "https://cygnus-robotics.demo",
@@ -1123,6 +1139,7 @@ const SPONSORS: SponsorSeed[] = [
     xHandle: "@CygnusRobotics",
     tierName: "Silver",
     paid: true,
+    pipelineStage: "PAID",
     boothNumber: "S1",
   },
   {
@@ -1134,7 +1151,8 @@ const SPONSORS: SponsorSeed[] = [
     contactEmail: "aeon@aether-compute.demo",
     xHandle: "@AetherCompute",
     tierName: "Silver",
-    paid: true,
+    paid: false,
+    pipelineStage: "COMMITTED",
     boothNumber: "S2",
   },
   {
@@ -1146,6 +1164,7 @@ const SPONSORS: SponsorSeed[] = [
     contactEmail: "rex@redshift-research.demo",
     tierName: "Silver",
     paid: true,
+    pipelineStage: "PAID",
     boothNumber: "S3",
   },
   {
@@ -1158,6 +1177,7 @@ const SPONSORS: SponsorSeed[] = [
     xHandle: "@MeridianSpace",
     tierName: "Silver",
     paid: false,
+    pipelineStage: "COMMITTED",
     boothNumber: "S4",
   },
   {
@@ -1169,10 +1189,11 @@ const SPONSORS: SponsorSeed[] = [
     contactEmail: "orion@orbital-freight.demo",
     xHandle: "@OrbitalFreight",
     tierName: "Silver",
-    paid: true,
+    paid: false,
+    pipelineStage: "PROSPECT",
     boothNumber: "S5",
   },
-  // Community (3)
+  // Community (3) — PAID, COMMITTED, PROSPECT
   {
     companyName: "Andromeda Galaxy Chamber of Commerce",
     website: "https://andromeda-chamber.demo",
@@ -1182,6 +1203,7 @@ const SPONSORS: SponsorSeed[] = [
     contactEmail: "nova@andromeda-chamber.demo",
     tierName: "Community",
     paid: true,
+    pipelineStage: "PAID",
   },
   {
     companyName: "The Europa Institute",
@@ -1191,7 +1213,8 @@ const SPONSORS: SponsorSeed[] = [
     contactName: "Prof. Comet Ashford",
     contactEmail: "comet@europa-institute.demo",
     tierName: "Community",
-    paid: true,
+    paid: false,
+    pipelineStage: "COMMITTED",
   },
   {
     companyName: "Starbound Collective",
@@ -1202,7 +1225,8 @@ const SPONSORS: SponsorSeed[] = [
     contactEmail: "lyra@starbound-collective.demo",
     xHandle: "@StarboundCollab",
     tierName: "Community",
-    paid: true,
+    paid: false,
+    pipelineStage: "PROSPECT",
   },
 ];
 
@@ -3351,10 +3375,14 @@ async function main() {
           boothNumber: s.boothNumber ?? null,
           logoUrl,
           paid: s.paid,
+          // #735: explicit stage so deal board + public wall stay in sync rules
+          pipelineStage: s.pipelineStage ?? null,
           notes: "AI Space Jam sample seed — fictional sponsor for site review.",
         },
       });
-      console.log(`   + ${s.companyName} → ${s.tierName}`);
+      console.log(
+        `   + ${s.companyName} → ${s.tierName} [${s.pipelineStage ?? (s.paid ? "PAID" : "COMMITTED")}]`
+      );
     }
 
     // ═══════════════════════════════════════════════════════

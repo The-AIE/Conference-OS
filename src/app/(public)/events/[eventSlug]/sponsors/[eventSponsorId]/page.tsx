@@ -25,6 +25,7 @@ import {
 import { publicWebsiteUrl } from "@/lib/placeholder-contact";
 import { eventPageTitle } from "@/lib/page-title";
 import { looksLikeCuid } from "@/lib/sponsor-public-path";
+import { isPublicEventSponsor } from "@/lib/public-sponsors";
 import { slugify } from "@/lib/slug";
 /* eslint-disable @next/next/no-img-element */
 
@@ -53,7 +54,14 @@ async function resolveEventSponsor(eventSlug: string, segment: string) {
         },
       },
     });
-    if (byId && byId.event.slug === eventSlug) return byId;
+    // #735: PROSPECT deals are not public booth pages.
+    if (
+      byId &&
+      byId.event.slug === eventSlug &&
+      isPublicEventSponsor(byId)
+    ) {
+      return byId;
+    }
   }
 
   // Prefer slugified company name (no schema slug column).
@@ -87,8 +95,12 @@ async function resolveEventSponsor(eventSlug: string, segment: string) {
     },
   });
 
+  // #735: only COMMITTED/PAID sponsors resolve publicly.
   return (
-    candidates.find((es) => slugify(es.sponsor.companyName) === segment) ?? null
+    candidates.find(
+      (es) =>
+        slugify(es.sponsor.companyName) === segment && isPublicEventSponsor(es)
+    ) ?? null
   );
 }
 

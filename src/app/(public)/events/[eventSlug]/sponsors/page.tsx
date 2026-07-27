@@ -10,6 +10,7 @@ import { eventPageTitle } from "@/lib/page-title";
 import { publicSponsorPath } from "@/lib/sponsor-public-path";
 import { isCommunityPartnerTier } from "@/lib/community-partners-core";
 import { resolvePublicSponsorLogoUrl } from "@/lib/sponsor-logo";
+import { filterPublicEventSponsors } from "@/lib/public-sponsors";
 /* eslint-disable @next/next/no-img-element */
 
 export async function generateMetadata({
@@ -50,8 +51,10 @@ export default async function SponsorsPage({
 
   if (!event) notFound();
 
-  const paidSponsors = event.sponsors.filter((es) => !isCommunityPartnerTier(es.tier));
-  const communityPartners = event.sponsors.filter((es) => isCommunityPartnerTier(es.tier));
+  // #735: public wall shows COMMITTED + PAID only; PROSPECTs stay organizer-only.
+  const publicSponsors = filterPublicEventSponsors(event.sponsors);
+  const paidSponsors = publicSponsors.filter((es) => !isCommunityPartnerTier(es.tier));
+  const communityPartners = publicSponsors.filter((es) => isCommunityPartnerTier(es.tier));
 
   const byTier = new Map<
     string,

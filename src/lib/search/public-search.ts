@@ -27,6 +27,10 @@ import type {
 } from "./types";
 import { PUBLIC_GROUP_LABELS } from "./types";
 import { slugify } from "@/lib/slug";
+import {
+  isPublicEventSponsor,
+  publicEventSponsorWhere,
+} from "@/lib/public-sponsors";
 
 /**
  * Prisma-shaped deps injectable for unit tests.
@@ -88,6 +92,8 @@ type PublicTrackRow = {
 
 type PublicSponsorRow = {
   id: string;
+  paid: boolean;
+  pipelineStage: string | null;
   sponsor: {
     companyName: string;
     description: string | null;
@@ -270,6 +276,8 @@ export async function searchPublicContent(
     db.eventSponsor.findMany({
       where: {
         event: publicEventFilter,
+        // #735: PROSPECTs are not public search hits.
+        ...publicEventSponsorWhere(),
         OR: [
           { sponsor: { companyName: contains(q) } },
           { sponsor: { description: contains(q) } },
@@ -277,6 +285,8 @@ export async function searchPublicContent(
       },
       select: {
         id: true,
+        paid: true,
+        pipelineStage: true,
         sponsor: {
           select: { companyName: true, description: true },
         },
@@ -456,6 +466,7 @@ export async function searchPublicContent(
   const sponsors: SearchResultItem[] = [];
   for (const es of sponsorsRaw) {
     if (!isPublicEventStatus(es.event.status)) continue;
+    if (!isPublicEventSponsor(es)) continue;
     const rank = bestFieldRank(
       [es.sponsor.companyName, es.sponsor.description],
       q
