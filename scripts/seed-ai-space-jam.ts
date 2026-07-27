@@ -16,8 +16,9 @@
  * characters/franchises (including no Warner Bros / Looney Tunes imagery).
  *
  * Populates: tracks, sessions/speakers, tickets, iconic 14-sponsor lineup,
- * expenses, registrations, scholarships, volunteers, session signups,
- * CFP submissions (+ scores on UNDER_REVIEW), and session reviews.
+ * structured vendors (#738 / #362) linked to expense items, expenses,
+ * registrations, scholarships, volunteers, session signups, CFP submissions
+ * (+ scores on UNDER_REVIEW), and session reviews.
  *
  * HARD SAFETY
  * ───────────
@@ -1615,6 +1616,169 @@ const TICKET_TYPES: Array<{
   },
 ];
 
+// ─── Vendors (#738 / #362) ─────────────────────────────────
+// Structured Vendor rows for the organizer vendors page. Names that also
+// appear as free-text `vendor` on EXPENSES items are linked via vendorId
+// when those items are created (exercises the #362 relationship). Extra
+// vendors without expense rows still appear on the directory so demos show
+// a realistic mix (freight, staffing, etc.).
+
+const VENDORS: Array<{
+  name: string;
+  contactName: string;
+  contactEmail: string;
+  contactPhone: string;
+  website?: string;
+  quoteAmountCents: number;
+  quoteReference: string;
+  notes?: string;
+}> = [
+  {
+    name: "Raleigh Convention Center",
+    contactName: "Mara Holt",
+    contactEmail: "mara.holt@rcc-events.demo",
+    contactPhone: "+1 555 0101",
+    website: "https://rcc-events.demo",
+    // Main hall + breakouts package quote (matches Venue expense budget sum)
+    quoteAmountCents: 7_300_000,
+    quoteReference: "Q-RCC-ASJ-27-014",
+    notes: "Facility master agreement; includes load-in windows and house power.",
+  },
+  {
+    name: "RCC Network Services",
+    contactName: "Dev Patel",
+    contactEmail: "dev.patel@rcc-net.demo",
+    contactPhone: "+1 555 0102",
+    website: "https://rcc-net.demo",
+    quoteAmountCents: 450_000,
+    quoteReference: "Q-RCCNET-8821",
+    notes: "Dedicated uplink + spare last-mile path for livestream.",
+  },
+  {
+    name: "RCC Security",
+    contactName: "Jules Ortega",
+    contactEmail: "jules.ortega@rcc-secure.demo",
+    contactPhone: "+1 555 0103",
+    quoteAmountCents: 320_000,
+    quoteReference: "Q-RCCSEC-4410",
+    notes: "Overnight lockup + badge-door coverage both nights.",
+  },
+  {
+    name: "Orbit Catering Co.",
+    contactName: "Sable Quinn",
+    contactEmail: "sable.quinn@orbit-catering.demo",
+    contactPhone: "+1 555 0110",
+    website: "https://orbit-catering.demo",
+    // Coffee + lunch service combined quote
+    quoteAmountCents: 6_000_000,
+    quoteReference: "Q-ORBIT-ASJ-2027",
+    notes: "Allergen-labeled stations; crew meal window built into Day 2 lunch.",
+  },
+  {
+    name: "Downtown Skyline Events",
+    contactName: "Noah Reyes",
+    contactEmail: "noah.reyes@skyline-events.demo",
+    contactPhone: "+1 555 0111",
+    website: "https://skyline-events.demo",
+    quoteAmountCents: 1_500_000,
+    quoteReference: "Q-SKY-REC-09",
+    notes: "Speaker & sponsor reception — outdoor terrace weather backup included.",
+  },
+  {
+    name: "Launchpad AV",
+    contactName: "Ivy Chen",
+    contactEmail: "ivy.chen@launchpad-av.demo",
+    contactPhone: "+1 555 0120",
+    website: "https://launchpad-av.demo",
+    // Main stage + breakout AV package
+    quoteAmountCents: 4_300_000,
+    quoteReference: "Q-LPAV-7781",
+    notes: "LED wall, FOH mix, breakout kits; tech scout two weeks prior.",
+  },
+  {
+    name: "Signal Relay Media",
+    contactName: "Theo Marsh",
+    contactEmail: "theo.marsh@signal-relay.demo",
+    contactPhone: "+1 555 0121",
+    website: "https://signal-relay.demo",
+    quoteAmountCents: 1_800_000,
+    quoteReference: "Q-SRM-LIVE-33",
+    notes: "Livestream + multi-cam record; 48h turnaround on session cuts.",
+  },
+  {
+    name: "Nebula Ads Desk",
+    contactName: "Priya Nadir",
+    contactEmail: "priya.nadir@nebula-ads.demo",
+    contactPhone: "+1 555 0130",
+    website: "https://nebula-ads.demo",
+    quoteAmountCents: 2_700_000,
+    quoteReference: "Q-NAD-SOC-2027",
+    notes: "Paid social + retargeting pool; weekly spend report to ops.",
+  },
+  {
+    name: "Perigee Design",
+    contactName: "Ellis Quinn",
+    contactEmail: "ellis.quinn@perigee-design.demo",
+    contactPhone: "+1 555 0131",
+    website: "https://perigee-design.demo",
+    quoteAmountCents: 900_000,
+    quoteReference: "Q-PDG-SIGN-12",
+    notes: "Design system, wayfinding, and onsite signage art package.",
+  },
+  {
+    name: "Thread Orbit",
+    contactName: "Mira Solis",
+    contactEmail: "mira.solis@thread-orbit.demo",
+    contactPhone: "+1 555 0140",
+    website: "https://thread-orbit.demo",
+    quoteAmountCents: 1_200_000,
+    quoteReference: "Q-TO-TEE-440",
+    notes: "Agent-edition conference tees; size curve from prior demo year.",
+  },
+  {
+    name: "Real-Time Events",
+    contactName: "Kip Halberd",
+    contactEmail: "kip.halberd@realtime-events.demo",
+    contactPhone: "+1 555 0141",
+    website: "https://realtime-events.demo",
+    quoteAmountCents: 350_000,
+    quoteReference: "Q-RTE-BADGE-07",
+    notes: "Badge stock, lanyards, and onsite print spare kit.",
+  },
+  // Directory-only vendors (no expense rows yet) — freight + floor staffing
+  // so the vendors page shows a full production mix beyond the expense sheet.
+  {
+    name: "Apogee Freight Collective",
+    contactName: "Reed Calder",
+    contactEmail: "reed.calder@apogee-freight.demo",
+    contactPhone: "+1 555 0150",
+    website: "https://apogee-freight.demo",
+    quoteAmountCents: 875_000,
+    quoteReference: "Q-AFC-INBOUND-19",
+    notes: "Inbound/outbound exhibitor freight + empty storage during show.",
+  },
+  {
+    name: "Stellar Floor Staffing",
+    contactName: "Noor Hale",
+    contactEmail: "noor.hale@stellar-floor.demo",
+    contactPhone: "+1 555 0151",
+    website: "https://stellar-floor.demo",
+    quoteAmountCents: 640_000,
+    quoteReference: "Q-SFS-CREW-2027",
+    notes: "Badge checkers, room monitors, and overnight floor leads.",
+  },
+  {
+    name: "Lumen Print & Signage",
+    contactName: "Anya Cruz",
+    contactEmail: "anya.cruz@lumen-print.demo",
+    contactPhone: "+1 555 0152",
+    website: "https://lumen-print.demo",
+    quoteAmountCents: 420_000,
+    quoteReference: "Q-LPS-PRINT-55",
+    notes: "Rigid foam boards, stage headers, and last-mile reprint window.",
+  },
+];
+
 // ─── Expenses ──────────────────────────────────────────────
 
 const EXPENSES: Array<{
@@ -2526,10 +2690,15 @@ async function clearEventChildren(
   const delTracks = await prisma.track.deleteMany({ where: { eventId } });
   console.log(`   track: ${delTracks.count}`);
 
+  // ExpenseItems may reference Vendor via vendorId (SetNull on vendor delete).
+  // Clear expense categories/items first, then event-scoped vendors.
   const delExpenseCats = await prisma.expenseCategory.deleteMany({
     where: { eventId },
   });
   console.log(`   expenseCategory (+items cascade): ${delExpenseCats.count}`);
+
+  const delVendors = await prisma.vendor.deleteMany({ where: { eventId } });
+  console.log(`   vendor: ${delVendors.count}`);
 
   const delComp = await prisma.sponsorCompTicket.deleteMany({
     where: { eventId },
@@ -3189,10 +3358,35 @@ async function main() {
     }
 
     // ═══════════════════════════════════════════════════════
+    // INSERT — vendors (#738 / #362)
+    // ═══════════════════════════════════════════════════════
+    console.log("\n🏢 Vendors…");
+    const vendorIdByName = new Map<string, string>();
+    for (const v of VENDORS) {
+      const created = await prisma.vendor.create({
+        data: {
+          eventId,
+          name: v.name,
+          contactName: v.contactName,
+          contactEmail: v.contactEmail,
+          contactPhone: v.contactPhone,
+          website: v.website ?? null,
+          quoteAmountCents: v.quoteAmountCents,
+          quoteReference: v.quoteReference,
+          notes: v.notes ?? null,
+        },
+        select: { id: true, name: true },
+      });
+      vendorIdByName.set(created.name, created.id);
+      console.log(`   + ${v.name} (quote ${v.quoteAmountCents}¢)`);
+    }
+
+    // ═══════════════════════════════════════════════════════
     // INSERT — expenses
     // ═══════════════════════════════════════════════════════
     console.log("\n💸 Expense categories & items…");
     let expenseItemCount = 0;
+    let linkedVendorCount = 0;
     for (let ci = 0; ci < EXPENSES.length; ci++) {
       const cat = EXPENSES[ci]!;
       const category = await prisma.expenseCategory.create({
@@ -3205,11 +3399,15 @@ async function main() {
       });
       for (let ii = 0; ii < cat.items.length; ii++) {
         const item = cat.items[ii]!;
+        const linkedVendorId =
+          item.vendor != null ? (vendorIdByName.get(item.vendor) ?? null) : null;
+        if (linkedVendorId) linkedVendorCount += 1;
         await prisma.expenseItem.create({
           data: {
             categoryId: category.id,
             description: item.description,
             vendor: item.vendor ?? null,
+            vendorId: linkedVendorId,
             budgetedCents: item.budgetedCents,
             actualCents: item.actualCents ?? null,
             paid: item.paid ?? false,
@@ -3223,6 +3421,7 @@ async function main() {
       console.log(`   + ${cat.name} (${cat.items.length} items)`);
     }
     console.log(`   expense items total: ${expenseItemCount}`);
+    console.log(`   expense items linked to Vendor: ${linkedVendorCount}`);
 
     // ═══════════════════════════════════════════════════════
     // INSERT — registrations
@@ -3397,6 +3596,7 @@ async function main() {
     console.log(`   sponsors: ${SPONSORS.length}`);
     console.log(`   cfp submissions: ${cfpCount} (scores: ${cfpScoreTotal})`);
     console.log(`   session reviews: ${reviewTotal}`);
+    console.log(`   vendors: ${VENDORS.length}`);
     console.log(`   expense categories: ${EXPENSES.length}`);
     console.log(`   registrations: ${REGISTRATIONS.length}`);
     console.log(`   scholarships: ${SCHOLARSHIPS.length}`);
