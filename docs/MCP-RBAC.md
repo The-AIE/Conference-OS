@@ -165,6 +165,20 @@ client go through Clerk + `mcpAdmin`.
 | Route | `src/app/api/mcp/route.ts` |
 | Toggle UI | `src/app/(admin)/organizer/admin/mcp-access/` |
 
+## Organizer skills library
+
+Operator-facing agent workflows live in
+[`plugins/conference-os-admin/`](../plugins/conference-os-admin/) as the
+**organizer skills library** (`SKILL.md` + editable companions). They are not
+the in-app promotion playbooks under `src/lib/promotions/skills/`.
+
+Skills **must** discover tools with `tools/list` (this document's role filter)
+and never hardcode a capability matrix. Lifecycle skills (`cos-run-cfp`,
+`cos-run-schedule`, `cos-run-launch`) require dry-run diffs and explicit human
+confirmation before batch writes. See
+[`docs/user/using-agents.md`](./user/using-agents.md) and
+[`plugins/conference-os-admin/INSTALL.md`](../plugins/conference-os-admin/INSTALL.md).
+
 ## Notes
 
 - Adding the `mcpRole` column is additive on `ApiKey` (nullable String). Existing

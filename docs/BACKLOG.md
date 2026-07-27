@@ -55,7 +55,7 @@ Status: 🔴 open · 🟡 in progress · 🟢 done · ⚪ parked
 | F-22 | P2 | 🔴 | Dietary preferences at registration + catering report (sensitive PII handling) | §T |
 | F-23 | P2 | 🔴 | Booth-picking map for sponsors (draw inventory on expo plan, tier-filtered, transactional holds) | §V |
 | F-24 | P1 | 🟡 | In-app help for all settings/fields (docs-as-data → tooltips + docs + agent context) | #265 (2026-07-22) |
-| F-25 | P1 | 🟡 | Agent-operable docs: runbooks per admin task, llms.txt, .md endpoints, MCP write-tools w/ dry-run | #759 (2026-07-26) |
+| F-25 | P1 | 🟢 | Agent-operable docs: organizer skills library (cos-run-* + cos-admin-*), MCP write dry-run gates; remaining: llms.txt/.md endpoints, tier-2 MCP tools | #759 (2026-07-26) |
 | F-26 | P2 | 🔴 | Policies management in /organizer; footer renders from EventPolicy + built-ins | exists |
 | F-27 | P2 | 🔴 | Venue maps (attendee-facing, pinch-zoom) + room→map links | §F |
 | F-28 | P1 | 🔴 | Check-in kiosk mode for tablets + Brother QL badge printing (Eventbrite-class hardware: QL-820NWB/810W, 62mm/60×86mm) | §W |

@@ -76,3 +76,19 @@ A tokenized report link grants access to the report without an organizer sign-in
 - Test a registration with the same payment mode you intend to use.
 - Test protected organizer access and signed-out public access separately.
 - Confirm that the deployment uses the intended database and not a shared production database.
+
+## Agents and the organizer skills library
+
+You can operate much of the event from an MCP-capable agent (Claude Code,
+Cursor, and similar) using the **organizer skills library** — workflow-shaped
+`SKILL.md` files under `plugins/conference-os-admin/`. That library is separate
+from in-app **promotion playbooks** (paid-ad asset packs).
+
+- Enable human MCP access at **Administration → MCP admin access**
+  (`/organizer/admin/mcp-access`), or use an event-scoped API key with the
+  `mcp` scope. Never paste keys into chat.
+- Lifecycle workflows: CFP decisions (`cos-run-cfp`), schedule build
+  (`cos-run-schedule`), launch checklist (`cos-run-launch`). Batch writes
+  dry-run and require your explicit confirm.
+- Capability is whatever `tools/list` returns for your principal — see
+  [using-agents.md](./using-agents.md) and [MCP-RBAC.md](../MCP-RBAC.md).

@@ -63,3 +63,6 @@ _to_delete/
 *.key
 !docs/runbooks/break-glass-recipients.txt
 cos-break-glass-*
+
+# Generated packs (node scripts/pack-organizer-skills.mjs)
+/dist

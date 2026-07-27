@@ -1,25 +1,52 @@
-# conference-os-admin
+# conference-os-admin — organizer skills library
 
-Operate a running [ConferenceOS](https://github.com/mrhinkle/conference-os) event through its MCP server. ConferenceOS is the first AI-native, agent-run conference operating system, built from the ground up to help event teams move faster and deliver better event experiences. This plugin is its operator-facing agent layer; it never changes application code or deployments.
+Operate a running [ConferenceOS](https://conferenceos.io) event through its MCP
+server using workflow-shaped `SKILL.md` files. ConferenceOS is an AI-native,
+agent-run conference operating system: authorized agents work under event scope,
+role permissions, confirmation points, and audit logging. This plugin is the
+**organizer skills library** (agent-facing `SKILL.md` workflows). It is distinct
+from in-app **promotion playbooks** (`src/lib/promotions/skills/`), which
+generate paid-ad asset packs.
+
+ConferenceOS is proprietary software (not open source). These skills are
+licensed with the product — not an OSI public license.
 
 ## Who it's for
 
-Organizers and operators (and their agents). To change **code** (features, fixes, schema, deploys), use the `conference-os-dev` plugin instead.
+Organizers and operators (and their agents). To change **code** (features,
+fixes, schema, deploys), use the `conference-os-dev` plugin instead.
 
-## Install
+## Install (Claude Code plugin)
 
 ```
 /plugin marketplace add mrhinkle/conference-os
 /plugin install conference-os-admin@conference-os
 ```
 
-Run `/conference-os-admin:cos-admin` any time for the operations menu. Claude can also invoke a matching skill automatically from a natural-language request.
+Run `/conference-os-admin:cos-admin` for the operations menu. Claude can also
+invoke a matching skill from a natural-language request.
+
+### Standalone bundle (no repo clone)
+
+Copy this plugin directory (or the download zip from
+[conferenceos.io/organizer-skills](https://conferenceos.io/organizer-skills))
+into your agent's skills path (for example `.claude/skills/` or
+`.cursor/skills/`). See [INSTALL.md](./INSTALL.md) for minting a scoped key,
+connecting MCP, and a first-run walkthrough.
+
+Pack a zip from a checkout:
+
+```bash
+node scripts/pack-organizer-skills.mjs
+# → dist/conferenceos-organizer-skills.zip
+```
 
 ## Connect the MCP server
 
-This plugin installs **skills only**. It does not bundle a live MCP connection because each installation has its own URL and secret API key. Connect the ConferenceOS MCP server once, then the admin skills will discover the tools that instance actually exposes.
-
-The snippet below is the template. Add a server to your MCP config (or your desktop app's connector settings) pointing at the target instance:
+This plugin installs **skills only**. It does not bundle a live MCP connection
+because each deployment has its own URL and secret. Connect the ConferenceOS MCP
+server once; skills discover tools via `tools/list` (role-filtered per
+[`docs/MCP-RBAC.md`](../../docs/MCP-RBAC.md)).
 
 ```json
 {
@@ -33,24 +60,60 @@ The snippet below is the template. Add a server to your MCP config (or your desk
 }
 ```
 
-Fill in the instance URL and an event-scoped ConferenceOS API key that includes the `mcp` scope. Keep the key out of source control. Current tools accept the target Event ID, so obtain that ID with the key. Self-service API-key creation is not yet present in the organizer console; a deployment operator must provision these values until that UI lands. The current server records every MCP tool call in `AuditLog`.
+Use an event-scoped API key with the `mcp` scope (and the `mcpRole` your
+workflow needs), **or** a Clerk human with `mcpAdmin` at
+`/organizer/admin/mcp-access`. **Never paste API keys into chat.** Store them
+only in the MCP client config. Every tool call is audit-logged.
 
 ## Skills
+
+### Lifecycle workflows (primary)
+
+| Skill | What it does | Gate |
+|---|---|---|
+| `cos-run-cfp` | CFP triage → rubric scores → `set_cfp_status` | Explicit confirm on full batch |
+| `cos-run-schedule` | Accepted talks → conflict-checked grid → session writes | Dry-run diff of every create/update |
+| `cos-run-launch` | New event → settings → seed FAQ → pre-publish checklist | `create_event` is cos_admin API-key only |
+
+### Entity skills (ad-hoc)
 
 | Skill | What it does |
 |---|---|
 | `cos-admin` | Operations menu / router |
-| `cos-admin-event` | Read event/venue now; guarded settings writes when exposed |
-| `cos-admin-program` | List published sessions/speakers now; program writes when exposed |
-| `cos-admin-sponsors` | List sponsors/tiers now; sponsor writes when exposed |
-| `cos-admin-attendees` | Check one registration now; attendee writes when exposed |
-| `cos-admin-messaging` | Plan consent-safe broadcasts; send only through an exposed tool |
-| `cos-admin-reports` | Summarize current reads; broader reports/exports when exposed |
+| `cos-admin-event` | Event/venue reads; guarded settings writes when exposed |
+| `cos-admin-program` | Sessions/speakers/CFP; program writes when exposed |
+| `cos-admin-sponsors` | Sponsors/tiers; sponsor writes when exposed |
+| `cos-admin-attendees` | Registration status; attendee writes when exposed |
+| `cos-admin-messaging` | Consent-safe broadcast plans; send only when exposed |
+| `cos-admin-reports` | Summarize available reads; exports when exposed |
 
-## Current server status
+## Capability discovery (do not hardcode tools)
 
-As of this plugin release, `tools/list` exposes seven event-scoped, read-only tools: event information, sessions, speakers, registration status, FAQ search, venue information, and sponsors. The write-capability and role-filtering work is tracked in [issue #102](https://github.com/mrhinkle/conference-os/issues/102). Until the connected instance exposes a matching write tool, an admin skill must explain the limitation and may help plan the change, but must not claim that it changed data.
+Skills **must** call `tools/list` and treat the result as truth. The server
+filters tools by principal role:
 
-## Guardrails baked in
+| Tier | Examples (when returned) |
+|---|---|
+| Read (any principal) | `get_event_info`, `list_sessions`, `list_speakers`, `get_registration_status`, `search_faq`, `get_venue_info`, `list_sponsors`, `list_saved_segments`, `evaluate_saved_segment` |
+| `speaker_admin` | `update_speaker`, `list_cfp_submissions`, `set_cfp_status` |
+| `event_admin` | `update_event`, `create_session`, `update_session`, `upsert_faq` |
+| `cos_admin` (API keys only) | `list_all_events`, `create_event`, `create_api_key` |
 
-The skills inspect `tools/list` before acting, never invent a successful write, require an explicit event target, minimize PII, preserve consent, and confirm money or public-facing actions before any future mutation.
+When a write tool is absent, skills **draft the change and hand it to a human**
+— they never invent a successful mutation.
+
+## Guardrails
+
+- Batch mutations: dry-run diff + explicit confirmation.
+- Rubrics, checklists, and constraint weights live in editable companion files
+  next to each workflow skill.
+- Every skill names the target event explicitly before a write.
+- Skills never instruct users to paste API keys into chat.
+- Content-only MCP surface: no shell, deploy, secret, schema, billing, or
+  user-role tools (see `MCP_TOOL_DENYLIST`).
+
+## Tier-2 workflows (not in this release)
+
+Speaker ops, sponsor fulfillment, comms calendar, showtime, wrap, and pacing
+workflows need MCP write tools that are not shipped yet. Track those separately;
+do not invent tools in skill text.

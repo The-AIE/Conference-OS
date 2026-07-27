@@ -18,35 +18,86 @@ import { NextRequest, NextResponse } from 'next/server';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+/** Marketing-site origins allowed to POST here (static conferenceos.io lead magnets). */
+const CORS_ORIGINS = new Set([
+  'https://conferenceos.io',
+  'https://www.conferenceos.io',
+  'http://localhost:3000',
+  'http://127.0.0.1:3000',
+]);
+
+function corsHeaders(request: NextRequest): HeadersInit {
+  const origin = request.headers.get('origin') ?? '';
+  if (!CORS_ORIGINS.has(origin)) return {};
+  return {
+    'Access-Control-Allow-Origin': origin,
+    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type',
+    'Access-Control-Max-Age': '86400',
+    Vary: 'Origin',
+  };
+}
+
+function json(
+  request: NextRequest,
+  body: unknown,
+  init?: { status?: number }
+): NextResponse {
+  return NextResponse.json(body, {
+    status: init?.status,
+    headers: corsHeaders(request),
+  });
+}
+
+export async function OPTIONS(request: NextRequest) {
+  return new NextResponse(null, {
+    status: 204,
+    headers: corsHeaders(request),
+  });
+}
+
 export async function POST(request: NextRequest) {
   try {
     const ip = clientIpFromRequest(request);
     const rl = await checkRateLimitPreset('public:subscribe', ip, 'publicSensitive');
     if (!rl.allowed) {
-      return rateLimitResponse(rl);
+      const res = rateLimitResponse(rl);
+      const headers = corsHeaders(request);
+      for (const [k, v] of Object.entries(headers)) {
+        res.headers.set(k, v);
+      }
+      return res;
     }
 
     const body = await request.json();
-    const { email, website, eventSlug: rawEventSlug } = body;
+    const { email, website, eventSlug: rawEventSlug, source: rawSource } = body;
 
     // Honeypot — a hidden field bots fill in but humans never see.
     if (typeof website === 'string' && website.length > 0) {
       // Pretend success so bots don't learn the honeypot rejected them.
-      return NextResponse.json({ success: true });
+      return json(request, { success: true });
     }
 
     if (!email || typeof email !== 'string') {
-      return NextResponse.json({ error: 'Valid email address is required' }, { status: 400 });
+      return json(request, { error: 'Valid email address is required' }, { status: 400 });
     }
 
     if (!EMAIL_RE.test(email)) {
-      return NextResponse.json({ error: 'Invalid email format' }, { status: 400 });
+      return json(request, { error: 'Invalid email format' }, { status: 400 });
     }
 
     const normalizedEmail = email.toLowerCase().trim();
     const eventSlug =
       typeof rawEventSlug === 'string' && rawEventSlug.trim()
         ? rawEventSlug.trim()
+        : null;
+
+    // Optional attribution for static marketing pages (e.g. conferenceos.io
+    // organizer skills lead magnet). Allowlist only — never free-form PII.
+    const ALLOWED_SOURCES = new Set(['homepage', 'organizer-skills-lead']);
+    const requestedSource =
+      typeof rawSource === 'string' && ALLOWED_SOURCES.has(rawSource.trim())
+        ? rawSource.trim()
         : null;
 
     let eventEsp: {
@@ -67,7 +118,7 @@ export async function POST(request: NextRequest) {
         },
       });
       if (!event) {
-        return NextResponse.json({ error: 'Event not found' }, { status: 404 });
+        return json(request, { error: 'Event not found' }, { status: 404 });
       }
       eventEsp = {
         slug: event.slug,
@@ -79,7 +130,7 @@ export async function POST(request: NextRequest) {
 
     const source = eventEsp
       ? newsletterSourceForEvent(eventEsp.slug)
-      : 'homepage';
+      : (requestedSource ?? 'homepage');
 
     // Local durable record first — source of truth when Beehiiv is absent.
     await prisma.newsletterSubscriber.upsert({
@@ -96,13 +147,17 @@ export async function POST(request: NextRequest) {
         email: normalizedEmail,
         eventSlug: eventEsp?.slug ?? null,
         publicationId: target.publicationId,
-        tags: eventEsp ? [`event:${eventEsp.slug}`, 'stay-in-the-loop'] : ['stay-in-the-loop'],
+        tags: eventEsp
+          ? [`event:${eventEsp.slug}`, 'stay-in-the-loop']
+          : source === 'organizer-skills-lead'
+            ? ['stay-in-the-loop', 'organizer-skills-lead']
+            : ['stay-in-the-loop'],
       });
       beehiiv = pushed.ok ? 'synced' : pushed.skipped ? 'skipped' : 'failed';
       // Graceful degrade: local upsert already succeeded. Surface a soft
       // warning only when Beehiiv was configured and the remote call failed.
       if (!pushed.ok && !pushed.skipped) {
-        return NextResponse.json({
+        return json(request, {
           success: true,
           beehiiv,
           warning:
@@ -111,8 +166,8 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    return NextResponse.json({ success: true, beehiiv });
+    return json(request, { success: true, beehiiv });
   } catch {
-    return NextResponse.json({ error: 'Something went wrong' }, { status: 500 });
+    return json(request, { error: 'Something went wrong' }, { status: 500 });
   }
 }

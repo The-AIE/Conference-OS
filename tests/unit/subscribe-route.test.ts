@@ -84,6 +84,41 @@ describe('POST /api/subscribe (#720)', () => {
     expect(mocks.pushEmailToBeehiiv).not.toHaveBeenCalled();
   });
 
+  it('accepts allowlisted source for organizer skills lead magnet (#759)', async () => {
+    const res = await POST(
+      makeRequest({
+        email: 'lead@example.com',
+        website: '',
+        source: 'organizer-skills-lead',
+      })
+    );
+    const json = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(json.success).toBe(true);
+    expect(mocks.upsert).toHaveBeenCalledWith({
+      where: { email: 'lead@example.com' },
+      update: { source: 'organizer-skills-lead' },
+      create: { email: 'lead@example.com', source: 'organizer-skills-lead' },
+    });
+  });
+
+  it('ignores free-form source values (not allowlisted)', async () => {
+    const res = await POST(
+      makeRequest({
+        email: 'safe@example.com',
+        website: '',
+        source: 'anything-else',
+      })
+    );
+    expect(res.status).toBe(200);
+    expect(mocks.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: { email: 'safe@example.com', source: 'homepage' },
+      })
+    );
+  });
+
   it('scopes to an event and pushes to Beehiiv when configured', async () => {
     mocks.findUnique.mockResolvedValue({
       slug: 'ai-space-jam',
