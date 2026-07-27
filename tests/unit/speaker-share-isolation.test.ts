@@ -39,6 +39,9 @@ import {
   formatEventDate,
   normalizeHashtag,
   normalizeXHandle,
+  resolveSpeakerCardPhotoUrl,
+  speakerCardNameFontSize,
+  speakerCardTalkTitleFontSize,
 } from '@/lib/speaker-share';
 
 const ENV_SNAPSHOT = { ...process.env };
@@ -58,6 +61,7 @@ function publishedSession(overrides: Record<string, unknown> = {}) {
     speakerName: 'Ada Lovelace',
     speakerTitle: 'Engineer',
     speakerCompany: 'Analytical Engines',
+    speakerPhoto: null as string | null,
     speakerXHandle: '@@ada_lovelace',
     startTime: new Date('2026-01-01T01:30:00.000Z'),
     event: {
@@ -114,6 +118,46 @@ describe('speaker share helpers', () => {
     expect(embed).toContain('Ada &quot;Danger&quot; O&#39;Neil &lt;script&gt; speaking at AI &amp; Friends');
     expect(embed).not.toContain('<script>');
   });
+
+  it('resolves only same-origin portraits for card compositing', () => {
+    const origin = 'https://events.example';
+    expect(resolveSpeakerCardPhotoUrl(origin, '/avatars/space-jam/dr-nebula-vex.webp')).toBe(
+      'https://events.example/avatars/space-jam/dr-nebula-vex.webp',
+    );
+    expect(
+      resolveSpeakerCardPhotoUrl(origin, 'https://events.example/avatars/space-jam/lyra-kest.webp'),
+    ).toBe('https://events.example/avatars/space-jam/lyra-kest.webp');
+    // External placeholders and SSRF bait stay out of the edge fetch path.
+    expect(
+      resolveSpeakerCardPhotoUrl(
+        origin,
+        'https://api.dicebear.com/9.x/bottts/png?seed=Missing%20Avatar',
+      ),
+    ).toBeNull();
+    expect(resolveSpeakerCardPhotoUrl(origin, 'https://untrusted.invalid/photo.jpg')).toBeNull();
+    expect(resolveSpeakerCardPhotoUrl(origin, '//evil.example/x.webp')).toBeNull();
+    expect(resolveSpeakerCardPhotoUrl(origin, '/avatars/../../../etc/passwd')).toBeNull();
+    expect(resolveSpeakerCardPhotoUrl(origin, null)).toBeNull();
+    expect(resolveSpeakerCardPhotoUrl(origin, '   ')).toBeNull();
+  });
+
+  it('steps talk and name sizes down for long composite labels', () => {
+    expect(speakerCardTalkTitleFontSize('Short talk')).toBe(38);
+    expect(
+      speakerCardTalkTitleFontSize(
+        'Opening Keynote: Let the Agents Run Check-In And Also Refill The Coffee',
+      ),
+    ).toBe(30);
+    expect(
+      speakerCardTalkTitleFontSize(
+        'A'.repeat(91),
+      ),
+    ).toBe(26);
+    expect(speakerCardNameFontSize('Ada')).toBe(32);
+    expect(speakerCardNameFontSize('Dr. Nebula Vex Extra Long Name')).toBe(26); // 30 chars
+    expect(speakerCardNameFontSize('A slightly longer name!!')).toBe(28); // 24 chars
+    expect(speakerCardNameFontSize('Commander Supercalifragilistic')).toBe(26);
+  });
 });
 
 describe('public session-card data route', () => {
@@ -153,7 +197,38 @@ describe('public session-card data route', () => {
     );
     expect(body.eventSlug).toBe('event-one');
     expect(body.eventTimezone).toBe('America/New_York');
-    expect(body).not.toHaveProperty('speakerPhoto');
+    // Portrait is public schedule data; OG compositing needs it (#725).
+    expect(body).toHaveProperty('speakerPhoto', null);
+  });
+
+  it('returns the same-origin Space Jam portrait path for demo speakers', async () => {
+    mocks.sessionFindFirst.mockResolvedValue(
+      publishedSession({
+        speakerName: 'Dr. Nebula Vex',
+        speakerTitle: 'Chief Agent Architect',
+        speakerCompany: 'Mission Control',
+        speakerPhoto: '/avatars/space-jam/dr-nebula-vex.webp',
+        title: 'Opening Keynote: Let the Agents Run Check-In',
+        event: {
+          name: 'AI Space Jam 2027',
+          slug: 'ai-space-jam',
+          hashtag: '#AISpaceJam',
+          xHandle: '@AISpaceJam',
+          timezone: 'America/New_York',
+          scheduleStatus: 'PUBLISHED',
+        },
+      }),
+    );
+    const response = await getSessionCardData(
+      new NextRequest(
+        'http://localhost/api/public/session-card-data?eventSlug=ai-space-jam&sessionId=session-one',
+      ),
+    );
+    const body = (await response.json()) as Record<string, unknown>;
+    expect(response.status).toBe(200);
+    expect(body.speakerPhoto).toBe('/avatars/space-jam/dr-nebula-vex.webp');
+    expect(body.speakerName).toBe('Dr. Nebula Vex');
+    expect(body.eventSlug).toBe('ai-space-jam');
   });
 
   it('returns 404 for a draft schedule even when the session row exists', async () => {
@@ -260,7 +335,7 @@ describe('speaker OG route', () => {
     expect(mocks.fetch).not.toHaveBeenCalled();
   });
 
-  it('self-fetches only the configured origin and never a speaker photo URL', async () => {
+  it('self-fetches only the configured origin and never an external speaker photo', async () => {
     process.env.NEXT_PUBLIC_APP_URL = 'https://self-hosted.example';
     mocks.fetch.mockResolvedValue(
       Response.json({
@@ -287,8 +362,9 @@ describe('speaker OG route', () => {
 
     expect(response.status).toBe(200);
     expect(fetchUrls.length).toBeGreaterThan(0);
-    // Isolation contract: every self-fetch (session data + font loads) stays on
-    // the configured origin — never speaker photos or other untrusted hosts.
+    // Isolation contract: every self-fetch (session data + fonts + optional
+    // same-origin portrait) stays on the configured origin — never external
+    // photo hosts. Missing/untrusted avatars fall back to initials.
     for (const url of fetchUrls) {
       expect(url.startsWith(origin)).toBe(true);
       expect(url).not.toContain('untrusted.invalid');
@@ -296,6 +372,85 @@ describe('speaker OG route', () => {
     expect(fetchUrls).toContain(
       `${origin}/api/public/session-card-data?eventSlug=event-one&sessionId=session-one`,
     );
+  });
+
+  it('preflights a same-origin Space Jam portrait during compositing', async () => {
+    process.env.NEXT_PUBLIC_APP_URL = 'https://self-hosted.example';
+    const portraitPath = '/avatars/space-jam/dr-nebula-vex.webp';
+    mocks.fetch.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/api/public/session-card-data')) {
+        return Response.json({
+          speakerName: 'Dr. Nebula Vex',
+          speakerTitle: 'Chief Agent Architect',
+          speakerCompany: 'Mission Control',
+          speakerPhoto: portraitPath,
+          title: 'Opening Keynote: Let the Agents Run Check-In',
+          sessionType: 'KEYNOTE',
+          startTime: '2027-06-15T13:00:00.000Z',
+          eventName: 'AI Space Jam 2027',
+          eventSlug: 'ai-space-jam',
+          eventTimezone: 'America/New_York',
+        });
+      }
+      if (url.endsWith(portraitPath)) {
+        return new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
+          status: 200,
+          headers: { 'Content-Type': 'image/webp' },
+        });
+      }
+      // Font loads (or anything else) — empty ok body is fine under the mock.
+      return new Response(new Uint8Array(), {
+        status: 200,
+        headers: { 'Content-Type': 'font/ttf' },
+      });
+    });
+
+    const response = await getSpeakerCard(
+      new NextRequest(
+        'https://attacker.invalid/api/og/speaker-card?eventSlug=ai-space-jam&sessionId=session-nebula',
+      ),
+    );
+    const fetchUrls = mocks.fetch.mock.calls.map((call) => String(call[0]));
+    const origin = 'https://self-hosted.example';
+
+    expect(response.status).toBe(200);
+    expect(fetchUrls).toContain(
+      `${origin}/api/public/session-card-data?eventSlug=ai-space-jam&sessionId=session-nebula`,
+    );
+    expect(fetchUrls).toContain(`${origin}${portraitPath}`);
+    for (const url of fetchUrls) {
+      expect(url.startsWith(origin)).toBe(true);
+    }
+  });
+
+  it('falls back to initials when the speaker has no avatar', async () => {
+    process.env.NEXT_PUBLIC_APP_URL = 'https://self-hosted.example';
+    mocks.fetch.mockResolvedValue(
+      Response.json({
+        speakerName: 'No Photo Speaker',
+        speakerTitle: null,
+        speakerCompany: null,
+        speakerPhoto: null,
+        title: 'A talk without a headshot',
+        sessionType: 'TALK',
+        startTime: null,
+        eventName: 'AI Space Jam 2027',
+        eventSlug: 'ai-space-jam',
+        eventTimezone: 'America/New_York',
+      }),
+    );
+
+    const response = await getSpeakerCard(
+      new NextRequest(
+        'https://self-hosted.example/api/og/speaker-card?eventSlug=ai-space-jam&sessionId=session-no-photo',
+      ),
+    );
+    const fetchUrls = mocks.fetch.mock.calls.map((call) => String(call[0]));
+
+    expect(response.status).toBe(200);
+    // No portrait preflight when speakerPhoto is null.
+    expect(fetchUrls.some((u) => u.includes('/avatars/'))).toBe(false);
   });
 
   it('fails safely when no valid application origin is configured', async () => {

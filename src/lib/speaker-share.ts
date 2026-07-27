@@ -152,3 +152,76 @@ export function speakerInitials(name: string): string {
     .join('');
   return initials || 'S';
 }
+
+/**
+ * Resolve a speaker photo for OG card compositing.
+ *
+ * Only same-origin site assets are accepted so the edge OG route never SSRFs
+ * to untrusted hosts:
+ *   - relative paths like `/avatars/space-jam/dr-nebula-vex.webp` (Space Jam
+ *     painted portraits and other public assets)
+ *   - absolute http(s) URLs whose origin matches the configured app origin
+ *
+ * External placeholders (DiceBear, remote CDNs) return null — the card falls
+ * back to initials. Rejects protocol-relative (`//…`), path traversal, and
+ * credentialed URLs.
+ */
+export function resolveSpeakerCardPhotoUrl(
+  origin: string,
+  photo: string | null | undefined,
+): string | null {
+  const candidate = photo?.trim();
+  if (!candidate) return null;
+
+  let configured: URL;
+  try {
+    configured = new URL(origin);
+  } catch {
+    return null;
+  }
+  if (configured.protocol !== 'https:' && configured.protocol !== 'http:') return null;
+
+  try {
+    let resolved: URL;
+    if (candidate.startsWith('/') && !candidate.startsWith('//')) {
+      // Site-relative only — no backslashes, no null bytes, no `..` segments.
+      if (candidate.includes('\\') || candidate.includes('\0')) return null;
+      const segments = candidate.split('/').filter(Boolean);
+      if (segments.some((s) => s === '..')) return null;
+      resolved = new URL(candidate, configured);
+    } else {
+      resolved = new URL(candidate);
+    }
+
+    if (resolved.protocol !== 'https:' && resolved.protocol !== 'http:') return null;
+    if (resolved.username || resolved.password) return null;
+    if (resolved.origin !== configured.origin) return null;
+    // After URL normalization, reject any remaining traversal residue.
+    if (resolved.pathname.split('/').some((s) => s === '..' || s === '.')) return null;
+    return resolved.toString();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Talk-title font size on the 1200×630 night-sky speaker card. Long Space Jam
+ * titles step down so the composite stays inside the text column.
+ */
+export function speakerCardTalkTitleFontSize(title: string): number {
+  const len = title.trim().length;
+  if (len > 90) return 26;
+  if (len > 60) return 30;
+  return 38;
+}
+
+/**
+ * Speaker-name font size on the night-sky card. Cast names like
+ * "Cmdr. Quasar Lune" / "Prof. Comet Ashford" need a modest step-down.
+ */
+export function speakerCardNameFontSize(name: string): number {
+  const len = name.trim().length;
+  if (len > 28) return 26;
+  if (len > 22) return 28;
+  return 32;
+}

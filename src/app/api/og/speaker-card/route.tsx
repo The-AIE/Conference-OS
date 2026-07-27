@@ -9,6 +9,9 @@ import {
   configuredPublicOrigin,
   formatEventDate,
   isPublicShareIdentifier,
+  resolveSpeakerCardPhotoUrl,
+  speakerCardNameFontSize,
+  speakerCardTalkTitleFontSize,
   speakerInitials,
 } from '@/lib/speaker-share';
 
@@ -19,9 +22,10 @@ export const runtime = 'edge';
  *
  * Generates a 1200×630 OG image for a speaker's "I'm speaking at" social
  * share card in the night-sky template (#706): deterministic nebula +
- * star field + one traced constellation on #050710, a glow-ringed avatar,
- * and the monospace "I'm speaking at" treatment. Uses @vercel/og (built
- * into next/og) — no extra package needed.
+ * star field + one traced constellation on #050710, a glow-ringed avatar
+ * (same-origin portrait when available — Space Jam painted cast in #725 —
+ * else initials), and the monospace "I'm speaking at" treatment. Uses
+ * @vercel/og (built into next/og) — no extra package needed.
  *
  * Query params:
  *   eventSlug  — required; binds the card to its owning event
@@ -110,6 +114,28 @@ async function loadFont(origin: string, path: string): Promise<ArrayBuffer | nul
   }
 }
 
+/**
+ * Resolve a loadable same-origin portrait URL for Satori compositing.
+ * Untrusted / external / missing photos return null → initials fallback.
+ * Preflight keeps ImageResponse from failing the whole card on a 404 asset.
+ */
+async function loadSpeakerPortraitUrl(
+  origin: string,
+  photo: string | null | undefined,
+): Promise<string | null> {
+  const url = resolveSpeakerCardPhotoUrl(origin, photo);
+  if (!url) return null;
+  try {
+    const res = await fetch(url, { cache: 'force-cache' });
+    if (!res.ok) return null;
+    const contentType = (res.headers.get('content-type') || '').split(';')[0]?.trim().toLowerCase();
+    if (!contentType || !contentType.startsWith('image/')) return null;
+    return url;
+  } catch {
+    return null;
+  }
+}
+
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const eventSlug = searchParams.get('eventSlug');
@@ -135,6 +161,7 @@ export async function GET(req: NextRequest) {
     speakerName: string | null;
     speakerTitle: string | null;
     speakerCompany: string | null;
+    speakerPhoto: string | null;
     title: string;
     sessionType: string;
     startTime: string | null;
@@ -163,16 +190,20 @@ export async function GET(req: NextRequest) {
   const sessionType = data.sessionType;
   const dateStr = formatEventDate(data.startTime, data.eventTimezone);
   const initials = speakerInitials(speakerName);
+  const talkTitleSize = speakerCardTalkTitleFontSize(talkTitle);
+  const nameSize = speakerCardNameFontSize(speakerName);
   const displayHost = new URL(configuredOrigin).host;
 
   // The correct static-weight TTF twins of the site's woff2 webfonts —
   // Satori cannot decode woff2. Fonts degrade gracefully: any that fail to
   // load simply fall out of the list and Satori substitutes what it has.
-  const [mono500, mono700, sans400, sans600] = await Promise.all([
+  // Portrait load is same-origin only (#725); external photos become initials.
+  const [mono500, mono700, sans400, sans600, portraitUrl] = await Promise.all([
     loadFont(configuredOrigin, '/fonts/jetbrains-mono-500.ttf'),
     loadFont(configuredOrigin, '/fonts/jetbrains-mono-700.ttf'),
     loadFont(configuredOrigin, '/fonts/montserrat-400.ttf'),
     loadFont(configuredOrigin, '/fonts/montserrat-600.ttf'),
+    loadSpeakerPortraitUrl(configuredOrigin, data.speakerPhoto),
   ]);
   const fonts = [
     mono500 && { name: 'JetBrains Mono', data: mono500, weight: 500 as const, style: 'normal' as const },
@@ -343,9 +374,26 @@ export async function GET(req: NextRequest) {
                 fontSize: '72px',
                 color: 'rgba(125,211,252,0.8)',
                 flexShrink: 0,
+                overflow: 'hidden',
               }}
             >
-              {initials}
+              {portraitUrl ? (
+                // Satori ImageResponse requires a plain <img>, not next/image.
+                <img
+                  src={portraitUrl}
+                  width={220}
+                  height={220}
+                  alt=""
+                  style={{
+                    width: '220px',
+                    height: '220px',
+                    objectFit: 'cover',
+                    borderRadius: '50%',
+                  }}
+                />
+              ) : (
+                initials
+              )}
             </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', flex: 1 }}>
@@ -365,7 +413,7 @@ export async function GET(req: NextRequest) {
                 style={{
                   fontFamily: sans,
                   fontWeight: 600,
-                  fontSize: talkTitle.length > 60 ? '30px' : '38px',
+                  fontSize: `${talkTitleSize}px`,
                   lineHeight: 1.2,
                   color: '#e7f1fb',
                   marginTop: '10px',
@@ -378,7 +426,7 @@ export async function GET(req: NextRequest) {
                 style={{
                   fontFamily: mono,
                   fontWeight: 700,
-                  fontSize: '32px',
+                  fontSize: `${nameSize}px`,
                   letterSpacing: '0.03em',
                   textTransform: 'uppercase',
                   color: '#f2f8ff',
