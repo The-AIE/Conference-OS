@@ -146,7 +146,16 @@ export interface LumaGuest {
   lastName: string | null;
   approvalStatus: string | null;
   registeredAt: string | null;
+  /**
+   * Earliest non-null check-in time from the guest row or `event_tickets[]`
+   * (Luma stores check-in on tickets; guest-level field is often absent).
+   */
   checkedInAt: string | null;
+  /**
+   * Luma door QR payload (`check_in_qr_code`). When present, import stores it
+   * as `Registration.qrCode` so COS scanners accept Luma badges (#783).
+   */
+  checkInQrCode: string | null;
   /** Raw upstream row for forward-compatible consumers (never includes secrets). */
   raw?: Record<string, unknown>;
 }
@@ -315,6 +324,41 @@ function mapEventSummary(raw: unknown): LumaEventSummary {
   };
 }
 
+/**
+ * Luma often puts check-in on `event_tickets[].checked_in_at` rather than the
+ * guest root. Prefer the earliest non-null ticket stamp so A2/A3 pollers see
+ * door status from either shape.
+ */
+export function deriveLumaGuestCheckedInAt(
+  source: Record<string, unknown>,
+): string | null {
+  const direct = pickString(source, ["checked_in_at", "checkedInAt"]);
+  if (direct) return direct;
+
+  const ticketsRaw =
+    source.event_tickets ?? source.eventTickets ?? source.tickets;
+  if (!Array.isArray(ticketsRaw)) return null;
+
+  let earliest: string | null = null;
+  let earliestMs = Number.POSITIVE_INFINITY;
+  for (const ticket of ticketsRaw) {
+    const row = asRecord(ticket);
+    const at = pickString(row, ["checked_in_at", "checkedInAt"]);
+    if (!at) continue;
+    const ms = Date.parse(at);
+    if (!Number.isFinite(ms)) {
+      // Keep unparseable values as a last resort if nothing else is found.
+      if (!earliest) earliest = at;
+      continue;
+    }
+    if (ms < earliestMs) {
+      earliestMs = ms;
+      earliest = at;
+    }
+  }
+  return earliest;
+}
+
 function mapGuest(raw: unknown): LumaGuest {
   const outer = asRecord(raw);
   const nested = asRecord(outer.guest);
@@ -339,10 +383,11 @@ function mapGuest(raw: unknown): LumaGuest {
       "status",
     ]),
     registeredAt: pickString(source, ["registered_at", "registeredAt"]),
-    checkedInAt: pickString(source, [
-      "checked_in_at",
-      "checkedInAt",
-      // Some list rows only expose ticket-level check-in.
+    checkedInAt: deriveLumaGuestCheckedInAt(source),
+    checkInQrCode: pickString(source, [
+      "check_in_qr_code",
+      "checkInQrCode",
+      "check_in_qr",
     ]),
     raw: source,
   };

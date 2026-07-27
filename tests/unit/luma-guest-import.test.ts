@@ -61,6 +61,7 @@ function guest(partial: Partial<LumaGuest> & { id: string }): LumaGuest {
     approvalStatus: partial.approvalStatus ?? "approved",
     registeredAt: partial.registeredAt ?? "2026-07-01T12:00:00.000Z",
     checkedInAt: partial.checkedInAt ?? null,
+    checkInQrCode: partial.checkInQrCode ?? null,
     raw: partial.raw ?? {
       id: partial.id,
       user_email: partial.email,
@@ -120,6 +121,7 @@ function memoryStore(seed: LumaImportExistingRegistration[] = []): {
         status: data.status,
         checkInAt: data.checkInAt,
         clerkUserId: data.clerkUserId,
+        qrCode: data.qrCode ?? null,
       };
       rows.set(data.clerkUserId, row);
       return { ...row };
@@ -134,6 +136,7 @@ function memoryStore(seed: LumaImportExistingRegistration[] = []): {
             lastName: data.lastName,
             status: data.status,
             checkInAt: data.checkInAt,
+            qrCode: data.qrCode !== undefined ? data.qrCode : row.qrCode,
           };
           rows.set(key, next);
           return { ...next };
@@ -491,5 +494,141 @@ describe("importLumaGuestsForEvent (#782)", () => {
     expect(batch.considered).toBe(1);
     expect(batch.ranAt).toBe("2026-07-27T12:00:00.000Z");
     expect(batch.results[0]?.eventSlug).toBe("all-things-ai");
+  });
+
+  it("imports Luma check-in onto Registration and emits checkin.completed (#783)", async () => {
+    const { store, rows } = memoryStore();
+    const listGuestsPage = vi.fn(async () =>
+      okPage([
+        guest({
+          id: "gst-checked",
+          email: "checked@example.com",
+          firstName: "Checked",
+          lastName: "In",
+          checkedInAt: "2026-07-22T08:00:00.000Z",
+          checkInQrCode: "LUMA-DOOR-QR-1",
+        }),
+      ]),
+    );
+
+    const result = await importLumaGuestsForEvent({
+      store,
+      target: TARGET,
+      listGuestsPage,
+      writeActivity,
+    });
+
+    expect(result.counts.created).toBe(1);
+    const row = rows.get("luma:gst-checked");
+    expect(row?.status).toBe("CHECKED_IN");
+    expect(row?.checkInAt?.toISOString()).toBe("2026-07-22T08:00:00.000Z");
+    expect(row?.qrCode).toBe("LUMA-DOOR-QR-1");
+
+    const checkInActs = activities.filter(
+      (a) =>
+        a &&
+        typeof a === "object" &&
+        (a as { name?: string }).name === "checkin.completed",
+    );
+    expect(checkInActs).toHaveLength(1);
+    expect(checkInActs[0]).toMatchObject({
+      idempotencyKey: `checkin.completed:${row?.id}`,
+      fields: expect.objectContaining({ source: "luma" }),
+    });
+    assertNoSecretLeak(activities);
+  });
+
+  it("does not clobber COS door check-in when Luma poll lacks checkedInAt (#783)", async () => {
+    const cosAt = new Date("2026-07-22T07:30:00.000Z");
+    const existing: LumaImportExistingRegistration = {
+      id: "reg_cos_door",
+      email: "ada@example.com",
+      firstName: "Ada",
+      lastName: "Lovelace",
+      status: "CHECKED_IN",
+      checkInAt: cosAt,
+      clerkUserId: "luma:gst-ada",
+      qrCode: "cos-cuid-qr",
+    };
+    const { store, rows } = memoryStore([existing]);
+    const listGuestsPage = vi.fn(async () =>
+      okPage([
+        guest({
+          id: "gst-ada",
+          email: "ada@example.com",
+          firstName: "Ada",
+          lastName: "Lovelace",
+          checkedInAt: null,
+        }),
+      ]),
+    );
+
+    const result = await importLumaGuestsForEvent({
+      store,
+      target: TARGET,
+      listGuestsPage,
+      writeActivity,
+    });
+
+    // Merge preserves CHECKED_IN → row matches → skipped (no write).
+    expect(result.counts).toMatchObject({
+      updated: 0,
+      skipped: 1,
+      created: 0,
+    });
+    expect(rows.get("luma:gst-ada")?.status).toBe("CHECKED_IN");
+    expect(rows.get("luma:gst-ada")?.checkInAt).toBe(cosAt);
+    expect(
+      activities.filter(
+        (a) =>
+          a &&
+          typeof a === "object" &&
+          (a as { name?: string }).name === "checkin.completed",
+      ),
+    ).toHaveLength(0);
+  });
+
+  it("updates existing CONFIRMED → CHECKED_IN when Luma later checks in (#783)", async () => {
+    const existing: LumaImportExistingRegistration = {
+      id: "reg_existing",
+      email: "ada@example.com",
+      firstName: "Ada",
+      lastName: "Lovelace",
+      status: "CONFIRMED",
+      checkInAt: null,
+      clerkUserId: "luma:gst-ada",
+    };
+    const { store, rows } = memoryStore([existing]);
+    const listGuestsPage = vi.fn(async () =>
+      okPage([
+        guest({
+          id: "gst-ada",
+          email: "ada@example.com",
+          firstName: "Ada",
+          lastName: "Lovelace",
+          checkedInAt: "2026-07-22T11:00:00.000Z",
+        }),
+      ]),
+    );
+
+    const result = await importLumaGuestsForEvent({
+      store,
+      target: TARGET,
+      listGuestsPage,
+      writeActivity,
+    });
+
+    expect(result.counts.updated).toBe(1);
+    expect(rows.get("luma:gst-ada")?.status).toBe("CHECKED_IN");
+    const checkInActs = activities.filter(
+      (a) =>
+        a &&
+        typeof a === "object" &&
+        (a as { name?: string }).name === "checkin.completed",
+    );
+    expect(checkInActs).toHaveLength(1);
+    expect(checkInActs[0]).toMatchObject({
+      idempotencyKey: "checkin.completed:reg_existing",
+    });
   });
 });

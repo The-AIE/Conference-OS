@@ -41,6 +41,12 @@ import {
   type LumaPage,
   type LumaResult,
 } from "@/lib/luma";
+import {
+  applyCheckInMergeToImport,
+  buildLumaCheckInActivity,
+  resolveLumaCheckInQrCode,
+  shouldEmitCheckInActivity,
+} from "@/lib/luma-checkin-sync";
 
 const log = createLogger("luma-guest-import");
 
@@ -173,6 +179,8 @@ export function mapLumaGuestToRegistrationFields(guest: LumaGuest): {
   lastName: string;
   status: RegistrationStatus;
   checkInAt: Date | null;
+  /** Luma door QR when present; null leaves Prisma cuid default. */
+  qrCode: string | null;
   /** Unmapped / raw Luma fields for DomainEvent audit payload. */
   auditPayload: Record<string, unknown>;
 } {
@@ -182,6 +190,7 @@ export function mapLumaGuestToRegistrationFields(guest: LumaGuest): {
     status !== "CANCELLED" && guest.checkedInAt?.trim()
       ? parseOptionalDate(guest.checkedInAt)
       : null;
+  const qrCode = resolveLumaCheckInQrCode(guest);
 
   const mappedKeys = new Set([
     "id",
@@ -205,6 +214,11 @@ export function mapLumaGuestToRegistrationFields(guest: LumaGuest): {
     "registeredAt",
     "checked_in_at",
     "checkedInAt",
+    "check_in_qr_code",
+    "checkInQrCode",
+    "check_in_qr",
+    "event_tickets",
+    "eventTickets",
   ]);
 
   const residual: Record<string, unknown> = {};
@@ -220,11 +234,13 @@ export function mapLumaGuestToRegistrationFields(guest: LumaGuest): {
     lastName,
     status,
     checkInAt,
+    qrCode,
     auditPayload: {
       lumaGuestId: guest.id,
       approvalStatus: guest.approvalStatus,
       registeredAt: guest.registeredAt,
       checkedInAt: guest.checkedInAt,
+      checkInQrCode: qrCode,
       residual,
     },
   };
@@ -298,6 +314,8 @@ export type LumaImportExistingRegistration = {
   status: RegistrationStatus;
   checkInAt: Date | null;
   clerkUserId: string;
+  /** Present when store selects it (for Luma QR convergence). */
+  qrCode?: string | null;
 };
 
 export type LumaImportRegistrationWrite = {
@@ -309,6 +327,8 @@ export type LumaImportRegistrationWrite = {
   lastName: string;
   status: RegistrationStatus;
   checkInAt: Date | null;
+  /** When set, persists Luma `check_in_qr_code` for COS door scans. */
+  qrCode?: string | null;
 };
 
 export interface LumaGuestImportStore {
@@ -557,18 +577,78 @@ async function upsertOneGuest(params: {
     mapped.clerkUserId,
   );
 
-  if (existing && registrationMatchesLumaImport(existing, mapped)) {
+  // #783: never demote COS CHECKED_IN when Luma poll lacks check-in.
+  const merged = applyCheckInMergeToImport({
+    existing,
+    mappedStatus: mapped.status,
+    mappedCheckInAt: mapped.checkInAt,
+  });
+
+  const effective = {
+    email: mapped.email,
+    firstName: mapped.firstName,
+    lastName: mapped.lastName,
+    status: merged.status,
+    checkInAt: merged.checkInAt,
+    qrCode: mapped.qrCode,
+  };
+
+  const qrConverged =
+    !mapped.qrCode ||
+    !existing?.qrCode ||
+    existing.qrCode === mapped.qrCode;
+
+  if (
+    existing &&
+    registrationMatchesLumaImport(existing, effective) &&
+    qrConverged
+  ) {
     return "skipped";
   }
 
+  const previousCheckIn = existing
+    ? { status: existing.status, checkInAt: existing.checkInAt }
+    : null;
+
   if (existing) {
     await store.updateRegistration(existing.id, {
-      email: mapped.email,
-      firstName: mapped.firstName,
-      lastName: mapped.lastName,
-      status: mapped.status,
-      checkInAt: mapped.checkInAt,
+      email: effective.email,
+      firstName: effective.firstName,
+      lastName: effective.lastName,
+      status: effective.status,
+      checkInAt: effective.checkInAt,
+      ...(mapped.qrCode ? { qrCode: mapped.qrCode } : {}),
     });
+
+    if (
+      !dryActivity &&
+      shouldEmitCheckInActivity({
+        previous: previousCheckIn,
+        next: { status: effective.status, checkInAt: effective.checkInAt },
+      })
+    ) {
+      try {
+        await writeActivity(
+          buildLumaCheckInActivity({
+            eventId: target.eventId,
+            registrationId: existing.id,
+            firstName: effective.firstName,
+            lastName: effective.lastName,
+            email: effective.email,
+            checkInAt: effective.checkInAt,
+            lumaGuestId: guestId,
+          }),
+        );
+      } catch (err) {
+        log.warn("luma_checkin_activity_failed", {
+          scope: "luma-guest-import",
+          eventId: target.eventId,
+          registrationId: existing.id,
+          message: err instanceof Error ? err.message.slice(0, 200) : "unknown",
+        });
+      }
+    }
+
     return "updated";
   }
 
@@ -576,17 +656,18 @@ async function upsertOneGuest(params: {
     eventId: target.eventId,
     ticketTypeId: target.ticketTypeId,
     clerkUserId: mapped.clerkUserId,
-    email: mapped.email,
-    firstName: mapped.firstName,
-    lastName: mapped.lastName,
-    status: mapped.status,
-    checkInAt: mapped.checkInAt,
+    email: effective.email,
+    firstName: effective.firstName,
+    lastName: effective.lastName,
+    status: effective.status,
+    checkInAt: effective.checkInAt,
+    ...(mapped.qrCode ? { qrCode: mapped.qrCode } : {}),
   });
 
   if (!dryActivity) {
     const display =
-      [mapped.firstName, mapped.lastName].filter(Boolean).join(" ").trim() ||
-      mapped.email;
+      [effective.firstName, effective.lastName].filter(Boolean).join(" ").trim() ||
+      effective.email;
     const audit = boundAuditPayload(mapped.auditPayload);
     await writeActivity({
       eventId: target.eventId,
@@ -596,10 +677,10 @@ async function upsertOneGuest(params: {
       fields: {
         source: "luma",
         lumaGuestId: guestId,
-        email: mapped.email,
-        firstName: mapped.firstName,
-        lastName: mapped.lastName,
-        status: mapped.status,
+        email: effective.email,
+        firstName: effective.firstName,
+        lastName: effective.lastName,
+        status: effective.status,
         // Audit residual / unmapped Luma fields (DomainEvent.payload column).
         lumaPayload: audit,
       },
@@ -607,6 +688,34 @@ async function upsertOneGuest(params: {
       actorId: "luma-guest-import",
       idempotencyKey: `registration.imported:luma:${guestId}`,
     });
+
+    if (
+      shouldEmitCheckInActivity({
+        previous: null,
+        next: { status: effective.status, checkInAt: effective.checkInAt },
+      })
+    ) {
+      try {
+        await writeActivity(
+          buildLumaCheckInActivity({
+            eventId: target.eventId,
+            registrationId: created.id,
+            firstName: effective.firstName,
+            lastName: effective.lastName,
+            email: effective.email,
+            checkInAt: effective.checkInAt,
+            lumaGuestId: guestId,
+          }),
+        );
+      } catch (err) {
+        log.warn("luma_checkin_activity_failed", {
+          scope: "luma-guest-import",
+          eventId: target.eventId,
+          registrationId: created.id,
+          message: err instanceof Error ? err.message.slice(0, 200) : "unknown",
+        });
+      }
+    }
   }
 
   return "created";
@@ -784,6 +893,7 @@ function toExisting(row: {
   status: RegistrationStatus;
   checkInAt: Date | null;
   clerkUserId: string;
+  qrCode?: string | null;
 }): LumaImportExistingRegistration {
   return {
     id: row.id,
@@ -793,6 +903,7 @@ function toExisting(row: {
     status: row.status,
     checkInAt: row.checkInAt,
     clerkUserId: row.clerkUserId,
+    qrCode: row.qrCode ?? null,
   };
 }
 
@@ -887,57 +998,129 @@ export function createPrismaLumaGuestImportStore(): LumaGuestImportStore {
           status: true,
           checkInAt: true,
           clerkUserId: true,
+          qrCode: true,
         },
       });
       return row ? toExisting(row) : null;
     },
 
     async createRegistration(data) {
-      const row = await prisma.registration.create({
-        data: {
-          eventId: data.eventId,
-          ticketTypeId: data.ticketTypeId,
-          clerkUserId: data.clerkUserId,
-          email: data.email,
-          firstName: data.firstName,
-          lastName: data.lastName,
-          status: data.status,
-          checkInAt: data.checkInAt,
-        },
-        select: {
-          id: true,
-          email: true,
-          firstName: true,
-          lastName: true,
-          status: true,
-          checkInAt: true,
-          clerkUserId: true,
-        },
-      });
-      return toExisting(row);
+      try {
+        const row = await prisma.registration.create({
+          data: {
+            eventId: data.eventId,
+            ticketTypeId: data.ticketTypeId,
+            clerkUserId: data.clerkUserId,
+            email: data.email,
+            firstName: data.firstName,
+            lastName: data.lastName,
+            status: data.status,
+            checkInAt: data.checkInAt,
+            ...(data.qrCode ? { qrCode: data.qrCode } : {}),
+          },
+          select: {
+            id: true,
+            email: true,
+            firstName: true,
+            lastName: true,
+            status: true,
+            checkInAt: true,
+            clerkUserId: true,
+            qrCode: true,
+          },
+        });
+        return toExisting(row);
+      } catch (err) {
+        // Fail-soft on qrCode uniqueness: retry without Luma QR (cuid default).
+        if (data.qrCode) {
+          log.warn("luma_import_qr_conflict_retry", {
+            scope: "luma-guest-import",
+            eventId: data.eventId,
+            message: err instanceof Error ? err.message.slice(0, 200) : "qr conflict",
+          });
+          const row = await prisma.registration.create({
+            data: {
+              eventId: data.eventId,
+              ticketTypeId: data.ticketTypeId,
+              clerkUserId: data.clerkUserId,
+              email: data.email,
+              firstName: data.firstName,
+              lastName: data.lastName,
+              status: data.status,
+              checkInAt: data.checkInAt,
+            },
+            select: {
+              id: true,
+              email: true,
+              firstName: true,
+              lastName: true,
+              status: true,
+              checkInAt: true,
+              clerkUserId: true,
+              qrCode: true,
+            },
+          });
+          return toExisting(row);
+        }
+        throw err;
+      }
     },
 
     async updateRegistration(id, data) {
-      const row = await prisma.registration.update({
-        where: { id },
-        data: {
-          email: data.email,
-          firstName: data.firstName,
-          lastName: data.lastName,
-          status: data.status,
-          checkInAt: data.checkInAt,
-        },
-        select: {
-          id: true,
-          email: true,
-          firstName: true,
-          lastName: true,
-          status: true,
-          checkInAt: true,
-          clerkUserId: true,
-        },
-      });
-      return toExisting(row);
+      try {
+        const row = await prisma.registration.update({
+          where: { id },
+          data: {
+            email: data.email,
+            firstName: data.firstName,
+            lastName: data.lastName,
+            status: data.status,
+            checkInAt: data.checkInAt,
+            ...(data.qrCode ? { qrCode: data.qrCode } : {}),
+          },
+          select: {
+            id: true,
+            email: true,
+            firstName: true,
+            lastName: true,
+            status: true,
+            checkInAt: true,
+            clerkUserId: true,
+            qrCode: true,
+          },
+        });
+        return toExisting(row);
+      } catch (err) {
+        if (data.qrCode) {
+          log.warn("luma_import_qr_update_conflict", {
+            scope: "luma-guest-import",
+            registrationId: id,
+            message: err instanceof Error ? err.message.slice(0, 200) : "qr conflict",
+          });
+          const row = await prisma.registration.update({
+            where: { id },
+            data: {
+              email: data.email,
+              firstName: data.firstName,
+              lastName: data.lastName,
+              status: data.status,
+              checkInAt: data.checkInAt,
+            },
+            select: {
+              id: true,
+              email: true,
+              firstName: true,
+              lastName: true,
+              status: true,
+              checkInAt: true,
+              clerkUserId: true,
+              qrCode: true,
+            },
+          });
+          return toExisting(row);
+        }
+        throw err;
+      }
     },
   };
 }

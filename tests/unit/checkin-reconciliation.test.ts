@@ -41,6 +41,7 @@ function registration(overrides: Record<string, unknown> = {}) {
     avatarUrl: null,
     status: RegistrationStatus.CONFIRMED,
     checkInAt: null,
+    clerkUserId: 'user_native_1',
     ticketType: { name: 'General admission' },
     ...overrides,
   };
@@ -171,5 +172,52 @@ describe('check-in reconciliation', () => {
       parseCheckInScan(scan({ clientScanId: '' }), now)
     ).toMatchObject({ ok: false, result: { code: 'INVALID_SCAN' } });
     expect(mocks.findFirst).not.toHaveBeenCalled();
+  });
+
+  it('checks in a Luma-imported registration by qrCode without native purchase (#783)', async () => {
+    mocks.findFirst.mockResolvedValue(
+      registration({
+        id: 'reg-luma-1',
+        clerkUserId: 'luma:gst-ada',
+        qrCode: 'LUMA-DOOR-QR-1',
+      })
+    );
+    mocks.updateMany.mockResolvedValue({ count: 1 });
+
+    const result = await reconcileCheckInScan(
+      'event-1',
+      scan({ qrCode: 'LUMA-DOOR-QR-1', clientScanId: 'scan-luma-1' }),
+      now
+    );
+
+    expect(result.status).toBe('checked_in');
+    expect(mocks.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { eventId: 'event-1', qrCode: 'LUMA-DOOR-QR-1' },
+      })
+    );
+    expect(mocks.recordActivity).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: 'checkin.completed',
+        idempotencyKey: 'checkin.completed:reg-luma-1',
+        fields: expect.objectContaining({ source: 'conference-os-door' }),
+      })
+    );
+  });
+
+  it('is idempotent for a second scan of a Luma-imported registration (#783)', async () => {
+    mocks.findFirst.mockResolvedValue(
+      registration({
+        id: 'reg-luma-1',
+        clerkUserId: 'luma:gst-ada',
+        status: RegistrationStatus.CHECKED_IN,
+        checkInAt: new Date('2026-07-19T15:40:00.000Z'),
+      })
+    );
+
+    const result = await reconcileCheckInScan('event-1', scan(), now);
+    expect(result.status).toBe('already_checked_in');
+    expect(mocks.updateMany).not.toHaveBeenCalled();
+    expect(mocks.recordActivity).not.toHaveBeenCalled();
   });
 });
