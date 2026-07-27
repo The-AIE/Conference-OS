@@ -20,6 +20,7 @@
  *   - Home mobile nav decorative icons
  *   - Demo discovery dialog naming
  *   - Push enable button contrast class (rocket-700, not rocket-500)
+ *   - Event reviews filter chips: non-selected black text + gray-900 outline
  *
  * Covered elsewhere / manual-only:
  *   - Public event surfaces from a11y-batch-403-405 (public-a11y-batch.test.ts)
@@ -102,6 +103,17 @@ describe('WCAG AA automated audit — source contracts (#103)', () => {
     const btn = source('src/components/push-enable-button.tsx');
     expect(btn).toMatch(/bg-rocket-700/);
     expect(btn).not.toMatch(/bg-rocket-500/);
+  });
+
+  it('event reviews filter chips use black text + gray-900 outline when not selected (#733)', () => {
+    // Non-selected chips previously used only bg-background (no text/border color),
+    // which failed to read clearly on the light organizer surface. text-black on
+    // white is 21:1; border-gray-900 gives a visible control outline.
+    const client = source(
+      'src/app/(admin)/organizer/events/[slug]/reviews/reviews-client.tsx'
+    );
+    expect(client).toMatch(/text-black border-gray-900/);
+    expect(client).toMatch(/bg-primary text-primary-foreground border-primary/);
   });
 
   it('bug reporter keeps dialog naming and Escape-to-close', () => {

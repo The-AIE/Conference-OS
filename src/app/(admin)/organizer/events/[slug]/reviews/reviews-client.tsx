@@ -198,7 +198,7 @@ export function ReviewsClient({
             className={`px-4 py-2 text-sm font-medium rounded-t-md min-h-[40px] border-b-2 -mb-0.5 ${
               tab === t.id
                 ? 'border-primary text-primary'
-                : 'border-transparent text-muted-foreground hover:text-foreground'
+                : 'border-transparent text-black hover:text-black'
             }`}
           >
             {t.label}
@@ -213,10 +213,10 @@ export function ReviewsClient({
             key={f}
             type="button"
             onClick={() => setFilter(f)}
-            className={`px-3 py-2 text-sm rounded-md border min-h-[36px] ${
+            className={`px-3 py-2 text-sm font-medium rounded-md border min-h-[36px] ${
               filter === f
-                ? 'bg-primary text-primary-foreground'
-                : 'bg-background'
+                ? 'bg-primary text-primary-foreground border-primary'
+                : 'bg-background text-black border-gray-900'
             }`}
           >
             {f.charAt(0).toUpperCase() + f.slice(1)}
