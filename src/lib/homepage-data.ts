@@ -113,10 +113,12 @@ export async function loadHomepageData() {
             event: { status: "COMPLETED" },
           },
           select: {
+            id: true,
             speakerName: true,
             speakerTitle: true,
             speakerCompany: true,
             speakerPhoto: true,
+            event: { select: { slug: true } },
           },
           distinct: ["speakerName"],
           // Wide enough that a curated pick is not silently missing because it

@@ -8,9 +8,15 @@
  * PastSpeakers: real speaker roster from the events run on this platform —
  * name, title, company, photo. A homepage-scale highlight, not the full
  * flip-card session detail (see SpeakerCard) used on the speaker directory.
+ *
+ * When eventSlug is present, tiles link to that event's schedule (no session
+ * fragment — past schedule pages may not expose live #session-* ids, and the
+ * public link crawler rejects dangling fragments). SpeakerCard keeps the
+ * deeper schedule#session-* links for in-event surfaces (#833).
  */
 
 import Image from 'next/image';
+import Link from 'next/link';
 import { personInitials } from '@/lib/person-avatar';
 
 export interface PastSpeaker {
@@ -18,6 +24,9 @@ export interface PastSpeaker {
   title?: string | null;
   company?: string | null;
   photo?: string | null;
+  /** Completed-event slug for schedule click-through. */
+  eventSlug?: string | null;
+  sessionId?: string | null;
 }
 
 /**
@@ -59,6 +68,48 @@ export function isUsableSpeakerPhoto(photo: string): boolean {
   }
 }
 
+function SpeakerPortrait({
+  name,
+  photo,
+}: {
+  name: string;
+  photo: string | null;
+}) {
+  if (photo && isSameOriginPhoto(photo)) {
+    return (
+      <Image
+        src={photo}
+        alt={name}
+        width={80}
+        height={80}
+        sizes="(min-width: 640px) 80px, 64px"
+        quality={70}
+        loading="lazy"
+        className="mb-3 h-16 w-16 rounded-full object-cover ring-2 ring-white/10 sm:h-20 sm:w-20"
+      />
+    );
+  }
+  if (photo) {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        src={photo}
+        alt={name}
+        width={80}
+        height={80}
+        loading="lazy"
+        decoding="async"
+        className="mb-3 h-16 w-16 rounded-full object-cover ring-2 ring-white/10 sm:h-20 sm:w-20"
+      />
+    );
+  }
+  return (
+    <div className="mb-3 flex h-16 w-16 items-center justify-center rounded-full bg-[#0055FF]/15 text-lg font-bold text-[#66AAFF] ring-2 ring-white/10 sm:h-20 sm:w-20">
+      {personInitials(name)}
+    </div>
+  );
+}
+
 export function PastSpeakers({ speakers }: { speakers: PastSpeaker[] }) {
   if (speakers.length === 0) return null;
 
@@ -69,45 +120,44 @@ export function PastSpeakers({ speakers }: { speakers: PastSpeaker[] }) {
           speaker.photo && isUsableSpeakerPhoto(speaker.photo)
             ? speaker.photo
             : null;
+        // Link to the event schedule (not #session-…) — past-event schedule
+        // rows may not expose the same session element ids the crawler checks
+        // on live schedule pages, and homepage past tiles must not introduce
+        // dangling fragments (#833 + internal-links e2e).
+        const href = speaker.eventSlug
+          ? `/events/${speaker.eventSlug}/schedule`
+          : null;
 
-        return (
-          <div
-            key={speaker.name}
-            className="group flex flex-col items-center rounded-lg border border-white/10 bg-white/[0.03] p-4 text-center transition-all duration-150 hover:border-[#66AAFF]/30"
-          >
-            {photo && isSameOriginPhoto(photo) ? (
-              <Image
-                src={photo}
-                alt={speaker.name}
-                width={80}
-                height={80}
-                sizes="(min-width: 640px) 80px, 64px"
-                quality={70}
-                loading="lazy"
-                className="mb-3 h-16 w-16 rounded-full object-cover ring-2 ring-white/10 sm:h-20 sm:w-20"
-              />
-            ) : photo ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={photo}
-                alt={speaker.name}
-                width={80}
-                height={80}
-                loading="lazy"
-                decoding="async"
-                className="mb-3 h-16 w-16 rounded-full object-cover ring-2 ring-white/10 sm:h-20 sm:w-20"
-              />
-            ) : (
-              <div className="mb-3 flex h-16 w-16 items-center justify-center rounded-full bg-[#0055FF]/15 text-lg font-bold text-[#66AAFF] ring-2 ring-white/10 sm:h-20 sm:w-20">
-                {personInitials(speaker.name)}
-              </div>
-            )}
+        const body = (
+          <>
+            <SpeakerPortrait name={speaker.name} photo={photo} />
             <h3 className="text-sm font-semibold text-white">{speaker.name}</h3>
             {(speaker.title || speaker.company) && (
               <p className="mt-1 line-clamp-2 text-xs text-white/50">
                 {[speaker.title, speaker.company].filter(Boolean).join(' at ')}
               </p>
             )}
+          </>
+        );
+
+        const shellClass =
+          'group flex flex-col items-center rounded-lg border border-white/10 bg-white/[0.03] p-4 text-center transition-all duration-150 hover:border-[#66AAFF]/30';
+
+        if (href) {
+          return (
+            <Link
+              key={speaker.name}
+              href={href}
+              className={`${shellClass} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#66AAFF]/60`}
+            >
+              {body}
+            </Link>
+          );
+        }
+
+        return (
+          <div key={speaker.name} className={shellClass}>
+            {body}
           </div>
         );
       })}

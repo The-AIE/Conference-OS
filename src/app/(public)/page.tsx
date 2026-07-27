@@ -149,6 +149,8 @@ export default async function Home({
     title: s.speakerTitle,
     company: s.speakerCompany,
     photo: s.speakerPhoto,
+    eventSlug: s.event?.slug ?? null,
+    sessionId: s.id,
   }));
 
   const reelUrl = org?.sizzleVideoUrl ?? null;

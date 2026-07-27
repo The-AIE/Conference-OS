@@ -14,6 +14,7 @@ import { SocialIcon } from "@/components/social-icon";
 import { slugify } from "@/lib/slug";
 import type { DirectorySpeaker } from "@/lib/speaker-directory";
 import { PersonAvatar } from "@/components/person-avatar";
+import { speakerSessionHref } from "@/lib/speaker-session-href";
 
 type SortMode = "name" | "appearances";
 
@@ -178,7 +179,7 @@ export function SpeakerDirectoryClient({
                   </Badge>
                   <div className="min-w-0">
                     <Link
-                      href={`/events/${talk.eventSlug}/schedule#session-${talk.sessionId}`}
+                      href={speakerSessionHref(talk.eventSlug, talk.sessionId)}
                       className="hover:underline font-medium text-sm line-clamp-1"
                     >
                       {talk.title}

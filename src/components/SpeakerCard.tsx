@@ -10,6 +10,10 @@ import { Badge } from "@/components/ui/badge";
 import Link from "next/link";
 import { PersonAvatar } from "@/components/person-avatar";
 import { slugify } from "@/lib/slug";
+import {
+  speakerProfileHref,
+  speakerSessionHref,
+} from "@/lib/speaker-session-href";
 
 export type SpeakerCardTalk = {
   title: string;
@@ -95,7 +99,10 @@ export function SpeakerCard({
   const subtitle = [jobTitle, organization].filter(Boolean).join(" at ");
   const badgeType = primary?.sessionType ?? sessionType ?? "SESSION";
   const speakerAnchor = slugify(speakerName);
-  const profileHref = `/events/${eventSlug}/speakers/${speakerAnchor}`;
+  const profileHref = speakerProfileHref(eventSlug, speakerAnchor);
+  const primarySessionHref = primary
+    ? speakerSessionHref(eventSlug, primary.sessionId)
+    : null;
 
   // Broadside: editorial portrait — large face, talk list, no flip motion.
   if (isBroadside) {
@@ -132,7 +139,7 @@ export function SpeakerCard({
                 {talks.map((talk) => (
                   <li key={talk.sessionId}>
                     <Link
-                      href={`/events/${eventSlug}/schedule#session-${talk.sessionId}`}
+                      href={speakerSessionHref(eventSlug, talk.sessionId)}
                       className="vt-schedule-title text-base font-medium leading-snug text-stone-900 underline-offset-4 hover:underline"
                     >
                       {talk.title}
@@ -175,7 +182,7 @@ export function SpeakerCard({
           transform: flipped ? "rotateY(180deg)" : "rotateY(0deg)",
         }}
       >
-        {/* Front */}
+        {/* Front — name → profile; primary talk title → session (#833) */}
         <div
           className="absolute inset-0 rounded-xl bg-card ring-1 ring-foreground/10 overflow-hidden flex flex-col items-center justify-center p-5 text-center"
           style={{ backfaceVisibility: "hidden" }}
@@ -197,13 +204,31 @@ export function SpeakerCard({
           {subtitle && (
             <p className="text-xs text-muted-foreground line-clamp-2">{subtitle}</p>
           )}
+          {primary && primarySessionHref ? (
+            <Link
+              href={primarySessionHref}
+              className="mt-2 line-clamp-2 text-xs font-medium leading-snug text-foreground underline-offset-2 hover:text-primary hover:underline"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {primary.title}
+            </Link>
+          ) : null}
           <Badge variant="secondary" className="mt-3 text-xs">
             {badgeType.replace(/_/g, " ")}
           </Badge>
           {talks.length > 1 && (
-            <Badge variant="outline" className="mt-2 text-xs">
+            <button
+              type="button"
+              className="mt-2 inline-flex items-center rounded-full border border-foreground/15 bg-background px-2 py-0.5 text-xs font-medium text-muted-foreground hover:border-primary/40 hover:text-foreground"
+              aria-pressed={flipped}
+              aria-label={`Show all ${talks.length} talks`}
+              onClick={(e) => {
+                e.stopPropagation();
+                setFlipped(true);
+              }}
+            >
               {talks.length} talks
-            </Badge>
+            </button>
           )}
           {appearances && appearances > 1 && (
             <Badge variant="outline" className="mt-2 text-xs">
@@ -228,7 +253,7 @@ export function SpeakerCard({
             {talks.map((talk) => (
               <li key={talk.sessionId}>
                 <Link
-                  href={`/events/${eventSlug}/schedule#session-${talk.sessionId}`}
+                  href={speakerSessionHref(eventSlug, talk.sessionId)}
                   className="font-semibold text-sm leading-snug line-clamp-3 text-foreground underline-offset-2 hover:underline"
                   onClick={(e) => e.stopPropagation()}
                 >
@@ -282,15 +307,26 @@ export function SpeakerCard({
             >
               Speaker profile
             </Link>
-            {primary && (
+            {primary && primarySessionHref && (
               <Link
-                href={`/events/${eventSlug}/schedule#session-${primary.sessionId}`}
+                href={primarySessionHref}
                 className="inline-flex items-center justify-center rounded-lg bg-primary text-primary-foreground text-xs font-medium h-7 px-3 hover:bg-primary/90 transition-colors"
                 onClick={(e) => e.stopPropagation()}
               >
                 View in Schedule
               </Link>
             )}
+            <button
+              type="button"
+              className="inline-flex items-center justify-center rounded-lg border border-foreground/15 text-xs font-medium h-7 px-3 text-muted-foreground hover:text-foreground hover:border-foreground/30 transition-colors"
+              aria-label="Show speaker portrait"
+              onClick={(e) => {
+                e.stopPropagation();
+                setFlipped(false);
+              }}
+            >
+              Flip back
+            </button>
           </div>
         </div>
       </div>
