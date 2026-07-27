@@ -28,6 +28,10 @@ Public event routes use `/events/<event-slug>`. Always test that URL in a signed
 - Keep the schedule in draft while it is incomplete. Public schedule pages show a coming-soon state until the schedule is published.
 - Check the public schedule and speaker pages after publication.
 
+## Activity feed
+
+Open **Activity** in the event workspace for a reverse-chronological feed of operational updates: registrations, webinar imports, media, sponsors, speakers (including asset/slides uploads), and CFP decisions. Use the category chips to hide streams you do not need; your hide preferences are stored for you as the signed-in organizer. Each row links to the related organizer record when one exists. The feed is paginated and reads existing DomainEvent rows (instrumentation is the separate unified write path).
+
 ## Registration and event day
 
 - Registrations are managed inside the event workspace. Capacity and ticket availability must be checked before changing inventory.

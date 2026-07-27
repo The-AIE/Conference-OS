@@ -17,6 +17,7 @@ const sorted = [...ORGANIZER_NAV_REGISTRATIONS].sort((a, b) => a.order - b.order
 // The exact sidebar the inline list produced, in order.
 const EXPECTED: Array<{ name: string; segment: string; isRoot?: boolean }> = [
   { name: 'Overview', segment: '', isRoot: true },
+  { name: 'Activity', segment: 'activity' },
   { name: 'Traffic', segment: 'traffic' },
   { name: 'Schedule', segment: 'schedule' },
   { name: 'Offsite', segment: 'offsite-events' },

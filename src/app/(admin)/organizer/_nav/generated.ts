@@ -9,6 +9,7 @@
 
 import type { OrganizerNavRegistration } from './types';
 
+import activity from './activity.nav';
 import attendance from './attendance.nav';
 import budget from './budget.nav';
 import ce_readiness from './ce-readiness.nav';
@@ -43,6 +44,7 @@ import volunteers from './volunteers.nav';
 // Order in the sidebar is decided by each registration's `order` field,
 // applied where this array is consumed — not by position here.
 export const ORGANIZER_NAV_REGISTRATIONS: OrganizerNavRegistration[] = [
+  activity,
   attendance,
   budget,
   ce_readiness,

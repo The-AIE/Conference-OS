@@ -95,6 +95,12 @@ const CONTEXTUAL_HELP_ROUTES: readonly ContextualHelpRoute[] = [
     guide: 'organizer',
     section: 'before-publishing',
   }),
+  route(/^\/organizer\/events\/[^/]+\/activity(?:\/|$)/, {
+    feature: 'event-activity',
+    title: 'Activity feed help',
+    guide: 'organizer',
+    section: 'activity-feed',
+  }),
   route(/^\/organizer\/events\/[^/]+$/, {
     feature: 'event-workspace',
     title: 'Event workspace help',

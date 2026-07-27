@@ -107,6 +107,12 @@ export const FIELD_HELP = {
     learnMoreKey: 'event-settings',
   },
 
+  // --- Activity feed (#790) ---
+  'activity.categories': {
+    hint: 'Hide noisy categories so the feed shows only the work you care about. Your choices stick for you across sessions.',
+    learnMoreKey: 'event-activity',
+  },
+
   // --- Ticket type create (settings → Tickets) ---
   'tickets.name': {
     hint: 'Buyer-facing name for this ticket (for example Early Bird). Keep it clear on the register page.',
