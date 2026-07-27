@@ -424,14 +424,52 @@ export function shouldSuppressSitewideDemoBar(
 }
 
 /**
+ * Options for demo session cookie builders (client UI cookies only).
+ * Prefer passing `secure` explicitly in unit tests so helpers stay pure
+ * and do not depend on jsdom `location`.
+ */
+export type DemoSessionCookieOptions = {
+  /**
+   * When true, appends `; Secure` so the cookie is only sent over HTTPS
+   * (CWE-614). Client helpers derive this from `location.hostname`.
+   */
+  secure?: boolean;
+};
+
+/**
+ * Whether a hostname should receive Secure demo cookies.
+ * Localhost and loopback stay insecure so local HTTP dev still works.
+ */
+export function isSecureDemoCookieHost(
+  hostname: string | null | undefined
+): boolean {
+  if (!hostname) return false;
+  const host = hostname.toLowerCase();
+  return host !== 'localhost' && host !== '127.0.0.1';
+}
+
+/**
+ * Derive Secure for browser client helpers from `location.hostname`.
+ * SSR / non-browser: Secure off (no location).
+ */
+export function shouldSecureDemoSessionCookie(): boolean {
+  if (typeof location === 'undefined') return false;
+  return isSecureDemoCookieHost(location.hostname);
+}
+
+/**
  * Build Set-Cookie attribute strings for activating a demo session.
  * Client and tests can apply these; never used for authorization.
  */
-export function buildDemoSessionCookieWrites(eventSlug?: string | null): {
+export function buildDemoSessionCookieWrites(
+  eventSlug?: string | null,
+  options?: DemoSessionCookieOptions
+): {
   session: string;
   eventSlug: string | null;
 } {
-  const base = `path=/; max-age=${DEMO_SESSION_COOKIE_MAX_AGE_SEC}; samesite=lax`;
+  const secureSuffix = options?.secure ? '; Secure' : '';
+  const base = `path=/; max-age=${DEMO_SESSION_COOKIE_MAX_AGE_SEC}; samesite=lax${secureSuffix}`;
   const session = `${DEMO_SESSION_COOKIE}=${DEMO_SESSION_COOKIE_VALUE}; ${base}`;
   const parsed = eventSlug ? parseDemoEventSlugCookie(eventSlug) : null;
   return {
@@ -443,11 +481,14 @@ export function buildDemoSessionCookieWrites(eventSlug?: string | null): {
 }
 
 /** Build Set-Cookie strings that clear the demo session (max-age=0). */
-export function buildDemoSessionCookieClears(): {
+export function buildDemoSessionCookieClears(
+  options?: DemoSessionCookieOptions
+): {
   session: string;
   eventSlug: string;
 } {
-  const base = 'path=/; max-age=0; samesite=lax';
+  const secureSuffix = options?.secure ? '; Secure' : '';
+  const base = `path=/; max-age=0; samesite=lax${secureSuffix}`;
   return {
     session: `${DEMO_SESSION_COOKIE}=; ${base}`,
     eventSlug: `${DEMO_EVENT_SLUG_COOKIE}=; ${base}`,
@@ -460,7 +501,9 @@ export function buildDemoSessionCookieClears(): {
  */
 export function setDemoSessionClient(eventSlug?: string | null): void {
   if (typeof document === 'undefined') return;
-  const writes = buildDemoSessionCookieWrites(eventSlug);
+  const writes = buildDemoSessionCookieWrites(eventSlug, {
+    secure: shouldSecureDemoSessionCookie(),
+  });
   document.cookie = writes.session;
   if (writes.eventSlug) {
     document.cookie = writes.eventSlug;
@@ -473,7 +516,9 @@ export function setDemoSessionClient(eventSlug?: string | null): void {
  */
 export function clearDemoSessionClient(): void {
   if (typeof document === 'undefined') return;
-  const clears = buildDemoSessionCookieClears();
+  const clears = buildDemoSessionCookieClears({
+    secure: shouldSecureDemoSessionCookie(),
+  });
   document.cookie = clears.session;
   document.cookie = clears.eventSlug;
   try {

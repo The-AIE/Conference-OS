@@ -26,6 +26,7 @@ import {
   shouldSuppressSitewideDemoBar,
   buildDemoSessionCookieWrites,
   buildDemoSessionCookieClears,
+  isSecureDemoCookieHost,
 } from '@/lib/demo-mode';
 import type { Event } from '@prisma/client';
 
@@ -403,6 +404,56 @@ describe('Demo Mode — session cookies (UI-only sitewide signal)', () => {
     const clears = buildDemoSessionCookieClears();
     expect(clears.session).toContain('max-age=0');
     expect(clears.eventSlug).toContain('max-age=0');
+  });
+
+  it('isSecureDemoCookieHost is true only for non-localhost hosts', () => {
+    expect(isSecureDemoCookieHost('conference-os-vercel.vercel.app')).toBe(
+      true
+    );
+    expect(isSecureDemoCookieHost('example.com')).toBe(true);
+    expect(isSecureDemoCookieHost('localhost')).toBe(false);
+    expect(isSecureDemoCookieHost('127.0.0.1')).toBe(false);
+    expect(isSecureDemoCookieHost('LOCALHOST')).toBe(false);
+    expect(isSecureDemoCookieHost(null)).toBe(false);
+    expect(isSecureDemoCookieHost(undefined)).toBe(false);
+    expect(isSecureDemoCookieHost('')).toBe(false);
+  });
+
+  it('buildDemoSessionCookieWrites includes Secure when secure=true', () => {
+    const writes = buildDemoSessionCookieWrites('ai-space-jam-2027', {
+      secure: true,
+    });
+    expect(writes.session).toMatch(/;\s*Secure\b/);
+    expect(writes.eventSlug).toMatch(/;\s*Secure\b/);
+    expect(writes.session).toContain('samesite=lax');
+    expect(writes.session).toContain('path=/');
+  });
+
+  it('buildDemoSessionCookieWrites omits Secure when secure=false or omitted', () => {
+    const insecure = buildDemoSessionCookieWrites('ai-space-jam-2027', {
+      secure: false,
+    });
+    const omitted = buildDemoSessionCookieWrites('ai-space-jam-2027');
+    expect(insecure.session).not.toMatch(/;\s*Secure\b/i);
+    expect(insecure.eventSlug).not.toMatch(/;\s*Secure\b/i);
+    expect(omitted.session).not.toMatch(/;\s*Secure\b/i);
+    expect(omitted.eventSlug).not.toMatch(/;\s*Secure\b/i);
+  });
+
+  it('buildDemoSessionCookieClears includes Secure when secure=true', () => {
+    const clears = buildDemoSessionCookieClears({ secure: true });
+    expect(clears.session).toMatch(/;\s*Secure\b/);
+    expect(clears.eventSlug).toMatch(/;\s*Secure\b/);
+    expect(clears.session).toContain('max-age=0');
+  });
+
+  it('buildDemoSessionCookieClears omits Secure when secure=false or omitted', () => {
+    const insecure = buildDemoSessionCookieClears({ secure: false });
+    const omitted = buildDemoSessionCookieClears();
+    expect(insecure.session).not.toMatch(/;\s*Secure\b/i);
+    expect(insecure.eventSlug).not.toMatch(/;\s*Secure\b/i);
+    expect(omitted.session).not.toMatch(/;\s*Secure\b/i);
+    expect(omitted.eventSlug).not.toMatch(/;\s*Secure\b/i);
   });
 });
 
