@@ -22,6 +22,7 @@ describe('contextual help registry', () => {
     ['/organizer/events/demo/schedule', 'event-program'],
     ['/organizer/events/demo/registrations/123', 'event-operations'],
     ['/organizer/events/demo/messaging', 'event-integrations'],
+    ['/organizer/events/demo/virtual', 'event-virtual'],
     ['/organizer/events/demo/sponsorship', 'event-sponsorship'],
     ['/organizer/events/demo/traffic', 'event-readiness'],
     ['/organizer/docs', 'organizer-api'],

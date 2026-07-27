@@ -14,6 +14,7 @@ import {
   isBeehiivWebinarsConfigured,
 } from '@/lib/esp/beehiiv-webinars';
 import VirtualManager from './virtual-manager';
+import { isVirtualLinkOnlyMode } from '@/lib/virtual-link-only';
 
 interface VirtualPageProps {
   params: Promise<{
@@ -44,6 +45,8 @@ export default async function VirtualPage({ params }: VirtualPageProps) {
   if (!event) {
     notFound();
   }
+
+  const linkOnly = isVirtualLinkOnlyMode(event);
 
   // Serialize dates for client component
   const serializedEvent = {
@@ -83,10 +86,18 @@ export default async function VirtualPage({ params }: VirtualPageProps) {
     <div>
       <div className="mb-8">
         <h1 className="text-3xl font-bold text-white">{event.name}</h1>
-        <p className="mt-2 text-gray-400">Manage virtual sessions and attendees</p>
+        <p className="mt-2 text-gray-400">
+          {linkOnly
+            ? 'Link-only mode: paste provider URLs — no in-app player'
+            : 'Manage virtual sessions and attendees'}
+        </p>
       </div>
 
-      <VirtualManager event={serializedEvent} beehiivStatus={beehiivStatus} />
+      <VirtualManager
+        event={serializedEvent}
+        beehiivStatus={beehiivStatus}
+        linkOnly={linkOnly}
+      />
     </div>
   );
 }

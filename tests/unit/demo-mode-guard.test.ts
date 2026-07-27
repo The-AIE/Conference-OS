@@ -439,8 +439,12 @@ describe('Demo Mode Guard — wired into registerForVirtualSession', () => {
   });
 
   it('allows virtual session registration on a non-demo event', async () => {
+    // #786 defaults virtual_link_only ON — opt out for legacy in-app registration tests.
     mocks.virtualSessionFindUnique.mockResolvedValueOnce({
-      session: { eventId: NORMAL_EVENT_ID },
+      session: {
+        eventId: NORMAL_EVENT_ID,
+        event: { features: { virtual_link_only: false } },
+      },
     });
     mocks.virtualRegistrationFindFirst.mockResolvedValueOnce(null);
     mocks.virtualRegistrationCreate.mockResolvedValueOnce({ id: 'vr-1' });

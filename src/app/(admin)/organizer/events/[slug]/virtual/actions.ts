@@ -25,6 +25,8 @@ import {
   mapBeehiivWebinarToVirtualSessionFields,
   type VirtualSessionBeehiivFields,
 } from '@/lib/esp/beehiiv-virtual-session-map';
+import { mergeEventFeatures } from '@/lib/event-features';
+import { VIRTUAL_LINK_ONLY_FEATURE } from '@/lib/virtual-link-only';
 
 export interface CreateVirtualSessionData {
   provider: WebinarProvider;
@@ -704,6 +706,45 @@ function validateBeehiivFieldUrls(
       label: 'Beehiiv recording URL',
     }),
   };
+}
+
+/**
+ * #786: event-level link-only mode (default ON). Stores on Event.features —
+ * no schema change. When enabled, the public virtual page is a single
+ * external CTA (no in-app player or registration form).
+ */
+export async function setVirtualLinkOnlyMode(
+  eventId: string,
+  enabled: boolean
+): Promise<{ success: true; linkOnly: boolean } | { success: false; error: string }> {
+  try {
+    await requireAdmin();
+
+    const event = await prisma.event.findUnique({
+      where: { id: eventId },
+      select: { id: true, features: true },
+    });
+    if (!event) {
+      return { success: false, error: 'Event not found' };
+    }
+
+    const features = mergeEventFeatures(event.features, {
+      [VIRTUAL_LINK_ONLY_FEATURE]: enabled,
+    });
+
+    await prisma.event.update({
+      where: { id: eventId },
+      data: { features },
+    });
+
+    return { success: true, linkOnly: enabled };
+  } catch (error) {
+    console.error('Error updating virtual link-only mode:', error);
+    return {
+      success: false,
+      error: 'Failed to update link-only mode',
+    };
+  }
 }
 
 async function upsertBeehiivVirtualSession(

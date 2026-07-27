@@ -66,7 +66,16 @@ const CONTEXTUAL_HELP_ROUTES: readonly ContextualHelpRoute[] = [
     }
   ),
   route(
-    /^\/organizer\/events\/[^/]+\/(?:messaging|esp|virtual)(?:\/|$)/,
+    /^\/organizer\/events\/[^/]+\/virtual(?:\/|$)/,
+    {
+      feature: 'event-virtual',
+      title: 'Virtual sessions help',
+      guide: 'organizer',
+      section: 'virtual-sessions-link-only',
+    }
+  ),
+  route(
+    /^\/organizer\/events\/[^/]+\/(?:messaging|esp)(?:\/|$)/,
     {
       feature: 'event-integrations',
       title: 'Messaging and integrations help',

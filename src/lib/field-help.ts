@@ -136,6 +136,24 @@ export const FIELD_HELP = {
     hint: 'Online-only access. Use when this ticket does not include an in-person seat.',
     learnMoreKey: 'event-operations',
   },
+
+  // --- Virtual sessions (#786 link-only) ---
+  'virtual.linkOnly': {
+    hint: 'When on (1.0 default), the public session page is one Register / Join button to your provider — no in-app player or form.',
+    learnMoreKey: 'event-virtual',
+  },
+  'virtual.registrationUrl': {
+    hint: 'Primary public CTA in link-only mode. Paste the provider registration page attendees should open.',
+    learnMoreKey: 'event-virtual',
+  },
+  'virtual.joinUrl': {
+    hint: 'Live room or join link. Used when the session is live, or as the CTA when no registration URL is set.',
+    learnMoreKey: 'event-virtual',
+  },
+  'virtual.recordingUrl': {
+    hint: 'After the session or event ends, the public page swaps the register/join button for this recording link.',
+    learnMoreKey: 'event-virtual',
+  },
   'tickets.saleStartsAt': {
     hint: 'Optional start for this type. Leave blank to sell as soon as event ticket sales open. Times use your local zone.',
     learnMoreKey: 'event-operations',

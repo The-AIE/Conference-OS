@@ -30,6 +30,12 @@ export const FEATURE_FLAGS = [
   'gamification',
   'lead_sync',
   'meetup_feed',
+  /**
+   * #786 virtual link-only mode. **Default ON** when missing — use
+   * `isVirtualLinkOnlyMode()` from `@/lib/virtual-link-only`, not
+   * `isFeatureEnabled` (which treats missing as off).
+   */
+  'virtual_link_only',
 ] as const;
 
 export type FeatureFlag = (typeof FEATURE_FLAGS)[number];

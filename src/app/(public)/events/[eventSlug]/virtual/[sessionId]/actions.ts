@@ -10,6 +10,7 @@ import { assertNotDemoEvent } from '@/lib/demo-mode-guard';
 import { enqueueBeehiivRegistrantPush } from '@/lib/esp/webinar-registrant-dispatch';
 import { VirtualSessionStatus } from '@prisma/client';
 import { assertPublicActionRateLimit } from '@/lib/rate-limit';
+import { isVirtualLinkOnlyMode } from '@/lib/virtual-link-only';
 
 export interface RegisterVirtualSessionData {
   firstName: string;
@@ -33,10 +34,26 @@ export async function registerForVirtualSession(
   // Placed before the try/catch so the DemoModeMutationError propagates directly.
   const virtualSession = await prisma.virtualSession.findUnique({
     where: { id: virtualSessionId },
-    select: { session: { select: { eventId: true } } },
+    select: {
+      session: {
+        select: {
+          eventId: true,
+          event: { select: { features: true } },
+        },
+      },
+    },
   });
   if (virtualSession?.session?.eventId) {
     await assertNotDemoEvent(virtualSession.session.eventId);
+  }
+
+  // #786: link-only events have no in-app registration path.
+  if (isVirtualLinkOnlyMode(virtualSession?.session?.event ?? null)) {
+    return {
+      success: false,
+      error:
+        'This session uses external registration. Use the Register / Join button on the session page.',
+    };
   }
 
   try {

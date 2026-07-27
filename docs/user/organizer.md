@@ -40,6 +40,24 @@ Public event routes use `/events/<event-slug>`. Always test that URL in a signed
 
 Email, SMS, AI, ESP, Slack, and webinar integrations are optional. Their controls may appear while the corresponding environment variables are unset; an unset integration must degrade safely instead of being presented as active.
 
+## Virtual sessions (link-only)
+
+Virtual sessions are a **link plus an import**, not an in-app player. Under **Virtual** for an event:
+
+1. Keep **Link-only mode** on (the 1.0 default). The public page
+   `/events/<event-slug>/virtual/<session-id>` shows one clear Register / Join
+   button to your provider — no embedded player, no in-app registration form,
+   and no attendance widgets for attendees.
+2. Create the webinar in WebinarJam, Beehiiv, Zoom, or another provider.
+3. Paste the **registration URL** (primary public CTA) and optional **join URL**.
+4. After the session ends, set the **recording URL** so the public CTA becomes
+   “Watch recording.” Closed or past events follow the same ended-state rules
+   as the rest of the public site (no “registration open” treatment).
+
+Turn link-only off only if you need the legacy in-app registration surface.
+Attendance metrics can still sync for organizers when a provider supports them;
+they are not shown on the public link-only page.
+
 ## Sponsorship
 
 Use the event sponsorship workspace to manage sponsor tiers, organizations, public assets, offers, and virtual-booth information. Review every public logo, link, description, and benefit before publishing it. Sponsor access is organizer-provisioned, and private contracts or internal notes must not be exposed on public sponsor pages.
