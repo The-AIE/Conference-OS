@@ -98,8 +98,11 @@ export type RecordActivityInput = {
    */
   idempotencyKey?: string | null;
   /**
-   * Activity is feed-visible, not an outbox job. Default true so rows
-   * do not clog pending-outbox scans (dispatchedAt null).
+   * Activity is feed-visible product telemetry, not an integration outbox job.
+   * Default **true** so rows do not clog pending-outbox scans
+   * (`dispatchedAt: null`). Heartbeat / link-check / other infra DomainEvents
+   * set their own dispatchedAt independently — product activity must not
+   * look like an undelivered outbox job (adversarial residual after #807).
    */
   markDispatched?: boolean;
 };

@@ -316,7 +316,9 @@ export async function updateUserMeetupLink(
   });
 
   await writeMeetupLinkForUser(clerkUserId, state);
-  await awardMeetupKarmaForState(clerkUserId, state);
+  await awardMeetupKarmaForState(clerkUserId, state, {
+    proConfigured: isMeetupProConfigured(options.env),
+  });
 
   return {
     state,
@@ -346,11 +348,15 @@ export async function refreshMeetupLinkState(
   }
 
   if (!isMeetupProConfigured(options.env)) {
-    // Offline: trust user-provided member id for display, skip verification.
+    // Offline / Pro unconfigured: keep a user-supplied profile URL for
+    // display only. Never assert membership and never invent attendance —
+    // karma must not be awardable from self-reported member ids (adversarial
+    // residual after #825).
     if (next.memberId && next.linkBasis === "user_provided") {
-      next.isGroupMember = next.isGroupMember ?? true;
-      next.profileUrl = next.profileUrl ?? meetupMemberProfileUrl(next.memberId);
+      next.profileUrl =
+        next.profileUrl ?? meetupMemberProfileUrl(next.memberId);
     }
+    next.isGroupMember = null;
     return next;
   }
 
@@ -416,15 +422,12 @@ export async function refreshMeetupLinkState(
         attendance.data.attendedCount,
         eventIds.length
       );
-      // Merge + cap event ids for karma idempotency.
+      // Merge + cap real event ids only (no synthetic count:N slots — those
+      // were a karma-gaming vector when the API returns a bare count).
       const merged = new Set([...(next.attendedEventIds ?? []), ...eventIds]);
-      // When only a count is available, synthesize stable slots.
-      if (eventIds.length === 0 && next.meetupsAttended > 0) {
-        for (let i = 1; i <= next.meetupsAttended; i += 1) {
-          merged.add(`count:${i}`);
-        }
-      }
-      next.attendedEventIds = [...merged].slice(0, 100);
+      next.attendedEventIds = [...merged]
+        .filter((id) => id.length > 0 && !id.startsWith("count:"))
+        .slice(0, 100);
     }
   }
 
@@ -434,14 +437,23 @@ export async function refreshMeetupLinkState(
 /**
  * Award meetup_member (one-time) + meetup_attendance (per event id) from state.
  * Idempotent via karma one-time rules and ledger metadata.meetupEventId.
+ *
+ * **No awards when Meetup Pro is unconfigured** — self-reported profile URLs
+ * must not mint karma (adversarial residual after #825).
  */
 export async function awardMeetupKarmaForState(
   clerkUserId: string,
-  state: MeetupLinkState
+  state: MeetupLinkState,
+  options: { proConfigured: boolean } = { proConfigured: true }
 ): Promise<{ memberAwarded: boolean; attendanceAwards: number }> {
   let memberAwarded = false;
   let attendanceAwards = 0;
 
+  if (!options.proConfigured) {
+    return { memberAwarded, attendanceAwards };
+  }
+
+  // Membership award only after Pro-side verification (isGroupMember true).
   if (state.isGroupMember === true && state.memberId) {
     const result = await tryAwardKarma(clerkUserId, MEETUP_MEMBER_KARMA_KEY, {
       metadata: {
@@ -452,7 +464,9 @@ export async function awardMeetupKarmaForState(
     memberAwarded = result?.awarded === true;
   }
 
-  const eventIds = state.attendedEventIds ?? [];
+  const eventIds = (state.attendedEventIds ?? []).filter(
+    (id) => id.length > 0 && !id.startsWith("count:")
+  );
   if (eventIds.length === 0) {
     return { memberAwarded, attendanceAwards };
   }
@@ -599,7 +613,9 @@ export async function syncLinkedMeetupMembers(
           members,
         });
         await writeMeetupLinkForUser(user.id, refreshed);
-        const awards = await awardMeetupKarmaForState(user.id, refreshed);
+        const awards = await awardMeetupKarmaForState(user.id, refreshed, {
+          proConfigured: result.proConfigured,
+        });
         if (awards.memberAwarded) result.memberKarma += 1;
         result.attendanceKarma += awards.attendanceAwards;
         result.refreshed += 1;

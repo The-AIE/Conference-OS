@@ -88,12 +88,33 @@ const PENDING_APPROVAL = new Set([
 // Pure helpers (unit-tested without DB / network)
 // ---------------------------------------------------------------------------
 
-/** Encode Luma guest id into Registration.clerkUserId (no schema). */
-export function lumaClerkUserId(lumaGuestId: string): string {
+/**
+ * True when a Registration.clerkUserId is a Luma import synthetic id
+ * (`luma:{guestId}`), **not** a real Clerk session subject.
+ *
+ * Threat model (adversarial residual): never treat these as authenticated
+ * Clerk users. Session auth always uses Clerk session.userId; comparing that
+ * to `luma:…` must not grant attendee powers.
+ */
+export function isLumaSyntheticClerkUserId(
+  clerkUserId: string | null | undefined,
+): boolean {
+  return parseLumaGuestIdFromClerkUserId(clerkUserId) !== null;
+}
+
+/**
+ * Encode Luma guest id into Registration.clerkUserId (no schema).
+ * Returns null when guest id is empty — callers must skip the row.
+ */
+export function lumaClerkUserId(lumaGuestId: string): string | null {
   const id = lumaGuestId?.trim() ?? "";
-  if (!id) return `${LUMA_CLERK_USER_PREFIX}`;
+  if (!id) return null;
   // Avoid double-prefix if callers already pass a synthetic id.
-  if (id.startsWith(LUMA_CLERK_USER_PREFIX)) return id.slice(0, 190);
+  if (id.startsWith(LUMA_CLERK_USER_PREFIX)) {
+    const rest = id.slice(LUMA_CLERK_USER_PREFIX.length).trim();
+    if (!rest) return null;
+    return `${LUMA_CLERK_USER_PREFIX}${rest}`.slice(0, 190);
+  }
   return `${LUMA_CLERK_USER_PREFIX}${id}`.slice(0, 190);
 }
 
@@ -227,8 +248,13 @@ export function mapLumaGuestToRegistrationFields(guest: LumaGuest): {
     if (!mappedKeys.has(k)) residual[k] = v;
   }
 
+  const clerkUserId = lumaClerkUserId(guest.id);
+  if (!clerkUserId) {
+    throw new Error("Luma guest missing id");
+  }
+
   return {
-    clerkUserId: lumaClerkUserId(guest.id),
+    clerkUserId,
     email: normalizeImportEmail(guest.email),
     firstName,
     lastName,

@@ -5,22 +5,22 @@
  */
 
 /**
- * Public sponsor visibility (#735).
+ * Public sponsor visibility (#735, tightened after adversarial residual).
  *
  * Organizer deal board shows every EventSponsor pipeline stage. The public
- * sponsors wall / detail / search only show sponsors that have committed
- * (COMMITTED) or paid (PAID). PROSPECTs stay organizer-only until they
- * commit.
+ * sponsors wall / detail / search only show deals that have **explicitly**
+ * committed or paid:
+ * - `paid: true` → public (money received)
+ * - `pipelineStage: COMMITTED | PAID` → public
+ * - unpaid + null stage or PROSPECT → **organizer-only** (no silent
+ *   COMMITTED inference on public marketing surfaces)
  *
- * Effective stage uses the same resolution as CRM (`resolvePipelineStage`):
- * paid → PAID; else explicit PROSPECT/COMMITTED; else COMMITTED when a tier
- * is assigned.
+ * CRM `resolvePipelineStage` may still treat unpaid+null as COMMITTED for
+ * organizer views; public surfaces intentionally require an explicit stage.
  */
 
-import {
-  resolvePipelineStage,
-  type CrmPipelineStageValue,
-} from '@/lib/crm/local-core';
+import type { Prisma } from '@prisma/client';
+import type { CrmPipelineStageValue } from '@/lib/crm/local-core';
 
 /** Stages that may appear on public marketing surfaces. */
 export const PUBLIC_SPONSOR_PIPELINE_STAGES = ['COMMITTED', 'PAID'] as const;
@@ -42,17 +42,16 @@ export function isPublicSponsorPipelineStage(
 
 /**
  * Pure predicate: should this EventSponsor appear on public sponsor pages?
- * Uses `resolvePipelineStage` so null stage + paid/unpaid matches organizer.
+ *
+ * Paid always wins. Unpaid deals need an explicit COMMITTED/PAID stage —
+ * null/unknown/PROSPECT stay off the public wall (adversarial residual).
  */
 export function isPublicEventSponsor(
   input: PublicSponsorVisibilityFields
 ): boolean {
-  return isPublicSponsorPipelineStage(
-    resolvePipelineStage({
-      paid: input.paid,
-      pipelineStage: input.pipelineStage,
-    })
-  );
+  if (input.paid) return true;
+  const stage = (input.pipelineStage ?? '').trim();
+  return stage === 'COMMITTED' || stage === 'PAID';
 }
 
 /** Filter EventSponsor-like rows to public-visible ones. */
@@ -63,14 +62,18 @@ export function filterPublicEventSponsors<
 }
 
 /**
- * Prisma `where` fragment that matches the pure predicate for list queries.
- * Exclude unpaid PROSPECTs; everything else is public (paid always; unpaid
- * null/COMMITTED/PAID-stage resolves to COMMITTED or PAID).
+ * Prisma `where` fragment matching {@link isPublicEventSponsor}:
+ * paid OR explicit COMMITTED/PAID stage.
  */
-export function publicEventSponsorWhere() {
+export function publicEventSponsorWhere(): Prisma.EventSponsorWhereInput {
   return {
-    NOT: {
-      AND: [{ paid: false }, { pipelineStage: 'PROSPECT' as const }],
-    },
+    OR: [
+      { paid: true },
+      {
+        pipelineStage: {
+          in: ['COMMITTED', 'PAID'] as Array<'COMMITTED' | 'PAID'>,
+        },
+      },
+    ],
   };
 }

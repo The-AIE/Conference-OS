@@ -200,7 +200,7 @@ describe('parseMeetupLinkState / consent-aware public view', () => {
 });
 
 describe('awardMeetupKarmaForState', () => {
-  it('awards meetup_member once and attendance per new event id', async () => {
+  it('awards meetup_member once and attendance per new event id when Pro on', async () => {
     mocks.tryAwardKarma
       .mockResolvedValueOnce({
         awarded: true,
@@ -224,18 +224,22 @@ describe('awardMeetupKarmaForState', () => {
       { metadata: { meetupEventId: 'already' } },
     ]);
 
-    const result = await awardMeetupKarmaForState('user_1', {
-      v: 1,
-      memberId: '99',
-      profileUrl: 'https://www.meetup.com/members/99/',
-      displayConsent: true,
-      linkBasis: 'user_provided',
-      isGroupMember: true,
-      meetupsAttended: 3,
-      attendedEventIds: ['already', 'e2', 'e3'],
-      linkedAt: null,
-      lastSyncedAt: null,
-    });
+    const result = await awardMeetupKarmaForState(
+      'user_1',
+      {
+        v: 1,
+        memberId: '99',
+        profileUrl: 'https://www.meetup.com/members/99/',
+        displayConsent: true,
+        linkBasis: 'email_match',
+        isGroupMember: true,
+        meetupsAttended: 3,
+        attendedEventIds: ['already', 'e2', 'e3', 'count:1'],
+        linkedAt: null,
+        lastSyncedAt: null,
+      },
+      { proConfigured: true }
+    );
 
     expect(result.memberAwarded).toBe(true);
     expect(result.attendanceAwards).toBe(2);
@@ -254,10 +258,31 @@ describe('awardMeetupKarmaForState', () => {
       ['e2', 'e3']
     );
   });
+
+  it('awards nothing when Meetup Pro is unconfigured (no self-serve karma)', async () => {
+    const result = await awardMeetupKarmaForState(
+      'user_1',
+      {
+        v: 1,
+        memberId: '99',
+        profileUrl: 'https://www.meetup.com/members/99/',
+        displayConsent: true,
+        linkBasis: 'user_provided',
+        isGroupMember: true,
+        meetupsAttended: 9,
+        attendedEventIds: ['e1', 'count:1'],
+        linkedAt: null,
+        lastSyncedAt: null,
+      },
+      { proConfigured: false }
+    );
+    expect(result).toEqual({ memberAwarded: false, attendanceAwards: 0 });
+    expect(mocks.tryAwardKarma).not.toHaveBeenCalled();
+  });
 });
 
 describe('updateUserMeetupLink', () => {
-  it('stores user-provided profile URL with consent and awards when Pro off', async () => {
+  it('stores user-provided profile URL with consent but awards no karma when Pro off', async () => {
     mocks.getUser.mockResolvedValue({ privateMetadata: {} });
     mocks.isMeetupProConfigured.mockReturnValue(false);
 
@@ -273,8 +298,10 @@ describe('updateUserMeetupLink', () => {
     expect(state.memberId).toBe('555');
     expect(state.linkBasis).toBe('user_provided');
     expect(state.displayConsent).toBe(true);
+    expect(state.isGroupMember).toBeNull();
     expect(view.showOnProfile).toBe(true);
     expect(mocks.updateUserMetadata).toHaveBeenCalled();
+    expect(mocks.tryAwardKarma).not.toHaveBeenCalled();
     expect(isMeetupProConfigured).toHaveBeenCalled();
   });
 

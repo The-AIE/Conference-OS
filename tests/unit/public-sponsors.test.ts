@@ -24,7 +24,7 @@ describe('public sponsor pipeline visibility (#735)', () => {
     expect(isPublicSponsorPipelineStage('PROSPECT')).toBe(false);
   });
 
-  it('includes COMMITTED and PAID; excludes PROSPECT', () => {
+  it('includes COMMITTED and PAID; excludes PROSPECT and unpaid null', () => {
     expect(
       isPublicEventSponsor({ paid: false, pipelineStage: 'COMMITTED' })
     ).toBe(true);
@@ -34,23 +34,22 @@ describe('public sponsor pipeline visibility (#735)', () => {
     expect(isPublicEventSponsor({ paid: true, pipelineStage: null })).toBe(
       true
     );
-    // unpaid + null → resolves COMMITTED (tier assigned)
+    // unpaid + null must NOT leak to public (no silent COMMITTED inference)
     expect(isPublicEventSponsor({ paid: false, pipelineStage: null })).toBe(
-      true
+      false
     );
     expect(
       isPublicEventSponsor({ paid: false, pipelineStage: 'PROSPECT' })
     ).toBe(false);
   });
 
-  it('paid wins over an explicit PROSPECT stage (CRM resolve rule)', () => {
-    // paid:true always resolves to PAID publicly
+  it('paid wins over an explicit PROSPECT stage', () => {
     expect(
       isPublicEventSponsor({ paid: true, pipelineStage: 'PROSPECT' })
     ).toBe(true);
   });
 
-  it('filterPublicEventSponsors drops PROSPECT rows only', () => {
+  it('filterPublicEventSponsors drops PROSPECT and unpaid null', () => {
     const rows = [
       { id: 'a', paid: true, pipelineStage: 'PAID' as const },
       { id: 'b', paid: false, pipelineStage: 'COMMITTED' as const },
@@ -58,14 +57,15 @@ describe('public sponsor pipeline visibility (#735)', () => {
       { id: 'd', paid: false, pipelineStage: null },
     ];
     const publicRows = filterPublicEventSponsors(rows);
-    expect(publicRows.map((r) => r.id)).toEqual(['a', 'b', 'd']);
+    expect(publicRows.map((r) => r.id)).toEqual(['a', 'b']);
   });
 
-  it('publicEventSponsorWhere excludes unpaid PROSPECT', () => {
+  it('publicEventSponsorWhere is paid OR explicit COMMITTED/PAID', () => {
     expect(publicEventSponsorWhere()).toEqual({
-      NOT: {
-        AND: [{ paid: false }, { pipelineStage: 'PROSPECT' }],
-      },
+      OR: [
+        { paid: true },
+        { pipelineStage: { in: ['COMMITTED', 'PAID'] } },
+      ],
     });
   });
 });
