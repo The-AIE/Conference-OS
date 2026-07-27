@@ -9,6 +9,7 @@ import Link from "next/link";
 import { eventPageTitle } from "@/lib/page-title";
 import { publicSponsorPath } from "@/lib/sponsor-public-path";
 import { isCommunityPartnerTier } from "@/lib/community-partners-core";
+import { resolvePublicSponsorLogoUrl } from "@/lib/sponsor-logo";
 /* eslint-disable @next/next/no-img-element */
 
 export async function generateMetadata({
@@ -90,32 +91,38 @@ export default async function SponsorsPage({
             {tier.kind === "ORGANIZING" ? "Organizing Sponsors" : `${tier.name} Sponsors`}
           </h2>
           <div className="flex flex-wrap justify-center gap-6">
-            {rows.map((es) => (
-              <Link
-                key={es.id}
-                href={publicSponsorPath(eventSlug, es.sponsor.companyName)}
-                className="group flex w-64 flex-col items-center rounded-xl border border-neutral-200 bg-white p-6 text-center transition-shadow hover:shadow-md"
-              >
-                {es.logoUrl || es.sponsor.logoUrl ? (
-                  <img
-                    src={es.logoUrl || es.sponsor.logoUrl || ""}
-                    alt={es.sponsor.companyName}
-                    className="h-16 w-auto max-w-full object-contain"
-                  />
-                ) : (
-                  <div className="flex h-16 items-center justify-center text-lg font-semibold">
-                    {es.sponsor.companyName}
-                  </div>
-                )}
-                <p className="mt-3 font-medium group-hover:text-primary">{es.sponsor.companyName}</p>
-                {es.sponsor.description && (
-                  <p className="mt-1 line-clamp-2 text-xs text-neutral-500">{es.sponsor.description}</p>
-                )}
-                {es.virtualBooth?.isPublished && (
-                  <span className="mt-2 text-xs text-primary">Visit virtual booth →</span>
-                )}
-              </Link>
-            ))}
+            {rows.map((es) => {
+              const logo = resolvePublicSponsorLogoUrl({
+                logoUrl: es.logoUrl || es.sponsor.logoUrl,
+                companyName: es.sponsor.companyName,
+              });
+              return (
+                <Link
+                  key={es.id}
+                  href={publicSponsorPath(eventSlug, es.sponsor.companyName)}
+                  className="group flex w-64 flex-col items-center rounded-xl border border-neutral-200 bg-white p-6 text-center transition-shadow hover:shadow-md"
+                >
+                  {logo ? (
+                    <img
+                      src={logo}
+                      alt={es.sponsor.companyName}
+                      className="h-16 w-auto max-w-full object-contain"
+                    />
+                  ) : (
+                    <div className="flex h-16 items-center justify-center text-lg font-semibold">
+                      {es.sponsor.companyName}
+                    </div>
+                  )}
+                  <p className="mt-3 font-medium group-hover:text-primary">{es.sponsor.companyName}</p>
+                  {es.sponsor.description && (
+                    <p className="mt-1 line-clamp-2 text-xs text-neutral-500">{es.sponsor.description}</p>
+                  )}
+                  {es.virtualBooth?.isPublished && (
+                    <span className="mt-2 text-xs text-primary">Visit virtual booth →</span>
+                  )}
+                </Link>
+              );
+            })}
           </div>
         </section>
       ))}
@@ -132,7 +139,10 @@ export default async function SponsorsPage({
           </div>
           <div className="flex flex-wrap justify-center gap-4">
             {communityPartners.map((es) => {
-              const logo = es.logoUrl || es.sponsor.logoUrl;
+              const logo = resolvePublicSponsorLogoUrl({
+                logoUrl: es.logoUrl || es.sponsor.logoUrl,
+                companyName: es.sponsor.companyName,
+              });
               const website = es.sponsor.website;
               const inner = (
                 <>

@@ -23,6 +23,7 @@ import {
 } from '@/lib/event-type';
 import type { CapacityAvailabilityMessage } from '@/lib/public-availability-messaging';
 import { publicSponsorPath } from '@/lib/sponsor-public-path';
+import { resolvePublicSponsorLogoUrl } from '@/lib/sponsor-logo';
 
 export type FeaturedSpeaker = {
   name: string;
@@ -556,7 +557,10 @@ function SponsorsSection(props: EventLandingSectionsProps) {
             >
               <ul className="flex w-max min-w-full items-center gap-6 px-1">
                 {sponsorsByTier.map((es) => {
-                  const logo = es.logoUrl || es.sponsor.logoUrl;
+                  const logo = resolvePublicSponsorLogoUrl({
+                    logoUrl: es.logoUrl || es.sponsor.logoUrl,
+                    companyName: es.sponsor.companyName,
+                  });
                   const href = publicSponsorPath(eventSlug, es.sponsor.companyName);
                   return (
                     <li key={es.id} className="shrink-0">
@@ -568,11 +572,7 @@ function SponsorsSection(props: EventLandingSectionsProps) {
                         {logo ? (
                           // eslint-disable-next-line @next/next/no-img-element
                           <img
-                            src={
-                              logo.includes('api.dicebear.com') && !logo.includes('size=')
-                                ? `${logo}${logo.includes('?') ? '&' : '?'}size=112`
-                                : logo
-                            }
+                            src={logo}
                             alt={es.sponsor.companyName}
                             width={160}
                             height={56}
@@ -614,7 +614,10 @@ function SponsorsSection(props: EventLandingSectionsProps) {
             </div>
             <ul className="flex flex-wrap items-center justify-center gap-4">
               {communityPartners.map((partner) => {
-                const logo = partner.logoUrl;
+                const logo = resolvePublicSponsorLogoUrl({
+                  logoUrl: partner.logoUrl,
+                  companyName: partner.companyName,
+                });
                 const className =
                   'flex h-16 w-36 items-center justify-center rounded-lg border border-dashed border-gray-300 bg-white px-3 py-2';
                 const content = logo ? (
