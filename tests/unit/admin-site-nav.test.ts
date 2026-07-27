@@ -89,7 +89,8 @@ describe('sitewide admin nav (#274)', () => {
     expect(layoutSource).toMatch(/Row 2 — the nav/);
 
     // Context label sits with the brand, not between search and help.
-    const brandIdx = layoutSource.indexOf('Conference OS');
+    // #842: brand is the ConferenceOS mark asset, not set type "Conference OS".
+    const brandIdx = layoutSource.indexOf('CONFERENCEOS_MARK_PATH');
     const contextIdx = layoutSource.indexOf("inEventWorkspace ? 'Event workspace' : 'Site admin'");
     const searchIdx = layoutSource.indexOf('<SearchForm');
     const helpIdx = layoutSource.indexOf('<ContextualHelpPanel');
@@ -107,5 +108,30 @@ describe('sitewide admin nav (#274)', () => {
     expect(layoutSource).toContain('enableShortcut');
     expect(layoutSource).toContain("aria-current={active ? 'page' : undefined}");
     expect(layoutSource).toContain('id="sitewide-admin-nav-mobile"');
+  });
+
+  /**
+   * #842 — Site Admin chrome uses the committed ConferenceOS product mark
+   * (not set-type "Conference OS"), keeps the SITE ADMIN context label, and
+   * names the home link for assistive tech.
+   */
+  it('renders the ConferenceOS product mark in the admin header (#842)', async () => {
+    const layoutSource = await readFile('src/app/(admin)/admin-layout-client.tsx', 'utf8');
+    const brandSource = await readFile('src/lib/product-brand.ts', 'utf8');
+    const markAsset = await readFile('public/brand/conferenceos-mark.svg', 'utf8');
+
+    expect(brandSource).toContain("CONFERENCEOS_MARK_PATH = '/brand/conferenceos-mark.svg'");
+    expect(layoutSource).toContain('CONFERENCEOS_MARK_PATH');
+    expect(layoutSource).toContain('CONFERENCEOS_PRODUCT_NAME');
+    expect(layoutSource).toMatch(/aria-label=\{`\$\{CONFERENCEOS_PRODUCT_NAME\} home`\}/);
+    // Plain text product name must not return as the header lockup.
+    expect(layoutSource).not.toMatch(/>\s*Conference OS\s*</);
+    // Context label remains (SITE ADMIN / Event workspace).
+    expect(layoutSource).toContain("inEventWorkspace ? 'Event workspace' : 'Site admin'");
+
+    // Asset is a self-hosted transparent SVG mark legible on dark chrome.
+    expect(markAsset).toContain('aria-label="ConferenceOS"');
+    expect(markAsset).toContain('#2e1065');
+    expect(markAsset).toContain('fill="none"');
   });
 });

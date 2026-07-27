@@ -17,6 +17,10 @@ import {
   SITE_ADMIN_NAV,
 } from '@/lib/admin-site-nav';
 import {
+  CONFERENCEOS_MARK_PATH,
+  CONFERENCEOS_PRODUCT_NAME,
+} from '@/lib/product-brand';
+import {
   Activity,
   BookOpen,
   Bug,
@@ -95,9 +99,23 @@ export default function AdminLayout({ children }: AdminLayoutProps) {
 
           <Link
             href="/organizer/events"
-            className="shrink-0 text-base font-bold text-white hover:text-blue-300"
+            aria-label={`${CONFERENCEOS_PRODUCT_NAME} home`}
+            className="inline-flex shrink-0 items-center rounded-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500"
           >
-            Conference OS
+            {/*
+              Product mark (#842): self-hosted under public/brand. Empty alt —
+              the link aria-label is the accessible name. SITE ADMIN stays as
+              the context label beside the mark.
+            */}
+            {/* eslint-disable-next-line @next/next/no-img-element -- static brand SVG from public/ */}
+            <img
+              src={CONFERENCEOS_MARK_PATH}
+              alt=""
+              width={28}
+              height={28}
+              className="h-7 w-7"
+              decoding="async"
+            />
           </Link>
 
           {/*
