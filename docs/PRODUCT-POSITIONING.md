@@ -86,9 +86,14 @@ staff.
 - Do not describe ConferenceOS as open source. The proprietary posture in
   [`../AGENTS.md`](../AGENTS.md), [`../LICENSE`](../LICENSE), and
   [`EULA.md`](./EULA.md) controls.
-- The word **first** is the approved category position. Competitive or paid
-  claims should retain evidence showing how ConferenceOS differs from event
-  software that merely adds isolated AI features.
+- The word **first** is the approved category position **in owned copy only**
+  (README, site, decks, attribution). It is **not** substantiated as a
+  competitive claim — see [Competitive substantiation](#competitive-substantiation)
+  below, which documents four vendors making an equivalent claim as of
+  2026-07-18. Do not use **first** in paid advertising, comparative claims, or
+  any formal competitive assertion without the legal review named there.
+  Competitive or paid claims should retain evidence showing how ConferenceOS
+  differs from event software that merely adds isolated AI features.
 
 ## Competitive substantiation
 

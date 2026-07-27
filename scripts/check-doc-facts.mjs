@@ -1,0 +1,263 @@
+#!/usr/bin/env node
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+/**
+ * Doc-fact guard (issue #776).
+ *
+ * Fails when documentation, workflows, or scripts reassert a fact the code has
+ * since retired. Prose drifts; this makes the most expensive drift mechanical.
+ *
+ * Why this exists: on 2026-07-22 issue #89 moved the deploy path from
+ * `prisma db push` to `prisma migrate deploy`. Five days later four independent
+ * sources still taught `db push` — including a CI bot that commented it on
+ * every schema PR, and a generator that reproduced it into STATUS. Fixing the
+ * prose by hand does not hold; this check does.
+ *
+ * Each rule is a retired fact plus the code that proves it retired. Add a rule
+ * when you retire a fact, not when you notice drift.
+ *
+ * Historical text is allowed: a line is exempt when it carries an explicit
+ * marker (see ALLOW_MARKERS) or lives under docs/archive/.
+ *
+ * Usage: node scripts/check-doc-facts.mjs
+ */
+
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { join, relative } from 'node:path';
+
+const ROOT = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
+
+/**
+ * A line containing any of these is exempt. Two categories:
+ * historical framing ("superseded"), and lines that assert the CORRECT fact by
+ * negation ("never `db push`") — those are the fix, not the drift.
+ */
+export const ALLOW_MARKERS = [
+  'historical',
+  'Historical',
+  'superseded',
+  'Superseded',
+  'no longer',
+  'reintroduce',
+  'does not exist',
+  'do not exist',
+  'deprecated',
+  'Deprecated',
+  'was retired',
+  'used to',
+  'check-doc-facts',
+  'zero source files',
+  'Not Supabase',
+  'not ad-hoc',
+  'Do not use',
+  'Do not run',
+  'do **not** run',
+  'Do **not**',
+  'never used',
+  'was never',
+];
+
+export const RULES = [
+  {
+    id: 'db-push',
+    pattern: /\bdb push\b/,
+    message:
+      '`db push` is not the schema apply path. scripts/build.mjs runs `prisma migrate deploy` (issue #89, closed 2026-07-22).',
+  },
+  {
+    id: 'api-secret-key',
+    pattern: /\bAPI_SECRET_KEY\b/,
+    message:
+      'API_SECRET_KEY does not exist in any source file. The production-critical secret is SECRETS_ENCRYPTION_KEY.',
+  },
+  {
+    id: 'supabase',
+    pattern: /\bSupabase\b/i,
+    message:
+      'ConferenceOS runs on Neon Postgres. Supabase was never used; `grep -ri supabase src scripts prisma` returns nothing.',
+  },
+  {
+    id: 'localhost-3000',
+    pattern: /localhost:3000\b/,
+    message:
+      '`npm run dev` binds port 3111 (package.json). Port 3000 sends readers and webhook forwarders to a dead port.',
+  },
+  {
+    id: 'no-migrations-dir',
+    pattern: /no migrations dir|No `?prisma\/migrations\/?`? dir|migrations dir (does not|doesn't) exist/i,
+    message:
+      '`prisma/migrations/` exists and holds the committed schema history (67 entries as of 2026-07-27). It is the source of truth for schema replay.',
+  },
+  {
+    id: 'guarded-schema-push',
+    pattern: /guarded (schema )?push|schema push/i,
+    message:
+      'There is no "guarded schema push". scripts/build.mjs gates additive drift and then applies committed migrations with `prisma migrate deploy`.',
+  },
+  {
+    id: 'mcp-read-only',
+    pattern: /MCP (server|surface) is read-only|read-only MCP/i,
+    message:
+      'The MCP surface is not read-only. Write tools are registered in src/lib/mcp-server.ts; the key’s mcpRole bounds access (issue #102, closed).',
+  },
+];
+
+/**
+ * Scanned paths: first-party docs, plus the two automated sources that were
+ * caught reproducing a retired fact into PR comments and generated STATUS.
+ *
+ * NOT scanned, deliberately:
+ * - `.agents/skills/**` and `plugins/**` — vendored or separately-owned.
+ * - `.github/workflows/**` generally — CI runs `npm start` (`next start`,
+ *   port 3000), so `localhost:3000` there is CORRECT. Only `npm run dev` binds
+ *   3111. `pr-risk-triage.yml` is included by explicit path because it posts
+ *   prose to humans.
+ * - `docs/archive/**` — historical by definition.
+ */
+const SCAN_DIRS = ['docs'];
+const SCAN_ROOT_FILES = [
+  'README.md',
+  'AGENTS.md',
+  'CLAUDE.md',
+  'CONTRIBUTING.md',
+  'AUTHORSHIP.md',
+  'DOCUMENTATION.md',
+  'FEATURES.md',
+  'GETTING_STARTED.md',
+];
+const SCAN_EXTRA_FILES = [
+  'scripts/generate-status.mjs',
+  '.github/workflows/pr-risk-triage.yml',
+];
+
+const SKIP_DIRS = new Set(['node_modules', '.git', '.next', '.vercel', 'archive']);
+
+const SCAN_EXTENSIONS = ['.md', '.yml', '.yaml', '.mjs'];
+
+/** Files exempt because they define or test the rules themselves. */
+const SELF_EXEMPT = new Set([
+  'scripts/check-doc-facts.mjs',
+  'scripts/check-doc-facts.test.mjs',
+  'docs/README.md',
+]);
+
+/**
+ * Known debt: files that still assert a retired fact but are locked by an
+ * in-flight PR, so #776 could not edit them without a merge conflict. Reported
+ * every run, never fatal.
+ *
+ * Delete an entry the moment its PR merges — the entry is the reminder. An
+ * empty map means the guard is fully enforcing.
+ */
+export const KNOWN_DEBT = new Map([
+  ['AGENTS.md', 'PR #757 — three-role separation'],
+  ['docs/DEPLOYMENT.md', 'issue #691 — agent-claimed'],
+  ['docs/runbooks/production-setup.md', 'PRs #737 / #693 / #660'],
+  ['plugins/conference-os-dev/skills/cos-schema/SKILL.md', 'PR #660 — Prisma 7'],
+]);
+
+export function isExempt(line) {
+  return ALLOW_MARKERS.some((marker) => line.includes(marker));
+}
+
+export function scanText(text, rules = RULES) {
+  const violations = [];
+  const lines = text.split('\n');
+  for (const [index, line] of lines.entries()) {
+    if (isExempt(line)) continue;
+    for (const rule of rules) {
+      if (rule.pattern.test(line)) {
+        violations.push({
+          line: index + 1,
+          ruleId: rule.id,
+          message: rule.message,
+          text: line.trim().slice(0, 120),
+        });
+      }
+    }
+  }
+  return violations;
+}
+
+function* walk(dir) {
+  for (const entry of readdirSync(dir)) {
+    const full = join(dir, entry);
+    if (statSync(full).isDirectory()) {
+      if (SKIP_DIRS.has(entry)) continue;
+      yield* walk(full);
+    } else if (SCAN_EXTENSIONS.some((ext) => entry.endsWith(ext))) {
+      yield full;
+    }
+  }
+}
+
+function* targets() {
+  for (const dir of SCAN_DIRS) yield* walk(join(ROOT, dir));
+  for (const f of [...SCAN_ROOT_FILES, ...SCAN_EXTRA_FILES]) yield join(ROOT, f);
+}
+
+function main() {
+  const failures = [];
+  const deferred = [];
+  for (const file of targets()) {
+    const rel = relative(ROOT, file);
+    if (SELF_EXEMPT.has(rel)) continue;
+    let text;
+    try {
+      text = readFileSync(file, 'utf8');
+    } catch {
+      continue; // a listed file may not exist on every branch
+    }
+    for (const violation of scanText(text)) {
+      const debt = KNOWN_DEBT.get(rel);
+      if (debt) {
+        deferred.push({ file: rel, owner: debt, ...violation });
+      } else {
+        failures.push({ file: rel, ...violation });
+      }
+    }
+  }
+
+  if (deferred.length > 0) {
+    console.log(
+      `[doc-facts] ${deferred.length} known-debt occurrence(s) in ${KNOWN_DEBT.size} locked file(s) — not fatal:`
+    );
+    for (const d of deferred) {
+      console.log(`    ${d.file}:${d.line}  (${d.owner})  [${d.ruleId}]`);
+    }
+    console.log('  Remove the KNOWN_DEBT entry when its PR merges.\n');
+  }
+
+  if (failures.length === 0) {
+    console.log(`[doc-facts] OK — ${RULES.length} rules, no retired facts reasserted.`);
+    return;
+  }
+
+  console.error(`[doc-facts] ${failures.length} retired fact(s) reasserted:\n`);
+  const byRule = new Map();
+  for (const f of failures) {
+    if (!byRule.has(f.ruleId)) byRule.set(f.ruleId, []);
+    byRule.get(f.ruleId).push(f);
+  }
+  for (const [ruleId, items] of byRule) {
+    console.error(`  ${ruleId}: ${items[0].message}`);
+    for (const item of items) {
+      console.error(`    ${item.file}:${item.line}  ${item.text}`);
+    }
+    console.error('');
+  }
+  console.error(
+    'Fix the text, or mark it as deliberate historical context using one of:\n  ' +
+      ALLOW_MARKERS.slice(0, 8).join(', ') +
+      '\nSee docs/README.md for the precedence rule.'
+  );
+  process.exitCode = 1;
+}
+
+if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split('/').pop())) {
+  main();
+}

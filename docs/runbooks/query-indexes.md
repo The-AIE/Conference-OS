@@ -12,8 +12,10 @@ on event-scoped tables.
    never rename or reformat existing schema lines. Name affected models in your
    `docs/active-work.md` claim and PR when touching `prisma/schema.prisma`.
 3. **Ship a forward migration** under `prisma/migrations/` with matching
-   `CREATE INDEX` statements so CI clean-replay stays green. Production still
-   applies additive drift via guarded `db push` until #89.
+   `CREATE INDEX` statements so CI clean-replay stays green. Production applies
+   it via `prisma migrate deploy` in `scripts/build.mjs`; the migration file is
+   required, not optional — the build fails if the database still differs from
+   `prisma/schema.prisma` after apply.
 4. **Use deliberate `select` / `include`.** Load only columns the UI needs.
    Nested `include: { relation: true }` that pulls full rows is a bug on hot
    paths. Prefer `select: { id: true, …, relation: { select: { … } } }`.

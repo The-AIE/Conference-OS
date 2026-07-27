@@ -387,7 +387,7 @@ function render({
   prSection(
     "Schema — owner authorization required",
     buckets.schema,
-    "Merging fires a live `prisma db push` at production. Rehearse via the Neon schema rehearsal workflow before merge; never merge two schema PRs concurrently."
+    "Merging applies committed migrations at production via `prisma migrate deploy` in scripts/build.mjs. Ship the migration file with the schema change. Rehearse via the Neon schema rehearsal workflow before merge; never merge two schema PRs concurrently."
   );
   prSection(
     "Tier-C — owner authorization required",

@@ -33,11 +33,11 @@ token. The models, enum, indexes, and foreign keys are additive only.
 question types, ordered display, optional ticket targeting, and nested
 conditional visibility. `RegistrationAnswer` stores the validated JSON answer
 snapshot against a registration with one answer per question. Both models are
-additive; production continues to use the guarded schema push described in
+additive; production applies the matching committed migration via `migrate deploy` as described in
 `docs/DEPLOYMENT.md`, while the matching migration is for CI and future clean
 environments only.
 
-Against `prisma/schema.prisma` @ 2026-07-17 (42 models/enums, no migrations dir). Names follow existing conventions: cuid ids, `createdAt`, event-scoped with `onDelete: Cascade`.
+> **Historical baseline:** written against `prisma/schema.prisma` @ 2026-07-17 (42 models/enums, before `prisma/migrations/` existed). The schema now has 123 models and 67 committed migrations. Names follow existing conventions: cuid ids, `createdAt`, event-scoped with `onDelete: Cascade`.
 
 ## A. Fix phantom models referenced by existing (untracked) code
 
@@ -198,7 +198,9 @@ model WebhookSubscription {  // phase 7+; lets external agents subscribe
 
 ## H. Migration strategy
 
-No migrations dir exists → first change is a **baseline**: create a Neon dev branch, `prisma migrate dev --name baseline` capturing current schema, then apply deltas as reviewed migrations (A → B/C → D/E → F/G, matching build phases). Never `db push` against the production branch again.
+> **Superseded 2026-07-27.** This section described the pre-#89 world. `prisma/migrations/` now exists and Production's `_prisma_migrations` table was reconciled on 2026-07-22; the baseline step below is historical.
+
+Apply deltas as reviewed migrations (A → B/C → D/E → F/G, matching build phases). Ship the migration file with the schema change — `scripts/build.mjs` runs `prisma migrate deploy` and fails the build if the database still differs from `prisma/schema.prisma` afterward. Do not reintroduce the push-based apply path against the production branch.
 
 ## I. Seeder additions (Phase 0)
 

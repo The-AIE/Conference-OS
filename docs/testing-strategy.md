@@ -150,5 +150,5 @@ See `docs/runbooks/agent-qa-playbook.md` for the full loop. Short version:
   walks the changed journey once on the stable canonical Preview exact head.
   Capture only evidence allowed by the route's privacy/security boundary; never
   capture auth tickets, cookies, credentials, or customer/Production data.
-- **Continuous:** GitHub Actions runs the whole ladder on every PR; Lighthouse budgets stop CWV/a11y/SEO regressions (the About page and all public pages ride these budgets); `npm audit` fails on high; ZAP baseline scheduled weekly in Phase 9+.
+- **Continuous:** GitHub Actions runs the whole ladder on every PR; Lighthouse budgets stop CWV/a11y/SEO regressions (the About page and all public pages ride these budgets); `npm audit` (via `scripts/audit-check.mjs`) **blocks on critical only** — high advisories are reported as informational by a dated owner decision, not enforced; ZAP baseline scheduled weekly in Phase 9+.
 - **Runtime:** `/organizer/health` (F-42) is the deployed twin of `npm run bootstrap` — connectivity + queue depth + webhook failure rates, with alerting so "bulletproof" survives contact with production.

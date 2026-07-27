@@ -1,9 +1,16 @@
 # Field-level encryption at rest (#95 / I-14)
 
-Sensitive PII and credentials are sealed with AES-256-GCM before write so a
+> **Scope, as of 2026-07-27:** the wired fields are **OAuth tokens and webhook
+> URLs only**. **No PII field is encrypted yet** — dietary requirements,
+> licenses, and contracts are in the "Catalogued, not yet wired" table below,
+> and issue #95 remains **open**. Do not represent PII as encrypted at rest to
+> a customer, in a security questionnaire, or in marketing copy.
+
+Credentials wired into this slice are sealed with AES-256-GCM before write so a
 database dump or backup alone is not enough to recover them. Neon disk
-encryption remains in place; this is defense in depth (**minimal-access**
-unlock via the deployment key).
+encryption remains in place for everything else; this is defense in depth
+(**minimal-access** unlock via the deployment key) applied field by field as
+each write path is converted.
 
 ## Key material
 

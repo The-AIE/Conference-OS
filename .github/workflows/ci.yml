@@ -36,6 +36,14 @@ jobs:
       - run: npx prisma generate
       - name: Organizer nav registry (no drift)
         run: npm run gen:nav:check
+      # Doc-fact guard (#776): fails when a doc, workflow, or generator
+      # reasserts a fact the code retired. Prose drifts within days at this
+      # commit rate; four sources still taught `db push` five days after
+      # scripts/build.mjs moved to `migrate deploy`, including a bot that
+      # commented it on every schema PR. Files locked by an in-flight PR are
+      # listed in KNOWN_DEBT and reported without failing.
+      - name: Doc facts (no retired claims)
+        run: node scripts/check-doc-facts.mjs
       - name: Typecheck
         run: npx tsc --noEmit
       - name: Lint

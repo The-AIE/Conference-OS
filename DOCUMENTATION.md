@@ -1,6 +1,30 @@
-# Conference OS -- Canonical Reference Documentation
+# Conference OS — Reference Documentation
 
-> **Last updated:** 2026-03-19
+> ## ⚠️ This document is stale and is NOT canonical
+>
+> **Last updated 2026-03-19 — over 1,000 commits ago.** It was previously
+> self-titled "Canonical"; it is not. [`docs/README.md`](./docs/README.md) is the
+> index and the tiebreaker, and **executable code outranks this file on every
+> question.**
+>
+> Verified wrong as of 2026-07-27:
+> - Documents admin pages under `src/app/(admin)/admin/` — **that directory does
+>   not exist.** The real surface is `src/app/(admin)/organizer/`; `/admin`
+>   308-redirects (`next.config.ts`).
+> - Documents a `NetworkingProfile` model with **zero matches** in
+>   `prisma/schema.prisma`.
+> - Documents **seven REST endpoint families with no route handler**, plus
+>   `/api/comms/schedule` and `/api/reports/daily`, which do not exist.
+> - Quotes a `vercel.json` cron block verbatim — `vercel.json` has no `crons`
+>   key. Scheduled work runs on Inngest.
+> - Its env table lists variables absent from `.env.example`, including
+>   `API_SECRET_KEY`, a variable that does not exist in any source file.
+> - Covers 29 of 123 Prisma models and 21 of 57 enums.
+>
+> Use [`GETTING_STARTED.md`](./GETTING_STARTED.md) for setup, `.env.example` for
+> the environment contract, and `prisma/schema.prisma` for the data model.
+> Issue #776 tracks replacing the mechanical sections of this file with
+> generated output.
 
 ---
 
@@ -1690,7 +1714,7 @@ async rewrites() {
         has: [
           {
             type: "host",
-            value: "(?<slug>[^.]+)\\.(?:conference-os\\.com|localhost:3000)",
+            value: "(?<slug>[^.]+)\\.(?:conference-os\\.com|localhost:3111)",
           },
         ],
         destination: "/:slug/:path*",

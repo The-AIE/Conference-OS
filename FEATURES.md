@@ -1,7 +1,20 @@
 # Conference OS — Feature List
 
 > **A comprehensive, proprietary conference management platform**
-> Last updated: 2026-03-19
+>
+> ## ⚠️ Stale — last updated 2026-03-19, over 1,000 commits ago
+>
+> This list describes the **intended** product, not reliably the shipped one. It
+> both omits features that shipped since March and describes features that have
+> no schema backing — the networking-directory section documents a
+> `NetworkingProfile` model with **zero matches** in `prisma/schema.prisma`.
+>
+> This file is why the `conferenceos-website` repo had to audit 862 commits to
+> establish what actually shipped. Do not quote it in marketing copy or a
+> customer-facing answer without checking the code.
+>
+> Backlog item **B-6** and issue **#776** track regenerating this from the code.
+> Until then, [`docs/README.md`](./docs/README.md) is the tiebreaker.
 
 ---
 

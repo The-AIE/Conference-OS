@@ -52,7 +52,7 @@ npm install
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000). Before committing a
+Open [http://localhost:3111](http://localhost:3111). Before committing a
 change, run the repository green gate:
 
 ```bash
@@ -61,11 +61,17 @@ npx tsc --noEmit
 npm run build
 ```
 
-Read [`AGENTS.md`](./AGENTS.md) and
-[`docs/CODEX-HANDOFF.md`](./docs/CODEX-HANDOFF.md) before making changes. The
+**[`docs/README.md`](./docs/README.md) is the documentation index and the
+tiebreaker when two documents disagree.** Read it first — it carries the
+precedence rule (executable code beats prose) and a table of settled facts.
+
+Then read [`AGENTS.md`](./AGENTS.md) before making changes. The
 concurrent-worktree protocol is documented in
-[`docs/concurrent-agents.md`](./docs/concurrent-agents.md), and canonical
-production facts live in [`docs/DEPLOYMENT.md`](./docs/DEPLOYMENT.md).
+[`docs/concurrent-agents.md`](./docs/concurrent-agents.md); current review and
+merge authority is
+[`docs/handoff-claude-merge-2026-07-26.md`](./docs/handoff-claude-merge-2026-07-26.md);
+canonical production facts live in
+[`docs/DEPLOYMENT.md`](./docs/DEPLOYMENT.md).
 
 ## Product maturity
 

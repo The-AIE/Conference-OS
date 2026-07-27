@@ -66,11 +66,12 @@ Recovery also needs:
 
 - **Neon PITR window** — confirm the retention period on the current plan and
   record it here: `☐ ____ days`. Beyond that window there is no restore point.
-- **Migration history.** Per production-setup.md, production migration history
-  is *not* reconciled with `prisma/migrations/` (issue #89), and the build uses
-  `prisma db push` for approved additive drift. A successor cannot currently
-  rebuild production's schema by replaying migrations. Until #89 lands, the
-  live database *is* the schema of record.
+- **Migration history.** Production migration history was reconciled with
+  `prisma/migrations/` on 2026-07-22 (issue #89, closed), and the build applies
+  committed migrations with `prisma migrate deploy`. A successor **can** rebuild
+  production's schema by replaying `prisma/migrations/` against an empty
+  database. `prisma/schema.prisma` plus that directory are the schema of record;
+  the live database is no longer the only copy.
 
 ---
 

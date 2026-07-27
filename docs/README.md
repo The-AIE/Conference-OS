@@ -1,0 +1,85 @@
+# ConferenceOS documentation
+
+Start here. This file is the index and the tiebreaker for everything under
+`docs/` and the root `*.md` files.
+
+## Precedence — how to resolve a conflict
+
+When two sources disagree, believe them in this order:
+
+1. **Executable code.** `scripts/`, `.github/workflows/`, `package.json`,
+   `prisma/`, `src/`. If a doc contradicts the code, the doc is wrong.
+2. **Generated artifacts.** `docs/STATUS.md` (`npm run status`), the organizer
+   nav registry, the report registry. These are derived from code and are
+   regenerated; do not hand-edit them.
+3. **`.env.example`** for the environment contract, backed by the registry in
+   `scripts/bootstrap.ts`.
+4. **Hand-written prose** — everything else in this directory.
+
+**Do not fix a contradiction by editing prose to match other prose.** Read the
+code, fix the doc to match it, and cite the `file:line` that proves it. If the
+code does not settle the question, say so in the doc and open an issue rather
+than picking an answer.
+
+Docs decay here in days, not months — this repo took ~1,000 commits in its first
+eleven days. Treat any undated claim older than the code it describes as
+suspect.
+
+## Where to go
+
+### If you are a person setting this up
+| Goal | Read |
+|---|---|
+| Run it locally, first event | [`../GETTING_STARTED.md`](../GETTING_STARTED.md) |
+| What the product does | [`../FEATURES.md`](../FEATURES.md) |
+| Operate a live event | [`user/`](./user/) |
+| Walk one feature end to end | [`feature-walkthroughs/`](./feature-walkthroughs/) |
+
+### If you are an agent about to change the repo
+| Goal | Read |
+|---|---|
+| Rules of engagement, IP posture | [`../AGENTS.md`](../AGENTS.md) |
+| Worktrees, claims, not clobbering others | [`concurrent-agents.md`](./concurrent-agents.md) |
+| Current review→merge authority | [`handoff-claude-merge-2026-07-26.md`](./handoff-claude-merge-2026-07-26.md) |
+| Deploy + schema apply path | [`DEPLOYMENT.md`](./DEPLOYMENT.md), [`runbooks/production-setup.md`](./runbooks/production-setup.md) |
+| Changing `prisma/schema.prisma` | [`runbooks/query-indexes.md`](./runbooks/query-indexes.md), the `cos-schema` workflow |
+| Test gates | [`testing-strategy.md`](./testing-strategy.md) |
+
+### If something is on fire
+| Goal | Read |
+|---|---|
+| Break glass | [`runbooks/break-glass.md`](./runbooks/break-glass.md) |
+| Known risks | [`RISKS.md`](./RISKS.md) |
+| Everything else operational | [`runbooks/`](./runbooks/) |
+
+### Planning
+`docs/BACKLOG.md` and GitHub issues are the live plan. `docs/STATUS.md` is
+generated. `docs/MILESTONES.md` is the phase view.
+
+## Facts that are settled, so nothing should contradict them
+
+These are the conflicts this corpus has actually produced. Each is resolved
+against code; if you find prose disagreeing with a row here, the prose is wrong.
+
+| Question | Answer | Proof |
+|---|---|---|
+| How does schema reach a deployed environment? | `prisma migrate deploy`, from committed `prisma/migrations/` | `scripts/build.mjs` |
+| Is `prisma db push` ever correct here? | **No.** Never reintroduce it | `scripts/build.mjs` (comment above the apply call) |
+| Is issue #89 open? | Closed 2026-07-22; prod `_prisma_migrations` reconciled | `gh issue view 89` |
+| Which database? | Neon Postgres, pooled, `sslmode=require`. Not Supabase | `.env.example` |
+| What port does `npm run dev` use? | **3111** | `package.json` |
+| What is the admin route prefix? | `/organizer`. `/admin` 308-redirects | `next.config.ts` |
+| What is required to boot? | `DATABASE_URL` + `NEXT_PUBLIC_APP_URL`, nothing else | `scripts/bootstrap.ts` |
+| Does `API_SECRET_KEY` exist? | **No.** It appears in zero source files | `grep` |
+| What breaks production if unset? | `SECRETS_ENCRYPTION_KEY` — hard-throws at boot | `src/lib/secrets-encryption-key-guard.ts` |
+| Is the MCP surface read-only? | **No.** Write tools are live; the key's `mcpRole` bounds it | `src/lib/mcp-server.ts`, [`MCP-RBAC.md`](./MCP-RBAC.md) |
+| Is PII encrypted at rest? | **No.** Only OAuth tokens and webhook URLs. #95 open | [`runbooks/field-encryption.md`](./runbooks/field-encryption.md) |
+| Does `npm audit` block on high? | No — **critical only**, by dated owner decision | `scripts/audit-check.mjs` |
+| How is scheduled work run? | Inngest. `vercel.json` has no `crons` key | `src/app/api/inngest/route.ts` |
+| Where is the canonical checkout? | Machine-local; run `git rev-parse --show-toplevel` | — |
+
+## Archive
+
+Superseded docs move to `docs/archive/<date>/` with their content intact. They
+are never deleted, and they are not authoritative — nothing outside the archive
+should link to them for a current fact.

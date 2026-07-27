@@ -5,15 +5,17 @@ Known blind spots, risks, and usability gaps for ConferenceOS, each mapped to a 
 Issue #88 isolated Preview and Development from Production. Schema changes reach
 Production through the guarded Vercel build. Production's `_prisma_migrations`
 was reconciled on 2026-07-22 (issue #89) via a verified `migrate resolve
---applied` walk; the build cutover from `db push` to `migrate deploy` — which
-gives real history + rollback — is in review. Treat `blocks-launch` items as
-gates for taking real registrations/payments.
+--applied` walk, and the build cutover to `migrate deploy` — which gives real
+history + rollback — **shipped**. The old push-based apply path is no longer
+used. Issue #89 is closed;
+`scripts/build.mjs` now applies committed migrations with `migrate deploy` and
+`db push` must never be reintroduced. Treat `blocks-launch` items as gates for
+taking real registrations/payments.
 
 ## Blocks a real (money-taking) launch
 
 | Risk | Issue |
 |---|---|
-| Prod migrations reconciled 2026-07-22 (verified `resolve --applied` walk); `build.mjs` cutover from `db push` to `migrate deploy` is in review — full history + rollback lands when it merges | #89 |
 | Legacy Production Neon Marketplace resource (`neon-aquamarine-mountain`) still allows all environment connections; current project aliases are Production-only, but an Owner must lock the resource and rotate credentials — runbook `docs/runbooks/issue-229-neon-marketplace-restrict-and-rotate.md` | #229 |
 | No tested backups/restore (Neon PITR + drill) | #90 |
 | Stripe is a placeholder key + webhook secret unset — can't take real payments | #92 |
@@ -45,7 +47,7 @@ gates for taking real registrations/payments.
 |---|---|
 | Sensitive PII not encrypted at rest (dietary, tokens, contracts) | #95 |
 | No custom domain / DNS plan (on .vercel.app) — SEO, deliverability, trust | #99 |
-| MCP write-tools orphaned in `wip/mcp-rbac-stash` — admin plugin inert until landed | #102 |
+| MCP write-tools are **live** (#102 closed). A key with a writing `mcpRole` can mutate event data and `set_cfp_status` emails speakers — key issuance is now a privileged action | #102 |
 | WCAG 2.1 AA automated contracts + targeted fixes landed; **manual screen-reader pass still open** (see `docs/runbooks/wcag-screen-reader-checklist.md`) — not certification | #103 |
 | Attendee post-registration dead-end (no guided next steps) | #53 (existing) |
 | No end-user docs / in-app help; `/api/docs` 404s | #44, #45 (existing) |
@@ -65,5 +67,6 @@ isn't awareness — it is maintaining an owned, prioritized register separating
 "blocks launch" from "later." Environment isolation under #88 removed one
 failure mode, while the guarded build and exact schema review remain the brake
 on changes touching `prisma/schema.prisma`. #89 reconciled Production migration
-history on 2026-07-22; once its `migrate deploy` cutover merges, schema changes
-ship with real migration history and rollback rather than `db push`.
+history on 2026-07-22 and its `migrate deploy` cutover has merged, so schema
+changes now ship with real migration history and rollback; the previous
+push-based apply path is no longer used.

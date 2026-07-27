@@ -4,7 +4,7 @@ Conference OS is a full-stack, proprietary conference management platform. This 
 
 ## Prerequisites
 
-- **Node.js** 18+ (recommended: 20 LTS)
+- **Node.js** 22 (what CI runs — `.github/workflows/ci.yml` pins `node-version: 22`)
 - **npm** (included with Node.js)
 - Accounts for third-party services (see below)
 
@@ -16,7 +16,14 @@ Conference OS integrates with several services. Here's every account organized b
 
 | Service | Purpose | Sign Up | Free Tier? | Cost |
 |---------|---------|---------|------------|------|
-| **[Supabase](https://supabase.com)** | PostgreSQL database hosting | supabase.com | Yes — 500 MB, 2 projects | Free → $25/mo Pro |
+| **[Neon](https://neon.tech)** | PostgreSQL database hosting (all environments) | neon.tech | Yes | Free → paid tiers |
+
+Only `DATABASE_URL` and `NEXT_PUBLIC_APP_URL` are `required` to boot. The three
+below are `required-prod` — the app runs locally without them, with the
+corresponding features degrading gracefully.
+
+| Service | Purpose | Sign Up | Free Tier? | Cost |
+|---------|---------|---------|------------|------|
 | **[Clerk](https://clerk.com)** | User authentication, roles, sign-up/sign-in UI | clerk.com | Yes — 10,000 MAU | Free → $25/mo Pro |
 | **[Stripe](https://stripe.com)** | Ticket payments, checkout, refunds | stripe.com | No monthly fee | 2.9% + $0.30 per transaction |
 | **[Resend](https://resend.com)** | Transactional email delivery (confirmations, speaker comms) | resend.com | Yes — 3,000 emails/mo | Free → $20/mo |
@@ -85,32 +92,41 @@ These are random strings you generate yourself:
 ```bash
 # Generate random secrets
 openssl rand -base64 32   # Use for CRON_SECRET
-openssl rand -base64 32   # Use for API_SECRET_KEY
+openssl rand -base64 32   # Use for SECRETS_ENCRYPTION_KEY
 ```
 
 | Variable | Purpose |
 |----------|---------|
-| `CRON_SECRET` | Protects cron job endpoints from unauthorized access |
-| `API_SECRET_KEY` | Internal API authentication |
-| `NEXT_PUBLIC_APP_URL` | Your app's URL (`http://localhost:3000` for local dev) |
+| `CRON_SECRET` | Protects scheduled-job endpoints from unauthorized access |
+| `SECRETS_ENCRYPTION_KEY` | Unlocks integration secrets encrypted at rest. **Production boots fail without it** (`src/lib/secrets-encryption-key-guard.ts`). |
+| `NEXT_PUBLIC_APP_URL` | Your app's URL (`http://localhost:3111` for local dev) |
 
 ## 1. Clone and Install
 
 ```bash
 git clone https://github.com/mrhinkle/conference-os.git
 cd conference-os
-npm install --legacy-peer-deps
+npm install
 ```
 
-> **Note:** The `--legacy-peer-deps` flag is required due to React 18/19 peer dependency conflicts with some packages.
+`postinstall` runs `prisma generate` and installs the repo's git hooks
+(`scripts/setup-hooks.sh`). No `--legacy-peer-deps` flag is needed — CI installs
+with a plain `npm ci` on Node 22.
 
 ## 2. Set Up Your Database
 
-Create a PostgreSQL database. If using Supabase:
+ConferenceOS runs on **Neon Postgres**. Create a project at
+[neon.tech](https://neon.tech) and copy the **pooled** connection string — the
+host must contain `-pooler` and the URL must carry `sslmode=require`:
 
-1. Create a new project at [supabase.com](https://supabase.com)
-2. Go to **Settings > Database** and copy the connection string
-3. The format is: `postgresql://postgres.[ref]:[password]@aws-0-[region].pooler.supabase.com:6543/postgres`
+```
+postgresql://user:password@ep-xxx-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require
+```
+
+Any Postgres 15+ instance will work for local development, but Preview,
+Development, and Production all run on Neon, and the operational runbooks assume
+it. Never point a local `.env` at the Production database: `npm run seed`
+**deletes data** in every table it touches.
 
 ## 3. Environment Variables
 
@@ -120,22 +136,49 @@ Copy the example env file and fill in your values:
 cp .env.example .env
 ```
 
-Refer to the [Accounts You'll Need](#accounts-youll-need) section above for where to get each key. Here's every variable and where to find it:
+**`.env.example` is the canonical list, and `scripts/bootstrap.ts` is the
+machine-readable registry behind it.** The tables below are a convenience copy;
+when they disagree with `.env.example`, `.env.example` wins. Validate whatever
+you set with:
 
-### Required Variables
+```bash
+npm run bootstrap            # dev/preview rules
+npm run bootstrap -- --prod  # adds production rules (live key prefixes)
+```
+
+### Required to boot (level `required`)
+
+Exactly two. With just these, the app starts and public pages render.
 
 | Variable | Service | Where to Find |
 |----------|---------|---------------|
-| `DATABASE_URL` | Supabase | Dashboard > Settings > Database > Connection string |
-| `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` | Clerk | Dashboard > API Keys > Publishable key |
-| `CLERK_SECRET_KEY` | Clerk | Dashboard > API Keys > Secret keys |
-| `STRIPE_SECRET_KEY` | Stripe | Dashboard > Developers > API keys > Secret key |
+| `DATABASE_URL` | Neon | Console > your project > Connection string (**pooled**, `sslmode=require`) |
+| `NEXT_PUBLIC_APP_URL` | — | `http://localhost:3111` (local) or your deployment URL, no trailing slash |
+
+### Required to sign in and do organizer work
+
+Clerk is `required-prod`, so `npm run bootstrap` won't block a dev run without
+it — but protected routes fail closed to `/setup-required`, so you cannot reach
+any authenticated surface. In practice you want these locally.
+
+| Variable | Service | Where to Find |
+|----------|---------|---------------|
+| `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` | Clerk | Dashboard > API Keys > Publishable key (`pk_test_` outside production) |
+| `CLERK_SECRET_KEY` | Clerk | Dashboard > API Keys > Secret keys (`sk_test_` outside production) |
+
+### Required in production only (level `required-prod`)
+
+Not needed for local development. `npm run bootstrap -- --prod` enforces all of
+these, including live-mode key prefixes.
+
+| Variable | Service | Where to Find |
+|----------|---------|---------------|
+| `STRIPE_SECRET_KEY` | Stripe | Dashboard > Developers > API keys (`sk_live_` in production) |
 | `STRIPE_WEBHOOK_SECRET` | Stripe | Dashboard > Developers > Webhooks > Signing secret |
 | `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` | Stripe | Dashboard > Developers > API keys > Publishable key |
 | `RESEND_API_KEY` | Resend | Dashboard > API Keys |
-| `NEXT_PUBLIC_APP_URL` | — | `http://localhost:3000` (local) or your production URL |
 | `CRON_SECRET` | — | Generate: `openssl rand -base64 32` |
-| `API_SECRET_KEY` | — | Generate: `openssl rand -base64 32` |
+| `SECRETS_ENCRYPTION_KEY` | — | Generate: `openssl rand -base64 32`. **The app hard-fails at boot in production without it** (`src/lib/secrets-encryption-key-guard.ts`) — it unlocks integration secrets encrypted at rest. |
 
 ### Optional Variables
 
@@ -164,14 +207,21 @@ These enable additional features. The app runs without them — features gracefu
 
 ## 4. Initialize the Database
 
-Run Prisma migrations to create all tables:
+Replay the committed migration history to create all tables:
 
 ```bash
 npx prisma generate
-npx prisma db push
+npx prisma migrate deploy
 ```
 
-> `db push` syncs your schema to the database. For production, use `npx prisma migrate dev` to create versioned migrations.
+> **Do not use `prisma db push` on this project.** `prisma/migrations/` is the
+> source of schema history, and `scripts/build.mjs` applies it with
+> `migrate deploy` in every deployed environment — a schema change without a
+> committed migration file fails the build. When you *change* the schema, use
+> `npx prisma migrate dev --name <change>` on a local or Neon branch database to
+> generate the migration, then commit it. See
+> [docs/runbooks/query-indexes.md](docs/runbooks/query-indexes.md) and the
+> `cos-schema` workflow for the additive-only rules.
 
 ## 5. Configure Clerk Roles
 
@@ -202,7 +252,7 @@ To set up your first admin user:
 npm run dev
 ```
 
-The app runs at [http://localhost:3000](http://localhost:3000).
+The app runs at [http://localhost:3111](http://localhost:3111).
 
 To also run Prisma Studio (visual database browser):
 
@@ -214,7 +264,7 @@ Prisma Studio runs at [http://localhost:5555](http://localhost:5555).
 
 ## 7. Create Your First Event
 
-1. Navigate to [http://localhost:3000/admin/events](http://localhost:3000/admin/events)
+1. Navigate to [http://localhost:3111/organizer/events](http://localhost:3111/organizer/events)
 2. Click **Create Event**
 3. Fill in:
    - **Event Name** — e.g., "All Things AI 2026"
@@ -259,7 +309,7 @@ Before publishing, create at least one ticket type:
    - **Scholarship Open** — enables scholarship applications
 4. Save changes
 
-Your event is now live at `http://localhost:3000/[your-slug]`.
+Your event is now live at `http://localhost:3111/[your-slug]`.
 
 ## 10. Set Up Stripe Webhooks (Required for Payments)
 
@@ -270,7 +320,7 @@ For ticket purchases to complete, Stripe needs to notify your app:
 ```bash
 # Install Stripe CLI: https://stripe.com/docs/stripe-cli
 stripe login
-stripe listen --forward-to localhost:3000/api/webhooks/stripe
+stripe listen --forward-to localhost:3111/api/webhooks/stripe
 ```
 
 Copy the webhook signing secret it prints and set it as `STRIPE_WEBHOOK_SECRET` in `.env`.
@@ -306,7 +356,7 @@ conference-os/
 │       ├── esp/               # Email service providers
 │       └── webinar/           # Virtual event providers
 ├── .env.example               # Environment variable template
-├── next.config.mjs            # Subdomain routing config
+├── next.config.ts            # Subdomain routing config
 └── vercel.json                # Cron job definitions
 ```
 
@@ -317,7 +367,7 @@ In production, each event can have its own subdomain:
 - `all-things-ai-2026.conference-os.com` routes to the event landing page
 - The main domain (`conference-os.com`) shows the event directory
 
-This is configured in `next.config.mjs`. For local development, events are accessed at `localhost:3000/[slug]`.
+This is configured in `next.config.ts`. For local development, events are accessed at `localhost:3111/[slug]`.
 
 ## REST API
 
@@ -327,9 +377,9 @@ Conference OS includes a full REST API at `/api/v1/` with API key authentication
 2. Use the key in requests:
    ```bash
    curl -H "Authorization: Bearer your-api-key" \
-     http://localhost:3000/api/v1/events
+     http://localhost:3111/api/v1/events
    ```
-3. Interactive API docs are at [http://localhost:3000/admin/api-docs](http://localhost:3000/admin/api-docs)
+3. Interactive API docs are at [http://localhost:3111/organizer/api-docs](http://localhost:3111/organizer/api-docs)
 
 Available endpoints:
 - `GET/POST /api/v1/events` — List/create events
@@ -342,19 +392,17 @@ Available endpoints:
 - `GET/POST /api/v1/events/[slug]/faq` — FAQ items
 - And more (scholarships, speakers, comms, ESP sync, stats, reports)
 
-## Cron Jobs
+## Scheduled Work
 
-Two automated jobs run on Vercel (configured in `vercel.json`):
+Scheduled work runs through **Inngest**, not Vercel cron. `vercel.json` contains
+only a `buildCommand` and has no `crons` key; the handler is
+`src/app/api/inngest/route.ts`.
 
-| Schedule | Endpoint | Purpose |
-|----------|----------|---------|
-| Daily 7:00 AM UTC | `/api/comms/schedule` | Send scheduled speaker communications |
-| Daily 8:00 AM UTC | `/api/reports/daily` | Generate daily promoter reports |
+The `/api/comms/schedule` and `/api/reports/daily` endpoints documented in
+earlier versions of this guide **do not exist** — do not build against them.
+`/api/comms/ticklers` is the one route under `/api/comms/`.
 
-For local testing, hit these endpoints manually:
-```bash
-curl -H "Authorization: Bearer $CRON_SECRET" http://localhost:3000/api/comms/schedule
-```
+`CRON_SECRET` still guards the endpoints that accept externally-triggered work.
 
 ## Deploying to Vercel
 
@@ -363,7 +411,13 @@ curl -H "Authorization: Bearer $CRON_SECRET" http://localhost:3000/api/comms/sch
 3. Add all environment variables from `.env` to Vercel project settings
 4. Set up your custom domain
 5. Configure Stripe webhook for your production URL
-6. Done — Vercel handles builds, deployments, and cron jobs automatically
+6. Vercel builds via `scripts/build.mjs`, which applies committed Prisma
+   migrations with `migrate deploy` before `next build`. Scheduled work runs on
+   Inngest, not Vercel cron.
+
+See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) and
+[docs/runbooks/production-setup.md](docs/runbooks/production-setup.md) for the
+authoritative deploy procedure.
 
 ```bash
 # Or deploy via CLI
@@ -417,10 +471,10 @@ Make sure your user has `{ "role": "admin" }` in Clerk's Public Metadata.
 Check that `stripe listen` is running (local) or your webhook endpoint is configured (production). Verify `STRIPE_WEBHOOK_SECRET` matches.
 
 ### Prisma can't connect to the database
-Verify `DATABASE_URL` in `.env`. For Supabase, use the "Connection string" from Settings > Database (not the API URL).
+Verify `DATABASE_URL` in `.env`. Use Neon's **pooled** connection string (host contains `-pooler`) with `sslmode=require`. Run `npm run bootstrap` to validate it.
 
 ### Images not loading
-The app allows all remote image hosts (`hostname: "**"` in `next.config.mjs`). If you see 404s, check that the image URLs are correct in your data.
+The app allows all remote image hosts (`hostname: "**"` in `next.config.ts`). If you see 404s, check that the image URLs are correct in your data.
 
 ## Need Help?
 

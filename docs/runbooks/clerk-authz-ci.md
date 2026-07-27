@@ -83,7 +83,7 @@ export DATABASE_URL=postgresql://…@localhost:5432/cos_local
 export CLERK_SECRET_KEY=sk_test_…          # isolated instance only
 export NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=pk_test_…
 export AUTHZ_REQUIRE_REAL_CLERK=1
-export BASE_URL=http://localhost:3000
+export BASE_URL=http://localhost:3111
 
 npx prisma migrate deploy && npm run seed
 npm run build && npm run start &

@@ -61,7 +61,7 @@ jobs:
           reasons=""
           if [ "$SCHEMA" = "true" ]; then
             gh pr edit "$PR_NUMBER" --add-label owner-gate-schema
-            reasons="schema (merging fires a live \`prisma db push\` at production)"
+            reasons="schema (merging applies committed migrations at production via \`prisma migrate deploy\`)"
           else
             gh pr edit "$PR_NUMBER" --remove-label owner-gate-schema >/dev/null 2>&1 || true
           fi

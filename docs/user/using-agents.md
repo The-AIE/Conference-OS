@@ -1,6 +1,8 @@
 # Running your conference with an AI agent
 
-ConferenceOS is the first AI-native, agent-run conference operating system, built from the ground up to help event teams move faster and deliver better event experiences. An AI agent can already connect to an event over an event-scoped API key and answer operational questions in plain language. Administrative writes are the next phase; until issue #102 lands, the production MCP server is read-only and must not be presented as having changed event data.
+ConferenceOS is an AI-native, agent-run conference operating system, built from the ground up to help event teams move faster and deliver better event experiences. An AI agent can connect to an event over an event-scoped API key and both answer operational questions in plain language and — when the key grants it — make administrative changes.
+
+**What an agent may do is decided by the key's role, not by the server.** A key with no `mcpRole` is read-only. A key granted a writing role can call the write tools registered in the server's `tools/list`, which include changing CFP submission status (this emails the speaker). Treat an MCP key as you would an admin login. See [MCP roles and permissions](../MCP-RBAC.md) for the full role→capability matrix.
 
 There are two places agents show up:
 
@@ -33,11 +35,12 @@ Example prompts:
 
 ## Scope — give the agent the least it needs
 
-Use a dedicated, event-scoped API key with only the `mcp` scope, keep it out of source control, and revoke it when it is no longer needed. Role-filtered MCP capabilities are planned in issue #102; they are not part of the current server contract.
+Use a dedicated, event-scoped API key with only the `mcp` scope, keep it out of source control, and revoke it when it is no longer needed. Grant a writing role only when the agent actually needs to change data — a key with no `mcpRole` is read-only, which is the safe default.
 
 ## Safety — what the agent cannot do
 
-- **The current MCP surface is read-only.** If a requested mutation is not present in `tools/list`, the agent must say so and must not claim success.
+- **The key's role bounds the surface.** A read-only key exposes no write tools at all. If a requested mutation is not present in `tools/list`, the agent must say so and must not claim success.
+- **Write tools have real-world effects.** Some of them send email to speakers. Review [MCP-RBAC.md](../MCP-RBAC.md) before issuing a key with a writing role.
 - **Every MCP tool call is audit-logged.**
 - **PII stays narrow.** Registration status is looked up one email at a time; do not expose it beyond the operator's legitimate need.
 - **Revoke the key** through the deployment operator at any time to cut the agent off. Self-service key management is not yet in the console.
