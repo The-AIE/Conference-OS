@@ -55,6 +55,7 @@ export default async function SchedulePage({ params }: SchedulePageProps) {
           speakerName: true,
           speakerTitle: true,
           speakerCompany: true,
+          speakerPhoto: true,
           sessionType: true,
           startTime: true,
           endTime: true,
@@ -66,6 +67,16 @@ export default async function SchedulePage({ params }: SchedulePageProps) {
           },
           virtualSession: {
             select: { id: true },
+          },
+          speakers: {
+            orderBy: [{ displayOrder: 'asc' as const }, { name: 'asc' as const }],
+            select: {
+              name: true,
+              title: true,
+              company: true,
+              imageUrl: true,
+              displayOrder: true,
+            },
           },
         },
         orderBy: [
@@ -110,6 +121,14 @@ export default async function SchedulePage({ params }: SchedulePageProps) {
         speakerName: session.speakerName,
         speakerTitle: session.speakerTitle,
         speakerCompany: session.speakerCompany,
+        speakerPhoto: session.speakerPhoto,
+        speakers: session.speakers.map((s) => ({
+          name: s.name,
+          title: s.title,
+          company: s.company,
+          imageUrl: s.imageUrl,
+          displayOrder: s.displayOrder,
+        })),
         sessionType: session.sessionType,
         startTime: session.startTime.toISOString(),
         endTime: session.endTime.toISOString(),

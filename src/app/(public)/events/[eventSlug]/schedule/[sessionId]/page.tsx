@@ -41,6 +41,7 @@ const sessionSelect = {
   speakerName: true,
   speakerTitle: true,
   speakerCompany: true,
+  speakerPhoto: true,
   sessionType: true,
   startTime: true,
   endTime: true,
@@ -49,6 +50,16 @@ const sessionSelect = {
   room: { select: { name: true, capacity: true } },
   track: { select: { name: true, color: true } },
   virtualSession: { select: { id: true } },
+  speakers: {
+    orderBy: [{ displayOrder: 'asc' as const }, { name: 'asc' as const }],
+    select: {
+      name: true,
+      title: true,
+      company: true,
+      imageUrl: true,
+      displayOrder: true,
+    },
+  },
   workshopMaterials: {
     orderBy: [{ displayOrder: 'asc' as const }, { id: 'asc' as const }],
     select: {
@@ -140,6 +151,14 @@ export default async function ScheduleSessionPage({ params }: SessionPageProps) 
     speakerName: session.speakerName,
     speakerTitle: session.speakerTitle,
     speakerCompany: session.speakerCompany,
+    speakerPhoto: session.speakerPhoto,
+    speakers: session.speakers.map((s) => ({
+      name: s.name,
+      title: s.title,
+      company: s.company,
+      imageUrl: s.imageUrl,
+      displayOrder: s.displayOrder,
+    })),
     sessionType: session.sessionType,
     startTime: session.startTime.toISOString(),
     endTime: session.endTime.toISOString(),

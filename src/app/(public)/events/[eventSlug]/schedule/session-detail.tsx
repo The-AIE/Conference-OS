@@ -11,15 +11,25 @@ import {
   FileText,
   Lock,
   MapPin,
-  UserRound,
   Video,
 } from 'lucide-react';
+import { PersonAvatar } from '@/components/person-avatar';
 import { slugify } from '@/lib/slug';
 import { tzTimeWithZone } from '@/lib/format-time';
 import {
   workshopMaterialKindLabel,
   type PublicWorkshopMaterial,
 } from '@/lib/workshop-access';
+
+/** One speaker row for public session detail (multi-speaker or primary). */
+export interface ScheduleSessionSpeaker {
+  name: string;
+  title: string | null;
+  company: string | null;
+  /** SessionSpeaker.imageUrl or Session.speakerPhoto. */
+  imageUrl: string | null;
+  displayOrder?: number;
+}
 
 export interface ScheduleSessionDetail {
   id: string;
@@ -28,6 +38,13 @@ export interface ScheduleSessionDetail {
   speakerName: string | null;
   speakerTitle: string | null;
   speakerCompany: string | null;
+  /** Primary Session.speakerPhoto; used when `speakers` is empty. */
+  speakerPhoto?: string | null;
+  /**
+   * Multi-speaker rows (SessionSpeaker). When present and non-empty, each is
+   * rendered with its own avatar; otherwise falls back to primary speaker*.
+   */
+  speakers?: ScheduleSessionSpeaker[];
   sessionType: string;
   startTime: string;
   endTime: string;
@@ -40,6 +57,48 @@ export interface ScheduleSessionDetail {
   workshopMaterials?: PublicWorkshopMaterial[];
   /** Whether the viewer holds a non-cancelled event ticket. */
   hasTicketAccess?: boolean;
+}
+
+/**
+ * Prefer ordered SessionSpeaker rows; fall back to the denormalized primary
+ * speaker fields on Session.
+ */
+export function resolveSessionSpeakers(
+  session: Pick<
+    ScheduleSessionDetail,
+    | 'speakerName'
+    | 'speakerTitle'
+    | 'speakerCompany'
+    | 'speakerPhoto'
+    | 'speakers'
+  >
+): ScheduleSessionSpeaker[] {
+  const multi = [...(session.speakers ?? [])]
+    .filter((s) => s.name?.trim())
+    .map((s) => ({
+      name: s.name.trim(),
+      title: s.title ?? null,
+      company: s.company ?? null,
+      imageUrl: s.imageUrl?.trim() || null,
+      displayOrder: s.displayOrder ?? 0,
+    }))
+    .sort(
+      (a, b) =>
+        a.displayOrder - b.displayOrder || a.name.localeCompare(b.name)
+    );
+  if (multi.length > 0) return multi;
+
+  const name = session.speakerName?.trim();
+  if (!name) return [];
+  return [
+    {
+      name,
+      title: session.speakerTitle ?? null,
+      company: session.speakerCompany ?? null,
+      imageUrl: session.speakerPhoto?.trim() || null,
+      displayOrder: 0,
+    },
+  ];
 }
 
 interface SessionDetailProps {
@@ -80,9 +139,10 @@ export function SessionDetail({
   showFullDetailLink = false,
 }: SessionDetailProps) {
   const Heading = headingLevel === 1 ? 'h1' : headingLevel === 2 ? 'h2' : 'h3';
-  const speakerSubtitle = [session.speakerTitle, session.speakerCompany]
-    .filter(Boolean)
-    .join(' at ');
+  const speakers = resolveSessionSpeakers(session);
+  const avatarClass = compact
+    ? 'h-10 w-10 text-xs ring-1 ring-gray-200'
+    : 'h-12 w-12 text-sm ring-1 ring-gray-200 sm:h-14 sm:w-14 sm:text-base';
 
   return (
     <div data-testid="session-detail" className={compact ? 'space-y-3' : 'space-y-6'}>
@@ -105,19 +165,40 @@ export function SessionDetail({
         </Heading>
       </div>
 
-      {session.speakerName && (
-        <div className="flex items-start gap-3 text-sm text-gray-700">
-          <UserRound className="mt-0.5 h-5 w-5 shrink-0 text-gray-400" />
-          <div>
-            <Link
-              href={`/events/${eventSlug}/speakers/${slugify(session.speakerName)}`}
-              className="font-semibold text-gray-900 hover:text-nebula-600 hover:underline"
-            >
-              {session.speakerName}
-            </Link>
-            {speakerSubtitle && <p className="text-gray-500">{speakerSubtitle}</p>}
-          </div>
-        </div>
+      {speakers.length > 0 && (
+        <ul
+          data-testid="session-speakers"
+          className={speakers.length > 1 ? 'space-y-3' : undefined}
+        >
+          {speakers.map((speaker) => {
+            const subtitle = [speaker.title, speaker.company]
+              .filter(Boolean)
+              .join(' at ');
+            return (
+              <li
+                key={`${speaker.displayOrder ?? 0}-${speaker.name}`}
+                className="flex items-start gap-3 text-sm text-gray-700"
+                data-testid="session-speaker"
+              >
+                <PersonAvatar
+                  name={speaker.name}
+                  uploadedAvatarUrl={speaker.imageUrl}
+                  className={avatarClass}
+                  loading={compact ? 'lazy' : 'eager'}
+                />
+                <div className="min-w-0">
+                  <Link
+                    href={`/events/${eventSlug}/speakers/${slugify(speaker.name)}`}
+                    className="font-semibold text-gray-900 hover:text-nebula-600 hover:underline"
+                  >
+                    {speaker.name}
+                  </Link>
+                  {subtitle && <p className="text-gray-500">{subtitle}</p>}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
       )}
 
       <dl className={`grid gap-3 text-sm text-gray-600 ${compact ? '' : 'sm:grid-cols-3'}`}>
