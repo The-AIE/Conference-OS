@@ -158,10 +158,35 @@ function speakerPhotoUrl(name: string): string {
 
 /**
  * Demo sponsor logos: no geometric DiceBear placeholders (#718).
- * Null → public surfaces render company-name wordmarks (or hand marks when known).
+ *
+ * These used to return null, which rendered as blank tiles on the public
+ * sponsors page — the seven Orbital sponsors were the only ones on the site
+ * without a mark. Each now has a committed icon+wordmark lockup under
+ * public/sponsors/orbital-summit/, background-removed so the transparent
+ * PNG survives the homepage marquee's invert filter the same way the Space
+ * Jam SVG lockups do.
+ *
+ * Unknown company → null, which still degrades to a company-name wordmark.
+ * Never point this at a placeholder-avatar service.
  */
-function sponsorLogoUrl(_companyName: string): string | null {
-  return null;
+const ORBITAL_SPONSOR_LOGO_SLUGS = new Set([
+  "perigee-labs",
+  "deorbit-systems",
+  "apogee-cloud",
+  "cascade-compute",
+  "northstar-freight",
+  "halcyon-robotics",
+  "meridian-health",
+]);
+
+function sponsorLogoUrl(companyName: string): string | null {
+  const slug = companyName
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+  return ORBITAL_SPONSOR_LOGO_SLUGS.has(slug)
+    ? `/sponsors/orbital-summit/${slug}.png`
+    : null;
 }
 
 // ─── Venue rooms (exact names + jokes) ─────────────────────
