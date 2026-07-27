@@ -282,14 +282,20 @@ describe('speaker OG route', () => {
         'https://attacker.invalid/api/og/speaker-card?eventSlug=event-one&sessionId=session-one',
       ),
     );
-    const target = String(mocks.fetch.mock.calls[0]?.[0]);
+    const fetchUrls = mocks.fetch.mock.calls.map((call) => String(call[0]));
+    const origin = 'https://self-hosted.example';
 
     expect(response.status).toBe(200);
-    expect(mocks.fetch).toHaveBeenCalledTimes(1);
-    expect(target).toBe(
-      'https://self-hosted.example/api/public/session-card-data?eventSlug=event-one&sessionId=session-one',
+    expect(fetchUrls.length).toBeGreaterThan(0);
+    // Isolation contract: every self-fetch (session data + font loads) stays on
+    // the configured origin — never speaker photos or other untrusted hosts.
+    for (const url of fetchUrls) {
+      expect(url.startsWith(origin)).toBe(true);
+      expect(url).not.toContain('untrusted.invalid');
+    }
+    expect(fetchUrls).toContain(
+      `${origin}/api/public/session-card-data?eventSlug=event-one&sessionId=session-one`,
     );
-    expect(target).not.toContain('untrusted.invalid');
   });
 
   it('fails safely when no valid application origin is configured', async () => {
