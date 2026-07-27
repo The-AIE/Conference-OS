@@ -8,16 +8,25 @@ import { notFound } from 'next/navigation';
 import Link from 'next/link';
 import { Handshake } from 'lucide-react';
 import { eventPageTitle } from '@/lib/page-title';
-import { listPublicCommunityPartners } from '@/lib/community-partners';
+import { listPublicPartnersByKind } from '@/lib/community-partners';
 import { mapPartnersForPublicPage } from '@/lib/public-partners';
+import {
+  PARTNER_GROUP_BLURB,
+  PARTNER_GROUP_LABEL,
+  PARTNER_KINDS,
+} from '@/lib/community-partners-core';
 /* eslint-disable @next/next/no-img-element */
 
 /**
  * Public Partners page (#736).
  *
- * Lists free-tier Community Partner EventSponsors managed by organizers under
+ * Lists free-tier partner EventSponsors managed by organizers under
  * `/organizer/events/[slug]/community-partners`. Styling matches the Community
  * Partners section on the sponsors page (logo + name/link cards).
+ *
+ * #836: renders every registered partner kind — Media first, then Community —
+ * each as its own labelled section, and each hidden when empty. A heading over
+ * an empty list reads as a broken page rather than a small partner roster.
  */
 
 export async function generateMetadata({
@@ -33,7 +42,7 @@ export async function generateMetadata({
   if (!event) return { title: 'Event Not Found' };
   return {
     title: eventPageTitle('Partners', event.name),
-    description: `Community organizations supporting ${event.name}`,
+    description: `Media and community partners supporting ${event.name}`,
   };
 }
 
@@ -49,8 +58,15 @@ export default async function PartnersPage({
   });
   if (!event) notFound();
 
-  const rawPartners = await listPublicCommunityPartners(event.id);
-  const partners = mapPartnersForPublicPage(rawPartners);
+  const rawByKind = await listPublicPartnersByKind(event.id);
+  const groups = PARTNER_KINDS.map((kind) => ({
+    kind,
+    label: PARTNER_GROUP_LABEL[kind],
+    blurb: PARTNER_GROUP_BLURB[kind],
+    partners: mapPartnersForPublicPage(rawByKind[kind]),
+  })).filter((group) => group.partners.length > 0);
+
+  const totalPartners = groups.reduce((n, g) => n + g.partners.length, 0);
 
   return (
     <div className="bg-white">
@@ -59,12 +75,12 @@ export default async function PartnersPage({
           <h1 className="mb-2 text-2xl font-bold md:text-3xl">Partners</h1>
           <p className="text-neutral-500">{event.name}</p>
           <p className="mx-auto mt-2 max-w-xl text-sm text-neutral-500">
-            Aligned community organizations supporting the event (logo placement;
-            free tier).
+            Publications and community organizations supporting the event (logo
+            placement; free tier).
           </p>
         </div>
 
-        {partners.length === 0 ? (
+        {totalPartners === 0 ? (
           <div className="rounded-xl border border-dashed border-neutral-200 px-6 py-12 text-center">
             <Handshake
               className="mx-auto mb-3 h-8 w-8 text-neutral-300"
@@ -72,7 +88,7 @@ export default async function PartnersPage({
             />
             <p className="font-medium">Partners will be announced soon</p>
             <p className="mx-auto mt-1 max-w-md text-sm text-neutral-500">
-              Community partners for this event have not been published yet. See
+              Partners for this event have not been published yet. See
               the{' '}
               <Link
                 href={`/events/${eventSlug}/sponsors`}
@@ -91,12 +107,23 @@ export default async function PartnersPage({
             </p>
           </div>
         ) : (
-          <section aria-labelledby="partners-heading">
-            <h2 id="partners-heading" className="sr-only">
-              Community partners
-            </h2>
+          groups.map((group) => (
+          <section
+            key={group.kind}
+            aria-labelledby={`partners-heading-${group.kind}`}
+            className="mb-12 last:mb-0"
+          >
+            <div className="mb-6 text-center">
+              <h2
+                id={`partners-heading-${group.kind}`}
+                className="text-lg font-semibold"
+              >
+                {group.label}
+              </h2>
+              <p className="mt-1 text-sm text-neutral-500">{group.blurb}</p>
+            </div>
             <ul className="flex flex-wrap justify-center gap-4">
-              {partners.map((partner) => {
+              {group.partners.map((partner) => {
                 const className =
                   'flex h-20 w-40 flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-neutral-200 bg-white px-3 py-2';
                 const inner = (
@@ -145,6 +172,7 @@ export default async function PartnersPage({
               })}
             </ul>
           </section>
+          ))
         )}
       </div>
     </div>

@@ -7,13 +7,64 @@
 import { describe, expect, it } from 'vitest';
 import {
   COMMUNITY_PARTNER_TIER_NAME,
+  MEDIA_PARTNER_TIER_NAME,
+  PARTNER_GROUP_LABEL,
+  PARTNER_KINDS,
+  PARTNER_TIER_NAME,
   computePartnerQuotaUsage,
   encodeCommunityPartnerNotes,
   isCommunityPartnerTier,
+  isMediaPartnerTier,
   parseCommunityPartnerInput,
   parseCommunityPartnerNotes,
+  partnerKindForTier,
   syntheticPartnerContactEmail,
 } from '../../src/lib/community-partners-core';
+
+describe('partner kinds (#836)', () => {
+  const free = (name: string) => ({ name, price: 0, kind: 'LEVEL' });
+
+  it('resolves each registered kind from its tier name, case-insensitively', () => {
+    expect(partnerKindForTier(free('Media Partner'))).toBe('media');
+    expect(partnerKindForTier(free('community partner'))).toBe('community');
+    expect(partnerKindForTier(free('MEDIA PARTNER'))).toBe('media');
+  });
+
+  it('renders media before community — press coverage leads the page', () => {
+    expect([...PARTNER_KINDS]).toEqual(['media', 'community']);
+    expect(PARTNER_GROUP_LABEL.media).toBe('Media Partners');
+    expect(PARTNER_GROUP_LABEL.community).toBe('Community Partners');
+  });
+
+  it('keeps every kind labelled and named', () => {
+    for (const kind of PARTNER_KINDS) {
+      expect(PARTNER_TIER_NAME[kind]).toBeTruthy();
+      expect(PARTNER_GROUP_LABEL[kind]).toBeTruthy();
+    }
+    expect(MEDIA_PARTNER_TIER_NAME).toBe('Media Partner');
+    expect(PARTNER_TIER_NAME.community).toBe(COMMUNITY_PARTNER_TIER_NAME);
+  });
+
+  it('is not a partner tier just because it is free', () => {
+    // A $0 "Friends of the Conference" tier is still an ordinary sponsor tier.
+    expect(partnerKindForTier(free('Friends of the Conference'))).toBeNull();
+    // ...nor is a paid tier that happens to be named like one.
+    expect(
+      partnerKindForTier({ name: 'Media Partner', price: 50_000, kind: 'LEVEL' })
+    ).toBeNull();
+    // ...nor a non-LEVEL tier (add-ons, à la carte).
+    expect(
+      partnerKindForTier({ name: 'Media Partner', price: 0, kind: 'ADDON' })
+    ).toBeNull();
+  });
+
+  it('keeps the per-kind predicates in step with the registry', () => {
+    expect(isMediaPartnerTier(free('Media Partner'))).toBe(true);
+    expect(isMediaPartnerTier(free('Community Partner'))).toBe(false);
+    expect(isCommunityPartnerTier(free('Community Partner'))).toBe(true);
+    expect(isCommunityPartnerTier(free('Media Partner'))).toBe(false);
+  });
+});
 
 describe('isCommunityPartnerTier', () => {
   it('matches free Community Partner LEVEL tier', () => {

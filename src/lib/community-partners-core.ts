@@ -20,6 +20,39 @@ import { normalizeOptionalHttpUrl } from '@/lib/url-validation';
 export const COMMUNITY_PARTNER_TIER_NAME = 'Community Partner';
 export const COMMUNITY_PARTNER_MARKER = 'cos:communityPartner';
 
+/**
+ * Partner kinds (#836).
+ *
+ * A partner is a free (price 0) LEVEL tier whose name identifies the kind.
+ * Media partners joined community partners here, and the pair is modelled as
+ * a registry rather than a second bespoke constant + predicate + query — a
+ * third kind should be one entry below, not another copy of this file's
+ * machinery.
+ *
+ * Still no schema: the tier name remains the discriminator, exactly as
+ * #320 established for community partners.
+ */
+export const PARTNER_KINDS = ['media', 'community'] as const;
+export type PartnerKind = (typeof PARTNER_KINDS)[number];
+
+export const PARTNER_TIER_NAME: Record<PartnerKind, string> = {
+  media: 'Media Partner',
+  community: COMMUNITY_PARTNER_TIER_NAME,
+};
+
+/** Public section headings, in render order (media first — press before peers). */
+export const PARTNER_GROUP_LABEL: Record<PartnerKind, string> = {
+  media: 'Media Partners',
+  community: 'Community Partners',
+};
+
+export const PARTNER_GROUP_BLURB: Record<PartnerKind, string> = {
+  media: 'Publications and shows covering the event.',
+  community: 'Aligned community organizations supporting the event.',
+};
+
+export const MEDIA_PARTNER_TIER_NAME = PARTNER_TIER_NAME.media;
+
 const MARKER_LINE_RE =
   /^\[cos:communityPartner(?:\s+affiliateOrgId=([^\s\]]+))?(?:\s+eventSponsorId=([^\s\]]+))?\]\s*$/m;
 
@@ -29,11 +62,33 @@ export type CommunityPartnerTierLike = {
   kind?: string | null;
 };
 
+/**
+ * Which partner kind a tier represents, or null when it is an ordinary
+ * (paid, or differently named) tier. A free tier is only a partner tier if
+ * its name matches a registered kind — a $0 "Friends of the Conference"
+ * tier is still just a sponsor tier.
+ */
+export function partnerKindForTier(
+  tier: CommunityPartnerTierLike
+): PartnerKind | null {
+  if (tier.price !== 0) return null;
+  if (tier.kind != null && tier.kind !== 'LEVEL') return null;
+  const name = tier.name.trim().toLowerCase();
+  return (
+    PARTNER_KINDS.find(
+      (kind) => PARTNER_TIER_NAME[kind].toLowerCase() === name
+    ) ?? null
+  );
+}
+
 /** Free LEVEL tier named "Community Partner" (price 0). */
 export function isCommunityPartnerTier(tier: CommunityPartnerTierLike): boolean {
-  if (tier.price !== 0) return false;
-  if (tier.kind != null && tier.kind !== 'LEVEL') return false;
-  return tier.name.trim().toLowerCase() === COMMUNITY_PARTNER_TIER_NAME.toLowerCase();
+  return partnerKindForTier(tier) === 'community';
+}
+
+/** Free LEVEL tier named "Media Partner" (price 0). */
+export function isMediaPartnerTier(tier: CommunityPartnerTierLike): boolean {
+  return partnerKindForTier(tier) === 'media';
 }
 
 export function encodeCommunityPartnerNotes(meta: {

@@ -159,6 +159,125 @@ function speakerPhotoUrlOrNull(name: string): string | null {
 }
 
 /**
+ * Media + community partner lockups under public/partners/space-jam/ (#836).
+ * Same rule as sponsors: committed asset or null, never a placeholder
+ * service. Background-removed PNGs, so they sit on the light Partners page
+ * and survive the homepage marquee's invert filter alike.
+ */
+const PARTNER_LOGO_SLUGS = new Set([
+  "orbital-dispatch",
+  "vacuum-weekly",
+  "downlink-media",
+  "low-earth-orbit-society",
+  "women-in-orbital-systems",
+  "cargo-ops-collective",
+  "station-builders-guild",
+]);
+
+function partnerLogoUrl(companyName: string): string | null {
+  const slug = companyName
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+  return PARTNER_LOGO_SLUGS.has(slug)
+    ? `/partners/space-jam/${slug}.png`
+    : null;
+}
+
+/** Free partner tiers. The NAME is the kind — see PARTNER_TIER_NAME (#836). */
+const PARTNER_TIERS: Array<{
+  name: string;
+  description: string;
+  displayOrder: number;
+}> = [
+  {
+    name: "Media Partner",
+    description:
+      "Publications and shows covering the event: logo placement on the public Partners page.",
+    displayOrder: 900,
+  },
+  {
+    name: "Community Partner",
+    description:
+      "Free community partnerships: logo on the public event site and a scholarship free-pass quota.",
+    displayOrder: 910,
+  },
+];
+
+const PARTNERS: Array<{
+  companyName: string;
+  tierName: string;
+  description: string;
+  website: string;
+  contactName: string;
+  contactEmail: string;
+}> = [
+  {
+    companyName: "Orbital Dispatch",
+    tierName: "Media Partner",
+    description:
+      "Daily newsletter covering orbital operations, launch cadence, and the people who run them.",
+    website: "https://orbital-dispatch.demo",
+    contactName: "Nell Ferris",
+    contactEmail: "desk@orbital-dispatch.demo",
+  },
+  {
+    companyName: "Vacuum Weekly",
+    tierName: "Media Partner",
+    description:
+      "Engineering trade magazine for hard-vacuum systems, thermal design, and life support.",
+    website: "https://vacuum-weekly.demo",
+    contactName: "Ira Solvang",
+    contactEmail: "editors@vacuum-weekly.demo",
+  },
+  {
+    companyName: "Downlink Media",
+    tierName: "Media Partner",
+    description:
+      "Podcast network recording long-form interviews with operators, on site, all week.",
+    website: "https://downlink.demo",
+    contactName: "Rhea Okonkwo",
+    contactEmail: "shows@downlink.demo",
+  },
+  {
+    companyName: "Low Earth Orbit Society",
+    tierName: "Community Partner",
+    description:
+      "Volunteer society running local chapters, study groups, and public observation nights.",
+    website: "https://leo-society.demo",
+    contactName: "Bo Aitken",
+    contactEmail: "chapters@leo-society.demo",
+  },
+  {
+    companyName: "Women in Orbital Systems",
+    tierName: "Community Partner",
+    description:
+      "Professional network with a mentorship track and a conference travel-grant fund.",
+    website: "https://women-orbital.demo",
+    contactName: "Priya Sandoval",
+    contactEmail: "mentors@women-orbital.demo",
+  },
+  {
+    companyName: "Cargo Ops Collective",
+    tierName: "Community Partner",
+    description:
+      "Practitioner group for manifest, stowage, and late-kit sequencing — meets between missions.",
+    website: "https://cargo-ops.demo",
+    contactName: "Dane Whitlock",
+    contactEmail: "hello@cargo-ops.demo",
+  },
+  {
+    companyName: "Station Builders Guild",
+    tierName: "Community Partner",
+    description:
+      "Maker guild teaching module fabrication and repair to anyone who turns up with a question.",
+    website: "https://station-builders.demo",
+    contactName: "Yuki Ferrar",
+    contactEmail: "guild@station-builders.demo",
+  },
+];
+
+/**
  * Hand-designed logo lockups under public/sponsors/space-jam/ (see
  * scripts/generate-space-jam-sponsor-logos.mjs), keyed by the same slug
  * as the SVG filename. Unknown sponsors store null — public surfaces use
@@ -3400,6 +3519,74 @@ async function main() {
       console.log(
         `   + ${s.companyName} → ${s.tierName} [${s.pipelineStage ?? (s.paid ? "PAID" : "COMMITTED")}]`
       );
+    }
+
+    // ═══════════════════════════════════════════════════════
+    // INSERT — media + community partners (#836)
+    // ═══════════════════════════════════════════════════════
+    // Partners are free (price 0) LEVEL tiers whose NAME is the kind —
+    // "Media Partner" / "Community Partner" — which is how the public
+    // Partners page groups them without a schema change. paid: true is
+    // deliberate: publicEventSponsorWhere() hides unpaid PROSPECT rows, and
+    // a free partner is a settled arrangement, not an open deal.
+    console.log("\n🤝 Media & community partners…");
+    for (const tier of PARTNER_TIERS) {
+      const created = await prisma.sponsorTier.create({
+        data: {
+          eventId,
+          name: tier.name,
+          description: tier.description,
+          kind: "LEVEL",
+          price: 0,
+          benefits: ["Logo placement on the public Partners page"],
+          maxSponsors: null,
+          logoSize: "small",
+          boothIncluded: false,
+          boothSizeOptions: [],
+          ticketsIncluded: 0,
+          emailMailings: 0,
+          displayOrder: tier.displayOrder,
+          isPublished: true,
+        },
+      });
+      tierByName.set(tier.name, created.id);
+      console.log(`   + tier ${tier.name} (free)`);
+    }
+
+    for (const p of PARTNERS) {
+      const tierId = tierByName.get(p.tierName);
+      if (!tierId) {
+        throw new Error(`Unknown partner tier '${p.tierName}' for ${p.companyName}`);
+      }
+      const logoUrl = partnerLogoUrl(p.companyName);
+
+      let partner = await prisma.sponsor.findFirst({
+        where: { companyName: p.companyName },
+      });
+      const data = {
+        website: p.website,
+        description: p.description,
+        contactName: p.contactName,
+        contactEmail: p.contactEmail,
+        logoUrl,
+      };
+      partner = partner
+        ? await prisma.sponsor.update({ where: { id: partner.id }, data })
+        : await prisma.sponsor.create({
+            data: { companyName: p.companyName, ...data },
+          });
+
+      await prisma.eventSponsor.create({
+        data: {
+          eventId,
+          sponsorId: partner.id,
+          tierId,
+          logoUrl,
+          paid: true,
+          notes: "AI Space Jam sample seed — fictional partner for site review.",
+        },
+      });
+      console.log(`   + ${p.companyName} → ${p.tierName}`);
     }
 
     // ═══════════════════════════════════════════════════════

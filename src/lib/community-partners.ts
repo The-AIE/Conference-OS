@@ -14,12 +14,15 @@
 import { prisma } from '@/lib/db';
 import {
   COMMUNITY_PARTNER_TIER_NAME,
+  PARTNER_KINDS,
   computePartnerQuotaUsage,
   encodeCommunityPartnerNotes,
   isCommunityPartnerTier,
   parseCommunityPartnerNotes,
+  partnerKindForTier,
   syntheticPartnerContactEmail,
   type CommunityPartnerParsedInput,
+  type PartnerKind,
 } from '@/lib/community-partners-core';
 import { publicEventSponsorWhere } from '@/lib/public-sponsors';
 
@@ -175,6 +178,82 @@ export async function listPublicCommunityPartners(eventId: string): Promise<
     logoUrl: es.logoUrl || es.sponsor.logoUrl || null,
     website: es.sponsor.website ?? null,
   }));
+}
+
+/**
+ * Every partner kind for an event, grouped (#836).
+ *
+ * One tier query and one sponsor query regardless of how many kinds are
+ * registered — the previous shape (a function per kind) would have meant a
+ * round trip per kind on a page that renders all of them.
+ */
+export async function listPublicPartnersByKind(eventId: string): Promise<
+  Record<
+    PartnerKind,
+    Array<{
+      id: string;
+      companyName: string;
+      logoUrl: string | null;
+      website: string | null;
+    }>
+  >
+> {
+  const empty = Object.fromEntries(
+    PARTNER_KINDS.map((kind) => [kind, []])
+  ) as Record<PartnerKind, never[]>;
+
+  const tiers = await prisma.sponsorTier.findMany({
+    where: { eventId, price: 0 },
+    select: { id: true, name: true, price: true, kind: true },
+  });
+
+  const kindByTierId = new Map<string, PartnerKind>();
+  for (const tier of tiers) {
+    const kind = partnerKindForTier(tier);
+    if (kind) kindByTierId.set(tier.id, kind);
+  }
+  if (kindByTierId.size === 0) return empty;
+
+  const rows = await prisma.eventSponsor.findMany({
+    where: {
+      eventId,
+      tierId: { in: [...kindByTierId.keys()] },
+      // #735: public partners page hides unpaid PROSPECT deals.
+      ...publicEventSponsorWhere(),
+    },
+    include: { sponsor: true },
+    orderBy: { createdAt: 'asc' },
+  });
+
+  const grouped = Object.fromEntries(
+    PARTNER_KINDS.map((kind) => [kind, [] as Array<{
+      id: string;
+      companyName: string;
+      logoUrl: string | null;
+      website: string | null;
+    }>])
+  ) as Record<
+    PartnerKind,
+    Array<{
+      id: string;
+      companyName: string;
+      logoUrl: string | null;
+      website: string | null;
+    }>
+  >;
+
+  for (const es of rows) {
+    const kind = es.tierId ? kindByTierId.get(es.tierId) : undefined;
+    if (!kind) continue;
+    grouped[kind].push({
+      id: es.id,
+      companyName: es.sponsor.companyName,
+      logoUrl: es.logoUrl || es.sponsor.logoUrl || null,
+      website: es.sponsor.website ?? null,
+    });
+  }
+
+  return grouped;
 }
 
 export async function createCommunityPartner(
