@@ -34,7 +34,9 @@ authoritative ownership and contribution terms.
    acceptance is tracked in issue #107, and copyright/trademark/entity work is
    tracked in issue #108.
 
-Fresh agents must also read `docs/CODEX-HANDOFF.md` before mutating the repo.
+Fresh agents must also read `docs/CODEX-HANDOFF.md` before mutating the repo,
+and **`MEMORY.md`** (repo root) for shared operational lessons (claim/PR gates,
+attestation, known pitfalls). Longer fleet notes: `docs/fleet-memory.md`.
 For model routing, bounded worker context, checkpoint testing, and token/cost
 controls, follow `docs/runbooks/agent-efficiency.md`. That runbook changes how
 work reaches the gate; it does not weaken the gate.
