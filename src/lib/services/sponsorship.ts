@@ -80,14 +80,29 @@ export const benefitInputSchema = z.object({
   alsoGrantedByAddOnIds: z.array(z.string().min(1)).default([]),
 });
 
-export const addOnInputSchema = z.object({
+/**
+ * Base add-on fields without Zod defaults. Used for true partial updates so
+ * omitted keys are not rewritten (Zod 4 applies `.default()` on missing keys
+ * even under `.partial()` — that was clobbering displayOrder/isActive on edit).
+ */
+export const addOnFieldsSchema = z.object({
   name: z.string().min(1).max(120),
   description: z.string().max(2000).optional().nullable(),
   price: z.number().int().min(0), // cents
+  inventory: z.number().int().min(1),
+  displayOrder: z.number().int(),
+  isActive: z.boolean(),
+});
+
+/** Create-time schema: same fields with safe defaults for optional columns. */
+export const addOnInputSchema = addOnFieldsSchema.extend({
   inventory: z.number().int().min(1).default(1),
   displayOrder: z.number().int().default(0),
   isActive: z.boolean().default(true),
 });
+
+/** Partial update schema — no defaults; only provided keys are written. */
+export const addOnUpdateSchema = addOnFieldsSchema.partial();
 
 export const boothBulkInputSchema = z.object({
   sizeLabel: z.string().min(1).max(20), // "10x10" | "10x12"
@@ -564,16 +579,47 @@ export async function setBenefitStatus(opts: {
 // ─── Add-on sponsorships ──────────────────────────────────
 
 export async function createAddOn(eventId: string, input: z.infer<typeof addOnInputSchema>) {
+  if (!eventId) throw new Error("Event is required.");
   const data = addOnInputSchema.parse(input);
+  // Money: price is integer cents (already validated). Refuse non-finite just in case.
+  if (!Number.isFinite(data.price) || !Number.isInteger(data.price)) {
+    throw new Error("Add-on price must be a whole number of cents.");
+  }
   return prisma.sponsorAddOn.create({ data: { ...data, eventId } });
 }
 
-export async function updateAddOn(addOnId: string, input: Partial<z.infer<typeof addOnInputSchema>>) {
-  const data = addOnInputSchema.partial().parse(input);
+export async function updateAddOn(
+  addOnId: string,
+  input: Partial<z.infer<typeof addOnFieldsSchema>>,
+  opts?: { eventId?: string }
+) {
+  const data = addOnUpdateSchema.parse(input);
+  if (data.price !== undefined) {
+    if (!Number.isFinite(data.price) || !Number.isInteger(data.price)) {
+      throw new Error("Add-on price must be a whole number of cents.");
+    }
+  }
+  if (Object.keys(data).length === 0) {
+    throw new Error("No add-on fields to update.");
+  }
+  if (opts?.eventId) {
+    const existing = await prisma.sponsorAddOn.findFirst({
+      where: { id: addOnId, eventId: opts.eventId },
+      select: { id: true },
+    });
+    if (!existing) throw new Error("Add-on not found for this event.");
+  }
   return prisma.sponsorAddOn.update({ where: { id: addOnId }, data });
 }
 
-export async function deleteAddOn(addOnId: string) {
+export async function deleteAddOn(addOnId: string, opts?: { eventId?: string }) {
+  if (opts?.eventId) {
+    const existing = await prisma.sponsorAddOn.findFirst({
+      where: { id: addOnId, eventId: opts.eventId },
+      select: { id: true },
+    });
+    if (!existing) throw new Error("Add-on not found for this event.");
+  }
   const count = await prisma.eventSponsorAddOn.count({ where: { addOnId } });
   if (count > 0) {
     throw new Error(`Cannot delete: ${count} sponsor(s) have purchased this add-on.`);
@@ -584,10 +630,20 @@ export async function deleteAddOn(addOnId: string) {
 /**
  * Inventory-safe add-on claim. Runs in a transaction: counts existing
  * purchases and refuses when the inventory limit is hit.
+ * Requires the add-on and event-sponsor to belong to the same event.
  */
 export async function purchaseAddOn(eventSponsorId: string, addOnId: string) {
   const purchase = await prisma.$transaction(async (tx) => {
-    const addOn = await tx.sponsorAddOn.findUniqueOrThrow({ where: { id: addOnId } });
+    const [addOn, eventSponsor] = await Promise.all([
+      tx.sponsorAddOn.findUniqueOrThrow({ where: { id: addOnId } }),
+      tx.eventSponsor.findUniqueOrThrow({
+        where: { id: eventSponsorId },
+        select: { id: true, eventId: true },
+      }),
+    ]);
+    if (addOn.eventId !== eventSponsor.eventId) {
+      throw new Error("Add-on does not belong to this event.");
+    }
     if (!addOn.isActive) throw new Error("This add-on is no longer available.");
     const taken = await tx.eventSponsorAddOn.count({ where: { addOnId } });
     if (taken >= addOn.inventory) {
@@ -597,7 +653,13 @@ export async function purchaseAddOn(eventSponsorId: string, addOnId: string) {
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 
   // Refresh fulfillment checklist so add-on-granted benefits appear immediately.
-  await getEffectiveBenefitsForEventSponsor(eventSponsorId);
+  // Do not fail the purchase if checklist materialization errors — the claim
+  // already committed; organizer can re-open the sponsor row to rebuild rows.
+  try {
+    await getEffectiveBenefitsForEventSponsor(eventSponsorId);
+  } catch (err) {
+    console.error("purchaseAddOn: checklist refresh failed after claim", err);
+  }
   return purchase;
 }
 

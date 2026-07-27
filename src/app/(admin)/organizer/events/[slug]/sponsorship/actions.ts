@@ -31,6 +31,14 @@ function refresh(slug: string) {
   revalidatePath(`/events/${slug}/sponsors/prospectus/pdf`);
 }
 
+/** Resolve the route slug to an event id (event-scoped money mutations). */
+async function resolveEventBySlug(slug: string) {
+  return prisma.event.findUnique({
+    where: { slug },
+    select: { id: true, slug: true },
+  });
+}
+
 // ─── Levels ───────────────────────────────────────────────
 
 export interface TierInput {
@@ -153,7 +161,19 @@ export interface AddOnInput {
 export async function createAddOnAction(slug: string, eventId: string, input: AddOnInput): Promise<ActionResult> {
   try {
     await requireAdmin();
-    await sponsorship.createAddOn(eventId, { inventory: 1, displayOrder: 0, isActive: true, ...input });
+    const event = await resolveEventBySlug(slug);
+    if (!event || event.id !== eventId) {
+      return { success: false, error: 'Event not found' };
+    }
+    // Count existing add-ons so new ones append in stable display order.
+    const existingCount = await prisma.sponsorAddOn.count({ where: { eventId: event.id } });
+    await sponsorship.createAddOn(event.id, {
+      inventory: 1,
+      displayOrder: existingCount,
+      isActive: true,
+      ...input,
+      // Always use slug-resolved event id (never trust client alone).
+    });
     refresh(slug);
     return { success: true };
   } catch (error) {
@@ -164,7 +184,9 @@ export async function createAddOnAction(slug: string, eventId: string, input: Ad
 export async function updateAddOnAction(slug: string, addOnId: string, input: Partial<AddOnInput>): Promise<ActionResult> {
   try {
     await requireAdmin();
-    await sponsorship.updateAddOn(addOnId, input);
+    const event = await resolveEventBySlug(slug);
+    if (!event) return { success: false, error: 'Event not found' };
+    await sponsorship.updateAddOn(addOnId, input, { eventId: event.id });
     refresh(slug);
     return { success: true };
   } catch (error) {
@@ -175,7 +197,9 @@ export async function updateAddOnAction(slug: string, addOnId: string, input: Pa
 export async function deleteAddOnAction(slug: string, addOnId: string): Promise<ActionResult> {
   try {
     await requireAdmin();
-    await sponsorship.deleteAddOn(addOnId);
+    const event = await resolveEventBySlug(slug);
+    if (!event) return { success: false, error: 'Event not found' };
+    await sponsorship.deleteAddOn(addOnId, { eventId: event.id });
     refresh(slug);
     return { success: true };
   } catch (error) {
@@ -186,6 +210,21 @@ export async function deleteAddOnAction(slug: string, addOnId: string): Promise<
 export async function assignAddOnAction(slug: string, eventSponsorId: string, addOnId: string): Promise<ActionResult> {
   try {
     await requireAdmin();
+    const event = await resolveEventBySlug(slug);
+    if (!event) return { success: false, error: 'Event not found' };
+    // Bind both rows to the route event before claiming inventory.
+    const [es, addOn] = await Promise.all([
+      prisma.eventSponsor.findFirst({
+        where: { id: eventSponsorId, eventId: event.id },
+        select: { id: true },
+      }),
+      prisma.sponsorAddOn.findFirst({
+        where: { id: addOnId, eventId: event.id },
+        select: { id: true },
+      }),
+    ]);
+    if (!es) return { success: false, error: 'Sponsor not found for this event.' };
+    if (!addOn) return { success: false, error: 'Add-on not found for this event.' };
     await sponsorship.purchaseAddOn(eventSponsorId, addOnId);
     refresh(slug);
     return { success: true };
@@ -197,6 +236,13 @@ export async function assignAddOnAction(slug: string, eventSponsorId: string, ad
 export async function removeAddOnAssignmentAction(slug: string, eventSponsorId: string, addOnId: string): Promise<ActionResult> {
   try {
     await requireAdmin();
+    const event = await resolveEventBySlug(slug);
+    if (!event) return { success: false, error: 'Event not found' };
+    const es = await prisma.eventSponsor.findFirst({
+      where: { id: eventSponsorId, eventId: event.id },
+      select: { id: true },
+    });
+    if (!es) return { success: false, error: 'Sponsor not found for this event.' };
     await sponsorship.removeAddOnPurchase(eventSponsorId, addOnId);
     refresh(slug);
     return { success: true };
