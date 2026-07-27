@@ -10,6 +10,11 @@ import { ORGANIZER_NAV_GROUPS } from '../../src/app/(admin)/organizer/_nav/types
 const GROUP_IDS = ORGANIZER_NAV_GROUPS.map((g) => g.id);
 
 describe('organizer sidebar groups (#655)', () => {
+  it('labels the money group as Finance (#727)', () => {
+    const money = ORGANIZER_NAV_GROUPS.find((g) => g.id === 'money');
+    expect(money?.label).toBe('Finance');
+  });
+
   it('assigns every tab except the pinned Overview to a group', () => {
     const ungrouped = ORGANIZER_NAV_REGISTRATIONS.filter((r) => !r.group);
     expect(ungrouped.map((r) => r.name)).toEqual(['Overview']);

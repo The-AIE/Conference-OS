@@ -55,7 +55,7 @@ export const ORGANIZER_NAV_GROUPS = [
   { id: 'program', label: 'Program' },
   { id: 'audience', label: 'Audience' },
   { id: 'partners', label: 'Partners' },
-  { id: 'money', label: 'Money' },
+  { id: 'money', label: 'Finance' },
   { id: 'outreach', label: 'Outreach' },
   { id: 'operations', label: 'Operations' },
 ] as const;
