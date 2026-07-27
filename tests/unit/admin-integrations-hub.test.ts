@@ -1,0 +1,99 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import { renderToStaticMarkup } from "react-dom/server";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { readFile } from "node:fs/promises";
+
+const mocks = vi.hoisted(() => ({
+  requireAdmin: vi.fn(),
+  eventFindMany: vi.fn(),
+}));
+
+vi.mock("@/lib/auth", () => ({
+  requireAdmin: mocks.requireAdmin,
+}));
+vi.mock("@/lib/db", () => ({
+  prisma: { event: { findMany: mocks.eventFindMany } },
+}));
+
+import AdminIntegrationsHubPage from "../../src/app/(admin)/organizer/admin/integrations/page";
+
+describe("admin integrations hub (#730)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.requireAdmin.mockResolvedValue("admin-1");
+    mocks.eventFindMany.mockResolvedValue([
+      {
+        id: "evt_1",
+        name: "AI Space Jam",
+        slug: "ai-space-jam",
+        startDate: new Date("2026-06-01"),
+        status: "PUBLISHED",
+      },
+    ]);
+  });
+
+  it("requires admin before listing events", async () => {
+    const result = await AdminIntegrationsHubPage();
+    const markup = renderToStaticMarkup(result);
+
+    expect(mocks.requireAdmin.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.eventFindMany.mock.invocationCallOrder[0],
+    );
+    expect(markup).toContain("Integrations");
+    expect(markup).toContain("AI Space Jam");
+    expect(markup).toContain("/organizer/events/ai-space-jam/integrations");
+    expect(markup).toContain("/organizer/admin");
+  });
+
+  it("fails closed without reading events when not admin", async () => {
+    mocks.requireAdmin.mockRejectedValue(new Error("Unauthorized"));
+
+    await expect(AdminIntegrationsHubPage()).rejects.toThrow("Unauthorized");
+    expect(mocks.eventFindMany).not.toHaveBeenCalled();
+  });
+
+  it("shows empty state when there are no events", async () => {
+    mocks.eventFindMany.mockResolvedValue([]);
+    const markup = renderToStaticMarkup(await AdminIntegrationsHubPage());
+    expect(markup).toContain("No events yet");
+    expect(markup).toContain("/organizer/events/new");
+  });
+});
+
+describe("site admin landing surfaces Integrations (#730)", () => {
+  it("links Integrations under Available now and drops Planned Global integrations", async () => {
+    const source = await readFile(
+      "src/app/(admin)/organizer/admin/page.tsx",
+      "utf8",
+    );
+    expect(source).toContain('href="/organizer/admin/integrations"');
+    expect(source).toContain("Integrations");
+    expect(source).not.toContain("Global integrations");
+  });
+});
+
+describe("organizer nav no longer registers Integrations (#730)", () => {
+  it("generated barrel and shell omit integrations segment", async () => {
+    const generated = await readFile(
+      "src/app/(admin)/organizer/_nav/generated.ts",
+      "utf8",
+    );
+    expect(generated).not.toMatch(/integrations\.nav/);
+    expect(generated).not.toMatch(/\bintegrations\b/);
+
+    const { ORGANIZER_NAV_REGISTRATIONS } = await import(
+      "../../src/app/(admin)/organizer/_nav/generated"
+    );
+    expect(
+      ORGANIZER_NAV_REGISTRATIONS.some((r) => r.segment === "integrations"),
+    ).toBe(false);
+    expect(
+      ORGANIZER_NAV_REGISTRATIONS.some((r) => r.name === "Integrations"),
+    ).toBe(false);
+  });
+});

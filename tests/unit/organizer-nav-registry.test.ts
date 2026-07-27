@@ -45,7 +45,7 @@ const EXPECTED: Array<{ name: string; segment: string; isRoot?: boolean }> = [
   { name: 'Reports', segment: 'reports' },
   { name: 'ESP', segment: 'esp' },
   { name: 'Virtual', segment: 'virtual' },
-  { name: 'Integrations', segment: 'integrations' },
+  // Integrations removed from organizer Operations nav (#730) — admin-only hub.
   { name: 'Settings', segment: 'settings' },
 ];
 

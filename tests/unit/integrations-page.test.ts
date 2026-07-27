@@ -10,7 +10,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
-  requireAdminOrDemoEvent: vi.fn(),
   eventFindUnique: vi.fn(),
   buildIntegrationCatalog: vi.fn(),
   notFound: vi.fn(() => {
@@ -20,7 +19,6 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/lib/auth", () => ({
   requireAdmin: mocks.requireAdmin,
-  requireAdminOrDemoEvent: mocks.requireAdminOrDemoEvent,
 }));
 vi.mock("@/lib/db", () => ({
   prisma: { event: { findUnique: mocks.eventFindUnique } },
@@ -138,10 +136,6 @@ describe("integrations page", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.requireAdmin.mockResolvedValue("admin-1");
-    mocks.requireAdminOrDemoEvent.mockResolvedValue({
-      mode: "admin",
-      readOnly: false,
-    });
     mocks.eventFindUnique.mockResolvedValue({
       id: "event_1",
       name: "Demo Event",
@@ -163,15 +157,15 @@ describe("integrations page", () => {
     mocks.buildIntegrationCatalog.mockReturnValue([safeCard]);
   });
 
-  it("authorizes before reading event state and selects no secret fields", async () => {
+  it("authorizes with requireAdmin before reading event state and selects no secret fields", async () => {
     const result = await IntegrationsPage({
       params: Promise.resolve({ slug: "demo" }),
     });
     const markup = renderToStaticMarkup(result);
 
-    expect(
-      mocks.requireAdminOrDemoEvent.mock.invocationCallOrder[0],
-    ).toBeLessThan(mocks.eventFindUnique.mock.invocationCallOrder[0]);
+    expect(mocks.requireAdmin.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.eventFindUnique.mock.invocationCallOrder[0],
+    );
     expect(mocks.eventFindUnique).toHaveBeenCalledWith({
       where: { slug: "demo" },
       select: {
@@ -196,8 +190,9 @@ describe("integrations page", () => {
     expect(JSON.stringify(mocks.eventFindUnique.mock.calls)).not.toMatch(
       /webhookUrl|webinarApiKey|stripe|secret/i,
     );
-    expect(markup).toContain("limited to platform administrators");
+    expect(markup).toContain("Platform administrators only");
     expect(markup).toContain("Credentials stay in deployment");
+    expect(markup).toContain("/organizer/admin/integrations");
     expect(markup).toContain("Communications");
     expect(markup).toContain("1 connected");
     // Sole visible category expands so Configure/Test links stay reachable.
@@ -208,7 +203,7 @@ describe("integrations page", () => {
   });
 
   it("stops before database or configuration access when authorization fails", async () => {
-    mocks.requireAdminOrDemoEvent.mockRejectedValue(new Error("Unauthorized"));
+    mocks.requireAdmin.mockRejectedValue(new Error("Unauthorized"));
 
     await expect(
       IntegrationsPage({ params: Promise.resolve({ slug: "demo" }) }),

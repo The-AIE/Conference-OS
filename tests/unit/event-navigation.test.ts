@@ -173,11 +173,13 @@ describe('event navigation', () => {
     expect(expandButton?.getAttribute('aria-expanded')).toBe('false');
     expect(container.querySelector('#event-desktop-navigation a span')?.className).toBe('sr-only');
     expect(container.querySelector('#event-desktop-navigation a[aria-current="page"]')).not.toBeNull();
+    // #730 — Integrations lives under Site Admin, not event Operations nav.
     expect(
       container.querySelector<HTMLAnchorElement>(
         'a[href="/organizer/events/demo/integrations"]'
-      )?.textContent
-    ).toContain('Integrations');
+      )
+    ).toBeNull();
+    expect(container.textContent).not.toContain('Integrations');
   });
 
   it('labels the event workspace and links back to the sitewide events list', async () => {

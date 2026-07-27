@@ -32,12 +32,6 @@ export default async function SiteAdminPage() {
       status: 'Follow-up · #233',
     },
     {
-      title: 'Global integrations',
-      description: 'ESP, Slack, and other connections shared across events.',
-      icon: Plug,
-      status: 'Planned',
-    },
-    {
       title: 'Default branding',
       description: 'Sitewide logo, colors, and email chrome defaults.',
       icon: Palette,
@@ -163,6 +157,19 @@ export default async function SiteAdminPage() {
               <p className="mt-1 text-sm text-gray-400">
                 Run the install security posture check and get actionable
                 remediation (issue #667). CLI: npm run harden.
+              </p>
+            </div>
+          </Link>
+          <Link
+            href="/organizer/admin/integrations"
+            className="flex gap-4 rounded-lg border border-gray-700 bg-gray-800 p-5 transition-colors hover:border-blue-600/50 hover:bg-gray-800/80"
+          >
+            <Plug className="h-6 w-6 shrink-0 text-blue-400" aria-hidden={true} />
+            <div>
+              <h3 className="font-semibold text-white">Integrations</h3>
+              <p className="mt-1 text-sm text-gray-400">
+                Platform connection inventory and per-event enablement. Moved
+                off the event Operations nav (#730); site admins only.
               </p>
             </div>
           </Link>

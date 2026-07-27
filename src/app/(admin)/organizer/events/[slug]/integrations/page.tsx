@@ -6,8 +6,9 @@
 
 export const dynamic = "force-dynamic";
 
+import Link from "next/link";
 import { notFound } from "next/navigation";
-import { requireAdminOrDemoEvent } from "@/lib/auth";
+import { requireAdmin } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { buildIntegrationCatalog } from "@/lib/integrations/catalog";
 import { parseStoredIntegrationConfig } from "@/lib/integrations/config-fields";
@@ -17,11 +18,19 @@ interface IntegrationsPageProps {
   params: Promise<{ slug: string }>;
 }
 
+/**
+ * Per-event integrations inventory (#730). Platform admin only — not in the
+ * organizer Operations sidebar. Entry point: Site Admin → Integrations.
+ * Per-event Slack/Discord/ESP settings stay under Settings / ESP; this page
+ * is the admin inventory + non-secret config toggles for the event.
+ */
 export default async function IntegrationsPage({
   params,
 }: IntegrationsPageProps) {
   const { slug } = await params;
-  await requireAdminOrDemoEvent(slug);
+  // Fail closed for non-admins (including EventMember organizers and demo
+  // preview). Mutations already use requireAdmin in actions.ts.
+  await requireAdmin();
 
   const event = await prisma.event.findUnique({
     where: { slug },
@@ -78,7 +87,14 @@ export default async function IntegrationsPage({
     <div className="mx-auto w-full max-w-7xl">
       <header>
         <p className="text-sm font-semibold uppercase tracking-wide text-blue-300">
-          Platform admin · {event.name}
+          <Link
+            href="/organizer/admin/integrations"
+            className="hover:text-blue-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+          >
+            Site administration · Integrations
+          </Link>
+          {" · "}
+          {event.name}
         </p>
         <h1 className="mt-2 text-3xl font-bold text-white">Integrations</h1>
         <p className="mt-3 max-w-3xl text-gray-400">
@@ -90,11 +106,10 @@ export default async function IntegrationsPage({
       </header>
 
       <aside className="mt-6 rounded-xl border border-blue-500/30 bg-blue-500/10 p-4 text-sm leading-6 text-blue-100">
-        This inventory is limited to platform administrators. Event-role access
-        remains unavailable until scoped authorization is implemented.
-        Credentials stay in deployment or provider settings; this page displays
-        variable names and redacted state only, never secret values, and never
-        contacts providers while rendering.
+        Platform administrators only — this surface is not in the event
+        Operations nav. Credentials stay in deployment or provider settings;
+        this page displays variable names and redacted state only, never secret
+        values, and never contacts providers while rendering.
       </aside>
 
       <IntegrationsInventory
