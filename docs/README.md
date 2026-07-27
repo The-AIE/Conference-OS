@@ -34,6 +34,7 @@ suspect.
 | What the product does | [`../FEATURES.md`](../FEATURES.md) |
 | Operate a live event | [`user/`](./user/) |
 | Walk one feature end to end | [`feature-walkthroughs/`](./feature-walkthroughs/) |
+| Integrate with the HTTP/API surface | [`api/`](./api/) (OpenAPI: `GET /api/docs?manifest=openapi`) |
 
 ### If you are an agent about to change the repo
 | Goal | Read |
@@ -76,6 +77,7 @@ against code; if you find prose disagreeing with a row here, the prose is wrong.
 | Is PII encrypted at rest? | **No.** Only OAuth tokens and webhook URLs. #95 open | [`runbooks/field-encryption.md`](./runbooks/field-encryption.md) |
 | Does `npm audit` block on high? | No — **critical only**, by dated owner decision | `scripts/audit-check.mjs` |
 | How is scheduled work run? | Inngest. `vercel.json` has no `crons` key | `src/app/api/inngest/route.ts` |
+| Where is the developer API contract? | `docs/api/` + `src/lib/api-surface.ts` + `GET /api/docs?manifest=openapi` | issue #724 |
 | Where is the canonical checkout? | Machine-local; run `git rev-parse --show-toplevel` | — |
 
 ## Archive

@@ -371,26 +371,34 @@ This is configured in `next.config.ts`. For local development, events are access
 
 ## REST API
 
-Conference OS includes a full REST API at `/api/v1/` with API key authentication.
+ConferenceOS exposes a machine REST surface under `/api/v1/` with API-key
+authentication (`Authorization: Bearer cos_…`). **Canonical developer docs:**
+[`docs/api/README.md`](./docs/api/README.md). Live OpenAPI:
+`http://localhost:3111/api/docs?manifest=openapi`. Full inventory:
+`http://localhost:3111/api/docs?manifest=api`.
 
-1. Generate an API key: **Event Settings > API > Generate Key**
-2. Use the key in requests:
+1. Generate an API key in the organizer UI (or MCP `create_api_key`)
+2. Call with the scope required by the route:
    ```bash
-   curl -H "Authorization: Bearer your-api-key" \
+   curl -H "Authorization: Bearer cos_<your_key>" \
      http://localhost:3111/api/v1/events
    ```
-3. Interactive API docs are at [http://localhost:3111/organizer/api-docs](http://localhost:3111/organizer/api-docs)
 
-Available endpoints:
+Handlers that exist today (do not invent others — see `docs/api/inventory.md`):
 - `GET/POST /api/v1/events` — List/create events
 - `GET/PATCH /api/v1/events/[slug]` — Get/update event
 - `GET/POST /api/v1/events/[slug]/registrations` — Registrations
-- `GET/POST /api/v1/events/[slug]/sessions` — Sessions/schedule
-- `GET/POST /api/v1/events/[slug]/cfp` — CFP submissions
-- `GET/POST /api/v1/events/[slug]/sponsors` — Sponsors
-- `GET/POST /api/v1/events/[slug]/rooms` — Rooms
+- `GET/POST /api/v1/events/[slug]/scholarships` — Scholarship applications
+- `GET/POST /api/v1/events/[slug]/rooms` — Rooms (requires event venue)
 - `GET/POST /api/v1/events/[slug]/faq` — FAQ items
-- And more (scholarships, speakers, comms, ESP sync, stats, reports)
+- `GET /api/v1/events/[slug]/stats` — Aggregate stats
+- `GET/POST /api/v1/events/[slug]/checkin` — Check-in
+- `GET/POST /api/v1/events/[slug]/sessions/[id]/reviews` — Public session reviews
+
+The following paths **do not exist** (historical prose only):  
+`/api/v1/events/[slug]/sessions`, `/cfp`, `/sponsors` as REST collections;
+`/api/comms/schedule`; `/api/reports/daily`. MCP tools cover additional
+workflows — see `docs/MCP-RBAC.md` and `/organizer/docs`.
 
 ## Scheduled Work
 
