@@ -256,15 +256,19 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
   const pathname = usePathname() || '';
   const eventSlug = (params?.eventSlug as string) || '';
 
+  // Both branches hit the same endpoint: with a slug it answers with the
+  // event's brand, without one it answers with the Organization singleton
+  // (#834), so site-level pages show the configured site logo instead of a
+  // generic rocket. eventSlug '' is a legitimate key here, not a skip.
   useEffect(() => {
-    if (!eventSlug) return;
-
     const controller = new AbortController();
     let ignore = false;
 
-    fetch(`/api/public/brand?slug=${encodeURIComponent(eventSlug)}`, {
-      signal: controller.signal,
-    })
+    const url = eventSlug
+      ? `/api/public/brand?slug=${encodeURIComponent(eventSlug)}`
+      : '/api/public/brand';
+
+    fetch(url, { signal: controller.signal })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
         if (!ignore && d) setBrand({ ...d, eventSlug });
@@ -278,6 +282,10 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
   }, [eventSlug]);
 
   const currentBrand = brand?.eventSlug === eventSlug ? brand : null;
+  // One resolved mark for the header, whichever scope we are in. Null until
+  // the payload lands, which is why the rocket lockup still has to exist.
+  const brandLogoUrl = currentBrand?.logoUrl ?? null;
+  const brandName = currentBrand?.name ?? 'Conference';
   // Default: show native Register until brand payload arrives (matches prior
   // always-on CTA). Brand then hides for closed/past or rewrites to external.
   const showRegisterCta = currentBrand
@@ -368,9 +376,19 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
         data-testid="public-header"
       >
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+          {/* Row height follows the logo. #837 took the event mark from 32px
+              to 56px, which will not breathe inside the old 64px row, so a
+              branded event header grows to 80px. Site-level pages keep the
+              original height — the homepage hero sizes itself against it. */}
           <div
             className={`flex min-w-0 items-center gap-3 sm:gap-4 ${
-              isBroadside ? 'h-[4.25rem]' : 'h-16'
+              brandLogoUrl
+                ? isBroadside
+                  ? 'h-[5.25rem]'
+                  : 'h-20'
+                : isBroadside
+                  ? 'h-[4.25rem]'
+                  : 'h-16'
             }`}
           >
             {/* Logo/Title — stays left; nav is right-justified so it clears the mark (#719) */}
@@ -381,12 +399,15 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
               className="vt-nav-brand flex min-h-11 min-w-0 shrink-0 items-center gap-2"
               aria-label={logoLabel}
             >
-              {currentBrand?.logoUrl ? (
+              {brandLogoUrl ? (
+                // #837: 56px tall (was 32px). max-w rises with it — at the
+                // old 8rem a horizontal lockup hit the width cap first and
+                // never actually got the extra height.
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
-                  src={currentBrand.logoUrl}
-                  alt={currentBrand.name}
-                  className="h-8 w-auto max-w-[8rem] object-contain"
+                  src={brandLogoUrl}
+                  alt={brandName}
+                  className="h-14 w-auto max-w-[15rem] object-contain"
                 />
               ) : (
                 <>
@@ -406,7 +427,7 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
                         : 'font-bold text-white'
                     }`}
                   >
-                    {currentBrand?.name || 'Conference'}
+                    {brandName}
                   </span>
                 </>
               )}

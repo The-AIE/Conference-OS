@@ -13,8 +13,27 @@ import { resolveVisualTemplate } from '@/lib/visual-templates';
 
 export async function GET(request: NextRequest) {
   const slug = new URL(request.url).searchParams.get('slug');
+
+  // No slug → site-level brand from the Organization singleton (#834). The
+  // public header used to fall back to a generic rocket + the literal
+  // "Conference" on every non-event page, ignoring the logo an organizer
+  // had already set at /organizer/organization.
   if (!slug) {
-    return NextResponse.json({ error: 'Missing slug' }, { status: 400 });
+    const organization = await prisma.organization
+      .findFirst({ select: { name: true, logoUrl: true } })
+      .catch(() => null);
+
+    return NextResponse.json(
+      {
+        name: organization?.name ?? null,
+        logoUrl: organization?.logoUrl ?? null,
+        registerCta: null,
+        externalTicketUrl: null,
+        showRegisterCta: false,
+        visualTemplate: resolveVisualTemplate(null),
+      },
+      { headers: { 'Cache-Control': 'public, max-age=60' } }
+    );
   }
   const event = await prisma.event.findUnique({
     where: { slug },

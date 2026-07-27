@@ -14,7 +14,12 @@
 export interface NavLink {
   href: string;
   label: string;
-  /** Match the path exactly rather than by prefix (used by Home). */
+  /**
+   * Match the path exactly rather than by prefix. No top-level item needs
+   * this since Home left the bar (#835), but children can: "Sponsor the
+   * event" points inside /sponsors, which a prefix match would light up
+   * from the Sponsors tab as well.
+   */
   exact?: boolean;
   /**
    * #784: open in a new tab with rel=noopener (third-party ticket URL).
@@ -48,6 +53,15 @@ export type PublicEventNavOptions = {
  * Info pages live under "About". Participation actions are grouped under
  * "Get Involved" (#720) so the hero can stay focused on Get Tickets +
  * Subscribe. The layout still renders a separate primary Register CTA.
+ *
+ * #835 changed the shape of this bar:
+ *   - "Home" is gone. The header logo is the home link, as it is on every
+ *     site, so a Home tab spent scarce horizontal space on a duplicate.
+ *   - "Get Involved" leads. It is where we want visitors to go, and it was
+ *     sitting far right next to Register where it read as an afterthought.
+ *   - "Sponsor the event" joins that menu. The prospectus was previously
+ *     reachable only from a link at the bottom of the sponsors page, so
+ *     prospective sponsors had to already be browsing sponsors to find it.
  */
 export const publicEventNav = (
   eventSlug: string,
@@ -73,15 +87,27 @@ export const publicEventNav = (
       label: 'Apply for a Scholarship',
     },
     { href: `/events/${eventSlug}/volunteers`, label: 'Volunteer' },
+    // exact: this lives under /sponsors, and a prefix match would make the
+    // Sponsors tab and this item read as current at the same time.
+    {
+      href: `/events/${eventSlug}/sponsors/prospectus`,
+      label: 'Sponsor the event',
+      exact: true,
+    },
   ];
 
   return [
-    { href: `/events/${eventSlug}`, label: 'Home', exact: true },
+    {
+      label: 'Get Involved',
+      children: getInvolvedChildren,
+    },
     // Schedule is the single entry point for session listings (#719).
     // /events/[slug]/sessions permanently redirects to /schedule.
     { href: `/events/${eventSlug}/schedule`, label: 'Schedule' },
     { href: `/events/${eventSlug}/speakers`, label: 'Speakers' },
-    { href: `/events/${eventSlug}/sponsors`, label: 'Sponsors' },
+    // exact: /sponsors/prospectus belongs to Get Involved now, and a prefix
+    // match here would light both up on that page.
+    { href: `/events/${eventSlug}/sponsors`, label: 'Sponsors', exact: true },
     // #736: dedicated Partners destination (community-partner tier logos).
     { href: `/events/${eventSlug}/partners`, label: 'Partners' },
     {
@@ -90,10 +116,6 @@ export const publicEventNav = (
         { href: `/events/${eventSlug}/venue`, label: 'Venue & Travel' },
         { href: `/events/${eventSlug}/faq`, label: 'FAQ' },
       ],
-    },
-    {
-      label: 'Get Involved',
-      children: getInvolvedChildren,
     },
   ];
 };

@@ -20,7 +20,7 @@
  * table must degrade, not 500.
  *
  * Section order (2026-07-27, revised for #657):
- *   hero → events directory → sizzle reel → speakers & organizations →
+ *   hero → events directory → sizzle reel → sponsor marquee →
  *   past speakers → news → newsletter → site directory
  *
  * The directory leads because `/` is the site home and its job is to get
@@ -46,7 +46,7 @@ import { SpaceHeroBg } from '@/components/space-hero-bg';
 import { CountdownTimer } from '@/components/countdown-timer';
 import { CompanyMarquee, type MarqueeEntry } from '@/components/company-marquee';
 import { NewsletterSignupForm } from '@/components/newsletter-signup-form';
-import { PastSpeakers, isUsableSpeakerPhoto, type PastSpeaker } from '@/components/past-speakers';
+import { PastSpeakers, type PastSpeaker } from '@/components/past-speakers';
 import { SocialIcon } from '@/components/social-icon';
 import { loadHomepageData } from '@/lib/homepage-data';
 import { getEventTypeCapabilities, getEventTypeLabel } from '@/lib/event-type';
@@ -78,10 +78,12 @@ export default async function Home({
 }: {
   searchParams?: Promise<{ demo?: string | string[] }>;
 }) {
+  // speakerCompanyRows is deliberately not destructured: it fed the marquee
+  // with speaker employers, which came back out when the strip became a
+  // sponsors-only wall. loadHomepageData still returns it for other callers.
   const {
     nextEvent,
     sponsors,
-    speakerCompanyRows,
     organization,
     pastSpeakerSessions,
     posts,
@@ -102,29 +104,27 @@ export default async function Home({
   const featured = org?.featuredEvent ?? nextEvent ?? null;
   const featuredCaps = getEventTypeCapabilities(featured?.eventType);
 
-  // ─── Marquee: sponsor logos + speaker portraits, real assets only ───
+  // ─── Marquee: sponsors only — current and past ──────────────────────
+  // Speaker portraits rode this strip briefly and came back out on request:
+  // this band is the sponsor wall, and the Past Speakers grid below already
+  // gives the people their own surface. Speaker *employer* names are out too
+  // — an employer is not a sponsor, and mixing them overstates the wall.
+  //
   // Text wordmark fallbacks were dropped on request — a row of set type reads
-  // as missing assets. A sponsor without a logoUrl is simply not shown, and a
-  // speaker without a usable photo stays out of the strip.
-  const sponsorLogoByName = new Map(sponsors.map((s) => [s.companyName, s.logoUrl]));
-  const marqueeCompanies: MarqueeEntry[] = Array.from(
-    new Set([
-      ...sponsors.map((s) => s.companyName),
-      ...speakerCompanyRows.map((s) => s.speakerCompany as string),
-    ])
-  )
-    .filter((name) => !NON_COMPANY_STRINGS.has(name.trim()))
-    .map((name) => {
-      const logo = sponsorLogoByName.get(name) ?? null;
-      return {
-        name,
-        // DiceBear URLs are seed placeholders, not marks — a database seeded
-        // before #718/#822 may still carry them. Drop, never render.
-        imageUrl: logo && !logo.includes('dicebear.com') ? logo : null,
-        kind: 'company' as const,
-      };
-    })
+  // as missing assets — so a sponsor without a real logo is simply not shown.
+  const marqueeItems: MarqueeEntry[] = sponsors
+    .filter((s) => !NON_COMPANY_STRINGS.has(s.companyName.trim()))
+    .map((s) => ({
+      name: s.companyName,
+      // DiceBear URLs are seed placeholders, not marks — a database seeded
+      // before #718/#822 may still carry them. Drop, never render.
+      imageUrl: s.logoUrl && !s.logoUrl.includes('dicebear.com') ? s.logoUrl : null,
+      kind: 'company' as const,
+    }))
     .filter((c) => Boolean(c.imageUrl))
+    // Dedupe by name: a company sponsoring more than one event has a row per
+    // event and would otherwise repeat inside a single loop of the strip.
+    .filter((c, i, all) => all.findIndex((o) => o.name === c.name) === i)
     .sort((a, b) => a.name.localeCompare(b.name));
 
   // ─── Past speakers ──────────────────────────────────────────────────
@@ -150,20 +150,6 @@ export default async function Home({
     company: s.speakerCompany,
     photo: s.speakerPhoto,
   }));
-
-  // Speaker portraits ride the marquee alongside sponsor logos (2026-07-27,
-  // Mark): the strip shows the people as well as the organizations. Interleave
-  // so faces and logos alternate rather than clumping by kind. Photos reuse
-  // the PastSpeakers usability gate, so retired hosts never resurface here.
-  const speakerFaces: MarqueeEntry[] = pastSpeakers
-    .filter((s) => s.photo && isUsableSpeakerPhoto(s.photo))
-    .map((s) => ({ name: s.name, imageUrl: s.photo as string, kind: 'person' as const }));
-
-  const marqueeItems: MarqueeEntry[] = [];
-  for (let i = 0; i < Math.max(marqueeCompanies.length, speakerFaces.length); i++) {
-    if (i < marqueeCompanies.length) marqueeItems.push(marqueeCompanies[i]);
-    if (i < speakerFaces.length) marqueeItems.push(speakerFaces[i]);
-  }
 
   const reelUrl = org?.sizzleVideoUrl ?? null;
 
@@ -320,7 +306,7 @@ export default async function Home({
         {marqueeItems.length > 0 && (
           <section className="border-b border-white/10 bg-space-900 py-8">
             <p className="mb-4 text-center text-xs uppercase tracking-widest text-white/55">
-              Speakers and organizations at {siteName}
+              Participating organizations at {siteName}
             </p>
             <CompanyMarquee items={marqueeItems} />
           </section>

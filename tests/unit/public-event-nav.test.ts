@@ -22,20 +22,25 @@ const about = groups.find((g) => g.label === 'About') as NavGroup;
 const getInvolved = groups.find((g) => g.label === 'Get Involved') as NavGroup;
 
 describe('public event navigation', () => {
-  it('shows browse surfaces top-level with About + Get Involved menus (#720)', () => {
+  it('leads with Get Involved, then browse surfaces, then About (#835)', () => {
     // #719: Sessions is no longer top-level — Schedule is the single session listing.
     // #720: participation actions move under Get Involved; Tickets top-level drops
     // because Register lives in that menu (header still has a Register CTA).
     // #736: Partners is a dedicated top-level browse surface (community partners).
+    // #835: Home is gone (the logo is the home link) and Get Involved leads.
     expect(nav.map((e) => e.label)).toEqual([
-      'Home',
+      'Get Involved',
       'Schedule',
       'Speakers',
       'Sponsors',
       'Partners',
       'About',
-      'Get Involved',
     ]);
+  });
+
+  it('drops the Home tab — the header logo is the home link (#835)', () => {
+    expect(nav.map((e) => e.label)).not.toContain('Home');
+    expect(topLevelLinks.map((l) => l.href)).not.toContain(`/events/${SLUG}`);
   });
 
   it('surfaces Partners as a top-level item routing to /partners (#736)', () => {
@@ -72,20 +77,42 @@ describe('public event navigation', () => {
     expect(faq?.href).toBe(`/events/${SLUG}/faq`);
   });
 
-  it('groups Register, Submit a Talk, Scholarship, Volunteer under Get Involved (#720)', () => {
+  it('groups Register, Submit a Talk, Scholarship, Volunteer, Sponsor under Get Involved (#720 / #835)', () => {
     expect(getInvolved).toBeDefined();
     expect(getInvolved.children.map((c) => c.label)).toEqual([
       'Register',
       'Submit a Talk',
       'Apply for a Scholarship',
       'Volunteer',
+      'Sponsor the event',
     ]);
     expect(getInvolved.children.map((c) => c.href)).toEqual([
       `/events/${SLUG}/register`,
       `/events/${SLUG}/cfp`,
       `/events/${SLUG}/scholarships`,
       `/events/${SLUG}/volunteers`,
+      `/events/${SLUG}/sponsors/prospectus`,
     ]);
+  });
+
+  it('keeps the prospectus link exact so Sponsors and Get Involved cannot both read as current (#835)', () => {
+    const sponsorLink = getInvolved.children.find(
+      (c) => c.label === 'Sponsor the event'
+    )!;
+    const sponsorsTab = topLevelLinks.find((l) => l.label === 'Sponsors')!;
+
+    expect(sponsorLink.exact).toBe(true);
+    expect(sponsorsTab.exact).toBe(true);
+    // On the prospectus page only Get Involved lights up.
+    expect(
+      isNavItemActive(`/events/${SLUG}/sponsors/prospectus`, sponsorsTab)
+    ).toBe(false);
+    expect(isNavGroupActive(`/events/${SLUG}/sponsors/prospectus`, getInvolved)).toBe(
+      true
+    );
+    // ...and on the sponsors page only Sponsors does.
+    expect(isNavItemActive(`/events/${SLUG}/sponsors`, sponsorsTab)).toBe(true);
+    expect(isNavGroupActive(`/events/${SLUG}/sponsors`, getInvolved)).toBe(false);
   });
 
   it('rewrites Register to the third-party ticket URL when provided (#784)', () => {
@@ -113,6 +140,7 @@ describe('public event navigation', () => {
       'Submit a Talk',
       'Apply for a Scholarship',
       'Volunteer',
+      'Sponsor the event',
     ]);
   });
 
@@ -129,7 +157,6 @@ describe('public event navigation', () => {
       nav.flatMap((e) => (isNavGroup(e) ? e.children.map((c) => c.href) : [e.href]))
     );
     for (const href of [
-      `/events/${SLUG}`,
       `/events/${SLUG}/schedule`,
       `/events/${SLUG}/speakers`,
       `/events/${SLUG}/sponsors`,
@@ -140,6 +167,7 @@ describe('public event navigation', () => {
       `/events/${SLUG}/scholarships`,
       `/events/${SLUG}/volunteers`,
       `/events/${SLUG}/register`,
+      `/events/${SLUG}/sponsors/prospectus`,
     ]) {
       expect(reachable).toContain(href);
     }
@@ -166,10 +194,13 @@ describe('public event navigation', () => {
     );
   });
 
-  it('keeps Home exact so it is not active on every nested page', () => {
-    const home = topLevelLinks[0]!;
-    expect(isNavItemActive(`/events/${SLUG}`, home)).toBe(true);
-    expect(isNavItemActive(`/events/${SLUG}/`, home)).toBe(true);
-    expect(isNavItemActive(`/events/${SLUG}/schedule`, home)).toBe(false);
+  it('leaves the event home reachable only via the logo, not a nav item (#835)', () => {
+    // The Home tab used to be topLevelLinks[0] with exact:true. It is gone;
+    // the (public) layout's brand link owns that destination now, so no nav
+    // item should point at the bare event root.
+    expect(topLevelLinks.map((l) => l.href)).not.toContain(`/events/${SLUG}`);
+    for (const link of topLevelLinks) {
+      expect(isNavItemActive(`/events/${SLUG}`, link)).toBe(false);
+    }
   });
 });
