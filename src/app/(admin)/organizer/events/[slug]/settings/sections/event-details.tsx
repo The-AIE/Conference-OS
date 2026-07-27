@@ -8,10 +8,7 @@
 import { useState } from 'react';
 import { Event, EventFormat, EventStatus, EventType } from '@prisma/client';
 import { FieldHelp, fieldHelpDescribedById } from '@/components/field-help';
-import {
-  EVENT_TYPE_OPTIONS,
-  getEventTypeHelpText,
-} from '@/lib/event-type';
+import { EVENT_TYPE_OPTIONS } from '@/lib/event-type';
 import { updateEventDetails } from '../actions';
 import { toast } from 'sonner';
 
@@ -33,7 +30,7 @@ const formatOptions: { value: EventFormat; label: string }[] = [
   { value: 'HYBRID', label: 'Hybrid' },
 ];
 
-// Common IANA zones used by US/CA events; free-text still accepted via datalist.
+// Common city zones used by US/CA events; free-text still accepted via datalist.
 const TIMEZONE_SUGGESTIONS = [
   'America/New_York',
   'America/Chicago',
@@ -147,15 +144,18 @@ export default function EventDetailsSection({ event }: EventDetailsSectionProps)
             aria-describedby={fieldHelpDescribedById('event-settings.slug')}
             className="w-full rounded-lg bg-gray-700 border border-gray-600 px-4 py-2 text-white placeholder-gray-400 focus:border-blue-500 focus:outline-none"
           />
-          <p className="text-xs text-gray-400 mt-1">Used in URLs</p>
         </div>
 
         <div>
           <label
             htmlFor="event-settings-description"
-            className="mb-2 block text-sm font-medium text-gray-300"
+            className="mb-2 flex items-center gap-1.5 text-sm font-medium text-gray-300"
           >
             Description
+            <FieldHelp
+              fieldKey="event-settings.description"
+              label="Description"
+            />
           </label>
           <textarea
             id="event-settings-description"
@@ -163,6 +163,7 @@ export default function EventDetailsSection({ event }: EventDetailsSectionProps)
             value={formData.description}
             onChange={handleChange}
             rows={4}
+            aria-describedby={fieldHelpDescribedById('event-settings.description')}
             className="w-full rounded-lg border border-gray-600 bg-gray-700 px-4 py-2 text-white placeholder-gray-400 focus:border-blue-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
           />
         </div>
@@ -231,15 +232,20 @@ export default function EventDetailsSection({ event }: EventDetailsSectionProps)
           <div>
             <label
               htmlFor="event-settings-format"
-              className="mb-2 block text-sm font-medium text-gray-300"
+              className="mb-2 flex items-center gap-1.5 text-sm font-medium text-gray-300"
             >
               Event format
+              <FieldHelp
+                fieldKey="event-settings.eventFormat"
+                label="Event format"
+              />
             </label>
             <select
               id="event-settings-format"
               name="eventFormat"
               value={formData.eventFormat}
               onChange={handleChange}
+              aria-describedby={fieldHelpDescribedById('event-settings.eventFormat')}
               className="w-full rounded-lg bg-gray-700 border border-gray-600 px-4 py-2 text-white focus:border-blue-500 focus:outline-none"
             >
               {formatOptions.map((option) => (
@@ -248,26 +254,26 @@ export default function EventDetailsSection({ event }: EventDetailsSectionProps)
                 </option>
               ))}
             </select>
-            <p className="mt-1 text-xs text-gray-400">
-              Delivery modality (in person, virtual, or hybrid) — separate from
-              event type below.
-            </p>
           </div>
         </div>
 
         <div>
           <label
             htmlFor="event-settings-type"
-            className="mb-2 block text-sm font-medium text-gray-300"
+            className="mb-2 flex items-center gap-1.5 text-sm font-medium text-gray-300"
           >
             Event type
+            <FieldHelp
+              fieldKey="event-settings.eventType"
+              label="Event type"
+            />
           </label>
           <select
             id="event-settings-type"
             name="eventType"
             value={formData.eventType}
             onChange={handleChange}
-            aria-describedby="event-settings-type-help"
+            aria-describedby={fieldHelpDescribedById('event-settings.eventType')}
             className="w-full rounded-lg bg-gray-700 border border-gray-600 px-4 py-2 text-white focus:border-blue-500 focus:outline-none"
           >
             {EVENT_TYPE_OPTIONS.map((option) => (
@@ -276,17 +282,18 @@ export default function EventDetailsSection({ event }: EventDetailsSectionProps)
               </option>
             ))}
           </select>
-          <p id="event-settings-type-help" className="mt-1 text-xs text-gray-400">
-            {getEventTypeHelpText(formData.eventType)}
-          </p>
         </div>
 
         <div>
           <label
             htmlFor="event-settings-timezone"
-            className="mb-2 block text-sm font-medium text-gray-300"
+            className="mb-2 flex items-center gap-1.5 text-sm font-medium text-gray-300"
           >
             Timezone
+            <FieldHelp
+              fieldKey="event-settings.timezone"
+              label="Timezone"
+            />
           </label>
           <input
             id="event-settings-timezone"
@@ -297,6 +304,7 @@ export default function EventDetailsSection({ event }: EventDetailsSectionProps)
             onChange={handleChange}
             required
             placeholder="America/New_York"
+            aria-describedby={fieldHelpDescribedById('event-settings.timezone')}
             className="w-full rounded-lg bg-gray-700 border border-gray-600 px-4 py-2 text-white placeholder-gray-400 focus:border-blue-500 focus:outline-none"
           />
           <datalist id="event-timezone-suggestions">
@@ -304,9 +312,6 @@ export default function EventDetailsSection({ event }: EventDetailsSectionProps)
               <option key={tz} value={tz} />
             ))}
           </datalist>
-          <p className="text-xs text-gray-400 mt-1">
-            IANA timezone used for public schedule times and report exports
-          </p>
         </div>
 
         <div>

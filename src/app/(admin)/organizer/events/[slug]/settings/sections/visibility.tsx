@@ -59,12 +59,15 @@ export default function VisibilitySection({ event }: VisibilitySectionProps) {
     <div className="max-w-2xl">
       <h2 className="mb-2 text-xl font-bold text-white">Visibility &amp; access</h2>
       <p className="mb-6 text-sm text-gray-400">
-        Control whether this event appears in public listings and whether visitors
-        need a shared password to open the event site.
+        Choose who can find this event and whether a shared password is required
+        to open the event site.
       </p>
 
       <form onSubmit={handleSubmit} className="space-y-6">
-        <fieldset className="space-y-3">
+        <fieldset
+          className="space-y-3"
+          aria-describedby={fieldHelpDescribedById('event-settings.visibility')}
+        >
           <legend className="mb-2 flex items-center gap-1.5 text-sm font-medium text-gray-300">
             Visibility
             <FieldHelp fieldKey="event-settings.visibility" label="Visibility" />
@@ -86,8 +89,7 @@ export default function VisibilitySection({ event }: VisibilitySectionProps) {
             <span>
               <span className="block text-sm font-medium text-white">Public</span>
               <span className="mt-1 block text-xs text-gray-400">
-                Listed on the events index and homepage, included in the sitemap,
-                and indexable by search engines. Default for new and existing events.
+                Shown in event listings and searchable. Default for most events.
               </span>
             </span>
           </label>
@@ -105,9 +107,8 @@ export default function VisibilitySection({ event }: VisibilitySectionProps) {
             <span>
               <span className="block text-sm font-medium text-white">Private</span>
               <span className="mt-1 block text-xs text-gray-400">
-                Unlisted: excluded from public listings and the sitemap, and marked
-                noindex. Anyone with the direct link can still open the event unless
-                you set an access password below.
+                Hidden from listings. Anyone with the link can open it unless you
+                add an access password below.
               </span>
             </span>
           </label>
@@ -126,14 +127,6 @@ export default function VisibilitySection({ event }: VisibilitySectionProps) {
                   label="Access password"
                 />
               </label>
-              <p
-                id={fieldHelpDescribedById('event-settings.access-password')}
-                className="mb-2 text-xs text-gray-500"
-              >
-                Shared secret for invite-only dinners, cohorts, and internal previews.
-                Stored as a one-way hash — never shown again after save. Leave blank
-                to keep the current password (if any).
-              </p>
               <input
                 id="event-access-password-set"
                 type="password"
@@ -147,6 +140,9 @@ export default function VisibilitySection({ event }: VisibilitySectionProps) {
                 placeholder={
                   hasPassword ? '••••••••  (enter new to replace)' : 'No password set'
                 }
+                aria-describedby={fieldHelpDescribedById(
+                  'event-settings.access-password'
+                )}
                 className="w-full rounded-md border border-gray-600 bg-gray-800 px-3 py-2 text-sm text-white placeholder:text-gray-500 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500 disabled:opacity-50"
               />
             </div>
@@ -170,18 +166,18 @@ export default function VisibilitySection({ event }: VisibilitySectionProps) {
             <div className="rounded-md border border-amber-600/30 bg-amber-900/20 p-3 text-xs text-amber-100/80">
               {hasPassword && !clearPassword && !password ? (
                 <p>
-                  An access password is currently set. Visitors without the unlock
-                  cookie see a password prompt on all public event pages.
+                  A password is set. Guests who have not unlocked the event see a
+                  password prompt on public pages.
                 </p>
               ) : clearPassword || (!hasPassword && !password) ? (
                 <p>
-                  No password: the event stays unlisted but anyone with the link can
+                  No password: the event stays unlisted, but anyone with the link can
                   view it without a prompt.
                 </p>
               ) : (
                 <p>
-                  Saving will hash the new password and require it for public event
-                  pages until visitors unlock access.
+                  Saving will require this password on public event pages until
+                  guests unlock access.
                 </p>
               )}
             </div>

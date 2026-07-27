@@ -104,7 +104,7 @@ describe('contextual help registry', () => {
     });
   });
 
-  it('keeps required inline hints programmatically associated with their fields', async () => {
+  it('keeps required field help programmatically associated with their fields', async () => {
     const [ticketManager, ticketSettings, cfpReview] = await Promise.all([
       readFile(
         'src/app/(admin)/organizer/events/[slug]/tickets/ticket-types-manager.tsx',
@@ -120,14 +120,20 @@ describe('contextual help registry', () => {
       ),
     ]);
 
-    expect(ticketManager.match(/aria-describedby="ticket-sale-window-help"/g)).toHaveLength(2);
-    expect(ticketManager).toContain('id="ticket-sale-window-help"');
-    // Sale-window help may share aria-describedby with field-help ids; require the
-    // shared help id to appear on both start/end controls plus the help element.
-    expect(
-      ticketSettings.match(/new-ticket-sale-window-help/g)?.length
-    ).toBeGreaterThanOrEqual(3);
-    expect(ticketSettings).toContain('id="new-ticket-sale-window-help"');
+    // Ticket manager + settings: field-level FieldHelp only (#723).
+    expect(ticketManager).toContain("fieldHelpDescribedById('tickets.saleStartsAt')");
+    expect(ticketManager).toContain("fieldHelpDescribedById('tickets.saleEndsAt')");
+    expect(ticketManager).toContain('fieldKey="tickets.tierGroup"');
+    expect(ticketManager).toContain('fieldKey="tickets.roleKind"');
+    expect(ticketManager).not.toContain('ticket-sale-window-help');
+    expect(ticketManager).not.toContain('ticket-tier-help');
+    expect(ticketManager).not.toContain('ticket-role-help');
+
+    expect(ticketSettings).toContain("fieldHelpDescribedById('tickets.saleStartsAt')");
+    expect(ticketSettings).toContain("fieldHelpDescribedById('tickets.saleEndsAt')");
+    expect(ticketSettings).toContain('fieldKey="tickets.saleStartsAt"');
+    expect(ticketSettings).toContain('fieldKey="tickets.saleEndsAt"');
+    expect(ticketSettings).not.toContain('new-ticket-sale-window-help');
     for (const field of ['starts', 'ends']) {
       expect(ticketSettings).toContain(`htmlFor="new-ticket-sale-${field}-at"`);
       expect(ticketSettings).toContain(`id="new-ticket-sale-${field}-at"`);

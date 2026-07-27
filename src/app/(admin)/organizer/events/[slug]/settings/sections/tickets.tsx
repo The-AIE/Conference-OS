@@ -225,10 +225,6 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
                   />
                 </label>
               </div>
-              <p className="ml-6 mt-1 text-xs text-gray-400">
-                Secure links change the attendee identity, rotate the QR code, and
-                stop working after check-in.
-              </p>
             </div>
 
             <div>
@@ -251,9 +247,6 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
                 aria-describedby={fieldHelpDescribedById('tickets.transferCutoff')}
                 className="w-full rounded-lg bg-gray-700 border border-gray-600 px-4 py-2 text-white focus:border-blue-500 focus:outline-none"
               />
-              <p className="mt-1 text-xs text-gray-400">
-                The time is interpreted in your browser&apos;s local timezone.
-              </p>
             </div>
 
             <button
@@ -387,9 +380,10 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
               <div>
                 <label
                   htmlFor="new-ticket-role"
-                  className="mb-1 block text-xs font-medium text-gray-300"
+                  className="mb-1 flex items-center gap-1.5 text-xs font-medium text-gray-300"
                 >
                   Role
+                  <FieldHelp fieldKey="tickets.roleKind" label="Role" />
                 </label>
                 <select
                   id="new-ticket-role"
@@ -400,6 +394,7 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
                       roleKind: normalizeTicketRoleKind(e.target.value),
                     })
                   }
+                  aria-describedby={fieldHelpDescribedById('tickets.roleKind')}
                   className="w-full rounded bg-gray-600 border border-gray-500 px-3 py-1 text-sm text-white focus:border-blue-500 focus:outline-none"
                 >
                   {TICKET_ROLE_KINDS.map((kind) => (
@@ -408,9 +403,6 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
                     </option>
                   ))}
                 </select>
-                <p className="mt-1 text-xs text-gray-400">
-                  Controls reply-to routing and messaging audience badges.
-                </p>
               </div>
 
               <div className="space-y-2">
@@ -484,7 +476,7 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
                   </label>
                   <input
                     id="new-ticket-sale-starts-at"
-                    aria-describedby={`${fieldHelpDescribedById('tickets.saleStartsAt')} new-ticket-sale-window-help`}
+                    aria-describedby={fieldHelpDescribedById('tickets.saleStartsAt')}
                     type="datetime-local"
                     value={createForm.saleStartsAt}
                     onChange={(e) =>
@@ -506,7 +498,7 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
                   </label>
                   <input
                     id="new-ticket-sale-ends-at"
-                    aria-describedby={`${fieldHelpDescribedById('tickets.saleEndsAt')} new-ticket-sale-window-help`}
+                    aria-describedby={fieldHelpDescribedById('tickets.saleEndsAt')}
                     type="datetime-local"
                     value={createForm.saleEndsAt}
                     onChange={(e) =>
@@ -519,11 +511,6 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
                   />
                 </div>
               </div>
-              <p id="new-ticket-sale-window-help" className="text-xs text-gray-400">
-                Optional. Times use your browser&apos;s local timezone. Leave the start
-                blank to make this ticket available as soon as event ticket sales open;
-                leave the end blank to keep it available until event ticket sales close.
-              </p>
 
               <div className="flex gap-2">
                 <button

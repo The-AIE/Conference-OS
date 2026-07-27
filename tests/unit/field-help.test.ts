@@ -143,6 +143,51 @@ describe('field help registry', () => {
     }
   });
 
+  it('covers phase-3 always-on sweep fields (#723)', () => {
+    const required = [
+      'event-settings.description',
+      'event-settings.eventFormat',
+      'event-settings.eventType',
+      'event-settings.timezone',
+      'event-settings.visibility',
+      'event-settings.access-password',
+      'tickets.roleKind',
+      'ai-agent.name',
+      'ai-agent.greeting',
+      'ai-agent.avatarUrl',
+      'ai-agent.context',
+      'tracking.gaMeasurementId',
+      'tracking.metaPixelId',
+      'tracking.linkedinPartnerId',
+      'tracking.customHeadScripts',
+      'profile.avatarUrl',
+    ] as const;
+
+    for (const key of required) {
+      expect(FIELD_HELP[key]).toBeDefined();
+      expect(FIELD_HELP[key].hint.length).toBeLessThanOrEqual(FIELD_HELP_HINT_MAX_LENGTH);
+    }
+  });
+
+  it('writes sampled hints for end users, not developers', () => {
+    const samples = [
+      FIELD_HELP['event-settings.timezone'].hint,
+      FIELD_HELP['tickets.price'].hint,
+      FIELD_HELP['tickets.roleKind'].hint,
+      FIELD_HELP['tracking.customHeadScripts'].hint,
+      FIELD_HELP['event-settings.access-password'].hint,
+    ];
+    for (const hint of samples) {
+      expect(hint).not.toMatch(/\bIANA\b/);
+      expect(hint).not.toMatch(/\bcents\b/i);
+      expect(hint).not.toMatch(/\bnoindex\b/i);
+      expect(hint).not.toMatch(/\breply-to routing\b/i);
+      expect(hint).not.toMatch(/\bone-way hash\b/i);
+    }
+    expect(FIELD_HELP['event-settings.timezone'].hint).toMatch(/timezone|city zone/i);
+    expect(FIELD_HELP['tickets.price'].hint).toMatch(/dollars|price/i);
+  });
+
   it('wires FieldHelp into phase-2 form sources', () => {
     const tickets = sourceOf(
       'src/app/(admin)/organizer/events/[slug]/settings/sections/tickets.tsx'
@@ -174,5 +219,60 @@ describe('field help registry', () => {
     expect(register).toContain('fieldKey="register.email"');
     expect(register).toContain('fieldHelpDescribedById(\'register.discountCode\')');
     expect(register).toContain('fieldKey="register.paymentMethod"');
+  });
+
+  it('wires FieldHelp into phase-3 form sources and drops always-on help blocks', () => {
+    const details = sourceOf(
+      'src/app/(admin)/organizer/events/[slug]/settings/sections/event-details.tsx'
+    );
+    const tickets = sourceOf(
+      'src/app/(admin)/organizer/events/[slug]/settings/sections/tickets.tsx'
+    );
+    const tracking = sourceOf(
+      'src/app/(admin)/organizer/events/[slug]/settings/sections/tracking.tsx'
+    );
+    const ai = sourceOf(
+      'src/app/(admin)/organizer/events/[slug]/settings/sections/ai-agent.tsx'
+    );
+    const visibility = sourceOf(
+      'src/app/(admin)/organizer/events/[slug]/settings/sections/visibility.tsx'
+    );
+    const profile = sourceOf('src/app/(public)/profile/profile-form.tsx');
+    const newEvent = sourceOf('src/app/(admin)/organizer/events/new/page.tsx');
+    const ticketManager = sourceOf(
+      'src/app/(admin)/organizer/events/[slug]/tickets/ticket-types-manager.tsx'
+    );
+
+    expect(details).toContain('fieldKey="event-settings.eventType"');
+    expect(details).toContain('fieldKey="event-settings.timezone"');
+    expect(details).not.toContain('getEventTypeHelpText');
+    expect(details).not.toContain('Used in URLs');
+    expect(details).not.toContain('IANA timezone');
+
+    expect(tickets).toContain('fieldKey="tickets.roleKind"');
+    expect(tickets).not.toContain('new-ticket-sale-window-help');
+    expect(tickets).not.toContain('Controls reply-to routing');
+
+    expect(ticketManager).toContain('fieldKey="tickets.tierGroup"');
+    expect(ticketManager).not.toContain('ticket-sale-window-help');
+    expect(ticketManager).not.toContain('reply-to routing');
+
+    expect(tracking).toContain('fieldKey="tracking.gaMeasurementId"');
+    expect(tracking).not.toMatch(/<p className="mt-1 text-xs text-gray-500">\{help\}<\/p>/);
+
+    expect(ai).toContain('fieldKey="ai-agent.name"');
+    expect(ai).toContain('fieldKey="ai-agent.context"');
+    expect(ai).not.toContain('The name of your AI assistant');
+
+    expect(visibility).toContain('fieldKey="event-settings.visibility"');
+    expect(visibility).toContain('fieldKey="event-settings.access-password"');
+    expect(visibility).not.toContain('one-way hash');
+    expect(visibility).not.toContain('noindex');
+
+    expect(profile).toContain('fieldKey="profile.avatarUrl"');
+    expect(profile).not.toContain('avatarUrl-hint');
+
+    expect(newEvent).toContain('fieldKey="event-settings.slug"');
+    expect(newEvent).not.toContain('Used in URLs');
   });
 });

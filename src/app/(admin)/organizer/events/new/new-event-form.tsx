@@ -24,11 +24,8 @@ import {
 } from "@/components/ui/select";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { toast } from "sonner";
-import {
-  EVENT_TYPE_OPTIONS,
-  getEventTypeHelpText,
-  getSuggestedEventFormat,
-} from "@/lib/event-type";
+import { EVENT_TYPE_OPTIONS, getSuggestedEventFormat } from "@/lib/event-type";
+import { FieldHelp, fieldHelpDescribedById } from "@/components/field-help";
 
 function slugify(str: string): string {
   return str
@@ -120,7 +117,10 @@ export function NewEventForm({ venues }: { venues: Venue[] }) {
         <CardContent>
           <form action={handleSubmit} className="space-y-4">
             <div className="space-y-2">
-              <Label htmlFor="name">Event Name</Label>
+              <Label htmlFor="name" className="inline-flex items-center gap-1.5">
+                Event Name
+                <FieldHelp fieldKey="event-settings.name" label="Event Name" />
+              </Label>
               <Input
                 id="name"
                 name="name"
@@ -128,11 +128,15 @@ export function NewEventForm({ venues }: { venues: Venue[] }) {
                 onChange={(e) => handleNameChange(e.target.value)}
                 placeholder="My Conference 2026"
                 required
+                aria-describedby={fieldHelpDescribedById("event-settings.name")}
               />
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="slug">URL Slug</Label>
+              <Label htmlFor="slug" className="inline-flex items-center gap-1.5">
+                URL Slug
+                <FieldHelp fieldKey="event-settings.slug" label="URL Slug" />
+              </Label>
               <Input
                 id="slug"
                 name="slug"
@@ -143,10 +147,8 @@ export function NewEventForm({ venues }: { venues: Venue[] }) {
                 }}
                 placeholder="my-conference-2026"
                 required
+                aria-describedby={fieldHelpDescribedById("event-settings.slug")}
               />
-              <p className="text-xs text-muted-foreground">
-                This will be used in the event URL: yoursite.com/{slug || "my-event"}
-              </p>
             </div>
 
             <div className="space-y-2">
@@ -185,13 +187,20 @@ export function NewEventForm({ venues }: { venues: Venue[] }) {
             <div className="border-t pt-4 mt-2"><h3 className="text-sm font-medium text-muted-foreground mb-3">Configuration</h3></div>
 
             <div className="space-y-2">
-              <Label htmlFor="eventType">Event type</Label>
+              <Label htmlFor="eventType" className="inline-flex items-center gap-1.5">
+                Event type
+                <FieldHelp fieldKey="event-settings.eventType" label="Event type" />
+              </Label>
               <Select
                 name="eventType"
                 value={eventType}
                 onValueChange={(v) => handleEventTypeChange(v as EventType)}
               >
-                <SelectTrigger className="w-full" id="eventType">
+                <SelectTrigger
+                  className="w-full"
+                  id="eventType"
+                  aria-describedby={fieldHelpDescribedById("event-settings.eventType")}
+                >
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -202,14 +211,17 @@ export function NewEventForm({ venues }: { venues: Venue[] }) {
                   ))}
                 </SelectContent>
               </Select>
-              <p className="text-xs text-muted-foreground">
-                {getEventTypeHelpText(eventType)}
-              </p>
             </div>
 
             <div className="grid grid-cols-2 gap-4">
               <div className="space-y-2">
-                <Label htmlFor="eventFormat">Format</Label>
+                <Label htmlFor="eventFormat" className="inline-flex items-center gap-1.5">
+                  Format
+                  <FieldHelp
+                    fieldKey="event-settings.eventFormat"
+                    label="Format"
+                  />
+                </Label>
                 <Select
                   name="eventFormat"
                   value={eventFormat}
@@ -218,7 +230,13 @@ export function NewEventForm({ venues }: { venues: Venue[] }) {
                     setEventFormat(v as EventFormat);
                   }}
                 >
-                  <SelectTrigger className="w-full" id="eventFormat">
+                  <SelectTrigger
+                    className="w-full"
+                    id="eventFormat"
+                    aria-describedby={fieldHelpDescribedById(
+                      "event-settings.eventFormat"
+                    )}
+                  >
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -227,14 +245,18 @@ export function NewEventForm({ venues }: { venues: Venue[] }) {
                     <SelectItem value="HYBRID">Hybrid</SelectItem>
                   </SelectContent>
                 </Select>
-                <p className="text-xs text-muted-foreground">
-                  Delivery modality — separate from event type above.
-                </p>
               </div>
               <div className="space-y-2">
-                <Label htmlFor="status">Status</Label>
+                <Label htmlFor="status" className="inline-flex items-center gap-1.5">
+                  Status
+                  <FieldHelp fieldKey="event-settings.status" label="Status" />
+                </Label>
                 <Select name="status" defaultValue="DRAFT">
-                  <SelectTrigger className="w-full">
+                  <SelectTrigger
+                    className="w-full"
+                    id="status"
+                    aria-describedby={fieldHelpDescribedById("event-settings.status")}
+                  >
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>

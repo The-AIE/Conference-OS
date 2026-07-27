@@ -5,6 +5,7 @@
  * via any medium, is strictly prohibited.
  */
 import { useState } from "react";
+import { FieldHelp, fieldHelpDescribedById } from "@/components/field-help";
 
 export interface ProfileFormValues {
   city: string;
@@ -161,8 +162,9 @@ export function ProfileForm({
         </legend>
 
         <div>
-          <label htmlFor="avatarUrl" className={labelClass}>
+          <label htmlFor="avatarUrl" className={`${labelClass} inline-flex items-center gap-1.5`}>
             Profile photo URL
+            <FieldHelp fieldKey="profile.avatarUrl" label="Profile photo URL" />
           </label>
           <input
             id="avatarUrl"
@@ -174,11 +176,8 @@ export function ProfileForm({
             className={inputClass}
             disabled={isSaving}
             autoComplete="photo"
+            aria-describedby={fieldHelpDescribedById("profile.avatarUrl")}
           />
-          <p id="avatarUrl-hint" className="mt-1 text-xs text-gray-500">
-            Leave blank to use the photo from your sign-in provider. Must be a
-            public https image URL.
-          </p>
         </div>
 
         <div className="grid gap-4 sm:grid-cols-2">

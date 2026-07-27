@@ -30,6 +30,7 @@ import {
   isTierProgressionRule,
   type TierProgressionRule,
 } from '@/lib/ticket-tiers';
+import { FieldHelp, fieldHelpDescribedById } from '@/components/field-help';
 
 type TicketTypeWithInventory = TicketType & {
   sold: number;
@@ -303,85 +304,140 @@ export default function TicketTypesManagerClient({
           aria-busy={isLoading}
         >
           <div className="mb-4 grid gap-4 md:grid-cols-2">
-            <label className="text-sm font-medium">
-              Name *
+            <div>
+              <label
+                htmlFor="ticket-manager-name"
+                className="inline-flex items-center gap-1.5 text-sm font-medium"
+              >
+                Name *
+                <FieldHelp fieldKey="tickets.name" label="Name" />
+              </label>
               <input
+                id="ticket-manager-name"
                 required
                 value={form.name}
                 onChange={(e) => setForm({ ...form, name: e.target.value })}
+                aria-describedby={fieldHelpDescribedById('tickets.name')}
                 className={`mt-2 w-full rounded border border-gray-600 bg-gray-700 px-3 py-2 ${focusRing}`}
               />
-            </label>
-            <label className="text-sm font-medium">
-              Price (USD) *
+            </div>
+            <div>
+              <label
+                htmlFor="ticket-manager-price"
+                className="inline-flex items-center gap-1.5 text-sm font-medium"
+              >
+                Price (USD) *
+                <FieldHelp fieldKey="tickets.price" label="Price" />
+              </label>
               <input
+                id="ticket-manager-price"
                 required
                 min="0"
                 type="number"
                 step="0.01"
                 value={form.price}
                 onChange={(e) => setForm({ ...form, price: e.target.value })}
+                aria-describedby={fieldHelpDescribedById('tickets.price')}
                 className={`mt-2 w-full rounded border border-gray-600 bg-gray-700 px-3 py-2 ${focusRing}`}
               />
-            </label>
-            <label className="text-sm font-medium">
-              Description
+            </div>
+            <div>
+              <label
+                htmlFor="ticket-manager-description"
+                className="inline-flex items-center gap-1.5 text-sm font-medium"
+              >
+                Description
+                <FieldHelp fieldKey="tickets.description" label="Description" />
+              </label>
               <input
+                id="ticket-manager-description"
                 value={form.description}
                 onChange={(e) => setForm({ ...form, description: e.target.value })}
+                aria-describedby={fieldHelpDescribedById('tickets.description')}
                 className={`mt-2 w-full rounded border border-gray-600 bg-gray-700 px-3 py-2 ${focusRing}`}
               />
-            </label>
-            <label className="text-sm font-medium">
-              Quantity *
+            </div>
+            <div>
+              <label
+                htmlFor="ticket-manager-quantity"
+                className="inline-flex items-center gap-1.5 text-sm font-medium"
+              >
+                Quantity *
+                <FieldHelp fieldKey="tickets.quantity" label="Quantity" />
+              </label>
               <input
+                id="ticket-manager-quantity"
                 required
                 min="0"
                 type="number"
                 value={form.quantity}
                 onChange={(e) => setForm({ ...form, quantity: e.target.value })}
+                aria-describedby={fieldHelpDescribedById('tickets.quantity')}
                 className={`mt-2 w-full rounded border border-gray-600 bg-gray-700 px-3 py-2 ${focusRing}`}
               />
-            </label>
-            <label className="text-sm font-medium">
-              Sale starts
+            </div>
+            <div>
+              <label
+                htmlFor="ticket-manager-sale-starts"
+                className="inline-flex items-center gap-1.5 text-sm font-medium"
+              >
+                Sale starts
+                <FieldHelp fieldKey="tickets.saleStartsAt" label="Sale starts" />
+              </label>
               <input
-                aria-describedby="ticket-sale-window-help"
+                id="ticket-manager-sale-starts"
+                aria-describedby={fieldHelpDescribedById('tickets.saleStartsAt')}
                 type="date"
                 value={form.saleStartsAt}
                 onChange={(e) => setForm({ ...form, saleStartsAt: e.target.value })}
                 className={`mt-2 w-full rounded border border-gray-600 bg-gray-700 px-3 py-2 ${focusRing}`}
               />
-            </label>
-            <label className="text-sm font-medium">
-              Sale ends
+            </div>
+            <div>
+              <label
+                htmlFor="ticket-manager-sale-ends"
+                className="inline-flex items-center gap-1.5 text-sm font-medium"
+              >
+                Sale ends
+                <FieldHelp fieldKey="tickets.saleEndsAt" label="Sale ends" />
+              </label>
               <input
-                aria-describedby="ticket-sale-window-help"
+                id="ticket-manager-sale-ends"
+                aria-describedby={fieldHelpDescribedById('tickets.saleEndsAt')}
                 type="date"
                 value={form.saleEndsAt}
                 onChange={(e) => setForm({ ...form, saleEndsAt: e.target.value })}
                 className={`mt-2 w-full rounded border border-gray-600 bg-gray-700 px-3 py-2 ${focusRing}`}
               />
-            </label>
-            <p id="ticket-sale-window-help" className="text-xs text-gray-400 md:col-span-2">
-              Optional. Leave the start blank to make this ticket available as soon as
-              event ticket sales open; leave the end blank to keep it available until
-              event ticket sales close.
-            </p>
-            <label className="text-sm font-medium">
-              Tier group
+            </div>
+            <div>
+              <label
+                htmlFor="ticket-manager-tier-group"
+                className="inline-flex items-center gap-1.5 text-sm font-medium"
+              >
+                Tier group
+                <FieldHelp fieldKey="tickets.tierGroup" label="Tier group" />
+              </label>
               <input
-                aria-describedby="ticket-tier-help"
+                id="ticket-manager-tier-group"
+                aria-describedby={fieldHelpDescribedById('tickets.tierGroup')}
                 value={form.tierGroup}
                 onChange={(e) => setForm({ ...form, tierGroup: e.target.value })}
                 placeholder="e.g. day-2 or leave blank"
                 className={`mt-2 w-full rounded border border-gray-600 bg-gray-700 px-3 py-2 ${focusRing}`}
               />
-            </label>
-            <label className="text-sm font-medium">
-              Tier order
+            </div>
+            <div>
+              <label
+                htmlFor="ticket-manager-tier-order"
+                className="inline-flex items-center gap-1.5 text-sm font-medium"
+              >
+                Tier order
+                <FieldHelp fieldKey="tickets.tierOrder" label="Tier order" />
+              </label>
               <input
-                aria-describedby="ticket-tier-help"
+                id="ticket-manager-tier-order"
+                aria-describedby={fieldHelpDescribedById('tickets.tierOrder')}
                 min="1"
                 type="number"
                 value={form.tierOrder}
@@ -390,11 +446,21 @@ export default function TicketTypesManagerClient({
                 disabled={!form.tierGroup.trim()}
                 className={`mt-2 w-full rounded border border-gray-600 bg-gray-700 px-3 py-2 disabled:opacity-50 ${focusRing}`}
               />
-            </label>
-            <label className="text-sm font-medium md:col-span-2">
-              Progression rule
+            </div>
+            <div className="md:col-span-2">
+              <label
+                htmlFor="ticket-manager-progression"
+                className="inline-flex items-center gap-1.5 text-sm font-medium"
+              >
+                Progression rule
+                <FieldHelp
+                  fieldKey="tickets.tierProgressionRule"
+                  label="Progression rule"
+                />
+              </label>
               <select
-                aria-describedby="ticket-tier-help"
+                id="ticket-manager-progression"
+                aria-describedby={fieldHelpDescribedById('tickets.tierProgressionRule')}
                 value={form.tierProgressionRule}
                 onChange={(e) =>
                   setForm({
@@ -414,18 +480,19 @@ export default function TicketTypesManagerClient({
                   </option>
                 ))}
               </select>
-            </label>
-            <p id="ticket-tier-help" className="text-xs text-gray-400 md:col-span-2">
-              Leave tier group blank for a standalone ticket. Tickets that share a
-              group form a sequential ladder: only the lowest open tier is purchasable
-              until it sells out (or its sale window ends, when that rule is selected).
-              Order must be unique and positive within the group.
-            </p>
+            </div>
           </div>
           <div className="mb-6 flex flex-wrap items-end gap-6">
-            <label className="text-sm font-medium">
-              Role
+            <div>
+              <label
+                htmlFor="ticket-manager-role"
+                className="inline-flex items-center gap-1.5 text-sm font-medium"
+              >
+                Role
+                <FieldHelp fieldKey="tickets.roleKind" label="Role" />
+              </label>
               <select
+                id="ticket-manager-role"
                 value={form.roleKind}
                 onChange={(e) =>
                   setForm({
@@ -434,7 +501,7 @@ export default function TicketTypesManagerClient({
                   })
                 }
                 className={`mt-2 block w-full min-w-[12rem] rounded border border-gray-600 bg-gray-700 px-3 py-2 ${focusRing}`}
-                aria-describedby="ticket-role-help"
+                aria-describedby={fieldHelpDescribedById('tickets.roleKind')}
               >
                 {TICKET_ROLE_KINDS.map((kind) => (
                   <option key={kind} value={kind}>
@@ -442,20 +509,18 @@ export default function TicketTypesManagerClient({
                   </option>
                 ))}
               </select>
-            </label>
-            <label className="text-sm font-medium">
+            </div>
+            <label className="inline-flex items-center gap-1.5 text-sm font-medium">
               <input
                 type="checkbox"
                 checked={form.isVirtual}
                 onChange={(e) => setForm({ ...form, isVirtual: e.target.checked })}
                 className="mr-2"
+                aria-describedby={fieldHelpDescribedById('tickets.isVirtual')}
               />
               Virtual ticket
+              <FieldHelp fieldKey="tickets.isVirtual" label="Virtual ticket" />
             </label>
-            <p id="ticket-role-help" className="w-full text-xs text-gray-400">
-              Role drives group-messaging badges and reply-to routing. Vendor keeps
-              the legacy vendor-class flag in sync for reports and filters.
-            </p>
           </div>
           <div className="flex flex-wrap gap-2">
             <button

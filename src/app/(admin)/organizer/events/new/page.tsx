@@ -11,6 +11,7 @@ import { createEvent } from './actions';
 import { ArrowLeft } from 'lucide-react';
 import Link from 'next/link';
 import type { EventStatus } from '@prisma/client';
+import { FieldHelp, fieldHelpDescribedById } from '@/components/field-help';
 
 export default function NewEventPage() {
   const router = useRouter();
@@ -131,8 +132,12 @@ export default function NewEventPage() {
 
           {/* Event Name */}
           <div>
-            <label htmlFor="name" className="block text-sm font-medium text-gray-300">
+            <label
+              htmlFor="name"
+              className="flex items-center gap-1.5 text-sm font-medium text-gray-300"
+            >
               Event Name <span className="text-red-400">*</span>
+              <FieldHelp fieldKey="event-settings.name" label="Event Name" />
             </label>
             <input
               type="text"
@@ -140,6 +145,7 @@ export default function NewEventPage() {
               value={formData.name}
               onChange={handleNameChange}
               placeholder="e.g., Tech Conference 2024"
+              aria-describedby={fieldHelpDescribedById('event-settings.name')}
               className="mt-2 w-full rounded-lg border border-gray-600 bg-gray-700 px-4 py-2 text-white placeholder-gray-500 focus:border-blue-500 focus:outline-none"
               disabled={isLoading}
             />
@@ -147,8 +153,12 @@ export default function NewEventPage() {
 
           {/* Slug */}
           <div>
-            <label htmlFor="slug" className="block text-sm font-medium text-gray-300">
+            <label
+              htmlFor="slug"
+              className="flex items-center gap-1.5 text-sm font-medium text-gray-300"
+            >
               URL Slug <span className="text-red-400">*</span>
+              <FieldHelp fieldKey="event-settings.slug" label="URL Slug" />
             </label>
             <input
               type="text"
@@ -156,10 +166,10 @@ export default function NewEventPage() {
               value={formData.slug}
               onChange={handleSlugChange}
               placeholder="tech-conference-2024"
+              aria-describedby={fieldHelpDescribedById('event-settings.slug')}
               className="mt-2 w-full rounded-lg border border-gray-600 bg-gray-700 px-4 py-2 text-white placeholder-gray-500 focus:border-blue-500 focus:outline-none"
               disabled={isLoading}
             />
-            <p className="mt-1 text-xs text-gray-400">Auto-generated from event name. Used in URLs.</p>
           </div>
 
           {/* Description */}

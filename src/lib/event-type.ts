@@ -56,7 +56,11 @@ export type EventTypeKey = (typeof EVENT_TYPES)[number];
 export type EventTypeMeta = {
   value: EventTypeKey;
   label: string;
-  /** Short help shown under the organizer type picker. */
+  /**
+   * Short description of what this type is for (catalog / API consumers).
+   * On-screen form help uses FieldHelp (`event-settings.eventType`) instead
+   * of always-on copy under the picker (#723).
+   */
   helpText: string;
   /** Public/organizer badge color classes (dark UI). */
   badgeClassName: string;
@@ -71,49 +75,49 @@ export const EVENT_TYPE_META: Record<EventTypeKey, EventTypeMeta> = {
     value: 'CONFERENCE',
     label: 'Conference',
     helpText:
-      'Multi-session event with tracks, CFP, sponsors, and a full schedule.',
+      'Multi-session event with tracks, a call for speakers, sponsors, and a full schedule.',
     badgeClassName: 'bg-blue-900/80 text-blue-100',
   },
   WEBINAR: {
     value: 'WEBINAR',
     label: 'Webinar',
     helpText:
-      'Single online session with free or low-friction registration. No venue, no tracks — one talk and a link.',
+      'One online session with simple registration. No venue or tracks — one talk and a join link.',
     badgeClassName: 'bg-sky-900/80 text-sky-100',
   },
   MEETUP: {
     value: 'MEETUP',
     label: 'Meetup',
     helpText:
-      'Recurring community gathering. Small, venue-led, RSVP rather than ticketing, and no CFP.',
+      'Community gathering at a venue. RSVP rather than full ticketing, and no call for speakers.',
     badgeClassName: 'bg-emerald-900/80 text-emerald-100',
   },
   VIRTUAL: {
     value: 'VIRTUAL',
     label: 'Virtual',
     helpText:
-      'Online-first event. Prefer virtual sessions and stream links; venue is optional.',
+      'Online-first event. Prefer live sessions and stream links; a venue is optional.',
     badgeClassName: 'bg-violet-900/80 text-violet-100',
   },
   DINNER: {
     value: 'DINNER',
     label: 'Dinner',
     helpText:
-      'Single seated gathering with capacity-focused RSVP. No multi-track agenda or expo floor.',
+      'Seated gathering with limited capacity RSVP. No multi-track agenda or expo floor.',
     badgeClassName: 'bg-amber-900/80 text-amber-100',
   },
   COHORT: {
     value: 'COHORT',
     label: 'Cohort',
     helpText:
-      'Recurring group program (mastermind/coaching). Emphasize enrollment and meeting schedule over tracks/expo.',
+      'Recurring group program (mastermind or coaching). Focus on enrollment and meeting dates over tracks.',
     badgeClassName: 'bg-teal-900/80 text-teal-100',
   },
   DESTINATION: {
     value: 'DESTINATION',
     label: 'Destination',
     helpText:
-      'Location-based retreat or mastermind. Small group with travel/lodging context.',
+      'Location-based retreat or mastermind. Small group with travel and lodging context.',
     badgeClassName: 'bg-rose-900/80 text-rose-100',
   },
 };

@@ -11,6 +11,10 @@
  * Adding help for a field = adding one entry here; components only render
  * `<FieldHelp fieldKey="..." />` and wire `aria-describedby`.
  *
+ * Help is hidden by default and revealed only via the field-level "?"
+ * popover (`FieldHelp`). Copy is written for the person using the form —
+ * organizers or attendees — not developers.
+ *
  * `learnMoreKey` is a feature id from `getContextualHelpByFeature`. "Learn
  * more" deep-links into the central manual at
  * `/help/{guide}#{section}` (via `getFieldHelpLearnMoreHref`) and also opens
@@ -32,22 +36,38 @@ export interface FieldHelpEntry {
 }
 
 /**
- * Registry of field help. Phase 1: Event Settings proof fields. Phase 2: tickets
- * create, CFP config, scholarships config, and public register. Phase 3 expands
- * remaining forms.
+ * Registry of field help. Phase 1–2 cover event settings proof fields, tickets,
+ * CFP, scholarships, and public register. Phase 3 (#723) sweeps remaining
+ * always-on form help into the same "?" popover pattern.
  */
 export const FIELD_HELP = {
-  // --- Phase 1: event settings ---
+  // --- Event details / settings ---
   'event-settings.name': {
     hint: 'Public name shown on the event site, tickets, and emails. Keep it short and recognizable.',
     learnMoreKey: 'event-settings',
   },
   'event-settings.slug': {
-    hint: 'URL segment for this event (for example /events/my-summit). Changing it breaks existing links.',
+    hint: 'Short link for this event (for example /events/my-summit). Changing it breaks existing links people already have.',
+    learnMoreKey: 'event-settings',
+  },
+  'event-settings.description': {
+    hint: 'Short public summary of the event. Visitors see this on the event home page and share previews.',
     learnMoreKey: 'event-settings',
   },
   'event-settings.status': {
     hint: 'Draft stays private. Publish when the public page and registration should go live.',
+    learnMoreKey: 'event-settings',
+  },
+  'event-settings.eventFormat': {
+    hint: 'How people attend: in person, online, or both. Separate from event type (conference, dinner, webinar).',
+    learnMoreKey: 'event-settings',
+  },
+  'event-settings.eventType': {
+    hint: 'Sets the shape of this event. Conference is multi-session; dinner is seated RSVP; webinar is one online session.',
+    learnMoreKey: 'event-settings',
+  },
+  'event-settings.timezone': {
+    hint: 'Timezone for schedule times and downloads. Pick a city zone such as America/New_York so times stay correct.',
     learnMoreKey: 'event-settings',
   },
   'event-settings.totalCapacity': {
@@ -71,17 +91,25 @@ export const FIELD_HELP = {
     learnMoreKey: 'event-operations',
   },
   'event-settings.supportEmail': {
-    hint: 'Fallback contact when the AI agent is off or escalates. Visitors see this email for help.',
+    hint: 'Backup contact when the AI assistant is off or hands off. Visitors see this email when they need a person.',
     learnMoreKey: 'organizer-api',
   },
+  'event-settings.visibility': {
+    hint: 'Public events appear in listings and search. Private events stay unlisted; only people with the link can open them.',
+    learnMoreKey: 'event-settings',
+  },
+  'event-settings.access-password': {
+    hint: 'Optional shared password for invite-only access. Leave blank to keep the current password, if any.',
+    learnMoreKey: 'event-settings',
+  },
 
-  // --- Phase 2: ticket type create (settings → Tickets) ---
+  // --- Ticket type create (settings → Tickets) ---
   'tickets.name': {
     hint: 'Buyer-facing name for this ticket (for example Early Bird). Keep it clear on the register page.',
     learnMoreKey: 'event-operations',
   },
   'tickets.price': {
-    hint: 'Price in dollars. Use 0 for free, scholarship, or comped tickets. Stored as cents after save.',
+    hint: 'Price buyers pay in dollars (for example 99.00). Use 0 for free, scholarship, or complimentary tickets.',
     learnMoreKey: 'event-operations',
   },
   'tickets.description': {
@@ -90,6 +118,10 @@ export const FIELD_HELP = {
   },
   'tickets.quantity': {
     hint: 'How many of this type you can sell. Sales stop when this pool is gone or capacity is full.',
+    learnMoreKey: 'event-operations',
+  },
+  'tickets.roleKind': {
+    hint: 'Who this ticket is for (attendee, speaker, staff). Used for email replies and message audience tags.',
     learnMoreKey: 'event-operations',
   },
   'tickets.isScholarship': {
@@ -105,35 +137,35 @@ export const FIELD_HELP = {
     learnMoreKey: 'event-operations',
   },
   'tickets.saleStartsAt': {
-    hint: 'Optional local start for this type. Leave blank to sell as soon as event ticket sales open.',
+    hint: 'Optional start for this type. Leave blank to sell as soon as event ticket sales open. Times use your local zone.',
     learnMoreKey: 'event-operations',
   },
   'tickets.saleEndsAt': {
-    hint: 'Optional local end for this type. Leave blank to keep selling until event ticket sales close.',
+    hint: 'Optional end for this type. Leave blank to keep selling until event ticket sales close. Times use your local zone.',
     learnMoreKey: 'event-operations',
   },
   'tickets.tierGroup': {
-    hint: 'Optional ladder key. Ticket types that share a group unlock in order (early bird → standard). Leave blank for a standalone ticket.',
+    hint: 'Optional ladder name. Ticket types that share a group unlock in order (early bird → standard). Leave blank if standalone.',
     learnMoreKey: 'event-operations',
   },
   'tickets.tierOrder': {
-    hint: '1-based position in the ladder group. Must be unique and positive within the group.',
+    hint: 'Position in the ladder group (1, 2, 3…). Must be unique and positive within the group.',
     learnMoreKey: 'event-operations',
   },
   'tickets.tierProgressionRule': {
-    hint: 'When the next tier unlocks: only when this tier sells out, or also when its sale window ends. All members of a group must use the same rule.',
+    hint: 'When the next tier unlocks: only when this tier sells out, or also when its sale window ends. Same rule for the whole group.',
     learnMoreKey: 'event-operations',
   },
   'tickets.transfersEnabled': {
-    hint: 'Lets buyers transfer a ticket before check-in. Transfers rotate the QR and change attendee identity.',
+    hint: 'Lets buyers transfer a ticket before check-in. Transfers change who attends and issue a new QR code.',
     learnMoreKey: 'event-operations',
   },
   'tickets.transferCutoff': {
-    hint: 'Last time transfers are allowed (your local timezone). Required when transfers are on.',
+    hint: 'Last time transfers are allowed (your local time). Required when transfers are on.',
     learnMoreKey: 'event-operations',
   },
 
-  // --- Phase 2: CFP config tracks ---
+  // --- CFP config tracks ---
   'cfp-config.trackName': {
     hint: 'Label for this program track (for example Backend or Product). Speakers pick it when submitting.',
     learnMoreKey: 'event-program',
@@ -147,13 +179,13 @@ export const FIELD_HELP = {
     learnMoreKey: 'event-program',
   },
 
-  // --- Phase 2: scholarships config ---
+  // --- Scholarships config ---
   'scholarships.orgName': {
     hint: 'Partner organization that gets a reserved scholarship quota (for example a nonprofit sponsor).',
     learnMoreKey: 'event-operations',
   },
   'scholarships.orgQuota': {
-    hint: 'Max approved scholarships counted against this affiliate. Approvals stop when the quota is full.',
+    hint: 'Max approved scholarships counted against this partner. Approvals stop when the quota is full.',
     learnMoreKey: 'event-operations',
   },
   'scholarships.orgContactEmail': {
@@ -177,7 +209,7 @@ export const FIELD_HELP = {
     learnMoreKey: 'event-operations',
   },
 
-  // --- Phase 2: public register ---
+  // --- Public register ---
   'register.firstName': {
     hint: 'First name printed on your badge and confirmation. Use the name you go by at the event.',
     learnMoreKey: 'public-registration',
@@ -199,7 +231,7 @@ export const FIELD_HELP = {
     learnMoreKey: 'public-registration',
   },
   'register.communityOptIn': {
-    hint: 'Optional. Opt in only if you want community / Beehiiv community invites by email. Unchecked by default — not required to register.',
+    hint: 'Optional. Opt in only if you want community invites by email. Unchecked by default - not required to register.',
     learnMoreKey: 'public-registration',
   },
   'register.ticketType': {
@@ -213,6 +245,48 @@ export const FIELD_HELP = {
   'register.paymentMethod': {
     hint: 'Pay by card now, or request an invoice if your company needs a PO and later payment.',
     learnMoreKey: 'public-registration',
+  },
+
+  // --- AI agent ---
+  'ai-agent.name': {
+    hint: 'Display name for the chat assistant visitors see (for example Aiden).',
+    learnMoreKey: 'organizer-api',
+  },
+  'ai-agent.greeting': {
+    hint: 'First message people see when they open the chat. Keep it friendly and on-topic.',
+    learnMoreKey: 'organizer-api',
+  },
+  'ai-agent.avatarUrl': {
+    hint: 'Optional photo for the chat button and replies. Leave blank to use the assistant\'s first initial.',
+    learnMoreKey: 'organizer-api',
+  },
+  'ai-agent.context': {
+    hint: 'Extra notes that guide answers: event facts, tone, and what the assistant should and should not say.',
+    learnMoreKey: 'organizer-api',
+  },
+
+  // --- Tracking & pixels ---
+  'tracking.gaMeasurementId': {
+    hint: 'Google Analytics 4 ID (starts with G-). Find it under Admin → Data streams → your web stream.',
+    learnMoreKey: 'event-readiness',
+  },
+  'tracking.metaPixelId': {
+    hint: 'Meta (Facebook) pixel number from Events Manager → Data sources. Digits only.',
+    learnMoreKey: 'event-readiness',
+  },
+  'tracking.linkedinPartnerId': {
+    hint: 'LinkedIn Insight Tag partner ID from Campaign Manager → Analyze → Insight Tag.',
+    learnMoreKey: 'event-readiness',
+  },
+  'tracking.customHeadScripts': {
+    hint: 'Optional HTML from tools you trust (TikTok, X, Reddit). Runs on every public page of this event.',
+    learnMoreKey: 'event-readiness',
+  },
+
+  // --- Attendee profile ---
+  'profile.avatarUrl': {
+    hint: 'Public https image link for your photo. Leave blank to keep the photo from your sign-in account.',
+    learnMoreKey: 'attendee-account',
   },
 } as const satisfies Record<string, FieldHelpEntry>;
 

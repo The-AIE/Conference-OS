@@ -7,6 +7,7 @@
 
 import { useState } from 'react';
 import { Event } from '@prisma/client';
+import { FieldHelp, fieldHelpDescribedById } from '@/components/field-help';
 import { updateTracking } from '../actions';
 import { toast } from 'sonner';
 
@@ -15,29 +16,38 @@ interface TrackingSectionProps {
 }
 
 function Field({
+  id,
   label,
+  fieldKey,
   value,
   onChange,
   placeholder,
-  help,
 }: {
+  id: string;
   label: string;
+  fieldKey: string;
   value: string;
   onChange: (v: string) => void;
   placeholder: string;
-  help: string;
 }) {
   return (
     <div>
-      <label className="mb-1 block text-sm font-medium text-gray-300">{label}</label>
+      <label
+        htmlFor={id}
+        className="mb-1 flex items-center gap-1.5 text-sm font-medium text-gray-300"
+      >
+        {label}
+        <FieldHelp fieldKey={fieldKey} label={label} />
+      </label>
       <input
+        id={id}
         type="text"
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
+        aria-describedby={fieldHelpDescribedById(fieldKey)}
         className="w-full rounded-md border border-gray-600 bg-gray-800 px-3 py-2 text-sm text-white"
       />
-      <p className="mt-1 text-xs text-gray-500">{help}</p>
     </div>
   );
 }
@@ -76,48 +86,56 @@ export default function TrackingSection({ event }: TrackingSectionProps) {
       <div>
         <h2 className="text-xl font-semibold text-white">Tracking & Pixels</h2>
         <p className="mt-1 text-sm text-gray-400">
-          Third-party analytics and advertising tags injected on this event&apos;s public
-          pages. Built-in first-party analytics (the Traffic tab) work without any of these.
+          Optional analytics and ad tags on this event&apos;s public pages. Built-in
+          first-party analytics (the Traffic tab) work without any of these.
         </p>
       </div>
 
       <Field
+        id="tracking-ga"
         label="Google Analytics 4 — Measurement ID"
+        fieldKey="tracking.gaMeasurementId"
         value={ga}
         onChange={setGa}
         placeholder="G-XXXXXXXXXX"
-        help="Admin → Data streams → Web stream → Measurement ID."
       />
       <Field
+        id="tracking-meta"
         label="Meta Pixel ID"
+        fieldKey="tracking.metaPixelId"
         value={pixel}
         onChange={setPixel}
         placeholder="123456789012345"
-        help="Meta Events Manager → Data sources → your pixel ID (numbers only)."
       />
       <Field
+        id="tracking-linkedin"
         label="LinkedIn Insight Tag — Partner ID"
+        fieldKey="tracking.linkedinPartnerId"
         value={li}
         onChange={setLi}
         placeholder="1234567"
-        help="LinkedIn Campaign Manager → Analyze → Insight Tag."
       />
 
       <div>
-        <label className="mb-1 block text-sm font-medium text-gray-300">
+        <label
+          htmlFor="tracking-custom"
+          className="mb-1 flex items-center gap-1.5 text-sm font-medium text-gray-300"
+        >
           Other platforms — custom snippets
+          <FieldHelp
+            fieldKey="tracking.customHeadScripts"
+            label="Other platforms — custom snippets"
+          />
         </label>
         <textarea
+          id="tracking-custom"
           value={custom}
           onChange={(e) => setCustom(e.target.value)}
           rows={6}
-          placeholder={'<script>/* TikTok, X, Reddit, etc. */</script>'}
+          placeholder={'/* Paste a trusted snippet from TikTok, X, Reddit, etc. */'}
+          aria-describedby={fieldHelpDescribedById('tracking.customHeadScripts')}
           className="w-full rounded-md border border-gray-600 bg-gray-800 px-3 py-2 font-mono text-xs text-white"
         />
-        <p className="mt-1 text-xs text-gray-500">
-          Raw HTML injected on every public page of this event. Only paste snippets from
-          platforms you trust — this executes on your visitors&apos; browsers.
-        </p>
       </div>
 
       <button
