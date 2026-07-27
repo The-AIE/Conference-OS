@@ -122,16 +122,38 @@ describe('promotions foundation', () => {
     expect(clampVariantCount(undefined)).toBe(3);
   });
 
-  it('builds creative prompts with B22-style palette language', () => {
+  it('builds creative prompts from the event theme palette', () => {
+    const themed: typeof event = {
+      ...event,
+      themePrimaryColor: '#112233',
+      themeAccentColor: '#445566',
+      themeDarkBg: '#010203',
+    };
+    const prompt = buildAdCreativePrompt({
+      event: themed,
+      intent: 'general',
+      copy: { headline: 'Join us', body: 'Come learn.', cta: 'Register' },
+      variantIndex: 0,
+    });
+    expect(prompt).toContain('#112233');
+    expect(prompt).toContain('#445566');
+    expect(prompt).toContain('#010203');
+    expect(prompt).toContain('Event palette:');
+    expect(prompt).not.toMatch(/All Things AI palette/i);
+    expect(prompt).toContain(themed.name);
+  });
+
+  it('falls back to Launchpad palette when event theme is unset', () => {
     const prompt = buildAdCreativePrompt({
       event,
       intent: 'general',
       copy: { headline: 'Join us', body: 'Come learn.', cta: 'Register' },
       variantIndex: 0,
     });
-    expect(prompt).toContain('nebula blue');
-    expect(prompt).toContain('rocket orange');
-    expect(prompt).toContain(event.name);
+    expect(prompt).toContain('#307fe2');
+    expect(prompt).toContain('#ef8b39');
+    expect(prompt).toContain('Event palette:');
+    expect(prompt).not.toMatch(/All Things AI palette/i);
   });
 
   it('returns stable placeholder creative URLs per variant', () => {

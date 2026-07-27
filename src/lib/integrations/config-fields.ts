@@ -42,7 +42,7 @@ export const INTEGRATION_CONFIG_FIELDS: Readonly<
       key: "fromName",
       label: "From name",
       type: "text",
-      placeholder: "All Things AI",
+      placeholder: "ConferenceOS Events",
       helpText: "Display name shown beside the From address.",
     },
     {

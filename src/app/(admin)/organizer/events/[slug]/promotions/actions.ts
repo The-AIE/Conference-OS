@@ -81,6 +81,9 @@ async function loadEventContext(
       websiteUrl: true,
       ticketSaleOpen: true,
       cfpOpen: true,
+      themePrimaryColor: true,
+      themeAccentColor: true,
+      themeDarkBg: true,
       venue: {
         select: { city: true, state: true },
       },
@@ -135,6 +138,9 @@ async function loadEventContext(
     websiteUrl: event.websiteUrl,
     ticketSaleOpen: event.ticketSaleOpen,
     cfpOpen: event.cfpOpen,
+    themePrimaryColor: event.themePrimaryColor,
+    themeAccentColor: event.themeAccentColor,
+    themeDarkBg: event.themeDarkBg,
     venueCity: event.venue?.city ?? null,
     venueState: event.venue?.state ?? null,
     speakers: event.sessions

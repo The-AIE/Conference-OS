@@ -74,7 +74,7 @@ export const THEME_PRESETS: ThemePreset[] = [
   {
     id: 'launchpad',
     label: 'Launchpad',
-    description: 'Nebula Blue + Rocket Orange — the All Things AI default.',
+    description: 'Nebula Blue + Rocket Orange — the ConferenceOS default.',
     themePrimaryColor: '#307fe2',
     themeAccentColor: '#ef8b39',
     themeDarkBg: '#0b1426',

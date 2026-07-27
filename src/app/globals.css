@@ -5,7 +5,7 @@
 @custom-variant dark (&:is(.dark *));
 
 @theme {
-  /* All Things AI brand — Nebula Blue */
+  /* ConferenceOS Launchpad — Nebula Blue */
   --color-nebula-50: #eef5fe;
   --color-nebula-100: #d9e8fc;
   --color-nebula-200: #bcd7fa;
@@ -17,7 +17,7 @@
   --color-nebula-800: #1d4382;
   --color-nebula-900: #1d3a6b;
 
-  /* All Things AI brand — Rocket Orange */
+  /* ConferenceOS Launchpad — Rocket Orange */
   --color-rocket-50: #fef6ee;
   --color-rocket-100: #fdead7;
   --color-rocket-200: #fad1ae;
