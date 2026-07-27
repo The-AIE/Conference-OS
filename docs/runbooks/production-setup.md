@@ -1,6 +1,6 @@
 # Runbook: Production Setup on Vercel (and any future install)
 
-Audience: a human operator **or an AI agent** standing up Conference OS from scratch. Follow top to bottom; every step is verifiable. Validate at any point with `npm run bootstrap` (add `-- --prod` to enforce production requirements, including live-mode Clerk and Stripe key prefixes). Variable reference: `.env.example`.
+Audience: a human operator **or an AI agent** standing up Conference OS from scratch. Follow top to bottom; every step is verifiable. Validate at any point with `npm run bootstrap` (add `-- --prod` to enforce production requirements, including live-mode Clerk and Stripe key prefixes). Security posture (TLS, Clerk live keys, secrets encryption key, DB isolation, security headers): `npm run harden` (add `-- --prod` for production grading, `-- --json` for agents, `-- --fix` for self-owned process-local auto-fixes only). Site Admin → Site hardening runs the same report on demand. Variable reference: `.env.example`.
 
 Current known deployment: Vercel project `conference-os-vercel` (team `the-aie`), Neon Postgres (us-east-1). It is the canonical live demo and auto-deploys `main`. See [DEPLOYMENT.md](../DEPLOYMENT.md) for the authoritative environment and maturity status.
 
@@ -174,6 +174,7 @@ Mark executes the runbook and records evidence.
 ## 10. Post-deploy verification checklist
 
 - [ ] `npm run bootstrap -- --prod` exits 0 (run locally with prod env pulled via `vercel env pull`)
+- [ ] `npm run harden -- --prod` exits 0 (no fail-severity security findings; warnings must be intentional)
 - [ ] Sign in via each OAuth provider
 - [ ] `/organizer` blocked for a non-admin account
 - [ ] Test ticket purchase end-to-end in Stripe test mode on a preview deploy
@@ -188,7 +189,7 @@ Mark executes the runbook and records evidence.
 
 ## Future installs
 
-This runbook + `.env.example` + `npm run bootstrap` are the install contract. When you add a feature that needs configuration: (1) add the variable to `.env.example` with a [LEVEL] tag, (2) add a check to `scripts/bootstrap.ts`, (3) add its setup step here, (4) if it's toggleable, register it in the feature-flags settings (schema-delta §Y). An agent doing a fresh install should be able to go from `git clone` to green `bootstrap -- --prod` using only this document.
+This runbook + `.env.example` + `npm run bootstrap` + `npm run harden` are the install contract. When you add a feature that needs configuration: (1) add the variable to `.env.example` with a [LEVEL] tag, (2) add a check to `scripts/bootstrap.ts`, (3) add its setup step here, (4) if it's toggleable, register it in the feature-flags settings (schema-delta §Y). When you add a **security** gate: register it in `src/lib/hardening/` (and the build twin `scripts/hardening-pass.mjs` when it must fail the Vercel deploy) rather than scattering a one-off assert. An agent doing a fresh install should be able to go from `git clone` to green `bootstrap -- --prod` and `harden -- --prod` using only this document.
 
 ## 11. Staging vs production (F-44)
 

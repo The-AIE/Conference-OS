@@ -27,8 +27,10 @@ import {
 import {
   checkAdminExists,
   claimAdminRole,
+  getSetupHardeningReport,
   hasAcceptedCurrentEula,
 } from "./actions";
+import type { HardeningReport } from "@/lib/hardening";
 
 export default function SetupClient() {
   const { isLoaded, isSignedIn, user } = useUser();
@@ -39,21 +41,25 @@ export default function SetupClient() {
   const [success, setSuccess] = useState(false);
   const [eulaAccepted, setEulaAccepted] = useState(false);
   const [alreadyAcceptedEula, setAlreadyAcceptedEula] = useState(false);
+  const [hardening, setHardening] = useState<HardeningReport | null>(null);
 
   useEffect(() => {
-    Promise.all([checkAdminExists(), hasAcceptedCurrentEula()]).then(
-      ([exists, eulaDone]) => {
-        if (exists) {
-          router.replace("/organizer/events");
-          return;
-        }
-        setAlreadyAcceptedEula(eulaDone);
-        if (eulaDone) {
-          setEulaAccepted(true);
-        }
-        setChecking(false);
+    Promise.all([
+      checkAdminExists(),
+      hasAcceptedCurrentEula(),
+      getSetupHardeningReport().catch(() => null),
+    ]).then(([exists, eulaDone, hardeningReport]) => {
+      if (exists) {
+        router.replace("/organizer/events");
+        return;
       }
-    );
+      setAlreadyAcceptedEula(eulaDone);
+      if (eulaDone) {
+        setEulaAccepted(true);
+      }
+      setHardening(hardeningReport);
+      setChecking(false);
+    });
   }, [router]);
 
   if (!isLoaded || checking) {
@@ -156,6 +162,54 @@ export default function SetupClient() {
                 "Unknown"}
             </p>
           </div>
+
+          {hardening ? (
+            <div className="space-y-2 rounded-lg border p-4">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <h2 className="text-sm font-semibold">Install readiness</h2>
+                <p className="text-xs text-muted-foreground">
+                  {hardening.summary.pass} pass · {hardening.summary.warn} warn ·{" "}
+                  {hardening.summary.fail} fail · {hardening.summary.skipped}{" "}
+                  skipped
+                </p>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Security posture for this install (issue #667). Services
+                reachability is{" "}
+                <code className="rounded bg-muted px-1 py-0.5">
+                  npm run bootstrap
+                </code>
+                ; re-run or auto-fix later with{" "}
+                <code className="rounded bg-muted px-1 py-0.5">
+                  npm run harden
+                </code>
+                .
+              </p>
+              <ul className="max-h-48 space-y-1.5 overflow-y-auto text-xs">
+                {hardening.checks.map((check) => (
+                  <li
+                    key={check.id}
+                    className="flex flex-wrap items-baseline gap-2 border-b border-border/40 pb-1 last:border-0"
+                  >
+                    <span className="font-medium uppercase tracking-wide">
+                      {check.status}
+                    </span>
+                    <span className="text-muted-foreground">{check.id}</span>
+                    <span className="min-w-0 flex-1">{check.message}</span>
+                  </li>
+                ))}
+              </ul>
+              {hardening.hasFailures ? (
+                <p className="text-xs text-destructive">
+                  Fail findings block production deploys. Follow remediation in{" "}
+                  <code className="rounded bg-muted px-1 py-0.5">
+                    docs/runbooks/production-setup.md
+                  </code>{" "}
+                  or Site Admin → Site hardening after setup.
+                </p>
+              ) : null}
+            </div>
+          ) : null}
 
           <div className="space-y-2">
             <div className="flex items-baseline justify-between gap-2">

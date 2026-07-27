@@ -7,6 +7,7 @@
 
 import { createClerkClient } from "@clerk/backend";
 import { auth } from "@clerk/nextjs/server";
+import { requireAuthorized } from "@/lib/authz";
 import { prisma } from "@/lib/db";
 import { EULA_VERSION, isEulaAcceptanceSatisfied } from "@/lib/legal/eula";
 import {
@@ -18,6 +19,10 @@ import {
   releaseAdminClaimIfOwner,
   tryClaimAdminSlot,
 } from "@/lib/setup/admin-claim";
+import {
+  runHardeningPass,
+  type HardeningReport,
+} from "@/lib/hardening";
 
 const clerk = createClerkClient({
   secretKey: process.env.CLERK_SECRET_KEY!,
@@ -80,6 +85,45 @@ export async function checkAdminExists(): Promise<boolean> {
  */
 export async function hasAcceptedCurrentEula(): Promise<boolean> {
   return hasAcceptedEulaVersion(EULA_VERSION);
+}
+
+/**
+ * First-run install readiness: security posture half of the install doctor
+ * (issue #667). Services reachability remains `npm run bootstrap`; this is
+ * the graded hardening report rendered in the setup wizard (same panel as
+ * readiness — not a second competing UI).
+ *
+ * Report-only (no auto-fix). Fail-closed auth (PR #737):
+ * - Signed-in caller while first-run setup is open (no admin yet), or
+ * - Existing organizer admin via requireAuthorized("organizer:admin").
+ * Never returns a partial report to unauthorized callers.
+ */
+export async function getSetupHardeningReport(): Promise<HardeningReport> {
+  await assertCanReadSetupHardeningReport();
+  return runHardeningPass({
+    applyFixes: false,
+    forceProduction:
+      process.env.VERCEL_ENV === "production" ||
+      process.env.NEXT_PUBLIC_APP_ENV === "production",
+  });
+}
+
+/**
+ * Gate for getSetupHardeningReport. First-run path mirrors claimAdminRole
+ * (signed in + no admin yet). After setup completes, only organizer admins
+ * may read the report (same spine as /organizer/admin/hardening).
+ */
+async function assertCanReadSetupHardeningReport(): Promise<void> {
+  const { userId } = await auth();
+  if (userId) {
+    const adminExists = await checkAdminExists();
+    if (!adminExists) {
+      return;
+    }
+  }
+  // Unsigned, or setup already complete: require organizer admin.
+  // requireAuthorized redirects (fail-closed); never fall through to report.
+  await requireAuthorized("organizer:admin");
 }
 
 /**

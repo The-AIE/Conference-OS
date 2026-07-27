@@ -22,9 +22,7 @@ import {
   shouldRunMigrateDeploy,
   skipMigrateDeployMessage,
 } from "./migrate-deploy-policy.mjs";
-import { assertBuildDatabaseIsolation } from "./database-env-guard.mjs";
-import { assertSecretsEncryptionKey } from "./secrets-encryption-key-guard.mjs";
-import { assertClerkProductionKeys } from "./clerk-production-keys.mjs";
+import { assertBuildHardeningPass } from "./hardening-pass.mjs";
 
 const repositoryRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -136,25 +134,18 @@ async function main() {
     );
   }
 
-  // Production must not ship with Clerk development keys (issue #120).
-  // Preview/Development keep pk_test_/sk_test_. Local `npm run build` never
-  // reaches this script (VERCEL≠1). See docs/runbooks/issue-120-clerk-production-keys.md.
-  if (vercelEnvironment === "production") {
-    assertClerkProductionKeys(process.env);
-  }
+  // Site hardening pass (issue #667): registers existing fail-closed guards
+  // (Clerk production keys #120, DB isolation #229, secrets encryption key
+  // #637) as graded checks. Still throws on fail severity — does not weaken
+  // any prior deploy gate. Local `npm run build` never reaches this script
+  // (VERCEL≠1). Full CLI report: `npm run harden`.
+  assertBuildHardeningPass(process.env);
 
   if (!databaseUrl) {
     throw new Error(
       `DATABASE_URL is required for the ${vercelEnvironment} Vercel build.`
     );
   }
-
-  // Issue #229: fail closed if Preview/Development would use Production Neon.
-  assertBuildDatabaseIsolation(databaseUrl, vercelEnvironment);
-
-  // Issue #637: production hard-assert for SECRETS_ENCRYPTION_KEY so PII
-  // encryption cannot silently no-op. No-ops outside production.
-  assertSecretsEncryptionKey(process.env);
 
   let databaseHost;
   try {

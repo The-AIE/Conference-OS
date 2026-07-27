@@ -346,6 +346,10 @@ export function assertCanonicalDatabaseUrlSource(
 /**
  * Combined startup guards for the app runtime (#503 + #229):
  * canonical source, TLS, and non-Production host isolation.
+ *
+ * Graded report form (no throw): `src/lib/hardening` check ids
+ * `database-url-canonical`, `database-url-tls`, `database-env-isolation`
+ * (issue #667). Keep validators above as the single definition.
  */
 export function assertDatabaseUrlSafety(
   env: NodeJS.ProcessEnv | Record<string, string | undefined> = process.env,

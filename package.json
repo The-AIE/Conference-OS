@@ -21,6 +21,7 @@
     "bootstrap": "tsx scripts/bootstrap.ts",
     "neon:pitr-status": "node scripts/neon-pitr-status.mjs",
     "neon:restore-drill": "node scripts/neon-restore-drill.mjs",
+    "harden": "tsx scripts/harden.ts",
     "import:past-events": "node scripts/import-past-events.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
