@@ -1,0 +1,136 @@
+name: Clerk authz matrix
+
+# Protected real-session Clerk authorization lane (#690).
+#
+# Problem: the secret-free PR `CI` workflow never has Clerk credentials, so
+# authenticated route-guard matrix rows skip and role/event-scope behavior is
+# not exercised with real sessions.
+#
+# This lane:
+#   - Uses GitHub Environment `clerk-authz-ci` (environment-scoped secrets).
+#   - Builds and boots the app with the same isolated Clerk test keys.
+#   - Sets AUTHZ_REQUIRE_REAL_CLERK=1 so missing credentials FAIL (never skip).
+#   - Runs only the authz route-guard matrix (including cross-event denials).
+#   - Cleans up ephemeral Clerk users + DB fixtures in the Playwright suite.
+#
+# Does NOT run on pull requests (including fork PR events). Untrusted PR code
+# never sees these secrets. Secret-free PR coverage stays in ci.yml.
+#
+# REQUIRED (owner provisions once — see docs/runbooks/clerk-authz-ci.md):
+#   GitHub Environment: clerk-authz-ci
+#   Environment secrets:
+#     CLERK_SECRET_KEY                  — isolated test instance only
+#     NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY — matched publishable key
+# Never reuse Production credentials. Never print secret values.
+
+on:
+  # Nightly backstop so main cannot silently lose real-session authz coverage.
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch: {}
+  # After merge: prove main still has real-session authz with provisioned secrets.
+  push:
+    branches: [main]
+    paths:
+      - "src/lib/auth.ts"
+      - "src/lib/authz.ts"
+      - "src/lib/event-member.ts"
+      - "src/lib/event-access.ts"
+      - "src/middleware.ts"
+      - "src/app/**/organizer/**"
+      - "src/app/**/reviewer/**"
+      - "src/app/**/unauthorized/**"
+      - "tests/e2e/authz-route-guard-matrix.spec.ts"
+      - "tests/e2e/helpers/authz-*.ts"
+      - "tests/e2e/helpers/authz-require.ts"
+      - ".github/workflows/clerk-authz-matrix.yml"
+      - "scripts/clerk-authz-ci-preflight.mjs"
+      - "package.json"
+      - "package-lock.json"
+      - "prisma/**"
+
+concurrency:
+  group: clerk-authz-matrix-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'schedule' }}
+
+permissions:
+  contents: read
+
+jobs:
+  clerk-authz-matrix:
+    name: clerk-authz-matrix
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    # Environment-scoped secrets; not available to fork PR workflows.
+    environment: clerk-authz-ci
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/cos_ci
+      NEXT_PUBLIC_APP_URL: http://localhost:3000
+      BASE_URL: http://localhost:3000
+      # Fail authenticated rows when keys are absent — do not skip (#690).
+      AUTHZ_REQUIRE_REAL_CLERK: "1"
+      # Isolated Clerk test instance only (environment secrets).
+      CLERK_SECRET_KEY: ${{ secrets.CLERK_SECRET_KEY }}
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: ${{ secrets.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY }}
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_PASSWORD: postgres, POSTGRES_DB: cos_ci }
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+
+      - name: Require isolated Clerk test credentials
+        run: node scripts/clerk-authz-ci-preflight.mjs
+
+      - run: npm ci
+      - run: npx prisma generate
+      - run: npx prisma migrate deploy
+      - run: npm run seed
+
+      # NEXT_PUBLIC_* is inlined at build time — keys must be present here.
+      - name: Build app with Clerk test keys
+        run: npm run build
+
+      - name: Boot app
+        run: |
+          npm run start > /tmp/server.log 2>&1 &
+          echo $! > /tmp/server.pid
+          npx wait-on http://localhost:3000
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Authz route-guard matrix (require real sessions)
+        run: >
+          npx playwright test
+          tests/e2e/authz-route-guard-matrix.spec.ts
+          --project=desktop-chrome
+
+      - name: Upload Playwright report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: clerk-authz-matrix-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            playwright-report/
+            test-results/
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Server logs (no secret redaction needed — values never echoed)
+        if: always()
+        run: |
+          # Do not dump env. Server logs only.
+          if [ -f /tmp/server.log ]; then
+            # Strip any accidental key-shaped tokens if the app ever logged them.
+            sed -E 's/(sk|pk)_(test|live)_[A-Za-z0-9]+/\1_\2_[REDACTED]/g' /tmp/server.log || true
+          fi

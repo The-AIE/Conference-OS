@@ -10,6 +10,7 @@ The harness ships in the repo (this doc describes what exists and what agents mu
 | Spec suites (executable contracts) | Vitest `test.todo` → real | `tests/spec/**` | every PR | no `.only`; todo count must go DOWN in feature PRs |
 | Integration (routes/services + DB) | Vitest + Postgres (CI service container / Neon branch) | `tests/integration/**` | every PR | pass |
 | E2E + accessibility | Playwright + axe-core (critical/serious = fail) | `tests/e2e/**` | every PR after build | pass |
+| Real-session authz matrix | Playwright + isolated Clerk test instance (`AUTHZ_REQUIRE_REAL_CLERK=1`) | `tests/e2e/authz-route-guard-matrix.spec.ts` | protected lane: schedule + workflow_dispatch + main push on auth paths (`.github/workflows/clerk-authz-matrix.yml`, env `clerk-authz-ci`) | pass; missing secrets fail the lane (never skip). Secret-free PR CI still skips authenticated rows — see `docs/runbooks/clerk-authz-ci.md` (#690) |
 | Core Web Vitals / SEO / a11y budgets | Lighthouse CI (`lighthouserc.json`) | CI after boot | every PR | perf ≥0.85, a11y ≥0.95, SEO ≥0.95, LCP ≤2.5s, CLS ≤0.1 |
 | Load (broadcast spike, 9am-keynote) | k6 (Phase 10) | `tests/load/**` (`event-day-spike.js` + `docs/runbooks/load-test.md`, #100) | pre-ship + pre-event | documented thresholds; B29 bar = `docs/runbooks/scale-acceptance-gate.md` + `tests/load/scale-acceptance.thresholds.json` (#452) |
 | Security | ZAP baseline + auth-matrix suite + IDOR sweep | Phase 9 | pre-ship + monthly | zero high findings |

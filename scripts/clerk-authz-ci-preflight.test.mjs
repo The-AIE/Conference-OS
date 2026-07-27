@@ -1,0 +1,116 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import test from "node:test";
+
+import {
+  evaluateClerkAuthzPreflight,
+  main,
+} from "./clerk-authz-ci-preflight.mjs";
+
+const workflow = readFileSync(
+  new URL("../.github/workflows/clerk-authz-matrix.yml", import.meta.url),
+  "utf8"
+);
+const preflightPath = fileURLToPath(
+  new URL("./clerk-authz-ci-preflight.mjs", import.meta.url)
+);
+
+test("preflight accepts configured non-placeholder keys", () => {
+  assert.deepEqual(
+    evaluateClerkAuthzPreflight({
+      AUTHZ_REQUIRE_REAL_CLERK: "1",
+      CLERK_SECRET_KEY: "sk_test_ci_only",
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_test_ci_only",
+    }),
+    { ok: true }
+  );
+});
+
+test("preflight fails require mode when keys missing (no secret values)", () => {
+  const result = evaluateClerkAuthzPreflight({
+    AUTHZ_REQUIRE_REAL_CLERK: "1",
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.message, /CLERK_SECRET_KEY/);
+  assert.match(result.message, /NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY/);
+  assert.match(result.message, /clerk-authz-ci/);
+  assert.doesNotMatch(result.message, /sk_live_|pk_live_/);
+});
+
+test("preflight treats placeholder substring as missing", () => {
+  // No sk_test_/pk_test_ prefix here on purpose: this checks the literal
+  // "placeholder" substring match, not key shape, and a Stripe-token-shaped
+  // string here previously false-positived the gitleaks secrets scan.
+  const result = evaluateClerkAuthzPreflight({
+    AUTHZ_REQUIRE_REAL_CLERK: "1",
+    CLERK_SECRET_KEY: "placeholder-value",
+    NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "placeholder-value",
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.message, /Missing or placeholder/);
+});
+
+test("main exits 0 only when require mode has real keys", () => {
+  const logs = [];
+  const errors = [];
+  assert.equal(
+    main(
+      {
+        AUTHZ_REQUIRE_REAL_CLERK: "1",
+        CLERK_SECRET_KEY: "sk_test_ci",
+        NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_test_ci",
+      },
+      { log: (s) => logs.push(s), error: (s) => errors.push(s) }
+    ),
+    0
+  );
+  assert.equal(errors.length, 0);
+  assert.match(logs.join("\n"), /preflight OK/);
+
+  assert.equal(
+    main(
+      { AUTHZ_REQUIRE_REAL_CLERK: "1" },
+      { log: (s) => logs.push(s), error: (s) => errors.push(s) }
+    ),
+    1
+  );
+  assert.match(errors.at(-1) ?? "", /::error::/);
+});
+
+test("protected workflow wires require mode, environment, and preflight", () => {
+  assert.match(workflow, /name:\s*Clerk authz matrix/);
+  assert.match(workflow, /environment:\s*clerk-authz-ci/);
+  assert.match(workflow, /AUTHZ_REQUIRE_REAL_CLERK:\s*["']?1["']?/);
+  assert.match(workflow, /node scripts\/clerk-authz-ci-preflight\.mjs/);
+  assert.match(
+    workflow,
+    /authz-route-guard-matrix\.spec\.ts/
+  );
+  // Must not run untrusted fork PR code with secrets (no PR triggers at all).
+  // Comments may mention pull_request_target as forbidden; assert on `on:`.
+  const onBlock = workflow.match(/^on:\n([\s\S]*?)\n(?:concurrency|permissions|jobs):/m);
+  assert.ok(onBlock, "workflow must declare an on: block");
+  assert.doesNotMatch(onBlock[1], /\bpull_request(_target)?\b/);
+  // Secrets may be wired into env from the environment; never echo values.
+  assert.match(
+    workflow,
+    /CLERK_SECRET_KEY:\s*\$\{\{\s*secrets\.CLERK_SECRET_KEY\s*\}\}/
+  );
+  assert.match(
+    workflow,
+    /NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY:\s*\$\{\{\s*secrets\.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY\s*\}\}/
+  );
+  assert.doesNotMatch(workflow, /echo\s+.*\$\{\{\s*secrets\./);
+  assert.doesNotMatch(workflow, /echo\s+"?\$CLERK_SECRET_KEY/);
+});
+
+test("preflight script is the one referenced by workflow", () => {
+  assert.match(preflightPath, /clerk-authz-ci-preflight\.mjs$/);
+});

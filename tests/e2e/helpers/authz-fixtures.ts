@@ -5,11 +5,14 @@
  */
 
 /**
- * DB fixtures for the authz route-guard matrix (#588).
+ * DB fixtures for the authz route-guard matrix (#588 / #690).
  *
  * Follows the same Prisma + local-only mutation pattern as
  * `tests/e2e/ticketing-lists.spec.ts`: create an ephemeral event +
  * EventMember rows, tear down in finally. Never touches Production.
+ *
+ * Cross-event coverage (#690): create a second event so EventMember rows
+ * scoped to event A cannot gain privileged access on event B.
  */
 
 import { PrismaClient, type EventMemberRole } from '@prisma/client';
@@ -40,14 +43,18 @@ export type AuthzEventFixture = {
 /**
  * Create a non-demo event for EventMember matrix rows. `demoMode` stays
  * false so requireAdminOrDemoEvent never admits via the demo path.
+ *
+ * @param unique — disambiguator for slug/name
+ * @param label — optional short label (e.g. `a` / `b`) for multi-event fixtures
  */
 export async function createAuthzEventFixture(
-  unique: string
+  unique: string,
+  label = 'primary'
 ): Promise<AuthzEventFixture> {
-  const slug = `authz-matrix-${unique}`.slice(0, 80);
+  const slug = `authz-matrix-${label}-${unique}`.slice(0, 80);
   const event = await authzPrisma.event.create({
     data: {
-      name: `Authz matrix ${unique}`,
+      name: `Authz matrix ${label} ${unique}`,
       slug,
       startDate: new Date('2027-06-01T14:00:00.000Z'),
       endDate: new Date('2027-06-01T22:00:00.000Z'),

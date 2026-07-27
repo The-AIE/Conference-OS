@@ -5,7 +5,7 @@
  */
 
 /**
- * Role-based route-guard matrix (#588).
+ * Role-based route-guard matrix (#588 / #690).
  *
  * Motivation: PR #554's gap (organizer nav advertising pages that 403 for a
  * REVIEWER) passed unit tests because nothing exercised real Next.js route
@@ -14,7 +14,13 @@
  * actually reachable by that role.
  *
  * Auth simulation: see `tests/e2e/helpers/authz-session.ts`. No production
- * seams. Authenticated personas skip when Clerk keys are absent.
+ * seams.
+ *
+ * - Secret-free PR CI: authenticated personas **skip** when Clerk keys are
+ *   absent (anonymous fail-closed still always runs).
+ * - Protected `clerk-authz-ci` lane (#690): set `AUTHZ_REQUIRE_REAL_CLERK=1`
+ *   so missing credentials **fail** rather than skip. Cross-event denial is
+ *   covered when fixtures are available.
  */
 
 import { expect, test, type Page } from '@playwright/test';
@@ -23,13 +29,17 @@ import {
   clearBrowserSession,
   createClerkPersonaUser,
   deleteClerkUser,
+  enforceAuthzClerkOrSkip,
   isClerkConfiguredForE2e,
-  clerkSkipReason,
   signInWithClerkUser,
   type AuthzPersona,
   type CreatedClerkUser,
   type RouteOutcome,
 } from './helpers/authz-session';
+import {
+  assertAuthzClerkReadyOrThrow,
+  isAuthzRequireRealClerk,
+} from './helpers/authz-require';
 import {
   createAuthzEventFixture,
   destroyAuthzEventFixture,
@@ -119,23 +129,42 @@ const PERSONA_LABEL: Record<AuthzPersona, string> = {
   event_owner: 'EventMember OWNER',
 };
 
-test.describe('authz route-guard matrix (#588)', () => {
+test.describe('authz route-guard matrix (#588 / #690)', () => {
   test.describe.configure({ mode: 'serial' });
 
+  /** Primary event — EventMember rows are scoped here only. */
   let fixture: AuthzEventFixture | undefined;
+  /** Second event with no memberships — cross-event denial target (#690). */
+  let otherEvent: AuthzEventFixture | undefined;
   const users: Partial<Record<AuthzPersona, CreatedClerkUser>> = {};
+  const createdUserIds: string[] = [];
 
   test.beforeAll(async () => {
-    // Anonymous-only paths do not need fixtures; create event when we can.
+    // Protected lane: fail before suite setup if Clerk keys are missing.
+    // Secret-free CI still creates DB fixtures and runs anonymous rows.
+    if (isAuthzRequireRealClerk()) {
+      assertAuthzClerkReadyOrThrow();
+      if (!isLocalDatabaseUrl(process.env.DATABASE_URL)) {
+        throw new Error(
+          'AUTHZ_REQUIRE_REAL_CLERK=1 requires DATABASE_URL on localhost/127.0.0.1 ' +
+            '(CI Postgres service). ' +
+            localDatabaseSkipReason()
+        );
+      }
+    }
+
+    // Anonymous-only paths do not need fixtures; create events when we can.
     if (!isLocalDatabaseUrl(process.env.DATABASE_URL)) {
       return;
     }
     const unique = `${Date.now().toString(36)}-${Math.random()
       .toString(36)
       .slice(2, 8)}`;
-    fixture = await createAuthzEventFixture(unique);
+    fixture = await createAuthzEventFixture(unique, 'a');
+    otherEvent = await createAuthzEventFixture(unique, 'b');
 
     if (!isClerkConfiguredForE2e()) {
+      // Require mode already threw above; secret-free CI continues anonymous-only.
       return;
     }
 
@@ -155,7 +184,11 @@ test.describe('authz route-guard matrix (#588)', () => {
       label: 'eowner',
       globalRole: 'attendee',
     });
+    for (const u of Object.values(users)) {
+      if (u?.userId) createdUserIds.push(u.userId);
+    }
 
+    // Memberships ONLY on event A — event B stays empty for cross-event denials.
     await upsertEventMember({
       eventId: fixture.eventId,
       email: users.event_reviewer.email,
@@ -177,12 +210,16 @@ test.describe('authz route-guard matrix (#588)', () => {
   });
 
   test.afterAll(async () => {
+    // Deterministic cleanup: Clerk users first, then both event fixtures.
+    const ids = new Set(createdUserIds);
     for (const user of Object.values(users)) {
-      if (user?.userId) {
-        await deleteClerkUser(user.userId);
-      }
+      if (user?.userId) ids.add(user.userId);
+    }
+    for (const userId of ids) {
+      await deleteClerkUser(userId);
     }
     await destroyAuthzEventFixture(fixture?.eventId);
+    await destroyAuthzEventFixture(otherEvent?.eventId);
     await disconnectAuthzPrisma();
   });
 
@@ -228,13 +265,25 @@ test.describe('authz route-guard matrix (#588)', () => {
         testInfo.project.name !== 'desktop-chrome',
         'Authz matrix runs once on desktop-chrome'
       );
-      test.skip(!isClerkConfiguredForE2e(), clerkSkipReason());
-      test.skip(
-        !isLocalDatabaseUrl(process.env.DATABASE_URL),
-        localDatabaseSkipReason()
-      );
-      test.skip(!fixture, 'Authz event fixture was not created');
-      test.skip(!users[persona], `Clerk user for ${persona} was not created`);
+      enforceAuthzClerkOrSkip(test.skip.bind(test));
+      if (isAuthzRequireRealClerk()) {
+        if (!isLocalDatabaseUrl(process.env.DATABASE_URL)) {
+          throw new Error(localDatabaseSkipReason());
+        }
+        if (!fixture) {
+          throw new Error('Authz event fixture was not created under AUTHZ_REQUIRE_REAL_CLERK=1');
+        }
+        if (!users[persona]) {
+          throw new Error(`Clerk user for ${persona} was not created under AUTHZ_REQUIRE_REAL_CLERK=1`);
+        }
+      } else {
+        test.skip(
+          !isLocalDatabaseUrl(process.env.DATABASE_URL),
+          localDatabaseSkipReason()
+        );
+        test.skip(!fixture, 'Authz event fixture was not created');
+        test.skip(!users[persona], `Clerk user for ${persona} was not created`);
+      }
 
       await clearBrowserSession(context);
       await signInWithClerkUser(page, users[persona]!.userId, '/');
@@ -252,6 +301,95 @@ test.describe('authz route-guard matrix (#588)', () => {
     });
   }
 
+  test('cross-event: EventMember of A denied privileged routes on B (#690)', async ({
+    page,
+    context,
+  }, testInfo) => {
+    test.skip(
+      testInfo.project.name !== 'desktop-chrome',
+      'Authz matrix runs once on desktop-chrome'
+    );
+    enforceAuthzClerkOrSkip(test.skip.bind(test));
+    if (isAuthzRequireRealClerk()) {
+      if (!isLocalDatabaseUrl(process.env.DATABASE_URL)) {
+        throw new Error(localDatabaseSkipReason());
+      }
+      if (!fixture || !otherEvent) {
+        throw new Error(
+          'Primary + other event fixtures required under AUTHZ_REQUIRE_REAL_CLERK=1'
+        );
+      }
+      if (!users.event_admin || !users.event_reviewer || !users.global_admin) {
+        throw new Error(
+          'Clerk personas missing under AUTHZ_REQUIRE_REAL_CLERK=1'
+        );
+      }
+    } else {
+      test.skip(
+        !isLocalDatabaseUrl(process.env.DATABASE_URL),
+        localDatabaseSkipReason()
+      );
+      test.skip(!fixture || !otherEvent, 'Cross-event fixtures were not created');
+      test.skip(!users.event_admin, 'event admin user missing');
+      test.skip(!users.event_reviewer, 'event reviewer user missing');
+      test.skip(!users.global_admin, 'global admin user missing');
+    }
+
+    const foreign = routesForSlug(otherEvent!.slug);
+    // Membership is only on event A. Privileged routes on B must never `allow`
+    // for event-scoped personas (unauthorized / redirect_reviewer / fail_closed).
+    const denialPersonas: Array<{
+      key: 'event_admin' | 'event_reviewer';
+      privileged: RouteKey[];
+    }> = [
+      {
+        key: 'event_admin',
+        privileged: ['event_dashboard', 'event_cfp', 'site_admin'],
+      },
+      {
+        key: 'event_reviewer',
+        privileged: ['event_dashboard', 'event_cfp', 'site_admin'],
+      },
+    ];
+
+    for (const { key, privileged } of denialPersonas) {
+      await clearBrowserSession(context);
+      await signInWithClerkUser(page, users[key]!.userId, '/');
+      for (const routeKey of privileged) {
+        const outcome = await classifyRouteOutcome(page, foreign[routeKey]);
+        expect(
+          outcome,
+          `${key} must not allow cross-event privileged ${routeKey} on B ` +
+            `(${foreign[routeKey]}); got ${outcome}`
+        ).not.toBe('allow');
+      }
+      // Public surface of foreign event remains reachable.
+      const publicOutcome = await classifyRouteOutcome(
+        page,
+        foreign.public_event
+      );
+      expect(
+        publicOutcome,
+        `${key} public event B should allow (got ${publicOutcome})`
+      ).toBe('allow');
+    }
+
+    // Site admin (global Clerk admin) may manage any event — control row.
+    await clearBrowserSession(context);
+    await signInWithClerkUser(page, users.global_admin!.userId, '/');
+    for (const routeKey of [
+      'event_dashboard',
+      'event_cfp',
+      'site_admin',
+    ] as RouteKey[]) {
+      const outcome = await classifyRouteOutcome(page, foreign[routeKey]);
+      expect(
+        outcome,
+        `global admin should allow ${routeKey} on event B (got ${outcome})`
+      ).toBe('allow');
+    }
+  });
+
   test('nav links rendered for a role are reachable ( #554 regression )', async ({
     page,
     context,
@@ -260,15 +398,27 @@ test.describe('authz route-guard matrix (#588)', () => {
       testInfo.project.name !== 'desktop-chrome',
       'Authz matrix runs once on desktop-chrome'
     );
-    test.skip(!isClerkConfiguredForE2e(), clerkSkipReason());
-    test.skip(
-      !isLocalDatabaseUrl(process.env.DATABASE_URL),
-      localDatabaseSkipReason()
-    );
-    test.skip(!fixture, 'Authz event fixture was not created');
-    test.skip(!users.global_admin, 'global admin user missing');
-    test.skip(!users.event_reviewer, 'event reviewer user missing');
-    test.skip(!users.event_admin, 'event admin user missing');
+    enforceAuthzClerkOrSkip(test.skip.bind(test));
+    if (isAuthzRequireRealClerk()) {
+      if (!isLocalDatabaseUrl(process.env.DATABASE_URL)) {
+        throw new Error(localDatabaseSkipReason());
+      }
+      if (!fixture) {
+        throw new Error('Authz event fixture was not created under AUTHZ_REQUIRE_REAL_CLERK=1');
+      }
+      if (!users.global_admin || !users.event_reviewer || !users.event_admin) {
+        throw new Error('Required Clerk personas missing under AUTHZ_REQUIRE_REAL_CLERK=1');
+      }
+    } else {
+      test.skip(
+        !isLocalDatabaseUrl(process.env.DATABASE_URL),
+        localDatabaseSkipReason()
+      );
+      test.skip(!fixture, 'Authz event fixture was not created');
+      test.skip(!users.global_admin, 'global admin user missing');
+      test.skip(!users.event_reviewer, 'event reviewer user missing');
+      test.skip(!users.event_admin, 'event admin user missing');
+    }
 
     const slug = fixture!.slug;
 

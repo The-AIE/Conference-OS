@@ -5,7 +5,7 @@
  */
 
 /**
- * Authenticated-session helper for role-based route-guard e2e (#588).
+ * Authenticated-session helper for role-based route-guard e2e (#588 / #690).
  *
  * ## Auth simulation pattern (do not invent alternatives)
  *
@@ -30,34 +30,51 @@
  *    the same `DATABASE_URL` the app uses (same fixture style as
  *    `ticketing-lists.spec.ts`).
  *
- * When Clerk keys are missing or placeholder, callers **must**
- * `test.skip` authenticated rows with a visible reason so CI without
- * secrets stays green.
+ * When Clerk keys are missing or placeholder:
+ * - **Secret-free PR CI** — callers `test.skip` authenticated rows with a
+ *   visible reason so untrusted/fork contexts stay green.
+ * - **Protected lane (#690)** — set `AUTHZ_REQUIRE_REAL_CLERK=1`; missing
+ *   credentials must **fail** (see `authz-require.ts`), never skip.
  *
  * ### Required env for authenticated rows
  * - `CLERK_SECRET_KEY` (non-placeholder)
  * - `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` (non-placeholder)
  * - App under test must be built/started with the same keys
  * - `DATABASE_URL` for EventMember fixtures (localhost only for mutations)
+ * - Optional: `AUTHZ_REQUIRE_REAL_CLERK=1` (protected CI only)
  */
 
 import { createClerkClient, type User } from '@clerk/backend';
 import type { BrowserContext, Page } from '@playwright/test';
+import {
+  assertAuthzClerkReadyOrThrow,
+  clerkAuthzMissingReason,
+  evaluateAuthzClerkGate,
+  isClerkConfiguredFromEnv,
+} from './authz-require';
 
 /** Mirrors `isClerkConfigured` in `src/lib/auth.ts` / middleware. */
 export function isClerkConfiguredForE2e(): boolean {
-  const secret = process.env.CLERK_SECRET_KEY;
-  const publishable = process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
-  return Boolean(
-    secret &&
-      publishable &&
-      !secret.includes('placeholder') &&
-      !publishable.includes('placeholder')
-  );
+  return isClerkConfiguredFromEnv(process.env);
 }
 
 export function clerkSkipReason(): string {
-  return 'Clerk keys absent or placeholder — authenticated route-guard rows require real CLERK_SECRET_KEY + NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY (same fail-closed gate as production)';
+  return clerkAuthzMissingReason();
+}
+
+/**
+ * For authenticated matrix rows: skip in secret-free CI, hard-fail when
+ * `AUTHZ_REQUIRE_REAL_CLERK=1` and keys are missing/placeholder.
+ */
+export function enforceAuthzClerkOrSkip(
+  skip: (condition: boolean, description?: string) => void
+): void {
+  const gate = evaluateAuthzClerkGate(process.env);
+  if (gate.ok) return;
+  if (gate.mode === 'fail') {
+    assertAuthzClerkReadyOrThrow(process.env);
+  }
+  skip(true, gate.reason);
 }
 
 export type AuthzPersona =
@@ -164,7 +181,7 @@ export async function signInWithClerkUser(
     onBehalfOf: { userId },
     permissions: '*',
     agentName: 'conference-os-e2e-authz-matrix',
-    taskDescription: `issue-588 route-guard matrix session for ${userId}`,
+    taskDescription: `issue-588/690 route-guard matrix session for ${userId}`,
     redirectUrl,
     sessionMaxDurationInSeconds: 30 * 60,
   });

@@ -1,0 +1,11 @@
+# Known false positives, verified by hand — never add an entry here without
+# confirming the flagged value is a fake/fixture string, not a real secret.
+#
+# gitleaks scans full PR commit history, not just the current tree, so a
+# later commit that renames a flagged fixture does not remove the finding
+# from a PR whose range still includes the original commit. These two
+# fingerprints are fake Clerk test-fixture values (see PR #756) — the
+# stripe-access-token rule matched their sk_test_-prefixed shape, not any
+# real secret material.
+0d4aecafa57aa73dd7fd8a9dae59bb6ffc6441ae:tests/unit/authz-require.test.ts:stripe-access-token:24
+0d4aecafa57aa73dd7fd8a9dae59bb6ffc6441ae:scripts/clerk-authz-ci-preflight.test.mjs:stripe-access-token:50
