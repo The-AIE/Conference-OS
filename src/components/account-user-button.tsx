@@ -53,10 +53,14 @@ export function AccountMenuItems() {
   );
 }
 
-/** Drop-in UserButton with the shared account menu. */
+/**
+ * Drop-in UserButton with the shared account menu.
+ * "Manage account" navigates to the embedded full <UserProfile /> on
+ * /profile instead of opening Clerk's limited modal popup (#747).
+ */
 export function AccountUserButton() {
   return (
-    <UserButton>
+    <UserButton userProfileMode="navigation" userProfileUrl="/profile">
       <AccountMenuItems />
     </UserButton>
   );

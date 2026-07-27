@@ -15,8 +15,9 @@ import {
   getProfilePortalSections,
   type ProfileRoleSection,
 } from "@/lib/profile-role-sections";
-import { ProfileForm } from "./profile-form";
-import { RolePortalCards } from "./role-portal-cards";
+import { ClerkAccountSection } from "../clerk-account-section";
+import { ProfileForm } from "../profile-form";
+import { RolePortalCards } from "../role-portal-cards";
 import { PersonAvatar } from "@/components/person-avatar";
 import { ReferralStatsCard } from "@/components/referral-stats-card";
 import { headers } from "next/headers";
@@ -159,7 +160,7 @@ export default async function ProfilePage() {
   }
 
   return (
-    <main className="mx-auto w-full max-w-2xl flex-1 px-4 py-12 sm:px-6 sm:py-16">
+    <main className="mx-auto w-full max-w-4xl flex-1 px-4 py-12 sm:px-6 sm:py-16">
       <p className="text-xs font-semibold uppercase tracking-widest text-[#0055FF]">
         My profile
       </p>
@@ -189,6 +190,10 @@ export default async function ProfilePage() {
           </p>
         </div>
       </div>
+
+      {/* Full Clerk account UI (profile, security, connected socials, sessions)
+          embedded here — not the UserButton modal (#747). */}
+      <ClerkAccountSection />
 
       <section
         aria-labelledby="profile-rewards-heading"
