@@ -30,6 +30,7 @@ import {
   lumaGuestImportCron,
   lumaGuestImportOnDemand,
 } from "./luma-guest-import";
+import { meetupMemberDailySync } from "./meetup-member-sync";
 
 const jobLog = createLogger("inngest");
 
@@ -69,12 +70,9 @@ export const heartbeat = inngest.createFunction(
 );
 
 /**
- * Workstream D: daily sync of the all-things-ai-live Meetup group's
- * events into MeetupEvent (via the group's public iCal feed — Meetup's
- * GraphQL API needs a Pro subscription Mark doesn't have; see
- * src/lib/meetup.ts). Runs once a day; also reachable synchronously via
- * POST /api/meetup/sync for admin-triggered or CRON_SECRET-authenticated
- * runs.
+ * Daily sync of the all-things-ai-live Meetup group's events into
+ * MeetupEvent (public iCal feed — see src/lib/meetup.ts). Also reachable
+ * via POST /api/meetup/sync (admin or CRON_SECRET).
  */
 export const meetupDailySync = inngest.createFunction(
   { id: "meetup-daily-sync", triggers: { cron: "0 13 * * *" } },
@@ -99,6 +97,7 @@ export const meetupDailySync = inngest.createFunction(
 export const functions = [
   heartbeat,
   meetupDailySync,
+  meetupMemberDailySync,
   sessionSignupReminder,
   morningBriefCron,
   morningBriefRecipientSend,

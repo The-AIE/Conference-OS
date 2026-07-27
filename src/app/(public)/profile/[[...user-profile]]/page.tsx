@@ -20,6 +20,12 @@ import { ProfileForm } from "../profile-form";
 import { RolePortalCards } from "../role-portal-cards";
 import { PersonAvatar } from "@/components/person-avatar";
 import { ReferralStatsCard } from "@/components/referral-stats-card";
+import { MeetupLinkCard } from "@/components/meetup-link-card";
+import {
+  readMeetupLinkForUser,
+  toMeetupLinkPublicView,
+} from "@/lib/meetup-member-link";
+import { isMeetupProConfigured } from "@/lib/meetup";
 import { headers } from "next/headers";
 
 // requireAuth() is the fail-closed gate documented in src/lib/auth.ts: it
@@ -61,8 +67,15 @@ export default async function ProfilePage() {
   const user = await getCurrentUser();
   const role = user?.role ?? "attendee";
 
-  const [profile, registrations, cfpSubmissions, reviewScoreCount, score, referralStats] =
-    await Promise.all([
+  const [
+    profile,
+    registrations,
+    cfpSubmissions,
+    reviewScoreCount,
+    score,
+    referralStats,
+    meetupLinkState,
+  ] = await Promise.all([
       prisma.userProfile.upsert({
         where: { clerkUserId: userId },
         update: {},
@@ -102,7 +115,13 @@ export default async function ProfilePage() {
       }),
       karmaScore(userId),
       getReferralStats(userId),
+      readMeetupLinkForUser(userId),
     ]);
+
+  const meetupView = toMeetupLinkPublicView(
+    meetupLinkState,
+    isMeetupProConfigured()
+  );
 
   const h = await headers();
   const host = h.get("x-forwarded-host") ?? h.get("host");
@@ -187,6 +206,25 @@ export default async function ProfilePage() {
               <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
               {score} karma
             </span>
+            {meetupView.showOnProfile ? (
+              <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-900">
+                Meetup
+                {typeof meetupView.meetupsAttended === "number"
+                  ? ` · ${meetupView.meetupsAttended} attended`
+                  : ""}
+                {meetupView.profileUrl ? (
+                  <a
+                    href={meetupView.profileUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center underline-offset-2 hover:underline"
+                    aria-label="Open Meetup profile"
+                  >
+                    <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                  </a>
+                ) : null}
+              </span>
+            ) : null}
           </p>
         </div>
       </div>
@@ -293,6 +331,19 @@ export default async function ProfilePage() {
           }}
         />
       </div>
+
+      <MeetupLinkCard
+        initial={{
+          proConfigured: meetupView.proConfigured,
+          displayConsent: meetupView.displayConsent,
+          profileUrlInput: meetupView.profileUrlInput,
+          showOnProfile: meetupView.showOnProfile,
+          isGroupMember: meetupView.isGroupMember,
+          profileUrl: meetupView.profileUrl,
+          meetupsAttended: meetupView.meetupsAttended,
+          lastSyncedAt: meetupView.lastSyncedAt,
+        }}
+      />
 
       <section
         aria-labelledby="profile-registrations-heading"

@@ -22,7 +22,10 @@ import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db';
 
 /** Activity keys that may be awarded at most once per user (ever). */
-export const ONE_TIME_ACTIVITY_KEYS = new Set<string>(['profile_complete']);
+export const ONE_TIME_ACTIVITY_KEYS = new Set<string>([
+  'profile_complete',
+  'meetup_member',
+]);
 
 export type AwardKarmaOptions = {
   eventId?: string | null;
@@ -88,6 +91,18 @@ export const DEFAULT_KARMA_ACTIVITIES: ReadonlyArray<{
     label: 'CFP submission',
     points: 30,
     description: 'Submit a talk proposal through the CFP.',
+  },
+  {
+    key: 'meetup_member',
+    label: 'Meetup group member',
+    points: 25,
+    description: 'Link your ATA Meetup membership (once).',
+  },
+  {
+    key: 'meetup_attendance',
+    label: 'Meetup attended',
+    points: 5,
+    description: 'Attend a community Meetup (per event).',
   },
 ] as const;
 

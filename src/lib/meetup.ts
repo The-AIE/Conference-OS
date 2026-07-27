@@ -4,22 +4,491 @@
  * via any medium, is strictly prohibited.
  */
 /**
- * Meetup.com integration (Workstream D). Meetup's GraphQL API requires a
- * Meetup Pro subscription Mark does not have, so this integrates via the
- * group's public, unauthenticated iCal feed instead (verified working,
- * no auth/API key required). See spike notes in the Workstream D ticket.
+ * Meetup.com integration.
  *
+ * **Events (public iCal):** the group's unauthenticated iCal feed powers
+ * `MeetupEvent` sync — no auth required. See `syncMeetupEvents`.
  * Feed: https://www.meetup.com/<group>/events/ical/
- * We parse VEVENT blocks and upsert MeetupEvent rows keyed on the iCal
- * UID (mapped to MeetupEvent.meetupId). This is an unofficial feed and
- * could change/break without notice — callers must treat failures here
- * as non-fatal (see syncMeetupEvents callers).
+ *
+ * **Members / attendance (#279):** Meetup Pro OAuth GraphQL (`gql-ext`) is
+ * env-gated via `MEETUP_ACCESS_TOKEN`. When unconfigured, membership and
+ * attendance helpers degrade gracefully (no network). Never log the token.
+ *
+ * RSVP→registration ingestion and event publishing remain out of scope
+ * (see #22 / #279 rescope).
  */
 import { prisma } from "./db";
+import {
+  MEETUP_GROUP_SLUG,
+  MEETUP_GROUP_URL,
+  MEETUP_ICAL_URL,
+} from "./meetup-shared";
 
-export const MEETUP_GROUP_SLUG = "all-things-ai-live";
-export const MEETUP_ICAL_URL = `https://www.meetup.com/${MEETUP_GROUP_SLUG}/events/ical/`;
-export const MEETUP_GROUP_URL = `https://www.meetup.com/${MEETUP_GROUP_SLUG}/`;
+export { MEETUP_GROUP_SLUG, MEETUP_GROUP_URL, MEETUP_ICAL_URL };
+
+/** Meetup Pro GraphQL endpoint (post-2025 `gql-ext`). */
+export const MEETUP_GQL_URL = "https://api.meetup.com/gql-ext";
+
+/** Env var holding the OAuth bearer access token (deployment secret). */
+export const MEETUP_ACCESS_TOKEN_ENV = "MEETUP_ACCESS_TOKEN";
+
+type EnvSource = Readonly<Record<string, string | undefined>>;
+
+const PLACEHOLDER_PATTERN =
+  /(?:placeholder|replace[-_ ]?me|change[-_ ]?me|xxx|your[-_ ])/i;
+
+export type MeetupProConnectionStatus = "connected" | "not_configured";
+
+export function resolveMeetupAccessToken(
+  env: EnvSource = process.env
+): string | null {
+  const token = env[MEETUP_ACCESS_TOKEN_ENV]?.trim() ?? "";
+  if (!token) return null;
+  if (PLACEHOLDER_PATTERN.test(token)) return null;
+  return token;
+}
+
+/** True when a non-placeholder MEETUP_ACCESS_TOKEN is set. */
+export function isMeetupProConfigured(env: EnvSource = process.env): boolean {
+  return resolveMeetupAccessToken(env) !== null;
+}
+
+/** Passive env status for ops UIs — never includes the token. */
+export function getMeetupProEnvStatus(
+  env: EnvSource = process.env
+): MeetupProConnectionStatus {
+  return isMeetupProConfigured(env) ? "connected" : "not_configured";
+}
+
+export type MeetupGqlResult<T> =
+  | { ok: true; data: T }
+  | { ok: false; reason: "not_configured" | "http_error" | "graphql_error" | "parse_error"; message?: string };
+
+export type MeetupGroupMember = {
+  memberId: string;
+  name: string | null;
+  email: string | null;
+  profileUrl: string | null;
+};
+
+export type MeetupMemberAttendance = {
+  memberId: string;
+  attendedCount: number;
+  /** Meetup event ids the member attended (may be empty when only a count is available). */
+  eventIds: string[];
+};
+
+/**
+ * Build a public Meetup member profile URL from a member id.
+ * Meetup uses `/members/<id>/` for profile pages.
+ */
+export function meetupMemberProfileUrl(memberId: string): string {
+  const id = memberId.trim();
+  return `https://www.meetup.com/members/${encodeURIComponent(id)}/`;
+}
+
+/**
+ * Parse an explicit user-provided Meetup profile URL into a member id.
+ * Accepts:
+ *   https://www.meetup.com/members/12345678/
+ *   https://meetup.com/members/12345678
+ * Returns null when the URL is not a Meetup member profile.
+ */
+export function parseMeetupProfileUrl(
+  raw: string | null | undefined
+): { memberId: string; profileUrl: string } | null {
+  if (!raw || typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  let url: URL;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  const host = url.hostname.toLowerCase().replace(/^www\./, "");
+  if (host !== "meetup.com") return null;
+  const m = url.pathname.match(/\/members\/(\d+)\/?/i);
+  if (!m?.[1]) return null;
+  const memberId = m[1];
+  return { memberId, profileUrl: meetupMemberProfileUrl(memberId) };
+}
+
+type FetchLike = typeof fetch;
+
+/**
+ * Low-level Meetup GraphQL POST. Returns not_configured without network
+ * when the access token is missing. Never logs the token.
+ */
+export async function meetupGraphql<T = unknown>(
+  query: string,
+  variables: Record<string, unknown> = {},
+  options: {
+    env?: EnvSource;
+    fetchImpl?: FetchLike;
+  } = {}
+): Promise<MeetupGqlResult<T>> {
+  const token = resolveMeetupAccessToken(options.env ?? process.env);
+  if (!token) {
+    return { ok: false, reason: "not_configured" };
+  }
+
+  const fetchImpl = options.fetchImpl ?? fetch;
+  let res: Response;
+  try {
+    res = await fetchImpl(MEETUP_GQL_URL, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+        Accept: "application/json",
+        "User-Agent":
+          "Mozilla/5.0 (compatible; ConferenceOS/1.0; +https://demo.conferenceos.io)",
+      },
+      body: JSON.stringify({ query, variables }),
+      cache: "no-store",
+    });
+  } catch (err) {
+    return {
+      ok: false,
+      reason: "http_error",
+      message: err instanceof Error ? err.message : "Meetup GraphQL network error",
+    };
+  }
+
+  if (!res.ok) {
+    return {
+      ok: false,
+      reason: "http_error",
+      message: `Meetup GraphQL HTTP ${res.status}`,
+    };
+  }
+
+  let body: { data?: T; errors?: Array<{ message?: string }> };
+  try {
+    body = (await res.json()) as typeof body;
+  } catch {
+    return { ok: false, reason: "parse_error", message: "Invalid JSON from Meetup" };
+  }
+
+  if (body.errors?.length) {
+    const msg = body.errors
+      .map((e) => e.message)
+      .filter(Boolean)
+      .join("; ");
+    return {
+      ok: false,
+      reason: "graphql_error",
+      message: msg || "Meetup GraphQL error",
+    };
+  }
+
+  if (body.data == null) {
+    return { ok: false, reason: "parse_error", message: "Empty Meetup GraphQL data" };
+  }
+
+  return { ok: true, data: body.data };
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    return value as Record<string, unknown>;
+  }
+  return null;
+}
+
+function asString(value: unknown): string | null {
+  if (typeof value === "string" && value.trim()) return value.trim();
+  if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  return null;
+}
+
+function asNumber(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.trim() && !Number.isNaN(Number(value))) {
+    return Number(value);
+  }
+  return null;
+}
+
+function memberFromNode(node: unknown): MeetupGroupMember | null {
+  const rec = asRecord(node);
+  if (!rec) return null;
+
+  // Membership edge may nest under `member`, or the node may be the member.
+  const memberRec = asRecord(rec.member) ?? rec;
+  const memberId =
+    asString(memberRec.id) ??
+    asString(memberRec.memberId) ??
+    asString(rec.memberId);
+  if (!memberId) return null;
+
+  const name = asString(memberRec.name) ?? asString(rec.name);
+  const email =
+    asString(memberRec.email)?.toLowerCase() ??
+    asString(rec.email)?.toLowerCase() ??
+    null;
+  const profileUrl =
+    asString(memberRec.memberUrl) ??
+    asString(memberRec.profileUrl) ??
+    asString(memberRec.link) ??
+    meetupMemberProfileUrl(memberId);
+
+  return { memberId, name, email, profileUrl };
+}
+
+/**
+ * Fetch ATA group memberships (paginated) via Meetup Pro GraphQL.
+ * Email is available to organizer-scoped Pro tokens for matching.
+ * Degrades to not_configured when MEETUP_ACCESS_TOKEN is unset.
+ */
+export async function fetchGroupMembers(
+  options: {
+    groupUrlname?: string;
+    env?: EnvSource;
+    fetchImpl?: FetchLike;
+    pageSize?: number;
+    maxPages?: number;
+  } = {}
+): Promise<MeetupGqlResult<MeetupGroupMember[]>> {
+  const groupUrlname = options.groupUrlname ?? MEETUP_GROUP_SLUG;
+  const pageSize = Math.min(Math.max(options.pageSize ?? 50, 1), 100);
+  const maxPages = Math.min(Math.max(options.maxPages ?? 40, 1), 100);
+
+  const query = `
+    query GroupMemberships($urlname: String!, $first: Int!, $after: String) {
+      groupByUrlname(urlname: $urlname) {
+        id
+        urlname
+        memberships(input: { first: $first, after: $after }) {
+          pageInfo {
+            hasNextPage
+            endCursor
+          }
+          edges {
+            node {
+              id
+              member {
+                id
+                name
+                email
+              }
+            }
+          }
+        }
+      }
+    }
+  `;
+
+  type MembershipsConnection = {
+    pageInfo?: { hasNextPage?: boolean; endCursor?: string | null };
+    edges?: Array<{ node?: unknown }>;
+  };
+  type MembershipsPage = {
+    groupByUrlname?: {
+      memberships?: MembershipsConnection;
+    };
+  };
+
+  const members: MeetupGroupMember[] = [];
+  let after: string | null = null;
+
+  for (let page = 0; page < maxPages; page += 1) {
+    const result: MeetupGqlResult<MembershipsPage> = await meetupGraphql<MembershipsPage>(
+      query,
+      { urlname: groupUrlname, first: pageSize, after },
+      { env: options.env, fetchImpl: options.fetchImpl }
+    );
+
+    if (!result.ok) return result;
+
+    const memberships: MembershipsConnection | undefined =
+      result.data.groupByUrlname?.memberships;
+    const edges = memberships?.edges ?? [];
+    for (const edge of edges) {
+      const member = memberFromNode(edge?.node);
+      if (member) members.push(member);
+    }
+
+    const hasNext = memberships?.pageInfo?.hasNextPage === true;
+    const endCursor: string | null = memberships?.pageInfo?.endCursor ?? null;
+    if (!hasNext || !endCursor) break;
+    after = endCursor;
+  }
+
+  return { ok: true, data: members };
+}
+
+/**
+ * Find a group member by email (case-insensitive). Returns null when
+ * unconfigured, on API failure, or when no match is found.
+ */
+export async function findGroupMemberByEmail(
+  email: string,
+  options: {
+    groupUrlname?: string;
+    env?: EnvSource;
+    fetchImpl?: FetchLike;
+    members?: MeetupGroupMember[];
+  } = {}
+): Promise<MeetupGroupMember | null> {
+  const needle = email.trim().toLowerCase();
+  if (!needle) return null;
+
+  let list = options.members;
+  if (!list) {
+    const result = await fetchGroupMembers({
+      groupUrlname: options.groupUrlname,
+      env: options.env,
+      fetchImpl: options.fetchImpl,
+    });
+    if (!result.ok) return null;
+    list = result.data;
+  }
+
+  return list.find((m) => m.email && m.email.toLowerCase() === needle) ?? null;
+}
+
+/**
+ * Import meetups-attended for a Meetup member in the ATA group.
+ * Prefers past RSVPs / memberEvents for the group; falls back to totalCount.
+ */
+export async function fetchMemberAttendance(
+  memberId: string,
+  options: {
+    groupUrlname?: string;
+    env?: EnvSource;
+    fetchImpl?: FetchLike;
+  } = {}
+): Promise<MeetupGqlResult<MeetupMemberAttendance>> {
+  const id = memberId.trim();
+  if (!id) {
+    return { ok: false, reason: "parse_error", message: "memberId required" };
+  }
+  const groupUrlname = options.groupUrlname ?? MEETUP_GROUP_SLUG;
+
+  // Prefer memberEvents filtered to past for this member; filter to group in-process.
+  const query = `
+    query MemberAttendance($memberId: ID!, $first: Int!) {
+      member(id: $memberId) {
+        id
+        memberEvents(input: { first: $first, filter: { status: PAST } }) {
+          totalCount
+          edges {
+            node {
+              id
+              title
+              group {
+                urlname
+              }
+            }
+          }
+        }
+        rsvps(input: { first: $first }) {
+          totalCount
+          edges {
+            node {
+              id
+              status
+              event {
+                id
+                group {
+                  urlname
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  `;
+
+  const result = await meetupGraphql<{
+    member?: {
+      id?: string;
+      memberEvents?: {
+        totalCount?: number;
+        edges?: Array<{
+          node?: {
+            id?: string;
+            group?: { urlname?: string };
+          };
+        }>;
+      };
+      rsvps?: {
+        totalCount?: number;
+        edges?: Array<{
+          node?: {
+            id?: string;
+            status?: string;
+            event?: {
+              id?: string;
+              group?: { urlname?: string };
+            };
+          };
+        }>;
+      };
+    };
+  }>(query, { memberId: id, first: 100 }, {
+    env: options.env,
+    fetchImpl: options.fetchImpl,
+  });
+
+  if (!result.ok) return result;
+
+  const member = result.data.member;
+  if (!member) {
+    return {
+      ok: false,
+      reason: "parse_error",
+      message: "Member not found",
+    };
+  }
+
+  const eventIds = new Set<string>();
+  const groupLower = groupUrlname.toLowerCase();
+
+  for (const edge of member.memberEvents?.edges ?? []) {
+    const node = edge?.node;
+    const urlname = node?.group?.urlname?.toLowerCase();
+    const eventId = asString(node?.id);
+    if (eventId && (!urlname || urlname === groupLower)) {
+      eventIds.add(eventId);
+    }
+  }
+
+  for (const edge of member.rsvps?.edges ?? []) {
+    const node = edge?.node;
+    const status = (node?.status ?? "").toUpperCase();
+    // Count attended / yes / attended-like statuses when present.
+    if (status && !["YES", "ATTENDED", "ATTENDING", "GOING"].includes(status)) {
+      continue;
+    }
+    const urlname = node?.event?.group?.urlname?.toLowerCase();
+    const eventId = asString(node?.event?.id) ?? asString(node?.id);
+    if (eventId && (!urlname || urlname === groupLower)) {
+      eventIds.add(eventId);
+    }
+  }
+
+  let attendedCount = eventIds.size;
+  if (attendedCount === 0) {
+    const total =
+      asNumber(member.memberEvents?.totalCount) ??
+      asNumber(member.rsvps?.totalCount) ??
+      0;
+    attendedCount = Math.max(0, Math.floor(total));
+  }
+
+  return {
+    ok: true,
+    data: {
+      memberId: id,
+      attendedCount,
+      eventIds: [...eventIds],
+    },
+  };
+}
 
 export interface ParsedMeetupEvent {
   meetupId: string;

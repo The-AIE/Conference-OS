@@ -45,11 +45,14 @@ beforeEach(() => {
 });
 
 describe('isOneTimeActivity / profile completeness', () => {
-  it('treats profile_complete as one-time', () => {
+  it('treats profile_complete and meetup_member as one-time', () => {
     expect(isOneTimeActivity('profile_complete')).toBe(true);
     expect(ONE_TIME_ACTIVITY_KEYS.has('profile_complete')).toBe(true);
+    expect(isOneTimeActivity('meetup_member')).toBe(true);
+    expect(ONE_TIME_ACTIVITY_KEYS.has('meetup_member')).toBe(true);
     expect(isOneTimeActivity('cfp_submit')).toBe(false);
     expect(isOneTimeActivity('session_signup')).toBe(false);
+    expect(isOneTimeActivity('meetup_attendance')).toBe(false);
   });
 
   it('requires bio + two supporting fields for profile completeness', () => {
@@ -187,9 +190,11 @@ describe('DEFAULT_KARMA_ACTIVITIES catalog', () => {
         'refer_signup',
         'share_content',
         'cfp_submit',
+        'meetup_member',
+        'meetup_attendance',
       ])
     );
-    expect(keys).toHaveLength(6);
+    expect(keys).toHaveLength(8);
   });
 
   it('seedDefaultKarmaActivities upserts each catalog row by key', async () => {

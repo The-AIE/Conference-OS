@@ -357,6 +357,24 @@ export const API_SURFACE: readonly ApiRouteEntry[] = [
   },
 
   // ── Meetup sync ─────────────────────────────────────────────────────
+  // Paths must stay localeCompare-sorted within the catalog.
+  {
+    path: "/api/meetup/member-sync",
+    source: "src/app/api/meetup/member-sync/route.ts",
+    audience: "platform",
+    operations: [
+      {
+        method: "POST",
+        summary: "Sync linked Meetup members and attendance karma (#279)",
+        auth: "cron_or_admin",
+      },
+      {
+        method: "GET",
+        summary: "Sync linked Meetup members and attendance karma (GET)",
+        auth: "cron_or_admin",
+      },
+    ],
+  },
   {
     path: "/api/meetup/sync",
     source: "src/app/api/meetup/sync/route.ts",
@@ -401,6 +419,23 @@ export const API_SURFACE: readonly ApiRouteEntry[] = [
     operations: [
       { method: "GET", summary: "Get current user profile", auth: "clerk_session" },
       { method: "PUT", summary: "Update current user profile", auth: "clerk_session" },
+    ],
+  },
+  {
+    path: "/api/profile/meetup",
+    source: "src/app/api/profile/meetup/route.ts",
+    audience: "session",
+    operations: [
+      {
+        method: "GET",
+        summary: "Get current user's Meetup link state (#279)",
+        auth: "clerk_session",
+      },
+      {
+        method: "PUT",
+        summary: "Update Meetup display consent and profile URL (#279)",
+        auth: "clerk_session",
+      },
     ],
   },
 
