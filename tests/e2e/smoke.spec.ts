@@ -133,43 +133,46 @@ test('public contextual help opens the matching guide section accessibly', async
   await expect(trigger).toBeFocused();
 });
 
-test('schedule binds session detail on desktop and routes mobile with breadcrumbs', async ({
+test('schedule table links each session to its detail page with breadcrumbs', async ({
   page,
 }) => {
   await page.goto('/events/all-things-ai-2027/schedule');
 
-  // Default view is Grid (#345); flip-card + mobile detail flow lives on List.
-  await page.getByRole('button', { name: 'List' }).click();
-  await expect(page.getByRole('button', { name: 'List' })).toHaveAttribute(
+  // Default view is Grid (#345); scannable sortable table is the Table view (#721).
+  // Table is the default view (#721); still assert the control state.
+  await expect(page.getByRole('button', { name: 'Table' })).toHaveAttribute(
     'aria-pressed',
     'true',
   );
 
-  const card = page.locator('[data-session-id]').first();
-  await expect(card).toBeVisible();
-  const sessionId = await card.getAttribute('data-session-id');
+  // Prefer the visible surface (desktop table vs mobile stacked list).
+  const viewportWidth = page.viewportSize()?.width ?? 1280;
+  const surface =
+    viewportWidth >= 768
+      ? page.getByTestId('schedule-table')
+      : page.getByTestId('schedule-table-mobile');
+
+  const row = surface.locator('[data-session-id]').first();
+  await expect(row).toBeVisible();
+  const sessionId = await row.getAttribute('data-session-id');
   expect(sessionId).toBeTruthy();
-  const title = (await card.getByTestId('session-summary-title').first().textContent())?.trim();
+  const title = (await row.getByTestId('session-summary-title').first().textContent())?.trim();
   expect(title).toBeTruthy();
+
+  // No flip-card interaction remains.
+  await expect(
+    page.getByRole('button', { name: /View session details for|Back to summary for/i })
+  ).toHaveCount(0);
 
   const crossEventResponse = await page.request.get(
     `/events/not-this-event/schedule/${sessionId}`
   );
   expect(crossEventResponse.status()).toBe(404);
 
-  const viewportWidth = page.viewportSize()?.width ?? 1280;
-  if (viewportWidth >= 768) {
-    await card.getByRole('button', { name: `View session details for ${title}` }).click();
-    const detail = card.getByTestId('session-detail');
-    await expect(detail.getByRole('heading', { name: title, exact: true })).toBeVisible();
-    await expect(
-      card.getByRole('button', { name: `Back to summary for ${title}` })
-    ).toBeVisible();
-    return;
-  }
-
-  await card.getByRole('link', { name: `View session details for ${title}` }).click();
-  await expect(page).toHaveURL(/\/events\/all-things-ai-2027\/schedule\/[^/?#]+$/);
+  await row.getByRole('link', { name: `View session details for ${title}` }).click();
+  await expect(page).toHaveURL(
+    new RegExp(`/events/all-things-ai-2027/schedule/${sessionId}$`)
+  );
   await expect(page.getByRole('heading', { level: 1, name: title, exact: true })).toBeVisible();
 
   const breadcrumb = page.getByRole('navigation', { name: 'Breadcrumb' });

@@ -7,12 +7,16 @@
 
 import { useCallback, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { Clock, LayoutGrid, List, MapPin, Video } from 'lucide-react';
-import { allTimesInZoneLabel, tzTime, tzTimeWithZone } from '@/lib/format-time';
+import { ArrowDown, ArrowUp, ArrowUpDown, LayoutGrid, List, Video } from 'lucide-react';
+import { allTimesInZoneLabel, tzDate, tzTime, tzTimeWithZone } from '@/lib/format-time';
 import {
-  SessionDetail,
+  nextScheduleTableSort,
+  sortScheduleSessions,
+  type ScheduleTableSortColumn,
+  type ScheduleTableSortState,
+} from '@/lib/schedule-table-sort';
+import {
   sessionDayKey,
-  sessionDayLabel,
   type ScheduleSessionDetail,
 } from './session-detail';
 import { ScheduleBoardView } from './schedule-board-view';
@@ -65,70 +69,77 @@ interface ScheduleClientProps {
   directoryEnabled?: boolean;
 }
 
-type ScheduleViewMode = 'grid' | 'list';
+type ScheduleViewMode = 'grid' | 'table';
 
-function SessionSummary({
-  session,
-  timezone,
-  eventSlug,
+const SORT_COLUMNS: Array<{ id: ScheduleTableSortColumn; label: string }> = [
+  { id: 'time', label: 'Time' },
+  { id: 'title', label: 'Session' },
+  { id: 'speaker', label: 'Speaker' },
+  { id: 'track', label: 'Track' },
+  { id: 'room', label: 'Room' },
+];
+
+function sessionDetailHref(eventSlug: string, sessionId: string): string {
+  return `/events/${eventSlug}/schedule/${sessionId}`;
+}
+
+function formatSessionTimeRange(
+  session: SessionItem,
+  timezone: string
+): string {
+  return `${tzTime(session.startTime, timezone)} – ${tzTime(session.endTime, timezone)}`;
+}
+
+function SortHeaderButton({
+  column,
+  label,
+  sort,
+  onSort,
 }: {
-  session: SessionItem;
-  timezone: string;
-  eventSlug: string;
+  column: ScheduleTableSortColumn;
+  label: string;
+  sort: ScheduleTableSortState;
+  onSort: (column: ScheduleTableSortColumn) => void;
 }) {
+  const active = sort.column === column;
+  const ariaSort = active
+    ? sort.direction === 'asc'
+      ? 'ascending'
+      : 'descending'
+    : 'none';
+
   return (
-    <>
-      {session.trackName && (
-        <div className="mb-3 flex items-center gap-2">
-          <span
-            className="h-3 w-3 rounded-full"
-            style={{ backgroundColor: session.trackColor || '#3b82f6' }}
-          />
-          <span className="text-xs font-medium text-gray-600">{session.trackName}</span>
-        </div>
-      )}
-
-      <h3 data-testid="session-summary-title" className="mb-2 text-lg font-semibold leading-snug text-gray-900">
-        {session.title}
-      </h3>
-
-      {session.speakerName && (
-        <p className="mb-4 text-sm text-gray-600">by {session.speakerName}</p>
-      )}
-
-      <div className="space-y-2 border-t border-gray-100 pt-4">
-        <div className="flex items-center gap-2 text-sm text-gray-600">
-          <Clock className="h-4 w-4 shrink-0 text-gray-400" />
-          <span>
-            {tzTimeWithZone(session.startTime, timezone)}
-            {' – '}
-            {tzTimeWithZone(session.endTime, timezone)}
-          </span>
-        </div>
-        {session.roomName && (
-          <div className="flex items-center gap-2 text-sm text-gray-600">
-            <MapPin className="h-4 w-4 shrink-0 text-gray-400" />
-            <span>{session.roomName}</span>
-          </div>
+    <th
+      scope="col"
+      aria-sort={ariaSort}
+      className="px-3 py-3 text-left text-xs font-semibold uppercase tracking-wide text-gray-600 sm:px-4"
+    >
+      <button
+        type="button"
+        onClick={() => onSort(column)}
+        className="inline-flex items-center gap-1 rounded-sm text-gray-700 hover:text-nebula-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-nebula-500"
+        aria-label={
+          active
+            ? `Sort by ${label}, currently ${sort.direction === 'asc' ? 'ascending' : 'descending'}. Activate to reverse.`
+            : `Sort by ${label}`
+        }
+      >
+        {label}
+        {active ? (
+          sort.direction === 'asc' ? (
+            <ArrowUp className="h-3.5 w-3.5" aria-hidden />
+          ) : (
+            <ArrowDown className="h-3.5 w-3.5" aria-hidden />
+          )
+        ) : (
+          <ArrowUpDown className="h-3.5 w-3.5 text-gray-400" aria-hidden />
         )}
-        {session.hasVirtualSession && (
-          <div className="flex items-center gap-2 text-sm text-rocket-700">
-            <Video className="h-4 w-4 shrink-0" />
-            <Link
-              href={`/events/${eventSlug}/virtual/${session.id}`}
-              className="font-medium hover:underline"
-              onClick={(e) => e.stopPropagation()}
-            >
-              Virtual session
-            </Link>
-          </div>
-        )}
-      </div>
-    </>
+      </button>
+    </th>
   );
 }
 
-function ListScheduleView({
+function TableScheduleView({
   eventSlug,
   timezone,
   filteredSessions,
@@ -139,24 +150,19 @@ function ListScheduleView({
   filteredSessions: SessionItem[];
   selectedTrackId: string | null;
 }) {
-  const [flippedSessionId, setFlippedSessionId] = useState<string | null>(null);
+  const [sort, setSort] = useState<ScheduleTableSortState>({
+    column: 'time',
+    direction: 'asc',
+  });
 
-  const dayGroups = useMemo(() => {
-    const groups = new Map<string, { key: string; label: string; sessions: SessionItem[] }>();
-    for (const session of filteredSessions) {
-      const key = sessionDayKey(session.startTime, timezone);
-      const existing = groups.get(key);
-      if (existing) existing.sessions.push(session);
-      else {
-        groups.set(key, {
-          key,
-          label: sessionDayLabel(session.startTime, timezone),
-          sessions: [session],
-        });
-      }
-    }
-    return Array.from(groups.values());
-  }, [filteredSessions, timezone]);
+  const sortedSessions = useMemo(
+    () => sortScheduleSessions(filteredSessions, sort),
+    [filteredSessions, sort]
+  );
+
+  const handleSort = useCallback((column: ScheduleTableSortColumn) => {
+    setSort((current) => nextScheduleTableSort(current, column));
+  }, []);
 
   if (filteredSessions.length === 0) {
     return (
@@ -171,114 +177,204 @@ function ListScheduleView({
   }
 
   return (
-    <div className="space-y-12">
-      {dayGroups.map((day) => {
-        const timeGroups = day.sessions.reduce<
-          Array<{ label: string; sessions: SessionItem[] }>
-        >((groups, session) => {
-          const label = tzTime(session.startTime, timezone);
-          const existing = groups.find((group) => group.label === label);
-          if (existing) existing.sessions.push(session);
-          else groups.push({ label, sessions: [session] });
-          return groups;
-        }, []);
+    <div className="space-y-4">
+      {/* Mobile sort controls (column headers are desktop-only). */}
+      <div className="flex flex-wrap items-center gap-2 md:hidden">
+        <label
+          htmlFor="schedule-table-sort"
+          className="text-sm font-medium text-gray-700"
+        >
+          Sort by
+        </label>
+        <select
+          id="schedule-table-sort"
+          value={sort.column}
+          onChange={(e) => {
+            const column = e.target.value as ScheduleTableSortColumn;
+            // Selecting a column sets it ascending; the Asc/Desc button toggles.
+            setSort({ column, direction: 'asc' });
+          }}
+          className="rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-nebula-500"
+        >
+          {SORT_COLUMNS.map((col) => (
+            <option key={col.id} value={col.id}>
+              {col.label}
+            </option>
+          ))}
+        </select>
+        <button
+          type="button"
+          onClick={() => handleSort(sort.column)}
+          className="inline-flex items-center gap-1 rounded-md border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 shadow-sm hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-nebula-500"
+          aria-label={
+            sort.direction === 'asc'
+              ? 'Currently ascending. Activate to sort descending.'
+              : 'Currently descending. Activate to sort ascending.'
+          }
+        >
+          {sort.direction === 'asc' ? (
+            <ArrowUp className="h-4 w-4" aria-hidden />
+          ) : (
+            <ArrowDown className="h-4 w-4" aria-hidden />
+          )}
+          {sort.direction === 'asc' ? 'Asc' : 'Desc'}
+        </button>
+      </div>
 
-        return (
-          <section key={day.key} className="scroll-mt-24">
-            <h2 className="mb-6 text-2xl font-bold text-gray-900">{day.label}</h2>
-            <div className="space-y-8">
-              {timeGroups.map((time) => (
-                <div key={time.label}>
-                  <p className="sticky top-0 z-10 mb-4 bg-gray-50 py-2 text-lg font-bold text-gray-900">
-                    {time.label}
+      {/* Mobile: stacked linked rows (no flip); desktop: full sortable table */}
+      <ul
+        className="divide-y divide-gray-200 overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm md:hidden"
+        data-testid="schedule-table-mobile"
+      >
+        {sortedSessions.map((session) => {
+          const href = sessionDetailHref(eventSlug, session.id);
+          return (
+            <li
+              key={session.id}
+              data-session-id={session.id}
+              className="scroll-mt-24"
+            >
+              <Link
+                href={href}
+                aria-label={`View session details for ${session.title}`}
+                className="block px-4 py-4 transition-colors hover:bg-nebula-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-nebula-500"
+              >
+                <p className="text-xs font-medium text-gray-500">
+                  {tzDate(session.startTime, timezone)} ·{' '}
+                  {formatSessionTimeRange(session, timezone)}
+                </p>
+                <p
+                  data-testid="session-summary-title"
+                  className="mt-1 text-base font-semibold text-gray-900"
+                >
+                  {session.title}
+                </p>
+                {session.speakerName && (
+                  <p className="mt-1 text-sm text-gray-600">
+                    {session.speakerName}
                   </p>
-                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-                    {time.sessions.map((session) => {
-                      const isFlipped = flippedSessionId === session.id;
-                      const detailHref = `/events/${eventSlug}/schedule/${session.id}`;
-
-                      return (
-                        <article
-                          key={session.id}
-                          data-session-id={session.id}
-                          className="scroll-mt-24"
-                        >
-                          <div className="hidden [perspective:1200px] md:block">
-                            <div
-                              className={`grid transition-transform duration-500 motion-reduce:transition-none [transform-style:preserve-3d] ${
-                                isFlipped ? '[transform:rotateY(180deg)]' : ''
-                              }`}
-                            >
-                              <div
-                                aria-hidden={isFlipped}
-                                inert={isFlipped ? true : undefined}
-                                className="col-start-1 row-start-1 rounded-lg border border-gray-200 bg-white p-6 shadow-sm [backface-visibility:hidden]"
-                              >
-                                <SessionSummary
-                                  session={session}
-                                  timezone={timezone}
-                                  eventSlug={eventSlug}
-                                />
-                                <button
-                                  type="button"
-                                  aria-expanded={isFlipped}
-                                  onClick={() => setFlippedSessionId(session.id)}
-                                  className="mt-5 w-full rounded-full border border-nebula-500 px-4 py-2 text-sm font-semibold text-nebula-700 hover:bg-nebula-50"
-                                  aria-label={`View session details for ${session.title}`}
-                                >
-                                  View session details
-                                </button>
-                              </div>
-
-                              <div
-                                aria-hidden={!isFlipped}
-                                inert={isFlipped ? undefined : true}
-                                className="col-start-1 row-start-1 rounded-lg border border-nebula-200 bg-white p-6 shadow-md [backface-visibility:hidden] [transform:rotateY(180deg)]"
-                              >
-                                <SessionDetail
-                                  eventSlug={eventSlug}
-                                  session={session}
-                                  timezone={timezone}
-                                  headingLevel={3}
-                                  compact
-                                  showFullDetailLink
-                                />
-                                <button
-                                  type="button"
-                                  onClick={() => setFlippedSessionId(null)}
-                                  className="mt-4 text-sm font-semibold text-gray-600 hover:text-gray-900 hover:underline"
-                                  aria-label={`Back to summary for ${session.title}`}
-                                >
-                                  Back to summary
-                                </button>
-                              </div>
-                            </div>
-                          </div>
-
-                          <div className="rounded-lg border border-gray-200 bg-white p-5 shadow-sm transition-shadow hover:shadow-md md:hidden">
-                            <SessionSummary
-                              session={session}
-                              timezone={timezone}
-                              eventSlug={eventSlug}
-                            />
-                            <Link
-                              href={detailHref}
-                              aria-label={`View session details for ${session.title}`}
-                              className="mt-4 inline-flex text-sm font-semibold text-nebula-700"
-                            >
-                              View session details
-                            </Link>
-                          </div>
-                        </article>
-                      );
-                    })}
-                  </div>
+                )}
+                <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-500">
+                  {session.trackName && (
+                    <span className="inline-flex items-center gap-1.5">
+                      <span
+                        className="h-2 w-2 rounded-full"
+                        style={{
+                          backgroundColor: session.trackColor || '#3b82f6',
+                        }}
+                        aria-hidden
+                      />
+                      {session.trackName}
+                    </span>
+                  )}
+                  {session.roomName && <span>{session.roomName}</span>}
+                  {session.hasVirtualSession && (
+                    <span className="inline-flex items-center gap-1 text-rocket-700">
+                      <Video className="h-3.5 w-3.5" aria-hidden />
+                      Virtual
+                    </span>
+                  )}
                 </div>
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+
+      <div className="hidden overflow-x-auto rounded-lg border border-gray-200 bg-white shadow-sm md:block">
+        <table
+          className="min-w-[44rem] w-full border-collapse text-sm"
+          data-testid="schedule-table"
+        >
+          <caption className="sr-only">
+            Conference schedule. Columns are sortable. Default sort is by time.
+          </caption>
+          <thead className="border-b border-gray-200 bg-gray-50">
+            <tr>
+              {SORT_COLUMNS.map((col) => (
+                <SortHeaderButton
+                  key={col.id}
+                  column={col.id}
+                  label={col.label}
+                  sort={sort}
+                  onSort={handleSort}
+                />
               ))}
-            </div>
-          </section>
-        );
-      })}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-gray-100">
+            {sortedSessions.map((session) => {
+              const href = sessionDetailHref(eventSlug, session.id);
+              return (
+                <tr
+                  key={session.id}
+                  data-session-id={session.id}
+                  className="scroll-mt-24 transition-colors hover:bg-nebula-50/60"
+                >
+                  <td className="whitespace-nowrap px-3 py-3 align-top text-gray-700 sm:px-4">
+                    <div className="font-medium text-gray-900">
+                      {tzDate(session.startTime, timezone)}
+                    </div>
+                    <div className="text-xs text-gray-500">
+                      {formatSessionTimeRange(session, timezone)}
+                    </div>
+                    <div className="sr-only">
+                      {tzTimeWithZone(session.startTime, timezone)}
+                    </div>
+                  </td>
+                  <td className="max-w-xs px-3 py-3 align-top sm:px-4">
+                    <Link
+                      href={href}
+                      data-testid="session-summary-title"
+                      aria-label={`View session details for ${session.title}`}
+                      className="font-semibold text-nebula-800 underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-nebula-500"
+                    >
+                      {session.title}
+                    </Link>
+                    {session.hasVirtualSession && (
+                      <div className="mt-1">
+                        <Link
+                          href={`/events/${eventSlug}/virtual/${session.id}`}
+                          className="inline-flex items-center gap-1 text-xs font-medium text-rocket-700 hover:underline"
+                        >
+                          <Video className="h-3.5 w-3.5" aria-hidden />
+                          Virtual session
+                        </Link>
+                      </div>
+                    )}
+                  </td>
+                  <td className="px-3 py-3 align-top text-gray-700 sm:px-4">
+                    {session.speakerName || (
+                      <span className="text-gray-400">—</span>
+                    )}
+                  </td>
+                  <td className="px-3 py-3 align-top text-gray-700 sm:px-4">
+                    {session.trackName ? (
+                      <span className="inline-flex items-center gap-2">
+                        <span
+                          className="h-2.5 w-2.5 shrink-0 rounded-full"
+                          style={{
+                            backgroundColor: session.trackColor || '#3b82f6',
+                          }}
+                          aria-hidden
+                        />
+                        {session.trackName}
+                      </span>
+                    ) : (
+                      <span className="text-gray-400">—</span>
+                    )}
+                  </td>
+                  <td className="px-3 py-3 align-top text-gray-700 sm:px-4">
+                    {session.roomName || (
+                      <span className="text-gray-400">—</span>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }
@@ -291,7 +387,8 @@ export default function ScheduleClient({
   directoryEnabled = false,
 }: ScheduleClientProps) {
   const [selectedTrackId, setSelectedTrackId] = useState<string | null>(null);
-  const [viewMode, setViewMode] = useState<ScheduleViewMode>('grid');
+  // #721: schedule renders as a sortable table by default; board remains opt-in.
+  const [viewMode, setViewMode] = useState<ScheduleViewMode>('table');
   const [scrollToTrackId, setScrollToTrackId] = useState<string | null>(null);
 
   const filteredSessions = useMemo(
@@ -359,16 +456,16 @@ export default function ScheduleClient({
             </button>
             <button
               type="button"
-              aria-pressed={viewMode === 'list'}
-              onClick={() => setViewMode('list')}
+              aria-pressed={viewMode === 'table'}
+              onClick={() => setViewMode('table')}
               className={`inline-flex items-center gap-2 rounded-md px-3 py-2 text-sm font-medium transition-colors ${
-                viewMode === 'list'
+                viewMode === 'table'
                   ? 'bg-nebula-700 text-white shadow-sm'
                   : 'text-gray-700 hover:bg-gray-50'
               }`}
             >
               <List className="h-4 w-4" aria-hidden />
-              List
+              Table
             </button>
           </div>
         </div>
@@ -439,7 +536,7 @@ export default function ScheduleClient({
             onScrollToTrackHandled={handleScrollToTrackHandled}
           />
         ) : (
-          <ListScheduleView
+          <TableScheduleView
             eventSlug={eventSlug}
             timezone={timezone}
             filteredSessions={filteredSessions}
