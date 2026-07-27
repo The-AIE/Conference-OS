@@ -43,7 +43,7 @@ const EXPECTED: Array<{ name: string; segment: string; isRoot?: boolean }> = [
   { name: 'Moderation', segment: 'moderation' },
   { name: 'Promotions', segment: 'promotions' },
   { name: 'Reports', segment: 'reports' },
-  { name: 'ESP', segment: 'esp' },
+  // ESP removed from organizer nav (#728) — admin-only under Site Admin.
   { name: 'Virtual', segment: 'virtual' },
   // Integrations removed from organizer Operations nav (#730) — admin-only hub.
   { name: 'Settings', segment: 'settings' },
@@ -63,6 +63,11 @@ describe('organizer nav registry', () => {
   it('discovers exactly the expected tabs in the expected order', () => {
     expect(sorted.map((r) => r.name)).toEqual(EXPECTED.map((e) => e.name));
     expect(sorted.map((r) => r.segment)).toEqual(EXPECTED.map((e) => e.segment));
+  });
+
+  it('does not surface ESP in the organizer event sidebar (#728)', () => {
+    expect(sorted.map((r) => r.segment)).not.toContain('esp');
+    expect(sorted.map((r) => r.name)).not.toContain('ESP');
   });
 
   it('marks only the Overview tab as root', () => {

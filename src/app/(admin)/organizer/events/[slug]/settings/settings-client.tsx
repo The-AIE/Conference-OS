@@ -25,7 +25,6 @@ import PoliciesSection from './sections/policies';
 import BrandingSection from './sections/branding';
 import PublicPageSection from './sections/public-page';
 import TrackingSection from './sections/tracking';
-import EspIntegrationSection from './sections/esp-integration';
 import SlackIntegrationSection from './sections/slack-integration';
 import DiscordIntegrationSection from './sections/discord-integration';
 import AiAgentSection from './sections/ai-agent';
@@ -71,7 +70,6 @@ type SectionTab =
   | 'tickets'
   | 'cfp'
   | 'policies'
-  | 'esp'
   | 'slack'
   | 'embeds'
   | 'custom-domain'
@@ -93,7 +91,7 @@ const SECTIONS: { id: SectionTab; label: string }[] = [
   { id: 'tickets', label: 'Tickets' },
   { id: 'cfp', label: 'CFP Config' },
   { id: 'policies', label: 'Policies' },
-  { id: 'esp', label: 'ESP Integration' },
+  // ESP moved to Site Admin (#728) — not an organizer settings tab.
   { id: 'slack', label: 'Slack' },
   { id: 'embeds', label: 'Embeds' },
   { id: 'discord', label: 'Discord' },
@@ -194,9 +192,6 @@ export default function SettingsPageClient({
           )}
           {activeTab === 'policies' && (
             <PoliciesSection event={event} />
-          )}
-          {activeTab === 'esp' && (
-            <EspIntegrationSection event={event} />
           )}
           {activeTab === 'slack' && (
             <SlackIntegrationSection

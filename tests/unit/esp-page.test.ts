@@ -10,7 +10,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
-  requireAdminOrDemoEvent: vi.fn(),
   eventFindUnique: vi.fn(),
   espSyncFindMany: vi.fn(),
   notFound: vi.fn(() => {
@@ -37,7 +36,6 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/lib/auth", () => ({
   requireAdmin: mocks.requireAdmin,
-  requireAdminOrDemoEvent: mocks.requireAdminOrDemoEvent,
 }));
 vi.mock("@/lib/db", () => ({
   prisma: {
@@ -59,10 +57,6 @@ describe("ESP page", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.requireAdmin.mockResolvedValue("admin-1");
-    mocks.requireAdminOrDemoEvent.mockResolvedValue({
-      mode: "admin",
-      readOnly: false,
-    });
     mocks.eventFindUnique.mockResolvedValue({
       id: "evt_cuid_abc123",
       name: "Demo Event",
@@ -76,6 +70,28 @@ describe("ESP page", () => {
       ],
     });
     mocks.espSyncFindMany.mockResolvedValue([]);
+  });
+
+  it("requires admin before reading event state (#728)", async () => {
+    const result = await EspPage({
+      params: Promise.resolve({ slug: "demo-event" }),
+    });
+    renderToStaticMarkup(result);
+
+    expect(mocks.requireAdmin).toHaveBeenCalled();
+    expect(mocks.requireAdmin.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.eventFindUnique.mock.invocationCallOrder[0],
+    );
+  });
+
+  it("stops before database access when authorization fails (#728)", async () => {
+    mocks.requireAdmin.mockRejectedValue(new Error("Unauthorized"));
+
+    await expect(
+      EspPage({ params: Promise.resolve({ slug: "demo-event" }) }),
+    ).rejects.toThrow("Unauthorized");
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
+    expect(mocks.espSyncFindMany).not.toHaveBeenCalled();
   });
 
   it("queries recent EspSync rows by event cuid id, not slug", async () => {

@@ -3,9 +3,10 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
+import Link from "next/link";
 import { prisma } from "@/lib/db";
 import { notFound } from "next/navigation";
-import { requireAdminOrDemoEvent } from "@/lib/auth";
+import { requireAdmin } from "@/lib/auth";
 import {
   getBeehiivApiKeyStatus,
   getBeehiivEnvConnectionStatus,
@@ -32,9 +33,17 @@ export async function generateMetadata(props: EspPageProps) {
   };
 }
 
+/**
+ * Per-event ESP config + sync dashboard (#728).
+ *
+ * Platform credentials are env-gated (global); list/provider enablement is
+ * stored on Event. Access is admin-only — not exposed on the organizer nav
+ * and not available via requireAdminOrDemoEvent demo preview.
+ */
 export default async function EspPage(props: EspPageProps) {
   const params = await props.params;
-  await requireAdminOrDemoEvent(params.slug);
+  // Fail closed: non-admins (including demo preview) must not reach ESP.
+  await requireAdmin();
 
   // Fetch event with ESP configuration and sync stats
   const event = await prisma.event.findUnique({
@@ -88,8 +97,20 @@ export default async function EspPage(props: EspPageProps) {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-3xl font-bold text-white">{event.name}</h1>
-        <p className="text-gray-400">Email Service Provider Integration</p>
+        <p className="text-xs font-semibold uppercase tracking-wide text-blue-400">
+          Platform admin · ESP
+        </p>
+        <h1 className="mt-1 text-3xl font-bold text-white">{event.name}</h1>
+        <p className="text-gray-400">
+          Email Service Provider Integration — admin-only. Manage all events from{" "}
+          <Link
+            href="/organizer/admin/esp"
+            className="text-blue-400 hover:text-blue-300"
+          >
+            Site Admin → ESP
+          </Link>
+          .
+        </p>
       </div>
 
       <EspDashboard
