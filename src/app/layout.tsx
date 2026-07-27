@@ -4,6 +4,7 @@
  * via any medium, is strictly prohibited.
  */
 import type { Metadata, Viewport } from "next";
+import { unstable_cache } from "next/cache";
 import { Geist, Geist_Mono, JetBrains_Mono, Montserrat } from "next/font/google";
 import { BugReporter } from "@/components/bug-reporter";
 import { ClerkProviderWrapper } from "@/components/clerk-provider-wrapper";
@@ -11,6 +12,8 @@ import { SitewideDemoIndicator } from "@/components/demo-discovery";
 import { AppErrorBoundary } from "@/components/error-boundary";
 import { PwaRegister } from "@/components/pwa-register";
 import { StickyCountdownBar } from "@/components/sticky-countdown-bar";
+import { isUsableFaviconSourceUrl } from "@/lib/event-favicon";
+import { getOrganization } from "@/lib/organization";
 import { resolvePublicAppOrigin } from "@/lib/public-app-url";
 import "./globals.css";
 
@@ -40,51 +43,83 @@ const ataMono = JetBrains_Mono({
 
 const isStaging = process.env.NEXT_PUBLIC_APP_ENV === "staging";
 
-export const metadata: Metadata = {
-  metadataBase: new URL(resolvePublicAppOrigin()),
-  title: "ConferenceOS — The AI-Native Conference Operating System",
-  description:
-    "The first AI-native, agent-run conference operating system. Built from the ground up to help event teams move faster, make better decisions, and deliver better event experiences.",
-  applicationName: "ConferenceOS",
-  creator: "Mark R. Hinkle",
-  publisher: "ConferenceOS",
-  // #74 B33: installable attendee PWA (distinct from booth-staff /scan).
-  manifest: "/manifest.webmanifest",
-  appleWebApp: {
-    capable: true,
-    statusBarStyle: "black-translucent",
-    title: "ConferenceOS",
-  },
-  icons: {
-    icon: [
-      { url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
-      { url: "/icons/icon-512.png", sizes: "512x512", type: "image/png" },
-    ],
-    apple: [{ url: "/icons/apple-touch-icon.png", sizes: "180x180" }],
-  },
-  keywords: [
-    "AI-native conference platform",
-    "agent-run conference operations",
-    "conference management",
-    "event management",
+/** Default app icons when Organization.faviconUrl is unset (#746). */
+const DEFAULT_ICONS: NonNullable<Metadata["icons"]> = {
+  icon: [
+    { url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
+    { url: "/icons/icon-512.png", sizes: "512x512", type: "image/png" },
   ],
-  openGraph: {
-    type: "website",
-    siteName: "ConferenceOS",
-    title: "The first AI-native, agent-run conference operating system",
-    description:
-      "Built from the ground up to help event teams move faster, make better decisions, and deliver better event experiences.",
-  },
-  twitter: {
-    card: "summary_large_image",
-    title: "The first AI-native, agent-run conference operating system",
-    description:
-      "Built from the ground up to help event teams move faster and deliver better event experiences.",
-  },
-  // Staging must never be indexed (NEXT.md 1.7) — see also the
-  // X-Robots-Tag header in next.config.ts for non-meta-reading crawlers.
-  ...(isStaging ? { robots: { index: false, follow: false } } : {}),
+  apple: [{ url: "/icons/apple-touch-icon.png", sizes: "180x180" }],
 };
+
+/** Cached so root metadata does not force every page fully dynamic (#746). */
+const getCachedOrgFaviconUrl = unstable_cache(
+  async (): Promise<string | null> => {
+    try {
+      const org = await getOrganization();
+      const raw = org?.faviconUrl?.trim() ?? null;
+      if (raw && isUsableFaviconSourceUrl(raw)) return raw;
+      return null;
+    } catch {
+      return null;
+    }
+  },
+  ["organization-favicon-url"],
+  { revalidate: 60, tags: ["organization-favicon"] }
+);
+
+export async function generateMetadata(): Promise<Metadata> {
+  // Site-wide mark from organizer settings; empty → public/icons/* defaults.
+  const orgFavicon = await getCachedOrgFaviconUrl();
+
+  const icons: NonNullable<Metadata["icons"]> = orgFavicon
+    ? {
+        icon: [{ url: orgFavicon }],
+        apple: [{ url: orgFavicon }],
+        shortcut: [{ url: orgFavicon }],
+      }
+    : DEFAULT_ICONS;
+
+  return {
+    metadataBase: new URL(resolvePublicAppOrigin()),
+    title: "ConferenceOS — The AI-Native Conference Operating System",
+    description:
+      "The first AI-native, agent-run conference operating system. Built from the ground up to help event teams move faster, make better decisions, and deliver better event experiences.",
+    applicationName: "ConferenceOS",
+    creator: "Mark R. Hinkle",
+    publisher: "ConferenceOS",
+    // #74 B33: installable attendee PWA (distinct from booth-staff /scan).
+    manifest: "/manifest.webmanifest",
+    appleWebApp: {
+      capable: true,
+      statusBarStyle: "black-translucent",
+      title: "ConferenceOS",
+    },
+    icons,
+    keywords: [
+      "AI-native conference platform",
+      "agent-run conference operations",
+      "conference management",
+      "event management",
+    ],
+    openGraph: {
+      type: "website",
+      siteName: "ConferenceOS",
+      title: "The first AI-native, agent-run conference operating system",
+      description:
+        "Built from the ground up to help event teams move faster, make better decisions, and deliver better event experiences.",
+    },
+    twitter: {
+      card: "summary_large_image",
+      title: "The first AI-native, agent-run conference operating system",
+      description:
+        "Built from the ground up to help event teams move faster and deliver better event experiences.",
+    },
+    // Staging must never be indexed (NEXT.md 1.7) — see also the
+    // X-Robots-Tag header in next.config.ts for non-meta-reading crawlers.
+    ...(isStaging ? { robots: { index: false, follow: false } } : {}),
+  };
+}
 
 export const viewport: Viewport = {
   themeColor: "#0f172a",

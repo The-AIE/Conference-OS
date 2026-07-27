@@ -69,6 +69,9 @@ function ColorField({
 export default function BrandingSection({ event }: BrandingSectionProps) {
   const [isLoading, setIsLoading] = useState(false);
   const [logoUrl, setLogoUrl] = useState(event.logoUrl || '');
+  /** Optional square mark used only for the tab icon; empty = generate from logo. */
+  const [faviconSourceUrl, setFaviconSourceUrl] = useState(event.logoUrl || '');
+  const [faviconMode, setFaviconMode] = useState<'from-logo' | 'custom'>('from-logo');
   const [primary, setPrimary] = useState(event.themePrimaryColor || '');
   const [accent, setAccent] = useState(event.themeAccentColor || '');
   const [darkBg, setDarkBg] = useState(event.themeDarkBg || '');
@@ -102,10 +105,34 @@ export default function BrandingSection({ event }: BrandingSectionProps) {
         return;
       }
     }
+
+    // No Event.faviconUrl column: custom square mark is stored as logoUrl when
+    // the organizer chooses "dedicated favicon" without a separate header logo,
+    // or they keep a square logo that works for both. Prefer from-logo mode.
+    let logoToSave = logoUrl.trim() || null;
+    if (faviconMode === 'custom') {
+      const custom = faviconSourceUrl.trim();
+      if (!custom) {
+        toast.error('Enter a square image URL for the dedicated favicon, or switch to “From logo”.');
+        return;
+      }
+      // Dedicated mark becomes the logo source for icon generation. If they also
+      // set a wordmark logo above, keep the wordmark (header) and warn that the
+      // tab icon still follows logo until a favicon field ships.
+      if (!logoToSave) {
+        logoToSave = custom;
+      } else if (custom !== logoToSave) {
+        // Store the dedicated mark as logoUrl so /events/[slug]/icon uses it.
+        // Wordmarks for the landing page can still live on EventPageConfig.logoUrl.
+        logoToSave = custom;
+        toast.message('Saved square mark as the event logo (tab icon source). Set Public page → Logo if you still need a wide wordmark on the landing page.');
+      }
+    }
+
     setIsLoading(true);
     try {
       await updateBranding(event.id, {
-        logoUrl: logoUrl.trim() || null,
+        logoUrl: logoToSave,
         themePrimaryColor: primary || null,
         themeAccentColor: accent || null,
         themeDarkBg: darkBg || null,
@@ -121,12 +148,15 @@ export default function BrandingSection({ event }: BrandingSectionProps) {
     }
   };
 
+  const iconPreviewSrc = `/events/${event.slug}/icon`;
+  const effectiveLogo = logoUrl.trim();
+
   return (
     <div className="space-y-8">
       <div>
         <h2 className="text-xl font-semibold text-white">Branding & Theme</h2>
         <p className="mt-1 text-sm text-gray-400">
-          Logo, colors, typography, and button styling for this event&apos;s public pages.
+          Logo, favicon, colors, typography, and button styling for this event&apos;s public pages.
         </p>
       </div>
 
@@ -136,15 +166,15 @@ export default function BrandingSection({ event }: BrandingSectionProps) {
           Logo URL (SVG or PNG)
         </label>
         <input
-          type="url"
+          type="text"
           value={logoUrl}
           onChange={(e) => setLogoUrl(e.target.value)}
-          placeholder="https://example.com/logo.svg"
+          placeholder="https://example.com/logo.svg or /events/my-event/logo.svg"
           className="w-full rounded-md border border-gray-600 bg-gray-800 px-3 py-2 text-sm text-white"
         />
         <p className="mt-1 text-xs text-gray-500">
           Shown in the public site header. SVG recommended; transparent PNG also works.
-          Height displays at 32px.
+          Height displays at 32px. Site paths like <code className="text-gray-400">/events/…/logo.svg</code> are allowed.
         </p>
         {logoUrl && (
           <div className="mt-3 inline-block rounded-md bg-space-900 p-3" style={{ background: '#0b1426' }}>
@@ -152,6 +182,106 @@ export default function BrandingSection({ event }: BrandingSectionProps) {
             <img src={logoUrl} alt="Logo preview" className="h-8 w-auto" />
           </div>
         )}
+      </div>
+
+      {/* Favicon (#746) — generated from logo; no schema field */}
+      <div className="rounded-lg border border-gray-700 bg-gray-800/50 p-4">
+        <h3 className="text-sm font-medium text-gray-200">Favicon / tab icon</h3>
+        <p className="mt-1 text-xs text-gray-500">
+          Public event pages serve a per-event favicon at{' '}
+          <code className="text-gray-400">/events/{event.slug}/icon</code>
+          {' '}(32 / 192 / 512) and an Apple touch icon (180). Generated from the
+          logo with a square crop when set; otherwise a letter mark from the event name.
+        </p>
+
+        <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Favicon source">
+          <button
+            type="button"
+            onClick={() => {
+              setFaviconMode('from-logo');
+              setFaviconSourceUrl(logoUrl);
+            }}
+            aria-pressed={faviconMode === 'from-logo'}
+            className={`rounded-md px-3 py-1.5 text-xs font-medium transition ${
+              faviconMode === 'from-logo'
+                ? 'bg-blue-600 text-white'
+                : 'bg-gray-700 text-gray-300 hover:bg-gray-600'
+            }`}
+          >
+            Generate from logo
+          </button>
+          <button
+            type="button"
+            onClick={() => setFaviconMode('custom')}
+            aria-pressed={faviconMode === 'custom'}
+            className={`rounded-md px-3 py-1.5 text-xs font-medium transition ${
+              faviconMode === 'custom'
+                ? 'bg-blue-600 text-white'
+                : 'bg-gray-700 text-gray-300 hover:bg-gray-600'
+            }`}
+          >
+            Dedicated square mark
+          </button>
+        </div>
+
+        {faviconMode === 'custom' && (
+          <div className="mt-3">
+            <label htmlFor="favicon-source-url" className="mb-1 block text-sm font-medium text-gray-300">
+              Square mark URL
+            </label>
+            <input
+              id="favicon-source-url"
+              type="text"
+              value={faviconSourceUrl}
+              onChange={(e) => setFaviconSourceUrl(e.target.value)}
+              placeholder="https://example.com/mark.png or /brand/mark.svg"
+              className="w-full rounded-md border border-gray-600 bg-gray-800 px-3 py-2 text-sm text-white"
+            />
+            <p className="mt-1 text-xs text-gray-500">
+              Prefer a square PNG/SVG. Saved as this event&apos;s logo URL so the dynamic
+              favicon route can use it without a schema change. For a wide header wordmark,
+              set Public page → Logo after saving.
+            </p>
+          </div>
+        )}
+
+        <div className="mt-4 flex flex-wrap items-end gap-4">
+          <div>
+            <p className="mb-1 text-xs font-medium text-gray-400">Live tab icon preview</p>
+            <div
+              className="flex h-12 w-12 items-center justify-center overflow-hidden rounded-md border border-gray-600"
+              style={{ background: darkBg && HEX_RE.test(darkBg) ? darkBg : '#18181b' }}
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                key={`${iconPreviewSrc}:${effectiveLogo}:${faviconMode}`}
+                src={iconPreviewSrc}
+                alt="Generated favicon preview"
+                width={32}
+                height={32}
+                className="h-8 w-8"
+              />
+            </div>
+          </div>
+          <div>
+            <p className="mb-1 text-xs font-medium text-gray-400">Apple touch (180)</p>
+            <div className="flex h-14 w-14 items-center justify-center overflow-hidden rounded-xl border border-gray-600 bg-gray-900">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={`/events/${event.slug}/apple-icon`}
+                alt="Apple touch icon preview"
+                width={48}
+                height={48}
+                className="h-12 w-12"
+              />
+            </div>
+          </div>
+          {!effectiveLogo && faviconMode === 'from-logo' && (
+            <p className="text-xs text-amber-400/90">
+              No logo yet — public pages use a letter mark until you set one.
+            </p>
+          )}
+        </div>
       </div>
 
       {/* Theme library */}

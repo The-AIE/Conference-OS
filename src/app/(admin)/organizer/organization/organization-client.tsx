@@ -66,7 +66,12 @@ const SECTIONS: Array<{
       { key: 'name', label: 'Site name', help: 'Required. Appears wherever the site names itself.', placeholder: 'AI Space Jam' },
       { key: 'tagline', label: 'Tagline', help: 'Site copy, not part of the logo lockup.', placeholder: 'The Spacial AI Community' },
       { key: 'logoUrl', label: 'Logo', help: 'Full URL or a site path such as /brand/space-jam-lockup.svg.', placeholder: '/brand/space-jam-lockup.svg' },
-      { key: 'faviconUrl', label: 'Favicon / square mark', placeholder: '/brand/space-jam-mark.svg' },
+      {
+        key: 'faviconUrl',
+        label: 'Favicon / square mark',
+        help: 'Site-wide tab icon (homepage and non-event pages). Use a square PNG/SVG. Per-event icons are generated from each event logo under Branding. Leave blank for the default ConferenceOS icons.',
+        placeholder: '/brand/space-jam-mark.svg',
+      },
       { key: 'location', label: 'Location', placeholder: 'Low Earth Orbit · 408 km' },
       { key: 'blurb', label: 'Footer blurb', multiline: true, help: 'One or two sentences under the logo in the footer.' },
     ],
@@ -172,6 +177,34 @@ export default function OrganizationClient({ organization, events }: Props) {
                   )}
                   {f.help && (
                     <p id={`${f.key}-help`} className="mt-1 text-xs text-gray-500">{f.help}</p>
+                  )}
+                  {f.key === 'faviconUrl' && (
+                    <div className="mt-2 flex flex-wrap items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!form.logoUrl.trim()) {
+                            toast.error('Set a logo first, then copy it as the favicon.');
+                            return;
+                          }
+                          set('faviconUrl', form.logoUrl.trim());
+                          toast.success('Favicon set from logo. Save site settings to apply.');
+                        }}
+                        className="rounded-md border border-gray-600 bg-gray-900 px-2.5 py-1 text-xs font-medium text-gray-200 hover:border-gray-500 hover:bg-gray-800"
+                      >
+                        Use logo as favicon
+                      </button>
+                      {form.faviconUrl.trim() ? (
+                        <div className="flex h-8 w-8 items-center justify-center overflow-hidden rounded border border-gray-600 bg-gray-900">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={form.faviconUrl.trim()}
+                            alt=""
+                            className="h-6 w-6 object-contain"
+                          />
+                        </div>
+                      ) : null}
+                    </div>
                   )}
                   {err && (
                     <p id={`${f.key}-error`} role="alert" className="mt-1 text-xs text-red-400">{err}</p>

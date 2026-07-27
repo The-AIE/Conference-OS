@@ -907,6 +907,18 @@ export async function updateBranding(
 ) {
   await requireAdmin();
 
+  // Logo may be a site-relative path (seeded /events/.../logo.svg) or HTTPS CDN.
+  // Favicon is derived from logoUrl at request time (#746) — no separate field.
+  const logoParsed = (() => {
+    const raw = data.logoUrl?.trim() ?? '';
+    if (!raw) return null;
+    if (raw.startsWith('/') && !raw.startsWith('//')) return raw;
+    return normalizeOptionalHttpUrl(raw, {
+      label: 'Event logo URL',
+      kind: 'image',
+    });
+  })();
+
   const updated = await prisma.event.update({
     where: { id: eventId },
     data: {
@@ -915,14 +927,12 @@ export async function updateBranding(
       themeDarkBg: data.themeDarkBg,
       themeFont: data.themeFont,
       themeButtonStyle: data.themeButtonStyle,
-      logoUrl: normalizeOptionalHttpUrl(data.logoUrl, {
-        label: 'Event logo URL',
-        kind: 'image',
-      }),
+      logoUrl: logoParsed,
     },
   });
 
   revalidatePath(`/organizer/events/${updated.slug}/settings`);
+  revalidatePath(`/events/${updated.slug}`);
   revalidatePath(`/${updated.slug}`);
   return updated;
 }

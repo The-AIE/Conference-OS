@@ -3,51 +3,159 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
-import { ImageResponse } from "next/og";
-import { prisma } from "@/lib/db";
 
-export const runtime = "edge";
-export const contentType = "image/png";
-export const size = { width: 32, height: 32 };
+/**
+ * Per-event favicon (#746 / #389).
+ *
+ * Generates 32 / 192 / 512 PNGs from Event.logoUrl when set (square crop via
+ * object-fit cover). Falls back to a letter mark from the event name.
+ * No schema: source of truth is logoUrl (dedicated Event.faviconUrl deferred).
+ */
+
+import { ImageResponse } from 'next/og';
+import { prisma } from '@/lib/db';
+import {
+  EVENT_ICON_SIZES,
+  absoluteFaviconSourceUrl,
+  eventFaviconBackground,
+  eventFaviconForeground,
+  eventFaviconLetter,
+  iconCornerRadius,
+  letterFontSizeForIcon,
+  parseEventIconSizeId,
+  resolveEventFaviconSource,
+} from '@/lib/event-favicon';
+import { resolvePublicAppOrigin } from '@/lib/public-app-url';
+
+export const contentType = 'image/png';
+
+export function generateImageMetadata() {
+  return EVENT_ICON_SIZES.map((edge) => ({
+    id: String(edge),
+    size: { width: edge, height: edge },
+    contentType: 'image/png' as const,
+  }));
+}
+
+type EventIconRow = {
+  name: string;
+  logoUrl: string | null;
+  themeDarkBg: string | null;
+  themePrimaryColor: string | null;
+};
+
+async function loadEvent(eventSlug: string): Promise<EventIconRow | null> {
+  return prisma.event.findUnique({
+    where: { slug: eventSlug },
+    select: {
+      name: true,
+      logoUrl: true,
+      themeDarkBg: true,
+      themePrimaryColor: true,
+    },
+  });
+}
+
+/**
+ * Prefetch logo so a 404 / non-image never breaks ImageResponse.
+ * External organizer-supplied CDN URLs are allowed (unlike speaker portraits).
+ */
+async function preflightImageUrl(url: string): Promise<string | null> {
+  try {
+    const res = await fetch(url, {
+      // Icons are revalidated by the segment; cache aggressively at the edge.
+      next: { revalidate: 300 },
+    });
+    if (!res.ok) return null;
+    const contentType = (res.headers.get('content-type') || '')
+      .split(';')[0]
+      ?.trim()
+      .toLowerCase();
+    if (!contentType || !contentType.startsWith('image/')) return null;
+    return url;
+  } catch {
+    return null;
+  }
+}
 
 export default async function Icon({
   params,
+  id,
 }: {
-  params: { eventSlug: string };
+  params: Promise<{ eventSlug: string }>;
+  id: Promise<string>;
 }) {
-  const event = await prisma.event.findUnique({
-    where: { slug: params.eventSlug },
-    select: { name: true },
-  });
+  const { eventSlug } = await params;
+  const sizeId = await id;
+  const edge = parseEventIconSizeId(sizeId);
+  const size = { width: edge, height: edge };
 
-  // Event has no dedicated icon/logo field yet (only bannerUrl, which is
-  // full-size hero art, not favicon-shaped) — always generate a letter
-  // icon until one is added to the schema.
-  // Generate a simple icon with the first letter of the event name
-  const initial = event?.name?.charAt(0).toUpperCase() || "C";
+  const event = await loadEvent(eventSlug);
+  const bg = eventFaviconBackground(event?.themeDarkBg);
+  const fg = eventFaviconForeground(event?.themePrimaryColor);
+  const letter = eventFaviconLetter(event?.name);
+  const radius = iconCornerRadius(edge);
+  const fontSize = letterFontSizeForIcon(edge);
+
+  const origin = resolvePublicAppOrigin();
+  const source = resolveEventFaviconSource({ logoUrl: event?.logoUrl });
+  const absolute = source ? absoluteFaviconSourceUrl(source, origin) : null;
+  const logoSrc = absolute ? await preflightImageUrl(absolute) : null;
+
+  if (logoSrc) {
+    // Square tile: cover-crop the logo so wide wordmarks still fill the tab.
+    return new ImageResponse(
+      (
+        <div
+          style={{
+            width: '100%',
+            height: '100%',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            backgroundColor: bg,
+            borderRadius: radius,
+            overflow: 'hidden',
+          }}
+        >
+          {/* eslint-disable-next-line @next/next/no-img-element -- Satori requires plain img */}
+          <img
+            src={logoSrc}
+            alt=""
+            width={edge}
+            height={edge}
+            style={{
+              width: edge,
+              height: edge,
+              objectFit: 'cover',
+            }}
+          />
+        </div>
+      ),
+      { ...size }
+    );
+  }
 
   return new ImageResponse(
     (
       <div
         style={{
-          width: "100%",
-          height: "100%",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          backgroundColor: "#18181b",
-          borderRadius: "6px",
-          color: "white",
-          fontSize: "20px",
+          width: '100%',
+          height: '100%',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          backgroundColor: bg,
+          borderRadius: radius,
+          color: fg,
+          fontSize,
           fontWeight: 700,
-          fontFamily: "sans-serif",
+          fontFamily: 'sans-serif',
         }}
       >
-        {initial}
+        {letter}
       </div>
     ),
-    {
-      ...size,
-    }
+    { ...size }
   );
 }

@@ -36,8 +36,10 @@ describe("public route surfaces (#298 + #385 invert)", () => {
     // Guest checkout must not be bounced to sign-in mid-purchase.
     `/api/checkout`,
     `/api/checkout/group`,
-    // Event favicon / health (#389 #385).
+    // Event favicon / health (#389 #385 #746).
     `/events/${slug}/icon-9d2qa4`,
+    `/events/${slug}/apple-icon`,
+    `/events/${slug}/apple-icon-abc123`,
     `/api/health`,
     // Public status page + readiness probes (#10).
     `/status`,

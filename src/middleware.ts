@@ -198,7 +198,9 @@ export const PUBLIC_ROUTE_PATTERNS = [
   "/events",
   "/events/:eventSlug",
   // Next.js generates hashed icon paths like /events/slug/icon-9d2qa4 (#389)
+  // and apple-icon-… / multi-size icon ids (#746).
   "/events/:eventSlug/icon(.*)",
+  "/events/:eventSlug/apple-icon(.*)",
   "/events/:eventSlug/tickets",
   "/events/:eventSlug/venue",
   "/events/:eventSlug/schedule(.*)",

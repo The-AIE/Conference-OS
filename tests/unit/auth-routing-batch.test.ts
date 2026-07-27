@@ -118,6 +118,8 @@ describe("protected-route invert (#385 #389)", () => {
       "/api/mcp",
       "/events/ai-space-jam/icon",
       "/events/ai-space-jam/icon-9d2qa4",
+      "/events/ai-space-jam/apple-icon",
+      "/events/ai-space-jam/apple-icon-xyz",
       "/events/ai-space-jam/register/group/claim",
       "/events/ai-space-jam/register/group/claim/tok",
       "/events/ai-space-jam/register/transfer",

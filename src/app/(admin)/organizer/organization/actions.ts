@@ -5,7 +5,7 @@
  * via any medium, is strictly prohibited.
  */
 
-import { revalidatePath } from 'next/cache';
+import { revalidatePath, updateTag } from 'next/cache';
 import { requireAdmin } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import {
@@ -84,6 +84,9 @@ export async function saveOrganization(
   // leaving the organizer to wonder whether the save took.
   revalidatePath('/');
   revalidatePath('/organizer/organization');
+  // Root layout caches Organization.faviconUrl for <link rel="icon"> (#746).
+  // updateTag: Server Action read-your-own-writes (Next 16 cache API).
+  updateTag('organization-favicon');
 
   return { ok: true };
 }
