@@ -10,7 +10,7 @@ import Link from 'next/link';
 import { ConditionalUserButton } from '@/components/clerk-provider-wrapper';
 import { ContextualHelpPanel } from '@/components/contextual-help-panel';
 import { SearchForm } from '@/components/search-form';
-import { Menu, X, Rocket, ChevronDown } from 'lucide-react';
+import { Menu, X, ChevronDown } from 'lucide-react';
 import { useParams, usePathname } from 'next/navigation';
 import { AnalyticsTracker } from '@/components/analytics-tracker';
 import { SpaceBackground } from '@/components/space-background';
@@ -21,7 +21,8 @@ import {
   isNavGroupActive,
   type NavGroup,
 } from '@/lib/public-event-nav';
-import {
+import { CONFERENCEOS_PRODUCT_NAME } from '@/lib/product-brand';
+import { resolvePublicHeaderLogo } from '@/lib/public-header-logo';import {
   DEFAULT_VISUAL_TEMPLATE,
   isVisualTemplateId,
   type VisualTemplateId,
@@ -284,10 +285,15 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
   }, [eventSlug]);
 
   const currentBrand = brand?.eventSlug === eventSlug ? brand : null;
-  // One resolved mark for the header, whichever scope we are in. Null until
-  // the payload lands, which is why the rocket lockup still has to exist.
-  const brandLogoUrl = currentBrand?.logoUrl ?? null;
-  const brandName = currentBrand?.name ?? 'Conference';
+  // #834: event mark on event surfaces, org mark on site pages, ConferenceOS
+  // product mark when neither is configured (and while the brand payload is
+  // still in flight — never a rocket + "Conference" lockup).
+  const brandLogoUrl = resolvePublicHeaderLogo({
+    eventLogo: eventSlug ? currentBrand?.logoUrl : null,
+    orgLogo: eventSlug ? null : currentBrand?.logoUrl,
+  });
+  const brandName =
+    currentBrand?.name?.trim() || CONFERENCEOS_PRODUCT_NAME;
   // Default: show native Register until brand payload arrives (matches prior
   // always-on CTA). Brand then hides for closed/past or rewrites to external.
   const showRegisterCta = currentBrand
@@ -307,11 +313,11 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
         cfpOpen,
       })
     : [];
-  const logoLabel = currentBrand?.name
-    ? `${currentBrand.name} — home`
+  const logoLabel = currentBrand?.name?.trim()
+    ? `${currentBrand.name.trim()} — home`
     : eventSlug
       ? 'Event home'
-      : 'Conference home';
+      : `${CONFERENCEOS_PRODUCT_NAME} home`;
 
   // #661: template-aware shell. Default Orbit until brand payload arrives so
   // existing events keep the dark sticky nav without a flash of Broadside.
@@ -382,18 +388,11 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
       >
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
           {/* Row height follows the logo. #837 took the event mark from 32px
-              to 56px, which will not breathe inside the old 64px row, so a
-              branded event header grows to 80px. Site-level pages keep the
-              original height — the homepage hero sizes itself against it. */}
+              to 56px; #834 always resolves a mark (event / org / product), so
+              the header stays at the branded height. */}
           <div
             className={`flex min-w-0 items-center gap-3 sm:gap-4 ${
-              brandLogoUrl
-                ? isBroadside
-                  ? 'h-[5.25rem]'
-                  : 'h-20'
-                : isBroadside
-                  ? 'h-[4.25rem]'
-                  : 'h-16'
+              isBroadside ? 'h-[5.25rem]' : 'h-20'
             }`}
           >
             {/* Logo/Title — stays left; nav is right-justified so it clears the mark (#719) */}
@@ -404,38 +403,16 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
               className="vt-nav-brand flex min-h-11 min-w-0 shrink-0 items-center gap-2"
               aria-label={logoLabel}
             >
-              {brandLogoUrl ? (
-                // #837: 56px tall (was 32px). max-w rises with it — at the
-                // old 8rem a horizontal lockup hit the width cap first and
-                // never actually got the extra height.
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={brandLogoUrl}
-                  alt={brandName}
-                  className="h-14 w-auto max-w-[15rem] object-contain"
-                />
-              ) : (
-                <>
-                  <div
-                    className={`flex h-8 w-8 shrink-0 items-center justify-center ${
-                      isBroadside
-                        ? 'rounded-sm bg-stone-900'
-                        : 'rounded-full bg-gradient-to-br from-nebula-500 to-rocket-400'
-                    }`}
-                  >
-                    <Rocket className="h-4 w-4 text-white" />
-                  </div>
-                  <span
-                    className={`hidden max-w-[9rem] truncate text-lg tracking-tight lg:inline ${
-                      isBroadside
-                        ? 'font-semibold text-stone-900'
-                        : 'font-bold text-white'
-                    }`}
-                  >
-                    {brandName}
-                  </span>
-                </>
-              )}
+              {/* #837: 56px tall. max-w rises with it — at the old 8rem a
+                  horizontal lockup hit the width cap first and never actually
+                  got the extra height. #834: always an <img>; product mark
+                  when event/org logo is missing. */}
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={brandLogoUrl}
+                alt={brandName}
+                className="h-14 w-auto max-w-[15rem] object-contain"
+              />
             </Link>
 
             {/* Desktop Navigation — right-justified within flex-1 so items sit

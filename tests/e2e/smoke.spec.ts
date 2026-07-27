@@ -94,17 +94,20 @@ test('public branding is cleared when client navigation leaves an event', async 
   // journey starts — and goBack() lands — on the root.
   await page.goto('/');
 
-  // #414: default (non-event) brand label is "Conference home", not bare "Conference".
+  // #414 / #834: default (non-event) brand is ConferenceOS product home label.
   const headerBrand = page.locator('header').getByRole('link').first();
-  await expect(headerBrand).toHaveAttribute('aria-label', 'Conference home');
+  await expect(headerBrand).toHaveAttribute('aria-label', 'ConferenceOS home');
 
   await page.locator('a[href="/events/all-things-ai-2027"]').first().click();
   await expect(page).toHaveURL(/\/events\/all-things-ai-2027$/);
-  await expect(headerBrand).not.toHaveAttribute('aria-label', 'Conference home');
+  await expect(headerBrand).not.toHaveAttribute(
+    'aria-label',
+    'ConferenceOS home'
+  );
 
   await page.goBack();
   await expect(page).toHaveURL(/\/$/);
-  await expect(headerBrand).toHaveAttribute('aria-label', 'Conference home');
+  await expect(headerBrand).toHaveAttribute('aria-label', 'ConferenceOS home');
 });
 
 test('2026 archive renders sessions', async ({ page }) => {
