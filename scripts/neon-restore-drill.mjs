@@ -40,6 +40,7 @@ export function parseArgs(argv) {
     keep: false,
     allowProdBranch: false,
     skipConnect: false,
+    dryRun: false,
     help: false,
   };
   for (let i = 0; i < argv.length; i++) {
@@ -48,6 +49,7 @@ export function parseArgs(argv) {
     else if (a === "--keep") out.keep = true;
     else if (a === "--allow-prod-branch") out.allowProdBranch = true;
     else if (a === "--skip-connect") out.skipConnect = true;
+    else if (a === "--dry-run") out.dryRun = true;
     else if (a === "--project-id") out.projectId = String(argv[++i] ?? "");
     else if (a.startsWith("--project-id=")) out.projectId = a.slice("--project-id=".length);
     else if (a === "--parent") out.parent = String(argv[++i] ?? "");
@@ -63,6 +65,23 @@ export function parseArgs(argv) {
     }
   }
   return out;
+}
+
+/** Redact connection-string-shaped material before logging child-process stderr. */
+export function safeErrorText(value, max = 500) {
+  if (value == null) return "";
+  let text = String(value);
+  // postgresql://user:password@host/... and similar
+  text = text.replace(
+    /(?:postgres(?:ql)?|neon):\/\/[^\s"'\\]+/gi,
+    "[redacted-connection-string]",
+  );
+  // password=… / pwd=… query fragments that may appear without a full URI
+  text = text.replace(
+    /((?:password|pwd|pass|secret|api[_-]?key))=[^\s&"']+/gi,
+    "$1=[redacted]",
+  );
+  return text.slice(0, max);
 }
 
 /**
@@ -234,10 +253,22 @@ export async function runDrill(opts, deps = {}) {
     parent: opts.parent,
     restorePoint: timestampIso,
     branchName: name,
+    dryRun: Boolean(opts.dryRun),
     steps: [],
   };
 
-  receipt.steps.push({ step: "create", parent: parentSpec(opts.parent, timestampIso) });
+  const plannedParent = parentSpec(opts.parent, timestampIso);
+  receipt.steps.push({ step: "plan", parent: plannedParent, branchName: name });
+
+  // --dry-run: assert safety + print plan only. No neonctl mutations.
+  if (opts.dryRun) {
+    receipt.steps.push({ step: "dry-run", note: "no branch create/delete performed" });
+    receipt.finishedAt = new Date().toISOString();
+    receipt.ok = true;
+    return receipt;
+  }
+
+  receipt.steps.push({ step: "create", parent: plannedParent });
   const created = createPitrBranch(
     {
       projectId: opts.projectId,
@@ -250,21 +281,25 @@ export async function runDrill(opts, deps = {}) {
   receipt.branchId = created.id;
   receipt.steps.push({ step: "created", id: created.id, name: created.name });
 
-  const ready = waitBranchReady(
-    { projectId: opts.projectId, nameOrId: created.name ?? name },
-    execFn,
-    sleepFn,
-  );
-  receipt.steps.push({
-    step: "ready",
-    state: ready.current_state ?? ready.state,
-    logicalSize: ready.logical_size,
-  });
+  const branchRef = created.name ?? name;
+  let shouldDelete = !opts.keep;
+  let failure = null;
 
-  if (!opts.skipConnect) {
-    try {
+  try {
+    const ready = waitBranchReady(
+      { projectId: opts.projectId, nameOrId: branchRef },
+      execFn,
+      sleepFn,
+    );
+    receipt.steps.push({
+      step: "ready",
+      state: ready.current_state ?? ready.state,
+      logicalSize: ready.logical_size,
+    });
+
+    if (!opts.skipConnect) {
       const cs = connectionString(
-        { projectId: opts.projectId, branch: created.name ?? name },
+        { projectId: opts.projectId, branch: branchRef },
         execFn,
       );
       // Never log full connection string (contains password).
@@ -278,36 +313,41 @@ export async function runDrill(opts, deps = {}) {
       })();
       const probe = probeConnection(cs, execFn);
       receipt.steps.push({ step: "connect", host, ...probe });
-    } catch (err) {
-      receipt.steps.push({ step: "connect", error: (err).message });
-      // Connection probe failure is non-fatal if branch reached ready — still
-      // clean up, then rethrow after delete attempt.
-      if (!opts.keep) {
-        try {
-          deleteBranch(
-            { projectId: opts.projectId, nameOrId: created.name ?? name },
-            execFn,
-          );
-          receipt.steps.push({ step: "deleted-after-connect-error" });
-        } catch {
-          /* ignore */
-        }
-      }
-      throw err;
     }
+  } catch (err) {
+    failure = err;
+    receipt.steps.push({
+      step: "error",
+      error: safeErrorText((err).message ?? err, 300),
+    });
   }
 
-  if (!opts.keep) {
-    deleteBranch(
-      { projectId: opts.projectId, nameOrId: created.name ?? name },
-      execFn,
-    );
-    receipt.steps.push({ step: "deleted" });
+  // Always clean up the disposable branch unless --keep (including after
+  // wait/connect failures so failed drills do not orphan pitr-drill-* branches).
+  if (shouldDelete) {
+    try {
+      deleteBranch(
+        { projectId: opts.projectId, nameOrId: branchRef },
+        execFn,
+      );
+      receipt.steps.push({
+        step: failure ? "deleted-after-error" : "deleted",
+      });
+    } catch (delErr) {
+      receipt.steps.push({
+        step: "delete-failed",
+        error: safeErrorText((delErr).message ?? delErr, 200),
+      });
+      if (!failure) failure = delErr;
+    }
   } else {
-    receipt.steps.push({ step: "kept", branch: created.name ?? name });
+    receipt.steps.push({ step: "kept", branch: branchRef });
   }
 
   receipt.finishedAt = new Date().toISOString();
+  if (failure) {
+    throw failure;
+  }
   receipt.ok = true;
   return receipt;
 }
@@ -327,9 +367,12 @@ export async function main(argv = process.argv.slice(2)) {
   --minutes-ago N     restore point N minutes in the past (default 5)
   --keep              do not delete the drill branch
   --skip-connect      skip connection-string + SELECT 1
+  --dry-run           plan only (assert safety gates; no neonctl mutations)
   --allow-prod-branch allow creating a disposable child on production (never restores main)
 
-Default is a full non-destructive drill on conference-os-nonprod.
+Default is a full non-destructive drill on conference-os-nonprod
+(create disposable child → wait ready → optional SELECT 1 → delete).
+Use --dry-run to verify args/safety without touching Neon.
 Runbook: docs/runbooks/neon-pitr-restore.md`);
     return 0;
   }
@@ -341,32 +384,39 @@ Runbook: docs/runbooks/neon-pitr-restore.md`);
     return 1;
   }
 
-  try {
-    execFileSync("neonctl", ["--version"], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-      timeout: 10_000,
-    });
-  } catch {
-    console.error("✗ neonctl is required for the restore drill (branch create/delete). Install and run neon auth.");
-    return 1;
+  if (!opts.dryRun) {
+    try {
+      execFileSync("neonctl", ["--version"], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        timeout: 10_000,
+      });
+    } catch {
+      console.error("✗ neonctl is required for the restore drill (branch create/delete). Install and run neon auth.");
+      return 1;
+    }
   }
 
-  console.log(`\nNeon restore drill (non-destructive)`);
+  console.log(`\nNeon restore drill (non-destructive${opts.dryRun ? ", DRY-RUN" : ""})`);
   console.log(`  project: ${opts.projectId}`);
   console.log(`  parent:  ${opts.parent}`);
   console.log(`  point:   ${opts.minutesAgo} minutes ago`);
-  console.log(`  cleanup: ${opts.keep ? "KEEP branch" : "delete branch after"}\n`);
+  console.log(`  cleanup: ${opts.dryRun ? "n/a (dry-run)" : opts.keep ? "KEEP branch" : "delete branch after"}\n`);
 
   try {
     const receipt = await runDrill(opts);
     console.log(JSON.stringify(receipt, null, 2));
-    console.log("\n✓ Drill succeeded — PITR branch create/ready/cleanup path works.");
-    console.log("  Record this receipt before the event. Full emergency path: docs/runbooks/neon-pitr-restore.md\n");
+    if (opts.dryRun) {
+      console.log("\n✓ Dry-run OK — safety gates passed; no Neon mutation performed.");
+      console.log("  Re-run without --dry-run to execute the nonprod drill.\n");
+    } else {
+      console.log("\n✓ Drill succeeded — PITR branch create/ready/cleanup path works.");
+      console.log("  Record this receipt before the event. Full emergency path: docs/runbooks/neon-pitr-restore.md\n");
+    }
     return 0;
   } catch (err) {
-    console.error(`\n✗ Drill failed: ${(err).message}`);
-    if ((err).stderr) console.error(String((err).stderr).slice(0, 500));
+    console.error(`\n✗ Drill failed: ${safeErrorText((err).message ?? err)}`);
+    if ((err).stderr) console.error(safeErrorText((err).stderr));
     console.error("  See docs/runbooks/neon-pitr-restore.md\n");
     return 1;
   }
