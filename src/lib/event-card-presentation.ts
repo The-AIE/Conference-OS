@@ -1,0 +1,75 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+/**
+ * Pure presentation helpers for public EventCard surfaces (#831).
+ * Keeps type-chip / location / primary-CTA decisions out of React so unit
+ * tests can exercise SHIPPED logic without mounting components.
+ */
+
+import {
+  getEventTypeCapabilities,
+  getEventTypeLabel,
+} from '@/lib/event-type';
+
+export type EventCardVenueInput = {
+  name: string;
+  city: string;
+  state: string;
+};
+
+/**
+ * Chip label for an event card.
+ * Default: human event-type label (Conference, Meetup, …).
+ * When `useTypeChip` is explicitly false, fall back to raw status if provided.
+ */
+export function eventCardTypeChipLabel(
+  eventType: string | null | undefined,
+  status?: string | null,
+  options?: { useTypeChip?: boolean }
+): string {
+  const useTypeChip = options?.useTypeChip !== false;
+  if (useTypeChip) {
+    return getEventTypeLabel(eventType);
+  }
+  if (status) return status;
+  return getEventTypeLabel(eventType);
+}
+
+/**
+ * MapPin row label. When the event has no venue, surface "Online" so virtual
+ * and venue-less events still show a location row (directory swap regression).
+ */
+export function eventCardLocationLabel(
+  venue: EventCardVenueInput | null | undefined
+): string | null {
+  if (!venue) return 'Online';
+  const parts = [venue.name, venue.city, venue.state]
+    .map((p) => (typeof p === 'string' ? p.trim() : ''))
+    .filter(Boolean);
+  if (parts.length === 0) return 'Online';
+  return parts.join(', ');
+}
+
+/**
+ * Visible primary action label on the card footer.
+ * - Pre-platform imports (empty native data + external website) → View Recap
+ * - Upcoming native events → type-aware register CTA (Register / RSVP / …)
+ * - Past / archive → View Event
+ */
+export function eventCardPrimaryActionLabel(input: {
+  isPreplatformImport: boolean;
+  isUpcoming: boolean;
+  eventType: string | null | undefined;
+  isPast?: boolean;
+}): string {
+  if (input.isPreplatformImport) return 'View Recap';
+  const isPast = input.isPast === true || !input.isUpcoming;
+  if (!isPast && input.isUpcoming) {
+    return getEventTypeCapabilities(input.eventType).registerCtaLabel;
+  }
+  return 'View Event';
+}

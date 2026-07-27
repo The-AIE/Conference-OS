@@ -61,10 +61,15 @@ describe('public page accessible link names (#270)', () => {
   it('names event cards in the shared events directory', () => {
     // The listing moved from the /events page (now a 308 to /) into the
     // shared EventsDirectory component (#657).
+    // #831: visible CTA is type-aware (Register/RSVP/View Event); aria-label
+    // still embeds the event name for accessible link naming.
     const directory = source('src/components/events-directory.tsx');
 
     expect(directory).toContain('aria-label={actionLabel}');
-    expect(directory).toContain('View ${event.name}');
+    expect(directory).toMatch(
+      /actionLabel\s*=\s*`\$\{primaryCta\}:\s*\$\{event\.name\}`/
+    );
+    expect(directory).toContain('event.name');
   });
 });
 

@@ -20,6 +20,11 @@ import { format } from 'date-fns';
 import { Calendar, MapPin, Users, ArrowRight, Archive, ExternalLink } from 'lucide-react';
 import { fetchDisplayMeetupEvents, MEETUP_GROUP_URL } from '@/lib/meetup';
 import { formatEventCardStatsLine } from '@/lib/public-availability-messaging';
+import {
+  eventCardLocationLabel,
+  eventCardPrimaryActionLabel,
+  eventCardTypeChipLabel,
+} from '@/lib/event-card-presentation';
 
 export async function EventsDirectory() {
   const events = await prisma.event.findMany({
@@ -48,7 +53,14 @@ export async function EventsDirectory() {
     .filter((e) => e.status === 'COMPLETED' || (e.status === 'PUBLISHED' && e.endDate < now))
     .sort((a, b) => b.startDate.getTime() - a.startDate.getTime());
 
-  function EventCard({ event }: { event: (typeof events)[number] }) {
+  function EventCard({
+    event,
+    showRegisterCta = false,
+  }: {
+    event: (typeof events)[number];
+    /** Upcoming list: show type-aware register CTA instead of "View Event". */
+    showRegisterCta?: boolean;
+  }) {
     // Events imported from before ConferenceOS existed (see
     // scripts/import-past-events.mjs) have no sessions/registrations of
     // their own — send those to the original recap/listing instead of an
@@ -60,7 +72,14 @@ export async function EventsDirectory() {
       ? { target: '_blank', rel: 'noopener noreferrer' }
       : {};
 
-    const actionLabel = isPreplatformImport ? `View recap of ${event.name}` : `View ${event.name}`;
+    const typeChip = eventCardTypeChipLabel(event.eventType, event.status);
+    const locationLabel = eventCardLocationLabel(event.venue);
+    const primaryCta = eventCardPrimaryActionLabel({
+      isPreplatformImport,
+      isUpcoming: showRegisterCta,
+      eventType: event.eventType,
+    });
+    const actionLabel = `${primaryCta}: ${event.name}`;
 
     return (
       <Link
@@ -96,7 +115,7 @@ export async function EventsDirectory() {
         </div>
         <div className="flex-1">
           <div className="mb-2 inline-flex rounded-full bg-rocket-400/15 px-2.5 py-0.5 text-xs font-medium text-rocket-300">
-            {event.status}
+            {typeChip}
           </div>
           <h3 className="text-xl font-semibold text-white transition-colors group-hover:text-nebula-300">
             {event.name}
@@ -108,10 +127,10 @@ export async function EventsDirectory() {
             <Calendar className="h-4 w-4 text-nebula-400" />
             {format(new Date(event.startDate), 'MMM d, yyyy')} – {format(new Date(event.endDate), 'MMM d, yyyy')}
           </div>
-          {event.venue && (
+          {locationLabel && (
             <div className="flex items-center gap-2 text-sm text-gray-400">
               <MapPin className="h-4 w-4 text-nebula-400" />
-              {event.venue.name}, {event.venue.city}, {event.venue.state}
+              {locationLabel}
             </div>
           )}
           {!isPreplatformImport && (
@@ -126,7 +145,7 @@ export async function EventsDirectory() {
           )}
         </div>
         <div className="mt-4 inline-flex items-center gap-1 text-sm font-medium text-nebula-300 transition-all group-hover:gap-2">
-          {isPreplatformImport ? 'View Recap' : 'View Event'} <ArrowRight className="h-4 w-4" />
+          {primaryCta} <ArrowRight className="h-4 w-4" />
         </div>
       </Link>
     );
@@ -142,8 +161,9 @@ export async function EventsDirectory() {
           {upcoming.length > 0 ? (
             <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
               {upcoming.map((event) => (
-                <EventCard key={event.id} event={event} />
+                <EventCard key={event.id} event={event} showRegisterCta />
               ))}
+
             </div>
           ) : (
             <p className="text-gray-400">No upcoming events published right now — check back soon.</p>
