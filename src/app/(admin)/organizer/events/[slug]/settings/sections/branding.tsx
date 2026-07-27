@@ -158,7 +158,8 @@ export default function BrandingSection({ event }: BrandingSectionProps) {
     }
   };
 
-  const iconPreviewSrc = `/events/${event.slug}/icon`;
+  // Multi-size generateImageMetadata routes require the size id (#843 / #746).
+  const iconPreviewSrc = `/events/${event.slug}/icon/32`;
   const effectiveLogo = logoUrl.trim();
 
   return (

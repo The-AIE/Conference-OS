@@ -43,7 +43,11 @@ const ataMono = JetBrains_Mono({
 
 const isStaging = process.env.NEXT_PUBLIC_APP_ENV === "staging";
 
-/** Default app icons when Organization.faviconUrl is unset (#746). */
+/**
+ * Default app icons when Organization.faviconUrl is unset (#746).
+ * Event segments override these in events/[eventSlug]/layout (#843) — Next
+ * skips leaf icon.tsx when any ancestor already set metadata.icons.
+ */
 const DEFAULT_ICONS: NonNullable<Metadata["icons"]> = {
   icon: [
     { url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },

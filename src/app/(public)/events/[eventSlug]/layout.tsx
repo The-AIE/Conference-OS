@@ -28,27 +28,35 @@ import {
   isEventAccessPath,
   resolveEventAccessGate,
 } from '@/lib/event-access-server';
+import { buildEventSegmentIcons } from '@/lib/event-favicon';
 
 interface EventPublicLayoutProps {
   children: ReactNode;
   params: Promise<{ eventSlug: string }>;
 }
 
-/** Private events are never indexable (#116). */
+/**
+ * Private events are never indexable (#116).
+ *
+ * Always set per-event icons (#843): root layout injects Organization.faviconUrl
+ * into metadata.icons, and Next only applies leaf `icon.tsx` when no ancestor
+ * set icons — so without this override every event tab shows the site mark.
+ */
 export async function generateMetadata({
   params,
 }: {
   params: Promise<{ eventSlug: string }>;
 }): Promise<Metadata> {
   const { eventSlug } = await params;
+  const icons = buildEventSegmentIcons(eventSlug);
   const event = await prisma.event.findUnique({
     where: { slug: eventSlug },
     select: { visibility: true },
   });
   if (isPrivateVisibility(event?.visibility)) {
-    return { robots: { index: false, follow: false } };
+    return { robots: { index: false, follow: false }, icons };
   }
-  return {};
+  return { icons };
 }
 
 export default async function EventPublicLayout({

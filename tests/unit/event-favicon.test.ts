@@ -11,6 +11,7 @@ import {
   FAVICON_SIZE_192,
   FAVICON_SIZE_512,
   absoluteFaviconSourceUrl,
+  buildEventSegmentIcons,
   eventFaviconBackground,
   eventFaviconForeground,
   eventFaviconLetter,
@@ -144,5 +145,55 @@ describe('layout helpers', () => {
     expect(letterFontSizeForIcon(512)).toBeGreaterThan(letterFontSizeForIcon(32));
     expect(iconCornerRadius(32)).toBeGreaterThanOrEqual(4);
     expect(iconCornerRadius(180)).toBeGreaterThan(iconCornerRadius(32));
+  });
+});
+
+describe('buildEventSegmentIcons (#843)', () => {
+  it('points each demo event at its own icon routes (not org mark)', () => {
+    const jam = buildEventSegmentIcons('ai-space-jam');
+    const orbital = buildEventSegmentIcons('orbital-summit-2026');
+
+    expect(jam.icon.map((i) => i.url)).toEqual([
+      '/events/ai-space-jam/icon/32',
+      '/events/ai-space-jam/icon/192',
+      '/events/ai-space-jam/icon/512',
+    ]);
+    expect(jam.apple[0]?.url).toBe('/events/ai-space-jam/apple-icon');
+    expect(jam.shortcut[0]?.url).toBe('/events/ai-space-jam/icon/32');
+
+    expect(orbital.icon.map((i) => i.url)).toEqual([
+      '/events/orbital-summit-2026/icon/32',
+      '/events/orbital-summit-2026/icon/192',
+      '/events/orbital-summit-2026/icon/512',
+    ]);
+    expect(orbital.apple[0]?.url).toBe(
+      '/events/orbital-summit-2026/apple-icon'
+    );
+
+    // Served <link rel="icon"> must differ between events.
+    expect(jam.icon[0]?.url).not.toBe(orbital.icon[0]?.url);
+    for (const icons of [jam, orbital]) {
+      for (const entry of [...icons.icon, ...icons.apple, ...icons.shortcut]) {
+        expect(entry.url).not.toContain('/brand/');
+        expect(entry.url).not.toContain('space-jam-mark');
+      }
+    }
+  });
+
+  it('covers all generateImageMetadata sizes with png type', () => {
+    const icons = buildEventSegmentIcons('demo');
+    expect(icons.icon).toHaveLength(EVENT_ICON_SIZES.length);
+    for (const edge of EVENT_ICON_SIZES) {
+      const hit = icons.icon.find((i) => i.url.endsWith(`/icon/${edge}`));
+      expect(hit?.sizes).toBe(`${edge}x${edge}`);
+      expect(hit?.type).toBe('image/png');
+    }
+  });
+
+  it('rejects empty or path-breaking slugs', () => {
+    expect(() => buildEventSegmentIcons('')).toThrow(/invalid eventSlug/);
+    expect(() => buildEventSegmentIcons('  ')).toThrow(/invalid eventSlug/);
+    expect(() => buildEventSegmentIcons('../evil')).toThrow(/invalid eventSlug/);
+    expect(() => buildEventSegmentIcons('a/b')).toThrow(/invalid eventSlug/);
   });
 });

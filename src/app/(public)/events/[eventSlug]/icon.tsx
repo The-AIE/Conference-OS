@@ -5,11 +5,14 @@
  */
 
 /**
- * Per-event favicon (#746 / #389).
+ * Per-event favicon (#746 / #389 / #843).
  *
  * Generates 32 / 192 / 512 PNGs from Event.logoUrl when set (square crop via
  * object-fit cover). Falls back to a letter mark from the event name.
  * No schema: source of truth is logoUrl (dedicated Event.faviconUrl deferred).
+ *
+ * Head `<link rel="icon">` for event pages is set by the event layout via
+ * buildEventSegmentIcons — root Organization.faviconUrl would otherwise win.
  */
 
 import { ImageResponse } from 'next/og';

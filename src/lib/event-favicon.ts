@@ -5,12 +5,14 @@
  */
 
 /**
- * Per-event favicon helpers (#746).
+ * Per-event favicon helpers (#746, #843).
  *
  * No schema: the favicon is derived from Event.logoUrl at request time via
  * `icon.tsx` / `apple-icon.tsx` ImageResponse routes. When logo is unset,
  * fall back to a letter mark. Site-wide Organization.faviconUrl is separate
- * (homepage / root layout).
+ * (homepage / root layout) and must be **overridden** on event segments —
+ * Next only applies leaf file-based icons when no ancestor set `metadata.icons`
+ * (#843).
  */
 
 /** Browser tab favicon size. */
@@ -28,6 +30,57 @@ export const EVENT_ICON_SIZES = [
 ] as const;
 
 export type EventIconSize = (typeof EVENT_ICON_SIZES)[number];
+
+/** Descriptor shape matching Next.js Metadata icons (no next import). */
+export type EventIconDescriptor = {
+  url: string;
+  sizes?: string;
+  type?: string;
+};
+
+/**
+ * Metadata.icons payload for `/events/[eventSlug]/**`.
+ *
+ * Points at the segment's dynamic ImageResponse routes so event pages do not
+ * inherit Organization.faviconUrl from the root layout. Paths follow Next's
+ * generateImageMetadata convention: `/events/{slug}/icon/{id}`.
+ */
+export function buildEventSegmentIcons(eventSlug: string): {
+  icon: EventIconDescriptor[];
+  apple: EventIconDescriptor[];
+  shortcut: EventIconDescriptor[];
+} {
+  const slug = eventSlug.trim();
+  // Reject empty / path-breaking values so a bad param cannot emit
+  // `/events//icon/32` or escape the events prefix.
+  if (!slug || slug.includes('/') || slug.includes('..')) {
+    throw new Error(
+      `buildEventSegmentIcons: invalid eventSlug ${JSON.stringify(eventSlug)}`
+    );
+  }
+  const base = `/events/${encodeURIComponent(slug)}`;
+  return {
+    icon: EVENT_ICON_SIZES.map((edge) => ({
+      url: `${base}/icon/${edge}`,
+      sizes: `${edge}x${edge}`,
+      type: 'image/png',
+    })),
+    apple: [
+      {
+        url: `${base}/apple-icon`,
+        sizes: `${FAVICON_SIZE_APPLE}x${FAVICON_SIZE_APPLE}`,
+        type: 'image/png',
+      },
+    ],
+    shortcut: [
+      {
+        url: `${base}/icon/${FAVICON_SIZE_32}`,
+        sizes: `${FAVICON_SIZE_32}x${FAVICON_SIZE_32}`,
+        type: 'image/png',
+      },
+    ],
+  };
+}
 
 const DEFAULT_BG = '#18181b';
 const DEFAULT_FG = '#ffffff';
