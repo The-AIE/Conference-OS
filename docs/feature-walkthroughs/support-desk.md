@@ -1,3 +1,4 @@
+
 # Support desk — queues, cases, replies, settings
 
 ## Meta
@@ -30,7 +31,7 @@ Organizer can open Support, see queues with open counts, filter cases, open a ca
 
 - **Inbound setup:** `docs/runbooks/support-inbound-setup.md` (Resend receiving + webhook).
 - **Architecture:** `docs/architecture-notes/support-inbound-pipeline.md`.
-- **Out of scope here:** SLA alert workflows (#879), AI suggested replies (F-38), attendee-facing portal.
+- **Workflows:** #879 (SLA, auto-ack, keyword triggers). **Out of scope:** AI suggested replies (F-38), attendee-facing portal.
 - If Resend is unset, send fails with a clear error — do not present outbound as active.
 - Never render raw inbound HTML; only `bodyHtmlSanitized` after the sanitize boundary.
 
@@ -40,3 +41,136 @@ Organizer can open Support, see queues with open counts, filter cases, open a ca
 2. Organizer replies from Support; subject becomes `Re: [CASE-42] …` (token preserved).
 3. Their client groups the reply with the original via Message-ID / In-Reply-To / References.
 4. Their reply-all returns to the same SupportCase via those headers or the `[CASE-nnn]` token.
+
+---
+
+# Feature walkthrough: Support desk workflows (#879)
+
+**Audience:** organizers and agents verifying alerts, SLA, auto-ack, and keyword rules.  
+**Naming:** cases are **SupportCase** — never “ticket” (ticketing is a separate domain).  
+**UI:** organizer support routes are owned by **#878**. This doc covers **workflows** only.
+
+Related: inbound pipeline (#877) · [`docs/runbooks/support-alerts.md`](../runbooks/support-alerts.md) · [`docs/runbooks/support-inbound-setup.md`](../runbooks/support-inbound-setup.md)
+
+---
+
+## What fires where
+
+| Workflow | When | Channels | Idempotency |
+|---|---|---|---|
+| **New-case notify** | First inbound creates a case | Slack + Discord (if enabled) + optional queue-owner email | `support-case-new:{caseId}` delivery claim |
+| **Auto-ack** | First inbound of a **new** case, human sender | Resend email to the requester | `SupportCaseMessage.messageId = support-auto-ack/{caseId}` |
+| **Keyword triggers** | Every inbound (subject + body) | Priority bump and/or queue move | Pure data rules; applied once per process run |
+| **SLA breach** | Cron every 15 min: `OPEN`, past `queue.slaMinutes`, no `firstResponseAt` | Slack + Discord + optional owner email | DomainEvent `support.sla_breach.alerted` + `support-sla-breach:{caseId}` |
+| **Idle nudge** | Daily cron: `PENDING`, no inbound for N days | Slack + Discord + owner email | DomainEvent `support.idle_nudge.sent` |
+| **Idle auto-close** | Daily cron: `PENDING`, no inbound for M days | Status → `CLOSED` | DomainEvent `support.idle_autoclose` |
+
+Inngest registration: `src/inngest/support-workflows.ts` → `src/inngest/functions.ts`.
+
+---
+
+## SLA semantics
+
+- Clock starts at `SupportCase.createdAt`.
+- Clock **stops** when an organizer sends an OUTBOUND reply that stamps `firstResponseAt` (UI/outbound in #878).
+- Auto-ack does **not** stamp `firstResponseAt` (machine reply is not a human first response).
+- Queue window: `SupportQueue.slaMinutes` (defaults seeded with default queues; null = no SLA scan).
+- Breach alert fires **once** per case for the current first-response wait.
+
+---
+
+## Auto-ack templates
+
+Default body (placeholders: `{{caseNumber}}`, `{{caseToken}}`, `{{eventName}}`, `{{queueName}}`, `{{subject}}`):
+
+```text
+Thanks for contacting us. We received your message and opened support case {{caseToken}}.
+
+Please keep {{caseToken}} in the subject line of any replies so we can keep the conversation together.
+
+— {{eventName}} ({{queueName}})
+```
+
+### Loop guards (mail storms)
+
+Auto-ack is **suppressed** when any of the following hold:
+
+1. Not a new case (subsequent inbound on the thread).
+2. Auto-ack already stored for the case.
+3. From address looks automated (`noreply@`, `mailer-daemon@`, `bounce@`, …).
+4. Headers: `Auto-Submitted` (≠ `no`), `Precedence: bulk|junk|list`, `X-Auto-Response-Suppress`, `List-Id`.
+5. Per-queue `autoAckEnabled: false`.
+
+See the RFC 3834 comment block in `src/lib/support/rules.ts`.
+
+---
+
+## Keyword triggers (DATA, not code)
+
+Rules are JSON on `EventIntegration` (`integrationId = "support-workflows"`), not `if (subject.includes("refund"))` branches in app code.
+
+Built-in defaults (overridable):
+
+| Keywords | Priority | Target queue slug |
+|---|---|---|
+| `refund` | HIGH | `tickets` |
+| `chargeback` **or** `dispute` | URGENT | `tickets` |
+| `visa letter` **or** `invitation letter` | HIGH | (stay) |
+
+Example config snippet:
+
+```json
+{
+  "enabled": true,
+  "defaults": {
+    "autoAckEnabled": true,
+    "idleNudgeDays": 7,
+    "idleAutoCloseDays": 14,
+    "keywordTriggers": [
+      {
+        "keywords": ["refund"],
+        "setPriority": "HIGH",
+        "targetQueueSlug": "tickets"
+      }
+    ]
+  },
+  "queues": {
+    "sponsors": {
+      "ownerEmail": "sponsors@example.com",
+      "autoAckEnabled": true,
+      "idleNudgeDays": 5,
+      "idleAutoCloseDays": null
+    }
+  }
+}
+```
+
+Store via `EventIntegration` row for the event (`integrationId: "support-workflows"`, non-secret `config` JSON). #878 settings UI should edit this shape; until then, seed/script is fine.
+
+---
+
+## Idle defaults
+
+| Setting | Default | Notes |
+|---|---|---|
+| `idleNudgeDays` | 7 | `0` disables nudges |
+| `idleAutoCloseDays` | 14 | `null` or `0` never auto-closes |
+
+Only **PENDING** cases are considered. “No inbound” is measured from the latest `SupportCaseMessage` with `direction = INBOUND`.
+
+---
+
+## Owner email
+
+Optional per-queue `ownerEmail` in config. Fallback: `Event.supportEmail`. If neither is set, channel alerts still fire; owner email is skipped.
+
+---
+
+## Quick verification checklist
+
+1. Create a case via inbound (or seed) → Slack/Discord receive “New support case [CASE-n]” when integrations are enabled.
+2. Subject contains `refund` → case priority becomes HIGH and queue moves to Tickets (if that queue exists).
+3. Human sender gets one auto-ack with `[CASE-n]`; second inbound does not auto-ack.
+4. `noreply@…` or `Auto-Submitted: auto-replied` never auto-acks.
+5. Leave a case OPEN past `slaMinutes` with null `firstResponseAt` → one SLA alert on the next 15-minute cron (or invoke `runSlaBreachScan` in a dev shell).
+6. PENDING case with stale inbound → idle nudge, then auto-close after the close threshold.

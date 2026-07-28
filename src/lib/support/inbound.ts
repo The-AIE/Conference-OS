@@ -21,12 +21,15 @@ import 'server-only';
  *     → CRM auto-link (fromEmail → CrmContact → subject)
  *     → attachments → UploadThing by URL (no blobs in Postgres)
  *     → persist SupportCase + SupportCaseMessage
+ *     → emit `support/case.inbound` for workflows (#879) — best-effort
  *
- * Out of scope here: UI (#878), workflows/alerts (#879), AI triage.
+ * Out of scope here: UI (#878), AI triage.
  */
 
 import { Resend } from 'resend';
+import { inngest } from '@/inngest/client';
 import { prisma } from '@/lib/db';
+import { SUPPORT_CASE_INBOUND } from '@/lib/support/events';
 import {
   listResendAttachmentDownloads,
   storeInboundAttachments,
@@ -528,6 +531,7 @@ export async function processInboundEmail(
 
   let caseId: string;
   let caseNumber: number;
+  let resolvedQueueId: string | null = queueId;
 
   if (matched) {
     caseId = matched.id;
@@ -549,10 +553,12 @@ export async function processInboundEmail(
         resendEmailId: data.email_id,
       },
     });
-    await prisma.supportCase.update({
+    const updated = await prisma.supportCase.update({
       where: { id: caseId },
       data: { updatedAt: new Date() },
+      select: { queueId: true },
     });
+    resolvedQueueId = updated.queueId;
   } else {
     if (!queueId) {
       return {
@@ -588,6 +594,53 @@ export async function processInboundEmail(
     });
     caseId = created.id;
     caseNumber = created.number;
+    resolvedQueueId = queueId;
+  }
+
+  // #879: fan out workflows (notify / auto-ack / keywords). Best-effort —
+  // never fail the inbound accept path if Inngest is unreachable.
+  if (resolvedQueueId) {
+    try {
+      const autoSubmitted = getHeader(headers, 'auto-submitted');
+      const precedence = getHeader(headers, 'precedence');
+      const xAutoResponseSuppress = getHeader(
+        headers,
+        'x-auto-response-suppress'
+      );
+      const xAutoreply =
+        getHeader(headers, 'x-autoreply') ||
+        getHeader(headers, 'x-autorespond');
+      const listId = getHeader(headers, 'list-id');
+
+      await inngest.send({
+        name: SUPPORT_CASE_INBOUND,
+        data: {
+          eventId,
+          caseId,
+          caseNumber,
+          queueId: resolvedQueueId,
+          isNewCase: outcome === 'created',
+          fromEmail,
+          fromName,
+          subject,
+          bodyText: bodyText?.slice(0, 4000) ?? null,
+          messageId: dedupeKey,
+          headers: {
+            autoSubmitted,
+            precedence,
+            xAutoResponseSuppress,
+            xAutoreply,
+            listId,
+          },
+          workflowIdempotencyKey: `${caseId}:${dedupeKey}`,
+        },
+      });
+    } catch (err) {
+      console.error(
+        'support inbound workflow emit failed',
+        err instanceof Error ? err.name : 'unknown'
+      );
+    }
   }
 
   return {

@@ -1,7 +1,11 @@
 # Architecture note: support-desk inbound pipeline (#877)
 
-**Status:** shipped (models + webhook; UI in #878, workflows in #879)  
+**Status:** shipped (models + webhook + workflows #879; UI in #878)  
 **Naming:** `SupportCase` — never “ticket” (ticketing domain is separate).
+
+After persist, inbound emits Inngest `support/case.inbound` for new-case notify,
+auto-ack, and keyword triggers. SLA breach and idle scans are separate crons —
+see `docs/runbooks/support-alerts.md` and `src/inngest/support-workflows.ts`.
 
 ## Diagram
 

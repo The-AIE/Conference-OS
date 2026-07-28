@@ -31,6 +31,11 @@ import {
   lumaGuestImportOnDemand,
 } from "./luma-guest-import";
 import { meetupMemberDailySync } from "./meetup-member-sync";
+import {
+  supportCaseInboundWorkflows,
+  supportIdleCaseCron,
+  supportSlaBreachCron,
+} from "./support-workflows";
 
 const jobLog = createLogger("inngest");
 
@@ -110,4 +115,8 @@ export const functions = [
   notFoundSpikeHourly,
   lumaGuestImportCron,
   lumaGuestImportOnDemand,
+  // #879 support desk workflows
+  supportCaseInboundWorkflows,
+  supportSlaBreachCron,
+  supportIdleCaseCron,
 ];

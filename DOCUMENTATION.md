@@ -1581,7 +1581,7 @@ Environment variables: `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `NEXT_PUBLI
 
 ### Support desk (email cases)
 
-> Organizer UI shipped in #878; models + Resend inbound webhook in #877. This is
+> Organizer UI #878; models + Resend inbound #877; workflows #879. This is
 > **not** the AI chat (`SupportChat` / `/api/support/chat`). Cases are
 > `SupportCase` — never “ticket” (ticketing is a separate domain).
 
@@ -1591,14 +1591,17 @@ Environment variables: `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `NEXT_PUBLI
 | Organizer UI | `/organizer/events/[slug]/support` (queues, case list, case detail, settings) |
 | Outbound reply | `src/lib/support/outbound.ts` via Resend (`In-Reply-To` / `References` + `[CASE-nnn]`) |
 | Webhook | `POST /api/inbound-email` |
-| Library | `src/lib/support/*` |
+| Library | `src/lib/support/*` (inbound + UI helpers + workflows) |
+| Inngest | `src/inngest/support-workflows.ts` (inbound event, SLA cron, idle cron) |
 | Walkthrough | `docs/feature-walkthroughs/support-desk.md` |
-| Operator runbook | `docs/runbooks/support-inbound-setup.md` |
+| Operator runbooks | `docs/runbooks/support-inbound-setup.md`, `docs/runbooks/support-alerts.md` |
 | Pipeline diagram | `docs/architecture-notes/support-inbound-pipeline.md` |
 
-**Organizer flow (#878):** queue cards with open counts; case list filterable by status/assignee; case detail with full thread, reply box, status transitions (`OPEN` → `PENDING` → `RESOLVED` → `CLOSED`), assignee from event members, CRM sidebar for linked contact + role context. Settings: queues CRUD (SLA minutes, inbound address), priority-ordered routing rules (`TO_ADDRESS` / `FROM_DOMAIN` / `FROM_EMAIL` / `SUBJECT_KEYWORD`). First outbound reply stamps `firstResponseAt`.
+**Organizer flow (#878):** queue cards with open counts; case list filterable by status/assignee; case detail with full thread, reply box, status transitions (`OPEN` → `PENDING` → `RESOLVED` → `CLOSED`), assignee from event members, CRM sidebar. Settings: queues CRUD (SLA minutes, inbound address), priority-ordered routing rules. First outbound reply stamps `firstResponseAt`.
 
-Default queues per event: Sponsors, Tickets, Partners, **General** (fallback), Speakers. Inbound HTML is always sanitized before admin render; attachments go to UploadThing by URL (no blobs in Postgres). Workflows/SLA alerts: #879. AI suggested replies: F-38 (out of scope).
+Default queues per event: Sponsors, Tickets, Partners, **General** (fallback), Speakers. Inbound HTML is always sanitized before admin render; attachments go to UploadThing by URL (no blobs in Postgres).
+
+**Workflows (#879):** new-case Slack/Discord + optional owner email; SLA-breach cron (OPEN past `slaMinutes`, no `firstResponseAt`); per-queue auto-ack with loop guards; idle PENDING nudge/auto-close; keyword triggers as `EventIntegration` DATA (`integrationId = support-workflows`). AI suggested replies: F-38 (out of scope).
 
 ### Anthropic AI Agent
 
