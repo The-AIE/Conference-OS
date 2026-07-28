@@ -51,3 +51,19 @@ export {
   messageIdsEqual,
   CASE_SUBJECT_TOKEN_RE,
 } from '@/lib/support/thread';
+export {
+  SUPPORT_CASE_STATUSES,
+  SUPPORT_CASE_STATUS_LABELS,
+  isSupportCaseStatus,
+  canTransitionSupportCaseStatus,
+  nextSupportCaseStatuses,
+  supportCaseStatusSideEffects,
+  type SupportCaseStatusValue,
+} from '@/lib/support/status';
+export {
+  buildOutboundReplySubject,
+  buildReferencesHeader,
+  formatAngleMessageId,
+  prepareOutboundBody,
+} from '@/lib/support/outbound-core';
+export { slugifySupportQueueName } from '@/lib/support/queue-slug';

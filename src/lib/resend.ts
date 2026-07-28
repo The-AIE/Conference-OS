@@ -20,6 +20,7 @@ export async function sendEmail({
   text,
   from,
   replyTo,
+  headers,
   idempotencyKey,
 }: {
   to: string;
@@ -29,6 +30,11 @@ export async function sendEmail({
   from?: string;
   /** Optional Reply-To (#48 audience routing). Omitted when unset. */
   replyTo?: string | string[];
+  /**
+   * Custom RFC 5322 headers (e.g. In-Reply-To / References / Message-ID for
+   * support-desk threading #878). Passed through to Resend as-is.
+   */
+  headers?: Record<string, string>;
   idempotencyKey?: string;
 }) {
   const apiKey = process.env.RESEND_API_KEY?.trim();
@@ -47,6 +53,14 @@ export async function sendEmail({
       ? replyTo.trim()
       : undefined;
 
+  const cleanHeaders =
+    headers &&
+    Object.fromEntries(
+      Object.entries(headers).filter(
+        ([, v]) => typeof v === 'string' && v.trim().length > 0
+      )
+    );
+
   try {
     const result = await new Resend(apiKey).emails.send(
       {
@@ -63,6 +77,9 @@ export async function sendEmail({
                   : normalizedReplyTo
                 : normalizedReplyTo,
             }
+          : {}),
+        ...(cleanHeaders && Object.keys(cleanHeaders).length > 0
+          ? { headers: cleanHeaders }
           : {}),
       },
       { idempotencyKey }

@@ -1,0 +1,307 @@
+'use client';
+
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import { useRouter } from 'next/navigation';
+import { useState, useTransition } from 'react';
+import {
+  moveSupportCaseQueueAction,
+  replyToSupportCaseAction,
+  updateSupportCaseAssigneeAction,
+  updateSupportCasePriorityAction,
+  updateSupportCaseStatusAction,
+} from '../../actions';
+import {
+  SUPPORT_CASE_STATUS_LABELS,
+  nextSupportCaseStatuses,
+  type SupportCaseStatusValue,
+} from '@/lib/support/status';
+
+export type CaseMessageView = {
+  id: string;
+  direction: 'INBOUND' | 'OUTBOUND';
+  fromEmail: string;
+  toEmails: string[];
+  subject: string | null;
+  bodyText: string | null;
+  bodyHtmlSanitized: string | null;
+  createdAt: string;
+  messageId: string;
+};
+
+export type MemberOption = {
+  userId: string;
+  email: string;
+  role: string;
+};
+
+export type QueueOption = {
+  id: string;
+  name: string;
+};
+
+const PRIORITIES = ['LOW', 'NORMAL', 'HIGH', 'URGENT'] as const;
+
+export default function CaseDetailClient({
+  slug,
+  caseId,
+  status,
+  priority,
+  assigneeClerkId,
+  queueId,
+  messages,
+  members,
+  queues,
+}: {
+  slug: string;
+  caseId: string;
+  status: SupportCaseStatusValue;
+  priority: string;
+  assigneeClerkId: string | null;
+  queueId: string;
+  messages: CaseMessageView[];
+  members: MemberOption[];
+  queues: QueueOption[];
+}) {
+  const router = useRouter();
+  const [error, setError] = useState<string | null>(null);
+  const [info, setInfo] = useState<string | null>(null);
+  const [reply, setReply] = useState('');
+  const [isPending, startTransition] = useTransition();
+
+  const run = (
+    fn: () => Promise<{ success: boolean; error?: string; message?: string }>
+  ) => {
+    setError(null);
+    setInfo(null);
+    startTransition(async () => {
+      const result = await fn();
+      if (!result.success) {
+        setError(result.error || 'Something went wrong');
+      } else {
+        if (result.message) setInfo(result.message);
+        setReply('');
+        router.refresh();
+      }
+    });
+  };
+
+  const nextStatuses = nextSupportCaseStatuses(status);
+
+  return (
+    <div className="space-y-6">
+      {error ? (
+        <div
+          className="rounded-md border border-red-700 bg-red-950/40 px-3 py-2 text-sm text-red-200"
+          role="alert"
+        >
+          {error}
+        </div>
+      ) : null}
+      {info ? (
+        <div
+          className="rounded-md border border-emerald-700 bg-emerald-950/40 px-3 py-2 text-sm text-emerald-100"
+          role="status"
+        >
+          {info}
+        </div>
+      ) : null}
+
+      <div className="flex flex-wrap gap-3 rounded-lg border border-gray-700 bg-gray-950/40 p-4">
+        <label className="flex flex-col text-xs text-gray-400">
+          Status
+          <select
+            className="mt-1 rounded-md border border-gray-600 bg-gray-950 px-2 py-1.5 text-sm text-white"
+            value={status}
+            disabled={isPending}
+            onChange={(e) =>
+              run(() =>
+                updateSupportCaseStatusAction(slug, caseId, e.target.value)
+              )
+            }
+            aria-label="Case status"
+          >
+            <option value={status}>
+              {SUPPORT_CASE_STATUS_LABELS[status]}
+            </option>
+            {nextStatuses.map((s) => (
+              <option key={s} value={s}>
+                {SUPPORT_CASE_STATUS_LABELS[s]}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label className="flex flex-col text-xs text-gray-400">
+          Assignee
+          <select
+            className="mt-1 rounded-md border border-gray-600 bg-gray-950 px-2 py-1.5 text-sm text-white"
+            value={assigneeClerkId ?? ''}
+            disabled={isPending}
+            onChange={(e) =>
+              run(() =>
+                updateSupportCaseAssigneeAction(
+                  slug,
+                  caseId,
+                  e.target.value || null
+                )
+              )
+            }
+            aria-label="Case assignee"
+          >
+            <option value="">Unassigned</option>
+            {members.map((m) => (
+              <option key={m.userId} value={m.userId}>
+                {m.email} ({m.role})
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label className="flex flex-col text-xs text-gray-400">
+          Priority
+          <select
+            className="mt-1 rounded-md border border-gray-600 bg-gray-950 px-2 py-1.5 text-sm text-white"
+            value={priority}
+            disabled={isPending}
+            onChange={(e) =>
+              run(() =>
+                updateSupportCasePriorityAction(slug, caseId, e.target.value)
+              )
+            }
+            aria-label="Case priority"
+          >
+            {PRIORITIES.map((p) => (
+              <option key={p} value={p}>
+                {p}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label className="flex flex-col text-xs text-gray-400">
+          Queue
+          <select
+            className="mt-1 rounded-md border border-gray-600 bg-gray-950 px-2 py-1.5 text-sm text-white"
+            value={queueId}
+            disabled={isPending}
+            onChange={(e) =>
+              run(() => moveSupportCaseQueueAction(slug, caseId, e.target.value))
+            }
+            aria-label="Move case to queue"
+          >
+            {queues.map((q) => (
+              <option key={q.id} value={q.id}>
+                {q.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+
+      <section aria-labelledby="thread-heading">
+        <h2 id="thread-heading" className="mb-3 text-lg font-semibold">
+          Thread
+        </h2>
+        <ol className="space-y-4">
+          {messages.map((m) => {
+            const inbound = m.direction === 'INBOUND';
+            return (
+              <li
+                key={m.id}
+                className={
+                  inbound
+                    ? 'rounded-lg border border-gray-700 bg-gray-950/50 p-4'
+                    : 'rounded-lg border border-blue-900/50 bg-blue-950/20 p-4'
+                }
+              >
+                <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2 text-xs text-gray-400">
+                  <span>
+                    <span
+                      className={
+                        inbound
+                          ? 'font-medium text-amber-200'
+                          : 'font-medium text-blue-200'
+                      }
+                    >
+                      {inbound ? 'Inbound' : 'Outbound'}
+                    </span>
+                    {' · '}
+                    {m.fromEmail}
+                    {m.toEmails.length > 0
+                      ? ` → ${m.toEmails.join(', ')}`
+                      : ''}
+                  </span>
+                  <time dateTime={m.createdAt}>
+                    {new Date(m.createdAt).toLocaleString()}
+                  </time>
+                </div>
+                {m.subject ? (
+                  <p className="mb-2 text-sm font-medium text-gray-200">
+                    {m.subject}
+                  </p>
+                ) : null}
+                {/* bodyHtmlSanitized is sanitized at inbound/outbound boundary */}
+                {m.bodyHtmlSanitized ? (
+                  <div
+                    className="prose prose-invert prose-sm max-w-none text-gray-200"
+                    dangerouslySetInnerHTML={{ __html: m.bodyHtmlSanitized }}
+                  />
+                ) : (
+                  <pre className="whitespace-pre-wrap font-sans text-sm text-gray-200">
+                    {m.bodyText || '(empty)'}
+                  </pre>
+                )}
+              </li>
+            );
+          })}
+        </ol>
+      </section>
+
+      <section
+        aria-labelledby="reply-heading"
+        className="rounded-lg border border-gray-700 bg-gray-950/40 p-4"
+      >
+        <h2 id="reply-heading" className="text-lg font-semibold">
+          Reply
+        </h2>
+        <p className="mt-1 text-sm text-gray-400">
+          Sends via Resend with In-Reply-To / References and a{' '}
+          <code className="text-gray-300">[CASE-nnn]</code> subject token so
+          the sender&apos;s mail client keeps the thread.
+        </p>
+        <label className="mt-3 block text-sm text-gray-300" htmlFor="reply-body">
+          Message
+        </label>
+        <textarea
+          id="reply-body"
+          value={reply}
+          onChange={(e) => setReply(e.target.value)}
+          rows={6}
+          disabled={isPending}
+          className="mt-1 w-full rounded-md border border-gray-600 bg-gray-950 px-3 py-2 text-sm text-white placeholder:text-gray-600"
+          placeholder="Type your reply…"
+        />
+        <div className="mt-3 flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            disabled={isPending || !reply.trim()}
+            onClick={() =>
+              run(() => replyToSupportCaseAction(slug, caseId, reply))
+            }
+            className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-500 disabled:opacity-50"
+          >
+            {isPending ? 'Sending…' : 'Send reply'}
+          </button>
+          <span className="text-xs text-gray-500">
+            First outbound reply stamps first-response time (SLA clock).
+          </span>
+        </div>
+      </section>
+    </div>
+  );
+}

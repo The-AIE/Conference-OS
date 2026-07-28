@@ -325,6 +325,17 @@ export const FIELD_HELP = {
     hint: 'Public https image link for your photo. Leave blank to keep the photo from your sign-in account.',
     learnMoreKey: 'attendee-account',
   },
+
+  // --- Support desk (#878) ---
+  'support-desk.slaMinutes': {
+    hint: 'Target minutes to first organizer reply for cases in this queue. Workflows can alert on breach later; leave blank for no target.',
+  },
+  'support-desk.matchKind': {
+    hint: 'How inbound mail is matched: To address, sender domain, full from email, or a subject keyword. First matching rule wins.',
+  },
+  'support-desk.routingPriority': {
+    hint: 'Lower numbers run first. Use 10 for high-priority routes and 100 for catch-alls. Unmatched mail goes to the default queue.',
+  },
 } as const satisfies Record<string, FieldHelpEntry>;
 
 export type FieldHelpKey = keyof typeof FIELD_HELP;
