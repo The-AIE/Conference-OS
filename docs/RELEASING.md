@@ -23,24 +23,19 @@ freeze windows, and rollback on the single production deployment.
 
 ## Branch model
 
-> **⚠️ Doc/infra mismatch (verified 2026-07-23):** the Vercel project's actual
-> configured Production Branch is **`main`**, not `release` — confirmed via the
-> Vercel API (`git-main` production domain alias + per-deployment `target`
-> field). Until the Vercel setting is deliberately changed to `release`, every
-> merge to `main` **deploys to production**, and the table below describes the
-> *intended* model, not current reality. `release` is currently kept
-> fast-forwarded to `main` as a bookkeeping pointer. Treat merges to `main` as
-> production changes.
+> **Verified 2026-07-27:** the canonical Vercel project's configured Production
+> Branch is `release`. The canonical domain resolves to a deployment whose
+> source ref is `release` and whose target is `production`. Git-linked `main`
+> deployments have Preview targets and the `git-main` Preview alias.
 
-| Branch | Deploys to (intended) | Purpose |
+| Branch | Deploys to | Purpose |
 |---|---|---|
-| `main` | Staging / Preview (Vercel) — **currently deploys Production, see warning above** | Integration. Every merge auto-deploys. |
-| `release` | Production (intended Vercel Production Branch) | Prod only ever deploys from here. Advanced deliberately. |
+| `main` | Integration Preview (Vercel) | Integration. Every merge auto-deploys to nonproduction. |
+| `release` | Production | Production advances deliberately from a reviewed, verified `main` SHA. |
 
 > **Vercel setting:** Project → Settings → Git → **Production Branch = `release`**.
-> This is the intended configuration; as of 2026-07-23 it is set to `main`.
-> With `release` set, merging to `main` no longer touches production — it
-> deploys a staging build, and production changes only when `release` moves.
+> Treat a change to that setting as release-infrastructure work requiring its
+> own issue, review, and corresponding runbook update.
 
 ## Versioning
 
@@ -53,18 +48,24 @@ Clerk keys #120, domain #99, deliverability #97, backups #90, EULA #107, GDPR
 
 ## Cut a release (normal path)
 
-1. Pick a reviewed, green `main` commit (`SHA`).
+1. Pick a reviewed, green `main` commit (`SHA`) whose exact integration Preview
+   is READY and whose affected journeys have been exercised.
 2. Fast-forward `release` to it and tag:
    ```bash
    git fetch origin
    git checkout release && git merge --ff-only <SHA>
    git push origin release
+   ```
+3. Vercel deploys `release` to Production. Wait for the exact promoted SHA to
+   report READY, exercise critical Production paths, and inspect the guarded
+   Production migration log when the release includes schema changes.
+4. Tag the verified SHA. Pushing the tag triggers
+   `.github/workflows/release.yml` → a GitHub Release with generated notes:
+   ```bash
    git tag -a vX.Y.Z -m "vX.Y.Z — <summary>" <SHA>
    git push origin vX.Y.Z
    ```
-3. Pushing the tag triggers `.github/workflows/release.yml` → a GitHub Release
-   with generated notes. Vercel deploys `release` to production.
-4. Bump `package.json` `version` on `main` to the next dev version.
+5. Bump `package.json` `version` on `main` to the next dev version.
 
 > `release` must only ever **fast-forward** from `main` (or take hotfix commits,
 > below). Never force-push it.

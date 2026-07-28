@@ -512,6 +512,9 @@ test("keeps exact-head review separate from automated readiness", () => {
 
   assert.match(report, /machine checks passed; it is not approval to merge/);
   assert.match(report, /Vercel Agent Review or the documented independent Codex replacement/);
+  assert.match(report, /exact merge commit reaches READY as the `main` integration Preview/);
+  assert.match(report, /Production changes only when `release` is deliberately advanced/);
+  assert.match(report, /exact promoted SHA must reach READY in Production/);
 });
 
 test("reports functional file overlap but ignores claim bookkeeping", () => {
@@ -558,6 +561,28 @@ test("only marks a no-PR branch for deletion when main contains its tip", () => 
   );
 
   assert.match(result.disposition, /delete candidate/);
+});
+
+test("preserves the Production release branch when main contains its tip", () => {
+  const result = classifyBranch(
+    {
+      name: "release",
+      protected: false,
+      commit: { sha: "a".repeat(40) },
+    },
+    {
+      ahead_by: 0,
+      behind_by: 99,
+      commits: [],
+      merge_base_commit: {
+        sha: "a".repeat(40),
+        commit: { committer: { date: "2026-07-27T00:00:00Z" } },
+      },
+    },
+    NOW
+  );
+
+  assert.equal(result.disposition, "keep: protected/persistent branch");
 });
 
 test("preserves wip snapshots even when their tip is already in main", () => {

@@ -366,7 +366,8 @@ export function findPullRequestOverlaps(pullRequests) {
 }
 
 export function classifyBranch(branch, comparison, now = new Date(), staleDays = 7) {
-  const protectedBranch = branch.protected || ["main", "staging"].includes(branch.name);
+  const protectedBranch =
+    branch.protected || ["main", "release", "staging"].includes(branch.name);
   const preservationBranch = branch.name.startsWith("wip/");
   const headCommit = (comparison.commits ?? []).find(
     (commit) => commit.sha === branch.commit.sha
@@ -540,7 +541,7 @@ export function renderReport({
       ])
     ).trimEnd(),
     "",
-    "Required automated checks: DCO, quality, build-e2e-required, and the canonical `conference-os-vercel` preview. The separate exact-head review gate requires Vercel Agent Review or the documented independent Codex replacement. See `docs/runbooks/merge-cadence.md` for the owner gate and cleanup protocol.",
+    "Required PR-head checks: DCO, quality, build-e2e-required, and the canonical `conference-os-vercel` Preview. The separate exact-head review gate requires Vercel Agent Review or the documented independent Codex replacement. After merge, verify that the exact merge commit reaches READY as the `main` integration Preview before cleanup. This is not a Production deployment: Production changes only when `release` is deliberately advanced, after which the exact promoted SHA must reach READY in Production. See `docs/runbooks/merge-cadence.md` for the owner gate, promotion boundary, and cleanup protocol.",
     "",
   ];
 

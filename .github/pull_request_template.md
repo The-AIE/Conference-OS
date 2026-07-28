@@ -37,6 +37,11 @@ Closes #
 
 ## After merge
 
-- [ ] Verify the exact merge commit is READY in Production
+- [ ] Verify the exact merge commit is READY as the `main` integration Preview
 - [ ] Remove the `docs/active-work.md` claim
 - [ ] Delete the merged task branch/worktree; preserve `wip/*` snapshots
+
+## After release promotion
+
+- [ ] If this change is promoted, verify the exact `release` SHA is READY in Production
+- [ ] For a schema release, verify the guarded Production migration log and zero drift
