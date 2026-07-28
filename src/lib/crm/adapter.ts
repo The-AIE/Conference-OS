@@ -6,16 +6,48 @@
 
 /**
  * Generic CRM adapter interface (mirrors the ESP provider pattern in
- * `src/lib/esp/index.ts`). Monday.com is the first implementation; HubSpot
+ * `src/lib/esp/index.ts`). Monday.com and Twenty are first-class; HubSpot
  * and Salesforce plug in later via `getCrmAdapter` without rewriting callers.
  *
- * Secrets stay in environment variables (e.g. `MONDAY_API_TOKEN`). Never
- * persist tokens to the database — only non-secret board mapping belongs in
- * `EventIntegration.config`.
+ * Secrets stay in environment variables by default (e.g. `MONDAY_API_TOKEN`,
+ * `TWENTY_API_KEY`). Never persist tokens to the database — only non-secret
+ * board / object mapping belongs in `EventIntegration.config`.
+ * Per-event encrypted credential storage for Twenty is Tier C and blocked on
+ * an owner decision — see `docs/adr/002-twenty-credential-storage.md`.
+ *
+ * ## Batching contract (required for bulk export implementers)
+ *
+ * Bulk sync of thousands of records must not trip provider rate limits.
+ * Adapters expose optional `batchLimits` + `pushBatch`:
+ *
+ * | Provider | maxRequestsPerMinute | maxRecordsPerBatch | Notes |
+ * |----------|----------------------|--------------------|-------|
+ * | Monday   | null (no throttle)   | 1                  | GraphQL create_item only |
+ * | Twenty   | 100                  | 60                 | REST batch + Bearer key  |
+ *
+ * Pure helpers live in `src/lib/crm/batch.ts` (`chunkForCrmBatch`,
+ * `planThrottledBatches`, `createRequestThrottle`). HubSpot/Salesforce
+ * adapters should set realistic limits and prefer `pushBatch` when the
+ * vendor supports multi-record create.
+ *
+ * **AGPL boundary:** Twenty is AGPL. Integrate over its REST API only —
+ * never bundle, fork, or vendor Twenty source into ConferenceOS.
  */
 
+import {
+  MONDAY_BATCH_LIMITS,
+  type CrmBatchLimits,
+} from "@/lib/crm/batch";
+
 /** Known provider ids. Free-form strings are accepted for forward compatibility. */
-export type CrmProviderId = "monday" | "hubspot" | "salesforce" | (string & {});
+export type CrmProviderId =
+  | "monday"
+  | "twenty"
+  | "hubspot"
+  | "salesforce"
+  | (string & {});
+
+export type { CrmBatchLimits };
 
 /** Direction stored on CrmSync rows. */
 export type CrmDirection = "push" | "pull";
@@ -82,9 +114,21 @@ export interface CrmConnectionTestResult {
  */
 export interface CrmAdapter {
   readonly provider: string;
+  /**
+   * Optional rate/batch limits for bulk export pacing.
+   * When omitted, sync assumes single-record sequential push with no throttle.
+   */
+  readonly batchLimits?: CrmBatchLimits;
   /** False when required env credentials are missing — never throws. */
   isConfigured(): boolean;
   push(record: CrmRecordPayload): Promise<CrmPushResult>;
+  /**
+   * Optional multi-record create. When present, bulk sync chunks payloads
+   * to `batchLimits.maxRecordsPerBatch` and paces with
+   * `batchLimits.maxRequestsPerMinute`. Return one result per input record
+   * (same order). Monday does not implement this.
+   */
+  pushBatch?(records: CrmRecordPayload[]): Promise<CrmPushResult[]>;
   pull(query: CrmPullQuery): Promise<CrmPullResult>;
   testConnection(): Promise<CrmConnectionTestResult>;
 }
@@ -121,6 +165,8 @@ interface MondayGraphqlResponse<T> {
  */
 export class MondayAdapter implements CrmAdapter {
   readonly provider = "monday";
+  /** Monday has no multi-record batch create; sequential push only. */
+  readonly batchLimits: CrmBatchLimits = { ...MONDAY_BATCH_LIMITS };
   private readonly apiToken: string | null;
   private readonly defaultBoardId: string | null;
   private readonly fetchImpl: typeof fetch;
@@ -415,6 +461,12 @@ export async function getCrmAdapter(
         return new MondayAdapter({
           defaultBoardId: options.defaultBoardId,
         });
+      case "twenty": {
+        const { TwentyAdapter } = await import("@/lib/crm/twenty");
+        return new TwentyAdapter({
+          defaultObjectName: options.defaultBoardId,
+        });
+      }
       case "hubspot":
         // Placeholder for a future HubSpotAdapter (private app token).
         return null;
@@ -441,3 +493,22 @@ export function createMondayAdapter(
 ): MondayAdapter {
   return new MondayAdapter(options);
 }
+
+export {
+  createTwentyAdapter,
+  isTwentyConfigured,
+  TwentyAdapter,
+  type TwentyAdapterOptions,
+} from "@/lib/crm/twenty";
+
+export {
+  chunkForCrmBatch,
+  createRequestThrottle,
+  minIntervalMsForRateLimit,
+  planThrottledBatches,
+  MONDAY_BATCH_LIMITS,
+  TWENTY_BATCH_LIMITS,
+  TWENTY_MAX_BATCH_SIZE,
+  TWENTY_MAX_REQUESTS_PER_MINUTE,
+} from "@/lib/crm/batch";
+

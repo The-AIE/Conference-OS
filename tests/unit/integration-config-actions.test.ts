@@ -74,6 +74,13 @@ describe("integration config field registry", () => {
       "sponsorsBoardId",
     ]);
 
+    const twentyKeys = getConfigFieldsForIntegration("twenty").map((f) => f.key);
+    expect(twentyKeys).toEqual([
+      "peopleObjectName",
+      "companiesObjectName",
+      "objectName",
+    ]);
+
     const lumaKeys = getConfigFieldsForIntegration("luma").map((f) => f.key);
     expect(lumaKeys).toEqual(["lumaEventId", "lumaCalendarId"]);
 
@@ -87,6 +94,7 @@ describe("integration config field registry", () => {
       "resend",
       "twilio",
       "monday",
+      "twenty",
       "luma",
       "beehiiv",
       "slack",
@@ -103,6 +111,9 @@ describe("integration config field registry", () => {
     expect(getIntegrationEnvStatusMessage("twilio")).toMatch(/Account SID/i);
     expect(getIntegrationEnvStatusMessage("monday")).toContain("MONDAY_API_TOKEN");
     expect(getIntegrationEnvStatusMessage("monday")).toMatch(/Never store/i);
+    expect(getIntegrationEnvStatusMessage("twenty")).toContain("TWENTY_API_KEY");
+    expect(getIntegrationEnvStatusMessage("twenty")).toMatch(/Never store/i);
+    expect(getIntegrationEnvStatusMessage("twenty")).toMatch(/100/);
     expect(getIntegrationEnvStatusMessage("luma")).toContain("LUMA_API_KEY");
     expect(getIntegrationEnvStatusMessage("luma")).toMatch(/Never store/i);
     expect(getIntegrationEnvStatusMessage("luma")).toMatch(/200/);

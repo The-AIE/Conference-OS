@@ -305,6 +305,20 @@ export function buildIntegrationCatalog({
     toggle: deploymentCapability("Event toggle on this page"),
   });
 
+  // #881: Twenty CRM export valve (REST + Bearer). AGPL — API only, never bundle.
+  const twenty = envCard({
+    id: "twenty",
+    name: "Twenty CRM",
+    category: "CRM",
+    description:
+      "One-way export of registrations and sponsors to Twenty (self-hosted or cloud) via REST. ConferenceOS stays system of record. Key stays in TWENTY_API_KEY; object names are non-secret event config. 100 req/min, batch max 60.",
+    groups: [["TWENTY_API_KEY"]],
+    env,
+    configure: deploymentCapability("Configure object mapping"),
+    test: unavailableCapability("Use sync actions to verify"),
+    toggle: deploymentCapability("Event toggle on this page"),
+  });
+
   // #83 B42: built-in local CRM is always available (only DATABASE_URL).
   // Graceful default when no external CRM adapter is configured.
   const crmHref = `/organizer/events/${eventSlug}/crm`;
@@ -403,6 +417,7 @@ export function buildIntegrationCatalog({
     mailchimp,
     kit,
     localCrm,
+    twenty,
     envCard({
       id: "anthropic",
       name: "Anthropic",

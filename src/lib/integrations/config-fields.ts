@@ -123,6 +123,35 @@ export const INTEGRATION_CONFIG_FIELDS: Readonly<
         "Optional board for sponsor / deal pushes. Falls back to the default board.",
     },
   ],
+  // Twenty CRM export valve (#881): object name mapping only.
+  // TWENTY_API_KEY + TWENTY_BASE_URL stay in deployment env (Tier C decision
+  // pending for per-event encrypted storage — see ADR-002).
+  twenty: [
+    {
+      key: "peopleObjectName",
+      label: "People / registrations object",
+      type: "text",
+      placeholder: "people",
+      helpText:
+        "Twenty object plural name for registration exports (default: people). Custom objects are provisioned via Metadata API when missing.",
+    },
+    {
+      key: "companiesObjectName",
+      label: "Companies / sponsors object",
+      type: "text",
+      placeholder: "companies",
+      helpText:
+        "Twenty object plural name for sponsor exports (default: companies).",
+    },
+    {
+      key: "objectName",
+      label: "Default object (fallback)",
+      type: "text",
+      placeholder: "people",
+      helpText:
+        "Optional fallback object plural when a record-type-specific name is not set.",
+    },
+  ],
   // Luma checkout path (#781): non-secret event/calendar ids only.
   // LUMA_API_KEY stays in deployment env (calendar key, 200 req/min).
   luma: [
@@ -244,6 +273,9 @@ export function getIntegrationEnvStatusMessage(
   }
   if (integrationId === "monday") {
     return "API token: provided via environment (MONDAY_API_TOKEN). Never store the token here.";
+  }
+  if (integrationId === "twenty") {
+    return "API key / base URL: provided via environment (TWENTY_API_KEY, TWENTY_BASE_URL). Never store the key here. Rate limit: 100 requests/minute; batch max 60.";
   }
   if (integrationId === "luma") {
     return "Calendar API key: provided via environment (LUMA_API_KEY). Never store the key here. Rate limit: 200 requests/minute per calendar.";

@@ -77,6 +77,11 @@ describe("CrmAdapter interface + MondayAdapter", () => {
     expect(await getCrmAdapter("hubspot")).toBeNull();
     expect(await getCrmAdapter("salesforce")).toBeNull();
     expect(await getCrmAdapter("unknown")).toBeNull();
+    // Twenty resolves to an (possibly unconfigured) adapter instance.
+    const twenty = await getCrmAdapter("twenty");
+    expect(twenty).not.toBeNull();
+    expect(twenty?.provider).toBe("twenty");
+    expect(twenty?.isConfigured()).toBe(false);
   });
 
   it("is a graceful no-op when MONDAY_API_TOKEN is unset (never throws)", async () => {

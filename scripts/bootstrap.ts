@@ -178,6 +178,8 @@ const CHECKS: Check[] = [
   { key: 'BEEHIIV_API_KEY', level: 'feature', feature: 'ESP: Beehiiv', hint: 'developers.beehiiv.com.' },
   { key: 'LUMA_API_KEY', level: 'feature', feature: 'Luma paid registration', hint: 'luma.com/calendar/manage/api-keys — Luma Plus calendar key; 200 req/min; never client-expose.' },
   { key: 'MONDAY_API_TOKEN', level: 'feature', feature: 'Monday.com tickets/CRM', hint: 'monday.com admin → API.' },
+  { key: 'TWENTY_API_KEY', level: 'feature', feature: 'Twenty CRM export', hint: 'Twenty Settings → API & Webhooks; 100 req/min, batch 60; never client-expose.' },
+  { key: 'TWENTY_BASE_URL', level: 'feature', feature: 'Twenty CRM export', hint: 'Optional; default https://api.twenty.com; set for self-hosted.' },
   { key: 'HUBSPOT_ACCESS_TOKEN', level: 'feature', feature: 'Lead sync: HubSpot', hint: 'HubSpot private app token with crm.objects.contacts write.' },
 ];
 

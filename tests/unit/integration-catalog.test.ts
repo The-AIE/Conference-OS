@@ -181,6 +181,7 @@ describe("integration catalog", () => {
       "mailchimp",
       "kit",
       "local-crm",
+      "twenty",
       "anthropic",
       "linkedin-ads",
       "meta-ads",
