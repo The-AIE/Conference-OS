@@ -105,6 +105,8 @@ function securityFor(op: ApiOperation): unknown[] | undefined {
       return [{ stripeSignature: [] }];
     case "twilio_signature":
       return [{ twilioSignature: [] }];
+    case "resend_signature":
+      return [{ resendSignature: [] }];
     case "cron_secret":
     case "cron_or_admin":
       return [{ cronBearer: [] }];
@@ -591,6 +593,13 @@ export function buildOpenApiDocument() {
           type: "apiKey",
           in: "header",
           name: "X-Twilio-Signature",
+        },
+        resendSignature: {
+          type: "apiKey",
+          in: "header",
+          name: "svix-signature",
+          description:
+            "Svix signing headers (svix-id, svix-timestamp, svix-signature) verified with RESEND_WEBHOOK_SECRET",
         },
         cronBearer: {
           type: "http",

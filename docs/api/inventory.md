@@ -70,10 +70,11 @@ Audience legend:
 | GET, POST | `/api/v1/events/{slug}/scholarships` | public_v1 | api_key | `src/app/api/v1/events/[slug]/scholarships/route.ts` |
 | GET, POST | `/api/v1/events/{slug}/sessions/{id}/reviews` | public_v1 | none / rate_limited_public | `src/app/api/v1/events/[slug]/sessions/[id]/reviews/route.ts` |
 | GET | `/api/v1/events/{slug}/stats` | public_v1 | api_key | `src/app/api/v1/events/[slug]/stats/route.ts` |
+| POST, GET | `/api/webhooks/resend` | webhook | resend_signature / none | `src/app/api/webhooks/resend/route.ts` |
 | POST | `/api/webhooks/stripe` | webhook | stripe_signature | `src/app/api/webhooks/stripe/route.ts` |
 | POST, GET | `/api/webhooks/twilio/sms` | webhook | twilio_signature / none | `src/app/api/webhooks/twilio/sms/route.ts` |
 
-**Route count:** 49 (must match `API_SURFACE.length` and the number of
+**Route count:** 52 (must match `API_SURFACE.length` and the number of
 `route.ts` / `route.tsx` files under `src/app/api`).
 
 ## Does not exist

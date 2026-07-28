@@ -112,8 +112,21 @@ Mark executes the runbook and records evidence.
 
 ## 4. Email (Resend)
 
-1. Verify sending domain (SPF + DKIM records).
-2. Create API key → `RESEND_API_KEY`.
+Full deliverability runbook (SPF/DKIM/DMARC records, warm-up ramp, bounce
+webhook): **[email-deliverability.md](./email-deliverability.md)** (#97).
+
+1. Add the sending domain in Resend (prefer a dedicated subdomain such as
+   `mail.yourdomain.com`). Publish the **exact** SPF, DKIM, and MX rows Resend
+   shows at your DNS registrar — agents cannot do this step.
+2. Publish DMARC (`_dmarc` TXT, start with `p=none`) — see the runbook.
+3. Click **Verify** until Resend status is `verified`. Confirm a test message
+   shows `spf=pass`, `dkim=pass`, `dmarc=pass` in headers.
+4. Create API key → `RESEND_API_KEY`.
+5. Create a webhook pointing at `https://<domain>/api/webhooks/resend` for
+   `email.bounced`, `email.complained`, and `email.suppressed`; copy the
+   signing secret → `RESEND_WEBHOOK_SECRET`.
+6. Run the warm-up schedule in the deliverability runbook **before** any
+   multi-hundred-recipient blast (cold domain + big list = spam folder).
 
 ## 5. Jobs & events (Inngest) — Phase 1+
 

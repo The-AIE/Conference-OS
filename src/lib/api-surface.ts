@@ -50,6 +50,7 @@ export type ApiAuthKind =
   | "mcp_dual"
   | "stripe_signature"
   | "twilio_signature"
+  | "resend_signature"
   | "cron_secret"
   | "cron_or_admin"
   | "invoice_token"
@@ -769,6 +770,24 @@ export const API_SURFACE: readonly ApiRouteEntry[] = [
   },
 
   // ── Webhooks ────────────────────────────────────────────────────────
+  {
+    path: "/api/webhooks/resend",
+    source: "src/app/api/webhooks/resend/route.ts",
+    audience: "webhook",
+    operations: [
+      {
+        method: "POST",
+        summary:
+          "Resend delivery webhook (bounce/complaint/suppressed → suppress email prefs + mark BOUNCED)",
+        auth: "resend_signature",
+      },
+      {
+        method: "GET",
+        summary: "Resend webhook health / configured flag (no secrets)",
+        auth: "none",
+      },
+    ],
+  },
   {
     path: "/api/webhooks/stripe",
     source: "src/app/api/webhooks/stripe/route.ts",
