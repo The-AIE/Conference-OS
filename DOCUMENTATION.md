@@ -1048,6 +1048,30 @@ The sponsor portal provides:
 
 ---
 
+## 6b. MCP CRM tools (#880)
+
+JSON-RPC endpoint: `POST /api/mcp` (see [docs/MCP-RBAC.md](docs/MCP-RBAC.md)).
+CRM tools require **Event Administrator** (or higher) / Clerk `mcpAdmin`.
+Handlers are thin wrappers over `src/lib/crm/local.ts`.
+
+| Tool | Access | Notes |
+|---|---|---|
+| `crm_search_contacts` | read | Event contacts; optional `includeHistory` |
+| `crm_get_contact_history` | read | Cross-event role spine for a `contactId` |
+| `crm_list_pipeline` | read | Deals: stage, amountCents, paid, tier |
+| `crm_get_subject` | read | Notes / tasks / tags / timeline |
+| `crm_list_support_cases` | read | Degrades if SupportCase models absent |
+| `crm_unrenewed_sponsors` | read | Prior-year sponsors missing from target year |
+| `crm_add_note` | write | **dryRun default true** |
+| `crm_create_task` | write | **dryRun default true** |
+| `crm_set_pipeline_stage` | write | **dryRun default true** |
+| `crm_add_tag` | write | **dryRun default true** |
+
+Worked agent prompt: *“Which 2025 sponsors haven't renewed for 2026?”* →
+`crm_unrenewed_sponsors` with `priorYear: 2025`, `targetYear: 2026`.
+
+---
+
 ## 7. REST API Reference
 
 Base URL: `/api/v1`

@@ -95,6 +95,7 @@ filters tools by principal role:
 | Tier | Examples (when returned) |
 |---|---|
 | Read (any principal) | `get_event_info`, `list_sessions`, `list_speakers`, `get_registration_status`, `search_faq`, `get_venue_info`, `list_sponsors`, `list_saved_segments`, `evaluate_saved_segment` |
+| CRM (event_admin+) | `crm_search_contacts`, `crm_get_contact_history`, `crm_list_pipeline`, `crm_get_subject`, `crm_list_support_cases`, `crm_unrenewed_sponsors`; writes (dry-run default): `crm_add_note`, `crm_create_task`, `crm_set_pipeline_stage`, `crm_add_tag` |
 | `speaker_admin` | `update_speaker`, `list_cfp_submissions`, `set_cfp_status` |
 | `event_admin` | `update_event`, `create_session`, `update_session`, `upsert_faq` |
 | `cos_admin` (API keys only) | `list_all_events`, `create_event`, `create_api_key` |

@@ -39,8 +39,13 @@ Depends on `tools/list` for your principal. Common capabilities:
 **Reads (any authenticated principal):** event info, sessions, speakers,
 registration status (one email), FAQ search, venue, sponsors, saved segments.
 
+**CRM (Event Administrator+):** search contacts with role history, pipeline
+deals, subject notes/tasks/timeline, support cases (when the support desk is
+deployed), and cross-year unrenewed sponsors via the contact spine.
+
 **Writes (when role allows):** speaker fields, CFP status (may email the
-speaker), event settings, create/update sessions, upsert FAQ. System tools
+speaker), event settings, create/update sessions, upsert FAQ; CRM note/task/
+pipeline-stage/tag writes default to **dry-run** until you confirm. System tools
 (`create_event`, `list_all_events`, `create_api_key`) require a **cos_admin API
 key** — Clerk humans are hard-blocked from system tier even with site admin.
 
@@ -50,7 +55,10 @@ Example prompts:
 > "List the confirmed speakers."  
 > "Run cos-run-cfp for event … — score open submissions, dry-run only."  
 > "Build a schedule draft for accepted talks — dry-run, no writes."  
-> "Is jordan@example.com registered?"
+> "Is jordan@example.com registered?"  
+> "Which 2025 sponsors haven't renewed for 2026?"  
+> "Show the pipeline for this event and dry-run moving Acme to PROPOSAL."  
+> "Add a follow-up task on that sponsor deal — dry-run first."
 
 ## Setup (about five minutes)
 

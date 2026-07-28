@@ -91,10 +91,40 @@ When an event-scoped key omits `eventId`, it is inherited from the key.
 `set_cfp_status`.
 
 **Event Admin:** `update_event`, `create_session`, `update_session`,
-`upsert_faq`.
+`upsert_faq`, plus **CRM** (below).
 
 **Conference OS Admin (API keys only):** `list_all_events`, `create_event`,
 `create_api_key`.
+
+### CRM tools (Event Admin+) — #880
+
+CRM tools sit on the **event** tier (PII + pipeline). Thin wrappers over
+`src/lib/crm/local.ts` only — no parallel query path. Write tools default to
+**dry-run** (`dryRun` defaults true; pass `dryRun=false` or `confirm=true` to
+apply — F-25).
+
+| Tool | Mode | Purpose |
+|---|---|---|
+| `crm_search_contacts` | read | Search/list contacts for an event (roles, tags, `contactId`); optional `includeHistory` for cross-event roles |
+| `crm_get_contact_history` | read | Contact-spine role history across events/years |
+| `crm_list_pipeline` | read | Sponsor pipeline deals (stage, amountCents, paid, tier) |
+| `crm_get_subject` | read | Notes, tasks, tags, activities, merged timeline for a subject |
+| `crm_list_support_cases` | read | Support cases by queue/status; **degrades** with `available:false` if SupportCase models are absent (#877) |
+| `crm_unrenewed_sponsors` | read | “Which 2025 sponsors haven’t renewed for 2026?” via contact spine when available |
+| `crm_add_note` | write (dry-run default) | Add a note on a subject |
+| `crm_create_task` | write (dry-run default) | Create a task on a subject |
+| `crm_set_pipeline_stage` | write (dry-run default) | Set `EVENT_SPONSOR` pipeline stage (`LEAD`…`PAID`/`LOST`) |
+| `crm_add_tag` | write (dry-run default) | Assign a CRM tag (upserts tag name) |
+
+**Worked prompt (F-25):**
+
+> Which 2025 sponsors haven't renewed for 2026?
+
+Call `crm_unrenewed_sponsors` with `priorYear: 2025`, `targetYear: 2026` (and
+`eventId` / `targetEventId` when the key is system-wide or you want a specific
+target event). Then optionally `crm_add_note` / `crm_create_task` on each
+unrenewed deal’s `EVENT_SPONSOR` subject — dry-run first, apply after human
+confirm.
 
 ## Content-only scope & denylist (non-goal)
 

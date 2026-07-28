@@ -13,10 +13,18 @@ import {
   clampCrmPeoplePageSize,
   CRM_ROLE_LABELS,
   isCrmPersonKind,
+  isCrmPipelineStage,
   isCrmSubjectKind,
+  isValidCrmNoteBody,
+  isValidCrmTagName,
+  isValidCrmTaskTitle,
   matchPeopleQuery,
   mergeCrmTimeline,
+  normalizeCrmNoteBody,
+  normalizeCrmTagName,
+  normalizeCrmTaskTitle,
   personDisplayName,
+  pipelineStageWriteSideEffects,
   resolvePipelineStage,
   type CrmPersonKind,
   type CrmPipelineStageValue,
@@ -1065,5 +1073,849 @@ export async function recordCrmActivity(input: {
   });
 }
 
+// ─── MCP / agent write path (F-25 dry-run) ───────────────────────────────
+// Auth is enforced by MCP ACL before these run. No parallel query surface.
+
+export type CrmMutationResult<T extends Record<string, unknown> = Record<string, unknown>> =
+  | ({ ok: true; dryRun: true; preview: T } & { applied?: never })
+  | ({ ok: true; dryRun: false; applied: T } & { preview?: never })
+  | { ok: false; error: string };
+
+async function assertCrmSubject(
+  eventId: string,
+  kind: string,
+  subjectId: string,
+): Promise<{ ok: true; kind: CrmSubjectKind } | { ok: false; error: string }> {
+  if (!isCrmSubjectKind(kind)) {
+    return { ok: false, error: "Invalid CRM subject kind" };
+  }
+  const detail = await resolveCrmSubject(eventId, kind, subjectId);
+  if (!detail) {
+    return { ok: false, error: "Subject not found for this event" };
+  }
+  return { ok: true, kind: kind as CrmSubjectKind };
+}
+
+/**
+ * Add a CRM note on a subject. Delegates identity/scoping to resolveCrmSubject.
+ * When dryRun is true (default for MCP), validates and returns a preview only.
+ */
+export async function addCrmNote(input: {
+  eventId: string;
+  subjectKind: string;
+  subjectId: string;
+  body: string;
+  actorClerkId?: string | null;
+  dryRun?: boolean;
+}): Promise<CrmMutationResult<{ body: string; subjectKind: string; subjectId: string; noteId?: string }>> {
+  const subject = await assertCrmSubject(
+    input.eventId,
+    input.subjectKind,
+    input.subjectId,
+  );
+  if (!subject.ok) return { ok: false, error: subject.error };
+
+  if (!isValidCrmNoteBody(input.body)) {
+    return { ok: false, error: "Note must be 1–8000 characters" };
+  }
+  const body = normalizeCrmNoteBody(input.body);
+  const dryRun = input.dryRun !== false;
+
+  if (dryRun) {
+    return {
+      ok: true,
+      dryRun: true,
+      preview: {
+        body,
+        subjectKind: subject.kind,
+        subjectId: input.subjectId,
+      },
+    };
+  }
+
+  const note = await prisma.crmNote.create({
+    data: {
+      eventId: input.eventId,
+      subjectKind: subject.kind,
+      subjectId: input.subjectId,
+      body,
+      createdByClerkId: input.actorClerkId ?? null,
+    },
+    select: { id: true },
+  });
+
+  await recordCrmActivity({
+    eventId: input.eventId,
+    subjectKind: subject.kind,
+    subjectId: input.subjectId,
+    kind: "note_added",
+    summary: "Note added",
+    actorClerkId: input.actorClerkId ?? null,
+    payload: { noteId: note.id },
+  });
+
+  return {
+    ok: true,
+    dryRun: false,
+    applied: {
+      noteId: note.id,
+      body,
+      subjectKind: subject.kind,
+      subjectId: input.subjectId,
+    },
+  };
+}
+
+/**
+ * Create a CRM task on a subject. dryRun previews without writing.
+ */
+export async function addCrmTask(input: {
+  eventId: string;
+  subjectKind: string;
+  subjectId: string;
+  title: string;
+  dueAtIso?: string | null;
+  actorClerkId?: string | null;
+  dryRun?: boolean;
+}): Promise<
+  CrmMutationResult<{
+    title: string;
+    dueAt: string | null;
+    subjectKind: string;
+    subjectId: string;
+    taskId?: string;
+  }>
+> {
+  const subject = await assertCrmSubject(
+    input.eventId,
+    input.subjectKind,
+    input.subjectId,
+  );
+  if (!subject.ok) return { ok: false, error: subject.error };
+
+  if (!isValidCrmTaskTitle(input.title)) {
+    return { ok: false, error: "Task title must be 1–240 characters" };
+  }
+  const title = normalizeCrmTaskTitle(input.title);
+  let dueAt: Date | null = null;
+  if (input.dueAtIso && String(input.dueAtIso).trim()) {
+    const parsed = new Date(input.dueAtIso);
+    if (Number.isNaN(parsed.getTime())) {
+      return { ok: false, error: "Invalid due date" };
+    }
+    dueAt = parsed;
+  }
+  const dryRun = input.dryRun !== false;
+  const dueAtIso = dueAt?.toISOString() ?? null;
+
+  if (dryRun) {
+    return {
+      ok: true,
+      dryRun: true,
+      preview: {
+        title,
+        dueAt: dueAtIso,
+        subjectKind: subject.kind,
+        subjectId: input.subjectId,
+      },
+    };
+  }
+
+  const task = await prisma.crmTask.create({
+    data: {
+      eventId: input.eventId,
+      subjectKind: subject.kind,
+      subjectId: input.subjectId,
+      title,
+      dueAt,
+      createdByClerkId: input.actorClerkId ?? null,
+    },
+    select: { id: true },
+  });
+
+  await recordCrmActivity({
+    eventId: input.eventId,
+    subjectKind: subject.kind,
+    subjectId: input.subjectId,
+    kind: "task_created",
+    summary: `Task created: ${title}`,
+    actorClerkId: input.actorClerkId ?? null,
+    payload: { taskId: task.id },
+  });
+
+  return {
+    ok: true,
+    dryRun: false,
+    applied: {
+      taskId: task.id,
+      title,
+      dueAt: dueAtIso,
+      subjectKind: subject.kind,
+      subjectId: input.subjectId,
+    },
+  };
+}
+
+/**
+ * Upsert a tag name on a subject for the event. dryRun previews without writing.
+ */
+export async function assignCrmTag(input: {
+  eventId: string;
+  subjectKind: string;
+  subjectId: string;
+  tagName: string;
+  actorClerkId?: string | null;
+  dryRun?: boolean;
+}): Promise<
+  CrmMutationResult<{
+    tagName: string;
+    subjectKind: string;
+    subjectId: string;
+    tagId?: string;
+  }>
+> {
+  const subject = await assertCrmSubject(
+    input.eventId,
+    input.subjectKind,
+    input.subjectId,
+  );
+  if (!subject.ok) return { ok: false, error: subject.error };
+
+  if (!isValidCrmTagName(input.tagName)) {
+    return { ok: false, error: "Tag name must be 1–64 characters" };
+  }
+  const tagName = normalizeCrmTagName(input.tagName);
+  const dryRun = input.dryRun !== false;
+
+  if (dryRun) {
+    return {
+      ok: true,
+      dryRun: true,
+      preview: {
+        tagName,
+        subjectKind: subject.kind,
+        subjectId: input.subjectId,
+      },
+    };
+  }
+
+  const tag = await prisma.crmTag.upsert({
+    where: { eventId_name: { eventId: input.eventId, name: tagName } },
+    create: { eventId: input.eventId, name: tagName },
+    update: {},
+    select: { id: true, name: true },
+  });
+
+  await prisma.crmTagAssignment.upsert({
+    where: {
+      tagId_subjectKind_subjectId: {
+        tagId: tag.id,
+        subjectKind: subject.kind,
+        subjectId: input.subjectId,
+      },
+    },
+    create: {
+      tagId: tag.id,
+      eventId: input.eventId,
+      subjectKind: subject.kind,
+      subjectId: input.subjectId,
+    },
+    update: {},
+  });
+
+  await recordCrmActivity({
+    eventId: input.eventId,
+    subjectKind: subject.kind,
+    subjectId: input.subjectId,
+    kind: "tag_added",
+    summary: `Tag added: ${tag.name}`,
+    actorClerkId: input.actorClerkId ?? null,
+    payload: { tagId: tag.id, name: tag.name },
+  });
+
+  return {
+    ok: true,
+    dryRun: false,
+    applied: {
+      tagId: tag.id,
+      tagName: tag.name,
+      subjectKind: subject.kind,
+      subjectId: input.subjectId,
+    },
+  };
+}
+
+/**
+ * Set pipeline stage on an EVENT_SPONSOR deal. dryRun previews side effects.
+ */
+export async function setCrmPipelineStage(input: {
+  eventId: string;
+  eventSponsorId: string;
+  stage: string;
+  amountCents?: number | null;
+  expectedCloseAtIso?: string | null;
+  actorClerkId?: string | null;
+  dryRun?: boolean;
+}): Promise<
+  CrmMutationResult<{
+    eventSponsorId: string;
+    stage: CrmPipelineStageValue;
+    paid: boolean;
+    previousStage: string | null;
+    amountCents?: number | null;
+    expectedCloseAt?: string | null;
+  }>
+> {
+  if (!isCrmPipelineStage(input.stage)) {
+    return { ok: false, error: "Invalid pipeline stage" };
+  }
+
+  const deal = await prisma.eventSponsor.findFirst({
+    where: { id: input.eventSponsorId, eventId: input.eventId },
+    select: {
+      id: true,
+      pipelineStage: true,
+      paid: true,
+      pipelineAmountCents: true,
+      expectedCloseAt: true,
+    },
+  });
+  if (!deal) return { ok: false, error: "Sponsor deal not found" };
+
+  const side = pipelineStageWriteSideEffects(input.stage);
+  let amountCents: number | null | undefined = undefined;
+  if (input.amountCents !== undefined) {
+    if (
+      input.amountCents != null &&
+      (!Number.isFinite(input.amountCents) || input.amountCents < 0)
+    ) {
+      return { ok: false, error: "Invalid pipeline amount" };
+    }
+    amountCents =
+      input.amountCents == null ? null : Math.floor(input.amountCents);
+  }
+
+  let expectedCloseAt: Date | null | undefined = undefined;
+  if (input.expectedCloseAtIso !== undefined) {
+    if (input.expectedCloseAtIso == null || input.expectedCloseAtIso === "") {
+      expectedCloseAt = null;
+    } else {
+      const d = new Date(input.expectedCloseAtIso);
+      if (Number.isNaN(d.getTime())) {
+        return { ok: false, error: "Invalid expected close date" };
+      }
+      expectedCloseAt = d;
+    }
+  }
+
+  const previousStage =
+    resolvePipelineStage({
+      paid: deal.paid,
+      pipelineStage: deal.pipelineStage,
+    }) ?? deal.pipelineStage;
+
+  const dryRun = input.dryRun !== false;
+  if (dryRun) {
+    return {
+      ok: true,
+      dryRun: true,
+      preview: {
+        eventSponsorId: deal.id,
+        stage: side.pipelineStage,
+        paid: side.paid,
+        previousStage: previousStage ?? null,
+        amountCents:
+          amountCents !== undefined ? amountCents : deal.pipelineAmountCents,
+        expectedCloseAt:
+          expectedCloseAt !== undefined
+            ? (expectedCloseAt?.toISOString() ?? null)
+            : (deal.expectedCloseAt?.toISOString() ?? null),
+      },
+    };
+  }
+
+  await prisma.eventSponsor.update({
+    where: { id: deal.id },
+    data: {
+      pipelineStage: side.pipelineStage,
+      paid: side.paid,
+      ...(amountCents !== undefined
+        ? { pipelineAmountCents: amountCents }
+        : {}),
+      ...(expectedCloseAt !== undefined
+        ? { expectedCloseAt }
+        : {}),
+    },
+  });
+
+  await recordCrmActivity({
+    eventId: input.eventId,
+    subjectKind: "EVENT_SPONSOR",
+    subjectId: deal.id,
+    kind: "stage_changed",
+    summary: `Pipeline stage → ${side.pipelineStage}`,
+    actorClerkId: input.actorClerkId ?? null,
+    payload: { stage: side.pipelineStage, paid: side.paid },
+  });
+
+  return {
+    ok: true,
+    dryRun: false,
+    applied: {
+      eventSponsorId: deal.id,
+      stage: side.pipelineStage,
+      paid: side.paid,
+      previousStage: previousStage ?? null,
+      amountCents:
+        amountCents !== undefined ? amountCents : deal.pipelineAmountCents,
+      expectedCloseAt:
+        expectedCloseAt !== undefined
+          ? (expectedCloseAt?.toISOString() ?? null)
+          : (deal.expectedCloseAt?.toISOString() ?? null),
+    },
+  };
+}
+
+/** Subject detail + notes/tasks/tags/activities + merged timeline. */
+export async function getCrmSubjectBundle(
+  eventId: string,
+  kind: string,
+  subjectId: string,
+) {
+  const detail = await resolveCrmSubject(eventId, kind, subjectId);
+  if (!detail) return null;
+  const enrichment = await loadCrmSubjectEnrichment(
+    eventId,
+    detail.kind,
+    subjectId,
+  );
+  const timeline = await buildSubjectTimeline(
+    eventId,
+    detail.kind,
+    subjectId,
+    detail,
+  );
+  return {
+    subject: detail,
+    notes: enrichment.notes,
+    tasks: enrichment.tasks,
+    tags: enrichment.tags,
+    activities: enrichment.activities,
+    timeline: timeline.map((t) => ({
+      id: t.id,
+      kind: t.kind,
+      summary: t.summary,
+      at: t.at.toISOString(),
+      source: t.source,
+    })),
+  };
+}
+
+/**
+ * Cross-event role history for a contact spine id (or subject→contact resolve).
+ */
+export async function getCrmContactRoleHistory(contactId: string) {
+  const organizationId = await getSiteOrganizationId();
+  if (!organizationId) {
+    return {
+      available: false as const,
+      contact: null,
+      roles: [] as const,
+      reason: "Organization / contact spine not configured",
+    };
+  }
+
+  const contact = await prisma.crmContact.findFirst({
+    where: { id: contactId, organizationId },
+    select: {
+      id: true,
+      email: true,
+      firstName: true,
+      lastName: true,
+      companyName: true,
+      isProspect: true,
+      tags: true,
+      roleHints: true,
+      links: {
+        select: {
+          id: true,
+          eventId: true,
+          subjectKind: true,
+          subjectId: true,
+          createdAt: true,
+          event: {
+            select: {
+              id: true,
+              name: true,
+              slug: true,
+              startDate: true,
+              endDate: true,
+            },
+          },
+        },
+        orderBy: { createdAt: "desc" },
+      },
+    },
+  });
+
+  if (!contact) {
+    return {
+      available: true as const,
+      contact: null,
+      roles: [] as const,
+      reason: "Contact not found",
+    };
+  }
+
+  return {
+    available: true as const,
+    contact: {
+      id: contact.id,
+      email: contact.email,
+      name: personDisplayName(contact),
+      companyName: contact.companyName,
+      isProspect: contact.isProspect,
+      tags: contact.tags,
+      roleHints: contact.roleHints,
+    },
+    roles: contact.links.map((l) => ({
+      linkId: l.id,
+      subjectKind: l.subjectKind,
+      subjectId: l.subjectId,
+      roleLabel: CRM_ROLE_LABELS[l.subjectKind as CrmSubjectKindValue] ?? l.subjectKind,
+      eventId: l.eventId,
+      eventName: l.event?.name ?? null,
+      eventSlug: l.event?.slug ?? null,
+      eventStart: l.event?.startDate?.toISOString() ?? null,
+      eventEnd: l.event?.endDate?.toISOString() ?? null,
+      linkedAt: l.createdAt.toISOString(),
+    })),
+  };
+}
+
+function eventYear(startDate: Date): number {
+  return startDate.getUTCFullYear();
+}
+
+/**
+ * "Which year-A sponsors have not renewed for year-B?" via contact spine when
+ * available, else company-name / contact-email fallback across EventSponsor rows.
+ *
+ * Prefer explicit event IDs; years resolve events by startDate year.
+ */
+export async function listUnrenewedSponsors(input: {
+  priorYear?: number;
+  targetYear?: number;
+  priorEventId?: string;
+  targetEventId?: string;
+}): Promise<{
+  priorEvents: Array<{ id: string; name: string; slug: string; year: number }>;
+  targetEvents: Array<{ id: string; name: string; slug: string; year: number }>;
+  unrenewed: Array<{
+    companyName: string;
+    contactEmail: string | null;
+    contactId: string | null;
+    matchKey: string;
+    priorDeals: Array<{
+      eventSponsorId: string;
+      eventId: string;
+      eventName: string;
+      tierName: string;
+      stage: CrmPipelineStageValue;
+    }>;
+  }>;
+  matchMode: "contact_spine" | "company_or_email";
+  note?: string;
+}> {
+  const allEvents = await prisma.event.findMany({
+    select: {
+      id: true,
+      name: true,
+      slug: true,
+      startDate: true,
+    },
+    orderBy: { startDate: "asc" },
+  });
+
+  let priorEvents = allEvents;
+  let targetEvents = allEvents;
+
+  if (input.priorEventId) {
+    priorEvents = allEvents.filter((e) => e.id === input.priorEventId);
+  } else if (input.priorYear != null) {
+    priorEvents = allEvents.filter(
+      (e) => eventYear(e.startDate) === input.priorYear,
+    );
+  }
+
+  if (input.targetEventId) {
+    targetEvents = allEvents.filter((e) => e.id === input.targetEventId);
+  } else if (input.targetYear != null) {
+    targetEvents = allEvents.filter(
+      (e) => eventYear(e.startDate) === input.targetYear,
+    );
+  } else if (input.priorYear != null && input.targetYear == null) {
+    // Default target = prior + 1 when only priorYear is supplied.
+    targetEvents = allEvents.filter(
+      (e) => eventYear(e.startDate) === input.priorYear! + 1,
+    );
+  }
+
+  if (priorEvents.length === 0 || targetEvents.length === 0) {
+    return {
+      priorEvents: priorEvents.map((e) => ({
+        id: e.id,
+        name: e.name,
+        slug: e.slug,
+        year: eventYear(e.startDate),
+      })),
+      targetEvents: targetEvents.map((e) => ({
+        id: e.id,
+        name: e.name,
+        slug: e.slug,
+        year: eventYear(e.startDate),
+      })),
+      unrenewed: [],
+      matchMode: "company_or_email",
+      note:
+        priorEvents.length === 0
+          ? "No prior-year events matched"
+          : "No target-year events matched",
+    };
+  }
+
+  const priorIds = priorEvents.map((e) => e.id);
+  const targetIds = new Set(targetEvents.map((e) => e.id));
+
+  const priorDeals = await prisma.eventSponsor.findMany({
+    where: { eventId: { in: priorIds } },
+    select: {
+      id: true,
+      eventId: true,
+      paid: true,
+      pipelineStage: true,
+      event: { select: { id: true, name: true } },
+      tier: { select: { name: true } },
+      sponsor: {
+        select: {
+          id: true,
+          companyName: true,
+          contactEmail: true,
+        },
+      },
+    },
+  });
+
+  const targetDeals = await prisma.eventSponsor.findMany({
+    where: { eventId: { in: Array.from(targetIds) } },
+    select: {
+      id: true,
+      eventId: true,
+      sponsor: {
+        select: {
+          companyName: true,
+          contactEmail: true,
+        },
+      },
+    },
+  });
+
+  const organizationId = await getSiteOrganizationId();
+  let matchMode: "contact_spine" | "company_or_email" = "company_or_email";
+
+  // Contact spine: map target deal emails → contact ids that already renewed.
+  const renewedContactIds = new Set<string>();
+  const renewedKeys = new Set<string>();
+
+  const normCompany = (s: string) => s.trim().toLowerCase().replace(/\s+/g, " ");
+  const normEmail = (s: string | null | undefined) =>
+    s?.trim().toLowerCase() || null;
+
+  for (const d of targetDeals) {
+    const email = normEmail(d.sponsor.contactEmail);
+    if (email) renewedKeys.add(`email:${email}`);
+    renewedKeys.add(`company:${normCompany(d.sponsor.companyName)}`);
+  }
+
+  if (organizationId) {
+    matchMode = "contact_spine";
+    const targetEmails = targetDeals
+      .map((d) => normEmail(d.sponsor.contactEmail))
+      .filter((e): e is string => Boolean(e));
+    if (targetEmails.length > 0) {
+      const contacts = await prisma.crmContact.findMany({
+        where: {
+          organizationId,
+          email: { in: targetEmails },
+        },
+        select: { id: true, email: true },
+      });
+      for (const c of contacts) renewedContactIds.add(c.id);
+    }
+
+    // Also treat EVENT_SPONSOR links on target events as renewed.
+    const renewedLinks = await prisma.crmContactLink.findMany({
+      where: {
+        eventId: { in: Array.from(targetIds) },
+        subjectKind: "EVENT_SPONSOR",
+      },
+      select: { contactId: true },
+    });
+    for (const l of renewedLinks) renewedContactIds.add(l.contactId);
+  }
+
+  // Resolve prior deal → contactId when possible.
+  const priorEmails = priorDeals
+    .map((d) => normEmail(d.sponsor.contactEmail))
+    .filter((e): e is string => Boolean(e));
+  const emailToContact = new Map<string, string>();
+  if (organizationId && priorEmails.length > 0) {
+    const contacts = await prisma.crmContact.findMany({
+      where: { organizationId, email: { in: priorEmails } },
+      select: { id: true, email: true },
+    });
+    for (const c of contacts) emailToContact.set(c.email, c.id);
+  }
+
+  type UnrenewedRow = {
+    companyName: string;
+    contactEmail: string | null;
+    contactId: string | null;
+    matchKey: string;
+    priorDeals: Array<{
+      eventSponsorId: string;
+      eventId: string;
+      eventName: string;
+      tierName: string;
+      stage: CrmPipelineStageValue;
+    }>;
+  };
+
+  const byKey = new Map<string, UnrenewedRow>();
+
+  for (const d of priorDeals) {
+    const email = normEmail(d.sponsor.contactEmail);
+    const contactId = email ? (emailToContact.get(email) ?? null) : null;
+    const companyKey = `company:${normCompany(d.sponsor.companyName)}`;
+    const emailKey = email ? `email:${email}` : null;
+
+    const renewedViaContact =
+      contactId != null && renewedContactIds.has(contactId);
+    const renewedViaKey =
+      renewedKeys.has(companyKey) ||
+      (emailKey != null && renewedKeys.has(emailKey));
+
+    if (renewedViaContact || renewedViaKey) continue;
+
+    const matchKey = contactId
+      ? `contact:${contactId}`
+      : emailKey ?? companyKey;
+
+    const stage = resolvePipelineStage({
+      paid: d.paid,
+      pipelineStage: d.pipelineStage,
+    });
+    const dealRow = {
+      eventSponsorId: d.id,
+      eventId: d.eventId,
+      eventName: d.event.name,
+      tierName: d.tier.name,
+      stage,
+    };
+
+    const existing = byKey.get(matchKey);
+    if (existing) {
+      existing.priorDeals.push(dealRow);
+    } else {
+      byKey.set(matchKey, {
+        companyName: d.sponsor.companyName,
+        contactEmail: d.sponsor.contactEmail,
+        contactId,
+        matchKey,
+        priorDeals: [dealRow],
+      });
+    }
+  }
+
+  return {
+    priorEvents: priorEvents.map((e) => ({
+      id: e.id,
+      name: e.name,
+      slug: e.slug,
+      year: eventYear(e.startDate),
+    })),
+    targetEvents: targetEvents.map((e) => ({
+      id: e.id,
+      name: e.name,
+      slug: e.slug,
+      year: eventYear(e.startDate),
+    })),
+    unrenewed: Array.from(byKey.values()).sort((a, b) =>
+      a.companyName.localeCompare(b.companyName),
+    ),
+    matchMode,
+    note:
+      matchMode === "contact_spine"
+        ? "Matched via CrmContact spine (email) with company/email fallback"
+        : "Contact spine unavailable — matched by company name / contact email",
+  };
+}
+
+/**
+ * Support desk cases by queue/status. Degrades gracefully when SupportCase
+ * models are not present (Phase 2 / #877 not yet deployed).
+ */
+export async function listSupportCases(input?: {
+  queue?: string | null;
+  status?: string | null;
+  limit?: number | null;
+}): Promise<{
+  available: boolean;
+  cases: Array<Record<string, unknown>>;
+  reason?: string;
+}> {
+  const delegate = (
+    prisma as unknown as Record<
+      string,
+      | {
+          findMany: (args: unknown) => Promise<Record<string, unknown>[]>;
+        }
+      | undefined
+    >
+  ).supportCase;
+
+  if (!delegate || typeof delegate.findMany !== "function") {
+    return {
+      available: false,
+      cases: [],
+      reason:
+        "SupportCase models are not available in this deployment (await Phase 2 / #877).",
+    };
+  }
+
+  const take = Math.min(Math.max(input?.limit ?? 50, 1), 100);
+  const where: Record<string, unknown> = {};
+  if (input?.queue) where.queue = input.queue;
+  if (input?.status) where.status = input.status;
+
+  try {
+    const cases = await delegate.findMany({
+      where,
+      take,
+      orderBy: { updatedAt: "desc" },
+    });
+    return { available: true, cases };
+  } catch (err) {
+    return {
+      available: false,
+      cases: [],
+      reason:
+        err instanceof Error
+          ? err.message
+          : "Support desk query failed — models may be absent",
+    };
+  }
+}
+
 export type { CrmPipelineStage, CrmSubjectKind };
-export { isCrmPersonKind, isCrmSubjectKind };
+export { isCrmPersonKind, isCrmSubjectKind, isCrmPipelineStage };

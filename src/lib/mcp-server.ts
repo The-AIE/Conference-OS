@@ -24,6 +24,7 @@ import {
 import { notifyCfpStatusChange } from "./cfp-comms";
 import { mintApiKey } from "./api-keys";
 import { buildSegmentRegistrationWhere } from "./segments";
+import { MCP_CRM_TOOLS } from "./mcp-crm";
 
 // ─── JSON-RPC Types ──────────────────────────────────────
 
@@ -1465,6 +1466,21 @@ const REGISTRY: ToolDescriptor[] = [
       true
     ),
   },
+
+  // ── CRM (#880) — thin wrappers over src/lib/crm/local.ts ──
+  ...MCP_CRM_TOOLS.map((t) => ({
+    tier: t.tier,
+    write: t.write,
+    handler: t.handler,
+    def: makeDef(
+      t.name,
+      t.description,
+      t.inputSchema,
+      t.behaviorSummary,
+      t.tier,
+      t.write
+    ),
+  })),
 ];
 
 const BY_NAME = new Map(REGISTRY.map((t) => [t.def.name, t]));
