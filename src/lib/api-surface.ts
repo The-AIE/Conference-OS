@@ -221,6 +221,26 @@ export const API_SURFACE: readonly ApiRouteEntry[] = [
     ],
   },
 
+  // ── Support inbound email (#877) ────────────────────────────────────
+  {
+    path: "/api/inbound-email",
+    source: "src/app/api/inbound-email/route.ts",
+    audience: "webhook",
+    operations: [
+      {
+        method: "POST",
+        summary:
+          "Resend inbound email → SupportCase (dedupe Message-ID, thread-match, queue routing, CRM link)",
+        auth: "resend_signature",
+      },
+      {
+        method: "GET",
+        summary: "Support inbound webhook health / configured flags (no secrets)",
+        auth: "none",
+      },
+    ],
+  },
+
   // ── Inngest ─────────────────────────────────────────────────────────
   {
     path: "/api/inngest",

@@ -238,6 +238,10 @@ model Event {
   ceParticipantProfiles  CeParticipantProfile[]   // #519
   attendanceEvidence     SessionAttendanceEvidence[] // #520
   attendanceExceptions   AttendanceException[]    // #520
+  /// #877: support-desk email queues / cases (not AI SupportChat).
+  supportQueues          SupportQueue[]
+  supportCases           SupportCase[]
+  supportRoutingRules    QueueRoutingRule[]
   /// Back-relation for Organization.featuredEvent — the one event the public
   /// homepage leads with. At most one Organization can point at a given Event.
   featuredByOrganization Organization?
@@ -3439,4 +3443,163 @@ model RateLimitBucket {
   updatedAt DateTime @updatedAt
 
   @@index([resetAt])
+}
+
+// ─── #877 Support desk inbound (email cases) ──────────────────
+// Naming rule: SupportCase NEVER "ticket" — ticket collides with event
+// ticketing (TicketType / TicketOrder / TicketInvoice). Distinct from the
+// AI SupportChat / SupportMessage models used by /api/support/chat.
+
+/// Lifecycle of a support-desk case (email thread), not a ticket order.
+enum SupportCaseStatus {
+  OPEN
+  PENDING
+  RESOLVED
+  CLOSED
+}
+
+enum SupportCasePriority {
+  LOW
+  NORMAL
+  HIGH
+  URGENT
+}
+
+/// Direction of a stored email message on a SupportCase.
+enum SupportCaseMessageDirection {
+  INBOUND
+  OUTBOUND
+}
+
+/// How a QueueRoutingRule matches an inbound email.
+/// Evaluated in ascending `priority` order (lower number wins).
+enum QueueRoutingMatchKind {
+  TO_ADDRESS
+  FROM_DOMAIN
+  FROM_EMAIL
+  SUBJECT_KEYWORD
+}
+
+/// #877 Per-event support inbox queue (Sponsors, Tickets, Partners, General, Speakers).
+/// `inboundAddress` is the mailbox address that routes mail into this queue when
+/// no higher-priority QueueRoutingRule matches. `slaMinutes` is a target first-
+/// response window (enforced later by workflows #879, not this PR).
+model SupportQueue {
+  id             String              @id @default(cuid())
+  eventId        String
+  event          Event               @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  /// Display name, e.g. "Sponsors".
+  name           String
+  /// Stable key within the event: sponsors | tickets | partners | general | speakers.
+  slug           String
+  /// Full mailbox address, e.g. sponsors@support.example.com (lowercase).
+  inboundAddress String?
+  /// Target first-response SLA in minutes. Null = no SLA tracked yet.
+  slaMinutes     Int?
+  /// True for the fallback "General" queue used when no rule matches.
+  isDefault      Boolean             @default(false)
+  sortOrder      Int                 @default(0)
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+  cases          SupportCase[]
+  routingRules   QueueRoutingRule[]
+
+  @@unique([eventId, slug])
+  @@index([eventId, isDefault])
+  @@index([inboundAddress])
+}
+
+/// #877 Support-desk case (email conversation). NOT a ticket — never name this
+/// "Ticket" or "SupportTicket". Per-event `number` is human-facing and appears
+/// in subjects as [CASE-nnn] for thread re-attach. Optional CrmSubjectKind +
+/// subjectId links the case to a CRM subject (deal / registration / CFP / …).
+model SupportCase {
+  id               String              @id @default(cuid())
+  eventId          String
+  event            Event               @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  queueId          String
+  queue            SupportQueue        @relation(fields: [queueId], references: [id], onDelete: Restrict)
+  /// Per-event sequential case number (unique with eventId). Display: [CASE-42].
+  number           Int
+  status           SupportCaseStatus   @default(OPEN)
+  priority         SupportCasePriority @default(NORMAL)
+  /// Clerk user id of the assigned organizer (null = unassigned).
+  assigneeClerkId  String?
+  subject          String
+  /// Normalized (lowercase) original sender address.
+  fromEmail        String
+  fromName         String?
+  /// Optional CRM subject attachment (fromEmail → CrmContact → link).
+  subjectKind      CrmSubjectKind?
+  subjectId        String?
+  /// When an organizer first sent an OUTBOUND reply (SLA clock stop).
+  firstResponseAt  DateTime?
+  resolvedAt       DateTime?
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+  messages         SupportCaseMessage[]
+
+  @@unique([eventId, number])
+  @@index([eventId, status, updatedAt])
+  @@index([queueId, status])
+  @@index([fromEmail])
+  @@index([eventId, subjectKind, subjectId])
+  @@index([assigneeClerkId])
+}
+
+/// #877 One email (inbound or outbound) on a SupportCase.
+/// `messageId` is the RFC 5322 Message-ID and is UNIQUE from day one so Resend
+/// webhook replays are idempotent (dedupe before insert). Body HTML is always
+/// stored pre-sanitized (`bodyHtmlSanitized`); never render raw inbound HTML
+/// in the admin UI. Attachments are UploadThing URLs in `attachmentsJson`,
+/// never blobs in Postgres (Vercel 4.5MB body cap).
+model SupportCaseMessage {
+  id                String                       @id @default(cuid())
+  caseId            String
+  case              SupportCase                  @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  direction         SupportCaseMessageDirection
+  /// RFC 5322 Message-ID (angle brackets optional; normalized lowercase unique).
+  messageId         String                       @unique
+  /// Raw In-Reply-To header value (for thread re-attach).
+  inReplyTo         String?
+  /// Raw References header (space-separated message-ids).
+  referencesHeader  String?
+  fromEmail         String
+  toEmails          String[]                     @default([])
+  subject           String?
+  bodyText          String?
+  /// Sanitized HTML only — see src/lib/support/sanitize.ts security boundary.
+  bodyHtmlSanitized String?
+  /// [{filename, contentType, url, sizeBytes, resendAttachmentId?}].
+  attachmentsJson   Json?
+  /// Resend receiving email id (email.received data.email_id).
+  resendEmailId     String?
+  createdAt         DateTime                     @default(now())
+
+  @@index([caseId, createdAt])
+  @@index([inReplyTo])
+  @@index([resendEmailId])
+}
+
+/// #877 Ordered routing rule: match inbound mail → SupportQueue.
+/// Match kinds: to_address | from_domain | from_email | subject_keyword.
+/// Lower `priority` is evaluated first; first match wins. Unmatched mail
+/// falls through to the event's default (General) queue.
+model QueueRoutingRule {
+  id         String               @id @default(cuid())
+  eventId    String
+  event      Event                @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  queueId    String
+  queue      SupportQueue         @relation(fields: [queueId], references: [id], onDelete: Cascade)
+  matchKind  QueueRoutingMatchKind
+  /// Address, domain, full email, or subject keyword (case-insensitive).
+  matchValue String
+  /// Ascending evaluation order; lower number wins.
+  priority   Int                  @default(100)
+  enabled    Boolean              @default(true)
+  createdAt  DateTime             @default(now())
+  updatedAt  DateTime             @updatedAt
+
+  @@index([eventId, enabled, priority])
+  @@index([queueId])
 }

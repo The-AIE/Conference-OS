@@ -1555,6 +1555,22 @@ Webhook signature is verified using `stripe.webhooks.constructEvent` with `STRIP
 
 Environment variables: `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY`.
 
+### Support desk inbound (email cases) — stub
+
+> **UI in #878.** Models + Resend inbound webhook shipped in #877. This is
+> **not** the AI chat (`SupportChat` / `/api/support/chat`). Cases are
+> `SupportCase` — never “ticket” (ticketing is a separate domain).
+
+| Piece | Location |
+|---|---|
+| Schema | `SupportQueue`, `SupportCase`, `SupportCaseMessage`, `QueueRoutingRule` |
+| Webhook | `POST /api/inbound-email` |
+| Library | `src/lib/support/*` |
+| Operator runbook | `docs/runbooks/support-inbound-setup.md` |
+| Pipeline diagram | `docs/architecture-notes/support-inbound-pipeline.md` |
+
+Default queues per event: Sponsors, Tickets, Partners, **General** (fallback), Speakers. Inbound HTML is always sanitized before admin render; attachments go to UploadThing by URL (no blobs in Postgres). Workflows/SLA alerts: #879.
+
 ### Anthropic AI Agent
 
 **File:** `src/lib/agent.ts`
