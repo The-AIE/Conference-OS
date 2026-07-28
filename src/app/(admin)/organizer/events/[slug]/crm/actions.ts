@@ -23,6 +23,16 @@ import {
 import { recordCrmActivity, resolveCrmSubject } from '@/lib/crm/local';
 import { ACTIVITY_EVENT_NAMES } from '@/lib/activity-write';
 import { recordActivity } from '@/lib/activity-write-server';
+import {
+  ensureCrmContact,
+  ensureCrmContactLink,
+  getSiteOrganizationId,
+} from '@/lib/crm/contact-spine';
+import {
+  planProspectCsvImport,
+  type ProspectCsvColumnMapping,
+  type ProspectCsvImportPlan,
+} from '@/lib/crm/prospect-import';
 
 interface ActionResult {
   success: boolean;
@@ -382,6 +392,8 @@ export async function setPipelineStageAction(
   slug: string,
   eventSponsorId: string,
   stage: string,
+  amountCents?: number | null,
+  expectedCloseAtIso?: string | null,
 ): Promise<ActionResult> {
   try {
     const clerkUserId = await requireAdmin();
@@ -399,12 +411,40 @@ export async function setPipelineStageAction(
     if (!deal) return { success: false, error: 'Sponsor deal not found' };
 
     const side = pipelineStageWriteSideEffects(stage);
+    const data: {
+      pipelineStage: typeof side.pipelineStage;
+      paid: boolean;
+      pipelineAmountCents?: number | null;
+      expectedCloseAt?: Date | null;
+    } = {
+      pipelineStage: side.pipelineStage,
+      paid: side.paid,
+    };
+    if (amountCents !== undefined) {
+      if (
+        amountCents != null &&
+        (!Number.isFinite(amountCents) || amountCents < 0)
+      ) {
+        return { success: false, error: 'Invalid pipeline amount' };
+      }
+      data.pipelineAmountCents =
+        amountCents == null ? null : Math.floor(amountCents);
+    }
+    if (expectedCloseAtIso !== undefined) {
+      if (expectedCloseAtIso == null || expectedCloseAtIso === '') {
+        data.expectedCloseAt = null;
+      } else {
+        const d = new Date(expectedCloseAtIso);
+        if (Number.isNaN(d.getTime())) {
+          return { success: false, error: 'Invalid expected close date' };
+        }
+        data.expectedCloseAt = d;
+      }
+    }
+
     await prisma.eventSponsor.update({
       where: { id: deal.id },
-      data: {
-        pipelineStage: side.pipelineStage,
-        paid: side.paid,
-      },
+      data,
     });
 
     await recordCrmActivity({
@@ -442,6 +482,213 @@ export async function setPipelineStageAction(
       success: false,
       error:
         error instanceof Error ? error.message : 'Failed to update pipeline stage',
+    };
+  }
+}
+
+/**
+ * #876 Dry-run prospect CSV import. Never writes. Flags collisions for review.
+ */
+const MAX_PROSPECT_CSV_CHARS = 2_000_000;
+
+export async function previewProspectCsvAction(
+  slug: string,
+  csvText: string,
+  mappingJson?: string | null,
+): Promise<
+  | { success: true; plan: ProspectCsvImportPlan }
+  | { success: false; error: string }
+> {
+  try {
+    await requireAdmin();
+    if (typeof csvText !== 'string' || csvText.length > MAX_PROSPECT_CSV_CHARS) {
+      return { success: false, error: 'CSV too large or invalid' };
+    }
+    const event = await resolveEventBySlug(slug);
+    if (!event) return { success: false, error: 'Event not found' };
+
+    const organizationId = await getSiteOrganizationId();
+    if (!organizationId) {
+      return {
+        success: false,
+        error: 'Site Organization is not configured — cannot import contacts',
+      };
+    }
+
+    let mapping: ProspectCsvColumnMapping | null = null;
+    if (mappingJson) {
+      try {
+        mapping = JSON.parse(mappingJson) as ProspectCsvColumnMapping;
+      } catch {
+        return { success: false, error: 'Invalid column mapping JSON' };
+      }
+    }
+
+    const existing = await prisma.crmContact.findMany({
+      where: { organizationId },
+      select: {
+        id: true,
+        email: true,
+        firstName: true,
+        lastName: true,
+        companyName: true,
+      },
+    });
+    const existingByEmail = new Map(existing.map((c) => [c.email, c]));
+
+    const plan = planProspectCsvImport({
+      csvText,
+      mapping,
+      existingByEmail,
+    });
+    if ('ok' in plan && plan.ok === false) {
+      return { success: false, error: plan.error };
+    }
+    return { success: true, plan: plan as ProspectCsvImportPlan };
+  } catch (error) {
+    console.error('previewProspectCsvAction failed:', error);
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'Preview failed',
+    };
+  }
+}
+
+/**
+ * #876 Apply prospect CSV after dry-run. Skips collision rows (never auto-merge).
+ * Creates CrmContact (isProspect) + optional PARTNER self-link for event scope.
+ */
+export async function applyProspectCsvAction(
+  slug: string,
+  csvText: string,
+  mappingJson?: string | null,
+): Promise<
+  | {
+      success: true;
+      created: number;
+      linked: number;
+      skipped: number;
+      collisions: number;
+      malformed: number;
+    }
+  | { success: false; error: string }
+> {
+  try {
+    await requireAdmin();
+    if (typeof csvText !== 'string' || csvText.length > MAX_PROSPECT_CSV_CHARS) {
+      return { success: false, error: 'CSV too large or invalid' };
+    }
+    const event = await resolveEventBySlug(slug);
+    if (!event) return { success: false, error: 'Event not found' };
+
+    const organizationId = await getSiteOrganizationId();
+    if (!organizationId) {
+      return {
+        success: false,
+        error: 'Site Organization is not configured — cannot import contacts',
+      };
+    }
+
+    let mapping: ProspectCsvColumnMapping | null = null;
+    if (mappingJson) {
+      try {
+        mapping = JSON.parse(mappingJson) as ProspectCsvColumnMapping;
+      } catch {
+        return { success: false, error: 'Invalid column mapping JSON' };
+      }
+    }
+
+    const existing = await prisma.crmContact.findMany({
+      where: { organizationId },
+      select: {
+        id: true,
+        email: true,
+        firstName: true,
+        lastName: true,
+        companyName: true,
+      },
+    });
+    const existingByEmail = new Map(existing.map((c) => [c.email, c]));
+
+    const planResult = planProspectCsvImport({
+      csvText,
+      mapping,
+      existingByEmail,
+    });
+    if ('ok' in planResult && planResult.ok === false) {
+      return { success: false, error: planResult.error };
+    }
+    const plan = planResult as ProspectCsvImportPlan;
+
+    let created = 0;
+    let linked = 0;
+    let skipped = 0;
+    let collisions = 0;
+    let malformed = 0;
+
+    for (const row of plan.rows) {
+      if (row.action === 'malformed') {
+        malformed++;
+        continue;
+      }
+      if (row.action === 'skip') {
+        skipped++;
+        continue;
+      }
+      if (row.action === 'collision') {
+        collisions++;
+        continue;
+      }
+
+      const ensured = await ensureCrmContact({
+        organizationId,
+        email: row.prospect.email,
+        firstName: row.prospect.firstName,
+        lastName: row.prospect.lastName,
+        companyName: row.prospect.companyName,
+        jobTitle: row.prospect.jobTitle,
+        phone: row.prospect.phone,
+        tags: row.prospect.tags,
+        roleHints: row.prospect.roleHints,
+        source: 'import',
+        isProspect: true,
+      });
+
+      if (ensured.status === 'invalid_email') {
+        malformed++;
+        continue;
+      }
+      if (ensured.status === 'collision') {
+        collisions++;
+        continue;
+      }
+
+      // Self-link as PARTNER so the contact appears on this event's people list.
+      await ensureCrmContactLink({
+        contactId: ensured.contactId,
+        eventId: event.id,
+        subjectKind: 'PARTNER',
+        subjectId: ensured.contactId,
+      });
+
+      if (row.action === 'create' || ensured.status === 'created') created++;
+      else linked++;
+    }
+
+    refreshCrm(slug);
+    return {
+      success: true,
+      created,
+      linked,
+      skipped,
+      collisions,
+      malformed,
+    };
+  } catch (error) {
+    console.error('applyProspectCsvAction failed:', error);
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'Import failed',
     };
   }
 }

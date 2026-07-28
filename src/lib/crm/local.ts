@@ -10,6 +10,7 @@ import { prisma } from "@/lib/db";
 import type { CrmPipelineStage, CrmSubjectKind } from "@prisma/client";
 import {
   buildRegistrationSystemTimeline,
+  clampCrmPeoplePageSize,
   CRM_ROLE_LABELS,
   isCrmPersonKind,
   isCrmSubjectKind,
@@ -22,12 +23,15 @@ import {
   type CrmSubjectKindValue,
   type CrmTimelineItem,
 } from "@/lib/crm/local-core";
+import { getSiteOrganizationId } from "@/lib/crm/contact-spine";
 
 export interface CrmPersonRow {
   kind: CrmPersonKind;
   /** All kinds when the same email appears as multiple roles. */
   kinds: CrmPersonKind[];
   id: string;
+  /** Org-scoped contact spine id when known (#876). */
+  contactId: string | null;
   name: string;
   email: string | null;
   organization: string | null;
@@ -35,6 +39,15 @@ export interface CrmPersonRow {
   tags: string[];
   openTaskCount: number;
   href: string;
+  /** CSV / outreach prospect — not an attendee. */
+  isProspect?: boolean;
+}
+
+export interface ListCrmPeopleResult {
+  people: CrmPersonRow[];
+  /** Opaque cursor for the next page (contact id or synthetic key). */
+  nextCursor: string | null;
+  pageSize: number;
 }
 
 export interface CrmOrgRow {
@@ -46,6 +59,9 @@ export interface CrmOrgRow {
   tierName: string;
   stage: CrmPipelineStageValue;
   paid: boolean;
+  /** #876 deal amount for RevenueTarget forecast. */
+  amountCents: number | null;
+  expectedCloseAt: string | null;
   tags: string[];
   openTaskCount: number;
   href: string;
@@ -118,11 +134,169 @@ async function loadOpenTaskCounts(
   return new Map(groups.map((g) => [g.subjectId, g._count._all]));
 }
 
+/**
+ * #876 contact-first people list with real pagination (no silent 2k cap).
+ * Prefers CrmContact rows linked to this event (or org prospects); falls back
+ * to event-scoped subject rows that are not yet linked.
+ */
 export async function listCrmPeople(
   eventId: string,
   slug: string,
-  opts?: { q?: string; kind?: string | null },
-): Promise<CrmPersonRow[]> {
+  opts?: {
+    q?: string;
+    kind?: string | null;
+    cursor?: string | null;
+    limit?: number | null;
+  },
+): Promise<ListCrmPeopleResult> {
+  const pageSize = clampCrmPeoplePageSize(opts?.limit);
+  const kindFilter = opts?.kind ?? null;
+  const q = opts?.q ?? "";
+  const cursor = opts?.cursor?.trim() || null;
+
+  const organizationId = await getSiteOrganizationId();
+  const people: CrmPersonRow[] = [];
+
+  if (organizationId) {
+    // Contacts with a link to this event, plus unlinked prospects for outreach.
+    const contacts = await prisma.crmContact.findMany({
+      where: {
+        organizationId,
+        OR: [
+          { links: { some: { eventId } } },
+          {
+            isProspect: true,
+            links: { none: { subjectKind: "REGISTRATION" } },
+          },
+        ],
+      },
+      select: {
+        id: true,
+        email: true,
+        firstName: true,
+        lastName: true,
+        companyName: true,
+        isProspect: true,
+        tags: true,
+        roleHints: true,
+        links: {
+          where: {
+            OR: [{ eventId }, { eventId: null }],
+          },
+          select: {
+            subjectKind: true,
+            subjectId: true,
+            eventId: true,
+          },
+        },
+      },
+      orderBy: [{ lastName: "asc" }, { firstName: "asc" }, { email: "asc" }],
+    });
+
+    const subjectIdsByKind = new Map<string, string[]>();
+    for (const c of contacts) {
+      for (const link of c.links) {
+        if (link.subjectKind === "EVENT_SPONSOR") continue;
+        if (!isCrmPersonKind(link.subjectKind) && link.subjectKind !== "PARTNER") {
+          continue;
+        }
+        const list = subjectIdsByKind.get(link.subjectKind) ?? [];
+        list.push(link.subjectId);
+        subjectIdsByKind.set(link.subjectKind, list);
+      }
+    }
+
+    const kindKeys = Array.from(subjectIdsByKind.keys()) as CrmSubjectKind[];
+    const tagMaps = new Map<string, Map<string, string[]>>();
+    const taskMaps = new Map<string, Map<string, number>>();
+    await Promise.all(
+      kindKeys.map(async (k) => {
+        const ids = subjectIdsByKind.get(k) ?? [];
+        tagMaps.set(k, await loadTagMap(eventId, k, ids));
+        taskMaps.set(k, await loadOpenTaskCounts(eventId, k, ids));
+      }),
+    );
+
+    for (const c of contacts) {
+      const kinds: CrmPersonKind[] = [];
+      const roles: string[] = [];
+      const tags = new Set<string>(c.tags ?? []);
+      let openTaskCount = 0;
+      let primaryKind: CrmPersonKind = "PARTNER";
+      let primaryId = c.id;
+      let href = subjectHref(slug, "PARTNER", c.id);
+
+      const eventLinks = c.links.filter(
+        (l) => l.eventId === eventId || l.eventId == null,
+      );
+      for (const link of eventLinks) {
+        if (link.subjectKind === "EVENT_SPONSOR") continue;
+        if (!isCrmPersonKind(link.subjectKind)) {
+          if (link.subjectKind === "PARTNER") {
+            if (!kinds.includes("PARTNER")) kinds.push("PARTNER");
+            roles.push(CRM_ROLE_LABELS.PARTNER);
+          }
+          continue;
+        }
+        if (!kinds.includes(link.subjectKind)) kinds.push(link.subjectKind);
+        roles.push(CRM_ROLE_LABELS[link.subjectKind]);
+        for (const t of tagMaps.get(link.subjectKind)?.get(link.subjectId) ?? []) {
+          tags.add(t);
+        }
+        openTaskCount +=
+          taskMaps.get(link.subjectKind)?.get(link.subjectId) ?? 0;
+
+        // Prefer registration as canonical detail.
+        if (
+          link.subjectKind === "REGISTRATION" ||
+          (primaryKind === "PARTNER" && link.subjectKind !== "PARTNER")
+        ) {
+          primaryKind = link.subjectKind;
+          primaryId = link.subjectId;
+          href = subjectHref(slug, link.subjectKind, link.subjectId);
+        }
+      }
+
+      if (kinds.length === 0) {
+        kinds.push("PARTNER");
+        for (const hint of c.roleHints ?? []) {
+          roles.push(hint);
+        }
+        if (roles.length === 0) roles.push(CRM_ROLE_LABELS.PARTNER);
+      }
+
+      people.push({
+        kind: primaryKind,
+        kinds,
+        id: primaryId,
+        contactId: c.id,
+        name: personDisplayName(c),
+        email: c.email,
+        organization: c.companyName,
+        roles: Array.from(new Set(roles)),
+        tags: Array.from(tags),
+        openTaskCount,
+        href,
+        isProspect: c.isProspect,
+      });
+    }
+  }
+
+  // Fallback subjects not yet represented by a contact (pre-backfill / no org).
+  // Cap per-source scans to avoid unbounded memory after the silent 2k cap was
+  // removed; contact-first path is the durable scale path after backfill.
+  const FALLBACK_TAKE = 5000;
+  const linkedSubjectKeys = new Set(
+    people.flatMap((p) => p.kinds.map((k) => `${k}:${p.id}`)),
+  );
+  // When the event already has contact links, skip reloading every subject row
+  // for emails already on the contact spine (major win on large events).
+  const contactEmails = new Set(
+    people
+      .map((p) => p.email?.trim().toLowerCase())
+      .filter((e): e is string => Boolean(e)),
+  );
+
   const [registrations, speakers, sponsors, vendors, volunteers] =
     await Promise.all([
       prisma.registration.findMany({
@@ -133,10 +307,9 @@ export async function listCrmPeople(
           lastName: true,
           email: true,
           organization: true,
-          status: true,
         },
         orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
-        take: 2000,
+        take: FALLBACK_TAKE,
       }),
       prisma.cfpSubmission.findMany({
         where: {
@@ -149,15 +322,13 @@ export async function listCrmPeople(
           lastName: true,
           email: true,
           organization: true,
-          status: true,
         },
         orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
-        take: 1000,
+        take: FALLBACK_TAKE,
       }),
       prisma.eventSponsor.findMany({
         where: { eventId },
         select: {
-          id: true,
           sponsor: {
             select: {
               id: true,
@@ -167,7 +338,7 @@ export async function listCrmPeople(
             },
           },
         },
-        take: 1000,
+        take: FALLBACK_TAKE,
       }),
       prisma.vendor.findMany({
         where: { eventId },
@@ -178,7 +349,7 @@ export async function listCrmPeople(
           contactEmail: true,
         },
         orderBy: { name: "asc" },
-        take: 1000,
+        take: FALLBACK_TAKE,
       }),
       prisma.volunteerSignup.findMany({
         where: { eventId },
@@ -186,14 +357,12 @@ export async function listCrmPeople(
           id: true,
           name: true,
           email: true,
-          status: true,
         },
         orderBy: { name: "asc" },
-        take: 1000,
+        take: FALLBACK_TAKE,
       }),
     ]);
 
-  // Sponsor contacts keyed by Sponsor.id (company contact), not EventSponsor.
   const sponsorContacts = new Map<
     string,
     {
@@ -244,13 +413,25 @@ export async function listCrmPeople(
     loadOpenTaskCounts(eventId, "VOLUNTEER", volunteerIds),
   ]);
 
-  const people: CrmPersonRow[] = [];
+  function pushFallback(row: CrmPersonRow) {
+    const key = `${row.kind}:${row.id}`;
+    if (linkedSubjectKeys.has(key)) return;
+    // Also skip if email already on a contact row.
+    if (row.email) {
+      const em = row.email.trim().toLowerCase();
+      if (contactEmails.has(em)) return;
+    }
+    people.push(row);
+    linkedSubjectKeys.add(key);
+    if (row.email) contactEmails.add(row.email.trim().toLowerCase());
+  }
 
   for (const r of registrations) {
-    people.push({
+    pushFallback({
       kind: "REGISTRATION",
       kinds: ["REGISTRATION"],
       id: r.id,
+      contactId: null,
       name: personDisplayName(r),
       email: r.email,
       organization: r.organization,
@@ -260,12 +441,12 @@ export async function listCrmPeople(
       href: subjectHref(slug, "REGISTRATION", r.id),
     });
   }
-
   for (const s of speakers) {
-    people.push({
+    pushFallback({
       kind: "SPEAKER",
       kinds: ["SPEAKER"],
       id: s.id,
+      contactId: null,
       name: personDisplayName(s),
       email: s.email,
       organization: s.organization,
@@ -275,12 +456,12 @@ export async function listCrmPeople(
       href: subjectHref(slug, "SPEAKER", s.id),
     });
   }
-
   for (const c of sponsorContacts.values()) {
-    people.push({
+    pushFallback({
       kind: "SPONSOR_CONTACT",
       kinds: ["SPONSOR_CONTACT"],
       id: c.id,
+      contactId: null,
       name: c.contactName || c.companyName,
       email: c.contactEmail,
       organization: c.companyName,
@@ -290,12 +471,12 @@ export async function listCrmPeople(
       href: subjectHref(slug, "SPONSOR_CONTACT", c.id),
     });
   }
-
   for (const v of vendors) {
-    people.push({
+    pushFallback({
       kind: "VENDOR",
       kinds: ["VENDOR"],
       id: v.id,
+      contactId: null,
       name: v.contactName || v.name,
       email: v.contactEmail,
       organization: v.name,
@@ -305,12 +486,12 @@ export async function listCrmPeople(
       href: subjectHref(slug, "VENDOR", v.id),
     });
   }
-
   for (const v of volunteers) {
-    people.push({
+    pushFallback({
       kind: "VOLUNTEER",
       kinds: ["VOLUNTEER"],
       id: v.id,
+      contactId: null,
       name: v.name,
       email: v.email,
       organization: null,
@@ -321,49 +502,7 @@ export async function listCrmPeople(
     });
   }
 
-  // Merge duplicate emails into multi-role rows (keep first as primary, append roles).
-  const byEmail = new Map<string, CrmPersonRow>();
-  const withoutEmail: CrmPersonRow[] = [];
-  for (const person of people) {
-    const key = person.email?.trim().toLowerCase();
-    if (!key) {
-      withoutEmail.push(person);
-      continue;
-    }
-    const existing = byEmail.get(key);
-    if (!existing) {
-      byEmail.set(key, {
-        ...person,
-        kinds: [...person.kinds],
-        roles: [...person.roles],
-        tags: [...person.tags],
-      });
-      continue;
-    }
-    for (const k of person.kinds) {
-      if (!existing.kinds.includes(k)) existing.kinds.push(k);
-    }
-    for (const role of person.roles) {
-      if (!existing.roles.includes(role)) existing.roles.push(role);
-    }
-    for (const tag of person.tags) {
-      if (!existing.tags.includes(tag)) existing.tags.push(tag);
-    }
-    existing.openTaskCount += person.openTaskCount;
-    // Prefer registration as the canonical detail when multi-role.
-    if (person.kind === "REGISTRATION" && existing.kind !== "REGISTRATION") {
-      existing.kind = person.kind;
-      existing.id = person.id;
-      existing.href = person.href;
-      existing.name = person.name;
-      existing.organization = person.organization ?? existing.organization;
-    }
-  }
-
-  let merged = [...byEmail.values(), ...withoutEmail];
-  const kindFilter = opts?.kind ?? null;
-  const q = opts?.q ?? "";
-  merged = merged.filter((p) => {
+  const merged = people.filter((p) => {
     if (
       kindFilter &&
       kindFilter !== "all" &&
@@ -373,8 +512,28 @@ export async function listCrmPeople(
     }
     return matchPeopleQuery(p, q);
   });
-  merged.sort((a, b) => a.name.localeCompare(b.name));
-  return merged;
+  merged.sort((a, b) => {
+    const byName = a.name.localeCompare(b.name);
+    if (byName !== 0) return byName;
+    return (a.contactId ?? a.id).localeCompare(b.contactId ?? b.id);
+  });
+
+  // Cursor = last contactId|id from previous page.
+  let start = 0;
+  if (cursor) {
+    const idx = merged.findIndex(
+      (p) => (p.contactId ?? p.id) === cursor || p.id === cursor,
+    );
+    start = idx >= 0 ? idx + 1 : 0;
+  }
+  const page = merged.slice(start, start + pageSize);
+  const last = page[page.length - 1];
+  const nextCursor =
+    start + pageSize < merged.length && last
+      ? (last.contactId ?? last.id)
+      : null;
+
+  return { people: page, nextCursor, pageSize };
 }
 
 export async function listCrmOrgs(
@@ -388,6 +547,8 @@ export async function listCrmOrgs(
       id: true,
       paid: true,
       pipelineStage: true,
+      pipelineAmountCents: true,
+      expectedCloseAt: true,
       sponsor: {
         select: {
           companyName: true,
@@ -422,6 +583,8 @@ export async function listCrmOrgs(
         tierName: d.tier.name,
         stage,
         paid: d.paid,
+        amountCents: d.pipelineAmountCents,
+        expectedCloseAt: d.expectedCloseAt?.toISOString() ?? null,
         tags: tags.get(d.id) ?? [],
         openTaskCount: tasks.get(d.id) ?? 0,
         href: orgHref(slug, d.id),
@@ -551,6 +714,8 @@ export async function resolveCrmSubject(
           id: true,
           paid: true,
           pipelineStage: true,
+          pipelineAmountCents: true,
+          expectedCloseAt: true,
           notes: true,
           boothNumber: true,
           sponsor: {
@@ -580,8 +745,53 @@ export async function resolveCrmSubject(
           tier: es.tier.name,
           stage,
           paid: es.paid ? "yes" : "no",
+          amountCents:
+            es.pipelineAmountCents != null
+              ? String(es.pipelineAmountCents)
+              : null,
+          expectedCloseAt: es.expectedCloseAt?.toISOString() ?? null,
           boothNumber: es.boothNumber,
           notes: es.notes,
+        },
+      };
+    }
+    case "PARTNER": {
+      // Scope to contacts linked to this event (or self-linked PARTNER for import).
+      const contact = await prisma.crmContact.findFirst({
+        where: {
+          id,
+          OR: [
+            { links: { some: { eventId, subjectKind: "PARTNER", subjectId: id } } },
+            { links: { some: { eventId } } },
+          ],
+        },
+        select: {
+          id: true,
+          email: true,
+          firstName: true,
+          lastName: true,
+          companyName: true,
+          jobTitle: true,
+          phone: true,
+          isProspect: true,
+          tags: true,
+          roleHints: true,
+        },
+      });
+      if (!contact) return null;
+      return {
+        kind,
+        id: contact.id,
+        name: personDisplayName(contact),
+        email: contact.email,
+        organization: contact.companyName,
+        roles: [CRM_ROLE_LABELS.PARTNER],
+        extra: {
+          jobTitle: contact.jobTitle,
+          phone: contact.phone,
+          isProspect: contact.isProspect ? "yes" : "no",
+          tags: contact.tags.join(", ") || null,
+          roleHints: contact.roleHints.join(", ") || null,
         },
       };
     }

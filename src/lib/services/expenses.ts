@@ -135,23 +135,58 @@ export async function getExpenseBoard(eventId: string): Promise<{
  * add-on purchases).
  */
 export async function getSponsorshipRevenue(eventId: string) {
-  const [inventory, paidSponsors, paidAddOns] = await Promise.all([
-    getSponsorshipInventory(eventId),
-    prisma.eventSponsor.findMany({
-      where: { eventId, paid: true },
-      select: { tier: { select: { price: true, kind: true } } },
-    }),
-    prisma.eventSponsorAddOn.findMany({
-      where: { paid: true, eventSponsor: { eventId } },
-      select: { addOn: { select: { price: true } } },
-    }),
-  ]);
+  const [inventory, paidSponsors, paidAddOns, pipelineDeals] =
+    await Promise.all([
+      getSponsorshipInventory(eventId),
+      prisma.eventSponsor.findMany({
+        where: { eventId, paid: true },
+        select: { tier: { select: { price: true, kind: true } } },
+      }),
+      prisma.eventSponsorAddOn.findMany({
+        where: { paid: true, eventSponsor: { eventId } },
+        select: { addOn: { select: { price: true } } },
+      }),
+      // #876: open-deal amounts feed plan vs RevenueTarget. Exclude paid
+      // (already in actuals) and LOST so plan is not double-counted / inflated.
+      prisma.eventSponsor.findMany({
+        where: {
+          eventId,
+          paid: false,
+          pipelineAmountCents: { not: null, gt: 0 },
+          OR: [
+            { pipelineStage: null },
+            {
+              pipelineStage: {
+                in: [
+                  "LEAD",
+                  "PROSPECT",
+                  "QUALIFIED",
+                  "PROPOSAL",
+                  "COMMITTED",
+                ],
+              },
+            },
+          ],
+        },
+        select: { pipelineAmountCents: true },
+      }),
+    ]);
   const actualCents =
     paidSponsors.reduce(
       (sum, s) => sum + (s.tier.kind === "LEVEL" ? s.tier.price : 0),
       0
     ) + paidAddOns.reduce((sum, p) => sum + p.addOn.price, 0);
-  return { planCents: inventory.kpis.totalCommittedRevenue, actualCents };
+  const openPipelineAmountCents = pipelineDeals.reduce(
+    (sum, d) => sum + (d.pipelineAmountCents ?? 0),
+    0
+  );
+  // Inventory commitments remain the default plan; explicit deal amounts raise
+  // the forecast when organizers model pipeline above inventory.
+  const planCents = Math.max(
+    inventory.kpis.totalCommittedRevenue,
+    openPipelineAmountCents
+  );
+  return { planCents, actualCents };
 }
 
 /**

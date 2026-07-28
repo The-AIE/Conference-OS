@@ -5,9 +5,8 @@
  */
 
 /**
- * Pure helpers for #83 B42 local CRM. Free of Prisma so unit tests need no DB.
- * People/orgs are views over existing ConferenceOS rows; this module only
- * normalizes kinds, pipeline stages, tags, and timeline merge logic.
+ * Pure helpers for #83 B42 local CRM + #876 contact spine.
+ * Free of Prisma so unit tests need no DB.
  */
 
 export const CRM_SUBJECT_KINDS = [
@@ -17,12 +16,32 @@ export const CRM_SUBJECT_KINDS = [
   "EVENT_SPONSOR",
   "VENDOR",
   "VOLUNTEER",
+  "PARTNER",
 ] as const;
 
 export type CrmSubjectKindValue = (typeof CRM_SUBJECT_KINDS)[number];
 
-export const CRM_PIPELINE_STAGES = ["PROSPECT", "COMMITTED", "PAID"] as const;
+/** Generalized deal-board stages (#876). Order is board column order. */
+export const CRM_PIPELINE_STAGES = [
+  "LEAD",
+  "PROSPECT",
+  "QUALIFIED",
+  "PROPOSAL",
+  "COMMITTED",
+  "PAID",
+  "LOST",
+] as const;
 export type CrmPipelineStageValue = (typeof CRM_PIPELINE_STAGES)[number];
+
+/** Stages that count toward sponsorship pipeline forecast (not LOST). */
+export const CRM_PIPELINE_FORECAST_STAGES: readonly CrmPipelineStageValue[] = [
+  "LEAD",
+  "PROSPECT",
+  "QUALIFIED",
+  "PROPOSAL",
+  "COMMITTED",
+  "PAID",
+];
 
 export const CRM_PERSON_KINDS = [
   "REGISTRATION",
@@ -30,6 +49,7 @@ export const CRM_PERSON_KINDS = [
   "SPONSOR_CONTACT",
   "VENDOR",
   "VOLUNTEER",
+  "PARTNER",
 ] as const;
 
 export type CrmPersonKind = (typeof CRM_PERSON_KINDS)[number];
@@ -41,6 +61,7 @@ export const CRM_ROLE_LABELS: Record<CrmSubjectKindValue, string> = {
   EVENT_SPONSOR: "Sponsor deal",
   VENDOR: "Vendor",
   VOLUNTEER: "Volunteer",
+  PARTNER: "Partner",
 };
 
 export function isCrmSubjectKind(value: string): value is CrmSubjectKindValue {
@@ -60,7 +81,8 @@ export function isCrmPipelineStage(
 /**
  * Resolve effective pipeline stage for an EventSponsor deal.
  * Explicit `pipelineStage` wins; otherwise paid → PAID, else COMMITTED
- * (a tier assignment implies commitment). PROSPECT is only when set explicitly.
+ * (a tier assignment implies commitment). Early stages (LEAD/PROSPECT/…)
+ * are only used when set explicitly.
  */
 export function resolvePipelineStage(input: {
   paid: boolean;
@@ -85,6 +107,43 @@ export function pipelineStageWriteSideEffects(
     pipelineStage: stage,
     paid: stage === "PAID",
   };
+}
+
+/** Normalize email for CrmContact natural key (lowercase, trim). */
+export function normalizeCrmEmail(raw: string | null | undefined): string | null {
+  if (raw == null) return null;
+  const email = raw.trim().toLowerCase();
+  if (!email || !email.includes("@")) return null;
+  return email.slice(0, 320);
+}
+
+/**
+ * Collision check for backfill / import: same email but materially different
+ * names → flag for manual review; never auto-merge.
+ */
+export function crmNameCollision(
+  existing: {
+    firstName?: string | null;
+    lastName?: string | null;
+    companyName?: string | null;
+  },
+  incoming: {
+    firstName?: string | null;
+    lastName?: string | null;
+    companyName?: string | null;
+  },
+): boolean {
+  const eFirst = (existing.firstName ?? "").trim().toLowerCase();
+  const eLast = (existing.lastName ?? "").trim().toLowerCase();
+  const iFirst = (incoming.firstName ?? "").trim().toLowerCase();
+  const iLast = (incoming.lastName ?? "").trim().toLowerCase();
+  // Only flag when both sides have a last name and they disagree.
+  if (eLast && iLast && eLast !== iLast) return true;
+  if (eFirst && iFirst && eLast && iLast && eFirst !== iFirst && eLast === iLast) {
+    // Same last, different first — possible; flag for review.
+    return true;
+  }
+  return false;
 }
 
 export function normalizeCrmTagName(raw: string): string {
@@ -235,13 +294,36 @@ export function filterPeopleByKind(
 export function groupDealsByStage<T extends { stage: CrmPipelineStageValue }>(
   deals: T[],
 ): Record<CrmPipelineStageValue, T[]> {
-  const out: Record<CrmPipelineStageValue, T[]> = {
-    PROSPECT: [],
-    COMMITTED: [],
-    PAID: [],
-  };
+  const out = Object.fromEntries(
+    CRM_PIPELINE_STAGES.map((s) => [s, [] as T[]]),
+  ) as Record<CrmPipelineStageValue, T[]>;
   for (const deal of deals) {
     out[deal.stage].push(deal);
   }
   return out;
+}
+
+/**
+ * Sum pipeline amounts for forecast stages. Used to feed sponsorship plan
+ * vs RevenueTarget when organizers set deal amounts.
+ */
+export function sumPipelineForecastCents(
+  deals: Array<{
+    stage: CrmPipelineStageValue;
+    amountCents: number | null | undefined;
+  }>,
+): number {
+  let sum = 0;
+  for (const d of deals) {
+    if (!CRM_PIPELINE_FORECAST_STAGES.includes(d.stage)) continue;
+    if (d.amountCents != null && d.amountCents > 0) sum += d.amountCents;
+  }
+  return sum;
+}
+
+/** Pagination clamp for contact-first people lists. */
+export function clampCrmPeoplePageSize(limit?: number | null): number {
+  const n = limit == null ? 50 : Math.floor(Number(limit));
+  if (!Number.isFinite(n) || n < 1) return 50;
+  return Math.min(n, 200);
 }

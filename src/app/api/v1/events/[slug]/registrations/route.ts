@@ -279,6 +279,25 @@ export async function POST(
         })
       : await prisma.registration.create({ data: registrationData });
 
+    // #876: link registration to org CrmContact (same identity as CSV prospects).
+    try {
+      const { linkSubjectToContactByEmail } = await import(
+        '@/lib/crm/contact-spine'
+      );
+      await linkSubjectToContactByEmail({
+        email: registration.email,
+        eventId: event.id,
+        subjectKind: 'REGISTRATION',
+        subjectId: registration.id,
+        firstName: registration.firstName,
+        lastName: registration.lastName,
+        companyName: registration.organization,
+        source: 'registration',
+      });
+    } catch (linkErr) {
+      console.error('crm contact link after registration failed:', linkErr);
+    }
+
     if (registration.status === RegistrationStatus.CONFIRMED) {
       await notifySlackRegistrationConfirmed({
         eventId: event.id,

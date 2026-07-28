@@ -31,7 +31,13 @@ describe('CRM subject / pipeline guards', () => {
   it('accepts known pipeline stages', () => {
     expect(isCrmPipelineStage('PROSPECT')).toBe(true);
     expect(isCrmPipelineStage('PAID')).toBe(true);
-    expect(isCrmPipelineStage('LOST')).toBe(false);
+    expect(isCrmPipelineStage('LOST')).toBe(true);
+    expect(isCrmPipelineStage('LEAD')).toBe(true);
+    expect(isCrmPipelineStage('unknown')).toBe(false);
+  });
+
+  it('accepts PARTNER subject kind', () => {
+    expect(isCrmSubjectKind('PARTNER')).toBe(true);
   });
 });
 
@@ -187,5 +193,7 @@ describe('groupDealsByStage', () => {
     expect(grouped.PROSPECT.map((d) => d.id)).toEqual(['1', '3']);
     expect(grouped.COMMITTED).toEqual([]);
     expect(grouped.PAID.map((d) => d.id)).toEqual(['2']);
+    expect(grouped.LEAD).toEqual([]);
+    expect(grouped.LOST).toEqual([]);
   });
 });

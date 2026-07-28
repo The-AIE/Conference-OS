@@ -217,6 +217,8 @@ model Event {
   crmTasks               CrmTask[]
   crmTags                CrmTag[]
   crmActivities          CrmActivity[]
+  // #876 contact spine: per-event links from org-scoped CrmContact
+  crmContactLinks        CrmContactLink[]
   pullQuotes             SessionPullQuote[] // #167
   linkedInAdCampaigns    LinkedInAdCampaign[] // #440 LinkedIn Ads
   metaAdCampaigns        MetaAdCampaign[] // #438 Meta Ads
@@ -296,6 +298,9 @@ model Organization {
   xUrl              String?
   instagramUrl      String?
   facebookUrl       String?
+
+  // #876 org-scoped CRM contact spine (people across events)
+  crmContacts       CrmContact[]
 
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
@@ -1308,9 +1313,14 @@ model EventSponsor {
   stripePaymentId String?
   notes           String?
   // #83 B42 local CRM sponsor pipeline. Null = derive from `paid` (true → PAID,
-  // false → COMMITTED when a tier is assigned). Explicit PROSPECT/COMMITTED/PAID
-  // lets organizers run a deal board without a parallel CRM database.
-  pipelineStage   CrmPipelineStage?
+  // false → COMMITTED when a tier is assigned). Explicit stage lets organizers
+  // run a deal board without a parallel CRM database. #876 generalizes stages
+  // and adds amount + expected close for RevenueTarget forecasting.
+  pipelineStage        CrmPipelineStage?
+  /// Expected deal value in cents (feeds sponsorship plan / RevenueTarget).
+  pipelineAmountCents  Int?
+  /// When the organizer expects the deal to close (forecast only).
+  expectedCloseAt      DateTime?
   createdAt       DateTime               @default(now())
   benefitStatuses SponsorBenefitStatus[]
   addOns          EventSponsorAddOn[]
@@ -2643,11 +2653,13 @@ model AdAssetVariant {
 }
 
 // ─── #83 B42 LOCAL CRM (layer over existing people/org data) ──────────
-// Enrichment only — people/orgs are still Registration, CfpSubmission,
-// Sponsor/EventSponsor, Vendor, VolunteerSignup. No parallel contact table.
+// Enrichment + #876 org-scoped contact spine. Subjects remain Registration,
+// CfpSubmission, Sponsor/EventSponsor, Vendor, VolunteerSignup, Partner.
+// CrmContact is the cross-event identity; CrmContactLink joins roles/years.
 
 /// Subject kind for local CRM notes/tasks/tags/activity. Maps 1:1 onto an
-/// existing ConferenceOS row id (`subjectId`).
+/// existing ConferenceOS row id (`subjectId`), except PARTNER which may
+/// reference a CrmContact id for pure partner prospects.
 enum CrmSubjectKind {
   REGISTRATION
   SPEAKER
@@ -2655,13 +2667,69 @@ enum CrmSubjectKind {
   EVENT_SPONSOR
   VENDOR
   VOLUNTEER
+  PARTNER // #876
 }
 
-/// Sponsor deal-board stages (B42). Feeds committed-vs-paid style reporting.
+/// Sponsor deal-board stages (B42 + #876). Feeds committed-vs-paid reporting
+/// and RevenueTarget forecast (amount + expected close on EventSponsor).
 enum CrmPipelineStage {
+  LEAD
   PROSPECT
+  QUALIFIED
+  PROPOSAL
   COMMITTED
   PAID
+  LOST
+}
+
+/// #876 Org-scoped CRM person identity. Email is the natural key within an
+/// Organization. One human across events; links attach roles/years.
+model CrmContact {
+  id             String           @id @default(cuid())
+  organizationId String
+  organization   Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  /// Lowercased trimmed email — natural key with organizationId.
+  email          String
+  firstName      String?
+  lastName       String?
+  phone          String?
+  companyName    String?
+  jobTitle       String?
+  /// import | backfill | manual | registration | …
+  source         String?
+  /// Outreach-only contact (CSV prospect). Never treated as an attendee;
+  /// excluded from AttendeeConsent-gated attendee flows until they register.
+  isProspect     Boolean          @default(false)
+  /// Free-form tags from import (event CrmTag assignments still use subjects).
+  tags           String[]         @default([])
+  /// Role hints from import: sponsor | partner | speaker | …
+  roleHints      String[]         @default([])
+  createdAt      DateTime         @default(now())
+  /// Explicit DB default so migrate/db-push never need DROP DEFAULT on preview
+  /// environments that applied an earlier revision of the contact-spine migration.
+  updatedAt      DateTime         @default(now()) @updatedAt
+  links          CrmContactLink[]
+
+  @@unique([organizationId, email])
+  @@index([organizationId, lastName, firstName])
+  @@index([organizationId, isProspect])
+}
+
+/// #876 Join: one contact → many subject rows (roles / events / years).
+model CrmContactLink {
+  id          String         @id @default(cuid())
+  contactId   String
+  contact     CrmContact     @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  eventId     String?
+  event       Event?         @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  subjectKind CrmSubjectKind
+  subjectId   String
+  createdAt   DateTime       @default(now())
+
+  @@unique([contactId, subjectKind, subjectId])
+  @@index([subjectKind, subjectId])
+  @@index([eventId, subjectKind])
+  @@index([contactId])
 }
 
 /// Free-form organizer note on any CRM subject.

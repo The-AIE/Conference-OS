@@ -15,7 +15,7 @@ import CrmNav from './crm-nav';
 
 interface CrmPeoplePageProps {
   params: Promise<{ slug: string }>;
-  searchParams: Promise<{ q?: string; kind?: string }>;
+  searchParams: Promise<{ q?: string; kind?: string; cursor?: string }>;
 }
 
 export default async function CrmPeoplePage({
@@ -33,7 +33,12 @@ export default async function CrmPeoplePage({
 
   const q = query.q?.trim() ?? '';
   const kind = query.kind?.trim() || 'all';
-  const people = await listCrmPeople(event.id, event.slug, { q, kind });
+  const cursor = query.cursor?.trim() || undefined;
+  const { people, nextCursor, pageSize } = await listCrmPeople(
+    event.id,
+    event.slug,
+    { q, kind, cursor },
+  );
 
   return (
     <div className="min-h-screen bg-gray-900 p-6 text-white">
@@ -84,15 +89,25 @@ export default async function CrmPeoplePage({
           </button>
         </form>
 
-        <p className="mb-3 text-sm text-gray-400">
-          {people.length} people
-          {q ? ` matching “${q}”` : ''}
-        </p>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+          <p className="text-sm text-gray-400">
+            {people.length} on this page (page size {pageSize})
+            {q ? ` matching “${q}”` : ''}
+            {cursor ? ' · continued' : ''}
+          </p>
+          <Link
+            href={`/organizer/events/${event.slug}/crm/import`}
+            className="text-sm font-medium text-blue-400 hover:text-blue-300"
+          >
+            Import prospects (CSV)
+          </Link>
+        </div>
 
         {people.length === 0 ? (
           <div className="rounded-lg border border-gray-700 bg-gray-950/60 p-8 text-center text-gray-400">
-            No people yet. Contacts appear here automatically when someone
-            registers, speaks, sponsors, vendors, or volunteers.
+            No people yet. Contacts appear from the contact spine after backfill,
+            CSV prospect import, or when someone registers, speaks, sponsors,
+            vendors, or volunteers.
           </div>
         ) : (
           <div className="overflow-x-auto rounded-lg border border-gray-700">
@@ -110,7 +125,7 @@ export default async function CrmPeoplePage({
               <tbody className="divide-y divide-gray-800">
                 {people.map((person) => (
                   <tr
-                    key={`${person.kind}-${person.id}`}
+                    key={`${person.contactId ?? person.kind}-${person.id}`}
                     className="hover:bg-gray-800/60"
                   >
                     <td className="px-4 py-3">
@@ -120,6 +135,11 @@ export default async function CrmPeoplePage({
                       >
                         {person.name}
                       </Link>
+                      {person.isProspect ? (
+                        <span className="ml-2 rounded bg-amber-900/50 px-1.5 py-0.5 text-xs text-amber-200">
+                          prospect
+                        </span>
+                      ) : null}
                     </td>
                     <td className="px-4 py-3 text-gray-300">
                       {person.email ?? '—'}
@@ -164,6 +184,21 @@ export default async function CrmPeoplePage({
             </table>
           </div>
         )}
+
+        {nextCursor ? (
+          <div className="mt-4">
+            <Link
+              href={`/organizer/events/${event.slug}/crm?${new URLSearchParams({
+                ...(q ? { q } : {}),
+                ...(kind && kind !== 'all' ? { kind } : {}),
+                cursor: nextCursor,
+              }).toString()}`}
+              className="text-sm font-medium text-blue-400 hover:text-blue-300"
+            >
+              Next page →
+            </Link>
+          </div>
+        ) : null}
       </div>
     </div>
   );
