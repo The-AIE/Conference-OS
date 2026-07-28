@@ -41,6 +41,14 @@ For model routing, bounded worker context, checkpoint testing, and token/cost
 controls, follow `docs/runbooks/agent-efficiency.md`. That runbook changes how
 work reaches the gate; it does not weaken the gate.
 
+For PR role separation, follow
+`docs/runbooks/three-role-pr-workflow.md`: one implementer owns all writes in
+the task worktree, one independent reviewer inspects the exact committed head
+read-only, and one merge captain owns the serialized merge decision. Any push
+or rebase invalidates prior review. Reviewers and merge captains send code
+changes back to the implementer; if either edits the branch, they become an
+implementer and a fresh independent exact-head review is required.
+
 ## Running multiple concurrent sessions/agents against this repo
 
 Full protocol: `docs/concurrent-agents.md` (v2). Summary — read that file before
