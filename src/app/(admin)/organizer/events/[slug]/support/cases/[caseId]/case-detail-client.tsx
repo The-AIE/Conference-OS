@@ -15,10 +15,13 @@ import {
   moveSupportCaseQueueAction,
   removeSupportCaseParticipantAction,
   replyToSupportCaseAction,
+  setSupportCaseTagsAction,
+  snoozeSupportCaseAction,
   updateSupportCaseAssigneeAction,
   updateSupportCasePriorityAction,
   updateSupportCaseStatusAction,
 } from '../../actions';
+import { SNOOZE_PRESETS_HOURS } from '@/lib/support/queue-query';
 import { renderNoteMarkdownLite } from '@/lib/support/case-notifications-core';
 import {
   PRESENCE_HEARTBEAT_MS,
@@ -83,6 +86,8 @@ export default function CaseDetailClient({
   members,
   queues,
   currentClerkId,
+  tags: initialTags,
+  snoozedUntil: initialSnoozedUntil,
 }: {
   slug: string;
   caseId: string;
@@ -96,12 +101,16 @@ export default function CaseDetailClient({
   members: MemberOption[];
   queues: QueueOption[];
   currentClerkId: string | null;
+  tags: string[];
+  snoozedUntil: string | null;
 }) {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [reply, setReply] = useState('');
   const [noteBody, setNoteBody] = useState('');
+  const [tagInput, setTagInput] = useState('');
+  const [tags, setTags] = useState(initialTags);
   const [isReplying, setIsReplying] = useState(false);
   const [viewers, setViewers] = useState<
     Array<{ clerkId: string; isReplying: boolean; label: string }>
@@ -171,6 +180,11 @@ export default function CaseDetailClient({
     });
   };
 
+  const saveTags = (next: string[]) => {
+    setTags(next);
+    run(() => setSupportCaseTagsAction(slug, caseId, next));
+  };
+
   const nextStatuses = nextSupportCaseStatuses(status);
 
   return (
@@ -183,6 +197,88 @@ export default function CaseDetailClient({
           {presenceBanner}
         </div>
       ) : null}
+
+      <section
+        aria-labelledby="tags-snooze-heading"
+        className="rounded-lg border border-gray-700 bg-gray-950/40 p-4"
+      >
+        <h2 id="tags-snooze-heading" className="text-lg font-semibold">
+          Tags &amp; snooze
+        </h2>
+        <div className="mt-2 flex flex-wrap gap-1">
+          {tags.length === 0 ? (
+            <span className="text-sm text-gray-500">No tags</span>
+          ) : (
+            tags.map((t) => (
+              <button
+                key={t}
+                type="button"
+                disabled={isPending}
+                onClick={() => saveTags(tags.filter((x) => x !== t))}
+                className="rounded bg-indigo-900/60 px-2 py-0.5 text-xs text-indigo-100 hover:bg-red-900/40"
+                title="Remove tag"
+              >
+                {t} ×
+              </button>
+            ))
+          )}
+        </div>
+        <div className="mt-2 flex flex-wrap gap-2">
+          <input
+            value={tagInput}
+            onChange={(e) => setTagInput(e.target.value)}
+            placeholder="Add tag"
+            className="rounded-md border border-gray-600 bg-gray-950 px-2 py-1 text-sm text-white"
+          />
+          <button
+            type="button"
+            disabled={isPending || !tagInput.trim()}
+            onClick={() => {
+              const t = tagInput.trim().toLowerCase();
+              if (!t || tags.includes(t)) return;
+              setTagInput('');
+              saveTags([...tags, t]);
+            }}
+            className="rounded-md border border-gray-600 px-2 py-1 text-sm text-gray-200"
+          >
+            Add tag
+          </button>
+        </div>
+        <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
+          <span className="text-gray-400">
+            Snooze:{' '}
+            {initialSnoozedUntil
+              ? `until ${new Date(initialSnoozedUntil).toLocaleString()}`
+              : 'not snoozed'}
+          </span>
+          {SNOOZE_PRESETS_HOURS.map((p) => (
+            <button
+              key={p.label}
+              type="button"
+              disabled={isPending}
+              onClick={() => {
+                const until = new Date(
+                  Date.now() + p.hours * 60 * 60 * 1000,
+                ).toISOString();
+                run(() => snoozeSupportCaseAction(slug, caseId, until));
+              }}
+              className="rounded border border-gray-700 px-2 py-0.5 text-xs text-gray-300 hover:border-violet-500"
+            >
+              {p.label}
+            </button>
+          ))}
+          <button
+            type="button"
+            disabled={isPending || !initialSnoozedUntil}
+            onClick={() =>
+              run(() => snoozeSupportCaseAction(slug, caseId, null))
+            }
+            className="rounded border border-gray-700 px-2 py-0.5 text-xs text-gray-300 hover:border-gray-500"
+          >
+            Clear
+          </button>
+        </div>
+      </section>
       {error ? (
         <div
           className="rounded-md border border-red-700 bg-red-950/40 px-3 py-2 text-sm text-red-200"

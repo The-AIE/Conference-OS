@@ -84,6 +84,14 @@ export default async function SupportSettingsPage({
               config: workflowConfig,
               queueSlug: q.slug,
             }).csatEnabled,
+            autoAckEnabled: resolveQueueWorkflowConfig({
+              config: workflowConfig,
+              queueSlug: q.slug,
+            }).autoAckEnabled,
+            autoAckTemplate: resolveQueueWorkflowConfig({
+              config: workflowConfig,
+              queueSlug: q.slug,
+            }).autoAckTemplate,
             inboundAddress: q.inboundAddress,
             slaMinutes: q.slaMinutes,
             isDefault: q.isDefault,

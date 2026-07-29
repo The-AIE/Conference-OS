@@ -966,3 +966,198 @@ export async function setQueueCsatEnabledAction(
     return { success: false, error: 'Failed to update CSAT setting' };
   }
 }
+
+// ── #891 tags / snooze / saved views / auto-ack settings ───────────────
+
+async function patchQueueWorkflowConfig(
+  eventId: string,
+  queueSlug: string,
+  patch: Record<string, unknown>,
+) {
+  const {
+    SUPPORT_WORKFLOWS_INTEGRATION_ID,
+    parseSupportWorkflowsConfig,
+  } = await import('@/lib/support/workflow-config');
+  const existing = await prisma.eventIntegration.findUnique({
+    where: {
+      eventId_integrationId: {
+        eventId,
+        integrationId: SUPPORT_WORKFLOWS_INTEGRATION_ID,
+      },
+    },
+    select: { id: true, config: true },
+  });
+  const parsed = parseSupportWorkflowsConfig(existing?.config ?? null);
+  const queues = { ...(parsed.queues ?? {}) };
+  queues[queueSlug] = { ...(queues[queueSlug] ?? {}), ...patch };
+  const nextConfig = { ...parsed, queues };
+  if (existing) {
+    await prisma.eventIntegration.update({
+      where: { id: existing.id },
+      data: { config: nextConfig },
+    });
+  } else {
+    await prisma.eventIntegration.create({
+      data: {
+        eventId,
+        integrationId: SUPPORT_WORKFLOWS_INTEGRATION_ID,
+        enabled: true,
+        config: nextConfig,
+      },
+    });
+  }
+}
+
+export async function setQueueAutoAckAction(
+  slug: string,
+  queueSlug: string,
+  input: { autoAckEnabled: boolean; autoAckTemplate: string }
+): Promise<SupportActionResult> {
+  try {
+    await requireAdmin();
+    const event = await resolveEvent(slug);
+    if (!event) return { success: false, error: 'Event not found' };
+    const qSlug = queueSlug.trim().toLowerCase();
+    const queue = await prisma.supportQueue.findFirst({
+      where: { eventId: event.id, slug: qSlug },
+      select: { id: true },
+    });
+    if (!queue) return { success: false, error: 'Queue not found' };
+    const template = (input.autoAckTemplate ?? '').slice(0, 8000);
+    await patchQueueWorkflowConfig(event.id, qSlug, {
+      autoAckEnabled: Boolean(input.autoAckEnabled),
+      autoAckTemplate: template,
+    });
+    refreshSupport(slug);
+    return { success: true, message: 'Auto-ack settings saved' };
+  } catch (error) {
+    console.error('setQueueAutoAckAction failed:', error);
+    return { success: false, error: 'Failed to save auto-ack settings' };
+  }
+}
+
+export async function setSupportCaseTagsAction(
+  slug: string,
+  caseId: string,
+  tags: string[]
+): Promise<SupportActionResult> {
+  try {
+    await requireAdmin();
+    const event = await resolveEvent(slug);
+    if (!event) return { success: false, error: 'Event not found' };
+    const existing = await prisma.supportCase.findFirst({
+      where: { id: caseId, eventId: event.id },
+      select: { id: true },
+    });
+    if (!existing) return { success: false, error: 'Case not found' };
+    const cleaned = [
+      ...new Set(
+        tags
+          .map((t) => t.trim().toLowerCase().slice(0, 40))
+          .filter(Boolean),
+      ),
+    ].slice(0, 20);
+    await prisma.supportCase.update({
+      where: { id: existing.id },
+      data: { tags: cleaned },
+    });
+    refreshSupport(slug, caseId);
+    return { success: true };
+  } catch (error) {
+    console.error('setSupportCaseTagsAction failed:', error);
+    return { success: false, error: 'Failed to update tags' };
+  }
+}
+
+export async function snoozeSupportCaseAction(
+  slug: string,
+  caseId: string,
+  snoozedUntil: string | null
+): Promise<SupportActionResult> {
+  try {
+    await requireAdmin();
+    const event = await resolveEvent(slug);
+    if (!event) return { success: false, error: 'Event not found' };
+    const existing = await prisma.supportCase.findFirst({
+      where: { id: caseId, eventId: event.id },
+      select: { id: true },
+    });
+    if (!existing) return { success: false, error: 'Case not found' };
+    let until: Date | null = null;
+    if (snoozedUntil) {
+      until = new Date(snoozedUntil);
+      if (Number.isNaN(until.getTime())) {
+        return { success: false, error: 'Invalid snooze date' };
+      }
+    }
+    await prisma.supportCase.update({
+      where: { id: existing.id },
+      data: { snoozedUntil: until },
+    });
+    refreshSupport(slug, caseId);
+    return {
+      success: true,
+      message: until ? `Snoozed until ${until.toLocaleString()}` : 'Snooze cleared',
+    };
+  } catch (error) {
+    console.error('snoozeSupportCaseAction failed:', error);
+    return { success: false, error: 'Failed to snooze case' };
+  }
+}
+
+export async function saveSupportViewAction(
+  slug: string,
+  input: {
+    name: string;
+    filtersJson: Record<string, unknown>;
+    sortJson: Record<string, unknown>;
+    shared?: boolean;
+  }
+): Promise<SupportActionResult> {
+  try {
+    const clerkUserId = await requireAdmin();
+    const event = await resolveEvent(slug);
+    if (!event) return { success: false, error: 'Event not found' };
+    const name = (input.name ?? '').trim().slice(0, 80);
+    if (!name) return { success: false, error: 'Name required' };
+    const view = await prisma.supportSavedView.create({
+      data: {
+        eventId: event.id,
+        ownerClerkId: clerkUserId,
+        name,
+        filtersJson: input.filtersJson,
+        sortJson: input.sortJson,
+        shared: Boolean(input.shared),
+      },
+      select: { id: true },
+    });
+    refreshSupport(slug);
+    return { success: true, id: view.id, message: `Saved view “${name}”` };
+  } catch (error) {
+    console.error('saveSupportViewAction failed:', error);
+    return { success: false, error: 'Failed to save view' };
+  }
+}
+
+export async function deleteSupportViewAction(
+  slug: string,
+  viewId: string
+): Promise<SupportActionResult> {
+  try {
+    const clerkUserId = await requireAdmin();
+    const event = await resolveEvent(slug);
+    if (!event) return { success: false, error: 'Event not found' };
+    await prisma.supportSavedView.deleteMany({
+      where: {
+        id: viewId,
+        eventId: event.id,
+        OR: [{ ownerClerkId: clerkUserId }, { shared: true }],
+      },
+    });
+    refreshSupport(slug);
+    return { success: true };
+  } catch (error) {
+    console.error('deleteSupportViewAction failed:', error);
+    return { success: false, error: 'Failed to delete view' };
+  }
+}

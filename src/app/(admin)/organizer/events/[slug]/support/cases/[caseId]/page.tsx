@@ -59,6 +59,8 @@ export default async function SupportCaseDetailPage({ params }: CasePageProps) {
       subjectId: true,
       firstResponseAt: true,
       resolvedAt: true,
+      tags: true,
+      snoozedUntil: true,
       createdAt: true,
       updatedAt: true,
       queueId: true,
@@ -243,6 +245,12 @@ export default async function SupportCaseDetailPage({ params }: CasePageProps) {
               }))}
             queues={queues}
             currentClerkId={currentClerkId}
+            tags={supportCase.tags}
+            snoozedUntil={
+              supportCase.snoozedUntil
+                ? supportCase.snoozedUntil.toISOString()
+                : null
+            }
           />
 
           <aside

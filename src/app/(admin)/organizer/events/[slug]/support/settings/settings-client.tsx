@@ -15,6 +15,7 @@ import {
   deleteRoutingRuleAction,
   deleteSupportQueueAction,
   ensureDefaultQueuesAction,
+  setQueueAutoAckAction,
   setQueueCsatEnabledAction,
   updateRoutingRuleAction,
   updateSupportQueueAction,
@@ -30,6 +31,8 @@ export type QueueRow = {
   sortOrder: number;
   caseCount: number;
   csatEnabled: boolean;
+  autoAckEnabled: boolean;
+  autoAckTemplate: string;
 };
 
 export type RuleRow = {
@@ -141,7 +144,7 @@ export default function SupportSettingsClient({
                 key={q.id}
                 className="rounded-md border border-gray-800 bg-gray-900/50 p-3"
               >
-                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <div className="mb-3 space-y-3 border-b border-gray-800 pb-3">
                   <label className="inline-flex items-center gap-2 text-sm text-gray-300">
                     <input
                       type="checkbox"
@@ -164,6 +167,60 @@ export default function SupportSettingsClient({
                       helpText="When enabled, resolving a case emails the requester one-tap Great/Okay/Bad links. Default off."
                     />
                   </label>
+                  <form
+                    className="space-y-2"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const fd = new FormData(e.currentTarget);
+                      run(() =>
+                        setQueueAutoAckAction(slug, q.slug, {
+                          autoAckEnabled: fd.get('autoAckEnabled') === 'on',
+                          autoAckTemplate: String(
+                            fd.get('autoAckTemplate') ?? '',
+                          ),
+                        }),
+                      );
+                    }}
+                  >
+                    <label className="inline-flex items-center gap-2 text-sm text-gray-300">
+                      <input
+                        type="checkbox"
+                        name="autoAckEnabled"
+                        defaultChecked={q.autoAckEnabled}
+                        disabled={isPending}
+                      />
+                      Auto-ack enabled
+                      <FieldHelp
+                        fieldId={`autoack-en-${q.id}`}
+                        label="Auto-ack enabled"
+                        helpText="Sends a templated first response on new cases only. Engine already exists (#879); this toggle only exposes it."
+                      />
+                    </label>
+                    <label className="flex flex-col text-xs text-gray-400">
+                      <span className="inline-flex items-center gap-1">
+                        Auto-ack template
+                        <FieldHelp
+                          fieldId={`autoack-tpl-${q.id}`}
+                          label="Auto-ack template"
+                          helpText="Placeholders: {{caseNumber}}, {{caseToken}}, {{eventName}}, {{queueName}}, {{subject}}."
+                        />
+                      </span>
+                      <textarea
+                        name="autoAckTemplate"
+                        defaultValue={q.autoAckTemplate}
+                        rows={4}
+                        disabled={isPending}
+                        className="mt-1 w-full rounded-md border border-gray-600 bg-gray-950 px-2 py-1.5 font-mono text-xs text-white"
+                      />
+                    </label>
+                    <button
+                      type="submit"
+                      disabled={isPending}
+                      className="rounded-md border border-gray-600 px-3 py-1 text-xs text-gray-200 hover:border-blue-500 disabled:opacity-50"
+                    >
+                      Save auto-ack
+                    </button>
+                  </form>
                 </div>
                 <form
                   className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4"

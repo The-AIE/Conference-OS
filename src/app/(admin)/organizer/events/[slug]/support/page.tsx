@@ -11,6 +11,11 @@ import { requireAdminOrDemoEvent } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { PRESENCE_STALE_MS } from '@/lib/support/presence';
 import { loadCsatRollup } from '@/lib/support/csat';
+import {
+  parseSupportSort,
+  supportCaseOrderBy,
+  toggleSortHref,
+} from '@/lib/support/queue-query';
 import { ensureDefaultSupportQueues } from '@/lib/support/queues';
 import {
   SUPPORT_CASE_STATUS_LABELS,
@@ -18,6 +23,7 @@ import {
   type SupportCaseStatusValue,
 } from '@/lib/support/status';
 import SupportNav from './support-nav';
+import SupportQueueToolbar from './queue-toolbar';
 
 interface SupportPageProps {
   params: Promise<{ slug: string }>;
@@ -25,6 +31,11 @@ interface SupportPageProps {
     queue?: string;
     status?: string;
     assignee?: string;
+    tag?: string;
+    snoozed?: string;
+    sort?: string;
+    dir?: string;
+    view?: string;
   }>;
 }
 
@@ -44,7 +55,7 @@ export default async function SupportDeskPage({
   searchParams,
 }: SupportPageProps) {
   const [{ slug }, query] = await Promise.all([params, searchParams]);
-  await requireAdminOrDemoEvent(slug);
+  const gate = await requireAdminOrDemoEvent(slug);
 
   const event = await prisma.event.findUnique({
     where: { slug },
@@ -54,9 +65,62 @@ export default async function SupportDeskPage({
 
   await ensureDefaultSupportQueues(event.id, { eventSlug: event.slug });
 
-  const queueFilter = query.queue?.trim() || 'all';
-  const statusFilter = query.status?.trim() || 'open';
-  const assigneeFilter = query.assignee?.trim() || 'all';
+  let queueFilter = query.queue?.trim() || 'all';
+  let statusFilter = query.status?.trim() || 'open';
+  let assigneeFilter = query.assignee?.trim() || 'all';
+  let tagFilter = query.tag?.trim() || '';
+  let snoozedFilter = query.snoozed?.trim() || 'hide'; // hide | only | all
+  let { field: sortField, dir: sortDir } = parseSupportSort(query.sort, query.dir);
+
+  // Apply saved view if requested
+  let currentViewId: string | null = query.view?.trim() || null;
+  let clerkUserId: string | null = null;
+  try {
+    if (process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY) {
+      const { auth } = await import('@clerk/nextjs/server');
+      const { userId } = await auth();
+      clerkUserId = userId ?? null;
+    }
+  } catch {
+    clerkUserId = null;
+  }
+
+  const savedViews = await prisma.supportSavedView.findMany({
+    where: {
+      eventId: event.id,
+      OR: [
+        ...(clerkUserId ? [{ ownerClerkId: clerkUserId }] : []),
+        { shared: true },
+      ],
+    },
+    orderBy: { name: 'asc' },
+    select: {
+      id: true,
+      name: true,
+      shared: true,
+      filtersJson: true,
+      sortJson: true,
+      ownerClerkId: true,
+    },
+  });
+
+  if (currentViewId) {
+    const view = savedViews.find((v) => v.id === currentViewId);
+    if (view) {
+      const f = (view.filtersJson ?? {}) as Record<string, string>;
+      if (f.queue) queueFilter = f.queue;
+      if (f.status) statusFilter = f.status;
+      if (f.assignee) assigneeFilter = f.assignee;
+      if (f.tag) tagFilter = f.tag;
+      if (f.snoozed) snoozedFilter = f.snoozed;
+      const s = (view.sortJson ?? {}) as { field?: string; dir?: string };
+      const parsed = parseSupportSort(s.field, s.dir);
+      sortField = parsed.field;
+      sortDir = parsed.dir;
+    } else {
+      currentViewId = null;
+    }
+  }
 
   const queues = await prisma.supportQueue.findMany({
     where: { eventId: event.id },
@@ -83,12 +147,8 @@ export default async function SupportDeskPage({
     openCounts.map((row) => [row.queueId, row._count._all])
   );
 
-  const caseWhere: {
-    eventId: string;
-    queueId?: string;
-    status?: SupportCaseStatusValue | { in: SupportCaseStatusValue[] };
-    assigneeClerkId?: string | null;
-  } = { eventId: event.id };
+  const now = new Date();
+  const caseWhere: Record<string, unknown> = { eventId: event.id };
 
   if (queueFilter !== 'all') {
     const q = queues.find((x) => x.slug === queueFilter || x.id === queueFilter);
@@ -109,10 +169,26 @@ export default async function SupportDeskPage({
     caseWhere.assigneeClerkId = assigneeFilter;
   }
 
+  if (tagFilter) {
+    caseWhere.tags = { has: tagFilter.toLowerCase() };
+  }
+
+  // Snooze filter: hide snoozed by default
+  if (snoozedFilter === 'hide') {
+    caseWhere.OR = [
+      { snoozedUntil: null },
+      { snoozedUntil: { lte: now } },
+    ];
+  } else if (snoozedFilter === 'only') {
+    caseWhere.snoozedUntil = { gt: now };
+  }
+
+  const orderBy = supportCaseOrderBy(sortField, sortDir);
+
   const [cases, members, totalOpen, csatRollup] = await Promise.all([
     prisma.supportCase.findMany({
       where: caseWhere,
-      orderBy: [{ updatedAt: 'desc' }],
+      orderBy: Array.isArray(orderBy) ? orderBy : [orderBy],
       take: 100,
       select: {
         id: true,
@@ -126,6 +202,8 @@ export default async function SupportDeskPage({
         firstResponseAt: true,
         updatedAt: true,
         createdAt: true,
+        tags: true,
+        snoozedUntil: true,
         queue: { select: { id: true, name: true, slug: true } },
         _count: { select: { messages: true } },
       },
@@ -143,6 +221,9 @@ export default async function SupportDeskPage({
     }),
     loadCsatRollup(event.id),
   ]);
+
+  // suppress unused if demo-only
+  void gate;
 
   const memberByUserId = new Map(
     members
@@ -319,60 +400,27 @@ export default async function SupportDeskPage({
             <h2 id="cases-heading" className="text-lg font-semibold">
               Cases
             </h2>
-            <form
-              method="get"
-              className="flex flex-wrap items-end gap-3"
-              role="search"
-              aria-label="Filter cases"
-            >
-              {queueFilter !== 'all' ? (
-                <input type="hidden" name="queue" value={queueFilter} />
-              ) : null}
-              <label className="flex flex-col text-sm text-gray-300">
-                Status
-                <select
-                  name="status"
-                  defaultValue={statusFilter}
-                  className="mt-1 rounded-md border border-gray-600 bg-gray-950 px-3 py-2 text-sm text-white"
-                >
-                  <option value="open">Open + Pending</option>
-                  <option value="all">All statuses</option>
-                  {(
-                    Object.keys(
-                      SUPPORT_CASE_STATUS_LABELS
-                    ) as SupportCaseStatusValue[]
-                  ).map((s) => (
-                    <option key={s} value={s}>
-                      {SUPPORT_CASE_STATUS_LABELS[s]}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="flex flex-col text-sm text-gray-300">
-                Assignee
-                <select
-                  name="assignee"
-                  defaultValue={assigneeFilter}
-                  className="mt-1 rounded-md border border-gray-600 bg-gray-950 px-3 py-2 text-sm text-white"
-                >
-                  <option value="all">Anyone</option>
-                  <option value="unassigned">Unassigned</option>
-                  {members.map((m) =>
-                    m.userId ? (
-                      <option key={m.userId} value={m.userId}>
-                        {m.email} ({m.role})
-                      </option>
-                    ) : null
-                  )}
-                </select>
-              </label>
-              <button
-                type="submit"
-                className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-500"
-              >
-                Filter
-              </button>
-            </form>
+            <SupportQueueToolbar
+              slug={event.slug}
+              queueFilter={queueFilter}
+              statusFilter={statusFilter}
+              assigneeFilter={assigneeFilter}
+              tagFilter={tagFilter}
+              snoozedFilter={snoozedFilter}
+              sortField={sortField}
+              sortDir={sortDir}
+              members={members
+                .filter(
+                  (m): m is typeof m & { userId: string } => Boolean(m.userId),
+                )
+                .map((m) => ({ userId: m.userId, email: m.email, role: m.role }))}
+              savedViews={savedViews.map((v) => ({
+                id: v.id,
+                name: v.name,
+                shared: v.shared,
+              }))}
+              currentViewId={currentViewId}
+            />
           </div>
 
           {cases.length === 0 ? (
@@ -398,27 +446,59 @@ export default async function SupportDeskPage({
               <table className="min-w-full text-left text-sm">
                 <thead className="bg-gray-800 text-gray-300">
                   <tr>
-                    <th scope="col" className="px-4 py-3 font-medium">
-                      Case
-                    </th>
-                    <th scope="col" className="px-4 py-3 font-medium">
-                      Subject
-                    </th>
-                    <th scope="col" className="px-4 py-3 font-medium">
-                      From
-                    </th>
-                    <th scope="col" className="px-4 py-3 font-medium">
-                      Queue
-                    </th>
-                    <th scope="col" className="px-4 py-3 font-medium">
-                      Status
-                    </th>
-                    <th scope="col" className="px-4 py-3 font-medium">
-                      Assignee
-                    </th>
-                    <th scope="col" className="px-4 py-3 font-medium">
-                      Updated
-                    </th>
+                    {(() => {
+                      const base = `/organizer/events/${event.slug}/support`;
+                      const params = new URLSearchParams();
+                      if (queueFilter !== 'all') params.set('queue', queueFilter);
+                      if (statusFilter) params.set('status', statusFilter);
+                      if (assigneeFilter !== 'all')
+                        params.set('assignee', assigneeFilter);
+                      if (tagFilter) params.set('tag', tagFilter);
+                      if (snoozedFilter !== 'hide')
+                        params.set('snoozed', snoozedFilter);
+                      if (currentViewId) params.set('view', currentViewId);
+                      const sortLink = (field: typeof sortField, label: string) => {
+                        const href = toggleSortHref({
+                          base,
+                          params,
+                          field,
+                          currentField: sortField,
+                          currentDir: sortDir,
+                        });
+                        const active = sortField === field;
+                        return (
+                          <th scope="col" className="px-4 py-3 font-medium">
+                            <Link
+                              href={href}
+                              className="inline-flex items-center gap-1 hover:text-white"
+                            >
+                              {label}
+                              {active ? (
+                                <span aria-hidden className="text-blue-300">
+                                  {sortDir === 'asc' ? '↑' : '↓'}
+                                </span>
+                              ) : null}
+                            </Link>
+                          </th>
+                        );
+                      };
+                      return (
+                        <>
+                          {sortLink('number', 'Case')}
+                          {sortLink('subject', 'Subject')}
+                          {sortLink('fromEmail', 'From')}
+                          <th scope="col" className="px-4 py-3 font-medium">
+                            Queue
+                          </th>
+                          {sortLink('status', 'Status')}
+                          <th scope="col" className="px-4 py-3 font-medium">
+                            Tags
+                          </th>
+                          {sortLink('assigneeClerkId', 'Assignee')}
+                          {sortLink('updatedAt', 'Updated')}
+                        </>
+                      );
+                    })()}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-800">
@@ -507,6 +587,28 @@ export default async function SupportDeskPage({
                               c.status as SupportCaseStatusValue
                             ] ?? c.status}
                           </span>
+                          {c.snoozedUntil && c.snoozedUntil > now ? (
+                            <span className="ml-1 text-xs text-violet-300">
+                              snoozed
+                            </span>
+                          ) : null}
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="flex max-w-[10rem] flex-wrap gap-1">
+                            {c.tags.length === 0 ? (
+                              <span className="text-gray-600">—</span>
+                            ) : (
+                              c.tags.map((tag) => (
+                                <Link
+                                  key={tag}
+                                  href={`/organizer/events/${event.slug}/support?tag=${encodeURIComponent(tag)}&status=${encodeURIComponent(statusFilter)}`}
+                                  className="rounded bg-indigo-900/50 px-1.5 py-0.5 text-[10px] text-indigo-100 hover:bg-indigo-800/60"
+                                >
+                                  {tag}
+                                </Link>
+                              ))
+                            )}
+                          </div>
                         </td>
                         <td className="px-4 py-3 text-gray-400">
                           {assignee?.email ?? '—'}
