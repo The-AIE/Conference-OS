@@ -58,7 +58,8 @@ async function resolveEvent(slug: string) {
 export async function replyToSupportCaseAction(
   slug: string,
   caseId: string,
-  body: string
+  body: string,
+  expectedLastMessageId?: string | null
 ): Promise<SupportActionResult> {
   try {
     const clerkUserId = await requireAdmin();
@@ -70,6 +71,7 @@ export async function replyToSupportCaseAction(
       eventId: event.id,
       body,
       actorClerkId: clerkUserId,
+      expectedLastMessageId,
     });
 
     if (!result.ok) {
@@ -289,6 +291,84 @@ export async function addSupportCaseNoteAction(
   } catch (error) {
     console.error('addSupportCaseNoteAction failed:', error);
     return { success: false, error: 'Failed to add note' };
+  }
+}
+
+/** #894 presence heartbeat — one upsert per viewer. */
+export async function heartbeatSupportCasePresenceAction(
+  slug: string,
+  caseId: string,
+  isReplying: boolean
+): Promise<
+  | { success: true; viewers: Array<{ clerkId: string; isReplying: boolean; lastSeenAt: string; label: string }> }
+  | { success: false; error: string }
+> {
+  try {
+    const clerkUserId = await requireAdmin();
+    const event = await resolveEvent(slug);
+    if (!event) return { success: false, error: 'Event not found' };
+
+    const supportCase = await prisma.supportCase.findFirst({
+      where: { id: caseId, eventId: event.id },
+      select: { id: true },
+    });
+    if (!supportCase) return { success: false, error: 'Case not found' };
+
+    const now = new Date();
+    await prisma.supportCaseViewer.upsert({
+      where: {
+        caseId_clerkId: { caseId: supportCase.id, clerkId: clerkUserId },
+      },
+      create: {
+        caseId: supportCase.id,
+        clerkId: clerkUserId,
+        lastSeenAt: now,
+        isReplying,
+      },
+      update: {
+        lastSeenAt: now,
+        isReplying,
+      },
+    });
+
+    const { PRESENCE_STALE_MS, isPresenceFresh } = await import(
+      '@/lib/support/presence'
+    );
+    const cutoff = new Date(Date.now() - PRESENCE_STALE_MS);
+    const rows = await prisma.supportCaseViewer.findMany({
+      where: {
+        caseId: supportCase.id,
+        lastSeenAt: { gte: cutoff },
+      },
+      select: { clerkId: true, isReplying: true, lastSeenAt: true },
+    });
+
+    const members = await prisma.eventMember.findMany({
+      where: {
+        eventId: event.id,
+        userId: { in: rows.map((r) => r.clerkId) },
+      },
+      select: { userId: true, email: true },
+    });
+    const labelById = new Map(
+      members
+        .filter((m): m is typeof m & { userId: string } => Boolean(m.userId))
+        .map((m) => [m.userId, m.email]),
+    );
+
+    const viewers = rows
+      .filter((r) => isPresenceFresh(r.lastSeenAt))
+      .map((r) => ({
+        clerkId: r.clerkId,
+        isReplying: r.isReplying,
+        lastSeenAt: r.lastSeenAt.toISOString(),
+        label: labelById.get(r.clerkId) ?? r.clerkId.slice(-8),
+      }));
+
+    return { success: true, viewers };
+  } catch (error) {
+    console.error('heartbeatSupportCasePresenceAction failed:', error);
+    return { success: false, error: 'Presence heartbeat failed' };
   }
 }
 

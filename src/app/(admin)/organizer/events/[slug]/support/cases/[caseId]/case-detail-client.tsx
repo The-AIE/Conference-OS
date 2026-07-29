@@ -7,9 +7,10 @@
  */
 
 import { useRouter } from 'next/navigation';
-import { useState, useTransition } from 'react';
+import { useEffect, useMemo, useState, useTransition } from 'react';
 import {
   addSupportCaseNoteAction,
+  heartbeatSupportCasePresenceAction,
   moveSupportCaseQueueAction,
   replyToSupportCaseAction,
   updateSupportCaseAssigneeAction,
@@ -17,6 +18,10 @@ import {
   updateSupportCaseStatusAction,
 } from '../../actions';
 import { renderNoteMarkdownLite } from '@/lib/support/case-notifications-core';
+import {
+  PRESENCE_HEARTBEAT_MS,
+  formatPresenceBanner,
+} from '@/lib/support/presence';
 import {
   SUPPORT_CASE_STATUS_LABELS,
   nextSupportCaseStatuses,
@@ -67,6 +72,7 @@ export default function CaseDetailClient({
   notes,
   members,
   queues,
+  currentClerkId,
 }: {
   slug: string;
   caseId: string;
@@ -78,19 +84,60 @@ export default function CaseDetailClient({
   notes: CaseNoteView[];
   members: MemberOption[];
   queues: QueueOption[];
+  currentClerkId: string | null;
 }) {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [reply, setReply] = useState('');
   const [noteBody, setNoteBody] = useState('');
+  const [isReplying, setIsReplying] = useState(false);
+  const [viewers, setViewers] = useState<
+    Array<{ clerkId: string; isReplying: boolean; label: string }>
+  >([]);
   const [isPending, startTransition] = useTransition();
+
+  const lastMessageId = useMemo(
+    () => messages[messages.length - 1]?.id ?? null,
+    [messages],
+  );
 
   const memberLabel = (clerkId: string) =>
     members.find((m) => m.userId === clerkId)?.email ?? clerkId;
 
+  // #894 presence heartbeat
+  useEffect(() => {
+    let cancelled = false;
+    const tick = async () => {
+      const res = await heartbeatSupportCasePresenceAction(
+        slug,
+        caseId,
+        isReplying,
+      );
+      if (cancelled || !res.success) return;
+      setViewers(
+        res.viewers
+          .filter((v) => v.clerkId !== currentClerkId)
+          .map((v) => ({
+            clerkId: v.clerkId,
+            isReplying: v.isReplying,
+            label: v.label,
+          })),
+      );
+    };
+    void tick();
+    const id = window.setInterval(() => void tick(), PRESENCE_HEARTBEAT_MS);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, [slug, caseId, isReplying, currentClerkId]);
+
+  const presenceBanner = formatPresenceBanner(viewers);
+
   const run = (
-    fn: () => Promise<{ success: boolean; error?: string; message?: string }>
+    fn: () => Promise<{ success: boolean; error?: string; message?: string; code?: string }>,
+    opts?: { clearReply?: boolean },
   ) => {
     setError(null);
     setInfo(null);
@@ -98,9 +145,13 @@ export default function CaseDetailClient({
       const result = await fn();
       if (!result.success) {
         setError(result.error || 'Something went wrong');
+        // Stale send: refresh thread but keep draft
+        if (result.code === 'stale_send') {
+          router.refresh();
+        }
       } else {
         if (result.message) setInfo(result.message);
-        setReply('');
+        if (opts?.clearReply !== false) setReply('');
         setNoteBody('');
         router.refresh();
       }
@@ -111,6 +162,14 @@ export default function CaseDetailClient({
 
   return (
     <div className="space-y-6">
+      {presenceBanner ? (
+        <div
+          className="rounded-md border border-sky-800/60 bg-sky-950/40 px-3 py-2 text-sm text-sky-100"
+          role="status"
+        >
+          {presenceBanner}
+        </div>
+      ) : null}
       {error ? (
         <div
           className="rounded-md border border-red-700 bg-red-950/40 px-3 py-2 text-sm text-red-200"
@@ -370,6 +429,8 @@ export default function CaseDetailClient({
           id="reply-body"
           value={reply}
           onChange={(e) => setReply(e.target.value)}
+          onFocus={() => setIsReplying(true)}
+          onBlur={() => setIsReplying(false)}
           rows={6}
           disabled={isPending}
           className="mt-1 w-full rounded-md border border-gray-600 bg-gray-950 px-3 py-2 text-sm text-white placeholder:text-gray-600"
@@ -380,7 +441,16 @@ export default function CaseDetailClient({
             type="button"
             disabled={isPending || !reply.trim()}
             onClick={() =>
-              run(() => replyToSupportCaseAction(slug, caseId, reply))
+              run(
+                () =>
+                  replyToSupportCaseAction(
+                    slug,
+                    caseId,
+                    reply,
+                    lastMessageId,
+                  ),
+                { clearReply: true },
+              )
             }
             className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-500 disabled:opacity-50"
           >

@@ -27,6 +27,17 @@ export default async function SupportCaseDetailPage({ params }: CasePageProps) {
   const { slug, caseId } = await params;
   await requireAdminOrDemoEvent(slug);
 
+  let currentClerkId: string | null = null;
+  try {
+    if (process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY) {
+      const { auth } = await import('@clerk/nextjs/server');
+      const { userId } = await auth();
+      currentClerkId = userId ?? null;
+    }
+  } catch {
+    currentClerkId = null;
+  }
+
   const event = await prisma.event.findUnique({
     where: { slug },
     select: { id: true, slug: true, name: true },
@@ -216,6 +227,7 @@ export default async function SupportCaseDetailPage({ params }: CasePageProps) {
                 role: m.role,
               }))}
             queues={queues}
+            currentClerkId={currentClerkId}
           />
 
           <aside

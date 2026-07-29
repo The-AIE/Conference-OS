@@ -35,6 +35,11 @@ export type OutboundReplyInput = {
   actorClerkId: string;
   /** Optional override of From display; defaults use queue inbound address. */
   fromName?: string | null;
+  /**
+   * #894 Stale-send guard: latest SupportCaseMessage.id the client had when
+   * drafting. If a newer message exists, reject so the client can refresh.
+   */
+  expectedLastMessageId?: string | null;
 };
 
 export type OutboundReplyResult =
@@ -103,6 +108,7 @@ export async function sendSupportCaseReply(
       messages: {
         orderBy: { createdAt: 'asc' },
         select: {
+          id: true,
           messageId: true,
           direction: true,
           createdAt: true,
@@ -113,6 +119,21 @@ export async function sendSupportCaseReply(
 
   if (!supportCase) {
     return { ok: false, error: 'Case not found.', code: 'not_found' };
+  }
+
+  // #894 stale-send guard
+  if (input.expectedLastMessageId !== undefined) {
+    const latest = supportCase.messages[supportCase.messages.length - 1];
+    const latestId = latest?.id ?? null;
+    const expected = input.expectedLastMessageId || null;
+    if (latestId !== expected) {
+      return {
+        ok: false,
+        error:
+          'This case was updated while you were drafting. Review new messages, then send again.',
+        code: 'stale_send',
+      };
+    }
   }
 
   const to = normalizeEmail(supportCase.fromEmail);

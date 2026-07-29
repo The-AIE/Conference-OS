@@ -9,6 +9,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { requireAdminOrDemoEvent } from '@/lib/auth';
 import { prisma } from '@/lib/db';
+import { PRESENCE_STALE_MS } from '@/lib/support/presence';
 import { ensureDefaultSupportQueues } from '@/lib/support/queues';
 import {
   SUPPORT_CASE_STATUS_LABELS,
@@ -146,6 +147,30 @@ export default async function SupportDeskPage({
       .filter((m): m is typeof m & { userId: string } => Boolean(m.userId))
       .map((m) => [m.userId, m])
   );
+
+  // #894 subtle presence: case ids with a fresh viewer (any clerk)
+  const caseIds = cases.map((c) => c.id);
+  const presenceCutoff = new Date(Date.now() - PRESENCE_STALE_MS);
+  const activeViewers =
+    caseIds.length === 0
+      ? []
+      : await prisma.supportCaseViewer.findMany({
+          where: {
+            caseId: { in: caseIds },
+            lastSeenAt: { gte: presenceCutoff },
+          },
+          select: { caseId: true, isReplying: true },
+        });
+  const presenceByCase = new Map<string, { viewing: boolean; replying: boolean }>();
+  for (const v of activeViewers) {
+    const cur = presenceByCase.get(v.caseId) ?? {
+      viewing: false,
+      replying: false,
+    };
+    cur.viewing = true;
+    if (v.isReplying) cur.replying = true;
+    presenceByCase.set(v.caseId, cur);
+  }
 
   const inboundHint =
     queues.find((q) => q.inboundAddress)?.inboundAddress ??
@@ -349,14 +374,39 @@ export default async function SupportDeskPage({
                         className="bg-gray-950/40 hover:bg-gray-900/80"
                       >
                         <td className="px-4 py-3 font-mono text-xs text-blue-300">
-                          <Link
-                            href={`/organizer/events/${event.slug}/support/cases/${c.id}`}
-                            className="hover:underline"
-                          >
-                            [CASE-{c.number}]
-                          </Link>
-                          <span className="ml-1 text-gray-500">
-                            · {c._count.messages}
+                          <span className="inline-flex items-center gap-1.5">
+                            {(() => {
+                              const p = presenceByCase.get(c.id);
+                              if (!p) return null;
+                              return (
+                                <span
+                                  className={
+                                    p.replying
+                                      ? 'inline-block h-2 w-2 rounded-full bg-amber-400'
+                                      : 'inline-block h-2 w-2 rounded-full bg-sky-400'
+                                  }
+                                  title={
+                                    p.replying
+                                      ? 'Someone is replying'
+                                      : 'Someone is viewing'
+                                  }
+                                  aria-label={
+                                    p.replying
+                                      ? 'Someone is replying on this case'
+                                      : 'Someone is viewing this case'
+                                  }
+                                />
+                              );
+                            })()}
+                            <Link
+                              href={`/organizer/events/${event.slug}/support/cases/${c.id}`}
+                              className="hover:underline"
+                            >
+                              [CASE-{c.number}]
+                            </Link>
+                            <span className="text-gray-500">
+                              · {c._count.messages}
+                            </span>
                           </span>
                         </td>
                         <td className="max-w-xs truncate px-4 py-3">
