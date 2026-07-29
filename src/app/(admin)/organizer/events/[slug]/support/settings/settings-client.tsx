@@ -162,9 +162,8 @@ export default function SupportSettingsClient({
                     />
                     CSAT on resolve
                     <FieldHelp
-                      fieldId={`csat-${q.id}`}
+                      fieldKey="support-desk.csatEnabled"
                       label="CSAT on resolve"
-                      helpText="When enabled, resolving a case emails the requester one-tap Great/Okay/Bad links. Default off."
                     />
                   </label>
                   <form
@@ -191,18 +190,16 @@ export default function SupportSettingsClient({
                       />
                       Auto-ack enabled
                       <FieldHelp
-                        fieldId={`autoack-en-${q.id}`}
+                        fieldKey="support-desk.autoAckEnabled"
                         label="Auto-ack enabled"
-                        helpText="Sends a templated first response on new cases only. Engine already exists (#879); this toggle only exposes it."
                       />
                     </label>
                     <label className="flex flex-col text-xs text-gray-400">
                       <span className="inline-flex items-center gap-1">
                         Auto-ack template
                         <FieldHelp
-                          fieldId={`autoack-tpl-${q.id}`}
+                          fieldKey="support-desk.autoAckTemplate"
                           label="Auto-ack template"
-                          helpText="Placeholders: {{caseNumber}}, {{caseToken}}, {{eventName}}, {{queueName}}, {{subject}}."
                         />
                       </span>
                       <textarea

@@ -602,6 +602,23 @@ export const API_SURFACE: readonly ApiRouteEntry[] = [
     ],
   },
   {
+    path: "/api/support/csat/{token}",
+    source: "src/app/api/support/csat/[token]/route.ts",
+    audience: "public",
+    operations: [
+      {
+        method: "GET",
+        summary: "One-tap CSAT rating via emailed single-use token",
+        auth: "rate_limited_public",
+      },
+      {
+        method: "POST",
+        summary: "CSAT comment submission for a rated case",
+        auth: "rate_limited_public",
+      },
+    ],
+  },
+  {
     path: "/api/track",
     source: "src/app/api/track/route.ts",
     audience: "public",

@@ -11,6 +11,12 @@ concurrency:
   # signal are not abandoned mid-flight.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Repo has outgrown Node's default ~2GB heap: quality (tsc/lint) and the
+# Next.js build OOM on default runners since the 2026-07-29 support/CRM
+# slate merged. Standard GitHub runners have 16GB; 6GB heap headroom.
+env:
+  NODE_OPTIONS: --max-old-space-size=6144
+
 jobs:
   # quality is intentionally NOT path-filtered. The active-work isolation gate
   # reads docs/active-work.md on every PR, and typecheck/lint/unit still matter

@@ -217,14 +217,14 @@ export async function generateDeliverablesForEventSponsor(input: {
       tierId: true,
       tier: {
         select: {
-          benefits: { select: { id: true, name: true } },
+          benefitItems: { select: { id: true } },
         },
       },
     },
   });
   if (!es) return { created: 0, templates: 0 };
 
-  const benefitIds = es.tier.benefits.map((b) => b.id);
+  const benefitIds = es.tier.benefitItems.map((b) => b.id);
   if (benefitIds.length === 0) return { created: 0, templates: 0 };
 
   const templates = await prisma.crmDeliverableTemplate.findMany({

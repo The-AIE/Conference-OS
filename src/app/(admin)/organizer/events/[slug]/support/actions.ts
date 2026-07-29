@@ -6,7 +6,7 @@
  * via any medium, is strictly prohibited.
  */
 
-import type { QueueRoutingMatchKind, SupportCasePriority } from '@prisma/client';
+import type { Prisma, QueueRoutingMatchKind, SupportCasePriority } from '@prisma/client';
 import { revalidatePath } from 'next/cache';
 import { requireAdmin } from '@/lib/auth';
 import { prisma } from '@/lib/db';
@@ -540,7 +540,7 @@ export async function createSupportQueueAction(
       return { success: false, error: 'Name must be 1–80 characters' };
     }
 
-    let baseSlug = slugifySupportQueueName(name);
+    const baseSlug = slugifySupportQueueName(name);
     let candidate = baseSlug;
     let n = 2;
     while (
@@ -1125,8 +1125,8 @@ export async function saveSupportViewAction(
         eventId: event.id,
         ownerClerkId: clerkUserId,
         name,
-        filtersJson: input.filtersJson,
-        sortJson: input.sortJson,
+        filtersJson: input.filtersJson as Prisma.InputJsonValue,
+        sortJson: input.sortJson as Prisma.InputJsonValue,
         shared: Boolean(input.shared),
       },
       select: { id: true },

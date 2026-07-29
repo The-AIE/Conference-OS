@@ -11,7 +11,7 @@ import { useState, useTransition } from 'react';
 import {
   createCrmDeliverableAction,
   setCrmDeliverableStatusAction,
-} from '../../../../actions';
+} from '../../../actions';
 
 type DeliverableRow = {
   id: string;

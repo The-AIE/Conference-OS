@@ -496,7 +496,6 @@ export default function CaseDetailClient({
           onChange={(e) => setNoteBody(e.target.value)}
           rows={3}
           disabled={isPending}
-          list="support-note-mention-list"
           className="mt-1 w-full rounded-md border border-amber-800/50 bg-gray-950 px-3 py-2 text-sm text-white placeholder:text-gray-600"
           placeholder="Note for the team… @colleague@example.com"
         />

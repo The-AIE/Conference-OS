@@ -60,6 +60,8 @@ Audience legend:
 | GET, HEAD | `/api/status` | public | none | `src/app/api/status/route.ts` |
 | POST | `/api/subscribe` | public | rate_limited_public | `src/app/api/subscribe/route.ts` |
 | POST | `/api/support/chat` | public | rate_limited_public | `src/app/api/support/chat/route.ts` |
+| GET | `/api/support/csat/{token}` | public | rate_limited_public | `src/app/api/support/csat/[token]/route.ts` |
+| POST | `/api/support/csat/{token}` | public | rate_limited_public | `src/app/api/support/csat/[token]/route.ts` |
 | POST | `/api/track` | public | rate_limited_public | `src/app/api/track/route.ts` |
 | GET, POST | `/api/v1/events` | public_v1 | api_key | `src/app/api/v1/events/route.ts` |
 | GET, PATCH | `/api/v1/events/{slug}` | public_v1 | api_key | `src/app/api/v1/events/[slug]/route.ts` |
