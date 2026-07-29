@@ -178,3 +178,8 @@ Optional per-queue `ownerEmail` in config. Fallback: `Event.supportEmail`. If ne
 4. `noreply@…` or `Auto-Submitted: auto-replied` never auto-acks.
 5. Leave a case OPEN past `slaMinutes` with null `firstResponseAt` → one SLA alert on the next 15-minute cron (or invoke `runSlaBreachScan` in a dev shell).
 6. PENDING case with stale inbound → idle nudge, then auto-close after the close threshold.
+
+
+## CRM deliverables (#895)
+
+Speaker/sponsor owed items live as CrmDeliverable on CRM profiles. Chaser emails (PR2) open support cases; mark RECEIVED manually. See docs/runbooks/crm-deliverables.md.

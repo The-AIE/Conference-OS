@@ -36,7 +36,7 @@ Status: 🔴 open · 🟡 in progress · 🟢 done · ⚪ parked
 | F-3 | P0 | 🔴 | Multi-event showcase: `/2026` archive pages (recap: speakers, slides, recordings) | §O |
 | F-4 | P0 | 🔴 | Agent-native layer: one service layer, Zod boundaries, optimistic locking, idempotency keys, audit log, domain-event outbox + Inngest | §G |
 | F-5 | P1 | 🔴 | Speaker + sponsor profile pages; SpeakerProfile model; featured curation | §K |
-| F-6 | P1 | 🔴 | Asset deadlines (slides/logos/blurbs/…) w/ 7/3/1 reminders | §L |
+| F-6 | P1 | 🟢 | Asset deadlines — **absorbed into #895** (2026-07-28): use CrmDeliverable + speaker pack; chasers in #895 PR2 | §L |
 | F-7 | P1 | 🔴 | Sponsor attendee rosters (required: first, last, company, title, email) + invite/reminder loop | §M |
 | F-8 | P1 | 🔴 | OAuth for all members (Clerk) + permissions interface; roles incl. READ_ONLY admin; Clerk MFA required (enforced, not just available) for ADMIN/OWNER roles (Mark, 2026-07-17) | §P |
 | F-9 | P1 | 🔴 | Badges: attendee/speaker/sponsor/organizer, QR, bulk + on-demand print | §P |

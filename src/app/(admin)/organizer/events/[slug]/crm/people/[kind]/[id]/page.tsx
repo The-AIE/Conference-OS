@@ -16,11 +16,16 @@ import {
 } from '@/lib/crm/local';
 import { CRM_PIPELINE_STAGES, CRM_ROLE_LABELS } from '@/lib/crm/local-core';
 import {
+  deliverableProgress,
+  listDeliverablesForSubject,
+} from '@/lib/crm/deliverables';
+import {
   listSupportHistoryForCrmSubject,
   resolveEmailsForEventSponsor,
 } from '@/lib/support/crm-history';
 import CrmSubjectPanel from './subject-panel';
 import CrmSupportHistorySection from './support-history';
+import CrmDeliverablesPanel from './deliverables-panel';
 
 interface CrmSubjectPageProps {
   params: Promise<{ slug: string; kind: string; id: string }>;
@@ -44,21 +49,28 @@ export default async function CrmSubjectPage({ params }: CrmSubjectPageProps) {
       ? await resolveEmailsForEventSponsor(event.id, detail.id, detail.email)
       : [detail.email];
 
-  const [enrichment, timeline, supportHistory, members] = await Promise.all([
-    loadCrmSubjectEnrichment(event.id, detail.kind, detail.id),
-    buildSubjectTimeline(event.id, detail.kind, detail.id, detail),
-    listSupportHistoryForCrmSubject({
-      eventId: event.id,
-      subjectKind: detail.kind,
-      subjectId: detail.id,
-      emails: relatedEmails,
-      limit: 25,
-    }),
-    prisma.eventMember.findMany({
-      where: { eventId: event.id, status: 'ACTIVE', userId: { not: null } },
-      select: { userId: true, email: true },
-    }),
-  ]);
+  const [enrichment, timeline, supportHistory, members, deliverables] =
+    await Promise.all([
+      loadCrmSubjectEnrichment(event.id, detail.kind, detail.id),
+      buildSubjectTimeline(event.id, detail.kind, detail.id, detail),
+      listSupportHistoryForCrmSubject({
+        eventId: event.id,
+        subjectKind: detail.kind,
+        subjectId: detail.id,
+        emails: relatedEmails,
+        limit: 25,
+      }),
+      prisma.eventMember.findMany({
+        where: { eventId: event.id, status: 'ACTIVE', userId: { not: null } },
+        select: { userId: true, email: true },
+      }),
+      listDeliverablesForSubject({
+        eventId: event.id,
+        subjectKind: detail.kind,
+        subjectId: detail.id,
+      }),
+    ]);
+  const progress = deliverableProgress(deliverables);
 
   const memberLabels: Record<string, string> = {};
   for (const m of members) {
@@ -115,11 +127,25 @@ export default async function CrmSubjectPage({ params }: CrmSubjectPageProps) {
           </dl>
         </header>
 
-        <div className="mb-8">
+        <div className="mb-8 space-y-6">
           <CrmSupportHistorySection
             slug={event.slug}
             history={supportHistory}
             memberLabels={memberLabels}
+          />
+          <CrmDeliverablesPanel
+            slug={event.slug}
+            kind={detail.kind}
+            subjectId={detail.id}
+            progressLabel={progress.label}
+            items={deliverables.map((d) => ({
+              id: d.id,
+              name: d.name,
+              description: d.description,
+              kind: d.kind,
+              status: d.status,
+              dueAt: d.dueAt ? d.dueAt.toISOString() : null,
+            }))}
           />
         </div>
 

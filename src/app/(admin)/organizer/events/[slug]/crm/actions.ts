@@ -37,6 +37,7 @@ import {
 interface ActionResult {
   success: boolean;
   error?: string;
+  message?: string;
   id?: string;
 }
 
@@ -690,5 +691,166 @@ export async function applyProspectCsvAction(
       success: false,
       error: error instanceof Error ? error.message : 'Import failed',
     };
+  }
+}
+
+// ── #895 CrmDeliverable ────────────────────────────────────────────────
+
+function refreshCrmSubject(slug: string, kind: string, id: string) {
+  revalidatePath(`/organizer/events/${slug}/crm`);
+  revalidatePath(`/organizer/events/${slug}/crm/people/${kind}/${id}`);
+  revalidatePath(`/organizer/events/${slug}/crm/orgs`);
+}
+
+export async function createCrmDeliverableAction(
+  slug: string,
+  input: {
+    subjectKind: string;
+    subjectId: string;
+    name: string;
+    kind?: string;
+    description?: string;
+  }
+): Promise<ActionResult> {
+  try {
+    await requireAdmin();
+    if (!isCrmSubjectKind(input.subjectKind)) {
+      return { success: false, error: 'Invalid subject kind' };
+    }
+    const event = await prisma.event.findUnique({
+      where: { slug },
+      select: { id: true },
+    });
+    if (!event) return { success: false, error: 'Event not found' };
+    const { createDeliverable } = await import('@/lib/crm/deliverables');
+    const row = await createDeliverable({
+      eventId: event.id,
+      subjectKind: input.subjectKind as CrmSubjectKind,
+      subjectId: input.subjectId,
+      name: input.name,
+      kind: input.kind === 'DECISION' ? 'DECISION' : 'ASSET',
+      description: input.description,
+      eventSponsorId:
+        input.subjectKind === 'EVENT_SPONSOR' ? input.subjectId : null,
+    });
+    refreshCrmSubject(slug, input.subjectKind, input.subjectId);
+    return { success: true, id: row.id };
+  } catch (error) {
+    console.error('createCrmDeliverableAction failed:', error);
+    return { success: false, error: 'Failed to create deliverable' };
+  }
+}
+
+export async function setCrmDeliverableStatusAction(
+  slug: string,
+  deliverableId: string,
+  status: string
+): Promise<ActionResult> {
+  try {
+    await requireAdmin();
+    const allowed = ['PENDING', 'RECEIVED', 'WAIVED', 'OVERDUE'] as const;
+    if (!(allowed as readonly string[]).includes(status)) {
+      return { success: false, error: 'Invalid status' };
+    }
+    const event = await prisma.event.findUnique({
+      where: { slug },
+      select: { id: true },
+    });
+    if (!event) return { success: false, error: 'Event not found' };
+    const { updateDeliverableStatus } = await import('@/lib/crm/deliverables');
+    const row = await updateDeliverableStatus({
+      eventId: event.id,
+      deliverableId,
+      status: status as (typeof allowed)[number],
+    });
+    if (!row) return { success: false, error: 'Deliverable not found' };
+    revalidatePath(`/organizer/events/${slug}/crm`);
+    return { success: true, id: row.id };
+  } catch (error) {
+    console.error('setCrmDeliverableStatusAction failed:', error);
+    return { success: false, error: 'Failed to update deliverable' };
+  }
+}
+
+export async function applySpeakerPackTemplateAction(
+  slug: string,
+  subjectKind: string,
+  subjectId: string
+): Promise<ActionResult> {
+  try {
+    await requireAdmin();
+    if (!isCrmSubjectKind(subjectKind)) {
+      return { success: false, error: 'Invalid subject kind' };
+    }
+    const event = await prisma.event.findUnique({
+      where: { slug },
+      select: { id: true },
+    });
+    if (!event) return { success: false, error: 'Event not found' };
+    const {
+      createDeliverableTemplate,
+      applyDeliverableTemplate,
+      DEFAULT_SPEAKER_PACK_ITEMS,
+    } = await import('@/lib/crm/deliverables');
+    // Find or create event-level Speaker pack template
+    let template = await prisma.crmDeliverableTemplate.findFirst({
+      where: {
+        eventId: event.id,
+        name: 'Speaker pack',
+        appliesToRole: 'SPEAKER',
+      },
+      select: { id: true },
+    });
+    if (!template) {
+      template = await createDeliverableTemplate({
+        eventId: event.id,
+        name: 'Speaker pack',
+        appliesToRole: 'SPEAKER',
+        items: DEFAULT_SPEAKER_PACK_ITEMS,
+      });
+    }
+    const result = await applyDeliverableTemplate({
+      eventId: event.id,
+      templateId: template.id,
+      subjectKind: subjectKind as CrmSubjectKind,
+      subjectId,
+    });
+    refreshCrmSubject(slug, subjectKind, subjectId);
+    return {
+      success: true,
+      message: `Applied speaker pack (${result.created} items)`,
+    };
+  } catch (error) {
+    console.error('applySpeakerPackTemplateAction failed:', error);
+    return { success: false, error: 'Failed to apply template' };
+  }
+}
+
+export async function generateSponsorDeliverablesAction(
+  slug: string,
+  eventSponsorId: string
+): Promise<ActionResult> {
+  try {
+    await requireAdmin();
+    const event = await prisma.event.findUnique({
+      where: { slug },
+      select: { id: true },
+    });
+    if (!event) return { success: false, error: 'Event not found' };
+    const { generateDeliverablesForEventSponsor } = await import(
+      '@/lib/crm/deliverables'
+    );
+    const result = await generateDeliverablesForEventSponsor({
+      eventId: event.id,
+      eventSponsorId,
+    });
+    refreshCrmSubject(slug, 'EVENT_SPONSOR', eventSponsorId);
+    return {
+      success: true,
+      message: `Generated ${result.created} deliverable(s) from ${result.templates} template(s)`,
+    };
+  } catch (error) {
+    console.error('generateSponsorDeliverablesAction failed:', error);
+    return { success: false, error: 'Failed to generate deliverables' };
   }
 }
