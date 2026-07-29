@@ -143,13 +143,19 @@ export async function updateSupportCaseAssigneeAction(
   assigneeClerkId: string | null
 ): Promise<SupportActionResult> {
   try {
-    await requireAdmin();
+    const actorClerkId = await requireAdmin();
     const event = await resolveEvent(slug);
     if (!event) return { success: false, error: 'Event not found' };
 
     const existing = await prisma.supportCase.findFirst({
       where: { id: caseId, eventId: event.id },
-      select: { id: true },
+      select: {
+        id: true,
+        number: true,
+        subject: true,
+        queueId: true,
+        assigneeClerkId: true,
+      },
     });
     if (!existing) return { success: false, error: 'Case not found' };
 
@@ -181,11 +187,108 @@ export async function updateSupportCaseAssigneeAction(
       data: { assigneeClerkId: next },
     });
 
+    // #890: email assignee when newly assigned (never the actor)
+    if (next && next !== existing.assigneeClerkId) {
+      const { notifyCaseCollaborator } = await import(
+        '@/lib/support/case-notifications'
+      );
+      void notifyCaseCollaborator({
+        eventId: event.id,
+        eventSlug: event.slug,
+        eventName: event.name,
+        caseId: existing.id,
+        caseNumber: existing.number,
+        caseSubject: existing.subject,
+        queueId: existing.queueId,
+        actorClerkId,
+        recipientClerkId: next,
+        kind: 'assigned',
+      }).catch(() => undefined);
+    }
+
     refreshSupport(slug, caseId);
     return { success: true, id: existing.id };
   } catch (error) {
     console.error('updateSupportCaseAssigneeAction failed:', error);
     return { success: false, error: 'Failed to update assignee' };
+  }
+}
+
+export async function addSupportCaseNoteAction(
+  slug: string,
+  caseId: string,
+  bodyMarkdown: string
+): Promise<SupportActionResult> {
+  try {
+    const actorClerkId = await requireAdmin();
+    const event = await resolveEvent(slug);
+    if (!event) return { success: false, error: 'Event not found' };
+
+    const body = (bodyMarkdown ?? '').trim();
+    if (body.length < 1 || body.length > 8000) {
+      return {
+        success: false,
+        error: 'Note must be 1–8000 characters',
+        code: 'bad_body',
+      };
+    }
+
+    const supportCase = await prisma.supportCase.findFirst({
+      where: { id: caseId, eventId: event.id },
+      select: {
+        id: true,
+        number: true,
+        subject: true,
+        queueId: true,
+      },
+    });
+    if (!supportCase) return { success: false, error: 'Case not found' };
+
+    const members = await prisma.eventMember.findMany({
+      where: { eventId: event.id, status: 'ACTIVE', userId: { not: null } },
+      select: { userId: true, email: true },
+    });
+
+    const { resolveMentionedClerkIds, notifyCaseCollaborator } = await import(
+      '@/lib/support/case-notifications'
+    );
+    const mentionedClerkIds = resolveMentionedClerkIds(
+      body,
+      members.map((m) => ({ userId: m.userId, email: m.email })),
+    );
+
+    const note = await prisma.supportCaseNote.create({
+      data: {
+        caseId: supportCase.id,
+        authorClerkId: actorClerkId,
+        bodyMarkdown: body,
+        mentionedClerkIds,
+      },
+      select: { id: true },
+    });
+
+    // Fan out mention emails (internal organizers only)
+    for (const recipientClerkId of mentionedClerkIds) {
+      void notifyCaseCollaborator({
+        eventId: event.id,
+        eventSlug: event.slug,
+        eventName: event.name,
+        caseId: supportCase.id,
+        caseNumber: supportCase.number,
+        caseSubject: supportCase.subject,
+        queueId: supportCase.queueId,
+        actorClerkId,
+        recipientClerkId,
+        kind: 'mention',
+        excerpt: body,
+      }).catch(() => undefined);
+    }
+
+    refreshSupport(slug, caseId);
+    return { success: true, id: note.id };
+  } catch (error) {
+    console.error('addSupportCaseNoteAction failed:', error);
+    return { success: false, error: 'Failed to add note' };
   }
 }
 

@@ -69,8 +69,9 @@ export async function processSupportCaseInbound(
       subject: true,
       fromEmail: true,
       eventId: true,
+      assigneeClerkId: true,
       event: {
-        select: { id: true, name: true, supportEmail: true },
+        select: { id: true, slug: true, name: true, supportEmail: true },
       },
       queue: {
         select: {
@@ -198,6 +199,27 @@ export async function processSupportCaseInbound(
   } else {
     results.newCaseNotify = { skipped: true, reason: 'not_new_case' };
     results.autoAck = { sent: false, reason: 'not_new_case' };
+  }
+
+  // #890: email assignee on new inbound (not new-case channel alerts)
+  if (supportCase.assigneeClerkId) {
+    const { notifyAssigneeOfInbound } = await import(
+      '@/lib/support/case-notifications'
+    );
+    await notifyAssigneeOfInbound({
+      eventId: supportCase.eventId,
+      eventSlug: supportCase.event.slug,
+      eventName: supportCase.event.name,
+      caseId: supportCase.id,
+      caseNumber: supportCase.number,
+      caseSubject: data.subject || supportCase.subject,
+      queueId: supportCase.queue.id,
+      assigneeClerkId: supportCase.assigneeClerkId,
+      messageId: data.messageId,
+    });
+    results.assigneeInboundNotify = { attempted: true };
+  } else {
+    results.assigneeInboundNotify = { skipped: true, reason: 'unassigned' };
   }
 
   return results;

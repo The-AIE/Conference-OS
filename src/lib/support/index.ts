@@ -111,3 +111,7 @@ export {
   SUPPORT_IDLE_CRON_ID,
   type SupportCaseInboundEventData,
 } from '@/lib/support/events';
+export {
+  resolveMentionedClerkIds,
+  renderNoteMarkdownLite,
+} from '@/lib/support/case-notifications-core';

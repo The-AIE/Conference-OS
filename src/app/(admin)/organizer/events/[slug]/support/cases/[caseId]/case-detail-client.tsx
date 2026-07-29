@@ -9,12 +9,14 @@
 import { useRouter } from 'next/navigation';
 import { useState, useTransition } from 'react';
 import {
+  addSupportCaseNoteAction,
   moveSupportCaseQueueAction,
   replyToSupportCaseAction,
   updateSupportCaseAssigneeAction,
   updateSupportCasePriorityAction,
   updateSupportCaseStatusAction,
 } from '../../actions';
+import { renderNoteMarkdownLite } from '@/lib/support/case-notifications-core';
 import {
   SUPPORT_CASE_STATUS_LABELS,
   nextSupportCaseStatuses,
@@ -44,6 +46,14 @@ export type QueueOption = {
   name: string;
 };
 
+export type CaseNoteView = {
+  id: string;
+  authorClerkId: string;
+  bodyMarkdown: string;
+  mentionedClerkIds: string[];
+  createdAt: string;
+};
+
 const PRIORITIES = ['LOW', 'NORMAL', 'HIGH', 'URGENT'] as const;
 
 export default function CaseDetailClient({
@@ -54,6 +64,7 @@ export default function CaseDetailClient({
   assigneeClerkId,
   queueId,
   messages,
+  notes,
   members,
   queues,
 }: {
@@ -64,6 +75,7 @@ export default function CaseDetailClient({
   assigneeClerkId: string | null;
   queueId: string;
   messages: CaseMessageView[];
+  notes: CaseNoteView[];
   members: MemberOption[];
   queues: QueueOption[];
 }) {
@@ -71,7 +83,11 @@ export default function CaseDetailClient({
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [reply, setReply] = useState('');
+  const [noteBody, setNoteBody] = useState('');
   const [isPending, startTransition] = useTransition();
+
+  const memberLabel = (clerkId: string) =>
+    members.find((m) => m.userId === clerkId)?.email ?? clerkId;
 
   const run = (
     fn: () => Promise<{ success: boolean; error?: string; message?: string }>
@@ -85,6 +101,7 @@ export default function CaseDetailClient({
       } else {
         if (result.message) setInfo(result.message);
         setReply('');
+        setNoteBody('');
         router.refresh();
       }
     });
@@ -260,6 +277,78 @@ export default function CaseDetailClient({
             );
           })}
         </ol>
+      </section>
+
+      <section
+        aria-labelledby="notes-heading"
+        className="rounded-lg border border-amber-800/60 bg-amber-950/25 p-4"
+      >
+        <h2 id="notes-heading" className="text-lg font-semibold text-amber-100">
+          Internal notes
+        </h2>
+        <p className="mt-1 text-sm text-amber-200/70">
+          Private to organizers. Never included in outbound email replies.
+          Mention teammates with <code className="text-amber-100">@email</code>{' '}
+          or <code className="text-amber-100">@user_…</code>.
+        </p>
+        <ol className="mt-3 space-y-3">
+          {notes.length === 0 ? (
+            <li className="text-sm text-amber-200/50">No notes yet.</li>
+          ) : (
+            notes.map((n) => (
+              <li
+                key={n.id}
+                className="rounded-md border border-amber-900/40 bg-amber-950/40 p-3"
+              >
+                <div className="mb-1 flex flex-wrap justify-between gap-2 text-xs text-amber-200/70">
+                  <span>{memberLabel(n.authorClerkId)}</span>
+                  <time dateTime={n.createdAt}>
+                    {new Date(n.createdAt).toLocaleString()}
+                  </time>
+                </div>
+                <div
+                  className="prose prose-invert prose-sm max-w-none text-amber-50"
+                  dangerouslySetInnerHTML={{
+                    __html: renderNoteMarkdownLite(n.bodyMarkdown),
+                  }}
+                />
+              </li>
+            ))
+          )}
+        </ol>
+        <label
+          className="mt-3 block text-sm text-amber-100"
+          htmlFor="note-body"
+        >
+          Add note
+        </label>
+        <textarea
+          id="note-body"
+          value={noteBody}
+          onChange={(e) => setNoteBody(e.target.value)}
+          rows={3}
+          disabled={isPending}
+          list="support-note-mention-list"
+          className="mt-1 w-full rounded-md border border-amber-800/50 bg-gray-950 px-3 py-2 text-sm text-white placeholder:text-gray-600"
+          placeholder="Note for the team… @colleague@example.com"
+        />
+        <datalist id="support-note-mention-list">
+          {members.map((m) => (
+            <option key={m.userId} value={`@${m.email}`}>
+              {m.email}
+            </option>
+          ))}
+        </datalist>
+        <button
+          type="button"
+          disabled={isPending || !noteBody.trim()}
+          onClick={() =>
+            run(() => addSupportCaseNoteAction(slug, caseId, noteBody))
+          }
+          className="mt-2 rounded-md bg-amber-700 px-4 py-2 text-sm font-medium text-white hover:bg-amber-600 disabled:opacity-50"
+        >
+          {isPending ? 'Saving…' : 'Post note'}
+        </button>
       </section>
 
       <section

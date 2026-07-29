@@ -74,6 +74,16 @@ export default async function SupportCaseDetailPage({ params }: CasePageProps) {
           messageId: true,
         },
       },
+      notes: {
+        orderBy: { createdAt: 'asc' },
+        select: {
+          id: true,
+          authorClerkId: true,
+          bodyMarkdown: true,
+          mentionedClerkIds: true,
+          createdAt: true,
+        },
+      },
     },
   });
   if (!supportCase) notFound();
@@ -188,6 +198,13 @@ export default async function SupportCaseDetailPage({ params }: CasePageProps) {
               bodyHtmlSanitized: m.bodyHtmlSanitized,
               createdAt: m.createdAt.toISOString(),
               messageId: m.messageId,
+            }))}
+            notes={supportCase.notes.map((n) => ({
+              id: n.id,
+              authorClerkId: n.authorClerkId,
+              bodyMarkdown: n.bodyMarkdown,
+              mentionedClerkIds: n.mentionedClerkIds,
+              createdAt: n.createdAt.toISOString(),
             }))}
             members={members
               .filter(
