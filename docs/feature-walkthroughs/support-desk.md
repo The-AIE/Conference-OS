@@ -28,6 +28,9 @@ Organizer can open Support, see queues with open counts, filter cases, open a ca
 | 5 | Status + assignee. | Lifecycle is OPEN → PENDING → RESOLVED → CLOSED. Assignee picks from event members with a linked Clerk user. Assignment emails the new assignee (when the queue has email updates enabled). | 8 |
 | 5b | Internal notes (amber panel). | Organizers leave private notes with @mentions. Mentions email the teammate; notes never leave the system on outbound replies (#890). | 10 |
 | 6 | Settings — queues and routing. | Create or edit queues (inbound address, SLA minutes). Routing rules are priority-ordered (lower wins): to address, from domain, from email, or subject keyword. | 12 |
+| 5 | Status + assignee. | Lifecycle is OPEN → PENDING → RESOLVED → CLOSED. Assignee picks from event members with a linked Clerk user. | 8 |
+| 6 | Settings — queues and routing. | Create or edit queues (inbound address, SLA minutes). Routing rules are priority-ordered (lower wins): to address, from domain, from email, or subject keyword. Per-queue **CSAT on resolve** is default off (#893). | 12 |
+| 7 | CSAT rollup on Support home. | When CSAT emails have been sent, average score and response rate appear by queue and assignee. | 8 |
 
 ## Operator notes
 
@@ -59,7 +62,6 @@ Related: inbound pipeline (#877) · [`docs/runbooks/support-alerts.md`](../runbo
 ## What fires where
 
 | Workflow | When | Channels | Idempotency |
-|---|---|---|---|
 | **New-case notify** | First inbound creates a case | Slack + Discord (if enabled) + optional queue-owner email | `support-case-new:{caseId}` delivery claim |
 | **Auto-ack** | First inbound of a **new** case, human sender | Resend email to the requester | `SupportCaseMessage.messageId = support-auto-ack/{caseId}` |
 | **Keyword triggers** | Every inbound (subject + body) | Priority bump and/or queue move | Pure data rules; applied once per process run |
@@ -154,7 +156,6 @@ Store via `EventIntegration` row for the event (`integrationId: "support-workflo
 ## Idle defaults
 
 | Setting | Default | Notes |
-|---|---|---|
 | `idleNudgeDays` | 7 | `0` disables nudges |
 | `idleAutoCloseDays` | 14 | `null` or `0` never auto-closes |
 

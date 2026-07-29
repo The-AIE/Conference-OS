@@ -131,6 +131,15 @@ export async function updateSupportCaseStatusAction(
       },
     });
 
+    // #893 CSAT one-shot on resolve (default-off per queue)
+    if (status === 'RESOLVED' && existing.status !== 'RESOLVED') {
+      const { maybeSendCsatOnResolve } = await import('@/lib/support/csat');
+      void maybeSendCsatOnResolve({
+        caseId: existing.id,
+        eventId: event.id,
+      }).catch(() => undefined);
+    }
+
     refreshSupport(slug, caseId);
     return { success: true, id: existing.id };
   } catch (error) {
@@ -822,5 +831,68 @@ export async function ensureDefaultQueuesAction(
   } catch (error) {
     console.error('ensureDefaultQueuesAction failed:', error);
     return { success: false, error: 'Failed to seed default queues' };
+  }
+}
+
+export async function setQueueCsatEnabledAction(
+  slug: string,
+  queueSlug: string,
+  csatEnabled: boolean
+): Promise<SupportActionResult> {
+  try {
+    await requireAdmin();
+    const event = await resolveEvent(slug);
+    if (!event) return { success: false, error: 'Event not found' };
+
+    const qSlug = queueSlug.trim().toLowerCase();
+    if (!qSlug) return { success: false, error: 'Invalid queue' };
+
+    const queue = await prisma.supportQueue.findFirst({
+      where: { eventId: event.id, slug: qSlug },
+      select: { id: true },
+    });
+    if (!queue) return { success: false, error: 'Queue not found' };
+
+    const {
+      SUPPORT_WORKFLOWS_INTEGRATION_ID,
+      parseSupportWorkflowsConfig,
+    } = await import('@/lib/support/workflow-config');
+
+    const existing = await prisma.eventIntegration.findUnique({
+      where: {
+        eventId_integrationId: {
+          eventId: event.id,
+          integrationId: SUPPORT_WORKFLOWS_INTEGRATION_ID,
+        },
+      },
+      select: { id: true, config: true },
+    });
+
+    const parsed = parseSupportWorkflowsConfig(existing?.config ?? null);
+    const queues = { ...(parsed.queues ?? {}) };
+    queues[qSlug] = { ...(queues[qSlug] ?? {}), csatEnabled };
+    const nextConfig = { ...parsed, queues };
+
+    if (existing) {
+      await prisma.eventIntegration.update({
+        where: { id: existing.id },
+        data: { config: nextConfig },
+      });
+    } else {
+      await prisma.eventIntegration.create({
+        data: {
+          eventId: event.id,
+          integrationId: SUPPORT_WORKFLOWS_INTEGRATION_ID,
+          enabled: true,
+          config: nextConfig,
+        },
+      });
+    }
+
+    refreshSupport(slug);
+    return { success: true, message: `CSAT ${csatEnabled ? 'enabled' : 'disabled'} for queue` };
+  } catch (error) {
+    console.error('setQueueCsatEnabledAction failed:', error);
+    return { success: false, error: 'Failed to update CSAT setting' };
   }
 }

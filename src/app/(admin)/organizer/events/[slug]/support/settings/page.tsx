@@ -9,6 +9,8 @@ import { notFound } from 'next/navigation';
 import { requireAdminOrDemoEvent } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { ensureDefaultSupportQueues } from '@/lib/support/queues';
+import { loadWorkflowConfig } from '@/lib/support/workflows';
+import { resolveQueueWorkflowConfig } from '@/lib/support/workflow-config';
 import SupportNav from '../support-nav';
 import SupportSettingsClient from './settings-client';
 
@@ -30,7 +32,7 @@ export default async function SupportSettingsPage({
 
   await ensureDefaultSupportQueues(event.id, { eventSlug: event.slug });
 
-  const [queues, rules] = await Promise.all([
+  const [queues, rules, workflowConfig] = await Promise.all([
     prisma.supportQueue.findMany({
       where: { eventId: event.id },
       orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
@@ -58,6 +60,7 @@ export default async function SupportSettingsPage({
         queue: { select: { name: true } },
       },
     }),
+    loadWorkflowConfig(event.id),
   ]);
 
   return (
@@ -77,6 +80,10 @@ export default async function SupportSettingsPage({
             id: q.id,
             name: q.name,
             slug: q.slug,
+            csatEnabled: resolveQueueWorkflowConfig({
+              config: workflowConfig,
+              queueSlug: q.slug,
+            }).csatEnabled,
             inboundAddress: q.inboundAddress,
             slaMinutes: q.slaMinutes,
             isDefault: q.isDefault,

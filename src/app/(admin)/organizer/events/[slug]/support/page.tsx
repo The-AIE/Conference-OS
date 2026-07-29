@@ -10,6 +10,7 @@ import { notFound } from 'next/navigation';
 import { requireAdminOrDemoEvent } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { PRESENCE_STALE_MS } from '@/lib/support/presence';
+import { loadCsatRollup } from '@/lib/support/csat';
 import { ensureDefaultSupportQueues } from '@/lib/support/queues';
 import {
   SUPPORT_CASE_STATUS_LABELS,
@@ -108,7 +109,7 @@ export default async function SupportDeskPage({
     caseWhere.assigneeClerkId = assigneeFilter;
   }
 
-  const [cases, members, totalOpen] = await Promise.all([
+  const [cases, members, totalOpen, csatRollup] = await Promise.all([
     prisma.supportCase.findMany({
       where: caseWhere,
       orderBy: [{ updatedAt: 'desc' }],
@@ -140,6 +141,7 @@ export default async function SupportDeskPage({
         status: { in: [...OPEN_STATUSES] },
       },
     }),
+    loadCsatRollup(event.id),
   ]);
 
   const memberByUserId = new Map(
@@ -187,6 +189,62 @@ export default async function SupportDeskPage({
           </p>
         </header>
         <SupportNav slug={event.slug} active="queues" />
+
+        {csatRollup.byQueue.some((r) => r.totalResolved > 0) ? (
+          <section
+            aria-labelledby="csat-heading"
+            className="mb-8 rounded-lg border border-gray-700 bg-gray-950/40 p-4"
+          >
+            <h2 id="csat-heading" className="text-lg font-semibold">
+              CSAT rollup
+            </h2>
+            <p className="mt-1 text-sm text-gray-400">
+              Average score (3=great, 1=bad) and response rate among CSAT emails
+              sent. Enable per queue in Settings (default off).
+            </p>
+            <div className="mt-3 grid gap-4 sm:grid-cols-2">
+              <div>
+                <h3 className="text-sm font-medium text-gray-300">By queue</h3>
+                <ul className="mt-2 space-y-1 text-sm">
+                  {csatRollup.byQueue.map((r) => (
+                    <li key={r.key} className="flex justify-between gap-2">
+                      <span className="text-gray-200">{r.label}</span>
+                      <span className="text-gray-400">
+                        {r.averageScore != null
+                          ? r.averageScore.toFixed(2)
+                          : '—'}{' '}
+                        avg · {(r.responseRate * 100).toFixed(0)}% (
+                        {r.responses}/{r.totalResolved})
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+              <div>
+                <h3 className="text-sm font-medium text-gray-300">
+                  By assignee
+                </h3>
+                <ul className="mt-2 space-y-1 text-sm">
+                  {csatRollup.byAssignee.map((r) => (
+                    <li key={r.key} className="flex justify-between gap-2">
+                      <span className="truncate text-gray-200">
+                        {r.key === 'unassigned'
+                          ? 'Unassigned'
+                          : (memberByUserId.get(r.key)?.email ?? r.label)}
+                      </span>
+                      <span className="shrink-0 text-gray-400">
+                        {r.averageScore != null
+                          ? r.averageScore.toFixed(2)
+                          : '—'}{' '}
+                        · {(r.responseRate * 100).toFixed(0)}%
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          </section>
+        ) : null}
 
         <section aria-labelledby="queues-heading" className="mb-8">
           <h2 id="queues-heading" className="mb-3 text-lg font-semibold">

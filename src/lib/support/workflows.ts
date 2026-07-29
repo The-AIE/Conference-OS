@@ -35,7 +35,7 @@ import {
   type SupportCasePriorityName,
 } from '@/lib/support/workflow-config';
 
-async function loadWorkflowConfig(eventId: string) {
+export async function loadWorkflowConfig(eventId: string) {
   const row = await prisma.eventIntegration.findUnique({
     where: {
       eventId_integrationId: {

@@ -64,6 +64,11 @@ export type SupportWorkflowQueueConfig = {
    * at the event-defaults level only (not duplicated per queue unless set).
    */
   keywordTriggers?: KeywordTriggerRule[];
+  /**
+   * #893 CSAT: send one-tap satisfaction email when a case is RESOLVED.
+   * Default **false** until an organizer enables it per queue.
+   */
+  csatEnabled?: boolean;
 };
 
 /**
@@ -176,6 +181,9 @@ function parseQueueConfig(raw: unknown): SupportWorkflowQueueConfig {
   if (typeof obj.autoAckEnabled === 'boolean') {
     out.autoAckEnabled = obj.autoAckEnabled;
   }
+  if (typeof obj.csatEnabled === 'boolean') {
+    out.csatEnabled = obj.csatEnabled;
+  }
   if (typeof obj.autoAckTemplate === 'string') {
     out.autoAckTemplate = obj.autoAckTemplate;
   } else if (obj.autoAckTemplate === null) {
@@ -233,6 +241,8 @@ export type ResolvedQueueWorkflowConfig = {
   idleNudgeDays: number;
   idleAutoCloseDays: number | null;
   keywordTriggers: KeywordTriggerRule[];
+  /** #893 — default false (opt-in per queue). */
+  csatEnabled: boolean;
 };
 
 /**
@@ -281,12 +291,16 @@ export function resolveQueueWorkflowConfig(input: {
     defaults.keywordTriggers ??
     [...DEFAULT_KEYWORD_TRIGGERS];
 
+  const csatEnabled =
+    override.csatEnabled ?? defaults.csatEnabled ?? false;
+
   return {
     enabled,
     ownerEmail,
     autoAckEnabled,
     autoAckTemplate,
     idleNudgeDays,
+    csatEnabled,
     idleAutoCloseDays:
       idleAutoCloseDays === 0 || idleAutoCloseDays == null
         ? null

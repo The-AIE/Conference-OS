@@ -15,6 +15,7 @@ import {
   deleteRoutingRuleAction,
   deleteSupportQueueAction,
   ensureDefaultQueuesAction,
+  setQueueCsatEnabledAction,
   updateRoutingRuleAction,
   updateSupportQueueAction,
 } from '../actions';
@@ -28,6 +29,7 @@ export type QueueRow = {
   isDefault: boolean;
   sortOrder: number;
   caseCount: number;
+  csatEnabled: boolean;
 };
 
 export type RuleRow = {
@@ -139,6 +141,30 @@ export default function SupportSettingsClient({
                 key={q.id}
                 className="rounded-md border border-gray-800 bg-gray-900/50 p-3"
               >
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                  <label className="inline-flex items-center gap-2 text-sm text-gray-300">
+                    <input
+                      type="checkbox"
+                      checked={q.csatEnabled}
+                      disabled={isPending}
+                      onChange={(e) =>
+                        run(() =>
+                          setQueueCsatEnabledAction(
+                            slug,
+                            q.slug,
+                            e.target.checked,
+                          ),
+                        )
+                      }
+                    />
+                    CSAT on resolve
+                    <FieldHelp
+                      fieldId={`csat-${q.id}`}
+                      label="CSAT on resolve"
+                      helpText="When enabled, resolving a case emails the requester one-tap Great/Okay/Bad links. Default off."
+                    />
+                  </label>
+                </div>
                 <form
                   className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4"
                   onSubmit={(e) => {
