@@ -242,6 +242,12 @@ model Event {
   supportQueues          SupportQueue[]
   supportCases           SupportCase[]
   supportRoutingRules    QueueRoutingRule[]
+  /// #889: organizer-saved support queue filter/sort views.
+  supportSavedViews      SupportSavedView[]
+  /// #889: per-CRM-subject deliverable checklists + chaser tracking.
+  crmDeliverables        CrmDeliverable[]
+  /// #889: reusable deliverable checklist templates (role- or benefit-keyed).
+  crmDeliverableTemplates CrmDeliverableTemplate[]
   /// Back-relation for Organization.featuredEvent — the one event the public
   /// homepage leads with. At most one Organization can point at a given Event.
   featuredByOrganization Organization?
@@ -1133,6 +1139,10 @@ model SponsorBenefit {
   // id array, consistent with BoothSpace.tierIds. Empty = tier-only.
   alsoGrantedByAddOnIds String[]               @default([])
   fulfillments          SponsorBenefitStatus[]
+  /// #889: deliverable templates keyed to this benefit.
+  deliverableTemplates  CrmDeliverableTemplate[]
+  /// #889: generated deliverables linked to this benefit (status is independent of fulfillments).
+  deliverables          CrmDeliverable[]
 }
 
 /// Per-sponsor checklist row: has this sponsor taken advantage of this
@@ -1331,6 +1341,8 @@ model EventSponsor {
   booths          BoothSpace[]
   virtualBooth    VirtualBooth?
   compTickets     SponsorCompTicket[] // #139
+  /// #889: CRM deliverables scoped to this event sponsor (e.g. booth graphics).
+  deliverables    CrmDeliverable[]
 }
 
 // ─── ESP INTEGRATION ──────────────────────────────────────
@@ -3499,6 +3511,8 @@ model SupportQueue {
   /// True for the fallback "General" queue used when no rule matches.
   isDefault      Boolean             @default(false)
   sortOrder      Int                 @default(0)
+  /// #889: when true, organizers may receive email updates (assignment / inbound / mention).
+  emailUpdatesEnabled Boolean        @default(true)
   createdAt      DateTime            @default(now())
   updatedAt      DateTime            @updatedAt
   cases          SupportCase[]
@@ -3535,9 +3549,23 @@ model SupportCase {
   /// When an organizer first sent an OUTBOUND reply (SLA clock stop).
   firstResponseAt  DateTime?
   resolvedAt       DateTime?
+  /// #889: free-form case tags for queue filters/saved views.
+  tags             String[]            @default([])
+  /// #889: when set and in the future, case is snoozed out of the default queue.
+  snoozedUntil     DateTime?
+  /// #889 CSAT: one-time public rating token (set on resolve when queue CSAT is on).
+  csatToken        String?             @unique
+  csatSentAt       DateTime?
+  csatScore        Int?
+  csatComment      String?
+  csatRespondedAt  DateTime?
   createdAt        DateTime            @default(now())
   updatedAt        DateTime            @updatedAt
   messages         SupportCaseMessage[]
+  notes            SupportCaseNote[]
+  participants     SupportCaseParticipant[]
+  viewers          SupportCaseViewer[]
+  deliverables     CrmDeliverable[]
 
   @@unique([eventId, number])
   @@index([eventId, status, updatedAt])
@@ -3545,6 +3573,7 @@ model SupportCase {
   @@index([fromEmail])
   @@index([eventId, subjectKind, subjectId])
   @@index([assigneeClerkId])
+  @@index([eventId, snoozedUntil])
 }
 
 /// #877 One email (inbound or outbound) on a SupportCase.
@@ -3602,4 +3631,150 @@ model QueueRoutingRule {
 
   @@index([eventId, enabled, priority])
   @@index([queueId])
+}
+
+// ─── #889 Support / CRM collaboration foundation (additive only) ───────────
+// Lanes A–F build UI/logic on these models. Do not rename SupportCase to "ticket".
+
+/// How a SupportCaseParticipant was attached to a case (TO/CC headers or manual).
+enum SupportParticipantSource {
+  TO
+  CC
+  MANUAL
+}
+
+/// Status of a CRM deliverable checklist item (headshot, slides, booth graphics…).
+enum CrmDeliverableStatus {
+  PENDING
+  RECEIVED
+  WAIVED
+  OVERDUE
+}
+
+/// Kind of CRM deliverable item.
+/// ASSET = contact sends a file/text; DECISION = contact chooses/confirms a benefit option.
+enum CrmDeliverableKind {
+  ASSET
+  DECISION
+}
+
+/// #889 Internal organizer note on a support case (markdown; @mentions in mentionedClerkIds).
+model SupportCaseNote {
+  id                String      @id @default(cuid())
+  caseId            String
+  case              SupportCase @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  authorClerkId     String
+  bodyMarkdown      String
+  /// Clerk user ids @mentioned in the note body (for notification fan-out).
+  mentionedClerkIds String[]    @default([])
+  createdAt         DateTime    @default(now())
+
+  @@index([caseId, createdAt])
+}
+
+/// #889 Email address on the thread (requester TO, CC'd people, or manual add).
+model SupportCaseParticipant {
+  id        String                   @id @default(cuid())
+  caseId    String
+  case      SupportCase              @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  /// Normalized lowercase email.
+  email     String
+  name      String?
+  source    SupportParticipantSource
+  createdAt DateTime                 @default(now())
+
+  @@unique([caseId, email])
+  @@index([email])
+}
+
+/// #889 Organizer-saved queue filter + sort preset (personal or shared within event).
+model SupportSavedView {
+  id           String   @id @default(cuid())
+  eventId      String
+  event        Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  ownerClerkId String
+  name         String
+  /// Serialized queue filters (status, tags, assignee, queue, …).
+  filtersJson  Json
+  /// Serialized column sort ({ field, direction }).
+  sortJson     Json
+  /// When true, visible to all organizers on the event; else owner-only.
+  shared       Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([eventId, ownerClerkId])
+  @@index([eventId, shared])
+}
+
+/// #889 Presence heartbeat for collision detection ("Alex is replying…").
+model SupportCaseViewer {
+  id         String      @id @default(cuid())
+  caseId     String
+  case       SupportCase @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  clerkId    String
+  lastSeenAt DateTime    @default(now())
+  isReplying Boolean     @default(false)
+
+  @@unique([caseId, clerkId])
+  @@index([caseId, lastSeenAt])
+}
+
+/// #889 Reusable deliverable checklist template for an event.
+/// Template may be keyed to a role (appliesToRole) OR a benefit (sponsorBenefitId).
+model CrmDeliverableTemplate {
+  id               String          @id @default(cuid())
+  eventId          String
+  event            Event           @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  name             String
+  /// When set, template applies to subjects of this CRM role (speaker, sponsor, …).
+  appliesToRole    CrmSubjectKind?
+  /// When set, template is keyed to a sponsorship benefit line.
+  sponsorBenefitId String?
+  sponsorBenefit   SponsorBenefit? @relation(fields: [sponsorBenefitId], references: [id], onDelete: SetNull)
+  /// Array of { name, description?, kind, dueOffsetDays }.
+  itemsJson        Json
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+  deliverables     CrmDeliverable[]
+
+  @@index([eventId])
+}
+
+/// #889 Per-CRM-subject deliverable checklist item with optional chaser case link.
+/// Distinct from AssetDeadline (session/speaker asset pipeline); this is CRM-scoped.
+model CrmDeliverable {
+  id                  String                  @id @default(cuid())
+  eventId             String
+  event               Event                   @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  subjectKind         CrmSubjectKind
+  subjectId           String
+  name                String
+  description         String?
+  dueAt               DateTime?
+  status              CrmDeliverableStatus    @default(PENDING)
+  /// ASSET = contact sends a file/text; DECISION = contact chooses/confirms a benefit option.
+  kind                CrmDeliverableKind      @default(ASSET)
+  lastRemindedAt      DateTime?
+  /// Days between automated chaser emails; null = no auto-chase.
+  reminderCadenceDays Int?
+  /// Optional support case opened for chasing this deliverable.
+  caseId              String?
+  case                SupportCase?            @relation(fields: [caseId], references: [id], onDelete: SetNull)
+  /// Optional event-sponsor scope (booth/sponsor deliverables).
+  eventSponsorId      String?
+  eventSponsor        EventSponsor?           @relation(fields: [eventSponsorId], references: [id], onDelete: SetNull)
+  /// Benefit-driven generation per #895 decision 3; NEVER couple status to SponsorBenefitStatus.
+  sponsorBenefitId    String?
+  sponsorBenefit      SponsorBenefit?         @relation(fields: [sponsorBenefitId], references: [id], onDelete: SetNull)
+  /// Template this row was generated from (if any).
+  templateId          String?
+  template            CrmDeliverableTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  createdAt           DateTime                @default(now())
+  updatedAt           DateTime                @updatedAt
+
+  @@index([eventId, status, dueAt])
+  @@index([eventId, subjectKind, subjectId])
+  @@index([caseId])
+  @@index([eventSponsorId])
 }
