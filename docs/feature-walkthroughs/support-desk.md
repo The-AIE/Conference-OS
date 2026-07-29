@@ -22,7 +22,7 @@ Organizer can open Support, see queues with open counts, filter cases, open a ca
 |---|---|---|---|
 | 1 | Support desk home — queue cards with open badges. | Support is the email case desk for this event. Each queue (Sponsors, Tickets, Partners, General, Speakers) shows how many open cases need attention. | 8 |
 | 2 | Case list filters (status / assignee). | Filter by open, status, or assignee. Empty state explains how to land a case: email the queue address. | 8 |
-| 3 | Case detail — thread + CRM sidebar. | Full thread shows inbound and outbound messages. The sidebar shows linked CRM contact and role context when inbound auto-linked the sender. | 12 |
+| 3 | Case detail — thread + CRM sidebar. | Full thread shows inbound and outbound messages. The sidebar shows linked CRM contact and role context when inbound auto-linked the sender. From the CRM person or org profile, **Support history** lists that contact’s cases (open count · total) with links back to each case (#888). | 12 |
 | 4 | Reply box. | Replies go through Resend with In-Reply-To, References, and a `[CASE-nnn]` subject token so the sender’s client keeps one thread. First reply stamps first-response time. | 12 |
 | 5 | Status + assignee. | Lifecycle is OPEN → PENDING → RESOLVED → CLOSED. Assignee picks from event members with a linked Clerk user. | 8 |
 | 6 | Settings — queues and routing. | Create or edit queues (inbound address, SLA minutes). Routing rules are priority-ordered (lower wins): to address, from domain, from email, or subject keyword. | 12 |

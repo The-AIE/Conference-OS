@@ -15,7 +15,12 @@ import {
   resolveCrmSubject,
 } from '@/lib/crm/local';
 import { CRM_PIPELINE_STAGES, CRM_ROLE_LABELS } from '@/lib/crm/local-core';
+import {
+  listSupportHistoryForCrmSubject,
+  resolveEmailsForEventSponsor,
+} from '@/lib/support/crm-history';
 import CrmSubjectPanel from './subject-panel';
+import CrmSupportHistorySection from './support-history';
 
 interface CrmSubjectPageProps {
   params: Promise<{ slug: string; kind: string; id: string }>;
@@ -34,10 +39,31 @@ export default async function CrmSubjectPage({ params }: CrmSubjectPageProps) {
   const detail = await resolveCrmSubject(event.id, kind, id);
   if (!detail) notFound();
 
-  const [enrichment, timeline] = await Promise.all([
+  const relatedEmails =
+    detail.kind === 'EVENT_SPONSOR'
+      ? await resolveEmailsForEventSponsor(event.id, detail.id, detail.email)
+      : [detail.email];
+
+  const [enrichment, timeline, supportHistory, members] = await Promise.all([
     loadCrmSubjectEnrichment(event.id, detail.kind, detail.id),
     buildSubjectTimeline(event.id, detail.kind, detail.id, detail),
+    listSupportHistoryForCrmSubject({
+      eventId: event.id,
+      subjectKind: detail.kind,
+      subjectId: detail.id,
+      emails: relatedEmails,
+      limit: 25,
+    }),
+    prisma.eventMember.findMany({
+      where: { eventId: event.id, status: 'ACTIVE', userId: { not: null } },
+      select: { userId: true, email: true },
+    }),
   ]);
+
+  const memberLabels: Record<string, string> = {};
+  for (const m of members) {
+    if (m.userId) memberLabels[m.userId] = m.email;
+  }
 
   const backHref =
     detail.kind === 'EVENT_SPONSOR'
@@ -88,6 +114,14 @@ export default async function CrmSubjectPage({ params }: CrmSubjectPageProps) {
               ))}
           </dl>
         </header>
+
+        <div className="mb-8">
+          <CrmSupportHistorySection
+            slug={event.slug}
+            history={supportHistory}
+            memberLabels={memberLabels}
+          />
+        </div>
 
         <CrmSubjectPanel
           slug={event.slug}

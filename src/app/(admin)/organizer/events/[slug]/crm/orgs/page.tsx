@@ -10,6 +10,7 @@ import { notFound } from 'next/navigation';
 import { requireAdminOrDemoEvent } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { listCrmOrgs } from '@/lib/crm/local';
+import { countOpenSupportCasesForOrgs } from '@/lib/support/crm-history';
 import CrmNav from '../crm-nav';
 
 interface CrmOrgsPageProps {
@@ -32,6 +33,12 @@ export default async function CrmOrgsPage({
 
   const q = query.q?.trim() ?? '';
   const orgs = await listCrmOrgs(event.id, event.slug, { q });
+
+  const { counts: openCasesByOrg, truncated: openCasesTruncated } =
+    await countOpenSupportCasesForOrgs(
+      event.id,
+      orgs.map((o) => ({ id: o.id, contactEmail: o.contactEmail })),
+    );
 
   return (
     <div className="min-h-screen bg-gray-900 p-6 text-white">
@@ -81,10 +88,17 @@ export default async function CrmOrgsPage({
                   <th className="px-4 py-3 font-medium">Stage</th>
                   <th className="px-4 py-3 font-medium">Tags</th>
                   <th className="px-4 py-3 font-medium">Open tasks</th>
+                  <th className="px-4 py-3 font-medium">Open cases</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-800">
-                {orgs.map((org) => (
+                {orgs.map((org) => {
+                  const openCases = openCasesByOrg.get(org.id) ?? 0;
+                  const openLabel =
+                    openCases > 0 && openCasesTruncated
+                      ? `${openCases}+`
+                      : String(openCases);
+                  return (
                   <tr key={org.id} className="hover:bg-gray-800/60">
                     <td className="px-4 py-3">
                       <Link
@@ -133,8 +147,26 @@ export default async function CrmOrgsPage({
                     <td className="px-4 py-3 text-gray-300">
                       {org.openTaskCount > 0 ? org.openTaskCount : '—'}
                     </td>
+                    <td className="px-4 py-3">
+                      {openCases > 0 ? (
+                        <Link
+                          href={org.href}
+                          className="rounded bg-emerald-900/50 px-2 py-0.5 text-xs font-medium text-emerald-200 hover:bg-emerald-800/60"
+                          title={
+                            openCasesTruncated
+                              ? 'Open support cases (lower bound; scan capped)'
+                              : 'Open support cases (see Support history on profile)'
+                          }
+                        >
+                          {openLabel}
+                        </Link>
+                      ) : (
+                        <span className="text-gray-500">—</span>
+                      )}
+                    </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
