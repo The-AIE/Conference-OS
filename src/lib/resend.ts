@@ -20,16 +20,19 @@ export async function sendEmail({
   text,
   from,
   replyTo,
+  cc,
   headers,
   idempotencyKey,
 }: {
-  to: string;
+  to: string | string[];
   subject: string;
   html: string;
   text?: string;
   from?: string;
   /** Optional Reply-To (#48 audience routing). Omitted when unset. */
   replyTo?: string | string[];
+  /** #892 optional Cc list for support reply-all. */
+  cc?: string | string[];
   /**
    * Custom RFC 5322 headers (e.g. In-Reply-To / References / Message-ID for
    * support-desk threading #878). Passed through to Resend as-is.
@@ -53,6 +56,12 @@ export async function sendEmail({
       ? replyTo.trim()
       : undefined;
 
+  const normalizedCc = Array.isArray(cc)
+    ? cc.map((entry) => entry.trim()).filter(Boolean)
+    : typeof cc === 'string' && cc.trim()
+      ? [cc.trim()]
+      : undefined;
+
   const cleanHeaders =
     headers &&
     Object.fromEntries(
@@ -69,6 +78,7 @@ export async function sendEmail({
         subject,
         html,
         ...(text ? { text } : {}),
+        ...(normalizedCc && normalizedCc.length > 0 ? { cc: normalizedCc } : {}),
         ...(normalizedReplyTo
           ? {
               replyTo: Array.isArray(normalizedReplyTo)

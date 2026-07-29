@@ -59,7 +59,10 @@ export async function replyToSupportCaseAction(
   slug: string,
   caseId: string,
   body: string,
-  expectedLastMessageId?: string | null
+  options?: {
+    expectedLastMessageId?: string | null;
+    replyAll?: boolean;
+  }
 ): Promise<SupportActionResult> {
   try {
     const clerkUserId = await requireAdmin();
@@ -71,7 +74,8 @@ export async function replyToSupportCaseAction(
       eventId: event.id,
       body,
       actorClerkId: clerkUserId,
-      expectedLastMessageId,
+      expectedLastMessageId: options?.expectedLastMessageId,
+      replyAll: options?.replyAll,
     });
 
     if (!result.ok) {
@@ -89,6 +93,72 @@ export async function replyToSupportCaseAction(
   } catch (error) {
     console.error('replyToSupportCaseAction failed:', error);
     return { success: false, error: 'Failed to send reply' };
+  }
+}
+
+export async function addSupportCaseParticipantAction(
+  slug: string,
+  caseId: string,
+  email: string,
+  name?: string | null
+): Promise<SupportActionResult> {
+  try {
+    await requireAdmin();
+    const event = await resolveEvent(slug);
+    if (!event) return { success: false, error: 'Event not found' };
+    const { normalizeEmail } = await import('@/lib/support/parse');
+    const { isAutomatedSenderAddress } = await import('@/lib/support/rules');
+    const em = normalizeEmail(email);
+    if (!em) return { success: false, error: 'Invalid email' };
+    if (isAutomatedSenderAddress(em)) {
+      return { success: false, error: 'Automation addresses cannot be participants' };
+    }
+    const supportCase = await prisma.supportCase.findFirst({
+      where: { id: caseId, eventId: event.id },
+      select: { id: true },
+    });
+    if (!supportCase) return { success: false, error: 'Case not found' };
+
+    await prisma.supportCaseParticipant.upsert({
+      where: { caseId_email: { caseId: supportCase.id, email: em } },
+      create: {
+        caseId: supportCase.id,
+        email: em,
+        name: name?.trim() || null,
+        source: 'MANUAL',
+      },
+      update: { name: name?.trim() || null, source: 'MANUAL' },
+    });
+    refreshSupport(slug, caseId);
+    return { success: true };
+  } catch (error) {
+    console.error('addSupportCaseParticipantAction failed:', error);
+    return { success: false, error: 'Failed to add participant' };
+  }
+}
+
+export async function removeSupportCaseParticipantAction(
+  slug: string,
+  caseId: string,
+  participantId: string
+): Promise<SupportActionResult> {
+  try {
+    await requireAdmin();
+    const event = await resolveEvent(slug);
+    if (!event) return { success: false, error: 'Event not found' };
+    const supportCase = await prisma.supportCase.findFirst({
+      where: { id: caseId, eventId: event.id },
+      select: { id: true },
+    });
+    if (!supportCase) return { success: false, error: 'Case not found' };
+    await prisma.supportCaseParticipant.deleteMany({
+      where: { id: participantId, caseId: supportCase.id },
+    });
+    refreshSupport(slug, caseId);
+    return { success: true };
+  } catch (error) {
+    console.error('removeSupportCaseParticipantAction failed:', error);
+    return { success: false, error: 'Failed to remove participant' };
   }
 }
 

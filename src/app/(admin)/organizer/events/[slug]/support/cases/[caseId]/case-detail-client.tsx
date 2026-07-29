@@ -10,8 +10,10 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState, useTransition } from 'react';
 import {
   addSupportCaseNoteAction,
+  addSupportCaseParticipantAction,
   heartbeatSupportCasePresenceAction,
   moveSupportCaseQueueAction,
+  removeSupportCaseParticipantAction,
   replyToSupportCaseAction,
   updateSupportCaseAssigneeAction,
   updateSupportCasePriorityAction,
@@ -59,6 +61,13 @@ export type CaseNoteView = {
   createdAt: string;
 };
 
+export type CaseParticipantView = {
+  id: string;
+  email: string;
+  name: string | null;
+  source: string;
+};
+
 const PRIORITIES = ['LOW', 'NORMAL', 'HIGH', 'URGENT'] as const;
 
 export default function CaseDetailClient({
@@ -70,6 +79,7 @@ export default function CaseDetailClient({
   queueId,
   messages,
   notes,
+  participants,
   members,
   queues,
   currentClerkId,
@@ -82,6 +92,7 @@ export default function CaseDetailClient({
   queueId: string;
   messages: CaseMessageView[];
   notes: CaseNoteView[];
+  participants: CaseParticipantView[];
   members: MemberOption[];
   queues: QueueOption[];
   currentClerkId: string | null;
@@ -95,6 +106,8 @@ export default function CaseDetailClient({
   const [viewers, setViewers] = useState<
     Array<{ clerkId: string; isReplying: boolean; label: string }>
   >([]);
+  const [replyAll, setReplyAll] = useState(true);
+  const [newParticipant, setNewParticipant] = useState('');
   const [isPending, startTransition] = useTransition();
 
   const lastMessageId = useMemo(
@@ -411,6 +424,79 @@ export default function CaseDetailClient({
       </section>
 
       <section
+        aria-labelledby="participants-heading"
+        className="rounded-lg border border-gray-700 bg-gray-950/40 p-4"
+      >
+        <h2 id="participants-heading" className="text-lg font-semibold">
+          Participants
+        </h2>
+        <p className="mt-1 text-sm text-gray-400">
+          Humans on the thread (To/CC). Automation and queue addresses are never
+          added. Reply-all keeps them on Cc.
+        </p>
+        <ul className="mt-3 space-y-2 text-sm">
+          {participants.length === 0 ? (
+            <li className="text-gray-500">No participants captured yet.</li>
+          ) : (
+            participants.map((p) => (
+              <li
+                key={p.id}
+                className="flex flex-wrap items-center justify-between gap-2 rounded border border-gray-800 px-2 py-1.5"
+              >
+                <span>
+                  <span className="text-gray-200">
+                    {p.name ? `${p.name} <${p.email}>` : p.email}
+                  </span>
+                  <span className="ml-2 text-xs uppercase text-gray-500">
+                    {p.source}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  disabled={isPending}
+                  onClick={() =>
+                    run(() =>
+                      removeSupportCaseParticipantAction(slug, caseId, p.id),
+                    )
+                  }
+                  className="text-xs text-red-300 hover:text-red-200"
+                >
+                  Remove
+                </button>
+              </li>
+            ))
+          )}
+        </ul>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <input
+            type="email"
+            value={newParticipant}
+            onChange={(e) => setNewParticipant(e.target.value)}
+            placeholder="colleague@example.com"
+            className="min-w-[12rem] flex-1 rounded-md border border-gray-600 bg-gray-950 px-3 py-1.5 text-sm text-white"
+          />
+          <button
+            type="button"
+            disabled={isPending || !newParticipant.trim()}
+            onClick={() =>
+              run(async () => {
+                const res = await addSupportCaseParticipantAction(
+                  slug,
+                  caseId,
+                  newParticipant,
+                );
+                if (res.success) setNewParticipant('');
+                return res;
+              })
+            }
+            className="rounded-md border border-gray-600 px-3 py-1.5 text-sm text-gray-200 hover:border-blue-500 disabled:opacity-50"
+          >
+            Add
+          </button>
+        </div>
+      </section>
+
+      <section
         aria-labelledby="reply-heading"
         className="rounded-lg border border-gray-700 bg-gray-950/40 p-4"
       >
@@ -436,6 +522,14 @@ export default function CaseDetailClient({
           className="mt-1 w-full rounded-md border border-gray-600 bg-gray-950 px-3 py-2 text-sm text-white placeholder:text-gray-600"
           placeholder="Type your reply…"
         />
+        <label className="mt-2 inline-flex items-center gap-2 text-sm text-gray-300">
+          <input
+            type="checkbox"
+            checked={replyAll}
+            onChange={(e) => setReplyAll(e.target.checked)}
+          />
+          Reply all (Cc other participants)
+        </label>
         <div className="mt-3 flex flex-wrap items-center gap-3">
           <button
             type="button"
@@ -443,12 +537,10 @@ export default function CaseDetailClient({
             onClick={() =>
               run(
                 () =>
-                  replyToSupportCaseAction(
-                    slug,
-                    caseId,
-                    reply,
-                    lastMessageId,
-                  ),
+                  replyToSupportCaseAction(slug, caseId, reply, {
+                    expectedLastMessageId: lastMessageId,
+                    replyAll,
+                  }),
                 { clearReply: true },
               )
             }

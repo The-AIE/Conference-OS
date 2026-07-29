@@ -597,6 +597,41 @@ export async function processInboundEmail(
     resolvedQueueId = queueId;
   }
 
+  // #892: upsert participants from From / To / Cc (never queue inbound / automation)
+  try {
+    const queueRows = await prisma.supportQueue.findMany({
+      where: { eventId },
+      select: { inboundAddress: true },
+    });
+    const eventRow = await prisma.event.findUnique({
+      where: { id: eventId },
+      select: { supportEmail: true },
+    });
+    const exclude = [
+      ...queueRows.map((q) => q.inboundAddress),
+      eventRow?.supportEmail,
+    ];
+    const { collectParticipantCandidates, upsertCaseParticipants } =
+      await import('@/lib/support/participants');
+    const candidates = collectParticipantCandidates({
+      from: data.from ?? fromEmail,
+      to: data.to ?? [],
+      cc: data.cc ?? [],
+      excludeEmails: exclude,
+    });
+    await upsertCaseParticipants({ caseId, candidates });
+    // New inbound clears snooze so the case reappears in the default queue
+    await prisma.supportCase.update({
+      where: { id: caseId },
+      data: { snoozedUntil: null },
+    });
+  } catch (err) {
+    console.error(
+      'support participant upsert failed',
+      err instanceof Error ? err.message : 'unknown',
+    );
+  }
+
   // #879: fan out workflows (notify / auto-ack / keywords). Best-effort —
   // never fail the inbound accept path if Inngest is unreachable.
   if (resolvedQueueId) {

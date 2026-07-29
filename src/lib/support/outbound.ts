@@ -40,6 +40,11 @@ export type OutboundReplyInput = {
    * drafting. If a newer message exists, reject so the client can refresh.
    */
   expectedLastMessageId?: string | null;
+  /**
+   * #892 Reply-all (default true): To = requester, Cc = other participants.
+   * false → To = requester only.
+   */
+  replyAll?: boolean;
 };
 
 export type OutboundReplyResult =
@@ -123,7 +128,9 @@ export async function sendSupportCaseReply(
 
   // #894 stale-send guard
   if (input.expectedLastMessageId !== undefined) {
-    const latest = supportCase.messages[supportCase.messages.length - 1];
+    const latest = supportCase.messages[supportCase.messages.length - 1] as
+      | { id?: string }
+      | undefined;
     const latestId = latest?.id ?? null;
     const expected = input.expectedLastMessageId || null;
     if (latestId !== expected) {
@@ -136,8 +143,30 @@ export async function sendSupportCaseReply(
     }
   }
 
-  const to = normalizeEmail(supportCase.fromEmail);
-  if (!to) {
+  const requester = normalizeEmail(supportCase.fromEmail);
+  if (!requester) {
+    return {
+      ok: false,
+      error: 'Case has no valid recipient email.',
+      code: 'bad_recipient',
+    };
+  }
+
+  // #892 reply-all recipients
+  const replyAll = input.replyAll !== false;
+  const participants = await prisma.supportCaseParticipant.findMany({
+    where: { caseId: supportCase.id },
+    select: { email: true },
+  });
+  const { buildReplyAllRecipients } = await import(
+    '@/lib/support/participants'
+  );
+  const recipients = buildReplyAllRecipients({
+    requesterEmail: requester,
+    participants,
+    replyAll,
+  });
+  if (recipients.to.length === 0) {
     return {
       ok: false,
       error: 'Case has no valid recipient email.',
@@ -190,7 +219,8 @@ export async function sendSupportCaseReply(
   }
 
   const sendResult = await sendEmail({
-    to,
+    to: recipients.to,
+    cc: recipients.cc.length > 0 ? recipients.cc : undefined,
     subject,
     html: prepared.html,
     text: prepared.bodyText || undefined,
@@ -217,6 +247,7 @@ export async function sendSupportCaseReply(
 
   const stampFirst = !supportCase.firstResponseAt;
   const now = new Date();
+  const storedToEmails = [...recipients.to, ...recipients.cc];
 
   const created = await prisma.$transaction(async (tx) => {
     const msg = await tx.supportCaseMessage.create({
@@ -232,7 +263,7 @@ export async function sendSupportCaseReply(
               ? fromAddress.replace(/^.*<([^>]+)>.*$/, '$1')
               : fromAddress
           ) ?? 'noreply@conferenceos.app',
-        toEmails: [to],
+        toEmails: storedToEmails,
         subject,
         bodyText: prepared.bodyText,
         bodyHtmlSanitized: prepared.bodyHtmlSanitized,

@@ -95,6 +95,15 @@ export default async function SupportCaseDetailPage({ params }: CasePageProps) {
           createdAt: true,
         },
       },
+      participants: {
+        orderBy: { createdAt: 'asc' },
+        select: {
+          id: true,
+          email: true,
+          name: true,
+          source: true,
+        },
+      },
     },
   });
   if (!supportCase) notFound();
@@ -216,6 +225,12 @@ export default async function SupportCaseDetailPage({ params }: CasePageProps) {
               bodyMarkdown: n.bodyMarkdown,
               mentionedClerkIds: n.mentionedClerkIds,
               createdAt: n.createdAt.toISOString(),
+            }))}
+            participants={supportCase.participants.map((p) => ({
+              id: p.id,
+              email: p.email,
+              name: p.name,
+              source: p.source,
             }))}
             members={members
               .filter(
