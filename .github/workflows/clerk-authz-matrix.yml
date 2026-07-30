@@ -56,6 +56,10 @@ concurrency:
 permissions:
   contents: read
 
+# Heap parity with ci.yml (#908): builds/tests OOM at Node's default ~2GB.
+env:
+  NODE_OPTIONS: --max-old-space-size=6144
+
 jobs:
   clerk-authz-matrix:
     name: clerk-authz-matrix

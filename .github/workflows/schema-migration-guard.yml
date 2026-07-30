@@ -35,6 +35,10 @@ concurrency:
   group: schema-migration-guard-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Heap parity with ci.yml (#908): builds/tests OOM at Node's default ~2GB.
+env:
+  NODE_OPTIONS: --max-old-space-size=6144
+
 jobs:
   schema-migration-guard:
     runs-on: ubuntu-latest
