@@ -79,12 +79,13 @@ Canonical checkout:
    fast-forward); never force-push `main`. Then remove worktree + claim row.
 5. **Databases are environment-scoped; Production schema applies serialize.**
    `vercel.json` runs `scripts/build.mjs`, which diffs the deployment's scoped
-   `DATABASE_URL`, rejects destructive/unknown SQL and required fields on
-   existing tables, then runs `prisma db push --skip-generate` only for approved
-   additive drift. Merging schema to `main` IS a Production schema apply —
-   serialize changes and drift-check first (`docs/agent-harness.md`). Local
-   `npm run build` never applies schema. No ad-hoc Production data mutation
-   outside a claimed, logged task.
+   `DATABASE_URL` as an additive-only gate (rejects destructive/unknown SQL and
+   required fields on existing tables before any write), then applies via
+   `prisma migrate deploy` — full migration history, issue #89 reconciled
+   2026-07-22; never reintroduce `db push`. Merging schema to `main` IS a Production
+   schema apply — serialize changes and drift-check first
+   (`docs/agent-harness.md`). Local `npm run build` never applies schema. No
+   ad-hoc Production data mutation outside a claimed, logged task.
 
 **Cloud Cowork sessions:** never run git through the mounted folder
 (`device_bash`) — the FUSE mount breaks git lock cleanup, leaves
@@ -101,9 +102,10 @@ endpoint `ep-noisy-wildflower-amb4t05z` (`neondb`). Vercel Preview and
 Development use the separate `conference-os-nonprod` Neon resource; never copy
 the Production URL into either scope or infer a local URL is safe without
 verifying its environment. A merged schema change can still apply to Production
-through the guarded Vercel build, and Production migration history remains
-unreconciled under #89. The old `conference-os` (puce) project is a deprecated
-duplicate; its git integration was disconnected 2026-07-18. Full details,
+through the guarded Vercel build via `prisma migrate deploy`; Production
+migration history was reconciled under #89 on 2026-07-22. The old
+`conference-os` (puce) project is a deprecated duplicate; its git integration
+was disconnected 2026-07-18. Full details,
 caveats (test Clerk / placeholder Stripe, unreconciled Production migrations),
 and the nonproduction credential-removal and recovery procedure:
 **`docs/DEPLOYMENT.md`**.

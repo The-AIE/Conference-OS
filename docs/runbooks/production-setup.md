@@ -36,9 +36,9 @@ Neon **instant restore** is the production backup mechanism (no separate app-lev
 
 Full emergency steps and freeze checklist: [neon-pitr-restore.md](./neon-pitr-restore.md).
 
-Production migration history is not reconciled with `prisma/migrations/`. Until issue #89 resolves that history, do not run `prisma migrate deploy` against production.
+Production migration history was reconciled with `prisma/migrations/` on 2026-07-22 (issue #89, closed). Production now runs `prisma migrate deploy` as part of every guarded build; do not run it manually against production outside the `scripts/build.mjs` path below.
 
-The canonical Vercel build runs `node scripts/build.mjs`. It performs a read-only schema diff, rejects destructive, required-field, or unknown SQL, and applies only approved additive drift with `prisma db push --skip-generate` before building. Do not bypass that guard.
+The canonical Vercel build runs `node scripts/build.mjs`. It performs a read-only schema diff as an additive-only gate — rejecting destructive, required-field, or unknown SQL before any write — then applies via `prisma migrate deploy` (full migration history, issue #89). Do not bypass that guard, and never reintroduce the historical `db push` apply path it replaced.
 
 Every pull request must also prove that a clean database can be reproduced from
 the committed migration history. CI runs the following immediately after
@@ -53,9 +53,9 @@ npx prisma migrate diff \
 
 Exit code `0` with no diff is required. Exit code `2` means the replayed
 database and `prisma/schema.prisma` differ; add or repair a forward migration
-instead of using `prisma db push` to make the check green. This clean-replay
-gate does not reconcile Production migration history by itself, so the
-Production restrictions below remain in force until #89 is fully completed.
+instead of forcing a schema write outside migration history — never reintroduce `db push` to make this check pass. This clean-replay gate is independent of the
+one-time Production migration-history reconciliation issue #89 completed on
+2026-07-22; both are satisfied on `main` today.
 
 ⚠ `npm run seed` **deletes all data** in every table it touches. Run it only
 against a freshly verified isolated nonproduction database. Issue #88 removed
@@ -179,7 +179,7 @@ webhook): **[email-deliverability.md](./email-deliverability.md)** (#97).
 ## 9. Vercel project configuration
 
 1. Project → Settings → Environment Variables: enter everything from `.env.example` (Production scope; put test keys in Preview scope). Never commit secrets.
-2. Build command: `node scripts/build.mjs` (the guarded schema-diff path; do not replace it with `prisma migrate deploy` until #89 is resolved).
+2. Build command: `node scripts/build.mjs` (the guarded schema path — additive-diff gate, then `prisma migrate deploy`; issue #89 resolved 2026-07-22). Do not replace it with a bare `prisma migrate deploy`, and never reintroduce `db push` outside this script.
 3. Domains: attach the real domain; set `NEXT_PUBLIC_APP_URL` to match.
 4. Enable Vercel Speed Insights (RUM) + set up Lighthouse CI budgets in GitHub Actions (BACKLOG S-6).
 5. Deploy. Verify: `/` renders, `/organizer` requires sign-in, Stripe webhook test event returns 200.

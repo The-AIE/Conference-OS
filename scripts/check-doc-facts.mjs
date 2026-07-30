@@ -154,9 +154,6 @@ const SELF_EXEMPT = new Set([
  * empty map means the guard is fully enforcing.
  */
 export const KNOWN_DEBT = new Map([
-  ['AGENTS.md', 'PR #757 — three-role separation'],
-  ['docs/DEPLOYMENT.md', 'issue #691 — agent-claimed'],
-  ['docs/runbooks/production-setup.md', 'PRs #737 / #693 / #660'],
   ['plugins/conference-os-dev/skills/cos-schema/SKILL.md', 'PR #660 — Prisma 7'],
 ]);
 
