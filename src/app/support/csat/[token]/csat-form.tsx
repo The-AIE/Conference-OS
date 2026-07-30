@@ -8,8 +8,17 @@
 
 import { useState } from 'react';
 
-export default function CsatCommentForm({ token }: { token: string }) {
-  const [score, setScore] = useState<1 | 2 | 3 | null>(null);
+type Score = 1 | 2 | 3;
+
+export default function CsatCommentForm({
+  token,
+  initialScore = null,
+}: {
+  token: string;
+  /** Optional preselect from email one-tap link query (?score=). */
+  initialScore?: Score | null;
+}) {
+  const [score, setScore] = useState<Score | null>(initialScore);
   const [comment, setComment] = useState('');
   const [status, setStatus] = useState<'idle' | 'saving' | 'done' | 'error'>(
     'idle',

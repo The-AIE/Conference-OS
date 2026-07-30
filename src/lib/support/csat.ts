@@ -30,7 +30,15 @@ export function generateCsatToken(): string {
 
 /**
  * On transition to RESOLVED: issue CSAT email once if queue has csatEnabled.
- * Never re-sends when csatToken already set.
+ * Never re-sends after csatSentAt is set (fully delivered).
+ *
+ * Persist-before-send: claim `csatToken` (pending, csatSentAt still null)
+ * before calling Resend, then set `csatSentAt` only after success. That way:
+ * - a crash between send and confirm still has the delivered token recorded
+ * - a retry reuses the SAME token + Resend idempotency key/payload (avoids
+ *   Resend 409 from minting a new token under the same per-case key)
+ * - a failed send leaves the token pending so the next resolve retry can
+ *   re-attempt delivery without minting a colliding token
  */
 export async function maybeSendCsatOnResolve(input: {
   caseId: string;
@@ -53,8 +61,8 @@ export async function maybeSendCsatOnResolve(input: {
   });
   if (!supportCase) return { sent: false, reason: 'case_not_found' };
 
-  // Never re-send
-  if (supportCase.csatToken || supportCase.csatSentAt) {
+  // Fully delivered — never re-send
+  if (supportCase.csatSentAt) {
     return { sent: false, reason: 'already_sent' };
   }
 
@@ -79,12 +87,35 @@ export async function maybeSendCsatOnResolve(input: {
     return { sent: false, reason: 'resend_unconfigured' };
   }
 
-  const token = generateCsatToken();
-  const now = new Date();
-  await prisma.supportCase.update({
-    where: { id: supportCase.id },
-    data: { csatToken: token, csatSentAt: now },
-  });
+  // Reuse a pending token (csatToken set, csatSentAt null) so retries keep
+  // the same email body / Resend idempotency payload. Otherwise claim a new one.
+  let token = supportCase.csatToken;
+  if (!token) {
+    token = generateCsatToken();
+    const claimed = await prisma.supportCase.updateMany({
+      where: {
+        id: supportCase.id,
+        csatToken: null,
+        csatSentAt: null,
+      },
+      data: {
+        csatToken: token,
+        // csatSentAt left null → pending-send until Resend succeeds
+      },
+    });
+    if (claimed.count === 0) {
+      // Concurrent claim won: re-read and either reuse their pending token
+      // or bail if they already confirmed send.
+      const raced = await prisma.supportCase.findFirst({
+        where: { id: supportCase.id },
+        select: { csatToken: true, csatSentAt: true },
+      });
+      if (!raced?.csatToken || raced.csatSentAt) {
+        return { sent: false, reason: 'already_sent' };
+      }
+      token = raced.csatToken;
+    }
+  }
 
   const caseToken = `[CASE-${supportCase.number}]`;
   const base = publicAppUrl(`/api/support/csat/${token}`);
@@ -120,14 +151,39 @@ export async function maybeSendCsatOnResolve(input: {
       idempotencyKey: `support-csat-${supportCase.id}`,
     });
     if (!result.success) {
+      // Token stays pending so a retry reuses the same payload
       return { sent: false, reason: 'send_failed' };
     }
-    return { sent: true };
   } catch {
     return { sent: false, reason: 'send_error' };
   }
+
+  // Confirm delivery: set csatSentAt only after Resend success. Idempotent if
+  // a concurrent handler already confirmed.
+  const confirmed = await prisma.supportCase.updateMany({
+    where: {
+      id: supportCase.id,
+      csatToken: token,
+      csatSentAt: null,
+    },
+    data: {
+      csatSentAt: new Date(),
+    },
+  });
+  if (confirmed.count === 0) {
+    // Another worker confirmed first — still a successful delivery path
+    return { sent: true };
+  }
+
+  return { sent: true };
 }
 
+/**
+ * Record a CSAT response with atomic single-use redeem.
+ *
+ * Uses conditional updateMany (WHERE token + still unconsumed) so concurrent
+ * POSTs cannot both pass a find-then-update check and overwrite each other.
+ */
 export async function recordCsatResponse(input: {
   token: string;
   score: CsatScore;
@@ -141,29 +197,17 @@ export async function recordCsatResponse(input: {
     return { ok: false, reason: 'invalid_token' };
   }
 
-  const supportCase = await prisma.supportCase.findFirst({
-    where: { csatToken: token },
-    select: {
-      id: true,
-      csatRespondedAt: true,
-      csatScore: true,
-    },
-  });
-  if (!supportCase) return { ok: false, reason: 'not_found' };
-
-  // Single-use: already responded
-  if (supportCase.csatRespondedAt != null || supportCase.csatScore != null) {
-    return { ok: true, alreadyResponded: true };
-  }
-
   const comment =
     input.comment && input.comment.trim()
       ? input.comment.trim().slice(0, 2000)
       : null;
 
-  // Invalidate token after use (set respondedAt; keep score)
-  await prisma.supportCase.update({
-    where: { id: supportCase.id },
+  const redeemed = await prisma.supportCase.updateMany({
+    where: {
+      csatToken: token,
+      csatRespondedAt: null,
+      csatScore: null,
+    },
     data: {
       csatScore: input.score,
       csatComment: comment,
@@ -172,7 +216,28 @@ export async function recordCsatResponse(input: {
     },
   });
 
-  return { ok: true };
+  if (redeemed.count === 1) {
+    return { ok: true };
+  }
+
+  // count === 0: not found, or already consumed by a concurrent request
+  const existing = await prisma.supportCase.findFirst({
+    where: { csatToken: token },
+    select: {
+      csatRespondedAt: true,
+      csatScore: true,
+    },
+  });
+  if (!existing) return { ok: false, reason: 'not_found' };
+
+  // Already responded (including lost race): idempotent success
+  if (existing.csatRespondedAt != null || existing.csatScore != null) {
+    return { ok: true, alreadyResponded: true };
+  }
+
+  // Token exists but neither response fields nor update matched — treat as
+  // not redeemable (should be rare; e.g. partial/legacy rows).
+  return { ok: false, reason: 'not_found' };
 }
 
 export type CsatRollupRow = {

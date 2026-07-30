@@ -18,18 +18,17 @@ import {
 
 export const dynamic = 'force-dynamic';
 
-function thanksHtml(already: boolean): string {
-  const msg = already
-    ? 'Thanks — we already recorded your rating.'
-    : 'Thanks for your feedback!';
-  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>Thanks</title>
-<style>body{font-family:system-ui,sans-serif;background:#0f172a;color:#e2e8f0;display:flex;min-height:100vh;align-items:center;justify-content:center;margin:0;padding:1.5rem}main{max-width:28rem;text-align:center}h1{font-size:1.5rem;margin:0 0 .75rem}p{color:#94a3b8;margin:0}</style></head>
-<body><main><h1>${msg}</h1><p>You can close this window.</p></main></body></html>`;
-}
-
 /**
- * One-tap CSAT: GET /api/support/csat/:token?score=1|2|3
- * Rate-limited public endpoint; single-use token.
+ * Public CSAT link entry: GET /api/support/csat/:token[?score=1|2|3]
+ *
+ * Read-only with respect to the CSAT token: scanners/preview bots that GET
+ * the link must not consume the single-use token or record a score. Only POST
+ * may call recordCsatResponse. Always redirects to the form page (optionally
+ * preselecting score via query).
+ *
+ * Note: the shared rate-limiter may still write a counter row (INSERT … ON
+ * CONFLICT UPDATE). That is intentional anti-abuse bookkeeping, not CSAT
+ * state mutation.
  */
 export async function GET(
   request: Request,
@@ -43,36 +42,24 @@ export async function GET(
   }
 
   const url = new URL(request.url);
+  const formUrl = new URL(
+    `/support/csat/${encodeURIComponent(token)}`,
+    url.origin,
+  );
   const scoreRaw = url.searchParams.get('score');
   const scoreNum = scoreRaw ? Number(scoreRaw) : NaN;
-  if (!isCsatScore(scoreNum)) {
-    return NextResponse.redirect(
-      new URL(`/support/csat/${encodeURIComponent(token)}`, url.origin),
-    );
+  if (isCsatScore(scoreNum)) {
+    formUrl.searchParams.set('score', String(scoreNum));
   }
 
-  const result = await recordCsatResponse({
-    token,
-    score: scoreNum as CsatScore,
-  });
-  if (!result.ok) {
-    return new NextResponse(
-      `<!DOCTYPE html><html lang="en"><body style="font-family:system-ui;background:#0f172a;color:#e2e8f0;padding:2rem"><h1>Link invalid or expired</h1><p>This rating link is no longer valid.</p></body></html>`,
-      { status: 404, headers: { 'Content-Type': 'text/html; charset=utf-8' } },
-    );
-  }
-
-  return new NextResponse(thanksHtml(Boolean(result.alreadyResponded)), {
-    status: 200,
-    headers: {
-      'Content-Type': 'text/html; charset=utf-8',
-      'Cache-Control': 'no-store',
-    },
+  return NextResponse.redirect(formUrl, {
+    headers: { 'Cache-Control': 'no-store' },
   });
 }
 
 /**
- * Optional comment form POST { score, comment }.
+ * Submit CSAT rating: POST { score, comment }.
+ * Sole path that may consume the token and record a score.
  */
 export async function POST(
   request: Request,
@@ -98,7 +85,7 @@ export async function POST(
 
   const result = await recordCsatResponse({
     token,
-    score: body.score,
+    score: body.score as CsatScore,
     comment: typeof body.comment === 'string' ? body.comment : null,
   });
   if (!result.ok) {
