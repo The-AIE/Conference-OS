@@ -6,6 +6,7 @@
 
 import { describe, expect, it } from 'vitest';
 import {
+  eventCardHasReplays,
   eventCardLocationLabel,
   eventCardPrimaryActionLabel,
   eventCardTypeChipLabel,
@@ -143,5 +144,41 @@ describe('eventCardPrimaryActionLabel (#831)', () => {
         eventType: 'MEETUP',
       })
     ).toBe('View Event');
+  });
+
+  it('returns Watch replays for past cards with session recordings (#915)', () => {
+    expect(
+      eventCardPrimaryActionLabel({
+        isPreplatformImport: false,
+        isUpcoming: false,
+        isPast: true,
+        hasReplays: true,
+        eventType: 'VIRTUAL',
+      })
+    ).toBe('Watch replays');
+  });
+
+  it('does not use Watch replays for upcoming cards even if hasReplays is set', () => {
+    expect(
+      eventCardPrimaryActionLabel({
+        isPreplatformImport: false,
+        isUpcoming: true,
+        hasReplays: true,
+        eventType: 'VIRTUAL',
+      })
+    ).toBe(getEventTypeCapabilities('VIRTUAL').registerCtaLabel);
+  });
+});
+
+describe('eventCardHasReplays (#915)', () => {
+  it('is true when replaySessionCount > 0', () => {
+    expect(eventCardHasReplays({ replaySessionCount: 1 })).toBe(true);
+    expect(eventCardHasReplays({ replaySessionCount: 3 })).toBe(true);
+  });
+
+  it('is false when count is missing or zero', () => {
+    expect(eventCardHasReplays({ replaySessionCount: 0 })).toBe(false);
+    expect(eventCardHasReplays({ replaySessionCount: null })).toBe(false);
+    expect(eventCardHasReplays({})).toBe(false);
   });
 });

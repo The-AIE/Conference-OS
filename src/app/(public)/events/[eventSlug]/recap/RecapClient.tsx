@@ -8,7 +8,9 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { SessionRecordingEmbed } from "@/components/session-recording-embed";
 import { format } from "date-fns";
+import { PlayCircle } from "lucide-react";
 
 type SessionWithReviews = {
   id: string;
@@ -41,56 +43,6 @@ type SessionWithReviews = {
     cardImageUrl: string;
   }[];
 };
-
-function VideoEmbed({ url, platform }: { url: string; platform: string | null }) {
-  if (platform === "youtube" || url.includes("youtube.com") || url.includes("youtu.be")) {
-    // Extract video ID
-    let videoId = "";
-    if (url.includes("youtu.be/")) {
-      videoId = url.split("youtu.be/")[1]?.split("?")[0] || "";
-    } else {
-      const match = url.match(/[?&]v=([^&]+)/);
-      videoId = match?.[1] || "";
-    }
-    if (!videoId) return <a href={url} target="_blank" rel="noopener noreferrer" className="text-blue-600 underline">Watch Video</a>;
-
-    return (
-      <div className="aspect-video rounded-lg overflow-hidden">
-        <iframe
-          src={`https://www.youtube-nocookie.com/embed/${videoId}`}
-          className="w-full h-full"
-          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-          allowFullScreen
-          title="Video"
-        />
-      </div>
-    );
-  }
-
-  if (platform === "vimeo" || url.includes("vimeo.com")) {
-    const match = url.match(/vimeo\.com\/(\d+)/);
-    const videoId = match?.[1];
-    if (!videoId) return <a href={url} target="_blank" rel="noopener noreferrer" className="text-blue-600 underline">Watch Video</a>;
-
-    return (
-      <div className="aspect-video rounded-lg overflow-hidden">
-        <iframe
-          src={`https://player.vimeo.com/video/${videoId}?dnt=1`}
-          className="w-full h-full"
-          allow="autoplay; fullscreen; picture-in-picture"
-          allowFullScreen
-          title="Video"
-        />
-      </div>
-    );
-  }
-
-  return (
-    <a href={url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 text-blue-600 underline">
-      Watch Video
-    </a>
-  );
-}
 
 function StarRating({ rating }: { rating: number }) {
   return (
@@ -194,8 +146,9 @@ export function RecapClient({
                       <div className="flex items-center gap-3 shrink-0">
                         {avg > 0 && <StarRating rating={avg} />}
                         {videoUrl && (
-                          <span className="text-xs bg-blue-100 text-blue-700 px-2 py-1 rounded">
-                            Video
+                          <span className="inline-flex items-center gap-1 text-xs bg-blue-100 text-blue-700 px-2 py-1 rounded">
+                            <PlayCircle className="h-3.5 w-3.5" aria-hidden />
+                            Replay
                           </span>
                         )}
                         <span className="text-muted-foreground">{isExpanded ? "\u25B2" : "\u25BC"}</span>
@@ -223,9 +176,9 @@ export function RecapClient({
                       )}
 
                       {videoUrl && (
-                        <VideoEmbed
+                        <SessionRecordingEmbed
                           url={videoUrl}
-                          platform={null}
+                          title={`${session.title} recording`}
                         />
                       )}
 

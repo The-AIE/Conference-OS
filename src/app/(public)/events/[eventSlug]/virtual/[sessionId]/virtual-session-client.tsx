@@ -24,6 +24,7 @@ import {
   resolveVirtualSessionJoinUrl,
   resolveVirtualSessionRegistrationUrl,
 } from '@/lib/webinar-providers';
+import { SessionRecordingEmbed } from '@/components/session-recording-embed';
 
 // page.tsx serializes Date fields to ISO strings before passing this
 // session across the client boundary.
@@ -162,16 +163,12 @@ export default function VirtualSessionClient({
       {isSessionEnded && sessionStatus !== VirtualSessionStatus.CANCELLED && (
         <div className="mb-8 p-4 bg-gray-50 border border-gray-200 rounded-lg">
           <p className="text-gray-800 font-medium mb-4">Session has ended</p>
-          {virtualSession.recordingUrl && (
-            <a
-              href={virtualSession.recordingUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-2 text-nebula-600 hover:text-nebula-700 font-medium"
-            >
-              <PlayCircle className="h-5 w-5" />
-              Watch Recording
-            </a>
+          {(virtualSession.recordingUrl || session.recordingUrl) && (
+            <SessionRecordingEmbed
+              url={(virtualSession.recordingUrl || session.recordingUrl)!}
+              title={`${session.title} recording`}
+              compact
+            />
           )}
         </div>
       )}

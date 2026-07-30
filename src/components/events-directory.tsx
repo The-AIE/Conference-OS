@@ -17,10 +17,11 @@
 import { prisma } from '@/lib/db';
 import Link from 'next/link';
 import { format } from 'date-fns';
-import { Calendar, MapPin, Users, ArrowRight, Archive, ExternalLink } from 'lucide-react';
+import { Calendar, MapPin, Users, ArrowRight, Archive, ExternalLink, PlayCircle } from 'lucide-react';
 import { fetchDisplayMeetupEvents, MEETUP_GROUP_URL } from '@/lib/meetup';
 import { formatEventCardStatsLine } from '@/lib/public-availability-messaging';
 import {
+  eventCardHasReplays,
   eventCardLocationLabel,
   eventCardPrimaryActionLabel,
   eventCardTypeChipLabel,
@@ -36,6 +37,18 @@ export async function EventsDirectory() {
     include: {
       venue: true,
       _count: { select: { registrations: true, sessions: true, tracks: true } },
+      // #915: existence check for public session recordings (recap surface).
+      sessions: {
+        where: {
+          isPublished: true,
+          OR: [
+            { recordingUrl: { not: null } },
+            { virtualSession: { is: { recordingUrl: { not: null } } } },
+          ],
+        },
+        select: { id: true, recordingUrl: true, virtualSession: { select: { recordingUrl: true } } },
+        take: 5,
+      },
     },
     orderBy: { startDate: 'desc' },
   });
@@ -67,7 +80,22 @@ export async function EventsDirectory() {
     // empty in-app event page. Native ConferenceOS events always link in.
     const isPreplatformImport =
       event._count.sessions === 0 && event._count.registrations === 0 && !!event.websiteUrl;
-    const href = isPreplatformImport ? event.websiteUrl! : `/events/${event.slug}`;
+    // #915: past cards with real recording URLs deep-link to /recap.
+    const hasReplays =
+      !showRegisterCta &&
+      !isPreplatformImport &&
+      eventCardHasReplays({
+        replaySessionCount: event.sessions.filter(
+          (s) =>
+            Boolean(s.recordingUrl?.trim()) ||
+            Boolean(s.virtualSession?.recordingUrl?.trim())
+        ).length,
+      });
+    const href = isPreplatformImport
+      ? event.websiteUrl!
+      : hasReplays
+        ? `/events/${event.slug}/recap`
+        : `/events/${event.slug}`;
     const linkProps = isPreplatformImport
       ? { target: '_blank', rel: 'noopener noreferrer' }
       : {};
@@ -78,6 +106,7 @@ export async function EventsDirectory() {
       isPreplatformImport,
       isUpcoming: showRegisterCta,
       eventType: event.eventType,
+      hasReplays,
     });
     const actionLabel = `${primaryCta}: ${event.name}`;
 
@@ -114,8 +143,16 @@ export async function EventsDirectory() {
           )}
         </div>
         <div className="flex-1">
-          <div className="mb-2 inline-flex rounded-full bg-rocket-400/15 px-2.5 py-0.5 text-xs font-medium text-rocket-300">
-            {typeChip}
+          <div className="mb-2 flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-full bg-rocket-400/15 px-2.5 py-0.5 text-xs font-medium text-rocket-300">
+              {typeChip}
+            </div>
+            {hasReplays && (
+              <div className="inline-flex items-center gap-1 rounded-full bg-nebula-400/15 px-2.5 py-0.5 text-xs font-medium text-nebula-300">
+                <PlayCircle className="h-3.5 w-3.5" aria-hidden />
+                Watch replays
+              </div>
+            )}
           </div>
           <h3 className="text-xl font-semibold text-white transition-colors group-hover:text-nebula-300">
             {event.name}

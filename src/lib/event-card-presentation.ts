@@ -58,6 +58,7 @@ export function eventCardLocationLabel(
  * Visible primary action label on the card footer.
  * - Pre-platform imports (empty native data + external website) → View Recap
  * - Upcoming native events → type-aware register CTA (Register / RSVP / …)
+ * - Past / archive with session replays → Watch replays (#915)
  * - Past / archive → View Event
  */
 export function eventCardPrimaryActionLabel(input: {
@@ -65,11 +66,25 @@ export function eventCardPrimaryActionLabel(input: {
   isUpcoming: boolean;
   eventType: string | null | undefined;
   isPast?: boolean;
+  /** #915: past event has at least one published session with a recording URL. */
+  hasReplays?: boolean;
 }): string {
   if (input.isPreplatformImport) return 'View Recap';
   const isPast = input.isPast === true || !input.isUpcoming;
   if (!isPast && input.isUpcoming) {
     return getEventTypeCapabilities(input.eventType).registerCtaLabel;
   }
+  if (isPast && input.hasReplays) return 'Watch replays';
   return 'View Event';
+}
+
+/**
+ * #915 — true when a past archive card should surface the "Watch replays"
+ * badge/CTA. Requires at least one published session with a non-empty
+ * recording URL (Session.recordingUrl and/or VirtualSession.recordingUrl).
+ */
+export function eventCardHasReplays(input: {
+  replaySessionCount?: number | null;
+}): boolean {
+  return (input.replaySessionCount ?? 0) > 0;
 }
