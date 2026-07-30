@@ -13,17 +13,25 @@
 
 import { PlayCircle } from 'lucide-react';
 
+// YouTube IDs are always 11 chars of [A-Za-z0-9_-]; Vimeo IDs are numeric.
+// Validate after extraction so a malformed/hostile recordingUrl can never
+// smuggle extra characters into the iframe `src` we build below.
+const YOUTUBE_ID_PATTERN = /^[A-Za-z0-9_-]{11}$/;
+const VIMEO_ID_PATTERN = /^\d+$/;
+
 function youtubeVideoId(url: string): string | null {
+  let raw: string | null = null;
   if (url.includes('youtu.be/')) {
-    return url.split('youtu.be/')[1]?.split(/[?#]/)[0] || null;
+    raw = url.split('youtu.be/')[1]?.split(/[?#]/)[0] || null;
+  } else {
+    raw = url.match(/[?&]v=([^&]+)/)?.[1] || null;
   }
-  const match = url.match(/[?&]v=([^&]+)/);
-  return match?.[1] || null;
+  return raw && YOUTUBE_ID_PATTERN.test(raw) ? raw : null;
 }
 
 function vimeoVideoId(url: string): string | null {
-  const match = url.match(/vimeo\.com\/(\d+)/);
-  return match?.[1] || null;
+  const raw = url.match(/vimeo\.com\/(\d+)/)?.[1] || null;
+  return raw && VIMEO_ID_PATTERN.test(raw) ? raw : null;
 }
 
 function youtubeThumbnailUrl(videoId: string): string {
