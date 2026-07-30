@@ -33,7 +33,7 @@ Status: 🔴 open · 🟡 in progress · 🟢 done · ⚪ parked
 |----|-----|--------|------|--------|
 | F-1 | P0 | 🔴 | SMS engagement suite (handoff doc: router, broadcasts, opt-in, reminders, ratings, testimonials) | §B,C,E |
 | F-2 | P0 | 🟡 | Org home at `/` (allthingsai.org format) + `/organizer` rename + event marketing pages w/ hero, featured speakers, sponsor marquee | §J,O |
-| F-3 | P0 | 🔴 | Multi-event showcase: `/2026` archive pages (recap: speakers, slides, recordings) | §O |
+| F-3 | P0 | 🟡 | Multi-event showcase: `/2026` archive pages (recap: speakers, slides, recordings). First slice — replay surfacing for past virtual events + demo/seed event — filed as #915 (2026-07-29); rest of the epic (cross-event speaker/slide archive) still unscoped. | §O |
 | F-4 | P0 | 🔴 | Agent-native layer: one service layer, Zod boundaries, optimistic locking, idempotency keys, audit log, domain-event outbox + Inngest | §G |
 | F-5 | P1 | 🔴 | Speaker + sponsor profile pages; SpeakerProfile model; featured curation | §K |
 | F-6 | P1 | 🟢 | Asset deadlines — **absorbed into #895** (2026-07-28): use CrmDeliverable + speaker pack; chasers in #895 PR2 | §L |
