@@ -9,11 +9,26 @@
  * Free of Prisma / network so unit tests need no I/O.
  */
 
-/** Normalize an email address for storage and comparison. */
+/**
+ * Normalize an email address for storage and comparison.
+ *
+ * Bare address only (#924): rejects CR/LF (before trim so edge control
+ * chars cannot be hidden), commas, angle-bracket display-name forms, and
+ * anything that is not `local-part@domain.tld`. Callers treat null as invalid.
+ * Display-name parsing belongs in `parseFromHeader`, not here.
+ */
 export function normalizeEmail(raw: string | null | undefined): string | null {
   if (raw == null) return null;
+  // CR/LF before trim — trimming must not hide control chars at the edges.
+  if (/[\r\n]/.test(raw)) return null;
   const trimmed = raw.trim().toLowerCase();
-  if (!trimmed || !trimmed.includes('@')) return null;
+  if (!trimmed) return null;
+  // This helper only accepts bare addresses; angle-bracket forms are rejected.
+  if (trimmed.includes('<') || trimmed.includes('>')) return null;
+  // Multi-recipient / header-injection syntax.
+  if (trimmed.includes(',')) return null;
+  // Real local-part@domain.tld (domain must contain a dot).
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) return null;
   return trimmed.slice(0, 320);
 }
 

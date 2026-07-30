@@ -153,11 +153,23 @@ export async function sendSupportCaseReply(
   }
 
   // #892 reply-all recipients
+  // #924: re-filter against current queue inbounds + event support email +
+  // automation-sender guard (participant rows can go stale after capture).
   const replyAll = input.replyAll !== false;
-  const participants = await prisma.supportCaseParticipant.findMany({
-    where: { caseId: supportCase.id },
-    select: { email: true },
-  });
+  const [participants, queueRows, eventRow] = await Promise.all([
+    prisma.supportCaseParticipant.findMany({
+      where: { caseId: supportCase.id },
+      select: { email: true },
+    }),
+    prisma.supportQueue.findMany({
+      where: { eventId: input.eventId },
+      select: { inboundAddress: true },
+    }),
+    prisma.event.findUnique({
+      where: { id: input.eventId },
+      select: { supportEmail: true },
+    }),
+  ]);
   const { buildReplyAllRecipients } = await import(
     '@/lib/support/participants'
   );
@@ -165,6 +177,11 @@ export async function sendSupportCaseReply(
     requesterEmail: requester,
     participants,
     replyAll,
+    excludeEmails: [
+      ...queueRows.map((q) => q.inboundAddress),
+      eventRow?.supportEmail,
+      supportCase.queue?.inboundAddress,
+    ],
   });
   if (recipients.to.length === 0) {
     return {

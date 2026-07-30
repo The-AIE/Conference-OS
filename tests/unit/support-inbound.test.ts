@@ -10,6 +10,7 @@ import {
   emailDomain,
   extractMessageIdsFromHeader,
   normalizeAddressList,
+  normalizeEmail,
   normalizeMessageId,
   parseFromHeader,
 } from '@/lib/support/parse';
@@ -60,6 +61,40 @@ describe('support parse helpers', () => {
       normalizeAddressList(['Bob <Bob@Host.COM>', 'bob@host.com', 'bad'])
     ).toEqual(['bob@host.com']);
     expect(emailDomain('User@Sub.Example.ORG')).toBe('sub.example.org');
+  });
+
+  it('#924 normalizeEmail rejects CR/LF, commas, and multi-@ syntax', () => {
+    expect(normalizeEmail('ada@example.com')).toBe('ada@example.com');
+    expect(normalizeEmail('  Ada@Example.COM  ')).toBe('ada@example.com');
+    // Header injection (including CR/LF only at edges — before trim)
+    expect(normalizeEmail('user@x.com\r\nBcc: evil@x.com')).toBeNull();
+    expect(normalizeEmail('user@x.com\nevil@x.com')).toBeNull();
+    expect(normalizeEmail('\r\nada@example.com')).toBeNull();
+    expect(normalizeEmail('ada@example.com\n')).toBeNull();
+    // Multi-address / second address via comma
+    expect(normalizeEmail('a@b.com,c@d.com')).toBeNull();
+    // More than one @
+    expect(normalizeEmail('a@b@c.com')).toBeNull();
+    expect(normalizeEmail('not-an-email')).toBeNull();
+    expect(normalizeEmail('')).toBeNull();
+  });
+
+  it('#924 normalizeEmail requires bare local-part@domain.tld; rejects angle-brackets and bare-@', () => {
+    // Angle-bracket / display-name forms must never pass normalizeEmail
+    expect(normalizeEmail('Name <a@example.com>')).toBeNull();
+    expect(normalizeEmail('<a@example.com>')).toBeNull();
+    expect(normalizeEmail('Ada Lovelace <Ada@Example.COM>')).toBeNull();
+    // Incomplete / bare-@ shapes
+    expect(normalizeEmail('@')).toBeNull();
+    expect(normalizeEmail('a@')).toBeNull();
+    expect(normalizeEmail('@domain')).toBeNull();
+    expect(normalizeEmail('@domain.com')).toBeNull();
+    expect(normalizeEmail('a@b')).toBeNull(); // no domain dot
+    // Still accepts real bare addresses
+    expect(normalizeEmail('a@b.com')).toBe('a@b.com');
+    expect(normalizeEmail('  User@Sub.Example.ORG  ')).toBe(
+      'user@sub.example.org',
+    );
   });
 });
 

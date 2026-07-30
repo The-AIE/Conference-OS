@@ -113,6 +113,31 @@ export async function addSupportCaseParticipantAction(
     if (isAutomatedSenderAddress(em)) {
       return { success: false, error: 'Automation addresses cannot be participants' };
     }
+    // #924: reject the event support mailbox and ALL queue inbound addresses
+    // for this event (not just one queue) — they would mail-loop on reply-all.
+    const [eventRow, queueRows] = await Promise.all([
+      prisma.event.findUnique({
+        where: { id: event.id },
+        select: { supportEmail: true },
+      }),
+      prisma.supportQueue.findMany({
+        where: { eventId: event.id },
+        select: { inboundAddress: true },
+      }),
+    ]);
+    const blocked = new Set<string>();
+    const supportEm = normalizeEmail(eventRow?.supportEmail);
+    if (supportEm) blocked.add(supportEm);
+    for (const q of queueRows) {
+      const inbound = normalizeEmail(q.inboundAddress);
+      if (inbound) blocked.add(inbound);
+    }
+    if (blocked.has(em)) {
+      return {
+        success: false,
+        error: 'Event support and queue inbound addresses cannot be participants',
+      };
+    }
     const supportCase = await prisma.supportCase.findFirst({
       where: { id: caseId, eventId: event.id },
       select: { id: true },
