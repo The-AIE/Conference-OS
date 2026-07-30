@@ -183,6 +183,9 @@ const DESTRUCTIVE_SQL_PATTERNS = [
   { name: "DROP INDEX", re: /\bDROP\s+INDEX\b/i },
   { name: "DROP SCHEMA", re: /\bDROP\s+SCHEMA\b/i },
   { name: "DROP DATABASE", re: /\bDROP\s+DATABASE\b/i },
+  { name: "DROP MATERIALIZED VIEW", re: /\bDROP\s+MATERIALIZED\s+VIEW\b/i },
+  { name: "DROP VIEW", re: /\bDROP\s+VIEW\b/i },
+  { name: "DROP OWNED", re: /\bDROP\s+OWNED\b/i },
   { name: "TRUNCATE", re: /\bTRUNCATE\b/i },
   { name: "DROP COLUMN", re: /\bDROP\s+COLUMN\b/i },
   { name: "DROP CONSTRAINT", re: /\bDROP\s+CONSTRAINT\b/i },
@@ -190,19 +193,162 @@ const DESTRUCTIVE_SQL_PATTERNS = [
   { name: "RENAME COLUMN", re: /\bRENAME\s+COLUMN\b/i },
   { name: "RENAME TO", re: /\bRENAME\s+TO\b/i },
   // DELETE without WHERE is data destruction; with WHERE is still rejected for migrations.
+  // Anchored so a harmless `ON DELETE RESTRICT`/`ON UPDATE CASCADE` foreign-key
+  // clause elsewhere in an ALTER TABLE statement doesn't false-positive.
+  // classifyDestructiveStatement() recurses into any leading `WITH ... AS (...)`
+  // CTE prologue (both its bodies and its trailing command) so
+  // `WITH x AS (...) DELETE FROM ...` and `WITH x AS (DELETE FROM ...) SELECT ...`
+  // both still hit this anchor on the sub-statement that actually starts with it.
   { name: "DELETE", re: /^\s*DELETE\s+FROM\b/i },
-  { name: "UPDATE without WHERE", re: /^\s*UPDATE\b[\s\S]*\bSET\b(?![\s\S]*\bWHERE\b)/i },
+  {
+    name: "UPDATE without WHERE",
+    re: /^\s*UPDATE\b[\s\S]*\bSET\b(?![\s\S]*\bWHERE\b)/i,
+  },
 ];
 
 /**
- * Classify a single SQL statement as destructive (returns reason) or null.
+ * Parse a leading `WITH [RECURSIVE] name [(cols)] AS ( body ) [, ...]`
+ * common table expression prologue.
+ *
+ * PostgreSQL allows a CTE `body` to itself be INSERT/UPDATE/DELETE (a
+ * "data-modifying CTE"), not just SELECT — `WITH gone AS (DELETE FROM "T"
+ * RETURNING *) SELECT * FROM gone` really does delete rows. So this returns
+ * both the raw text of every top-level CTE body (to be re-classified
+ * recursively) and the trailing command after the CTE list (DELETE, UPDATE,
+ * INSERT, SELECT, MERGE) so the existing anchored patterns still catch
+ * `WITH x AS (...) DELETE FROM ...`.
+ *
+ * Returns `null` if the input doesn't start with WITH or the structure can't
+ * be located. Paren/quote tracking mirrors splitOutsideQuotes so nested
+ * CTEs and string literals containing parens/commas don't confuse the scan.
  */
-export function classifyDestructiveStatement(statement) {
+export function parseCtePrologue(statement) {
+  const trimmed = statement.replace(/^\s+/, "");
+  const leadMatch = trimmed.match(/^WITH\s+(RECURSIVE\s+)?/i);
+  if (!leadMatch) return null;
+
+  const bodies = [];
+  let bodyStart = -1;
+  let index = leadMatch[0].length;
+  let singleQuoted = false;
+  let doubleQuoted = false;
+  let parens = 0;
+
+  while (index < trimmed.length) {
+    const character = trimmed[index];
+    const next = trimmed[index + 1];
+
+    if (singleQuoted) {
+      if (character === "'" && next === "'") {
+        index += 2;
+        continue;
+      }
+      if (character === "'") singleQuoted = false;
+      index += 1;
+      continue;
+    }
+
+    if (doubleQuoted) {
+      if (character === '"' && next === '"') {
+        index += 2;
+        continue;
+      }
+      if (character === '"') doubleQuoted = false;
+      index += 1;
+      continue;
+    }
+
+    if (character === "'") {
+      singleQuoted = true;
+      index += 1;
+      continue;
+    }
+
+    if (character === '"') {
+      doubleQuoted = true;
+      index += 1;
+      continue;
+    }
+
+    if (character === "(") {
+      // A "(" opening at depth 0 right after `AS` (optionally `AS MATERIALIZED`
+      // / `AS NOT MATERIALIZED`, both valid PostgreSQL CTE syntax) starts a CTE
+      // body; other depth-0 "(" (e.g. a column list `name(col1, col2) AS (...)`)
+      // do not.
+      if (
+        parens === 0 &&
+        /\bAS(\s+(NOT\s+)?MATERIALIZED)?\s*$/i.test(trimmed.slice(0, index))
+      ) {
+        bodyStart = index + 1;
+      }
+      parens += 1;
+      index += 1;
+      continue;
+    }
+
+    if (character === ")") {
+      parens = Math.max(0, parens - 1);
+      if (parens === 0 && bodyStart !== -1) {
+        bodies.push(trimmed.slice(bodyStart, index));
+        bodyStart = -1;
+      }
+      index += 1;
+      continue;
+    }
+
+    if (parens === 0) {
+      if (character === "," || /\s/.test(character)) {
+        index += 1;
+        continue;
+      }
+      const rest = trimmed.slice(index);
+      if (/^(DELETE|UPDATE|INSERT|SELECT|MERGE)\b/i.test(rest)) {
+        return { bodies, trailing: rest };
+      }
+    }
+
+    index += 1;
+  }
+
+  return { bodies, trailing: null };
+}
+
+/**
+ * Classify a single SQL statement as destructive (returns reason) or null.
+ * Recurses into CTE bodies (`WITH x AS (DELETE FROM ...) SELECT ...` is a
+ * real data-modifying CTE, not just its trailing SELECT) and into the
+ * trailing command after a CTE list, so `WITH ... AS (...) DELETE FROM ...`
+ * can't dodge the anchored DELETE/UPDATE patterns by prefixing a CTE.
+ */
+export function classifyDestructiveStatement(statement, depth = 0) {
   const normalized = statement.trim();
   if (!normalized || normalized.startsWith("--")) return null;
+
   for (const { name, re } of DESTRUCTIVE_SQL_PATTERNS) {
     if (re.test(normalized)) return name;
   }
+
+  // Guard against pathological/malicious nesting; real migrations don't
+  // nest CTEs anywhere near this deep.
+  if (depth >= 20) return null;
+
+  if (/^WITH\b/i.test(normalized)) {
+    const prologue = parseCtePrologue(normalized);
+    if (prologue) {
+      for (const body of prologue.bodies) {
+        const bodyReason = classifyDestructiveStatement(body, depth + 1);
+        if (bodyReason) return bodyReason;
+      }
+      if (prologue.trailing) {
+        const trailingReason = classifyDestructiveStatement(
+          prologue.trailing,
+          depth + 1
+        );
+        if (trailingReason) return trailingReason;
+      }
+    }
+  }
+
   return null;
 }
 
@@ -317,3 +463,4 @@ export function redactDatabaseCredentials(output, databaseUrl) {
 
   return redacted;
 }
+

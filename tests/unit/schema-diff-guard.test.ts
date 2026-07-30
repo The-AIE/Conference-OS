@@ -134,6 +134,117 @@ describe("schema diff guard", () => {
     expect(additive.safe).toBe(true);
   });
 
+  it("rejects DROP VIEW and DROP OWNED", () => {
+    expect(classifyDestructiveStatement('DROP VIEW "RegistrationSummary";')).toBe(
+      "DROP VIEW"
+    );
+    expect(classifyDestructiveStatement("DROP OWNED BY schema_user;")).toBe(
+      "DROP OWNED"
+    );
+
+    const dropView = inspectMigrationSql('DROP VIEW "RegistrationSummary";');
+    expect(dropView.safe).toBe(false);
+    expect(dropView.rejected[0].reason).toBe("DROP VIEW");
+  });
+
+  it("rejects DELETE/UPDATE wrapped in a leading CTE (evades a naive ^DELETE/^UPDATE anchor)", () => {
+    const cteDelete = inspectMigrationSql(`
+      WITH stale AS (SELECT id FROM "Registration" WHERE "createdAt" < now() - interval '1 year')
+      DELETE FROM "Registration" WHERE id IN (SELECT id FROM stale);
+    `);
+    expect(cteDelete.safe).toBe(false);
+    expect(cteDelete.rejected[0].reason).toBe("DELETE");
+
+    const cteUpdate = inspectMigrationSql(`
+      WITH targets AS (SELECT id FROM "Registration")
+      UPDATE "Registration" SET status = 'archived';
+    `);
+    expect(cteUpdate.safe).toBe(false);
+    expect(cteUpdate.rejected[0].reason).toBe("UPDATE without WHERE");
+
+    // A CTE feeding an UPDATE that itself has a WHERE clause is still fine —
+    // only unconditional UPDATE/DELETE is destructive, CTE or not.
+    const cteUpdateWithWhere = inspectMigrationSql(`
+      WITH targets AS (SELECT id FROM "Registration")
+      UPDATE "Registration" SET status = 'archived' WHERE id IN (SELECT id FROM targets);
+    `);
+    expect(cteUpdateWithWhere.safe).toBe(true);
+  });
+
+  it("rejects a data-modifying CTE body, not only a CTE-prefixed trailing command", () => {
+    // PostgreSQL allows a CTE body itself to be DELETE/UPDATE/INSERT ("data-modifying
+    // CTE") — the trailing SELECT just reads the RETURNING rows. This really deletes.
+    expect(
+      classifyDestructiveStatement(
+        'WITH gone AS (DELETE FROM "Registration" RETURNING *) SELECT * FROM gone'
+      )
+    ).toBe("DELETE");
+
+    expect(
+      classifyDestructiveStatement(
+        'WITH gone AS (UPDATE "Registration" SET status = \'archived\' RETURNING *) SELECT * FROM gone'
+      )
+    ).toBe("UPDATE without WHERE");
+
+    // A data-modifying CTE body with a WHERE clause is still safe, same as top-level.
+    expect(
+      classifyDestructiveStatement(
+        'WITH gone AS (UPDATE "Registration" SET status = \'archived\' WHERE id = \'1\' RETURNING *) SELECT * FROM gone'
+      )
+    ).toBeNull();
+
+    // The destructive body can be any one of multiple comma-separated CTEs, not
+    // just the first.
+    expect(
+      classifyDestructiveStatement(
+        'WITH a AS (SELECT 1), b AS (DELETE FROM "Registration") SELECT * FROM a, b'
+      )
+    ).toBe("DELETE");
+  });
+
+  it("still approves a foreign-key ON DELETE/ON UPDATE clause (not a false positive from the CTE recursion)", () => {
+    // classifyDestructiveStatement directly, not inspectSchemaDiff — that helper
+    // only runs classifyAdditiveStatement and never touches the destructive-SQL
+    // path this PR changed, so it wouldn't actually exercise the regression.
+    const statement = `ALTER TABLE "Badge" ADD CONSTRAINT "Badge_eventId_fkey"
+        FOREIGN KEY ("eventId") REFERENCES "Event"("id")
+        ON DELETE RESTRICT ON UPDATE CASCADE`;
+    expect(classifyDestructiveStatement(statement)).toBeNull();
+
+    const migrationResult = inspectMigrationSql(statement + ";");
+    expect(migrationResult.safe).toBe(true);
+  });
+
+  it("catches AS MATERIALIZED / AS NOT MATERIALIZED data-modifying CTE bodies", () => {
+    // PostgreSQL's explicit materialization modifiers are valid before a CTE's
+    // body parens too, not just bare `AS (`.
+    expect(
+      classifyDestructiveStatement(
+        'WITH gone AS MATERIALIZED (DELETE FROM "Registration" RETURNING *) SELECT * FROM gone'
+      )
+    ).toBe("DELETE");
+
+    expect(
+      classifyDestructiveStatement(
+        'WITH changed AS NOT MATERIALIZED (UPDATE "Registration" SET status = \'archived\' RETURNING *) SELECT * FROM changed'
+      )
+    ).toBe("UPDATE without WHERE");
+  });
+
+  it("extracts a CTE body correctly when the CTE has an explicit column list", () => {
+    expect(
+      classifyDestructiveStatement(
+        'WITH gone(id, email) AS (DELETE FROM "Registration" RETURNING id, email) SELECT * FROM gone'
+      )
+    ).toBe("DELETE");
+  });
+
+  it("rejects DROP MATERIALIZED VIEW", () => {
+    expect(
+      classifyDestructiveStatement('DROP MATERIALIZED VIEW "RegistrationSummary";')
+    ).toBe("DROP MATERIALIZED VIEW");
+  });
+
   it("redacts full URLs and encoded credentials from command output", () => {
     const databaseUrl =
       "postgresql://schema_user:p%40ssword@example.neon.tech/neondb";
