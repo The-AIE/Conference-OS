@@ -41,6 +41,72 @@ interface SupportPageProps {
 
 const OPEN_STATUSES = ['OPEN', 'PENDING'] as const;
 
+/** Cap list fetch so a large shared-view set cannot unbounded-load the desk. */
+export const SUPPORT_SAVED_VIEW_FETCH_LIMIT = 50;
+
+const SAVED_VIEW_FILTER_KEYS = [
+  'queue',
+  'status',
+  'assignee',
+  'tag',
+  'snoozed',
+] as const;
+
+export type SupportSavedViewFilters = {
+  queue?: string;
+  status?: string;
+  assignee?: string;
+  tag?: string;
+  snoozed?: string;
+};
+
+export type SupportSavedViewSort = {
+  field?: string;
+  dir?: string;
+};
+
+/**
+ * Runtime shape-check for SupportSavedView.filtersJson before any field is
+ * applied as a filter string (avoids e.g. `{ tag: {} }` → `.toLowerCase()` 500).
+ * Returns null when the payload is not a plain object of optional string fields.
+ */
+export function parseSupportSavedViewFilters(
+  raw: unknown,
+): SupportSavedViewFilters | null {
+  if (raw == null) return {};
+  if (typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  const out: SupportSavedViewFilters = {};
+  for (const key of SAVED_VIEW_FILTER_KEYS) {
+    if (!(key in obj) || obj[key] == null) continue;
+    if (typeof obj[key] !== 'string') return null;
+    out[key] = obj[key];
+  }
+  return out;
+}
+
+/**
+ * Runtime shape-check for SupportSavedView.sortJson.
+ * Returns null when the payload is not a plain object with optional string field/dir.
+ */
+export function parseSupportSavedViewSort(
+  raw: unknown,
+): SupportSavedViewSort | null {
+  if (raw == null) return {};
+  if (typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  const out: SupportSavedViewSort = {};
+  if ('field' in obj && obj.field != null) {
+    if (typeof obj.field !== 'string') return null;
+    out.field = obj.field;
+  }
+  if ('dir' in obj && obj.dir != null) {
+    if (typeof obj.dir !== 'string') return null;
+    out.dir = obj.dir;
+  }
+  return out;
+}
+
 function formatRelative(date: Date): string {
   return date.toLocaleString(undefined, {
     month: 'short',
@@ -94,6 +160,7 @@ export default async function SupportDeskPage({
       ],
     },
     orderBy: { name: 'asc' },
+    take: SUPPORT_SAVED_VIEW_FETCH_LIMIT,
     select: {
       id: true,
       name: true,
@@ -107,16 +174,25 @@ export default async function SupportDeskPage({
   if (currentViewId) {
     const view = savedViews.find((v) => v.id === currentViewId);
     if (view) {
-      const f = (view.filtersJson ?? {}) as Record<string, string>;
-      if (f.queue) queueFilter = f.queue;
-      if (f.status) statusFilter = f.status;
-      if (f.assignee) assigneeFilter = f.assignee;
-      if (f.tag) tagFilter = f.tag;
-      if (f.snoozed) snoozedFilter = f.snoozed;
-      const s = (view.sortJson ?? {}) as { field?: string; dir?: string };
-      const parsed = parseSupportSort(s.field, s.dir);
-      sortField = parsed.field;
-      sortDir = parsed.dir;
+      const f = parseSupportSavedViewFilters(view.filtersJson);
+      const s = parseSupportSavedViewSort(view.sortJson);
+      if (f === null || s === null) {
+        // Malformed shared/owner view must not 500 the desk — skip it.
+        console.warn(
+          '[support] ignoring malformed saved view filtersJson/sortJson',
+          { viewId: view.id, eventId: event.id },
+        );
+        currentViewId = null;
+      } else {
+        if (f.queue) queueFilter = f.queue;
+        if (f.status) statusFilter = f.status;
+        if (f.assignee) assigneeFilter = f.assignee;
+        if (f.tag) tagFilter = f.tag;
+        if (f.snoozed) snoozedFilter = f.snoozed;
+        const parsed = parseSupportSort(s.field, s.dir);
+        sortField = parsed.field;
+        sortDir = parsed.dir;
+      }
     } else {
       currentViewId = null;
     }
@@ -233,7 +309,7 @@ export default async function SupportDeskPage({
 
   // #894 subtle presence: case ids with a fresh viewer (any clerk)
   const caseIds = cases.map((c) => c.id);
-  const presenceCutoff = new Date(Date.now() - PRESENCE_STALE_MS);
+  const presenceCutoff = new Date(now.getTime() - PRESENCE_STALE_MS);
   const activeViewers =
     caseIds.length === 0
       ? []

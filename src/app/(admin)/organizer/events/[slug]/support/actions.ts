@@ -1130,6 +1130,44 @@ export async function snoozeSupportCaseAction(
   }
 }
 
+/** Per-(event, owner) cap for SupportSavedView rows (#924). */
+const SUPPORT_SAVED_VIEW_MAX_PER_OWNER = 25;
+/** Reject filtersJson / sortJson larger than ~10KB serialized (#924). */
+const SUPPORT_SAVED_VIEW_MAX_JSON_BYTES = 10 * 1024;
+
+function supportSavedViewJsonByteLength(value: unknown): number {
+  try {
+    return new TextEncoder().encode(JSON.stringify(value ?? null)).length;
+  } catch {
+    return Number.POSITIVE_INFINITY;
+  }
+}
+
+/** Optional string fields only — rejects objects/arrays that would crash the desk. */
+function isPlainStringRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function savedViewFiltersShapeOk(raw: unknown): boolean {
+  if (!isPlainStringRecord(raw)) return false;
+  for (const key of ['queue', 'status', 'assignee', 'tag', 'snoozed'] as const) {
+    if (!(key in raw) || raw[key] == null) continue;
+    if (typeof raw[key] !== 'string') return false;
+  }
+  return true;
+}
+
+function savedViewSortShapeOk(raw: unknown): boolean {
+  if (!isPlainStringRecord(raw)) return false;
+  if ('field' in raw && raw.field != null && typeof raw.field !== 'string') {
+    return false;
+  }
+  if ('dir' in raw && raw.dir != null && typeof raw.dir !== 'string') {
+    return false;
+  }
+  return true;
+}
+
 export async function saveSupportViewAction(
   slug: string,
   input: {
@@ -1145,19 +1183,60 @@ export async function saveSupportViewAction(
     if (!event) return { success: false, error: 'Event not found' };
     const name = (input.name ?? '').trim().slice(0, 80);
     if (!name) return { success: false, error: 'Name required' };
-    const view = await prisma.supportSavedView.create({
-      data: {
-        eventId: event.id,
-        ownerClerkId: clerkUserId,
-        name,
-        filtersJson: input.filtersJson as Prisma.InputJsonValue,
-        sortJson: input.sortJson as Prisma.InputJsonValue,
-        shared: Boolean(input.shared),
-      },
-      select: { id: true },
+
+    if (!savedViewFiltersShapeOk(input.filtersJson ?? {})) {
+      return { success: false, error: 'Invalid filters shape' };
+    }
+    if (!savedViewSortShapeOk(input.sortJson ?? {})) {
+      return { success: false, error: 'Invalid sort shape' };
+    }
+
+    const filtersBytes = supportSavedViewJsonByteLength(input.filtersJson);
+    const sortBytes = supportSavedViewJsonByteLength(input.sortJson);
+    if (
+      filtersBytes > SUPPORT_SAVED_VIEW_MAX_JSON_BYTES ||
+      sortBytes > SUPPORT_SAVED_VIEW_MAX_JSON_BYTES
+    ) {
+      return {
+        success: false,
+        error: 'Saved view filters/sort exceed the 10KB size limit',
+      };
+    }
+
+    // Count + create must be atomic: two concurrent creates at count=24 must not
+    // both pass and land at 26. Low-contention path — interactive transaction is enough (#924 / #940).
+    const outcome = await prisma.$transaction(async (tx) => {
+      const existingCount = await tx.supportSavedView.count({
+        where: { eventId: event.id, ownerClerkId: clerkUserId },
+      });
+      if (existingCount >= SUPPORT_SAVED_VIEW_MAX_PER_OWNER) {
+        return { limited: true as const };
+      }
+      const view = await tx.supportSavedView.create({
+        data: {
+          eventId: event.id,
+          ownerClerkId: clerkUserId,
+          name,
+          filtersJson: input.filtersJson as Prisma.InputJsonValue,
+          sortJson: input.sortJson as Prisma.InputJsonValue,
+          shared: Boolean(input.shared),
+        },
+        select: { id: true },
+      });
+      return { limited: false as const, id: view.id };
     });
+    if (outcome.limited) {
+      return {
+        success: false,
+        error: `Limit of ${SUPPORT_SAVED_VIEW_MAX_PER_OWNER} saved views per event reached`,
+      };
+    }
     refreshSupport(slug);
-    return { success: true, id: view.id, message: `Saved view “${name}”` };
+    return {
+      success: true,
+      id: outcome.id,
+      message: `Saved view “${name}”`,
+    };
   } catch (error) {
     console.error('saveSupportViewAction failed:', error);
     return { success: false, error: 'Failed to save view' };
@@ -1172,13 +1251,20 @@ export async function deleteSupportViewAction(
     const clerkUserId = await requireAdmin();
     const event = await resolveEvent(slug);
     if (!event) return { success: false, error: 'Event not found' };
-    await prisma.supportSavedView.deleteMany({
+    // shared controls visibility only — delete is owner-only (#924).
+    const result = await prisma.supportSavedView.deleteMany({
       where: {
         id: viewId,
         eventId: event.id,
-        OR: [{ ownerClerkId: clerkUserId }, { shared: true }],
+        ownerClerkId: clerkUserId,
       },
     });
+    if (result.count === 0) {
+      return {
+        success: false,
+        error: 'View not found or you are not the owner',
+      };
+    }
     refreshSupport(slug);
     return { success: true };
   } catch (error) {
