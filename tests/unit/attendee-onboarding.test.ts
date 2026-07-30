@@ -4,7 +4,7 @@
  * via any medium, is strictly prohibited.
  */
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   buildOnboardingChecklist,
   buildOnboardingPassSummary,
@@ -12,6 +12,10 @@ import {
   withRegistrationHrefs,
   type OnboardingStateInput,
 } from '../../src/lib/attendee-onboarding';
+import {
+  CONFIRMATION_TOKEN_TTL_MS,
+  verifyConfirmationToken,
+} from '../../src/lib/confirmation-token';
 
 const completeProfile = {
   bio: 'I build conference tooling for organizers and speakers.',
@@ -193,18 +197,95 @@ describe('buildOnboardingChecklist', () => {
 });
 
 describe('withRegistrationHrefs / pass summary', () => {
-  it('rewrites verify links to the real confirmation registration id', () => {
-    const checklist = buildOnboardingChecklist(baseInput());
-    const patched = withRegistrationHrefs(
-      checklist,
-      'all-things-ai-2026',
-      'reg_abc123'
-    );
-    const email = patched.items.find((i) => i.id === 'verify_email');
-    expect(email?.href).toBe(
-      resolveConfirmationHref('all-things-ai-2026', 'reg_abc123')
-    );
-    expect(email?.href).toContain('registrationId=reg_abc123');
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('rewrites verify links to a signed confirmation capability token', () => {
+    // Freeze time so exp-embedded tokens are stable across the assertion window.
+    // Never exact-compare a time-embedded signed string against a live second mint.
+    const fixedNow = new Date('2026-07-29T12:00:00.000Z');
+    vi.useFakeTimers();
+    vi.setSystemTime(fixedNow);
+
+    const prev = process.env.CONFIRMATION_TOKEN_SECRET;
+    process.env.CONFIRMATION_TOKEN_SECRET = 'test-onboarding-confirm-secret';
+    try {
+      const checklist = buildOnboardingChecklist(baseInput());
+      const patched = withRegistrationHrefs(
+        checklist,
+        'all-things-ai-2026',
+        'reg_abc123'
+      );
+      const email = patched.items.find((i) => i.id === 'verify_email');
+
+      // Token form — bare Registration.id must not unlock attendee PII.
+      expect(email?.href).toContain(
+        '/events/all-things-ai-2026/confirmation?token='
+      );
+      expect(email?.href).not.toContain('registrationId=');
+      expect(email?.href).not.toContain('reg_abc123');
+
+      const token = new URL(email!.href!, 'http://localhost').searchParams.get(
+        'token'
+      );
+      expect(token).toBeTruthy();
+
+      const nowMs = fixedNow.getTime();
+      const payload = verifyConfirmationToken(
+        token!,
+        'all-things-ai-2026',
+        nowMs
+      );
+      expect(payload).toEqual({
+        kind: 'confirm',
+        rid: 'reg_abc123',
+        es: 'all-things-ai-2026',
+        exp: nowMs + CONFIRMATION_TOKEN_TTL_MS,
+      });
+      expect(payload!.exp).toBeGreaterThan(nowMs);
+    } finally {
+      if (prev === undefined) delete process.env.CONFIRMATION_TOKEN_SECRET;
+      else process.env.CONFIRMATION_TOKEN_SECRET = prev;
+      vi.useRealTimers();
+    }
+  });
+
+  it('confirmation href tokens reject expiry and tamper', () => {
+    const prev = process.env.CONFIRMATION_TOKEN_SECRET;
+    process.env.CONFIRMATION_TOKEN_SECRET = 'test-onboarding-confirm-secret';
+    try {
+      const href = resolveConfirmationHref('all-things-ai-2026', 'reg_abc123');
+      const token = new URL(href, 'http://localhost').searchParams.get('token');
+      expect(token).toBeTruthy();
+
+      const now = Date.now();
+      expect(
+        verifyConfirmationToken(token!, 'all-things-ai-2026', now)
+      ).toMatchObject({ rid: 'reg_abc123', es: 'all-things-ai-2026' });
+
+      // Expired past TTL
+      expect(
+        verifyConfirmationToken(
+          token!,
+          'all-things-ai-2026',
+          now + CONFIRMATION_TOKEN_TTL_MS + 1
+        )
+      ).toBeNull();
+
+      // Tampered signature
+      const [body] = token!.split('.');
+      expect(
+        verifyConfirmationToken(
+          `${body}.not-a-valid-sig`,
+          'all-things-ai-2026',
+          now
+        )
+      ).toBeNull();
+    } finally {
+      if (prev === undefined) delete process.env.CONFIRMATION_TOKEN_SECRET;
+      else process.env.CONFIRMATION_TOKEN_SECRET = prev;
+    }
   });
 
   it('builds an onboarding pass summary from registration + event', () => {

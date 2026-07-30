@@ -182,7 +182,10 @@ export async function validateDiscountCode(
 
 export async function createRegistration(
   input: CreateRegistrationInput
-): Promise<{ data?: Registration; error?: string }> {
+): Promise<{
+  data?: Registration & { confirmationToken?: string | null };
+  error?: string;
+}> {
   const rl = await assertPublicActionRateLimit(
     'public:register',
     'publicForm'
@@ -415,7 +418,24 @@ export async function createRegistration(
       clerkUserId: registration.clerkUserId,
     });
 
-    return { data: registration };
+    // Signed confirmation capability for the public confirmation page.
+    // Bare Registration.id must not alone unlock attendee PII.
+    const { issueConfirmationToken } = await import('@/lib/confirmation-token');
+    const eventSlugRow = await prisma.event.findUnique({
+      where: { id: registration.eventId },
+      select: { slug: true },
+    });
+    const confirmationToken =
+      eventSlugRow?.slug
+        ? issueConfirmationToken(registration.id, eventSlugRow.slug)
+        : null;
+
+    return {
+      data: {
+        ...registration,
+        confirmationToken,
+      },
+    };
   } catch (error) {
     if (error instanceof Error && error.message.startsWith('REGISTRATION_ANSWERS:')) {
       return { error: error.message.slice('REGISTRATION_ANSWERS:'.length) };

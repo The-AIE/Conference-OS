@@ -24,11 +24,24 @@ export async function GET(
 ) {
   const { slug, id: sessionId } = await params;
 
-  const event = await prisma.event.findUnique({ where: { slug } });
-  if (!event) return NextResponse.json({ error: "Event not found" }, { status: 404 });
+  const { requirePublicEventAccess } = await import(
+    "@/lib/public-event-access"
+  );
+  const access = await requirePublicEventAccess(req, slug);
+  if (!access.ok) return access.response;
+  const event = access.event;
+
+  // Scope reviews to sessions that belong to this event (never trust sessionId alone).
+  const session = await prisma.session.findFirst({
+    where: { id: sessionId, eventId: event.id },
+    select: { id: true },
+  });
+  if (!session) {
+    return NextResponse.json({ error: "Session not found" }, { status: 404 });
+  }
 
   const reviews = await prisma.sessionReview.findMany({
-    where: { sessionId, status: "APPROVED" },
+    where: { sessionId: session.id, status: "APPROVED" },
     orderBy: { createdAt: "desc" },
     select: {
       id: true,
@@ -61,8 +74,12 @@ export async function POST(
   const { slug, id: sessionId } = await params;
   const { userId } = await auth();
 
-  const event = await prisma.event.findUnique({ where: { slug } });
-  if (!event) return NextResponse.json({ error: "Event not found" }, { status: 404 });
+  const { requirePublicEventAccess } = await import(
+    "@/lib/public-event-access"
+  );
+  const access = await requirePublicEventAccess(req, slug);
+  if (!access.ok) return access.response;
+  const event = access.event;
 
   // Demo Mode: reject all mutations against demo-enabled events.
   const demoCheck = await checkDemoEventBySlug(slug);

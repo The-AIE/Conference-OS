@@ -71,7 +71,7 @@ test("group seats reserve inventory and become attendees only when claimed", asy
     await page.getByPlaceholder("Email").fill(`grace-${unique}@example.com`);
     await page.getByLabel(/Team role/).fill("Engineering leader");
     await page.getByRole("button", { name: "Claim seat" }).click();
-    await expect(page).toHaveURL(/confirmation\?registrationId=/);
+    await expect(page).toHaveURL(/confirmation\?token=/);
     const claimedSeat = await prisma.groupSeat.findUnique({
       where: { id: order!.seats[0].id },
     });

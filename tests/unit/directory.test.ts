@@ -25,7 +25,7 @@ import {
   isFeatureEnabled,
 } from '@/lib/event-features';
 
-function card(partial: Partial<DirectoryPublicCard> & { registrationId: string }): DirectoryPublicCard {
+function card(partial: Partial<DirectoryPublicCard> & { profileId: string }): DirectoryPublicCard {
   return {
     displayName: null,
     photoUrl: null,
@@ -87,7 +87,7 @@ describe('normalizeDirectoryQuery', () => {
 describe('cardMatchesDirectoryQuery — visibility-safe search', () => {
   it('matches projected name, company, title, and interests', () => {
     const c = card({
-      registrationId: 'r1',
+      profileId: 'r1',
       displayName: 'Ada Lovelace',
       company: 'Analytical Engines',
       title: 'Mathematician',
@@ -103,7 +103,7 @@ describe('cardMatchesDirectoryQuery — visibility-safe search', () => {
   it('does not match when name/company/interests are hidden (null)', () => {
     // Owner has name "Ada" in registration but did not toggle name/company/interests.
     const hidden = card({
-      registrationId: 'r1',
+      profileId: 'r1',
       displayName: null,
       company: null,
       interests: null,
@@ -117,7 +117,7 @@ describe('cardMatchesDirectoryQuery — visibility-safe search', () => {
   });
 
   it('empty query matches all', () => {
-    const c = card({ registrationId: 'r1', displayName: 'X' });
+    const c = card({ profileId: 'r1', displayName: 'X' });
     expect(cardMatchesDirectoryQuery(c, '')).toBe(true);
     expect(cardMatchesDirectoryQuery(c, '   ')).toBe(true);
   });
@@ -126,12 +126,12 @@ describe('cardMatchesDirectoryQuery — visibility-safe search', () => {
 describe('filterDirectoryCards', () => {
   it('sorts by display name and puts nameless last', () => {
     const cards = [
-      card({ registrationId: 'b', displayName: 'Zoe' }),
-      card({ registrationId: 'a', displayName: null }),
-      card({ registrationId: 'c', displayName: 'Ada' }),
+      card({ profileId: 'b', displayName: 'Zoe' }),
+      card({ profileId: 'a', displayName: null }),
+      card({ profileId: 'c', displayName: 'Ada' }),
     ];
     const sorted = filterDirectoryCards(cards, '');
-    expect(sorted.map((c) => c.registrationId)).toEqual(['c', 'b', 'a']);
+    expect(sorted.map((c) => c.profileId)).toEqual(['c', 'b', 'a']);
   });
 
   it('filters with query without leaking hidden fields via projection', () => {
@@ -160,7 +160,7 @@ describe('sanitizeCardForClient', () => {
   it('only keeps public projection keys', () => {
     const dirty = {
       ...card({
-        registrationId: 'r1',
+        profileId: 'r1',
         displayName: 'Ada',
         contactAllowed: true,
       }),

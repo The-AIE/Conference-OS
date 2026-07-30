@@ -36,18 +36,10 @@ export async function POST(request: NextRequest) {
   return NextResponse.json({ success: true });
 }
 
-export async function GET(request: NextRequest) {
-  // Allow GET for simple link-based disconnect from UI.
-  try {
-    await requireAdmin();
-  } catch {
-    return NextResponse.redirect(new URL('/sign-in', request.url));
-  }
-
-  await disconnectMetaConnection();
-  const eventSlug = request.nextUrl.searchParams.get('eventSlug');
-  const path = eventSlug
-    ? `/organizer/events/${encodeURIComponent(eventSlug)}/promotions?meta=disconnected`
-    : '/organizer?meta=disconnected';
-  return NextResponse.redirect(new URL(path, request.url));
+/** GET mutations are CSRF-prone — use POST only. */
+export async function GET() {
+  return NextResponse.json(
+    { error: 'Method not allowed. Use POST to disconnect.' },
+    { status: 405, headers: { Allow: 'POST' } }
+  );
 }

@@ -103,7 +103,9 @@ export default function InviteClaimClient({ invite }: { invite: InviteData }) {
             return;
           }
           router.push(
-            `/events/${invite.event.slug}/confirmation?registrationId=${result.data!.registrationId}`
+            result.data!.confirmationToken
+              ? `/events/${invite.event.slug}/confirmation?token=${encodeURIComponent(result.data!.confirmationToken)}`
+              : `/events/${invite.event.slug}/confirmation`
           );
         }}
       >

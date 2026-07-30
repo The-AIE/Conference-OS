@@ -7,8 +7,10 @@
 
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import fs from "node:fs";
 import path from "node:path";
 import {
+  inspectCommittedMigrations,
   inspectSchemaDiff,
   redactDatabaseCredentials,
   summarizeApprovedOperations,
@@ -156,6 +158,27 @@ async function main() {
 
   console.log(
     `[schema] Checking ${vercelEnvironment} database drift on ${databaseHost}.`
+  );
+
+  // Inspect committed migration SQL for destructive statements (DROP/TRUNCATE/…)
+  // before any deploy. Schema-diff alone can miss data-destroying migrations that
+  // leave the final Prisma schema unchanged.
+  const migrationsDir = path.join(repositoryRoot, "prisma", "migrations");
+  const migrationInspection = inspectCommittedMigrations(migrationsDir, fs);
+  if (!migrationInspection.safe) {
+    const preview = migrationInspection.rejected
+      .slice(0, 8)
+      .map(
+        (item) =>
+          `${item.migration}: ${item.reason} — ${item.statement.trim().replace(/\s+/g, " ").slice(0, 120)}`
+      )
+      .join("\n- ");
+    throw new Error(
+      `[schema] Refusing destructive SQL in committed migrations:\n- ${preview}`
+    );
+  }
+  console.log(
+    `[schema] Scanned ${migrationInspection.scanned.length} migration(s); no destructive SQL.`
   );
 
   const diffResult = await readSchemaDiff(databaseUrl);

@@ -385,13 +385,37 @@ export async function runIdleCaseScan(now = new Date()): Promise<{
     if (decision.action === 'none') continue;
 
     if (decision.action === 'auto_close') {
-      await prisma.supportCase.update({
-        where: { id: c.id },
+      // Re-check immediately before close so a concurrent customer reply wins.
+      const fresh = await prisma.supportCase.findFirst({
+        where: { id: c.id, status: 'PENDING' },
+        select: {
+          messages: {
+            where: { direction: 'INBOUND' },
+            select: { createdAt: true },
+            orderBy: { createdAt: 'desc' },
+            take: 1,
+          },
+        },
+      });
+      const freshInbound = fresh?.messages[0]?.createdAt?.getTime();
+      if (
+        !fresh ||
+        freshInbound == null ||
+        freshInbound !== lastInboundAt.getTime()
+      ) {
+        // Customer replied or status changed mid-scan — do not close.
+        continue;
+      }
+
+      const closedRows = await prisma.supportCase.updateMany({
+        where: { id: c.id, status: 'PENDING' },
         data: {
           status: 'CLOSED',
           resolvedAt: now,
         },
       });
+      if (closedRows.count === 0) continue;
+
       await prisma.domainEvent.create({
         data: {
           eventId: c.eventId,

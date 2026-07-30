@@ -1024,13 +1024,18 @@ export function PromotionsClient({
                 >
                   Test connection
                 </button>
-                <a
-                  href={`/api/integrations/meta/disconnect?eventSlug=${encodeURIComponent(event.slug)}`}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-gray-600 bg-gray-800 px-3 py-1.5 text-sm text-gray-200 hover:bg-gray-700"
+                <form
+                  method="POST"
+                  action={`/api/integrations/meta/disconnect?eventSlug=${encodeURIComponent(event.slug)}`}
                 >
-                  <Unlink className="size-3.5" aria-hidden />
-                  Disconnect
-                </a>
+                  <button
+                    type="submit"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-gray-600 bg-gray-800 px-3 py-1.5 text-sm text-gray-200 hover:bg-gray-700"
+                  >
+                    <Unlink className="size-3.5" aria-hidden />
+                    Disconnect
+                  </button>
+                </form>
               </>
             )}
             {!metaState?.configured && (
@@ -1162,13 +1167,18 @@ export function PromotionsClient({
                 >
                   Test connection
                 </button>
-                <a
-                  href={`/api/integrations/linkedin/disconnect?eventSlug=${encodeURIComponent(event.slug)}`}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-gray-600 bg-gray-800 px-3 py-1.5 text-sm text-gray-200 hover:bg-gray-700"
+                <form
+                  method="POST"
+                  action={`/api/integrations/linkedin/disconnect?eventSlug=${encodeURIComponent(event.slug)}`}
                 >
-                  <Unlink className="size-3.5" aria-hidden />
-                  Disconnect
-                </a>
+                  <button
+                    type="submit"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-gray-600 bg-gray-800 px-3 py-1.5 text-sm text-gray-200 hover:bg-gray-700"
+                  >
+                    <Unlink className="size-3.5" aria-hidden />
+                    Disconnect
+                  </button>
+                </form>
               </>
             )}
             {!linkedInState?.configured && (
@@ -1300,13 +1310,18 @@ export function PromotionsClient({
                 >
                   Test connection
                 </button>
-                <a
-                  href={`/api/integrations/google-ads/disconnect?eventSlug=${encodeURIComponent(event.slug)}`}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-gray-600 bg-gray-800 px-3 py-1.5 text-sm text-gray-200 hover:bg-gray-700"
+                <form
+                  method="POST"
+                  action={`/api/integrations/google-ads/disconnect?eventSlug=${encodeURIComponent(event.slug)}`}
                 >
-                  <Unlink className="size-3.5" aria-hidden />
-                  Disconnect
-                </a>
+                  <button
+                    type="submit"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-gray-600 bg-gray-800 px-3 py-1.5 text-sm text-gray-200 hover:bg-gray-700"
+                  >
+                    <Unlink className="size-3.5" aria-hidden />
+                    Disconnect
+                  </button>
+                </form>
               </>
             )}
             {!googleAdsState?.configured && (

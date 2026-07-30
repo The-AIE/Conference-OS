@@ -155,9 +155,9 @@ export function AttendeeDirectoryClient({
 
           return (
             <article
-              key={card.registrationId}
+              key={card.profileId}
               className="flex flex-col gap-4 rounded-xl bg-card p-5 ring-1 ring-foreground/10 sm:flex-row"
-              data-registration-id={card.registrationId}
+              data-profile-id={card.profileId}
             >
               <div className="flex shrink-0 items-start gap-4 sm:w-64">
                 {card.photoUrl || card.displayName ? (

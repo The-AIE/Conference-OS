@@ -66,6 +66,19 @@ function optNum(v: unknown): number | undefined {
 }
 
 /**
+ * Immutable authorized event scope from the MCP router.
+ * Never fall back to client-supplied params.eventId (cross-event leak).
+ */
+function requireAuthorizedEventId(eventId: string | null): string {
+  if (!eventId || typeof eventId !== "string" || !eventId.trim()) {
+    throw new Error(
+      "eventId is required — use an event-scoped key or pass eventId (system-wide keys only)",
+    );
+  }
+  return eventId.trim();
+}
+
+/**
  * F-25 dry-run gate: default dry-run ON.
  * Apply only when dryRun=false or confirm=true.
  */
@@ -125,7 +138,7 @@ export async function crmSearchContacts(
   _ctx: McpAuthContext,
   eventId: string | null,
 ) {
-  const eid = eventId ?? reqStr(params, "eventId");
+  const eid = requireAuthorizedEventId(eventId);
   const slug = await resolveEventSlug(eid);
   const result = await listCrmPeople(eid, slug, {
     q: str(params.q) ?? str(params.query),
@@ -158,14 +171,27 @@ export async function crmSearchContacts(
 }
 
 /**
- * Contact-spine role history (cross-event roles + years).
+ * Contact-spine role history.
+ * Event-scoped keys may only read history when the contact appears on that event.
+ * System-wide keys (null authorized eventId + null key scope) may read cross-event.
  */
 export async function crmGetContactHistory(
   params: Record<string, unknown>,
-  _ctx: McpAuthContext,
-  _eventId: string | null,
+  ctx: McpAuthContext,
+  eventId: string | null,
 ) {
   const contactId = reqStr(params, "contactId");
+  // Event-scoped keys must prove the contact is linked to their event.
+  if (ctx.eventId) {
+    const eid = requireAuthorizedEventId(eventId ?? ctx.eventId);
+    const link = await prisma.crmContactLink.findFirst({
+      where: { contactId, eventId: eid },
+      select: { id: true },
+    });
+    if (!link) {
+      throw new Error("Contact is not associated with this event");
+    }
+  }
   return getCrmContactRoleHistory(contactId);
 }
 
@@ -177,7 +203,7 @@ export async function crmListPipeline(
   _ctx: McpAuthContext,
   eventId: string | null,
 ) {
-  const eid = eventId ?? reqStr(params, "eventId");
+  const eid = requireAuthorizedEventId(eventId);
   const slug = await resolveEventSlug(eid);
   const deals = await listCrmPipelineDeals(eid, slug);
   return { eventId: eid, deals, stages: [...CRM_PIPELINE_STAGES] };
@@ -191,7 +217,7 @@ export async function crmGetSubject(
   _ctx: McpAuthContext,
   eventId: string | null,
 ) {
-  const eid = eventId ?? reqStr(params, "eventId");
+  const eid = requireAuthorizedEventId(eventId);
   const kind = reqStr(params, "subjectKind");
   const subjectId = reqStr(params, "subjectId");
   const bundle = await getCrmSubjectBundle(eid, kind, subjectId);
@@ -200,14 +226,17 @@ export async function crmGetSubject(
 }
 
 /**
- * Support cases by queue/status. Degrades when SupportCase models are absent.
+ * Support cases by queue/status. Always event-scoped via authorized eventId.
+ * Degrades when SupportCase models are absent.
  */
 export async function crmListSupportCases(
   params: Record<string, unknown>,
   _ctx: McpAuthContext,
-  _eventId: string | null,
+  eventId: string | null,
 ) {
+  const eid = requireAuthorizedEventId(eventId);
   return listSupportCases({
+    eventId: eid,
     queue: str(params.queue) ?? null,
     status: str(params.status) ?? null,
     limit: optNum(params.limit) ?? null,
@@ -218,20 +247,22 @@ export async function crmListSupportCases(
  * Answer "which 2025 sponsors haven't renewed for 2026" (or any year pair /
  * event pair) via contact spine when available.
  *
- * Scoping: when the API key is event-scoped, pass that event as targetEventId
- * (inherited) and priorYear, or supply priorEventId explicitly.
+ * Event-scoped keys: targetEventId is forced to the authorized event.
+ * System-wide keys may pass targetEventId explicitly.
  */
 export async function crmUnrenewedSponsors(
   params: Record<string, unknown>,
-  _ctx: McpAuthContext,
+  ctx: McpAuthContext,
   eventId: string | null,
 ) {
   const priorYear = optNum(params.priorYear);
   const targetYear = optNum(params.targetYear);
-  const priorEventId = str(params.priorEventId);
-  // Prefer explicit targetEventId; else inherit scoped/authorized eventId.
-  const targetEventId =
-    str(params.targetEventId) ?? str(params.eventId) ?? eventId ?? undefined;
+  // Event-scoped keys cannot probe other events via priorEventId/targetEventId.
+  const isEventScoped = Boolean(ctx.eventId);
+  const priorEventId = isEventScoped ? undefined : str(params.priorEventId);
+  const targetEventId = isEventScoped
+    ? requireAuthorizedEventId(eventId ?? ctx.eventId)
+    : str(params.targetEventId) ?? eventId ?? undefined;
 
   if (priorYear == null && !priorEventId) {
     throw new Error(
@@ -259,7 +290,7 @@ export async function crmAddNote(
   ctx: McpAuthContext,
   eventId: string | null,
 ) {
-  const eid = eventId ?? reqStr(params, "eventId");
+  const eid = requireAuthorizedEventId(eventId);
   const dryRun = crmWriteIsDryRun(params);
   const result = await addCrmNote({
     eventId: eid,
@@ -284,7 +315,7 @@ export async function crmCreateTask(
   ctx: McpAuthContext,
   eventId: string | null,
 ) {
-  const eid = eventId ?? reqStr(params, "eventId");
+  const eid = requireAuthorizedEventId(eventId);
   const dryRun = crmWriteIsDryRun(params);
   const result = await addCrmTask({
     eventId: eid,
@@ -310,7 +341,7 @@ export async function crmSetPipelineStage(
   ctx: McpAuthContext,
   eventId: string | null,
 ) {
-  const eid = eventId ?? reqStr(params, "eventId");
+  const eid = requireAuthorizedEventId(eventId);
   const dryRun = crmWriteIsDryRun(params);
   const amount = optNum(params.amountCents);
   const result = await setCrmPipelineStage({
@@ -340,7 +371,7 @@ export async function crmAddTag(
   ctx: McpAuthContext,
   eventId: string | null,
 ) {
-  const eid = eventId ?? reqStr(params, "eventId");
+  const eid = requireAuthorizedEventId(eventId);
   const dryRun = crmWriteIsDryRun(params);
   const result = await assignCrmTag({
     eventId: eid,

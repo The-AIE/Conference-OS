@@ -1,0 +1,160 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+/**
+ * Short-lived HMAC confirmation capability for the public registration
+ * confirmation page.
+ *
+ * Bare Registration.id is not a secret and must not be the only capability
+ * that reveals attendee PII (name, email, phone, ticket, discount).
+ *
+ * Token format: base64url(JSON).hmac-sha256-base64url
+ * Payload: { kind: "confirm", rid, es, exp }
+ */
+
+import { createHmac, timingSafeEqual } from 'node:crypto';
+import { resolveSigningSecret } from '@/lib/hmac-signing-secret';
+
+/** Default capability TTL: 30 days (email deep-links + checkout return). */
+export const CONFIRMATION_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
+export type ConfirmationTokenEnv = Readonly<Record<string, string | undefined>>;
+
+export type ConfirmationTokenPayload = {
+  kind: 'confirm';
+  /** Registration.id */
+  rid: string;
+  /** Event slug the token is scoped to */
+  es: string;
+  /** Unix ms expiry */
+  exp: number;
+};
+
+function confirmSecret(env: ConfirmationTokenEnv = process.env): string {
+  return resolveSigningSecret(
+    ['CONFIRMATION_TOKEN_SECRET', 'NEXTAUTH_SECRET', 'CLERK_SECRET_KEY'],
+    'confirmation-token-dev-only',
+    env
+  );
+}
+
+function signBody(body: string, env: ConfirmationTokenEnv = process.env): string {
+  return createHmac('sha256', confirmSecret(env)).update(body).digest('base64url');
+}
+
+function verifySig(
+  body: string,
+  sig: string,
+  env: ConfirmationTokenEnv = process.env
+): boolean {
+  const expected = signBody(body, env);
+  try {
+    const a = Buffer.from(sig);
+    const b = Buffer.from(expected);
+    if (a.length !== b.length || !timingSafeEqual(a, b)) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Issue a signed confirmation capability for one registration on one event.
+ * Returns null when inputs are empty.
+ */
+export function issueConfirmationToken(
+  registrationId: string,
+  eventSlug: string,
+  now = Date.now(),
+  ttlMs = CONFIRMATION_TOKEN_TTL_MS,
+  env: ConfirmationTokenEnv = process.env
+): string | null {
+  const rid = registrationId?.trim();
+  const es = eventSlug?.trim();
+  if (!rid || !es) return null;
+
+  const payload: ConfirmationTokenPayload = {
+    kind: 'confirm',
+    rid,
+    es,
+    exp: now + ttlMs,
+  };
+  const body = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = signBody(body, env);
+  return `${body}.${sig}`;
+}
+
+/**
+ * Verify signature, shape, expiry, and event-slug scope.
+ * Constant-time signature compare. Returns payload or null.
+ */
+export function verifyConfirmationToken(
+  token: string,
+  expectedEventSlug: string,
+  now = Date.now(),
+  env: ConfirmationTokenEnv = process.env
+): ConfirmationTokenPayload | null {
+  if (!token || typeof token !== 'string' || !expectedEventSlug) return null;
+  const parts = token.trim().split('.');
+  if (parts.length !== 2) return null;
+  const [body, sig] = parts;
+  if (!body || !sig) return null;
+  if (!verifySig(body, sig, env)) return null;
+
+  try {
+    const parsed = JSON.parse(
+      Buffer.from(body, 'base64url').toString('utf8')
+    ) as Partial<ConfirmationTokenPayload>;
+    if (parsed.kind !== 'confirm') return null;
+    if (typeof parsed.rid !== 'string' || !parsed.rid.trim()) return null;
+    if (typeof parsed.es !== 'string' || !parsed.es.trim()) return null;
+    if (typeof parsed.exp !== 'number') return null;
+    if (parsed.es !== expectedEventSlug) return null;
+    if (parsed.exp <= now) return null;
+    // Reject far-future issued tokens (clock skew / tamper).
+    if (parsed.exp > now + CONFIRMATION_TOKEN_TTL_MS + 60_000) return null;
+    return {
+      kind: 'confirm',
+      rid: parsed.rid.trim(),
+      es: parsed.es.trim(),
+      exp: parsed.exp,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Build the public confirmation URL with a signed capability token.
+ * Prefer this over bare registrationId query params.
+ */
+export function buildConfirmationUrl(
+  eventSlug: string,
+  registrationId: string,
+  options: {
+    baseUrl?: string;
+    now?: number;
+    env?: ConfirmationTokenEnv;
+  } = {}
+): string {
+  const token = issueConfirmationToken(
+    registrationId,
+    eventSlug,
+    options.now,
+    CONFIRMATION_TOKEN_TTL_MS,
+    options.env
+  );
+  const path = `/events/${eventSlug}/confirmation`;
+  if (!token) {
+    // Fail closed: never emit a bare registrationId capability.
+    return path;
+  }
+  const qs = `token=${encodeURIComponent(token)}`;
+  if (options.baseUrl) {
+    return `${options.baseUrl.replace(/\/$/, '')}${path}?${qs}`;
+  }
+  return `${path}?${qs}`;
+}

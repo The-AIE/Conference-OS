@@ -248,8 +248,16 @@ export default function RegisterClient({
         // Free ticket — no payment needed
         setSuccessMessage('Registration confirmed! Redirecting...');
         setTimeout(() => {
+          const token =
+            'confirmationToken' in result.data! &&
+            typeof (result.data as { confirmationToken?: string | null })
+              .confirmationToken === 'string'
+              ? (result.data as { confirmationToken: string }).confirmationToken
+              : null;
           router.push(
-            `/events/${event.slug}/confirmation?registrationId=${result.data!.id}`
+            token
+              ? `/events/${event.slug}/confirmation?token=${encodeURIComponent(token)}`
+              : `/events/${event.slug}/confirmation`
           );
         }, 1000);
       } else {

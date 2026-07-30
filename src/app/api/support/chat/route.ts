@@ -103,6 +103,15 @@ export async function POST(request: NextRequest) {
       return apiError("Missing required fields: message, eventSlug", 400);
     }
 
+    // Private / password-gated events: same unlock as public pages.
+    const { requirePublicEventAccess } = await import(
+      "@/lib/public-event-access"
+    );
+    const access = await requirePublicEventAccess(request, eventSlug);
+    if (!access.ok) {
+      return access.response;
+    }
+
     const event = await prisma.event.findUnique({
       where: { slug: eventSlug },
       select: {

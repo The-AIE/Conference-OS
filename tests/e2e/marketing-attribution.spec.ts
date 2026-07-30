@@ -82,9 +82,17 @@ test("UTM first/last touch survives registration and reports paid revenue", asyn
       .getByPlaceholder("john@example.com", { exact: true })
       .fill(registrationEmail);
     await page.getByRole("button", { name: "Proceed to Checkout" }).click();
-    await expect(page).toHaveURL(/confirmation\?registrationId=/);
+    await expect(page).toHaveURL(/confirmation\?token=/);
 
-    const registrationId = new URL(page.url()).searchParams.get("registrationId");
+    const confirmationToken = new URL(page.url()).searchParams.get("token");
+    expect(confirmationToken).toBeTruthy();
+    // Registration id rides inside the signed capability token now (#906):
+    // payload is the base64url JSON segment before the signature dot.
+    const registrationId = (
+      JSON.parse(
+        Buffer.from(confirmationToken!.split(".")[0], "base64url").toString("utf8"),
+      ) as { rid: string }
+    ).rid;
     expect(registrationId).toBeTruthy();
     const registration = await prisma.registration.findUniqueOrThrow({
       where: { id: registrationId! },

@@ -221,6 +221,14 @@ export const PUBLIC_MARKETING_ASSET_CACHE =
 /**
  * CDN cache for public, signed-out event HTML.
  * Browsers may revalidate; shared caches keep a short fresh window.
+ *
+ * Sensitive surfaces (confirmation, /me, register, organizer, auth APIs)
+ * are excluded from next.config path rules and get private,no-store from
+ * middleware when personalization cookies (cos_evt_access_*, cos-demo-session)
+ * or transactional query params are present.
  */
 export const PUBLIC_EVENT_HTML_CACHE =
   "public, s-maxage=60, stale-while-revalidate=300";
+
+/** Explicit private no-store for confirmation / organizer / auth surfaces. */
+export const SENSITIVE_SURFACE_CACHE = "private, no-store";

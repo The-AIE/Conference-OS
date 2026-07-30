@@ -10,6 +10,7 @@ import { CheckCircle2, MailWarning, XCircle } from 'lucide-react';
 import { prisma } from '@/lib/db';
 import { verifyOutcomeMessage, type VerifyOutcome } from '@/lib/registration-verify';
 import { applyEmailVerification } from '@/lib/registration-verify-server';
+import { buildConfirmationUrl } from '@/lib/confirmation-token';
 
 interface PageProps {
   params: Promise<{ eventSlug: string }>;
@@ -65,7 +66,7 @@ export default async function VerifyEmailPage({
         <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:justify-center">
           {registrationId && event && (
             <Link
-              href={`/events/${event.slug}/confirmation?registrationId=${encodeURIComponent(registrationId)}`}
+              href={buildConfirmationUrl(event.slug, registrationId)}
               className="inline-flex items-center justify-center rounded-lg bg-nebula-500 px-5 py-2.5 text-sm font-semibold text-white hover:bg-nebula-600"
             >
               Back to confirmation

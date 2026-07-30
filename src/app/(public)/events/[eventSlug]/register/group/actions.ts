@@ -419,7 +419,22 @@ export async function claimGroupSeat(
       clerkUserId: result.clerkUserId,
     });
 
-    return { data: result };
+    const { issueConfirmationToken } = await import("@/lib/confirmation-token");
+    const eventSlugRow = await prisma.event.findUnique({
+      where: { id: result.eventId },
+      select: { slug: true },
+    });
+    const confirmationToken =
+      eventSlugRow?.slug && result.registrationId
+        ? issueConfirmationToken(result.registrationId, eventSlugRow.slug)
+        : null;
+
+    return {
+      data: {
+        ...result,
+        confirmationToken,
+      },
+    };
   } catch (error) {
     if (error instanceof Error && error.message.startsWith("SEAT:"))
       return { error: error.message.slice(5) };

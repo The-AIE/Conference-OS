@@ -11,6 +11,7 @@ import {
   injectScriptNonces,
   PUBLIC_EVENT_HTML_CACHE,
   PUBLIC_MARKETING_ASSET_CACHE,
+  SENSITIVE_SURFACE_CACHE,
 } from "@/lib/security-headers";
 
 describe("security headers", () => {
@@ -112,5 +113,8 @@ describe("security headers", () => {
     expect(PUBLIC_MARKETING_ASSET_CACHE).toContain("stale-while-revalidate=");
     expect(PUBLIC_EVENT_HTML_CACHE).toContain("s-maxage=60");
     expect(PUBLIC_EVENT_HTML_CACHE).toContain("stale-while-revalidate=");
+    // Sensitive surfaces (confirmation, organizer, auth) stay private.
+    expect(SENSITIVE_SURFACE_CACHE).toBe("private, no-store");
+    expect(SENSITIVE_SURFACE_CACHE).not.toContain("s-maxage");
   });
 });

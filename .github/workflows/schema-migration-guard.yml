@@ -114,15 +114,19 @@ jobs:
     if: needs.detect-prisma-paths.outputs.schema == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # IMPORTANT: Do NOT put NEON_API_KEY in job-level env — PR-head code
+    # (lifecycle scripts, tests) must never see the management credential.
+    # Only Neon controller steps below receive the key via step-level env.
     env:
-      NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
-      NEON_PROJECT_ID: ${{ secrets.NEON_PROJECT_ID }}
       NEON_API: https://console.neon.tech/api/v2
       # Production defaults (see docs/DEPLOYMENT.md / production-setup.md).
       NEON_DB_NAME: neondb
       NEON_ROLE_NAME: neondb_owner
     steps:
       - name: Require NEON_API_KEY and NEON_PROJECT_ID for schema PRs
+        env:
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+          NEON_PROJECT_ID: ${{ secrets.NEON_PROJECT_ID }}
         run: |
           set -euo pipefail
           missing=()
@@ -149,13 +153,16 @@ jobs:
           node-version: 22
           cache: npm
 
-      # No global npm reinstall: lockfileVersion 3 installs cleanly with the
-      # npm that ships with Node 22 (verified npm 10.9.8 + node:22 bookworm).
-      - run: npm ci
+      # ignore-scripts: PR lifecycle scripts must not run while any admin
+      # credential could still be in the job environment. Neon key is step-scoped.
+      - run: npm ci --ignore-scripts
       - run: npx prisma generate
 
       - name: Create Neon COW branch off the clean rehearsal baseline
         id: neon_branch
+        env:
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+          NEON_PROJECT_ID: ${{ secrets.NEON_PROJECT_ID }}
         run: |
           set -euo pipefail
 
@@ -303,11 +310,33 @@ jobs:
           # Drop any files that might contain the URI from the runner workspace logs.
           rm -f /tmp/neon-uri.json /tmp/neon-create.json
 
+      - name: Reject destructive SQL in committed migrations
+        run: |
+          set -euo pipefail
+          # Fail closed before migrate deploy: DROP/TRUNCATE/DELETE in migration
+          # files can destroy data while leaving final Prisma schema unchanged.
+          node --input-type=module <<'EOF'
+          import fs from "node:fs";
+          import path from "node:path";
+          import { inspectCommittedMigrations } from "./scripts/schema-diff-guard.mjs";
+          const dir = path.join(process.cwd(), "prisma", "migrations");
+          const result = inspectCommittedMigrations(dir, fs);
+          if (!result.safe) {
+            console.error("Destructive SQL found in committed migrations:");
+            for (const item of result.rejected.slice(0, 20)) {
+              console.error(`- ${item.migration}: ${item.reason}`);
+            }
+            process.exit(1);
+          }
+          console.log(`Scanned ${result.scanned.length} migration(s); no destructive SQL.`);
+          EOF
+
       - name: Apply migrations on rehearsal branch
         run: |
           set -euo pipefail
           echo "Running prisma migrate deploy against rehearsal branch (mirrors scripts/build.mjs prod path)..."
           # Redirect prisma progress; do not echo env. DATABASE_URL is masked.
+          # Only DATABASE_URL is available here — NEON_API_KEY is not in job env.
           npx prisma migrate deploy
           echo "Verifying zero schema drift on rehearsal branch..."
           npx prisma migrate diff \
@@ -326,6 +355,8 @@ jobs:
         if: always()
         env:
           BRANCH_ID: ${{ steps.neon_branch.outputs.branch_id }}
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+          NEON_PROJECT_ID: ${{ secrets.NEON_PROJECT_ID }}
         run: |
           set -euo pipefail
           if [ -z "${BRANCH_ID:-}" ]; then

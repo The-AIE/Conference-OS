@@ -14,14 +14,22 @@ import RequestTransferLink from './request-transfer-link';
 import ContactVerification from './contact-verification';
 import { isResendConfigured } from '@/lib/resend';
 import { isTwilioConfigured } from '@/lib/twilio';
+import { verifyConfirmationToken } from '@/lib/confirmation-token';
+import { auth } from '@clerk/nextjs/server';
 
 interface ConfirmationPageProps {
   params: Promise<{
     eventSlug: string;
   }>;
   searchParams: Promise<{
+    /**
+     * Signed confirmation capability (preferred). Bare registration IDs are
+     * not secrets and must not alone unlock attendee PII.
+     */
+    token?: string;
+    /** @deprecated Prefer token= — only honored for the authenticated owner. */
     registrationId?: string;
-    /** Alias used by some checkout deep links / emails (#383). */
+    /** @deprecated Prefer token= — only honored for the authenticated owner. */
     orderId?: string;
   }>;
 }
@@ -89,9 +97,7 @@ export default async function ConfirmationPage({
   searchParams,
 }: ConfirmationPageProps) {
   const { eventSlug } = await params;
-  const { registrationId, orderId } = await searchParams;
-  // Accept orderId as an alias for registrationId (checkout/email deep links).
-  const lookupId = (registrationId || orderId || '').trim();
+  const { token, registrationId, orderId } = await searchParams;
 
   const eventMeta = await prisma.event.findUnique({
     where: { slug: eventSlug },
@@ -101,6 +107,32 @@ export default async function ConfirmationPage({
   // empty state (#383) so checkout return links never look like a broken site.
   if (!eventMeta) {
     notFound();
+  }
+
+  // Resolve registration via signed capability token (preferred) or
+  // authenticated ownership of a bare id. Anonymous bare IDs are rejected.
+  let lookupId: string | null = null;
+  const capability = token?.trim()
+    ? verifyConfirmationToken(token.trim(), eventSlug)
+    : null;
+  if (capability) {
+    lookupId = capability.rid;
+  } else {
+    const bareId = (registrationId || orderId || '').trim();
+    if (bareId) {
+      const { userId } = await auth();
+      if (userId) {
+        const owned = await prisma.registration.findFirst({
+          where: {
+            id: bareId,
+            event: { slug: eventSlug },
+            clerkUserId: userId,
+          },
+          select: { id: true },
+        });
+        if (owned) lookupId = owned.id;
+      }
+    }
   }
 
   if (!lookupId) {

@@ -421,6 +421,17 @@ function applyPublicCacheHeaders(
   if (req.cookies.get("__session") || req.cookies.get("__client_uat")) {
     return response;
   }
+  // Private-event unlock and demo session cookies are per-visitor — never
+  // put those responses into a shared CDN cache (P1 cache isolation).
+  const cookieNames = req.cookies.getAll().map((c) => c.name);
+  if (
+    cookieNames.some(
+      (n) => n.startsWith("cos_evt_access_") || n === "cos-demo-session"
+    )
+  ) {
+    response.headers.set("Cache-Control", "private, no-store");
+    return response;
+  }
   // Demo / referral / UTM landings are per-visitor — do not share-cache.
   const params = req.nextUrl.searchParams;
   if (
@@ -430,8 +441,12 @@ function applyPublicCacheHeaders(
     params.has("utm_medium") ||
     params.has("utm_campaign")
   ) {
+    response.headers.set("Cache-Control", "private, no-store");
     return response;
   }
+  // Public event HTML / listings only. Sensitive surfaces (confirmation, /me,
+  // register, organizer, auth APIs) are not in this allowlist and keep their
+  // route-level private,no-store (or default no shared cache).
   if (!isPublicCacheablePath(req.nextUrl.pathname)) return response;
 
   response.headers.set(
@@ -594,12 +609,13 @@ async function rewriteCustomDomainHost(
 
     const url = req.nextUrl.clone();
     url.pathname = mapped;
+    // One nonce for request + response CSP — mismatched nonces block scripts.
+    const nonce = createCspNonce();
+    const csp = buildContentSecurityPolicy({ nonce });
     const response = NextResponse.rewrite(url, {
       request: {
         headers: (() => {
           const h = new Headers(req.headers);
-          const nonce = createCspNonce();
-          const csp = buildContentSecurityPolicy({ nonce });
           h.set(CSP_NONCE_HEADER, nonce);
           h.set("Content-Security-Policy", csp);
           h.set("x-event-custom-domain", host);
@@ -608,11 +624,8 @@ async function rewriteCustomDomainHost(
         })(),
       },
     });
-    const nonce = response.headers.get(CSP_NONCE_HEADER) ?? createCspNonce();
-    response.headers.set(
-      "Content-Security-Policy",
-      buildContentSecurityPolicy({ nonce }),
-    );
+    response.headers.set(CSP_NONCE_HEADER, nonce);
+    response.headers.set("Content-Security-Policy", csp);
     response.headers.set("x-event-custom-domain", host);
     response.headers.set("x-event-slug", body.slug);
     return withRequestId(response, resolveRequestId(req));

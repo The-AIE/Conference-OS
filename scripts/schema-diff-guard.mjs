@@ -172,6 +172,117 @@ export function inspectSchemaDiff(sql) {
   };
 }
 
+/**
+ * Destructive SQL patterns that must never ship in a migration that leaves
+ * the final Prisma schema unchanged (data-destroying / structure-destroying).
+ * Used to inspect *committed migration files*, not only prisma migrate diff.
+ */
+const DESTRUCTIVE_SQL_PATTERNS = [
+  { name: "DROP TABLE", re: /\bDROP\s+TABLE\b/i },
+  { name: "DROP TYPE", re: /\bDROP\s+TYPE\b/i },
+  { name: "DROP INDEX", re: /\bDROP\s+INDEX\b/i },
+  { name: "DROP SCHEMA", re: /\bDROP\s+SCHEMA\b/i },
+  { name: "DROP DATABASE", re: /\bDROP\s+DATABASE\b/i },
+  { name: "TRUNCATE", re: /\bTRUNCATE\b/i },
+  { name: "DROP COLUMN", re: /\bDROP\s+COLUMN\b/i },
+  { name: "DROP CONSTRAINT", re: /\bDROP\s+CONSTRAINT\b/i },
+  { name: "ALTER COLUMN TYPE", re: /\bALTER\s+COLUMN\b[\s\S]*\bTYPE\b/i },
+  { name: "RENAME COLUMN", re: /\bRENAME\s+COLUMN\b/i },
+  { name: "RENAME TO", re: /\bRENAME\s+TO\b/i },
+  // DELETE without WHERE is data destruction; with WHERE is still rejected for migrations.
+  { name: "DELETE", re: /^\s*DELETE\s+FROM\b/i },
+  { name: "UPDATE without WHERE", re: /^\s*UPDATE\b[\s\S]*\bSET\b(?![\s\S]*\bWHERE\b)/i },
+];
+
+/**
+ * Classify a single SQL statement as destructive (returns reason) or null.
+ */
+export function classifyDestructiveStatement(statement) {
+  const normalized = statement.trim();
+  if (!normalized || normalized.startsWith("--")) return null;
+  for (const { name, re } of DESTRUCTIVE_SQL_PATTERNS) {
+    if (re.test(normalized)) return name;
+  }
+  return null;
+}
+
+/**
+ * Inspect committed migration SQL for destructive statements.
+ * Fail closed: any match is rejected even if final schema would match.
+ */
+export function inspectMigrationSql(sql) {
+  const statements = splitSqlStatements(sql);
+  const rejected = [];
+  const approved = [];
+
+  for (const statement of statements) {
+    const destructive = classifyDestructiveStatement(statement);
+    if (destructive) {
+      rejected.push({ reason: destructive, statement });
+      continue;
+    }
+    // Prefer additive classification; unknown non-destructive statements are
+    // allowed in historical migrations but flagged as "other" for reporting.
+    const additive = classifyAdditiveStatement(statement);
+    if (additive) {
+      approved.push({ operation: additive, statement });
+    } else if (statement.trim()) {
+      approved.push({ operation: "other", statement });
+    }
+  }
+
+  return {
+    safe: rejected.length === 0,
+    approved,
+    rejected,
+  };
+}
+
+/**
+ * Read all migration.sql files under prisma/migrations and reject destructive ones.
+ * @param {string} migrationsDir absolute path to prisma/migrations
+ * @param {{ readFileSync: Function, readdirSync: Function, statSync: Function }} fs
+ */
+export function inspectCommittedMigrations(migrationsDir, fs) {
+  const rejected = [];
+  const scanned = [];
+
+  let entries;
+  try {
+    entries = fs.readdirSync(migrationsDir, { withFileTypes: true });
+  } catch {
+    return { safe: true, scanned: [], rejected: [] };
+  }
+
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const migrationSql = `${migrationsDir}/${entry.name}/migration.sql`;
+    let sql;
+    try {
+      sql = fs.readFileSync(migrationSql, "utf8");
+    } catch {
+      continue;
+    }
+    scanned.push(entry.name);
+    const result = inspectMigrationSql(sql);
+    if (!result.safe) {
+      for (const item of result.rejected) {
+        rejected.push({
+          migration: entry.name,
+          reason: item.reason,
+          statement: item.statement,
+        });
+      }
+    }
+  }
+
+  return {
+    safe: rejected.length === 0,
+    scanned,
+    rejected,
+  };
+}
+
 export function summarizeApprovedOperations(approved) {
   const counts = new Map();
   for (const { operation } of approved) {

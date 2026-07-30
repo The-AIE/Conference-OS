@@ -94,7 +94,7 @@ export function filterDirectoryCards(
     if (an && bn) return an.localeCompare(bn);
     if (an && !bn) return -1;
     if (!an && bn) return 1;
-    return a.registrationId.localeCompare(b.registrationId);
+    return a.profileId.localeCompare(b.profileId);
   });
 }
 
@@ -135,7 +135,7 @@ export function sanitizeCardForClient(
   card: DirectoryPublicCard
 ): DirectoryPublicCard {
   return {
-    registrationId: card.registrationId,
+    profileId: card.profileId,
     displayName: card.displayName,
     photoUrl: card.photoUrl,
     company: card.company,

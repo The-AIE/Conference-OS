@@ -5,6 +5,8 @@
  */
 import { describe, expect, it } from "vitest";
 import {
+  classifyDestructiveStatement,
+  inspectMigrationSql,
   inspectSchemaDiff,
   redactDatabaseCredentials,
   splitSqlStatements,
@@ -110,6 +112,26 @@ describe("schema diff guard", () => {
 
     expect(statements).toHaveLength(2);
     expect(inspectSchemaDiff(statements.join(";")).safe).toBe(true);
+  });
+
+  it("inspectMigrationSql rejects destructive statements even when schema would match", () => {
+    const drop = inspectMigrationSql('DROP TABLE "Registration";');
+    expect(drop.safe).toBe(false);
+    expect(drop.rejected[0].reason).toBe("DROP TABLE");
+
+    const truncate = inspectMigrationSql('TRUNCATE TABLE "Registration";');
+    expect(truncate.safe).toBe(false);
+
+    const deleteAll = inspectMigrationSql('DELETE FROM "Registration";');
+    expect(deleteAll.safe).toBe(false);
+    expect(classifyDestructiveStatement('DELETE FROM "Registration"')).toBe(
+      "DELETE"
+    );
+
+    const additive = inspectMigrationSql(
+      'ALTER TABLE "Event" ADD COLUMN "badgeLabel" TEXT;'
+    );
+    expect(additive.safe).toBe(true);
   });
 
   it("redacts full URLs and encoded credentials from command output", () => {

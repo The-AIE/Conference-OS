@@ -45,6 +45,7 @@ export async function claimInviteRegistrationAction(input: {
         registrationId: string;
         eventId: string;
         eventSlug: string;
+        confirmationToken: string | null;
       };
       error?: undefined;
     }
@@ -216,11 +217,18 @@ export async function claimInviteRegistrationAction(input: {
       clerkUserId: result.clerkUserId,
     });
 
+    const { issueConfirmationToken } = await import('@/lib/confirmation-token');
+    const confirmationToken = issueConfirmationToken(
+      result.registrationId,
+      result.eventSlug
+    );
+
     return {
       data: {
         registrationId: result.registrationId,
         eventId: result.eventId,
         eventSlug: result.eventSlug,
+        confirmationToken,
       },
     };
   } catch (error) {

@@ -77,7 +77,9 @@ export default function SponsorClaimClient({ seat }: { seat: SeatData }) {
             return;
           }
           router.push(
-            `/events/${seat.event.slug}/confirmation?registrationId=${result.data!.registrationId}`
+            result.data!.confirmationToken
+              ? `/events/${seat.event.slug}/confirmation?token=${encodeURIComponent(result.data!.confirmationToken)}`
+              : `/events/${seat.event.slug}/confirmation`
           );
         }}
       >

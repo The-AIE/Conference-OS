@@ -17,7 +17,15 @@ export async function claimSponsorCompTicketAction(input: {
   email: string;
   answers?: RegistrationAnswerInput;
 }): Promise<
-  | { data: { registrationId: string; eventId: string; eventSlug: string }; error?: undefined }
+  | {
+      data: {
+        registrationId: string;
+        eventId: string;
+        eventSlug: string;
+        confirmationToken: string | null;
+      };
+      error?: undefined;
+    }
   | { error: string; data?: undefined }
 > {
   const rl = await assertPublicActionRateLimit(
@@ -28,7 +36,17 @@ export async function claimSponsorCompTicketAction(input: {
 
   try {
     const data = await claimCompTicket(input);
-    return { data };
+    const { issueConfirmationToken } = await import("@/lib/confirmation-token");
+    const confirmationToken = issueConfirmationToken(
+      data.registrationId,
+      data.eventSlug
+    );
+    return {
+      data: {
+        ...data,
+        confirmationToken,
+      },
+    };
   } catch (error) {
     console.error(
       "Sponsor comp claim failed:",

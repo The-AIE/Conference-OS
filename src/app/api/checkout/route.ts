@@ -22,6 +22,7 @@ import {
   nativePaidCheckoutBlockedReason,
   readExternalTicketUrl,
 } from '@/lib/external-ticket';
+import { buildConfirmationUrl } from '@/lib/confirmation-token';
 
 const log = createLogger('checkout');
 const STRIPE_MINIMUM_EXPIRY_MS = 30 * 60 * 1000;
@@ -83,7 +84,7 @@ export async function GET(request: NextRequest) {
     // Already paid/confirmed? Send straight to the confirmation page.
     if (registration.status === 'CONFIRMED') {
       return NextResponse.redirect(
-        `${appUrl}/events/${eventSlug}/confirmation?registrationId=${registration.id}`
+        buildConfirmationUrl(eventSlug, registration.id, { baseUrl: appUrl })
       );
     }
 
@@ -115,7 +116,7 @@ export async function GET(request: NextRequest) {
         existingSession.payment_status === 'paid'
       ) {
         return NextResponse.redirect(
-          `${appUrl}/events/${eventSlug}/confirmation?registrationId=${registration.id}`
+          buildConfirmationUrl(eventSlug, registration.id, { baseUrl: appUrl })
         );
       }
 
@@ -181,7 +182,9 @@ export async function GET(request: NextRequest) {
         },
       },
       expires_at: Math.floor(checkoutExpiresAt.getTime() / 1000),
-      success_url: `${appUrl}/events/${eventSlug}/confirmation?registrationId=${registration.id}`,
+      success_url: buildConfirmationUrl(eventSlug, registration.id, {
+        baseUrl: appUrl,
+      }),
       cancel_url: `${appUrl}/events/${eventSlug}/register?error=${encodeURIComponent('Checkout was cancelled. Your spot stays held until the checkout timer expires.')}`,
     }, {
       idempotencyKey: `conference-os-registration-${registration.id}`,

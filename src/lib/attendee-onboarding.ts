@@ -13,6 +13,7 @@
  */
 
 import { isProfileCompleteEnough } from '@/lib/karma';
+import { buildConfirmationUrl } from '@/lib/confirmation-token';
 
 export type OnboardingItemId =
   | 'complete_profile'
@@ -227,7 +228,8 @@ export function resolveConfirmationHref(
   eventSlug: string,
   registrationId: string
 ): string {
-  return `${basePath(eventSlug)}/confirmation?registrationId=${encodeURIComponent(registrationId)}`;
+  // Signed capability token — bare Registration.id must not unlock PII.
+  return buildConfirmationUrl(eventSlug, registrationId);
 }
 
 /**

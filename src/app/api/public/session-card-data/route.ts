@@ -28,6 +28,11 @@ export async function GET(req: NextRequest) {
     );
   }
 
+  // Password-gated private events must not leak session card data without unlock.
+  const { requirePublicEventAccess } = await import('@/lib/public-event-access');
+  const access = await requirePublicEventAccess(req, eventSlug);
+  if (!access.ok) return access.response;
+
   const session = await findPublicSpeakerSessionUncached(eventSlug, sessionId);
 
   if (!session) {

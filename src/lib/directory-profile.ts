@@ -99,9 +99,11 @@ export type DirectoryProfileOwnerView = {
 /**
  * Public directory card projection. Only fields the attendee opted to show.
  * Email/phone are intentionally absent forever.
+ * Internal Registration.id is never exposed — use profileId (DirectoryProfile.id).
  */
 export type DirectoryPublicCard = {
-  registrationId: string;
+  /** Public directory profile id (not Registration.id). */
+  profileId: string;
   /** Present only when name visibility is on. */
   displayName: string | null;
   photoUrl: string | null;
@@ -382,8 +384,15 @@ export function projectPublicDirectoryCard(
     githubUrl: nonBlank(profile.githubUrl),
   };
 
+  // Prefer DirectoryProfile.id; never emit Registration.id to public clients.
+  const profileId =
+    (typeof profile.id === 'string' && profile.id.trim()) ||
+    // Fail closed: without a public profile id, omit the card.
+    '';
+  if (!profileId) return null;
+
   return {
-    registrationId: profile.registrationId,
+    profileId,
     displayName: vis.name ? fullName : null,
     photoUrl: vis.photo ? photo : null,
     company: vis.company ? nonBlank(registration.organization) : null,

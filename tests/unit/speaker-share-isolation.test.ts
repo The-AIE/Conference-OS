@@ -9,12 +9,27 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   sessionFindFirst: vi.fn(),
+  eventFindUnique: vi.fn(),
   fetch: vi.fn(),
 }));
 
 vi.mock('@/lib/db', () => ({
-  prisma: { session: { findFirst: mocks.sessionFindFirst } },
+  prisma: {
+    session: { findFirst: mocks.sessionFindFirst },
+    // requirePublicEventAccess (session-card-data) loads the event row first.
+    event: { findUnique: mocks.eventFindUnique },
+  },
 }));
+
+/** Public event row returned by resolvePublicEventAccess for happy-path tests. */
+function publicEventAccessRow(slug = 'event-one') {
+  return {
+    id: `evt-${slug}`,
+    slug,
+    visibility: 'PUBLIC' as const,
+    accessPasswordHash: null,
+  };
+}
 
 vi.mock('next/og', () => ({
   ImageResponse: class extends Response {
@@ -163,6 +178,11 @@ describe('speaker share helpers', () => {
 describe('public session-card data route', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    // Default: public event passes requirePublicEventAccess.
+    mocks.eventFindUnique.mockImplementation(
+      async ({ where }: { where: { slug: string } }) =>
+        publicEventAccessRow(where.slug),
+    );
   });
 
   it.each([
@@ -173,6 +193,7 @@ describe('public session-card data route', () => {
     const response = await getSessionCardData(new NextRequest(url));
     expect(response.status).toBe(400);
     expect(mocks.sessionFindFirst).not.toHaveBeenCalled();
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
   });
 
   it('binds the session to its event and returns only published card fields', async () => {
@@ -185,6 +206,9 @@ describe('public session-card data route', () => {
     const body = (await response.json()) as Record<string, unknown>;
 
     expect(response.status).toBe(200);
+    expect(mocks.eventFindUnique).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { slug: 'event-one' } }),
+    );
     expect(mocks.sessionFindFirst).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
@@ -253,6 +277,22 @@ describe('public session-card data route', () => {
       ),
     );
     expect(response.status).toBe(404);
+  });
+
+  it('returns 401 when a password-gated private event has no unlock cookie', async () => {
+    mocks.eventFindUnique.mockResolvedValue({
+      id: 'evt-private',
+      slug: 'private-event',
+      visibility: 'PRIVATE',
+      accessPasswordHash: '$2a$10$placeholderhashforprivategate',
+    });
+    const response = await getSessionCardData(
+      new NextRequest(
+        'http://localhost/api/public/session-card-data?eventSlug=private-event&sessionId=session-one',
+      ),
+    );
+    expect(response.status).toBe(401);
+    expect(mocks.sessionFindFirst).not.toHaveBeenCalled();
   });
 });
 

@@ -117,8 +117,12 @@ export function eventAccessCookieName(eventSlug: string): string {
   return `cos_evt_access_${safe}`;
 }
 
-/** Cookie options for an unlock scoped to one event path tree. */
-export function eventAccessCookieOptions(eventSlug: string): {
+/**
+ * Cookie options for an unlock scoped by cookie *name* (per event slug).
+ * Path is `/` so API routes under `/api/*` receive the unlock capability —
+ * previously path `/events/{slug}` meant private-event APIs never saw the cookie.
+ */
+export function eventAccessCookieOptions(_eventSlug: string): {
   httpOnly: true;
   secure: boolean;
   sameSite: 'lax';
@@ -129,7 +133,7 @@ export function eventAccessCookieOptions(eventSlug: string): {
     httpOnly: true,
     secure: process.env.NODE_ENV === 'production',
     sameSite: 'lax',
-    path: `/events/${eventSlug}`,
+    path: '/',
     maxAge: EVENT_ACCESS_COOKIE_MAX_AGE_SEC,
   };
 }

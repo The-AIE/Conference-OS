@@ -1866,6 +1866,8 @@ export async function listUnrenewedSponsors(input: {
  * models are not present (Phase 2 / #877 not yet deployed).
  */
 export async function listSupportCases(input?: {
+  /** Required for event-scoped MCP/API callers — never omit in multi-tenant paths. */
+  eventId?: string | null;
   queue?: string | null;
   status?: string | null;
   limit?: number | null;
@@ -1895,6 +1897,16 @@ export async function listSupportCases(input?: {
 
   const take = Math.min(Math.max(input?.limit ?? 50, 1), 100);
   const where: Record<string, unknown> = {};
+  // Fail closed: eventId is required for multi-tenant isolation.
+  if (input?.eventId) {
+    where.eventId = input.eventId;
+  } else {
+    return {
+      available: false,
+      cases: [],
+      reason: "eventId is required to list support cases",
+    };
+  }
   if (input?.queue) where.queue = input.queue;
   if (input?.status) where.status = input.status;
 
