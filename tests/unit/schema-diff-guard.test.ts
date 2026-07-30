@@ -8,6 +8,7 @@ import {
   classifyDestructiveStatement,
   inspectMigrationSql,
   inspectSchemaDiff,
+  parseCtePrologue,
   parseDoBlockBody,
   redactDatabaseCredentials,
   splitSqlStatements,
@@ -214,6 +215,55 @@ describe("schema diff guard", () => {
 
     const migrationResult = inspectMigrationSql(statement + ";");
     expect(migrationResult.safe).toBe(true);
+  });
+
+  it("rejects 21-deep nested CTE wrapping a DELETE (depth cap must fail closed)", () => {
+    let sql = 'DELETE FROM "T"';
+    for (let i = 0; i < 21; i++) sql = `WITH c${i} AS (${sql}) SELECT 1`;
+    expect(classifyDestructiveStatement(sql)).not.toBeNull();
+  });
+
+  it("rejects a WITH statement whose prologue cannot be parsed", () => {
+    const sql = 'WITH /* comment */ gone AS (DELETE FROM "T" RETURNING *) SELECT 1';
+    expect(classifyDestructiveStatement(sql)).not.toBeNull();
+  });
+
+  it("rejects a genuinely unparseable WITH prologue (parseCtePrologue returns null) instead of falling through to approved", () => {
+    // parseCtePrologue() requires whitespace between WITH and the CTE name
+    // (`/^WITH\s+.../`); classifyDestructiveStatement's own `/^WITH\b/` guard
+    // only checks for a word boundary, which "WITH(" also satisfies. That gap
+    // is exactly the bug: parseCtePrologue returns null here (confirmed via
+    // direct call below), and pre-fix this statement — which wraps a real
+    // unconditional DELETE — classified as `null` (approved). Independently
+    // reproduced against origin/main before this fix landed.
+    const sql = 'WITH(gone AS (DELETE FROM "T" RETURNING *)) SELECT 1';
+    expect(parseCtePrologue(sql)).toBeNull();
+    expect(classifyDestructiveStatement(sql)).not.toBeNull();
+  });
+
+  it("still approves a benign SELECT CTE nested well under the depth cap (no false-positive regression)", () => {
+    let sql = 'SELECT 1';
+    for (let i = 0; i < 10; i++) sql = `WITH c${i} AS (${sql}) SELECT * FROM c${i}`;
+    expect(classifyDestructiveStatement(sql)).toBeNull();
+  });
+
+  it("intentionally rejects an entirely benign statement that happens to arrive at the depth cap (fail-closed by design, not a bug)", () => {
+    // Found by cross-vendor (Codex) review of this PR: a trivially-safe leaf
+    // statement (no CTE/DO of its own left to recurse into) that merely
+    // *arrives* at depth 20 via its caller's nesting is rejected too, same as
+    // a genuinely-destructive one would be. This is deliberate, not an
+    // oversight — the guard can't distinguish "this specific leaf happens to
+    // be safe" from "we've stopped being able to prove anything past this
+    // depth" without doing more analysis than a 20-deep nest ever warrants in
+    // real migrations, and issue #950's own acceptance criteria explicitly
+    // asked for depth >= 20 to reject unconditionally. Erring toward
+    // over-rejection (false positive, human has to look) is the correct
+    // direction for a fail-closed prod-migration guard; erring toward
+    // under-rejection (false negative, a destructive statement slips through)
+    // is not.
+    let sql = 'SELECT 1';
+    for (let i = 0; i < 20; i++) sql = `WITH c${i} AS (${sql}) SELECT * FROM c${i}`;
+    expect(classifyDestructiveStatement(sql)).not.toBeNull();
   });
 
   it("catches AS MATERIALIZED / AS NOT MATERIALIZED data-modifying CTE bodies", () => {

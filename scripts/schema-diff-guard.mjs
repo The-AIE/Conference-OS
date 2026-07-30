@@ -1026,8 +1026,11 @@ export function classifyDestructiveStatement(statement, depth = 0) {
   }
 
   // Guard against pathological/malicious nesting; real migrations don't
-  // nest CTEs or DO blocks anywhere near this deep.
-  if (depth >= 20) return null;
+  // nest CTEs or DO blocks anywhere near this deep. Fail CLOSED: this is a
+  // rejection reason, not "give up and approve" — an attacker (or a bug)
+  // that hides a destructive statement behind 20+ levels of CTE/DO nesting
+  // must not sail through as approved just because recursion stopped.
+  if (depth >= 20) return "CTE/DO nesting too deep — unclassifiable, fail closed";
 
   if (/^WITH\b/i.test(normalized)) {
     const prologue = parseCtePrologue(normalized);
@@ -1043,6 +1046,13 @@ export function classifyDestructiveStatement(statement, depth = 0) {
         );
         if (trailingReason) return trailingReason;
       }
+    } else {
+      // A statement that starts with WITH but whose prologue this parser
+      // can't make sense of (e.g. a comment sitting where a CTE name is
+      // expected) is NOT the same as "no CTEs here" — it means we can't see
+      // what's inside. Fail closed rather than falling through to the
+      // final `return null` below, which would silently approve it.
+      return "unparseable WITH prologue — unclassifiable, fail closed";
     }
   }
 
