@@ -17,7 +17,11 @@ describe('CSAT core (#893)', () => {
     const b = generateCsatToken();
     expect(a).not.toEqual(b);
     expect(a.length).toBeGreaterThanOrEqual(40);
-    expect(a.startsWith('c')).toBe(false); // not cuid-ish short
+    // Deterministic shape check for randomBytes(32).toString('base64url'):
+    // exactly 43 url-safe base64 chars. Catches any accidental swap to a
+    // cuid/uuid generator without flaking on token content (the previous
+    // startsWith('c') check failed on ~1/64 of valid random tokens).
+    expect(a).toMatch(/^[A-Za-z0-9_-]{43}$/);
   });
 
   it('isCsatScore accepts 1|2|3 only', () => {
