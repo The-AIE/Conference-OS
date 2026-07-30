@@ -273,7 +273,7 @@ export default async function Home({
           <section className="border-b border-white/10 bg-space-900 py-16 sm:py-20">
             <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
               <div className="mb-8 text-center">
-                <span className="text-xs uppercase tracking-widest text-white/55">Ninety seconds</span>
+                <span className="text-xs uppercase tracking-widest text-white/55">Thirty seconds</span>
                 <h2 className="mt-3 text-3xl font-bold text-white sm:text-4xl">
                   What It Actually <span className="text-[#66AAFF]">Feels</span> Like
                 </h2>
