@@ -8,6 +8,7 @@ import {
   classifyDestructiveStatement,
   inspectMigrationSql,
   inspectSchemaDiff,
+  parseDoBlockBody,
   redactDatabaseCredentials,
   splitSqlStatements,
   summarizeApprovedOperations,
@@ -385,6 +386,155 @@ describe("schema diff guard", () => {
     const leading = inspectMigrationSql("UPDATE t SET αWHERE = 1;");
     expect(leading.safe).toBe(false);
     expect(leading.rejected[0].reason).toBe("UPDATE without WHERE");
+  });
+
+  it("does not let a `--` sequence inside a string literal be mistaken for a comment, hiding a real destructive statement later on the same line", () => {
+    // The naive stripSqlComments() this replaced (`sql.replace(/--.*$/gm, " ")`)
+    // matched "--" anywhere in the text, quotes or not — so a "--" inside a
+    // string literal's own value truncated everything to the end of that
+    // line, silently deleting a real statement that followed it on the same
+    // line before it ever reached the destructive-statement classifier.
+    const sql =
+      "UPDATE t SET note = 'safe -- comment' WHERE id = 1; DELETE FROM victims;";
+
+    const statements = splitSqlStatements(sql);
+    expect(statements).toHaveLength(2);
+
+    const result = inspectMigrationSql(sql);
+    expect(result.safe).toBe(false);
+    expect(result.rejected).toHaveLength(1);
+    expect(result.rejected[0].reason).toBe("DELETE");
+    expect(result.rejected[0].statement).toContain("DELETE FROM victims");
+  });
+
+  it("does not let a `/* */` block-comment marker inside a string literal swallow a real statement", () => {
+    const sql =
+      "UPDATE t SET note = 'looks like /* a comment' WHERE id = 1; DELETE FROM victims;";
+
+    const result = inspectMigrationSql(sql);
+    expect(result.safe).toBe(false);
+    expect(result.rejected).toHaveLength(1);
+    expect(result.rejected[0].reason).toBe("DELETE");
+  });
+
+  it("still strips a genuine `--` line comment and `/* */` block comment outside any string", () => {
+    const result = inspectSchemaDiff(`
+      -- a genuine comment
+      CREATE TABLE "Badge" (
+        "id" TEXT NOT NULL, /* inline note */
+        CONSTRAINT "Badge_pkey" PRIMARY KEY ("id")
+      );
+    `);
+
+    expect(result.safe).toBe(true);
+    expect(result.approved.map(({ operation }) => operation)).toEqual([
+      "create table",
+    ]);
+  });
+
+  it("recurses into a DO block's dollar-quoted body to catch a DELETE hidden inside it", () => {
+    const sql = `
+      DO $$
+      BEGIN
+        DELETE FROM "Victims";
+      END $$;
+    `;
+
+    const result = inspectMigrationSql(sql);
+    expect(result.safe).toBe(false);
+    expect(result.rejected).toHaveLength(1);
+    expect(result.rejected[0].reason).toBe("DELETE");
+  });
+
+  it("recurses into a DO block's dollar-quoted body to catch an UPDATE without WHERE hidden inside it", () => {
+    const sql = `DO $$ BEGIN UPDATE t SET flag = true; END $$;`;
+
+    const result = inspectMigrationSql(sql);
+    expect(result.safe).toBe(false);
+    expect(result.rejected[0].reason).toBe("UPDATE without WHERE");
+  });
+
+  it("approves a DO block whose body has no destructive statements", () => {
+    const sql = `DO $$ BEGIN RAISE NOTICE 'hello'; END $$;`;
+
+    const result = inspectMigrationSql(sql);
+    expect(result.safe).toBe(true);
+  });
+
+  it("does not false-positive on a destructive statement that is genuinely commented out inside a DO block body", () => {
+    const sql = `
+      DO $$
+      BEGIN
+        -- DELETE FROM "Victims";
+        RAISE NOTICE 'noop';
+      END $$;
+    `;
+
+    const result = inspectMigrationSql(sql);
+    expect(result.safe).toBe(true);
+  });
+
+  it("does not false-positive on a `/* */` block comment genuinely wrapping a destructive statement inside a DO block body", () => {
+    const sql = `DO $$ BEGIN /* DELETE FROM "Victims"; */ RAISE NOTICE 'noop'; END $$;`;
+
+    const result = inspectMigrationSql(sql);
+    expect(result.safe).toBe(true);
+  });
+
+  it("still catches a real destructive statement inside a DO block body even when an unrelated block comment sits earlier in the same body", () => {
+    const sql = `DO $$ BEGIN /* fake */ DELETE FROM "Victims"; END $$;`;
+
+    const result = inspectMigrationSql(sql);
+    expect(result.safe).toBe(false);
+    expect(result.rejected[0].reason).toBe("DELETE");
+  });
+
+  it("does not false-positive on a genuine explanatory comment inside a dollar-quoted function body that merely mentions a destructive keyword (regression: comments must strip inside dollar-quoted bodies too, not just single/double-quoted strings)", () => {
+    // A CREATE FUNCTION / CREATE TRIGGER body isn't recursed into (only DO
+    // blocks are, per this issue's acceptance criteria) but it IS scanned by
+    // the unanchored DESTRUCTIVE_SQL_PATTERNS (DROP TABLE, TRUNCATE, etc.)
+    // against the whole statement text — including its dollar-quoted body.
+    // A dollar-quoted body is real SQL/PL-pgSQL source and genuinely
+    // supports "--"/"/* */" comments at that inner level (unlike a
+    // single/double-quoted *value*, where such a sequence is unambiguously
+    // just character data) — so an explanatory comment like
+    // "-- do not DROP TABLE X, see ticket" must not itself trip the guard.
+    const sql = [
+      'CREATE FUNCTION f() RETURNS void AS $$',
+      '-- do not DROP TABLE victims here, see ticket #123',
+      'BEGIN NULL; END;',
+      '$$ LANGUAGE plpgsql;',
+    ].join('\n');
+
+    const result = inspectMigrationSql(sql);
+    expect(result.safe).toBe(true);
+  });
+
+  it("recurses into a DO block using a tagged dollar-quote and a trailing LANGUAGE clause", () => {
+    const sql = `DO $body$ BEGIN DELETE FROM "Victims"; END $body$ LANGUAGE plpgsql;`;
+
+    const result = inspectMigrationSql(sql);
+    expect(result.safe).toBe(false);
+    expect(result.rejected[0].reason).toBe("DELETE");
+  });
+
+  it("recurses into a DO block whose LANGUAGE clause precedes the dollar-quoted body", () => {
+    const sql = `DO LANGUAGE plpgsql $$ BEGIN DELETE FROM "Victims"; END $$;`;
+
+    const result = inspectMigrationSql(sql);
+    expect(result.safe).toBe(false);
+    expect(result.rejected[0].reason).toBe("DELETE");
+  });
+
+  it("classifyDestructiveStatement returns null (not a false positive) for an ordinary non-DO, non-WITH statement", () => {
+    expect(classifyDestructiveStatement('SELECT * FROM "Event";')).toBeNull();
+  });
+
+  it("parseDoBlockBody returns null for non-DO statements and for a DO block using a single-quoted (non-dollar-quoted) body", () => {
+    expect(parseDoBlockBody('SELECT 1;')).toBeNull();
+    expect(
+      parseDoBlockBody("DO 'BEGIN DELETE FROM t; END' LANGUAGE plpgsql;")
+    ).toBeNull();
   });
 
   it("redacts full URLs and encoded credentials from command output", () => {

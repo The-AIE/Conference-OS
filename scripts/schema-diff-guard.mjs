@@ -4,10 +4,165 @@
  * via any medium, is strictly prohibited.
  */
 
+/**
+ * Strip `--` line comments and `/* ... *\/` block comments from SQL, but
+ * quote-aware: a comment-marker sequence inside a single-quoted string,
+ * double-quoted identifier, or dollar-quoted string is literal text, not the
+ * start of a comment, and must survive untouched. The naive version this
+ * replaced (`sql.replace(/--.*$/gm, " ")`) blindly stripped everything after
+ * a "--" anywhere in the text — including inside a string literal — so a
+ * DEFAULT value like `'note -- see also'` silently deleted the rest of that
+ * line, potentially hiding a real statement that followed on the same line.
+ * Content inside a dollar-quoted body (e.g. a `DO $$ ... $$` block) is never
+ * comment-scanned here — it is opaque raw text, matching how
+ * `splitOutsideQuotes` treats it elsewhere in this file. Callers that need
+ * comments stripped *inside* a dollar-quoted body (e.g. before recursively
+ * inspecting a DO block's body) must call this again on the extracted body.
+ */
 function stripSqlComments(sql) {
-  return sql
-    .replace(/\/\*[\s\S]*?\*\//g, " ")
-    .replace(/--.*$/gm, " ");
+  let result = "";
+  let index = 0;
+  let singleQuoted = false;
+  let doubleQuoted = false;
+  let dollarTag = null;
+
+  while (index < sql.length) {
+    const character = sql[index];
+    const next = sql[index + 1];
+
+    if (dollarTag) {
+      if (sql.startsWith(dollarTag, index)) {
+        result += dollarTag;
+        index += dollarTag.length;
+        dollarTag = null;
+        continue;
+      }
+      // A dollar-quoted body (function/procedure/DO-block source) is a real
+      // SQL/PL-pgSQL source text in its own right, and DOES support "--" and
+      // "/* */" comments at that inner level — unlike single/double-quoted
+      // *values*, where a comment-marker sequence is unambiguously just
+      // character data. Strip them here too (bounded so a scan never runs
+      // past this dollar-quote's own closing tag), so a genuine explanatory
+      // comment inside a function/DO body that happens to mention a
+      // destructive-sounding keyword (e.g. "-- do NOT DROP TABLE X, see
+      // #123") doesn't false-trigger the unanchored DESTRUCTIVE_SQL_PATTERNS
+      // scan against the full statement text. Unlike the single/double-quote
+      // branches, this does not itself track nested quotes inside the body —
+      // over-stripping a "--"/"/* " that turns out to be part of a nested
+      // string inside the body is a false-POSITIVE risk (an already-opaque
+      // region gets slightly more opaque), never a false-negative one, so
+      // it's safe to skip that precision here.
+      if (character === "-" && next === "-") {
+        while (
+          index < sql.length &&
+          sql[index] !== "\n" &&
+          !sql.startsWith(dollarTag, index)
+        ) {
+          index += 1;
+        }
+        result += " ";
+        continue;
+      }
+      if (character === "/" && next === "*") {
+        const closeIndex = sql.indexOf("*/", index + 2);
+        const tagCloseIndex = sql.indexOf(dollarTag, index + 2);
+        if (
+          closeIndex !== -1 &&
+          (tagCloseIndex === -1 || closeIndex < tagCloseIndex)
+        ) {
+          index = closeIndex + 2;
+          result += " ";
+          continue;
+        }
+        // No "*/" closes before this dollar-quote's own closing tag (or at
+        // all) — treat "/*" as literal body text rather than risk consuming
+        // past the tag and losing track of the dollar-quote boundary.
+      }
+      result += character;
+      index += 1;
+      continue;
+    }
+
+    if (singleQuoted) {
+      result += character;
+      if (character === "'" && next === "'") {
+        result += next;
+        index += 2;
+        continue;
+      }
+      if (character === "'") singleQuoted = false;
+      index += 1;
+      continue;
+    }
+
+    if (doubleQuoted) {
+      result += character;
+      if (character === '"' && next === '"') {
+        result += next;
+        index += 2;
+        continue;
+      }
+      if (character === '"') doubleQuoted = false;
+      index += 1;
+      continue;
+    }
+
+    if (character === "'") {
+      singleQuoted = true;
+      result += character;
+      index += 1;
+      continue;
+    }
+
+    if (character === '"') {
+      doubleQuoted = true;
+      result += character;
+      index += 1;
+      continue;
+    }
+
+    if (character === "$" && isDollarQuoteBoundary(sql, index)) {
+      const tagMatch = DOLLAR_QUOTE_TAG_RE.exec(sql.slice(index));
+      if (tagMatch) {
+        dollarTag = tagMatch[0];
+        result += dollarTag;
+        index += dollarTag.length;
+        continue;
+      }
+    }
+
+    if (character === "-" && next === "-") {
+      // Line comment: skip to (but not past) the next newline so the
+      // newline itself is preserved, matching the previous regex-based
+      // behavior (`m`-flag `$` matches before `\n`, doesn't consume it).
+      while (index < sql.length && sql[index] !== "\n") {
+        index += 1;
+      }
+      result += " ";
+      continue;
+    }
+
+    if (character === "/" && next === "*") {
+      const closeIndex = sql.indexOf("*/", index + 2);
+      if (closeIndex === -1) {
+        // Unterminated block comment: fail closed. Treat the remainder as
+        // literal text instead of silently swallowing it as "comment to end
+        // of file" — an unterminated /* in a real migration is malformed
+        // SQL, and swallowing the rest would replicate the exact
+        // silent-truncation bug class this rewrite exists to fix.
+        result += sql.slice(index);
+        break;
+      }
+      index = closeIndex + 2;
+      result += " ";
+      continue;
+    }
+
+    result += character;
+    index += 1;
+  }
+
+  return result;
 }
 
 /**
@@ -527,11 +682,161 @@ export function parseCtePrologue(statement) {
 }
 
 /**
+ * Extract the raw text inside a `DO [LANGUAGE lang] $tag$ ... $tag$
+ * [LANGUAGE lang]` procedural block's dollar-quoted body. PostgreSQL allows
+ * the optional `LANGUAGE` clause either before or after the dollar-quoted
+ * code, and the tag itself is arbitrary (`$$`, `$body$`, etc.) — so this
+ * scans forward from just past the leading `DO` keyword for the *first*
+ * dollar-quote boundary, whatever precedes it, rather than anchoring on a
+ * fixed grammar. Returns the body's raw text, or `null` if the statement
+ * isn't a `DO` block or has no (or an unterminated) dollar-quoted body —
+ * e.g. the rare `DO 'single-quoted body' LANGUAGE plpgsql` form, which is
+ * out of scope here (real-world DO blocks overwhelmingly use dollar-quoting
+ * precisely to avoid escaping quotes in the body).
+ */
+export function parseDoBlockBody(statement) {
+  const trimmed = statement.replace(/^\s+/, "");
+  if (!/^DO\b/i.test(trimmed)) return null;
+
+  let index = 2; // past "DO"
+  while (index < trimmed.length) {
+    if (trimmed[index] === "$" && isDollarQuoteBoundary(trimmed, index)) {
+      const tagMatch = DOLLAR_QUOTE_TAG_RE.exec(trimmed.slice(index));
+      if (tagMatch) {
+        const tag = tagMatch[0];
+        const bodyStart = index + tag.length;
+        const closeIndex = trimmed.indexOf(tag, bodyStart);
+        if (closeIndex === -1) return null;
+        return trimmed.slice(bodyStart, closeIndex);
+      }
+    }
+    index += 1;
+  }
+
+  return null;
+}
+
+/**
+ * Insert a `;` immediately after a standalone `BEGIN` keyword (outside
+ * quotes/dollar-quotes) in a PL/pgSQL block body, so semicolon-based
+ * statement splitting doesn't glue the block-opening keyword onto the
+ * first real statement inside it. Without this, `BEGIN DELETE FROM t; END`
+ * splits (on `;` alone) into one chunk `"BEGIN DELETE FROM t"` — which
+ * doesn't match the anchored `^\s*DELETE\s+FROM` pattern because the chunk
+ * starts with `BEGIN`, not `DELETE`. This is an intentionally narrow
+ * textual fixup for the single most common DO-block shape
+ * (`DO $$ BEGIN ... END $$`); it does not attempt to understand DECLARE
+ * sections, IF/LOOP/CASE control flow, or nested blocks — those remain
+ * out of scope for this "textual scan, not a parser" approach, same as
+ * the CTE recursion above.
+ */
+function insertPlpgsqlBlockBoundaries(text) {
+  let result = "";
+  let index = 0;
+  let singleQuoted = false;
+  let doubleQuoted = false;
+  let dollarTag = null;
+
+  while (index < text.length) {
+    const character = text[index];
+    const next = text[index + 1];
+
+    if (dollarTag) {
+      if (text.startsWith(dollarTag, index)) {
+        result += dollarTag;
+        index += dollarTag.length;
+        dollarTag = null;
+        continue;
+      }
+      result += character;
+      index += 1;
+      continue;
+    }
+
+    if (singleQuoted) {
+      result += character;
+      if (character === "'" && next === "'") {
+        result += next;
+        index += 2;
+        continue;
+      }
+      if (character === "'") singleQuoted = false;
+      index += 1;
+      continue;
+    }
+
+    if (doubleQuoted) {
+      result += character;
+      if (character === '"' && next === '"') {
+        result += next;
+        index += 2;
+        continue;
+      }
+      if (character === '"') doubleQuoted = false;
+      index += 1;
+      continue;
+    }
+
+    if (character === "'") {
+      singleQuoted = true;
+      result += character;
+      index += 1;
+      continue;
+    }
+
+    if (character === '"') {
+      doubleQuoted = true;
+      result += character;
+      index += 1;
+      continue;
+    }
+
+    if (character === "$" && isDollarQuoteBoundary(text, index)) {
+      const tagMatch = DOLLAR_QUOTE_TAG_RE.exec(text.slice(index));
+      if (tagMatch) {
+        dollarTag = tagMatch[0];
+        result += dollarTag;
+        index += tagMatch[0].length;
+        continue;
+      }
+    }
+
+    if (
+      (character === "B" || character === "b") &&
+      /^BEGIN\b/i.test(text.slice(index))
+    ) {
+      const priorChar = text[index - 1];
+      const isPriorBoundary =
+        !priorChar || !IDENTIFIER_CHAR_RE.test(priorChar);
+      if (isPriorBoundary) {
+        result += "BEGIN;";
+        index += 5;
+        continue;
+      }
+    }
+
+    result += character;
+    index += 1;
+  }
+
+  return result;
+}
+
+/**
  * Classify a single SQL statement as destructive (returns reason) or null.
  * Recurses into CTE bodies (`WITH x AS (DELETE FROM ...) SELECT ...` is a
  * real data-modifying CTE, not just its trailing SELECT) and into the
  * trailing command after a CTE list, so `WITH ... AS (...) DELETE FROM ...`
  * can't dodge the anchored DELETE/UPDATE patterns by prefixing a CTE.
+ * Also recurses into a `DO $$ ... $$` procedural block's dollar-quoted
+ * body — this is a textual scan for literal destructive statements inside
+ * the body (the same "not a full parser" approach as the CTE recursion
+ * above), not a real PL/pgSQL grammar: it will not understand
+ * IF/LOOP/DECLARE control flow, but it will catch a bare
+ * `DELETE FROM ...;` or `UPDATE ... SET ...;` with no WHERE sitting
+ * directly in the block body, which previously sailed through undetected
+ * because the anchored DESTRUCTIVE_SQL_PATTERNS only ever matched against
+ * the *outer* `DO $$ ... $$;` statement, never its body.
  */
 export function classifyDestructiveStatement(statement, depth = 0) {
   const normalized = statement.trim();
@@ -545,7 +850,7 @@ export function classifyDestructiveStatement(statement, depth = 0) {
   }
 
   // Guard against pathological/malicious nesting; real migrations don't
-  // nest CTEs anywhere near this deep.
+  // nest CTEs or DO blocks anywhere near this deep.
   if (depth >= 20) return null;
 
   if (/^WITH\b/i.test(normalized)) {
@@ -561,6 +866,29 @@ export function classifyDestructiveStatement(statement, depth = 0) {
           depth + 1
         );
         if (trailingReason) return trailingReason;
+      }
+    }
+  }
+
+  if (/^DO\b/i.test(normalized)) {
+    const body = parseDoBlockBody(normalized);
+    if (body) {
+      // Comments are never stripped from inside a dollar-quoted region by
+      // the top-level stripSqlComments() pass (it treats the whole region
+      // as opaque, matching splitOutsideQuotes elsewhere in this file) —
+      // strip them here, on the extracted body alone, before splitting and
+      // recursing, so a genuinely commented-out destructive statement
+      // inside the block isn't a false positive.
+      const bodyStatements = splitOutsideQuotes(
+        insertPlpgsqlBlockBoundaries(stripSqlComments(body)),
+        ";"
+      );
+      for (const bodyStatement of bodyStatements) {
+        const bodyReason = classifyDestructiveStatement(
+          bodyStatement,
+          depth + 1
+        );
+        if (bodyReason) return bodyReason;
       }
     }
   }
