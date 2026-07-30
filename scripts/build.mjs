@@ -180,12 +180,15 @@ async function main() {
     );
   }
 
-  // Apply committed migrations with full history + rollback (issue #89).
+  // Apply committed migrations with full recorded history (issue #89). This
+  // step itself has no automatic rollback — an apply failure just fails the
+  // deployment; full history only means a *future* revert has to be a new
+  // forward migration, not that one happens automatically here.
   // Production's `_prisma_migrations` was reconciled on 2026-07-22 via a
   // verified `migrate resolve --applied` walk (rehearsed on a COW clone of
   // prod first), so `migrate deploy` now applies cleanly — replacing the
-  // historical `db push --skip-generate`, which left no migration history and
-  // no rollback. The additive gate above still refuses any non-additive drift
+  // historical `db push --skip-generate`, which left no migration history at
+  // all. The additive gate above still refuses any non-additive drift
   // before we apply; the post-verify below confirms the database matches
   // prisma/schema.prisma afterward. Never reintroduce `db push` here.
   //

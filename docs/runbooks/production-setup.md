@@ -38,7 +38,7 @@ Full emergency steps and freeze checklist: [neon-pitr-restore.md](./neon-pitr-re
 
 Production migration history was reconciled with `prisma/migrations/` on 2026-07-22 (issue #89, closed). Production now runs `prisma migrate deploy` as part of every guarded build; do not run it manually against production outside the `scripts/build.mjs` path below.
 
-The canonical Vercel build runs `node scripts/build.mjs`. It performs a read-only schema diff as an additive-only gate — rejecting destructive, required-field, or unknown SQL before any write — then applies via `prisma migrate deploy` (full migration history, issue #89). Do not bypass that guard, and never reintroduce the historical `db push` apply path it replaced.
+The canonical Vercel build runs `node scripts/build.mjs`. It performs a read-only schema diff as an additive-only gate — rejecting destructive SQL, unknown SQL, and a required field with no default (NOT NULL with a DEFAULT is allowed) before any write — then applies via `prisma migrate deploy` (full migration history, issue #89). Do not bypass that guard, and never reintroduce the historical `db push` apply path it replaced.
 
 Every pull request must also prove that a clean database can be reproduced from
 the committed migration history. CI runs the following immediately after

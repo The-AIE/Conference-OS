@@ -21,8 +21,8 @@ Without valid Clerk keys, protected routes fail closed to `/setup-required`. Wit
 - Never guess or copy a production database URL into a development or Preview environment.
 - Do not run seeds, resets, destructive migrations, or load tests against a shared or production database.
 - Local `npm run build` runs the Next.js build and does not apply schema changes.
-- The repository's Vercel build wrapper has a guarded schema path. Read `docs/DEPLOYMENT.md` before relying on it.
-- Production migration history must be reconciled before replacing the guarded path with `prisma migrate deploy`.
+- The repository's Vercel build wrapper has a guarded schema path — an additive-only diff gate, then `prisma migrate deploy` (issue #89, reconciled 2026-07-22). Read `docs/DEPLOYMENT.md` before relying on it.
+- Never bypass that guarded path with a bare, unguarded `prisma migrate deploy` run by hand, and never reintroduce `db push`.
 
 ## Deployment-specific setup
 

@@ -80,7 +80,8 @@ Canonical checkout:
 5. **Databases are environment-scoped; Production schema applies serialize.**
    `vercel.json` runs `scripts/build.mjs`, which diffs the deployment's scoped
    `DATABASE_URL` as an additive-only gate (rejects destructive/unknown SQL and
-   required fields on existing tables before any write), then applies via
+   required fields **without a default** on existing tables before any write —
+   `NOT NULL DEFAULT ...` is allowed since Postgres backfills it), then applies via
    `prisma migrate deploy` — full migration history, issue #89 reconciled
    2026-07-22; never reintroduce `db push`. Merging schema to `main` IS a Production
    schema apply — serialize changes and drift-check first
@@ -106,8 +107,8 @@ through the guarded Vercel build via `prisma migrate deploy`; Production
 migration history was reconciled under #89 on 2026-07-22. The old
 `conference-os` (puce) project is a deprecated duplicate; its git integration
 was disconnected 2026-07-18. Full details,
-caveats (test Clerk / placeholder Stripe, unreconciled Production migrations),
-and the nonproduction credential-removal and recovery procedure:
+caveats (test Clerk / placeholder Stripe), and the nonproduction
+credential-removal and recovery procedure:
 **`docs/DEPLOYMENT.md`**.
 
 ## Analytics: PostHog (available, not yet integrated)

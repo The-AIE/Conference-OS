@@ -286,8 +286,12 @@ Do not start at the code. Start at the accounts.
    row counts on core tables, and the PITR window (0.3).
 4. **Restore or re-point.** Re-create Vercel env vars from the export, verify
    with `npm run bootstrap -- --prod`, then deploy from `main`.
-5. **Do not run `prisma migrate deploy` against production** (issue #89), and do
-   not run `npm run seed` anywhere near it — the seed deletes data.
+5. **Do not run `prisma migrate deploy` by hand against production** — even
+   though Production migration history is reconciled (issue #89, closed
+   2026-07-22), a manual invocation bypasses the additive-only drift gate
+   `scripts/build.mjs` enforces before every guarded apply. Let the normal
+   Vercel build apply schema. Also do not run `npm run seed` anywhere near
+   production — the seed deletes data.
 6. **Re-run the export** once the dust settles; every rotation above made it
    stale.
 
