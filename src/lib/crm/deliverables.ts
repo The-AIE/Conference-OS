@@ -89,6 +89,62 @@ export function deliverableProgress(
   };
 }
 
+/**
+ * App-layer guard: CrmDeliverable FKs (caseId / eventSponsorId /
+ * sponsorBenefitId / templateId) are not schema-constrained to eventId, so
+ * callers must prove each provided reference belongs to the same event.
+ * (#924 Codex retro-review)
+ */
+export async function assertDeliverableEventScopedRefs(input: {
+  eventId: string;
+  caseId?: string | null;
+  eventSponsorId?: string | null;
+  sponsorBenefitId?: string | null;
+  templateId?: string | null;
+}): Promise<void> {
+  if (input.caseId) {
+    const row = await prisma.supportCase.findFirst({
+      where: { id: input.caseId, eventId: input.eventId },
+      select: { id: true },
+    });
+    if (!row) {
+      throw new Error('caseId does not belong to this event');
+    }
+  }
+  if (input.eventSponsorId) {
+    const row = await prisma.eventSponsor.findFirst({
+      where: { id: input.eventSponsorId, eventId: input.eventId },
+      select: { id: true },
+    });
+    if (!row) {
+      throw new Error('eventSponsorId does not belong to this event');
+    }
+  }
+  if (input.templateId) {
+    const row = await prisma.crmDeliverableTemplate.findFirst({
+      where: { id: input.templateId, eventId: input.eventId },
+      select: { id: true },
+    });
+    if (!row) {
+      throw new Error('templateId does not belong to this event');
+    }
+  }
+  if (input.sponsorBenefitId) {
+    // SponsorBenefit has no eventId; scope via SponsorTier.eventId.
+    // Global tiers (tier.eventId null) are allowed; a different event is not.
+    const row = await prisma.sponsorBenefit.findFirst({
+      where: { id: input.sponsorBenefitId },
+      select: { id: true, tier: { select: { eventId: true } } },
+    });
+    if (!row) {
+      throw new Error('sponsorBenefitId does not belong to this event');
+    }
+    if (row.tier.eventId != null && row.tier.eventId !== input.eventId) {
+      throw new Error('sponsorBenefitId does not belong to this event');
+    }
+  }
+}
+
 export async function createDeliverable(input: {
   eventId: string;
   subjectKind: CrmSubjectKind;
@@ -103,6 +159,13 @@ export async function createDeliverable(input: {
   templateId?: string | null;
   caseId?: string | null;
 }) {
+  await assertDeliverableEventScopedRefs({
+    eventId: input.eventId,
+    caseId: input.caseId,
+    eventSponsorId: input.eventSponsorId,
+    sponsorBenefitId: input.sponsorBenefitId,
+    templateId: input.templateId,
+  });
   return prisma.crmDeliverable.create({
     data: {
       eventId: input.eventId,
@@ -146,6 +209,10 @@ export async function createDeliverableTemplate(input: {
   sponsorBenefitId?: string | null;
   items: TemplateItemsJson;
 }) {
+  await assertDeliverableEventScopedRefs({
+    eventId: input.eventId,
+    sponsorBenefitId: input.sponsorBenefitId,
+  });
   return prisma.crmDeliverableTemplate.create({
     data: {
       eventId: input.eventId,
@@ -159,6 +226,17 @@ export async function createDeliverableTemplate(input: {
 
 /**
  * Apply a template to a CRM subject: materialize each itemsJson row.
+ *
+ * Idempotent + concurrency-safe (#924 rework):
+ * - Check + multi-item insert run inside one Serializable transaction so
+ *   concurrent applies cannot both observe empty and both insert.
+ * - All named items are inserted in that same transaction (all-or-nothing),
+ *   so a mid-loop failure cannot leave a permanent partial checklist.
+ * - "Already applied" requires a COMPLETE expected-item-count match (not
+ *   "any single row exists"), so a legacy partial set can still be completed
+ *   on retry without freezing the pack.
+ * Schema has no unique natural key on subject+template (#889 closed), so
+ * we rely on the transaction rather than P2002.
  */
 export async function applyDeliverableTemplate(input: {
   eventId: string;
@@ -167,39 +245,105 @@ export async function applyDeliverableTemplate(input: {
   subjectId: string;
   eventSponsorId?: string | null;
   baseDueAt?: Date | null;
-}) {
+}): Promise<{ created: number; alreadyApplied: boolean }> {
   const template = await prisma.crmDeliverableTemplate.findFirst({
     where: { id: input.templateId, eventId: input.eventId },
   });
-  if (!template) return { created: 0 };
+  if (!template) return { created: 0, alreadyApplied: false };
+
+  if (input.eventSponsorId) {
+    await assertDeliverableEventScopedRefs({
+      eventId: input.eventId,
+      eventSponsorId: input.eventSponsorId,
+    });
+  }
+
   const items = Array.isArray(template.itemsJson)
     ? (template.itemsJson as TemplateItemsJson)
     : [];
-  let created = 0;
+  const namedItems = items.filter(
+    (item): item is DeliverableItemInput & { name: string } =>
+      Boolean(item?.name),
+  );
+  const expectedCount = namedItems.length;
   const base = input.baseDueAt ?? new Date();
-  for (const item of items) {
-    if (!item?.name) continue;
-    const dueOffset =
-      typeof item.dueOffsetDays === 'number' ? item.dueOffsetDays : null;
-    const dueAt =
-      dueOffset != null
-        ? new Date(base.getTime() + dueOffset * 86400000)
-        : null;
-    await createDeliverable({
-      eventId: input.eventId,
-      subjectKind: input.subjectKind,
-      subjectId: input.subjectId,
-      name: item.name,
-      description: item.description ?? null,
-      kind: item.kind === 'DECISION' ? 'DECISION' : 'ASSET',
-      dueAt,
-      eventSponsorId: input.eventSponsorId ?? null,
-      sponsorBenefitId: template.sponsorBenefitId,
-      templateId: template.id,
-    });
-    created += 1;
+
+  // One retry on Serializable write conflicts (P2034), matching schedule-service.
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      return await prisma.$transaction(
+        async (tx) => {
+          const existing = await tx.crmDeliverable.findMany({
+            where: {
+              eventId: input.eventId,
+              subjectKind: input.subjectKind,
+              subjectId: input.subjectId,
+              templateId: input.templateId,
+            },
+            select: { id: true, name: true },
+          });
+
+          // Complete set already present — skip re-expand.
+          if (expectedCount > 0 && existing.length >= expectedCount) {
+            return { created: 0, alreadyApplied: true };
+          }
+
+          if (expectedCount === 0) {
+            return {
+              created: 0,
+              alreadyApplied: existing.length > 0,
+            };
+          }
+
+          // Partial set (legacy mid-loop failure): insert only missing names
+          // so we complete the checklist without duplicating existing rows.
+          const existingNames = new Set(existing.map((row) => row.name));
+          let created = 0;
+          for (const item of namedItems) {
+            if (existingNames.has(item.name)) continue;
+            const dueOffset =
+              typeof item.dueOffsetDays === 'number'
+                ? item.dueOffsetDays
+                : null;
+            const dueAt =
+              dueOffset != null
+                ? new Date(base.getTime() + dueOffset * 86400000)
+                : null;
+            await tx.crmDeliverable.create({
+              data: {
+                eventId: input.eventId,
+                subjectKind: input.subjectKind,
+                subjectId: input.subjectId,
+                name: item.name.trim().slice(0, 200),
+                description: item.description?.trim() || null,
+                kind: item.kind === 'DECISION' ? 'DECISION' : 'ASSET',
+                dueAt,
+                reminderCadenceDays: DEFAULT_CHASER_CADENCE_DAYS,
+                eventSponsorId: input.eventSponsorId ?? null,
+                sponsorBenefitId: template.sponsorBenefitId,
+                templateId: template.id,
+                status: 'PENDING',
+              },
+            });
+            created += 1;
+          }
+          return { created, alreadyApplied: false };
+        },
+        { isolationLevel: 'Serializable' },
+      );
+    } catch (error) {
+      const isWriteConflict =
+        typeof error === 'object' &&
+        error !== null &&
+        'code' in error &&
+        (error as { code?: string }).code === 'P2034';
+      if (isWriteConflict && attempt === 0) continue;
+      throw error;
+    }
   }
-  return { created };
+
+  // Unreachable: loop either returns or throws.
+  return { created: 0, alreadyApplied: false };
 }
 
 /**

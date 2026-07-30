@@ -722,16 +722,23 @@ export async function createCrmDeliverableAction(
       select: { id: true },
     });
     if (!event) return { success: false, error: 'Event not found' };
+    // #924: subject must belong to this event (same gate as other CRM actions)
+    const subject = await assertSubject(
+      event.id,
+      input.subjectKind,
+      input.subjectId,
+    );
+    if (!subject.ok) return { success: false, error: subject.error };
     const { createDeliverable } = await import('@/lib/crm/deliverables');
     const row = await createDeliverable({
       eventId: event.id,
-      subjectKind: input.subjectKind as CrmSubjectKind,
+      subjectKind: subject.kind,
       subjectId: input.subjectId,
       name: input.name,
       kind: input.kind === 'DECISION' ? 'DECISION' : 'ASSET',
       description: input.description,
       eventSponsorId:
-        input.subjectKind === 'EVENT_SPONSOR' ? input.subjectId : null,
+        subject.kind === 'EVENT_SPONSOR' ? input.subjectId : null,
     });
     refreshCrmSubject(slug, input.subjectKind, input.subjectId);
     return { success: true, id: row.id };
@@ -787,6 +794,9 @@ export async function applySpeakerPackTemplateAction(
       select: { id: true },
     });
     if (!event) return { success: false, error: 'Event not found' };
+    // #924: subject must belong to this event before materializing checklist
+    const subject = await assertSubject(event.id, subjectKind, subjectId);
+    if (!subject.ok) return { success: false, error: subject.error };
     const {
       createDeliverableTemplate,
       applyDeliverableTemplate,
@@ -812,10 +822,16 @@ export async function applySpeakerPackTemplateAction(
     const result = await applyDeliverableTemplate({
       eventId: event.id,
       templateId: template.id,
-      subjectKind: subjectKind as CrmSubjectKind,
+      subjectKind: subject.kind,
       subjectId,
     });
     refreshCrmSubject(slug, subjectKind, subjectId);
+    if (result.alreadyApplied) {
+      return {
+        success: true,
+        message: 'Speaker pack already applied (skipped duplicate)',
+      };
+    }
     return {
       success: true,
       message: `Applied speaker pack (${result.created} items)`,
@@ -837,6 +853,13 @@ export async function generateSponsorDeliverablesAction(
       select: { id: true },
     });
     if (!event) return { success: false, error: 'Event not found' };
+    // #924: event-sponsor subject must belong to this event
+    const subject = await assertSubject(
+      event.id,
+      'EVENT_SPONSOR',
+      eventSponsorId,
+    );
+    if (!subject.ok) return { success: false, error: subject.error };
     const { generateDeliverablesForEventSponsor } = await import(
       '@/lib/crm/deliverables'
     );
