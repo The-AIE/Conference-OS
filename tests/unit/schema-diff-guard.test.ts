@@ -510,6 +510,145 @@ describe("schema diff guard", () => {
     expect(result.safe).toBe(true);
   });
 
+  // #948: the unanchored DESTRUCTIVE_SQL_PATTERNS entries (everything except
+  // DELETE and UPDATE-without-WHERE, which already had dedicated quote-aware
+  // handling) used to be plain `\b...\b` regexes tested against the raw
+  // statement text, with no awareness of single/double-quoted content at
+  // all — so a keyword phrase sitting inside an ordinary string value or
+  // quoted identifier false-triggered a rejection. Each pair below tests the
+  // same keyword both as a genuine destructive statement (must still reject)
+  // and as an incidental substring inside an otherwise-safe statement's
+  // quoted content (must NOT reject) — confirmed reproducible on
+  // origin/main before this fix, i.e. pre-existing on every one of these
+  // keywords, not just DROP TABLE.
+  it.each([
+    ["DROP TABLE", 'DROP TABLE "Victims";', `SELECT 'note DROP TABLE victims';`],
+    ["DROP TYPE", 'DROP TYPE "BadgeKind";', `SELECT 'please DROP TYPE later';`],
+    [
+      "DROP INDEX",
+      'DROP INDEX "Registration_email_key";',
+      `SELECT 'reminder: DROP INDEX before reindex';`,
+    ],
+    ["DROP SCHEMA", 'DROP SCHEMA "reporting";', `SELECT 'todo: DROP SCHEMA staging';`],
+    ["DROP DATABASE", 'DROP DATABASE "staging";', `SELECT 'never DROP DATABASE prod';`],
+    [
+      "DROP MATERIALIZED VIEW",
+      'DROP MATERIALIZED VIEW "Summary";',
+      `SELECT 'plan: DROP MATERIALIZED VIEW next quarter';`,
+    ],
+    [
+      "DROP VIEW",
+      'DROP VIEW "RegistrationSummary";',
+      `SELECT 'note: DROP VIEW is scheduled';`,
+    ],
+    ["DROP OWNED", "DROP OWNED BY schema_user;", `SELECT 'DROP OWNED reminder';`],
+    ["TRUNCATE", 'TRUNCATE TABLE "Registration";', `SELECT 'please dont TRUNCATE the budget';`],
+    [
+      "DROP COLUMN",
+      'ALTER TABLE "Event" DROP COLUMN "name";',
+      `SELECT 'ticket: DROP COLUMN name next release';`,
+    ],
+    [
+      "DROP CONSTRAINT",
+      'ALTER TABLE "Event" DROP CONSTRAINT "Event_pkey";',
+      `SELECT 'todo DROP CONSTRAINT cleanup';`,
+    ],
+    [
+      "ALTER COLUMN TYPE",
+      'ALTER TABLE "Event" ALTER COLUMN "id" TYPE BIGINT;',
+      `SELECT 'reminder: ALTER COLUMN width, TYPE change later';`,
+    ],
+    [
+      "RENAME COLUMN",
+      'ALTER TABLE "Event" RENAME COLUMN "name" TO "title";',
+      `SELECT 'note: RENAME COLUMN scheduled';`,
+    ],
+    [
+      "RENAME TO",
+      'ALTER TABLE "Event" RENAME TO "Events";',
+      `SELECT 'RENAME TO be discussed later';`,
+    ],
+  ])(
+    "%s: still rejects the real statement, no longer rejects the incidental string-literal mention",
+    (reason, destructiveSql, safeSql) => {
+      expect(classifyDestructiveStatement(destructiveSql)).toBe(reason);
+      expect(classifyDestructiveStatement(safeSql)).toBeNull();
+
+      const destructiveResult = inspectMigrationSql(destructiveSql);
+      expect(destructiveResult.safe).toBe(false);
+      expect(destructiveResult.rejected[0].reason).toBe(reason);
+
+      const safeResult = inspectMigrationSql(safeSql);
+      expect(safeResult.safe).toBe(true);
+    }
+  );
+
+  it("does not false-positive on a destructive keyword phrase sitting only inside a double-quoted identifier", () => {
+    // A double-quoted identifier is Postgres-legal, distinct from a
+    // single-quoted string value, and gets the same masking treatment.
+    expect(classifyDestructiveStatement('SELECT "DROP TABLE" FROM "Log";')).toBeNull();
+    expect(
+      inspectMigrationSql('SELECT "DROP TABLE" FROM "Log";').safe
+    ).toBe(true);
+  });
+
+  it("does not false-positive on an escaped quote inside the string that carries the incidental keyword mention", () => {
+    // The doubled `''` escape must not desynchronize the mask scan and
+    // accidentally leave the rest of the string (and the real keyword
+    // match) unmasked.
+    expect(
+      classifyDestructiveStatement(`SELECT 'O''Brien said DROP TABLE nothing';`)
+    ).toBeNull();
+  });
+
+  // Regression found by cross-vendor (Codex) read-only review of this PR,
+  // independently reproduced before fixing: a PostgreSQL "escape string"
+  // (`E'...'`, case-insensitive `E` immediately before the opening quote)
+  // additionally supports `\'` — not just doubled `''` — as a way to embed
+  // a literal quote. The first version of maskQuotedLiterals() didn't know
+  // about backslash escapes at all, so it read the `\` as ordinary content
+  // and the `'` right after it as an unescaped terminator — ending the mask
+  // one character early, then misreading the *next* real `'` as a fresh
+  // opener and masking everything after it (including a genuinely
+  // destructive DROP COLUMN) as if it were still string content. A plain
+  // (non-`E`) string must NOT get this treatment: under
+  // `standard_conforming_strings` (the Postgres default since 9.1) a `\` in
+  // a plain string has no special meaning, so a `'` right after a trailing
+  // backslash really does close the string, and whatever follows is real
+  // code that must stay scannable.
+  it("does not let a backslash-escaped quote in an E'...' escape string hide a genuinely destructive statement later in the same statement", () => {
+    const sql = `ALTER TABLE "Registration" ALTER COLUMN "note" SET DEFAULT E'foo\\'bar', DROP COLUMN "secret";`;
+
+    expect(classifyDestructiveStatement(sql)).toBe("DROP COLUMN");
+
+    const result = inspectMigrationSql(sql);
+    expect(result.safe).toBe(false);
+    expect(result.rejected[0].reason).toBe("DROP COLUMN");
+  });
+
+  it("still treats a bare backslash immediately before a plain (non-E) string's real closing quote as having no special meaning, so real code right after it stays scannable", () => {
+    const sql = `SELECT 'literal backslash \\' DROP TABLE "Victims";`;
+
+    expect(classifyDestructiveStatement(sql)).toBe("DROP TABLE");
+  });
+
+  it("does not false-positive on a destructive keyword phrase that only appears backslash-escaped inside an E'...' escape string", () => {
+    expect(
+      classifyDestructiveStatement(`SELECT E'note \\'DROP TABLE\\' mentioned';`)
+    ).toBeNull();
+    expect(
+      classifyDestructiveStatement(`SELECT E'it''s DROP TABLE mention';`)
+    ).toBeNull();
+  });
+
+  it("still catches a genuinely destructive statement inside a dollar-quoted DO block body even after the quote-masking fix (masking must not touch dollar-quoted regions)", () => {
+    const sql = `DO $$ BEGIN DROP TABLE "Victims"; END $$;`;
+
+    const result = inspectMigrationSql(sql);
+    expect(result.safe).toBe(false);
+    expect(result.rejected[0].reason).toBe("DROP TABLE");
+  });
+
   it("recurses into a DO block using a tagged dollar-quote and a trailing LANGUAGE clause", () => {
     const sql = `DO $body$ BEGIN DELETE FROM "Victims"; END $body$ LANGUAGE plpgsql;`;
 

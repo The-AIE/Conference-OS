@@ -403,6 +403,19 @@ export function inspectSchemaDiff(sql) {
  * Destructive SQL patterns that must never ship in a migration that leaves
  * the final Prisma schema unchanged (data-destroying / structure-destroying).
  * Used to inspect *committed migration files*, not only prisma migrate diff.
+ *
+ * Every `re`-based entry except `DELETE` is *unanchored* — a plain
+ * `\b...\b` regex with no requirement that the match sit at the statement's
+ * own start — so classifyDestructiveStatement() below tests those against a
+ * copy of the statement with quoted-literal *content* masked out
+ * (maskQuotedLiterals()), not the raw statement text: otherwise a string
+ * value that merely contains one of these phrases as ordinary character
+ * data (`SELECT 'note DROP TABLE victims';`) would false-trigger. `DELETE`
+ * is marked `anchored: true` and always tested against the raw text — it's
+ * pinned to the statement's own start (`^\s*DELETE\s+FROM`), so a quoted
+ * value elsewhere in the statement can never reach that anchor position,
+ * masking would be a no-op for it, and leaving it untouched keeps this
+ * change's blast radius limited to the entries that actually needed it.
  */
 const DESTRUCTIVE_SQL_PATTERNS = [
   { name: "DROP TABLE", re: /\bDROP\s+TABLE\b/i },
@@ -426,7 +439,7 @@ const DESTRUCTIVE_SQL_PATTERNS = [
   // CTE prologue (both its bodies and its trailing command) so
   // `WITH x AS (...) DELETE FROM ...` and `WITH x AS (DELETE FROM ...) SELECT ...`
   // both still hit this anchor on the sub-statement that actually starts with it.
-  { name: "DELETE", re: /^\s*DELETE\s+FROM\b/i },
+  { name: "DELETE", re: /^\s*DELETE\s+FROM\b/i, anchored: true },
   {
     name: "UPDATE without WHERE",
     // NOT a substring test for the literal word "WHERE" anywhere after SET —
@@ -552,6 +565,163 @@ function hasGenuineTopLevelWhere(statement) {
   }
 
   return false;
+}
+
+/**
+ * Return `statement` with the contents of single-quoted string literals and
+ * double-quoted identifiers replaced by spaces (length-preserving), so the
+ * *unanchored* `DESTRUCTIVE_SQL_PATTERNS` entries below (`DROP TABLE`,
+ * `TRUNCATE`, `RENAME COLUMN`, etc. — plain `\b...\b` regexes with no anchor
+ * to the statement's own start, unlike `DELETE`/`UPDATE without WHERE`) only
+ * match a keyword phrase that is real SQL syntax, never one that merely
+ * appears as ordinary character data inside a string value or a quoted
+ * identifier — e.g. `SELECT 'note DROP TABLE victims';` must classify as
+ * safe, not as a DROP TABLE.
+ *
+ * Deliberately does NOT touch dollar-quoted regions (`$$...$$` / `$tag$...
+ * $tag$`): unlike a single/double-quoted *value*, a dollar-quoted body is
+ * PL/pgSQL source in its own right (a DO block's body, a function/trigger
+ * body), and a destructive statement genuinely written there is exactly
+ * what these patterns must keep catching — this mirrors how
+ * `stripSqlComments()` and the CTE/DO-block recursion elsewhere in this
+ * file already treat dollar-quoted content as real code, not opaque data
+ * (see the existing regression test for a commented-out `DROP TABLE`
+ * mention inside a `CREATE FUNCTION` body).
+ *
+ * The delimiter characters themselves (and an escaped `''`/`""` pair) are
+ * preserved, only the content between them is blanked, so a keyword that
+ * straddles a quote boundary can never accidentally re-form (e.g. masking
+ * never turns `'DR' || 'OP TABLE'`-shaped input into something that reads
+ * as contiguous — each quoted span is masked independently).
+ *
+ * PostgreSQL "escape string" literals (`E'...'`, case-insensitive `E`
+ * immediately before the opening quote, no other token in between —
+ * `isEscapeStringOpener()` below) additionally support `\'` as a way to
+ * embed a literal quote, on top of the `''` doubling every string supports.
+ * A *plain* `'...'` string does NOT process backslash escapes at all under
+ * `standard_conforming_strings` (Postgres default since 9.1) — a bare `\`
+ * there is just a literal backslash character, and only `''` ends the
+ * ambiguity. Getting this distinction wrong is a real correctness bug, not
+ * a style nit: treating every `'...'` as backslash-escape-aware would let a
+ * standard string's trailing `\` immediately before its true closing quote
+ * be mistaken for "the quote is escaped, the string continues", silently
+ * swallowing (masking, hence hiding from these patterns) real code that
+ * follows — and treating an escape-string's `\'` as an unescaped terminator
+ * (the bug this fixes) does the same thing in the other direction: the scan
+ * thinks the string closed early, misreads the *next* literal `'` as a
+ * fresh opener, and masks everything after that as if it were still inside
+ * a string — including a genuinely destructive statement later on the same
+ * line (regression found by cross-vendor review: `ALTER TABLE victims
+ * ALTER COLUMN note SET DEFAULT E'foo\'bar', DROP COLUMN secret;` must
+ * still reject as `DROP COLUMN`).
+ */
+function isEscapeStringOpener(text, quoteIndex) {
+  const prefixChar = text[quoteIndex - 1];
+  if (prefixChar !== "E" && prefixChar !== "e") return false;
+  // The `E` must be its own token, not the tail of a longer identifier
+  // (e.g. a hypothetical `TYPE'...'` typo) — same boundary discipline as
+  // isDollarQuoteBoundary()/hasGenuineTopLevelWhere() elsewhere in this file.
+  const beforePrefix = text[quoteIndex - 2];
+  return !beforePrefix || !IDENTIFIER_CHAR_RE.test(beforePrefix);
+}
+
+function maskQuotedLiterals(statement) {
+  let result = "";
+  let index = 0;
+  let singleQuoted = false;
+  let singleQuotedIsEscapeString = false;
+  let doubleQuoted = false;
+  let dollarTag = null;
+
+  while (index < statement.length) {
+    const character = statement[index];
+    const next = statement[index + 1];
+
+    if (dollarTag) {
+      if (statement.startsWith(dollarTag, index)) {
+        result += dollarTag;
+        index += dollarTag.length;
+        dollarTag = null;
+        continue;
+      }
+      result += character;
+      index += 1;
+      continue;
+    }
+
+    if (singleQuoted) {
+      if (singleQuotedIsEscapeString && character === "\\" && next !== undefined) {
+        // `\<anything>` inside an escape string is one escaped unit (`\'`,
+        // `\\`, `\n`, `\xHH`, ...) — mask both characters and do not let the
+        // second one (even if it's a bare `'`) toggle the quote state.
+        result += "  ";
+        index += 2;
+        continue;
+      }
+      if (character === "'" && next === "'") {
+        result += "  ";
+        index += 2;
+        continue;
+      }
+      if (character === "'") {
+        singleQuoted = false;
+        singleQuotedIsEscapeString = false;
+        result += character;
+        index += 1;
+        continue;
+      }
+      result += " ";
+      index += 1;
+      continue;
+    }
+
+    if (doubleQuoted) {
+      if (character === '"' && next === '"') {
+        result += "  ";
+        index += 2;
+        continue;
+      }
+      if (character === '"') {
+        doubleQuoted = false;
+        result += character;
+        index += 1;
+        continue;
+      }
+      result += " ";
+      index += 1;
+      continue;
+    }
+
+    if (character === "'") {
+      singleQuoted = true;
+      singleQuotedIsEscapeString = isEscapeStringOpener(statement, index);
+      result += character;
+      index += 1;
+      continue;
+    }
+
+    if (character === '"') {
+      doubleQuoted = true;
+      result += character;
+      index += 1;
+      continue;
+    }
+
+    if (character === "$" && isDollarQuoteBoundary(statement, index)) {
+      const tagMatch = DOLLAR_QUOTE_TAG_RE.exec(statement.slice(index));
+      if (tagMatch) {
+        dollarTag = tagMatch[0];
+        result += dollarTag;
+        index += tagMatch[0].length;
+        continue;
+      }
+    }
+
+    result += character;
+    index += 1;
+  }
+
+  return result;
 }
 
 /**
@@ -842,10 +1012,16 @@ export function classifyDestructiveStatement(statement, depth = 0) {
   const normalized = statement.trim();
   if (!normalized || normalized.startsWith("--")) return null;
 
+  // Computed lazily-once per call, not per pattern: cheap relative to the
+  // regex scan below, and every unanchored `re` pattern needs the same
+  // masked copy. See maskQuotedLiterals() and the DESTRUCTIVE_SQL_PATTERNS
+  // comment for why anchored/test-based entries deliberately don't use it.
+  const masked = maskQuotedLiterals(normalized);
+
   for (const pattern of DESTRUCTIVE_SQL_PATTERNS) {
     const isMatch = pattern.test
       ? pattern.test(normalized)
-      : pattern.re.test(normalized);
+      : pattern.re.test(pattern.anchored ? normalized : masked);
     if (isMatch) return pattern.name;
   }
 
