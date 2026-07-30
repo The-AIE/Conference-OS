@@ -4,6 +4,13 @@ Lightweight release process (the near-term / Phase A scope of #293). This
 document remains the authoritative runbook for cutting releases, hotfixes,
 freeze windows, and rollback on the single production deployment.
 
+**Release Manager (delivery control + promote/hotfix automation):**  
+[runbooks/release-manager-protocol.md](./runbooks/release-manager-protocol.md)  
+Scripts: `scripts/release-manager/` · Skill: `release-manager`  
+The Release Manager may harden branch protection, Production env approvals,
+promote, hotfix, freeze, and rollback — **but must not rotate `NEON_API_KEY`**
+(owner-only).
+
 **See also:**
 
 - [ADR-001: Core packaging + pin/upgrade model](./adr/001-core-as-versioned-dependency.md)
