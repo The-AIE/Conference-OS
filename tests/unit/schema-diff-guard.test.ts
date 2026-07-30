@@ -245,6 +245,148 @@ describe("schema diff guard", () => {
     ).toBe("DROP MATERIALIZED VIEW");
   });
 
+  it("rejects UPDATE without WHERE even when \"WHERE\" appears inside a string literal in the SET list", () => {
+    // The old check was a substring test for "WHERE" anywhere after SET —
+    // satisfied here even though this UPDATE has no real filter and would
+    // touch every row.
+    const result = inspectMigrationSql(
+      `UPDATE "Registration" SET "note" = 'WHERE absent, ask ops';`
+    );
+    expect(result.safe).toBe(false);
+    expect(result.rejected[0].reason).toBe("UPDATE without WHERE");
+  });
+
+  it("rejects UPDATE without WHERE even when a WHERE clause exists only inside an unrelated subquery", () => {
+    // The outer UPDATE itself has no filter and would touch every row; the
+    // WHERE belongs to the subquery computing the new value, not to the
+    // UPDATE's own row selection.
+    const result = inspectMigrationSql(
+      `UPDATE "Registration" SET "status" = (SELECT "status" FROM "StatusDefault" WHERE "id" = 1);`
+    );
+    expect(result.safe).toBe(false);
+    expect(result.rejected[0].reason).toBe("UPDATE without WHERE");
+  });
+
+  it("still approves an UPDATE whose own WHERE clause sits alongside an unrelated subquery WHERE", () => {
+    const result = inspectMigrationSql(
+      `UPDATE "Registration" SET "status" = (SELECT "status" FROM "StatusDefault" WHERE "id" = 1) WHERE "id" = '42';`
+    );
+    expect(result.safe).toBe(true);
+  });
+
+  it("does not let a dollar-quoted string's parentheses desync statement splitting", () => {
+    // A plain `$$...$$` function body containing unbalanced-looking parens
+    // (from the naive paren-counter's point of view) used to throw off
+    // splitting for everything after it in the same migration file.
+    const sql = `
+      CREATE FUNCTION "touch_updated_at"() RETURNS trigger AS $$
+      BEGIN
+        NEW."updatedAt" = now();
+        IF (NEW."id" IS NOT NULL) THEN
+          RETURN NEW;
+        END IF;
+      END;
+      $$ LANGUAGE plpgsql;
+      ALTER TABLE "Event" ADD COLUMN "touchedAt" TIMESTAMP;
+    `;
+    const statements = splitSqlStatements(sql);
+    expect(statements).toHaveLength(2);
+
+    const result = inspectMigrationSql(sql);
+    expect(result.safe).toBe(true);
+    expect(result.approved.map(({ operation }) => operation)).toContain(
+      "add optional column"
+    );
+  });
+
+  it("tracks a tagged dollar-quote ($tag$...$tag$) the same way, including nested-looking $$ inside it", () => {
+    const sql = `
+      CREATE FUNCTION "f"() RETURNS void AS $body$
+      DECLARE
+        msg text := $$literal with (parens) and even $$ nested markers$$;
+      BEGIN
+        NULL;
+      END;
+      $body$ LANGUAGE plpgsql;
+      CREATE INDEX "Event_name_idx" ON "Event"("name");
+    `;
+    const statements = splitSqlStatements(sql);
+    expect(statements).toHaveLength(2);
+    expect(inspectMigrationSql(sql).safe).toBe(true);
+  });
+
+  it("extracts a CTE body correctly even when a dollar-quoted literal inside it contains parens", () => {
+    const statement = `WITH gone AS (
+        UPDATE "Registration"
+        SET "note" = $$has (parens) inside$$
+        RETURNING *
+      ) SELECT * FROM gone`;
+    // The UPDATE inside the CTE body has no WHERE, so it's still destructive
+    // — this proves parseCtePrologue found the real body boundary (matching
+    // ")" ends the CTE, not a stray ")" inside the dollar-quoted literal).
+    expect(classifyDestructiveStatement(statement)).toBe(
+      "UPDATE without WHERE"
+    );
+  });
+
+  it("does not mistake a `$tag$`-shaped substring inside an unquoted identifier for a dollar-quote opener", () => {
+    // PostgreSQL unquoted identifiers may contain a literal `$` after the
+    // first character (a column named `foo$tag$bar` is legal). Without a
+    // boundary check, `$tag$` here would be misread as opening a
+    // dollar-quoted string that never closes, silently swallowing the real
+    // destructive UPDATE that follows.
+    const sql = `CREATE TABLE t (foo$tag$bar int); UPDATE victims SET deleted = true;`;
+    const statements = splitSqlStatements(sql);
+    expect(statements).toHaveLength(2);
+
+    const result = inspectMigrationSql(sql);
+    expect(result.safe).toBe(false);
+    expect(result.rejected[0].reason).toBe("UPDATE without WHERE");
+  });
+
+  it("also treats a non-ASCII identifier character before $tag$ as an identifier-continuation, not a quote boundary", () => {
+    // The identifier-continuation check must be Unicode-aware the same way
+    // hasGenuineTopLevelWhere() is — an identifier like `αtag$bar` (or any
+    // non-ASCII letter/digit immediately before the `$`) is just as real a
+    // collision as the ASCII `foo$tag$bar` case above.
+    const sql = `CREATE TABLE t (α$tag$bar int); UPDATE victims SET deleted = true;`;
+    const statements = splitSqlStatements(sql);
+    expect(statements).toHaveLength(2);
+
+    const result = inspectMigrationSql(sql);
+    expect(result.safe).toBe(false);
+    expect(result.rejected[0].reason).toBe("UPDATE without WHERE");
+  });
+
+  it("reconstructs a surrogate-pair (astral-plane) identifier character before $tag$ instead of testing only its low half", () => {
+    // Astral-plane characters (e.g. mathematical alphanumeric symbols) are
+    // represented in JS strings as a UTF-16 surrogate PAIR — indexing a
+    // single code unit only sees the low surrogate half, which the
+    // Unicode-aware regex won't recognize as a letter/digit on its own.
+    const sql = `CREATE TABLE t (\u{1D7DA}$tag$bar int); UPDATE victims SET deleted = true;`;
+    const statements = splitSqlStatements(sql);
+    expect(statements).toHaveLength(2);
+
+    const result = inspectMigrationSql(sql);
+    expect(result.safe).toBe(false);
+    expect(result.rejected[0].reason).toBe("UPDATE without WHERE");
+  });
+
+  it("does not mistake a non-ASCII identifier merely containing the substring WHERE for a real WHERE clause", () => {
+    // PostgreSQL identifiers may contain non-ASCII letters. JS's built-in
+    // `\b` only understands ASCII `[A-Za-z0-9_]` as "word" characters, so a
+    // column named `WHEREα` or `αWHERE` used to look like a real WHERE
+    // clause (or the boundary before one) purely because the adjacent
+    // Unicode letter wasn't recognized as part of the same identifier.
+    const trailing = inspectMigrationSql("UPDATE t SET WHEREα = 1;");
+    expect(trailing.safe).toBe(false);
+    expect(trailing.rejected[0].reason).toBe("UPDATE without WHERE");
+
+    const leading = inspectMigrationSql("UPDATE t SET αWHERE = 1;");
+    expect(leading.safe).toBe(false);
+    expect(leading.rejected[0].reason).toBe("UPDATE without WHERE");
+  });
+
   it("redacts full URLs and encoded credentials from command output", () => {
     const databaseUrl =
       "postgresql://schema_user:p%40ssword@example.neon.tech/neondb";

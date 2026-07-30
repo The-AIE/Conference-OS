@@ -10,16 +10,78 @@ function stripSqlComments(sql) {
     .replace(/--.*$/gm, " ");
 }
 
+/**
+ * PostgreSQL dollar-quoted string delimiter: `$$` or `$tag$` where `tag` is
+ * an identifier. Everything between a delimiter and its next *exact* literal
+ * recurrence (same tag, case-sensitive) is raw text — no nesting, no escape
+ * processing, and other `$$`/`$othertag$` sequences inside are NOT treated
+ * as quote boundaries (this matches real Postgres semantics, which is why
+ * matching on the literal tag string, not a fresh regex test, is correct
+ * here rather than an approximation).
+ */
+const DOLLAR_QUOTE_TAG_RE = /^\$([A-Za-z_][A-Za-z0-9_]*)?\$/;
+
+/**
+ * Unicode-aware identifier-continuation character class (PostgreSQL
+ * identifiers allow any letter/digit in any script, plus underscore and,
+ * for unquoted identifiers, an embedded `$`). Used for word-boundary checks
+ * that JS's built-in `\b` cannot do correctly, since `\b` only understands
+ * ASCII `[A-Za-z0-9_]` as "word" characters.
+ */
+const IDENTIFIER_CHAR_RE = /[\p{L}\p{N}_$]/u;
+
+/**
+ * PostgreSQL unquoted identifiers may contain a literal `$` after the first
+ * character (e.g. a column named `foo$bar`), so a `$tag$`-shaped substring
+ * that is immediately preceded by an identifier-continuation character
+ * (letter, digit, underscore, or another `$`) is almost certainly part of
+ * one identifier token, not the start of a dollar-quoted string — a genuine
+ * dollar-quote delimiter always follows whitespace, `(`, `,`, or a keyword
+ * like `AS`. Without this boundary check, something like
+ * `CREATE TABLE t (foo$tag$bar int); UPDATE victims SET deleted = true;`
+ * would misidentify `$tag$` as opening a dollar-quote and silently swallow
+ * every statement after it (including a real destructive one) while
+ * scanning for a closing `$tag$` that never reappears.
+ */
+function isDollarQuoteBoundary(text, index) {
+  if (index === 0) return true;
+  const prev = text[index - 1];
+  // Astral-plane characters (e.g. mathematical alphanumeric symbols) are
+  // represented as a UTF-16 surrogate PAIR — `text[index - 1]` alone is
+  // just the low surrogate half, which IDENTIFIER_CHAR_RE's `u`-flagged
+  // regex won't recognize as a letter/digit on its own. Reconstruct the
+  // full code point by including the preceding high surrogate before
+  // testing, so a $tag$ immediately after an astral-plane identifier
+  // character is still treated as part of that identifier, not a fresh
+  // dollar-quote boundary.
+  const prevCode = prev.charCodeAt(0);
+  const isLowSurrogate = prevCode >= 0xdc00 && prevCode <= 0xdfff;
+  const candidate = isLowSurrogate && index >= 2 ? text.slice(index - 2, index) : prev;
+  return !IDENTIFIER_CHAR_RE.test(candidate);
+}
+
 function splitOutsideQuotes(input, delimiter) {
   const parts = [];
   let current = "";
   let singleQuoted = false;
   let doubleQuoted = false;
+  let dollarTag = null;
   let parentheses = 0;
 
   for (let index = 0; index < input.length; index += 1) {
     const character = input[index];
     const next = input[index + 1];
+
+    if (dollarTag) {
+      if (input.startsWith(dollarTag, index)) {
+        current += dollarTag;
+        index += dollarTag.length - 1;
+        dollarTag = null;
+      } else {
+        current += character;
+      }
+      continue;
+    }
 
     if (singleQuoted) {
       current += character;
@@ -53,6 +115,16 @@ function splitOutsideQuotes(input, delimiter) {
       doubleQuoted = true;
       current += character;
       continue;
+    }
+
+    if (character === "$" && isDollarQuoteBoundary(input, index)) {
+      const tagMatch = DOLLAR_QUOTE_TAG_RE.exec(input.slice(index));
+      if (tagMatch) {
+        dollarTag = tagMatch[0];
+        current += dollarTag;
+        index += dollarTag.length - 1;
+        continue;
+      }
     }
 
     if (character === "(") {
@@ -202,41 +274,47 @@ const DESTRUCTIVE_SQL_PATTERNS = [
   { name: "DELETE", re: /^\s*DELETE\s+FROM\b/i },
   {
     name: "UPDATE without WHERE",
-    re: /^\s*UPDATE\b[\s\S]*\bSET\b(?![\s\S]*\bWHERE\b)/i,
+    // NOT a substring test for the literal word "WHERE" anywhere after SET —
+    // that used to be satisfied by "WHERE" inside a string literal
+    // (`SET note = 'WHERE absent'`) or inside a subquery unrelated to the
+    // UPDATE's own filter (`SET x = (SELECT x FROM s WHERE id = 1)`, whose
+    // outer UPDATE still has no real WHERE and would touch every row).
+    // hasGenuineTopLevelWhere() does a real lexical scan instead: it only
+    // counts a WHERE token that sits outside quotes/dollar-quotes AND at
+    // paren depth 0 relative to the statement itself.
+    test: (normalized) =>
+      /^\s*UPDATE\b[\s\S]*\bSET\b/i.test(normalized) &&
+      !hasGenuineTopLevelWhere(normalized),
   },
 ];
 
 /**
- * Parse a leading `WITH [RECURSIVE] name [(cols)] AS ( body ) [, ...]`
- * common table expression prologue.
- *
- * PostgreSQL allows a CTE `body` to itself be INSERT/UPDATE/DELETE (a
- * "data-modifying CTE"), not just SELECT — `WITH gone AS (DELETE FROM "T"
- * RETURNING *) SELECT * FROM gone` really does delete rows. So this returns
- * both the raw text of every top-level CTE body (to be re-classified
- * recursively) and the trailing command after the CTE list (DELETE, UPDATE,
- * INSERT, SELECT, MERGE) so the existing anchored patterns still catch
- * `WITH x AS (...) DELETE FROM ...`.
- *
- * Returns `null` if the input doesn't start with WITH or the structure can't
- * be located. Paren/quote tracking mirrors splitOutsideQuotes so nested
- * CTEs and string literals containing parens/commas don't confuse the scan.
+ * Scan a statement for a `WHERE` keyword that applies to the statement
+ * itself — i.e. one that appears outside any single/double/dollar-quoted
+ * string AND outside any parenthesized subexpression (subquery, function
+ * call, column list, etc.). A WHERE inside parens or inside a string is not
+ * the statement's own filter clause and must not count as "has a WHERE".
  */
-export function parseCtePrologue(statement) {
-  const trimmed = statement.replace(/^\s+/, "");
-  const leadMatch = trimmed.match(/^WITH\s+(RECURSIVE\s+)?/i);
-  if (!leadMatch) return null;
-
-  const bodies = [];
-  let bodyStart = -1;
-  let index = leadMatch[0].length;
+function hasGenuineTopLevelWhere(statement) {
+  let index = 0;
   let singleQuoted = false;
   let doubleQuoted = false;
+  let dollarTag = null;
   let parens = 0;
 
-  while (index < trimmed.length) {
-    const character = trimmed[index];
-    const next = trimmed[index + 1];
+  while (index < statement.length) {
+    const character = statement[index];
+    const next = statement[index + 1];
+
+    if (dollarTag) {
+      if (statement.startsWith(dollarTag, index)) {
+        index += dollarTag.length;
+        dollarTag = null;
+        continue;
+      }
+      index += 1;
+      continue;
+    }
 
     if (singleQuoted) {
       if (character === "'" && next === "'") {
@@ -268,6 +346,141 @@ export function parseCtePrologue(statement) {
       doubleQuoted = true;
       index += 1;
       continue;
+    }
+
+    if (character === "$" && isDollarQuoteBoundary(statement, index)) {
+      const tagMatch = DOLLAR_QUOTE_TAG_RE.exec(statement.slice(index));
+      if (tagMatch) {
+        dollarTag = tagMatch[0];
+        index += tagMatch[0].length;
+        continue;
+      }
+    }
+
+    if (character === "(") {
+      parens += 1;
+      index += 1;
+      continue;
+    }
+
+    if (character === ")") {
+      parens = Math.max(0, parens - 1);
+      index += 1;
+      continue;
+    }
+
+    if (parens === 0 && (character === "W" || character === "w")) {
+      const rest = statement.slice(index);
+      // Unicode-aware identifier-continuation check (letters, digits,
+      // underscore, and `$` — PostgreSQL identifiers are not ASCII-only) on
+      // BOTH sides of the candidate "WHERE" match, so a non-ASCII identifier
+      // that merely contains "WHERE" as a substring (e.g. a column literally
+      // named "WHEREα" or "αWHERE") isn't mistaken for the keyword. JS's
+      // built-in `\b` is ASCII-only ([A-Za-z0-9_]) and would treat the
+      // boundary with a non-ASCII letter as a real word boundary, which is
+      // wrong here.
+      const priorChar = statement[index - 1];
+      const isPriorBoundary = !priorChar || !IDENTIFIER_CHAR_RE.test(priorChar);
+      const nextAfterKeyword = rest[5];
+      const isTrailingBoundary =
+        !nextAfterKeyword || !IDENTIFIER_CHAR_RE.test(nextAfterKeyword);
+      if (
+        isPriorBoundary &&
+        isTrailingBoundary &&
+        /^WHERE/i.test(rest.slice(0, 5))
+      ) {
+        return true;
+      }
+    }
+
+    index += 1;
+  }
+
+  return false;
+}
+
+/**
+ * Parse a leading `WITH [RECURSIVE] name [(cols)] AS ( body ) [, ...]`
+ * common table expression prologue.
+ *
+ * PostgreSQL allows a CTE `body` to itself be INSERT/UPDATE/DELETE (a
+ * "data-modifying CTE"), not just SELECT — `WITH gone AS (DELETE FROM "T"
+ * RETURNING *) SELECT * FROM gone` really does delete rows. So this returns
+ * both the raw text of every top-level CTE body (to be re-classified
+ * recursively) and the trailing command after the CTE list (DELETE, UPDATE,
+ * INSERT, SELECT, MERGE) so the existing anchored patterns still catch
+ * `WITH x AS (...) DELETE FROM ...`.
+ *
+ * Returns `null` if the input doesn't start with WITH or the structure can't
+ * be located. Paren/quote tracking mirrors splitOutsideQuotes so nested
+ * CTEs and string literals containing parens/commas don't confuse the scan.
+ */
+export function parseCtePrologue(statement) {
+  const trimmed = statement.replace(/^\s+/, "");
+  const leadMatch = trimmed.match(/^WITH\s+(RECURSIVE\s+)?/i);
+  if (!leadMatch) return null;
+
+  const bodies = [];
+  let bodyStart = -1;
+  let index = leadMatch[0].length;
+  let singleQuoted = false;
+  let doubleQuoted = false;
+  let dollarTag = null;
+  let parens = 0;
+
+  while (index < trimmed.length) {
+    const character = trimmed[index];
+    const next = trimmed[index + 1];
+
+    if (dollarTag) {
+      if (trimmed.startsWith(dollarTag, index)) {
+        index += dollarTag.length;
+        dollarTag = null;
+        continue;
+      }
+      index += 1;
+      continue;
+    }
+
+    if (singleQuoted) {
+      if (character === "'" && next === "'") {
+        index += 2;
+        continue;
+      }
+      if (character === "'") singleQuoted = false;
+      index += 1;
+      continue;
+    }
+
+    if (doubleQuoted) {
+      if (character === '"' && next === '"') {
+        index += 2;
+        continue;
+      }
+      if (character === '"') doubleQuoted = false;
+      index += 1;
+      continue;
+    }
+
+    if (character === "'") {
+      singleQuoted = true;
+      index += 1;
+      continue;
+    }
+
+    if (character === '"') {
+      doubleQuoted = true;
+      index += 1;
+      continue;
+    }
+
+    if (character === "$" && isDollarQuoteBoundary(trimmed, index)) {
+      const tagMatch = DOLLAR_QUOTE_TAG_RE.exec(trimmed.slice(index));
+      if (tagMatch) {
+        dollarTag = tagMatch[0];
+        index += tagMatch[0].length;
+        continue;
+      }
     }
 
     if (character === "(") {
@@ -324,8 +537,11 @@ export function classifyDestructiveStatement(statement, depth = 0) {
   const normalized = statement.trim();
   if (!normalized || normalized.startsWith("--")) return null;
 
-  for (const { name, re } of DESTRUCTIVE_SQL_PATTERNS) {
-    if (re.test(normalized)) return name;
+  for (const pattern of DESTRUCTIVE_SQL_PATTERNS) {
+    const isMatch = pattern.test
+      ? pattern.test(normalized)
+      : pattern.re.test(normalized);
+    if (isMatch) return pattern.name;
   }
 
   // Guard against pathological/malicious nesting; real migrations don't
