@@ -26,9 +26,9 @@
  *   DATABASE_URL="..." npx tsx scripts/seed-space-jam-news.ts
  */
 
-import { PrismaClient } from "@prisma/client";
+import { createPrismaClient } from "@/lib/prisma-factory";
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 /** Body copy is sanitized HTML — see Post.body. */
 type NewsSeed = {

@@ -32,7 +32,7 @@
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { PrismaClient } from "@prisma/client";
+import { createPrismaClient } from "./lib/prisma-client.mjs";
 
 const ATA_SLUGS = [
   "all-things-open-ai-2025",
@@ -86,7 +86,7 @@ const PEOPLE_TABLES = [
   "directoryConnections",
 ];
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 async function exportEvent(slug) {
   const event = await prisma.event.findUnique({

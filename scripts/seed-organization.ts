@@ -22,7 +22,7 @@
  */
 
 import { config as loadEnv } from "dotenv";
-import { PrismaClient } from "@prisma/client";
+import { createPrismaClient } from "@/lib/prisma-factory";
 
 /*
  * `vercel env pull` writes .env.local by default, but only Next.js loads that
@@ -35,7 +35,7 @@ import { PrismaClient } from "@prisma/client";
 loadEnv({ path: ".env.local" });
 loadEnv({ path: ".env" });
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 /** Same marker the other seeders use. Keep these in lockstep. */
 const PRODUCTION_HOST_MARKERS = [

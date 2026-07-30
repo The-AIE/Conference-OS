@@ -32,16 +32,16 @@
  * invent numbers or dates that can't be traced back to a real listing.
  */
 
-import { PrismaClient } from '@prisma/client';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { createPrismaClient } from "./lib/prisma-client.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_PATH = path.join(__dirname, '..', 'prisma', 'seed-data', 'past-events.json');
 const isDryRun = process.argv.includes('--dry-run');
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 async function main() {
   const url = process.env.DATABASE_URL || '';

@@ -16,9 +16,10 @@
  * Run:
  *   DATABASE_URL="…" npx tsx scripts/seed-ai-space-jam-event-reviews.ts
  */
-import { PrismaClient } from '@prisma/client'
 
-const prisma = new PrismaClient()
+import { createPrismaClient } from "@/lib/prisma-factory";
+
+const prisma = createPrismaClient()
 const SLUG = 'ai-space-jam'
 
 type R = {

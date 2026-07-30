@@ -13,7 +13,17 @@
  *
  * Head `<link rel="icon">` for event pages is set by the event layout via
  * buildEventSegmentIcons — root Organization.faviconUrl would otherwise win.
+ *
+ * Node, not Edge: this route queries Postgres for the event name, and since
+ * Prisma 7 that query goes through the `pg` driver adapter, which needs Node
+ * built-ins the Edge runtime does not provide.
+ *
+ * Edge was never actually buying anything here — the route was already doing a
+ * database round-trip, so it could never be a pure edge-cached response. The
+ * only way back to Edge would be a serverless HTTP driver (@prisma/adapter-neon),
+ * which is not worth it for a 32px favicon.
  */
+export const runtime = 'nodejs';
 
 import { ImageResponse } from 'next/og';
 import { prisma } from '@/lib/db';

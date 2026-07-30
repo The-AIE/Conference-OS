@@ -5,10 +5,11 @@
  */
 import { expect, test } from "@playwright/test";
 import { nanoid } from "nanoid";
-import { PrismaClient } from "@prisma/client";
-import { runMarketingAttributionReportWithClient } from "@/lib/marketing-attribution-report";
 
-const prisma = new PrismaClient();
+import { runMarketingAttributionReportWithClient } from "@/lib/marketing-attribution-report";
+import { createPrismaClient } from "@/lib/prisma-factory";
+
+const prisma = createPrismaClient();
 
 test.use({
   userAgent:

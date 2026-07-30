@@ -40,9 +40,14 @@
  *   npm run purge:demo -- --apply   # actually delete
  */
 
-import { PrismaClient } from "@prisma/client";
+import { createPrismaClient } from "@/lib/prisma-factory";
 
-const prisma = new PrismaClient();
+// Built lazily, matching seed-expenses.ts / seed-prospectus.ts. This module
+// exports guard constants that unit tests import for their own assertions;
+// constructing at module scope would demand a DATABASE_URL those tests have no
+// use for, and Prisma 7's factory throws without one.
+let _prisma: ReturnType<typeof createPrismaClient> | undefined;
+const db = () => (_prisma ??= createPrismaClient());
 
 /** Same marker seed-demo.ts uses. Keep these in lockstep. */
 export const PRODUCTION_HOST_MARKERS = [
@@ -108,7 +113,7 @@ async function main() {
   }
 
   // Only ever `demoMode: true`. Never slug, name, or date matching.
-  const demoEvents = await prisma.event.findMany({
+  const demoEvents = await db().event.findMany({
     where: { demoMode: true },
     select: {
       id: true,
@@ -123,7 +128,7 @@ async function main() {
   });
 
   // Belt and braces: prove nothing without the flag is in the deletion set.
-  const realEventCount = await prisma.event.count({
+  const realEventCount = await db().event.count({
     where: { NOT: { demoMode: true } },
   });
 
@@ -154,12 +159,12 @@ async function main() {
   // Delete by id, scoped to the exact rows we just listed and showed the
   // operator. Children cascade via the schema's onDelete: Cascade relations.
   const ids = demoEvents.map((e) => e.id);
-  const result = await prisma.event.deleteMany({
+  const result = await db().event.deleteMany({
     where: { id: { in: ids }, demoMode: true },
   });
 
-  const remainingDemo = await prisma.event.count({ where: { demoMode: true } });
-  const remainingReal = await prisma.event.count({ where: { NOT: { demoMode: true } } });
+  const remainingDemo = await db().event.count({ where: { demoMode: true } });
+  const remainingReal = await db().event.count({ where: { NOT: { demoMode: true } } });
 
   console.log(`  Deleted ${result.count} demo event(s).`);
   console.log(`  Demo events remaining : ${remainingDemo}`);
@@ -183,5 +188,8 @@ main()
     process.exitCode = 1;
   })
   .finally(async () => {
-    await prisma.$disconnect();
+    // `_prisma`, not `db()` — the refusal path returns before any query, and
+    // calling the accessor here would construct a client solely to disconnect
+    // it (throwing when DATABASE_URL is unset).
+    await _prisma?.$disconnect();
   });

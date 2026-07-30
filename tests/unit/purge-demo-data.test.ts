@@ -217,10 +217,28 @@ function setArgvWithApply() {
   process.argv = [...process.argv, "--apply"];
 }
 
-async function waitForDisconnect() {
+/**
+ * Wait for main() to settle, on either of its two terminal paths.
+ *
+ * This used to wait solely on $disconnect, which worked because the module
+ * built its client eagerly at import — so even the production refusal, which
+ * returns before any query, still had a client to disconnect in `finally`.
+ * The client is now built lazily (matching seed-expenses.ts), so the refusal
+ * path constructs nothing and disconnects nothing. Waiting on disconnect alone
+ * would hang there.
+ *
+ * That is a behaviour improvement, not a regression: refusing to touch
+ * production now means never opening a connection to it. The refusal test
+ * below asserts exactly that.
+ */
+async function waitForMainToSettle(errSpy: { mock: { calls: unknown[][] } }) {
   await vi.waitFor(
     () => {
-      expect(mocks.disconnect).toHaveBeenCalled();
+      const disconnected = mocks.disconnect.mock.calls.length > 0;
+      const refused = errSpy.mock.calls.some((args) =>
+        String(args[0] ?? "").includes("REFUSED")
+      );
+      expect(disconnected || refused).toBe(true);
     },
     { timeout: 2000, interval: 10 }
   );
@@ -293,7 +311,7 @@ async function loadPurgeModuleAndAwaitMain(options: {
   process.exitCode = undefined;
 
   await import("../../scripts/purge-demo-data");
-  await waitForDisconnect();
+  await waitForMainToSettle(errSpy);
 
   return { logSpy, errSpy };
 }
@@ -478,6 +496,12 @@ describe("purge main() — deletion selection (mock Prisma)", () => {
     expect(mocks.findMany).not.toHaveBeenCalled();
     expect(mocks.deleteMany).not.toHaveBeenCalled();
     expect(process.exitCode).toBe(1);
+
+    // Stronger than "no queries ran": with the lazy client, refusing production
+    // means no client is ever constructed, so nothing connects to it at all.
+    // $disconnect is the observable proxy — it can only have been called if a
+    // client existed. Previously this fired on every path, including refusal.
+    expect(mocks.disconnect).not.toHaveBeenCalled();
   });
 
   it("allows --apply against production when SEED_FORCE=1", async () => {

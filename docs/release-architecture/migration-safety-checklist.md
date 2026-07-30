@@ -105,9 +105,9 @@ Copy into the PR or an ops note and check each box.
 
   ```bash
   # Prefer the deployment’s scoped URL; never paste remembered hostnames.
-  npx prisma migrate diff \
-    --from-url "$DATABASE_URL" \
-    --to-schema-datamodel prisma/schema.prisma \
+  DATABASE_URL="$DATABASE_URL" npx prisma migrate diff \
+    --from-config-datasource \
+    --to-schema prisma/schema.prisma \
     --script
   ```
 

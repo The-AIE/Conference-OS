@@ -37,7 +37,11 @@
  *   DATABASE_URL="..." npx tsx scripts/seed-orbital-summit-2026.ts
  */
 
-import { PrismaClient, type RoomType, type SessionType } from "@prisma/client";
+// PrismaClient stays as a type-only import: the helpers below take the client
+// as a parameter, but constructing one now goes through the factory (Prisma 7
+// requires a driver adapter, so `new PrismaClient()` throws).
+import type { PrismaClient, RoomType, SessionType } from "@prisma/client";
+import { createPrismaClient } from "@/lib/prisma-factory";
 
 // ─── Prod host guard (B-5 — same pattern as scripts/seed-demo.ts) ─────
 // This script is destructive for its event's children. Refuse known
@@ -1314,7 +1318,7 @@ async function main() {
     process.exit(1);
   }
 
-  const prisma = new PrismaClient();
+  const prisma = createPrismaClient();
 
   try {
     // ── HARD SAFETY: only ever operate on slug orbital-summit-2026 ──

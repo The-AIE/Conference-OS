@@ -8,6 +8,7 @@ import fs from 'fs';
 import { parseTimeRange } from '../src/lib/parse-time-range';
 import { matchesProtectedDatabaseHost } from '../src/lib/protected-database-hosts';
 import path from 'path';
+import { createPrismaClient } from "@/lib/prisma-factory";
 
 // ─── SEED GUARD (BACKLOG B-5, NEXT.md 1.3) ─────────────────────
 // This script is destructive (see the deleteMany() calls in main() below —
@@ -43,7 +44,7 @@ function assertNotProductionDatabase() {
 
 assertNotProductionDatabase();
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 async function main() {
   console.log('🌱 Seeding All Things AI sample data (2026 archive + 2027 upcoming)...');

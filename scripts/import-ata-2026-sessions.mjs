@@ -89,11 +89,11 @@
  * override the default sibling-repo source location.
  */
 
-import { PrismaClient } from '@prisma/client';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import fs from 'node:fs';
+import { createPrismaClient } from "./lib/prisma-client.mjs";
 import {
   mapSessionType,
   normalizeTrack,
@@ -112,7 +112,7 @@ const SOURCE_PATH = process.env.ATA_SOURCE_PATH || DEFAULT_SOURCE_PATH;
 const CACHE_PATH = path.join(__dirname, '..', 'prisma', 'seed-data', 'sessions-2026.json');
 const EXTRACT_SCRIPT = path.join(__dirname, 'extract-ata-2026-source.mjs');
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 function loadSourceSessions() {
   if (fs.existsSync(SOURCE_PATH)) {

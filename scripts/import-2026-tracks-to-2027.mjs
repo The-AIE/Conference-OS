@@ -28,9 +28,9 @@
  *   node scripts/import-2026-tracks-to-2027.mjs --dry-run    # print only
  */
 
-import { PrismaClient } from '@prisma/client';
+import { createPrismaClient } from "./lib/prisma-client.mjs";
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 const isDryRun = process.argv.includes('--dry-run');
 
 const SOURCE_EVENT_SLUG = '2026';

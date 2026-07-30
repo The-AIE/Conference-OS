@@ -25,6 +25,7 @@
  */
 
 import { PrismaClient } from "@prisma/client";
+import { createPrismaClient } from "@/lib/prisma-factory";
 import {
   DEFAULT_PROTECTED_DATABASE_HOSTS,
   matchesProtectedDatabaseHost,
@@ -385,7 +386,7 @@ async function main() {
     process.exit(1);
   }
 
-  const prisma = new PrismaClient();
+  const prisma = createPrismaClient();
   try {
     await seedDemoVirtualReplays(prisma);
   } finally {

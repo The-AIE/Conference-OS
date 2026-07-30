@@ -15,9 +15,10 @@
  * scoped to event A cannot gain privileged access on event B.
  */
 
-import { PrismaClient, type EventMemberRole } from '@prisma/client';
+import { type EventMemberRole } from '@prisma/client';
+import { createPrismaClient } from "@/lib/prisma-factory";
 
-export const authzPrisma = new PrismaClient();
+export const authzPrisma = createPrismaClient();
 
 /** Only mutate ephemeral local CI / developer databases. */
 export function isLocalDatabaseUrl(databaseUrl: string | undefined): boolean {

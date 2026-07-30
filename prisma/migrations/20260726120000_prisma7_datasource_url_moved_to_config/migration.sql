@@ -1,0 +1,16 @@
+-- Intentionally empty.
+--
+-- Prisma 7 removed the `url` property from the datasource block in
+-- schema.prisma; the connection string now comes from prisma.config.ts (CLI)
+-- and the driver adapter in src/lib/db.ts (runtime).
+--
+-- That edit changes where Prisma reads configuration, not the database. No
+-- model, field, index, enum, or constraint was touched, so there is no DDL to
+-- apply. Verified:
+--
+--   prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code
+--   → "No difference detected." (exit 0)
+--
+-- This file exists so schema-migration-guard's "schema.prisma changed without a
+-- migration" rule stays strict rather than growing a special case for
+-- datasource-only edits.

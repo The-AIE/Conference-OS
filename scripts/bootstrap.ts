@@ -230,8 +230,11 @@ rows.forEach(r => console.log(r));
 (async () => {
   if (process.env.DATABASE_URL?.startsWith('postgres')) {
     try {
-      const { PrismaClient } = await import('@prisma/client');
-      const prisma = new PrismaClient();
+      // Imported lazily on purpose: this doctor script runs in environments
+      // with no database configured, and pulling in the client (and its
+      // adapter) unconditionally would cost startup time for nothing.
+      const { createPrismaClient } = await import('@/lib/prisma-factory');
+      const prisma = createPrismaClient();
       await prisma.$queryRaw`SELECT 1`;
       console.log('\n✓ Database reachable');
       const events = await prisma.event.count().catch(() => null);

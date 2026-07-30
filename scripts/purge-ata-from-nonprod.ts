@@ -35,12 +35,12 @@
  */
 
 import { config as loadEnv } from "dotenv";
-import { PrismaClient } from "@prisma/client";
+import { createPrismaClient } from "@/lib/prisma-factory";
 
 loadEnv({ path: ".env.local" });
 loadEnv({ path: ".env" });
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 /** Exact slugs. Never a LIKE pattern. */
 const ATA_SLUGS = [

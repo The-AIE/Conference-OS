@@ -17,7 +17,7 @@
  *     node scripts/import-all-things-ai-2027-tickets.mjs --apply
  */
 
-import { PrismaClient } from '@prisma/client';
+import { createPrismaClient } from "./lib/prisma-client.mjs";
 import {
   assertUniqueTicketTypeNames,
   databaseIdentity,
@@ -59,8 +59,8 @@ if (sourceIdentity === targetIdentity) {
   process.exit(1);
 }
 
-const source = new PrismaClient({ datasources: { db: { url: sourceUrl } } });
-const target = new PrismaClient({ datasources: { db: { url: targetUrl } } });
+const source = createPrismaClient(sourceUrl);
+const target = createPrismaClient(targetUrl);
 
 function displayValue(value) {
   if (value instanceof Date) return value.toISOString();

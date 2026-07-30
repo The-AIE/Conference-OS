@@ -32,7 +32,7 @@
  */
 
 import path from "node:path";
-import { PrismaClient } from "@prisma/client";
+import { createPrismaClient } from "@/lib/prisma-factory";
 import {
   DEFAULT_PROTECTED_DATABASE_HOSTS,
   matchesProtectedDatabaseHost,
@@ -391,7 +391,7 @@ async function main(): Promise<void> {
 
   assertNotProductionDatabase();
 
-  const prisma = new PrismaClient();
+  const prisma = createPrismaClient();
   try {
     const event = await prisma.event.findUnique({
       where: { slug: EVENT_SLUG },

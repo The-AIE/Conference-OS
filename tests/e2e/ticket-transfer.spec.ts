@@ -5,10 +5,11 @@
  */
 import { expect, test } from '@playwright/test';
 import { nanoid } from 'nanoid';
-import { PrismaClient } from '@prisma/client';
-import { hashTransferToken } from '@/lib/ticket-transfer';
 
-const prisma = new PrismaClient();
+import { hashTransferToken } from '@/lib/ticket-transfer';
+import { createPrismaClient } from "@/lib/prisma-factory";
+
+const prisma = createPrismaClient();
 
 test.afterAll(async () => prisma.$disconnect());
 

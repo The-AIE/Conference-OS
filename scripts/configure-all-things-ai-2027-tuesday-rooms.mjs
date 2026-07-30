@@ -51,7 +51,7 @@
  *   TARGET_DATABASE_URL="<prod-url>" node configure-all-things-ai-2027-tuesday-rooms.mjs
  */
 
-import { PrismaClient } from '@prisma/client';
+import { createPrismaClient } from "./lib/prisma-client.mjs";
 
 const isDryRun = process.argv.includes('--dry-run');
 const VENUE_ID = 'cmrppagxh0000cb5rl4d0o5d6'; // existing "Raleigh Convention Center" Venue row
@@ -66,7 +66,7 @@ if (!targetUrl) {
   process.exit(1);
 }
 
-const prisma = new PrismaClient({ datasources: { db: { url: targetUrl } } });
+const prisma = createPrismaClient(targetUrl);
 
 const NEW_ROOMS = [
   {

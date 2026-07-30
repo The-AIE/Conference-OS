@@ -49,7 +49,7 @@
  *   TARGET_DATABASE_URL="<prod-url>" node configure-all-things-ai-2027-venue.mjs
  */
 
-import { PrismaClient } from '@prisma/client';
+import { createPrismaClient } from "./lib/prisma-client.mjs";
 
 const isDryRun = process.argv.includes('--dry-run');
 const EVENT_SLUG = 'all-things-ai-2027';
@@ -65,7 +65,7 @@ if (!targetUrl) {
   process.exit(1);
 }
 
-const prisma = new PrismaClient({ datasources: { db: { url: targetUrl } } });
+const prisma = createPrismaClient(targetUrl);
 
 const ROOMS = [
   {

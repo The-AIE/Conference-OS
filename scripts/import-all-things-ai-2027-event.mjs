@@ -65,7 +65,7 @@
  *     node scripts/import-all-things-ai-2027-event.mjs
  */
 
-import { PrismaClient } from '@prisma/client';
+import { createPrismaClient } from "./lib/prisma-client.mjs";
 
 const isDryRun = process.argv.includes('--dry-run');
 const EVENT_SLUG = 'all-things-ai-2027';
@@ -86,8 +86,8 @@ if (sourceUrl === targetUrl) {
   process.exit(1);
 }
 
-const source = new PrismaClient({ datasources: { db: { url: sourceUrl } } });
-const target = new PrismaClient({ datasources: { db: { url: targetUrl } } });
+const source = createPrismaClient(sourceUrl);
+const target = createPrismaClient(targetUrl);
 
 async function main() {
   console.log(`📋 Importing "${EVENT_SLUG}" from source DB into target DB${isDryRun ? ' [dry run]' : ''}...\n`);

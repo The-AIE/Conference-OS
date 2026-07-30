@@ -36,7 +36,7 @@
  * DEDUP_FORCE=1.
  */
 
-import { PrismaClient } from "@prisma/client";
+import { createPrismaClient } from "@/lib/prisma-factory";
 import {
   DEFAULT_PROTECTED_DATABASE_HOSTS,
   matchesProtectedDatabaseHost,
@@ -256,7 +256,7 @@ async function main(): Promise<void> {
   const { apply } = parseArgs(process.argv.slice(2));
   assertNotProductionDatabase();
 
-  const prisma = new PrismaClient();
+  const prisma = createPrismaClient();
   try {
     const rows = await prisma.virtualRegistration.findMany({
       select: {

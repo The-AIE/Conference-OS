@@ -4,14 +4,15 @@
  * via any medium, is strictly prohibited.
  */
 import { expect, test } from '@playwright/test';
-import { PrismaClient } from '@prisma/client';
+
 import { nanoid } from 'nanoid';
+import { createPrismaClient } from "@/lib/prisma-factory";
 import {
   getDiscountCodePageWithClient,
   getRegistrationPageWithClient,
 } from '@/lib/ticketing-data';
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 test.afterAll(async () => prisma.$disconnect());
 

@@ -74,7 +74,9 @@ jobs:
           echo "Generate one against a shadow database:"
           echo "  createdb cos_shadow && DATABASE_URL=postgresql://\$(whoami)@localhost:5432/cos_shadow npx prisma migrate deploy"
           echo "  npx prisma migrate dev --create-only --name <change_name>"
-          echo "  npx prisma migrate diff --from-url <shadow-url> --to-schema-datamodel prisma/schema.prisma --script   # must print 'empty migration'"
+          echo "  DATABASE_URL=<shadow-url> npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code   # must print 'No difference detected.'"
+          echo "A datasource-block-only edit still needs a migration directory; commit an empty"
+          echo "migration.sql explaining why, as in 20260726120000_prisma7_datasource_url_moved_to_config."
           exit 1
 
   # ---------------------------------------------------------------------------
@@ -339,9 +341,13 @@ jobs:
           # Only DATABASE_URL is available here — NEON_API_KEY is not in job env.
           npx prisma migrate deploy
           echo "Verifying zero schema drift on rehearsal branch..."
+          # Prisma 7 renamed these: the live database is now read via the
+          # config file (--from-config-datasource) rather than the schema's
+          # datasource block, which no longer carries a url, and
+          # --to-schema-datamodel is now just --to-schema.
           npx prisma migrate diff \
-            --from-schema-datasource prisma/schema.prisma \
-            --to-schema-datamodel prisma/schema.prisma \
+            --from-config-datasource \
+            --to-schema prisma/schema.prisma \
             --exit-code
           echo "migrate deploy + zero-drift verify OK"
 

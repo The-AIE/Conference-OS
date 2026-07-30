@@ -1,3 +1,4 @@
+import { createPrismaClient } from "@/lib/prisma-factory";
 /**
  * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
  * Unauthorized copying, modification, or distribution of this file,
@@ -2911,7 +2912,7 @@ async function main() {
     process.exit(1);
   }
 
-  const prisma = new PrismaClient();
+  const prisma = createPrismaClient();
 
   try {
     // ── HARD SAFETY: only ever operate on slug ai-space-jam ──

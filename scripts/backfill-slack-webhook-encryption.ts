@@ -31,7 +31,7 @@
  * verifying the key matches production.
  */
 
-import { PrismaClient } from '@prisma/client';
+import { createPrismaClient } from "@/lib/prisma-factory";
 import {
   isEncryptedSecret,
   isSecretsEncryptionConfigured,
@@ -160,7 +160,7 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
-  const prisma = new PrismaClient();
+  const prisma = createPrismaClient();
   try {
     const rows = await prisma.slackIntegration.findMany({
       select: { id: true, eventId: true, webhookUrl: true },

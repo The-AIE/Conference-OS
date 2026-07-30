@@ -18,9 +18,9 @@
  * Collision rule: same email, materially different names → flag, never merge.
  */
 
-import { PrismaClient } from "@prisma/client";
+import { createPrismaClient } from "./lib/prisma-client.mjs";
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 function normalizeEmail(raw) {
   if (raw == null) return null;

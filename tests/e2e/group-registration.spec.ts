@@ -5,9 +5,10 @@
  */
 import { expect, test } from "@playwright/test";
 import { nanoid } from "nanoid";
-import { PrismaClient } from "@prisma/client";
 
-const prisma = new PrismaClient();
+import { createPrismaClient } from "@/lib/prisma-factory";
+
+const prisma = createPrismaClient();
 
 test.afterAll(async () => prisma.$disconnect());
 

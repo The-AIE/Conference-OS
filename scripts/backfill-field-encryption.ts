@@ -41,6 +41,7 @@
  */
 
 import { PrismaClient } from '@prisma/client';
+import { createPrismaClient } from "@/lib/prisma-factory";
 import {
   FIELD_AAD,
   encryptField,
@@ -634,7 +635,7 @@ async function main(): Promise<void> {
     resolveTargetAad(target);
   }
 
-  const prisma = new PrismaClient();
+  const prisma = createPrismaClient();
   let exitCode = 0;
 
   try {

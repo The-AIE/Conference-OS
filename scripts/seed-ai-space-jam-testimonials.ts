@@ -22,9 +22,10 @@
  * Run:
  *   DATABASE_URL="…" npx tsx scripts/seed-ai-space-jam-testimonials.ts
  */
-import { PrismaClient } from '@prisma/client'
 
-const prisma = new PrismaClient()
+import { createPrismaClient } from "@/lib/prisma-factory";
+
+const prisma = createPrismaClient()
 const SLUG = 'ai-space-jam'
 
 // Fallback only — every seeded testimonial below carries an explicit `asset`.

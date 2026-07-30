@@ -101,12 +101,15 @@ async function readSchemaDiff(databaseUrl) {
     () =>
       run(
         prismaExecutable,
+        // Prisma 7 flag names: --from-url is gone (the live database is read
+        // through the config file's datasource, which prisma.config.ts fills
+        // from DATABASE_URL — passed to run() below), and
+        // --to-schema-datamodel is now --to-schema.
         [
           "migrate",
           "diff",
-          "--from-url",
-          databaseUrl,
-          "--to-schema-datamodel",
+          "--from-config-datasource",
+          "--to-schema",
           "prisma/schema.prisma",
           "--script",
         ],

@@ -47,12 +47,12 @@
  *   node scripts/import-ata-2025.mjs --replace-demo-2026-sponsors
  */
 
-import { PrismaClient } from '@prisma/client';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ROOMS_2025, tierMeta } from './ata-2025-mapping.mjs';
+import { createPrismaClient } from "./lib/prisma-client.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CACHE_PATH = path.join(__dirname, '..', 'prisma', 'seed-data', 'ata-2025-import.json');
@@ -77,7 +77,7 @@ const TRACK_COLORS = {
   'Guest Lectures': '#4f46e5',
 };
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 function loadSource() {
   try {

@@ -5,13 +5,14 @@
  */
 import { expect, test } from '@playwright/test';
 import { nanoid } from 'nanoid';
-import { PrismaClient } from '@prisma/client';
+
+import { createPrismaClient } from "@/lib/prisma-factory";
 import {
   createRegistrationWithInventoryClient,
   TicketInventoryError,
 } from '@/app/(public)/events/[eventSlug]/register/inventory-core';
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 test.afterAll(async () => {
   await prisma.$disconnect();
