@@ -9,250 +9,224 @@ import test from "node:test";
 
 import {
   CLAIM_RENEWAL_WINDOW_MS,
+  fetchOpenPullRequests,
   isExemptFromActiveWorkGate,
-  parseActiveWorkTable,
+  latestClaimSignal,
   parsePullRequestMetadata,
-  validateActiveWorkGate,
+  validateGitHubClaimGate,
 } from "./check-active-work.mjs";
 
 const NOW = new Date("2026-07-20T12:00:00Z");
 const VALID_BODY = `
 ## Risk and overlap
 
-- Active-work claim: issue-104-active-work-gate
+- Active-work claim: issue-775-active-work-gate
 - Isolation: dedicated worktree
 `;
 
-function activeWork(rows) {
-  return `
-# Active work claims
-
-| Claimed at (UTC) | Slug | Scope (files/feature) | Session |
-|---|---|---|---|
-${rows.join("\n")}
-`;
+function pullRequest({
+  number = 775,
+  body = VALID_BODY,
+  createdAt = "2026-07-20T10:00:00Z",
+  updatedAt = "2026-07-20T11:30:00Z",
+} = {}) {
+  return {
+    number,
+    body,
+    created_at: createdAt,
+    updated_at: updatedAt,
+    html_url: `https://github.com/mrhinkle/conference-os/pull/${number}`,
+    user: { login: "some-human" },
+  };
 }
 
-const VALID_ROW =
-  "| 2026-07-20T00:30Z | issue-104-active-work-gate | #104 CI gate and docs | session:codex-subagent |";
-
-test("accepts the bootstrap PR's exact claim and dedicated worktree attestation", () => {
-  const result = validateActiveWorkGate({
-    body: VALID_BODY,
-    activeWorkMarkdown: activeWork([VALID_ROW]),
-    now: NOW,
+function validate(target, others = [], now = NOW) {
+  return validateGitHubClaimGate({
+    pullRequestNumber: target.number,
+    openPullRequests: [target, ...others],
+    now,
   });
+}
+
+test("a PR with a valid GitHub-native claim passes", () => {
+  const result = validate(pullRequest());
 
   assert.equal(result.valid, true);
-  assert.equal(result.claim?.slug, "issue-104-active-work-gate");
+  assert.equal(result.claim?.slug, "issue-775-active-work-gate");
+  assert.equal(result.claim?.pullRequestNumber, 775);
   assert.equal(result.isolation, "dedicated worktree");
 });
 
-test("accepts an isolated hosted checkout attestation", () => {
-  const result = validateActiveWorkGate({
-    body: VALID_BODY.replace("dedicated worktree", "isolated hosted checkout"),
-    activeWorkMarkdown: activeWork([VALID_ROW]),
+test("a PR with no claim fails the quality gate", () => {
+  const result = validate(
+    pullRequest({
+      body: `
+## Risk and overlap
+
+- Isolation: dedicated worktree
+`,
+    })
+  );
+
+  assert.equal(result.valid, false);
+  assert.match(result.errors.join("\n"), /exactly one "- Active-work claim:"/i);
+});
+
+test("a stale GitHub-native claim is treated as absent and fails", () => {
+  const result = validate(
+    pullRequest({
+      createdAt: "2026-07-18T11:59:00Z",
+      updatedAt: "2026-07-19T11:59:00Z",
+    })
+  );
+
+  assert.equal(result.valid, false);
+  assert.equal(result.claim, null);
+  assert.match(result.errors.join("\n"), /older than the 24-hour renewal window/i);
+  assert.match(result.errors.join("\n"), /treated as absent/i);
+});
+
+test("a fresher PR update renews an older claim without a claim commit", () => {
+  const target = pullRequest({
+    createdAt: "2026-07-18T10:00:00Z",
+    updatedAt: "2026-07-20T11:45:00Z",
+  });
+  const result = validate(target);
+
+  assert.equal(result.valid, true);
+  assert.equal(
+    latestClaimSignal(target)?.toISOString(),
+    "2026-07-20T11:45:00.000Z"
+  );
+});
+
+test("the 24-hour boundary is live and one millisecond older is expired", () => {
+  const boundary = new Date(NOW.getTime() - CLAIM_RENEWAL_WINDOW_MS);
+  const atBoundary = validate(
+    pullRequest({
+      createdAt: boundary.toISOString(),
+      updatedAt: boundary.toISOString(),
+    })
+  );
+  assert.equal(atBoundary.valid, true);
+
+  const expired = new Date(boundary.getTime() - 1);
+  const older = validate(
+    pullRequest({
+      createdAt: expired.toISOString(),
+      updatedAt: expired.toISOString(),
+    })
+  );
+  assert.equal(older.valid, false);
+  assert.match(older.errors.join("\n"), /renewal window/i);
+});
+
+test("duplicate live claim slugs across open PRs fail", () => {
+  const target = pullRequest();
+  const duplicate = pullRequest({ number: 776 });
+  const result = validate(target, [duplicate]);
+
+  assert.equal(result.valid, false);
+  assert.match(result.errors.join("\n"), /duplicated across open PRs #775, #776/i);
+});
+
+test("an expired duplicate claim is absent and does not block fresh work", () => {
+  const target = pullRequest();
+  const expiredDuplicate = pullRequest({
+    number: 776,
+    createdAt: "2026-07-18T10:00:00Z",
+    updatedAt: "2026-07-19T11:59:00Z",
+  });
+  const result = validate(target, [expiredDuplicate]);
+
+  assert.equal(result.valid, true);
+});
+
+test("the target PR must be visible in the open-PR API response", () => {
+  const result = validateGitHubClaimGate({
+    pullRequestNumber: 775,
+    openPullRequests: [pullRequest({ number: 776 })],
     now: NOW,
   });
+
+  assert.equal(result.valid, false);
+  assert.match(result.errors.join("\n"), /not visible.*open pull request API/i);
+});
+
+test("metadata still requires exactly one claim and supported isolation", () => {
+  const duplicate = parsePullRequestMetadata(`${VALID_BODY}${VALID_BODY}`);
+  assert.match(duplicate.errors.join("\n"), /more than one.*Active-work claim/i);
+  assert.match(duplicate.errors.join("\n"), /more than one.*Isolation/i);
+
+  const placeholder = parsePullRequestMetadata(
+    VALID_BODY.replace("issue-775-active-work-gate", "<exact-claim-slug>")
+  );
+  assert.match(placeholder.errors.join("\n"), /non-placeholder/i);
+
+  const unsupported = parsePullRequestMetadata(
+    VALID_BODY.replace("dedicated worktree", "yes, trust me")
+  );
+  assert.match(unsupported.errors.join("\n"), /Isolation must be exactly/i);
+});
+
+test("an isolated hosted checkout remains an accepted attestation", () => {
+  const result = validate(
+    pullRequest({
+      body: VALID_BODY.replace(
+        "dedicated worktree",
+        "isolated hosted checkout"
+      ),
+    })
+  );
 
   assert.equal(result.valid, true);
   assert.equal(result.isolation, "isolated hosted checkout");
 });
 
-test("requires exactly one claim field and one isolation field", () => {
-  const missing = parsePullRequestMetadata("## Empty PR body");
-  assert.equal(missing.errors.length, 2);
-
-  const duplicate = parsePullRequestMetadata(`${VALID_BODY}${VALID_BODY}`);
-  assert.match(duplicate.errors.join("\n"), /more than one.*Active-work claim/i);
-  assert.match(duplicate.errors.join("\n"), /more than one.*Isolation/i);
-});
-
-test("rejects placeholder and non-exact claim values", () => {
-  const placeholder = validateActiveWorkGate({
-    body: VALID_BODY.replace(
-      "issue-104-active-work-gate",
-      "<exact-claim-slug>"
-    ),
-    activeWorkMarkdown: activeWork([VALID_ROW]),
-    now: NOW,
-  });
-  assert.equal(placeholder.valid, false);
-  assert.match(placeholder.errors.join("\n"), /non-placeholder/i);
-
-  const prose = parsePullRequestMetadata(
-    VALID_BODY.replace(
-      "issue-104-active-work-gate",
-      "issue-104-active-work-gate (current)"
-    )
+test("fetchOpenPullRequests authenticates and paginates GitHub REST results", async () => {
+  const requests = [];
+  const firstPage = Array.from({ length: 100 }, (_, index) =>
+    pullRequest({ number: index + 1 })
   );
-  assert.match(prose.errors.join("\n"), /exact non-placeholder/i);
-});
+  const secondPage = [pullRequest({ number: 101 })];
+  const fetchImpl = async (url, options) => {
+    requests.push({ url: String(url), options });
+    return {
+      ok: true,
+      status: 200,
+      statusText: "OK",
+      json: async () => (requests.length === 1 ? firstPage : secondPage),
+    };
+  };
 
-test("rejects a missing matching claim row", () => {
-  const result = validateActiveWorkGate({
-    body: VALID_BODY,
-    activeWorkMarkdown: activeWork([
-      "| 2026-07-20T01:00Z | another-claim | another scope | session:other |",
-    ]),
-    now: NOW,
+  const result = await fetchOpenPullRequests({
+    repository: "mrhinkle/conference-os",
+    token: "test-token",
+    fetchImpl,
   });
 
-  assert.equal(result.valid, false);
-  assert.match(result.errors.join("\n"), /does not match a row/i);
+  assert.equal(result.length, 101);
+  assert.equal(requests.length, 2);
+  assert.match(requests[0].url, /state=open/);
+  assert.match(requests[0].url, /per_page=100/);
+  assert.match(requests[1].url, /page=2/);
+  assert.equal(requests[0].options.headers.Authorization, "Bearer test-token");
 });
 
-test("rejects duplicate claim slugs", () => {
-  const result = validateActiveWorkGate({
-    body: VALID_BODY,
-    activeWorkMarkdown: activeWork([VALID_ROW, VALID_ROW]),
-    now: NOW,
-  });
-
-  assert.equal(result.valid, false);
-  assert.match(result.errors.join("\n"), /appears 2 times/i);
-  assert.match(result.errors.join("\n"), /match exactly one row/i);
-});
-
-test("rejects malformed table rows and placeholder cells", () => {
-  const malformed = parseActiveWorkTable(
-    activeWork([
-      "| 2026-07-20T00:30Z | only-three-cells | session:codex |",
-      "| not-a-date | <claim-slug> | <scope> | none |",
-    ])
-  );
-
-  assert.equal(malformed.errors.length, 2);
-  assert.match(malformed.errors.join("\n"), /exactly four/i);
-  assert.match(malformed.errors.join("\n"), /timestamp must use/i);
-  assert.match(malformed.errors.join("\n"), /non-placeholder/i);
-});
-
-test("parses claim rows separated by blank lines, not just the first block", () => {
-  const rowA =
-    "| 2026-07-20T00:10Z | issue-first-block | first block scope | session:codex |";
-  const rowB =
-    "| 2026-07-20T00:20Z | issue-second-block | second block scope | session:codex |";
-  const rowC =
-    "| 2026-07-20T00:30Z | issue-third-block | third block scope | session:codex |";
-
-  const markdown = [
-    "# Active work claims",
-    "",
-    "| Claimed at (UTC) | Slug | Scope (files/feature) | Session |",
-    "|---|---|---|---|",
-    rowA,
-    "",
-    rowB,
-    "",
-    "",
-    rowC,
-    "",
-  ].join("\n");
-
-  const result = parseActiveWorkTable(markdown);
-
-  assert.equal(result.errors.length, 0);
-  assert.deepEqual(
-    result.claims.map((claim) => claim.slug),
-    ["issue-first-block", "issue-second-block", "issue-third-block"]
+test("fetchOpenPullRequests fails closed without an API token", async () => {
+  await assert.rejects(
+    fetchOpenPullRequests({
+      repository: "mrhinkle/conference-os",
+      token: "",
+      fetchImpl: async () => {
+        throw new Error("must not fetch");
+      },
+    }),
+    /GITHUB_TOKEN or GH_TOKEN is required/i
   );
 });
 
-test("rejects an invalid calendar timestamp", () => {
-  const result = parseActiveWorkTable(
-    activeWork([
-      "| 2026-02-30T12:00Z | issue-invalid-date | scope | session:codex |",
-    ])
-  );
-
-  assert.match(result.errors.join("\n"), /real UTC/i);
-});
-
-test("rejects unsupported isolation prose instead of pretending to verify it", () => {
-  const result = validateActiveWorkGate({
-    body: VALID_BODY.replace("dedicated worktree", "yes, trust me"),
-    activeWorkMarkdown: activeWork([VALID_ROW]),
-    now: NOW,
-  });
-
-  assert.equal(result.valid, false);
-  assert.match(result.errors.join("\n"), /Isolation must be exactly/i);
-});
-
-test("rejects future-dated claims", () => {
-  const futureRow = VALID_ROW.replace("2026-07-20T00:30Z", "2026-07-20T12:01Z");
-  const result = validateActiveWorkGate({
-    body: VALID_BODY,
-    activeWorkMarkdown: activeWork([futureRow]),
-    now: NOW,
-  });
-
-  assert.equal(result.valid, false);
-  assert.match(result.errors.join("\n"), /future-dated/i);
-});
-
-test("an unrelated stale claim does not block a PR whose own claim is fresh", () => {
-  // Regression for the coupling that blocked PR #647: the gate reads
-  // docs/active-work.md from the PR's branch, so a forgotten release
-  // elsewhere aged past 24h and failed every PR carrying that row.
-  const staleOtherRow =
-    "| 2026-07-18T00:30Z | issue-999-someone-else | unrelated abandoned work | session:other |";
-  const result = validateActiveWorkGate({
-    body: VALID_BODY,
-    activeWorkMarkdown: activeWork([staleOtherRow, VALID_ROW]),
-    now: NOW,
-  });
-
-  assert.equal(
-    result.valid,
-    true,
-    `expected valid, got errors: ${result.errors.join("; ")}`
-  );
-  assert.equal(result.claim?.slug, "issue-104-active-work-gate");
-});
-
-test("still rejects when the PR's OWN claim is the stale one", () => {
-  const staleOwnRow = VALID_ROW.replace("2026-07-20T00:30Z", "2026-07-18T00:30Z");
-  const result = validateActiveWorkGate({
-    body: VALID_BODY,
-    activeWorkMarkdown: activeWork([staleOwnRow]),
-    now: NOW,
-  });
-
-  assert.equal(result.valid, false);
-  assert.match(result.errors.join("\n"), /renewal window/i);
-});
-
-test("accepts a claim at the renewal boundary and rejects an older claim", () => {
-  const boundary = new Date(NOW.getTime() - CLAIM_RENEWAL_WINDOW_MS);
-  const boundaryTimestamp = `${boundary.toISOString().slice(0, 16)}Z`;
-  const atBoundary = validateActiveWorkGate({
-    body: VALID_BODY,
-    activeWorkMarkdown: activeWork([
-      VALID_ROW.replace("2026-07-20T00:30Z", boundaryTimestamp),
-    ]),
-    now: NOW,
-  });
-  assert.equal(atBoundary.valid, true);
-
-  const stale = validateActiveWorkGate({
-    body: VALID_BODY,
-    activeWorkMarkdown: activeWork([
-      VALID_ROW.replace("2026-07-20T00:30Z", "2026-07-19T11:59Z"),
-    ]),
-    now: NOW,
-  });
-  assert.equal(stale.valid, false);
-  assert.match(stale.errors.join("\n"), /older than the 24-hour renewal window/i);
-});
-
-test("rejects a malformed canonical table header", () => {
-  const result = parseActiveWorkTable("| Claimed at | Slug | Scope | Session |\n|---|---|---|---|");
-  assert.match(result.errors.join("\n"), /missing its canonical/i);
-});
-
-test("exempts dependabot[bot] PRs from the active-work claim/isolation protocol", () => {
+test("dependabot remains exempt from the claim and isolation protocol", () => {
   assert.equal(
     isExemptFromActiveWorkGate({ user: { login: "dependabot[bot]" } }),
     true
@@ -261,6 +235,5 @@ test("exempts dependabot[bot] PRs from the active-work claim/isolation protocol"
     isExemptFromActiveWorkGate({ user: { login: "some-human" } }),
     false
   );
-  assert.equal(isExemptFromActiveWorkGate({}), false);
   assert.equal(isExemptFromActiveWorkGate(undefined), false);
 });

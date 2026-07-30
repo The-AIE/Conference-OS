@@ -60,14 +60,20 @@ Canonical checkout:
 1. **The shared checkout is read-only. One git worktree per mutating session.**
    `git worktree add ../wt-<slug> -b feat/<slug> origin/main` and work there.
    Read-only recon/analysis agents are the only exception.
-2. **Claim your scope first.** `git pull --ff-only` on `main`, read
-   `docs/active-work.md`, append a claim row (committed straight to `main`,
-   pushed immediately). Remove it after your branch merges. Scope overlaps a
-   live claim → stop and ask Mark. No claim row but the reflog/branches show
-   activity in the last hour → treat the repo as claimed anyway.
+2. **Claim through GitHub, never through a commit.** Before editing and again
+   before opening the PR, query all open pull requests with
+   `gh api --paginate 'repos/mrhinkle/conference-os/pulls?state=open&per_page=100'`.
+   Put exactly one `- Active-work claim: <lowercase-kebab-slug>` line in the
+   PR body; this open-PR body is the shared claim state. Describe the file
+   scope in the PR and stop to ask Mark if it overlaps another live claim.
+   Claims expire after 24 hours without fresher GitHub PR activity and release
+   automatically when the PR closes or merges. Claim, renewal, and release
+   produce zero commits. The API check is best-effort rather than an atomic
+   lock, so re-query immediately before publishing and serialize any overlap.
+   `docs/active-work.md` is only a pointer to the retired historical ledger.
 3. **Hot files are append-only, one claimant at a time:**
    `prisma/schema.prisma` (additive only — never rename/reformat existing
-   lines; name your models in the claim row), and `package.json` (new deps in
+   lines; name your models in the PR scope), and `package.json` (new deps in
    their own commit; prefer REST fetch over a new dep, like `src/lib/twilio.ts`
    does). Organizer nav tabs and reports are auto-discovered (`*.nav.ts` /
    `definitions/*.report.ts` + `*.runner.ts`) — do not hand-edit generated
@@ -76,7 +82,8 @@ Canonical checkout:
    `npx prisma generate && npx tsc --noEmit` — zero NEW errors vs your branch
    point. `npm run build` before merging to `main`. Before pushing:
    `git fetch && git rebase origin/main`. Merge small units fast (PR or
-   fast-forward); never force-push `main`. Then remove worktree + claim row.
+   fast-forward); never force-push `main`. Then remove the worktree; PR closure
+   releases the claim.
 5. **Databases are environment-scoped; Production schema applies serialize.**
    `vercel.json` runs `scripts/build.mjs`, which diffs the deployment's scoped
    `DATABASE_URL` as an additive-only gate (rejects destructive/unknown SQL and

@@ -27,6 +27,13 @@ jobs:
   quality:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # check-active-work.mjs (#775) reads the live open-PR list via the GitHub
+    # REST API to find claim state, which needs pull-requests: read. The repo's
+    # default GITHUB_TOKEN permission level does not include it, so it must be
+    # granted explicitly here (least-privilege: this job only, read-only).
+    permissions:
+      contents: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@v7
         with:
@@ -35,6 +42,8 @@ jobs:
         with: { node-version: 22, cache: npm }
       - name: Active-work isolation gate
         if: github.event_name == 'pull_request'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/check-active-work.mjs
       # No global npm reinstall: lockfileVersion 3 installs cleanly with the
       # npm that ships with Node 22 (verified npm 10.9.8 + node:22 bookworm).
