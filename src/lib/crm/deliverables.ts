@@ -217,7 +217,8 @@ export async function generateDeliverablesForEventSponsor(input: {
       tierId: true,
       tier: {
         select: {
-          benefitItems: { select: { id: true } },
+          // Structured benefit lines (not the legacy Json `benefits` blob)
+          benefitItems: { select: { id: true, name: true } },
         },
       },
     },

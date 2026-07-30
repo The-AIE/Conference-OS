@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Pre-commit: lint staged TypeScript only (fast path).
+# Full-repo tsc stays in CI / npm run typecheck — too heavy for every commit.
+# Part of chore/ts-eslint-lint-staged-p0.
+set -euo pipefail
+
+if ! command -v npx >/dev/null 2>&1; then
+  echo "pre-commit: npx not found; skipping lint-staged" >&2
+  exit 0
+fi
+
+# lint-staged is a devDependency; skip quietly if not installed (e.g. production install)
+if [[ ! -d node_modules/lint-staged ]]; then
+  echo "pre-commit: lint-staged not installed; run npm ci — skipping" >&2
+  exit 0
+fi
+
+npx lint-staged

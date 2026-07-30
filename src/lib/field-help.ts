@@ -328,13 +328,16 @@ export const FIELD_HELP = {
 
   // --- Support desk (#878) ---
   'support-desk.csatEnabled': {
-    hint: 'When enabled, resolving a case emails the requester one-tap Great/Okay/Bad rating links. Default off per queue.',
+    hint:
+      'When enabled, resolving a case emails the requester one-tap Great/Okay/Bad rating links. Default off per queue.',
   },
   'support-desk.autoAckEnabled': {
-    hint: 'Sends a templated first response on new cases only; replies and automation senders never trigger it.',
+    hint:
+      'Sends a templated first response on new cases only; replies and automation senders never trigger it.',
   },
   'support-desk.autoAckTemplate': {
-    hint: 'Placeholders: {{caseNumber}}, {{caseToken}}, {{eventName}}, {{queueName}}, {{subject}}.',
+    hint:
+      'Placeholders: {{caseNumber}}, {{caseToken}}, {{eventName}}, {{queueName}}, {{subject}}.',
   },
   'support-desk.slaMinutes': {
     hint: 'Target minutes to first organizer reply for cases in this queue. Workflows can alert on breach later; leave blank for no target.',

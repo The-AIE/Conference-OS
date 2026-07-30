@@ -499,6 +499,15 @@ export default function CaseDetailClient({
           className="mt-1 w-full rounded-md border border-amber-800/50 bg-gray-950 px-3 py-2 text-sm text-white placeholder:text-gray-600"
           placeholder="Note for the team… @colleague@example.com"
         />
+        {/* datalist is wired via a helper input — React's TextareaHTMLAttributes omits list */}
+        <input
+          type="text"
+          list="support-note-mention-list"
+          className="sr-only"
+          tabIndex={-1}
+          aria-hidden
+          readOnly
+        />
         <datalist id="support-note-mention-list">
           {members.map((m) => (
             <option key={m.userId} value={`@${m.email}`}>

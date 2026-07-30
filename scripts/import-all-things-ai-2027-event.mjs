@@ -145,14 +145,21 @@ async function main() {
   }
 
   // ─── Event ────────────────────────────────────────────────
+  // Strip identity / relation fields we replace for the target venue.
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- rest omit
   const {
-    id: _id,
-    createdAt: _createdAt,
-    updatedAt: _updatedAt,
-    venueId: _venueId,
-    venue: _venue,
+    id,
+    createdAt,
+    updatedAt,
+    venueId,
+    venue,
     ...eventFields
   } = sourceEvent;
+  void id;
+  void createdAt;
+  void updatedAt;
+  void venueId;
+  void venue;
 
   const eventData = { ...eventFields, venueId: targetVenueId };
 

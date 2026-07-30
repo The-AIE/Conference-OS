@@ -51,7 +51,9 @@ jobs:
       - name: Doc facts (no retired claims)
         run: node scripts/check-doc-facts.mjs
       - name: Typecheck
-        run: npx tsc --noEmit
+        # Named script + raised heap: full-repo tsc has OOM'd on default runner
+        # memory during large schema/PR waves (see fleet notes / #889 CI).
+        run: npm run typecheck:ci
       - name: Lint
         run: npm run lint
       - name: Unit + spec tests
