@@ -250,6 +250,9 @@ model Event {
   crmDeliverables        CrmDeliverable[]
   /// #889: reusable deliverable checklist templates (role- or benefit-keyed).
   crmDeliverableTemplates CrmDeliverableTemplate[]
+  /// #969: Production Hub — organizer project management (projects + tasks).
+  productionProjects     Project[]
+  productionTasks        ProjectTask[]
   /// Back-relation for Organization.featuredEvent — the one event the public
   /// homepage leads with. At most one Organization can point at a given Event.
   featuredByOrganization Organization?
@@ -3779,4 +3782,161 @@ model CrmDeliverable {
   @@index([eventId, subjectKind, subjectId])
   @@index([caseId])
   @@index([eventSponsorId])
+}
+
+/// #969 Production Hub — project management for the organizing team.
+/// Projects are event-scoped; assignees are Clerk user ids validated against
+/// ACTIVE EventMember rows at the application layer (no User model exists).
+enum ProjectStatus {
+  ACTIVE
+  ARCHIVED
+}
+
+/// #969 Task workflow states for the Production Hub board.
+enum ProjectTaskStatus {
+  TODO
+  IN_PROGRESS
+  BLOCKED
+  DONE
+}
+
+/// #969 Task priority; drives board stripe + sort, no scheduling semantics.
+enum ProjectTaskPriority {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+/// #969 Milestone lifecycle; a milestone is DONE when the organizer marks it,
+/// not auto-derived from its tasks (partial completion is a valid ship state).
+enum ProjectMilestoneStatus {
+  OPEN
+  DONE
+}
+
+/// #969 An organizer-facing production project (e.g. "Conference Production",
+/// "Sponsorship drive") within one event workspace.
+model Project {
+  id               String        @id @default(cuid())
+  eventId          String
+  event            Event         @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  name             String
+  description      String?
+  status           ProjectStatus @default(ACTIVE)
+  /// Optional accent color token for chips/labels (UI-defined palette key).
+  color            String?
+  /// Template this project was generated from (Playbook), if any.
+  templateId       String?
+  template         ProjectTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  createdByClerkId String?
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+  milestones       ProjectMilestone[]
+  tasks            ProjectTask[]
+
+  @@index([eventId, status])
+}
+
+/// #969 Major checkpoint inside a project (CFP closed, venue locked, show week).
+/// UI renders dueAt as a T-offset from the event's start date.
+model ProjectMilestone {
+  id        String                 @id @default(cuid())
+  projectId String
+  project   Project                @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  name      String
+  dueAt     DateTime?
+  status    ProjectMilestoneStatus @default(OPEN)
+  sortOrder Int                    @default(0)
+  createdAt DateTime               @default(now())
+  updatedAt DateTime               @updatedAt
+  tasks     ProjectTask[]
+
+  @@index([projectId, dueAt])
+}
+
+/// #969 Assignable unit of work. eventId is denormalized (matches CrmTask)
+/// so "my tasks across the event" never joins through Project.
+model ProjectTask {
+  id               String              @id @default(cuid())
+  eventId          String
+  event            Event               @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  projectId        String
+  project          Project             @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  milestoneId      String?
+  milestone        ProjectMilestone?   @relation(fields: [milestoneId], references: [id], onDelete: SetNull)
+  title            String
+  description      String?
+  status           ProjectTaskStatus   @default(TODO)
+  priority         ProjectTaskPriority @default(MEDIUM)
+  /// Clerk user id; app layer restricts to ACTIVE EventMember of the event.
+  assigneeClerkId  String?
+  createdByClerkId String?
+  /// Optional bar start for the timeline view; dueAt is the bar end.
+  startAt          DateTime?
+  dueAt            DateTime?
+  /// Set when status transitions to DONE; cleared if reopened.
+  completedAt      DateTime?
+  /// Short reason surfaced on the board card while status is BLOCKED.
+  blockedReason    String?
+  sortOrder        Int                 @default(0)
+  tags             String[]            @default([])
+  /// Idempotency stamp for Inngest due-date reminders (mirrors CrmDeliverable).
+  lastRemindedAt   DateTime?
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+  notes            ProjectTaskNote[]
+  attachments      ProjectTaskAttachment[]
+
+  @@index([eventId, completedAt, dueAt])
+  @@index([eventId, assigneeClerkId, status])
+  @@index([assigneeClerkId])
+  @@index([projectId, status, sortOrder])
+  @@index([projectId, milestoneId])
+}
+
+/// #969 Markdown note on a task; @mentions fan out via mentionedClerkIds
+/// (mirrors SupportCaseNote). Body sanitized on save, never on render.
+model ProjectTaskNote {
+  id                String      @id @default(cuid())
+  taskId            String
+  task              ProjectTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  bodyMarkdown      String
+  authorClerkId     String
+  mentionedClerkIds String[]    @default([])
+  createdAt         DateTime    @default(now())
+  updatedAt         DateTime    @updatedAt
+
+  @@index([taskId, createdAt])
+}
+
+/// #969 File attached to a task. Stores the UploadThing URL + metadata only —
+/// never blobs in Postgres (Vercel 4.5MB body cap rule, matches SupportCaseMessage).
+model ProjectTaskAttachment {
+  id                String      @id @default(cuid())
+  taskId            String
+  task              ProjectTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  filename          String
+  contentType       String
+  url               String
+  sizeBytes         Int
+  uploadedByClerkId String?
+  createdAt         DateTime    @default(now())
+
+  @@index([taskId])
+}
+
+/// #969 Playbook template — deployment-global (Organization is a singleton),
+/// not event-scoped, so curated defaults ship once and serve every event.
+/// itemsJson: Array of { title, description?, milestone?, dueOffsetDays,
+/// startOffsetDays?, priority? } where offsets are days relative to the
+/// event's start date (negative = before, e.g. -120 for T-120).
+model ProjectTemplate {
+  id               String    @id @default(cuid())
+  name             String
+  description      String?
+  itemsJson        Json
+  createdByClerkId String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+  projects         Project[]
 }
