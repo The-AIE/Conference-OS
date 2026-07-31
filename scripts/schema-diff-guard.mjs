@@ -454,6 +454,33 @@ const DESTRUCTIVE_SQL_PATTERNS = [
       /^\s*UPDATE\b[\s\S]*\bSET\b/i.test(normalized) &&
       !hasGenuineTopLevelWhere(normalized),
   },
+  // parseCtePrologue() already recognizes MERGE as a valid CTE trailing
+  // keyword (`/^(DELETE|UPDATE|INSERT|SELECT|MERGE)\b/i`), but until now
+  // no DESTRUCTIVE_SQL_PATTERNS entry ever matched a MERGE statement at
+  // all — a `WHEN MATCHED THEN DELETE`/`UPDATE` action deletes or
+  // overwrites already-matched rows, the same risk class as a bare
+  // DELETE/UPDATE. Both entries are unanchored (tested against the masked
+  // statement like the DROP/RENAME entries above), so they catch a MERGE
+  // regardless of CTE-wrapping without needing parseCtePrologue's
+  // recursion to succeed first — same defense-in-depth reasoning as the
+  // rest of this unanchored group.
+  //
+  // DELETE is rejected unconditionally (no "further qualification"
+  // carve-out) — matching how a plain `DELETE FROM` is always destructive
+  // regardless of any WHERE clause elsewhere in the file. The `[\s\S]*?`
+  // gap between MATCHED and THEN DELETE deliberately allows an
+  // intervening `AND <condition>` clause (`WHEN MATCHED AND x THEN
+  // DELETE`) to still match — a conditioned matched-delete is still a
+  // real row deletion.
+  { name: "MERGE WHEN MATCHED THEN DELETE", re: /\bWHEN\s+MATCHED\b[\s\S]*?\bTHEN\s+DELETE\b/i },
+  // UPDATE is only rejected when *unconditional* — MATCHED directly
+  // followed by THEN UPDATE with no `AND <condition>` narrowing which
+  // matched rows it touches — mirroring "UPDATE without WHERE" above: a
+  // guarded `WHEN MATCHED AND x THEN UPDATE ...` is the MERGE equivalent
+  // of `UPDATE ... WHERE x` and stays allowed. The regex's plain `\s+`
+  // (not `[\s\S]*?`) between MATCHED and THEN is what enforces "no AND
+  // clause in between".
+  { name: "MERGE WHEN MATCHED THEN UPDATE (unconditional)", re: /\bWHEN\s+MATCHED\s+THEN\s+UPDATE\b/i },
 ];
 
 /**
@@ -749,6 +776,7 @@ export function parseCtePrologue(statement) {
   let bodyStart = -1;
   let index = leadMatch[0].length;
   let singleQuoted = false;
+  let singleQuotedIsEscapeString = false;
   let doubleQuoted = false;
   let dollarTag = null;
   let parens = 0;
@@ -768,11 +796,31 @@ export function parseCtePrologue(statement) {
     }
 
     if (singleQuoted) {
+      // Same escape-pair handling as maskQuotedLiterals()'s PR #949 fix
+      // (mirrored here per issue #953, not re-derived): inside a
+      // PostgreSQL `E'...'` escape string, `\<anything>` is one escaped
+      // unit and must not let a `\'` be mistaken for the closing quote.
+      // Without this, this scanner's depth/quote tracking desyncs on a
+      // backslash-escaped quote and silently loses track of real
+      // structure (parens, and the CTE's own trailing statement) that
+      // follows on the same statement — a correctness bug, not a style
+      // nit, same as the maskQuotedLiterals() case this mirrors.
+      if (
+        singleQuotedIsEscapeString &&
+        character === "\\" &&
+        next !== undefined
+      ) {
+        index += 2;
+        continue;
+      }
       if (character === "'" && next === "'") {
         index += 2;
         continue;
       }
-      if (character === "'") singleQuoted = false;
+      if (character === "'") {
+        singleQuoted = false;
+        singleQuotedIsEscapeString = false;
+      }
       index += 1;
       continue;
     }
@@ -789,6 +837,7 @@ export function parseCtePrologue(statement) {
 
     if (character === "'") {
       singleQuoted = true;
+      singleQuotedIsEscapeString = isEscapeStringOpener(trimmed, index);
       index += 1;
       continue;
     }
@@ -993,6 +1042,235 @@ function insertPlpgsqlBlockBoundaries(text) {
 }
 
 /**
+ * Optional PL/pgSQL loop-label prefix (`<<label>> LOOP ...`,
+ * `<<label>> WHILE ... LOOP ...`, `<<label>> FOR ... LOOP ...`) that may sit
+ * in front of a labeled loop's own keyword. Bare identifier, no quote/paren
+ * tracking needed — a label is a plain PL/pgSQL identifier, not arbitrary
+ * expression text.
+ */
+const PLPGSQL_LOOP_LABEL_RE = /^<<\s*[\p{L}\p{N}_$]+\s*>>\s*/u;
+
+/**
+ * PL/pgSQL control-flow keywords that can prefix a genuinely destructive
+ * statement within a single semicolon-delimited body chunk (see
+ * stripPlpgsqlControlFlowPrefix() below for the full explanation). Each
+ * entry's `terminator` is the keyword that closes its condition/expression
+ * (`THEN` for IF/ELSIF/WHEN, `LOOP` for WHILE/FOR/FOREACH) — `null` means
+ * the keyword itself is the entire prefix, with no condition following
+ * (`ELSE`, bare `LOOP`, `CASE`). `hasLabel: true` keywords may optionally be
+ * preceded by a `<<label>>` marker, stripped by stripPlpgsqlControlFlowPrefix
+ * before matching the keyword itself.
+ */
+const PLPGSQL_CONTROL_FLOW_KEYWORDS = [
+  { keyword: /^(?:IF|ELSIF)\b/i, terminator: /^THEN\b/i },
+  { keyword: /^ELSE\b/i, terminator: null },
+  { keyword: /^(?:WHILE|FOR|FOREACH)\b/i, terminator: /^LOOP\b/i, hasLabel: true },
+  { keyword: /^LOOP\b/i, terminator: null, hasLabel: true },
+  { keyword: /^CASE\b/i, terminator: null },
+  { keyword: /^WHEN\b/i, terminator: /^THEN\b/i },
+];
+
+/**
+ * Scan `text` from `startIndex` for the first occurrence of `terminatorRe`
+ * that sits outside any single/double/dollar-quoted region AND at paren
+ * depth 0 (relative to `startIndex`) — i.e. a real top-level keyword, not
+ * one that's really just quoted string/identifier content or nested inside
+ * a parenthesized subexpression. Returns the index just past the matched
+ * terminator, or -1 if none is found before the end of `text`.
+ *
+ * Mirrors the quote/dollar-quote/paren tracking already used throughout
+ * this file (hasGenuineTopLevelWhere(), parseCtePrologue()) rather than a
+ * blind regex — a naive `[\s\S]*?\bTHEN\b` search (the first version of
+ * this fix) could be thrown off by a condition expression that itself
+ * contains a dollar-quoted string literal whose *content* happens to
+ * contain the literal text "THEN" or "LOOP" (found by Codex cross-vendor
+ * review of this PR: `IF $msg$THEN DELETE FROM "T"$msg$ = 'safe' THEN ...`
+ * — the naive scan matched the "THEN" inside the dollar-quoted literal
+ * instead of the real one, silently mis-stripping and misclassifying an
+ * entirely benign statement as destructive).
+ *
+ * Also escape-string (`E'...'`) aware, same fix class as parseCtePrologue()
+ * (issue #953, finding 2) and maskQuotedLiterals() (PR #949) — found by a
+ * SECOND round of Codex cross-vendor review of this PR's own delta, before
+ * merge: the first version of this function (still naive about `E'...'`
+ * backslash escapes) had a genuine FAIL-OPEN regression relative to the
+ * PR's own prior commit — `WHILE x = E'foo\'bar' LOOP DELETE FROM "T"; ...`
+ * previously correctly rejected (by the old, cruder regex, coincidentally)
+ * became `null`/approved with the first quote-aware rewrite, because the
+ * unescaped-backslash single-quote tracking closed the E'...' string one
+ * character early, desyncing the rest of the scan exactly like finding 2's
+ * original bug. Independently reproduced against both commits before
+ * fixing.
+ */
+function findTopLevelKeyword(text, startIndex, terminatorRe) {
+  let index = startIndex;
+  let singleQuoted = false;
+  let singleQuotedIsEscapeString = false;
+  let doubleQuoted = false;
+  let dollarTag = null;
+  let parens = 0;
+
+  while (index < text.length) {
+    const character = text[index];
+    const next = text[index + 1];
+
+    if (dollarTag) {
+      if (text.startsWith(dollarTag, index)) {
+        index += dollarTag.length;
+        dollarTag = null;
+        continue;
+      }
+      index += 1;
+      continue;
+    }
+
+    if (singleQuoted) {
+      if (
+        singleQuotedIsEscapeString &&
+        character === "\\" &&
+        next !== undefined
+      ) {
+        index += 2;
+        continue;
+      }
+      if (character === "'" && next === "'") {
+        index += 2;
+        continue;
+      }
+      if (character === "'") {
+        singleQuoted = false;
+        singleQuotedIsEscapeString = false;
+      }
+      index += 1;
+      continue;
+    }
+
+    if (doubleQuoted) {
+      if (character === '"' && next === '"') {
+        index += 2;
+        continue;
+      }
+      if (character === '"') doubleQuoted = false;
+      index += 1;
+      continue;
+    }
+
+    if (character === "'") {
+      singleQuoted = true;
+      singleQuotedIsEscapeString = isEscapeStringOpener(text, index);
+      index += 1;
+      continue;
+    }
+
+    if (character === '"') {
+      doubleQuoted = true;
+      index += 1;
+      continue;
+    }
+
+    if (character === "$" && isDollarQuoteBoundary(text, index)) {
+      const tagMatch = DOLLAR_QUOTE_TAG_RE.exec(text.slice(index));
+      if (tagMatch) {
+        dollarTag = tagMatch[0];
+        index += tagMatch[0].length;
+        continue;
+      }
+    }
+
+    if (character === "(") {
+      parens += 1;
+      index += 1;
+      continue;
+    }
+
+    if (character === ")") {
+      parens = Math.max(0, parens - 1);
+      index += 1;
+      continue;
+    }
+
+    if (parens === 0) {
+      const rest = text.slice(index);
+      const match = terminatorRe.exec(rest);
+      if (match && match.index === 0) {
+        const priorChar = text[index - 1];
+        const isPriorBoundary = !priorChar || !IDENTIFIER_CHAR_RE.test(priorChar);
+        if (isPriorBoundary) {
+          return index + match[0].length;
+        }
+      }
+    }
+
+    index += 1;
+  }
+
+  return -1;
+}
+
+/**
+ * Strip ONE layer (repeated until no more match, bounded at 20 iterations
+ * to match the recursion depth cap elsewhere in this file) of a leading
+ * PL/pgSQL control-flow keyword — `IF <cond> THEN`, `ELSIF <cond> THEN`,
+ * `ELSE`, `WHILE <cond> LOOP`, `FOR <var> IN <range> LOOP`,
+ * `FOREACH <var> IN ARRAY <expr> LOOP`, an optionally-`<<label>>`-prefixed
+ * loop, `CASE`, `WHEN <cond> THEN` — from the front of a statement chunk.
+ *
+ * Found by issue #953 (Codex cross-vendor review of PR #952): a DO-block
+ * body statement like `IF true THEN DELETE FROM "T"` (the chunk that
+ * results from splitting `IF true THEN DELETE FROM "T"; END IF;` on `;`)
+ * doesn't match the anchored `^\s*DELETE\s+FROM` DELETE pattern, because
+ * the chunk starts with `IF`, not `DELETE` — so a destructive statement
+ * wrapped in even the simplest conditional sailed through unclassified.
+ * FOREACH and labeled loops (`<<label>> LOOP ...`) were themselves found as
+ * additional gaps by Codex's review of this very fix, before it merged —
+ * both independently reproduced as fail-open against the first version of
+ * this function, both closed by the keyword/label table above.
+ *
+ * This is intentionally NOT a real PL/pgSQL grammar (same "textual scan,
+ * not a full parser" boundary the rest of this file already draws for
+ * CTE/DO recursion): it does not track DECLARE sections, and does not
+ * verify that a THEN/LOOP it consumes is actually closed by a matching END
+ * IF/END LOOP later on. It IS, as of this fix, quote/dollar-quote/paren
+ * aware (via findTopLevelKeyword()) so a condition expression containing a
+ * nested string or dollar-quoted literal can't desync the scan.
+ */
+function stripPlpgsqlControlFlowPrefix(statement) {
+  let current = statement;
+  for (let iteration = 0; iteration < 20; iteration += 1) {
+    const candidate = current;
+    let stripped = null;
+    for (const entry of PLPGSQL_CONTROL_FLOW_KEYWORDS) {
+      const labelMatch = entry.hasLabel
+        ? PLPGSQL_LOOP_LABEL_RE.exec(candidate)
+        : null;
+      const afterLabel = labelMatch ? candidate.slice(labelMatch[0].length) : candidate;
+
+      const keywordMatch = entry.keyword.exec(afterLabel);
+      if (!keywordMatch || keywordMatch.index !== 0) continue;
+
+      if (!entry.terminator) {
+        stripped = afterLabel.slice(keywordMatch[0].length).replace(/^\s+/, "");
+        break;
+      }
+
+      const afterKeywordIndex = keywordMatch[0].length;
+      const terminatorEnd = findTopLevelKeyword(
+        afterLabel,
+        afterKeywordIndex,
+        entry.terminator
+      );
+      if (terminatorEnd === -1) continue; // no real terminator found; not this shape
+      stripped = afterLabel.slice(terminatorEnd).replace(/^\s+/, "");
+      break;
+    }
+
+    if (stripped === null || stripped === candidate) break;
+    current = stripped;
+  }
+  return current;
+}
+
+/**
  * Classify a single SQL statement as destructive (returns reason) or null.
  * Recurses into CTE bodies (`WITH x AS (DELETE FROM ...) SELECT ...` is a
  * real data-modifying CTE, not just its trailing SELECT) and into the
@@ -1058,25 +1336,59 @@ export function classifyDestructiveStatement(statement, depth = 0) {
 
   if (/^DO\b/i.test(normalized)) {
     const body = parseDoBlockBody(normalized);
-    if (body) {
-      // Comments are never stripped from inside a dollar-quoted region by
-      // the top-level stripSqlComments() pass (it treats the whole region
-      // as opaque, matching splitOutsideQuotes elsewhere in this file) —
-      // strip them here, on the extracted body alone, before splitting and
-      // recursing, so a genuinely commented-out destructive statement
-      // inside the block isn't a false positive.
-      const bodyStatements = splitOutsideQuotes(
-        insertPlpgsqlBlockBoundaries(stripSqlComments(body)),
-        ";"
-      );
-      for (const bodyStatement of bodyStatements) {
-        const bodyReason = classifyDestructiveStatement(
-          bodyStatement,
-          depth + 1
-        );
-        if (bodyReason) return bodyReason;
-      }
+    if (body === null) {
+      // parseDoBlockBody() only understands dollar-quoted bodies (real DO
+      // blocks overwhelmingly use dollar-quoting precisely to avoid
+      // escaping quotes). A DO statement whose body this parser can't
+      // extract — the rare single-quoted-body form (`DO 'BEGIN DELETE
+      // FROM t; END'`), or an unterminated dollar-quote — is NOT the same
+      // as "no body here"; it means we can't see what's inside. Same
+      // fail-closed reasoning as the unparseable-WITH-prologue case above
+      // (issue #950), extended to DO blocks by issue #953: previously
+      // this fell through to the final `return null`, silently approving
+      // a DO statement whose body was never actually inspected.
+      return "unparseable DO block body — unclassifiable, fail closed";
     }
+    // Comments are never stripped from inside a dollar-quoted region by
+    // the top-level stripSqlComments() pass (it treats the whole region
+    // as opaque, matching splitOutsideQuotes elsewhere in this file) —
+    // strip them here, on the extracted body alone, before splitting and
+    // recursing, so a genuinely commented-out destructive statement
+    // inside the block isn't a false positive.
+    const bodyStatements = splitOutsideQuotes(
+      insertPlpgsqlBlockBoundaries(stripSqlComments(body)),
+      ";"
+    );
+    for (const bodyStatement of bodyStatements) {
+      const bodyReason = classifyDestructiveStatement(
+        bodyStatement,
+        depth + 1
+      );
+      if (bodyReason) return bodyReason;
+    }
+    return null;
+  }
+
+  // A leading PL/pgSQL control-flow keyword (IF/ELSIF/WHILE/FOR/LOOP/CASE/
+  // WHEN ... THEN) can prefix a genuinely destructive statement within a
+  // single semicolon-delimited chunk of a DO-block body — e.g. `IF true
+  // THEN DELETE FROM "T"` (split on `;` out of `IF true THEN DELETE FROM
+  // "T"; END IF;`) doesn't match the anchored `^\s*DELETE\s+FROM` pattern
+  // because the chunk doesn't *start* with DELETE, it starts with IF.
+  // Strip one layer of control-flow prefix (stripPlpgsqlControlFlowPrefix
+  // loops internally, so nested layers like `IF x THEN IF y THEN DELETE
+  // ...` unwrap in one call) and re-classify what's left — same "textual
+  // scan, not a full parser" boundary as the CTE/DO recursion above; this
+  // does not track DECLARE sections or validate that a THEN/LOOP actually
+  // closes the IF/WHILE/FOR that opened it. Only reached for statements
+  // the checks above didn't already classify (destructive or WITH/DO).
+  const withoutControlFlow = stripPlpgsqlControlFlowPrefix(normalized);
+  if (withoutControlFlow !== normalized && withoutControlFlow.trim()) {
+    const controlFlowReason = classifyDestructiveStatement(
+      withoutControlFlow,
+      depth + 1
+    );
+    if (controlFlowReason) return controlFlowReason;
   }
 
   return null;

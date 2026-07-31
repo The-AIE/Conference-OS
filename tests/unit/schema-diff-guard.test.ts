@@ -726,6 +726,213 @@ describe("schema diff guard", () => {
     ).toBeNull();
   });
 
+  // Issue #953, finding 1 — found by Codex's read-only cross-vendor review
+  // of PR #952, all three confirmed pre-existing on origin/main before
+  // filing/fixing. A DO block whose body classifyDestructiveStatement()
+  // can't extract (parseDoBlockBody() returns null) previously fell
+  // through to the function's final `return null`, silently approving it
+  // — the same fail-open shape as #950's unparseable-WITH-prologue gap,
+  // now closed for DO blocks too.
+  it("fails closed on a DO block with a single-quoted (non-dollar-quoted) body instead of silently approving it", () => {
+    const sql = `DO 'BEGIN DELETE FROM "T"; END'`;
+    // Confirm parseDoBlockBody really can't see inside this one — the
+    // fail-closed reason below only makes sense because of that.
+    expect(parseDoBlockBody(sql)).toBeNull();
+    expect(classifyDestructiveStatement(sql)).toBe(
+      "unparseable DO block body — unclassifiable, fail closed"
+    );
+
+    const result = inspectMigrationSql(sql + ";");
+    expect(result.safe).toBe(false);
+  });
+
+  it("catches a destructive statement wrapped in IF/THEN control flow inside a dollar-quoted DO block body", () => {
+    const sql = `DO $$ BEGIN IF true THEN DELETE FROM "T"; END IF; END $$`;
+    expect(classifyDestructiveStatement(sql)).toBe("DELETE");
+
+    const result = inspectMigrationSql(sql + ";");
+    expect(result.safe).toBe(false);
+    expect(result.rejected[0].reason).toBe("DELETE");
+  });
+
+  it("catches a control-flow-wrapped destructive statement across ELSIF/WHILE/LOOP/CASE-WHEN shapes too, and still approves benign control flow", () => {
+    expect(
+      classifyDestructiveStatement(
+        `DO $$ BEGIN IF false THEN RAISE NOTICE 'nope'; ELSIF true THEN DELETE FROM "T"; END IF; END $$`
+      )
+    ).toBe("DELETE");
+
+    expect(
+      classifyDestructiveStatement(
+        `DO $$ BEGIN WHILE true LOOP DELETE FROM "T"; END LOOP; END $$`
+      )
+    ).toBe("DELETE");
+
+    // Benign control flow around a non-destructive body must still be
+    // approved — this fix must not turn every IF/LOOP into a rejection.
+    expect(
+      classifyDestructiveStatement(
+        `DO $$ BEGIN IF true THEN RAISE NOTICE 'fine'; END IF; END $$`
+      )
+    ).toBeNull();
+  });
+
+  // Found by Codex's read-only cross-vendor review of THIS PR (not #950/
+  // #952 this time) before it merged: labeled loops (`<<label>> LOOP ...`)
+  // and `FOREACH ... LOOP` are additional PL/pgSQL control-flow shapes the
+  // first version of stripPlpgsqlControlFlowPrefix()'s regex-based prefix
+  // list didn't cover — independently reproduced as still fail-open against
+  // that first version before extending PLPGSQL_CONTROL_FLOW_KEYWORDS to
+  // close them (bare/`FOR`/`WHILE` LOOP were already covered; label
+  // prefixes and FOREACH were not).
+  it("catches a destructive statement inside a labeled LOOP, a labeled WHILE...LOOP, and a FOREACH...LOOP, while still approving their benign counterparts", () => {
+    expect(
+      classifyDestructiveStatement(
+        `DO $$ BEGIN <<danger>> LOOP DELETE FROM "T"; EXIT; END LOOP danger; END $$`
+      )
+    ).toBe("DELETE");
+
+    expect(
+      classifyDestructiveStatement(
+        `DO $$ BEGIN <<danger>> WHILE true LOOP DELETE FROM "T"; EXIT; END LOOP danger; END $$`
+      )
+    ).toBe("DELETE");
+
+    expect(
+      classifyDestructiveStatement(
+        `DO $$ DECLARE item integer; BEGIN FOREACH item IN ARRAY ARRAY[1] LOOP DELETE FROM "T"; END LOOP; END $$`
+      )
+    ).toBe("DELETE");
+
+    expect(
+      classifyDestructiveStatement(
+        `DO $$ BEGIN <<safe>> LOOP RAISE NOTICE 'hi'; EXIT; END LOOP safe; END $$`
+      )
+    ).toBeNull();
+
+    expect(
+      classifyDestructiveStatement(
+        `DO $$ DECLARE item integer; BEGIN FOREACH item IN ARRAY ARRAY[1] LOOP RAISE NOTICE 'hi'; END LOOP; END $$`
+      )
+    ).toBeNull();
+  });
+
+  // Found by the same Codex cross-vendor review, this one a genuine
+  // regression introduced by the first version of
+  // stripPlpgsqlControlFlowPrefix(): its condition/terminator search used a
+  // masked-but-otherwise-blind `[\s\S]*?\bTHEN\b` regex, which does not
+  // (and by design cannot, since maskQuotedLiterals() deliberately leaves
+  // dollar-quoted regions untouched — they're normally real code, not data)
+  // know that a dollar-quoted STRING LITERAL used as an ordinary expression
+  // value can itself contain the literal text "THEN"/"LOOP" as character
+  // data. That let the regex match the wrong, in-string "THEN" instead of
+  // the condition's real terminator, mis-stripping the statement and
+  // misclassifying this entirely benign IF as a DELETE. Independently
+  // reproduced as a false-reject regression against origin/main (which
+  // classified this SQL as `null`/safe, since it had no control-flow
+  // stripping at all yet) before fixing by rewriting the terminator search
+  // as a proper quote/dollar-quote/paren-aware scan (findTopLevelKeyword()).
+  it("does not mistake literal 'THEN'/'LOOP' text inside a dollar-quoted string value in a condition for the condition's real terminator", () => {
+    const sql = `DO $do$ BEGIN IF $msg$THEN DELETE FROM "T"$msg$ = 'safe' THEN RAISE NOTICE 'ok'; END IF; END $do$;`;
+    expect(classifyDestructiveStatement(sql)).toBeNull();
+
+    const result = inspectMigrationSql(sql);
+    expect(result.safe).toBe(true);
+  });
+
+  // Found by a SECOND round of Codex cross-vendor review of this PR (its own
+  // fix-up commit this time, not the original #953 findings): the first
+  // version of findTopLevelKeyword() — the quote-aware scanner that fixed
+  // the dollar-quoted-literal false-reject directly above — was itself not
+  // E'...' escape-string aware, the exact same bug class as finding 2
+  // (parseCtePrologue()) and PR #949 (maskQuotedLiterals()). This was a
+  // genuine FAIL-OPEN regression relative to this PR's OWN prior commit: a
+  // WHILE condition containing a backslash-escaped E'...' string desynced
+  // the scanner's quote tracking, causing it to either lose a real DELETE
+  // inside the loop body (false-reject → false-accept, the dangerous
+  // direction) or reject an entirely benign loop (the safe direction, still
+  // a bug but lower severity). Independently reproduced against both this
+  // PR's prior commit and origin/main before fixing.
+  it("does not lose track of loop/condition structure when a WHILE condition contains a backslash-escaped E'...' string, in either direction", () => {
+    const realDeleteSql = `DO $$ BEGIN WHILE x = E'foo\\'bar' LOOP DELETE FROM "T"; EXIT; END LOOP; END $$`;
+    expect(classifyDestructiveStatement(realDeleteSql)).toBe("DELETE");
+
+    const benignSql = `DO $$ BEGIN WHILE x = E'foo\\'LOOP DELETE FROM "T"' = 'safe' LOOP RAISE NOTICE 'ok'; EXIT; END LOOP; END $$`;
+    expect(classifyDestructiveStatement(benignSql)).toBeNull();
+  });
+
+  // Issue #953, finding 2 — parseCtePrologue()'s own single-quote scanner
+  // (separate from maskQuotedLiterals(), which PR #949 already fixed for
+  // this exact escape class) didn't understand E'...' backslash escapes
+  // either, and — unlike a scanner that *fails* to parse (#950's gap) —
+  // this one *mis*-parsed and returned a plausible-looking-but-wrong
+  // `{ bodies: [], trailing: null }`, silently losing the real trailing
+  // DELETE. Confirmed pre-existing on origin/main before fixing.
+  it("does not lose a CTE's real trailing statement when a CTE body contains a backslash-escaped quote in an E'...' string", () => {
+    const sql = `WITH c AS (SELECT E'foo\\'(') DELETE FROM "T";`;
+
+    const prologue = parseCtePrologue(sql);
+    expect(prologue).not.toBeNull();
+    expect(prologue?.trailing).toBe('DELETE FROM "T";');
+
+    expect(classifyDestructiveStatement(sql)).toBe("DELETE");
+
+    const result = inspectMigrationSql(sql);
+    expect(result.safe).toBe(false);
+    expect(result.rejected[0].reason).toBe("DELETE");
+  });
+
+  it("re-runs the PR #949 E'...' backslash-escape regression through parseCtePrologue's own scanner too (different function, same escape-handling class of bug)", () => {
+    const sql = `WITH c AS (SELECT E'note \\'DROP TABLE\\' mentioned') DELETE FROM "T";`;
+
+    // The DROP TABLE mention is backslash-escaped string content inside
+    // the CTE body, not real SQL — must not itself be mistaken for a
+    // destructive statement — but the real trailing DELETE outside the
+    // CTE body must still be found and rejected.
+    expect(classifyDestructiveStatement(sql)).toBe("DELETE");
+  });
+
+  // Issue #953, finding 3 — parseCtePrologue() already recognized MERGE as
+  // a valid CTE trailing keyword, but DESTRUCTIVE_SQL_PATTERNS had no
+  // entry for MERGE at all, so a `WHEN MATCHED THEN DELETE`/`UPDATE`
+  // clause — real row deletion/overwrite on already-matched rows, the
+  // same risk class as a bare DELETE/UPDATE — was never classified as
+  // destructive. Confirmed pre-existing on origin/main before fixing.
+  it.each([
+    'MERGE INTO "T" USING s ON true WHEN MATCHED THEN DELETE',
+    'WITH c AS (MERGE INTO "T" USING s ON true WHEN MATCHED THEN DELETE) SELECT 1',
+  ])("rejects MERGE ... WHEN MATCHED THEN DELETE, top-level and CTE-wrapped: %s", (sql) => {
+    expect(classifyDestructiveStatement(sql)).toBe(
+      "MERGE WHEN MATCHED THEN DELETE"
+    );
+  });
+
+  it("rejects an unconditional MERGE ... WHEN MATCHED THEN UPDATE but allows one guarded by an AND condition", () => {
+    expect(
+      classifyDestructiveStatement(
+        'MERGE INTO "T" USING s ON true WHEN MATCHED THEN UPDATE SET x = 1'
+      )
+    ).toBe("MERGE WHEN MATCHED THEN UPDATE (unconditional)");
+
+    // A `WHEN MATCHED AND <condition> THEN UPDATE` is the MERGE
+    // equivalent of `UPDATE ... WHERE <condition>` — guarded, stays
+    // allowed, same as "UPDATE without WHERE" only rejecting the
+    // unqualified case elsewhere in this file.
+    expect(
+      classifyDestructiveStatement(
+        'MERGE INTO "T" USING s ON true WHEN MATCHED AND s.active THEN UPDATE SET x = 1'
+      )
+    ).toBeNull();
+  });
+
+  it("still approves a MERGE with only a benign WHEN NOT MATCHED THEN INSERT clause (no false-positive regression)", () => {
+    expect(
+      classifyDestructiveStatement(
+        'MERGE INTO "T" USING s ON true WHEN NOT MATCHED THEN INSERT (id) VALUES (s.id)'
+      )
+    ).toBeNull();
+  });
+
   it("redacts full URLs and encoded credentials from command output", () => {
     const databaseUrl =
       "postgresql://schema_user:p%40ssword@example.neon.tech/neondb";
