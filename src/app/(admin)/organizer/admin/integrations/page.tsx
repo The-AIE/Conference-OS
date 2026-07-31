@@ -18,21 +18,37 @@ export const metadata = {
 /**
  * Site-admin hub for the per-event integrations inventory (#730, #658).
  *
- * Deployment credentials (API keys, tokens) stay in env — #658 confirmed
- * this is already true for every provider except the Slack/Discord webhook
- * URL, which is a per-event credential by design (see below). Per-event
- * enablement and non-secret config live on EventIntegration /
+ * Scoped narrowly to what THIS hub actually manages: static, app-level
+ * credentials (Resend/Beehiiv/Stripe/Luma/Monday API keys) live in
+ * deployment env only — this hub never touches those. The Slack/Discord
+ * webhook URL is the one credential this hub's linked pages DO store in
+ * the database (per event, by design) — it is field-level encrypted at
+ * rest via `sealField`/`SECRETS_ENCRYPTION_KEY` (`src/lib/field-
+ * encryption.ts`), not plaintext. Per-event enablement and non-secret
+ * config for the providers this hub covers live on EventIntegration /
  * SlackIntegration / DiscordIntegration — open an event below to manage
  * that inventory.
+ *
+ * Deliberately NOT claiming anything here about ad-channel OAuth
+ * connections (LinkedIn/Meta/Google Ads) — those are a different
+ * subsystem (src/lib/promotions/channels), out of #658's scope, and this
+ * codebase currently has a real, pre-existing contradiction between the
+ * connection.ts files for those 3 channels (each doc comment says "sealed
+ * at rest") and docs/runbooks/slack-integration.md's "Residual plaintext
+ * integration secrets" section (claims those three remain plaintext,
+ * pending #95) — worth its own follow-up, not resolved here.
  *
  * Design decision (#658): the Slack/Discord destination channel (and the
  * ESP list/publication id on the companion ESP hub) are a deliberate,
  * documented per-event override, not an oversight — different events may
- * legitimately want different channels or lists. Both remain configured per
- * event, but ONLY a site admin can reach that page or call its Server
- * Actions (`requireAdmin()` gates the page and every mutation in
- * `settings/actions.ts` — an organizer without the admin role cannot see or
- * edit these forms, even from the event's own Settings/ESP pages).
+ * legitimately want different channels or lists. Access is NOT uniform
+ * across every page that touches this data — every mutation (Server Action)
+ * always requires `requireAdmin()`, but the page-level VIEW guard differs:
+ * the event Settings page (Slack/Discord) uses `requireAdminOrDemoEvent()`
+ * (an active demo-preview session may view it read-only, redacted), while
+ * the event ESP page uses `requireAdmin()` with no demo-preview exception.
+ * Either way, a plain event organizer without the admin role cannot reach
+ * or edit any of these forms.
  */
 export default async function AdminIntegrationsHubPage() {
   await requireAdmin();
@@ -63,13 +79,14 @@ export default async function AdminIntegrationsHubPage() {
         </p>
         <h1 className="mt-1 text-3xl font-bold text-white">Integrations</h1>
         <p className="mt-2 max-w-2xl text-gray-400">
-          Platform connection inventory and per-event enablement. Provider API
-          keys/tokens (Resend, Beehiiv, Stripe, Luma, Monday, ads OAuth app
-          secrets, etc.) never leave deployment env; this panel only shows
-          connection state and non-secret configuration. The one exception —
-          the Slack/Discord webhook URL is a per-event credential stored in
-          the database by design, not an env var — is called out below. Event
-          organizers no longer see Integrations under Operations.
+          Platform connection inventory and per-event enablement. Static
+          app-level API keys (Resend, Beehiiv, Stripe, Luma, Monday, ads
+          OAuth app secrets) never leave deployment env; this panel only
+          shows connection state and non-secret configuration. The one
+          credential this hub&apos;s pages DO store per event — the
+          Slack/Discord webhook URL — lives in the database, encrypted at
+          rest, not in an env var. See &quot;What lives where&quot; below.
+          Event organizers no longer see Integrations under Operations.
         </p>
       </div>
 
@@ -88,18 +105,27 @@ export default async function AdminIntegrationsHubPage() {
           </li>
           <li>
             <strong className="font-medium text-white">
-              Event Settings (edit: admin-only)
+              Event Settings — Slack/Discord
             </strong>{" "}
-            — the Slack/Discord destination channel and related notification
-            toggles remain configured per event (a deliberate override, since
-            events may want different channels). The webhook URL is a real,
-            per-event credential stored in the database, not an env var —
-            saving or changing it always requires the site-admin role
-            (Server Actions call <code>requireAdmin()</code>). The page
-            itself can also render read-only for an active demo-preview
-            session (redacted values, no working save/test buttons), the
-            same demo pattern used across this app&apos;s Settings page —
-            it is not reachable by a plain event organizer either way.
+            — the destination channel and notification toggles remain
+            configured per event (a deliberate override, since events may
+            want different channels). The webhook URL is a real,
+            encrypted-at-rest credential — saving or changing it always
+            requires the site-admin role (every mutation calls{" "}
+            <code>requireAdmin()</code>). The page itself uses the broader{" "}
+            <code>requireAdminOrDemoEvent()</code>, so an active
+            demo-preview session may view it read-only (redacted values, no
+            working save/test buttons) — a plain event organizer without
+            either the admin role or an active demo session cannot reach it
+            at all.
+          </li>
+          <li>
+            <strong className="font-medium text-white">
+              Event ESP (companion hub)
+            </strong>{" "}
+            — the per-event list/publication id follows the same
+            deliberate-override design, but the guard is stricter:{" "}
+            <code>requireAdmin()</code> only, no demo-preview exception.
           </li>
         </ul>
       </aside>

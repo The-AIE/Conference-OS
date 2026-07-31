@@ -17,7 +17,9 @@ broader `requireAdminOrDemoEvent()` (this app's standard demo-preview
 pattern — an active demo session may view the page read-only, redacted
 values, disabled controls), but a plain event organizer without the
 admin role or an active demo session cannot reach it either way. Discord
-and per-event ESP list/publication IDs follow the identical pattern.
+follows the identical page/mutation split. The per-event ESP list/
+publication id is a *different, stricter* pattern: its page uses
+`requireAdmin()` directly, with no demo-preview exception.
 
 ## Configure an event
 
