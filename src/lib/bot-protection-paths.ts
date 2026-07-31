@@ -96,4 +96,19 @@ export const BOTID_PROTECTED_PATHS: BotIdProtectedPath[] = [
   // which is already covered by /register/transfer/*).
   { path: "/events/*/confirmation", method: "POST" },
   { path: "/confirmation", method: "POST" }, // custom-domain short path
+
+  // --- Phase 4 (#963 item 2, #965) — GET-mutation reliability bugs (token
+  // consumption / verification moved off page-render onto an explicit
+  // client-initiated call) plus one more pre-auth writer #965's review
+  // surfaced.
+  // CFP reviewer-invite claim — moved off GET-triggered page render.
+  { path: "/events/*/reviewer-invite/*", method: "POST" },
+  { path: "/reviewer-invite/*", method: "POST" }, // custom-domain short path
+  // Email verification — moved off GET-triggered page render.
+  { path: "/events/*/verify/email", method: "POST" },
+  { path: "/verify/email", method: "POST" }, // custom-domain short path
+  // Communication preferences (token-authorized, up to 90-day lifetime).
+  // Not under /events/* — a single account-level surface, not per-event —
+  // so it is not custom-domain reachable and needs no short-path pair.
+  { path: "/preferences", method: "POST", exemptFromCustomDomainVariant: true },
 ];

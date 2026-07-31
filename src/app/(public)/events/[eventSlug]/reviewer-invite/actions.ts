@@ -7,6 +7,7 @@
 
 import { prisma } from '@/lib/db';
 import { getCurrentUser, isClerkConfigured } from '@/lib/auth';
+import { assertNotBot } from '@/lib/bot-protection';
 import { normalizeCfpReviewerEmail } from '@/lib/cfp-reviewer-access';
 import {
   cfpReviewerInviteUnavailableReason,
@@ -43,6 +44,9 @@ export async function claimCfpReviewerInviteAction(input: {
     'publicForm'
   );
   if (!rl.ok) return { success: false, error: rl.error };
+
+  const bot = await assertNotBot();
+  if (!bot.ok) return { success: false, error: bot.error };
 
   try {
     const rawToken = decodeURIComponent(input.token?.trim() || '');

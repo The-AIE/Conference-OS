@@ -4,14 +4,13 @@
  * via any medium, is strictly prohibited.
  */
 import Link from 'next/link';
-import { redirect } from 'next/navigation';
 import { prisma } from '@/lib/db';
 import { TokenFlowState } from '@/components/token-flow-state';
 import {
   cfpReviewerInviteUnavailableReason,
   verifyCfpReviewerInviteToken,
 } from '@/lib/cfp-reviewer-invite';
-import { claimCfpReviewerInviteAction } from '../actions';
+import ReviewerInviteConfirmClient from './confirm-client';
 
 export const dynamic = 'force-dynamic';
 
@@ -170,23 +169,16 @@ export default async function CfpReviewerInviteClaimPage({
     );
   }
 
-  // Claim: consume token, set scoped session cookie, promote ACTIVE.
-  const result = await claimCfpReviewerInviteAction({
-    eventSlug: event.slug,
-    token,
-  });
-
-  if (result.success) {
-    redirect(`/events/${event.slug}/reviewer`);
-  }
-
+  // Valid, unused invite: render a client confirmation step instead of
+  // claiming (consuming the single-use token) on this GET render. #963
+  // item 2 / #965 — a mere link-preview bot or email security scanner
+  // fetching this page must never burn the token; only an explicit,
+  // human-initiated click (handled client-side) does.
   return (
-    <TokenFlowState
-      tone="invalid"
-      title="Could not accept invitation"
-      message={result.error}
+    <ReviewerInviteConfirmClient
       eventSlug={event.slug}
       eventName={event.name}
+      token={token}
     />
   );
 }

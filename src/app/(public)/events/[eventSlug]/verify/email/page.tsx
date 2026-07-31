@@ -5,18 +5,21 @@
  */
 export const dynamic = 'force-dynamic';
 
-import Link from 'next/link';
-import { CheckCircle2, MailWarning, XCircle } from 'lucide-react';
 import { prisma } from '@/lib/db';
-import { verifyOutcomeMessage, type VerifyOutcome } from '@/lib/registration-verify';
-import { applyEmailVerification } from '@/lib/registration-verify-server';
-import { buildConfirmationUrl } from '@/lib/confirmation-token';
+import VerifyEmailClient from './verify-email-client';
 
 interface PageProps {
   params: Promise<{ eventSlug: string }>;
   searchParams: Promise<{ token?: string }>;
 }
 
+/**
+ * #965 finding 1 — this GET render must never mutate registration state
+ * (see `verify-email-client.tsx`'s doc comment for the full rationale).
+ * This server component only reads the event for display and hands the
+ * token off to the client component, which performs the actual
+ * verification through a rate-limited, BotID-protected server action.
+ */
 export default async function VerifyEmailPage({
   params,
   searchParams,
@@ -29,59 +32,12 @@ export default async function VerifyEmailPage({
     select: { name: true, slug: true },
   });
 
-  let outcome: VerifyOutcome = 'invalid';
-  let registrationId: string | undefined;
-
-  if (event && token?.trim()) {
-    const result = await applyEmailVerification({
-      token: token.trim(),
-      eventSlug,
-    });
-    outcome = result.outcome;
-    registrationId = result.registrationId;
-  }
-
-  const success = outcome === 'ok' || outcome === 'already_verified';
-  const message = verifyOutcomeMessage('email', outcome);
-  const eventName = event?.name ?? 'this event';
-
   return (
-    <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-nebula-50 to-rocket-50 px-4 py-12">
-      <div className="w-full max-w-lg rounded-xl bg-white p-8 text-center shadow-lg">
-        <div className="mb-6 flex justify-center">
-          {success ? (
-            <CheckCircle2 className="h-14 w-14 text-green-600" aria-hidden />
-          ) : outcome === 'expired' ? (
-            <MailWarning className="h-14 w-14 text-amber-600" aria-hidden />
-          ) : (
-            <XCircle className="h-14 w-14 text-red-600" aria-hidden />
-          )}
-        </div>
-        <h1 className="text-2xl font-bold text-gray-900">
-          {success ? 'Email verified' : 'Could not verify email'}
-        </h1>
-        <p className="mt-3 text-gray-600">{message}</p>
-        <p className="mt-2 text-sm text-gray-500">{eventName}</p>
-
-        <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:justify-center">
-          {registrationId && event && (
-            <Link
-              href={buildConfirmationUrl(event.slug, registrationId)}
-              className="inline-flex items-center justify-center rounded-lg bg-nebula-500 px-5 py-2.5 text-sm font-semibold text-white hover:bg-nebula-600"
-            >
-              Back to confirmation
-            </Link>
-          )}
-          {event && (
-            <Link
-              href={`/events/${event.slug}`}
-              className="inline-flex items-center justify-center rounded-lg border border-gray-300 px-5 py-2.5 text-sm font-semibold text-gray-800 hover:bg-gray-50"
-            >
-              Event page
-            </Link>
-          )}
-        </div>
-      </div>
-    </div>
+    <VerifyEmailClient
+      eventSlug={eventSlug}
+      eventName={event?.name ?? 'this event'}
+      eventExists={!!event}
+      token={token?.trim() || null}
+    />
   );
 }

@@ -7,6 +7,8 @@
 
 import { prisma } from '@/lib/db';
 import { getCurrentUser } from '@/lib/auth';
+import { assertNotBot } from '@/lib/bot-protection';
+import { buildConfirmationUrl } from '@/lib/confirmation-token';
 import {
   canAccessRegistrationAsOwner,
   verifyOutcomeMessage,
@@ -22,6 +24,22 @@ import { assertPublicActionRateLimit } from '@/lib/rate-limit';
 
 function validId(value: string): boolean {
   return /^[A-Za-z0-9_-]{1,100}$/.test(value);
+}
+
+/**
+ * Event.slug has no format or length constraint at the schema/API level
+ * (the public `/api/v1/events` create route only checks truthy, and the
+ * Prisma column is an unrestricted `String`) — unlike `validId()`'s
+ * `[A-Za-z0-9_-]{1,100}` shape, which fits `registrationId` (a cuid) but
+ * is narrower than real-world slugs can be. `2048` here is not a business
+ * rule, just a generic URL-length sanity ceiling to reject pathological
+ * input on this rate-limited, bot-gated public endpoint — the DB query
+ * itself is a safe parameterized lookup regardless of length. Used only
+ * where an eventSlug alone (no owned-registration lookup) needs this
+ * basic non-empty / not-pathologically-long check.
+ */
+function validEventSlug(value: string): boolean {
+  return typeof value === 'string' && value.trim().length > 0 && value.length <= 2048;
 }
 
 async function loadOwnedRegistration(
@@ -60,7 +78,20 @@ async function loadOwnedRegistration(
 export async function verifyEmailTokenAction(input: {
   eventSlug: string;
   token: string;
-}): Promise<{ outcome: VerifyOutcome; message: string }> {
+}): Promise<{
+  outcome: VerifyOutcome;
+  message: string;
+  /**
+   * Only set for 'ok' / 'already_verified' outcomes — never minted for an
+   * expired or reused token, even though `applyEmailVerification` still
+   * returns a `registrationId` for those (its own pre-existing behavior,
+   * unrelated to this action; see #965 review notes). Built here, not in
+   * the client, so the HMAC signing in `@/lib/confirmation-token` (which
+   * imports `node:crypto`) never has to be bundled into a Client
+   * Component.
+   */
+  confirmationUrl?: string;
+}> {
   const rl = await assertPublicActionRateLimit(
     'public:verify-email',
     'publicForm'
@@ -69,7 +100,12 @@ export async function verifyEmailTokenAction(input: {
     return { outcome: 'invalid', message: rl.error };
   }
 
-  if (!validId(input.eventSlug) || !input.token?.trim()) {
+  const bot = await assertNotBot();
+  if (!bot.ok) {
+    return { outcome: 'invalid', message: bot.error };
+  }
+
+  if (!validEventSlug(input.eventSlug) || !input.token?.trim()) {
     return {
       outcome: 'invalid',
       message: verifyOutcomeMessage('email', 'invalid'),
@@ -79,9 +115,15 @@ export async function verifyEmailTokenAction(input: {
     token: input.token.trim(),
     eventSlug: input.eventSlug,
   });
+  const confirmationUrl =
+    result.registrationId &&
+    (result.outcome === 'ok' || result.outcome === 'already_verified')
+      ? buildConfirmationUrl(input.eventSlug, result.registrationId)
+      : undefined;
   return {
     outcome: result.outcome,
     message: verifyOutcomeMessage('email', result.outcome),
+    confirmationUrl,
   };
 }
 

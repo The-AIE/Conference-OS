@@ -13,9 +13,10 @@
  * `Event.customDomain` traffic — see `mapCustomDomainPath` in
  * `src/lib/custom-domain-core.ts` — so the browser-visible URL a custom-
  * domain visitor's Server Action posts to is the short path, not the
- * canonical one) unless the entry is explicitly marked exempt (currently
- * only the support-chat API route, which `src/middleware.ts` never
- * rewrites for any host).
+ * canonical one) unless the entry is explicitly marked exempt: either an
+ * API route (`src/middleware.ts` never rewrites `/api/*` for any host) or
+ * a global, non-per-event page like `/preferences` that has no
+ * `/events/{slug}/...` counterpart to begin with.
  */
 
 import { describe, expect, it } from "vitest";
@@ -52,7 +53,7 @@ describe("BOTID_PROTECTED_PATHS (#951 route contract)", () => {
   // were consistently misspelled the same way. This pins the exact known
   // Phase 1 flow list so a silent drop (or a typo affecting both entries
   // identically) fails loudly instead.
-  it("contains exactly the 27 known Phase 1 + Phase 2 + Phase 3 entries (13 flows x canonical+short, plus the 1 exempt API route)", () => {
+  it("contains exactly the 32 known Phase 1-4 entries (15 flows x canonical+short, plus the 1 exempt API route and the 1 exempt global page)", () => {
     const signatures = BOTID_PROTECTED_PATHS.map(
       ({ path, method }) => `${method} ${path}`
     ).sort();
@@ -88,6 +89,12 @@ describe("BOTID_PROTECTED_PATHS (#951 route contract)", () => {
         "POST /invite/*",
         "POST /events/*/confirmation",
         "POST /confirmation",
+        // Phase 4 (#963 item 2, #965):
+        "POST /events/*/reviewer-invite/*",
+        "POST /reviewer-invite/*",
+        "POST /events/*/verify/email",
+        "POST /verify/email",
+        "POST /preferences",
       ].sort()
     );
   });
@@ -133,9 +140,13 @@ describe("BOTID_PROTECTED_PATHS (#951 route contract)", () => {
     for (const entry of BOTID_PROTECTED_PATHS) {
       if (entry.path.startsWith("/events/*")) continue;
       if (entry.exemptFromCustomDomainVariant) {
-        // The only exemption today is the API route, which is never
-        // reachable through the /events/*/... page-path shape at all.
-        expect(entry.path.startsWith("/api/")).toBe(true);
+        // Exemptions today: API routes (never reachable through the
+        // /events/*/... page-path shape at all) and documented global,
+        // non-per-event pages that have no /events/{slug}/... counterpart
+        // to begin with (currently only /preferences).
+        expect(
+          entry.path.startsWith("/api/") || entry.path === "/preferences"
+        ).toBe(true);
         continue;
       }
       expect(

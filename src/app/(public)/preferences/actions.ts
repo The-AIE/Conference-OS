@@ -7,6 +7,7 @@
 
 import { revalidatePath } from 'next/cache';
 import { getCurrentUser } from '@/lib/auth';
+import { assertNotBot } from '@/lib/bot-protection';
 import {
   COMM_CATEGORIES,
   COMM_CHANNELS,
@@ -21,6 +22,7 @@ import {
   type CommPreferenceDb,
 } from '@/lib/comm-preferences';
 import { prisma } from '@/lib/db';
+import { assertPublicActionRateLimit } from '@/lib/rate-limit';
 import { normalizePhone } from '@/lib/twilio';
 
 export type SavePreferencesResult =
@@ -95,6 +97,15 @@ export async function saveCommPreferencesAction(input: {
   if (input.updates.length > COMM_CHANNELS.length * COMM_CATEGORIES.length) {
     return { success: false, error: 'Too many preference updates' };
   }
+
+  const rl = await assertPublicActionRateLimit(
+    'public:preferences-save',
+    'publicForm'
+  );
+  if (!rl.ok) return { success: false, error: rl.error };
+
+  const bot = await assertNotBot();
+  if (!bot.ok) return { success: false, error: bot.error };
 
   const identity = await resolvePreferenceIdentity({
     email: input.email,
