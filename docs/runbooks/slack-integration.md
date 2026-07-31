@@ -2,8 +2,11 @@
 
 ConferenceOS can post selected event activity to one Slack channel per event.
 The integration uses Slack Incoming Webhooks directly with `fetch`; it does not
-require a Slack SDK, OAuth app, or environment variable. A deployment still
-requires only `DATABASE_URL`.
+require a Slack SDK or OAuth app — no Slack-specific credential lives in
+deployment env. It does, however, need `SECRETS_ENCRYPTION_KEY` in production
+(see "Encrypt-at-rest" below) to seal the webhook URL at rest; that
+requirement is app-wide, not Slack-specific, but this integration cannot
+save a working webhook without it.
 
 **Site-admin only (#658).** Provider integration configuration lives on the
 platform's site-admin surfaces (`/organizer/admin/integrations`,

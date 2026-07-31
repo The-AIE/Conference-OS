@@ -22,9 +22,9 @@ export const metadata = {
  * credentials (Resend/Beehiiv/Stripe/Luma/Monday API keys) live in
  * deployment env only — this hub never touches those. The Slack/Discord
  * webhook URL is the one credential this hub's linked pages DO store in
- * the database (per event, by design) — it is field-level encrypted at
- * rest via `sealField`/`SECRETS_ENCRYPTION_KEY` (`src/lib/field-
- * encryption.ts`), not plaintext. Per-event enablement and non-secret
+ * the database (per event, by design) — it is encrypted at rest via
+ * `sealSecret`/`SECRETS_ENCRYPTION_KEY` (`src/lib/secrets-encryption.ts`),
+ * not plaintext. Per-event enablement and non-secret
  * config for the providers this hub covers live on EventIntegration /
  * SlackIntegration / DiscordIntegration — open an event below to manage
  * that inventory.
