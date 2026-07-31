@@ -128,6 +128,27 @@ export function evaluateReviewEvidence({
   comments = [],
   ownerLogin,
   trustConfig = {},
+  // GitHub-resolved account logins for the current head commit's
+  // `.author.login` and `.committer.login` — the accounts GitHub itself
+  // attributes the commit to via verified email, not a raw git push-event
+  // actor (GitHub does not expose "who ran `git push`" for a given commit;
+  // this is the closest signal available to a `pull_request_target`
+  // workflow, and it is defense-in-depth, not a cryptographic identity
+  // boundary — see #925, the "Same-actor rejection" subsection in
+  // `docs/runbooks/merge-cadence.md`, and follow-up #977 (commit-signing
+  // verification, tracked separately). Used only to detect a same-actor
+  // self-attestation on the owner-attestation path.
+  //
+  // `null` (the default) means the caller did not wire this signal at all
+  // and the same-actor check does not apply — every pre-existing caller of
+  // this function omits it and keeps its prior behavior unchanged. Passing
+  // an actual array — including an empty one — means the caller DID look
+  // this up and is reporting what it found. An empty array is therefore
+  // treated as "identity could not be resolved," not "confirmed distinct,"
+  // and fails closed on the owner-attestation-pass path: an unresolvable
+  // head commit cannot prove the attester is a different actor from
+  // whoever pushed it.
+  headCommitActors = null,
 }) {
   const normalizedHead = normalize(headSha);
   if (!FULL_SHA_PATTERN.test(normalizedHead)) {
@@ -184,14 +205,47 @@ export function evaluateReviewEvidence({
     };
   }
 
+  // #925: a worker dispatched under the shared owner credential can author
+  // and commit a change, then post its own owner-attestation comment about
+  // that exact commit — the identity checks above (login + OWNER
+  // association) cannot tell that apart from a genuine independent review,
+  // because on this repo both are the same GitHub account. Reject that shape
+  // with no bypass: a prose marker inside the comment body would be exactly
+  // as forgeable, by the exact same shared credential, as the pass/fail
+  // result itself, so it would not close the gap #925 exists to close (see
+  // the "no self-serve override" note in `docs/runbooks/merge-cadence.md`
+  // for why this was deliberately not made configurable). This does not
+  // affect the bot-identity lane recipe (STATE.md): lanes push as
+  // `cos-agent-lanes[bot]`, which never matches `ownerLogin`.
+  let ownerSelfPushRejected = false;
+  let ownerSelfPushUnresolved = false;
   if (ownerEvidence?.result === "pass") {
-    return {
-      pass: true,
-      required: true,
-      evidenceType: "owner-attestation",
-      evidenceId: String(ownerEvidence.item.id),
-      reason: `owner attestation applies to ${normalizedHead}`,
-    };
+    if (headCommitActors === null) {
+      // Caller did not wire commit-identity data at all; unchanged prior
+      // behavior for every pre-existing call site of this pure function.
+      return {
+        pass: true,
+        required: true,
+        evidenceType: "owner-attestation",
+        evidenceId: String(ownerEvidence.item.id),
+        reason: `owner attestation applies to ${normalizedHead}`,
+      };
+    }
+    const commenterLogin = normalize(ownerEvidence.item?.user?.login);
+    const normalizedActors = headCommitActors.map(normalize);
+    const selfPushed = normalizedActors.includes(commenterLogin);
+    const unresolved = normalizedActors.length === 0;
+    if (!selfPushed && !unresolved) {
+      return {
+        pass: true,
+        required: true,
+        evidenceType: "owner-attestation",
+        evidenceId: String(ownerEvidence.item.id),
+        reason: `owner attestation applies to ${normalizedHead}`,
+      };
+    }
+    ownerSelfPushRejected = true;
+    ownerSelfPushUnresolved = unresolved;
   }
 
   const trustedCheck = trustedEvidence.find(
@@ -221,6 +275,18 @@ export function evaluateReviewEvidence({
       evidenceType: "trusted-comment",
       evidenceId: String(trustedComment.item.id),
       reason: `trusted provider evidence passed for ${normalizedHead}`,
+    };
+  }
+
+  if (ownerSelfPushRejected) {
+    return {
+      pass: false,
+      required: true,
+      evidenceType: "owner-self-push-rejected",
+      evidenceId: String(ownerEvidence.item.id),
+      reason: ownerSelfPushUnresolved
+        ? `owner attestation for ${normalizedHead} cannot be trusted: GitHub could not resolve the current head commit's author/committer to any account, so this attestation's independence from whoever pushed it cannot be confirmed (#925); a trusted-provider review for this exact head SHA still satisfies the gate`
+        : `owner attestation for ${normalizedHead} was posted by ${normalize(ownerEvidence.item?.user?.login)}, an account GitHub also attributes this head commit to (author or committer) — a worker cannot attest its own push under the shared owner credential (#925); a trusted-provider review for this exact head SHA still satisfies the gate`,
     };
   }
 
@@ -315,12 +381,24 @@ async function main(argv) {
     pullRequest?.head?.sha,
     args.expectedHead
   );
-  const checks =
+  const [checks, headCommit] = await Promise.all([
     (trustConfig.trustedCheckProviders ?? []).length > 0
-      ? await ghPages(
+      ? ghPages(
           `repos/${args.repo}/commits/${headSha}/check-runs?per_page=100`
         ).then((pages) => pages.flatMap((page) => page.check_runs ?? [page]))
-      : [];
+      : [],
+    ghJson([`repos/${args.repo}/commits/${headSha}`]),
+  ]);
+  // GitHub resolves `.author.login` / `.committer.login` on a commit object
+  // by matching the raw git author/committer email to a verified GitHub
+  // account email; it is null when no account matches. This is the account
+  // GitHub itself attributes the commit to, not a literal push-event actor
+  // (GitHub does not expose "who ran `git push`" per commit to this API) —
+  // see #925 for why this is the signal used for the same-actor check.
+  const headCommitActors = [
+    headCommit?.author?.login,
+    headCommit?.committer?.login,
+  ].filter((login) => typeof login === "string" && login.length > 0);
   const classification = classifyPullRequestRisk(
     riskContext.files,
     riskContext
@@ -332,6 +410,7 @@ async function main(argv) {
     comments,
     ownerLogin: args.owner,
     trustConfig,
+    headCommitActors,
   });
 
   if (args.githubOutput) {

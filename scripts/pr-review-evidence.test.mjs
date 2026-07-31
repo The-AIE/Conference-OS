@@ -76,13 +76,15 @@ function evidenceComment({
   association = "NONE",
   app = { id: 84, slug: "trusted-comment-reviewer" },
   result = "pass",
+  override = null,
 } = {}) {
+  const overrideLine = override ? `override: ${override}\n` : "";
   return {
     id: 200,
     user: { login: actor },
     author_association: association,
     performed_via_github_app: app,
-    body: `<!-- ${marker}\nhead-sha: ${headSha}\nresult: ${result}\n-->`,
+    body: `<!-- ${marker}\nhead-sha: ${headSha}\nresult: ${result}\n${overrideLine}-->`,
   };
 }
 
@@ -382,4 +384,208 @@ test("refuses to evaluate a head that changed after status invalidation", () => 
     () => requireExpectedHead(HEAD_SHA, "abc1234"),
     /resolved review head is not a full 40-character SHA/
   );
+});
+
+// #925 regression coverage: an owner-attestation comment can no longer be
+// satisfied by a comment posted from the same GitHub account that
+// authored/committed the attested head commit — this is exactly the shape
+// of the two confirmed real incidents (#922, #927): a comment matching
+// `owner-review-attestation:v1`, posted by the same shared owner-credential
+// account that pushed the attested commit, immediately claiming a PASS.
+
+test("#925: rejects an owner attestation when the same account authored/committed the attested head (the #922/#927 forgery shape)", () => {
+  const result = evaluateReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: TIER_C,
+    comments: [
+      evidenceComment({
+        marker: "owner-review-attestation:v1",
+        actor: "owner",
+        association: "OWNER",
+        app: null,
+      }),
+    ],
+    ownerLogin: "owner",
+    trustConfig: TRUST_CONFIG,
+    headCommitActors: ["owner"],
+  });
+
+  assert.equal(result.pass, false);
+  assert.equal(result.evidenceType, "owner-self-push-rejected");
+  assert.match(result.reason, /account GitHub also attributes/);
+});
+
+test("#925: same-actor rejection is case-insensitive on the account login", () => {
+  const result = evaluateReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: TIER_C,
+    comments: [
+      evidenceComment({
+        marker: "owner-review-attestation:v1",
+        actor: "Owner",
+        association: "OWNER",
+        app: null,
+      }),
+    ],
+    ownerLogin: "owner",
+    trustConfig: TRUST_CONFIG,
+    headCommitActors: ["OWNER"],
+  });
+
+  assert.equal(result.pass, false);
+  assert.equal(result.evidenceType, "owner-self-push-rejected");
+});
+
+test("#925: there is no override — appending arbitrary extra text to try to escape rejection either breaks the required structured-comment format (falls through to the generic missing-evidence path) or is still rejected; it can never produce a PASS (a prose marker would be exactly as forgeable, by the same shared credential, as the pass/fail result itself)", () => {
+  const result = evaluateReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: TIER_C,
+    comments: [
+      evidenceComment({
+        marker: "owner-review-attestation:v1",
+        actor: "owner",
+        association: "OWNER",
+        app: null,
+        override: "manual-owner-push",
+      }),
+    ],
+    ownerLogin: "owner",
+    trustConfig: TRUST_CONFIG,
+    headCommitActors: ["owner"],
+  });
+
+  // The extra "override:" line is not part of the documented block format,
+  // so this comment does not even parse as a valid owner attestation
+  // (evidenceType "none") — a structural rejection, not the same-actor
+  // rejection path, but the outcome that matters is identical: never pass.
+  assert.equal(result.pass, false);
+});
+
+test("#925: bot-identity lane pushes plus a distinct owner attestation still pass (the proven, standing recipe)", () => {
+  const result = evaluateReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: TIER_C,
+    comments: [
+      evidenceComment({
+        marker: "owner-review-attestation:v1",
+        actor: "owner",
+        association: "OWNER",
+        app: null,
+      }),
+    ],
+    ownerLogin: "owner",
+    trustConfig: TRUST_CONFIG,
+    headCommitActors: ["cos-agent-lanes[bot]"],
+  });
+
+  assert.equal(result.pass, true);
+  assert.equal(result.evidenceType, "owner-attestation");
+});
+
+test("#925: a same-actor rejection does not block an independent trusted-provider PASS for the same head", () => {
+  const result = evaluateReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: TIER_C,
+    comments: [
+      evidenceComment({
+        marker: "owner-review-attestation:v1",
+        actor: "owner",
+        association: "OWNER",
+        app: null,
+      }),
+    ],
+    checks: [providerCheck()],
+    ownerLogin: "owner",
+    trustConfig: TRUST_CONFIG,
+    headCommitActors: ["owner"],
+  });
+
+  assert.equal(result.pass, true);
+  assert.equal(result.evidenceType, "trusted-check");
+});
+
+test("#925: with no other evidence, a same-actor rejection fails closed with a specific reason (not the generic 'missing evidence' message)", () => {
+  const result = evaluateReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: ROUTINE,
+    comments: [
+      evidenceComment({
+        marker: "owner-review-attestation:v1",
+        actor: "owner",
+        association: "OWNER",
+        app: null,
+      }),
+    ],
+    ownerLogin: "owner",
+    trustConfig: TRUST_CONFIG,
+    headCommitActors: ["owner"],
+  });
+
+  assert.equal(result.pass, false);
+  assert.equal(result.evidenceType, "owner-self-push-rejected");
+  assert.doesNotMatch(result.reason, /^missing trusted-provider evidence/);
+});
+
+test("#925: a caller that omits headCommitActors entirely (the default, null) keeps every pre-existing call site's prior behavior unchanged", () => {
+  const result = evaluateReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: TIER_C,
+    comments: [
+      evidenceComment({
+        marker: "owner-review-attestation:v1",
+        actor: "owner",
+        association: "OWNER",
+        app: null,
+      }),
+    ],
+    ownerLogin: "owner",
+    trustConfig: TRUST_CONFIG,
+  });
+
+  assert.equal(result.pass, true);
+  assert.equal(result.evidenceType, "owner-attestation");
+});
+
+test("#925: an explicitly empty headCommitActors (GitHub could not resolve the head commit's author/committer to any account) fails closed rather than passing as 'confirmed distinct'", () => {
+  const result = evaluateReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: TIER_C,
+    comments: [
+      evidenceComment({
+        marker: "owner-review-attestation:v1",
+        actor: "owner",
+        association: "OWNER",
+        app: null,
+      }),
+    ],
+    ownerLogin: "owner",
+    trustConfig: TRUST_CONFIG,
+    headCommitActors: [],
+  });
+
+  assert.equal(result.pass, false);
+  assert.equal(result.evidenceType, "owner-self-push-rejected");
+  assert.match(result.reason, /could not resolve/);
+});
+
+test("#925: an explicitly empty headCommitActors still lets an independent trusted-provider PASS satisfy the gate", () => {
+  const result = evaluateReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: TIER_C,
+    comments: [
+      evidenceComment({
+        marker: "owner-review-attestation:v1",
+        actor: "owner",
+        association: "OWNER",
+        app: null,
+      }),
+    ],
+    checks: [providerCheck()],
+    ownerLogin: "owner",
+    trustConfig: TRUST_CONFIG,
+    headCommitActors: [],
+  });
+
+  assert.equal(result.pass, true);
+  assert.equal(result.evidenceType, "trusted-check");
 });
