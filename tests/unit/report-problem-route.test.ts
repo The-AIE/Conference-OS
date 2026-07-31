@@ -132,4 +132,140 @@ describe('POST /api/public/report-problem (#46a, anonymous-safe BugReport path)'
     );
     expect(res.status).toBe(204);
   });
+
+  // Retroactive cross-vendor review of merged PR #982 (Codex, post-merge)
+  // found the original path went into title/pageUrl/pageContext/logs
+  // verbatim, including the bearer-token segment on single-use magic-link
+  // routes reachable through the same root AppErrorBoundary. Fixed
+  // fix-forward; regression-tested here.
+  it.each([
+    ['/embed/abc123tok', '/embed/[redacted]'],
+    ['/support/csat/abc123tok', '/support/csat/[redacted]'],
+    ['/reports/abc123tok', '/reports/[redacted]'],
+    ['/api/invoices/abc123tok', '/api/invoices/[redacted]'],
+    ['/api/support/csat/abc123tok', '/api/support/csat/[redacted]'],
+    ['/events/demo/invite/abc123tok', '/events/demo/invite/[redacted]'],
+    [
+      '/events/demo/reviewer-invite/abc123tok',
+      '/events/demo/reviewer-invite/[redacted]',
+    ],
+    [
+      '/events/demo/sponsor-claim/abc123tok',
+      '/events/demo/sponsor-claim/[redacted]',
+    ],
+    ['/events/demo/connect/abc123tok', '/events/demo/connect/[redacted]'],
+    [
+      '/events/demo/register/transfer/abc123tok',
+      '/events/demo/register/transfer/[redacted]',
+    ],
+    [
+      '/events/demo/register/group/claim/abc123tok',
+      '/events/demo/register/group/claim/[redacted]',
+    ],
+  ])(
+    'redacts the bearer-token segment on known token routes: %s -> %s',
+    async (rawPath, expectedRedactedPath) => {
+      mocks.bugReportCreate.mockResolvedValue({ id: 'bug-redacted' });
+      const res = await POST(
+        makeRequest({ path: rawPath, description: 'broke here' })
+      );
+      expect(res.status).toBe(201);
+
+      const call = mocks.bugReportCreate.mock.calls[0]?.[0];
+      expect(call.data.pageUrl).toBe(expectedRedactedPath);
+      expect(call.data.title).toBe(
+        `Reported problem on ${expectedRedactedPath}`
+      );
+      expect(call.data.pageContext.pathname).toBe(expectedRedactedPath);
+      // The real token value must never appear anywhere in the stored row.
+      expect(JSON.stringify(call.data)).not.toContain('abc123tok');
+    }
+  );
+
+  it('does not redact an ordinary, non-token event route', async () => {
+    mocks.bugReportCreate.mockResolvedValue({ id: 'bug-ordinary' });
+    await POST(
+      makeRequest({
+        path: '/events/demo/register',
+        description: 'broke here',
+      })
+    );
+    const call = mocks.bugReportCreate.mock.calls[0]?.[0];
+    expect(call.data.pageUrl).toBe('/events/demo/register');
+  });
+
+  it('strips control characters from the captured User-Agent before storing it (pageContext bypasses assertClean)', async () => {
+    mocks.bugReportCreate.mockResolvedValue({ id: 'bug-ua' });
+    // A raw control byte in a header value is rejected by the standard
+    // Headers/fetch API at construction time (confirmed: `new NextRequest`
+    // throws "invalid header value" for one), so this drives the code path
+    // directly with a minimal fake request rather than going through that
+    // constructor -- proving stripControlChars actually runs on this field
+    // as defense-in-depth, independent of whether every possible HTTP
+    // client/proxy in front of this route enforces the same validation.
+    const uaWithControlBytes = 'Mozilla/5.0\x07\x00(evil)';
+    const fakeReq = {
+      headers: { get: (name: string) => (name === 'user-agent' ? uaWithControlBytes : null) },
+      json: async () => ({ path: '/x', description: 'broke here' }),
+    } as unknown as NextRequest;
+
+    const res = await POST(fakeReq);
+    expect(res.status).toBe(201);
+
+    const call = mocks.bugReportCreate.mock.calls[0]?.[0];
+    expect(call.data.pageContext.userAgent).toBe('Mozilla/5.0(evil)');
+  });
+
+  it('caps the captured User-Agent length before storing it in pageContext', async () => {
+    mocks.bugReportCreate.mockResolvedValue({ id: 'bug-ua-long' });
+    const longUa = 'X'.repeat(500);
+    const req = new NextRequest('http://localhost/api/public/report-problem', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'user-agent': longUa,
+      },
+      body: JSON.stringify({ path: '/x', description: 'broke here' }),
+    });
+    const res = await POST(req);
+    expect(res.status).toBe(201);
+
+    const call = mocks.bugReportCreate.mock.calls[0]?.[0];
+    expect(call.data.pageContext.userAgent.length).toBeLessThanOrEqual(300);
+  });
+
+  // Round 1 of retroactive review correctly flagged that stripControlChars
+  // alone does not remove zero-width/bidi-override characters (they are
+  // not C0/C1 controls) -- the RTL-override char below (U+202E) can visually
+  // spoof a displayed string's direction/content if it survives into a
+  // triage view or mirrored GitHub issue.
+  it('strips zero-width and bidi-override characters from the path', async () => {
+    mocks.bugReportCreate.mockResolvedValue({ id: 'bug-bidi-path' });
+    const pathWithBidi = '/events/demo\u202eevil\u200b';
+    await POST(
+      makeRequest({ path: pathWithBidi, description: 'broke here' })
+    );
+    const call = mocks.bugReportCreate.mock.calls[0]?.[0];
+    expect(call.data.pageUrl).toBe('/events/demoevil');
+    expect(call.data.pageUrl).not.toContain('\u202e');
+    expect(call.data.pageUrl).not.toContain('\u200b');
+  });
+
+  it('strips zero-width and bidi-override characters from the User-Agent', async () => {
+    mocks.bugReportCreate.mockResolvedValue({ id: 'bug-bidi-ua' });
+    // Headers/fetch can only carry ByteString (Latin-1) header values, so a
+    // real U+202E/U+200B can never arrive via `new NextRequest(...)` in this
+    // test harness -- same constraint as the control-byte test above. Drive
+    // the code path directly with a minimal fake request instead.
+    const uaWithBidi = 'Mozilla/5.0\u202eevil\u200b';
+    const fakeReq = {
+      headers: { get: (name: string) => (name === 'user-agent' ? uaWithBidi : null) },
+      json: async () => ({ path: '/x', description: 'broke here' }),
+    } as unknown as NextRequest;
+
+    const res = await POST(fakeReq);
+    expect(res.status).toBe(201);
+    const call = mocks.bugReportCreate.mock.calls[0]?.[0];
+    expect(call.data.pageContext.userAgent).toBe('Mozilla/5.0evil');
+  });
 });

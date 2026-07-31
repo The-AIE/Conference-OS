@@ -13,7 +13,7 @@ import {
   normalizeCreateBugReportInput,
   type CreateBugReportInput,
 } from '@/lib/bug-reports';
-import { InputSecurityError } from '@/lib/input-security';
+import { InputSecurityError, stripControlChars } from '@/lib/input-security';
 import { ModerationError } from '@/lib/moderation';
 import {
   checkRateLimitPreset,
@@ -24,13 +24,69 @@ import {
 const log = createLogger('report-problem');
 const MAX_PATH_LENGTH = 300;
 const MAX_DESCRIPTION_LENGTH = 2000;
+const MAX_USER_AGENT_LENGTH = 300;
+
+// Same character class src/lib/moderation.ts strips before matching
+// (zero-width / bidi-override / soft-hyphen, commonly used to smuggle
+// blocked words past a filter or spoof displayed text direction). Applied
+// here to path/userAgent too — round 1 of the #984 fix-forward review
+// correctly caught that stripControlChars alone does NOT remove these
+// (they're not C0/C1 controls), even though an earlier version of this
+// file's comments claimed it did.
+const BIDI_AND_ZERO_WIDTH_RE = /[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff\u00ad]/g;
+
+function stripBidiAndZeroWidth(value: string): string {
+  return value.replace(BIDI_AND_ZERO_WIDTH_RE, '');
+}
 
 function normalizePath(raw: string): string {
   let p = (raw || '/').split(/[?#]/, 1)[0] || '/';
   if (!p.startsWith('/')) p = `/${p}`;
   p = p.replace(/\/+/g, '/');
   if (p.length > 1 && p.endsWith('/')) p = p.slice(0, -1);
-  return p.slice(0, MAX_PATH_LENGTH);
+  return stripBidiAndZeroWidth(p).slice(0, MAX_PATH_LENGTH);
+}
+
+/**
+ * Bearer-token-bearing route prefixes reachable by the root `AppErrorBoundary`
+ * (`src/app/layout.tsx`) — a single-use magic-link/claim/invite token lives in
+ * the path itself, not a header or cookie, on each of these. Retroactive
+ * cross-vendor review of #982 (Codex, post-merge) found the original
+ * implementation stored `window.location.pathname` verbatim: an anonymous
+ * visitor reporting an error from, say, a transfer-claim page would copy a
+ * live single-use credential into `BugReport`, server logs, and any mirrored
+ * GitHub issue. Redact the token segment before it ever leaves the client's
+ * captured path. This is an explicit allowlist of known token routes (not a
+ * generic high-entropy-string heuristic) — deliberately, so it never
+ * false-positives on a legitimate slug; the tradeoff is that a *new*
+ * token-bearing route added later needs a matching entry here too (tracked
+ * as a residual limitation, not silently assumed complete).
+ */
+const SENSITIVE_PATH_PATTERNS: RegExp[] = [
+  /^(\/embed\/)[^/]+/,
+  /^(\/support\/csat\/)[^/]+/,
+  /^(\/reports\/)[^/]+/,
+  /^(\/api\/invoices\/)[^/]+/,
+  /^(\/api\/support\/csat\/)[^/]+/,
+  /^(\/events\/[^/]+\/invite\/)[^/]+/,
+  /^(\/events\/[^/]+\/reviewer-invite\/)[^/]+/,
+  /^(\/events\/[^/]+\/sponsor-claim\/)[^/]+/,
+  /^(\/events\/[^/]+\/connect\/)[^/]+/,
+  /^(\/events\/[^/]+\/register\/transfer\/)[^/]+/,
+  /^(\/events\/[^/]+\/register\/group\/claim\/)[^/]+/,
+];
+
+/** Replace a matched token-route's token segment with a fixed placeholder. */
+function redactSensitivePathSegments(path: string): string {
+  for (const pattern of SENSITIVE_PATH_PATTERNS) {
+    const match = pattern.exec(path);
+    if (match) {
+      const prefix = match[1];
+      const rest = path.slice(match[0].length);
+      return `${prefix}[redacted]${rest}`;
+    }
+  }
+  return path;
 }
 
 /**
@@ -74,7 +130,22 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const path = normalizePath(typeof body.path === 'string' ? body.path : '/');
+    const path = redactSensitivePathSegments(
+      normalizePath(typeof body.path === 'string' ? body.path : '/')
+    );
+    // pageContext bypasses normalizeCreateBugReportInput's assertClean
+    // entirely (that pipeline only moderates title/description) — strip
+    // control chars AND the zero-width/bidi-override class here so an
+    // anonymous caller can't smuggle an invisible-formatting or
+    // direction-spoofing sequence into pageContext.userAgent, which later
+    // gets interpolated verbatim into an optional GitHub issue Markdown
+    // body (src/lib/bug-reports.ts). This is NOT full profanity/prompt-
+    // injection moderation (deliberately — userAgent is metadata, not
+    // user-authored prose, and running assertClean on it risks a false-
+    // positive 400 over a caller's own unremarkable browser string).
+    const userAgent = stripBidiAndZeroWidth(
+      stripControlChars(request.headers.get('user-agent') || '')
+    ).slice(0, MAX_USER_AGENT_LENGTH);
     const errorCode = typeof body.errorCode === 'string' ? body.errorCode : null;
     const source = typeof body.source === 'string' ? body.source : null;
     const eventSlug = typeof body.eventSlug === 'string' ? body.eventSlug : null;
@@ -107,7 +178,7 @@ export async function POST(request: NextRequest) {
       pageUrl: path,
       pageContext: {
         pathname: path,
-        userAgent: request.headers.get('user-agent') || undefined,
+        userAgent: userAgent || undefined,
         capturedAt: new Date().toISOString(),
       },
     };
