@@ -3,6 +3,7 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
+import { assertNotBot } from "@/lib/bot-protection";
 import { prisma } from "@/lib/db";
 import { checkDemoEventBySlug } from "@/lib/demo-mode-guard";
 import {
@@ -74,6 +75,13 @@ export async function POST(
     if (typeof website === "string" && website.length > 0) {
       // Pretend success so bots don't learn the honeypot rejected them.
       return NextResponse.json({ success: true });
+    }
+
+    // #963 item 4 / #965 finding 3: additive bot classification, checked
+    // before any DB read/write.
+    const bot = await assertNotBot();
+    if (!bot.ok) {
+      return NextResponse.json({ error: bot.error }, { status: 403 });
     }
 
     if (!email || typeof email !== "string") {

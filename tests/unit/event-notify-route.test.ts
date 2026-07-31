@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   findUnique: vi.fn(),
   update: vi.fn(),
   checkDemoEventBySlug: vi.fn(),
+  assertNotBot: vi.fn(),
 }));
 
 vi.mock('@/lib/db', () => ({
@@ -33,6 +34,8 @@ vi.mock('@/lib/db', () => ({
 vi.mock('@/lib/demo-mode-guard', () => ({
   checkDemoEventBySlug: mocks.checkDemoEventBySlug,
 }));
+
+vi.mock('@/lib/bot-protection', () => ({ assertNotBot: mocks.assertNotBot }));
 
 import { POST } from '../../src/app/api/events/[eventSlug]/notify/route';
 
@@ -60,6 +63,8 @@ describe('POST /api/events/[eventSlug]/notify (#26, #500)', () => {
     mocks.update.mockReset();
     mocks.checkDemoEventBySlug.mockReset();
     mocks.checkDemoEventBySlug.mockResolvedValue({ rejected: false });
+    mocks.assertNotBot.mockReset();
+    mocks.assertNotBot.mockResolvedValue({ ok: true });
   });
 
   it('stores save-the-date emails for COMING_SOON events', async () => {
@@ -194,6 +199,9 @@ describe('POST /api/events/[eventSlug]/notify (#26, #500)', () => {
     expect(json.error).toMatch(/too many requests/i);
     // 20 successful path updates max for this IP window; 21st never reaches DB.
     expect(mocks.update.mock.calls.length).toBeLessThanOrEqual(20);
+    // #965 finding 3 review follow-up: the 21st (rate-limited) request must
+    // never reach the bot check either — rate-limit gates before BotID.
+    expect(mocks.assertNotBot.mock.calls.length).toBeLessThanOrEqual(20);
   });
 
   it('does not rate-limit a different IP after another IP hits the limit', async () => {
@@ -213,5 +221,34 @@ describe('POST /api/events/[eventSlug]/notify (#26, #500)', () => {
 
     expect(res.status).toBe(200);
     expect(mocks.update).toHaveBeenCalled();
+  });
+
+  // #963 item 4 / #965 finding 3.
+  it('rejects a bot-classified request before any DB read/write', async () => {
+    mocks.assertNotBot.mockResolvedValue({ ok: false, error: 'blocked' });
+
+    const res = await POST(makeRequest({ email: 'user@example.com' }), {
+      params: Promise.resolve({ eventSlug: 'ata-2027' }),
+    });
+    const json = await res.json();
+
+    expect(res.status).toBe(403);
+    expect(json.error).toBe('blocked');
+    expect(mocks.findUnique).not.toHaveBeenCalled();
+    expect(mocks.update).not.toHaveBeenCalled();
+  });
+
+  it('does not run the bot check on a honeypot-filled request (already short-circuited)', async () => {
+    const res = await POST(
+      makeRequest({
+        email: 'bot@example.com',
+        website: 'https://spam.example',
+        kind: 'save_the_date',
+      }),
+      { params: Promise.resolve({ eventSlug: 'ata-2027' }) }
+    );
+
+    expect(res.status).toBe(200);
+    expect(mocks.assertNotBot).not.toHaveBeenCalled();
   });
 });

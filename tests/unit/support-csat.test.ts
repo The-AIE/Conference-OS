@@ -30,6 +30,7 @@ const mocks = vi.hoisted(() => ({
   notFound: vi.fn(() => {
     throw new Error('NEXT_NOT_FOUND');
   }),
+  assertNotBot: vi.fn(),
 }));
 
 vi.mock('@/lib/db', () => ({
@@ -64,6 +65,10 @@ vi.mock('@/lib/rate-limit', () => ({
 
 vi.mock('next/navigation', () => ({
   notFound: () => mocks.notFound(),
+}));
+
+vi.mock('@/lib/bot-protection', () => ({
+  assertNotBot: () => mocks.assertNotBot(),
 }));
 
 import {
@@ -396,6 +401,7 @@ describe('GET /api/support/csat/:token is read-only w.r.t. CSAT token (#924)', (
       limit: 10,
     });
     mocks.updateMany.mockResolvedValue({ count: 1 });
+    mocks.assertNotBot.mockResolvedValue({ ok: true });
   });
 
   it('redirects to the form without recording a score (even with ?score=)', async () => {
@@ -474,6 +480,66 @@ describe('GET /api/support/csat/:token is read-only w.r.t. CSAT token (#924)', (
         data: expect.objectContaining({ csatScore: 2 }),
       }),
     );
+  });
+
+  // #963 item 4 / #965 finding 3.
+  it('rejects a bot-classified POST before any CSAT DB write', async () => {
+    mocks.assertNotBot.mockResolvedValue({ ok: false, error: 'blocked' });
+
+    const req = new Request(
+      `https://app.example/api/support/csat/${VALID_TOKEN}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ score: 2, comment: 'ok' }),
+      },
+    );
+
+    const res = await POST(req, {
+      params: Promise.resolve({ token: VALID_TOKEN }),
+    });
+    const json = await res.json();
+
+    expect(res.status).toBe(403);
+    expect(json.error).toBe('blocked');
+    expect(mocks.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('rejects a rate-limited POST before the bot gate or any CSAT DB write', async () => {
+    mocks.checkRateLimitPreset.mockResolvedValue({
+      allowed: false,
+      remaining: 0,
+      resetAt: Date.now() + 60_000,
+      limit: 10,
+    });
+
+    const req = new Request(
+      `https://app.example/api/support/csat/${VALID_TOKEN}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ score: 2, comment: 'ok' }),
+      },
+    );
+
+    const res = await POST(req, {
+      params: Promise.resolve({ token: VALID_TOKEN }),
+    });
+
+    expect(res.status).toBe(429);
+    expect(mocks.assertNotBot).not.toHaveBeenCalled();
+    expect(mocks.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('GET never invokes the bot check (only POST is a protected path)', async () => {
+    const req = new Request(
+      `https://app.example/api/support/csat/${VALID_TOKEN}`,
+      { method: 'GET' },
+    );
+
+    await GET(req, { params: Promise.resolve({ token: VALID_TOKEN }) });
+
+    expect(mocks.assertNotBot).not.toHaveBeenCalled();
   });
 });
 

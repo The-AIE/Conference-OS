@@ -5,6 +5,7 @@
  */
 
 import { NextResponse } from 'next/server';
+import { assertNotBot } from '@/lib/bot-protection';
 import {
   checkRateLimitPreset,
   clientIpFromRequest,
@@ -70,6 +71,15 @@ export async function POST(
   const rl = await checkRateLimitPreset('public:support-csat', ip, 'publicSensitive');
   if (!rl.allowed) {
     return rateLimitResponse(rl, 'Too many rating attempts. Try again later.');
+  }
+
+  // #963 item 4 / #965 finding 3: additive bot classification, checked
+  // before any DB write. Only the POST handler is in BOTID_PROTECTED_PATHS
+  // (GET is intentionally not — it stays side-effect-free w.r.t. the CSAT
+  // token regardless, so there is nothing here for BotID to protect).
+  const bot = await assertNotBot();
+  if (!bot.ok) {
+    return NextResponse.json({ error: bot.error }, { status: 403 });
   }
 
   let body: { score?: unknown; comment?: unknown } = {};

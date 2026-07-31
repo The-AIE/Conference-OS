@@ -6,6 +6,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
+import { assertNotBot } from '@/lib/bot-protection';
 import {
   isValidCommEmail,
   normalizeCommEmail,
@@ -91,6 +92,15 @@ export async function POST(request: NextRequest) {
       { error: 'Web push is not configured' },
       { status: 503 }
     );
+  }
+
+  // #963 item 4 / #965 finding 3: additive bot classification, checked
+  // before any identity resolution or DB write. DELETE is not gated here —
+  // it already requires the same identity check plus row ownership, which
+  // a bot without valid credentials cannot clear anyway.
+  const bot = await assertNotBot();
+  if (!bot.ok) {
+    return NextResponse.json({ error: bot.error }, { status: 403 });
   }
 
   let body: Body;

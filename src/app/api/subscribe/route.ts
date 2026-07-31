@@ -3,6 +3,7 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
+import { assertNotBot } from '@/lib/bot-protection';
 import { prisma } from '@/lib/db';
 import {
   newsletterSourceForEvent,
@@ -16,6 +17,42 @@ import {
 } from '@/lib/rate-limit';
 import { NextRequest, NextResponse } from 'next/server';
 
+/**
+ * #963 item 4 / #965 finding 3 — explicit decision, recorded here rather
+ * than left silent: this route gets `assertNotBot()` +
+ * `BOTID_PROTECTED_PATHS` coverage for its same-origin traffic, matching
+ * the other 3 API routes those issues asked about
+ * (`/api/events/*\/notify`, `/api/support/csat/*`, `/api/push/subscribe`).
+ * Unlike those 3, this route is deliberately NOT protected unconditionally
+ * — see the origin check in `POST()` below.
+ *
+ * `conferenceos.io` (apex) is a real, currently-deployed, SEPARATE
+ * marketing-site codebase (`docs/runbooks/domain-and-email.md`), and the
+ * `CORS_ORIGINS` allowlist below exists specifically so that site can POST
+ * here cross-origin (its own lead-magnet forms). BotID's client SDK
+ * (`initBotId` in `instrumentation-client.ts`) only ever attaches its
+ * classification header to SAME-ORIGIN fetch/XHR calls — a different
+ * origin's page never runs THIS app's BotID SDK, so a cross-origin request
+ * from `conferenceos.io` can never carry the challenge signal this app's
+ * `checkBotId()` looks for, challenge or no challenge, whether or not that
+ * site currently has a live form wired up. Calling `assertNotBot()`
+ * unconditionally on this route would mean every such request looks
+ * identical to an unclassifiable/suspicious one in production — exactly
+ * the "worse than a no-op, real false-positive block" scenario
+ * `src/lib/bot-protection.ts`'s own doc comment warns about, and this repo
+ * has no visibility into what (if anything) the separate marketing-site
+ * deployment currently has wired to this endpoint.
+ *
+ * So: protect the traffic BotID can actually see (same-origin calls from
+ * this app's own `newsletter-signup-form.tsx`), and explicitly exempt the
+ * known external marketing origins — they keep exactly the protection
+ * they had before this change (rate limit + honeypot, both still enforced
+ * above/below), zero regression risk, zero new block surface. If a
+ * tighter anti-abuse mechanism for that leg specifically is ever wanted
+ * (e.g. a scoped API key), that is separate follow-up scope requiring
+ * Mark's own knowledge of what the marketing site currently sends —
+ * not blocking today's fix.
+ */
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /** Marketing-site origins allowed to POST here (static conferenceos.io lead magnets). */
@@ -24,6 +61,18 @@ const CORS_ORIGINS = new Set([
   'https://www.conferenceos.io',
   'http://localhost:3000',
   'http://127.0.0.1:3000',
+]);
+
+/**
+ * The subset of `CORS_ORIGINS` that is a real, separate, external
+ * deployment BotID structurally cannot classify (see the file-level
+ * comment above) — excludes the two localhost entries, which are
+ * same-machine dev/test traffic, not a production caller BotID needs to
+ * be bypassed for.
+ */
+const EXTERNAL_MARKETING_ORIGINS = new Set([
+  'https://conferenceos.io',
+  'https://www.conferenceos.io',
 ]);
 
 function corsHeaders(request: NextRequest): HeadersInit {
@@ -76,6 +125,23 @@ export async function POST(request: NextRequest) {
     if (typeof website === 'string' && website.length > 0) {
       // Pretend success so bots don't learn the honeypot rejected them.
       return json(request, { success: true });
+    }
+
+    // #963 item 4 / #965 finding 3: additive bot classification, checked
+    // before any DB read/write — but only for traffic BotID can actually
+    // see. A request whose Origin matches a known external marketing
+    // deployment is exempted (see the file-level comment above): it never
+    // carries this app's BotID challenge signal regardless of whether
+    // it's a real user or a bot, so subjecting it to the check would add a
+    // new false-positive block surface, not real protection. That leg
+    // keeps exactly the rate-limit + honeypot coverage it already had
+    // above, unchanged.
+    const origin = request.headers.get('origin') ?? '';
+    if (!EXTERNAL_MARKETING_ORIGINS.has(origin)) {
+      const bot = await assertNotBot();
+      if (!bot.ok) {
+        return json(request, { error: bot.error }, { status: 403 });
+      }
     }
 
     if (!email || typeof email !== 'string') {

@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   findUnique: vi.fn(),
   resolveBeehiivSubscribeTarget: vi.fn(),
   pushEmailToBeehiiv: vi.fn(),
+  assertNotBot: vi.fn(),
 }));
 
 vi.mock('@/lib/db', () => ({
@@ -31,6 +32,8 @@ vi.mock('@/lib/db', () => ({
     },
   },
 }));
+
+vi.mock('@/lib/bot-protection', () => ({ assertNotBot: mocks.assertNotBot }));
 
 vi.mock('@/lib/esp/newsletter-subscribe', async () => {
   const actual = await vi.importActual<
@@ -47,14 +50,16 @@ import { POST } from '../../src/app/api/subscribe/route';
 
 let testIpCounter = 0;
 
-function makeRequest(body: unknown) {
+function makeRequest(body: unknown, origin?: string) {
   const ip = `198.51.100.${(testIpCounter++ % 200) + 1}`;
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'x-forwarded-for': ip,
+  };
+  if (origin) headers.Origin = origin;
   return new NextRequest('https://events.example/api/subscribe', {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-forwarded-for': ip,
-    },
+    headers,
     body: JSON.stringify(body),
   });
 }
@@ -67,6 +72,8 @@ describe('POST /api/subscribe (#720)', () => {
     mocks.pushEmailToBeehiiv.mockReset();
     mocks.upsert.mockResolvedValue({});
     mocks.resolveBeehiivSubscribeTarget.mockReturnValue(null);
+    mocks.assertNotBot.mockReset();
+    mocks.assertNotBot.mockResolvedValue({ ok: true });
   });
 
   it('stores homepage subscribers locally when Beehiiv is not configured', async () => {
@@ -214,5 +221,59 @@ describe('POST /api/subscribe (#720)', () => {
   it('rejects invalid email', async () => {
     const res = await POST(makeRequest({ email: 'not-an-email' }));
     expect(res.status).toBe(400);
+  });
+
+  // #963 item 4 / #965 finding 3.
+  it('rejects a bot-classified request before any DB read/write', async () => {
+    mocks.assertNotBot.mockResolvedValue({ ok: false, error: 'blocked' });
+
+    const res = await POST(makeRequest({ email: 'user@example.com' }));
+    const json = await res.json();
+
+    expect(res.status).toBe(403);
+    expect(json.error).toBe('blocked');
+    expect(mocks.upsert).not.toHaveBeenCalled();
+    expect(mocks.findUnique).not.toHaveBeenCalled();
+    expect(mocks.pushEmailToBeehiiv).not.toHaveBeenCalled();
+  });
+
+  it('does not run the bot check on a honeypot-filled request (already short-circuited)', async () => {
+    const res = await POST(
+      makeRequest({ email: 'bot@example.com', website: 'http://spam' })
+    );
+
+    expect(res.status).toBe(200);
+    expect(mocks.assertNotBot).not.toHaveBeenCalled();
+  });
+
+  // #963 item 4 / #965 finding 3 — the external-marketing-origin exemption.
+  it('skips the bot check for a request from the known external marketing origin', async () => {
+    const res = await POST(
+      makeRequest({ email: 'lead@example.com' }, 'https://conferenceos.io')
+    );
+
+    expect(res.status).toBe(200);
+    expect(mocks.assertNotBot).not.toHaveBeenCalled();
+    expect(mocks.upsert).toHaveBeenCalled();
+  });
+
+  it('skips the bot check for the www variant of the external marketing origin', async () => {
+    const res = await POST(
+      makeRequest({ email: 'lead@example.com' }, 'https://www.conferenceos.io')
+    );
+
+    expect(res.status).toBe(200);
+    expect(mocks.assertNotBot).not.toHaveBeenCalled();
+  });
+
+  it('still runs the bot check for a request from an unrecognized origin', async () => {
+    mocks.assertNotBot.mockResolvedValue({ ok: false, error: 'blocked' });
+
+    const res = await POST(
+      makeRequest({ email: 'user@example.com' }, 'https://not-a-known-origin.example')
+    );
+
+    expect(res.status).toBe(403);
+    expect(mocks.assertNotBot).toHaveBeenCalled();
   });
 });

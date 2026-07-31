@@ -53,7 +53,7 @@ describe("BOTID_PROTECTED_PATHS (#951 route contract)", () => {
   // were consistently misspelled the same way. This pins the exact known
   // Phase 1 flow list so a silent drop (or a typo affecting both entries
   // identically) fails loudly instead.
-  it("contains exactly the 32 known Phase 1-4 entries (15 flows x canonical+short, plus the 1 exempt API route and the 1 exempt global page)", () => {
+  it("contains exactly the 36 known Phase 1-5 entries (15 flows x canonical+short, plus the 5 exempt API routes and the 1 exempt global page)", () => {
     const signatures = BOTID_PROTECTED_PATHS.map(
       ({ path, method }) => `${method} ${path}`
     ).sort();
@@ -95,6 +95,11 @@ describe("BOTID_PROTECTED_PATHS (#951 route contract)", () => {
         "POST /events/*/verify/email",
         "POST /verify/email",
         "POST /preferences",
+        // Phase 5 (#963 item 4, #965 finding 3):
+        "POST /api/events/*/notify",
+        "POST /api/support/csat/*",
+        "POST /api/push/subscribe",
+        "POST /api/subscribe",
       ].sort()
     );
   });

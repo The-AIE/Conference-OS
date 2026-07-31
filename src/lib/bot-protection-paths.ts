@@ -5,18 +5,29 @@
  */
 
 /**
- * Vercel BotID (#951, #960) `protect` path list — Phase 1 highest-risk
- * public flows plus Phase 2's lower-stakes (but still public-write) forms.
- * Split into its own module (no side effects, safe to import from a test)
- * so `instrumentation-client.ts`'s `initBotId({ protect: ... })` call and
- * the route-contract test in `tests/unit/bot-protection-paths.test.ts`
- * share exactly one source of truth instead of two hand-maintained lists
- * that could silently drift apart.
+ * Vercel BotID (#951, #960, #963, #965) `protect` path list — Phase 1
+ * highest-risk public flows through Phase 5's remaining pre-auth API
+ * routes. Split into its own module (no side effects, safe to import from
+ * a test) so `instrumentation-client.ts`'s `initBotId({ protect: ... })`
+ * call and the route-contract test in
+ * `tests/unit/bot-protection-paths.test.ts` share exactly one source of
+ * truth instead of two hand-maintained lists that could silently drift
+ * apart.
  *
  * Each `path` is the URL of the PAGE a Server Action is invoked from
  * (Next.js routes the action's POST to the page's own URL), except the
- * support-chat API route, which is protected by its own endpoint path.
- * Wildcards match the dynamic `[eventSlug]` / token segments.
+ * API routes (support-chat, plus the 4 Phase 5 entries), each protected by
+ * its own endpoint path. Wildcards match the dynamic `[eventSlug]` / token
+ * segments.
+ *
+ * NOTE on "listed here" vs. "actually protected at runtime": being in this
+ * list means BotID's client-side challenge CAN attach for at least some
+ * callers of that path/method. It does not guarantee every caller gets
+ * checked server-side — `/api/subscribe` specifically enforces
+ * `assertNotBot()` conditionally (same-origin only; see its own file-level
+ * comment and this file's Phase 5 section below for why). Don't assume
+ * every entry below means "always enforced" without checking the calling
+ * route's own logic.
  *
  * Custom domains (#3, `src/lib/custom-domain-core.ts`'s
  * `mapCustomDomainPath`): middleware REWRITES `event.customDomain` traffic
@@ -111,4 +122,35 @@ export const BOTID_PROTECTED_PATHS: BotIdProtectedPath[] = [
   // Not under /events/* — a single account-level surface, not per-event —
   // so it is not custom-domain reachable and needs no short-path pair.
   { path: "/preferences", method: "POST", exemptFromCustomDomainVariant: true },
+
+  // --- Phase 5 (#963 item 4, #965 finding 3) — the API-route decision.
+  // All four entries below are API routes, never rewritten by the
+  // custom-domain middleware (same exemption class as /api/support/chat).
+  // The first three (notify, csat, push/subscribe) have only
+  // same-origin-confirmed callers, so BotID's client-side challenge
+  // reliably attaches and the server-side check is unconditional. The
+  // fourth (/api/subscribe) is DIFFERENT: it also has a real external
+  // cross-origin caller (the separate conferenceos.io marketing site) that
+  // can never carry the challenge signal regardless — its server-side
+  // check is conditional on Origin. See that route's own file-level
+  // comment for the full reasoning; do not assume this entry means
+  // unconditional protection the way the other three do.
+  // Save-the-date / speaker-interest signup.
+  { path: "/api/events/*/notify", method: "POST", exemptFromCustomDomainVariant: true },
+  // CSAT rating submission — GET is already read-only w.r.t. the token
+  // (see that route's own doc comment); only POST records a score.
+  { path: "/api/support/csat/*", method: "POST", exemptFromCustomDomainVariant: true },
+  // Web-push subscription capture (DELETE requires the same identity check
+  // as POST plus row ownership, so it is lower-priority; not added here to
+  // keep this PR scoped to the finding as written).
+  { path: "/api/push/subscribe", method: "POST", exemptFromCustomDomainVariant: true },
+  // Newsletter subscribe. Protected for same-origin calls only
+  // (newsletter-signup-form.tsx) — the route itself carries an
+  // origin-aware bypass for the known external conferenceos.io
+  // marketing-site origins (a real, separate deployment, per
+  // docs/runbooks/domain-and-email.md), since BotID's client SDK only
+  // ever classifies same-origin fetch/XHR calls and could never see that
+  // leg's challenge signal regardless. See that route's own file-level
+  // comment for the full reasoning.
+  { path: "/api/subscribe", method: "POST", exemptFromCustomDomainVariant: true },
 ];
