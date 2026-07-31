@@ -29,14 +29,12 @@ export const metadata = {
  * SlackIntegration / DiscordIntegration — open an event below to manage
  * that inventory.
  *
- * Deliberately NOT claiming anything here about ad-channel OAuth
- * connections (LinkedIn/Meta/Google Ads) — those are a different
- * subsystem (src/lib/promotions/channels), out of #658's scope, and this
- * codebase currently has a real, pre-existing contradiction between the
- * connection.ts files for those 3 channels (each doc comment says "sealed
- * at rest") and docs/runbooks/slack-integration.md's "Residual plaintext
- * integration secrets" section (claims those three remain plaintext,
- * pending #95) — worth its own follow-up, not resolved here.
+ * Deliberately not managing ad-channel OAuth connections (LinkedIn/Meta/
+ * Google Ads) from this hub — that's a different subsystem
+ * (src/lib/promotions/channels), out of #658's scope. (A stale doc
+ * contradiction about those connections' encryption status, found during
+ * this PR's own review, was corrected in docs/runbooks/slack-integration.md
+ * rather than left unresolved here.)
  *
  * Design decision (#658): the Slack/Discord destination channel (and the
  * ESP list/publication id on the companion ESP hub) are a deliberate,

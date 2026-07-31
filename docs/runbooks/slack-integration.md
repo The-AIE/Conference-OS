@@ -18,7 +18,7 @@ site-admin role: every mutation (`updateSlackIntegration`,
 `testSlackIntegration`) calls `requireAdmin()`. The page itself uses the
 broader `requireAdminOrDemoEvent()` (this app's standard demo-preview
 pattern — an active demo session may view the page read-only, redacted
-values, disabled controls), but a plain event organizer without the
+values, mutations blocked), but a plain event organizer without the
 admin role or an active demo session cannot reach it either way. Discord
 follows the identical page/mutation split. The per-event ESP list/
 publication id is a *different, stricter* pattern: its page uses
@@ -139,9 +139,12 @@ sealed Slack webhooks as the first consumer of `SECRETS_ENCRYPTION_KEY`.
 That's stale: per `docs/runbooks/field-encryption.md`'s field inventory, all
 five of those OAuth token columns are wired app-layer with `sealField`/
 `SECRETS_ENCRYPTION_KEY`, the same mechanism this integration uses via
-`sealSecret`. New writes on any of these fields are sealed today; only
-pre-existing rows written before each field's own encryption landed can
-still hold plaintext until the relevant backfill script runs (see
+`sealSecret`. In any environment where `SECRETS_ENCRYPTION_KEY` is set
+(required in production), new writes on any of these fields are sealed
+today; only rows written before each field's own encryption landed (or
+written in a local/dev environment with no key configured, per
+`docs/runbooks/field-encryption.md`) can still hold plaintext until the
+relevant backfill script runs (see
 `scripts/backfill-field-encryption.ts` for the ad-channel fields,
 `scripts/backfill-slack-webhook-encryption.ts` for Slack specifically,
 `#95` for the umbrella tracking issue). Corrected during #658's PR review
