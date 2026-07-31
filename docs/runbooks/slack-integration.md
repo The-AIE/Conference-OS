@@ -5,6 +5,17 @@ The integration uses Slack Incoming Webhooks directly with `fetch`; it does not
 require a Slack SDK, OAuth app, or environment variable. A deployment still
 requires only `DATABASE_URL`.
 
+**Site-admin only (#658).** Provider integration configuration lives on the
+platform's site-admin surfaces (`/organizer/admin/integrations`,
+`/organizer/admin/esp`), not on a per-event organizer nav tab — event
+organizers who are not also site admins cannot see or edit this page. The
+Slack *destination channel* is a deliberate, documented per-event override
+(different events may reasonably want different channels), so it is still
+configured per event — but only a site admin (Clerk `role=admin`) can reach
+that per-event page or call its Server Actions; both are gated by
+`requireAdmin()`, the same guard as every other site-admin surface. Discord
+and per-event ESP list/publication IDs follow the identical pattern.
+
 ## Configure an event
 
 1. In Slack, create or select an app for the workspace.
@@ -13,7 +24,9 @@ requires only `DATABASE_URL`.
 3. Pick the destination channel and copy the generated
    `https://hooks.slack.com/services/...` URL. Slack Gov webhooks on
    `hooks.slack-gov.com` are also supported.
-4. In ConferenceOS, open **Organizer → Event → Settings → Slack**.
+4. As a site admin, open **Site administration → Integrations**
+   (`/organizer/admin/integrations`), pick the event, then open its
+   **Settings → Slack** section (`/organizer/events/[slug]/settings`).
 5. Paste the URL, select notification triggers, enable the integration, and
    save.
 6. Select **Send test message**. A successful toast confirms Slack accepted the

@@ -56,7 +56,11 @@ type RouteKey =
   | 'event_cfp'
   | 'site_admin'
   | 'reviewer'
-  | 'public_event';
+  | 'public_event'
+  | 'site_admin_integrations'
+  | 'site_admin_esp'
+  | 'event_integrations'
+  | 'event_esp';
 
 /**
  * Expected outcomes match production guards after #446 / #554:
@@ -69,6 +73,14 @@ type RouteKey =
  *   use requireAdminOrDemoEvent (admin|demo only) → unauthorized on organizer
  *   pages; nav is empty so no dead-end tabs; /reviewer ok via dual-model.
  * - Public event page: always allow for every persona.
+ * - Integration config surfaces (#658 — site-admin, not per-event): the
+ *   site-admin hubs (`/organizer/admin/integrations`, `/organizer/admin/esp`)
+ *   and the underlying per-event pages they link into
+ *   (`/organizer/events/[slug]/integrations`, `/organizer/events/[slug]/esp`)
+ *   all gate through the same `requireAdmin()` call as `site_admin` itself
+ *   (verified in source: both event-level pages import and call
+ *   `requireAdmin` directly, not `requireAdminOrDemoEvent`), so their
+ *   expected outcomes mirror the `site_admin` row exactly for every persona.
  */
 const MATRIX: Record<
   AuthzPersona,
@@ -80,6 +92,10 @@ const MATRIX: Record<
     site_admin: 'fail_closed',
     reviewer: 'fail_closed',
     public_event: 'allow',
+    site_admin_integrations: 'fail_closed',
+    site_admin_esp: 'fail_closed',
+    event_integrations: 'fail_closed',
+    event_esp: 'fail_closed',
   },
   global_admin: {
     event_dashboard: 'allow',
@@ -87,6 +103,10 @@ const MATRIX: Record<
     site_admin: 'allow',
     reviewer: 'allow',
     public_event: 'allow',
+    site_admin_integrations: 'allow',
+    site_admin_esp: 'allow',
+    event_integrations: 'allow',
+    event_esp: 'allow',
   },
   event_reviewer: {
     event_dashboard: 'redirect_reviewer',
@@ -94,6 +114,10 @@ const MATRIX: Record<
     site_admin: 'unauthorized',
     reviewer: 'allow',
     public_event: 'allow',
+    site_admin_integrations: 'unauthorized',
+    site_admin_esp: 'unauthorized',
+    event_integrations: 'unauthorized',
+    event_esp: 'unauthorized',
   },
   event_admin: {
     event_dashboard: 'unauthorized',
@@ -101,6 +125,10 @@ const MATRIX: Record<
     site_admin: 'unauthorized',
     reviewer: 'allow',
     public_event: 'allow',
+    site_admin_integrations: 'unauthorized',
+    site_admin_esp: 'unauthorized',
+    event_integrations: 'unauthorized',
+    event_esp: 'unauthorized',
   },
   event_owner: {
     event_dashboard: 'unauthorized',
@@ -108,6 +136,10 @@ const MATRIX: Record<
     site_admin: 'unauthorized',
     reviewer: 'allow',
     public_event: 'allow',
+    site_admin_integrations: 'unauthorized',
+    site_admin_esp: 'unauthorized',
+    event_integrations: 'unauthorized',
+    event_esp: 'unauthorized',
   },
 };
 
@@ -118,6 +150,10 @@ function routesForSlug(slug: string): Record<RouteKey, string> {
     site_admin: '/organizer/admin',
     reviewer: '/reviewer',
     public_event: `/events/${slug}`,
+    site_admin_integrations: '/organizer/admin/integrations',
+    site_admin_esp: '/organizer/admin/esp',
+    event_integrations: `/organizer/events/${slug}/integrations`,
+    event_esp: `/organizer/events/${slug}/esp`,
   };
 }
 

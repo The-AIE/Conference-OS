@@ -16,13 +16,23 @@ export const metadata = {
 };
 
 /**
- * Site-admin hub for the per-event integrations inventory (#730).
+ * Site-admin hub for the per-event integrations inventory (#730, #658).
  *
- * Deployment credentials (API keys, tokens) stay in env. Per-event enablement
- * and non-secret config live on EventIntegration / SlackIntegration /
- * DiscordIntegration — open an event below to manage that inventory.
- * Slack/Discord webhook forms and ESP dashboards remain on event Settings/ESP
- * when those surfaces apply.
+ * Deployment credentials (API keys, tokens) stay in env — #658 confirmed
+ * this is already true for every provider except the Slack/Discord webhook
+ * URL, which is a per-event credential by design (see below). Per-event
+ * enablement and non-secret config live on EventIntegration /
+ * SlackIntegration / DiscordIntegration — open an event below to manage
+ * that inventory.
+ *
+ * Design decision (#658): the Slack/Discord destination channel (and the
+ * ESP list/publication id on the companion ESP hub) are a deliberate,
+ * documented per-event override, not an oversight — different events may
+ * legitimately want different channels or lists. Both remain configured per
+ * event, but ONLY a site admin can reach that page or call its Server
+ * Actions (`requireAdmin()` gates the page and every mutation in
+ * `settings/actions.ts` — an organizer without the admin role cannot see or
+ * edit these forms, even from the event's own Settings/ESP pages).
  */
 export default async function AdminIntegrationsHubPage() {
   await requireAdmin();
@@ -74,9 +84,14 @@ export default async function AdminIntegrationsHubPage() {
             id) via the event link below.
           </li>
           <li>
-            <strong className="font-medium text-white">Event Settings</strong> —
-            Slack/Discord webhooks and related notification toggles remain under
-            each event&apos;s Settings when organizers need them.
+            <strong className="font-medium text-white">
+              Event Settings (admin-only)
+            </strong>{" "}
+            — the Slack/Discord destination channel and related notification
+            toggles remain configured per event (a deliberate override, since
+            events may want different channels), but that page and its Server
+            Actions are gated the same as this hub — only a site admin can
+            reach it, not an event organizer.
           </li>
         </ul>
       </aside>
