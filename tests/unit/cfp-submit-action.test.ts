@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   getCurrentUser: vi.fn(),
   requireAdmin: vi.fn(),
   requireRole: vi.fn(),
+  assertNotBot: vi.fn(),
   eventFindUnique: vi.fn(),
   cfpSubmissionCreate: vi.fn(),
   cfpSubmissionFindUnique: vi.fn(),
@@ -26,6 +27,9 @@ vi.mock('@/lib/auth', () => ({
   getCurrentUser: mocks.getCurrentUser,
   requireAdmin: mocks.requireAdmin,
   requireRole: mocks.requireRole,
+}));
+vi.mock('@/lib/bot-protection', () => ({
+  assertNotBot: mocks.assertNotBot,
 }));
 vi.mock('@/lib/db', () => ({
   prisma: {
@@ -93,6 +97,7 @@ describe('submitCfpProposal input boundary', () => {
       REQUEST_NONCE
     );
     mocks.getCurrentUser.mockResolvedValue(null);
+    mocks.assertNotBot.mockResolvedValue({ ok: true });
     mocks.eventFindUnique.mockResolvedValue({
       id: 'event-1',
       name: 'Cosmic 2027',
@@ -111,6 +116,21 @@ describe('submitCfpProposal input boundary', () => {
     mocks.sendEmail.mockResolvedValue({ success: true });
     mocks.notifySlackCfpSubmission.mockResolvedValue(undefined);
     mocks.resolveAvatarUrl.mockReturnValue(null);
+  });
+
+  it('rejects a bot-classified request before any database or provider call (#960)', async () => {
+    mocks.assertNotBot.mockResolvedValue({ ok: false, error: 'blocked' });
+
+    await expect(
+      submitCfpProposal('event-1', requestId, validProposal)
+    ).resolves.toEqual({ success: false, error: 'blocked' });
+
+    expect(mocks.getCurrentUser).not.toHaveBeenCalled();
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
+    expect(mocks.cfpSubmissionCreate).not.toHaveBeenCalled();
+    expect(mocks.speakerCommCreate).not.toHaveBeenCalled();
+    expect(mocks.sendEmail).not.toHaveBeenCalled();
+    expect(mocks.notifySlackCfpSubmission).not.toHaveBeenCalled();
   });
 
   it.each([

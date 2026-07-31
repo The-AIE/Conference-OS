@@ -7,6 +7,7 @@
 
 import { prisma } from '@/lib/db';
 import { sendEmail } from '@/lib/resend';
+import { assertNotBot } from '@/lib/bot-protection';
 import { getCurrentUser, requireAdmin } from '@/lib/auth';
 import { getEventCfpReviewerAccess } from '@/lib/cfp-reviewer-access';
 import { CFP_RECUSAL_REASON_MAX, isActiveRecusal } from '@/lib/cfp-recusal';
@@ -59,6 +60,12 @@ export async function submitCfpProposal(
 ) {
   const rl = await assertPublicActionRateLimit('public:cfp', 'publicForm');
   if (!rl.ok) return { success: false, error: rl.error };
+
+  // #960: additive bot classification, checked before any DB write (Phase 2
+  // of #951 — CFP submission was one of the three lower-stakes flows
+  // deferred out of Phase 1 there).
+  const bot = await assertNotBot();
+  if (!bot.ok) return { success: false, error: bot.error };
 
   try {
     const parsedEventId = cfpEventIdSchema.safeParse(eventId);

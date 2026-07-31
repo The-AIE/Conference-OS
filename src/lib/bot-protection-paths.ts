@@ -5,10 +5,11 @@
  */
 
 /**
- * Vercel BotID (#951) `protect` path list — Phase 1 highest-risk public
- * flows. Split into its own module (no side effects, safe to import from a
- * test) so `instrumentation-client.ts`'s `initBotId({ protect: ... })` call
- * and the route-contract test in `tests/unit/bot-protection-paths.test.ts`
+ * Vercel BotID (#951, #960) `protect` path list — Phase 1 highest-risk
+ * public flows plus Phase 2's lower-stakes (but still public-write) forms.
+ * Split into its own module (no side effects, safe to import from a test)
+ * so `instrumentation-client.ts`'s `initBotId({ protect: ... })` call and
+ * the route-contract test in `tests/unit/bot-protection-paths.test.ts`
  * share exactly one source of truth instead of two hand-maintained lists
  * that could silently drift apart.
  *
@@ -64,4 +65,18 @@ export const BOTID_PROTECTED_PATHS: BotIdProtectedPath[] = [
   // Sponsor comp-ticket claim.
   { path: "/events/*/sponsor-claim/*", method: "POST" },
   { path: "/sponsor-claim/*", method: "POST" }, // custom-domain short path
+
+  // --- Phase 2 (#960) — lower fraud/cost stakes than Phase 1: no per-call
+  // spend, no ticket-inventory or money-path exposure. Deferred out of
+  // #951 per that issue's own acceptance criteria, not because they don't
+  // need protection.
+  // CFP submission.
+  { path: "/events/*/cfp", method: "POST" },
+  { path: "/cfp", method: "POST" }, // custom-domain short path
+  // Volunteer signup.
+  { path: "/events/*/volunteers", method: "POST" },
+  { path: "/volunteers", method: "POST" }, // custom-domain short path
+  // Event review / testimonial.
+  { path: "/events/*/review", method: "POST" },
+  { path: "/review", method: "POST" }, // custom-domain short path
 ];

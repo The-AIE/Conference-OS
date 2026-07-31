@@ -9,6 +9,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
   getCurrentUser: vi.fn(),
+  assertNotBot: vi.fn(),
   assertNotDemoEvent: vi.fn(),
   assertNotDemoEventBySlug: vi.fn(),
   eventFindUnique: vi.fn(),
@@ -25,6 +26,10 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/lib/auth', () => ({
   requireAdmin: mocks.requireAdmin,
   getCurrentUser: mocks.getCurrentUser,
+}));
+
+vi.mock('@/lib/bot-protection', () => ({
+  assertNotBot: mocks.assertNotBot,
 }));
 
 vi.mock('@/lib/demo-mode-guard', () => ({
@@ -65,6 +70,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.requireAdmin.mockResolvedValue('admin_1');
   mocks.getCurrentUser.mockResolvedValue(null);
+  mocks.assertNotBot.mockResolvedValue({ ok: true });
   mocks.assertNotDemoEvent.mockResolvedValue(undefined);
   mocks.assertNotDemoEventBySlug.mockResolvedValue(undefined);
   mocks.eventFindUnique.mockResolvedValue({
@@ -200,6 +206,20 @@ describe('submitVolunteerSignup', () => {
       },
       select: { id: true },
     });
+  });
+
+  it('rejects a bot-classified request before any read or write (#960)', async () => {
+    mocks.assertNotBot.mockResolvedValue({ ok: false, error: 'blocked' });
+    const result = await submitVolunteerSignup('acme-2027', {
+      needId: 'need_1',
+      name: 'Ada Lovelace',
+      email: 'ada@example.com',
+      phone: '555-0100',
+    });
+    expect(result).toEqual({ success: false, error: 'blocked' });
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
+    expect(mocks.needFindFirst).not.toHaveBeenCalled();
+    expect(mocks.signupCreate).not.toHaveBeenCalled();
   });
 
   it('rejects validation errors before any write', async () => {

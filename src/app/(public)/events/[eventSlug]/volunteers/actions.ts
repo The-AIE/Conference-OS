@@ -7,6 +7,7 @@
 
 import { revalidatePath } from 'next/cache';
 import { getCurrentUser } from '@/lib/auth';
+import { assertNotBot } from '@/lib/bot-protection';
 import { prisma } from '@/lib/db';
 import { assertNotDemoEventBySlug } from '@/lib/demo-mode-guard';
 import {
@@ -36,6 +37,12 @@ export async function submitVolunteerSignup(
     'publicForm'
   );
   if (!rl.ok) return { success: false, error: rl.error };
+
+  // #960: additive bot classification, checked before any DB write (Phase 2
+  // of #951 — volunteer signup was one of the three lower-stakes flows
+  // deferred out of Phase 1 there).
+  const bot = await assertNotBot();
+  if (!bot.ok) return { success: false, error: bot.error };
 
   try {
     await assertNotDemoEventBySlug(eventSlug);
