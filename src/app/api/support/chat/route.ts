@@ -6,6 +6,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { buildSystemPrompt, chatWithAgent } from "@/lib/agent";
+import { assertNotBot } from "@/lib/bot-protection";
 import {
   screenUserInput,
   screenAgentOutput,
@@ -224,6 +225,21 @@ export async function POST(request: NextRequest) {
           meta: { reason: "rate_limited" },
         },
         429
+      );
+    }
+
+    // #951: LLM-backed — real $ cost per bot-driven call. Additive to the
+    // durable per-IP rate limit above, checked before any DB/agent work.
+    const bot = await assertNotBot();
+    if (!bot.ok) {
+      return jsonResponse(
+        {
+          success: false,
+          data: null,
+          error: bot.error,
+          meta: { reason: "bot_detected" },
+        },
+        403
       );
     }
 

@@ -7,6 +7,7 @@
 
 import { prisma } from '@/lib/db';
 import { getCurrentUser } from '@/lib/auth';
+import { assertNotBot } from '@/lib/bot-protection';
 import { assertNotDemoEvent } from '@/lib/demo-mode-guard';
 import { snapshotRegistrationIdentity } from '@/lib/person-avatar';
 import { parseRegistrationSmsPreferences } from '@/lib/registration-contact';
@@ -191,6 +192,10 @@ export async function createRegistration(
     'publicForm'
   );
   if (!rl.ok) return { error: rl.error };
+
+  // #951: additive bot classification, checked before any DB write.
+  const bot = await assertNotBot();
+  if (!bot.ok) return { error: bot.error };
 
   // Demo Mode: reject all mutations against demo-enabled events before any
   // DB write. The check reads the server-side `demoMode` flag — not any

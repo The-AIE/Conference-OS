@@ -9,6 +9,7 @@ import { Prisma } from '@prisma/client';
 import { revalidatePath } from 'next/cache';
 import { getCurrentUser } from '@/lib/auth';
 import { tryAwardEligibleBadges } from '@/lib/badges';
+import { assertNotBot } from '@/lib/bot-protection';
 import { prisma } from '@/lib/db';
 import {
   assertNotDemoEventBySlug,
@@ -100,6 +101,12 @@ export async function signUpForSession(
   input: SessionSignupInput
 ): Promise<SessionSignupActionResult> {
   try {
+    // #951: bot classification first — this action had zero rate-limiting
+    // or honeypot protection before, the biggest gap among the public
+    // mutation flows.
+    const bot = await assertNotBot();
+    if (!bot.ok) return { success: false, error: bot.error };
+
     await assertNotDemoEventBySlug(eventSlug);
 
     const user = await getCurrentUser();

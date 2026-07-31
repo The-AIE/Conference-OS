@@ -33,6 +33,7 @@ import {
 } from "@/lib/sponsor-consent-server";
 import { captureCommunityOptInAfterRegistration } from "@/lib/community-opt-in";
 import { generateAccessToken } from "@/lib/access-token";
+import { assertNotBot } from "@/lib/bot-protection";
 import { assertPublicActionRateLimit } from "@/lib/rate-limit";
 import { nativePaidCheckoutBlockedReason } from "@/lib/external-ticket";
 
@@ -64,6 +65,10 @@ export async function createGroupOrder(input: CreateGroupOrderInput) {
     "publicForm",
   );
   if (!rl.ok) return { error: rl.error };
+
+  // #951: additive bot classification, checked before any DB write.
+  const bot = await assertNotBot();
+  if (!bot.ok) return { error: bot.error };
 
   try {
     const firstName = input.purchaserFirstName.trim();
@@ -321,6 +326,10 @@ export async function claimGroupSeat(
     "publicForm",
   );
   if (!rl.ok) return { error: rl.error };
+
+  // #951: additive bot classification, checked before any DB write.
+  const bot = await assertNotBot();
+  if (!bot.ok) return { error: bot.error };
 
   try {
     const firstName = input.firstName.trim();

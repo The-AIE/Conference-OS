@@ -7,6 +7,7 @@
 
 import { claimCompTicket } from "@/lib/services/sponsorship";
 import type { RegistrationAnswerInput } from "@/lib/registration-questions";
+import { assertNotBot } from "@/lib/bot-protection";
 import { assertPublicActionRateLimit } from "@/lib/rate-limit";
 
 export async function claimSponsorCompTicketAction(input: {
@@ -33,6 +34,10 @@ export async function claimSponsorCompTicketAction(input: {
     "publicForm"
   );
   if (!rl.ok) return { error: rl.error };
+
+  // #951: additive bot classification, checked before any DB write.
+  const bot = await assertNotBot();
+  if (!bot.ok) return { error: bot.error };
 
   try {
     const data = await claimCompTicket(input);

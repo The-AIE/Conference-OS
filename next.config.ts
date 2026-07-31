@@ -1,5 +1,6 @@
 import type { NextConfig } from "next";
 import { withSentryConfig } from "@sentry/nextjs";
+import { withBotId } from "botid/next/config";
 import {
   buildSecurityHeaders,
   PUBLIC_EVENT_HTML_CACHE,
@@ -201,7 +202,7 @@ const nextConfig: NextConfig = {
 
 // Only apply Sentry webpack/turbopack wiring when a DSN is present so local
 // and unconfigured deploys behave identically to pre-Sentry builds.
-const exportedConfig = sentryDsn
+const sentryWrappedConfig = sentryDsn
   ? withSentryConfig(nextConfig, {
       // Source-map upload is optional — set SENTRY_AUTH_TOKEN + org/project.
       org: process.env.SENTRY_ORG?.trim() || undefined,
@@ -214,5 +215,10 @@ const exportedConfig = sentryDsn
       automaticVercelMonitors: false,
     })
   : nextConfig;
+
+// #951: outermost wrapper — BotID injects its own challenge-proxy rewrites,
+// which must survive whatever the Sentry wrapper returns. No-ops when the
+// deploy isn't on Vercel / BotID isn't otherwise configured.
+const exportedConfig = withBotId(sentryWrappedConfig);
 
 export default exportedConfig;

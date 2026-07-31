@@ -9,6 +9,7 @@ import { headers } from 'next/headers';
 import { nanoid } from 'nanoid';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db';
+import { assertNotBot } from '@/lib/bot-protection';
 import { assertNotDemoEventBySlug } from '@/lib/demo-mode-guard';
 import { sendEmail } from '@/lib/resend';
 import {
@@ -324,6 +325,10 @@ export async function transferTicket(
     'publicForm',
   );
   if (!rl.ok) return { error: rl.error };
+
+  // #951: additive bot classification, checked before any DB write.
+  const bot = await assertNotBot();
+  if (!bot.ok) return { error: bot.error };
 
   if (!validIdentifier(input.eventSlug) || !isTransferTokenShape(input.token)) {
     return { error: 'This transfer link is invalid or has expired' };
