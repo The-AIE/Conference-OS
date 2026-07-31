@@ -73,14 +73,25 @@ type RouteKey =
  *   use requireAdminOrDemoEvent (admin|demo only) → unauthorized on organizer
  *   pages; nav is empty so no dead-end tabs; /reviewer ok via dual-model.
  * - Public event page: always allow for every persona.
- * - Integration config surfaces (#658 — site-admin, not per-event): the
- *   site-admin hubs (`/organizer/admin/integrations`, `/organizer/admin/esp`)
- *   and the underlying per-event pages they link into
- *   (`/organizer/events/[slug]/integrations`, `/organizer/events/[slug]/esp`)
- *   all gate through the same `requireAdmin()` call as `site_admin` itself
- *   (verified in source: both event-level pages import and call
- *   `requireAdmin` directly, not `requireAdminOrDemoEvent`), so their
- *   expected outcomes mirror the `site_admin` row exactly for every persona.
+ * - Integration config surfaces (#658 — site-admin, not per-event): both
+ *   event-level pages (`event_integrations`, `event_esp`) call
+ *   `requireAdmin()` directly (verified in source, not `requireAdminOrDemoEvent`),
+ *   same as the two site-admin hubs (`site_admin_integrations`, `site_admin_esp`).
+ *   `site_admin` itself actually uses `requireAuthorized('organizer:admin')`,
+ *   a *different* call — but with the same effective outcome (only the
+ *   global Clerk admin role passes it), so all 4 new routes' `anonymous`/
+ *   `global_admin`/`event_admin`/`event_owner` rows correctly mirror
+ *   `site_admin`'s. **`event_reviewer` is the one row that does NOT
+ *   mirror `site_admin`, and does NOT mirror `event_cfp` either**: the
+ *   event workspace *layout* (`requireEventWorkspaceAccess`, called before
+ *   any child page's own guard) redirects a pure REVIEWER to `/reviewer`
+ *   for every non-CFP organizer path — `event_integrations`/`event_esp`
+ *   never even reach their own `requireAdmin()` call for that persona, so
+ *   they get `redirect_reviewer` like `event_dashboard`, not `unauthorized`
+ *   like `event_cfp` (whose extra page-level guard is irrelevant here since
+ *   the layout redirect fires first). The two SITE-admin routes have no
+ *   event-scoped layout in front of them, so they correctly stay
+ *   `unauthorized` for `event_reviewer`, matching `site_admin`.
  */
 const MATRIX: Record<
   AuthzPersona,
@@ -116,8 +127,12 @@ const MATRIX: Record<
     public_event: 'allow',
     site_admin_integrations: 'unauthorized',
     site_admin_esp: 'unauthorized',
-    event_integrations: 'unauthorized',
-    event_esp: 'unauthorized',
+    // NOT 'unauthorized': the event-workspace layout's own
+    // requireEventWorkspaceAccess() redirects a pure REVIEWER to
+    // /reviewer for any non-CFP path before this page's requireAdmin()
+    // ever runs — same as event_dashboard, not event_cfp.
+    event_integrations: 'redirect_reviewer',
+    event_esp: 'redirect_reviewer',
   },
   event_admin: {
     event_dashboard: 'unauthorized',

@@ -63,10 +63,13 @@ export default async function AdminIntegrationsHubPage() {
         </p>
         <h1 className="mt-1 text-3xl font-bold text-white">Integrations</h1>
         <p className="mt-2 max-w-2xl text-gray-400">
-          Platform connection inventory and per-event enablement. Secrets never
-          leave deployment env; this panel only shows connection state and
-          non-secret configuration. Event organizers no longer see Integrations
-          under Operations.
+          Platform connection inventory and per-event enablement. Provider API
+          keys/tokens (Resend, Beehiiv, Stripe, Luma, Monday, ads OAuth app
+          secrets, etc.) never leave deployment env; this panel only shows
+          connection state and non-secret configuration. The one exception —
+          the Slack/Discord webhook URL is a per-event credential stored in
+          the database by design, not an env var — is called out below. Event
+          organizers no longer see Integrations under Operations.
         </p>
       </div>
 
@@ -85,13 +88,18 @@ export default async function AdminIntegrationsHubPage() {
           </li>
           <li>
             <strong className="font-medium text-white">
-              Event Settings (admin-only)
+              Event Settings (edit: admin-only)
             </strong>{" "}
             — the Slack/Discord destination channel and related notification
             toggles remain configured per event (a deliberate override, since
-            events may want different channels), but that page and its Server
-            Actions are gated the same as this hub — only a site admin can
-            reach it, not an event organizer.
+            events may want different channels). The webhook URL is a real,
+            per-event credential stored in the database, not an env var —
+            saving or changing it always requires the site-admin role
+            (Server Actions call <code>requireAdmin()</code>). The page
+            itself can also render read-only for an active demo-preview
+            session (redacted values, no working save/test buttons), the
+            same demo pattern used across this app&apos;s Settings page —
+            it is not reachable by a plain event organizer either way.
           </li>
         </ul>
       </aside>

@@ -7,13 +7,16 @@ requires only `DATABASE_URL`.
 
 **Site-admin only (#658).** Provider integration configuration lives on the
 platform's site-admin surfaces (`/organizer/admin/integrations`,
-`/organizer/admin/esp`), not on a per-event organizer nav tab — event
-organizers who are not also site admins cannot see or edit this page. The
-Slack *destination channel* is a deliberate, documented per-event override
+`/organizer/admin/esp`), not on a per-event organizer nav tab. The Slack
+*destination channel* is a deliberate, documented per-event override
 (different events may reasonably want different channels), so it is still
-configured per event — but only a site admin (Clerk `role=admin`) can reach
-that per-event page or call its Server Actions; both are gated by
-`requireAdmin()`, the same guard as every other site-admin surface. Discord
+configured per event — but saving or changing it always requires the
+site-admin role: every mutation (`updateSlackIntegration`,
+`testSlackIntegration`) calls `requireAdmin()`. The page itself uses the
+broader `requireAdminOrDemoEvent()` (this app's standard demo-preview
+pattern — an active demo session may view the page read-only, redacted
+values, disabled controls), but a plain event organizer without the
+admin role or an active demo session cannot reach it either way. Discord
 and per-event ESP list/publication IDs follow the identical pattern.
 
 ## Configure an event
