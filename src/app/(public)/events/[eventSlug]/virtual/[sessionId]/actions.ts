@@ -6,6 +6,7 @@
  */
 
 import { prisma } from '@/lib/db';
+import { assertNotBot } from '@/lib/bot-protection';
 import { assertNotDemoEvent } from '@/lib/demo-mode-guard';
 import { enqueueBeehiivRegistrantPush } from '@/lib/esp/webinar-registrant-dispatch';
 import { recordVirtualRegistrationActivity } from '@/lib/activity-write-server';
@@ -29,6 +30,10 @@ export async function registerForVirtualSession(
     'publicForm'
   );
   if (!rl.ok) return { success: false, error: rl.error };
+
+  // #963: additive bot classification, checked before any DB read/write.
+  const bot = await assertNotBot();
+  if (!bot.ok) return { success: false, error: bot.error };
 
   // Demo Mode: resolve the event for this virtual session and reject if
   // demo-enabled. Uses the server-side DB flag, not any client-supplied param.

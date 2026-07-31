@@ -79,4 +79,21 @@ export const BOTID_PROTECTED_PATHS: BotIdProtectedPath[] = [
   // Event review / testimonial.
   { path: "/events/*/review", method: "POST" },
   { path: "/review", method: "POST" }, // custom-domain short path
+
+  // --- Phase 3 (#963) — remaining pre-auth public writers surfaced by
+  // #960's cross-vendor review, outside that PR's own 3-flow scope.
+  // Scholarship application.
+  { path: "/events/*/scholarships/apply", method: "POST" },
+  { path: "/scholarships/apply", method: "POST" }, // custom-domain short path
+  // Virtual session registration.
+  { path: "/events/*/virtual/*", method: "POST" },
+  { path: "/virtual/*", method: "POST" }, // custom-domain short path
+  // Complimentary invite claim.
+  { path: "/events/*/invite/*", method: "POST" },
+  { path: "/invite/*", method: "POST" }, // custom-domain short path
+  // Ticket transfer request (requester side — the confirmation page's
+  // "request a transfer link" form; distinct from the claim side above,
+  // which is already covered by /register/transfer/*).
+  { path: "/events/*/confirmation", method: "POST" },
+  { path: "/confirmation", method: "POST" }, // custom-domain short path
 ];

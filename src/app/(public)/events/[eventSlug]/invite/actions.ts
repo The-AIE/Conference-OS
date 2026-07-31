@@ -6,6 +6,7 @@
 'use server';
 
 import { prisma } from '@/lib/db';
+import { assertNotBot } from '@/lib/bot-protection';
 import {
   hashInviteClaimToken,
   inviteClaimUnavailableReason,
@@ -56,6 +57,10 @@ export async function claimInviteRegistrationAction(input: {
     'publicForm'
   );
   if (!rl.ok) return { error: rl.error };
+
+  // #963: additive bot classification, checked before any DB read/write.
+  const bot = await assertNotBot();
+  if (!bot.ok) return { error: bot.error };
 
   try {
     const firstName = input.firstName.trim();

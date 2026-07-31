@@ -82,6 +82,12 @@ export async function requestTicketTransferLink(
   );
   if (!rl.ok) return { error: rl.error };
 
+  // #963: additive bot classification, checked before any DB read/write —
+  // this action's sibling transferTicket (the claim side) already has
+  // this; the requester side was missing it.
+  const bot = await assertNotBot();
+  if (!bot.ok) return { error: bot.error };
+
   if (!validIdentifier(input.registrationId) || !validIdentifier(input.eventSlug)) {
     return { data: { message: GENERIC_LINK_MESSAGE } };
   }

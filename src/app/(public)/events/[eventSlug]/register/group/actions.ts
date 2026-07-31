@@ -461,6 +461,19 @@ export async function updateGroupSeat(
   action: "revoke" | "restore" | "resend",
   inviteEmail?: string,
 ) {
+  const rl = await assertPublicActionRateLimit(
+    "public:group-seat-update",
+    "publicForm",
+  );
+  if (!rl.ok) return { error: rl.error };
+
+  // #963: additive bot classification, checked before any DB write — this
+  // action (revoke/restore/resend a group seat, incl. sending an invite
+  // email on resend) had neither rate-limiting nor a bot check at all,
+  // unlike its siblings createGroupOrder/claimGroupSeat in this same file.
+  const bot = await assertNotBot();
+  if (!bot.ok) return { error: bot.error };
+
   const order = await prisma.groupOrder.findUnique({
     where: { accessToken },
     include: { event: { select: { slug: true, name: true } }, seats: true },

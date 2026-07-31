@@ -9,6 +9,7 @@ import { randomBytes } from 'node:crypto';
 import { prisma } from '@/lib/db';
 import { requireAdmin } from '@/lib/auth';
 import { assertNotDemoEventBySlug } from '@/lib/demo-mode-guard';
+import { assertNotBot } from '@/lib/bot-protection';
 import { sendEmail } from '@/lib/resend';
 import { nanoid } from 'nanoid';
 import { z } from 'zod';
@@ -75,6 +76,12 @@ export async function submitScholarshipApplication(
   );
   if (!rl.ok) {
     return { success: false, error: rl.error };
+  }
+
+  // #963: additive bot classification, checked before any DB/email write.
+  const bot = await assertNotBot();
+  if (!bot.ok) {
+    return { success: false, error: bot.error };
   }
 
   // Honeypot — a hidden field bots fill in but humans never see. Pretend

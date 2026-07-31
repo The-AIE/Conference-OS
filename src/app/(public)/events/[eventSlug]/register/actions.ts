@@ -459,6 +459,14 @@ export async function requestInvoiceRegistration(
   );
   if (!rl.ok) return { error: rl.error };
 
+  // #963: additive bot classification, checked before any DB write — this
+  // action's sibling createRegistration already has this; it was missing
+  // here, leaving invoice registration (which also creates an order,
+  // invoice, and reserves inventory) unprotected despite `/register`
+  // already being in BOTID_PROTECTED_PATHS for the client-side challenge.
+  const bot = await assertNotBot();
+  if (!bot.ok) return { error: bot.error };
+
   // Demo Mode: reject all mutations against demo-enabled events.
   await assertNotDemoEvent(input.eventId);
 

@@ -23,11 +23,16 @@ const mocks = vi.hoisted(() => ({
   scholarshipCreate: vi.fn(),
   sendEmail: vi.fn(),
   assertNotDemoEventBySlug: vi.fn(),
+  assertNotBot: vi.fn(),
   validateApiKey: vi.fn(),
 }));
 
 vi.mock('next/headers', () => ({
   headers: mocks.headers,
+}));
+
+vi.mock('@/lib/bot-protection', () => ({
+  assertNotBot: mocks.assertNotBot,
 }));
 
 vi.mock('@/lib/db', () => ({
@@ -118,6 +123,7 @@ const paramsFor = (slug: string) => ({
 beforeEach(() => {
   vi.clearAllMocks();
   _resetRateLimitForTests();
+  mocks.assertNotBot.mockResolvedValue({ ok: true });
   mocks.assertNotDemoEventBySlug.mockResolvedValue(undefined);
   mocks.eventFindUnique.mockResolvedValue({
     id: 'event-1',
@@ -193,6 +199,22 @@ describe('submitScholarshipApplication rate limit + honeypot (#499)', () => {
     const other = await submitScholarshipApplication('test-event', VALID_FORM);
     expect(other.success).toBe(true);
     expect(other.applicationId).toBe('other-ip');
+  });
+
+  it('rejects a bot-classified request before any read or write (#963)', async () => {
+    mockIp('203.0.113.61');
+    mocks.assertNotBot.mockResolvedValue({ ok: false, error: 'blocked' });
+
+    const result = await submitScholarshipApplication('test-event', VALID_FORM);
+
+    expect(result).toEqual({ success: false, error: 'blocked' });
+    // #963 cross-vendor review (Codex): assert the actual first DB read
+    // (prisma.event.findUnique, called directly by this action) was never
+    // reached, not just the later demo-guard/create/email mocks.
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
+    expect(mocks.assertNotDemoEventBySlug).not.toHaveBeenCalled();
+    expect(mocks.scholarshipCreate).not.toHaveBeenCalled();
+    expect(mocks.sendEmail).not.toHaveBeenCalled();
   });
 
   it('honeypot: filled website pretends success without creating or emailing', async () => {
