@@ -130,9 +130,21 @@ The script refuses the production Neon host unless `BACKFILL_FORCE=1`. Do not
 run it against live data casually; unit tests cover the planner without a
 database.
 
-#### Residual plaintext integration secrets
+#### Residual plaintext integration secrets — CORRECTED
 
-Org-level OAuth tokens on `MetaMarketingConnection`, `GoogleAdsConnection`,
-and `LinkedInMarketingConnection` remain plaintext today (tracked with the
-broader field-level encryption work under #95). This issue seals Slack
-webhooks as the first consumer of `SECRETS_ENCRYPTION_KEY`.
+This section previously said the org-level OAuth tokens on
+`MetaMarketingConnection`, `GoogleAdsConnection`, and
+`LinkedInMarketingConnection` "remain plaintext today" and that this issue
+sealed Slack webhooks as the first consumer of `SECRETS_ENCRYPTION_KEY`.
+That's stale: per `docs/runbooks/field-encryption.md`'s field inventory, all
+five of those OAuth token columns are wired app-layer with `sealField`/
+`SECRETS_ENCRYPTION_KEY`, the same mechanism this integration uses via
+`sealSecret`. New writes on any of these fields are sealed today; only
+pre-existing rows written before each field's own encryption landed can
+still hold plaintext until the relevant backfill script runs (see
+`scripts/backfill-field-encryption.ts` for the ad-channel fields,
+`scripts/backfill-slack-webhook-encryption.ts` for Slack specifically,
+`#95` for the umbrella tracking issue). Corrected during #658's PR review
+after two independent findings (Codex cross-vendor review) traced the
+actual `connection.ts` source and `field-encryption.md`'s own inventory,
+which directly contradicted this section as originally written.
