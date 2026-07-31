@@ -933,6 +933,129 @@ describe("schema diff guard", () => {
     ).toBeNull();
   });
 
+  // Issue #956 — the same `E'...'` backslash-escape-unaware quote-tracking
+  // bug already fixed 3 times in this file (maskQuotedLiterals() PR #949,
+  // parseCtePrologue()/findTopLevelKeyword() PR #954) found in 4 more
+  // quote-tracking functions: splitOutsideQuotes(), hasGenuineTopLevelWhere(),
+  // stripSqlComments(), and insertPlpgsqlBlockBoundaries(). All four bugs
+  // below were independently reproduced against origin/main (before this
+  // fix) via direct classifyDestructiveStatement()/splitSqlStatements()
+  // calls before being fixed here, mirroring the same isEscapeStringOpener()
+  // pattern already used elsewhere in this file.
+  describe("issue #956 — E'...' escape-string awareness in the remaining quote-trackers", () => {
+    it("splitOutsideQuotes: does not let a backslash-escaped quote inside a DO block body's E'...' value hide a genuinely destructive statement that follows on the same line", () => {
+      const sql = `DO $$ BEGIN x := E'a\\'b;c'; DELETE FROM "T"; END $$;`;
+      expect(classifyDestructiveStatement(sql)).toBe("DELETE");
+    });
+
+    it("splitOutsideQuotes: does not false-positive when the destructive-looking text is entirely inside an E'...' value's escaped content, not real code", () => {
+      const sql = `DO $$ BEGIN IF x = E'a\\'b;DELETE FROM "T"' THEN RAISE NOTICE 'ok'; END IF; END $$;`;
+      expect(classifyDestructiveStatement(sql)).toBeNull();
+    });
+
+    it("hasGenuineTopLevelWhere: does not let a fake 'WHERE'-shaped substring inside an E'...' value (after a backslash-escaped quote) be mistaken for a real top-level WHERE, which would wrongly approve an UPDATE with no real filter", () => {
+      const sql = `UPDATE "T" SET note = E'a\\'b WHERE fake', flag = true`;
+      expect(classifyDestructiveStatement(sql)).toBe("UPDATE without WHERE");
+    });
+
+    it("hasGenuineTopLevelWhere: still recognizes a genuine top-level WHERE that follows an E'...' value containing a backslash-escaped quote", () => {
+      const sql = `UPDATE "T" SET note = E'a\\'b' WHERE id = 1`;
+      expect(classifyDestructiveStatement(sql)).toBeNull();
+    });
+
+    // Isolated to a same-line (no newline) construction deliberately: with
+    // a newline present, a backslash-escape-unaware stripSqlComments() only
+    // strips up to the newline and leaves the rest of the text intact for
+    // a (separately fixed) splitOutsideQuotes() downstream to still
+    // recover the real statement from — that shape doesn't actually prove
+    // THIS function's fix in isolation (found by Codex's cross-vendor
+    // review of this PR: a mutation test reverting only stripSqlComments()
+    // still passed the original version of this test). With no newline,
+    // the old buggy scan strips everything to the end of input, erasing
+    // the destructive statement's characters entirely from
+    // stripSqlComments()'s own output — text no downstream function can
+    // recover once it's gone.
+    it("stripSqlComments: does not let a '--' sequence inside an E'...' value (after a backslash-escaped quote) be mistaken for a real line comment, which would silently erase a real statement that follows on the same line before it is ever split out", () => {
+      const sql = `UPDATE "T" SET note = E'a\\'b -- fake', flag = true; DELETE FROM "T";`;
+      const statements = splitSqlStatements(sql);
+      expect(statements).toHaveLength(2);
+      expect(statements[1]).toBe('DELETE FROM "T"');
+      expect(classifyDestructiveStatement(statements[1])).toBe("DELETE");
+    });
+
+    // A second, distinct stripSqlComments() gap Codex's review found: the
+    // dollar-quoted-body branch (used for DO/function bodies, which DO
+    // support real "--"/"/* */" comments at that inner level) had NO
+    // nested-quote-tracking of its own at all — not just missing E'...'
+    // escape-awareness, but no tracking of plain quoted values inside the
+    // body whatsoever. A "--" that is really part of a nested string
+    // VALUE inside the body (no backslash escape involved) was still
+    // mistaken for a real comment marker, silently stripping everything
+    // after it on the line, including a genuinely destructive statement.
+    // Confirmed pre-existing on origin/main (present before this PR's own
+    // changes) and independently reproduced before fixing.
+    it("stripSqlComments: does not let a '--' sequence inside a nested string VALUE within a dollar-quoted DO body (no backslash escape involved) be mistaken for a real body-level comment, which would silently erase a genuinely destructive statement later in the same body", () => {
+      const sql = `DO $$ BEGIN x := E'a -- b'; DELETE FROM "T"; END $$;`;
+      expect(classifyDestructiveStatement(sql)).toBe("DELETE");
+
+      const result = inspectMigrationSql(sql + ";");
+      expect(result.safe).toBe(false);
+      expect(result.rejected[0].reason).toBe("DELETE");
+    });
+
+    // Isolated so that the desync happens entirely BEFORE the nested
+    // "BEGIN" and leaves no further quote character anywhere in the rest
+    // of the body to close it — the old buggy tracker gets permanently
+    // stuck believing it is still "inside a string" for the remainder of
+    // the scan, so it never reaches the code path that would insert a
+    // boundary ";" after the nested BEGIN. This is specifically NOT
+    // recoverable by a (separately fixed) splitOutsideQuotes() downstream,
+    // because there is no missing ";" for it to notice — the semicolon
+    // insertion this function is responsible for simply never happens
+    // (found by Codex's cross-vendor review: a mutation test reverting
+    // only this function still passed the original version of this test,
+    // which relied on literal "BEGIN" text merely appearing inside the
+    // escaped value rather than a genuine standalone BEGIN being missed).
+    it("insertPlpgsqlBlockBoundaries: does not get stuck believing it is still inside a string after a backslash-escaped quote in an E'...' value, which would prevent it from ever inserting a boundary ';' after a later, genuine standalone BEGIN and hide a destructive statement inside that nested block", () => {
+      const sql = `DO $$ BEGIN x := E'a\\'b'; BEGIN DELETE FROM "T"; END; END $$;`;
+      expect(classifyDestructiveStatement(sql)).toBe("DELETE");
+    });
+
+    // Regression found by round 2 of Codex's cross-vendor review of this
+    // PR's own second commit (present only on that intermediate commit,
+    // never on origin/main): a lone "'" inside a dollar-quoted VALUE
+    // (not a code body) must NOT desync the dollar-quote's own
+    // closing-tag detection. PostgreSQL dollar-quoting has no escape
+    // mechanism and closes strictly at the next literal tag match,
+    // regardless of quote characters inside it -- the fix's nested-quote
+    // tracking must never suppress that check.
+    it("stripSqlComments: a lone quote character inside a dollar-quoted VALUE does not desync the dollar-tag's own closing-tag detection or hide a later destructive statement", () => {
+      const sql = `SELECT $$'$$; SELECT '-- harmless'; DELETE FROM "T";`;
+      const result = inspectMigrationSql(sql);
+      expect(result.safe).toBe(false);
+      expect(result.rejected[0].reason).toBe("DELETE");
+    });
+
+    // Regression found by round 3 of Codex's cross-vendor review: the
+    // escape-pair consumption added by the round-2 fix jumps 2 characters
+    // (backslash + escaped char) in a single step, which could skip past
+    // the dollar-tag's own real closing position at `index + 1` without
+    // the unconditional tag-close check ever independently inspecting it.
+    it("stripSqlComments: a backslash-escaped character just before the dollar-quote's own closing tag does not skip past the tag's real closing position", () => {
+      const sql = `SELECT $$ E'\\$$; SELECT '-- harmless'; DELETE FROM "T";`;
+      const result = inspectMigrationSql(sql);
+      expect(result.safe).toBe(false);
+      expect(result.rejected[0].reason).toBe("DELETE");
+    });
+
+    it("end-to-end: inspectMigrationSql rejects a migration whose only destructive statement was previously hidden by the splitOutsideQuotes escape gap", () => {
+      const sql = `DO $$ BEGIN x := E'a\\'b;c'; DELETE FROM "T"; END $$;`;
+      const result = inspectMigrationSql(sql);
+      expect(result.safe).toBe(false);
+      expect(result.rejected[0].reason).toBe("DELETE");
+    });
+  });
+
   it("redacts full URLs and encoded credentials from command output", () => {
     const databaseUrl =
       "postgresql://schema_user:p%40ssword@example.neon.tech/neondb";

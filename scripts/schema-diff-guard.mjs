@@ -23,20 +23,22 @@ function stripSqlComments(sql) {
   let result = "";
   let index = 0;
   let singleQuoted = false;
+  let singleQuotedIsEscapeString = false;
   let doubleQuoted = false;
   let dollarTag = null;
+  // Tracks a single/double-quoted region NESTED inside the current
+  // dollar-quoted body (e.g. a string value inside a DO block), kept
+  // separate from the outer singleQuoted/doubleQuoted above — see the
+  // dollarTag branch below for why this exists.
+  let bodySingleQuoted = false;
+  let bodySingleQuotedIsEscapeString = false;
+  let bodyDoubleQuoted = false;
 
   while (index < sql.length) {
     const character = sql[index];
     const next = sql[index + 1];
 
     if (dollarTag) {
-      if (sql.startsWith(dollarTag, index)) {
-        result += dollarTag;
-        index += dollarTag.length;
-        dollarTag = null;
-        continue;
-      }
       // A dollar-quoted body (function/procedure/DO-block source) is a real
       // SQL/PL-pgSQL source text in its own right, and DOES support "--" and
       // "/* */" comments at that inner level — unlike single/double-quoted
@@ -46,12 +48,119 @@ function stripSqlComments(sql) {
       // comment inside a function/DO body that happens to mention a
       // destructive-sounding keyword (e.g. "-- do NOT DROP TABLE X, see
       // #123") doesn't false-trigger the unanchored DESTRUCTIVE_SQL_PATTERNS
-      // scan against the full statement text. Unlike the single/double-quote
-      // branches, this does not itself track nested quotes inside the body —
-      // over-stripping a "--"/"/* " that turns out to be part of a nested
-      // string inside the body is a false-POSITIVE risk (an already-opaque
-      // region gets slightly more opaque), never a false-negative one, so
-      // it's safe to skip that precision here.
+      // scan against the full statement text.
+      //
+      // This branch DOES need its own nested single/double-quote tracking
+      // (bodySingleQuoted/bodyDoubleQuoted above) — an earlier version of
+      // this function didn't track them at all, on the documented (but
+      // WRONG) assumption that over-stripping a "--"/"/* " that's really
+      // nested string content was merely a false-POSITIVE risk. It is not:
+      // a `--`/`/* ` that is really part of a string VALUE inside the body
+      // (e.g. `x := E'a -- b'; DELETE FROM "T";`) got treated as a genuine
+      // comment start and everything after it on the line — including a
+      // real, later destructive statement in the same body — was silently
+      // stripped, an unambiguous fail-open (found by Codex's read-only
+      // cross-vendor review of PR #957/#956, confirmed pre-existing on
+      // origin/main, reproduced independently before fixing).
+      //
+      // The dollar-tag-closing check below MUST run first, unconditionally,
+      // on every iteration regardless of bodySingleQuoted/bodyDoubleQuoted
+      // state — a real PostgreSQL dollar-quoted region has NO escape
+      // mechanism at all and closes strictly at the next LITERAL occurrence
+      // of its own tag, with zero regard for quote characters inside it
+      // (this is exactly why parseDoBlockBody() elsewhere in this file uses
+      // a plain `indexOf(tag, bodyStart)` with no quote-awareness at all —
+      // that is the CORRECT behavior to mirror here, not an oversight). An
+      // earlier version of this fix put the nested-quote checks first,
+      // reasoning a tag-shaped substring inside a nested string value
+      // shouldn't count as the real terminator — that reasoning was wrong
+      // and caused a real regression (found by round 2 of Codex's
+      // cross-vendor review, confirmed pre-existing only on that
+      // intermediate commit, not on origin/main): a lone `'` inside a
+      // dollar-quoted VALUE (not a code body, e.g. `SELECT $$'$$;`) left
+      // bodySingleQuoted stuck open, causing the scan to skip straight past
+      // the dollar-quote's own real closing tag while still "inside" the
+      // (bogus) nested string — swallowing an unrelated later statement's
+      // `--` as a real comment and silently erasing a genuine DELETE that
+      // followed it. Checking the tag close first, every iteration,
+      // resolves both directions correctly and matches real Postgres
+      // semantics.
+      if (sql.startsWith(dollarTag, index)) {
+        result += dollarTag;
+        index += dollarTag.length;
+        dollarTag = null;
+        bodySingleQuoted = false;
+        bodySingleQuotedIsEscapeString = false;
+        bodyDoubleQuoted = false;
+        continue;
+      }
+
+      if (bodySingleQuoted) {
+        // Found by round 3 of Codex's cross-vendor review: consuming a
+        // backslash-escaped pair as a single atomic 2-character jump
+        // (index += 2) skips past whatever sits at `index + 1` without
+        // ever independently checking it against the dollar-tag-closing
+        // condition — if the tag's own first character happens to sit
+        // there, the unconditional-every-iteration tag-close check above
+        // never gets to run at that exact position, and the real closing
+        // tag can be missed entirely. The `!sql.startsWith(dollarTag,
+        // index + 1)` guard defers to the tag-close check on the very
+        // next iteration instead of blindly consuming across it — the
+        // backslash is emitted alone (1 character) so the loop's next
+        // iteration lands exactly on the position the tag-close check
+        // needs to see.
+        if (
+          bodySingleQuotedIsEscapeString &&
+          character === "\\" &&
+          next !== undefined &&
+          !sql.startsWith(dollarTag, index + 1)
+        ) {
+          result += character;
+          result += next;
+          index += 2;
+          continue;
+        }
+        result += character;
+        if (character === "'" && next === "'") {
+          result += next;
+          index += 2;
+          continue;
+        }
+        if (character === "'") {
+          bodySingleQuoted = false;
+          bodySingleQuotedIsEscapeString = false;
+        }
+        index += 1;
+        continue;
+      }
+
+      if (bodyDoubleQuoted) {
+        result += character;
+        if (character === '"' && next === '"') {
+          result += next;
+          index += 2;
+          continue;
+        }
+        if (character === '"') bodyDoubleQuoted = false;
+        index += 1;
+        continue;
+      }
+
+      if (character === "'") {
+        bodySingleQuoted = true;
+        bodySingleQuotedIsEscapeString = isEscapeStringOpener(sql, index);
+        result += character;
+        index += 1;
+        continue;
+      }
+
+      if (character === '"') {
+        bodyDoubleQuoted = true;
+        result += character;
+        index += 1;
+        continue;
+      }
+
       if (character === "-" && next === "-") {
         while (
           index < sql.length &&
@@ -84,13 +193,35 @@ function stripSqlComments(sql) {
     }
 
     if (singleQuoted) {
+      // Escape-string (`E'...'`) aware, same fix class as maskQuotedLiterals()
+      // (PR #949) / parseCtePrologue() (#953) / findTopLevelKeyword() (#953) —
+      // without this, a backslash-escaped quote inside an `E'...'` string
+      // (`E'a\'b -- fake comment'`) is mistaken for the closing quote, the
+      // scan drops out of "inside a string" one character early, and a
+      // subsequent `--`/`/* */` marker that is really just string CONTENT
+      // gets treated as a genuine comment start — silently deleting
+      // everything after it, including a real statement later on the same
+      // line (fail-open: see #956, same root cause, third+ location).
+      if (
+        singleQuotedIsEscapeString &&
+        character === "\\" &&
+        next !== undefined
+      ) {
+        result += character;
+        result += next;
+        index += 2;
+        continue;
+      }
       result += character;
       if (character === "'" && next === "'") {
         result += next;
         index += 2;
         continue;
       }
-      if (character === "'") singleQuoted = false;
+      if (character === "'") {
+        singleQuoted = false;
+        singleQuotedIsEscapeString = false;
+      }
       index += 1;
       continue;
     }
@@ -109,6 +240,7 @@ function stripSqlComments(sql) {
 
     if (character === "'") {
       singleQuoted = true;
+      singleQuotedIsEscapeString = isEscapeStringOpener(sql, index);
       result += character;
       index += 1;
       continue;
@@ -219,6 +351,7 @@ function splitOutsideQuotes(input, delimiter) {
   const parts = [];
   let current = "";
   let singleQuoted = false;
+  let singleQuotedIsEscapeString = false;
   let doubleQuoted = false;
   let dollarTag = null;
   let parentheses = 0;
@@ -239,12 +372,30 @@ function splitOutsideQuotes(input, delimiter) {
     }
 
     if (singleQuoted) {
+      // Escape-string (`E'...'`) aware, same fix class as
+      // maskQuotedLiterals()/parseCtePrologue()/findTopLevelKeyword() — a
+      // backslash-escaped quote must not toggle singleQuoted off. Without
+      // this, `splitSqlStatements()` (which calls this with delimiter ";")
+      // desyncs on an `E'a\'b;c'` value and splits mid-string, e.g. losing
+      // track of a genuinely destructive statement that follows on the
+      // same DO-block body line (#956).
+      if (
+        singleQuotedIsEscapeString &&
+        character === "\\" &&
+        next !== undefined
+      ) {
+        current += character;
+        current += next;
+        index += 1;
+        continue;
+      }
       current += character;
       if (character === "'" && next === "'") {
         current += next;
         index += 1;
       } else if (character === "'") {
         singleQuoted = false;
+        singleQuotedIsEscapeString = false;
       }
       continue;
     }
@@ -262,6 +413,7 @@ function splitOutsideQuotes(input, delimiter) {
 
     if (character === "'") {
       singleQuoted = true;
+      singleQuotedIsEscapeString = isEscapeStringOpener(input, index);
       current += character;
       continue;
     }
@@ -493,6 +645,7 @@ const DESTRUCTIVE_SQL_PATTERNS = [
 function hasGenuineTopLevelWhere(statement) {
   let index = 0;
   let singleQuoted = false;
+  let singleQuotedIsEscapeString = false;
   let doubleQuoted = false;
   let dollarTag = null;
   let parens = 0;
@@ -512,11 +665,30 @@ function hasGenuineTopLevelWhere(statement) {
     }
 
     if (singleQuoted) {
+      // Escape-string (`E'...'`) aware, same fix class as
+      // maskQuotedLiterals()/parseCtePrologue()/findTopLevelKeyword() — a
+      // backslash-escaped quote inside `E'...'` must not toggle singleQuoted
+      // off. Without this, an escaped quote earlier in an UPDATE's SET
+      // clause value can desync tracking so a "WHERE"-shaped substring that
+      // is really just later string CONTENT gets counted as a genuine
+      // top-level WHERE, causing "UPDATE without WHERE" to wrongly approve
+      // a statement with no real filter clause at all (#956).
+      if (
+        singleQuotedIsEscapeString &&
+        character === "\\" &&
+        next !== undefined
+      ) {
+        index += 2;
+        continue;
+      }
       if (character === "'" && next === "'") {
         index += 2;
         continue;
       }
-      if (character === "'") singleQuoted = false;
+      if (character === "'") {
+        singleQuoted = false;
+        singleQuotedIsEscapeString = false;
+      }
       index += 1;
       continue;
     }
@@ -533,6 +705,7 @@ function hasGenuineTopLevelWhere(statement) {
 
     if (character === "'") {
       singleQuoted = true;
+      singleQuotedIsEscapeString = isEscapeStringOpener(statement, index);
       index += 1;
       continue;
     }
@@ -953,6 +1126,7 @@ function insertPlpgsqlBlockBoundaries(text) {
   let result = "";
   let index = 0;
   let singleQuoted = false;
+  let singleQuotedIsEscapeString = false;
   let doubleQuoted = false;
   let dollarTag = null;
 
@@ -973,13 +1147,34 @@ function insertPlpgsqlBlockBoundaries(text) {
     }
 
     if (singleQuoted) {
+      // Escape-string (`E'...'`) aware, same fix class as
+      // maskQuotedLiterals()/parseCtePrologue()/findTopLevelKeyword() — a
+      // backslash-escaped quote inside `E'...'` must not toggle singleQuoted
+      // off. Without this, a desynced quote-tracker could treat text that is
+      // really still inside a string value as "outside a string" and insert
+      // a spurious `;` in the middle of a string literal (breaking the
+      // downstream `splitOutsideQuotes()` split in an unpredictable way),
+      // same root-cause class as #956.
+      if (
+        singleQuotedIsEscapeString &&
+        character === "\\" &&
+        next !== undefined
+      ) {
+        result += character;
+        result += next;
+        index += 2;
+        continue;
+      }
       result += character;
       if (character === "'" && next === "'") {
         result += next;
         index += 2;
         continue;
       }
-      if (character === "'") singleQuoted = false;
+      if (character === "'") {
+        singleQuoted = false;
+        singleQuotedIsEscapeString = false;
+      }
       index += 1;
       continue;
     }
@@ -998,6 +1193,7 @@ function insertPlpgsqlBlockBoundaries(text) {
 
     if (character === "'") {
       singleQuoted = true;
+      singleQuotedIsEscapeString = isEscapeStringOpener(text, index);
       result += character;
       index += 1;
       continue;
