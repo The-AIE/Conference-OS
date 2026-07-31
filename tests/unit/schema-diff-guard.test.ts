@@ -1054,6 +1054,127 @@ describe("schema diff guard", () => {
       expect(result.safe).toBe(false);
       expect(result.rejected[0].reason).toBe("DELETE");
     });
+
+    // #958: PR #957's fix taught stripSqlComments() to track a nested
+    // single/double-quoted string VALUE inside a dollar-quoted body, but
+    // not a nested string that is itself dollar-quoted with a DIFFERENT
+    // tag than the outer body's own tag -- a valid construction (e.g. a
+    // `RAISE NOTICE $inner$...$inner$` argument inside `DO $outer$ ...
+    // $outer$`). A "--" inside such a nested dollar-quoted value was still
+    // mistaken for a real body-level comment, silently stripping
+    // everything after it on the line, including a genuinely destructive
+    // statement. Confirmed pre-existing on origin/main (present before
+    // PR #957's own nested-single/double-quote fix) and independently
+    // reproduced before fixing.
+    it("stripSqlComments: does not let a '--' sequence inside a nested, differently-tagged dollar-quoted VALUE within a DO body be mistaken for a real body-level comment, which would silently erase a genuinely destructive statement later in the same body", () => {
+      const sql = `DO $outer$ DECLARE x text; BEGIN
+  x := $inner$a -- b$inner$; DELETE FROM "T";
+END $outer$;`;
+      expect(classifyDestructiveStatement(sql)).toBe("DELETE");
+
+      const result = inspectMigrationSql(sql);
+      expect(result.safe).toBe(false);
+      expect(result.rejected[0].reason).toBe("DELETE");
+    });
+
+    // Same fail-open, using the bare `$$` tag (no identifier) for the
+    // nested value rather than a named `$inner$` tag -- both tag forms
+    // must be recognized as opening a nested dollar-quoted region.
+    it("stripSqlComments: recognizes a bare '$$' nested dollar-quote (no tag identifier) inside a differently-tagged outer DO body, and does not let its content hide a later destructive statement", () => {
+      const sql = `DO $outer$ BEGIN
+  x := $$a -- b$$; DELETE FROM "T";
+END $outer$;`;
+      const result = inspectMigrationSql(sql);
+      expect(result.safe).toBe(false);
+      expect(result.rejected[0].reason).toBe("DELETE");
+    });
+
+    // Isolation / no-regression check: a nested, differently-tagged
+    // dollar-quoted value that contains NO destructive text anywhere in
+    // the surrounding body must still come back safe -- confirms the new
+    // nested-tracking doesn't desync the outer tag's own closing-tag
+    // detection or otherwise corrupt parsing of statements that follow.
+    //
+    // Found by round 3 of Codex's cross-vendor review: the original
+    // version of this test only asserted `safe === true`, which still
+    // passes even with nested-dollar tracking surgically disabled (no
+    // destructive keyword anywhere in the SQL means "safe" either way,
+    // whether or not the nested value's own trailing text was correctly
+    // preserved) -- it didn't actually prove the parse continued
+    // correctly. Strengthened to place a distinguishing benign statement
+    // immediately after the nested value on the SAME line and assert the
+    // approved statement text still contains it: without nested tracking,
+    // the "--" inside the nested value would be mistaken for a real
+    // comment start and strip everything to the end of that line --
+    // including the trailing "x := 42;" -- silently truncating it, which
+    // this assertion now catches.
+    it("stripSqlComments: a nested, differently-tagged dollar-quoted value with no destructive content does not cause a false rejection, and content after it on the same line survives intact", () => {
+      const sql = `DO $outer$ BEGIN
+  RAISE NOTICE $inner$plain benign text -- not a real comment$inner$; x := 42;
+  y := 1;
+END $outer$;`;
+      const result = inspectMigrationSql(sql);
+      expect(result.safe).toBe(true);
+      expect(result.approved[0].statement).toContain("x := 42");
+    });
+
+    // Regression found by Codex's cross-vendor review of this fix's own
+    // first commit: consuming a matched nested-tag open/close as one
+    // atomic `index += tag.length` jump (the original version of this
+    // fix) could skip straight past a position where the OUTER tag's own
+    // literal bytes begin, when the nested and outer tags happen to share
+    // a byte at their boundary. `$inner$outer$` is genuinely ambiguous
+    // text: naive left-to-right greedy matching sees "$inner$" first and
+    // jumps past it, but real PostgreSQL has no nesting concept at all --
+    // it just keeps scanning raw bytes for the literal "$outer$" sequence,
+    // which begins one byte earlier (at the "$" shared between the two
+    // tags) and closes the outer body right there. A valid PL/Perl body
+    // (`my $inner = 1; $inner`) exercises this exact shape naturally,
+    // since `$inner` used as a bare scalar reference (not `$inner$...
+    // $inner$`) doesn't open a nested tag, but the same literal substring
+    // reappearing immediately before the outer tag's own close does.
+    it("stripSqlComments: a nested tag's own boundary sharing a byte with the outer tag's closing tag (e.g. \"$inner$outer$\") does not let the outer close get skipped, hiding a later destructive statement", () => {
+      const sql = `CREATE FUNCTION f() RETURNS integer AS $outer$ my $inner = 1; $inner$outer$ LANGUAGE plperl;
+-- harmless
+DELETE FROM "T";`;
+      const result = inspectMigrationSql(sql);
+      expect(result.safe).toBe(false);
+      expect(result.rejected[0].reason).toBe("DELETE");
+    });
+
+    // Same overlap shape, but the ambiguous text is entirely inside the
+    // dollar-quoted body scan (rather than relying on an "isn't a real
+    // dollar-quote" bare-scalar distinction) -- confirms the fix holds for
+    // the more direct case where a nested tag's close and the outer tag's
+    // own open literally share a byte back-to-back in the body text.
+    it("stripSqlComments: a nested, differently-tagged dollar-quote whose own closing tag directly abuts the outer tag's closing tag does not hide a later destructive statement", () => {
+      const sql = `DO $outer$ x := $inner$outer$; -- harmless
+DELETE FROM "T";`;
+      const result = inspectMigrationSql(sql);
+      expect(result.safe).toBe(false);
+      expect(result.rejected[0].reason).toBe("DELETE");
+    });
+
+    // Regression found by round 2 of Codex's cross-vendor review of this
+    // fix's own second commit: consuming the nested tag's OPEN one
+    // character at a time (the round-1 fix) means a close-match test can
+    // fire while still inside the tail of the tag's OWN opening delimiter,
+    // if the value's content happens to start with the tag's own
+    // identifier text followed by "$" -- e.g. tag "$inner$" opening a
+    // value whose content starts with "inner$...": the opener's own
+    // trailing "$" plus that leading text coincidentally re-forms
+    // "$inner$" one byte later, closing the nested region during its own
+    // opening delimiter and leaving the real value content (containing a
+    // "--") to be scanned as ordinary body text, hiding a later
+    // destructive statement.
+    it("stripSqlComments: a nested dollar-quoted value whose content starts with the tag's own identifier text does not let the close-match fire inside the tag's own opening delimiter, hiding a later destructive statement", () => {
+      const sql = `DO $outer$ DECLARE x text; BEGIN
+  x := $inner$inner$ -- literal content$inner$; DELETE FROM "T";
+END $outer$;`;
+      const result = inspectMigrationSql(sql);
+      expect(result.safe).toBe(false);
+      expect(result.rejected[0].reason).toBe("DELETE");
+    });
   });
 
   it("redacts full URLs and encoded credentials from command output", () => {

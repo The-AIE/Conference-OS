@@ -33,6 +33,29 @@ function stripSqlComments(sql) {
   let bodySingleQuoted = false;
   let bodySingleQuotedIsEscapeString = false;
   let bodyDoubleQuoted = false;
+  // Tracks a NESTED dollar-quoted string VALUE inside the current
+  // dollar-quoted body (e.g. a `RAISE NOTICE $inner$...$inner$` argument
+  // inside a `DO $outer$ ... $outer$` block), using a possibly different
+  // tag than the outer `dollarTag`. See the dollarTag branch below for why
+  // this exists (#958, found by Codex's read-only cross-vendor review of
+  // PR #957, confirmed pre-existing on origin/main before that PR).
+  let bodyDollarTag = null;
+  // The earliest index at which bodyDollarTag's OWN closing-tag match is
+  // allowed to fire. Set to (the position right after where the full
+  // opening tag would end) whenever a nested tag opens. Needed because
+  // the opening tag is now consumed one character at a time (see the
+  // open-detection branch below) rather than jumped atomically: without
+  // this guard, a payload that happens to start with the tag's own
+  // identifier text followed by "$" (e.g. tag "$inner$" opening a value
+  // whose content starts with "inner$...") produces a coincidental
+  // "$inner$" match while still inside the tail of the OPENING tag itself,
+  // closing the nested region far too early and leaving the real value
+  // content to be scanned as ordinary body text — reintroducing the exact
+  // comment-hiding fail-open this whole nested-tracking mechanism exists
+  // to prevent. Found by round 2 of Codex's cross-vendor review of this
+  // fix (#958), confirmed as a regression present only on this fix's own
+  // commit 7db4cdda, not on origin/main.
+  let bodyDollarTagMinCloseIndex = null;
 
   while (index < sql.length) {
     const character = sql[index];
@@ -92,6 +115,65 @@ function stripSqlComments(sql) {
         bodySingleQuoted = false;
         bodySingleQuotedIsEscapeString = false;
         bodyDoubleQuoted = false;
+        bodyDollarTag = null;
+        bodyDollarTagMinCloseIndex = null;
+        continue;
+      }
+
+      if (bodyDollarTag) {
+        // Inside a NESTED dollar-quoted value: real PostgreSQL dollar-quoting
+        // has no escape mechanism and no true nesting concept at the lexer
+        // level — this region is raw, opaque text until the exact literal
+        // recurrence of ITS OWN tag, exactly like the outer dollarTag case
+        // above (and exactly why the outer tag-close check runs first, every
+        // iteration, before this one — if the outer tag's bytes happen to
+        // appear here, the outer check above already caught it and this
+        // branch is never reached for that position). No comment-marker
+        // interpretation happens inside this nested region: it is a string
+        // VALUE, not a code body, matching how a top-level dollar-quoted
+        // string is opaque elsewhere in this file.
+        //
+        // Found by Codex's cross-vendor review of this fix's own first
+        // commit (#958): consuming the matched close as one atomic
+        // `index += bodyDollarTag.length` jump can skip straight past a
+        // position where the OUTER tag's own literal bytes begin, when the
+        // nested and outer tags happen to share a byte at their boundary
+        // (e.g. `$inner$outer$`, where the same "$" simultaneously ends
+        // "$inner$" and starts "$outer$" — real PostgreSQL has no nesting
+        // concept and would find "$outer$" there, closing the outer body
+        // right at that shared byte). Consuming only ONE character here,
+        // even on a confirmed close match, guarantees every intermediate
+        // position gets re-visited by the top-of-loop outer tag-close
+        // check on the next iteration — the exact same "never let a
+        // multi-character jump skip a tag-close test" discipline PR #957's
+        // round 3 established for the escape-pair case.
+        //
+        // A SECOND regression, found by round 2 of Codex's review of that
+        // same fix: consuming the OPEN one character at a time (below)
+        // means a close-match test can fire while still inside the tail of
+        // the tag's OWN opening delimiter, if the value's content happens
+        // to start with the tag's own identifier text followed by "$"
+        // (e.g. tag "$inner$" opening a value whose content starts with
+        // "inner$..." — the opener's own trailing "$" plus that leading
+        // text coincidentally re-forms "$inner$" one byte later). The
+        // bodyDollarTagMinCloseIndex guard below refuses to treat a match
+        // as a genuine close until index has advanced past the position
+        // where the full opening tag would have ended, which is orthogonal
+        // to (and does not weaken) the outer-tag-close priority above:
+        // it only gates whether THIS nested tag's own close fires, never
+        // whether the outer tag's close fires.
+        if (
+          index >= bodyDollarTagMinCloseIndex &&
+          sql.startsWith(bodyDollarTag, index)
+        ) {
+          result += character;
+          bodyDollarTag = null;
+          bodyDollarTagMinCloseIndex = null;
+          index += 1;
+          continue;
+        }
+        result += character;
+        index += 1;
         continue;
       }
 
@@ -159,6 +241,30 @@ function stripSqlComments(sql) {
         result += character;
         index += 1;
         continue;
+      }
+
+      if (character === "$" && isDollarQuoteBoundary(sql, index)) {
+        const tagMatch = DOLLAR_QUOTE_TAG_RE.exec(sql.slice(index));
+        if (tagMatch) {
+          // Same reasoning as the close-detection branch above (found by
+          // the same Codex review round): consume only the leading "$" of
+          // the newly-opened nested tag, not the whole tag atomically, so
+          // an outer tag that shares a byte with this nested tag's own
+          // span (e.g. the "$outer$" in "$inner$outer$") still gets
+          // caught by the unconditional outer tag-close check on the very
+          // next iteration instead of being jumped over.
+          bodyDollarTag = tagMatch[0];
+          // The close-check above must not fire until index has passed
+          // the full span this opening tag would occupy — otherwise a
+          // value whose content starts with the tag's own identifier text
+          // (e.g. "$inner$" opening a value beginning "inner$...") can
+          // coincidentally re-form the tag pattern while still inside the
+          // opener's own tail, closing far too early (round 2 finding).
+          bodyDollarTagMinCloseIndex = index + bodyDollarTag.length;
+          result += character;
+          index += 1;
+          continue;
+        }
       }
 
       if (character === "-" && next === "-") {
