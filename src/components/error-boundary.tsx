@@ -8,6 +8,7 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { captureClientError } from "@/lib/client-errors";
 import { ERROR_CODES, formatErrorForUser } from "@/lib/errors";
+import { ReportProblemWidget } from "@/components/report-problem-widget";
 
 type Props = {
   children: ReactNode;
@@ -80,6 +81,15 @@ export class AppErrorBoundary extends Component<Props, State> {
         >
           Try again
         </button>
+        <div className="mt-3 border-t border-red-800/50 pt-3">
+          <ReportProblemWidget
+            prefill={{
+              errorCode: "ERR_CLI_001",
+              source: this.props.source ?? "error-boundary",
+            }}
+            className="text-xs font-medium text-red-100 underline underline-offset-2 opacity-90 hover:opacity-100"
+          />
+        </div>
       </div>
     );
   }

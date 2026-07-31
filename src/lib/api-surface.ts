@@ -522,6 +522,18 @@ export const API_SURFACE: readonly ApiRouteEntry[] = [
     ],
   },
   {
+    path: "/api/public/report-problem",
+    source: "src/app/api/public/report-problem/route.ts",
+    audience: "public",
+    operations: [
+      {
+        method: "POST",
+        summary: "Submit a \"Report a problem\" description (#46a)",
+        auth: "rate_limited_public",
+      },
+    ],
+  },
+  {
     path: "/api/public/session-card-data",
     source: "src/app/api/public/session-card-data/route.ts",
     audience: "public",
