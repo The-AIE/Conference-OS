@@ -18,6 +18,13 @@ function restoreEnv() {
 const mocks = {
   auth: vi.fn(),
   currentUser: vi.fn(),
+  // Not exercised by any test in this file (every currentUser() mock here
+  // resolves cleanly), but getEventMemberAccess() now shares auth.ts's
+  // dedup-safe resolveClerkCurrentUser() retry (#920), which destructures
+  // clerkClient from this mocked module unconditionally — vitest throws if
+  // an accessed export isn't defined on the mock factory, even when the
+  // code path that would call it never runs.
+  getUserList: vi.fn(),
   findFirst: vi.fn(),
   update: vi.fn(),
   readCfpReviewerSessionPayload: vi.fn(),
@@ -31,6 +38,9 @@ const memberMocks = {
 vi.mock('@clerk/nextjs/server', () => ({
   auth: mocks.auth,
   currentUser: mocks.currentUser,
+  clerkClient: async () => ({
+    users: { getUserList: mocks.getUserList },
+  }),
 }));
 
 vi.mock('@/lib/db', () => ({

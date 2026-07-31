@@ -18,7 +18,9 @@ import { prisma } from "@/lib/db";
 import {
   getCurrentUser,
   isClerkConfigured,
-  requireAdminOrDemoEvent,
+  redirectFailClosed,
+  resolveClerkAdminRole,
+  resolveClerkCurrentUser,
 } from "@/lib/auth";
 import {
   authorizeEventMember,
@@ -107,14 +109,23 @@ export async function getEventMemberAccess(
   let verifiedEmail: string | undefined;
 
   try {
-    const { auth, currentUser } = await import("@clerk/nextjs/server");
-    const session = await auth();
-    userId = session.userId;
-    if (!userId) {
+    // Dedup-safe (#920): a raw `currentUser()` call here would share Next's
+    // per-request fetch memoization with `requireEventWorkspaceAccess`'s own
+    // earlier `resolveClerkAdminRole()` call for the SAME render — a bare
+    // `currentUser()` could replay that call's cached rejection (or hang on
+    // its still-pending request) even when the retry inside
+    // `resolveClerkAdminRole` already got a real answer. Using the same
+    // dedup-safe helper here means attempt 2, if needed, either reuses the
+    // memoized result of that earlier call's own attempt 2 (same URL — no
+    // new request) or makes its own fresh one; either way this can't
+    // silently fail-closed a legitimate non-admin EventMember just because
+    // the global-admin check above happened to hit a transient error first.
+    const result = await resolveClerkCurrentUser();
+    if (result.status !== "ok") {
       return null;
     }
-
-    const user = await currentUser();
+    userId = result.userId;
+    const user = result.user;
     if (!user || user.id !== userId) {
       return null;
     }
@@ -259,25 +270,25 @@ export async function requireEventWorkspaceAccess(
   // We cannot "try" requireAdminOrDemoEvent without catching redirects, so
   // reimplement the decision tree with EventMember as an additional path.
 
+  let transientError = false;
+
   if (isClerkConfigured) {
-    try {
-      const { auth, currentUser } = await import("@clerk/nextjs/server");
-      const { userId } = await auth();
-      if (userId) {
-        const user = await currentUser();
-        const userRole = (user?.publicMetadata as { role?: string })?.role;
-        if (userRole === "admin") {
-          return {
-            mode: "admin",
-            readOnly: false,
-            eventMemberRole: null,
-            reviewerOnly: false,
-          };
-        }
-      }
-    } catch {
-      // fall through
+    // Resolves via a dedup-safe retry on a transient Clerk API failure
+    // (#920) — see resolveClerkAdminRole's docstring in @/lib/auth for why
+    // a naive same-endpoint retry doesn't work. A "transient_error" result
+    // is tracked so the fail-closed redirect at the bottom of this
+    // function (if we reach it) can show a distinguishable "temporary
+    // hiccup" state instead of /unauthorized.
+    const result = await resolveClerkAdminRole();
+    if (result.status === "ok" && result.role === "admin") {
+      return {
+        mode: "admin",
+        readOnly: false,
+        eventMemberRole: null,
+        reviewerOnly: false,
+      };
     }
+    transientError = result.status === "transient_error";
   }
 
   // Resolve event for membership + demo.
@@ -350,9 +361,17 @@ export async function requireEventWorkspaceAccess(
     }
   }
 
-  // Fall back to existing fail-closed behavior (sign-in / unauthorized).
-  await requireAdminOrDemoEvent(eventSlug);
-  // Unreachable: requireAdminOrDemoEvent either returns or redirects.
+  // Fall back to existing fail-closed behavior (sign-in / unauthorized /
+  // auth-retry). Calls the shared helper directly rather than re-deriving
+  // through requireAdminOrDemoEvent(eventSlug) — that would silently redo
+  // BOTH the Clerk admin resolution (another 2-attempt round trip) and the
+  // event/demo-mode lookup already performed above, which risked pushing a
+  // real transient-failure case well past the ~1-2s render budget (#920).
+  if (!isClerkConfigured) {
+    redirect("/setup-required");
+  }
+  await redirectFailClosed(`/organizer/events/${eventSlug}`, transientError);
+  // Unreachable: redirectFailClosed always redirects (throws NEXT_REDIRECT).
   return {
     mode: "admin",
     readOnly: false,

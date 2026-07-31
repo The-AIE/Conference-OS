@@ -26,6 +26,7 @@ function restoreEnv() {
 const mocks = {
   auth: vi.fn(),
   currentUser: vi.fn(),
+  getUserList: vi.fn(),
   findFirst: vi.fn(),
   update: vi.fn(),
   findUnique: vi.fn(),
@@ -35,9 +36,16 @@ const mocks = {
   readDemoSessionCookies: vi.fn(),
 };
 
+// clerkClient() is the dedup-safe retry path resolveClerkAdminRole() uses on
+// a transient currentUser() failure (#920) — a genuinely different mocked
+// function from currentUser(), so a test asserting both were called proves
+// the retry re-calls the mocked API rather than replaying currentUser().
 vi.mock("@clerk/nextjs/server", () => ({
   auth: mocks.auth,
   currentUser: mocks.currentUser,
+  clerkClient: async () => ({
+    users: { getUserList: mocks.getUserList },
+  }),
 }));
 
 vi.mock("next/navigation", () => ({
@@ -305,6 +313,7 @@ describe("requireEventWorkspaceAccess pure REVIEWER paths (#446)", () => {
     restoreEnv();
     mocks.auth.mockReset();
     mocks.currentUser.mockReset();
+    mocks.getUserList.mockReset();
     mocks.findFirst.mockReset();
     mocks.update.mockReset();
     mocks.eventFindUnique.mockReset();
@@ -396,6 +405,159 @@ describe("requireEventWorkspaceAccess pure REVIEWER paths (#446)", () => {
       eventMemberRole: "OWNER",
       reviewerOnly: false,
     });
+  });
+});
+
+describe("requireEventWorkspaceAccess global-admin + transient Clerk failure paths (#920)", () => {
+  beforeEach(() => {
+    restoreEnv();
+    mocks.auth.mockReset();
+    mocks.currentUser.mockReset();
+    mocks.getUserList.mockReset();
+    mocks.findFirst.mockReset();
+    mocks.update.mockReset();
+    mocks.eventFindUnique.mockReset();
+    mocks.readDemoSessionCookies.mockReset();
+    process.env.CLERK_SECRET_KEY = "sk_test_live_configured_key";
+    process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY =
+      "pk_test_live_configured_key";
+    mocks.readDemoSessionCookies.mockResolvedValue({
+      active: false,
+      eventSlug: null,
+    });
+    mocks.eventFindUnique.mockResolvedValue({
+      id: "event_1",
+      demoMode: false,
+    });
+    // No EventMember row matches unless a test overrides it.
+    mocks.findFirst.mockResolvedValue(null);
+  });
+
+  afterEach(() => {
+    restoreEnv();
+    vi.clearAllMocks();
+  });
+
+  it("allows global admin (Clerk role=admin) full workspace mode on the clean, non-retried path", async () => {
+    mocks.auth.mockResolvedValue({ userId: "user_admin" });
+    mocks.currentUser.mockResolvedValue(
+      verifiedUser("user_admin", "admin@example.com", "admin")
+    );
+    const { requireEventWorkspaceAccess } = await freshMember();
+    await expect(
+      requireEventWorkspaceAccess("ata", "/organizer/events/ata")
+    ).resolves.toEqual({
+      mode: "admin",
+      readOnly: false,
+      eventMemberRole: null,
+      reviewerOnly: false,
+    });
+    // Admin short-circuit must not touch the DB at all.
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
+    expect(mocks.getUserList).not.toHaveBeenCalled();
+  });
+
+  it("retries via clerkClient().users.getUserList() on a transient currentUser() failure and still grants global admin (#920)", async () => {
+    mocks.auth.mockResolvedValue({ userId: "user_admin" });
+    mocks.currentUser.mockRejectedValueOnce(new Error("clerk backend blip"));
+    mocks.getUserList.mockResolvedValueOnce({
+      data: [{ id: "user_admin", publicMetadata: { role: "admin" } }],
+      totalCount: 1,
+    });
+    const { requireEventWorkspaceAccess } = await freshMember();
+    await expect(
+      requireEventWorkspaceAccess("ata", "/organizer/events/ata")
+    ).resolves.toEqual({
+      mode: "admin",
+      readOnly: false,
+      eventMemberRole: null,
+      reviewerOnly: false,
+    });
+    expect(mocks.currentUser).toHaveBeenCalledTimes(1);
+    // Proves the retry genuinely re-calls a DIFFERENT mocked API, not just
+    // currentUser() again (the ineffective PR #944 approach, defeated by
+    // Next's per-request fetch deduplication).
+    expect(mocks.getUserList).toHaveBeenCalledTimes(1);
+    expect(mocks.getUserList).toHaveBeenCalledWith({
+      userId: ["user_admin"],
+      limit: 1,
+    });
+  });
+
+  it("fails closed to /auth-retry (not /unauthorized) when both the currentUser() call and the retry fail, with no EventMember/demo access either", async () => {
+    mocks.auth.mockResolvedValue({ userId: "user_admin" });
+    mocks.currentUser.mockRejectedValue(new Error("clerk backend down"));
+    mocks.getUserList.mockRejectedValue(new Error("clerk backend still down"));
+
+    const { requireEventWorkspaceAccess } = await freshMember();
+    await expect(
+      requireEventWorkspaceAccess("ata", "/organizer/events/ata")
+    ).rejects.toThrow(/^REDIRECT:\/auth-retry/);
+    // resolveClerkAdminRole() makes one currentUser() attempt plus one
+    // getUserList() retry attempt. getEventMemberAccess() now shares the
+    // same dedup-safe resolveClerkCurrentUser() helper (fixing a real gap a
+    // cross-vendor review round found: a raw currentUser() call there could
+    // replay resolveClerkAdminRole()'s cached rejection and incorrectly
+    // fail-closed a legitimate non-admin EventMember even when the retry
+    // endpoint had a real answer), so on a genuine both-attempts-fail
+    // outage it makes its own full two-attempt pass too: 2 currentUser()
+    // calls and 2 getUserList() calls in total. The important structural
+    // assertion is unchanged from before: the fail-closed fallback at the
+    // bottom of requireEventWorkspaceAccess does NOT re-derive the admin
+    // check a THIRD time via a redundant resolveClerkAdminRole() call (that
+    // would triple the worst-case latency of an already-transient failure).
+    expect(mocks.currentUser).toHaveBeenCalledTimes(2);
+    expect(mocks.getUserList).toHaveBeenCalledTimes(2);
+  });
+
+  it("a transient currentUser() failure that resolves via retry to a non-admin role does not incorrectly fail-closed a real EventMember", async () => {
+    // Regression coverage for a cross-vendor review finding: before
+    // getEventMemberAccess() shared resolveClerkCurrentUser(), it made its
+    // own raw currentUser() call, which replayed resolveClerkAdminRole()'s
+    // cached rejection from attempt 1 and fail-closed this user to
+    // /unauthorized even though the retry (getUserList) had already
+    // confirmed a real, non-admin identity with an active EventMember row.
+    mocks.auth.mockResolvedValue({ userId: "user_rev" });
+    mocks.currentUser.mockRejectedValue(new Error("clerk backend blip"));
+    mocks.getUserList.mockResolvedValue({
+      data: [verifiedUser("user_rev", "rev@example.com")],
+      totalCount: 1,
+    });
+    mocks.findFirst.mockResolvedValue({
+      id: "em_1",
+      role: "REVIEWER",
+      userId: "user_rev",
+      status: "ACTIVE",
+    });
+    const { requireEventWorkspaceAccess } = await freshMember();
+    await expect(
+      requireEventWorkspaceAccess("ata", "/organizer/events/ata/cfp/review")
+    ).resolves.toEqual({
+      mode: "member",
+      readOnly: false,
+      eventMemberRole: "REVIEWER",
+      reviewerOnly: true,
+    });
+    // Both resolveClerkAdminRole() (the global-admin check) and
+    // getEventMemberAccess()'s own resolveClerkCurrentUser() call hit the
+    // same rejected currentUser() and retry via getUserList() — proving
+    // getEventMemberAccess shares the dedup-safe retry rather than an
+    // unprotected currentUser() call.
+    expect(mocks.currentUser).toHaveBeenCalledTimes(2);
+    expect(mocks.getUserList).toHaveBeenCalledTimes(2);
+  });
+
+  it("a clean non-admin, non-member result fails closed to /unauthorized (not /auth-retry) and never retries", async () => {
+    mocks.auth.mockResolvedValue({ userId: "user_attendee" });
+    mocks.currentUser.mockResolvedValue(
+      verifiedUser("user_attendee", "attendee@example.com", "attendee")
+    );
+
+    const { requireEventWorkspaceAccess } = await freshMember();
+    await expect(
+      requireEventWorkspaceAccess("ata", "/organizer/events/ata")
+    ).rejects.toThrow("REDIRECT:/unauthorized");
+    expect(mocks.getUserList).not.toHaveBeenCalled();
   });
 });
 

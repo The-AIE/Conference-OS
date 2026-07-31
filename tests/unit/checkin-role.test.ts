@@ -22,11 +22,21 @@ function restoreEnv() {
 const mocks = vi.hoisted(() => ({
   auth: vi.fn(),
   currentUser: vi.fn(),
+  getUserList: vi.fn(),
 }));
 
+// clerkClient must be defined on this mock even though no test here throws
+// from currentUser() (so the dedup-safe retry path in resolveClerkAdminRole
+// is never actually exercised) — auth.ts destructures clerkClient off this
+// module at call time (#920), and vitest's mocked ES modules throw on
+// destructuring an export the mock factory doesn't define, regardless of
+// whether it's ever invoked.
 vi.mock('@clerk/nextjs/server', () => ({
   auth: mocks.auth,
   currentUser: mocks.currentUser,
+  clerkClient: async () => ({
+    users: { getUserList: mocks.getUserList },
+  }),
 }));
 
 async function freshAuth() {
