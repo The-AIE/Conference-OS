@@ -415,6 +415,21 @@ function stripSqlComments(sql) {
 const DOLLAR_QUOTE_TAG_RE = /^\$([A-Za-z_][A-Za-z0-9_]*)?\$/;
 
 /**
+ * A statement only HAS a "primary" PL/pgSQL body — the one case
+ * `maskQuotedLiterals()` deliberately leaves unmasked so the destructive-
+ * pattern scan can see real code inside it — if it's a `DO` block or a
+ * `CREATE [OR REPLACE] FUNCTION`/`PROCEDURE` statement. Any other statement
+ * (a plain `SELECT`/`INSERT`/`UPDATE`/..., or a body-statement already
+ * extracted from INSIDE one of these by the CTE/DO recursion below, which
+ * by construction can never itself be a fresh `DO`/`CREATE FUNCTION`) has
+ * no such body — a dollar-quoted span appearing in it, even as the very
+ * first one found, is necessarily being used the same way a `'...'` string
+ * literal would be, and belongs masked (issue #955).
+ */
+const PRIMARY_DOLLAR_QUOTE_BODY_RE =
+  /^(DO\b|CREATE\s+(OR\s+REPLACE\s+)?(FUNCTION|PROCEDURE)\b)/i;
+
+/**
  * Unicode-aware identifier-continuation character class (PostgreSQL
  * identifiers allow any letter/digit in any script, plus underscore and,
  * for unquoted identifiers, an embedded `$`). Used for word-boundary checks
@@ -884,15 +899,50 @@ function hasGenuineTopLevelWhere(statement) {
  * identifier — e.g. `SELECT 'note DROP TABLE victims';` must classify as
  * safe, not as a DROP TABLE.
  *
- * Deliberately does NOT touch dollar-quoted regions (`$$...$$` / `$tag$...
- * $tag$`): unlike a single/double-quoted *value*, a dollar-quoted body is
- * PL/pgSQL source in its own right (a DO block's body, a function/trigger
- * body), and a destructive statement genuinely written there is exactly
- * what these patterns must keep catching — this mirrors how
+ * Deliberately does NOT touch the PRIMARY dollar-quoted region (`$$...$$` /
+ * `$tag$...$tag$`) that opens a statement's own code body: unlike a
+ * single/double-quoted *value*, a `DO`/`CREATE FUNCTION` body is PL/pgSQL
+ * source in its own right, and a destructive statement genuinely written
+ * there is exactly what these patterns must keep catching — this mirrors how
  * `stripSqlComments()` and the CTE/DO-block recursion elsewhere in this
  * file already treat dollar-quoted content as real code, not opaque data
  * (see the existing regression test for a commented-out `DROP TABLE`
  * mention inside a `CREATE FUNCTION` body).
+ *
+ * A dollar-quote that opens while ALREADY inside that primary body is a
+ * NESTED use, and PL/pgSQL authors reach for nested dollar-quoting for two
+ * VERY different reasons that this function must NOT treat the same way:
+ *   1. Embedding an ordinary, never-executed string literal — a `RAISE
+ *      NOTICE`/`WARNING`/`EXCEPTION`/`LOG`/`DEBUG`/`INFO` message argument
+ *      is documented by PostgreSQL to only ever be formatted and logged,
+ *      never parsed as SQL — so its content is inert character data, and
+ *      should be masked exactly like a single-quoted string's content
+ *      (issue #955: `RAISE NOTICE $msg$DROP TABLE nonsense$msg$;` must not
+ *      false-trigger on a benign log message).
+ *   2. Building a string that IS then executed as SQL — `EXECUTE $sql$DROP
+ *      TABLE victims$sql$;` (PL/pgSQL's `EXECUTE` statement runs its string
+ *      argument as a real, dynamic SQL command) is genuinely destructive,
+ *      and masking it would hide that from every unanchored pattern below —
+ *      a real fail-open regression caught by cross-vendor review the first
+ *      time this file tried "mask every nested dollar-quote unconditionally".
+ * There is no general way to know, for an arbitrary nested dollar-quote,
+ * which of these two a human author intended — a plain user-defined
+ * function call (`some_custom_proc($tag$...$tag$)`) could just as easily
+ * hide dynamic execution behind an arbitrary function name. Consistent
+ * with this file's fail-closed philosophy everywhere else (see the
+ * unparseable-WITH-prologue and unparseable-DO-body cases below), a nested
+ * dollar-quote is ONLY masked when it can be POSITIVELY identified as
+ * case 1 — the direct argument of a `RAISE` message-level keyword,
+ * checked textually via `isRaiseMessageSinkBoundary()` just below. Every
+ * other nested dollar-quote (including one following `EXECUTE`, or any
+ * other call this function can't specifically vouch for) is left
+ * unrecognized as a boundary at all and echoed as part of the primary
+ * body's raw content, exactly as it always was before issue #955 — the
+ * conservative, previously-existing behavior, not a new masking path.
+ * So: the first dollar-quote opened while no other dollar-quote is already
+ * active is the primary body (left unmasked, as before); any dollar-quote
+ * opened while one is already active is a nested literal (masked, like any
+ * other quoted value).
  *
  * The delimiter characters themselves (and an escaped `''`/`""` pair) are
  * preserved, only the content between them is blanked, so a keyword that
@@ -931,6 +981,45 @@ function isEscapeStringOpener(text, quoteIndex) {
   return !beforePrefix || !IDENTIFIER_CHAR_RE.test(beforePrefix);
 }
 
+/**
+ * `RAISE NOTICE|WARNING|EXCEPTION|LOG|DEBUG|INFO $tag$...$tag$` is the ONE
+ * nested-dollar-quote shape `maskQuotedLiterals()` positively knows is
+ * inert (PostgreSQL only ever formats and logs a RAISE message, never
+ * executes it as SQL) — see the doc comment above `maskQuotedLiterals()`
+ * for why every other nested dollar-quote (most importantly `EXECUTE
+ * $tag$...$tag$`, which DOES run its argument as SQL) is deliberately left
+ * unmasked instead. Checks the raw text immediately preceding `dollarIndex`
+ * for that exact keyword pair, tolerating any amount of whitespace between
+ * them (matching real PL/pgSQL, which allows line breaks there too).
+ */
+function isRaiseMessageSinkBoundary(text, dollarIndex) {
+  return RAISE_MESSAGE_SINK_RE.test(text.slice(0, dollarIndex));
+}
+
+const RAISE_MESSAGE_SINK_RE =
+  /\bRAISE\s+(NOTICE|WARNING|EXCEPTION|LOG|DEBUG|INFO)\s*$/i;
+
+/**
+ * `maskQuotedLiterals()` MASKS a nested/standalone dollar-quote (replacing
+ * its content with spaces) in exactly two cases — a proven-inert RAISE
+ * message argument, or a plain literal in a statement with no primary body
+ * at all. Both assume the tag actually closes again somewhere ahead; if it
+ * DOESN'T (a malformed/truncated statement, or adversarial input crafted to
+ * exploit this), masking would blank every character from the open tag to
+ * the end of the string — silently hiding any genuinely destructive text
+ * that happens to follow, a real fail-open regression (found via this
+ * function's OWN adversarial testing, not cross-vendor review: an
+ * unterminated `RAISE NOTICE $msg$...` with no closing `$msg$` swallowed a
+ * `DROP TABLE` later in the same statement that `origin/main` — which never
+ * masked anything — correctly still caught). Callers MUST check this before
+ * choosing the masked path; when it returns `false`, fall back to
+ * `opaqueNestedTag` (unmasked/visible) instead, exactly like any other
+ * nested span this function can't positively vouch for.
+ */
+function dollarQuoteTagClosesLaterIn(statement, tag, afterIndex) {
+  return statement.indexOf(tag, afterIndex) !== -1;
+}
+
 function maskQuotedLiterals(statement) {
   let result = "";
   let index = 0;
@@ -938,10 +1027,63 @@ function maskQuotedLiterals(statement) {
   let singleQuotedIsEscapeString = false;
   let doubleQuoted = false;
   let dollarTag = null;
+  // A dollar-quote opened WHILE `dollarTag` is already active, immediately
+  // after a RAISE message keyword, is a nested string-literal use (see the
+  // doc comment above) — masked like any other quoted value, not echoed as
+  // real code. `null` when not inside one.
+  let nestedDollarTag = null;
+  // A dollar-quote opened WHILE `dollarTag` is already active, WITHOUT the
+  // RAISE-message proof above (most importantly one following `EXECUTE`,
+  // which genuinely runs its string as SQL) — echoed unmasked (so real code
+  // it might contain stays visible), but treated as fully OPAQUE the same
+  // way `dollarTag` itself is: only its own exact closing tag ends it, and
+  // — critically — NOTHING inside it (including what looks like a further
+  // nested dollar-quote, a `RAISE NOTICE`-shaped phrase, or a `--`/`/* */`
+  // comment) is re-examined as a boundary of any kind while it's active.
+  // Without this, a `$`-sequence arbitrarily deep inside an unrelated,
+  // already-opaque EXECUTE target could still be independently mistaken for
+  // a *fresh* RAISE-message boundary — e.g. a `-- RAISE NOTICE` line
+  // comment placed just before a genuinely-executed inner dollar-quoted
+  // string would satisfy isRaiseMessageSinkBoundary()'s purely textual
+  // check and get masked, hiding real dynamic SQL nested two levels deep
+  // (found by cross-vendor review on this PR's round 2). This mirrors
+  // exactly how Postgres's own lexer treats a dollar-quoted span: opaque
+  // text until the literal tag reappears, no nested boundary recognition,
+  // comments included (a `--` inside a dollar-quoted string is literal
+  // text in real Postgres too, not a real comment).
+  let opaqueNestedTag = null;
+  // Whether THIS statement can even have a primary body at all — see
+  // PRIMARY_DOLLAR_QUOTE_BODY_RE's own doc comment. Computed once; a
+  // statement's own leading keyword doesn't change mid-scan.
+  const hasPrimaryBody = PRIMARY_DOLLAR_QUOTE_BODY_RE.test(statement);
 
   while (index < statement.length) {
     const character = statement[index];
     const next = statement[index + 1];
+
+    if (opaqueNestedTag) {
+      if (statement.startsWith(opaqueNestedTag, index)) {
+        result += opaqueNestedTag;
+        index += opaqueNestedTag.length;
+        opaqueNestedTag = null;
+        continue;
+      }
+      result += character;
+      index += 1;
+      continue;
+    }
+
+    if (nestedDollarTag) {
+      if (statement.startsWith(nestedDollarTag, index)) {
+        result += nestedDollarTag;
+        index += nestedDollarTag.length;
+        nestedDollarTag = null;
+        continue;
+      }
+      result += " ";
+      index += 1;
+      continue;
+    }
 
     if (dollarTag) {
       if (statement.startsWith(dollarTag, index)) {
@@ -949,6 +1091,34 @@ function maskQuotedLiterals(statement) {
         index += dollarTag.length;
         dollarTag = null;
         continue;
+      }
+      if (character === "$" && isDollarQuoteBoundary(statement, index)) {
+        const tagMatch = DOLLAR_QUOTE_TAG_RE.exec(statement.slice(index));
+        // A same-tag match here can't actually happen (it would have been
+        // caught by the startsWith() check just above), so any match found
+        // via the boundary+regex path is necessarily a *different* tag —
+        // i.e. a nested literal, never the primary body's own closer.
+        if (tagMatch) {
+          const closesLater = dollarQuoteTagClosesLaterIn(
+            statement,
+            tagMatch[0],
+            index + tagMatch[0].length
+          );
+          if (isRaiseMessageSinkBoundary(statement, index) && closesLater) {
+            nestedDollarTag = tagMatch[0];
+          } else {
+            // Not provably a RAISE-message argument, OR it is but never
+            // actually closes (see dollarQuoteTagClosesLaterIn()'s own doc
+            // comment for why masking an unterminated tag is unsafe) — treat
+            // the whole span as opaque (see opaqueNestedTag's own doc
+            // comment above for why "echo unmasked, recognize nothing
+            // further inside it" is the only safe choice here).
+            opaqueNestedTag = tagMatch[0];
+          }
+          result += tagMatch[0];
+          index += tagMatch[0].length;
+          continue;
+        }
       }
       result += character;
       index += 1;
@@ -1016,8 +1186,28 @@ function maskQuotedLiterals(statement) {
     if (character === "$" && isDollarQuoteBoundary(statement, index)) {
       const tagMatch = DOLLAR_QUOTE_TAG_RE.exec(statement.slice(index));
       if (tagMatch) {
-        dollarTag = tagMatch[0];
-        result += dollarTag;
+        if (hasPrimaryBody) {
+          dollarTag = tagMatch[0];
+        } else if (
+          dollarQuoteTagClosesLaterIn(
+            statement,
+            tagMatch[0],
+            index + tagMatch[0].length
+          )
+        ) {
+          // No primary body possible here (see PRIMARY_DOLLAR_QUOTE_BODY_RE)
+          // — even though this is the FIRST dollar-quote found in this
+          // statement, it's a plain literal, not code. Mask it like any
+          // other nested one, not the unmasked "real code" branch above —
+          // but only once it's confirmed to actually close later; see
+          // dollarQuoteTagClosesLaterIn()'s own doc comment for why an
+          // unterminated one must fall through to the opaque branch below
+          // instead of masking to the end of the string.
+          nestedDollarTag = tagMatch[0];
+        } else {
+          opaqueNestedTag = tagMatch[0];
+        }
+        result += tagMatch[0];
         index += tagMatch[0].length;
         continue;
       }

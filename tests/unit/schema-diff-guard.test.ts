@@ -366,6 +366,143 @@ describe("schema diff guard", () => {
     expect(inspectMigrationSql(sql).safe).toBe(true);
   });
 
+  it("does not false-positive on a destructive-sounding phrase inside a dollar-quoted literal NESTED inside a DO block's own body (issue #955)", () => {
+    // `maskQuotedLiterals()` correctly leaves a DO block's own primary
+    // `$do$...$do$` body unmasked (real PL/pgSQL code, must stay scannable)
+    // — but a SECOND dollar-quote opened while already inside that body
+    // (here `$msg$...$msg$`, a RAISE NOTICE argument) is a nested STRING
+    // LITERAL, not more code, and its content is inert character data even
+    // though it happens to spell out a destructive-sounding phrase.
+    const dropTable = `DO $do$ BEGIN RAISE NOTICE $msg$DROP TABLE nonsense$msg$; END $do$;`;
+    expect(classifyDestructiveStatement(dropTable)).toBeNull();
+    expect(inspectMigrationSql(dropTable).safe).toBe(true);
+
+    const truncate = `DO $do$ BEGIN RAISE NOTICE $msg$TRUNCATE everything$msg$; END $do$;`;
+    expect(classifyDestructiveStatement(truncate)).toBeNull();
+    expect(inspectMigrationSql(truncate).safe).toBe(true);
+
+    // The same false-positive shape PR #954's own new MERGE patterns hit,
+    // per issue #955's own report — confirms the fix isn't pattern-specific.
+    const merge = `DO $do$ BEGIN RAISE NOTICE $msg$WHEN MATCHED THEN DELETE$msg$; END $do$;`;
+    expect(classifyDestructiveStatement(merge)).toBeNull();
+  });
+
+  it("still rejects a GENUINELY destructive statement inside a DO block, even one that also contains a nested dollar-quoted literal (issue #955 regression guard)", () => {
+    // The fix must not swing the other way into fail-open: a real DELETE
+    // sitting alongside (not inside) the nested literal must still reject.
+    const sql = `DO $do$ BEGIN RAISE NOTICE $msg$just a log line$msg$; DELETE FROM "T"; END $do$;`;
+    expect(classifyDestructiveStatement(sql)).toBe("DELETE");
+  });
+
+  it("does not false-positive on a destructive-sounding phrase inside a dollar-quoted literal nested inside a CREATE FUNCTION body (issue #955)", () => {
+    // Unlike DO blocks, a CREATE FUNCTION body is never recursed into
+    // separately elsewhere in this file — the top-level masked scan IS the
+    // only thing that inspects its content, so this path matters on its
+    // own, not just as an echo of the DO-block case above.
+    const sql = `CREATE OR REPLACE FUNCTION f() RETURNS void AS $fn$ BEGIN RAISE NOTICE $x$DROP TABLE fake$x$; END $fn$ LANGUAGE plpgsql;`;
+    expect(classifyDestructiveStatement(sql)).toBeNull();
+  });
+
+  it("still rejects a genuinely destructive statement written directly in a CREATE FUNCTION body (issue #955 regression guard)", () => {
+    const sql = `CREATE FUNCTION f() RETURNS void AS $$ BEGIN DROP TABLE victims; END $$ LANGUAGE plpgsql;`;
+    expect(classifyDestructiveStatement(sql)).toBe("DROP TABLE");
+  });
+
+  it("masks a dollar-quoted literal used as a plain value OUTSIDE any DO/FUNCTION body — no primary body exists to leave unmasked (issue #955)", () => {
+    // A bare INSERT/UPDATE/SELECT never has a PL/pgSQL body — a dollar-quote
+    // appearing in one, even as the very first one in the statement, is
+    // just an alternate way to write a string literal and must be masked
+    // like any other, not granted the DO/FUNCTION "primary body" exception.
+    const sql = `INSERT INTO "Log" ("message") VALUES ($tag$note: don't actually DROP TABLE anything$tag$);`;
+    expect(classifyDestructiveStatement(sql)).toBeNull();
+  });
+
+  it("extends the RAISE-message inert-literal treatment to WARNING/EXCEPTION, not just NOTICE (issue #955)", () => {
+    // PostgreSQL's RAISE statement accepts several level keywords, all with
+    // the same "format and log/raise, never execute as SQL" semantics —
+    // isRaiseMessageSinkBoundary() must recognize all of them, not just the
+    // one keyword used in the issue's own repro.
+    const warning = `DO $do$ BEGIN RAISE WARNING $msg$DROP TABLE nonsense$msg$; END $do$;`;
+    expect(classifyDestructiveStatement(warning)).toBeNull();
+
+    const exception = `DO $do$ BEGIN RAISE EXCEPTION $msg$DROP TABLE nonsense$msg$; END $do$;`;
+    expect(classifyDestructiveStatement(exception)).toBeNull();
+  });
+
+  it("does NOT mask a nested dollar-quote used as dynamic SQL via EXECUTE — that string genuinely runs as SQL, unlike a RAISE message (cross-vendor review finding on this PR)", () => {
+    // The first version of this fix masked EVERY nested dollar-quote
+    // unconditionally, which closed the RAISE-message false-positive above
+    // but opened a real fail-open regression: PL/pgSQL's EXECUTE statement
+    // runs its string argument AS SQL, so a nested dollar-quoted string
+    // passed to EXECUTE is NOT inert the way a RAISE message argument is.
+    // maskQuotedLiterals() must tell these two nested-dollar-quote shapes
+    // apart — masking one and leaving the other visible to the scan — not
+    // treat "nested dollar-quote" as a single undifferentiated case.
+    const direct = `DO $do$ BEGIN EXECUTE $sql$DROP TABLE victims$sql$; END $do$;`;
+    expect(classifyDestructiveStatement(direct)).toBe("DROP TABLE");
+
+    // The same gap via the also-common EXECUTE format(...) idiom, where the
+    // dollar-quoted string is itself an argument to format() rather than
+    // sitting immediately after EXECUTE — must still be caught.
+    const viaFormat = `DO $do$ BEGIN EXECUTE format($sql$TRUNCATE %I$sql$, 'victims'); END $do$;`;
+    expect(classifyDestructiveStatement(viaFormat)).toBe("TRUNCATE");
+  });
+
+  it("does not let a `-- RAISE NOTICE` comment spoof the RAISE-message exception for an unrelated, genuinely-executed nested dollar-quote (cross-vendor review round 2 finding on this PR)", () => {
+    // A narrower version of this fix still had a real bypass: once inside
+    // an opaque (unmasked) nested span like EXECUTE's own target string,
+    // any FURTHER `$tag$` sequence found deeper inside it was still
+    // independently re-checked by isRaiseMessageSinkBoundary() against raw,
+    // un-parsed text — so a `--` line comment that happens to end in
+    // "RAISE NOTICE" right before a genuinely-executed inner dollar-quoted
+    // string satisfied that check and got masked, hiding real dynamic SQL
+    // nested two EXECUTE/DO levels deep. The fix: once a nested dollar-quote
+    // is NOT provably a RAISE-message argument, its entire span becomes
+    // fully opaque — nothing inside it, comments included, is re-examined
+    // as a boundary of any kind until its own exact closing tag reappears
+    // (matching how Postgres's own lexer treats dollar-quoted content: a
+    // `--` inside one is literal text, not a real comment, either).
+    const sql = `DO $outer$
+BEGIN
+  EXECUTE $sql$
+    DO $inner$
+    BEGIN
+      EXECUTE -- RAISE NOTICE
+      $evil$DROP TABLE victims$evil$;
+    END;
+    $inner$;
+  $sql$;
+END;
+$outer$;`;
+    expect(classifyDestructiveStatement(sql)).toBe("DROP TABLE");
+    expect(inspectMigrationSql(sql).safe).toBe(false);
+  });
+
+  it("does not mask an UNTERMINATED nested/standalone dollar-quote tag — that would blank everything to the end of the string, hiding real destructive text that follows (self-discovered adversarial gap on this PR)", () => {
+    // Both masking paths (a RAISE-message argument, and a plain literal in a
+    // statement with no primary body) assume the tag actually closes again
+    // somewhere ahead. A malformed or adversarially-crafted statement whose
+    // dollar-quote tag never closes would otherwise mask every character
+    // from the open tag to the end of the string — silently hiding a real
+    // destructive statement that follows it, on origin/main (which never
+    // masks anything) correctly still caught this via the top-level
+    // unanchored scan alone. Confirmed via direct A/B against origin/main
+    // that only THIS specific shape regressed (an anchored keyword like
+    // DELETE, which requires start-of-statement, was already unreachable
+    // here on origin/main too, for an unrelated pre-existing reason in
+    // parseDoBlockBody/splitOutsideQuotes' own statement-splitting — filed
+    // separately, out of scope for maskQuotedLiterals).
+    const unterminatedRaiseArg = `DO $do$ BEGIN RAISE NOTICE $msg$oops no closing tag; DROP TABLE "T"; END $do$;`;
+    expect(classifyDestructiveStatement(unterminatedRaiseArg)).toBe(
+      "DROP TABLE"
+    );
+
+    const unterminatedBareLiteral = `INSERT INTO "Log" VALUES ($tag$unterminated); TRUNCATE "T";`;
+    expect(classifyDestructiveStatement(unterminatedBareLiteral)).toBe(
+      "TRUNCATE"
+    );
+  });
+
   it("extracts a CTE body correctly even when a dollar-quoted literal inside it contains parens", () => {
     const statement = `WITH gone AS (
         UPDATE "Registration"
