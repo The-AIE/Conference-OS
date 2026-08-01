@@ -1,0 +1,73 @@
+name: Neon preview branch cleanup
+
+# The Neon integration creates a `preview/<git-branch>` database branch for every
+# preview deployment, and nothing deletes it when the PR closes. The nonprod Neon
+# project is on a 10-branch plan, so the branches accumulated until provisioning
+# started failing with "Branch limit reached" — which fails the *integrations*
+# step before any build log exists, so every open PR showed an unexplained
+# "Resource provisioning failed" while main (reusing its branch) stayed green.
+#
+# Two triggers: delete this PR's branch when it closes, and a scheduled sweep for
+# branches whose PR closed while this workflow was down or before it existed.
+#
+# Requires the NEON_API_KEY secret. Without it the job no-ops rather than failing,
+# so a fork or a de-provisioned key does not turn the PR queue red.
+
+on:
+  pull_request:
+    types: [closed]
+  schedule:
+    - cron: "31 */6 * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: neon-preview-cleanup
+  cancel-in-progress: false
+
+env:
+  NEON_PROJECT_ID: late-bird-18331789
+  # Never delete these: default/long-lived branches and the schema rehearsal baseline.
+  PROTECTED_BRANCHES: "main,demo,schema-rehearsal-baseline,preview/release"
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete Neon branches with no open PR
+        env:
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [ -z "${NEON_API_KEY:-}" ]; then
+            echo "NEON_API_KEY not set — skipping cleanup." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          api() { curl -sS -H "Authorization: Bearer $NEON_API_KEY" "$@"; }
+          base="https://console.neon.tech/api/v2/projects/$NEON_PROJECT_ID/branches"
+
+          gh api --paginate "repos/$REPO/pulls?state=open&per_page=100" \
+            --jq '.[].head.ref' | sed 's#^#preview/#' | sort -u > /tmp/keep.txt
+          printf '%s\n' "$PROTECTED_BRANCHES" | tr ',' '\n' >> /tmp/keep.txt
+
+          api "$base" | jq -r '.branches[] | select(.default | not) | "\(.id)\t\(.name)"' > /tmp/branches.tsv
+
+          deleted=0
+          while IFS=$'\t' read -r id name; do
+            [ -n "$name" ] || continue
+            case "$name" in preview/*) ;; *) continue ;; esac
+            if grep -Fxq "$name" /tmp/keep.txt; then continue; fi
+            echo "deleting $name ($id)"
+            api -X DELETE "$base/$id" > /dev/null
+            deleted=$((deleted + 1))
+            sleep 2
+          done < /tmp/branches.tsv
+
+          remaining=$(api "$base" | jq '.branches | length')
+          echo "Deleted $deleted stale preview branch(es); $remaining remain." >> "$GITHUB_STEP_SUMMARY"
