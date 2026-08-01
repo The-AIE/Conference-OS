@@ -50,6 +50,8 @@ export const ACTIVITY_EVENT_NAMES = {
   projectTaskCreated: 'project.task.created',
   projectTaskStatusChanged: 'project.task.status_changed',
   projectTaskAssigned: 'project.task.assigned',
+  projectTeamMemberAdded: 'project.team_member.added',
+  projectTeamMemberRemoved: 'project.team_member.removed',
 } as const;
 
 export type ActivityEventName =

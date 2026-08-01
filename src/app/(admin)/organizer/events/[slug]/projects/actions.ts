@@ -66,7 +66,7 @@ export async function createProjectAction(
   input: ProjectFormInput
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    await requireAdmin();
+    const adminId = await requireAdmin();
     const event = await resolveEventBySlug(slug);
     if (!event || event.id !== eventId) {
       return { success: false, error: 'Event not found' };
@@ -82,6 +82,7 @@ export async function createProjectAction(
         description: parsed.value.description,
         color: parsed.value.color,
         templateId: parsed.value.templateId,
+        createdByClerkId: adminId,
       },
       select: { id: true },
     });
@@ -92,6 +93,8 @@ export async function createProjectAction(
       summary: `Project "${parsed.value.name}" created`,
       subject: { kind: 'project', id: project.id },
       fields: { projectId: project.id },
+      actorType: 'HUMAN',
+      actorId: adminId,
     });
 
     refreshProjectsRoot(slug);
@@ -186,7 +189,7 @@ export async function createTaskAction(
   input: TaskFormInput
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    await requireAdmin();
+    const adminId = await requireAdmin();
     const event = await resolveEventBySlug(slug);
     if (!event || event.id !== eventId) {
       return { success: false, error: 'Event not found' };
@@ -231,6 +234,7 @@ export async function createTaskAction(
         status: parsed.value.status,
         priority: parsed.value.priority,
         assigneeClerkId: parsed.value.assigneeClerkId,
+        createdByClerkId: adminId,
         startAt: parsed.value.startAt,
         dueAt: parsed.value.dueAt,
         blockedReason: parsed.value.blockedReason,
@@ -247,6 +251,8 @@ export async function createTaskAction(
       summary: `Task "${parsed.value.title}" created`,
       subject: { kind: 'project_task', id: task.id },
       fields: { projectId, taskId: task.id },
+      actorType: 'HUMAN',
+      actorId: adminId,
     });
 
     refreshProjectBoard(slug, projectId);
@@ -267,7 +273,7 @@ export async function updateTaskAction(
   input: TaskFormInput
 ): Promise<ActionResult> {
   try {
-    await requireAdmin();
+    const adminId = await requireAdmin();
     const event = await resolveEventBySlug(slug);
     if (!event || event.id !== eventId) {
       return { success: false, error: 'Event not found' };
@@ -334,6 +340,8 @@ export async function updateTaskAction(
           fromStatus: existing.status,
           toStatus: parsed.value.status,
         },
+        actorType: 'HUMAN',
+        actorId: adminId,
       });
     }
     if (parsed.value.assigneeClerkId !== existing.assigneeClerkId) {
@@ -343,6 +351,8 @@ export async function updateTaskAction(
         summary: `Task "${parsed.value.title}" reassigned`,
         subject: { kind: 'project_task', id: taskId },
         fields: { projectId: existing.projectId, taskId },
+        actorType: 'HUMAN',
+        actorId: adminId,
       });
     }
 
@@ -388,12 +398,16 @@ export async function deleteTaskAction(
 }
 
 /**
- * Board drag-and-drop persistence. Takes the FULL post-drop ordering of the
- * destination column (including the moved task) and rebalances every task
- * in it to evenly-spaced sortOrder values in one transaction — simpler and
- * more robust than computing a single midpoint insert server-side, at the
- * cost of rewriting a handful of sibling rows per drop (a board column is
- * never large enough for that to matter).
+ * Board drag-and-drop persistence. Takes the caller's proposed ordering of
+ * the destination column (including the moved task) but does NOT trust it
+ * as complete — a filtered view (e.g. "My tasks") only ever sees a SUBSET of
+ * a column, and blindly rebalancing just that subset would silently strand
+ * every hidden sibling's `sortOrder`, corrupting the column (caught in
+ * cross-vendor review). Everything happens inside one interactive
+ * transaction re-read from the DB, narrowing (not eliminating —
+ * READ COMMITTED, not SERIALIZABLE; full serializable isolation was judged
+ * disproportionate for a Kanban reorder) the race window between reading
+ * `moved`'s prior state and writing the update, also flagged in review.
  */
 export async function moveTaskAction(
   slug: string,
@@ -404,7 +418,7 @@ export async function moveTaskAction(
   orderedTaskIdsInDestinationColumn: string[]
 ): Promise<ActionResult> {
   try {
-    await requireAdmin();
+    const adminId = await requireAdmin();
     if (!isProjectTaskStatus(destinationStatus)) {
       return { success: false, error: 'Invalid status' };
     }
@@ -412,60 +426,98 @@ export async function moveTaskAction(
     if (!event || event.id !== eventId) {
       return { success: false, error: 'Event not found' };
     }
-    if (!orderedTaskIdsInDestinationColumn.includes(taskId)) {
+    const uniqueIds = new Set(orderedTaskIdsInDestinationColumn);
+    if (uniqueIds.size !== orderedTaskIdsInDestinationColumn.length) {
+      return { success: false, error: 'Destination column order has a duplicate task id' };
+    }
+    if (!uniqueIds.has(taskId)) {
       return { success: false, error: 'Moved task missing from its own destination column' };
     }
 
-    const rows = await prisma.projectTask.findMany({
-      where: { id: { in: orderedTaskIdsInDestinationColumn }, projectId, eventId: event.id },
-      select: { id: true, status: true, completedAt: true, title: true },
+    const outcome = await prisma.$transaction(async (tx) => {
+      const moved = await tx.projectTask.findFirst({
+        where: { id: taskId, projectId, eventId: event.id },
+        select: { status: true, completedAt: true, title: true },
+      });
+      if (!moved) {
+        return { ok: false as const, error: 'Task not found for this project' };
+      }
+
+      // Ground truth, re-read inside the transaction: every OTHER task
+      // actually in the destination column right now. The client's own
+      // list is only trusted for ORDERING among these — never for WHICH
+      // ids belong in the column, since a filtered view can't see them all.
+      const currentColumnRows = await tx.projectTask.findMany({
+        where: { projectId, status: destinationStatus, id: { not: taskId } },
+        select: { id: true },
+      });
+      const expectedOtherIds = new Set(currentColumnRows.map((r) => r.id));
+      const submittedOtherIds = orderedTaskIdsInDestinationColumn.filter((id) => id !== taskId);
+
+      const matches =
+        submittedOtherIds.length === expectedOtherIds.size &&
+        submittedOtherIds.every((id) => expectedOtherIds.has(id));
+      if (!matches) {
+        return {
+          ok: false as const,
+          error:
+            'Destination column changed since this view loaded (a filtered view, or someone else\'s edit) — refresh and try again',
+        };
+      }
+
+      const sortOrders = rebalanceSortOrders(orderedTaskIdsInDestinationColumn);
+      const completedAt = deriveTaskCompletedAt(
+        destinationStatus,
+        moved.status,
+        moved.completedAt,
+        new Date()
+      );
+      // A plain drag never carries a blocked-reason string; clear the stale
+      // one when the destination column isn't BLOCKED (matches
+      // deriveBlockedReason's rule), leave it untouched otherwise — adding a
+      // reason for a newly-blocked task is the drawer's job, not the board's.
+      const clearBlockedReason = destinationStatus !== 'BLOCKED';
+
+      await Promise.all(
+        orderedTaskIdsInDestinationColumn.map((id) =>
+          id === taskId
+            ? tx.projectTask.update({
+                where: { id },
+                data: {
+                  sortOrder: sortOrders[id],
+                  status: destinationStatus,
+                  completedAt,
+                  ...(clearBlockedReason ? { blockedReason: null } : {}),
+                },
+              })
+            : tx.projectTask.update({
+                where: { id },
+                data: { sortOrder: sortOrders[id] },
+              })
+        )
+      );
+
+      return { ok: true as const, fromStatus: moved.status, title: moved.title };
     });
-    if (rows.length !== orderedTaskIdsInDestinationColumn.length) {
-      return { success: false, error: 'One or more tasks no longer belong to this project' };
+
+    if (!outcome.ok) {
+      return { success: false, error: outcome.error };
     }
-    const byId = new Map(rows.map((r) => [r.id, r]));
-    const moved = byId.get(taskId);
-    if (!moved) return { success: false, error: 'Task not found' };
 
-    const sortOrders = rebalanceSortOrders(orderedTaskIdsInDestinationColumn);
-    const completedAt = deriveTaskCompletedAt(
-      destinationStatus,
-      moved.status,
-      moved.completedAt,
-      new Date()
-    );
-    // A plain drag never carries a blocked-reason string; clear the stale
-    // one when the destination column isn't BLOCKED (matches
-    // deriveBlockedReason's rule), leave it untouched otherwise — adding a
-    // reason for a newly-blocked task is the drawer's job, not the board's.
-    const clearBlockedReason = destinationStatus !== 'BLOCKED';
-
-    await prisma.$transaction(
-      orderedTaskIdsInDestinationColumn.map((id) =>
-        id === taskId
-          ? prisma.projectTask.update({
-              where: { id },
-              data: {
-                sortOrder: sortOrders[id],
-                status: destinationStatus,
-                completedAt,
-                ...(clearBlockedReason ? { blockedReason: null } : {}),
-              },
-            })
-          : prisma.projectTask.update({
-              where: { id },
-              data: { sortOrder: sortOrders[id] },
-            })
-      )
-    );
-
-    if (moved.status !== destinationStatus) {
+    if (outcome.fromStatus !== destinationStatus) {
       await recordActivity({
         eventId: event.id,
         name: ACTIVITY_EVENT_NAMES.projectTaskStatusChanged,
-        summary: `Task "${moved.title}" moved to ${destinationStatus}`,
+        summary: `Task "${outcome.title}" moved to ${destinationStatus}`,
         subject: { kind: 'project_task', id: taskId },
-        fields: { projectId, taskId, fromStatus: moved.status, toStatus: destinationStatus },
+        fields: {
+          projectId,
+          taskId,
+          fromStatus: outcome.fromStatus,
+          toStatus: destinationStatus,
+        },
+        actorType: 'HUMAN',
+        actorId: adminId,
       });
     }
 
@@ -489,7 +541,7 @@ export async function addTeamMemberAction(
   role: string
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    await requireAdmin();
+    const adminId = await requireAdmin();
     const event = await resolveEventBySlug(slug);
     if (!event || event.id !== eventId) {
       return { success: false, error: 'Event not found' };
@@ -506,6 +558,15 @@ export async function addTeamMemberAction(
       eventId: event.id,
       email: trimmedEmail,
       role: role as EventMemberRole,
+    });
+
+    await recordActivity({
+      eventId: event.id,
+      name: ACTIVITY_EVENT_NAMES.projectTeamMemberAdded,
+      summary: `${trimmedEmail} added as ${role}`,
+      fields: { email: trimmedEmail, role },
+      actorType: 'HUMAN',
+      actorId: adminId,
     });
 
     revalidatePath(`/organizer/events/${slug}/projects/team`);
@@ -525,12 +586,22 @@ export async function removeTeamMemberAction(
   email: string
 ): Promise<ActionResult> {
   try {
-    await requireAdmin();
+    const adminId = await requireAdmin();
     const event = await resolveEventBySlug(slug);
     if (!event || event.id !== eventId) {
       return { success: false, error: 'Event not found' };
     }
     await softRemoveEventMember({ eventId: event.id, email });
+
+    await recordActivity({
+      eventId: event.id,
+      name: ACTIVITY_EVENT_NAMES.projectTeamMemberRemoved,
+      summary: `${email.trim()} removed from the team`,
+      fields: { email: email.trim() },
+      actorType: 'HUMAN',
+      actorId: adminId,
+    });
+
     revalidatePath(`/organizer/events/${slug}/projects/team`);
     return { success: true };
   } catch (error) {
@@ -541,4 +612,3 @@ export async function removeTeamMemberAction(
     };
   }
 }
-

@@ -176,6 +176,19 @@ describe('formatMilestoneOffset', () => {
     expect(formatMilestoneOffset(start, null)).toBeNull();
     expect(formatMilestoneOffset('not-a-date', start)).toBeNull();
   });
+
+  it('diffs UTC calendar dates, not raw elapsed time — same-day, different time-of-day is T-0', () => {
+    // Same UTC calendar date as `start`, but nearly a full day later in
+    // time-of-day. A naive elapsed-ms/86400000 rounding could round this up
+    // to T+1; comparing UTC date components must not.
+    expect(formatMilestoneOffset('2027-03-01T23:59:00.000Z', start)).toBe('T-0');
+  });
+
+  it('diffs UTC calendar dates across a day boundary regardless of time-of-day', () => {
+    // One calendar day after `start`'s date, at 00:01 — elapsed time is
+    // barely over a minute, but the calendar-date diff is a full day.
+    expect(formatMilestoneOffset('2027-03-02T00:01:00.000Z', start)).toBe('T+1');
+  });
 });
 
 describe('isEligibleAssignee', () => {
@@ -251,6 +264,18 @@ describe('parseTaskInput', () => {
 
   it('rejects an invalid date string for startAt/dueAt', () => {
     expect(parseTaskInput({ title: 'x', dueAt: 'not-a-date' }).ok).toBe(false);
+  });
+
+  it('rejects a bare number string that Date() would otherwise parse loosely', () => {
+    // new Date("0") parses as Jan 1 2000 — not the intended input shape at
+    // all. Only YYYY-MM-DD or a full ISO datetime should be accepted.
+    expect(parseTaskInput({ title: 'x', dueAt: '0' }).ok).toBe(false);
+  });
+
+  it('rejects a calendar-impossible date instead of letting it roll into the next month', () => {
+    // new Date("2027-02-30") silently normalizes to March 2 — reject it
+    // outright instead.
+    expect(parseTaskInput({ title: 'x', dueAt: '2027-02-30' }).ok).toBe(false);
   });
 
   it('clears a BLOCKED reason when the parsed status is not BLOCKED', () => {

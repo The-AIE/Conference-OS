@@ -221,16 +221,32 @@ export function deriveBlockedReason(
  * "T-120" / "T+3" / "T-0" style label for a milestone's dueAt relative to
  * the event's start date (schema comment: "UI renders dueAt as a T-offset
  * from the event's start date"). Null when either input is missing/invalid.
+ *
+ * Diffs UTC CALENDAR DATES (year/month/day components), not raw elapsed
+ * milliseconds — the original elapsed-time version could show "T-1" for two
+ * timestamps that fall on the exact same UTC calendar date whenever their
+ * times-of-day differed by more than 12h, and vice versa near a day
+ * boundary. Comparing UTC date components sidesteps that AND avoids DST
+ * entirely (UTC has none) — the residual gap (aligning to the event's own
+ * timezone rather than UTC) is a real but much smaller inaccuracy, tracked
+ * as a documented follow-up rather than fixed here since `Event` doesn't
+ * carry an IANA timezone on the fields this function already receives.
  */
 export function formatMilestoneOffset(
   dueAt: string | Date | null | undefined,
   eventStartAt: string | Date | null | undefined
 ): string | null {
   if (!dueAt || !eventStartAt) return null;
-  const due = new Date(dueAt).getTime();
-  const start = new Date(eventStartAt).getTime();
-  if (!Number.isFinite(due) || !Number.isFinite(start)) return null;
-  const days = Math.round((due - start) / 86_400_000);
+  const due = new Date(dueAt);
+  const start = new Date(eventStartAt);
+  if (Number.isNaN(due.getTime()) || Number.isNaN(start.getTime())) return null;
+  const dueUtcMidnight = Date.UTC(due.getUTCFullYear(), due.getUTCMonth(), due.getUTCDate());
+  const startUtcMidnight = Date.UTC(
+    start.getUTCFullYear(),
+    start.getUTCMonth(),
+    start.getUTCDate()
+  );
+  const days = Math.round((dueUtcMidnight - startUtcMidnight) / 86_400_000);
   if (days === 0) return "T-0";
   return days > 0 ? `T+${days}` : `T-${Math.abs(days)}`;
 }
@@ -295,10 +311,39 @@ export function parseProjectInput(
   };
 }
 
+const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const ISO_DATETIME_RE =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?$/;
+
+/**
+ * Strict date/datetime validation — `new Date(v)` alone (the original
+ * implementation) accepts garbage like `"0"` (parsed as Jan 2000) and
+ * silently normalizes an impossible calendar date like `"2027-02-30"` into
+ * March 2 rather than rejecting it. Requires the exact `YYYY-MM-DD` shape
+ * `<input type="date">` sends, or a full ISO datetime string, and — for the
+ * date-only form — round-trips the parsed components to confirm the day
+ * didn't get silently rolled forward into the next month.
+ */
+function isValidCalendarDateString(value: string): boolean {
+  if (DATE_ONLY_RE.test(value)) {
+    const [y, m, d] = value.split("-").map(Number);
+    const roundTrip = new Date(Date.UTC(y, m - 1, d));
+    return (
+      roundTrip.getUTCFullYear() === y &&
+      roundTrip.getUTCMonth() === m - 1 &&
+      roundTrip.getUTCDate() === d
+    );
+  }
+  if (ISO_DATETIME_RE.test(value)) {
+    return !Number.isNaN(new Date(value).getTime());
+  }
+  return false;
+}
+
 const isoDateOrEmpty = z
   .string()
   .trim()
-  .refine((v) => v === "" || !Number.isNaN(new Date(v).getTime()), {
+  .refine((v) => v === "" || isValidCalendarDateString(v), {
     message: "Invalid date",
   })
   .optional()

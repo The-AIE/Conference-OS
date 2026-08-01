@@ -218,6 +218,14 @@ export default function ProjectBoardManager({
 
   const visibleTasks = myTasksOnly ? filterMyProjectTasks(tasks, viewerClerkUserId) : tasks;
   const grouped = groupProjectTasksByStatus(visibleTasks);
+  // ALWAYS grouped from the full, unfiltered task list — moveTaskAction's
+  // server-side ground-truth check rejects any submitted column order that
+  // doesn't match every task actually in that column, so an order built
+  // from `grouped` (which is filtered when "My tasks" is on) would 400 on
+  // every move while filtered. `grouped` above is display-only; this is
+  // what every move actually persists against (cross-vendor review caught
+  // the original version using the filtered list for both).
+  const fullGrouped = groupProjectTasksByStatus(tasks);
   const selectedTask = tasks.find((t) => t.id === selectedTaskId) ?? null;
 
   function persistMove(taskId: string, destStatus: ProjectTaskStatusValue, orderedIds: string[]) {
@@ -243,14 +251,14 @@ export default function ProjectBoardManager({
     const destStatus = String(over.id) as ProjectTaskStatusValue;
     const task = tasks.find((t) => t.id === taskId);
     if (!task || task.status === destStatus) return;
-    const destColumnIds = grouped[destStatus].map((t) => t.id);
+    const destColumnIds = fullGrouped[destStatus].map((t) => t.id);
     persistMove(taskId, destStatus, [...destColumnIds, taskId]);
   }
 
   function moveWithinColumn(taskId: string, direction: 'up' | 'down') {
     const task = tasks.find((t) => t.id === taskId);
     if (!task) return;
-    const column = grouped[task.status].map((t) => t.id);
+    const column = fullGrouped[task.status].map((t) => t.id);
     const idx = column.indexOf(taskId);
     const swapWith = direction === 'up' ? idx - 1 : idx + 1;
     if (swapWith < 0 || swapWith >= column.length) return;
