@@ -1,0 +1,246 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  registrationFindUnique: vi.fn(),
+  registrationUpdate: vi.fn(),
+  registrationQuestionFindMany: vi.fn(),
+  eventIntegrationFindUnique: vi.fn(),
+  espSyncCreate: vi.fn(),
+  getEspProvider: vi.fn(),
+  providerGetContact: vi.fn(),
+  providerApplyTag: vi.fn(),
+  providerAddContact: vi.fn(),
+  providerUpdateContact: vi.fn(),
+}));
+
+vi.mock("@/lib/db", () => ({
+  prisma: {
+    registration: {
+      findUnique: mocks.registrationFindUnique,
+      update: mocks.registrationUpdate,
+    },
+    registrationQuestion: {
+      findMany: mocks.registrationQuestionFindMany,
+    },
+    eventIntegration: {
+      findUnique: mocks.eventIntegrationFindUnique,
+    },
+    espSync: {
+      create: mocks.espSyncCreate,
+    },
+  },
+}));
+
+vi.mock("@/lib/esp/index", () => ({
+  getEspProvider: mocks.getEspProvider,
+}));
+
+// syncRegistration is imported after the mocks above are registered.
+import { syncRegistration } from "../../src/lib/esp/sync";
+
+const BASE_REGISTRATION = {
+  id: "reg_1",
+  email: "attendee@example.com",
+  firstName: "Ada",
+  lastName: "Lovelace",
+  organization: "Analytical Engines Inc",
+  jobTitle: "Engineer",
+  espSynced: false,
+  checkInAt: null,
+  answers: [] as { questionId: string; value: unknown }[],
+  event: {
+    id: "evt_1",
+    slug: "test-event",
+    espProvider: "BEEHIIV",
+    espListId: "pub_123",
+    espEnabled: true,
+  },
+  ticketType: { name: "General" },
+};
+
+function mockProvider() {
+  mocks.getEspProvider.mockResolvedValue({
+    getContact: mocks.providerGetContact,
+    applyTag: mocks.providerApplyTag,
+    addContact: mocks.providerAddContact,
+    updateContact: mocks.providerUpdateContact,
+    removeTag: vi.fn(),
+  });
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mockProvider();
+  mocks.registrationFindUnique.mockResolvedValue(BASE_REGISTRATION);
+  mocks.registrationQuestionFindMany.mockResolvedValue([]);
+  mocks.eventIntegrationFindUnique.mockResolvedValue(null);
+  mocks.espSyncCreate.mockResolvedValue({});
+  mocks.registrationUpdate.mockResolvedValue({});
+  mocks.providerAddContact.mockResolvedValue({
+    externalId: "ext_1",
+    email: BASE_REGISTRATION.email,
+  });
+  mocks.providerUpdateContact.mockResolvedValue({
+    externalId: "ext_1",
+    email: BASE_REGISTRATION.email,
+  });
+});
+
+describe("syncRegistration — field mapping (#80)", () => {
+  it("new contact, no mappings configured: customFields stays unset (zero behavior change)", async () => {
+    mocks.providerGetContact.mockResolvedValue(null);
+
+    const result = await syncRegistration("reg_1");
+
+    expect(result.success).toBe(true);
+    expect(mocks.eventIntegrationFindUnique).toHaveBeenCalledTimes(1);
+    const addContactArg = mocks.providerAddContact.mock.calls[0][0];
+    expect(addContactArg.customFields).toBeUndefined();
+  });
+
+  it("new contact, mappings configured: computed customFields flow into addContact", async () => {
+    mocks.providerGetContact.mockResolvedValue(null);
+    mocks.eventIntegrationFindUnique.mockResolvedValue({
+      config: {
+        fieldMappings: [
+          { id: "r1", source: "ticketTypeName", target: "ticket_tier", transform: "copy" },
+        ],
+      },
+    });
+
+    await syncRegistration("reg_1");
+
+    const addContactArg = mocks.providerAddContact.mock.calls[0][0];
+    expect(addContactArg.customFields).toEqual({ ticket_tier: "General" });
+  });
+
+  it("existing contact, no mappings configured: updateContact is never called (unchanged behavior)", async () => {
+    mocks.providerGetContact.mockResolvedValue({
+      externalId: "ext_existing",
+      email: BASE_REGISTRATION.email,
+      tags: [],
+      customFields: {},
+    });
+
+    const result = await syncRegistration("reg_1");
+
+    expect(result.success).toBe(true);
+    expect(mocks.providerApplyTag).toHaveBeenCalledWith("ext_existing", "General");
+    expect(mocks.providerUpdateContact).not.toHaveBeenCalled();
+    expect(mocks.providerAddContact).not.toHaveBeenCalled();
+  });
+
+  it("existing contact, mappings configured: updateContact IS called with the computed fields (new #80 behavior)", async () => {
+    mocks.providerGetContact.mockResolvedValue({
+      externalId: "ext_existing",
+      email: BASE_REGISTRATION.email,
+      tags: [],
+      customFields: {},
+    });
+    mocks.eventIntegrationFindUnique.mockResolvedValue({
+      config: {
+        fieldMappings: [
+          { id: "r1", source: "checkedIn", target: "checked_in_flag", transform: "copy" },
+        ],
+      },
+    });
+
+    const result = await syncRegistration("reg_1");
+
+    expect(result.success).toBe(true);
+    expect(mocks.providerUpdateContact).toHaveBeenCalledWith({
+      email: BASE_REGISTRATION.email,
+      customFields: { checked_in_flag: "false" },
+    });
+  });
+
+  it("drops a question-sourced mapping while custom-question mapping is gated off (#80 code review round 6)", async () => {
+    // CUSTOM_QUESTION_MAPPING_ENABLED is false pending Mark's consent
+    // decision (see its doc comment in field-mapping.ts) — even though
+    // the question exists, has an active answer, and a mapping rule was
+    // configured for it, syncRegistration must not include it: the
+    // catalog it builds allowedSourceKeys from gets an empty question
+    // list regardless of what registrationQuestion.findMany returns.
+    mocks.providerGetContact.mockResolvedValue(null);
+    mocks.registrationFindUnique.mockResolvedValue({
+      ...BASE_REGISTRATION,
+      answers: [{ questionId: "q1", value: "Vegan" }],
+    });
+    mocks.registrationQuestionFindMany.mockResolvedValue([
+      { id: "q1", label: "Dietary restrictions" },
+    ]);
+    mocks.eventIntegrationFindUnique.mockResolvedValue({
+      config: {
+        fieldMappings: [
+          { id: "r1", source: "question:q1", target: "diet", transform: "copy" },
+        ],
+      },
+    });
+
+    await syncRegistration("reg_1");
+
+    const addContactArg = mocks.providerAddContact.mock.calls[0][0];
+    expect(addContactArg.customFields).toBeUndefined();
+  });
+
+  it("drops a stored rule referencing a since-deleted question rather than failing the sync", async () => {
+    mocks.providerGetContact.mockResolvedValue(null);
+    mocks.registrationQuestionFindMany.mockResolvedValue([]); // question no longer exists
+    mocks.eventIntegrationFindUnique.mockResolvedValue({
+      config: {
+        fieldMappings: [
+          { id: "r1", source: "question:deleted", target: "gone", transform: "copy" },
+        ],
+      },
+    });
+
+    const result = await syncRegistration("reg_1");
+
+    expect(result.success).toBe(true);
+    const addContactArg = mocks.providerAddContact.mock.calls[0][0];
+    expect(addContactArg.customFields).toBeUndefined();
+  });
+
+  it("only queries active questions, so deactivating a question also stops its mapping from syncing (#80 code review)", async () => {
+    mocks.providerGetContact.mockResolvedValue(null);
+    // The question still exists but is deactivated — findMany with the
+    // real { active: true } filter would return [], simulated here.
+    mocks.registrationQuestionFindMany.mockResolvedValue([]);
+    mocks.eventIntegrationFindUnique.mockResolvedValue({
+      config: {
+        fieldMappings: [
+          { id: "r1", source: "question:q1", target: "diet_flag", transform: "copy" },
+        ],
+      },
+    });
+
+    await syncRegistration("reg_1");
+
+    expect(mocks.registrationQuestionFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ active: true }),
+      }),
+    );
+    const addContactArg = mocks.providerAddContact.mock.calls[0][0];
+    expect(addContactArg.customFields).toBeUndefined();
+  });
+
+  it("never queries EventIntegration/RegistrationQuestion for a non-Beehiiv provider", async () => {
+    mocks.registrationFindUnique.mockResolvedValue({
+      ...BASE_REGISTRATION,
+      event: { ...BASE_REGISTRATION.event, espProvider: "KIT" },
+    });
+    mocks.providerGetContact.mockResolvedValue(null);
+
+    await syncRegistration("reg_1");
+
+    expect(mocks.eventIntegrationFindUnique).not.toHaveBeenCalled();
+    expect(mocks.registrationQuestionFindMany).not.toHaveBeenCalled();
+  });
+});

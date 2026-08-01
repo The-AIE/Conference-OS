@@ -14,6 +14,8 @@
  * integration ids automatically fall back to GENERIC_CONFIG_FIELDS.
  */
 
+import { reconstructPlausibleFieldMappingsArray } from "@/lib/esp/field-mapping";
+
 export type IntegrationConfigFieldType = "text" | "email" | "tel";
 
 export interface IntegrationConfigField {
@@ -207,9 +209,21 @@ export function getAllowlistedConfigKeys(integrationId: string): ReadonlySet<str
  * Keys that look like secrets and must never be persisted, even if somehow
  * present on a smuggled payload. Checked case-insensitively against the
  * full key and common substrings.
+ *
+ * Includes a bare `token` match (#80 code review round 4): the original
+ * pattern only caught specific compounds (authToken, accessToken,
+ * refreshToken), missing "token" on its own and other common compounds
+ * like apiToken/sessionToken/idToken that don't share one of those exact
+ * prefixes. This gap was always latent here, but `sanitizeIntegrationConfig`
+ * (the original, sole caller) also independently requires allowlist
+ * membership, so a bare "token"/"apiToken" key was already rejected there
+ * regardless of this pattern. `partitionExistingConfig` (#80) is a NEW
+ * caller that intentionally preserves non-allowlisted ("foreign") keys —
+ * this pattern is its ONLY defense for those, so the gap became directly
+ * exploitable through it specifically. Reproduced and confirmed by Codex.
  */
 const SECRET_KEY_PATTERN =
-  /(?:api[_-]?key|auth[_-]?token|access[_-]?token|refresh[_-]?token|secret|password|passwd|private[_-]?key|webhook[_-]?url|account[_-]?sid|client[_-]?secret|bearer|credential)/i;
+  /(?:api[_-]?key|token|secret|password|passwd|private[_-]?key|webhook[_-]?url|account[_-]?sid|client[_-]?secret|bearer|credential)/i;
 
 export function isSecretLookingConfigKey(key: string): boolean {
   return SECRET_KEY_PATTERN.test(key);
@@ -284,6 +298,124 @@ export function getIntegrationEnvStatusMessage(
     return "Credentials: configured via environment or provider settings (no secret fields on this form)";
   }
   return `Configured via environment: ${requiredEnv.join(", ")}`;
+}
+
+/**
+ * A "canonicalize" parser, not a boolean predicate (#80 code review
+ * round 7): returns a FRESH, minimal reconstruction of `value` containing
+ * only the fields this codebase actually recognizes, or `undefined` if
+ * `value` isn't the expected shape at all. A boolean-returning validator
+ * that then preserves the ORIGINAL input verbatim is a bypass waiting to
+ * happen — round 6 closed "an array of arbitrary objects" (the outer
+ * shape passed, contents didn't matter), and round 7 found even a
+ * per-element boolean shape-check still let an EXTRA, unrelated property
+ * ride along on an otherwise-valid element, since "has all the required
+ * fields, correctly typed" doesn't mean "has ONLY those fields." Parse-
+ * and-reconstruct closes the whole class: nothing not explicitly copied
+ * into the fresh object can ever survive, no matter what else the input
+ * carried.
+ */
+type ForeignConfigKeyParser = (value: unknown) => unknown | undefined;
+
+/**
+ * Explicit, POSITIVE registry of "foreign" EventIntegration.config keys —
+ * keys some OTHER feature/action legitimately writes onto a row whose
+ * scalar fields are primarily owned by a different integration id's
+ * generic config form. Add an entry here the moment a new feature starts
+ * writing structured (non-scalar, or otherwise not describable by
+ * `INTEGRATION_CONFIG_FIELDS`) data onto an existing EventIntegration row.
+ *
+ * Deliberately a closed allowlist, not a blocklist (#80 code review round
+ * 5, replacing an earlier "preserve everything except secret-looking"
+ * design): a blocklist can only ever catch secret NAMES it happens to
+ * recognize, and a naive blocklist checks the top-level key only — a
+ * secret nested inside an unrecognized wrapper object
+ * (`{ settings: { databaseUrl: "..." } }`) sails through untouched
+ * either way. A positive allowlist closes the whole class at once: any
+ * key not explicitly listed here (or in `INTEGRATION_CONFIG_FIELDS`, this
+ * integration id's own SCALAR allowlist) is always dropped, full stop, no
+ * matter what it's named or what it contains.
+ */
+const KNOWN_FOREIGN_CONFIG_KEYS: Readonly<
+  Record<string, Readonly<Record<string, ForeignConfigKeyParser>>>
+> = {
+  beehiiv: {
+    // #80: the configurable field-mapping engine's rules, written by
+    // src/app/(admin)/organizer/events/[slug]/esp/actions.ts's
+    // saveBeehiivFieldMappingsAction — a different action than this
+    // integration id's own generic config form. Returns a freshly
+    // reconstructed array (every element rebuilt from only its known
+    // fields — see reconstructPlausibleFieldMappingsArray's own doc
+    // comment for the round 6 and 7 bypasses this closes), or
+    // `null` (falsy) if anything doesn't fit.
+    fieldMappings: (value) =>
+      reconstructPlausibleFieldMappingsArray(value) ?? undefined,
+  },
+};
+
+function isValidScalarConfigValue(value: unknown): boolean {
+  return (
+    (typeof value === "string" && value.trim().length > 0) ||
+    (typeof value === "number" && Number.isFinite(value))
+  );
+}
+
+/**
+ * Preserve every EXISTING EventIntegration.config key this codebase
+ * explicitly knows is legitimate for `integrationId` — either its own
+ * scalar allowlist (`INTEGRATION_CONFIG_FIELDS`, e.g. Beehiiv's generic
+ * `notes`) or its registered foreign structural keys
+ * (`KNOWN_FOREIGN_CONFIG_KEYS`, e.g. Beehiiv's `fieldMappings`) — MINUS
+ * whatever `excludeKeys` the calling action is about to write itself
+ * (so its own fresh value isn't shadowed by a stale preserved one).
+ *
+ * The caller spreads the result ahead of its own fresh write so a save
+ * from one feature's form doesn't wholesale-replace the whole JSON
+ * column and silently delete another feature's data (#80 code review).
+ * This is a POSITIVE allowlist across both known-legitimate sources —
+ * any key not recognized by either is always dropped, and a
+ * secret-looking KEY NAME is dropped even if it happens to be
+ * registered (deliberately redundant defense-in-depth, since every
+ * entry in this file's own registries is one this codebase controls,
+ * never attacker-named — kept because this column's own doc comment
+ * promises it will "never accept or store API keys/tokens"
+ * unconditionally, not only when the key came from an expected source).
+ */
+export function preserveKnownConfigKeys(
+  existingConfigRaw: unknown,
+  integrationId: string,
+  excludeKeys: ReadonlySet<string> = new Set(),
+): Record<string, unknown> {
+  if (
+    !existingConfigRaw ||
+    typeof existingConfigRaw !== "object" ||
+    Array.isArray(existingConfigRaw)
+  ) {
+    return {};
+  }
+
+  const existing = existingConfigRaw as Record<string, unknown>;
+  const scalarAllowlist = getAllowlistedConfigKeys(integrationId);
+  const foreignRegistry = KNOWN_FOREIGN_CONFIG_KEYS[integrationId] ?? {};
+
+  const preserved: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(existing)) {
+    if (excludeKeys.has(key) || isSecretLookingConfigKey(key)) continue;
+
+    if (scalarAllowlist.has(key) && isValidScalarConfigValue(value)) {
+      preserved[key] = value;
+      continue;
+    }
+
+    const parseForeignValue = foreignRegistry[key];
+    if (parseForeignValue) {
+      const canonical = parseForeignValue(value);
+      if (canonical !== undefined) {
+        preserved[key] = canonical;
+      }
+    }
+  }
+  return preserved;
 }
 
 /** Coerce Prisma Json config into a plain string map for form defaults. */

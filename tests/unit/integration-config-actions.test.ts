@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
   eventFindUnique: vi.fn(),
   eventIntegrationUpsert: vi.fn(),
+  eventIntegrationFindUnique: vi.fn(),
   revalidatePath: vi.fn(),
 }));
 
@@ -17,6 +18,9 @@ vi.mock("@/lib/auth", () => ({
   requireAdmin: mocks.requireAdmin,
 }));
 
+// withSerializableRetry (src/lib/prisma-retry.ts) calls prisma.$transaction
+// and passes a `tx` through to the callback — the mock `tx` reuses the same
+// eventIntegration mocks so existing assertions on them still work.
 vi.mock("@/lib/db", () => ({
   prisma: {
     event: {
@@ -24,7 +28,17 @@ vi.mock("@/lib/db", () => ({
     },
     eventIntegration: {
       upsert: mocks.eventIntegrationUpsert,
+      findUnique: mocks.eventIntegrationFindUnique,
     },
+    $transaction: vi.fn(
+      async (fn: (tx: unknown) => unknown) =>
+        fn({
+          eventIntegration: {
+            upsert: mocks.eventIntegrationUpsert,
+            findUnique: mocks.eventIntegrationFindUnique,
+          },
+        }),
+    ),
   },
 }));
 
@@ -103,6 +117,27 @@ describe("integration config field registry", () => {
       for (const key of getAllowlistedConfigKeys(id)) {
         expect(isSecretLookingConfigKey(key)).toBe(false);
       }
+    }
+  });
+
+  it("flags bare/compound token key names as secret-looking (#80 code review round 4)", () => {
+    // authToken/accessToken/refreshToken were already caught before this
+    // widening; token/apiToken/sessionToken/idToken were not — reproduced
+    // by Codex as a real gap once partitionExistingConfig (#80) started
+    // relying on this pattern as its ONLY defense for non-allowlisted
+    // ("foreign") keys, unlike sanitizeIntegrationConfig which also
+    // independently requires allowlist membership.
+    for (const key of [
+      "token",
+      "apiToken",
+      "sessionToken",
+      "idToken",
+      "authToken",
+      "accessToken",
+      "refreshToken",
+      "TOKEN",
+    ]) {
+      expect(isSecretLookingConfigKey(key)).toBe(true);
     }
   });
 
@@ -347,6 +382,7 @@ describe("saveEventIntegrationConfigAction", () => {
       id: "event_1",
       slug: "demo-event",
     });
+    mocks.eventIntegrationFindUnique.mockResolvedValue(null);
     mocks.eventIntegrationUpsert.mockImplementation(
       async (args: {
         create: { config: Record<string, string> };
@@ -409,7 +445,6 @@ describe("saveEventIntegrationConfigAction", () => {
       },
       select: {
         eventId: true,
-        config: true,
       },
     });
 
@@ -459,5 +494,112 @@ describe("saveEventIntegrationConfigAction", () => {
 
     expect(result).toEqual({ success: false, error: "Unauthorized" });
     expect(mocks.eventIntegrationUpsert).not.toHaveBeenCalled();
+  });
+
+  it("preserves foreign structured config keys another feature owns instead of wholesale-replacing the JSON column (#80 code review)", async () => {
+    // Beehiiv's field-mapping editor (#80) writes `fieldMappings` onto this
+    // SAME EventIntegration row via a different action. Before the fix,
+    // `update: { config }` here replaced the whole column and would have
+    // silently deleted it the moment this generic form was ever saved for
+    // "beehiiv".
+    mocks.eventIntegrationFindUnique.mockResolvedValue({
+      config: {
+        fieldMappings: [
+          { id: "r1", source: "ticketTypeName", target: "tier", transform: "copy" },
+        ],
+        notes: "stale note",
+      },
+    });
+
+    await saveEventIntegrationConfigAction("demo-event", "beehiiv", {
+      notes: "updated note",
+    });
+
+    const call = mocks.eventIntegrationUpsert.mock.calls[0][0] as {
+      update: { config: Record<string, unknown> };
+    };
+    expect(call.update.config.fieldMappings).toEqual([
+      { id: "r1", source: "ticketTypeName", target: "tier", transform: "copy" },
+    ]);
+    // Its OWN allowlisted field is still fully replaced (not merged/appended).
+    expect(call.update.config.notes).toBe("updated note");
+  });
+
+  it("still clears an integration's own allowlisted field when omitted from the new save (no regression from the merge fix)", async () => {
+    mocks.eventIntegrationFindUnique.mockResolvedValue({
+      config: { notes: "will be cleared" },
+    });
+
+    await saveEventIntegrationConfigAction("demo-event", "future-esp", {});
+
+    const call = mocks.eventIntegrationUpsert.mock.calls[0][0] as {
+      update: { config: Record<string, unknown> };
+    };
+    expect(call.update.config).not.toHaveProperty("notes");
+  });
+
+  it("never preserves or re-exposes a secret-looking foreign key, however it got into storage (#80 code review)", async () => {
+    // A secret-looking key should never legitimately exist in this column
+    // (sanitizeIntegrationConfig is the only intended write path and
+    // already strips these) — this proves the merge-preserve fix doesn't
+    // create a NEW way for one to survive/resurface if it somehow did.
+    mocks.eventIntegrationFindUnique.mockResolvedValue({
+      config: {
+        apiKey: SECRET_VALUE,
+        token: SECRET_VALUE,
+        apiToken: SECRET_VALUE,
+        sessionToken: SECRET_VALUE,
+        fieldMappings: [
+          { id: "r1", source: "ticketTypeName", target: "tier", transform: "copy" },
+        ],
+      },
+    });
+
+    const result = await saveEventIntegrationConfigAction(
+      "demo-event",
+      "beehiiv",
+      { notes: "ok" },
+    );
+
+    assertNoSecretLeak(result);
+    const call = mocks.eventIntegrationUpsert.mock.calls[0][0] as {
+      update: { config: Record<string, unknown> };
+    };
+    assertNoSecretLeak(call.update.config);
+    expect(call.update.config).not.toHaveProperty("apiKey");
+    expect(call.update.config).not.toHaveProperty("token");
+    expect(call.update.config).not.toHaveProperty("apiToken");
+    expect(call.update.config).not.toHaveProperty("sessionToken");
+    // The genuinely-foreign, non-secret key is still preserved.
+    expect(call.update.config.fieldMappings).toEqual([
+      { id: "r1", source: "ticketTypeName", target: "tier", transform: "copy" },
+    ]);
+  });
+
+  it("drops an arbitrary unrecognized foreign key rather than preserving it (positive allowlist, #80 code review round 5)", async () => {
+    mocks.eventIntegrationFindUnique.mockResolvedValue({
+      config: { someUnknownKey: "should-not-survive" },
+    });
+    await saveEventIntegrationConfigAction("demo-event", "beehiiv", {
+      notes: "ok",
+    });
+    const call = mocks.eventIntegrationUpsert.mock.calls[0][0] as {
+      update: { config: Record<string, unknown> };
+    };
+    expect(call.update.config).not.toHaveProperty("someUnknownKey");
+  });
+
+  it("never preserves a secret nested inside an unrecognized wrapper key (#80 code review round 5)", async () => {
+    mocks.eventIntegrationFindUnique.mockResolvedValue({
+      config: { settings: { databaseUrl: "postgres://should-never-survive" } },
+    });
+    await saveEventIntegrationConfigAction("demo-event", "beehiiv", {
+      notes: "ok",
+    });
+    const call = mocks.eventIntegrationUpsert.mock.calls[0][0] as {
+      update: { config: Record<string, unknown> };
+    };
+    expect(call.update.config).not.toHaveProperty("settings");
+    expect(JSON.stringify(call.update.config)).not.toContain("postgres://");
   });
 });

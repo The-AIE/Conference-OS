@@ -18,8 +18,11 @@ import {
   type CrmSyncRecordTypeChoice,
 } from "@/lib/crm/sync";
 import { prisma } from "@/lib/db";
+import type { Prisma } from "@prisma/client";
+import { withSerializableRetry } from "@/lib/prisma-retry";
 import {
-  parseStoredIntegrationConfig,
+  getAllowlistedConfigKeys,
+  preserveKnownConfigKeys,
   sanitizeIntegrationConfig,
 } from "@/lib/integrations/config-fields";
 
@@ -166,31 +169,71 @@ export async function saveEventIntegrationConfigAction(
     }
 
     // Never log rawConfig — clients may smuggle secret field names.
-    const { config, rejectedKeys } = sanitizeIntegrationConfig(
+    const { config: sanitizedConfig, rejectedKeys } = sanitizeIntegrationConfig(
       idResult.id,
       rawConfig,
     );
 
-    const row = await prisma.eventIntegration.upsert({
-      where: {
-        eventId_integrationId: {
+    // Preserve any EXISTING config keys this codebase explicitly knows
+    // are legitimate for this integration id (its own scalar allowlist,
+    // plus anything registered as a cross-feature "foreign" key in
+    // KNOWN_FOREIGN_CONFIG_KEYS — e.g. Beehiiv's `fieldMappings`, written
+    // by a different feature/action against the SAME EventIntegration
+    // row). Before this fix, `update: { config }` replaced the whole
+    // JSON column wholesale, so saving this generic form for an
+    // integration that ALSO has foreign structured data would silently
+    // wipe it. Excludes THIS integration id's own allowlist from what's
+    // preserved (`sanitizedConfig` below fully replaces/clears those
+    // fields, matching this action's existing intended semantics for its
+    // own concern) — anything not explicitly recognized by either known
+    // source is always dropped, a positive allowlist rather than a
+    // "doesn't look secret" guess (round 5: an earlier blocklist-shaped
+    // version of this fix missed several secret-name variants and any
+    // nested-object bypass entirely).
+    // The read + merge + write happens inside one SERIALIZABLE transaction
+    // (retried on conflict) so a concurrent save from the OTHER action
+    // touching this same column can't silently lose either write.
+    const ownAllowlist = getAllowlistedConfigKeys(idResult.id);
+    const row = await withSerializableRetry(async (tx) => {
+      const existing = await tx.eventIntegration.findUnique({
+        where: {
+          eventId_integrationId: {
+            eventId: resolved.eventId,
+            integrationId: idResult.id,
+          },
+        },
+        select: { config: true },
+      });
+      const preserved = preserveKnownConfigKeys(
+        existing?.config,
+        idResult.id,
+        ownAllowlist,
+      );
+      const config = {
+        ...preserved,
+        ...sanitizedConfig,
+      } as unknown as Prisma.InputJsonValue;
+
+      return tx.eventIntegration.upsert({
+        where: {
+          eventId_integrationId: {
+            eventId: resolved.eventId,
+            integrationId: idResult.id,
+          },
+        },
+        create: {
           eventId: resolved.eventId,
           integrationId: idResult.id,
+          enabled: false,
+          config,
         },
-      },
-      create: {
-        eventId: resolved.eventId,
-        integrationId: idResult.id,
-        enabled: false,
-        config,
-      },
-      update: {
-        config,
-      },
-      select: {
-        eventId: true,
-        config: true,
-      },
+        update: {
+          config,
+        },
+        select: {
+          eventId: true,
+        },
+      });
     });
 
     if (row.eventId !== resolved.eventId) {
@@ -199,9 +242,15 @@ export async function saveEventIntegrationConfigAction(
 
     revalidateIntegrations(resolved.slug);
 
+    // Return exactly this save's own sanitized fields — never re-derive
+    // from the merged row, which also carries foreign keys another
+    // feature owns (#80 code review: a naive re-parse of the merged
+    // column could re-expose a secret-looking value that predated this
+    // sanitizer, even though it was correctly excluded from what got
+    // preserved/written).
     return {
       success: true,
-      config: parseStoredIntegrationConfig(row.config),
+      config: sanitizedConfig,
       rejectedKeys,
     };
   } catch (error) {

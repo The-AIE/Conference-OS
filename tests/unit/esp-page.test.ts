@@ -12,6 +12,8 @@ const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
   eventFindUnique: vi.fn(),
   espSyncFindMany: vi.fn(),
+  registrationQuestionFindMany: vi.fn(),
+  eventIntegrationFindUnique: vi.fn(),
   notFound: vi.fn(() => {
     throw new Error("NEXT_NOT_FOUND");
   }),
@@ -41,6 +43,8 @@ vi.mock("@/lib/db", () => ({
   prisma: {
     event: { findUnique: mocks.eventFindUnique },
     espSync: { findMany: mocks.espSyncFindMany },
+    registrationQuestion: { findMany: mocks.registrationQuestionFindMany },
+    eventIntegration: { findUnique: mocks.eventIntegrationFindUnique },
   },
 }));
 vi.mock("next/navigation", () => ({ notFound: mocks.notFound }));
@@ -70,6 +74,8 @@ describe("ESP page", () => {
       ],
     });
     mocks.espSyncFindMany.mockResolvedValue([]);
+    mocks.registrationQuestionFindMany.mockResolvedValue([]);
+    mocks.eventIntegrationFindUnique.mockResolvedValue(null);
   });
 
   it("requires admin before reading event state (#728)", async () => {

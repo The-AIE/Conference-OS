@@ -16,6 +16,11 @@ import {
 } from "./actions";
 import LoadingSpinner from "@/components/loading-spinner";
 import type { BeehiivConnectionStatus } from "@/lib/esp/beehiiv-connection";
+import type {
+  FieldMappingRule,
+  SourceFieldDescriptor,
+} from "@/lib/esp/field-mapping";
+import FieldMappingEditor from "./field-mapping-editor";
 
 interface EspEvent {
   id: string;
@@ -49,6 +54,8 @@ interface EspDashboardProps {
   apiKeyConfigured: boolean;
   apiKeyLabel: string;
   initialConnectionStatus: BeehiivConnectionStatus;
+  sourceFields: SourceFieldDescriptor[];
+  initialFieldMappings: FieldMappingRule[];
 }
 
 function statusBadgeClasses(status: BeehiivConnectionStatus): string {
@@ -74,6 +81,8 @@ export default function EspDashboard({
   apiKeyConfigured,
   apiKeyLabel,
   initialConnectionStatus,
+  sourceFields,
+  initialFieldMappings,
 }: EspDashboardProps) {
   const router = useRouter();
   const formId = useId();
@@ -420,6 +429,19 @@ export default function EspDashboard({
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>
+
+      <FieldMappingEditor
+        eventSlug={event.slug}
+        sourceFields={sourceFields}
+        initialMappings={initialFieldMappings}
+        // Mappings are stored regardless of provider (so switching TO
+        // Beehiiv later doesn't lose earlier setup), but only actually
+        // applied by syncRegistration() while Beehiiv is selected — surface
+        // that plainly rather than let "saved" look like "active" for
+        // Kit/Mailchimp events (#80 code review).
+        isActiveProvider={event.espProvider === "BEEHIIV"}
+        providerDisplay={providerDisplay}
+      />
 
       {/* Sync Statistics Card */}
       <div className="rounded-lg border border-slate-700 bg-slate-800/40 p-6">

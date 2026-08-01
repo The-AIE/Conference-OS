@@ -25,6 +25,31 @@ interface BeehiivApiError {
   errors?: Record<string, string[]>;
 }
 
+interface BeehiivCustomFieldEntry {
+  name: string;
+  value: string;
+}
+
+/**
+ * Beehiiv's subscription create/update endpoints expect `custom_fields` as
+ * an ARRAY of `{ name, value }` objects, not a keyed object (verified
+ * against https://developers.beehiiv.com/api-reference/subscriptions/create
+ * and .../subscriptions/patch — #80 code review). Sending a keyed object
+ * (the pre-#80 shape this file used for organization/job_title/event_slug)
+ * fails to match that contract; Beehiiv's own docs also note fields whose
+ * name doesn't already exist in the publication are silently discarded —
+ * inline "create the field in Beehiiv if missing" isn't built (tracked as
+ * follow-up), so a mapped/hardcoded field only actually lands if an admin
+ * has already created a matching custom field in the Beehiiv dashboard.
+ */
+function toCustomFieldsArray(
+  fields: Record<string, string | undefined>,
+): BeehiivCustomFieldEntry[] {
+  return Object.entries(fields)
+    .filter((entry): entry is [string, string] => entry[1] !== undefined)
+    .map(([name, value]) => ({ name, value }));
+}
+
 export type BeehiivProviderOptions = {
   /** Override publication/list id (defaults to BEEHIIV_PUBLICATION_ID). */
   publicationId?: string | null;
@@ -94,12 +119,12 @@ export class BeehiivProvider implements EspProviderInterface {
       email: params.email,
       first_name: params.firstName,
       last_name: params.lastName,
-      custom_fields: {
+      custom_fields: toCustomFieldsArray({
         organization: params.organization,
         job_title: params.jobTitle,
         event_slug: params.eventSlug,
         ...params.customFields,
-      },
+      }),
       tags: params.tags,
     };
 
@@ -129,7 +154,7 @@ export class BeehiivProvider implements EspProviderInterface {
     }
 
     if (params.customFields) {
-      payload.custom_fields = params.customFields;
+      payload.custom_fields = toCustomFieldsArray(params.customFields);
     }
 
     const response = await this.request<{ data: BeehiivContact }>(

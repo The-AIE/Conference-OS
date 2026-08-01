@@ -11,7 +11,15 @@ import {
   getBeehiivApiKeyStatus,
   getBeehiivEnvConnectionStatus,
 } from "@/lib/esp/beehiiv-connection";
+import {
+  buildSourceFieldCatalog,
+  CUSTOM_QUESTION_MAPPING_ENABLED,
+  parseStoredFieldMappings,
+} from "@/lib/esp/field-mapping";
 import EspDashboard from "./esp-dashboard";
+
+/** Only Beehiiv has a configurable field-mapping engine today (#80). */
+const FIELD_MAPPING_INTEGRATION_ID = "beehiiv";
 
 export const dynamic = "force-dynamic";
 
@@ -94,6 +102,40 @@ export default async function EspPage(props: EspPageProps) {
   const apiKeyStatus = getBeehiivApiKeyStatus();
   const initialConnectionStatus = getBeehiivEnvConnectionStatus();
 
+  // Configurable field-mapping (#80): the event's own active custom
+  // registration questions plus static fields, and any already-saved
+  // mapping rules (defensively parsed — a stale rule pointing at a since-
+  // deleted question is silently dropped, never crashes this page).
+  const [questions, fieldMappingIntegration] = await Promise.all([
+    prisma.registrationQuestion.findMany({
+      where: { eventId: event.id, active: true },
+      orderBy: { displayOrder: "asc" },
+      select: { id: true, label: true },
+    }),
+    prisma.eventIntegration.findUnique({
+      where: {
+        eventId_integrationId: {
+          eventId: event.id,
+          integrationId: FIELD_MAPPING_INTEGRATION_ID,
+        },
+      },
+      select: { config: true },
+    }),
+  ]);
+  // Gated off pending Mark's consent decision — see
+  // CUSTOM_QUESTION_MAPPING_ENABLED's doc comment in field-mapping.ts.
+  const sourceFields = buildSourceFieldCatalog(
+    CUSTOM_QUESTION_MAPPING_ENABLED ? questions : [],
+  );
+  const allowedSourceKeys = new Set(sourceFields.map((f) => f.key));
+  const rawMappings = (
+    fieldMappingIntegration?.config as Record<string, unknown> | null
+  )?.fieldMappings;
+  const initialFieldMappings = parseStoredFieldMappings(
+    rawMappings,
+    allowedSourceKeys,
+  );
+
   return (
     <div className="space-y-6">
       <div>
@@ -130,7 +172,10 @@ export default async function EspPage(props: EspPageProps) {
         recentSyncs={recentSyncs}
         apiKeyConfigured={apiKeyStatus.configured}
         apiKeyLabel={apiKeyStatus.label}
-        initialConnectionStatus={initialConnectionStatus}/>
+        initialConnectionStatus={initialConnectionStatus}
+        sourceFields={sourceFields}
+        initialFieldMappings={initialFieldMappings}
+      />
     </div>
   );
 }
