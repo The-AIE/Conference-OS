@@ -18,6 +18,7 @@ export const ACTIVITY_CATEGORIES = [
   'sponsor',
   'speaker',
   'cfp',
+  'project',
 ] as const;
 
 export type ActivityCategory = (typeof ACTIVITY_CATEGORIES)[number];
@@ -29,6 +30,7 @@ export const ACTIVITY_CATEGORY_LABELS: Record<ActivityCategory, string> = {
   sponsor: 'Sponsor',
   speaker: 'Speaker',
   cfp: 'CFP',
+  project: 'Projects',
 };
 
 /** Default page size for the organizer activity list (keyset pagination). */
@@ -104,6 +106,10 @@ export function categoryForEventName(name: string): ActivityCategory | null {
     return 'cfp';
   }
 
+  if (n.startsWith('project.')) {
+    return 'project';
+  }
+
   return null;
 }
 
@@ -127,6 +133,8 @@ export function namePrefixesForCategory(category: ActivityCategory): string[] {
       return ['speaker.', 'profile.', 'asset.', 'session.slides', 'session.speaker'];
     case 'cfp':
       return ['cfp.', 'proposal.'];
+    case 'project':
+      return ['project.'];
     default: {
       const _exhaustive: never = category;
       return _exhaustive;
@@ -351,6 +359,17 @@ export function buildActivityHref(
         return `${base}/cfp?submissionId=${encodeURIComponent(submissionId)}`;
       }
       return `${base}/cfp`;
+    }
+    case 'project': {
+      const projectId = stringField(p, 'projectId', 'subjectId');
+      const taskId = stringField(p, 'taskId');
+      if (projectId && taskId) {
+        return `${base}/projects/${encodeURIComponent(projectId)}?taskId=${encodeURIComponent(taskId)}`;
+      }
+      if (projectId) {
+        return `${base}/projects/${encodeURIComponent(projectId)}`;
+      }
+      return `${base}/projects`;
     }
     default: {
       const _exhaustive: never = category;

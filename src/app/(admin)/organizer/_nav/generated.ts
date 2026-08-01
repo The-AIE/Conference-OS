@@ -22,6 +22,7 @@ import messaging from './messaging.nav';
 import moderation from './moderation.nav';
 import offsite_events from './offsite-events.nav';
 import overview from './overview.nav';
+import projects from './projects.nav';
 import promotions from './promotions.nav';
 import pull_quotes from './pull-quotes.nav';
 import recap from './recap.nav';
@@ -56,6 +57,7 @@ export const ORGANIZER_NAV_REGISTRATIONS: OrganizerNavRegistration[] = [
   moderation,
   offsite_events,
   overview,
+  projects,
   promotions,
   pull_quotes,
   recap,

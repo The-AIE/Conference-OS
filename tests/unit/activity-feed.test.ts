@@ -19,7 +19,7 @@ import {
 } from '@/lib/activity-feed';
 
 describe('activity feed taxonomy (#790)', () => {
-  it('exposes the six hideable categories Mark requested', () => {
+  it('exposes the seven hideable categories (six Mark requested + Projects/#970)', () => {
     expect([...ACTIVITY_CATEGORIES]).toEqual([
       'registration',
       'webinar',
@@ -27,6 +27,7 @@ describe('activity feed taxonomy (#790)', () => {
       'sponsor',
       'speaker',
       'cfp',
+      'project',
     ]);
   });
 
@@ -48,6 +49,10 @@ describe('activity feed taxonomy (#790)', () => {
     ['cfp.submitted', 'cfp'],
     ['cfp.decided', 'cfp'],
     ['proposal.status_changed', 'cfp'],
+    ['project.created', 'project'],
+    ['project.task.created', 'project'],
+    ['project.task.status_changed', 'project'],
+    ['project.task.assigned', 'project'],
   ] as const)('maps %s → %s', (name, category) => {
     expect(categoryForEventName(name)).toBe(category);
   });
@@ -87,6 +92,7 @@ describe('activity feed taxonomy (#790)', () => {
       'sponsor',
       'speaker',
       'cfp',
+      'project',
     ]);
   });
 
@@ -144,6 +150,19 @@ describe('activity feed taxonomy (#790)', () => {
         href: 'https://evil.example/phish',
       })
     ).toBe('/organizer/events/demo/activity');
+
+    expect(buildActivityHref('demo', 'project', {})).toBe(
+      '/organizer/events/demo/projects'
+    );
+    expect(
+      buildActivityHref('demo', 'project', { projectId: 'proj_1' })
+    ).toBe('/organizer/events/demo/projects/proj_1');
+    expect(
+      buildActivityHref('demo', 'project', {
+        projectId: 'proj_1',
+        taskId: 'task_1',
+      })
+    ).toBe('/organizer/events/demo/projects/proj_1?taskId=task_1');
   });
 
   it('maps a DomainEvent row into a serializable feed item', () => {

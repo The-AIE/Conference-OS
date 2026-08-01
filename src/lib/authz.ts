@@ -63,6 +63,11 @@ export const AUTH_ACTIONS = [
   "cfp:approve",
   /** Event-scoped: full organizer event workspace (not pure REVIEWER). #446 */
   "event:manage",
+  /** Event-scoped: view the Production Hub project/task board. #970 */
+  "tasks:view",
+  /** Event-scoped: create/edit/move/assign Production Hub tasks + manage
+   *  team members (OWNER/ADMIN only, same as event:manage). #970 */
+  "tasks:manage",
 ] as const;
 
 export type AuthzAction = (typeof AUTH_ACTIONS)[number];
@@ -134,6 +139,8 @@ export const EVENT_MEMBER_PERMISSION_MATRIX: Readonly<
     "cfp:review",
     "cfp:approve",
     "event:manage",
+    "tasks:view",
+    "tasks:manage",
     "attendee:home",
   ],
   ADMIN: [
@@ -145,6 +152,8 @@ export const EVENT_MEMBER_PERMISSION_MATRIX: Readonly<
     "cfp:review",
     "cfp:approve",
     "event:manage",
+    "tasks:view",
+    "tasks:manage",
     "attendee:home",
   ],
   REVIEWER: ["reviewer:queue", "cfp:review", "attendee:home"],

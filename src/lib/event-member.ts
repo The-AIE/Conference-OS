@@ -459,3 +459,78 @@ export async function getCurrentUserForEventMember(): Promise<{
 } | null> {
   return getCurrentUser();
 }
+
+// ─── General team management (#970 Production Hub team page) ─────────────
+//
+// Distinct from the two REVIEWER-only helpers above (which back the CFP
+// reviewer-invite flow and deliberately never touch role for OWNER/ADMIN
+// rows). These operate on any {@link EventMemberRole} — a team page needs to
+// add/remove OWNER and ADMIN rows too, not just reviewers.
+
+/** List ACTIVE members of an event, most-recently-added first. */
+export async function listEventMembers(
+  eventId: string
+): Promise<EventMemberRecord[]> {
+  const rows = await prisma.eventMember.findMany({
+    where: { eventId, status: "ACTIVE" },
+    orderBy: { createdAt: "desc" },
+    select: { id: true, eventId: true, role: true, email: true, userId: true, status: true },
+  });
+  return rows;
+}
+
+/**
+ * Add a team member, or reactivate + set the role on a previously-removed
+ * row for the same (eventId, email). Unlike {@link upsertEventMemberReviewer},
+ * this DOES set the requested role on an existing ACTIVE row too — a team
+ * page is explicitly a role-management surface, not just a reviewer-invite
+ * shortcut.
+ */
+export async function upsertEventMember(params: {
+  eventId: string;
+  email: string;
+  role: EventMemberRole;
+  userId?: string | null;
+}): Promise<{ id: string }> {
+  const email = normalizeEventMemberEmail(params.email);
+  const existing = await prisma.eventMember.findUnique({
+    where: { eventId_email: { eventId: params.eventId, email } },
+    select: { id: true },
+  });
+
+  if (existing) {
+    await prisma.eventMember.update({
+      where: { id: existing.id },
+      data: {
+        status: "ACTIVE",
+        role: params.role,
+        ...(params.userId ? { userId: params.userId } : {}),
+      },
+    });
+    return { id: existing.id };
+  }
+
+  const created = await prisma.eventMember.create({
+    data: {
+      eventId: params.eventId,
+      email,
+      role: params.role,
+      status: "ACTIVE",
+      userId: params.userId ?? null,
+    },
+    select: { id: true },
+  });
+  return created;
+}
+
+/** Soft-remove any ACTIVE member (any role) by (eventId, email). */
+export async function softRemoveEventMember(params: {
+  eventId: string;
+  email: string;
+}): Promise<void> {
+  const email = normalizeEventMemberEmail(params.email);
+  await prisma.eventMember.updateMany({
+    where: { eventId: params.eventId, email, status: "ACTIVE" },
+    data: { status: "REMOVED" },
+  });
+}

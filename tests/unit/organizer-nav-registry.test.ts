@@ -48,6 +48,7 @@ const EXPECTED: Array<{ name: string; segment: string; isRoot?: boolean }> = [
   { name: 'Virtual', segment: 'virtual' },
   // Integrations removed from organizer Operations nav (#730) — admin-only hub.
   { name: 'Settings', segment: 'settings' },
+  { name: 'Projects', segment: 'projects' },
 ];
 
 // Mirror of layout.tsx's active-state logic, kept in sync deliberately so the
