@@ -5,10 +5,13 @@
  * via any medium, is strictly prohibited.
  */
 
+import { revalidatePath } from "next/cache";
 import { createClerkClient } from "@clerk/backend";
 import { auth } from "@clerk/nextjs/server";
+import { requireAdmin } from "@/lib/auth";
 import { requireAuthorized } from "@/lib/authz";
 import { prisma } from "@/lib/db";
+import { withSerializableRetry } from "@/lib/prisma-retry";
 import { EULA_VERSION, isEulaAcceptanceSatisfied } from "@/lib/legal/eula";
 import {
   hasAcceptedEulaVersion,
@@ -20,9 +23,28 @@ import {
   tryClaimAdminSlot,
 } from "@/lib/setup/admin-claim";
 import {
+  computeFirstRunStep,
+  defaultEventEndDate,
+  buildSlugCandidates,
+  type FirstRunStep,
+} from "@/lib/setup/first-run";
+import {
   runHardeningPass,
   type HardeningReport,
 } from "@/lib/hardening";
+import {
+  normalizeOrganizationInput,
+  validateOrganizationInput,
+  type OrganizationFieldErrors,
+} from "@/lib/organization";
+import {
+  FEATURE_FLAGS,
+  mergeEventFeatures,
+  type FeatureFlag,
+} from "@/lib/event-features";
+import { getThemePreset, type ThemePresetId } from "@/lib/theme";
+import { slugify } from "@/lib/slug";
+import { createEvent as createEventAction } from "@/app/(admin)/organizer/events/new/actions";
 
 const clerk = createClerkClient({
   secretKey: process.env.CLERK_SECRET_KEY!,
@@ -99,7 +121,7 @@ export async function hasAcceptedCurrentEula(): Promise<boolean> {
  * Never returns a partial report to unauthorized callers.
  */
 export async function getSetupHardeningReport(): Promise<HardeningReport> {
-  await assertCanReadSetupHardeningReport();
+  await assertFirstRunOrAdmin();
   return runHardeningPass({
     applyFixes: false,
     forceProduction:
@@ -109,11 +131,18 @@ export async function getSetupHardeningReport(): Promise<HardeningReport> {
 }
 
 /**
- * Gate for getSetupHardeningReport. First-run path mirrors claimAdminRole
- * (signed in + no admin yet). After setup completes, only organizer admins
- * may read the report (same spine as /organizer/admin/hardening).
+ * Shared gate for every first-run wizard read/write that must work BEFORE an
+ * admin exists (so the very first user can complete setup) and must still be
+ * safe to call AFTER setup completes (so re-opening /setup, or a stray call
+ * from a stale tab, never leaks or mutates anything for a non-admin).
+ * First-run path mirrors claimAdminRole (signed in + no admin yet). Once an
+ * admin exists, only organizer admins may proceed (same spine as
+ * /organizer/admin/hardening). Originally written for
+ * getSetupHardeningReport (issue #667); reused by the org-identity,
+ * event-quick-create, and feature-flag steps added for #28 so all of them
+ * share one auth decision instead of five slightly-different copies.
  */
-async function assertCanReadSetupHardeningReport(): Promise<void> {
+async function assertFirstRunOrAdmin(): Promise<void> {
   const { userId } = await auth();
   if (userId) {
     const adminExists = await checkAdminExists();
@@ -122,8 +151,260 @@ async function assertCanReadSetupHardeningReport(): Promise<void> {
     }
   }
   // Unsigned, or setup already complete: require organizer admin.
-  // requireAuthorized redirects (fail-closed); never fall through to report.
+  // requireAuthorized redirects (fail-closed); never fall through.
   await requireAuthorized("organizer:admin");
+}
+
+/**
+ * Aggregate status for the first-run wizard's step machine (#28). Computed
+ * fresh on every call — no caching — so two browser tabs / a slow first
+ * session never see stale progress.
+ */
+export interface FirstRunStatus {
+  step: FirstRunStep;
+  adminExists: boolean;
+  organization: { name: string; tagline: string | null; logoUrl: string | null } | null;
+  eventCount: number;
+  firstEvent: { id: string; slug: string; name: string } | null;
+}
+
+export async function getFirstRunStatus(): Promise<FirstRunStatus> {
+  await assertFirstRunOrAdmin();
+
+  const [adminExists, organization, eventCount, firstEvent] = await Promise.all([
+    checkAdminExists(),
+    prisma.organization.findFirst({
+      select: { name: true, tagline: true, logoUrl: true },
+    }),
+    prisma.event.count(),
+    prisma.event.findFirst({
+      orderBy: { createdAt: "asc" },
+      select: { id: true, slug: true, name: true },
+    }),
+  ]);
+
+  const step = computeFirstRunStep({
+    adminExists,
+    hasOrgIdentity: Boolean(organization?.name),
+    eventCount,
+  });
+
+  return { step, adminExists, organization, eventCount, firstEvent };
+}
+
+export type SaveFirstRunOrgIdentityInput = {
+  name: string;
+  tagline?: string;
+  logoUrl?: string;
+};
+
+export type SaveFirstRunOrgIdentityResult =
+  | { ok: true }
+  | { ok: false; errors?: OrganizationFieldErrors; message?: string };
+
+/**
+ * Step 1 of the first-run wizard: org identity (name, tagline, logo). Writes
+ * ONLY these three fields on the Organization singleton — deliberately
+ * narrower than the full site-admin branding form
+ * (src/app/(admin)/organizer/organization/actions.ts's saveOrganization),
+ * which stays the place for the rest of the branding fields later. Reuses
+ * that module's own validation/normalization so the two forms can never
+ * disagree about what a valid name/logo URL looks like.
+ */
+export async function saveFirstRunOrgIdentity(
+  input: SaveFirstRunOrgIdentityInput
+): Promise<SaveFirstRunOrgIdentityResult> {
+  await assertFirstRunOrAdmin();
+
+  const formInput = {
+    name: input.name,
+    tagline: input.tagline ?? "",
+    logoUrl: input.logoUrl ?? "",
+  };
+  const errors = validateOrganizationInput(formInput);
+  if (Object.keys(errors).length > 0) {
+    return { ok: false, errors };
+  }
+
+  const data = normalizeOrganizationInput(formInput);
+
+  try {
+    // Organization is a singleton with no DB-level uniqueness constraint of
+    // its own (it's identified by "the only row", not a natural key), so a
+    // plain find-then-create-or-update is racy under concurrent first
+    // saves — two requests can each observe no row and both create one.
+    // withSerializableRetry (src/lib/prisma-retry.ts, already used for
+    // exactly this "read, decide, write" shape elsewhere in this codebase)
+    // makes Postgres itself detect and reject the losing concurrent
+    // transaction instead of silently producing two Organization rows.
+    await withSerializableRetry(async (tx) => {
+      const existing = await tx.organization.findFirst({ select: { id: true } });
+      if (existing) {
+        await tx.organization.update({ where: { id: existing.id }, data });
+      } else {
+        await tx.organization.create({
+          data: { ...data, name: data.name ?? "ConferenceOS" },
+        });
+      }
+    });
+  } catch (error) {
+    const code = (error as { code?: string })?.code;
+    if (code === "P2021") {
+      return {
+        ok: false,
+        message:
+          "The Organization table does not exist yet. Apply the pending database migration, then try again.",
+      };
+    }
+    throw error;
+  }
+
+  revalidatePath("/");
+  return { ok: true };
+}
+
+export type CreateFirstRunEventInput = {
+  name: string;
+  /** ISO date string from a <input type="date"> field. */
+  startDate: string;
+  themePresetId?: ThemePresetId;
+};
+
+export type CreateFirstRunEventResult =
+  | { success: true; eventId: string; slug: string }
+  | { success: false; error: string };
+
+/**
+ * Step 3 of the first-run wizard: quick-create the first event. Requires an
+ * admin to already exist (steps run in order: org identity, then admin
+ * claim, then this) — reuses the same `createEvent` action the full
+ * "New event" form uses (src/app/(admin)/organizer/events/new/actions.ts)
+ * rather than re-implementing slug uniqueness/validation, then layers on:
+ * an auto-generated, deduped slug (quick-create asks for a name only, not a
+ * slug), a default one-day end date, and — since Event, not Organization,
+ * is what actually carries the theme columns (see src/lib/theme.ts) — the
+ * chosen branding theme preset applied to the newly created event.
+ */
+export async function createFirstRunEvent(
+  input: CreateFirstRunEventInput
+): Promise<CreateFirstRunEventResult> {
+  await requireAdmin();
+
+  const name = input.name?.trim();
+  if (!name) {
+    return { success: false, error: "Event name is required." };
+  }
+  const startDate = new Date(input.startDate);
+  if (Number.isNaN(startDate.getTime())) {
+    return { success: false, error: "Enter a valid start date." };
+  }
+  const endDate = defaultEventEndDate(startDate);
+
+  const base = slugify(name);
+  let slug: string | null = null;
+  for (const candidate of buildSlugCandidates(base)) {
+    const taken = await prisma.event.findUnique({
+      where: { slug: candidate },
+      select: { id: true },
+    });
+    if (!taken) {
+      slug = candidate;
+      break;
+    }
+  }
+  if (!slug) {
+    return {
+      success: false,
+      error: "Could not generate a unique event URL. Try a different name.",
+    };
+  }
+
+  const result = await createEventAction({
+    name,
+    slug,
+    startDate,
+    endDate,
+    status: "DRAFT",
+  });
+  if (!result.success || !result.eventId) {
+    return { success: false, error: result.error ?? "Failed to create event." };
+  }
+
+  if (input.themePresetId) {
+    const preset = getThemePreset(input.themePresetId);
+    if (preset) {
+      // The event itself was already created successfully above — that's
+      // the outcome that matters. Theme is cosmetic and editable later from
+      // the event's own settings, so a failure here is logged and swallowed
+      // rather than turning a successful event creation into a reported
+      // failure (the caller would otherwise see `success: false` for an
+      // event that, in fact, now exists).
+      try {
+        await prisma.event.update({
+          where: { id: result.eventId },
+          data: {
+            themePrimaryColor: preset.themePrimaryColor,
+            themeAccentColor: preset.themeAccentColor,
+            themeDarkBg: preset.themeDarkBg,
+            themeFont: preset.themeFont,
+            themeButtonStyle: preset.themeButtonStyle,
+          },
+        });
+      } catch (error) {
+        console.error(
+          `[createFirstRunEvent] Event ${result.eventId} created, but applying theme preset "${input.themePresetId}" failed:`,
+          error
+        );
+      }
+    }
+  }
+
+  revalidatePath("/organizer/events");
+  return { success: true, eventId: result.eventId, slug };
+}
+
+export type SaveFirstRunFeatureFlagsResult =
+  | { success: true }
+  | { success: false; error: string };
+
+/**
+ * Step 5 of the first-run wizard: an initial set of product feature flags
+ * for the just-created event (src/lib/event-features.ts). Only known
+ * `FEATURE_FLAGS` keys are ever written — an unrecognized key in the input
+ * is silently dropped rather than passed through, so a stale/hostile client
+ * can never smuggle an arbitrary key into `Event.features` (matching the
+ * reconstruct-don't-preserve pattern this campaign's review chains have
+ * landed on repeatedly for JSON config fields).
+ */
+export async function saveFirstRunFeatureFlags(
+  eventId: string,
+  flags: Partial<Record<FeatureFlag, boolean>>
+): Promise<SaveFirstRunFeatureFlagsResult> {
+  await requireAdmin();
+
+  const event = await prisma.event.findUnique({
+    where: { id: eventId },
+    select: { id: true, slug: true, features: true },
+  });
+  if (!event) {
+    return { success: false, error: "Event not found." };
+  }
+
+  const patch: Record<string, boolean> = {};
+  for (const flag of FEATURE_FLAGS) {
+    if (typeof flags[flag] === "boolean") {
+      patch[flag] = flags[flag] as boolean;
+    }
+  }
+
+  const merged = mergeEventFeatures(event.features, patch);
+  await prisma.event.update({
+    where: { id: eventId },
+    data: { features: merged },
+  });
+
+  revalidatePath(`/organizer/events/${event.slug}`);
+  return { success: true };
 }
 
 /**
