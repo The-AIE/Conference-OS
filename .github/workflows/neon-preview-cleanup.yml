@@ -2,13 +2,18 @@ name: Neon preview branch cleanup
 
 # The Neon integration creates a `preview/<git-branch>` database branch for every
 # preview deployment, and nothing deletes it when the PR closes. The nonprod Neon
-# project is on a 10-branch plan, so the branches accumulated until provisioning
+# project was on a 10-branch plan, so the branches accumulated until provisioning
 # started failing with "Branch limit reached" — which fails the *integrations*
 # step before any build log exists, so every open PR showed an unexplained
 # "Resource provisioning failed" while main (reusing its branch) stayed green.
 #
 # Two triggers: delete this PR's branch when it closes, and a scheduled sweep for
-# branches whose PR closed while this workflow was down or before it existed.
+# branches whose PR closed while this workflow was down or before it existed. The
+# sweep also trims branches older than MAX_AGE_DAYS even with the PR still open —
+# extra branches bill hourly, and Vercel simply reprovisions on the next push.
+#
+# Neon's branch `updated_at` is not an idleness signal (it moves for every branch
+# at once), so age is the only honest proxy available from the API.
 #
 # Requires the NEON_API_KEY secret. Without it the job no-ops rather than failing,
 # so a fork or a de-provisioned key does not turn the PR queue red.
@@ -32,6 +37,8 @@ env:
   NEON_PROJECT_ID: late-bird-18331789
   # Never delete these: default/long-lived branches and the schema rehearsal baseline.
   PROTECTED_BRANCHES: "main,demo,schema-rehearsal-baseline,preview/release"
+  # Trim a preview branch after this many days even if its PR is still open.
+  MAX_AGE_DAYS: "7"
 
 jobs:
   cleanup:
@@ -53,17 +60,23 @@ jobs:
           base="https://console.neon.tech/api/v2/projects/$NEON_PROJECT_ID/branches"
 
           gh api --paginate "repos/$REPO/pulls?state=open&per_page=100" \
-            --jq '.[].head.ref' | sed 's#^#preview/#' | sort -u > /tmp/keep.txt
-          printf '%s\n' "$PROTECTED_BRANCHES" | tr ',' '\n' >> /tmp/keep.txt
+            --jq '.[].head.ref' | sed 's#^#preview/#' | sort -u > /tmp/open-prs.txt
+          printf '%s\n' "$PROTECTED_BRANCHES" | tr ',' '\n' > /tmp/protected.txt
 
-          api "$base" | jq -r '.branches[] | select(.default | not) | "\(.id)\t\(.name)"' > /tmp/branches.tsv
+          cutoff=$(date -u -d "$MAX_AGE_DAYS days ago" +%s)
+          api "$base" \
+            | jq -r '.branches[] | select(.default | not) | "\(.id)\t\(.name)\t\(.created_at)"' \
+            > /tmp/branches.tsv
 
           deleted=0
-          while IFS=$'\t' read -r id name; do
+          while IFS=$'\t' read -r id name created; do
             [ -n "$name" ] || continue
             case "$name" in preview/*) ;; *) continue ;; esac
-            if grep -Fxq "$name" /tmp/keep.txt; then continue; fi
-            echo "deleting $name ($id)"
+            grep -Fxq "$name" /tmp/protected.txt && continue
+            aged_out=false
+            if [ "$(date -u -d "$created" +%s)" -lt "$cutoff" ]; then aged_out=true; fi
+            if grep -Fxq "$name" /tmp/open-prs.txt && [ "$aged_out" = false ]; then continue; fi
+            echo "deleting $name ($id, created $created, aged-out=$aged_out)"
             api -X DELETE "$base/$id" > /dev/null
             deleted=$((deleted + 1))
             sleep 2
