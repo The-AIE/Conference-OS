@@ -114,7 +114,10 @@
     "postcss": "^8.5.18",
     "js-yaml": "^5.2.2",
     "sharp": "^0.35.0",
-    "@hono/node-server": "^1.19.17"
+    "@hono/node-server": "^1.19.17",
+    "@lhci/cli": {
+      "uuid": "^11.1.1"
+    }
   },
   "lint-staged": {
     "*.{ts,tsx,mts,cts}": [
