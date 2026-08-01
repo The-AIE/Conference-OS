@@ -22,6 +22,7 @@ import {
   type AttendeeMessageDb,
 } from '@/lib/attendee-messages';
 import type { CommPreferenceDb } from '@/lib/comm-preferences';
+import type { PushSubscriptionDb } from '@/lib/push-subscriptions';
 
 vi.mock('@/lib/resend', () => ({
   isResendConfigured: vi.fn(() => false),
@@ -40,6 +41,18 @@ vi.mock('@/lib/twilio', () => ({
     error: 'Twilio not configured',
   })),
 }));
+
+vi.mock('@/lib/push-subscriptions', () => ({
+  sendPushToEmail: vi.fn(async () => ({
+    attempted: 0,
+    sent: 0,
+    results: [],
+    skippedPreference: false,
+  })),
+}));
+
+/** Never dereferenced — `sendPushToEmail` is mocked above. */
+const pushDb = {} as unknown as PushSubscriptionDb;
 
 type BlockRow = {
   id: string;
@@ -617,7 +630,7 @@ describe('sendPeerMessage integrates safety when db has safety surface', () => {
       fromRegistrationId: 'reg-a',
       toRegistrationId: 'reg-b',
       body: 'Still trying to reach you',
-    });
+    }, pushDb);
 
     expect(result.ok).toBe(false);
     if (!result.ok) {
@@ -673,7 +686,7 @@ describe('sendPeerMessage integrates safety when db has safety surface', () => {
       fromRegistrationId: 'reg-a',
       toRegistrationId: 'reg-b',
       body: 'One more message',
-    });
+    }, pushDb);
 
     expect(result.ok).toBe(false);
     if (!result.ok) {

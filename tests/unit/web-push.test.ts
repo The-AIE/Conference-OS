@@ -179,4 +179,83 @@ describe('web-push (#74)', () => {
     expect(result.success).toBe(false);
     expect(result.gone).toBe(true);
   });
+
+  describe('SSRF hardening on the stored endpoint', () => {
+    const fetchMock = vi.fn(async () => new Response(null, { status: 201 }));
+
+    beforeEach(() => {
+      const keys = generateVapidKeys();
+      process.env.VAPID_PUBLIC_KEY = keys.publicKey;
+      process.env.VAPID_PRIVATE_KEY = keys.privateKey;
+      fetchMock.mockClear();
+      vi.stubGlobal('fetch', fetchMock);
+    });
+
+    async function expectRejectedWithoutFetching(endpoint: string) {
+      const sub = generateSubscriptionKeys();
+      const result = await sendWebPush(
+        { endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
+        { title: 'x' }
+      );
+      expect(result.success).toBe(false);
+      expect(fetchMock).not.toHaveBeenCalled();
+    }
+
+    it('rejects a raw IPv4 literal endpoint without ever calling fetch', async () => {
+      await expectRejectedWithoutFetching('https://127.0.0.1/steal');
+    });
+
+    it('rejects a decimal-obfuscated IPv4 literal endpoint without ever calling fetch', async () => {
+      await expectRejectedWithoutFetching('https://2130706433/steal');
+    });
+
+    it('rejects a localhost endpoint without ever calling fetch', async () => {
+      await expectRejectedWithoutFetching('https://localhost/steal');
+    });
+
+    it('rejects a .local mDNS endpoint without ever calling fetch', async () => {
+      await expectRejectedWithoutFetching('https://printer.local/steal');
+    });
+
+    it('rejects a .internal endpoint without ever calling fetch', async () => {
+      await expectRejectedWithoutFetching('https://vault.internal/steal');
+    });
+
+    it('rejects a plain http (not https) endpoint without ever calling fetch', async () => {
+      await expectRejectedWithoutFetching('http://fcm.googleapis.com/fcm/send/x');
+    });
+
+    it('never follows a redirect response', async () => {
+      fetchMock.mockResolvedValue(
+        new Response(null, {
+          status: 302,
+          headers: { Location: 'https://169.254.169.254/latest/meta-data/' },
+        })
+      );
+      const sub = generateSubscriptionKeys();
+      const result = await sendWebPush(
+        { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
+        { title: 'x' }
+      );
+      expect(result.success).toBe(false);
+      expect(result.statusCode).toBe(302);
+      // Exactly one call — a redirect is reported, never followed with a
+      // second request to whatever Location pointed at.
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('requests redirect: manual and an abort signal on every send', async () => {
+      const sub = generateSubscriptionKeys();
+      await sendWebPush(
+        { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
+        { title: 'x' }
+      );
+      const [, init] = fetchMock.mock.calls[0] as unknown as [
+        string,
+        RequestInit,
+      ];
+      expect(init.redirect).toBe('manual');
+      expect(init.signal).toBeInstanceOf(AbortSignal);
+    });
+  });
 });

@@ -25,6 +25,7 @@ import {
   type MessageSafetyDb,
 } from '@/lib/message-safety';
 import { assertClean, ModerationError } from '@/lib/moderation';
+import { sendPushToEmail, type PushSubscriptionDb } from '@/lib/push-subscriptions';
 import { publicAppUrl } from '@/lib/public-app-url';
 import { isResendConfigured, sendEmail } from '@/lib/resend';
 import { isTwilioConfigured, sendSms } from '@/lib/twilio';
@@ -535,7 +536,8 @@ export async function assertCanMessagePeer(
 export async function sendPeerMessage(
   db: AttendeeMessageDb,
   prefDb: CommPreferenceDb,
-  input: SendPeerMessageInput
+  input: SendPeerMessageInput,
+  pushDb: PushSubscriptionDb
 ): Promise<SendPeerMessageResult> {
   let body: string;
   try {
@@ -664,9 +666,13 @@ export async function sendPeerMessage(
 
   const delivery = await deliverPeerNotification({
     prefDb,
+    pushDb,
     toEmail: toReg.email,
     toPhone: toReg.phone ?? null,
     smsConsent: toReg.smsConsent ?? null,
+    replyUrl,
+    // Direction-independent so both sides of a thread collapse to one tag.
+    threadKey: [input.fromRegistrationId, input.toRegistrationId].sort().join('-'),
     content,
   });
 
@@ -721,17 +727,25 @@ export type DeliveryAttemptResult = {
   anySuccess: boolean;
   email?: { attempted: boolean; success: boolean; skipped?: boolean; error?: string };
   sms?: { attempted: boolean; success: boolean; skipped?: boolean; error?: string };
+  push?: { attempted: boolean; success: boolean; skipped?: boolean; error?: string };
   errors: string[];
 };
 
 /**
- * Relay notify on community channel prefs. Graceful when Resend/Twilio unconfigured.
+ * Relay notify on community channel prefs. Graceful when Resend/Twilio/push
+ * unconfigured. Push (#74 B33) is a bonus channel alongside email/SMS — it
+ * never replaces them, and `sendPushToEmail` enforces the CommPreference
+ * push × community opt-out itself.
  */
 export async function deliverPeerNotification(args: {
   prefDb: CommPreferenceDb;
+  pushDb: PushSubscriptionDb;
   toEmail: string;
   toPhone: string | null;
   smsConsent: boolean | null;
+  replyUrl: string;
+  /** Stable per-thread key so this + later messages replace one push notification, not stack. */
+  threadKey: string;
   content: { subject: string; text: string; html: string; sms: string };
 }): Promise<DeliveryAttemptResult> {
   const errors: string[] = [];
@@ -830,7 +844,54 @@ export async function deliverPeerNotification(args: {
     }
   }
 
-  return { anySuccess, email: emailResult, sms: smsResult, errors };
+  let pushResult: DeliveryAttemptResult['push'];
+  try {
+    // Deliberately generic: unlike email/SMS (already gated behind the
+    // recipient's own inbox/phone), a push notification renders on a lock
+    // screen anyone nearby can see. Never put the sender's name or any
+    // message content in the payload — only that a message is waiting.
+    const pushSent = await sendPushToEmail(
+      args.toEmail,
+      {
+        title: 'New message on ConferenceOS',
+        body: 'Open the app to read and reply.',
+        url: args.replyUrl,
+        tag: `peer-message-${args.threadKey}`,
+      },
+      {
+        pushDb: args.pushDb,
+        prefDb: args.prefDb,
+        category: PEER_MESSAGE_COMM_CATEGORY,
+      }
+    );
+    pushResult = pushSent.skippedPreference
+      ? {
+          attempted: false,
+          success: false,
+          skipped: true,
+          error: 'Recipient opted out of community push',
+        }
+      : {
+          attempted: pushSent.attempted > 0,
+          success: pushSent.sent > 0,
+          skipped: pushSent.attempted === 0,
+          error:
+            pushSent.attempted > 0 && pushSent.sent === 0
+              ? 'No push subscription accepted the notification'
+              : undefined,
+        };
+    if (pushSent.sent > 0) {
+      anySuccess = true;
+    }
+  } catch (error) {
+    // Push is a bonus channel — a DB/lookup failure here must never make
+    // an otherwise-successful email/SMS relay look failed.
+    const message = error instanceof Error ? error.message : 'Push send failed';
+    console.warn('[attendee-messages] push relay threw', message);
+    pushResult = { attempted: false, success: false, skipped: true, error: message };
+  }
+
+  return { anySuccess, email: emailResult, sms: smsResult, push: pushResult, errors };
 }
 
 /**

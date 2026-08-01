@@ -220,3 +220,37 @@ export function buildReminderEmailBodies(input: {
 
   return { html, text };
 }
+
+/**
+ * Build a web-push payload for the session reminder (#74 B33 — push is a
+ * first-class channel alongside email/SMS in B8's preference matrix). The
+ * caller is responsible for the actual send + CommPreference check
+ * (`sendPushToEmail` in push-subscriptions.ts already enforces the latter).
+ */
+export function buildReminderPushPayload(input: {
+  sessionTitle: string;
+  eventName: string;
+  eventSlug: string;
+  minutesBefore: number;
+  roomName?: string | null;
+  baseUrl?: string | null;
+  /** Session-signup id, for a stable per-reminder tag (avoids collapsing
+   * with an unrelated reminder in the notification tray). */
+  signupId: string;
+}): { title: string; body: string; url: string; tag: string } {
+  const title = buildReminderEmailSubject({
+    sessionTitle: input.sessionTitle,
+    eventName: input.eventName,
+    minutesBefore: input.minutesBefore,
+  });
+  const room = input.roomName?.trim();
+  const body = room ? `${input.eventName} · ${room}` : input.eventName;
+  const base =
+    input.baseUrl?.replace(/\/$/, '') ||
+    process.env.NEXT_PUBLIC_APP_URL?.replace(/\/$/, '') ||
+    '';
+  const url = base
+    ? `${base}/events/${encodeURIComponent(input.eventSlug)}/me/agenda`
+    : `/events/${input.eventSlug}/me/agenda`;
+  return { title, body, url, tag: `session-reminder-${input.signupId}` };
+}

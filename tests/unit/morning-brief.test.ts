@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildAttendeeBrief,
   buildMorningBriefEmailBodies,
+  buildMorningBriefPushPayload,
   buildMorningBriefSmsBody,
   buildMorningBriefSubject,
   buildOrganizerBrief,
@@ -278,5 +279,18 @@ describe('email / SMS builders', () => {
         channel: 'email',
       })
     ).toBe('morning-brief-email-e1-ada@example.com-2026-09-12-attendee');
+  });
+
+  it('builds a web-push payload with title, headline, deep link, and a stable tag', () => {
+    const push = buildMorningBriefPushPayload(brief, 'https://example.com');
+    expect(push.title).toBe(buildMorningBriefSubject(brief));
+    expect(push.body).toBe(brief.headline);
+    expect(push.url).toBe('https://example.com/events/atai/me');
+    expect(push.tag).toBe(`morning-brief-${brief.eventId}-${brief.dayKey}-${brief.role}`);
+  });
+
+  it('falls back to a relative push URL when no base is configured', () => {
+    const push = buildMorningBriefPushPayload(brief, null);
+    expect(push.url).toBe(brief.deepLinkPath);
   });
 });

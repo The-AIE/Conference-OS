@@ -4,13 +4,28 @@
  * via any medium, is strictly prohibited.
  */
 
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   deletePushSubscriptionByEndpoint,
+  sendPushToEmail,
   upsertPushSubscription,
   validatePushSubscriptionInput,
   type PushSubscriptionDb,
 } from '@/lib/push-subscriptions';
+import { sendWebPush } from '@/lib/web-push';
+import type { CommPreferenceDb } from '@/lib/comm-preferences';
+
+vi.mock('@/lib/web-push', () => ({
+  sendWebPush: vi.fn(async () => ({ success: true, statusCode: 201 })),
+}));
+
+function makePrefDb(optedIn = true): CommPreferenceDb {
+  return {
+    commPreference: {
+      findUnique: vi.fn(async () => ({ optedIn })),
+    },
+  } as unknown as CommPreferenceDb;
+}
 
 function makeDb() {
   const rows = new Map<
@@ -83,6 +98,38 @@ describe('push-subscriptions (#74)', () => {
     expect(result.ok).toBe(false);
   });
 
+  it('accepts a normal-looking https push-service endpoint', () => {
+    const result = validatePushSubscriptionInput({
+      endpoint: 'https://fcm.googleapis.com/fcm/send/abc123',
+      keys: { p256dh: 'abc', auth: 'def' },
+    });
+    expect(result.ok).toBe(true);
+  });
+
+  it('rejects a raw IP literal endpoint (SSRF hardening)', () => {
+    const result = validatePushSubscriptionInput({
+      endpoint: 'https://127.0.0.1/steal',
+      keys: { p256dh: 'abc', auth: 'def' },
+    });
+    expect(result.ok).toBe(false);
+  });
+
+  it('rejects a localhost endpoint (SSRF hardening)', () => {
+    const result = validatePushSubscriptionInput({
+      endpoint: 'https://localhost/steal',
+      keys: { p256dh: 'abc', auth: 'def' },
+    });
+    expect(result.ok).toBe(false);
+  });
+
+  it('rejects an .internal endpoint (SSRF hardening)', () => {
+    const result = validatePushSubscriptionInput({
+      endpoint: 'https://vault.internal/steal',
+      keys: { p256dh: 'abc', auth: 'def' },
+    });
+    expect(result.ok).toBe(false);
+  });
+
   it('upserts by endpoint', async () => {
     const { db, rows } = makeDb();
     const first = await upsertPushSubscription(
@@ -125,5 +172,104 @@ describe('push-subscriptions (#74)', () => {
       db
     );
     expect(count).toBe(1);
+  });
+});
+
+describe('sendPushToEmail (#74)', () => {
+  beforeEach(() => {
+    vi.mocked(sendWebPush).mockReset();
+  });
+
+  it('sends to every subscription for the email in parallel, not serially', async () => {
+    const { db } = makeDb();
+    await upsertPushSubscription(
+      { endpoint: 'https://push.example/1', keys: { p256dh: 'p1', auth: 'a1' }, email: 'a@b.com' },
+      db
+    );
+    await upsertPushSubscription(
+      { endpoint: 'https://push.example/2', keys: { p256dh: 'p2', auth: 'a2' }, email: 'a@b.com' },
+      db
+    );
+
+    // Deferred promises, so this genuinely distinguishes parallel from
+    // serial: a serial `for` loop awaiting each send in turn would never
+    // even START the second send while the first is still pending — this
+    // asserts it DOES start, before either one is allowed to resolve.
+    const started: string[] = [];
+    const releasers = new Map<string, () => void>();
+    vi.mocked(sendWebPush).mockImplementation(async (sub) => {
+      started.push(sub.endpoint);
+      await new Promise<void>((resolve) => {
+        releasers.set(sub.endpoint, resolve);
+      });
+      return { success: true, statusCode: 201 };
+    });
+
+    const pending = sendPushToEmail(
+      'a@b.com',
+      { title: 'x' },
+      { pushDb: db, prefDb: makePrefDb() }
+    );
+
+    // Give both mocked sends a chance to start (their sync prefix runs
+    // before either awaits its own release) before releasing either one.
+    await vi.waitFor(() => expect(started).toHaveLength(2));
+    expect(started).toContain('https://push.example/1');
+    expect(started).toContain('https://push.example/2');
+
+    releasers.get('https://push.example/1')?.();
+    releasers.get('https://push.example/2')?.();
+    const result = await pending;
+
+    expect(result.attempted).toBe(2);
+    expect(result.sent).toBe(2);
+  });
+
+  it('deletes gone subscriptions and still counts the surviving one as sent', async () => {
+    const { db, rows } = makeDb();
+    await upsertPushSubscription(
+      { endpoint: 'https://push.example/gone', keys: { p256dh: 'p1', auth: 'a1' }, email: 'a@b.com' },
+      db
+    );
+    await upsertPushSubscription(
+      { endpoint: 'https://push.example/ok', keys: { p256dh: 'p2', auth: 'a2' }, email: 'a@b.com' },
+      db
+    );
+
+    vi.mocked(sendWebPush).mockImplementation(async (sub) => {
+      if (sub.endpoint === 'https://push.example/gone') {
+        return { success: false, gone: true, error: 'Gone' };
+      }
+      return { success: true, statusCode: 201 };
+    });
+
+    const result = await sendPushToEmail(
+      'a@b.com',
+      { title: 'x' },
+      { pushDb: db, prefDb: makePrefDb() }
+    );
+
+    expect(result.attempted).toBe(2);
+    expect(result.sent).toBe(1);
+    expect(rows.has('https://push.example/gone')).toBe(false);
+    expect(rows.has('https://push.example/ok')).toBe(true);
+  });
+
+  it('reports skippedPreference and never queries subscriptions when opted out', async () => {
+    const { db } = makeDb();
+    await upsertPushSubscription(
+      { endpoint: 'https://push.example/3', keys: { p256dh: 'p', auth: 'a' }, email: 'a@b.com' },
+      db
+    );
+
+    const result = await sendPushToEmail(
+      'a@b.com',
+      { title: 'x' },
+      { pushDb: db, prefDb: makePrefDb(false) }
+    );
+
+    expect(result.skippedPreference).toBe(true);
+    expect(result.attempted).toBe(0);
+    expect(sendWebPush).not.toHaveBeenCalled();
   });
 });

@@ -746,6 +746,33 @@ export function buildMorningBriefSubject(brief: MorningBrief): string {
 }
 
 /**
+ * Web-push payload for the morning brief (#74 B33 — push is a first-class
+ * B8 channel alongside email/SMS). The caller sends via `sendPushToEmail`,
+ * which already enforces the CommPreference push × event_updates opt-out.
+ */
+export function buildMorningBriefPushPayload(
+  brief: MorningBrief,
+  baseUrl?: string | null
+): { title: string; body: string; url: string; tag: string } {
+  const origin =
+    baseUrl?.replace(/\/$/, '') ||
+    process.env.NEXT_PUBLIC_APP_URL?.replace(/\/$/, '') ||
+    '';
+  const url = origin ? `${origin}${brief.deepLinkPath}` : brief.deepLinkPath;
+  return {
+    title: buildMorningBriefSubject(brief),
+    body: brief.headline,
+    url,
+    // Scoped to event+day+role: a RETRY of this same brief replaces its
+    // own earlier notification instead of stacking (the service worker's
+    // shared default tag would otherwise collapse it with every OTHER
+    // push too). A different day or a different role for the same person
+    // gets its own distinct tag, so those still show as separate pushes.
+    tag: `morning-brief-${brief.eventId}-${brief.dayKey}-${brief.role}`,
+  };
+}
+
+/**
  * Compact SMS body (keep under ~320 chars when possible; Twilio segments OK).
  */
 export function buildMorningBriefSmsBody(

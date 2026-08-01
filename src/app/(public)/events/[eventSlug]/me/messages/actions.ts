@@ -22,6 +22,7 @@ import {
   type MessageSafetyDb,
   unblockPeer,
 } from '@/lib/message-safety';
+import type { PushSubscriptionDb } from '@/lib/push-subscriptions';
 
 type ActionResult = SendPeerMessageResult;
 
@@ -115,7 +116,8 @@ export async function sendAttendeeMessageAction(input: {
         toRegistrationId,
         body: input.body,
         inReplyToId: input.inReplyToId ?? null,
-      }
+      },
+      prisma as unknown as PushSubscriptionDb
     );
 
     if (result.ok) {

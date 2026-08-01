@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   assertNoContactLeak,
   buildPeerNotificationContent,
+  deliverPeerNotification,
   evaluateContactPolicy,
   messagePreview,
   normalizeMessageBody,
@@ -16,6 +17,8 @@ import {
   type AttendeeMessageDb,
 } from '@/lib/attendee-messages';
 import type { CommPreferenceDb } from '@/lib/comm-preferences';
+import { sendPushToEmail } from '@/lib/push-subscriptions';
+import type { PushSubscriptionDb } from '@/lib/push-subscriptions';
 
 vi.mock('@/lib/resend', () => ({
   isResendConfigured: vi.fn(() => false),
@@ -34,6 +37,18 @@ vi.mock('@/lib/twilio', () => ({
     error: 'Twilio not configured',
   })),
 }));
+
+vi.mock('@/lib/push-subscriptions', () => ({
+  sendPushToEmail: vi.fn(async () => ({
+    attempted: 0,
+    sent: 0,
+    results: [],
+    skippedPreference: false,
+  })),
+}));
+
+/** Never dereferenced — `sendPushToEmail` is mocked above. */
+const pushDb = {} as unknown as PushSubscriptionDb;
 
 function makePrefDb(optedOut: Array<{ channel: string; category: string }> = []): CommPreferenceDb {
   return {
@@ -280,7 +295,7 @@ describe('sendPeerMessage', () => {
       fromRegistrationId: 'reg-from',
       toRegistrationId: 'reg-to',
       body: 'Hi Grace!',
-    });
+    }, pushDb);
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.code).toBe('contact_policy');
@@ -297,7 +312,7 @@ describe('sendPeerMessage', () => {
       fromRegistrationId: 'reg-from',
       toRegistrationId: 'reg-to',
       body: 'Hi Grace!',
-    });
+    }, pushDb);
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.code).toBe('contact_policy');
   });
@@ -311,7 +326,7 @@ describe('sendPeerMessage', () => {
       fromRegistrationId: 'reg-from',
       toRegistrationId: 'reg-to',
       body: 'Hi Grace!',
-    });
+    }, pushDb);
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.code).toBe('contact_policy');
   });
@@ -327,7 +342,7 @@ describe('sendPeerMessage', () => {
       fromRegistrationId: 'reg-from',
       toRegistrationId: 'reg-to',
       body: 'Looking forward to the keynote.',
-    });
+    }, pushDb);
     expect(result.ok).toBe(true);
     if (result.ok) {
       // Unconfigured Resend/Twilio → FAILED status, not crash
@@ -362,7 +377,7 @@ describe('sendPeerMessage', () => {
       fromRegistrationId: 'reg-from',
       toRegistrationId: 'reg-to',
       body: 'Thanks for reaching out!',
-    });
+    }, pushDb);
     expect(result.ok).toBe(true);
   });
 
@@ -375,7 +390,7 @@ describe('sendPeerMessage', () => {
       fromRegistrationId: 'reg-from',
       toRegistrationId: 'reg-from',
       body: 'Hi me',
-    });
+    }, pushDb);
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.code).toBe('self_message');
   });
@@ -411,8 +426,144 @@ describe('sendPeerMessage', () => {
       fromRegistrationId: 'reg-from',
       toRegistrationId: 'reg-to',
       body: 'Wrong event',
-    });
+    }, pushDb);
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.code).toBe('recipient_not_found');
+  });
+});
+
+describe('deliverPeerNotification push leg', () => {
+  const content = buildPeerNotificationContent({
+    eventName: 'All Things AI',
+    senderFirstName: 'Ada',
+    senderLastName: 'Lovelace',
+    body: 'Looking forward to meeting at the workshop.',
+    replyUrl: 'https://example.com/events/ata/me/messages/reg-from',
+  });
+
+  beforeEach(() => {
+    vi.mocked(sendPushToEmail).mockReset();
+  });
+
+  it('reports push success and flips anySuccess even with email/SMS unconfigured', async () => {
+    vi.mocked(sendPushToEmail).mockResolvedValue({
+      attempted: 1,
+      sent: 1,
+      results: [{ success: true }],
+      skippedPreference: false,
+    });
+
+    const result = await deliverPeerNotification({
+      prefDb: makePrefDb(),
+      pushDb,
+      toEmail: 'grace@example.com',
+      toPhone: null,
+      smsConsent: null,
+      replyUrl: 'https://example.com/events/ata/me/messages/reg-from',
+      threadKey: 'reg-from-reg-to',
+      content,
+    });
+
+    expect(result.anySuccess).toBe(true);
+    expect(result.push).toEqual({
+      attempted: true,
+      success: true,
+      skipped: false,
+      error: undefined,
+    });
+    // Lock-screen-safe: never the sender's name or message content, and a
+    // stable per-thread tag so consecutive messages collapse to one.
+    expect(vi.mocked(sendPushToEmail)).toHaveBeenCalledWith(
+      'grace@example.com',
+      {
+        title: 'New message on ConferenceOS',
+        body: 'Open the app to read and reply.',
+        url: 'https://example.com/events/ata/me/messages/reg-from',
+        tag: 'peer-message-reg-from-reg-to',
+      },
+      expect.objectContaining({ category: 'community' })
+    );
+    const [, pushPayload] = vi.mocked(sendPushToEmail).mock.calls[0]!;
+    expect(pushPayload.title).not.toContain('Ada');
+    expect(pushPayload.body).not.toContain('workshop');
+  });
+
+  it('reports skipped when the recipient opted out of community push', async () => {
+    vi.mocked(sendPushToEmail).mockResolvedValue({
+      attempted: 0,
+      sent: 0,
+      results: [],
+      skippedPreference: true,
+    });
+
+    const result = await deliverPeerNotification({
+      prefDb: makePrefDb(),
+      pushDb,
+      toEmail: 'grace@example.com',
+      toPhone: null,
+      smsConsent: null,
+      replyUrl: 'https://example.com/events/ata/me/messages/reg-from',
+      threadKey: 'reg-from-reg-to',
+      content,
+    });
+
+    expect(result.anySuccess).toBe(false);
+    expect(result.push).toEqual({
+      attempted: false,
+      success: false,
+      skipped: true,
+      error: 'Recipient opted out of community push',
+    });
+  });
+
+  it('reports a failed-but-attempted push without throwing', async () => {
+    vi.mocked(sendPushToEmail).mockResolvedValue({
+      attempted: 1,
+      sent: 0,
+      results: [{ success: false, error: 'Push provider error' }],
+      skippedPreference: false,
+    });
+
+    const result = await deliverPeerNotification({
+      prefDb: makePrefDb(),
+      pushDb,
+      toEmail: 'grace@example.com',
+      toPhone: null,
+      smsConsent: null,
+      replyUrl: 'https://example.com/events/ata/me/messages/reg-from',
+      threadKey: 'reg-from-reg-to',
+      content,
+    });
+
+    expect(result.anySuccess).toBe(false);
+    expect(result.push).toEqual({
+      attempted: true,
+      success: false,
+      skipped: false,
+      error: 'No push subscription accepted the notification',
+    });
+  });
+
+  it('reports a skipped, non-throwing push when sendPushToEmail rejects (e.g. a DB error)', async () => {
+    vi.mocked(sendPushToEmail).mockRejectedValue(new Error('connection reset'));
+
+    const result = await deliverPeerNotification({
+      prefDb: makePrefDb(),
+      pushDb,
+      toEmail: 'grace@example.com',
+      toPhone: null,
+      smsConsent: null,
+      replyUrl: 'https://example.com/events/ata/me/messages/reg-from',
+      threadKey: 'reg-from-reg-to',
+      content,
+    });
+
+    expect(result.anySuccess).toBe(false);
+    expect(result.push).toEqual({
+      attempted: false,
+      success: false,
+      skipped: true,
+      error: 'connection reset',
+    });
   });
 });

@@ -18,6 +18,7 @@ import {
   isValidCommEmail,
   type CommPreferenceDb,
 } from '@/lib/comm-preferences';
+import { HttpUrlValidationError, normalizeOptionalHttpUrl } from '@/lib/url-validation';
 import {
   sendWebPush,
   type PushSubscriptionLike,
@@ -82,12 +83,22 @@ export type PushSubscriptionDb = {
 const ENDPOINT_MAX = 2048;
 const KEY_MAX = 256;
 
-function isHttpsEndpoint(endpoint: string): boolean {
+/**
+ * Reject an obviously-unsafe endpoint at subscribe time too (defense in
+ * depth alongside the same check `sendWebPush` applies before every send —
+ * see web-push.ts's SSRF-hardening comment): raw IP literals (including
+ * hex/decimal-obfuscated ones) and localhost/.local/.internal/home.arpa
+ * names are never a real browser push-service endpoint.
+ */
+function isSafePushEndpoint(endpoint: string): boolean {
   try {
-    const url = new URL(endpoint);
-    return url.protocol === 'https:';
-  } catch {
-    return false;
+    return normalizeOptionalHttpUrl(endpoint, {
+      label: 'Push endpoint',
+      kind: 'image', // https-only, same as the image-URL validator
+    }) !== null;
+  } catch (error) {
+    if (error instanceof HttpUrlValidationError) return false;
+    throw error;
   }
 }
 
@@ -98,8 +109,8 @@ export function validatePushSubscriptionInput(
   if (!endpoint || endpoint.length > ENDPOINT_MAX) {
     return { ok: false, error: 'Push endpoint is required' };
   }
-  if (!isHttpsEndpoint(endpoint)) {
-    return { ok: false, error: 'Push endpoint must be an https URL' };
+  if (!isSafePushEndpoint(endpoint)) {
+    return { ok: false, error: 'Push endpoint must be a public https URL' };
   }
   const p256dh = input.keys?.p256dh?.trim() ?? '';
   const auth = input.keys?.auth?.trim() ?? '';
@@ -202,22 +213,27 @@ export async function sendPushToEmail(
     take: 20,
   });
 
-  const results: SendWebPushResult[] = [];
-  let sent = 0;
-  for (const row of rows) {
-    const sub: PushSubscriptionLike = {
-      endpoint: row.endpoint,
-      keys: { p256dh: row.p256dh, auth: row.auth },
-    };
-    const result = await sendWebPush(sub, payload);
-    results.push(result);
-    if (result.success) sent += 1;
-    if (result.gone) {
-      await deps.pushDb.pushSubscription.deleteMany({
-        where: { endpoint: row.endpoint },
-      });
-    }
-  }
+  // Fan out to every device in parallel, not serially: this can run from
+  // a user-facing action (a peer message send), and sendWebPush already
+  // carries its own per-endpoint timeout — up to 20 SERIAL sends could
+  // otherwise stall that action for many times that timeout in the worst
+  // case (one recipient with many stale/slow devices).
+  const results = await Promise.all(
+    rows.map(async (row) => {
+      const sub: PushSubscriptionLike = {
+        endpoint: row.endpoint,
+        keys: { p256dh: row.p256dh, auth: row.auth },
+      };
+      const result = await sendWebPush(sub, payload);
+      if (result.gone) {
+        await deps.pushDb.pushSubscription.deleteMany({
+          where: { endpoint: row.endpoint },
+        });
+      }
+      return result;
+    })
+  );
+  const sent = results.filter((r) => r.success).length;
 
   return { attempted: rows.length, sent, results, skippedPreference: false };
 }

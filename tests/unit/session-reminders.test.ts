@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildReminderEmailBodies,
   buildReminderEmailSubject,
+  buildReminderPushPayload,
   computeReminderAt,
   DEFAULT_REMINDER_MINUTES_BEFORE,
   resolveReminderMinutesBefore,
@@ -119,5 +120,41 @@ describe('buildReminderEmailSubject / bodies', () => {
     expect(html).toContain('&lt;script&gt;');
     expect(html).toContain('A &amp; B &lt;C&gt;');
     expect(html).not.toContain('<script>');
+  });
+});
+
+describe('buildReminderPushPayload', () => {
+  it('builds a title, body, deep link, and per-signup tag', () => {
+    const payload = buildReminderPushPayload({
+      sessionTitle: 'Intro to Agents',
+      eventName: 'All Things AI',
+      eventSlug: 'all-things-ai-2026',
+      minutesBefore: 15,
+      roomName: 'Ballroom A',
+      baseUrl: 'https://example.com',
+      signupId: 'signup-1',
+    });
+    expect(payload.title).toBe(
+      'Starting in 15 min: Intro to Agents · All Things AI'
+    );
+    expect(payload.body).toBe('All Things AI · Ballroom A');
+    expect(payload.url).toBe(
+      'https://example.com/events/all-things-ai-2026/me/agenda'
+    );
+    expect(payload.tag).toBe('session-reminder-signup-1');
+  });
+
+  it('falls back to a relative URL and drops the room when absent', () => {
+    const payload = buildReminderPushPayload({
+      sessionTitle: 'Intro to Agents',
+      eventName: 'All Things AI',
+      eventSlug: 'all-things-ai-2026',
+      minutesBefore: 5,
+      roomName: null,
+      baseUrl: null,
+      signupId: 'signup-2',
+    });
+    expect(payload.body).toBe('All Things AI');
+    expect(payload.url).toBe('/events/all-things-ai-2026/me/agenda');
   });
 });

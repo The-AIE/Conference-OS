@@ -9,6 +9,8 @@
  *
  * Email via Resend (CommPreference email × event_updates).
  * Optional SMS via Twilio (smsConsent + CommPreference sms × event_updates).
+ * Optional web push (#74 B33 — CommPreference push × event_updates), a
+ * bonus channel that never replaces the email/SMS fallback.
  * Providers unconfigured → log + skip (never throw for config).
  */
 
@@ -22,6 +24,7 @@ import {
 } from '@/lib/morning-brief-data';
 import {
   buildMorningBriefEmailBodies,
+  buildMorningBriefPushPayload,
   buildMorningBriefSmsBody,
   buildMorningBriefSubject,
   isInQuietHours,
@@ -32,6 +35,7 @@ import {
 import { prisma } from '@/lib/db';
 import { appError } from '@/lib/errors';
 import { createLogger } from '@/lib/logger';
+import { sendPushToEmail, type PushSubscriptionDb } from '@/lib/push-subscriptions';
 import { resolvePublicAppOrigin } from '@/lib/public-app-url';
 import { isResendConfigured, sendEmail } from '@/lib/resend';
 import {
@@ -49,6 +53,8 @@ export type MorningBriefSendResult = {
   emailReason?: string;
   smsSent: boolean;
   smsReason?: string;
+  pushSent: boolean;
+  pushReason?: string;
 };
 
 /**
@@ -64,6 +70,7 @@ export async function sendMorningBriefToRecipient(
     role: recipient.role,
     emailSent: false,
     smsSent: false,
+    pushSent: false,
   };
 
   if (isInQuietHours(now, event.timezone || 'UTC')) {
@@ -71,6 +78,7 @@ export async function sendMorningBriefToRecipient(
       ...base,
       emailReason: 'quiet_hours',
       smsReason: 'quiet_hours',
+      pushReason: 'quiet_hours',
     };
   }
 
@@ -88,11 +96,13 @@ export async function sendMorningBriefToRecipient(
       ...base,
       emailReason: 'no_brief',
       smsReason: 'no_brief',
+      pushReason: 'no_brief',
     };
   }
 
   const emailOutcome = await sendMorningBriefEmail(brief, recipient.email);
   const smsOutcome = await sendMorningBriefSms(brief, recipient);
+  const pushOutcome = await sendMorningBriefPush(brief, recipient.email);
 
   return {
     email: recipient.email,
@@ -101,6 +111,8 @@ export async function sendMorningBriefToRecipient(
     emailReason: emailOutcome.reason,
     smsSent: smsOutcome.sent,
     smsReason: smsOutcome.reason,
+    pushSent: pushOutcome.sent,
+    pushReason: pushOutcome.reason,
   };
 }
 
@@ -239,4 +251,54 @@ export async function sendMorningBriefSms(
   }
 
   return { sent: true, reason: 'ok' };
+}
+
+export async function sendMorningBriefPush(
+  brief: MorningBrief,
+  toEmail: string
+): Promise<{ sent: boolean; reason: string }> {
+  const email = toEmail.trim().toLowerCase();
+  if (!email) return { sent: false, reason: 'no_email' };
+
+  const baseUrl = resolvePublicAppOrigin();
+  const payload = buildMorningBriefPushPayload(brief, baseUrl);
+
+  // sendPushToEmail enforces the CommPreference push × event_updates
+  // opt-out itself and never throws for missing VAPID config/subscriptions
+  // — push is optional; email/SMS above are the fallback. A DB/lookup
+  // failure here must not make an otherwise-successful brief send look
+  // failed, so catch rather than let it propagate to the caller.
+  let result: Awaited<ReturnType<typeof sendPushToEmail>>;
+  try {
+    result = await sendPushToEmail(email, payload, {
+      pushDb: prisma as unknown as PushSubscriptionDb,
+      prefDb: prisma as unknown as CommPreferenceDb,
+      category: 'event_updates',
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Push send failed';
+    morningBriefLog.error('push relay threw', undefined, {
+      email,
+      eventId: brief.eventId,
+      error: message,
+    });
+    return { sent: false, reason: 'push_failed' };
+  }
+
+  if (result.skippedPreference) {
+    morningBriefLog.info('push skipped — CommPreference opt-out', {
+      email,
+      eventId: brief.eventId,
+    });
+    return { sent: false, reason: 'opted_out' };
+  }
+
+  if (result.attempted === 0) {
+    return { sent: false, reason: 'no_subscription' };
+  }
+
+  return {
+    sent: result.sent > 0,
+    reason: result.sent > 0 ? 'ok' : 'push_failed',
+  };
 }

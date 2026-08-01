@@ -28,6 +28,11 @@ import {
   createSign,
   randomBytes,
 } from 'node:crypto';
+import { HttpUrlValidationError, normalizeOptionalHttpUrl } from '@/lib/url-validation';
+
+/** Per-endpoint send deadline — one slow/hung push service must not stall
+ * the caller (a user-facing action, or an Inngest step) indefinitely. */
+const PUSH_SEND_TIMEOUT_MS = 8_000;
 
 export type PushSubscriptionKeys = {
   p256dh: string;
@@ -277,9 +282,35 @@ export async function sendWebPush(
     };
   }
 
-  const endpoint = subscription.endpoint?.trim();
-  if (!endpoint || !endpoint.startsWith('https://')) {
-    return { success: false, error: 'Invalid push endpoint' };
+  // SSRF hardening: a push subscription's `endpoint` is client-supplied
+  // (stored by `/api/push/subscribe`, no allowlist of push-service
+  // origins — legitimate browsers use many, e.g. fcm.googleapis.com,
+  // updates.push.services.mozilla.com, *.notify.windows.com), and this is
+  // the ONE place the app makes an outbound `fetch()` to it. Reuse the
+  // codebase's existing public-hostname check (rejects raw IP literals —
+  // including hex/octal-obfuscated ones — and localhost/internal/.local/
+  // home.arpa names) rather than trusting the naive `https://` prefix
+  // check this used to be. Real DNS-rebinding (a public-looking hostname
+  // whose DNS record resolves to a private IP at request time) is a
+  // separate, deeper residual risk this does not close — see #(follow-up).
+  let endpoint: string;
+  try {
+    const normalized = normalizeOptionalHttpUrl(subscription.endpoint, {
+      label: 'Push endpoint',
+      kind: 'image', // enforces https-only, which the image-URL validator already requires
+    });
+    if (!normalized) {
+      return { success: false, error: 'Invalid push endpoint' };
+    }
+    endpoint = normalized;
+  } catch (error) {
+    return {
+      success: false,
+      error:
+        error instanceof HttpUrlValidationError
+          ? error.message
+          : 'Invalid push endpoint',
+    };
   }
 
   try {
@@ -308,6 +339,11 @@ export async function sendWebPush(
       },
       // Uint8Array is a valid BodyInit; Node Buffer is not under strict DOM types.
       body: new Uint8Array(body),
+      // Never follow a redirect: an attacker-controlled or compromised
+      // endpoint could otherwise 30x this request toward a private/
+      // internal target the pre-request hostname check already rejected.
+      redirect: 'manual',
+      signal: AbortSignal.timeout(PUSH_SEND_TIMEOUT_MS),
     });
 
     if (res.status === 201 || res.status === 200 || res.status === 204) {
@@ -320,6 +356,17 @@ export async function sendWebPush(
         statusCode: res.status,
         gone: true,
         error: `Push endpoint gone (${res.status})`,
+      };
+    }
+
+    // `redirect: 'manual'` returns the raw 3xx (Node/undici) or, in a
+    // browser-like runtime, an opaque status-0 response — treat both as a
+    // rejected send rather than ever following the redirect.
+    if (res.status === 0 || (res.status >= 300 && res.status < 400)) {
+      return {
+        success: false,
+        statusCode: res.status,
+        error: 'Push endpoint attempted a redirect; refusing to follow it',
       };
     }
 
