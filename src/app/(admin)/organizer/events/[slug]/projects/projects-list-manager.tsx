@@ -9,7 +9,7 @@ import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { Archive, ArchiveRestore, FolderKanban, Plus, Users, X } from 'lucide-react';
-import type { ProjectFormInput } from '@/lib/project-task-core';
+import type { ProjectFormInput } from '@/lib/project-task-forms';
 import { createProjectAction, setProjectStatusAction } from './actions';
 
 export interface ProjectRow {
@@ -202,7 +202,11 @@ export default function ProjectsListManager({
 
       {visible.length === 0 ? (
         <p className="text-sm text-gray-500">
-          {showArchived ? 'No archived projects.' : 'No projects yet — create one to get started.'}
+          {showArchived
+            ? 'No archived projects.'
+            : readOnly
+              ? 'No projects yet.'
+              : 'No projects yet — create one to get started.'}
         </p>
       ) : (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -237,7 +241,7 @@ export default function ProjectsListManager({
                   type="button"
                   onClick={() => toggleArchive(project)}
                   title={project.status === 'ACTIVE' ? 'Archive project' : 'Restore project'}
-                  className="absolute right-3 top-3 rounded-md p-1 text-gray-500 opacity-0 hover:bg-gray-700 hover:text-gray-200 group-hover:opacity-100"
+                  className="absolute right-3 top-3 rounded-md p-1 text-gray-500 opacity-0 hover:bg-gray-700 hover:text-gray-200 group-hover:opacity-100 focus-visible:opacity-100"
                 >
                   {project.status === 'ACTIVE' ? (
                     <Archive className="h-4 w-4" aria-hidden={true} />

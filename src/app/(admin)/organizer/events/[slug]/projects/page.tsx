@@ -38,17 +38,17 @@ export default async function ProjectsPage({ params }: ProjectsPageProps) {
     },
   });
 
+  // Filter to DONE in the query itself — a fourth cross-vendor review round
+  // pointed out the original groupBy aggregated every status and then threw
+  // away everything except DONE in JS, doing needless DB work.
   const doneCounts = await prisma.projectTask.groupBy({
-    by: ['projectId', 'status'],
-    where: { projectId: { in: projects.map((p) => p.id) } },
+    by: ['projectId'],
+    where: { projectId: { in: projects.map((p) => p.id) }, status: 'DONE' },
     _count: { _all: true },
   });
-  const doneByProject = new Map<string, number>();
-  for (const row of doneCounts) {
-    if (row.status === 'DONE') {
-      doneByProject.set(row.projectId, row._count._all);
-    }
-  }
+  const doneByProject = new Map<string, number>(
+    doneCounts.map((row) => [row.projectId, row._count._all])
+  );
 
   return (
     <ProjectsListManager

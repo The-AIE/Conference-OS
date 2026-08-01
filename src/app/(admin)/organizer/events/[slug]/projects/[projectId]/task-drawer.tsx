@@ -5,7 +5,7 @@
  * via any medium, is strictly prohibited.
  */
 
-import { useState, useTransition } from 'react';
+import { useEffect, useId, useRef, useState, useTransition } from 'react';
 import { Trash2, X } from 'lucide-react';
 import {
   PROJECT_TASK_PRIORITIES,
@@ -61,6 +61,37 @@ export default function TaskDrawer({
   const [isPending, startTransition] = useTransition();
 
   const isEditing = Boolean(task);
+  const titleId = useId();
+  const titleInputRef = useRef<HTMLInputElement>(null);
+
+  // Basic modal semantics for this custom overlay (a fourth cross-vendor
+  // review round found none): move focus into the panel on open, restore it
+  // to whatever had focus before (e.g. the board card that opened this) on
+  // close, and close on Escape. Deliberately NOT a full Tab-focus trap — a
+  // native <dialog>/focus-trap library would be the complete fix, but this
+  // covers the two most user-visible gaps (focus starts on the obscured
+  // board; Escape does nothing) without a bigger rewrite of the overlay.
+  useEffect(() => {
+    const previouslyFocused = document.activeElement as HTMLElement | null;
+    titleInputRef.current?.focus();
+
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
+    }
+    document.addEventListener('keydown', handleKeyDown);
+
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      previouslyFocused?.focus?.();
+    };
+    // onClose intentionally omitted — it's a stable callback from the parent
+    // for the lifetime of one drawer instance; re-running this on every
+    // render would keep stealing focus back to the title field.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -116,10 +147,13 @@ export default function TaskDrawer({
       />
       <form
         onSubmit={submit}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
         className="relative z-10 flex h-full w-full max-w-md flex-col gap-4 overflow-y-auto border-l border-gray-700 bg-gray-900 p-5"
       >
         <div className="flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-white">
+          <h2 id={titleId} className="text-sm font-semibold text-white">
             {isEditing ? 'Edit task' : 'New task'}
           </h2>
           <button type="button" onClick={onClose} aria-label="Close">
@@ -139,6 +173,7 @@ export default function TaskDrawer({
           </label>
           <input
             id="task-title"
+            ref={titleInputRef}
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             disabled={readOnly}

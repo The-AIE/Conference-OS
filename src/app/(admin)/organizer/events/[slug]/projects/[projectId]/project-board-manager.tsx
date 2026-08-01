@@ -78,7 +78,7 @@ function TaskCard({
   readOnly: boolean;
   onOpen: () => void;
 }) {
-  const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
+  const { listeners, setNodeRef, transform, isDragging } = useDraggable({
     id: task.id,
     disabled: readOnly,
   });
@@ -102,11 +102,23 @@ function TaskCard({
             but showing a grip handle that always 403s is bad UX (cross-
             vendor review finding). */}
         {!readOnly && (
+          // Mouse/touch drag only (PointerSensor) — no KeyboardSensor is
+          // configured (this board isn't built on @dnd-kit/sortable, so
+          // there's no ready-made keyboard coordinate strategy for a
+          // column-based drop target). Spreading dnd-kit's full `attributes`
+          // here would make this a real, focusable `role="button"` whose own
+          // injected `aria-describedby` instructions tell a screen-reader
+          // user to press Space to pick it up — which does nothing without a
+          // KeyboardSensor (a fourth cross-vendor review round called this
+          // out as actively misleading). Only spreading `listeners` keeps
+          // the pointer/touch drag working while making this element
+          // inert to keyboard/AT — List view's Up/Down buttons are the
+          // real, fully-functional keyboard-accessible move path instead.
           <button
             type="button"
+            tabIndex={-1}
+            aria-hidden="true"
             className="mt-0.5 cursor-grab touch-none text-gray-500 hover:text-gray-300"
-            aria-label={`Drag "${task.title}"`}
-            {...attributes}
             {...listeners}
           >
             <GripVertical className="h-3.5 w-3.5" aria-hidden={true} />
@@ -178,7 +190,7 @@ function BoardColumn({
         ))}
         {tasks.length === 0 && (
           <p className="rounded-md border border-dashed border-gray-800 p-3 text-center text-xs text-gray-600">
-            Drop tasks here
+            {readOnly ? 'No tasks' : 'Drop tasks here'}
           </p>
         )}
       </div>

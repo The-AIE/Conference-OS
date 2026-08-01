@@ -24,13 +24,15 @@ import {
   deriveTaskCompletedAt,
   isEligibleAssignee,
   isProjectTaskStatus,
+  rebalanceSortOrders,
+  type ProjectTaskStatusValue,
+} from '@/lib/project-task-core';
+import {
   parseProjectInput,
   parseTaskInput,
-  rebalanceSortOrders,
   type ProjectFormInput,
-  type ProjectTaskStatusValue,
   type TaskFormInput,
-} from '@/lib/project-task-core';
+} from '@/lib/project-task-forms';
 
 interface ActionResult<T = undefined> {
   success: boolean;
