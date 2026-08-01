@@ -36,7 +36,10 @@ concurrency:
 env:
   NEON_PROJECT_ID: late-bird-18331789
   # Never delete these: default/long-lived branches and the schema rehearsal baseline.
-  PROTECTED_BRANCHES: "main,demo,schema-rehearsal-baseline,preview/release"
+  # Both the bare and `preview/`-prefixed spellings are listed because only
+  # `preview/*` names are ever considered for deletion — a bare entry alone would
+  # not protect a `preview/<same-name>` branch if the integration ever made one.
+  PROTECTED_BRANCHES: "main,demo,schema-rehearsal-baseline,preview/main,preview/demo,preview/schema-rehearsal-baseline,preview/release"
   # Trim a preview branch after this many days even if its PR is still open.
   MAX_AGE_DAYS: "7"
 
@@ -56,7 +59,8 @@ jobs:
             exit 0
           fi
 
-          api() { curl -sS -H "Authorization: Bearer $NEON_API_KEY" "$@"; }
+          # --fail-with-body so an HTTP 4xx/5xx is a non-zero exit, not a silent success.
+          api() { curl -sS --fail-with-body -H "Authorization: Bearer $NEON_API_KEY" "$@"; }
           base="https://console.neon.tech/api/v2/projects/$NEON_PROJECT_ID/branches"
 
           gh api --paginate "repos/$REPO/pulls?state=open&per_page=100" \
@@ -69,6 +73,7 @@ jobs:
             > /tmp/branches.tsv
 
           deleted=0
+          failed=0
           while IFS=$'\t' read -r id name created; do
             [ -n "$name" ] || continue
             case "$name" in preview/*) ;; *) continue ;; esac
@@ -77,10 +82,18 @@ jobs:
             if [ "$(date -u -d "$created" +%s)" -lt "$cutoff" ]; then aged_out=true; fi
             if grep -Fxq "$name" /tmp/open-prs.txt && [ "$aged_out" = false ]; then continue; fi
             echo "deleting $name ($id, created $created, aged-out=$aged_out)"
-            api -X DELETE "$base/$id" > /dev/null
-            deleted=$((deleted + 1))
+            if api -X DELETE "$base/$id" > /dev/null; then
+              deleted=$((deleted + 1))
+            else
+              echo "::error::failed to delete Neon branch $name ($id)"
+              failed=$((failed + 1))
+            fi
             sleep 2
           done < /tmp/branches.tsv
 
           remaining=$(api "$base" | jq '.branches | length')
           echo "Deleted $deleted stale preview branch(es); $remaining remain." >> "$GITHUB_STEP_SUMMARY"
+          if [ "$failed" -gt 0 ]; then
+            echo "$failed deletion(s) failed — branches are still billing." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
