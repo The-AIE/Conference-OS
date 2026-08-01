@@ -311,31 +311,71 @@ export function parseProjectInput(
   };
 }
 
-const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const DATE_ONLY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+// Deliberately no numeric `[+-]HH:MM` offset support — only bare or
+// `Z`-suffixed datetimes, so the round-trip check below can compare UTC
+// components directly without also having to un-apply an offset. Nothing in
+// this codebase's own UI ever sends one (the task form's date inputs are
+// always the bare `YYYY-MM-DD` shape); a caller that genuinely needs offset
+// support should normalize to UTC before calling this.
 const ISO_DATETIME_RE =
-  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?$/;
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?Z?$/;
+
+/**
+ * True only if every date/time component round-trips through
+ * `Date.UTC(...)` unchanged — catches JS `Date`'s own silent normalization
+ * of an out-of-range component (e.g. `Date.UTC(2027, 1, 30)`, "Feb 30",
+ * quietly becomes March 2; `Date.UTC(2027, 0, 1, 24)`, hour 24, quietly
+ * becomes the next day at midnight) instead of accepting it.
+ */
+function isRoundTrippedUtcDate(
+  year: number,
+  month1to12: number,
+  day: number,
+  hour = 0,
+  minute = 0,
+  second = 0
+): boolean {
+  const roundTrip = new Date(Date.UTC(year, month1to12 - 1, day, hour, minute, second));
+  return (
+    roundTrip.getUTCFullYear() === year &&
+    roundTrip.getUTCMonth() === month1to12 - 1 &&
+    roundTrip.getUTCDate() === day &&
+    roundTrip.getUTCHours() === hour &&
+    roundTrip.getUTCMinutes() === minute &&
+    roundTrip.getUTCSeconds() === second
+  );
+}
 
 /**
  * Strict date/datetime validation — `new Date(v)` alone (the original
- * implementation) accepts garbage like `"0"` (parsed as Jan 2000) and
- * silently normalizes an impossible calendar date like `"2027-02-30"` into
- * March 2 rather than rejecting it. Requires the exact `YYYY-MM-DD` shape
- * `<input type="date">` sends, or a full ISO datetime string, and — for the
- * date-only form — round-trips the parsed components to confirm the day
- * didn't get silently rolled forward into the next month.
+ * implementation) accepted garbage like `"0"` (parsed as Jan 2000) and
+ * silently normalized an impossible calendar date/time like
+ * `"2027-02-30T00:00:00Z"` or `"2027-01-01T24:00:00Z"` into the next real
+ * day instead of rejecting it (both shapes were still accepted by an
+ * earlier version of this function that only round-tripped the DATE_ONLY
+ * branch — caught by a second cross-vendor review round). Requires the
+ * exact `YYYY-MM-DD` shape `<input type="date">` sends, or a bare/`Z`
+ * ISO datetime, and round-trips every parsed component through
+ * {@link isRoundTrippedUtcDate}.
  */
 function isValidCalendarDateString(value: string): boolean {
-  if (DATE_ONLY_RE.test(value)) {
-    const [y, m, d] = value.split("-").map(Number);
-    const roundTrip = new Date(Date.UTC(y, m - 1, d));
-    return (
-      roundTrip.getUTCFullYear() === y &&
-      roundTrip.getUTCMonth() === m - 1 &&
-      roundTrip.getUTCDate() === d
-    );
+  const dateOnly = value.match(DATE_ONLY_RE);
+  if (dateOnly) {
+    const [, y, m, d] = dateOnly;
+    return isRoundTrippedUtcDate(Number(y), Number(m), Number(d));
   }
-  if (ISO_DATETIME_RE.test(value)) {
-    return !Number.isNaN(new Date(value).getTime());
+  const datetime = value.match(ISO_DATETIME_RE);
+  if (datetime) {
+    const [, y, m, d, h, min, s] = datetime;
+    return isRoundTrippedUtcDate(
+      Number(y),
+      Number(m),
+      Number(d),
+      Number(h),
+      Number(min),
+      s ? Number(s) : 0
+    );
   }
   return false;
 }

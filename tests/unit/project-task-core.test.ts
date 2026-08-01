@@ -278,6 +278,26 @@ describe('parseTaskInput', () => {
     expect(parseTaskInput({ title: 'x', dueAt: '2027-02-30' }).ok).toBe(false);
   });
 
+  it('accepts a real leap-day date, rejects the same day in a non-leap year', () => {
+    expect(parseTaskInput({ title: 'x', dueAt: '2028-02-29' }).ok).toBe(true);
+    expect(parseTaskInput({ title: 'x', dueAt: '2027-02-29' }).ok).toBe(false);
+  });
+
+  it('round-trips full ISO datetimes too, not just the date-only form', () => {
+    // A second cross-vendor review round found the ISO-datetime branch
+    // still accepted these three by only checking `new Date(v)` didn't
+    // return NaN, without round-tripping the individual components the
+    // same way the date-only branch already did.
+    expect(parseTaskInput({ title: 'x', dueAt: '2027-02-29T00:00:00Z' }).ok).toBe(false);
+    expect(parseTaskInput({ title: 'x', dueAt: '2027-02-30T00:00:00Z' }).ok).toBe(false);
+    expect(parseTaskInput({ title: 'x', dueAt: '2027-01-01T24:00:00Z' }).ok).toBe(false);
+    expect(parseTaskInput({ title: 'x', dueAt: '2027-01-01T12:30:00Z' }).ok).toBe(true);
+  });
+
+  it('rejects an invalid month in a full ISO datetime', () => {
+    expect(parseTaskInput({ title: 'x', dueAt: '2027-13-01T00:00:00Z' }).ok).toBe(false);
+  });
+
   it('clears a BLOCKED reason when the parsed status is not BLOCKED', () => {
     const parsed = parseTaskInput({ title: 'x', status: 'TODO', blockedReason: 'stale' });
     expect(parsed.ok).toBe(true);

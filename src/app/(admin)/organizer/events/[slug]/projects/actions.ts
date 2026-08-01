@@ -6,8 +6,10 @@
  */
 
 import { revalidatePath } from 'next/cache';
+import { Prisma } from '@prisma/client';
 import { requireAdmin } from '@/lib/auth';
 import { prisma } from '@/lib/db';
+import { withSerializableRetry } from '@/lib/prisma-retry';
 import { recordActivity } from '@/lib/activity-write-server';
 import { ACTIVITY_EVENT_NAMES } from '@/lib/activity-write';
 import {
@@ -403,11 +405,15 @@ export async function deleteTaskAction(
  * as complete — a filtered view (e.g. "My tasks") only ever sees a SUBSET of
  * a column, and blindly rebalancing just that subset would silently strand
  * every hidden sibling's `sortOrder`, corrupting the column (caught in
- * cross-vendor review). Everything happens inside one interactive
- * transaction re-read from the DB, narrowing (not eliminating —
- * READ COMMITTED, not SERIALIZABLE; full serializable isolation was judged
- * disproportionate for a Kanban reorder) the race window between reading
- * `moved`'s prior state and writing the update, also flagged in review.
+ * cross-vendor review). Everything (the re-read of `moved`'s prior state,
+ * the ground-truth column-membership check, and the writes) happens inside
+ * one {@link withSerializableRetry} transaction — a plain READ COMMITTED
+ * transaction (the Postgres default) still let two concurrent moves into
+ * the SAME destination column both pass the membership check before either
+ * wrote, corrupting `sortOrder` (a second cross-vendor review round caught
+ * this); Postgres's SERIALIZABLE isolation detects that write-write
+ * conflict and aborts one side with a retryable error instead, which
+ * {@link withSerializableRetry} retries up to 2 more times before giving up.
  */
 export async function moveTaskAction(
   slug: string,
@@ -434,7 +440,7 @@ export async function moveTaskAction(
       return { success: false, error: 'Moved task missing from its own destination column' };
     }
 
-    const outcome = await prisma.$transaction(async (tx) => {
+    const outcome = await withSerializableRetry(async (tx) => {
       const moved = await tx.projectTask.findFirst({
         where: { id: taskId, projectId, eventId: event.id },
         select: { status: true, completedAt: true, title: true },
@@ -525,9 +531,15 @@ export async function moveTaskAction(
     return { success: true };
   } catch (error) {
     console.error('moveTaskAction failed:', error);
+    const isSerializationConflict =
+      error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034';
     return {
       success: false,
-      error: error instanceof Error ? error.message : 'Failed to move task',
+      error: isSerializationConflict
+        ? 'Someone else moved a task in this column at the same moment — refresh and try again'
+        : error instanceof Error
+          ? error.message
+          : 'Failed to move task',
     };
   }
 }
@@ -554,20 +566,25 @@ export async function addTeamMemberAction(
       return { success: false, error: `Role must be one of: ${EVENT_MEMBER_ROLES.join(', ')}` };
     }
 
-    const { id } = await upsertEventMember({
+    const { id, changed } = await upsertEventMember({
       eventId: event.id,
       email: trimmedEmail,
       role: role as EventMemberRole,
     });
 
-    await recordActivity({
-      eventId: event.id,
-      name: ACTIVITY_EVENT_NAMES.projectTeamMemberAdded,
-      summary: `${trimmedEmail} added as ${role}`,
-      fields: { email: trimmedEmail, role },
-      actorType: 'HUMAN',
-      actorId: adminId,
-    });
+    // Only log a real change — a repeat/duplicate "add" for an already-
+    // ACTIVE member with the same role changed nothing and would otherwise
+    // record a false activity entry (cross-vendor review finding).
+    if (changed) {
+      await recordActivity({
+        eventId: event.id,
+        name: ACTIVITY_EVENT_NAMES.projectTeamMemberAdded,
+        summary: `${trimmedEmail} added as ${role}`,
+        fields: { email: trimmedEmail, role },
+        actorType: 'HUMAN',
+        actorId: adminId,
+      });
+    }
 
     revalidatePath(`/organizer/events/${slug}/projects/team`);
     return { success: true, data: { id } };
@@ -591,16 +608,21 @@ export async function removeTeamMemberAction(
     if (!event || event.id !== eventId) {
       return { success: false, error: 'Event not found' };
     }
-    await softRemoveEventMember({ eventId: event.id, email });
+    const { removed } = await softRemoveEventMember({ eventId: event.id, email });
 
-    await recordActivity({
-      eventId: event.id,
-      name: ACTIVITY_EVENT_NAMES.projectTeamMemberRemoved,
-      summary: `${email.trim()} removed from the team`,
-      fields: { email: email.trim() },
-      actorType: 'HUMAN',
-      actorId: adminId,
-    });
+    // Only log a real change — a repeat removal (or an unknown email) is a
+    // no-op and would otherwise record a false "removed" activity entry
+    // every time (same class of finding as addTeamMemberAction's above).
+    if (removed) {
+      await recordActivity({
+        eventId: event.id,
+        name: ACTIVITY_EVENT_NAMES.projectTeamMemberRemoved,
+        summary: `${email.trim()} removed from the team`,
+        fields: { email: email.trim() },
+        actorType: 'HUMAN',
+        actorId: adminId,
+      });
+    }
 
     revalidatePath(`/organizer/events/${slug}/projects/team`);
     return { success: true };

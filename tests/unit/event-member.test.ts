@@ -629,3 +629,112 @@ describe("upsert/softRemove EventMember REVIEWER bridge (#446)", () => {
     });
   });
 });
+
+describe("general upsert/softRemove EventMember (#970 Production Hub team page)", () => {
+  beforeEach(() => {
+    restoreEnv();
+    mocks.findUnique.mockReset();
+    mocks.create.mockReset();
+    mocks.update.mockReset();
+    mocks.updateMany.mockReset();
+  });
+
+  afterEach(() => {
+    restoreEnv();
+    vi.clearAllMocks();
+  });
+
+  it("reports changed:true and sets the requested role when creating a brand-new member", async () => {
+    mocks.findUnique.mockResolvedValue(null);
+    mocks.create.mockResolvedValue({ id: "em_new" });
+    const { upsertEventMember } = await freshMember();
+    await expect(
+      upsertEventMember({ eventId: "event_1", email: "new@example.com", role: "ADMIN" })
+    ).resolves.toEqual({ id: "em_new", changed: true });
+    expect(mocks.create).toHaveBeenCalledWith({
+      data: {
+        eventId: "event_1",
+        email: "new@example.com",
+        role: "ADMIN",
+        status: "ACTIVE",
+        userId: null,
+      },
+      select: { id: true },
+    });
+  });
+
+  it("DOES change role on an existing row, unlike the REVIEWER-only bridge above", async () => {
+    mocks.findUnique.mockResolvedValue({
+      id: "em_1",
+      status: "ACTIVE",
+      role: "REVIEWER",
+      userId: null,
+    });
+    mocks.update.mockResolvedValue({});
+    const { upsertEventMember } = await freshMember();
+    const result = await upsertEventMember({
+      eventId: "event_1",
+      email: "promote@example.com",
+      role: "ADMIN",
+    });
+    expect(result).toEqual({ id: "em_1", changed: true });
+    expect(mocks.update).toHaveBeenCalledWith({
+      where: { id: "em_1" },
+      data: { status: "ACTIVE", role: "ADMIN" },
+    });
+  });
+
+  it("reports changed:false for a genuine no-op — already ACTIVE, same role, no new userId", async () => {
+    mocks.findUnique.mockResolvedValue({
+      id: "em_1",
+      status: "ACTIVE",
+      role: "ADMIN",
+      userId: null,
+    });
+    mocks.update.mockResolvedValue({});
+    const { upsertEventMember } = await freshMember();
+    const result = await upsertEventMember({
+      eventId: "event_1",
+      email: "same@example.com",
+      role: "ADMIN",
+    });
+    expect(result).toEqual({ id: "em_1", changed: false });
+  });
+
+  it("reports changed:true when reactivating a REMOVED row even with the same role", async () => {
+    mocks.findUnique.mockResolvedValue({
+      id: "em_1",
+      status: "REMOVED",
+      role: "ADMIN",
+      userId: null,
+    });
+    mocks.update.mockResolvedValue({});
+    const { upsertEventMember } = await freshMember();
+    const result = await upsertEventMember({
+      eventId: "event_1",
+      email: "reactivate@example.com",
+      role: "ADMIN",
+    });
+    expect(result).toEqual({ id: "em_1", changed: true });
+  });
+
+  it("removes any ACTIVE role (not REVIEWER-only) and reports removed:true", async () => {
+    mocks.updateMany.mockResolvedValue({ count: 1 });
+    const { softRemoveEventMember } = await freshMember();
+    await expect(
+      softRemoveEventMember({ eventId: "event_1", email: "owner@example.com" })
+    ).resolves.toEqual({ removed: true });
+    expect(mocks.updateMany).toHaveBeenCalledWith({
+      where: { eventId: "event_1", email: "owner@example.com", status: "ACTIVE" },
+      data: { status: "REMOVED" },
+    });
+  });
+
+  it("reports removed:false for an unknown email or an already-REMOVED row", async () => {
+    mocks.updateMany.mockResolvedValue({ count: 0 });
+    const { softRemoveEventMember } = await freshMember();
+    await expect(
+      softRemoveEventMember({ eventId: "event_1", email: "ghost@example.com" })
+    ).resolves.toEqual({ removed: false });
+  });
+});
