@@ -5,6 +5,7 @@
  */
 import { describe, expect, it } from "vitest";
 import {
+  classifyAdditiveStatement,
   classifyDestructiveStatement,
   inspectMigrationSql,
   inspectSchemaDiff,
@@ -111,6 +112,7 @@ describe("schema diff guard", () => {
       ALTER TABLE "Event" ADD COLUMN "note" TEXT DEFAULT 'one; two, three';
       CREATE INDEX "Event_note_idx" ON "Event"("note");
     `);
+    if (statements === null) throw new Error("expected a real split, not null");
 
     expect(statements).toHaveLength(2);
     expect(inspectSchemaDiff(statements.join(";")).safe).toBe(true);
@@ -1115,6 +1117,7 @@ $outer$;`;
     it("stripSqlComments: does not let a '--' sequence inside an E'...' value (after a backslash-escaped quote) be mistaken for a real line comment, which would silently erase a real statement that follows on the same line before it is ever split out", () => {
       const sql = `UPDATE "T" SET note = E'a\\'b -- fake', flag = true; DELETE FROM "T";`;
       const statements = splitSqlStatements(sql);
+      if (statements === null) throw new Error("expected a real split, not null");
       expect(statements).toHaveLength(2);
       expect(statements[1]).toBe('DELETE FROM "T"');
       expect(classifyDestructiveStatement(statements[1])).toBe("DELETE");
@@ -1311,6 +1314,96 @@ END $outer$;`;
       const result = inspectMigrationSql(sql);
       expect(result.safe).toBe(false);
       expect(result.rejected[0].reason).toBe("DELETE");
+    });
+  });
+
+  // #1008: found adversarially testing #955/#1007's own fix (see the
+  // "self-discovered adversarial gap" test above, which explicitly flags
+  // this as filed separately) — confirmed via direct A/B that it
+  // reproduces IDENTICALLY on origin/main (before #955/#1007), so this is
+  // a genuinely pre-existing gap, not introduced by that PR.
+  //
+  // splitOutsideQuotes() tracks an opened dollar-quote tag and scans
+  // forward for its own literal closing occurrence. If that tag never
+  // actually closes anywhere in the rest of the input, the old behavior
+  // silently swallowed every character from the open tag to end-of-input
+  // into a single unsplit chunk — including any real `;` statement
+  // separator inside that region — instead of recognizing the split
+  // itself could not be trusted. That let a real, anchored destructive
+  // statement (DELETE/UPDATE without WHERE, which requires
+  // start-of-statement to match) hide inside the glued chunk, since the
+  // chunk no longer starts with the destructive keyword. An unanchored
+  // keyword (DROP TABLE, TRUNCATE, ...) was never actually at risk here —
+  // it's still caught by the top-level masked scan directly against the
+  // OUTER statement text, independent of how any nested body gets split.
+  describe("issue #1008 — an unterminated dollar-quote tag glues statements together instead of failing closed", () => {
+    it("splitSqlStatements (top level): returns null, not a silently-glued split, when a dollar-quote tag opens and never finds its matching close anywhere in the rest of the input", () => {
+      const sql = `SELECT $tag$never closes; DELETE FROM "T";`;
+      expect(splitSqlStatements(sql)).toBeNull();
+    });
+
+    it("splitSqlStatements: still splits normally (returns a real array) when every dollar-quote tag in the input DOES close", () => {
+      const sql = `SELECT $tag$closes fine$tag$; DELETE FROM "T";`;
+      const statements = splitSqlStatements(sql);
+      expect(statements).toEqual([
+        'SELECT $tag$closes fine$tag$',
+        'DELETE FROM "T"',
+      ]);
+    });
+
+    it("inspectMigrationSql: fails closed (rejects the whole migration with an explicit reason) rather than crashing on a non-array result, when the top-level statement split itself is unparseable due to an unterminated dollar-quote tag", () => {
+      const sql = `SELECT $tag$never closes; DELETE FROM "T";`;
+      expect(() => inspectMigrationSql(sql)).not.toThrow();
+      const result = inspectMigrationSql(sql);
+      expect(result.safe).toBe(false);
+      expect(result.rejected).toHaveLength(1);
+      expect(result.rejected[0].reason).toBe(
+        "unparseable migration SQL (unterminated dollar-quote tag) — unclassifiable, fail closed"
+      );
+    });
+
+    it("inspectSchemaDiff: fails closed (rejects) rather than crashing, when the top-level statement split is unparseable due to an unterminated dollar-quote tag", () => {
+      const sql = `SELECT $tag$never closes`;
+      expect(() => inspectSchemaDiff(sql)).not.toThrow();
+      const result = inspectSchemaDiff(sql);
+      expect(result.safe).toBe(false);
+      expect(result.rejected).toEqual([sql]);
+    });
+
+    it("classifyDestructiveStatement: does NOT silently approve (returns a fail-closed reason, not null) when an unterminated NESTED dollar-quote tag inside a DO block's body glues a real anchored DELETE into an unsplit chunk that no longer starts with DELETE", () => {
+      // Exact repro from issue #1008's own report. Before this fix: null
+      // on both origin/main (pre-#955) and after #1007 — same result
+      // either way, confirming this is genuinely pre-existing and
+      // unrelated to #955's own maskQuotedLiterals() fix.
+      const sql = `DO $do$ BEGIN RAISE NOTICE $msg$oops no closing tag; DELETE FROM "T"; END $do$;`;
+      expect(classifyDestructiveStatement(sql)).toBe(
+        "unparseable DO block body (unterminated nested dollar-quote) — unclassifiable, fail closed"
+      );
+    });
+
+    it("end-to-end: inspectMigrationSql rejects (fails closed, does not silently approve) a migration whose only destructive statement is hidden behind an unterminated nested dollar-quote tag inside a DO block's body", () => {
+      const sql = `DO $do$ BEGIN RAISE NOTICE $msg$oops no closing tag; DELETE FROM "T"; END $do$;`;
+      const result = inspectMigrationSql(sql);
+      expect(result.safe).toBe(false);
+      expect(result.rejected[0].reason).toBe(
+        "unparseable DO block body (unterminated nested dollar-quote) — unclassifiable, fail closed"
+      );
+    });
+
+    it("does not regress a well-formed nested dollar-quote that DOES close: a genuine anchored DELETE later in the same DO body is still caught by name, not by the new fail-closed message", () => {
+      const sql = `DO $do$ BEGIN RAISE NOTICE $msg$this closes fine$msg$; DELETE FROM "T"; END $do$;`;
+      expect(classifyDestructiveStatement(sql)).toBe("DELETE");
+    });
+
+    it("classifyAlterTable (via classifyAdditiveStatement): returns null (not confirmed additive) rather than crashing, when the ALTER TABLE clause list itself contains an unterminated dollar-quote tag", () => {
+      const sql = `ALTER TABLE "T" ADD COLUMN "note" text DEFAULT $tag$unterminated`;
+      expect(() => classifyAdditiveStatement(sql)).not.toThrow();
+      expect(classifyAdditiveStatement(sql)).toBeNull();
+    });
+
+    it("classifyAlterTable: still classifies a well-formed ADD COLUMN clause (whose default value's dollar-quote DOES close) as additive", () => {
+      const sql = `ALTER TABLE "T" ADD COLUMN "note" text DEFAULT $tag$closes fine$tag$`;
+      expect(classifyAdditiveStatement(sql)).toBe("add optional column");
     });
   });
 

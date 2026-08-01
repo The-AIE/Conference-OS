@@ -570,6 +570,20 @@ function splitOutsideQuotes(input, delimiter) {
     current += character;
   }
 
+  if (dollarTag) {
+    // The tag opened but never found its matching close before the input
+    // ended. Every character from the open tag to end-of-input was
+    // swallowed into `current` without ever recognizing `delimiter` — so a
+    // genuine statement separator inside that unterminated region (e.g. a
+    // real `;` between two real statements) got silently glued into one
+    // chunk instead of split. Fail closed: signal "unparseable" rather
+    // than returning a plausible-looking but wrong split, matching
+    // parseCtePrologue()/parseDoBlockBody()'s established
+    // null-on-failure convention (issue #1008 — found adversarially
+    // testing #955/#1007, confirmed pre-existing on origin/main).
+    return null;
+  }
+
   if (current.trim()) {
     parts.push(current.trim());
   }
@@ -578,7 +592,8 @@ function splitOutsideQuotes(input, delimiter) {
 }
 
 export function splitSqlStatements(sql) {
-  return splitOutsideQuotes(stripSqlComments(sql), ";").filter(Boolean);
+  const parts = splitOutsideQuotes(stripSqlComments(sql), ";");
+  return parts === null ? null : parts.filter(Boolean);
 }
 
 function classifyAlterTable(statement) {
@@ -591,7 +606,14 @@ function classifyAlterTable(statement) {
   }
 
   const clauses = splitOutsideQuotes(match[1], ",");
-  if (clauses.length === 0) {
+  if (clauses === null || clauses.length === 0) {
+    // `null` means the clause list itself contained an unterminated
+    // dollar-quote tag (issue #1008) — not a shape this function
+    // recognizes as safe-additive. Returning null here means "not
+    // confirmed additive," the conservative direction; the
+    // security-critical destructive-statement check is a separate
+    // function (classifyDestructiveStatement) and is unaffected by this
+    // classifier's own null return.
     return null;
   }
 
@@ -653,6 +675,12 @@ export function classifyAdditiveStatement(statement) {
 
 export function inspectSchemaDiff(sql) {
   const statements = splitSqlStatements(sql);
+  if (statements === null) {
+    // Same unterminated-dollar-quote fail-closed shape as
+    // inspectMigrationSql() below (issue #1008) — reject the whole diff
+    // rather than crashing on the non-array `null` in the `for...of` loop.
+    return { safe: false, approved: [], rejected: [sql] };
+  }
   const approved = [];
   const rejected = [];
 
@@ -1851,6 +1879,23 @@ export function classifyDestructiveStatement(statement, depth = 0) {
       insertPlpgsqlBlockBoundaries(stripSqlComments(body)),
       ";"
     );
+    if (bodyStatements === null) {
+      // A NESTED dollar-quote tag inside the DO block's own body (e.g. a
+      // RAISE NOTICE message argument, or any other dollar-quoted value
+      // that never finds its matching close before the body ends) swallows
+      // everything after it into one unsplit chunk — including any real
+      // `;`-delimited statement that follows, which could hide a
+      // destructive statement that only an ANCHORED pattern (like
+      // DELETE/UPDATE without WHERE, which requires start-of-statement)
+      // would catch. This is a DIFFERENT failure than the outer body === null
+      // check above (that one is about the OUTER $do$...$do$ boundary never
+      // closing; this one is about a boundary INSIDE an already-extracted
+      // body never closing). Same fail-closed reasoning either way (issue
+      // #1008, following on from #950/#953): previously this recursed over
+      // whatever splitOutsideQuotes silently produced instead of
+      // recognizing the split itself couldn't be trusted.
+      return "unparseable DO block body (unterminated nested dollar-quote) — unclassifiable, fail closed";
+    }
     for (const bodyStatement of bodyStatements) {
       const bodyReason = classifyDestructiveStatement(
         bodyStatement,
@@ -1892,6 +1937,26 @@ export function classifyDestructiveStatement(statement, depth = 0) {
  */
 export function inspectMigrationSql(sql) {
   const statements = splitSqlStatements(sql);
+  if (statements === null) {
+    // The migration's own top-level `;`-splitting hit an unterminated
+    // dollar-quote tag that never closed anywhere in the rest of the file
+    // (issue #1008) — the same fail-closed shape as an unparseable DO
+    // block body, just at the top level instead of nested inside one.
+    // Reject the whole file rather than crashing on the non-array `null`
+    // (which `for (const statement of statements)` below would do) or
+    // silently treating "couldn't split it" as "nothing to inspect."
+    return {
+      safe: false,
+      approved: [],
+      rejected: [
+        {
+          reason:
+            "unparseable migration SQL (unterminated dollar-quote tag) — unclassifiable, fail closed",
+          statement: sql,
+        },
+      ],
+    };
+  }
   const rejected = [];
   const approved = [];
 
