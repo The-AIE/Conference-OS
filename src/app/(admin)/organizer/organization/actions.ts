@@ -7,7 +7,6 @@
 
 import { revalidatePath, updateTag } from 'next/cache';
 import { requireAdmin } from '@/lib/auth';
-import { prisma } from '@/lib/db';
 import {
   ORGANIZATION_TEXT_FIELDS,
   type OrganizationFieldErrors,
@@ -15,6 +14,7 @@ import {
   normalizeOrganizationInput,
   validateOrganizationInput,
 } from '@/lib/organization';
+import { withSerializableRetry } from '@/lib/prisma-retry';
 
 export interface SaveOrganizationResult {
   ok: boolean;
@@ -48,23 +48,34 @@ export async function saveOrganization(
     input.featuredEventId && input.featuredEventId !== '' ? input.featuredEventId : null;
 
   try {
-    const existing = await prisma.organization.findFirst({ select: { id: true } });
+    // Organization is a singleton with no DB-level uniqueness constraint of
+    // its own (it's identified by "the only row", not a natural key), so a
+    // plain find-then-create-or-update is racy under concurrent saves — two
+    // requests can each observe no row and both create one (#994).
+    // withSerializableRetry (src/lib/prisma-retry.ts, already used for this
+    // exact read-then-write shape by the first-run wizard's own identity
+    // save, src/app/setup/actions.ts) makes Postgres itself detect and
+    // reject the losing concurrent transaction instead of silently
+    // producing two Organization rows.
+    await withSerializableRetry(async (tx) => {
+      const existing = await tx.organization.findFirst({ select: { id: true } });
 
-    if (existing) {
-      await prisma.organization.update({
-        where: { id: existing.id },
-        data: { ...data, featuredEventId },
-      });
-    } else {
-      // Organization is a singleton; the first save creates it.
-      await prisma.organization.create({
-        data: {
-          ...data,
-          name: data.name ?? 'ConferenceOS',
-          featuredEventId,
-        },
-      });
-    }
+      if (existing) {
+        await tx.organization.update({
+          where: { id: existing.id },
+          data: { ...data, featuredEventId },
+        });
+      } else {
+        // Organization is a singleton; the first save creates it.
+        await tx.organization.create({
+          data: {
+            ...data,
+            name: data.name ?? 'ConferenceOS',
+            featuredEventId,
+          },
+        });
+      }
+    });
   } catch (error) {
     const code = (error as { code?: string })?.code;
     if (code === 'P2021') {

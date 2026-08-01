@@ -7,14 +7,25 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   organizationFindFirst: vi.fn(),
+  txFindFirst: vi.fn(),
+  txCreate: vi.fn(),
+  transaction: vi.fn(),
 }));
 
 vi.mock('@/lib/db', () => ({
-  prisma: { organization: { findFirst: mocks.organizationFindFirst } },
+  prisma: {
+    organization: { findFirst: mocks.organizationFindFirst },
+    // getOrCreateOrganization (#994) routes its find-then-create through
+    // withSerializableRetry; the tx client here uses its OWN spies so a
+    // test can assert the un-transacted root `organizationFindFirst`
+    // above is never used by that path.
+    $transaction: mocks.transaction,
+  },
 }));
 
 import {
   ORGANIZATION_URL_FIELDS,
+  getOrCreateOrganization,
   getOrganization,
   isValidEmail,
   isValidUrlOrPath,
@@ -142,5 +153,51 @@ describe('getOrganization', () => {
     // A connection failure must not be silently swallowed as "no branding".
     mocks.organizationFindFirst.mockRejectedValue({ code: 'P1001' });
     await expect(getOrganization()).rejects.toMatchObject({ code: 'P1001' });
+  });
+});
+
+describe('getOrCreateOrganization', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.transaction.mockImplementation(async (fn: (tx: unknown) => unknown) =>
+      fn({
+        organization: {
+          findFirst: mocks.txFindFirst,
+          create: mocks.txCreate,
+        },
+      })
+    );
+  });
+
+  it('returns the row when one exists, without ever calling create', async () => {
+    mocks.txFindFirst.mockResolvedValue({ id: 'org-1', name: 'AI Space Jam' });
+
+    await expect(getOrCreateOrganization()).resolves.toMatchObject({ name: 'AI Space Jam' });
+    expect(mocks.txCreate).not.toHaveBeenCalled();
+  });
+
+  it('creates a default row when none exists', async () => {
+    mocks.txFindFirst.mockResolvedValue(null);
+    mocks.txCreate.mockResolvedValue({ id: 'org-new', name: 'ConferenceOS' });
+
+    await expect(getOrCreateOrganization()).resolves.toMatchObject({ name: 'ConferenceOS' });
+    expect(mocks.txCreate).toHaveBeenCalledWith({ data: { name: 'ConferenceOS' } });
+  });
+
+  it('routes the find-then-create through a SERIALIZABLE transaction, never the un-transacted root client (#994)', async () => {
+    // getOrCreateOrganization has no production caller today (confirmed by
+    // grep), but it is an exported accessor with the exact same singleton
+    // race #994 describes for saveOrganization — a future caller must not
+    // silently inherit the unguarded shape.
+    mocks.txFindFirst.mockResolvedValue(null);
+    mocks.txCreate.mockResolvedValue({ id: 'org-new', name: 'ConferenceOS' });
+
+    await getOrCreateOrganization();
+
+    expect(mocks.transaction).toHaveBeenCalledWith(
+      expect.any(Function),
+      expect.objectContaining({ isolationLevel: expect.anything() })
+    );
+    expect(mocks.organizationFindFirst).not.toHaveBeenCalled();
   });
 });

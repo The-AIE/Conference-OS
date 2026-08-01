@@ -19,6 +19,7 @@
 
 import type { Organization } from '@prisma/client';
 import { prisma } from '@/lib/db';
+import { withSerializableRetry } from '@/lib/prisma-retry';
 
 /** Fields an organizer may edit. `id`, timestamps and relations are excluded. */
 export const ORGANIZATION_TEXT_FIELDS = [
@@ -162,9 +163,19 @@ export async function getOrganization(): Promise<Organization | null> {
  * form always has something to edit. Unlike getOrganization this does not
  * swallow P2021 — an organizer opening the settings page needs to know the
  * migration has not been applied, rather than silently editing nothing.
+ *
+ * Organization is a singleton with no DB-level uniqueness constraint of its
+ * own, so this find-then-create is wrapped in withSerializableRetry (#994)
+ * — the same guard applied to every other Organization writer in this
+ * codebase (saveOrganization, saveFirstRunOrgIdentity) — even though this
+ * particular accessor currently has no production caller. It is exported,
+ * so a future caller inherits the guard automatically instead of silently
+ * reintroducing the race.
  */
 export async function getOrCreateOrganization(): Promise<Organization> {
-  const existing = await prisma.organization.findFirst();
-  if (existing) return existing;
-  return prisma.organization.create({ data: { name: 'ConferenceOS' } });
+  return withSerializableRetry(async (tx) => {
+    const existing = await tx.organization.findFirst();
+    if (existing) return existing;
+    return tx.organization.create({ data: { name: 'ConferenceOS' } });
+  });
 }
