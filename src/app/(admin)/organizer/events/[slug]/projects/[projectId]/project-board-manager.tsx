@@ -70,14 +70,17 @@ const PRIORITY_DOT: Record<ProjectTaskPriorityValue, string> = {
 function TaskCard({
   task,
   memberByClerkId,
+  readOnly,
   onOpen,
 }: {
   task: TaskRow;
   memberByClerkId: Map<string, TeamMemberOption>;
+  readOnly: boolean;
   onOpen: () => void;
 }) {
   const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
     id: task.id,
+    disabled: readOnly,
   });
   const assignee = task.assigneeClerkId ? memberByClerkId.get(task.assigneeClerkId) : null;
 
@@ -94,15 +97,21 @@ function TaskCard({
       }`}
     >
       <div className="flex items-start gap-2">
-        <button
-          type="button"
-          className="mt-0.5 cursor-grab touch-none text-gray-500 hover:text-gray-300"
-          aria-label={`Drag "${task.title}"`}
-          {...attributes}
-          {...listeners}
-        >
-          <GripVertical className="h-3.5 w-3.5" aria-hidden={true} />
-        </button>
+        {/* Read-only viewers (demo mode) get no drag affordance at all —
+            requireAdmin() would reject the resulting moveTaskAction anyway,
+            but showing a grip handle that always 403s is bad UX (cross-
+            vendor review finding). */}
+        {!readOnly && (
+          <button
+            type="button"
+            className="mt-0.5 cursor-grab touch-none text-gray-500 hover:text-gray-300"
+            aria-label={`Drag "${task.title}"`}
+            {...attributes}
+            {...listeners}
+          >
+            <GripVertical className="h-3.5 w-3.5" aria-hidden={true} />
+          </button>
+        )}
         <button type="button" onClick={onOpen} className="min-w-0 flex-1 text-left">
           <p className="truncate text-sm font-medium text-white">{task.title}</p>
           <div className="mt-1.5 flex items-center gap-2 text-xs text-gray-400">
@@ -134,14 +143,16 @@ function BoardColumn({
   status,
   tasks,
   memberByClerkId,
+  readOnly,
   onOpenTask,
 }: {
   status: ProjectTaskStatusValue;
   tasks: TaskRow[];
   memberByClerkId: Map<string, TeamMemberOption>;
+  readOnly: boolean;
   onOpenTask: (id: string) => void;
 }) {
-  const { setNodeRef, isOver } = useDroppable({ id: status });
+  const { setNodeRef, isOver } = useDroppable({ id: status, disabled: readOnly });
   return (
     <div
       ref={setNodeRef}
@@ -161,6 +172,7 @@ function BoardColumn({
             key={task.id}
             task={task}
             memberByClerkId={memberByClerkId}
+            readOnly={readOnly}
             onOpen={() => onOpenTask(task.id)}
           />
         ))}
@@ -180,6 +192,7 @@ export default function ProjectBoardManager({
   eventStartAt,
   readOnly,
   viewerClerkUserId,
+  initialTaskId,
   project,
   tasks: initialTasks,
   milestones,
@@ -190,6 +203,13 @@ export default function ProjectBoardManager({
   eventStartAt: string;
   readOnly: boolean;
   viewerClerkUserId: string | null;
+  /**
+   * Deep-link target from the activity feed's `?taskId=` (see
+   * `buildActivityHref`'s `'project'` case in `src/lib/activity-feed.ts`) —
+   * opens that task's drawer on load instead of requiring the visitor to
+   * find it themselves. `null` when the page loaded without one.
+   */
+  initialTaskId: string | null;
   project: { id: string; name: string; description: string | null; status: 'ACTIVE' | 'ARCHIVED' };
   tasks: TaskRow[];
   milestones: MilestoneRow[];
@@ -205,7 +225,7 @@ export default function ProjectBoardManager({
   }, [initialTasks]);
   const [view, setView] = useState<'board' | 'list'>('board');
   const [myTasksOnly, setMyTasksOnly] = useState(false);
-  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
+  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(initialTaskId);
   const [creatingForStatus, setCreatingForStatus] = useState<ProjectTaskStatusValue | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [, startTransition] = useTransition();
@@ -364,6 +384,7 @@ export default function ProjectBoardManager({
                 status={status}
                 tasks={grouped[status]}
                 memberByClerkId={memberByClerkId}
+                readOnly={readOnly}
                 onOpenTask={setSelectedTaskId}
               />
             ))}
@@ -379,7 +400,7 @@ export default function ProjectBoardManager({
                 <th className="px-4 py-2">Priority</th>
                 <th className="px-4 py-2">Assignee</th>
                 <th className="px-4 py-2">Due</th>
-                <th className="px-4 py-2 text-right">Reorder</th>
+                {!readOnly && <th className="px-4 py-2 text-right">Reorder</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-800">
@@ -408,6 +429,7 @@ export default function ProjectBoardManager({
                     <td className="px-4 py-2 text-gray-400">
                       {task.dueAt ? new Date(task.dueAt).toLocaleDateString() : '—'}
                     </td>
+                    {!readOnly && (
                     <td className="px-4 py-2 text-right">
                       <button
                         type="button"
@@ -426,12 +448,13 @@ export default function ProjectBoardManager({
                         ↓
                       </button>
                     </td>
+                    )}
                   </tr>
                 );
               })}
               {visibleTasks.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="px-4 py-6 text-center text-gray-500">
+                  <td colSpan={readOnly ? 5 : 6} className="px-4 py-6 text-center text-gray-500">
                     No tasks.
                   </td>
                 </tr>

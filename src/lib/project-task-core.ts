@@ -336,7 +336,15 @@ function isRoundTrippedUtcDate(
   minute = 0,
   second = 0
 ): boolean {
-  const roundTrip = new Date(Date.UTC(year, month1to12 - 1, day, hour, minute, second));
+  // `Date.UTC(year, ...)` (a third cross-vendor review round caught this)
+  // special-cases a two-digit `year` as 1900+year — e.g. `Date.UTC(99, 0, 1)`
+  // means 1999, not year 99 — so a genuinely valid year like "0099" would
+  // round-trip to the WRONG year and get rejected. `setUTCFullYear` has no
+  // such special case; starting from an arbitrary epoch and overwriting
+  // every field avoids the quirk entirely.
+  const roundTrip = new Date(0);
+  roundTrip.setUTCFullYear(year, month1to12 - 1, day);
+  roundTrip.setUTCHours(hour, minute, second, 0);
   return (
     roundTrip.getUTCFullYear() === year &&
     roundTrip.getUTCMonth() === month1to12 - 1 &&

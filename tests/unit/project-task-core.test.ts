@@ -283,6 +283,14 @@ describe('parseTaskInput', () => {
     expect(parseTaskInput({ title: 'x', dueAt: '2027-02-29' }).ok).toBe(false);
   });
 
+  it('accepts a genuinely valid two-digit year instead of misreading it as 19xx', () => {
+    // A third cross-vendor review round caught that Date.UTC(year, ...)
+    // special-cases a two-digit year as 1900+year, so a real "0099" date
+    // round-tripped to the WRONG year (1999) and was rejected.
+    expect(parseTaskInput({ title: 'x', dueAt: '0099-01-01' }).ok).toBe(true);
+    expect(parseTaskInput({ title: 'x', dueAt: '0099-01-01T00:00:00Z' }).ok).toBe(true);
+  });
+
   it('round-trips full ISO datetimes too, not just the date-only form', () => {
     // A second cross-vendor review round found the ISO-datetime branch
     // still accepted these three by only checking `new Date(v)` didn't

@@ -13,10 +13,12 @@ import ProjectBoardManager from './project-board-manager';
 
 interface ProjectPageProps {
   params: Promise<{ slug: string; projectId: string }>;
+  searchParams: Promise<{ taskId?: string }>;
 }
 
-export default async function ProjectPage({ params }: ProjectPageProps) {
+export default async function ProjectPage({ params, searchParams }: ProjectPageProps) {
   const { slug, projectId } = await params;
+  const { taskId } = await searchParams;
   const access = await requireAdminOrDemoEvent(slug);
 
   const event = await prisma.event.findUnique({
@@ -68,6 +70,7 @@ export default async function ProjectPage({ params }: ProjectPageProps) {
       eventStartAt={event.startDate.toISOString()}
       readOnly={access.readOnly}
       viewerClerkUserId={viewer?.id ?? null}
+      initialTaskId={taskId ?? null}
       project={{
         id: project.id,
         name: project.name,
