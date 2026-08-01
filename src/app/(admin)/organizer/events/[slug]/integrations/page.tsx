@@ -11,7 +11,10 @@ import { notFound } from "next/navigation";
 import { requireAdmin } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { buildIntegrationCatalog } from "@/lib/integrations/catalog";
-import { parseStoredIntegrationConfig } from "@/lib/integrations/config-fields";
+import {
+  buildKeyedMap,
+  parseStoredIntegrationConfig,
+} from "@/lib/integrations/config-fields";
 import IntegrationsInventory from "./integrations-inventory";
 
 interface IntegrationsPageProps {
@@ -62,12 +65,20 @@ export default async function IntegrationsPage({
 
   if (!event) notFound();
 
-  const enabledMap: Record<string, boolean> = {};
-  const configMap: Record<string, Record<string, string>> = {};
-  for (const row of event.integrations) {
-    enabledMap[row.integrationId] = row.enabled;
-    configMap[row.integrationId] = parseStoredIntegrationConfig(row.config);
-  }
+  // `EventIntegration.integrationId` is an unconstrained DB string —
+  // `buildKeyedMap()` (not a `{}` literal + bracket-assignment loop) is
+  // required here to stay safe against a `"__proto__"`-shaped one; see its
+  // own doc comment for the full reasoning (PR #1012, rounds 2-3).
+  const enabledMap: Record<string, boolean> = buildKeyedMap(
+    event.integrations,
+    (row) => row.integrationId,
+    (row) => row.enabled,
+  );
+  const configMap: Record<string, Record<string, string>> = buildKeyedMap(
+    event.integrations,
+    (row) => row.integrationId,
+    (row) => parseStoredIntegrationConfig(row.config, row.integrationId),
+  );
 
   const integrations = buildIntegrationCatalog({
     eventSlug: event.slug,

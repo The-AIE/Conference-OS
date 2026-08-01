@@ -191,11 +191,25 @@ export const GENERIC_CONFIG_FIELDS: readonly IntegrationConfigField[] = [
 /**
  * Resolve editable fields for an integration. Unknown ids get the generic
  * notes field so every future catalog entry always has a way to engage.
+ *
+ * `Object.hasOwn` (not a plain bracket lookup) matters here: `integrationId`
+ * is an unconstrained `EventIntegration.integrationId` string with no enum
+ * constraint at the schema level, so a value like `"constructor"` or
+ * `"toString"` would otherwise resolve to an INHERITED `Object.prototype`
+ * member (e.g. the `Object` constructor function itself) instead of
+ * `undefined` — and the caller's `?? GENERIC_CONFIG_FIELDS` fallback never
+ * triggers for a non-nullish value, so a `.map()` a few lines up the call
+ * stack would throw on that inherited, non-array value. Found by cross-
+ * vendor review (#988 PR #1012, round 1) after this function became
+ * reachable from a manually-corrupted or future-writer row on the read
+ * path this PR added, not just the previously-existing write-time check.
  */
 export function getConfigFieldsForIntegration(
   integrationId: string,
 ): readonly IntegrationConfigField[] {
-  return INTEGRATION_CONFIG_FIELDS[integrationId] ?? GENERIC_CONFIG_FIELDS;
+  return Object.hasOwn(INTEGRATION_CONFIG_FIELDS, integrationId)
+    ? INTEGRATION_CONFIG_FIELDS[integrationId]
+    : GENERIC_CONFIG_FIELDS;
 }
 
 /** Allowlisted config keys for a given integration id (from the field registry). */
@@ -396,7 +410,13 @@ export function preserveKnownConfigKeys(
 
   const existing = existingConfigRaw as Record<string, unknown>;
   const scalarAllowlist = getAllowlistedConfigKeys(integrationId);
-  const foreignRegistry = KNOWN_FOREIGN_CONFIG_KEYS[integrationId] ?? {};
+  // Own-property guard (same reason as getConfigFieldsForIntegration()
+  // above): `integrationId` is unconstrained, so a bare bracket lookup on
+  // KNOWN_FOREIGN_CONFIG_KEYS for e.g. "constructor" would resolve to an
+  // inherited Object.prototype member instead of undefined.
+  const foreignRegistry = Object.hasOwn(KNOWN_FOREIGN_CONFIG_KEYS, integrationId)
+    ? KNOWN_FOREIGN_CONFIG_KEYS[integrationId]
+    : {};
 
   const preserved: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(existing)) {
@@ -407,6 +427,16 @@ export function preserveKnownConfigKeys(
       continue;
     }
 
+    // Same own-property guard on the per-integration foreign registry
+    // itself: `key` here comes straight from the stored JSON's own keys
+    // (`Object.entries(existing)`), so it's equally unconstrained. Without
+    // this, a stored key like "constructor" or "toString" would resolve to
+    // an inherited, CALLABLE Object.prototype member and get treated as a
+    // "registered parser" (garbage output, closed-allowlist violation);
+    // "hasOwnProperty" or "__proto__" would throw instead (a fail-open ->
+    // fail-crash flip, still a real bug). Found by cross-vendor review
+    // while auditing #988's sibling lookups (PR #1012 round 2).
+    if (!Object.hasOwn(foreignRegistry, key)) continue;
     const parseForeignValue = foreignRegistry[key];
     if (parseForeignValue) {
       const canonical = parseForeignValue(value);
@@ -418,15 +448,38 @@ export function preserveKnownConfigKeys(
   return preserved;
 }
 
-/** Coerce Prisma Json config into a plain string map for form defaults. */
+/**
+ * Coerce Prisma Json config into a plain string map for form defaults and
+ * for any read path (Resend/CRM adapter resolution, the admin inventory
+ * page) that needs the saved values back out.
+ *
+ * `integrationId` is REQUIRED (#988) and enforced with the same defense
+ * -in-depth this file's own write-side choke point (`sanitizeIntegrationConfig`)
+ * already applies: a key is dropped if it's secret-looking (regardless of
+ * allowlist membership) OR not on that integration's own allowlist. Nothing
+ * in this codebase is known to currently write a secret-looking key into
+ * `EventIntegration.config` via the scalar admin config form — that path
+ * always goes through `sanitizeIntegrationConfig`. Other, structured
+ * feature-specific writers (ESP field-mapping actions, support-desk
+ * actions) use their own canonicalization rather than this exact function,
+ * and were independently checked to not persist secret-looking scalars
+ * either — but this read-side function carried
+ * no such guarantee of its own, so a bug elsewhere, a manual DB edit, or a
+ * future write path that forgets to sanitize would have had this function
+ * echo it straight back, including to a client component's props
+ * (`integrations/page.tsx`) that crosses the server→client boundary.
+ */
 export function parseStoredIntegrationConfig(
   value: unknown,
+  integrationId: string,
 ): Record<string, string> {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     return {};
   }
+  const allowlist = getAllowlistedConfigKeys(integrationId);
   const out: Record<string, string> = {};
   for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    if (isSecretLookingConfigKey(key) || !allowlist.has(key)) continue;
     if (typeof entry === "string" && entry.trim()) {
       out[key] = entry.trim();
     } else if (typeof entry === "number" && Number.isFinite(entry)) {
@@ -434,4 +487,40 @@ export function parseStoredIntegrationConfig(
     }
   }
   return out;
+}
+
+/**
+ * Build a plain object keyed by each row's own key — safe against a
+ * prototype-collision key name (e.g. `"__proto__"`, `"constructor"`) that
+ * an unconstrained DB string like `EventIntegration.integrationId` could
+ * carry. A `{}` literal plus a bracket-assignment loop
+ * (`map[row.someUnconstrainedField] = value`) is NOT safe for this: a
+ * `"__proto__"` key hits the inherited `Object.prototype.__proto__`
+ * accessor instead of creating an own property — for an object value this
+ * repoints the whole map's prototype chain (letting one row's data leak
+ * out under every other lookup key that isn't its own property); for a
+ * scalar value the accessor silently no-ops instead, dropping that row.
+ * `Object.create(null)` looks like the fix but ISN'T one here: this
+ * codebase's installed React/Next version's RSC flight serializer
+ * explicitly rejects a null-prototype object as Client Component props
+ * ("Classes or null prototypes are not supported"), so a null-proto map
+ * would crash the render the moment it's passed as a prop, regardless of
+ * whether any row's key actually collided. `Object.fromEntries()` is safe
+ * on both counts: it builds a normal `Object.prototype`-based object via
+ * `CreateDataProperty` (not `[[Set]]`/bracket assignment), so a
+ * `"__proto__"`-named row becomes a genuine own property AND the result
+ * still passes the serializer's plain-object check. Same reasoning
+ * `reconstructPlausibleRule()` (src/lib/esp/field-mapping.ts) already
+ * documents for the identical class of write. Found by cross-vendor
+ * review auditing #988's own unconstrained-integrationId threat model for
+ * the render path that consumes `parseStoredIntegrationConfig()`'s output
+ * (PR #1012, rounds 2-3 — round 2's first attempted fix used
+ * `Object.create(null)` and was itself caught wrong by round 3).
+ */
+export function buildKeyedMap<Row, Value>(
+  rows: readonly Row[],
+  keyFn: (row: Row) => string,
+  valueFn: (row: Row) => Value,
+): Record<string, Value> {
+  return Object.fromEntries(rows.map((row) => [keyFn(row), valueFn(row)]));
 }

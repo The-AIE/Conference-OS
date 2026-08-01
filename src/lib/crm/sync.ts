@@ -79,7 +79,7 @@ async function loadMondayEventConfig(eventId: string): Promise<MondayEventConfig
     },
   });
 
-  const config = parseStoredIntegrationConfig(row?.config);
+  const config = parseStoredIntegrationConfig(row?.config, CRM_PROVIDER_MONDAY);
   return {
     enabled: row?.enabled === true,
     boardId: config.boardId?.trim() || process.env.MONDAY_BOARD_ID?.trim() || null,
@@ -103,7 +103,7 @@ async function loadTwentyEventConfig(eventId: string): Promise<TwentyEventConfig
     },
   });
 
-  const config = parseStoredIntegrationConfig(row?.config);
+  const config = parseStoredIntegrationConfig(row?.config, CRM_PROVIDER_TWENTY);
   return {
     // When no EventIntegration row exists yet, treat as enabled so env-only
     // setups can export without a toggle click (matches "export valve" UX).

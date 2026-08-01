@@ -651,7 +651,10 @@ export async function sendBroadcast(
       },
       select: { config: true },
     });
-    resendConfig = parseStoredIntegrationConfig(resendIntegration?.config);
+    resendConfig = parseStoredIntegrationConfig(
+      resendIntegration?.config,
+      'resend'
+    );
   } catch {
     resendConfig = {};
   }
