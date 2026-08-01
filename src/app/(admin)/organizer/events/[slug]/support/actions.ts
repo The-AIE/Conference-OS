@@ -374,6 +374,10 @@ export async function addSupportCaseNoteAction(
     });
 
     // Fan out mention emails (internal organizers only)
+    // #924: scope the idempotency key to this specific note (not just
+    // case+recipient) so a second @mention of the same person in a later
+    // note on the same case isn't silently deduped by Resend as a repeat
+    // of the first mention's email.
     for (const recipientClerkId of mentionedClerkIds) {
       void notifyCaseCollaborator({
         eventId: event.id,
@@ -387,6 +391,7 @@ export async function addSupportCaseNoteAction(
         recipientClerkId,
         kind: 'mention',
         excerpt: body,
+        idempotencyKey: `support-collab-mention-${note.id}-${recipientClerkId}`,
       }).catch(() => undefined);
     }
 
