@@ -88,6 +88,7 @@ function latestTrustedCheck(checks, provider, headSha) {
   if (!candidate) return null;
   return {
     ...candidate,
+    provider,
     result:
       normalize(candidate.item?.status) === "completed" &&
       normalize(candidate.item?.conclusion) === "success"
@@ -99,12 +100,32 @@ function latestTrustedCheck(checks, provider, headSha) {
 }
 
 function latestTrustedComment(comments, provider, headSha) {
-  return newest(
+  const candidate = newest(
     comments.flatMap((item) => {
       const evidence = trustedCommentEvidence(item, provider, headSha);
       return evidence ? [{ item, result: evidence.result }] : [];
     })
   );
+  return candidate ? { ...candidate, provider } : null;
+}
+
+// A provider configured with `requireDistinctImplementer` may only review work
+// it did not produce. Independence is measured against authenticated GitHub
+// fields — the pull request's author account and the accounts GitHub attributes
+// the head commit to — never against PR prose. Providers without the flag keep
+// their prior behavior: the ChatGPT Codex Connector comments under the owner's
+// own account, which is also the account most head commits resolve to, so this
+// comparison cannot express its independence and must not be applied to it.
+function implementerSeparation(
+  provider,
+  { pullRequestAuthor, headCommitActors }
+) {
+  if (provider?.requireDistinctImplementer !== true) return "unenforced";
+  const implementers = [pullRequestAuthor, ...(headCommitActors ?? [])]
+    .filter((login) => typeof login === "string" && login.length > 0)
+    .map(normalize);
+  if (implementers.length === 0) return "unresolved";
+  return implementers.includes(normalize(provider.actor)) ? "self" : "distinct";
 }
 
 function ownerAttestationEvidence(comment, ownerLogin, headSha) {
@@ -149,6 +170,10 @@ export function evaluateReviewEvidence({
   // head commit cannot prove the attester is a different actor from
   // whoever pushed it.
   headCommitActors = null,
+  // Authenticated `pull_request.user.login`. Combined with `headCommitActors`
+  // it identifies who produced the reviewed work, for providers that must be
+  // distinct from the implementer. `null` means the caller did not resolve it.
+  pullRequestAuthor = null,
 }) {
   const normalizedHead = normalize(headSha);
   if (!FULL_SHA_PATTERN.test(normalizedHead)) {
@@ -191,9 +216,29 @@ export function evaluateReviewEvidence({
     ...(trustConfig.trustedCommentProviders ?? []).map((provider) =>
       latestTrustedComment(comments, provider, normalizedHead)
     ),
-  ].filter(Boolean);
+  ]
+    .filter(Boolean)
+    .map((evidence) => ({
+      ...evidence,
+      separation: implementerSeparation(evidence.provider, {
+        pullRequestAuthor,
+        headCommitActors,
+      }),
+    }));
+  const independent = (evidence) =>
+    evidence.separation === "unenforced" || evidence.separation === "distinct";
   const trustedRejection = trustedEvidence.find(
-    (evidence) => evidence.result === "fail"
+    (evidence) => evidence.result === "fail" && independent(evidence)
+  );
+  // A result from a separation-bound provider on its own work is not
+  // evidence, regardless of whether that result says PASS or FAIL. It never
+  // satisfies or vetoes the gate, and it never suppresses evidence from a
+  // genuinely independent provider — it is only reported when nothing else
+  // resolved the head, so the failure names the real reason.
+  const selfReview = trustedEvidence.find(
+    (evidence) =>
+      (evidence.result === "pass" || evidence.result === "fail") &&
+      !independent(evidence)
   );
   if (trustedRejection) {
     return {
@@ -251,6 +296,7 @@ export function evaluateReviewEvidence({
   const trustedCheck = trustedEvidence.find(
     (evidence) =>
       evidence.result === "pass" &&
+      independent(evidence) &&
       "head_sha" in evidence.item
   );
   if (trustedCheck) {
@@ -266,6 +312,7 @@ export function evaluateReviewEvidence({
   const trustedComment = trustedEvidence.find(
     (evidence) =>
       evidence.result === "pass" &&
+      independent(evidence) &&
       !("head_sha" in evidence.item)
   );
   if (trustedComment) {
@@ -275,6 +322,19 @@ export function evaluateReviewEvidence({
       evidenceType: "trusted-comment",
       evidenceId: String(trustedComment.item.id),
       reason: `trusted provider evidence passed for ${normalizedHead}`,
+    };
+  }
+
+  if (selfReview) {
+    return {
+      pass: false,
+      required: true,
+      evidenceType: "provider-self-review-rejected",
+      evidenceId: String(selfReview.item.id),
+      reason:
+        selfReview.separation === "unresolved"
+          ? `evidence for ${normalizedHead} from ${normalize(selfReview.provider.actor)} cannot be trusted: neither the pull-request author nor the head commit resolved to any account, so this provider's independence from the implementer cannot be confirmed`
+          : `evidence for ${normalizedHead} was posted by ${normalize(selfReview.provider.actor)}, the account that authored this pull request or its head commit — a provider cannot review its own work`,
     };
   }
 
@@ -411,6 +471,7 @@ async function main(argv) {
     ownerLogin: args.owner,
     trustConfig,
     headCommitActors,
+    pullRequestAuthor: pullRequest?.user?.login ?? null,
   });
 
   if (args.githubOutput) {

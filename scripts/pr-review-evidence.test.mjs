@@ -70,6 +70,7 @@ function providerCheck(overrides = {}) {
 }
 
 function evidenceComment({
+  id = 200,
   marker = "review-evidence:v1",
   headSha = HEAD_SHA,
   actor = "review-bot[bot]",
@@ -80,12 +81,20 @@ function evidenceComment({
 } = {}) {
   const overrideLine = override ? `override: ${override}\n` : "";
   return {
-    id: 200,
+    id,
     user: { login: actor },
     author_association: association,
     performed_via_github_app: app,
     body: `<!-- ${marker}\nhead-sha: ${headSha}\nresult: ${result}\n${overrideLine}-->`,
   };
+}
+
+function devinEvidenceComment(overrides = {}) {
+  return evidenceComment({
+    actor: "devin-ai-integration[bot]",
+    app: { id: 811515, slug: "devin-ai-integration" },
+    ...overrides,
+  });
 }
 
 test("rejects trusted evidence tied to a stale SHA", () => {
@@ -342,6 +351,12 @@ test("accepts the configured connector's observed actor and GitHub App identity"
       appSlug: "chatgpt-codex-connector",
       actor: "mrhinkle",
     },
+    {
+      appId: 811515,
+      appSlug: "devin-ai-integration",
+      actor: "devin-ai-integration[bot]",
+      requireDistinctImplementer: true,
+    },
   ]);
 
   const result = evaluateReviewEvidence({
@@ -360,6 +375,208 @@ test("accepts the configured connector's observed actor and GitHub App identity"
 
   assert.equal(result.pass, true);
   assert.equal(result.evidenceType, "trusted-comment");
+});
+
+test("accepts the Devin connector's observed actor and GitHub App identity", async () => {
+  const trustConfig = JSON.parse(await readFile(TRUST_CONFIG_PATH, "utf8"));
+
+  const result = evaluateReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: ROUTINE,
+    comments: [devinEvidenceComment()],
+    ownerLogin: "mrhinkle",
+    trustConfig,
+    pullRequestAuthor: "mrhinkle",
+    headCommitActors: ["mrhinkle"],
+  });
+
+  assert.equal(result.pass, true);
+  assert.equal(result.evidenceType, "trusted-comment");
+});
+
+test("rejects Devin evidence on a pull request Devin authored", async () => {
+  const trustConfig = JSON.parse(await readFile(TRUST_CONFIG_PATH, "utf8"));
+
+  const result = evaluateReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: TIER_C,
+    comments: [devinEvidenceComment()],
+    ownerLogin: "mrhinkle",
+    trustConfig,
+    pullRequestAuthor: "devin-ai-integration[bot]",
+    headCommitActors: ["mrhinkle"],
+  });
+
+  assert.equal(result.pass, false);
+  assert.equal(result.evidenceType, "provider-self-review-rejected");
+  assert.match(result.reason, /cannot review its own work/);
+});
+
+test("rejects Devin evidence on a head commit Devin authored", async () => {
+  const trustConfig = JSON.parse(await readFile(TRUST_CONFIG_PATH, "utf8"));
+
+  const result = evaluateReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: ROUTINE,
+    comments: [devinEvidenceComment()],
+    ownerLogin: "mrhinkle",
+    trustConfig,
+    pullRequestAuthor: "mrhinkle",
+    headCommitActors: ["devin-ai-integration[bot]"],
+  });
+
+  assert.equal(result.pass, false);
+  assert.equal(result.evidenceType, "provider-self-review-rejected");
+});
+
+test("fails closed when a separation-bound provider's implementer is unresolvable", async () => {
+  const trustConfig = JSON.parse(await readFile(TRUST_CONFIG_PATH, "utf8"));
+
+  const result = evaluateReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: ROUTINE,
+    comments: [devinEvidenceComment()],
+    ownerLogin: "mrhinkle",
+    trustConfig,
+    pullRequestAuthor: null,
+    headCommitActors: [],
+  });
+
+  assert.equal(result.pass, false);
+  assert.equal(result.evidenceType, "provider-self-review-rejected");
+  assert.match(result.reason, /independence from the implementer/);
+});
+
+test("a Devin self-review never suppresses independent connector evidence", async () => {
+  const trustConfig = JSON.parse(await readFile(TRUST_CONFIG_PATH, "utf8"));
+
+  const result = evaluateReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: ROUTINE,
+    comments: [
+      devinEvidenceComment(),
+      evidenceComment({
+        id: 202,
+        actor: "mrhinkle",
+        association: "OWNER",
+        app: { id: 1144995, slug: "chatgpt-codex-connector" },
+      }),
+    ],
+    ownerLogin: "mrhinkle",
+    trustConfig,
+    pullRequestAuthor: "devin-ai-integration[bot]",
+    headCommitActors: ["mrhinkle"],
+  });
+
+  assert.equal(result.pass, true);
+  assert.equal(result.evidenceType, "trusted-comment");
+});
+
+test("a Devin self-review FAIL never suppresses independent connector evidence", async () => {
+  const trustConfig = JSON.parse(await readFile(TRUST_CONFIG_PATH, "utf8"));
+
+  const result = evaluateReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: ROUTINE,
+    comments: [
+      devinEvidenceComment({ result: "fail" }),
+      evidenceComment({
+        id: 202,
+        actor: "mrhinkle",
+        association: "OWNER",
+        app: { id: 1144995, slug: "chatgpt-codex-connector" },
+      }),
+    ],
+    ownerLogin: "mrhinkle",
+    trustConfig,
+    pullRequestAuthor: "devin-ai-integration[bot]",
+    headCommitActors: ["devin-ai-integration[bot]"],
+  });
+
+  assert.equal(result.pass, true);
+  assert.equal(result.evidenceType, "trusted-comment");
+});
+
+test("a Devin self-review FAIL is rejected as self-review when no independent evidence exists", async () => {
+  const trustConfig = JSON.parse(await readFile(TRUST_CONFIG_PATH, "utf8"));
+
+  const result = evaluateReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: ROUTINE,
+    comments: [devinEvidenceComment({ result: "fail" })],
+    ownerLogin: "mrhinkle",
+    trustConfig,
+    pullRequestAuthor: "devin-ai-integration[bot]",
+    headCommitActors: ["devin-ai-integration[bot]"],
+  });
+
+  assert.equal(result.pass, false);
+  assert.equal(result.evidenceType, "provider-self-review-rejected");
+  assert.match(result.reason, /cannot review its own work/);
+});
+
+test("the connector keeps passing on owner-authored work it did not implement", async () => {
+  const trustConfig = JSON.parse(await readFile(TRUST_CONFIG_PATH, "utf8"));
+
+  const result = evaluateReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: ROUTINE,
+    comments: [
+      evidenceComment({
+        actor: "mrhinkle",
+        association: "OWNER",
+        app: { id: 1144995, slug: "chatgpt-codex-connector" },
+      }),
+    ],
+    ownerLogin: "mrhinkle",
+    trustConfig,
+    pullRequestAuthor: "mrhinkle",
+    headCommitActors: ["mrhinkle"],
+  });
+
+  assert.equal(result.pass, true);
+  assert.equal(result.evidenceType, "trusted-comment");
+});
+
+test("rejects a Devin-shaped comment posted outside the Devin GitHub App", async () => {
+  const trustConfig = JSON.parse(await readFile(TRUST_CONFIG_PATH, "utf8"));
+
+  const result = evaluateReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: ROUTINE,
+    comments: [devinEvidenceComment({ app: null })],
+    ownerLogin: "mrhinkle",
+    trustConfig,
+    pullRequestAuthor: "mrhinkle",
+    headCommitActors: ["mrhinkle"],
+  });
+
+  assert.equal(result.pass, false);
+  assert.equal(result.evidenceType, "none");
+});
+
+test("a current-head FAIL from either trusted provider is a stop", async () => {
+  const trustConfig = JSON.parse(await readFile(TRUST_CONFIG_PATH, "utf8"));
+
+  const result = evaluateReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: ROUTINE,
+    comments: [
+      evidenceComment({
+        actor: "mrhinkle",
+        association: "OWNER",
+        app: { id: 1144995, slug: "chatgpt-codex-connector" },
+      }),
+      devinEvidenceComment({ id: 201, result: "fail" }),
+    ],
+    ownerLogin: "mrhinkle",
+    trustConfig,
+    pullRequestAuthor: "mrhinkle",
+    headCommitActors: ["mrhinkle"],
+  });
+
+  assert.equal(result.pass, false);
+  assert.equal(result.evidenceType, "trusted-rejection");
 });
 
 test("requires a full 40-character current head SHA", () => {
