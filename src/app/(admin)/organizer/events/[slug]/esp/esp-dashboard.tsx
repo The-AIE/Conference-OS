@@ -20,7 +20,9 @@ import type {
   FieldMappingRule,
   SourceFieldDescriptor,
 } from "@/lib/esp/field-mapping";
+import type { BeehiivSignupFlowSummary } from "@/lib/esp/providers/beehiiv";
 import FieldMappingEditor from "./field-mapping-editor";
+import SignupRoutingEditor from "./signup-routing-editor";
 
 interface EspEvent {
   id: string;
@@ -56,6 +58,10 @@ interface EspDashboardProps {
   initialConnectionStatus: BeehiivConnectionStatus;
   sourceFields: SourceFieldDescriptor[];
   initialFieldMappings: FieldMappingRule[];
+  signupRoutingConnected: boolean;
+  signupFlows: BeehiivSignupFlowSummary[];
+  initialSelectedSignupFlowId: string | null;
+  signupFlowsError?: string;
 }
 
 function statusBadgeClasses(status: BeehiivConnectionStatus): string {
@@ -83,6 +89,10 @@ export default function EspDashboard({
   initialConnectionStatus,
   sourceFields,
   initialFieldMappings,
+  signupRoutingConnected,
+  signupFlows,
+  initialSelectedSignupFlowId,
+  signupFlowsError,
 }: EspDashboardProps) {
   const router = useRouter();
   const formId = useId();
@@ -441,6 +451,14 @@ export default function EspDashboard({
         // Kit/Mailchimp events (#80 code review).
         isActiveProvider={event.espProvider === "BEEHIIV"}
         providerDisplay={providerDisplay}
+      />
+
+      <SignupRoutingEditor
+        eventSlug={event.slug}
+        connected={signupRoutingConnected}
+        signupFlows={signupFlows}
+        initialSelectedFlowId={initialSelectedSignupFlowId}
+        flowsError={signupFlowsError}
       />
 
       {/* Sync Statistics Card */}

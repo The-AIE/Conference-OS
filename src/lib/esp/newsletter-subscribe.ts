@@ -16,6 +16,7 @@
  */
 
 import { BeehiivProvider } from "@/lib/esp/providers/beehiiv";
+import { normalizeOptionalHttpUrl } from "@/lib/url-validation";
 
 export type NewsletterSubscribeSource = "homepage" | `event:${string}`;
 
@@ -124,4 +125,40 @@ export async function pushEmailToBeehiiv(params: {
 
 export function newsletterSourceForEvent(eventSlug: string): NewsletterSubscribeSource {
   return `event:${eventSlug}`;
+}
+
+/**
+ * Resolve the post-subscribe redirect URL for an event's chosen Beehiiv
+ * signup flow (#79) — the newsletter box's onboarding entry-point routing.
+ *
+ * Best-effort only: never throws. A live API failure, a flow that no
+ * longer exists, a flow with no steps, or a step URL that fails this
+ * codebase's SSRF/open-redirect hardening (`normalizeOptionalHttpUrl`,
+ * the same helper #74 reused for the web-push endpoint — see its own doc
+ * comment) all resolve to `null`, which callers treat as "no redirect,
+ * show the plain confirmation" rather than a hard error. The public
+ * `/api/subscribe` route's main success path must never be blocked by a
+ * signup-flow lookup failure.
+ */
+export async function resolveSignupFlowRedirectUrl(params: {
+  publicationId: string;
+  signupFlowId: string;
+  createProvider?: (publicationId: string) => BeehiivProvider;
+}): Promise<string | null> {
+  try {
+    const create =
+      params.createProvider ??
+      ((id: string) => new BeehiivProvider({ publicationId: id }));
+    const provider = create(params.publicationId);
+    const flows = await provider.listSignupFlows();
+    const flow = flows.find((f) => f.id === params.signupFlowId);
+    if (!flow?.entryUrl) return null;
+
+    return normalizeOptionalHttpUrl(flow.entryUrl, {
+      label: "Beehiiv signup flow URL",
+      kind: "image",
+    });
+  } catch {
+    return null;
+  }
 }

@@ -89,9 +89,13 @@ export function NewsletterSignupForm({
           ...(eventSlug ? { eventSlug } : {}),
         }),
       });
-      let result: { error?: string; warning?: string } = {};
+      let result: { error?: string; warning?: string; redirectUrl?: string } = {};
       try {
-        result = (await response.json()) as { error?: string; warning?: string };
+        result = (await response.json()) as {
+          error?: string;
+          warning?: string;
+          redirectUrl?: string;
+        };
       } catch {
         result = {};
       }
@@ -100,6 +104,24 @@ export function NewsletterSignupForm({
       }
       setSubmitted(true);
       setEmail('');
+
+      // #79: an event that configured a Beehiiv signup flow for this entry
+      // point sends back a redirect target — the server has already
+      // validated it (normalizeOptionalHttpUrl, public HTTPS hostname
+      // only), so navigate there instead of showing the inline
+      // confirmation. `warning` (sync temporarily unavailable) always
+      // wins over a redirect since it means Beehiiv itself is unreachable
+      // right now, not something the signup flow could act on anyway.
+      if (
+        !result.warning &&
+        typeof result.redirectUrl === 'string' &&
+        result.redirectUrl &&
+        typeof window !== 'undefined'
+      ) {
+        window.location.href = result.redirectUrl;
+        return;
+      }
+
       setStatusMessage(
         typeof result.warning === 'string' && result.warning.trim()
           ? result.warning

@@ -9,7 +9,9 @@ import {
   newsletterSourceForEvent,
   pushEmailToBeehiiv,
   resolveBeehiivSubscribeTarget,
+  resolveSignupFlowRedirectUrl,
 } from '@/lib/esp/newsletter-subscribe';
+import { reconstructSignupRoutingConfig } from '@/lib/esp/signup-routing';
 import {
   checkRateLimitPreset,
   clientIpFromRequest,
@@ -167,6 +169,7 @@ export async function POST(request: NextRequest) {
         : null;
 
     let eventEsp: {
+      id: string;
       slug: string;
       espEnabled: boolean;
       espProvider: string | null;
@@ -177,6 +180,7 @@ export async function POST(request: NextRequest) {
       const event = await prisma.event.findUnique({
         where: { slug: eventSlug },
         select: {
+          id: true,
           slug: true,
           espEnabled: true,
           espProvider: true,
@@ -187,6 +191,7 @@ export async function POST(request: NextRequest) {
         return json(request, { error: 'Event not found' }, { status: 404 });
       }
       eventEsp = {
+        id: event.id,
         slug: event.slug,
         espEnabled: event.espEnabled,
         espProvider: event.espProvider,
@@ -232,7 +237,44 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    return json(request, { success: true, beehiiv });
+    // Onboarding entry-point routing (#79): if this event has a signup
+    // flow configured for the newsletter box, redirect the subscriber to
+    // that flow's first step instead of the plain confirmation. Best-
+    // effort — a lookup failure here must never turn an already-
+    // successful subscribe into an error response.
+    let redirectUrl: string | null = null;
+    if (beehiiv === 'synced' && eventEsp && target) {
+      try {
+        const integration = await prisma.eventIntegration.findUnique({
+          where: {
+            eventId_integrationId: {
+              eventId: eventEsp.id,
+              integrationId: 'beehiiv',
+            },
+          },
+          select: { config: true },
+        });
+        const signupRouting = reconstructSignupRoutingConfig(
+          (integration?.config as Record<string, unknown> | null)
+            ?.signupRouting,
+        );
+        if (signupRouting?.newsletterBoxSignupFlowId) {
+          redirectUrl = await resolveSignupFlowRedirectUrl({
+            publicationId: target.publicationId,
+            signupFlowId: signupRouting.newsletterBoxSignupFlowId,
+          });
+        }
+      } catch {
+        // Never let a routing lookup failure affect the subscribe response.
+        redirectUrl = null;
+      }
+    }
+
+    return json(request, {
+      success: true,
+      beehiiv,
+      ...(redirectUrl ? { redirectUrl } : {}),
+    });
   } catch {
     return json(request, { error: 'Something went wrong' }, { status: 500 });
   }

@@ -15,6 +15,7 @@
  */
 
 import { reconstructPlausibleFieldMappingsArray } from "@/lib/esp/field-mapping";
+import { reconstructSignupRoutingConfig } from "@/lib/esp/signup-routing";
 
 export type IntegrationConfigFieldType = "text" | "email" | "tel";
 
@@ -364,6 +365,12 @@ const KNOWN_FOREIGN_CONFIG_KEYS: Readonly<
     // `null` (falsy) if anything doesn't fit.
     fieldMappings: (value) =>
       reconstructPlausibleFieldMappingsArray(value) ?? undefined,
+    // #79: the newsletter-box → Beehiiv-signup-flow routing choice,
+    // written by the SAME esp/actions.ts file's
+    // saveBeehiivSignupRoutingAction — a third action sharing this
+    // integration row alongside the ESP-config form and the field-mapping
+    // engine above. Same reconstruct-not-preserve discipline.
+    signupRouting: (value) => reconstructSignupRoutingConfig(value),
   },
 };
 

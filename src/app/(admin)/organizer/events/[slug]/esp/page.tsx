@@ -16,6 +16,10 @@ import {
   CUSTOM_QUESTION_MAPPING_ENABLED,
   parseStoredFieldMappings,
 } from "@/lib/esp/field-mapping";
+import { reconstructSignupRoutingConfig } from "@/lib/esp/signup-routing";
+import { resolveBeehiivSubscribeTarget } from "@/lib/esp/newsletter-subscribe";
+import { BeehiivProvider } from "@/lib/esp/providers/beehiiv";
+import type { BeehiivSignupFlowSummary } from "@/lib/esp/providers/beehiiv";
 import EspDashboard from "./esp-dashboard";
 
 /** Only Beehiiv has a configurable field-mapping engine today (#80). */
@@ -136,6 +140,33 @@ export default async function EspPage(props: EspPageProps) {
     allowedSourceKeys,
   );
 
+  // Onboarding entry-point routing (#79): same EventIntegration(beehiiv)
+  // row as the field-mapping engine above, so reuse the fetch already
+  // made — no extra query for the stored value.
+  const storedSignupRouting = reconstructSignupRoutingConfig(
+    (fieldMappingIntegration?.config as Record<string, unknown> | null)
+      ?.signupRouting,
+  );
+  const initialSelectedFlowId =
+    storedSignupRouting?.newsletterBoxSignupFlowId ?? null;
+
+  const signupRoutingTarget = resolveBeehiivSubscribeTarget(event);
+  let signupFlows: BeehiivSignupFlowSummary[] = [];
+  let signupFlowsError: string | undefined;
+  if (signupRoutingTarget) {
+    try {
+      const provider = new BeehiivProvider({
+        publicationId: signupRoutingTarget.publicationId,
+      });
+      signupFlows = await provider.listSignupFlows();
+    } catch (error) {
+      signupFlowsError =
+        error instanceof Error
+          ? error.message
+          : "Failed to load Beehiiv signup flows";
+    }
+  }
+
   return (
     <div className="space-y-6">
       <div>
@@ -175,6 +206,10 @@ export default async function EspPage(props: EspPageProps) {
         initialConnectionStatus={initialConnectionStatus}
         sourceFields={sourceFields}
         initialFieldMappings={initialFieldMappings}
+        signupRoutingConnected={Boolean(signupRoutingTarget)}
+        signupFlows={signupFlows}
+        initialSelectedSignupFlowId={initialSelectedFlowId}
+        signupFlowsError={signupFlowsError}
       />
     </div>
   );

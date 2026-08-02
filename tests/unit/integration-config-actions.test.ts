@@ -525,6 +525,37 @@ describe("saveEventIntegrationConfigAction", () => {
     expect(call.update.config.notes).toBe("updated note");
   });
 
+  it("preserves the signup-routing foreign key alongside fieldMappings on the same beehiiv row (#79)", async () => {
+    // #79's newsletter-box → signup-flow routing writes `signupRouting` onto
+    // this SAME EventIntegration row via yet another action
+    // (saveBeehiivSignupRoutingAction) — must survive this generic form's
+    // save exactly like fieldMappings already does above.
+    mocks.eventIntegrationFindUnique.mockResolvedValue({
+      config: {
+        fieldMappings: [
+          { id: "r1", source: "ticketTypeName", target: "tier", transform: "copy" },
+        ],
+        signupRouting: { newsletterBoxSignupFlowId: "flow_1" },
+        notes: "stale note",
+      },
+    });
+
+    await saveEventIntegrationConfigAction("demo-event", "beehiiv", {
+      notes: "updated note",
+    });
+
+    const call = mocks.eventIntegrationUpsert.mock.calls[0][0] as {
+      update: { config: Record<string, unknown> };
+    };
+    expect(call.update.config.signupRouting).toEqual({
+      newsletterBoxSignupFlowId: "flow_1",
+    });
+    expect(call.update.config.fieldMappings).toEqual([
+      { id: "r1", source: "ticketTypeName", target: "tier", transform: "copy" },
+    ]);
+    expect(call.update.config.notes).toBe("updated note");
+  });
+
   it("still clears an integration's own allowlisted field when omitted from the new save (no regression from the merge fix)", async () => {
     mocks.eventIntegrationFindUnique.mockResolvedValue({
       config: { notes: "will be cleared" },

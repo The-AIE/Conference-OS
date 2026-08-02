@@ -1,0 +1,253 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  requireAdmin: vi.fn(),
+  eventFindUnique: vi.fn(),
+  eventIntegrationFindUnique: vi.fn(),
+  eventIntegrationUpsert: vi.fn(),
+  revalidatePath: vi.fn(),
+  listSignupFlows: vi.fn(),
+  resolveBeehiivSubscribeTarget: vi.fn(),
+}));
+
+// actions.ts dynamically imports this module (`await import(...)`) —
+// Vitest's vi.mock intercepts dynamic imports the same as static ones, so
+// this mock fully controls target resolution instead of depending on real
+// BEEHIIV_API_KEY env state (unset/ambient in the test environment, which
+// would make every "connected" test flaky).
+vi.mock("@/lib/esp/newsletter-subscribe", () => ({
+  resolveBeehiivSubscribeTarget: mocks.resolveBeehiivSubscribeTarget,
+}));
+
+vi.mock("@/lib/auth", () => ({
+  requireAdmin: mocks.requireAdmin,
+}));
+
+vi.mock("next/cache", () => ({
+  revalidatePath: mocks.revalidatePath,
+}));
+
+vi.mock("@/lib/db", () => ({
+  prisma: {
+    event: {
+      findUnique: mocks.eventFindUnique,
+    },
+    eventIntegration: {
+      findUnique: mocks.eventIntegrationFindUnique,
+      upsert: mocks.eventIntegrationUpsert,
+    },
+    $transaction: vi.fn(
+      async (fn: (tx: unknown) => unknown) =>
+        fn({
+          eventIntegration: {
+            findUnique: mocks.eventIntegrationFindUnique,
+            upsert: mocks.eventIntegrationUpsert,
+          },
+        }),
+    ),
+  },
+}));
+
+vi.mock("@/lib/esp/sync", () => ({
+  bulkSyncEvent: vi.fn(),
+}));
+
+vi.mock("@/lib/esp/beehiiv-connection", () => ({
+  parseEspConfigFormData: vi.fn(),
+  testBeehiivConnection: vi.fn(),
+  validateEspConfigInput: vi.fn(),
+}));
+
+// The provider constructor itself — actions.ts does `new BeehiivProvider(...)`.
+// Must be a real function/class (not an arrow fn) to be usable with `new`.
+vi.mock("@/lib/esp/providers/beehiiv", () => ({
+  BeehiivProvider: vi.fn().mockImplementation(function BeehiivProviderMock() {
+    return { listSignupFlows: mocks.listSignupFlows };
+  }),
+}));
+
+import {
+  getBeehiivSignupRoutingConfigAction,
+  saveBeehiivSignupRoutingAction,
+} from "../../src/app/(admin)/organizer/events/[slug]/esp/actions";
+
+const EVENT_ID = "evt_1";
+const SLUG = "test-event";
+
+const CONNECTED_EVENT = {
+  id: EVENT_ID,
+  slug: SLUG,
+  espEnabled: true,
+  espProvider: "BEEHIIV",
+  espListId: "pub_test",
+};
+
+const DISCONNECTED_EVENT = {
+  id: EVENT_ID,
+  slug: SLUG,
+  espEnabled: false,
+  espProvider: null,
+  espListId: null,
+};
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.requireAdmin.mockResolvedValue("admin_1");
+  mocks.eventFindUnique.mockResolvedValue(CONNECTED_EVENT);
+  mocks.eventIntegrationFindUnique.mockResolvedValue(null);
+  mocks.eventIntegrationUpsert.mockResolvedValue({});
+  mocks.listSignupFlows.mockResolvedValue([
+    { id: "flow_1", name: "Recs", isDefault: true, entryUrl: "https://example.com/recs" },
+  ]);
+  mocks.resolveBeehiivSubscribeTarget.mockImplementation(
+    (event: { espEnabled?: boolean; espProvider?: string | null; espListId?: string | null } | null) =>
+      event?.espEnabled && event.espProvider === "BEEHIIV" && event.espListId
+        ? { publicationId: event.espListId, fromEvent: true }
+        : null,
+  );
+});
+
+describe("getBeehiivSignupRoutingConfigAction", () => {
+  it("rejects a non-admin", async () => {
+    mocks.requireAdmin.mockRejectedValue(new Error("not admin"));
+    const result = await getBeehiivSignupRoutingConfigAction(SLUG);
+    expect(result).toEqual({ success: false, error: "Unauthorized" });
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
+  });
+
+  it("returns 'Event not found' for an unknown slug", async () => {
+    mocks.eventFindUnique.mockResolvedValue(null);
+    const result = await getBeehiivSignupRoutingConfigAction(SLUG);
+    expect(result).toEqual({ success: false, error: "Event not found" });
+  });
+
+  it("returns connected:false with no live flows when the event has no resolvable Beehiiv target", async () => {
+    mocks.eventFindUnique.mockResolvedValue(DISCONNECTED_EVENT);
+    const result = await getBeehiivSignupRoutingConfigAction(SLUG);
+    expect(result).toEqual({
+      success: true,
+      connected: false,
+      signupFlows: [],
+      selectedFlowId: null,
+    });
+    expect(mocks.listSignupFlows).not.toHaveBeenCalled();
+  });
+
+  it("returns the live signup flows and the stored selection when connected", async () => {
+    mocks.eventIntegrationFindUnique.mockResolvedValue({
+      config: { signupRouting: { newsletterBoxSignupFlowId: "flow_1" } },
+    });
+
+    const result = await getBeehiivSignupRoutingConfigAction(SLUG);
+
+    expect(result.success).toBe(true);
+    expect(result.connected).toBe(true);
+    expect(result.selectedFlowId).toBe("flow_1");
+    expect(result.signupFlows).toEqual([
+      { id: "flow_1", name: "Recs", isDefault: true, entryUrl: "https://example.com/recs" },
+    ]);
+  });
+
+  it("surfaces flowsError without failing the whole action when the live fetch throws", async () => {
+    mocks.listSignupFlows.mockRejectedValue(new Error("Beehiiv API error: 500"));
+
+    const result = await getBeehiivSignupRoutingConfigAction(SLUG);
+
+    expect(result.success).toBe(true);
+    expect(result.connected).toBe(true);
+    expect(result.signupFlows).toEqual([]);
+    expect(result.flowsError).toBe("Beehiiv API error: 500");
+  });
+
+  it("drops a malformed stored config (foreign keys, wrong type) via the reconstruct parser", async () => {
+    mocks.eventIntegrationFindUnique.mockResolvedValue({
+      config: { signupRouting: { newsletterBoxSignupFlowId: 42, apiKey: "leak" } },
+    });
+
+    const result = await getBeehiivSignupRoutingConfigAction(SLUG);
+    expect(result.selectedFlowId).toBeNull();
+  });
+});
+
+describe("saveBeehiivSignupRoutingAction", () => {
+  it("rejects a non-admin", async () => {
+    mocks.requireAdmin.mockRejectedValue(new Error("not admin"));
+    const result = await saveBeehiivSignupRoutingAction(SLUG, "flow_1");
+    expect(result).toEqual({ success: false, error: "Unauthorized" });
+  });
+
+  it("rejects a non-string, non-null signupFlowId", async () => {
+    const result = await saveBeehiivSignupRoutingAction(
+      SLUG,
+      42 as unknown as string,
+    );
+    expect(result).toEqual({
+      success: false,
+      error: "Invalid signup flow selection",
+    });
+  });
+
+  it("returns 'Event not found' for an unknown slug", async () => {
+    mocks.eventFindUnique.mockResolvedValue(null);
+    const result = await saveBeehiivSignupRoutingAction(SLUG, "flow_1");
+    expect(result).toEqual({ success: false, error: "Event not found" });
+  });
+
+  it("rejects a flow id that isn't in the freshly-fetched live list (stale/removed)", async () => {
+    mocks.listSignupFlows.mockResolvedValue([
+      { id: "flow_other", name: "Other", isDefault: false, entryUrl: null },
+    ]);
+
+    const result = await saveBeehiivSignupRoutingAction(SLUG, "flow_1");
+
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/no longer exists/i);
+    expect(mocks.eventIntegrationUpsert).not.toHaveBeenCalled();
+  });
+
+  it("rejects saving a flow id when the event has no resolvable Beehiiv target", async () => {
+    mocks.eventFindUnique.mockResolvedValue(DISCONNECTED_EVENT);
+
+    const result = await saveBeehiivSignupRoutingAction(SLUG, "flow_1");
+
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/not connected/i);
+    expect(mocks.listSignupFlows).not.toHaveBeenCalled();
+  });
+
+  it("saves a validated flow id, preserving other known config keys on the same row", async () => {
+    mocks.eventIntegrationFindUnique.mockResolvedValue({
+      config: { fieldMappings: [{ id: "r1", source: "ticketTypeName", target: "tier", transform: "copy" }] },
+    });
+
+    const result = await saveBeehiivSignupRoutingAction(SLUG, "flow_1");
+
+    expect(result).toEqual({ success: true, selectedFlowId: "flow_1" });
+    expect(mocks.eventIntegrationUpsert).toHaveBeenCalledTimes(1);
+    const call = mocks.eventIntegrationUpsert.mock.calls[0][0];
+    expect(call.update.config).toEqual({
+      fieldMappings: [{ id: "r1", source: "ticketTypeName", target: "tier", transform: "copy" }],
+      signupRouting: { newsletterBoxSignupFlowId: "flow_1" },
+    });
+  });
+
+  it("clearing (null) always succeeds even when disconnected — no Beehiiv call needed to remove a value", async () => {
+    mocks.eventFindUnique.mockResolvedValue(DISCONNECTED_EVENT);
+    mocks.eventIntegrationFindUnique.mockResolvedValue({
+      config: { signupRouting: { newsletterBoxSignupFlowId: "flow_1" } },
+    });
+
+    const result = await saveBeehiivSignupRoutingAction(SLUG, null);
+
+    expect(result).toEqual({ success: true, selectedFlowId: null });
+    expect(mocks.listSignupFlows).not.toHaveBeenCalled();
+    const call = mocks.eventIntegrationUpsert.mock.calls[0][0];
+    expect(call.update.config).toEqual({});
+  });
+});

@@ -17,8 +17,10 @@ import { NextRequest } from 'next/server';
 const mocks = vi.hoisted(() => ({
   upsert: vi.fn(),
   findUnique: vi.fn(),
+  eventIntegrationFindUnique: vi.fn(),
   resolveBeehiivSubscribeTarget: vi.fn(),
   pushEmailToBeehiiv: vi.fn(),
+  resolveSignupFlowRedirectUrl: vi.fn(),
   assertNotBot: vi.fn(),
 }));
 
@@ -29,6 +31,9 @@ vi.mock('@/lib/db', () => ({
     },
     event: {
       findUnique: mocks.findUnique,
+    },
+    eventIntegration: {
+      findUnique: mocks.eventIntegrationFindUnique,
     },
   },
 }));
@@ -43,6 +48,7 @@ vi.mock('@/lib/esp/newsletter-subscribe', async () => {
     ...actual,
     resolveBeehiivSubscribeTarget: mocks.resolveBeehiivSubscribeTarget,
     pushEmailToBeehiiv: mocks.pushEmailToBeehiiv,
+    resolveSignupFlowRedirectUrl: mocks.resolveSignupFlowRedirectUrl,
   };
 });
 
@@ -68,10 +74,13 @@ describe('POST /api/subscribe (#720)', () => {
   beforeEach(() => {
     mocks.upsert.mockReset();
     mocks.findUnique.mockReset();
+    mocks.eventIntegrationFindUnique.mockReset();
     mocks.resolveBeehiivSubscribeTarget.mockReset();
     mocks.pushEmailToBeehiiv.mockReset();
+    mocks.resolveSignupFlowRedirectUrl.mockReset();
     mocks.upsert.mockResolvedValue({});
     mocks.resolveBeehiivSubscribeTarget.mockReturnValue(null);
+    mocks.eventIntegrationFindUnique.mockResolvedValue(null);
     mocks.assertNotBot.mockReset();
     mocks.assertNotBot.mockResolvedValue({ ok: true });
   });
@@ -169,6 +178,107 @@ describe('POST /api/subscribe (#720)', () => {
         publicationId: 'pub_event',
       })
     );
+  });
+
+  it('includes redirectUrl when the event has a configured signup flow (#79)', async () => {
+    mocks.findUnique.mockResolvedValue({
+      id: 'evt_1',
+      slug: 'ai-space-jam',
+      espEnabled: true,
+      espProvider: 'BEEHIIV',
+      espListId: 'pub_event',
+    });
+    mocks.resolveBeehiivSubscribeTarget.mockReturnValue({
+      publicationId: 'pub_event',
+      fromEvent: true,
+    });
+    mocks.pushEmailToBeehiiv.mockResolvedValue({ ok: true, externalId: 'sub_1' });
+    mocks.eventIntegrationFindUnique.mockResolvedValue({
+      config: { signupRouting: { newsletterBoxSignupFlowId: 'flow_1' } },
+    });
+    mocks.resolveSignupFlowRedirectUrl.mockResolvedValue(
+      'https://news.example.com/?modal=recs',
+    );
+
+    const res = await POST(
+      makeRequest({
+        email: 'bee@example.com',
+        website: '',
+        eventSlug: 'ai-space-jam',
+      })
+    );
+    const json = await res.json();
+
+    expect(json.success).toBe(true);
+    expect(json.beehiiv).toBe('synced');
+    expect(json.redirectUrl).toBe('https://news.example.com/?modal=recs');
+    expect(mocks.eventIntegrationFindUnique).toHaveBeenCalledWith({
+      where: { eventId_integrationId: { eventId: 'evt_1', integrationId: 'beehiiv' } },
+      select: { config: true },
+    });
+    expect(mocks.resolveSignupFlowRedirectUrl).toHaveBeenCalledWith({
+      publicationId: 'pub_event',
+      signupFlowId: 'flow_1',
+    });
+  });
+
+  it('omits redirectUrl when no signup flow is configured for the event', async () => {
+    mocks.findUnique.mockResolvedValue({
+      id: 'evt_1',
+      slug: 'ai-space-jam',
+      espEnabled: true,
+      espProvider: 'BEEHIIV',
+      espListId: 'pub_event',
+    });
+    mocks.resolveBeehiivSubscribeTarget.mockReturnValue({
+      publicationId: 'pub_event',
+      fromEvent: true,
+    });
+    mocks.pushEmailToBeehiiv.mockResolvedValue({ ok: true, externalId: 'sub_1' });
+    // eventIntegrationFindUnique defaults to null (beforeEach) — no signupRouting saved.
+
+    const res = await POST(
+      makeRequest({
+        email: 'bee@example.com',
+        website: '',
+        eventSlug: 'ai-space-jam',
+      })
+    );
+    const json = await res.json();
+
+    expect(json.beehiiv).toBe('synced');
+    expect(json.redirectUrl).toBeUndefined();
+    expect(mocks.resolveSignupFlowRedirectUrl).not.toHaveBeenCalled();
+  });
+
+  it('never fails the subscribe response when the routing lookup itself throws (#79)', async () => {
+    mocks.findUnique.mockResolvedValue({
+      id: 'evt_1',
+      slug: 'ai-space-jam',
+      espEnabled: true,
+      espProvider: 'BEEHIIV',
+      espListId: 'pub_event',
+    });
+    mocks.resolveBeehiivSubscribeTarget.mockReturnValue({
+      publicationId: 'pub_event',
+      fromEvent: true,
+    });
+    mocks.pushEmailToBeehiiv.mockResolvedValue({ ok: true, externalId: 'sub_1' });
+    mocks.eventIntegrationFindUnique.mockRejectedValue(new Error('DB unavailable'));
+
+    const res = await POST(
+      makeRequest({
+        email: 'bee@example.com',
+        website: '',
+        eventSlug: 'ai-space-jam',
+      })
+    );
+    const json = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(json.success).toBe(true);
+    expect(json.beehiiv).toBe('synced');
+    expect(json.redirectUrl).toBeUndefined();
   });
 
   it('returns 404 for unknown eventSlug', async () => {

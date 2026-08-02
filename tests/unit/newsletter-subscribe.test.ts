@@ -8,6 +8,7 @@ import {
   newsletterSourceForEvent,
   pushEmailToBeehiiv,
   resolveBeehiivSubscribeTarget,
+  resolveSignupFlowRedirectUrl,
 } from '../../src/lib/esp/newsletter-subscribe';
 
 describe('resolveBeehiivSubscribeTarget (#720)', () => {
@@ -171,5 +172,75 @@ describe('pushEmailToBeehiiv (#720)', () => {
 describe('newsletterSourceForEvent', () => {
   it('encodes event slug in the local source tag', () => {
     expect(newsletterSourceForEvent('ai-space-jam')).toBe('event:ai-space-jam');
+  });
+});
+
+describe('resolveSignupFlowRedirectUrl (#79)', () => {
+  it('returns the flow entryUrl when the flow exists and its URL passes SSRF/open-redirect hardening', async () => {
+    const listSignupFlows = vi.fn().mockResolvedValue([
+      { id: 'flow_1', name: 'Recs', isDefault: true, entryUrl: 'https://news.example.com/?modal=recs' },
+    ]);
+
+    const result = await resolveSignupFlowRedirectUrl({
+      publicationId: 'pub_1',
+      signupFlowId: 'flow_1',
+      createProvider: () => ({ listSignupFlows }) as never,
+    });
+
+    expect(result).toBe('https://news.example.com/?modal=recs');
+  });
+
+  it('returns null when the requested flow id is no longer in the live list', async () => {
+    const listSignupFlows = vi.fn().mockResolvedValue([
+      { id: 'flow_other', name: 'Other', isDefault: false, entryUrl: 'https://news.example.com/other' },
+    ]);
+
+    const result = await resolveSignupFlowRedirectUrl({
+      publicationId: 'pub_1',
+      signupFlowId: 'flow_deleted',
+      createProvider: () => ({ listSignupFlows }) as never,
+    });
+
+    expect(result).toBeNull();
+  });
+
+  it('returns null when the flow has no entryUrl', async () => {
+    const listSignupFlows = vi.fn().mockResolvedValue([
+      { id: 'flow_1', name: 'No steps', isDefault: false, entryUrl: null },
+    ]);
+
+    const result = await resolveSignupFlowRedirectUrl({
+      publicationId: 'pub_1',
+      signupFlowId: 'flow_1',
+      createProvider: () => ({ listSignupFlows }) as never,
+    });
+
+    expect(result).toBeNull();
+  });
+
+  it('returns null (never throws) when the entryUrl fails public-hostname validation — e.g. an internal target', async () => {
+    const listSignupFlows = vi.fn().mockResolvedValue([
+      { id: 'flow_1', name: 'Bad', isDefault: false, entryUrl: 'https://169.254.169.254/latest/meta-data' },
+    ]);
+
+    const result = await resolveSignupFlowRedirectUrl({
+      publicationId: 'pub_1',
+      signupFlowId: 'flow_1',
+      createProvider: () => ({ listSignupFlows }) as never,
+    });
+
+    expect(result).toBeNull();
+  });
+
+  it('returns null (never throws) when the live API call itself fails', async () => {
+    const result = await resolveSignupFlowRedirectUrl({
+      publicationId: 'pub_1',
+      signupFlowId: 'flow_1',
+      createProvider: () => {
+        throw new Error('BEEHIIV_API_KEY missing');
+      },
+    });
+
+    expect(result).toBeNull();
   });
 });

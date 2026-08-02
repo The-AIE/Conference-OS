@@ -25,6 +25,58 @@ interface BeehiivApiError {
   errors?: Record<string, string[]>;
 }
 
+interface BeehiivSignupFlowStep {
+  url?: string;
+  external?: boolean;
+  modal_param?: string;
+}
+
+interface BeehiivSignupFlowRaw {
+  id: string;
+  name: string;
+  default?: boolean;
+  steps?: BeehiivSignupFlowStep[];
+}
+
+interface BeehiivSubscribeFormRaw {
+  id: string;
+  name: string;
+  editor_url?: string;
+}
+
+/**
+ * Simplified, UI-facing summary of a Beehiiv signup flow (#79, backlog
+ * B38) — an organizer-configured ordered set of URLs a new subscriber is
+ * stepped through after subscribing. `entryUrl` is the first step's own
+ * URL (the destination this codebase can safely redirect a browser to
+ * after a successful subscribe); `null` when the flow has no steps or the
+ * first step's URL doesn't parse.
+ */
+export interface BeehiivSignupFlowSummary {
+  id: string;
+  name: string;
+  isDefault: boolean;
+  entryUrl: string | null;
+}
+
+/**
+ * Simplified, UI-facing summary of a Beehiiv subscribe form (#79). Beehiiv
+ * does not return a public embed URL for a subscribe form via this API —
+ * only `editorUrl` (an authenticated `app.beehiiv.com` dashboard link,
+ * useful for an organizer to review/edit the form, never for embedding or
+ * redirecting an attendee).
+ */
+export interface BeehiivSubscribeFormSummary {
+  id: string;
+  name: string;
+  editorUrl: string | null;
+}
+
+function firstStepUrl(steps: BeehiivSignupFlowStep[] | undefined): string | null {
+  const url = steps?.[0]?.url;
+  return typeof url === "string" && url.trim() ? url.trim() : null;
+}
+
 interface BeehiivCustomFieldEntry {
   name: string;
   value: string;
@@ -183,6 +235,52 @@ export class BeehiivProvider implements EspProviderInterface {
       `/publications/${this.publicationId}/subscriptions/${contactId}/tags/${encodeURIComponent(tag)}`,
       {}
     );
+  }
+
+  /**
+   * List this publication's signup flows (#79, backlog B38). Real REST
+   * shape verified against a live Beehiiv publication during development
+   * (GET /publications/{id}/signup_flows — paginated, `signup_flows: []`).
+   * Never throws for an empty/absent list; propagates on a genuine API
+   * error so callers can decide how to surface it (this codebase's
+   * existing convention — see `getContact`'s own 404-vs-throw split).
+   */
+  async listSignupFlows(): Promise<BeehiivSignupFlowSummary[]> {
+    const response = await this.request<{
+      signup_flows?: BeehiivSignupFlowRaw[];
+    }>(
+      "GET",
+      `/publications/${this.publicationId}/signup_flows?per_page=100`
+    );
+
+    return (response.signup_flows ?? []).map((flow) => ({
+      id: flow.id,
+      name: flow.name,
+      isDefault: Boolean(flow.default),
+      entryUrl: firstStepUrl(flow.steps),
+    }));
+  }
+
+  /**
+   * List this publication's subscribe forms (#79, backlog B38). Same
+   * pagination shape as `listSignupFlows` (`subscribe_forms: []`).
+   */
+  async listSubscribeForms(): Promise<BeehiivSubscribeFormSummary[]> {
+    const response = await this.request<{
+      subscribe_forms?: BeehiivSubscribeFormRaw[];
+    }>(
+      "GET",
+      `/publications/${this.publicationId}/subscribe_forms?per_page=100`
+    );
+
+    return (response.subscribe_forms ?? []).map((form) => ({
+      id: form.id,
+      name: form.name,
+      editorUrl:
+        typeof form.editor_url === "string" && form.editor_url.trim()
+          ? form.editor_url.trim()
+          : null,
+    }));
   }
 
   async getContact(email: string): Promise<EspContact | null> {
