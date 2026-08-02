@@ -1,0 +1,99 @@
+name: Neon preview branch cleanup
+
+# The Neon integration creates a `preview/<git-branch>` database branch for every
+# preview deployment, and nothing deletes it when the PR closes. The nonprod Neon
+# project was on a 10-branch plan, so the branches accumulated until provisioning
+# started failing with "Branch limit reached" — which fails the *integrations*
+# step before any build log exists, so every open PR showed an unexplained
+# "Resource provisioning failed" while main (reusing its branch) stayed green.
+#
+# Two triggers: delete this PR's branch when it closes, and a scheduled sweep for
+# branches whose PR closed while this workflow was down or before it existed. The
+# sweep also trims branches older than MAX_AGE_DAYS even with the PR still open —
+# extra branches bill hourly, and Vercel simply reprovisions on the next push.
+#
+# Neon's branch `updated_at` is not an idleness signal (it moves for every branch
+# at once), so age is the only honest proxy available from the API.
+#
+# Requires the NEON_API_KEY secret. Without it the job no-ops rather than failing,
+# so a fork or a de-provisioned key does not turn the PR queue red.
+
+on:
+  pull_request:
+    types: [closed]
+  schedule:
+    - cron: "31 */6 * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: neon-preview-cleanup
+  cancel-in-progress: false
+
+env:
+  NEON_PROJECT_ID: late-bird-18331789
+  # Never delete these: default/long-lived branches and the schema rehearsal baseline.
+  # Both the bare and `preview/`-prefixed spellings are listed because only
+  # `preview/*` names are ever considered for deletion — a bare entry alone would
+  # not protect a `preview/<same-name>` branch if the integration ever made one.
+  PROTECTED_BRANCHES: "main,demo,schema-rehearsal-baseline,preview/main,preview/demo,preview/schema-rehearsal-baseline,preview/release"
+  # Trim a preview branch after this many days even if its PR is still open.
+  MAX_AGE_DAYS: "7"
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete Neon branches with no open PR
+        env:
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [ -z "${NEON_API_KEY:-}" ]; then
+            echo "NEON_API_KEY not set — skipping cleanup." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          # --fail-with-body so an HTTP 4xx/5xx is a non-zero exit, not a silent success.
+          api() { curl -sS --fail-with-body -H "Authorization: Bearer $NEON_API_KEY" "$@"; }
+          base="https://console.neon.tech/api/v2/projects/$NEON_PROJECT_ID/branches"
+
+          gh api --paginate "repos/$REPO/pulls?state=open&per_page=100" \
+            --jq '.[].head.ref' | sed 's#^#preview/#' | sort -u > /tmp/open-prs.txt
+          printf '%s\n' "$PROTECTED_BRANCHES" | tr ',' '\n' > /tmp/protected.txt
+
+          cutoff=$(date -u -d "$MAX_AGE_DAYS days ago" +%s)
+          api "$base" \
+            | jq -r '.branches[] | select(.default | not) | "\(.id)\t\(.name)\t\(.created_at)"' \
+            > /tmp/branches.tsv
+
+          deleted=0
+          failed=0
+          while IFS=$'\t' read -r id name created; do
+            [ -n "$name" ] || continue
+            case "$name" in preview/*) ;; *) continue ;; esac
+            grep -Fxq "$name" /tmp/protected.txt && continue
+            aged_out=false
+            if [ "$(date -u -d "$created" +%s)" -lt "$cutoff" ]; then aged_out=true; fi
+            if grep -Fxq "$name" /tmp/open-prs.txt && [ "$aged_out" = false ]; then continue; fi
+            echo "deleting $name ($id, created $created, aged-out=$aged_out)"
+            if api -X DELETE "$base/$id" > /dev/null; then
+              deleted=$((deleted + 1))
+            else
+              echo "::error::failed to delete Neon branch $name ($id)"
+              failed=$((failed + 1))
+            fi
+            sleep 2
+          done < /tmp/branches.tsv
+
+          remaining=$(api "$base" | jq '.branches | length')
+          echo "Deleted $deleted stale preview branch(es); $remaining remain." >> "$GITHUB_STEP_SUMMARY"
+          if [ "$failed" -gt 0 ]; then
+            echo "$failed deletion(s) failed — branches are still billing." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
