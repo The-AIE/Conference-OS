@@ -13,7 +13,7 @@ By submitting any contribution (code, documentation, designs, configuration, or 
 
 ## Commit sign-off
 
-Every commit must be signed off by its human author. Create commits with the
+Every commit must be signed off by its author. Create commits with the
 `-s` flag:
 
 ```bash
@@ -28,8 +28,26 @@ name and email.
 
 The `DCO` GitHub Actions check validates every commit in a pull request and
 fails when a sign-off is missing, malformed, or belongs to someone other than
-the commit author. A `Co-Authored-By` trailer may still document AI assistance,
-but it does not replace the human author's sign-off.
+the commit author. For a human author, a `Co-Authored-By` trailer may document
+AI assistance, but it does not replace that author's own sign-off.
+
+### Agent-lane commits
+
+Mark R. Hinkle, as the owner, authorizes commits authored by the automation
+identities he operates for this repository — currently the `cos-agent-lanes[bot]`
+GitHub App (see `STATE.md`) — to carry that identity's own `Signed-off-by`
+trailer, so the trailer continues to match the commit author. Such a commit is
+made at the owner's direction and under his review, and the owner makes the
+Contributor IP Assignment representations above with respect to it; the bot
+trailer is machine attribution, not an independent legal representation by the
+bot. This authorization is narrow: it covers only automation identities the
+owner controls, working on this owner-owned repository. Every other contributor
+signs off personally under the terms above.
+
+Bot authorship exists to keep review independence meaningful, not to weaken it:
+the `review-evidence` same-actor check rejects an owner attestation on a commit
+GitHub attributes to the owner, so agent work committed under the owner's git
+identity cannot be attested by anyone.
 
 As a local safety net, this repository ships a managed `prepare-commit-msg`
 hook under `.githooks/` that appends a `Signed-off-by` trailer from your git

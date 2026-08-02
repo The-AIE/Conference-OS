@@ -37,6 +37,10 @@ authoritative ownership and contribution terms.
 Fresh agents must also read `docs/CODEX-HANDOFF.md` before mutating the repo,
 and **`MEMORY.md`** (repo root) for shared operational lessons (claim/PR gates,
 attestation, known pitfalls). Longer fleet notes: `docs/fleet-memory.md`.
+**Before your first commit, read `STATE.md`** (repo root): agent work committed
+under the owner's git identity cannot be owner-attested (the #925 same-actor
+check reads both author and committer), so it cannot pass `review-evidence`.
+`STATE.md` has the lane bot identity and the commit-and-push recipe.
 For model routing, bounded worker context, checkpoint testing, and token/cost
 controls, follow `docs/runbooks/agent-efficiency.md`. That runbook changes how
 work reaches the gate; it does not weaken the gate.
