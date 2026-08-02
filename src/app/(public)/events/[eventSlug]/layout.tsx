@@ -29,6 +29,11 @@ import {
   resolveEventAccessGate,
 } from '@/lib/event-access-server';
 import { buildEventSegmentIcons } from '@/lib/event-favicon';
+import {
+  safeGaMeasurementId,
+  safeLinkedinPartnerId,
+  safeMetaPixelId,
+} from '@/lib/analytics-ids';
 
 interface EventPublicLayoutProps {
   children: ReactNode;
@@ -113,9 +118,10 @@ export default async function EventPublicLayout({
 
   const themeCss = buildThemeCss(event);
   const font = event.themeFont ? THEME_FONTS[event.themeFont] : null;
-  const ga = event.gaMeasurementId?.trim();
-  const pixel = event.metaPixelId?.trim();
-  const li = event.linkedinPartnerId?.trim();
+  // Rendered inside inline script bodies — only vendor-shaped ids are emitted.
+  const ga = safeGaMeasurementId(event.gaMeasurementId);
+  const pixel = safeMetaPixelId(event.metaPixelId);
+  const li = safeLinkedinPartnerId(event.linkedinPartnerId);
   // Middleware-issued CSP nonce (#505) so analytics next/script tags match
   // script-src 'nonce-…' (Next also stamps its own boot scripts from the
   // request CSP header).
@@ -160,7 +166,7 @@ export default async function EventPublicLayout({
             {`window.dataLayer = window.dataLayer || [];
 function gtag(){dataLayer.push(arguments);}
 gtag('js', new Date());
-gtag('config', '${ga.replace(/'/g, '')}');`}
+gtag('config', '${ga}');`}
           </Script>
         </>
       )}
@@ -173,7 +179,7 @@ n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;
 n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;
 t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,
 document,'script','https://connect.facebook.net/en_US/fbevents.js');
-fbq('init', '${pixel.replace(/'/g, '')}');
+fbq('init', '${pixel}');
 fbq('track', 'PageView');`}
         </Script>
       )}
@@ -181,7 +187,7 @@ fbq('track', 'PageView');`}
       {/* LinkedIn Insight Tag */}
       {li && (
         <Script id="linkedin-insight" strategy="afterInteractive" nonce={nonce}>
-          {`_linkedin_partner_id = '${li.replace(/'/g, '')}';
+          {`_linkedin_partner_id = '${li}';
 window._linkedin_data_partner_ids = window._linkedin_data_partner_ids || [];
 window._linkedin_data_partner_ids.push(_linkedin_partner_id);
 (function(l){if(!l){window.lintrk=function(a,b){window.lintrk.q.push([a,b])};

@@ -9,6 +9,11 @@ import { useState } from 'react';
 import { Event } from '@prisma/client';
 import { FieldHelp, fieldHelpDescribedById } from '@/components/field-help';
 import { updateTracking } from '../actions';
+import {
+  safeGaMeasurementId,
+  safeLinkedinPartnerId,
+  safeMetaPixelId,
+} from '@/lib/analytics-ids';
 import { toast } from 'sonner';
 
 interface TrackingSectionProps {
@@ -60,8 +65,16 @@ export default function TrackingSection({ event }: TrackingSectionProps) {
   const [custom, setCustom] = useState(event.customHeadScripts || '');
 
   const handleSave = async () => {
-    if (ga && !/^G-[A-Z0-9]+$/i.test(ga.trim())) {
+    if (ga.trim() && !safeGaMeasurementId(ga)) {
       toast.error('GA4 Measurement ID should look like G-XXXXXXXXXX');
+      return;
+    }
+    if (pixel.trim() && !safeMetaPixelId(pixel)) {
+      toast.error('Meta Pixel ID should be numeric, e.g. 123456789012345');
+      return;
+    }
+    if (li.trim() && !safeLinkedinPartnerId(li)) {
+      toast.error('LinkedIn Partner ID should be numeric, e.g. 1234567');
       return;
     }
     setIsLoading(true);

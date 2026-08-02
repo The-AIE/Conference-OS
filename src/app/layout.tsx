@@ -6,6 +6,7 @@
 import type { Metadata, Viewport } from "next";
 import { unstable_cache } from "next/cache";
 import { Geist, Geist_Mono, JetBrains_Mono, Montserrat } from "next/font/google";
+import { Toaster } from "sonner";
 import { BugReporter } from "@/components/bug-reporter";
 import { ClerkProviderWrapper } from "@/components/clerk-provider-wrapper";
 import { SitewideDemoIndicator } from "@/components/demo-discovery";
@@ -159,6 +160,8 @@ export default function RootLayout({
             <BugReporter />
             {/* #74 B33: register attendee PWA service worker */}
             <PwaRegister />
+            {/* Renders the sonner toasts that client components emit. */}
+            <Toaster richColors closeButton position="top-right" />
           </AppErrorBoundary>
         </ClerkProviderWrapper>
       </body>

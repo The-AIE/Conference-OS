@@ -36,6 +36,7 @@ import { reachedTicketMilestones } from '@/lib/integrations/slack-notifications'
 import { normalizeOptionalHttpUrl } from '@/lib/url-validation';
 import { normalizeExternalTicketUrl } from '@/lib/external-ticket';
 import { isEventType } from '@/lib/event-type';
+import { normalizeAnalyticsId } from '@/lib/analytics-ids';
 import { isPlaceholderEmail } from '@/lib/placeholder-contact';
 import {
   DEFAULT_VISUAL_TEMPLATE,
@@ -1074,9 +1075,17 @@ export async function updateTracking(
   const updated = await prisma.event.update({
     where: { id: eventId },
     data: {
-      gaMeasurementId: data.gaMeasurementId,
-      metaPixelId: data.metaPixelId,
-      linkedinPartnerId: data.linkedinPartnerId,
+      // Analytics ids reach inline script bodies on public event pages, so
+      // only vendor-shaped values are persisted (see @/lib/analytics-ids).
+      gaMeasurementId: normalizeAnalyticsId(
+        "gaMeasurementId",
+        data.gaMeasurementId
+      ),
+      metaPixelId: normalizeAnalyticsId("metaPixelId", data.metaPixelId),
+      linkedinPartnerId: normalizeAnalyticsId(
+        "linkedinPartnerId",
+        data.linkedinPartnerId
+      ),
       customHeadScripts: data.customHeadScripts,
     },
   });
