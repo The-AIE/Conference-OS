@@ -20,7 +20,9 @@ import {
   isNavItemActive,
   isNavGroupActive,
   type NavGroup,
+  type NavEntry,
 } from '@/lib/public-event-nav';
+import { DEFAULT_SITE_HEADER_LINKS } from '@/lib/nav-items';
 import { CONFERENCEOS_PRODUCT_NAME } from '@/lib/product-brand';
 import { resolvePublicHeaderLogo } from '@/lib/public-header-logo';import {
   DEFAULT_VISUAL_TEMPLATE,
@@ -37,11 +39,13 @@ interface PublicLayoutProps {
  * moved into this route group (#657) and gave up its own HomeNav header,
  * so the layout carries the site nav now. Deliberately short: Events IS
  * the root page, and Contact lives in the homepage's site directory.
+ *
+ * #832: this used to be a hardcoded literal here. It is now
+ * `DEFAULT_SITE_HEADER_LINKS` (imported from `@/lib/nav-items`), the
+ * fallback the `items` computation above uses whenever the organizer
+ * hasn't configured any rows at `/organizer/admin/navigation` — same
+ * shipped content, now data instead of a code literal.
  */
-const SITE_NAV_LINKS = [
-  { label: 'News', href: '/news' },
-  { label: 'About', href: '/about' },
-];
 
 /**
  * Desktop "About" menu. A disclosure button rather than a hover menu: hover-only
@@ -202,6 +206,10 @@ type BrandPayload = {
   cfpOpen?: boolean;
   /** #661: Orbit | Broadside — drives header/nav/footer structure. */
   visualTemplate?: VisualTemplateId;
+  /** #832: site-level payload only — organizer-configured header links. */
+  siteNav?: NavEntry[];
+  /** #832: event-level payload only. Null = no override, use publicEventNav(). */
+  eventNavOverride?: NavEntry[] | null;
 };
 
 function NavAnchor({
@@ -305,14 +313,19 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
   const registerExternal = Boolean(currentBrand?.registerCta?.external);
   // #851: fail-closed — omit Submit a Talk until brand payload confirms CFP open.
   const cfpOpen = currentBrand?.cfpOpen === true;
+  // #832: an organizer-configured override takes over the header nav for
+  // its scope entirely (site or this one event) — falls back to the
+  // computed/default set whenever the brand payload has none, including
+  // while it's still in flight, so there is never a blank header.
   const items = eventSlug
-    ? publicEventNav(eventSlug, {
+    ? currentBrand?.eventNavOverride ??
+      publicEventNav(eventSlug, {
         externalTicketUrl:
           showRegisterCta && registerExternal ? registerHref : null,
         showRegister: showRegisterCta,
         cfpOpen,
       })
-    : [];
+    : currentBrand?.siteNav ?? DEFAULT_SITE_HEADER_LINKS;
   const logoLabel = currentBrand?.name?.trim()
     ? `${currentBrand.name.trim()} — home`
     : eventSlug
@@ -434,11 +447,18 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
                       />
                     );
                   }
-                  const active = isNavItemActive(pathname, item);
+                  // #832: a top-level item can now be organizer-configured
+                  // as external (previously only a NESTED child ever was,
+                  // e.g. Get Involved's externalTicketUrl rewrite) — must
+                  // render via NavAnchor, not a plain next/link Link, or an
+                  // external top-level link silently opens same-tab with no
+                  // rel=noopener (#832 PR #990 round 1 finding).
+                  const active = !item.external && isNavItemActive(pathname, item);
                   return (
-                    <Link
+                    <NavAnchor
                       key={`${item.href}:${item.label}`}
                       href={item.href}
+                      external={item.external}
                       aria-current={active ? 'page' : undefined}
                       className={navLinkClass(active)}
                       title={
@@ -448,7 +468,7 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
                       }
                     >
                       {item.label}
-                    </Link>
+                    </NavAnchor>
                   );
                 })}
                 {showRegisterCta ? (
@@ -482,17 +502,31 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
                 aria-label="Primary"
                 className="hidden min-w-0 flex-1 items-center justify-end gap-0.5 md:flex"
               >
-                {SITE_NAV_LINKS.map((item) => {
-                  const active = isNavItemActive(pathname, item);
+                {items.map((item) => {
+                  if (isNavGroup(item)) {
+                    return (
+                      <NavDropdown
+                        key={item.label}
+                        group={item}
+                        pathname={pathname}
+                        template={visualTemplate}
+                      />
+                    );
+                  }
+                  // #832: same NavAnchor-not-Link fix as the event nav
+                  // block above — a top-level site nav item can now be
+                  // organizer-configured as external.
+                  const active = !item.external && isNavItemActive(pathname, item);
                   return (
-                    <Link
-                      key={item.href}
+                    <NavAnchor
+                      key={`${item.href}:${item.label}`}
                       href={item.href}
+                      external={item.external}
                       aria-current={active ? 'page' : undefined}
                       className={navLinkClass(active)}
                     >
                       {item.label}
-                    </Link>
+                    </NavAnchor>
                   );
                 })}
               </nav>
@@ -555,18 +589,53 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
                 />
               </div>
               <nav aria-label="Primary mobile" className="space-y-1">
-                {SITE_NAV_LINKS.map((item) => {
-                  const active = isNavItemActive(pathname, item);
+                {items.map((item) => {
+                  // Mirrors the event mobile nav's group treatment below: a
+                  // labelled section rather than a nested disclosure.
+                  if (isNavGroup(item)) {
+                    const headingId = `site-nav-section-${item.label.toLowerCase().replace(/\W+/g, '-')}`;
+                    return (
+                      <section key={item.label} aria-labelledby={headingId} className="pt-2">
+                        <h2
+                          id={headingId}
+                          className={`px-3 pb-1 text-xs font-semibold tracking-wide uppercase ${
+                            isBroadside ? 'text-stone-500' : 'text-gray-400'
+                          }`}
+                        >
+                          {item.label}
+                        </h2>
+                        {item.children.map((child) => {
+                          const childActive =
+                            !child.external && isNavItemActive(pathname, child);
+                          return (
+                            <NavAnchor
+                              key={`${child.href}:${child.label}`}
+                              href={child.href}
+                              external={child.external}
+                              aria-current={childActive ? 'page' : undefined}
+                              className={mobileNavLinkClass(childActive)}
+                              onClick={() => setSidebarOpen(false)}
+                            >
+                              {child.label}
+                            </NavAnchor>
+                          );
+                        })}
+                      </section>
+                    );
+                  }
+                  // #832: same NavAnchor-not-Link fix as the desktop blocks.
+                  const active = !item.external && isNavItemActive(pathname, item);
                   return (
-                    <Link
-                      key={item.href}
+                    <NavAnchor
+                      key={`${item.href}:${item.label}`}
                       href={item.href}
+                      external={item.external}
                       aria-current={active ? 'page' : undefined}
                       className={mobileNavLinkClass(active)}
                       onClick={() => setSidebarOpen(false)}
                     >
                       {item.label}
-                    </Link>
+                    </NavAnchor>
                   );
                 })}
               </nav>
@@ -629,17 +698,20 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
                     </section>
                   );
                 }
-                const active = isNavItemActive(pathname, item);
+                // #832: same NavAnchor-not-Link fix as the other three
+                // top-level render blocks above.
+                const active = !item.external && isNavItemActive(pathname, item);
                 return (
-                  <Link
+                  <NavAnchor
                     key={`${item.href}:${item.label}`}
                     href={item.href}
+                    external={item.external}
                     aria-current={active ? 'page' : undefined}
                     className={mobileNavLinkClass(active)}
                     onClick={() => setSidebarOpen(false)}
                   >
                     {item.label}
-                  </Link>
+                  </NavAnchor>
                 );
               })}
               {showRegisterCta ? (

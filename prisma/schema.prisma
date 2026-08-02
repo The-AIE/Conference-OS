@@ -256,6 +256,8 @@ model Event {
   /// Back-relation for Organization.featuredEvent — the one event the public
   /// homepage leads with. At most one Organization can point at a given Event.
   featuredByOrganization Organization?
+  /// #832: organizer-configurable event header nav overrides.
+  navItems               NavItem[]
 }
 
 /// Site-wide identity for a single ConferenceOS deployment.
@@ -3939,4 +3941,60 @@ model ProjectTemplate {
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
   projects         Project[]
+}
+
+// ─── PUBLIC NAVIGATION (#832) ─────────────────────────────────────────────
+// Organizer-configurable link sets for the public nav, so choosing what
+// shows in the site header, an event's header, and the two footer link
+// columns is a data change, not a code change + deploy. Public renderers
+// read this model but fall back to today's hardcoded defaults whenever no
+// rows exist for a given scope+placement(+event) — a fresh install still
+// ships a sane menu with zero rows in this table.
+
+/// SITE = sitewide surfaces (header, footer). EVENT = a single event's
+/// header nav, keyed by eventId.
+enum NavScope {
+  SITE
+  EVENT
+}
+
+/// Which rendered surface a row belongs to. FOOTER_LEGAL and FOOTER_EVENTS
+/// are SITE-only (the homepage site-directory grid); EVENT rows are always
+/// HEADER (an event has no footer link columns of its own today).
+enum NavPlacement {
+  HEADER
+  FOOTER_LEGAL
+  FOOTER_EVENTS
+}
+
+model NavItem {
+  id        String       @id @default(cuid())
+  scope     NavScope
+  placement NavPlacement @default(HEADER)
+  /// Set only when scope = EVENT. Null for every SITE row.
+  eventId   String?
+  event     Event?       @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  /// One level of nesting only (a header dropdown group). Enforced in
+  /// application code, not the schema: a child's own parentId must be null.
+  parentId  String?
+  parent    NavItem?     @relation("NavItemChildren", fields: [parentId], references: [id], onDelete: Cascade)
+  children  NavItem[]    @relation("NavItemChildren")
+  label     String
+  /// In-app path ("/news") or an absolute https:// URL when external.
+  href      String
+  visible   Boolean      @default(true)
+  /// Opens in a new tab with rel=noopener. Internal hrefs are validated to
+  /// resolve at save time; external ones are not (they point off-site).
+  external  Boolean      @default(false)
+  /// Sort position, ascending, scoped to the same parentId (siblings only).
+  order     Int          @default(0)
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+
+  @@index([scope, placement, eventId, parentId, order])
+  /// Standalone indexes: the composite above can't efficiently serve a
+  /// parentId-only depth/cycle check (nav-items-actions.ts) or the FK's own
+  /// cascade-delete lookups on either column.
+  @@index([eventId])
+  @@index([parentId])
 }

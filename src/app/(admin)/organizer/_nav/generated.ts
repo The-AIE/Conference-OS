@@ -20,6 +20,7 @@ import crm from './crm.nav';
 import invites from './invites.nav';
 import messaging from './messaging.nav';
 import moderation from './moderation.nav';
+import navigation from './navigation.nav';
 import offsite_events from './offsite-events.nav';
 import overview from './overview.nav';
 import projects from './projects.nav';
@@ -55,6 +56,7 @@ export const ORGANIZER_NAV_REGISTRATIONS: OrganizerNavRegistration[] = [
   invites,
   messaging,
   moderation,
+  navigation,
   offsite_events,
   overview,
   projects,

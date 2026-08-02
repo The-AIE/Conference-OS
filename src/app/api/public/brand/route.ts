@@ -10,6 +10,7 @@ import {
   resolvePublicTicketCta,
 } from '@/lib/external-ticket';
 import { resolveVisualTemplate } from '@/lib/visual-templates';
+import { getEventHeaderNavOverride, getSiteHeaderNav } from '@/lib/nav-items-query';
 
 export async function GET(request: NextRequest) {
   const slug = new URL(request.url).searchParams.get('slug');
@@ -19,9 +20,14 @@ export async function GET(request: NextRequest) {
   // "Conference" on every non-event page, ignoring the logo an organizer
   // had already set at /organizer/organization.
   if (!slug) {
-    const organization = await prisma.organization
-      .findFirst({ select: { name: true, logoUrl: true } })
-      .catch(() => null);
+    const [organization, siteNav] = await Promise.all([
+      prisma.organization
+        .findFirst({ select: { name: true, logoUrl: true } })
+        .catch(() => null),
+      // #832: organizer-configured site header links, falling back to the
+      // shipped defaults (News, About) inside getSiteHeaderNav() itself.
+      getSiteHeaderNav(),
+    ]);
 
     return NextResponse.json(
       {
@@ -32,6 +38,7 @@ export async function GET(request: NextRequest) {
         showRegisterCta: false,
         cfpOpen: false,
         visualTemplate: resolveVisualTemplate(null),
+        siteNav,
       },
       { headers: { 'Cache-Control': 'public, max-age=60' } }
     );
@@ -39,6 +46,7 @@ export async function GET(request: NextRequest) {
   const event = await prisma.event.findUnique({
     where: { slug },
     select: {
+      id: true,
       name: true,
       logoUrl: true,
       slug: true,
@@ -63,6 +71,11 @@ export async function GET(request: NextRequest) {
     endDate: event.endDate,
   });
 
+  // #832: organizer override for this event's header nav. Null when the
+  // organizer hasn't configured any rows — the client falls back to the
+  // computed publicEventNav() in that case, unchanged from before #832.
+  const eventNavOverride = await getEventHeaderNavOverride(event.id);
+
   return NextResponse.json(
     {
       name: event.name,
@@ -85,6 +98,7 @@ export async function GET(request: NextRequest) {
       cfpOpen: event.cfpOpen === true,
       // #661: public header/nav must be template-aware.
       visualTemplate: resolveVisualTemplate(event.features),
+      eventNavOverride,
     },
     {
       headers: { 'Cache-Control': 'public, max-age=60' },

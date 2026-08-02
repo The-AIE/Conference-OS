@@ -1,0 +1,738 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+/**
+ * #832 — navigation editor mutations. Round 2 (post cross-vendor review on
+ * PR #990, both rounds): create is the only path that touches
+ * scope/placement/eventId/parentId at all now — update is deliberately
+ * narrowed to label/href/external/visible, re-deriving the row's real
+ * scope (and, for EVENT rows, the real event slug via a DB lookup) rather
+ * than trusting the caller for anything section-shaped. Both mutation
+ * paths run inside a `$transaction` callback; the test mock below hands
+ * that callback a shared `txClient` built from the same mocked model
+ * methods `prisma.*` uses, exactly mirroring how real Prisma's
+ * interactive transactions work.
+ */
+
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => ({
+  requireAdmin: vi.fn(),
+  revalidatePath: vi.fn(),
+  navItemFindUnique: vi.fn(),
+  navItemFindFirst: vi.fn(),
+  navItemFindMany: vi.fn(),
+  navItemCreate: vi.fn(),
+  navItemUpdate: vi.fn(),
+  navItemDelete: vi.fn(),
+  eventFindUnique: vi.fn(),
+  transaction: vi.fn(),
+}));
+
+vi.mock('@/lib/auth', () => ({
+  requireAdmin: mocks.requireAdmin,
+}));
+
+vi.mock('next/cache', () => ({
+  revalidatePath: mocks.revalidatePath,
+}));
+
+const txClient = {
+  navItem: {
+    findUnique: mocks.navItemFindUnique,
+    findFirst: mocks.navItemFindFirst,
+    findMany: mocks.navItemFindMany,
+    create: mocks.navItemCreate,
+    update: mocks.navItemUpdate,
+    delete: mocks.navItemDelete,
+  },
+  event: {
+    findUnique: mocks.eventFindUnique,
+  },
+};
+
+vi.mock('@/lib/db', () => ({
+  prisma: {
+    navItem: {
+      findUnique: mocks.navItemFindUnique,
+      findFirst: mocks.navItemFindFirst,
+      findMany: mocks.navItemFindMany,
+      create: mocks.navItemCreate,
+      update: mocks.navItemUpdate,
+      delete: mocks.navItemDelete,
+    },
+    event: {
+      findUnique: mocks.eventFindUnique,
+    },
+    $transaction: mocks.transaction,
+  },
+}));
+
+import {
+  deleteNavItem,
+  moveNavItem,
+  upsertNavItem,
+} from '@/lib/nav-items-actions';
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.requireAdmin.mockResolvedValue('user_1');
+  mocks.navItemFindFirst.mockResolvedValue(null); // "no siblings yet" default
+  // `$transaction` is used with the interactive-callback form everywhere in
+  // the module under test — invoke the callback with a tx client and
+  // return its result, exactly like real Prisma.
+  mocks.transaction.mockImplementation(
+    (arg: unknown, ..._rest: unknown[]) => {
+      if (typeof arg === 'function') {
+        return (arg as (tx: typeof txClient) => unknown)(txClient);
+      }
+      return Promise.resolve(arg);
+    }
+  );
+});
+
+describe('upsertNavItem — create: validation', () => {
+  it('rejects an empty label', async () => {
+    const result = await upsertNavItem({
+      scope: 'SITE',
+      placement: 'HEADER',
+      label: '   ',
+      href: '/about',
+      external: false,
+      visible: true,
+    });
+    expect(result.ok).toBe(false);
+    expect(mocks.navItemCreate).not.toHaveBeenCalled();
+  });
+
+  it('rejects a label over 60 characters', async () => {
+    const result = await upsertNavItem({
+      scope: 'SITE',
+      placement: 'HEADER',
+      label: 'x'.repeat(61),
+      href: '/about',
+      external: false,
+      visible: true,
+    });
+    expect(result.ok).toBe(false);
+  });
+
+  it('rejects a href that does not resolve to a known route', async () => {
+    const result = await upsertNavItem({
+      scope: 'SITE',
+      placement: 'HEADER',
+      label: 'Broken',
+      href: '/nope-not-a-route',
+      external: false,
+      visible: true,
+    });
+    expect(result.ok).toBe(false);
+    expect(mocks.navItemCreate).not.toHaveBeenCalled();
+  });
+
+  it('rejects an EVENT-scope item missing eventId', async () => {
+    const result = await upsertNavItem({
+      scope: 'EVENT',
+      placement: 'HEADER',
+      label: 'Register',
+      href: '/events/my-event/register',
+      external: false,
+      visible: true,
+    });
+    expect(result.ok).toBe(false);
+    expect(result.error).toMatch(/event context/i);
+  });
+
+  it('derives an EVENT href context and revalidation target from eventId', async () => {
+    mocks.eventFindUnique.mockResolvedValue({ slug: 'real-event' });
+    const result = await upsertNavItem({
+      scope: 'EVENT',
+      placement: 'HEADER',
+      eventId: 'evt_real',
+      label: 'Register',
+      href: '/events/real-event/register',
+      external: false,
+      visible: true,
+    });
+    expect(result.ok).toBe(true);
+    expect(mocks.eventFindUnique).toHaveBeenCalledWith({
+      where: { id: 'evt_real' },
+      select: { slug: true },
+    });
+    expect(mocks.revalidatePath).toHaveBeenCalledWith('/events/real-event');
+    expect(mocks.revalidatePath).toHaveBeenCalledWith(
+      '/organizer/events/real-event/navigation'
+    );
+  });
+
+  it('rejects an EVENT-scope item when eventId does not resolve', async () => {
+    mocks.eventFindUnique.mockResolvedValue(null);
+    const result = await upsertNavItem({
+      scope: 'EVENT',
+      placement: 'HEADER',
+      eventId: 'evt_missing',
+      label: 'Register',
+      href: '/events/fake/register',
+      external: false,
+      visible: true,
+    });
+    expect(result.ok).toBe(false);
+    expect(result.error).toMatch(/event not found/i);
+    expect(mocks.navItemCreate).not.toHaveBeenCalled();
+  });
+
+  it('always accepts the "#" group placeholder', async () => {
+    const result = await upsertNavItem({
+      scope: 'SITE',
+      placement: 'HEADER',
+      label: 'About',
+      href: '#',
+      external: false,
+      visible: true,
+    });
+    expect(result.ok).toBe(true);
+    expect(mocks.navItemCreate).toHaveBeenCalled();
+  });
+
+  it('requires admin before touching the database', async () => {
+    mocks.requireAdmin.mockRejectedValueOnce(new Error('unauthorized'));
+    await expect(
+      upsertNavItem({
+        scope: 'SITE',
+        placement: 'HEADER',
+        label: 'About',
+        href: '/about',
+        external: false,
+        visible: true,
+      })
+    ).rejects.toThrow('unauthorized');
+    expect(mocks.navItemCreate).not.toHaveBeenCalled();
+  });
+});
+
+describe('upsertNavItem — create: depth cap (#832 guardrail: one group level)', () => {
+  it('rejects nesting under a row that already has a parent', async () => {
+    mocks.navItemFindUnique.mockResolvedValue({
+      parentId: 'grandparent',
+      scope: 'SITE',
+      placement: 'HEADER',
+      eventId: null,
+      href: '#',
+    });
+    const result = await upsertNavItem({
+      scope: 'SITE',
+      placement: 'HEADER',
+      parentId: 'some-parent',
+      label: 'Deep',
+      href: '/about',
+      external: false,
+      visible: true,
+    });
+    expect(result.ok).toBe(false);
+    expect(result.error).toMatch(/one level deep/i);
+    expect(mocks.navItemCreate).not.toHaveBeenCalled();
+  });
+
+  it('rejects a parent from a different section (cross-scope nesting)', async () => {
+    mocks.navItemFindUnique.mockResolvedValue({
+      parentId: null,
+      scope: 'EVENT',
+      placement: 'HEADER',
+      eventId: 'evt_1',
+      href: '#',
+    });
+    const result = await upsertNavItem({
+      scope: 'SITE',
+      placement: 'HEADER',
+      parentId: 'cross-section-parent',
+      label: 'Deep',
+      href: '/about',
+      external: false,
+      visible: true,
+    });
+    expect(result.ok).toBe(false);
+  });
+
+  it('rejects nesting under an ordinary link (server-enforced, not just the UI filter)', async () => {
+    // #832 PR #990 round 2 finding: the editor UI only offers a real group
+    // (href === '#') as a nesting target, but the server itself didn't
+    // check that — a direct action call could still convert a plain link
+    // into a dead-link group.
+    mocks.navItemFindUnique.mockResolvedValue({
+      parentId: null,
+      scope: 'SITE',
+      placement: 'HEADER',
+      eventId: null,
+      href: '/news', // a real link, not a group placeholder
+    });
+    const result = await upsertNavItem({
+      scope: 'SITE',
+      placement: 'HEADER',
+      parentId: 'ordinary-link',
+      label: 'Deep',
+      href: '/about',
+      external: false,
+      visible: true,
+    });
+    expect(result.ok).toBe(false);
+    expect(result.error).toMatch(/only a group/i);
+    expect(mocks.navItemCreate).not.toHaveBeenCalled();
+  });
+
+  it('accepts nesting under a valid top-level group placeholder', async () => {
+    mocks.navItemFindUnique.mockResolvedValue({
+      parentId: null,
+      scope: 'SITE',
+      placement: 'HEADER',
+      eventId: null,
+      href: '#',
+    });
+    const result = await upsertNavItem({
+      scope: 'SITE',
+      placement: 'HEADER',
+      parentId: 'valid-parent',
+      label: 'Venue',
+      href: '/about',
+      external: false,
+      visible: true,
+    });
+    expect(result.ok).toBe(true);
+    expect(mocks.navItemCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ parentId: 'valid-parent' }),
+      })
+    );
+  });
+
+  it('rejects creating a nested group placeholder', async () => {
+    const result = await upsertNavItem({
+      scope: 'SITE',
+      placement: 'HEADER',
+      parentId: 'parent-group',
+      label: 'Nested group',
+      href: '#',
+      external: false,
+      visible: true,
+    });
+    expect(result.ok).toBe(false);
+    expect(result.error).toMatch(/top-level/i);
+    expect(mocks.navItemCreate).not.toHaveBeenCalled();
+  });
+
+  it('allows a group to receive any number of children (no cap from a stale filter)', async () => {
+    // #832 PR #990 round 1 finding: an earlier version of the CLIENT filter
+    // accidentally excluded any group that already had one child, capping
+    // every group at exactly one. The server itself never had a cap —
+    // this test pins that a group with existing children is still a valid
+    // nesting target.
+    mocks.navItemFindUnique.mockResolvedValue({
+      parentId: null,
+      scope: 'SITE',
+      placement: 'HEADER',
+      eventId: null,
+      href: '#',
+    });
+    const result = await upsertNavItem({
+      scope: 'SITE',
+      placement: 'HEADER',
+      parentId: 'group-with-a-child-already',
+      label: 'Second child',
+      href: '/news',
+      external: false,
+      visible: true,
+    });
+    expect(result.ok).toBe(true);
+  });
+});
+
+describe('upsertNavItem — create: order assignment', () => {
+  it('creates a new row with order = max(sibling order) + 1, not a raw count', async () => {
+    // #832 PR #990 round 1 finding: COUNT collides with a gap left by a
+    // prior delete (e.g. [0, 2] after deleting the middle of [0, 1, 2] —
+    // COUNT hands out 1, which already exists as a DIFFERENT row's order
+    // in this scenario's sibling set). max(order) + 1 never collides.
+    mocks.navItemFindFirst.mockResolvedValue({ order: 2 });
+    const result = await upsertNavItem({
+      scope: 'SITE',
+      placement: 'HEADER',
+      label: 'News',
+      href: '/news',
+      external: false,
+      visible: true,
+    });
+    expect(result.ok).toBe(true);
+    expect(mocks.navItemFindFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ orderBy: { order: 'desc' } })
+    );
+    expect(mocks.navItemCreate).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ order: 3 }) })
+    );
+  });
+
+  it('assigns order 0 for the first item in a section (no siblings yet)', async () => {
+    mocks.navItemFindFirst.mockResolvedValue(null);
+    const result = await upsertNavItem({
+      scope: 'SITE',
+      placement: 'HEADER',
+      label: 'News',
+      href: '/news',
+      external: false,
+      visible: true,
+    });
+    expect(result.ok).toBe(true);
+    expect(mocks.navItemCreate).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ order: 0 }) })
+    );
+  });
+});
+
+describe('upsertNavItem — update: narrowed to label/href/external/visible', () => {
+  it('updates an existing SITE row, never touching scope/placement/eventId/parentId', async () => {
+    mocks.navItemFindUnique.mockResolvedValue({
+      scope: 'SITE',
+      placement: 'HEADER',
+      eventId: null,
+    });
+    const result = await upsertNavItem({
+      id: 'existing-id',
+      scope: 'SITE',
+      placement: 'HEADER',
+      label: 'News (renamed)',
+      href: '/news',
+      external: false,
+      visible: false,
+    });
+    expect(result.ok).toBe(true);
+    expect(mocks.navItemUpdate).toHaveBeenCalledWith({
+      where: { id: 'existing-id' },
+      data: {
+        label: 'News (renamed)',
+        href: '/news',
+        external: false,
+        visible: false,
+      },
+    });
+    expect(mocks.navItemCreate).not.toHaveBeenCalled();
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
+  });
+
+  it('validates an EVENT row\'s href against its REAL section, re-deriving the slug from the database', async () => {
+    // #832 PR #990 round 1+2 findings, now fully closed: an update used to
+    // validate against (and could reassign) the CALLER's claimed scope.
+    // Now it re-reads the row's real scope, and for an EVENT row, its real
+    // slug via a DB lookup (NavItem stores eventId, not a slug) — a
+    // SITE-shaped href on a real EVENT row is correctly rejected even if
+    // the caller claims scope: 'SITE'.
+    mocks.navItemFindUnique.mockResolvedValue({
+      scope: 'EVENT',
+      placement: 'HEADER',
+      eventId: 'evt_real',
+    });
+    mocks.eventFindUnique.mockResolvedValue({ slug: 'my-event' });
+    const result = await upsertNavItem({
+      id: 'existing-id',
+      scope: 'SITE', // deliberately wrong claim — must not matter
+      placement: 'HEADER',
+      label: 'Renamed',
+      href: '/about', // valid for SITE, NOT valid for EVENT
+      external: false,
+      visible: true,
+    });
+    expect(result.ok).toBe(false);
+    expect(mocks.eventFindUnique).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: 'evt_real' } })
+    );
+    expect(mocks.navItemUpdate).not.toHaveBeenCalled();
+  });
+
+  it('accepts a real EVENT-shaped href once the row\'s real scope + slug are used', async () => {
+    mocks.navItemFindUnique.mockResolvedValue({
+      scope: 'EVENT',
+      placement: 'HEADER',
+      eventId: 'evt_real',
+    });
+    mocks.eventFindUnique.mockResolvedValue({ slug: 'my-event' });
+    const result = await upsertNavItem({
+      id: 'existing-id',
+      scope: 'SITE', // still wrong — still must not matter
+      placement: 'HEADER',
+      label: 'Register',
+      href: '/events/my-event/register',
+      external: false,
+      visible: true,
+    });
+    expect(result.ok).toBe(true);
+    expect(mocks.navItemUpdate).toHaveBeenCalledWith({
+      where: { id: 'existing-id' },
+      data: {
+        label: 'Register',
+        href: '/events/my-event/register',
+        external: false,
+        visible: true,
+      },
+    });
+  });
+
+  it('fails when the row being updated does not exist', async () => {
+    mocks.navItemFindUnique.mockResolvedValue(null);
+    const result = await upsertNavItem({
+      id: 'missing',
+      scope: 'SITE',
+      placement: 'HEADER',
+      label: 'Ghost',
+      href: '/about',
+      external: false,
+      visible: true,
+    });
+    expect(result.ok).toBe(false);
+    expect(result.error).toMatch(/not found/i);
+    expect(mocks.navItemUpdate).not.toHaveBeenCalled();
+  });
+
+  it('ignores a caller-supplied parentId entirely on update', async () => {
+    // #832 PR #990 round 2 finding: reparenting via update could leave a
+    // duplicate sibling `order` (the update never recalculated it). Update
+    // now never reads or writes parentId at all — pinned here by supplying
+    // one and confirming it's absent from both any read-check and the
+    // final write.
+    mocks.navItemFindUnique.mockResolvedValue({
+      scope: 'SITE',
+      placement: 'HEADER',
+      eventId: null,
+    });
+    const result = await upsertNavItem({
+      id: 'existing-id',
+      scope: 'SITE',
+      placement: 'HEADER',
+      parentId: 'attempted-new-parent',
+      label: 'News',
+      href: '/news',
+      external: false,
+      visible: true,
+    });
+    expect(result.ok).toBe(true);
+    // Only ONE findUnique call — the existing-row lookup. No second call
+    // to resolve 'attempted-new-parent' as a candidate group.
+    expect(mocks.navItemFindUnique).toHaveBeenCalledTimes(1);
+    expect(mocks.navItemUpdate).toHaveBeenCalledWith({
+      where: { id: 'existing-id' },
+      data: { label: 'News', href: '/news', external: false, visible: true },
+    });
+  });
+
+  it('rejects converting an ordinary link into a group placeholder', async () => {
+    mocks.navItemFindUnique.mockResolvedValue({
+      scope: 'SITE',
+      placement: 'HEADER',
+      eventId: null,
+      href: '/news',
+    });
+    const result = await upsertNavItem({
+      id: 'existing-id',
+      scope: 'SITE',
+      placement: 'HEADER',
+      label: 'News',
+      href: '#',
+      external: false,
+      visible: true,
+    });
+    expect(result.ok).toBe(false);
+    expect(result.error).toMatch(/cannot be converted/i);
+    expect(mocks.navItemUpdate).not.toHaveBeenCalled();
+  });
+
+  it('rejects converting a group placeholder into an ordinary link', async () => {
+    mocks.navItemFindUnique.mockResolvedValue({
+      scope: 'SITE',
+      placement: 'HEADER',
+      eventId: null,
+      href: '#',
+    });
+    const result = await upsertNavItem({
+      id: 'existing-id',
+      scope: 'SITE',
+      placement: 'HEADER',
+      label: 'Group',
+      href: '/news',
+      external: false,
+      visible: true,
+    });
+    expect(result.ok).toBe(false);
+    expect(result.error).toMatch(/cannot be converted/i);
+    expect(mocks.navItemUpdate).not.toHaveBeenCalled();
+  });
+});
+
+describe('upsertNavItem — serialization conflict', () => {
+  it('surfaces a friendly retry message on a Prisma P2034 conflict', async () => {
+    mocks.transaction.mockRejectedValueOnce(
+      Object.assign(new Error('conflict'), { code: 'P2034' })
+    );
+    const result = await upsertNavItem({
+      scope: 'SITE',
+      placement: 'HEADER',
+      label: 'News',
+      href: '/news',
+      external: false,
+      visible: true,
+    });
+    expect(result.ok).toBe(false);
+    expect(result.error).toMatch(/retry/i);
+  });
+
+  it('re-throws a non-serialization error rather than swallowing it', async () => {
+    mocks.transaction.mockRejectedValueOnce(new Error('boom'));
+    await expect(
+      upsertNavItem({
+        scope: 'SITE',
+        placement: 'HEADER',
+        label: 'News',
+        href: '/news',
+        external: false,
+        visible: true,
+      })
+    ).rejects.toThrow('boom');
+  });
+});
+
+describe('deleteNavItem', () => {
+  it('deletes by id and revalidates', async () => {
+    mocks.navItemFindUnique.mockResolvedValue({ scope: 'SITE', eventId: null });
+    mocks.navItemDelete.mockResolvedValue(undefined);
+    const result = await deleteNavItem('row-1');
+    expect(result.ok).toBe(true);
+    expect(mocks.navItemDelete).toHaveBeenCalledWith({ where: { id: 'row-1' } });
+    expect(mocks.revalidatePath).toHaveBeenCalled();
+  });
+
+  it('reports a missing row instead of claiming a successful delete', async () => {
+    mocks.navItemFindUnique.mockResolvedValue(null);
+    const result = await deleteNavItem('missing');
+    expect(result.ok).toBe(false);
+    expect(result.error).toMatch(/not found/i);
+    expect(mocks.navItemDelete).not.toHaveBeenCalled();
+    expect(mocks.revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it('maps a delete race reported as Prisma P2025 to not found', async () => {
+    mocks.navItemFindUnique.mockResolvedValue({ scope: 'SITE', eventId: null });
+    mocks.navItemDelete.mockRejectedValueOnce(
+      Object.assign(new Error('gone'), { code: 'P2025' })
+    );
+    const result = await deleteNavItem('missing');
+    expect(result.ok).toBe(false);
+    expect(result.error).toMatch(/not found/i);
+  });
+
+  it('rethrows an unexpected delete failure', async () => {
+    mocks.navItemFindUnique.mockResolvedValue({ scope: 'SITE', eventId: null });
+    mocks.navItemDelete.mockRejectedValueOnce(new Error('database offline'));
+    await expect(deleteNavItem('row-1')).rejects.toThrow('database offline');
+  });
+
+  it('revalidates an EVENT delete using the database slug', async () => {
+    mocks.navItemFindUnique.mockResolvedValue({ scope: 'EVENT', eventId: 'evt_real' });
+    mocks.eventFindUnique.mockResolvedValue({ slug: 'real-event' });
+    mocks.navItemDelete.mockResolvedValue(undefined);
+    const result = await deleteNavItem('row-1');
+    expect(result.ok).toBe(true);
+    expect(mocks.revalidatePath).toHaveBeenCalledWith('/events/real-event');
+    expect(mocks.revalidatePath).toHaveBeenCalledWith(
+      '/organizer/events/real-event/navigation'
+    );
+  });
+});
+
+describe('moveNavItem', () => {
+  const siblings = [
+    { id: 'a', order: 0 },
+    { id: 'b', order: 1 },
+    { id: 'c', order: 2 },
+  ];
+
+  beforeEach(() => {
+    mocks.navItemFindUnique.mockResolvedValue({
+      id: 'b',
+      scope: 'SITE',
+      placement: 'HEADER',
+      eventId: null,
+      parentId: null,
+    });
+    mocks.navItemFindMany.mockResolvedValue(siblings);
+  });
+
+  it('swaps order with the previous sibling on "up"', async () => {
+    const result = await moveNavItem('b', 'up');
+    expect(result.ok).toBe(true);
+    expect(mocks.navItemUpdate).toHaveBeenNthCalledWith(1, { where: { id: 'b' }, data: { order: 0 } });
+    expect(mocks.navItemUpdate).toHaveBeenNthCalledWith(2, { where: { id: 'a' }, data: { order: 1 } });
+  });
+
+  it('swaps order with the next sibling on "down"', async () => {
+    const result = await moveNavItem('b', 'down');
+    expect(result.ok).toBe(true);
+    expect(mocks.navItemUpdate).toHaveBeenNthCalledWith(1, { where: { id: 'b' }, data: { order: 2 } });
+    expect(mocks.navItemUpdate).toHaveBeenNthCalledWith(2, { where: { id: 'c' }, data: { order: 1 } });
+  });
+
+  it('refuses to move the first item further up', async () => {
+    mocks.navItemFindUnique.mockResolvedValue({
+      id: 'a',
+      scope: 'SITE',
+      placement: 'HEADER',
+      eventId: null,
+      parentId: null,
+    });
+    const result = await moveNavItem('a', 'up');
+    expect(result.ok).toBe(false);
+    expect(mocks.navItemUpdate).not.toHaveBeenCalled();
+  });
+
+  it('refuses to move the last item further down', async () => {
+    mocks.navItemFindUnique.mockResolvedValue({
+      id: 'c',
+      scope: 'SITE',
+      placement: 'HEADER',
+      eventId: null,
+      parentId: null,
+    });
+    const result = await moveNavItem('c', 'down');
+    expect(result.ok).toBe(false);
+    expect(mocks.navItemUpdate).not.toHaveBeenCalled();
+  });
+
+  it('errors when the item is not found', async () => {
+    mocks.navItemFindUnique.mockResolvedValue(null);
+    const result = await moveNavItem('missing', 'up');
+    expect(result.ok).toBe(false);
+  });
+
+  it('surfaces a friendly retry message on a serialization conflict (Prisma P2034)', async () => {
+    mocks.transaction.mockRejectedValueOnce(
+      Object.assign(new Error('conflict'), { code: 'P2034' })
+    );
+    const result = await moveNavItem('b', 'up');
+    expect(result.ok).toBe(false);
+    expect(result.error).toMatch(/retry/i);
+  });
+
+  it('revalidates an EVENT move using the database slug', async () => {
+    mocks.navItemFindUnique.mockResolvedValue({
+      id: 'b',
+      scope: 'EVENT',
+      placement: 'HEADER',
+      eventId: 'evt_real',
+      parentId: null,
+    });
+    mocks.eventFindUnique.mockResolvedValue({ slug: 'real-event' });
+    const result = await moveNavItem('b', 'up');
+    expect(result.ok).toBe(true);
+    expect(mocks.revalidatePath).toHaveBeenCalledWith('/events/real-event');
+    expect(mocks.revalidatePath).toHaveBeenCalledWith(
+      '/organizer/events/real-event/navigation'
+    );
+  });
+});

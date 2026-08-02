@@ -7,7 +7,7 @@ export const dynamic = 'force-dynamic';
 
 import Link from 'next/link';
 import { requireAuthorized } from '@/lib/authz';
-import { Award, Building2, Calendar, Eye, FlaskConical, Globe, KeyRound, Mail, MapPin, Palette, Plug, ShieldCheck, Sparkles, Users } from 'lucide-react';
+import { Award, Building2, Calendar, Eye, FlaskConical, Globe, KeyRound, Mail, MapPin, Palette, Plug, ShieldCheck, Signpost, Sparkles, Users } from 'lucide-react';
 
 /**
  * Whole-site Administration landing (#274).
@@ -183,6 +183,19 @@ export default async function SiteAdminPage() {
               <p className="mt-1 text-sm text-gray-400">
                 Email service providers (Beehiiv, etc.): platform credentials and
                 per-event list enablement. Admin-only (#728).
+              </p>
+            </div>
+          </Link>
+          <Link
+            href="/organizer/admin/navigation"
+            className="flex gap-4 rounded-lg border border-gray-700 bg-gray-800 p-5 transition-colors hover:border-blue-600/50 hover:bg-gray-800/80"
+          >
+            <Signpost className="h-6 w-6 shrink-0 text-blue-400" aria-hidden={true} />
+            <div>
+              <h3 className="font-semibold text-white">Navigation</h3>
+              <p className="mt-1 text-sm text-gray-400">
+                Choose the links in the site header and homepage footer
+                columns, no deploy required (#832).
               </p>
             </div>
           </Link>

@@ -46,11 +46,24 @@ describe('public page accessible link names (#270)', () => {
     expect(layout).toContain("href={eventSlug ? `/events/${eventSlug}` : '/'}");
     expect(layout).not.toContain(": '/events'}");
 
-    // Site nav is exactly News + About; Events IS the root page, and the
-    // header carries no product attribution (that lives in the footer).
-    // "Primary" / "Primary mobile" are the contract names the responsive
-    // e2e gate expects on the org home.
-    expect(layout).toMatch(/SITE_NAV_LINKS = \[\s*\{ label: 'News', href: '\/news' \},\s*\{ label: 'About', href: '\/about' \},\s*\]/);
+    // Site nav defaults to exactly News + About; Events IS the root page,
+    // and the header carries no product attribution (that lives in the
+    // footer). "Primary" / "Primary mobile" are the contract names the
+    // responsive e2e gate expects on the org home.
+    //
+    // #832: the literal moved out of layout.tsx (a Client Component, which
+    // cannot query the database) into `DEFAULT_SITE_HEADER_LINKS` in
+    // `@/lib/nav-items` — the fallback `getSiteHeaderNav()` returns when no
+    // organizer-configured rows exist. The layout now derives its site nav
+    // from the brand payload's `siteNav` field instead of a local literal.
+    const navItemsSource = source('src/lib/nav-items.ts');
+    expect(navItemsSource).toContain(
+      "export const DEFAULT_SITE_HEADER_LINKS: readonly NavLink[] = [\n" +
+        "  { href: '/news', label: 'News' },\n" +
+        "  { href: '/about', label: 'About' },\n" +
+        '];'
+    );
+    expect(layout).toContain('currentBrand?.siteNav ?? DEFAULT_SITE_HEADER_LINKS');
     expect(layout).toContain('aria-label="Primary"');
     expect(layout).toContain('aria-label="Primary mobile"');
     expect(layout).toContain('id="home-mobile-navigation"');
@@ -70,6 +83,14 @@ describe('public page accessible link names (#270)', () => {
       /actionLabel\s*=\s*`\$\{primaryCta\}:\s*\$\{event\.name\}`/
     );
     expect(directory).toContain('event.name');
+  });
+});
+
+describe('configurable footer link rendering (#832)', () => {
+  it('does not key rows by href alone because duplicate destinations are valid', () => {
+    const home = source('src/app/(public)/page.tsx');
+    expect(home).not.toContain('key={l.href}');
+    expect(home).toContain('key={`${l.href}:${l.label}:${index}`}');
   });
 });
 

@@ -49,6 +49,8 @@ const EXPECTED: Array<{ name: string; segment: string; isRoot?: boolean }> = [
   // Integrations removed from organizer Operations nav (#730) — admin-only hub.
   { name: 'Settings', segment: 'settings' },
   { name: 'Projects', segment: 'projects' },
+  // #832: per-event public-header nav override editor.
+  { name: 'Navigation', segment: 'navigation' },
 ];
 
 // Mirror of layout.tsx's active-state logic, kept in sync deliberately so the

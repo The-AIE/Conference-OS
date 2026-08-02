@@ -54,6 +54,10 @@ import { isDemoFlagActive } from '@/lib/demo-mode';
 import { getDemoEnabledEvents } from '@/lib/demo-mode-server';
 import { DemoDiscovery } from '@/components/demo-discovery';
 import { EventsDirectory } from '@/components/events-directory';
+import {
+  getSiteFooterEventsLinks,
+  getSiteFooterLegalLinks,
+} from '@/lib/nav-items-query';
 
 /** Literal non-company strings that appear in real speakerCompany data. */
 const NON_COMPANY_STRINGS = new Set([
@@ -62,16 +66,6 @@ const NON_COMPANY_STRINGS = new Set([
   'Independent Researcher',
   '',
 ]);
-
-/** Legal routes rendered in the footer. */
-const LEGAL_LINKS = [
-  { label: 'Terms of Service', href: '/terms' },
-  { label: 'Privacy Policy', href: '/privacy' },
-  { label: 'Cookie Policy', href: '/cookies' },
-  { label: 'Code of Conduct', href: '/code-of-conduct' },
-  { label: 'Accessibility', href: '/accessibility' },
-  { label: 'Refunds & Transfers', href: '/refunds' },
-];
 
 export default async function Home({
   searchParams,
@@ -92,6 +86,13 @@ export default async function Home({
   const resolvedSearchParams = await searchParams;
   const demoActive = isDemoFlagActive(resolvedSearchParams ?? null);
   const demoEvents = demoActive ? await getDemoEnabledEvents() : [];
+
+  // #832: organizer-configurable footer columns, falling back to the
+  // shipped defaults (unchanged content) inside each getter itself.
+  const [legalLinks, eventsColumnLinks] = await Promise.all([
+    getSiteFooterLegalLinks(),
+    getSiteFooterEventsLinks(),
+  ]);
 
   // ─── Identity, with fallbacks so a fresh install still renders ───────
   const org = organization;
@@ -427,16 +428,25 @@ export default async function Home({
             </div>
           </div>
 
+          {/* #832: organizer-configurable (was 3 literal links). The listing
+              lives on this page now (#657), so the shipped defaults are
+              in-page anchors rather than links to /events, which 308s here. */}
+          {eventsColumnLinks.length > 0 && (
           <div>
             <h4 className="mb-4 text-[11px] font-bold uppercase tracking-[0.14em] text-white">Events</h4>
             <ul className="flex flex-col gap-3">
-              {/* The listing lives on this page now (#657), so these are
-                  in-page anchors rather than links to /events, which 308s here. */}
-              <li><Link href="/#events" className="text-sm text-white/45 transition hover:text-white">Upcoming Events</Link></li>
-              <li><Link href="/#past" className="text-sm text-white/45 transition hover:text-white">Past Events</Link></li>
-              <li><Link href="/speakers" className="text-sm text-white/45 transition hover:text-white">Speakers</Link></li>
+              {eventsColumnLinks.map((l, index) => (
+                <li key={`${l.href}:${l.label}:${index}`}>
+                  {l.external ? (
+                    <a href={l.href} target="_blank" rel="noopener noreferrer" className="text-sm text-white/45 transition hover:text-white">{l.label}</a>
+                  ) : (
+                    <Link href={l.href} className="text-sm text-white/45 transition hover:text-white">{l.label}</Link>
+                  )}
+                </li>
+              ))}
             </ul>
           </div>
+          )}
 
           {/* Hidden entirely when every entry is absent — a heading over an
               empty list reads as a broken page, not a small community. */}
@@ -461,16 +471,23 @@ export default async function Home({
           </div>
           )}
 
+          {/* #832: organizer-configurable (was the literal LEGAL_LINKS array). */}
+          {legalLinks.length > 0 && (
           <div>
             <h4 className="mb-4 text-[11px] font-bold uppercase tracking-[0.14em] text-white">Legal</h4>
             <ul className="flex flex-col gap-3">
-              {LEGAL_LINKS.map((l) => (
-                <li key={l.href}>
-                  <Link href={l.href} className="text-sm text-white/45 transition hover:text-white">{l.label}</Link>
+              {legalLinks.map((l, index) => (
+                <li key={`${l.href}:${l.label}:${index}`}>
+                  {l.external ? (
+                    <a href={l.href} target="_blank" rel="noopener noreferrer" className="text-sm text-white/45 transition hover:text-white">{l.label}</a>
+                  ) : (
+                    <Link href={l.href} className="text-sm text-white/45 transition hover:text-white">{l.label}</Link>
+                  )}
                 </li>
               ))}
             </ul>
           </div>
+          )}
         </div>
       </section>
     </div>
