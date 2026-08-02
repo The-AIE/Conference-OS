@@ -57,7 +57,7 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
     prisma.projectMilestone.findMany({
       where: { projectId },
       orderBy: [{ sortOrder: 'asc' }, { dueAt: 'asc' }],
-      select: { id: true, name: true, dueAt: true, status: true },
+      select: { id: true, name: true, dueAt: true, status: true, sortOrder: true },
     }),
     listEventMembers(event.id),
     getCurrentUser(),
@@ -98,6 +98,7 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
         name: m.name,
         dueAt: m.dueAt ? m.dueAt.toISOString() : null,
         status: m.status,
+        sortOrder: m.sortOrder,
       }))}
       members={members
         .filter((m) => m.userId)

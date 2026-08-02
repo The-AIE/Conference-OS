@@ -5,7 +5,12 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { parseProjectInput, parseTaskInput } from '../../src/lib/project-task-forms';
+import {
+  isValidCalendarDateString,
+  parseMilestoneInput,
+  parseProjectInput,
+  parseTaskInput,
+} from '../../src/lib/project-task-forms';
 
 describe('parseProjectInput', () => {
   it('trims name and normalizes blank optional fields to null', () => {
@@ -114,5 +119,14 @@ describe('parseTaskInput', () => {
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
     expect(parsed.value.dueAt).toBeInstanceOf(Date);
+  });
+});
+
+describe('parseMilestoneInput', () => {
+  it('rejects impossible milestone calendar dates', () => {
+    expect(isValidCalendarDateString('2027-02-30')).toBe(false);
+    expect(parseMilestoneInput({ name: 'Launch', dueAt: '2027-02-30' }).ok).toBe(
+      false
+    );
   });
 });

@@ -17,7 +17,21 @@ import {
   useSensors,
   type DragEndEvent,
 } from '@dnd-kit/core';
-import { ArrowLeft, GripVertical, LayoutGrid, List, Plus, User, X } from 'lucide-react';
+import {
+  ArrowLeft,
+  CalendarRange,
+  Flag,
+  GripVertical,
+  LayoutGrid,
+  List,
+  Plus,
+  User,
+  X,
+} from 'lucide-react';
+import {
+  filterTasksByMilestone,
+  formatUtcCalendarDate,
+} from '@/lib/project-milestone-core';
 import {
   PROJECT_TASK_PRIORITY_LABELS,
   PROJECT_TASK_STATUSES,
@@ -29,6 +43,9 @@ import {
   type ProjectTaskStatusValue,
 } from '@/lib/project-task-core';
 import { moveTaskAction } from '../actions';
+import MilestoneModal from './milestone-modal';
+import MilestoneSummaryStrip from './milestone-summary-strip';
+import ProjectTimeline from './project-timeline';
 import TaskDrawer from './task-drawer';
 
 export interface TaskRow {
@@ -53,6 +70,7 @@ export interface MilestoneRow {
   name: string;
   dueAt: string | null;
   status: 'OPEN' | 'DONE';
+  sortOrder?: number;
 }
 
 export interface TeamMemberOption {
@@ -69,11 +87,13 @@ const PRIORITY_DOT: Record<ProjectTaskPriorityValue, string> = {
 
 function TaskCard({
   task,
+  milestone,
   memberByClerkId,
   readOnly,
   onOpen,
 }: {
   task: TaskRow;
+  milestone: MilestoneRow | null;
   memberByClerkId: Map<string, TeamMemberOption>;
   readOnly: boolean;
   onOpen: () => void;
@@ -97,23 +117,13 @@ function TaskCard({
       }`}
     >
       <div className="flex items-start gap-2">
-        {/* Read-only viewers (demo mode) get no drag affordance at all —
-            requireAdmin() would reject the resulting moveTaskAction anyway,
-            but showing a grip handle that always 403s is bad UX (cross-
-            vendor review finding). */}
+        {/* Read-only viewers get no drag affordance. requireAdmin() would reject
+            the move too, but showing a handle that always fails is bad UX. */}
         {!readOnly && (
-          // Mouse/touch drag only (PointerSensor) — no KeyboardSensor is
-          // configured (this board isn't built on @dnd-kit/sortable, so
-          // there's no ready-made keyboard coordinate strategy for a
-          // column-based drop target). Spreading dnd-kit's full `attributes`
-          // here would make this a real, focusable `role="button"` whose own
-          // injected `aria-describedby` instructions tell a screen-reader
-          // user to press Space to pick it up — which does nothing without a
-          // KeyboardSensor (a fourth cross-vendor review round called this
-          // out as actively misleading). Only spreading `listeners` keeps
-          // the pointer/touch drag working while making this element
-          // inert to keyboard/AT — List view's Up/Down buttons are the
-          // real, fully-functional keyboard-accessible move path instead.
+          // Mouse/touch drag only (PointerSensor). Do not spread dnd-kit's
+          // keyboard attributes: there is no KeyboardSensor, so they would
+          // advertise a Space-key interaction that does not work. List view's
+          // Up/Down buttons remain the keyboard-accessible move path.
           <button
             type="button"
             tabIndex={-1}
@@ -126,6 +136,12 @@ function TaskCard({
         )}
         <button type="button" onClick={onOpen} className="min-w-0 flex-1 text-left">
           <p className="truncate text-sm font-medium text-white">{task.title}</p>
+          {milestone && (
+            <span className="mt-1 inline-flex items-center gap-1 rounded-full border border-orange-700/50 bg-orange-500/10 px-1.5 py-0.5 text-[10px] text-orange-300">
+              <Flag className="h-2.5 w-2.5" aria-hidden={true} />
+              {milestone.name}
+            </span>
+          )}
           <div className="mt-1.5 flex items-center gap-2 text-xs text-gray-400">
             <span
               className={`h-1.5 w-1.5 rounded-full ${PRIORITY_DOT[task.priority]}`}
@@ -154,12 +170,14 @@ function TaskCard({
 function BoardColumn({
   status,
   tasks,
+  milestoneById,
   memberByClerkId,
   readOnly,
   onOpenTask,
 }: {
   status: ProjectTaskStatusValue;
   tasks: TaskRow[];
+  milestoneById: Map<string, MilestoneRow>;
   memberByClerkId: Map<string, TeamMemberOption>;
   readOnly: boolean;
   onOpenTask: (id: string) => void;
@@ -183,6 +201,7 @@ function BoardColumn({
           <TaskCard
             key={task.id}
             task={task}
+            milestone={task.milestoneId ? milestoneById.get(task.milestoneId) ?? null : null}
             memberByClerkId={memberByClerkId}
             readOnly={readOnly}
             onOpen={() => onOpenTask(task.id)}
@@ -207,7 +226,7 @@ export default function ProjectBoardManager({
   initialTaskId,
   project,
   tasks: initialTasks,
-  milestones,
+  milestones: initialMilestones,
   members,
 }: {
   eventId: string;
@@ -216,10 +235,8 @@ export default function ProjectBoardManager({
   readOnly: boolean;
   viewerClerkUserId: string | null;
   /**
-   * Deep-link target from the activity feed's `?taskId=` (see
-   * `buildActivityHref`'s `'project'` case in `src/lib/activity-feed.ts`) —
-   * opens that task's drawer on load instead of requiring the visitor to
-   * find it themselves. `null` when the page loaded without one.
+   * Deep-link target from the activity feed's `?taskId=`. Opens that task's
+   * drawer on load; null when the page loaded without one.
    */
   initialTaskId: string | null;
   project: { id: string; name: string; description: string | null; status: 'ACTIVE' | 'ARCHIVED' };
@@ -229,16 +246,24 @@ export default function ProjectBoardManager({
 }) {
   const router = useRouter();
   const [tasks, setTasks] = useState(initialTasks);
-  // Re-sync after every server refresh (revalidatePath following a save) —
-  // useState only seeds from initialTasks on mount, and this component stays
-  // mounted across the router.refresh() calls below.
+  const [milestones, setMilestones] = useState(initialMilestones);
+  // Re-sync after every server refresh. useState only seeds on mount, and this
+  // component remains mounted across the router.refresh() calls below.
   useEffect(() => {
     setTasks(initialTasks);
   }, [initialTasks]);
-  const [view, setView] = useState<'board' | 'list'>('board');
+  useEffect(() => {
+    setMilestones(initialMilestones);
+  }, [initialMilestones]);
+
+  const [view, setView] = useState<'board' | 'list' | 'timeline'>('board');
   const [myTasksOnly, setMyTasksOnly] = useState(false);
+  const [filterMilestoneId, setFilterMilestoneId] = useState<string | null>(null);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(initialTaskId);
   const [creatingForStatus, setCreatingForStatus] = useState<ProjectTaskStatusValue | null>(null);
+  const [milestoneModal, setMilestoneModal] = useState<
+    { mode: 'create' } | { mode: 'edit'; milestone: MilestoneRow } | null
+  >(null);
   const [error, setError] = useState<string | null>(null);
   const [, startTransition] = useTransition();
 
@@ -247,16 +272,23 @@ export default function ProjectBoardManager({
     () => new Map(members.map((m) => [m.clerkUserId, m])),
     [members]
   );
+  const milestoneById = useMemo(
+    () => new Map(milestones.map((m) => [m.id, m])),
+    [milestones]
+  );
 
-  const visibleTasks = myTasksOnly ? filterMyProjectTasks(tasks, viewerClerkUserId) : tasks;
+  const afterMyFilter = myTasksOnly
+    ? filterMyProjectTasks(tasks, viewerClerkUserId)
+    : tasks;
+  const visibleTasks =
+    filterMilestoneId != null
+      ? filterTasksByMilestone(afterMyFilter, filterMilestoneId)
+      : afterMyFilter;
+
   const grouped = groupProjectTasksByStatus(visibleTasks);
-  // ALWAYS grouped from the full, unfiltered task list — moveTaskAction's
-  // server-side ground-truth check rejects any submitted column order that
-  // doesn't match every task actually in that column, so an order built
-  // from `grouped` (which is filtered when "My tasks" is on) would 400 on
-  // every move while filtered. `grouped` above is display-only; this is
-  // what every move actually persists against (cross-vendor review caught
-  // the original version using the filtered list for both).
+  // Always group from the full, unfiltered list. moveTaskAction validates the
+  // complete server-side column order, so persisting a filtered order would be
+  // rejected whenever "My tasks" or a milestone filter is active.
   const fullGrouped = groupProjectTasksByStatus(tasks);
   const selectedTask = tasks.find((t) => t.id === selectedTaskId) ?? null;
 
@@ -312,7 +344,7 @@ export default function ProjectBoardManager({
           <h1 className="text-2xl font-bold text-white">{project.name}</h1>
           {project.description && <p className="mt-1 text-sm text-gray-400">{project.description}</p>}
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <label className="flex items-center gap-2 text-xs text-gray-400">
             <input
               type="checkbox"
@@ -343,29 +375,63 @@ export default function ProjectBoardManager({
             >
               <List className="h-3.5 w-3.5" aria-hidden={true} /> List
             </button>
-          </div>
-          {!readOnly && (
             <button
               type="button"
-              onClick={() => setCreatingForStatus('TODO')}
-              className="flex items-center gap-2 rounded-lg bg-blue-600 px-3 py-2 text-sm font-medium text-white hover:bg-blue-500"
+              onClick={() => setView('timeline')}
+              aria-pressed={view === 'timeline'}
+              className={`flex items-center gap-1 rounded-md px-2 py-1 text-xs ${
+                view === 'timeline' ? 'bg-gray-700 text-white' : 'text-gray-400'
+              }`}
             >
-              <Plus className="h-4 w-4" aria-hidden={true} /> New task
+              <CalendarRange className="h-3.5 w-3.5" aria-hidden={true} /> Timeline
             </button>
+          </div>
+          {!readOnly && (
+            <>
+              <button
+                type="button"
+                onClick={() => setMilestoneModal({ mode: 'create' })}
+                className="flex items-center gap-2 rounded-lg border border-gray-700 px-3 py-2 text-sm text-gray-200 hover:bg-gray-800"
+              >
+                <Flag className="h-4 w-4" aria-hidden={true} /> Milestone
+              </button>
+              <button
+                type="button"
+                onClick={() => setCreatingForStatus('TODO')}
+                className="flex items-center gap-2 rounded-lg bg-blue-600 px-3 py-2 text-sm font-medium text-white hover:bg-blue-500"
+              >
+                <Plus className="h-4 w-4" aria-hidden={true} /> New task
+              </button>
+            </>
           )}
         </div>
       </div>
 
       {milestones.length > 0 && (
-        <div className="flex flex-wrap gap-2">
+        <MilestoneSummaryStrip
+          milestones={milestones}
+          tasks={tasks}
+          eventStartAt={eventStartAt}
+          activeMilestoneId={filterMilestoneId}
+          onSelectMilestone={setFilterMilestoneId}
+        />
+      )}
+
+      {!readOnly && milestones.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
           {milestones.map((m) => (
-            <span
+            <button
               key={m.id}
-              className={`rounded-full border px-2.5 py-1 text-xs ${
-                m.status === 'DONE'
-                  ? 'border-emerald-700 text-emerald-400'
-                  : 'border-gray-700 text-gray-400'
+              type="button"
+              onClick={() => setMilestoneModal({ mode: 'edit', milestone: m })}
+              className={`rounded-full border px-2.5 py-1 text-xs transition ${
+                filterMilestoneId === m.id
+                  ? 'border-blue-500 text-blue-300'
+                  : m.status === 'DONE'
+                    ? 'border-emerald-700 text-emerald-400 hover:border-emerald-500'
+                    : 'border-gray-700 text-gray-400 hover:border-gray-500'
               }`}
+              title="Edit milestone"
             >
               {m.name}
               {formatMilestoneOffset(m.dueAt, eventStartAt) && (
@@ -373,7 +439,7 @@ export default function ProjectBoardManager({
                   ({formatMilestoneOffset(m.dueAt, eventStartAt)})
                 </span>
               )}
-            </span>
+            </button>
           ))}
         </div>
       )}
@@ -387,7 +453,7 @@ export default function ProjectBoardManager({
         </div>
       )}
 
-      {view === 'board' ? (
+      {view === 'board' && (
         <DndContext sensors={sensors} onDragEnd={handleDragEnd}>
           <div className="flex gap-3 overflow-x-auto pb-2">
             {PROJECT_TASK_STATUSES.map((status) => (
@@ -395,6 +461,7 @@ export default function ProjectBoardManager({
                 key={status}
                 status={status}
                 tasks={grouped[status]}
+                milestoneById={milestoneById}
                 memberByClerkId={memberByClerkId}
                 readOnly={readOnly}
                 onOpenTask={setSelectedTaskId}
@@ -402,7 +469,9 @@ export default function ProjectBoardManager({
             ))}
           </div>
         </DndContext>
-      ) : (
+      )}
+
+      {view === 'list' && (
         <div className="overflow-x-auto rounded-xl border border-gray-800">
           <table className="w-full text-sm">
             <thead className="bg-gray-900/60 text-left text-xs uppercase tracking-wide text-gray-500">
@@ -410,6 +479,7 @@ export default function ProjectBoardManager({
                 <th className="px-4 py-2">Task</th>
                 <th className="px-4 py-2">Status</th>
                 <th className="px-4 py-2">Priority</th>
+                <th className="px-4 py-2">Milestone</th>
                 <th className="px-4 py-2">Assignee</th>
                 <th className="px-4 py-2">Due</th>
                 {!readOnly && <th className="px-4 py-2 text-right">Reorder</th>}
@@ -420,6 +490,7 @@ export default function ProjectBoardManager({
                 const assignee = task.assigneeClerkId
                   ? memberByClerkId.get(task.assigneeClerkId)
                   : null;
+                const ms = task.milestoneId ? milestoneById.get(task.milestoneId) : null;
                 return (
                   <tr key={task.id} className="hover:bg-gray-900/40">
                     <td className="px-4 py-2">
@@ -437,36 +508,37 @@ export default function ProjectBoardManager({
                     <td className="px-4 py-2 text-gray-300">
                       {PROJECT_TASK_PRIORITY_LABELS[task.priority]}
                     </td>
+                    <td className="px-4 py-2 text-gray-400">{ms?.name ?? '—'}</td>
                     <td className="px-4 py-2 text-gray-400">{assignee?.email ?? '—'}</td>
                     <td className="px-4 py-2 text-gray-400">
-                      {task.dueAt ? new Date(task.dueAt).toLocaleDateString() : '—'}
+                      {task.dueAt ? formatUtcCalendarDate(task.dueAt) : '—'}
                     </td>
                     {!readOnly && (
-                    <td className="px-4 py-2 text-right">
-                      <button
-                        type="button"
-                        onClick={() => moveWithinColumn(task.id, 'up')}
-                        aria-label={`Move "${task.title}" up`}
-                        className="px-1 text-gray-500 hover:text-gray-200"
-                      >
-                        ↑
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => moveWithinColumn(task.id, 'down')}
-                        aria-label={`Move "${task.title}" down`}
-                        className="px-1 text-gray-500 hover:text-gray-200"
-                      >
-                        ↓
-                      </button>
-                    </td>
+                      <td className="px-4 py-2 text-right">
+                        <button
+                          type="button"
+                          onClick={() => moveWithinColumn(task.id, 'up')}
+                          aria-label={`Move "${task.title}" up`}
+                          className="px-1 text-gray-500 hover:text-gray-200"
+                        >
+                          ↑
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => moveWithinColumn(task.id, 'down')}
+                          aria-label={`Move "${task.title}" down`}
+                          className="px-1 text-gray-500 hover:text-gray-200"
+                        >
+                          ↓
+                        </button>
+                      </td>
                     )}
                   </tr>
                 );
               })}
               {visibleTasks.length === 0 && (
                 <tr>
-                  <td colSpan={readOnly ? 5 : 6} className="px-4 py-6 text-center text-gray-500">
+                  <td colSpan={readOnly ? 6 : 7} className="px-4 py-6 text-center text-gray-500">
                     No tasks.
                   </td>
                 </tr>
@@ -474,6 +546,19 @@ export default function ProjectBoardManager({
             </tbody>
           </table>
         </div>
+      )}
+
+      {view === 'timeline' && (
+        <ProjectTimeline
+          slug={slug}
+          eventId={eventId}
+          projectId={project.id}
+          eventStartAt={eventStartAt}
+          readOnly={readOnly}
+          tasks={visibleTasks}
+          milestones={milestones}
+          onOpenTask={setSelectedTaskId}
+        />
       )}
 
       {(selectedTask || creatingForStatus) && (
@@ -498,6 +583,27 @@ export default function ProjectBoardManager({
           onDeleted={(taskId) => {
             setTasks((prev) => prev.filter((t) => t.id !== taskId));
             setSelectedTaskId(null);
+            router.refresh();
+          }}
+        />
+      )}
+
+      {milestoneModal && !readOnly && (
+        <MilestoneModal
+          slug={slug}
+          eventId={eventId}
+          projectId={project.id}
+          milestone={milestoneModal.mode === 'edit' ? milestoneModal.milestone : null}
+          eventStartAt={eventStartAt}
+          onClose={() => setMilestoneModal(null)}
+          onSaved={() => {
+            setMilestoneModal(null);
+            router.refresh();
+          }}
+          onDeleted={(id) => {
+            setMilestones((prev) => prev.filter((m) => m.id !== id));
+            if (filterMilestoneId === id) setFilterMilestoneId(null);
+            setMilestoneModal(null);
             router.refresh();
           }}
         />

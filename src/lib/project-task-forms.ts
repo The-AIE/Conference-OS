@@ -5,8 +5,8 @@
  */
 
 /**
- * Production Hub (#970) form validation — zod schemas + parse functions for
- * the Project/ProjectTask forms. Split out of `project-task-core.ts` (a
+ * Production Hub (#970/#971) form validation — zod schemas + parse functions for
+ * the Project/ProjectTask/ProjectMilestone forms. Split out of `project-task-core.ts` (a
  * fourth cross-vendor review round measured zod adding ~64KB gzip to the
  * client bundle once that module, which the board/list UI also imports for
  * pure display logic, pulled in a zod-based parser too). This module is
@@ -16,9 +16,11 @@
 
 import { z } from "zod";
 import {
+  PROJECT_MILESTONE_STATUSES,
   PROJECT_TASK_PRIORITIES,
   PROJECT_TASK_STATUSES,
   deriveBlockedReason,
+  type ProjectMilestoneStatusValue,
   type ProjectTaskPriorityValue,
   type ProjectTaskStatusValue,
 } from "./project-task-core";
@@ -71,22 +73,13 @@ export function parseProjectInput(
 }
 
 const DATE_ONLY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
-// Deliberately no numeric `[+-]HH:MM` offset support — only bare or
-// `Z`-suffixed datetimes, so the round-trip check below can compare UTC
-// components directly without also having to un-apply an offset. Nothing in
-// this codebase's own UI ever sends one (the task form's date inputs are
-// always the bare `YYYY-MM-DD` shape); a caller that genuinely needs offset
-// support should normalize to UTC before calling this.
+// Deliberately no numeric `[+-]HH:MM` offsets. The UI sends date-only values;
+// callers with offsets must normalize to UTC before validation so component
+// round-tripping remains unambiguous.
 const ISO_DATETIME_RE =
   /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?Z?$/;
 
-/**
- * True only if every date/time component round-trips through a
- * `setUTCFullYear`/`setUTCHours`-built `Date` unchanged — catches JS
- * `Date`'s own silent normalization of an out-of-range component (e.g.
- * "Feb 30" quietly becomes March 2; hour 24 quietly becomes the next day at
- * midnight) instead of accepting it.
- */
+/** Reject JavaScript's silent normalization of impossible date components. */
 function isRoundTrippedUtcDate(
   year: number,
   month1to12: number,
@@ -95,12 +88,8 @@ function isRoundTrippedUtcDate(
   minute = 0,
   second = 0
 ): boolean {
-  // `Date.UTC(year, ...)` (a third cross-vendor review round caught this)
-  // special-cases a two-digit `year` as 1900+year — e.g. `Date.UTC(99, 0, 1)`
-  // means 1999, not year 99 — so a genuinely valid year like "0099" would
-  // round-trip to the WRONG year and get rejected. `setUTCFullYear` has no
-  // such special case; starting from an arbitrary epoch and overwriting
-  // every field avoids the quirk entirely.
+  // Date.UTC special-cases two-digit years as 1900+year. setUTCFullYear avoids
+  // that quirk, so valid values such as year 0099 round-trip correctly.
   const roundTrip = new Date(0);
   roundTrip.setUTCFullYear(year, month1to12 - 1, day);
   roundTrip.setUTCHours(hour, minute, second, 0);
@@ -115,18 +104,11 @@ function isRoundTrippedUtcDate(
 }
 
 /**
- * Strict date/datetime validation — `new Date(v)` alone (the original
- * implementation) accepted garbage like `"0"` (parsed as Jan 2000) and
- * silently normalized an impossible calendar date/time like
- * `"2027-02-30T00:00:00Z"` or `"2027-01-01T24:00:00Z"` into the next real
- * day instead of rejecting it (both shapes were still accepted by an
- * earlier version of this function that only round-tripped the DATE_ONLY
- * branch — caught by a second cross-vendor review round). Requires the
- * exact `YYYY-MM-DD` shape `<input type="date">` sends, or a bare/`Z`
- * ISO datetime, and round-trips every parsed component through
- * {@link isRoundTrippedUtcDate}.
+ * Accept only YYYY-MM-DD or bare/Z ISO datetimes whose individual components
+ * round-trip unchanged. This rejects loose inputs and impossible values such
+ * as Feb 30 or hour 24 instead of accepting Date's normalized result.
  */
-function isValidCalendarDateString(value: string): boolean {
+export function isValidCalendarDateString(value: string): boolean {
   const dateOnly = value.match(DATE_ONLY_RE);
   if (dateOnly) {
     const [, y, m, d] = dateOnly;
@@ -210,6 +192,46 @@ export function parseTaskInput(
       dueAt: d.dueAt ? new Date(d.dueAt) : null,
       blockedReason: deriveBlockedReason(status, d.blockedReason ?? null),
       tags: d.tags ?? [],
+    },
+  };
+}
+
+// ─── #971 Milestone forms ──────────────────────────────────────────────────
+
+const milestoneFormSchema = z.object({
+  name: z.string().trim().min(1, "Milestone name is required").max(160),
+  dueAt: isoDateOrEmpty,
+  status: z.enum(PROJECT_MILESTONE_STATUSES).optional(),
+  sortOrder: z.number().int().min(0).max(1_000_000).optional(),
+});
+
+export type MilestoneFormInput = z.input<typeof milestoneFormSchema>;
+
+export type ParsedMilestoneInput = {
+  name: string;
+  dueAt: Date | null;
+  status: ProjectMilestoneStatusValue;
+  sortOrder: number | null;
+};
+
+export function parseMilestoneInput(
+  input: unknown
+): { ok: true; value: ParsedMilestoneInput } | { ok: false; error: string } {
+  const parsed = milestoneFormSchema.safeParse(input);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      error: parsed.error.issues[0]?.message ?? "Invalid milestone",
+    };
+  }
+  const d = parsed.data;
+  return {
+    ok: true,
+    value: {
+      name: d.name,
+      dueAt: d.dueAt ? new Date(d.dueAt) : null,
+      status: d.status ?? "OPEN",
+      sortOrder: d.sortOrder ?? null,
     },
   };
 }
