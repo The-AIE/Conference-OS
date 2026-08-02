@@ -459,3 +459,97 @@ export async function getCurrentUserForEventMember(): Promise<{
 } | null> {
   return getCurrentUser();
 }
+
+// ─── General team management (#970 Production Hub team page) ─────────────
+//
+// Distinct from the two REVIEWER-only helpers above (which back the CFP
+// reviewer-invite flow and deliberately never touch role for OWNER/ADMIN
+// rows). These operate on any {@link EventMemberRole} — a team page needs to
+// add/remove OWNER and ADMIN rows too, not just reviewers.
+
+/** List ACTIVE members of an event, most-recently-added first. */
+export async function listEventMembers(
+  eventId: string
+): Promise<EventMemberRecord[]> {
+  const rows = await prisma.eventMember.findMany({
+    where: { eventId, status: "ACTIVE" },
+    orderBy: { createdAt: "desc" },
+    select: { id: true, eventId: true, role: true, email: true, userId: true, status: true },
+  });
+  return rows;
+}
+
+/**
+ * Add a team member, or reactivate + set the role on a previously-removed
+ * row for the same (eventId, email). Unlike {@link upsertEventMemberReviewer},
+ * this DOES set the requested role on an existing ACTIVE row too — a team
+ * page is explicitly a role-management surface, not just a reviewer-invite
+ * shortcut.
+ */
+/**
+ * @returns `changed: true` when this call actually created a row,
+ * reactivated a removed one, or changed the role — `false` for a genuine
+ * no-op (already-ACTIVE row, same role, no new `userId`). Callers use this
+ * to avoid logging an "added" activity event for a request that changed
+ * nothing (cross-vendor review finding: a duplicate/repeat add otherwise
+ * recorded a false activity entry every time).
+ */
+export async function upsertEventMember(params: {
+  eventId: string;
+  email: string;
+  role: EventMemberRole;
+  userId?: string | null;
+}): Promise<{ id: string; changed: boolean }> {
+  const email = normalizeEventMemberEmail(params.email);
+  const existing = await prisma.eventMember.findUnique({
+    where: { eventId_email: { eventId: params.eventId, email } },
+    select: { id: true, status: true, role: true, userId: true },
+  });
+
+  if (existing) {
+    const changed =
+      existing.status !== "ACTIVE" ||
+      existing.role !== params.role ||
+      (Boolean(params.userId) && existing.userId !== params.userId);
+    await prisma.eventMember.update({
+      where: { id: existing.id },
+      data: {
+        status: "ACTIVE",
+        role: params.role,
+        ...(params.userId ? { userId: params.userId } : {}),
+      },
+    });
+    return { id: existing.id, changed };
+  }
+
+  const created = await prisma.eventMember.create({
+    data: {
+      eventId: params.eventId,
+      email,
+      role: params.role,
+      status: "ACTIVE",
+      userId: params.userId ?? null,
+    },
+    select: { id: true },
+  });
+  return { id: created.id, changed: true };
+}
+
+/** Soft-remove any ACTIVE member (any role) by (eventId, email). */
+/**
+ * @returns `removed: true` only if a row was actually ACTIVE and got
+ * flipped to REMOVED — `false` for a no-op (unknown email, or already
+ * REMOVED). Callers use this to avoid logging a "removed" activity event
+ * for a request that changed nothing.
+ */
+export async function softRemoveEventMember(params: {
+  eventId: string;
+  email: string;
+}): Promise<{ removed: boolean }> {
+  const email = normalizeEventMemberEmail(params.email);
+  const result = await prisma.eventMember.updateMany({
+    where: { eventId: params.eventId, email, status: "ACTIVE" },
+    data: { status: "REMOVED" },
+  });
+  return { removed: result.count > 0 };
+}

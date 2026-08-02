@@ -46,6 +46,12 @@ export const ACTIVITY_EVENT_NAMES = {
   speakerAssetSubmitted: 'speaker.asset.submitted',
   cfpSubmitted: 'cfp.submitted',
   cfpDecided: 'cfp.decided',
+  projectCreated: 'project.created',
+  projectTaskCreated: 'project.task.created',
+  projectTaskStatusChanged: 'project.task.status_changed',
+  projectTaskAssigned: 'project.task.assigned',
+  projectTeamMemberAdded: 'project.team_member.added',
+  projectTeamMemberRemoved: 'project.team_member.removed',
 } as const;
 
 export type ActivityEventName =
@@ -62,6 +68,8 @@ export const ACTIVITY_SUBJECT_KINDS = [
   'session',
   'media_application',
   'media_asset',
+  'project',
+  'project_task',
 ] as const;
 
 export type ActivitySubjectKind = (typeof ACTIVITY_SUBJECT_KINDS)[number];

@@ -55,6 +55,15 @@ describe("PERMISSION_MATRIX (#419)", () => {
     expect(authorize("checkin", "reports:view")).toBe(false);
   });
 
+  it("scopes the Production Hub tasks:* actions to admin only (#970)", () => {
+    expect(authorize("admin", "tasks:view")).toBe(true);
+    expect(authorize("admin", "tasks:manage")).toBe(true);
+    for (const role of ALL_ROLES.filter((r) => r !== "admin")) {
+      expect(authorize(role, "tasks:view")).toBe(false);
+      expect(authorize(role, "tasks:manage")).toBe(false);
+    }
+  });
+
   it("scopes portal roles to their portal + attendee home", () => {
     expect(authorize("speaker", "speaker:portal")).toBe(true);
     expect(authorize("speaker", "sponsor:portal")).toBe(false);
@@ -166,6 +175,15 @@ describe("EVENT_MEMBER_PERMISSION_MATRIX + authorizeEventMember (#446)", () => {
   it("allows OWNER/ADMIN event manage and cfp approve", () => {
     expect(authorizeEventMember("OWNER", "event:manage")).toBe(true);
     expect(authorizeEventMember("ADMIN", "cfp:approve")).toBe(true);
+  });
+
+  it("gives OWNER/ADMIN the Production Hub tasks:* actions, denies REVIEWER (#970)", () => {
+    expect(authorizeEventMember("OWNER", "tasks:view")).toBe(true);
+    expect(authorizeEventMember("OWNER", "tasks:manage")).toBe(true);
+    expect(authorizeEventMember("ADMIN", "tasks:view")).toBe(true);
+    expect(authorizeEventMember("ADMIN", "tasks:manage")).toBe(true);
+    expect(authorizeEventMember("REVIEWER", "tasks:view")).toBe(false);
+    expect(authorizeEventMember("REVIEWER", "tasks:manage")).toBe(false);
   });
 
   it("shares the AuthzAction catalog (no second ACL vocabulary)", () => {

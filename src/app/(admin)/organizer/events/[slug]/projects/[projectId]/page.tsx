@@ -1,0 +1,107 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+export const dynamic = 'force-dynamic';
+
+import { notFound } from 'next/navigation';
+import { getCurrentUser, requireAdminOrDemoEvent } from '@/lib/auth';
+import { prisma } from '@/lib/db';
+import { listEventMembers } from '@/lib/event-member';
+import ProjectBoardManager from './project-board-manager';
+
+interface ProjectPageProps {
+  params: Promise<{ slug: string; projectId: string }>;
+  searchParams: Promise<{ taskId?: string }>;
+}
+
+export default async function ProjectPage({ params, searchParams }: ProjectPageProps) {
+  const { slug, projectId } = await params;
+  const { taskId } = await searchParams;
+  const access = await requireAdminOrDemoEvent(slug);
+
+  const event = await prisma.event.findUnique({
+    where: { slug },
+    select: { id: true, slug: true, name: true, startDate: true },
+  });
+  if (!event) notFound();
+
+  const project = await prisma.project.findFirst({
+    where: { id: projectId, eventId: event.id },
+    select: { id: true, name: true, description: true, status: true },
+  });
+  if (!project) notFound();
+
+  const [tasks, milestones, members, viewer] = await Promise.all([
+    prisma.projectTask.findMany({
+      where: { projectId },
+      orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
+      select: {
+        id: true,
+        title: true,
+        description: true,
+        status: true,
+        priority: true,
+        assigneeClerkId: true,
+        milestoneId: true,
+        startAt: true,
+        dueAt: true,
+        completedAt: true,
+        blockedReason: true,
+        sortOrder: true,
+        tags: true,
+        createdAt: true,
+      },
+    }),
+    prisma.projectMilestone.findMany({
+      where: { projectId },
+      orderBy: [{ sortOrder: 'asc' }, { dueAt: 'asc' }],
+      select: { id: true, name: true, dueAt: true, status: true },
+    }),
+    listEventMembers(event.id),
+    getCurrentUser(),
+  ]);
+
+  return (
+    <ProjectBoardManager
+      eventId={event.id}
+      slug={event.slug}
+      eventStartAt={event.startDate.toISOString()}
+      readOnly={access.readOnly}
+      viewerClerkUserId={viewer?.id ?? null}
+      initialTaskId={taskId ?? null}
+      project={{
+        id: project.id,
+        name: project.name,
+        description: project.description,
+        status: project.status,
+      }}
+      tasks={tasks.map((t) => ({
+        id: t.id,
+        title: t.title,
+        description: t.description,
+        status: t.status,
+        priority: t.priority,
+        assigneeClerkId: t.assigneeClerkId,
+        milestoneId: t.milestoneId,
+        startAt: t.startAt ? t.startAt.toISOString() : null,
+        dueAt: t.dueAt ? t.dueAt.toISOString() : null,
+        completedAt: t.completedAt ? t.completedAt.toISOString() : null,
+        blockedReason: t.blockedReason,
+        sortOrder: t.sortOrder,
+        tags: t.tags,
+        createdAt: t.createdAt.toISOString(),
+      }))}
+      milestones={milestones.map((m) => ({
+        id: m.id,
+        name: m.name,
+        dueAt: m.dueAt ? m.dueAt.toISOString() : null,
+        status: m.status,
+      }))}
+      members={members
+        .filter((m) => m.userId)
+        .map((m) => ({ clerkUserId: m.userId as string, email: m.email, role: m.role }))}
+    />
+  );
+}
