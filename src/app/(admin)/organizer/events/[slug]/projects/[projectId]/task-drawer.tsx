@@ -63,6 +63,7 @@ export default function TaskDrawer({
   const isEditing = Boolean(task);
   const titleId = useId();
   const titleInputRef = useRef<HTMLInputElement>(null);
+  const panelRef = useRef<HTMLFormElement>(null);
 
   // Basic modal semantics for this custom overlay (a fourth cross-vendor
   // review round found none): move focus into the panel on open, restore it
@@ -73,7 +74,17 @@ export default function TaskDrawer({
   // board; Escape does nothing) without a bigger rewrite of the overlay.
   useEffect(() => {
     const previouslyFocused = document.activeElement as HTMLElement | null;
-    titleInputRef.current?.focus();
+    // A fifth cross-vendor review round caught that the title input is
+    // `disabled` in read-only (demo) mode, and browsers silently ignore
+    // `.focus()` on a disabled control — so the dialog opened with focus
+    // still on the obscured board. Fall back to the panel itself
+    // (`tabIndex={-1}` below makes it a valid, if unremarkable, focus
+    // target) whenever the preferred field can't actually take focus.
+    if (readOnly) {
+      panelRef.current?.focus();
+    } else {
+      titleInputRef.current?.focus();
+    }
 
     function handleKeyDown(e: KeyboardEvent) {
       if (e.key === 'Escape') {
@@ -87,9 +98,10 @@ export default function TaskDrawer({
       document.removeEventListener('keydown', handleKeyDown);
       previouslyFocused?.focus?.();
     };
-    // onClose intentionally omitted — it's a stable callback from the parent
-    // for the lifetime of one drawer instance; re-running this on every
-    // render would keep stealing focus back to the title field.
+    // onClose/readOnly intentionally omitted — both are stable for the
+    // lifetime of one drawer instance (a new TaskDrawer element is mounted
+    // per open, never re-purposed with a different task or mode); re-running
+    // this on every render would keep stealing focus back.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -146,11 +158,13 @@ export default function TaskDrawer({
         className="absolute inset-0 bg-black/60"
       />
       <form
+        ref={panelRef}
         onSubmit={submit}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="relative z-10 flex h-full w-full max-w-md flex-col gap-4 overflow-y-auto border-l border-gray-700 bg-gray-900 p-5"
+        tabIndex={-1}
+        className="relative z-10 flex h-full w-full max-w-md flex-col gap-4 overflow-y-auto border-l border-gray-700 bg-gray-900 p-5 focus:outline-none"
       >
         <div className="flex items-center justify-between">
           <h2 id={titleId} className="text-sm font-semibold text-white">
