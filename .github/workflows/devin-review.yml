@@ -1,0 +1,46 @@
+name: Devin Review
+
+# Request an automated first-pass Devin Review for every non-draft PR head.
+# The review is advisory input for the independent reviewer in the three-role
+# workflow; it never substitutes for authenticated exact-head review evidence
+# or the merge-captain decision. The workflow runs trusted default-branch code
+# only, never checks out or executes pull-request code, never writes to the
+# repository, and never fails a pull request when the request cannot be made.
+
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize, ready_for_review]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Pull-request number to review
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: devin-review-${{ github.event.pull_request.number || inputs.pr_number }}
+  cancel-in-progress: true
+
+jobs:
+  request-review:
+    name: Request Devin Review
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout trusted requester
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Trigger review for current head
+        env:
+          DEVIN_API_KEY: ${{ secrets.DEVIN_API_KEY }}
+          DEVIN_ORG_ID: ${{ vars.DEVIN_ORG_ID }}
+          PR_URL: ${{ github.event.pull_request.html_url || format('{0}/{1}/pull/{2}', github.server_url, github.repository, inputs.pr_number) }}
+        run: node scripts/request-devin-review.mjs --pr-url "$PR_URL"
