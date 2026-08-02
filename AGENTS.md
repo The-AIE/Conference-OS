@@ -49,6 +49,31 @@ or rebase invalidates prior review. Reviewers and merge captains send code
 changes back to the implementer; if either edits the branch, they become an
 implementer and a fresh independent exact-head review is required.
 
+**Merge authorization — who must be in the loop.** Purely technical,
+non-opinion changes do not require the owner's sign-off. As a **repository
+rule**, they may merge once the required checks are green and an *independent*
+reviewer has posted exact-head review evidence. Agents review each other's work,
+never their own: the implementer of a PR must never be its own reviewer or
+attester, and a second, distinct reviewer (another agent through a configured
+trusted provider, or a human) must supply the evidence.
+
+Policy is stronger than the current gate — do not assume the gate enforces the
+independence rule on every path. The #925 same-actor check applies only to the
+`owner-review-attestation:v1` path, where it compares the GitHub-resolved
+author/committer accounts of the head commit against the attesting owner and
+rejects a self-attestation. Trusted-provider `review-evidence:v1` comments are
+authenticated by configured App identity but are **not yet** subject to an
+implementer/reviewer same-actor check, so reviewer independence on that path
+must be enforced operationally (a genuinely distinct reviewer, verified by hand)
+until that enforcement gap is closed.
+
+The owner (`mrhinkle`) is required only for (a) **style commitments** —
+subjective product, UX, copy, naming, or taste decisions where reasonable
+engineers disagree — and (b) the existing risk gates (schema, Tier-C, and
+major-version PRs remain owner/manual per the sections below). When a change is
+technically sound but you are unsure whether it also carries a style commitment,
+flag it for the owner rather than self-approving.
+
 ## Running multiple concurrent sessions/agents against this repo
 
 Full protocol: `docs/concurrent-agents.md` (v2). Summary — read that file before
