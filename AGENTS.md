@@ -45,6 +45,24 @@ For model routing, bounded worker context, checkpoint testing, and token/cost
 controls, follow `docs/runbooks/agent-efficiency.md`. That runbook changes how
 work reaches the gate; it does not weaken the gate.
 
+### Memory updates — no CI loop
+
+**Pure agent-memory commits do not require the green gate or CI.**
+
+If a commit touches **only** shared memory markdown — typically root `MEMORY.md`
+and/or `docs/fleet-memory.md` (and nothing under `src/`, `prisma/`, `package.json`,
+workflows, or other product code) — then:
+
+- Do **not** run `tsc` / lint / test / build for that commit.
+- Do **not** open a product PR or wait for required checks, review-evidence, or
+  owner attestation.
+- Prefer a fast signed commit that lands on `main` (or a memory-only branch
+  merged without the product gate) so other agents get the lesson immediately.
+- Still dual-write durable notes; still never put secrets, tokens, or Production
+  connection strings in memory files.
+
+Any commit that mixes memory with product code follows the normal PR + CI path.
+
 For PR role separation, follow
 `docs/runbooks/three-role-pr-workflow.md`: one implementer owns all writes in
 the task worktree, one independent reviewer inspects the exact committed head
@@ -113,6 +131,8 @@ Canonical checkout:
    `git fetch && git rebase origin/main`. Merge small units fast (PR or
    fast-forward); never force-push `main`. Then remove the worktree; PR closure
    releases the claim.
+   **Exception:** pure memory-only commits (see "Memory updates — no CI loop"
+   above) skip this gate.
 5. **Databases are environment-scoped; Production schema applies serialize.**
    `vercel.json` runs `scripts/build.mjs`, which diffs the deployment's scoped
    `DATABASE_URL` as an additive-only gate (rejects destructive/unknown SQL and
