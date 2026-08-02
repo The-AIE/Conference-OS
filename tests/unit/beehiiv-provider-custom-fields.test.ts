@@ -126,3 +126,173 @@ describe("BeehiivProvider — custom_fields wire format (#80)", () => {
     expect(names).toContain("event_slug");
   });
 });
+
+/**
+ * #987: Beehiiv's real GET/list subscription response returns
+ * `custom_fields` as an ARRAY of `{name, value}` objects — the same shape
+ * `toCustomFieldsArray()` above already proves for the write side — not a
+ * keyed object. `getContact()` previously cast the array directly as
+ * `Record<string, string>`, which produced an effectively empty/garbage
+ * object on every real read.
+ */
+describe("BeehiivProvider.getContact() — custom_fields read shape (#987)", () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function makeProvider() {
+    return new BeehiivProvider({
+      apiKey: "test-key",
+      publicationId: "pub_test",
+    });
+  }
+
+  it("parses a realistic Beehiiv array-of-{name,value} response into a keyed record", async () => {
+    // Deliberately doesn't set `tags` here: Beehiiv's real subscription
+    // response models tags as a plain string array (not `{tag: string}[]`,
+    // which is what this file's pre-existing, out-of-scope `contact.tags?
+    // .map((t) => t.tag)` code expects) — a separate, unrelated read bug
+    // found by cross-vendor review while verifying this fixture against
+    // the real API docs, filed as its own issue rather than folded in here
+    // (see the driver's notes / DIGEST-QUEUE for the filed issue number).
+    // Asserting on `tags` in a #987-scoped test would mask that bug by
+    // using the shape the buggy code expects instead of the real one.
+    fetchMock.mockResolvedValue(
+      jsonResponse({
+        data: [
+          {
+            id: "sub_1",
+            email: "a@example.com",
+            custom_fields: [
+              { name: "organization", value: "Analytical Engines" },
+              { name: "ticket_tier", value: "VIP" },
+            ],
+          },
+        ],
+      }),
+    );
+    const provider = makeProvider();
+
+    const contact = await provider.getContact("a@example.com");
+
+    expect(contact).not.toBeNull();
+    expect(contact!.customFields).toEqual({
+      organization: "Analytical Engines",
+      ticket_tier: "VIP",
+    });
+  });
+
+  it("requests the custom_fields expansion — Beehiiv omits custom_fields entirely without it", async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse({
+        data: [{ id: "sub_1", email: "a@example.com" }],
+      }),
+    );
+    const provider = makeProvider();
+
+    await provider.getContact("a@example.com");
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url] = fetchMock.mock.calls[0];
+    expect(String(url)).toContain("expand[]=custom_fields");
+  });
+
+  it("returns an empty object when custom_fields is absent", async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse({
+        data: [{ id: "sub_1", email: "a@example.com" }],
+      }),
+    );
+    const provider = makeProvider();
+
+    const contact = await provider.getContact("a@example.com");
+
+    expect(contact!.customFields).toEqual({});
+  });
+
+  it("returns an empty object rather than throwing on a malformed (non-array) custom_fields shape", async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse({
+        data: [
+          {
+            id: "sub_1",
+            email: "a@example.com",
+            // Malformed / legacy-shaped response — the old keyed-object cast
+            // this defensively falls back on rather than crashing.
+            custom_fields: { organization: "Analytical Engines" },
+          },
+        ],
+      }),
+    );
+    const provider = makeProvider();
+
+    const contact = await provider.getContact("a@example.com");
+
+    expect(contact!.customFields).toEqual({});
+  });
+
+  it("drops malformed entries (missing/non-string name or value) rather than corrupting the map", async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse({
+        data: [
+          {
+            id: "sub_1",
+            email: "a@example.com",
+            custom_fields: [
+              { name: "organization", value: "Analytical Engines" },
+              { name: "bad_value", value: 42 },
+              { value: "no name" },
+              null,
+              "not an object",
+            ],
+          },
+        ],
+      }),
+    );
+    const provider = makeProvider();
+
+    const contact = await provider.getContact("a@example.com");
+
+    expect(contact!.customFields).toEqual({
+      organization: "Analytical Engines",
+    });
+  });
+
+  it("safely handles a '__proto__'-named custom field as a genuine own property, not a prototype write", async () => {
+    // A genuine own "__proto__" property can only be constructed via
+    // JSON.parse (or Object.fromEntries) of a string — a `{ __proto__: ... }`
+    // object literal in source sets the prototype instead. Round-trip
+    // through JSON.parse to build a realistic "attacker-controlled API
+    // response" payload the same way a real HTTP response body would arrive.
+    const maliciousFields = JSON.parse(
+      '[{"name": "__proto__", "value": "polluted"}, {"name": "organization", "value": "Analytical Engines"}]',
+    );
+    fetchMock.mockResolvedValue(
+      jsonResponse({
+        data: [
+          {
+            id: "sub_1",
+            email: "a@example.com",
+            custom_fields: maliciousFields,
+          },
+        ],
+      }),
+    );
+    const provider = makeProvider();
+
+    const contact = await provider.getContact("a@example.com");
+
+    expect(Object.getPrototypeOf(contact!.customFields)).toBe(
+      Object.prototype,
+    );
+    expect(Object.hasOwn(contact!.customFields, "__proto__")).toBe(true);
+    expect(contact!.customFields.organization).toBe("Analytical Engines");
+  });
+});

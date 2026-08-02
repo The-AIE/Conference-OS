@@ -16,7 +16,12 @@ interface BeehiivContact {
   email: string;
   first_name?: string;
   last_name?: string;
-  custom_fields?: Record<string, unknown>;
+  // Beehiiv's real GET/list subscription response returns this as an ARRAY
+  // of `{ name, value }` objects (same shape as the create/update request
+  // body), not a keyed object — see `fromCustomFieldsArray()` below. Typed
+  // `unknown` rather than the array shape so a malformed/unexpected response
+  // is parsed defensively instead of trusted at the type level.
+  custom_fields?: unknown;
   tags?: Array<{ tag: string }>;
 }
 
@@ -100,6 +105,38 @@ function toCustomFieldsArray(
   return Object.entries(fields)
     .filter((entry): entry is [string, string] => entry[1] !== undefined)
     .map(([name, value]) => ({ name, value }));
+}
+
+/**
+ * Inverse of `toCustomFieldsArray()` — parses Beehiiv's real GET/list
+ * subscription response shape (an array of `{ name, value }` objects) back
+ * into a keyed `Record<string, string>` for `EspContact.customFields`
+ * (#987, found during #80's cross-vendor review: the prior code cast the
+ * response directly as a keyed object, which doesn't match Beehiiv's real
+ * wire shape and produced an effectively empty/garbage object on every
+ * read).
+ *
+ * Built via `Object.fromEntries()` rather than a bracket-assignment loop —
+ * `name` comes straight off an external API response, so it must be
+ * resistant to a `"__proto__"`-named field the same way #988's
+ * `buildKeyedMap()` is (a bracket-assigned `"__proto__"` key silently no-ops
+ * instead of becoming an own property; `Object.fromEntries` uses
+ * `CreateDataProperty`, which doesn't have that hazard).
+ */
+function fromCustomFieldsArray(fields: unknown): Record<string, string> {
+  if (!Array.isArray(fields)) {
+    return {};
+  }
+  const entries = fields
+    .filter(
+      (entry): entry is BeehiivCustomFieldEntry =>
+        typeof entry === "object" &&
+        entry !== null &&
+        typeof (entry as Record<string, unknown>).name === "string" &&
+        typeof (entry as Record<string, unknown>).value === "string",
+    )
+    .map((entry): [string, string] => [entry.name, entry.value]);
+  return Object.fromEntries(entries);
 }
 
 export type BeehiivProviderOptions = {
@@ -312,7 +349,15 @@ export class BeehiivProvider implements EspProviderInterface {
     try {
       const response = await this.request<{ data: BeehiivContact[] }>(
         "GET",
-        `/publications/${this.publicationId}/subscriptions?email=${encodeURIComponent(email)}`
+        // `custom_fields` is an OPTIONAL expansion on Beehiiv's real API —
+        // omitting `expand[]=custom_fields` returns no custom_fields at all
+        // on the subscription object, regardless of how the response is
+        // parsed (verified against
+        // https://developers.beehiiv.com/api-reference/subscriptions/index
+        // — found by cross-vendor review during #987, a real gap in
+        // addition to the wrong-shape parsing bug #987 was originally
+        // filed for).
+        `/publications/${this.publicationId}/subscriptions?email=${encodeURIComponent(email)}&expand[]=custom_fields`
       );
 
       if (!response.data || response.data.length === 0) {
@@ -325,7 +370,7 @@ export class BeehiivProvider implements EspProviderInterface {
         externalId: contact.id,
         email: contact.email,
         tags: contact.tags?.map((t) => t.tag) || [],
-        customFields: (contact.custom_fields as Record<string, string>) || {},
+        customFields: fromCustomFieldsArray(contact.custom_fields),
       };
     } catch (error) {
       // Return null for not found instead of throwing
