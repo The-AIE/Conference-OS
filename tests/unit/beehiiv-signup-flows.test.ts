@@ -84,6 +84,25 @@ describe("BeehiivProvider — signup flows / subscribe forms (#79)", () => {
     await expect(provider.listSignupFlows()).rejects.toThrow("Unauthorized");
   });
 
+  it("aborts on the configured timeout and names Beehiiv in the error", async () => {
+    fetchMock.mockImplementation(async () => {
+      const timeout = new Error("The operation was aborted due to timeout");
+      timeout.name = "TimeoutError";
+      throw timeout;
+    });
+    const provider = new BeehiivProvider({
+      apiKey: "test-key",
+      publicationId: "pub_test",
+      timeoutMs: 2_500,
+    });
+
+    await expect(provider.listSignupFlows()).rejects.toThrow(
+      /Beehiiv API timeout after 2500ms/,
+    );
+    const [, options] = fetchMock.mock.calls[0];
+    expect((options as RequestInit).signal).toBeInstanceOf(AbortSignal);
+  });
+
   it("listSubscribeForms GETs the right path and maps editor_url", async () => {
     fetchMock.mockResolvedValue(
       jsonResponse({

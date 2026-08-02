@@ -3,10 +3,11 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   newsletterSourceForEvent,
   pushEmailToBeehiiv,
+  resetSignupFlowRedirectCache,
   resolveBeehiivSubscribeTarget,
   resolveSignupFlowRedirectUrl,
 } from '../../src/lib/esp/newsletter-subscribe';
@@ -176,6 +177,10 @@ describe('newsletterSourceForEvent', () => {
 });
 
 describe('resolveSignupFlowRedirectUrl (#79)', () => {
+  beforeEach(() => {
+    resetSignupFlowRedirectCache();
+  });
+
   it('returns the flow entryUrl when the flow exists and its URL passes SSRF/open-redirect hardening', async () => {
     const listSignupFlows = vi.fn().mockResolvedValue([
       { id: 'flow_1', name: 'Recs', isDefault: true, entryUrl: 'https://news.example.com/?modal=recs' },
@@ -242,5 +247,73 @@ describe('resolveSignupFlowRedirectUrl (#79)', () => {
     });
 
     expect(result).toBeNull();
+  });
+
+  it('memoizes a resolved URL so a burst of subscribes shares one Beehiiv round trip', async () => {
+    const listSignupFlows = vi.fn().mockResolvedValue([
+      { id: 'flow_1', name: 'Recs', isDefault: true, entryUrl: 'https://news.example.com/recs' },
+    ]);
+    const params = {
+      publicationId: 'pub_1',
+      signupFlowId: 'flow_1',
+      createProvider: () => ({ listSignupFlows }) as never,
+    };
+
+    await resolveSignupFlowRedirectUrl(params);
+    const second = await resolveSignupFlowRedirectUrl(params);
+
+    expect(second).toBe('https://news.example.com/recs');
+    expect(listSignupFlows).toHaveBeenCalledTimes(1);
+  });
+
+  it('dedupes concurrent lookups — a burst arriving before the first call resolves shares one round trip', async () => {
+    let releaseFlows: (flows: unknown[]) => void = () => {};
+    const listSignupFlows = vi.fn().mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          releaseFlows = resolve as (flows: unknown[]) => void;
+        }),
+    );
+    const params = {
+      publicationId: 'pub_1',
+      signupFlowId: 'flow_1',
+      createProvider: () => ({ listSignupFlows }) as never,
+    };
+
+    const burst = [
+      resolveSignupFlowRedirectUrl(params),
+      resolveSignupFlowRedirectUrl(params),
+      resolveSignupFlowRedirectUrl(params),
+    ];
+    releaseFlows([
+      { id: 'flow_1', name: 'Recs', isDefault: true, entryUrl: 'https://news.example.com/recs' },
+    ]);
+
+    expect(await Promise.all(burst)).toEqual([
+      'https://news.example.com/recs',
+      'https://news.example.com/recs',
+      'https://news.example.com/recs',
+    ]);
+    expect(listSignupFlows).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not memoize a failure — the next subscribe retries instead of inheriting one bad minute', async () => {
+    const listSignupFlows = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('Beehiiv API timeout after 2500ms: GET /publications/pub_1/signup_flows'))
+      .mockResolvedValue([
+        { id: 'flow_1', name: 'Recs', isDefault: true, entryUrl: 'https://news.example.com/recs' },
+      ]);
+    const params = {
+      publicationId: 'pub_1',
+      signupFlowId: 'flow_1',
+      createProvider: () => ({ listSignupFlows }) as never,
+    };
+
+    expect(await resolveSignupFlowRedirectUrl(params)).toBeNull();
+    expect(await resolveSignupFlowRedirectUrl(params)).toBe(
+      'https://news.example.com/recs'
+    );
+    expect(listSignupFlows).toHaveBeenCalledTimes(2);
   });
 });

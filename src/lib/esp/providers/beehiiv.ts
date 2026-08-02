@@ -107,11 +107,21 @@ export type BeehiivProviderOptions = {
   publicationId?: string | null;
   /** Override API key (defaults to BEEHIIV_API_KEY). Never log this value. */
   apiKey?: string | null;
+  /**
+   * Per-request timeout in ms (default 10s). `fetch` has no default
+   * timeout, so without this a hung Beehiiv connection holds the calling
+   * request open until the platform kills it. Public request paths
+   * (`/api/subscribe`) should pass something much shorter.
+   */
+  timeoutMs?: number;
 };
+
+const DEFAULT_TIMEOUT_MS = 10_000;
 
 export class BeehiivProvider implements EspProviderInterface {
   private apiKey: string;
   private publicationId: string;
+  private timeoutMs: number;
   private baseUrl = "https://api.beehiiv.com/v2";
 
   constructor(options: BeehiivProviderOptions = {}) {
@@ -128,6 +138,7 @@ export class BeehiivProvider implements EspProviderInterface {
 
     this.apiKey = apiKey;
     this.publicationId = publicationId;
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   }
 
   private async request<T>(
@@ -144,13 +155,27 @@ export class BeehiivProvider implements EspProviderInterface {
     const options: RequestInit = {
       method,
       headers,
+      signal: AbortSignal.timeout(this.timeoutMs),
     };
 
     if (body) {
       options.body = JSON.stringify(body);
     }
 
-    const response = await fetch(url, options);
+    let response: Response;
+    try {
+      response = await fetch(url, options);
+    } catch (error) {
+      // AbortSignal.timeout rejects with a TimeoutError DOMException whose
+      // message says nothing about Beehiiv; make the origin explicit so a
+      // slow publication is diagnosable from a log line alone.
+      if (error instanceof Error && error.name === "TimeoutError") {
+        throw new Error(
+          `Beehiiv API timeout after ${this.timeoutMs}ms: ${method} ${endpoint}`
+        );
+      }
+      throw error;
+    }
 
     if (!response.ok) {
       let errorMessage = `Beehiiv API error: ${response.status}`;

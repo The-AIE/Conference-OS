@@ -139,25 +139,82 @@ export function newsletterSourceForEvent(eventSlug: string): NewsletterSubscribe
  * show the plain confirmation" rather than a hard error. The public
  * `/api/subscribe` route's main success path must never be blocked by a
  * signup-flow lookup failure.
+ *
+ * This runs on a public, unauthenticated request path, so it is also
+ * bounded three ways: a 2.5s per-request timeout (a slow publication
+ * costs a redirect, never the subscribe response), a short memo of the
+ * resolved URL, and in-flight deduplication so concurrent subscribes
+ * share one Beehiiv round trip instead of each starting their own — the
+ * resolved-value memo alone does nothing for a burst that arrives while
+ * the first lookup is still open. Flow entry URLs are organizer-edited
+ * configuration, not per-subscriber data, so a minute of staleness is
+ * invisible.
  */
+const REDIRECT_TIMEOUT_MS = 2_500;
+const REDIRECT_CACHE_TTL_MS = 60_000;
+const redirectUrlCache = new Map<string, { url: string | null; expiresAt: number }>();
+const inFlightLookups = new Map<string, Promise<string | null>>();
+
+/** Test seam: drop the memo so cases can share a publication/flow id. */
+export function resetSignupFlowRedirectCache(): void {
+  redirectUrlCache.clear();
+  inFlightLookups.clear();
+}
+
+async function lookupSignupFlowRedirectUrl(params: {
+  publicationId: string;
+  signupFlowId: string;
+  createProvider?: (publicationId: string) => BeehiivProvider;
+}): Promise<string | null> {
+  const create =
+    params.createProvider ??
+    ((id: string) =>
+      new BeehiivProvider({
+        publicationId: id,
+        timeoutMs: REDIRECT_TIMEOUT_MS,
+      }));
+  const provider = create(params.publicationId);
+  const flows = await provider.listSignupFlows();
+  const flow = flows.find((f) => f.id === params.signupFlowId);
+
+  if (!flow?.entryUrl) return null;
+  return normalizeOptionalHttpUrl(flow.entryUrl, {
+    label: "Beehiiv signup flow URL",
+    kind: "image",
+  });
+}
+
 export async function resolveSignupFlowRedirectUrl(params: {
   publicationId: string;
   signupFlowId: string;
   createProvider?: (publicationId: string) => BeehiivProvider;
 }): Promise<string | null> {
-  try {
-    const create =
-      params.createProvider ??
-      ((id: string) => new BeehiivProvider({ publicationId: id }));
-    const provider = create(params.publicationId);
-    const flows = await provider.listSignupFlows();
-    const flow = flows.find((f) => f.id === params.signupFlowId);
-    if (!flow?.entryUrl) return null;
+  const cacheKey = `${params.publicationId}:${params.signupFlowId}`;
+  const cached = redirectUrlCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) return cached.url;
 
-    return normalizeOptionalHttpUrl(flow.entryUrl, {
-      label: "Beehiiv signup flow URL",
-      kind: "image",
-    });
+  let lookup = inFlightLookups.get(cacheKey);
+  if (!lookup) {
+    lookup = lookupSignupFlowRedirectUrl(params)
+      .then((url) => {
+        redirectUrlCache.set(cacheKey, {
+          url,
+          expiresAt: Date.now() + REDIRECT_CACHE_TTL_MS,
+        });
+        return url;
+      })
+      .finally(() => {
+        // Dropped either way: a resolved value now lives in the TTL memo,
+        // and a rejection must stay retryable — a timeout or API error is
+        // transient, and holding onto it would extend one bad second into
+        // a minute of missing redirects for everyone.
+        inFlightLookups.delete(cacheKey);
+      });
+    inFlightLookups.set(cacheKey, lookup);
+  }
+
+  try {
+    return await lookup;
   } catch {
     return null;
   }
