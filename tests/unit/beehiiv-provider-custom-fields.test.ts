@@ -296,3 +296,101 @@ describe("BeehiivProvider.getContact() — custom_fields read shape (#987)", () 
     expect(contact!.customFields.organization).toBe("Analytical Engines");
   });
 });
+
+/**
+ * Beehiiv's real subscription response models `tags` as a plain array of
+ * strings, not an array of `{ tag: string }` objects — `getContact()`'s
+ * old `contact.tags?.map((t) => t.tag)` against a real response mapped
+ * every string to `undefined` instead of the real tag name (#1016, found
+ * during #987/PR #1014's own review chain and deliberately filed
+ * separately rather than folded into that PR).
+ */
+describe("BeehiivProvider — getContact() tags shape (#1016)", () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function makeProvider() {
+    return new BeehiivProvider({
+      apiKey: "test-key",
+      publicationId: "pub_test",
+    });
+  }
+
+  it("parses Beehiiv's real string-array tags response into EspContact.tags", async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse({
+        data: [
+          {
+            id: "sub_1",
+            email: "a@example.com",
+            tags: ["Premium", "Basic", "Active", "Engaged"],
+          },
+        ],
+      }),
+    );
+    const provider = makeProvider();
+
+    const contact = await provider.getContact("a@example.com");
+
+    expect(contact?.tags).toEqual(["Premium", "Basic", "Active", "Engaged"]);
+  });
+
+  it("returns an empty array when tags is absent from the response", async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse({
+        data: [{ id: "sub_1", email: "a@example.com" }],
+      }),
+    );
+    const provider = makeProvider();
+
+    const contact = await provider.getContact("a@example.com");
+
+    expect(contact?.tags).toEqual([]);
+  });
+
+  it("returns an empty array rather than throwing when tags is a malformed non-array shape", async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse({
+        data: [
+          {
+            id: "sub_1",
+            email: "a@example.com",
+            tags: { tag: "General" },
+          },
+        ],
+      }),
+    );
+    const provider = makeProvider();
+
+    const contact = await provider.getContact("a@example.com");
+
+    expect(contact?.tags).toEqual([]);
+  });
+
+  it("drops malformed individual entries rather than throwing or keeping them", async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse({
+        data: [
+          {
+            id: "sub_1",
+            email: "a@example.com",
+            tags: ["Premium", { tag: "Basic" }, null, 42, "Active"],
+          },
+        ],
+      }),
+    );
+    const provider = makeProvider();
+
+    const contact = await provider.getContact("a@example.com");
+
+    expect(contact?.tags).toEqual(["Premium", "Active"]);
+  });
+});

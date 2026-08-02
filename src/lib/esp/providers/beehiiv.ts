@@ -22,7 +22,11 @@ interface BeehiivContact {
   // `unknown` rather than the array shape so a malformed/unexpected response
   // is parsed defensively instead of trusted at the type level.
   custom_fields?: unknown;
-  tags?: Array<{ tag: string }>;
+  // Beehiiv's real subscription response documents `tags` as a plain array
+  // of strings (`["Premium", "Basic", ...]`), not an array of `{ tag }`
+  // objects — verified against
+  // https://developers.beehiiv.com/api-reference/subscriptions/index (#1016).
+  tags?: unknown;
 }
 
 interface BeehiivApiError {
@@ -137,6 +141,22 @@ function fromCustomFieldsArray(fields: unknown): Record<string, string> {
     )
     .map((entry): [string, string] => [entry.name, entry.value]);
   return Object.fromEntries(entries);
+}
+
+/**
+ * Beehiiv's real subscription response models `tags` as a plain array of
+ * strings (e.g. `["Premium", "Basic", "Active"]`), not an array of
+ * `{ tag: string }` objects — verified against
+ * https://developers.beehiiv.com/api-reference/subscriptions/index (#1016).
+ * Defensively drops a non-array response or any non-string entry rather
+ * than throwing, matching this file's existing malformed-input handling
+ * for `custom_fields` (#987/PR #1014).
+ */
+function parseTagsArray(tags: unknown): string[] {
+  if (!Array.isArray(tags)) {
+    return [];
+  }
+  return tags.filter((t): t is string => typeof t === "string");
 }
 
 export type BeehiivProviderOptions = {
@@ -369,7 +389,7 @@ export class BeehiivProvider implements EspProviderInterface {
       return {
         externalId: contact.id,
         email: contact.email,
-        tags: contact.tags?.map((t) => t.tag) || [],
+        tags: parseTagsArray(contact.tags),
         customFields: fromCustomFieldsArray(contact.custom_fields),
       };
     } catch (error) {
