@@ -355,6 +355,36 @@ describe('sendPeerMessage', () => {
     assertNoContactLeak(result);
   });
 
+  it('records the failed email/SMS reasons on a message delivered by push alone', async () => {
+    vi.mocked(sendPushToEmail).mockResolvedValue({
+      attempted: 1,
+      sent: 1,
+      results: [{ success: true }],
+      skippedPreference: false,
+    });
+    const { db } = makeDb({ profiles: { 'reg-to': 'EVERYONE' } });
+
+    const result = await sendPeerMessage(db, makePrefDb(), {
+      eventId: 'evt-1',
+      eventSlug: 'ata',
+      eventName: 'All Things AI',
+      fromRegistrationId: 'reg-from',
+      toRegistrationId: 'reg-to',
+      body: 'See you at the workshop.',
+    }, pushDb);
+
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.message.status).toBe('DELIVERED');
+    expect(db.attendeeMessage.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          status: 'DELIVERED',
+          failureReason: 'Resend not configured',
+        }),
+      })
+    );
+  });
+
   it('allows MUTUAL_ONLY after prior exchange', async () => {
     const { db } = makeDb({
       profiles: { 'reg-to': 'MUTUAL_ONLY' },

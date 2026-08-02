@@ -677,12 +677,17 @@ export async function sendPeerMessage(
   });
 
   if (delivery.anySuccess) {
+    // Push alone can satisfy `anySuccess` (#74 B33), so a DELIVERED row may
+    // still hide a failed email or SMS leg. Keep those errors on the row
+    // instead of clearing them — the status says a channel got through, the
+    // reason says which ones did not.
+    const partialFailure = delivery.errors.join('; ');
     await db.attendeeMessage.update({
       where: { id: created.id },
       data: {
         status: 'DELIVERED',
         deliveredAt: new Date(),
-        failureReason: null,
+        failureReason: partialFailure ? partialFailure.slice(0, 500) : null,
       },
     });
     return {
