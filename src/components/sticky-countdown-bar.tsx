@@ -16,53 +16,13 @@
  * marketing countdown has no place inside the admin app or auth flow.
  */
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useState } from 'react';
 import { usePathname } from 'next/navigation';
+import { useCountdown } from '@/lib/hooks/use-countdown';
 
 const HIDDEN_PREFIXES = ['/organizer', '/sign-in', '/sign-up', '/setup', '/unauthorized'];
 
 type NextEvent = { name: string; slug: string; startDate: string } | null;
-
-type Remaining = { days: number; hours: number; minutes: number; seconds: number } | null;
-
-function getRemaining(targetDate: string): Remaining {
-  const diff = new Date(targetDate).getTime() - Date.now();
-  if (diff <= 0) return null;
-  return {
-    days: Math.floor(diff / (1000 * 60 * 60 * 24)),
-    hours: Math.floor((diff / (1000 * 60 * 60)) % 24),
-    minutes: Math.floor((diff / (1000 * 60)) % 60),
-    seconds: Math.floor((diff / 1000) % 60),
-  };
-}
-
-function remainingEqual(a: Remaining, b: Remaining) {
-  if (a === b) return true;
-  if (!a || !b) return false;
-  return a.days === b.days && a.hours === b.hours && a.minutes === b.minutes && a.seconds === b.seconds;
-}
-
-function subscribe(callback: () => void) {
-  const id = setInterval(callback, 1000);
-  return () => clearInterval(id);
-}
-
-function useCountdown(targetDate: string | null) {
-  const cacheRef = useRef<Remaining>(null);
-  const initializedRef = useRef(false);
-  const getSnapshot = useCallback(() => {
-    if (!targetDate) return null;
-    const next = getRemaining(targetDate);
-    if (initializedRef.current && remainingEqual(cacheRef.current, next)) {
-      return cacheRef.current;
-    }
-    initializedRef.current = true;
-    cacheRef.current = next;
-    return next;
-  }, [targetDate]);
-  const getServerSnapshot = useCallback(() => null, []);
-  return useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
-}
 
 export function StickyCountdownBar() {
   const pathname = usePathname();
