@@ -26,7 +26,7 @@ import type { FeatureFlag } from "@/lib/event-features";
  * fresh page load. See setup-client.tsx's step machine for how those two
  * are sequenced after `event`.
  */
-export type FirstRunStep = "org" | "admin" | "event" | "complete";
+export type FirstRunStep = "admin" | "org" | "event" | "complete";
 
 export interface FirstRunStatus {
   adminExists: boolean;
@@ -36,16 +36,18 @@ export interface FirstRunStatus {
 
 /**
  * Decide which step of the first-run wizard to show given persisted state.
- * Order matches the issue's own spec: org identity, then admin
- * confirmation, then the first event. `complete` means the install already
- * has both an admin and at least one event — the wizard has nothing left
- * to do and the caller should redirect away (matching the pre-existing
- * behavior of redirecting once an admin exists, broadened to also require
- * an event so the later wizard steps aren't skipped on a fresh install).
+ * The admin claim comes FIRST: every other step writes persisted state, and
+ * until the claim is taken the only gate those writes have is "is signed
+ * in" (see assertFirstRunOrAdmin in src/app/setup/actions.ts) — on an
+ * install with open sign-up that is anyone who reaches /setup, not
+ * necessarily the operator. Claiming first closes that window, and the
+ * claim itself is already first-come by design (#506). `complete` means the
+ * install has an admin, org identity, and at least one event — the wizard
+ * has nothing left to do and the caller should redirect away.
  */
 export function computeFirstRunStep(status: FirstRunStatus): FirstRunStep {
-  if (!status.hasOrgIdentity) return "org";
   if (!status.adminExists) return "admin";
+  if (!status.hasOrgIdentity) return "org";
   if (status.eventCount === 0) return "event";
   return "complete";
 }

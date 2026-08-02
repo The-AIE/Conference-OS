@@ -120,7 +120,7 @@ describe("getFirstRunStatus", () => {
     expect(mocks.organizationFindFirst).not.toHaveBeenCalled();
   });
 
-  it("computes 'org' as the step on a fresh install for a first-run signed-in caller", async () => {
+  it("computes 'admin' as the step on a fresh install for a first-run signed-in caller", async () => {
     mocks.auth.mockResolvedValue({ userId: "user_1" });
     mocks.hasAdminClaimMarker.mockResolvedValue(false);
     mocks.organizationFindFirst.mockResolvedValue(null);
@@ -128,7 +128,7 @@ describe("getFirstRunStatus", () => {
     mocks.eventFindFirst.mockResolvedValue(null);
 
     const status = await getFirstRunStatus();
-    expect(status.step).toBe("org");
+    expect(status.step).toBe("admin");
     expect(status.adminExists).toBe(false);
     expect(status.organization).toBeNull();
   });
@@ -159,7 +159,8 @@ describe("saveFirstRunOrgIdentity", () => {
     vi.clearAllMocks();
     mocks.getUserList.mockResolvedValue({ data: [] });
     mocks.auth.mockResolvedValue({ userId: "user_1" });
-    mocks.hasAdminClaimMarker.mockResolvedValue(false);
+    mocks.hasAdminClaimMarker.mockResolvedValue(true);
+    mocks.requireAdmin.mockResolvedValue(undefined);
   });
 
   it("rejects a blank name with a field error, and never touches the database", async () => {
@@ -207,19 +208,13 @@ describe("saveFirstRunOrgIdentity", () => {
     expect(mocks.organizationCreate).not.toHaveBeenCalled();
   });
 
-  it("is reachable by a signed-in first-run caller without organizer:admin", async () => {
-    mocks.organizationFindFirst.mockResolvedValue(null);
-    await saveFirstRunOrgIdentity({ name: "Space Jam" });
-    expect(mocks.requireAuthorized).not.toHaveBeenCalled();
-  });
-
-  it("requires organizer:admin once setup is already complete", async () => {
-    mocks.hasAdminClaimMarker.mockResolvedValue(true);
-    mocks.requireAuthorized.mockRejectedValue(new Error("Unauthorized"));
+  it("requires an admin, so a signed-in non-admin cannot brand the site during first run", async () => {
+    mocks.requireAdmin.mockRejectedValue(new Error("Unauthorized"));
     await expect(saveFirstRunOrgIdentity({ name: "Space Jam" })).rejects.toThrow(
       /Unauthorized/
     );
     expect(mocks.organizationCreate).not.toHaveBeenCalled();
+    expect(mocks.organizationUpdate).not.toHaveBeenCalled();
   });
 
   it("runs the find-then-create-or-update inside a serializable transaction, retrying once on a P2034 write conflict (two concurrent first-run saves racing to create the singleton)", async () => {

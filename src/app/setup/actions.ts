@@ -203,9 +203,13 @@ export type SaveFirstRunOrgIdentityResult =
   | { ok: false; errors?: OrganizationFieldErrors; message?: string };
 
 /**
- * Step 1 of the first-run wizard: org identity (name, tagline, logo). Writes
- * ONLY these three fields on the Organization singleton — deliberately
- * narrower than the full site-admin branding form
+ * Step 2 of the first-run wizard: org identity (name, tagline, logo).
+ * Admin-only, like the event and feature-flag steps: this is a persisted
+ * write to the singleton the public homepage renders, and the wizard now
+ * runs the admin claim first (see computeFirstRunStep) so there is always
+ * an admin by the time this is reachable. Writes ONLY these three fields on
+ * the Organization singleton — deliberately narrower than the full
+ * site-admin branding form
  * (src/app/(admin)/organizer/organization/actions.ts's saveOrganization),
  * which stays the place for the rest of the branding fields later. Reuses
  * that module's own validation/normalization so the two forms can never
@@ -214,7 +218,7 @@ export type SaveFirstRunOrgIdentityResult =
 export async function saveFirstRunOrgIdentity(
   input: SaveFirstRunOrgIdentityInput
 ): Promise<SaveFirstRunOrgIdentityResult> {
-  await assertFirstRunOrAdmin();
+  await requireAdmin();
 
   const formInput = {
     name: input.name,
@@ -276,8 +280,8 @@ export type CreateFirstRunEventResult =
 
 /**
  * Step 3 of the first-run wizard: quick-create the first event. Requires an
- * admin to already exist (steps run in order: org identity, then admin
- * claim, then this) — reuses the same `createEvent` action the full
+ * admin to already exist (steps run in order: admin claim, then org
+ * identity, then this) — reuses the same `createEvent` action the full
  * "New event" form uses (src/app/(admin)/organizer/events/new/actions.ts)
  * rather than re-implementing slug uniqueness/validation, then layers on:
  * an auto-generated, deduped slug (quick-create asks for a name only, not a

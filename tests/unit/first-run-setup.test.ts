@@ -20,16 +20,16 @@ import {
 import { FEATURE_FLAGS } from "@/lib/event-features";
 
 describe("computeFirstRunStep", () => {
-  it("starts at org identity on a completely fresh install", () => {
+  it("starts at the admin claim on a completely fresh install", () => {
     expect(
       computeFirstRunStep({ adminExists: false, hasOrgIdentity: false, eventCount: 0 })
-    ).toBe("org");
+    ).toBe("admin");
   });
 
-  it("moves to admin once org identity is set but no admin exists", () => {
+  it("moves to org identity once an admin exists", () => {
     expect(
-      computeFirstRunStep({ adminExists: false, hasOrgIdentity: true, eventCount: 0 })
-    ).toBe("admin");
+      computeFirstRunStep({ adminExists: true, hasOrgIdentity: false, eventCount: 0 })
+    ).toBe("org");
   });
 
   it("moves to event once admin exists but there is no event yet", () => {
@@ -44,13 +44,13 @@ describe("computeFirstRunStep", () => {
     ).toBe("complete");
   });
 
-  it("org identity takes priority even if an admin/event already exist (defensive: should not happen via the wizard, but a hand-edited DB should still resolve to something sane)", () => {
+  it("org identity takes priority over event count once an admin exists (defensive: should not happen via the wizard, but a hand-edited DB should still resolve to something sane)", () => {
     expect(
       computeFirstRunStep({ adminExists: true, hasOrgIdentity: false, eventCount: 3 })
     ).toBe("org");
   });
 
-  it("admin takes priority over event count when org identity is set", () => {
+  it("admin claim takes priority over everything else while no admin exists", () => {
     expect(
       computeFirstRunStep({ adminExists: false, hasOrgIdentity: true, eventCount: 5 })
     ).toBe("admin");

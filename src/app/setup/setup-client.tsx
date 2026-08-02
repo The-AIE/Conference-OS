@@ -45,7 +45,7 @@ import type { FeatureFlag } from "@/lib/event-features";
 
 /**
  * Local wizard phase. `checking` / `sign-in` / `done` bracket the three
- * server-derivable steps (`org`, `admin`, `event`) plus two purely local,
+ * server-derivable steps (`admin`, `org`, `event`) plus two purely local,
  * forward-only steps (`services`, `flags`) that only ever run once, right
  * after `event` succeeds in the SAME session — see first-run.ts's
  * `FirstRunStep` doc for why those two have no independent resume signal.
@@ -59,7 +59,7 @@ type WizardPhase =
   | "flags"
   | "done";
 
-const VISIBLE_PHASES: WizardPhase[] = ["org", "admin", "event", "services", "flags"];
+const VISIBLE_PHASES: WizardPhase[] = ["admin", "org", "event", "services", "flags"];
 
 function StepProgress({ phase }: { phase: WizardPhase }) {
   const index = VISIBLE_PHASES.indexOf(phase);
@@ -78,12 +78,12 @@ export default function SetupClient() {
   const [phase, setPhase] = useState<WizardPhase>("checking");
   const [error, setError] = useState<string | null>(null);
 
-  // Step 1: org identity
+  // Step 2: org identity
   const [orgName, setOrgName] = useState("");
   const [orgTagline, setOrgTagline] = useState("");
   const [orgLogoUrl, setOrgLogoUrl] = useState("");
 
-  // Step 2: admin claim (unchanged from the pre-#28 single-step flow)
+  // Step 1: admin claim (unchanged from the pre-#28 single-step flow)
   const [eulaAccepted, setEulaAccepted] = useState(false);
   const [alreadyAcceptedEula, setAlreadyAcceptedEula] = useState(false);
   const [hardening, setHardening] = useState<HardeningReport | null>(null);
@@ -242,9 +242,9 @@ export default function SetupClient() {
       <CenteredCard wide>
         <CardHeader>
           <StepProgress phase={phase} />
-          <CardTitle>Welcome to Conference OS</CardTitle>
+          <CardTitle>Name your site</CardTitle>
           <CardDescription>
-            Let&rsquo;s start with the basics: what should we call this site?
+            Now the basics: what should we call this site?
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -325,10 +325,11 @@ export default function SetupClient() {
       <CenteredCard wide>
         <CardHeader>
           <StepProgress phase={phase} />
-          <CardTitle>Claim the admin account</CardTitle>
+          <CardTitle>Welcome to Conference OS</CardTitle>
           <CardDescription>
             No admin account exists yet. As the first user, you can claim the
-            admin role. Review and accept the EULA to continue.
+            admin role — the rest of setup is admin-only. Review and accept the
+            EULA to continue.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
