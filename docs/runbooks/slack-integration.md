@@ -2,8 +2,27 @@
 
 ConferenceOS can post selected event activity to one Slack channel per event.
 The integration uses Slack Incoming Webhooks directly with `fetch`; it does not
-require a Slack SDK, OAuth app, or environment variable. A deployment still
-requires only `DATABASE_URL`.
+require a Slack SDK or OAuth app — no Slack-specific credential lives in
+deployment env. It does, however, need `SECRETS_ENCRYPTION_KEY` in production
+(see "Encrypt-at-rest" below) to seal the webhook URL at rest; that
+requirement is app-wide, not Slack-specific, but this integration cannot
+save a working webhook without it.
+
+**Site-admin only (#658).** Provider integration configuration lives on the
+platform's site-admin surfaces (`/organizer/admin/integrations`,
+`/organizer/admin/esp`), not on a per-event organizer nav tab. The Slack
+*destination channel* is a deliberate, documented per-event override
+(different events may reasonably want different channels), so it is still
+configured per event — but saving or changing it always requires the
+site-admin role: every mutation (`updateSlackIntegration`,
+`testSlackIntegration`) calls `requireAdmin()`. The page itself uses the
+broader `requireAdminOrDemoEvent()` (this app's standard demo-preview
+pattern — an active demo session may view the page read-only, redacted
+values, mutations blocked), but a plain event organizer without the
+admin role or an active demo session cannot reach it either way. Discord
+follows the identical page/mutation split. The per-event ESP list/
+publication id is a *different, stricter* pattern: its page uses
+`requireAdmin()` directly, with no demo-preview exception.
 
 ## Configure an event
 
@@ -13,7 +32,9 @@ requires only `DATABASE_URL`.
 3. Pick the destination channel and copy the generated
    `https://hooks.slack.com/services/...` URL. Slack Gov webhooks on
    `hooks.slack-gov.com` are also supported.
-4. In ConferenceOS, open **Organizer → Event → Settings → Slack**.
+4. As a site admin, open **Site administration → Integrations**
+   (`/organizer/admin/integrations`), pick the event, then open its
+   **Settings → Slack** section (`/organizer/events/[slug]/settings`).
 5. Paste the URL, select notification triggers, enable the integration, and
    save.
 6. Select **Send test message**. A successful toast confirms Slack accepted the
@@ -109,9 +130,24 @@ The script refuses the production Neon host unless `BACKFILL_FORCE=1`. Do not
 run it against live data casually; unit tests cover the planner without a
 database.
 
-#### Residual plaintext integration secrets
+#### Residual plaintext integration secrets — CORRECTED
 
-Org-level OAuth tokens on `MetaMarketingConnection`, `GoogleAdsConnection`,
-and `LinkedInMarketingConnection` remain plaintext today (tracked with the
-broader field-level encryption work under #95). This issue seals Slack
-webhooks as the first consumer of `SECRETS_ENCRYPTION_KEY`.
+This section previously said the org-level OAuth tokens on
+`MetaMarketingConnection`, `GoogleAdsConnection`, and
+`LinkedInMarketingConnection` "remain plaintext today" and that this issue
+sealed Slack webhooks as the first consumer of `SECRETS_ENCRYPTION_KEY`.
+That's stale: per `docs/runbooks/field-encryption.md`'s field inventory, all
+five of those OAuth token columns are wired app-layer with `sealField`/
+`SECRETS_ENCRYPTION_KEY`, the same mechanism this integration uses via
+`sealSecret`. In any environment where `SECRETS_ENCRYPTION_KEY` is set
+(required in production), new writes on any of these fields are sealed
+today; only rows written before each field's own encryption landed (or
+written in a local/dev environment with no key configured, per
+`docs/runbooks/field-encryption.md`) can still hold plaintext until the
+relevant backfill script runs (see
+`scripts/backfill-field-encryption.ts` for the ad-channel fields,
+`scripts/backfill-slack-webhook-encryption.ts` for Slack specifically,
+`#95` for the umbrella tracking issue). Corrected during #658's PR review
+after two independent findings (Codex cross-vendor review) traced the
+actual `connection.ts` source and `field-encryption.md`'s own inventory,
+which directly contradicted this section as originally written.
