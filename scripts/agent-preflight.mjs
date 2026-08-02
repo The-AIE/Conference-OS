@@ -18,11 +18,11 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { resolve, dirname } from "node:path";
 
 import { evaluatePreflight } from "./agent-harness-lib.mjs";
+import { collectLivePullRequestClaims } from "./check-active-work.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -87,18 +87,6 @@ export function parsePreflightArgs(argv) {
   return args;
 }
 
-function readActiveWorkRows() {
-  try {
-    const content = readFileSync(resolve(repoRoot, "docs/active-work.md"), "utf8");
-    return content
-      .split("\n")
-      .filter((line) => line.trim().startsWith("|"))
-      .filter((line) => !line.includes("Claimed at") && !/^\|[\s-]+\|/.test(line));
-  } catch {
-    return [];
-  }
-}
-
 export function fetchIssueForPreflight(number, ghJsonFn = ghJson) {
   return ghJsonFn([
     "issue",
@@ -118,15 +106,13 @@ export function fetchOpenPrsForPreflight(ghJsonFn = ghJson) {
     "--limit",
     "100",
     "--json",
-    "number,title,body,headRefName",
+    "number,title,body,headRefName,createdAt,updatedAt,url",
   ]);
 }
 
 export function runPreflight(args, deps = {}) {
   const fetchIssue = deps.fetchIssue ?? fetchIssueForPreflight;
   const fetchPrs = deps.fetchOpenPrs ?? fetchOpenPrsForPreflight;
-  const claims = deps.claims ?? readActiveWorkRows();
-
   let issue;
   try {
     issue = fetchIssue(args.issue);
@@ -148,11 +134,14 @@ export function runPreflight(args, deps = {}) {
       allowLater: args.allowLater,
       allowClaimed: args.allowClaimed,
       allowExistingPr: true,
-      claims,
+      claims: deps.claims ?? [],
       openPrs: [],
       maxMutatingLanes: args.maxMutatingLanes,
     });
   }
+
+  const claims =
+    deps.claims ?? collectLivePullRequestClaims(openPrs, deps.now ?? new Date());
 
   return evaluatePreflight(issue, {
     allowLater: args.allowLater,
@@ -198,7 +187,7 @@ Options:
   --allow-later         Allow M3 / later-labeled issues
   --allow-claimed       Allow agent-claimed or mini-pool issues
   --allow-existing-pr   Allow when an open PR already references the issue
-  --max-lanes <n>       Soft warning threshold for active-work rows (default 3)
+  --max-lanes <n>       Soft warning threshold for live PR-body claims (default 3)
   --json                Machine-readable result
   --help                This help
 

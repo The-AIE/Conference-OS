@@ -50,6 +50,34 @@ test('flags the read-only MCP claim', () => {
   assert.equal(v[0].ruleId, 'mcp-read-only');
 });
 
+test('flags instructions to claim in the retired active-work ledger', () => {
+  const v = scanText('Claim scope in `docs/active-work.md` before mutating.');
+  assert.equal(v.length, 1);
+  assert.equal(v[0].ruleId, 'active-work-ledger-claim');
+});
+
+test('flags instructions that equate a main merge with Production', () => {
+  const samples = [
+    'After a verified merge, confirm Production, then clean up.',
+    'A schema merge applies committed migrations at Production on merge.',
+    '| After merge | Verify exact Production commit and behavior. |',
+  ];
+  for (const sample of samples) {
+    const v = scanText(sample);
+    assert.equal(v.length, 1, sample);
+    assert.equal(v[0].ruleId, 'main-merge-is-production');
+  }
+});
+
+test('allows the staged main then release deployment model', () => {
+  assert.equal(
+    scanText(
+      'A merge to main deploys the Integration Preview; Production changes after an authorized release promotion.'
+    ).length,
+    0
+  );
+});
+
 test('reports every violation on a multi-line input with correct line numbers', () => {
   const v = scanText(['clean line', 'use db push here', 'clean', 'set API_SECRET_KEY'].join('\n'));
   assert.equal(v.length, 2);

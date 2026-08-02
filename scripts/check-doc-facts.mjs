@@ -104,6 +104,19 @@ export const RULES = [
     message:
       'The MCP surface is not read-only. Write tools are registered in src/lib/mcp-server.ts; the key’s mcpRole bounds access (issue #102, closed).',
   },
+  {
+    id: 'active-work-ledger-claim',
+    pattern: /claim (?:scope )?in [`]?docs\/active-work\.md|docs\/active-work\.md on `?main`? before mutating/i,
+    message:
+      'Live claims belong in the open PR body. docs/active-work.md is a retired historical pointer and claim lifecycle must not create commits.',
+  },
+  {
+    id: 'main-merge-is-production',
+    pattern:
+      /after (?:a verified )?merge.{0,80}(?:confirm|verify).{0,40}\bProduction\b|(?:schema )?merge.{0,80}(?:apply|applies|applying).{0,40}(?:at|to) \bProduction\b|(?:apply|applies|applying).{0,40}\bProduction\b.{0,30}(?:on|after) merge/i,
+    message:
+      'A merge to main deploys the Integration Preview and can apply schema only to shared nonproduction. Production changes after an authorized fast-forward of release.',
+  },
 ];
 
 /**
@@ -154,7 +167,6 @@ const SELF_EXEMPT = new Set([
  * empty map means the guard is fully enforcing.
  */
 export const KNOWN_DEBT = new Map([
-  ['plugins/conference-os-dev/skills/cos-schema/SKILL.md', 'PR #660 — Prisma 7'],
 ]);
 
 export function isExempt(line) {

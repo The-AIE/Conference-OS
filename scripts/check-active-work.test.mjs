@@ -9,6 +9,7 @@ import test from "node:test";
 
 import {
   CLAIM_RENEWAL_WINDOW_MS,
+  collectLivePullRequestClaims,
   fetchOpenPullRequests,
   isExemptFromActiveWorkGate,
   latestClaimSignal,
@@ -55,6 +56,28 @@ test("a PR with a valid GitHub-native claim passes", () => {
   assert.equal(result.claim?.slug, "issue-775-active-work-gate");
   assert.equal(result.claim?.pullRequestNumber, 775);
   assert.equal(result.isolation, "dedicated worktree");
+});
+
+test("collects current claims from gh camelCase pull request fields", () => {
+  const claims = collectLivePullRequestClaims(
+    [
+      {
+        number: 812,
+        body: VALID_BODY.replace(
+          "issue-775-active-work-gate",
+          "issue-812-live-claim"
+        ),
+        createdAt: "2026-07-20T10:00:00Z",
+        updatedAt: "2026-07-20T11:30:00Z",
+        url: "https://github.com/mrhinkle/conference-os/pull/812",
+      },
+    ],
+    NOW
+  );
+  assert.equal(claims.length, 1);
+  assert.equal(claims[0].slug, "issue-812-live-claim");
+  assert.equal(claims[0].pullRequestNumber, 812);
+  assert.equal(claims[0].url, "https://github.com/mrhinkle/conference-os/pull/812");
 });
 
 test("a PR with no claim fails the quality gate", () => {

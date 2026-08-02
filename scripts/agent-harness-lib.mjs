@@ -249,13 +249,13 @@ export function evaluatePreflight(issue, context = {}) {
   });
   if (issueClaimHits.length > 0 && !allowClaimed) {
     warnings.push(
-      `docs/active-work.md may already claim #${issue.number} (${issueClaimHits.length} row(s)). Confirm before double-claiming.`
+      `An open PR body may already claim #${issue.number} (${issueClaimHits.length} live claim(s)). Confirm before double-claiming.`
     );
   }
 
   if (claims.length >= maxMutatingLanes) {
     warnings.push(
-      `${claims.length} active-work claims open (soft cap ${maxMutatingLanes}). Prefer waiting or finishing a lane before starting another.`
+      `${claims.length} open-PR-body claims are live (soft cap ${maxMutatingLanes}). Prefer waiting or finishing a lane before starting another.`
     );
   }
 
@@ -334,14 +334,14 @@ export function buildDispatchPacket(issue, preflightResult, options = {}) {
   lines.push("## Contract");
   lines.push("");
   lines.push("- **One issue → one worktree → one PR → exit.** Do not chain other issues in this session.");
-  lines.push("- Claim scope in `docs/active-work.md` on `main` before mutating; remove after merge.");
+  lines.push("- Open the PR before mutating and put exactly one `- Active-work claim: <lowercase-kebab-slug>` line in its body; PR closure releases it.");
   lines.push("- Read `docs/CODEX-HANDOFF.md`, `AGENTS.md`, and `docs/MILESTONES.md` only as needed — do not dump full logs or re-summarize the whole repo.");
   lines.push("- Files: stay within the issue scope; schema is single-claimant additive-only.");
   lines.push("");
   lines.push("## Done when");
   lines.push("");
   lines.push("- Acceptance criteria in the issue body are met (or gaps called out explicitly).");
-  lines.push("- `npx prisma generate && npx tsc --noEmit` clean for **new** errors vs branch point.");
+  lines.push("- `npx prisma generate && npm run typecheck:ci` clean for **new** errors vs branch point.");
   lines.push("- Focused tests for changed behavior pass.");
   lines.push("- PR opened with DCO (`git commit -s`) and a short summary.");
   lines.push("");

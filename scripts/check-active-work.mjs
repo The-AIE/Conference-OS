@@ -94,7 +94,12 @@ function parseGitHubTimestamp(value) {
 }
 
 export function latestClaimSignal(pullRequest) {
-  const timestamps = [pullRequest?.created_at, pullRequest?.updated_at]
+  const timestamps = [
+    pullRequest?.created_at,
+    pullRequest?.createdAt,
+    pullRequest?.updated_at,
+    pullRequest?.updatedAt,
+  ]
     .map(parseGitHubTimestamp)
     .filter(Boolean);
   if (timestamps.length === 0) return null;
@@ -135,12 +140,28 @@ function liveClaimForPullRequest(pullRequest, now) {
       slug: claim.claimSlug,
       pullRequestNumber: pullRequest.number,
       signal,
-      url: pullRequest.html_url ?? null,
+      url: pullRequest.html_url ?? pullRequest.url ?? null,
     },
     errors: [],
     stale: false,
     signal,
   };
+}
+
+/**
+ * Return current, syntactically valid GitHub-native claims from open PRs.
+ * Accepts both REST snake_case and `gh --json` camelCase timestamp shapes.
+ */
+export function collectLivePullRequestClaims(
+  openPullRequests,
+  now = new Date()
+) {
+  if (!Array.isArray(openPullRequests)) return [];
+  const currentTime = now instanceof Date ? now : new Date(now);
+  if (Number.isNaN(currentTime.getTime())) return [];
+  return openPullRequests
+    .map((pullRequest) => liveClaimForPullRequest(pullRequest, currentTime).claim)
+    .filter(Boolean);
 }
 
 export function validateGitHubClaimGate({

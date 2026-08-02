@@ -1,0 +1,8 @@
+{
+  "$comment": "Machine-readable twin of the green gate in AGENTS.md. Vendor-neutral: any agent or harness may read it. Pure memory-only commits, as defined in AGENTS.md, skip every command in this file. Memory-tuned variants are deliberate — plain `tsc --noEmit` and `eslint .` OOM on smaller machines.",
+  "generate": "npx prisma generate",
+  "typecheck": "npm run typecheck:ci",
+  "lint": "NODE_OPTIONS=--max-old-space-size=6144 npx eslint .",
+  "test": "npm test",
+  "build": "npm run build"
+}

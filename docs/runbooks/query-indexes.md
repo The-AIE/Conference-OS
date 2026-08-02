@@ -10,7 +10,7 @@ on event-scoped tables.
    `@@index` / `@@unique` (leftmost columns of a composite matter).
 2. **If no index covers the filter, add one.** Additive `@@index([...])` only —
    never rename or reformat existing schema lines. Name affected models in your
-   `docs/active-work.md` claim and PR when touching `prisma/schema.prisma`.
+   open PR body claim when touching `prisma/schema.prisma`.
 3. **Ship a forward migration** under `prisma/migrations/` with matching
    `CREATE INDEX` statements so CI clean-replay stays green. Production applies
    it via `prisma migrate deploy` in `scripts/build.mjs`; the migration file is

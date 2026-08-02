@@ -23,7 +23,7 @@ Closes #
 
 - Head SHA:
 - [ ] `npx prisma generate`
-- [ ] `npx tsc --noEmit`
+- [ ] `npm run typecheck:ci`
 - [ ] `npm run build`
 - [ ] Focused tests added/run where warranted
 - [ ] DCO, quality, and build-e2e checks are green
@@ -38,7 +38,7 @@ Closes #
 ## After merge
 
 - [ ] Verify the exact merge commit is READY as the `main` integration Preview
-- [ ] Remove the `docs/active-work.md` claim
+- [ ] Confirm PR closure will release the open-PR-body claim
 - [ ] Delete the merged task branch/worktree; preserve `wip/*` snapshots
 
 ## After release promotion

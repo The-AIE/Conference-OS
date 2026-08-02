@@ -13,6 +13,7 @@ import {
   withoutMirrorIssue,
   parseStatusArgs,
   countByMilestone,
+  render,
 } from "./generate-status.mjs";
 
 import { EXECUTION_MILESTONE_TITLES } from "./agent-harness-lib.mjs";
@@ -129,4 +130,26 @@ test("countByMilestone tallies execution milestones", () => {
   assert.equal(counts.M3, 1);
   assert.equal(counts.unassigned, 1);
   assert.equal(counts.M1, 0);
+});
+
+test("renders live claims from open PR bodies", () => {
+  const output = render({
+    issues: [],
+    allIssues: [],
+    prs: [],
+    merged: [],
+    claims: [
+      {
+        slug: "issue-812-live-claim",
+        pullRequestNumber: 812,
+        signal: new Date("2026-08-02T20:00:00Z"),
+        url: "https://github.com/mrhinkle/conference-os/pull/812",
+      },
+    ],
+    filterNote: null,
+  });
+  assert.match(output, /In-flight claims \(open PR bodies\)/);
+  assert.match(output, /issue-812-live-claim/);
+  assert.match(output, /pull\/812/);
+  assert.doesNotMatch(output, /In-flight claims \(docs\/active-work\.md\)/);
 });

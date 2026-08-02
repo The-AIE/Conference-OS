@@ -2,7 +2,7 @@
 
 Audience: a human operator **or an AI agent** standing up Conference OS from scratch. Follow top to bottom; every step is verifiable. Validate at any point with `npm run bootstrap` (add `-- --prod` to enforce production requirements, including live-mode Clerk and Stripe key prefixes). Security posture (TLS, Clerk live keys, secrets encryption key, DB isolation, security headers): `npm run harden` (add `-- --prod` for production grading, `-- --json` for agents, `-- --fix` for self-owned process-local auto-fixes only). Site Admin → Site hardening runs the same report on demand. Variable reference: `.env.example`.
 
-Current known deployment: Vercel project `conference-os-vercel` (team `the-aie`), Neon Postgres (us-east-1). It is the canonical live demo and auto-deploys `main`. See [DEPLOYMENT.md](../DEPLOYMENT.md) for the authoritative environment and maturity status.
+Current known deployment: Vercel project `conference-os-vercel` (team `the-aie`), Neon Postgres (us-east-1). It is the canonical live demo and deploys the `release` branch to Production; `main` produces the Integration Preview. See [DEPLOYMENT.md](../DEPLOYMENT.md) for the authoritative environment and maturity status.
 
 ## 0. Prerequisites
 
@@ -12,7 +12,10 @@ Accounts: Vercel (Pro recommended — cron + faster builds), Neon, Clerk, Stripe
 
 Project: `quiet-dust-32833531` (`neon-aquamarine-mountain`, team `the-aie`, region `aws-us-east-1`).
 
-- `main` (`br-hidden-smoke-amb9efx6`, host `ep-noisy-wildflower-amb4t05z-pooler...`) is **production**.
+- Neon database branch `main` (`br-hidden-smoke-amb9efx6`, host
+  `ep-noisy-wildflower-amb4t05z-pooler...`) is **production**. This database
+  branch name is unrelated to the Git branch: only Vercel deployments sourced
+  from Git `release` receive its Production-scoped connection string.
 - Vercel Preview and Development use the separate `conference-os-nonprod` Neon
   resource. Its canonical `DATABASE_URL` is scoped only to those environments;
   Production remains on `main` above.

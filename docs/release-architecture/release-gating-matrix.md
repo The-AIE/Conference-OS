@@ -31,8 +31,8 @@ advances for multi-version live reality.
 | Gate ID | Name | What it is | Who / what enforces |
 |---|---|---|---|
 | **G-SEC** | Security gate | Hard-fail critical dependency CVEs (`npm audit`) + leaked secrets (gitleaks); report high/OSV | `.github/workflows/security-gate.yml`; `npm run security:gate`; required by `release.yml` before GitHub Release |
-| **G-CI** | Green integration | `prisma generate`, `tsc --noEmit`, focused tests, risk-appropriate lint; `npm run build` before merge to `main` | PR checks + agent gate in `AGENTS.md` / merge-cadence |
-| **G-SCH** | cos-schema | Schema claim serialization + migration present + additive-diff discipline + deploy guard awareness | `docs/active-work.md` claim on `prisma/schema.prisma`; `.github/workflows/schema-migration-guard.yml`; `scripts/build.mjs` additive guard + `prisma migrate deploy` (#89 path); human schema review |
+| **G-CI** | Green integration | `prisma generate`, `npm run typecheck:ci`, focused tests, risk-appropriate lint; `npm run build` before merge to `main` | PR checks + agent gate in `AGENTS.md` / merge-cadence |
+| **G-SCH** | cos-schema | Schema claim serialization + migration present + additive-diff discipline + deploy guard awareness | Open PR body claim naming `prisma/schema.prisma` models; `.github/workflows/schema-migration-guard.yml`; `scripts/build.mjs` additive guard + `prisma migrate deploy` (#89 path); human schema review |
 | **G-REV** | cos-review | Independent human/agent Tier C review — implementer does **not** self-merge | Reviewer other than author; required for money/consent/auth/security/schema/architecture |
 | **G-OWN** | Owner authorization | Explicit Mark (owner) approval for production pin advance, destructive schema, or freeze-window exception | Documented in promote task / PR approval from owner |
 | **G-REH** | Staging rehearsal | Exercise target pin on nonproduction (`conference-os-nonprod` / Preview) before production pin advance | Operator runbook (#462); identity check that DB is nonprod |
@@ -67,10 +67,9 @@ Legend: **R** = required · **C** = conditional · **—** = not required ·
 
 **Notes**
 
-1. **C¹** — If a freeze is active, do not merge *and* auto-deploy to production
-   without hotfix discipline. Until Production Branch is `release`, assume
-   `main` merges *are* production-adjacent: prefer freezing merges that would
-   ship mid-event.
+1. **C¹** — If a freeze is active, do not advance `release` or manually promote
+   a deployment without hotfix discipline. Merges to `main` remain Integration
+   Preview changes and do not advance Production.
 2. **C²** — cos-review if the promoted bundle includes any Tier C commits since
    last pin (prefer reviewing those PRs pre-merge; re-check at promote).
 3. **R³** — Owner (or designated release owner) signs the promote task. Not
@@ -127,21 +126,20 @@ For any **production pin advance** (Phase A global pin or Phase B site pin):
 
 | Resource | Lock holder | How agents detect “in flight” |
 |---|---|---|
-| **`prisma/schema.prisma` + migrations** | One claim row in `docs/active-work.md` naming models touched | Read active-work + open PRs touching `prisma/**`; do not start overlapping schema |
+| **`prisma/schema.prisma` + migrations** | One open PR body claim naming models touched | Read open PR claims and diffs touching `prisma/**`; do not start overlapping schema |
 | **Production pin advance** | One promote task / release owner at a time per site | Open “promote” issues/PRs; inventory row “promote in progress”; do not cut two releases racing the same site |
 | **Production Neon schema apply** | Effectively the Vercel Production deploy of the pin that carries migrations | Do not parallel-merge two schema PRs expecting both to apply cleanly without ordering; rebase and serialize |
 | **Production env / DB URL / Production Branch** | Owner-only single flight | Never agent-edit without claim + G-OWN |
 
 ### 4.2 Agent protocol (summary)
 
-1. **Claim** exact scope on `main` in `docs/active-work.md` before mutating
-   work (existing concurrent-agents protocol).
+1. **Claim** exact scope in the open PR body before mutating work (the
+   concurrent-agents protocol); `docs/active-work.md` is historical only.
 2. **Schema claim** is exclusive. Additive-only edits; no reformat/rename of
    unrelated lines.
 3. **Pin advance** is a separate claimed operation from feature implementation.
-   Landing code on `main` ≠ advancing production pin (intended model). While
-   Production Branch remains `main`, treat production-impacting merges as pin
-   advances for gate purposes.
+   Landing code on `main` deploys the Integration Preview and does not advance
+   the production pin. Only an authorized fast-forward of `release` does.
 4. **No self-merge of Tier C** (G-REV). Schema and pin advances inherit that
    bar when they touch Tier C or production apply.
 
@@ -163,7 +161,7 @@ From [`docs/RELEASING.md`](../RELEASING.md), restated for gates:
 
 | Activity during freeze | Allowed? | Gates |
 |---|---|---|
-| Merge non-prod-ready work to `main` that **does not** deploy prod | Preferred only after Production Branch = `release` | G-CI; avoid prod-adjacent merges until cutover |
+| Merge non-prod-ready work to `main` that **does not** deploy prod | **Yes** | G-CI; `main` remains Integration Preview |
 | Promote `main` → production pin (non-hotfix) | **No** | G-FRZ → **X** |
 | Hotfix from pinned tag | **Yes** | G-SEC, G-CI, G-REV if Tier C, G-OWN, G-PIN; schema additive-only (G-SCH) |
 | Additive schema via hotfix | Only if required for the fix | G-SCH + G-MIG + additive-only; never destructive |

@@ -57,7 +57,7 @@ change, run the repository green gate:
 
 ```bash
 npx prisma generate
-npx tsc --noEmit
+npm run typecheck:ci
 npm run build
 ```
 

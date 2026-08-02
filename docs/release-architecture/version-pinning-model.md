@@ -61,13 +61,11 @@ builds per event inside one process (rejected in ADR-001 Option D).
 | Per-event pin | **Not applicable.** All events on this deploy share the global pin. |
 | Upgrade | Cut-release / promote: advance production pin deliberately (see §6) |
 
-**Interim reality (doc/infra mismatch, verified 2026-07-23):** Vercel’s
-Production Branch is still **`main`**, not `release`. Merges to `main` currently
-deploy production. Until Production Branch is set to `release`, treat every
-`main` merge as a production pin change for gating purposes
-([release-gating-matrix.md](./release-gating-matrix.md)). The *intended* model
-remains: only advancing `release` (and tagging) changes the production pin.
-`release` is kept fast-forwarded as a bookkeeping pointer until that cutover.
+**Current reality (verified 2026-08-02):** Vercel’s Production Branch is
+**`release`**. Merges to `main` deploy the Integration Preview; they do not
+change the production pin. Only the authorized advancement of `release`
+changes the production deployment, followed by tagging the verified SHA under
+the process in `docs/RELEASING.md`.
 
 **Do not invent a second source of truth.** Until multi-deploy exists:
 
@@ -144,8 +142,7 @@ under the hood they resolve to an exact tag (ADR-001 Option C).
 Phase A audit is git + Vercel history:
 
 1. Annotated tag message and GitHub Release notes
-2. Commits that moved `release` (or, until cutover, merges to `main` that
-   deployed prod)
+2. Commits that moved `release`
 3. Vercel deployment history (who promoted / which SHA went live)
 
 Phase B adds: inventory row updates (who, when, fromTag → toTag, rehearsal
@@ -247,11 +244,11 @@ Upgrades are **never silent**. The operator path is:
 
 ### 6.1 Phase A concrete actions
 
-| Intent | Action (intended model) | Action (until Production Branch = `release`) |
-|---|---|---|
-| Normal upgrade | FF `release` to reviewed SHA → tag `vX.Y.Z` → push → Vercel deploys `release` | Treat merge-to-`main` as pin advance; still tag deliberately; prefer landing only release-ready SHAs |
-| Hotfix | Branch from pinned tag → patch → merge to `release` → tag patch → forward-port `main` | Same, but production may currently track `main`; still tag from prod SHA and forward-port |
-| Rollback | Re-point `release` to previous tag **or** promote previous Vercel deployment | Promote previous Vercel deployment (preferred instant path); re-tag discipline per RELEASING |
+| Intent | Action |
+|---|---|
+| Normal upgrade | FF `release` to reviewed SHA → Vercel deploys `release` → verify exact SHA → tag `vX.Y.Z` |
+| Hotfix | Branch from pinned tag → patch → merge to `release` → verify → tag patch → forward-port `main` |
+| Rollback | Promote the previous Vercel deployment (preferred instant path), with branch/tag reconciliation per RELEASING |
 
 Full commands: [`docs/RELEASING.md`](../RELEASING.md). Hotfix vs promote decisions
 integrate with **mercury-fixes** (triage against `release` / latest `v0.x` tag);
@@ -281,7 +278,7 @@ Minimum operator-visible workflow (even before any admin UI):
 | What tag do we *call* production? | Latest GitHub Release / `git describe --tags` on the production SHA; annotated tags from cut-release |
 | What SHA is *running*? | Vercel → `conference-os-vercel` → Production deployment → source SHA |
 | Does tag match running SHA? | `git rev-parse vX.Y.Z` == deployment SHA (must match after a clean cut) |
-| What is on `release`? | `git rev-parse origin/release` (intended prod pointer; may lag reality until Vercel Production Branch cutover) |
+| What is on `release`? | `git rev-parse origin/release` (the Production source pointer; reconcile any divergence from the deployed SHA before continuing) |
 | package.json version | Sync target for the next cut; **secondary** to tag + deployment |
 
 Documented interim answer for single-deploy:

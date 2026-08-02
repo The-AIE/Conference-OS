@@ -26,7 +26,8 @@ Related:
    cards, or check people in. Optional check-in writes require explicit
    `CHECKIN_API_KEY` + `CHECKIN_QR` env vars and a nonproduction event.
 3. **Do not seed or reset a shared nonproduction DB mid-test** without
-   coordinating via `docs/active-work.md` — other agents use those fixtures.
+   coordinating through live open PR body claims — other agents use those
+   fixtures.
 4. Prefer a dedicated seed (`conferenceos-demo` via `npm run seed:demo`, or
    a Preview branch with known data) so 404 noise does not dominate metrics.
 

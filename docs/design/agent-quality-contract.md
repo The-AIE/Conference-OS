@@ -16,9 +16,9 @@ slip. Prefer small PRs. Do not rebuild the harness — extend it.
 - Replacing merge-cadence or exact-head human review.
 - Auto-merging Tier C work.
 - New third-party SaaS quality products (CodeScene etc.) unless Mark asks.
-- Editing files under a live claim that already owns them (check
-  `docs/active-work.md`; the `agent-efficiency-harness` claim may own preflight /
-  dispatch scripts — coordinate or wait).
+- Editing files under a live open-PR-body claim that already owns them (the
+  `agent-efficiency-harness` claim may own preflight / dispatch scripts —
+  coordinate or wait).
 
 ## Work packages (implement in order)
 
@@ -227,7 +227,7 @@ Create with `gh issue create` when ready; labels: `agent-harness`,
 ## Implementation notes for Codex
 
 1. Read `docs/research/agentic-code-quality.md` once; do not re-research.
-2. Check `docs/active-work.md` before touching `scripts/agent-*.mjs` — if
+2. Check open PR body claims before touching `scripts/agent-*.mjs` — if
    `agent-efficiency-harness` is still live, either wait, coordinate, or only
    land AQ-2/AQ-6 docs first.
 3. One package per PR; close with DCO; exact-head gates unchanged.

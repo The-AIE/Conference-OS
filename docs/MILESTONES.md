@@ -122,7 +122,7 @@ from this list.
 
 ## Agent rules
 
-1. **Claim scope** in `docs/active-work.md` before mutating; one worktree per session
+1. **Claim scope** in an open PR body before mutating; one worktree per session
    (`docs/concurrent-agents.md`).
 2. Work **Mercury (1.0)** issues. **Earth (3.0)** (the `later`-labeled parking lot) is skip-by-default
    unless Mark explicitly re-prioritizes an item. **Venus (2.0)** is empty — nothing to pull yet.

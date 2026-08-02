@@ -86,7 +86,7 @@ task**). Include `fromTag`, `toTag`, SHAs, deployment URLs, and gate evidence.
 |---|---|---|
 | Read production deployment SHA | Vercel → Production deployment | SHA recorded |
 | Resolve tag for that SHA | `git fetch --tags && git describe --tags <SHA>` (or matching annotated tag) | Tag `fromTag` recorded; if untagged, **tag baseline first** before calling the proof complete |
-| Confirm `release` pointer | `git rev-parse origin/release` | Document whether it matches prod (note Production Branch mismatch if `main` still deploys prod) |
+| Confirm `release` pointer | `git rev-parse origin/release` | It matches the Production deployment SHA; investigate any divergence before continuing |
 | Record package.json version | `node -p "require('./package.json').version"` | Secondary only; note if ahead of tag |
 
 **Output:** `fromTag` + `fromSHA` on the promote task.
@@ -147,7 +147,7 @@ Using [release-gating-matrix.md](./release-gating-matrix.md):
 
 ### Step 5 — Promote pin (production)
 
-Intended sequence (Production Branch = `release`):
+Current sequence (Production Branch = `release`):
 
 ```bash
 git fetch origin
@@ -159,10 +159,9 @@ git tag -a "vX.Y.Z" -m "vX.Y.Z — reference promote (#466)" <toSHA>
 git push origin "vX.Y.Z"
 ```
 
-Until Production Branch is `release`, promotion may be “merge to `main`” or
-“promote Vercel deployment of `toSHA`” — **document which** and still require
-tags + gates. Prefer Vercel **Promote** of an already-built deployment of
-`toSHA` when it reduces risk.
+Do not substitute a merge to `main` for this promote: `main` produces only the
+Integration Preview. Any manual Vercel promotion is still a Production act and
+requires the same independent review and recorded owner/Release-Manager gate.
 
 **Pass criteria:**
 
@@ -270,7 +269,7 @@ During the run, file issues rather than papering over gaps. Suggested titles:
 
 | Gap observed | Suggested follow-up |
 |---|---|
-| Production Branch still `main` | Issue: cut over Vercel Production Branch to `release` |
+| Production deployment SHA diverges from `release` | Issue: reconcile the Vercel Production deployment and the `release` source-of-truth |
 | Production untagged at baseline | Issue: tag hygiene / require tag on every prod deploy |
 | No operator pin inventory UI | Optional scaffold under #464 |
 | Migration checklist item missing | Amend #460 |

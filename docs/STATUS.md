@@ -10,8 +10,8 @@ node scripts/generate-status.mjs
 ```
 
 That prints open epics and their children, open PRs bucketed by gate, in-flight
-`docs/active-work.md` claims, and recent merges — read straight from GitHub at
-the moment you run it.
+open-PR-body claims, and recent merges — read straight from GitHub at the
+moment you run it.
 
 **If you cannot run it** (no `gh`, no token), read the mirror issue labeled
 [`status-report`](https://github.com/mrhinkle/conference-os/issues?q=is%3Aissue+is%3Aopen+label%3Astatus-report).

@@ -128,7 +128,7 @@ console.log('brief not in slug set:', briefs.filter(s=>!inSet.includes(s)));
 All four lists must be empty. Then the standard gate:
 
 ```bash
-npx prisma generate && npx tsc --noEmit
+npx prisma generate && npm run typecheck:ci
 npm run build
 ```
 

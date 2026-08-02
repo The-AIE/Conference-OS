@@ -425,7 +425,7 @@ Inngest unit-of-work function
 | SMS lacks provider idempotency | Keep attempt ledger on `BroadcastRecipient`; consider Twilio Messaging Service + status callbacks later |
 | Neon connection pressure from many concurrent steps | Cap concurrency; reuse Prisma singleton |
 | Organizer UX expects sync summary | Return broadcast id + poll/revalidate messaging page; show live counts from `BroadcastRecipient` |
-| Schema temptation | Stay additive-only; claim models in `docs/active-work.md` if Phase 1 needs columns |
+| Schema temptation | Stay additive-only; claim models in an open PR body if Phase 1 needs columns |
 
 **Open questions for Mark (non-blocking for Phase 1 design):**
 

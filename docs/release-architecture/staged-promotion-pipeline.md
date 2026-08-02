@@ -185,7 +185,7 @@ Pick **one simple mechanism** operators and mercury-fixes can observe. Recommend
 | Mechanism | How |
 |---|---|
 | **Primary (recommended)** | GitHub issue label on a standing ops issue or the live event issue: `freeze:live-event` |
-| **Secondary** | Short note in `docs/active-work.md` or event runbook with start/end UTC (human-visible; not automated) |
+| **Secondary** | Short note on the standing ops issue or event runbook with start/end UTC (human-visible; not automated) |
 | **Not yet** | Env flag in production that blocks deploys (would need Vercel/CI wiring — future #465) |
 
 ### How to observe

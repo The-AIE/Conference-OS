@@ -1,12 +1,15 @@
-# Deployment — canonical production (resolved 2026-07-18)
+# Deployment — canonical production (reverified 2026-08-02)
 
 Single source of truth for where ConferenceOS deploys. Verified from the live Vercel + Neon config, not inferred. If tooling or another doc disagrees, this file wins.
 
 ## Canonical Vercel project: `conference-os-vercel`
 
 - Team: **the-aie** (`team_uY30O2yqZCvo3E2BptyJQmXi`). Project id `prj_w7ADWVbL…`.
-- Production domain: **https://conference-os-vercel.vercel.app** (the `…-git-main` alias serves `main`).
-- Git-linked to `mrhinkle/conference-os`; **auto-deploys `main` to production** and builds previews for every branch/PR.
+- Production domain: **https://conference-os-vercel.vercel.app**. The live
+  Vercel project is configured with Production Branch **`release`**.
+- Git-linked to `mrhinkle/conference-os`; `main` auto-deploys as the Integration
+  Preview, while Production advances only from an authorized fast-forward of
+  `release`. Other branches/PRs build previews.
 - Holds the full production secret set: unprefixed `DATABASE_URL` + Production-scoped Neon Marketplace sidecars (`POSTGRES_*` / `PG*` / `NEON_PROJECT_ID`; historical docs said `conferenceos_*`), Clerk, Stripe, Anthropic, Resend.
 
 ## Production database: Neon endpoint `ep-noisy-wildflower-amb4t05z` (db `neondb`)

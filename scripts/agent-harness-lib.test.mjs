@@ -201,4 +201,8 @@ test("buildDispatchPacket includes contract and return format", () => {
   assert.match(md, /PASS\|FAIL/);
   assert.match(md, /Ship a FAQ/);
   assert.match(md, /One issue → one worktree/);
+  assert.match(md, /Active-work claim:/);
+  assert.match(md, /npm run typecheck:ci/);
+  assert.doesNotMatch(md, /Claim scope in `docs\/active-work\.md`/);
+  assert.doesNotMatch(md, /npx tsc --noEmit/);
 });

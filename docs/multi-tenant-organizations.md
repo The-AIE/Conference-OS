@@ -413,7 +413,7 @@ Grounding facts from the tree at design time (will drift; re-verify before imple
 ## 13. Suggested follow-up (only after Mark approves Option B)
 
 1. Write `docs/multi-tenant-implementation-plan.md` with PR DAG (Phase 2–4), owners, and test matrix (two-org IDOR suite).
-2. Claim schema in `docs/active-work.md` with named models; one schema claimant at a time.
+2. Claim schema in an open PR body with named models; one schema claimant at a time.
 3. Nonprod-only second organization drill before any production backfill.
 4. Update `PRODUCT-POSITIONING.md` **only when** isolation is proven — not when schema lands.
 

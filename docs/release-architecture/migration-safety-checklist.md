@@ -18,14 +18,14 @@ Ground every decision in how production actually works **today** (Phase A, N = 1
 
 | Fact | Implication |
 |---|---|
-| Vercel Production Branch is still **`main`** (verified 2026-07-23) | A merge to `main` **is** a production deploy and can run schema apply. The intended `release` branch model in RELEASING.md is not yet the live Production Branch. |
+| Vercel Production Branch is **`release`** (verified 2026-08-02) | A merge to `main` deploys the Integration Preview and can apply schema only to its scoped nonproduction database. Production schema applies only when an authorized release captain fast-forwards `release`. |
 | `vercel.json` → `scripts/build.mjs` on every Vercel build | Schema is applied in the build against that deployment’s scoped `DATABASE_URL`, not by a separate ops job. |
 | Apply path is **additive-diff gate + `prisma migrate deploy`** (post-#89) | Committed migrations in `prisma/migrations/` are applied with history. The gate **refuses** non-additive / unknown SQL before apply. Post-deploy zero-drift verify must pass. |
 | Historical docs / agents may still say `db push` | **Do not reintroduce `db push`** in the Vercel build. #89 reconciled Production `_prisma_migrations` (2026-07-22) so `migrate deploy` is the path. |
 | One shared Production Neon for **all** events | Schema change is global. There is no per-event schema version. A bad migration affects every live site at once. |
 | Prisma does **not** ship automatic down-migrations | “Rollback” means **code/deploy rollback**. Schema stays; old code must tolerate the newer **additive** schema. Destructive schema cannot be rolled back by re-pointing a tag. |
 | Schema edits are **additive-only** by policy | New models / optional-or-defaulted columns / new enum values / new indexes. Renames, drops, and NOT NULL without default require Mark’s explicit plan — never casual. |
-| Serialize schema merges | One schema claimant at a time (`docs/active-work.md` + cos-schema). Never merge two schema PRs concurrently. |
+| Serialize schema merges | One open-PR-body schema claimant at a time (plus cos-schema). Never merge two schema PRs concurrently. |
 
 Local `npm run build` **never** applies schema. Only Vercel invoking `scripts/build.mjs` with a recognized `VERCEL_ENV` does.
 
@@ -94,7 +94,7 @@ Copy into the PR or an ops note and check each box.
 
 ### Claim and serialization
 
-- [ ] `docs/active-work.md` claim names the **models** touched; no concurrent schema claimant  
+- [ ] Open PR body claim names the **models** touched; no concurrent schema claimant
 - [ ] No other open schema PR about to merge  
 - [ ] cos-schema / cos-review completed for Tier C  
 
@@ -112,7 +112,7 @@ Copy into the PR or an ops note and check each box.
   ```
 
 - [ ] Diff shows **only** intended additive operations  
-- [ ] `npx prisma generate` + `npx tsc --noEmit` clean for **new** errors vs branch point  
+- [ ] `npx prisma generate` + `npm run typecheck:ci` clean for **new** errors vs branch point
 - [ ] Preview / staging deploy on **`conference-os-nonprod`** has run migrate deploy successfully (build logs: additive gate + zero-drift)  
 
 ### Staging rehearsal (required for schema-touching prod promote)
@@ -136,9 +136,9 @@ Compatible with today’s “merge/promote advances the one live pin” model **
 
 1. Complete pre-flight + staging rehearsal above.  
 2. **Freeze check:** if live event + non-hotfix → **STOP**.  
-3. Promote:
-   - **Current reality:** merge to `main` (Production Branch = `main`) after review.  
-   - **Intended RELEASING path (when Production Branch = `release`):** fast-forward `release` to the reviewed SHA, tag `vX.Y.Z`, push; do not force-push `release`.  
+3. Promote: follow the authorized RELEASING path — fast-forward `release` to
+   the reviewed SHA, let the exact `release` SHA reach READY, then tag
+   `vX.Y.Z`; do not force-push `release`.
 4. Watch Vercel production build logs for:
    - additive gate pass  
    - `migrate deploy` success  

@@ -63,7 +63,7 @@ isolation / worktree practice, ConferenceOS fleet doctrine.
 |---|---|
 | Outer instructions | `AGENTS.md`, `docs/CODEX-HANDOFF.md`, fleet card |
 | Deterministic preflight + dispatch | `scripts/agent-preflight.mjs`, `agent-dispatch-packet.mjs` |
-| Worktree + claim protocol | `docs/concurrent-agents.md`, `docs/active-work.md` |
+| Worktree + claim protocol | `docs/concurrent-agents.md`, open PR body claims |
 | Spec → implement → adversarial | `docs/testing-strategy.md`, `docs/runbooks/agent-qa-playbook.md` |
 | Exact-head merge gate | `docs/runbooks/merge-cadence.md` |
 | Cross-vendor doctrine | Fleet card, PR template adversarial reviewer fields |

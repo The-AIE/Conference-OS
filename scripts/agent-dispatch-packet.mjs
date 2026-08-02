@@ -18,29 +18,16 @@
  * and refuses to print a "ready" packet when blockers exist unless --force.
  */
 
-import { writeFileSync, readFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { resolve, dirname } from "node:path";
+import { resolve } from "node:path";
 
 import { buildDispatchPacket, evaluatePreflight } from "./agent-harness-lib.mjs";
 import {
   fetchIssueForPreflight,
   fetchOpenPrsForPreflight,
 } from "./agent-preflight.mjs";
-
-const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-
-function readActiveWorkRows() {
-  try {
-    const content = readFileSync(resolve(repoRoot, "docs/active-work.md"), "utf8");
-    return content
-      .split("\n")
-      .filter((line) => line.trim().startsWith("|"))
-      .filter((line) => !line.includes("Claimed at") && !/^\|[\s-]+\|/.test(line));
-  } catch {
-    return [];
-  }
-}
+import { collectLivePullRequestClaims } from "./check-active-work.mjs";
 
 export function parseDispatchArgs(argv) {
   // Reuse preflight flags, add --force / --out / --skip-preflight
@@ -100,8 +87,6 @@ export function parseDispatchArgs(argv) {
 export function buildPacketForIssue(issueNumber, options = {}, deps = {}) {
   const fetchIssue = deps.fetchIssue ?? fetchIssueForPreflight;
   const fetchPrs = deps.fetchOpenPrs ?? fetchOpenPrsForPreflight;
-  const claims = deps.claims ?? readActiveWorkRows();
-
   const issue = fetchIssue(issueNumber);
   let openPrs = [];
   try {
@@ -109,6 +94,8 @@ export function buildPacketForIssue(issueNumber, options = {}, deps = {}) {
   } catch {
     openPrs = [];
   }
+  const claims =
+    deps.claims ?? collectLivePullRequestClaims(openPrs, deps.now ?? new Date());
 
   const preflight = options.skipPreflight
     ? {

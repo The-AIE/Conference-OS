@@ -7,7 +7,7 @@
 
 /**
  * Renders "what's the current state of this repo" from live GitHub state
- * (issues, PRs, docs/active-work.md) via `gh` — for a human or for any AI
+ * (issues, PRs, and open-PR-body claims) via `gh` — for a human or for any AI
  * agent (Claude, Codex, Hermes, etc.) picking up work here cold.
  *
  * THIS SCRIPT is the source of truth, not a file it writes. Derived state
@@ -32,7 +32,7 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { writeFileSync, readFileSync, appendFileSync, unlinkSync } from "node:fs";
+import { writeFileSync, appendFileSync, unlinkSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { resolve, dirname } from "node:path";
 import { tmpdir } from "node:os";
@@ -42,6 +42,7 @@ import {
   milestoneKeyFromIssue,
   EXECUTION_MILESTONE_TITLES,
 } from "./agent-harness-lib.mjs";
+import { collectLivePullRequestClaims } from "./check-active-work.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -156,7 +157,7 @@ function fetchOpenPrs() {
     "--limit",
     "200",
     "--json",
-    "number,title,labels,isDraft,createdAt,headRefName",
+    "number,title,body,labels,isDraft,createdAt,updatedAt,url,headRefName",
   ]);
 }
 
@@ -217,23 +218,7 @@ function bucketPrsByGate(prs) {
   return buckets;
 }
 
-function readActiveWorkClaims() {
-  try {
-    const content = readFileSync(
-      resolve(repoRoot, "docs/active-work.md"),
-      "utf8"
-    );
-    const rows = content
-      .split("\n")
-      .filter((line) => line.trim().startsWith("|"))
-      .filter((line) => !line.includes("Claimed at") && !/^\|[\s-]+\|/.test(line));
-    return rows;
-  } catch {
-    return [];
-  }
-}
-
-function render({
+export function render({
   issues,
   allIssues,
   prs,
@@ -268,7 +253,7 @@ function render({
   lines.push("");
   lines.push(
     "1. Read `docs/CODEX-HANDOFF.md` — the operating protocol (worktree " +
-      "isolation, active-work claims, schema/Tier-C gating, DCO)."
+      "isolation, open-PR-body claims, schema/Tier-C gating, DCO)."
   );
   lines.push("2. Read `AGENTS.md` — IP posture and repo-wide conventions.");
   lines.push(
@@ -387,7 +372,7 @@ function render({
   prSection(
     "Schema — owner authorization required",
     buckets.schema,
-    "Merging applies committed migrations at production via `prisma migrate deploy` in scripts/build.mjs. Ship the migration file with the schema change. Rehearse via the Neon schema rehearsal workflow before merge; never merge two schema PRs concurrently."
+    "Merging to main applies committed migrations only to shared nonproduction. A later authorized release promotion may apply them to Production via `prisma migrate deploy` in scripts/build.mjs. Ship the migration file, rehearse, and never merge two schema PRs concurrently."
   );
   prSection(
     "Tier-C — owner authorization required",
@@ -402,15 +387,20 @@ function render({
   prSection("Draft", buckets.draft);
   prSection("Routine — exact-head review required", buckets.routine);
 
-  lines.push("## In-flight claims (docs/active-work.md)");
+  lines.push("## In-flight claims (open PR bodies)");
   lines.push("");
   if (claims.length === 0) {
-    lines.push("_No active claims — trunk is quiescent._");
+    lines.push("_No current open-PR-body claims._");
   } else {
-    lines.push("| Claimed at (UTC) | Slug | Scope | Session |");
-    lines.push("|---|---|---|---|");
-    for (const row of claims) {
-      lines.push(row);
+    lines.push("| PR | Claim slug | Last activity (UTC) |");
+    lines.push("|---|---|---|");
+    for (const claim of claims) {
+      const pr = claim.url
+        ? `[#${claim.pullRequestNumber}](${claim.url})`
+        : `#${claim.pullRequestNumber}`;
+      lines.push(
+        `| ${pr} | \`${claim.slug}\` | ${claim.signal.toISOString()} |`
+      );
     }
   }
   lines.push("");
@@ -562,7 +552,7 @@ function main(argv = process.argv.slice(2)) {
 
   const prs = fetchOpenPrs();
   const merged = fetchRecentMergedPrs(30);
-  const claims = readActiveWorkClaims();
+  const claims = collectLivePullRequestClaims(prs);
 
   const output = render({
     issues,

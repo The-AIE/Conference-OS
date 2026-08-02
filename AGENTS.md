@@ -96,6 +96,77 @@ major-version PRs remain owner/manual per the sections below). When a change is
 technically sound but you are unsure whether it also carries a style commitment,
 flag it for the owner rather than self-approving.
 
+## Autonomous development contract
+
+This repo is developed by humans and by coding agents, and it is deliberately
+**oblivious to whichever harness is driving**. Everything a machine needs to work
+here safely is stated in this file; no external doctrine is required. The
+autonomous-development contract below is harness-neutral; later operational
+notes may name a harness where its filesystem behavior requires a specific
+workaround. The rules below are repo facts — your harness supplies its own
+process on top, and never in place of, them.
+
+### The green gate (definition of "green" here)
+
+```bash
+npx prisma generate
+npm run typecheck:ci                              # plain `tsc --noEmit` OOMs on smaller machines
+NODE_OPTIONS=--max-old-space-size=6144 npx eslint .   # ditto for plain `npm run lint`
+npm test
+npm run build
+```
+
+Zero **new** failures versus your branch point (`npx prisma generate && npm run
+typecheck:ci` is the minimum before any commit — same memory-safe commands as
+above; `npm run build` before anything reaches `main`). **Exception:** a pure
+memory-only commit, as defined in "Memory updates — no CI loop" above, skips
+this gate. Machine-readable twin: **`.agents/gate.json`**.
+
+### Ground rules for machine contributors
+
+Stated in full in the sections below; the short form is: own worktree, never the
+shared checkout (§concurrent sessions rule 1) · claim through an open PR body
+before you touch anything (rule 2) · hot files are single-claimant (rule 3) ·
+gate → rebase → push (rule 4) · never review or approve your own work — the
+implementer, the independent reviewer, and the merge captain are three different
+agents, ideally different models (`docs/runbooks/three-role-pr-workflow.md`) ·
+acceptance criteria are verified by a sensor, never by assertion · report
+failures verbatim · clean up the worktree and release the claim after merge.
+
+### Stop and ask a human for
+
+Together with the style and risk owner gates in "Merge authorization" above,
+the items below require a human:
+
+- **Style commitments and major-version changes:** subjective product, UX,
+  copy, naming, or taste decisions, plus major dependency/version PRs, require
+  the owner decision paths already defined above.
+- **Production promotion:** advancing `release`, cutting a Production tag, or
+  promoting a deployment requires the independent approval and recorded
+  owner/Release-Manager authorization in `docs/RELEASING.md` and
+  `docs/runbooks/release-manager-protocol.md`. An autonomous agent may prepare
+  the evidence and commands but must not execute the Production release without
+  that authorization. Never force-push `release`.
+
+- **Production data or schema:** any destructive or irreversible operation, and
+  any ad-hoc Production data mutation outside a claimed, logged task. Merging a
+  schema change to `main` applies it to the **shared nonproduction** database
+  through the guarded Vercel build (`prisma migrate deploy` behind the
+  additive-only gate), so serialize it and drift-check first
+  (`docs/agent-harness.md`). **Production** applies only when the release captain
+  fast-forwards `release`, whose Vercel Production Branch it is
+  (`docs/RELEASING.md`).
+- **Money:** Stripe/billing code paths and anything that could charge a real card.
+- **Auth and consent boundaries:** Clerk configuration, authorization middleware,
+  attendee PII and consent handling (`docs/MCP-RBAC.md`, export/consent paths).
+- **Secret values:** never read, print, create, or rotate one. Adding or renaming
+  an env var name is fine.
+- **Outward-facing acts:** sending attendee email/SMS, publishing a public launch,
+  legal or pricing commitments.
+
+Everything outside these items and the owner gates above — failing tests, flaky
+CI, merge conflicts, unclear docs — you resolve yourself and keep moving.
+
 ## Running multiple concurrent sessions/agents against this repo
 
 Full protocol: `docs/concurrent-agents.md` (v2). Summary — read that file before
@@ -126,7 +197,7 @@ Canonical checkout:
    `definitions/*.report.ts` + `*.runner.ts`) — do not hand-edit generated
    barrels; run `npm run gen:nav` / `npm run gen:reports` instead.
 4. **Green gate, then rebase, then push.** Before committing:
-   `npx prisma generate && npx tsc --noEmit` — zero NEW errors vs your branch
+   `npx prisma generate && npm run typecheck:ci` — zero NEW errors vs your branch
    point. `npm run build` before merging to `main`. Before pushing:
    `git fetch && git rebase origin/main`. Merge small units fast (PR or
    fast-forward); never force-push `main`. Then remove the worktree; PR closure
@@ -139,10 +210,13 @@ Canonical checkout:
    required fields **without a default** on existing tables before any write —
    `NOT NULL DEFAULT ...` is allowed since Postgres backfills it), then applies via
    `prisma migrate deploy` — full migration history, issue #89 reconciled
-   2026-07-22; never reintroduce `db push`. Merging schema to `main` IS a Production
-   schema apply — serialize changes and drift-check first
-   (`docs/agent-harness.md`). Local `npm run build` never applies schema. No
-   ad-hoc Production data mutation outside a claimed, logged task.
+   2026-07-22; never reintroduce `db push`. Merging schema to `main` applies it to
+   the shared nonproduction database through the Integration Preview build;
+   serialize changes and drift-check first (`docs/agent-harness.md`). Production
+   applies only when the release captain fast-forwards `release`, whose Vercel
+   Production Branch it is (`docs/RELEASING.md`). Local `npm run build` never
+   applies schema. No ad-hoc Production data mutation outside a claimed, logged
+   task.
 
 **Cloud Cowork sessions:** never run git through the mounted folder
 (`device_bash`) — the FUSE mount breaks git lock cleanup, leaves
@@ -154,13 +228,16 @@ path. `.fuse_hidden*` files are mount artifacts: never commit them
 ## Deployment (canonical)
 
 Production is the **`conference-os-vercel`** Vercel project (team the-aie), domain
-`conference-os-vercel.vercel.app`, auto-deploying `main`. Production DB is Neon
-endpoint `ep-noisy-wildflower-amb4t05z` (`neondb`). Vercel Preview and
-Development use the separate `conference-os-nonprod` Neon resource; never copy
-the Production URL into either scope or infer a local URL is safe without
-verifying its environment. A merged schema change can still apply to Production
-through the guarded Vercel build via `prisma migrate deploy`; Production
-migration history was reconciled under #89 on 2026-07-22. The old
+`conference-os-vercel.vercel.app`. Its configured Production Branch is
+**`release`**; `main` produces the Integration Preview and does not advance the
+canonical Production deployment. Production DB is Neon endpoint
+`ep-noisy-wildflower-amb4t05z` (`neondb`). Vercel Preview and Development use
+the separate `conference-os-nonprod` Neon resource; never copy the Production
+URL into either scope or infer a local URL is safe without verifying its
+environment. A schema merge to `main` applies to shared nonproduction through
+the guarded Vercel build; the Production apply occurs only in the guarded build
+after an authorized `release` fast-forward. Production migration history was
+reconciled under #89 on 2026-07-22. The old
 `conference-os` (puce) project is a deprecated duplicate; its git integration
 was disconnected 2026-07-18. Full details,
 caveats (test Clerk / placeholder Stripe), and the nonproduction
