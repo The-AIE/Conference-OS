@@ -41,17 +41,23 @@ function baseSha() {
 
 let allOk = true;
 
-// 1. Types — cheapest signal, catches the widest class of worker mistakes.
+// 1. Provider boundary — cheap architectural sensor for auth SDK coupling.
+allOk =
+  run("Clerk import boundary", "node", [
+    "scripts/clerk-import-boundary.mjs",
+  ]) && allOk;
+
+// 2. Types — cheap signal, catches the widest class of worker mistakes.
 allOk = run("Typecheck (tsc --noEmit)", "npx", ["tsc", "--noEmit"]) && allOk;
 
-// 2. Lint — errors only (warnings are reported but non-blocking, same as CI).
+// 3. Lint — errors only (warnings are reported but non-blocking, same as CI).
 allOk = run("Lint (npm run lint)", "npm", ["run", "lint"]) && allOk;
 
-// 3. Full unit + spec suite — never a subset; subsets are how renamed or
+// 4. Full unit + spec suite — never a subset; subsets are how renamed or
 //    time-dependent assertions slip through to CI.
 allOk = run("Unit + spec tests (vitest run)", "npx", ["vitest", "run"]) && allOk;
 
-// 4. Test-integrity sensor parity — the same disappeared-test scan CI runs.
+// 5. Test-integrity sensor parity — the same disappeared-test scan CI runs.
 //    A rename/removal needs "- Test-integrity: intentional #<issue>" in the
 //    PR body; find out HERE, not from a red check.
 const base = baseSha();
@@ -69,7 +75,7 @@ if (base) {
   console.warn("! skipped test-integrity: no origin/main merge-base");
 }
 
-// 5. Production build — the slowest gate and the one that catches import
+// 6. Production build — the slowest gate and the one that catches import
 //    paths, server/client boundaries, and route-level breakage.
 if (!fast) {
   allOk = run("Production build (npm run build)", "npm", ["run", "build"]) && allOk;

@@ -6,7 +6,7 @@
  */
 
 import { prisma } from '@/lib/db';
-import { getCurrentUser } from '@/lib/auth';
+import { getCurrentUserOrTestIdentity } from '@/lib/test-mode-server';
 import { assertNotBot } from '@/lib/bot-protection';
 import { assertNotDemoEvent } from '@/lib/demo-mode-guard';
 import { snapshotRegistrationIdentity } from '@/lib/person-avatar';
@@ -293,7 +293,7 @@ export async function createRegistration(
 
     // Free tickets are confirmed immediately; paid tickets stay PENDING
     // until the Stripe webhook confirms payment.
-    const currentUser = await getCurrentUser().catch(() => null);
+    const currentUser = await getCurrentUserOrTestIdentity().catch(() => null);
     const identity = snapshotRegistrationIdentity(
       currentUser,
       `anon_${nanoid()}`
@@ -545,7 +545,7 @@ export async function requestInvoiceRegistration(
 
     const now = new Date();
     const dueAt = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
-    const currentUser = await getCurrentUser().catch(() => null);
+    const currentUser = await getCurrentUserOrTestIdentity().catch(() => null);
     const identity = snapshotRegistrationIdentity(currentUser, `anon_${nanoid()}`);
     const invoiceNumber = `INV-${now.toISOString().slice(0, 10).replaceAll('-', '')}-${nanoid(8).toUpperCase()}`;
 

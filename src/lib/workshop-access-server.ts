@@ -6,7 +6,10 @@
 
 import 'server-only';
 
-import { isClerkConfigured } from '@/lib/auth';
+import {
+  getCurrentSubject,
+  isIdentityProviderConfigured,
+} from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { registrationGrantsWorkshopAccess } from '@/lib/workshop-access';
 
@@ -16,10 +19,9 @@ import { registrationGrantsWorkshopAccess } from '@/lib/workshop-access';
  * is logged out.
  */
 export async function viewerHoldsEventTicket(eventId: string): Promise<boolean> {
-  if (!isClerkConfigured) return false;
+  if (!isIdentityProviderConfigured()) return false;
 
-  const { auth } = await import('@clerk/nextjs/server');
-  const { userId } = await auth();
+  const userId = await getCurrentSubject();
   if (!userId) return false;
 
   const registration = await prisma.registration.findFirst({

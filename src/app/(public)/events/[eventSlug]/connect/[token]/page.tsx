@@ -8,7 +8,7 @@ export const dynamic = 'force-dynamic';
 
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { auth } from '@clerk/nextjs/server';
+import { getCurrentSubject } from '@/lib/auth';
 import {
   areMutualConnections,
   hasDirectedConnection,
@@ -56,7 +56,7 @@ export default async function ConnectPage({ params }: ConnectPageProps) {
     notFound();
   }
 
-  const { userId } = await auth();
+  const userId = await getCurrentSubject();
   const db = prisma as unknown as DirectoryConnectDb;
 
   let viewerRegistrationId: string | null = null;

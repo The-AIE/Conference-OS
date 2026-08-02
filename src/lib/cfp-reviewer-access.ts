@@ -5,7 +5,7 @@
  */
 
 import { prisma } from '@/lib/db';
-import { isClerkConfigured } from '@/lib/auth';
+import { getCurrentUser, isIdentityProviderConfigured } from '@/lib/auth';
 import { authorizeEventMember } from '@/lib/authz';
 import { externalReviewerClerkId } from '@/lib/cfp-reviewer-invite';
 import { getEventMemberAccess } from '@/lib/event-member';
@@ -39,109 +39,99 @@ export async function getEventCfpReviewerAccess(
   }
 
   // Prefer Clerk when configured and signed in.
-  if (isClerkConfigured) {
+  if (isIdentityProviderConfigured()) {
     let userId: string | null = null;
     let userRole: string | undefined;
     let verifiedEmail: string | undefined;
 
     try {
-      const { auth, currentUser } = await import('@clerk/nextjs/server');
-      const session = await auth();
-      userId = session.userId;
-      if (userId) {
-        const user = await currentUser();
-        if (user && user.id === userId) {
-          userRole = (user.publicMetadata as { role?: string } | null)?.role;
-          if (userRole === 'admin') {
-            return { role: 'admin', clerkUserId: userId };
-          }
+      const user = await getCurrentUser();
+      userId = user?.id ?? null;
+      if (userId && user) {
+        userRole = user.role;
+        if (userRole === 'admin') {
+          return { role: 'admin', clerkUserId: userId };
+        }
 
-          const primary = user.emailAddresses.find(
-            (e) => e.id === user.primaryEmailAddressId
-          );
-          if (
-            primary?.verification?.status === 'verified' &&
-            primary.emailAddress
-          ) {
-            verifiedEmail = primary.emailAddress.trim().toLowerCase();
-          }
+        if (user.email) {
+          verifiedEmail = user.email.trim().toLowerCase();
+        }
 
-          const orFilters: Array<
-            | { clerkUserId: string }
-            | { email: { equals: string; mode: 'insensitive' } }
-          > = [{ clerkUserId: userId }];
-          if (verifiedEmail) {
-            orFilters.push({
-              email: { equals: verifiedEmail, mode: 'insensitive' },
-            });
-          }
+        const orFilters: Array<
+          | { clerkUserId: string }
+          | { email: { equals: string; mode: 'insensitive' } }
+        > = [{ clerkUserId: userId }];
+        if (verifiedEmail) {
+          orFilters.push({
+            email: { equals: verifiedEmail, mode: 'insensitive' },
+          });
+        }
 
-          let reviewer: {
-            id: string;
-            clerkUserId: string | null;
-            status: string;
-          } | null = null;
+        let reviewer: {
+          id: string;
+          clerkUserId: string | null;
+          status: string;
+        } | null = null;
 
-          try {
-            reviewer = await prisma.cfpReviewer.findFirst({
-              where: {
-                eventId,
-                status: { not: 'REMOVED' },
-                OR: orFilters,
-              },
-              select: {
-                id: true,
-                clerkUserId: true,
-                status: true,
-              },
-            });
-          } catch {
-            reviewer = null;
-          }
+        try {
+          reviewer = await prisma.cfpReviewer.findFirst({
+            where: {
+              eventId,
+              status: { not: 'REMOVED' },
+              OR: orFilters,
+            },
+            select: {
+              id: true,
+              clerkUserId: true,
+              status: true,
+            },
+          });
+        } catch {
+          reviewer = null;
+        }
 
-          if (reviewer) {
-            const needsLink =
-              reviewer.clerkUserId !== userId || reviewer.status !== 'ACTIVE';
-            if (needsLink) {
-              try {
-                await prisma.cfpReviewer.update({
-                  where: { id: reviewer.id },
-                  data: {
-                    clerkUserId: userId,
-                    status: 'ACTIVE',
-                  },
-                });
-              } catch {
-                // Still grant access this request; link can retry next time.
-              }
+        if (reviewer) {
+          const needsLink =
+            reviewer.clerkUserId !== userId || reviewer.status !== 'ACTIVE';
+          if (needsLink) {
+            try {
+              await prisma.cfpReviewer.update({
+                where: { id: reviewer.id },
+                data: {
+                  clerkUserId: userId,
+                  status: 'ACTIVE',
+                },
+              });
+            } catch {
+              // Still grant access this request; link can retry next time.
             }
+          }
 
+          return {
+            role: 'reviewer',
+            clerkUserId: userId,
+            reviewerId: reviewer.id,
+            via: 'clerk',
+          };
+        }
+
+        // #446: EventMember OWNER/ADMIN/REVIEWER can score without a
+        // CfpReviewer row. Scores still key off clerkUserId.
+        try {
+          const memberAccess = await getEventMemberAccess(eventId);
+          if (
+            memberAccess?.kind === 'member' &&
+            authorizeEventMember(memberAccess.eventMemberRole, 'cfp:review')
+          ) {
             return {
               role: 'reviewer',
               clerkUserId: userId,
-              reviewerId: reviewer.id,
+              reviewerId: memberAccess.memberId,
               via: 'clerk',
             };
           }
-
-          // #446: EventMember OWNER/ADMIN/REVIEWER can score without a
-          // CfpReviewer row. Scores still key off clerkUserId.
-          try {
-            const memberAccess = await getEventMemberAccess(eventId);
-            if (
-              memberAccess?.kind === 'member' &&
-              authorizeEventMember(memberAccess.eventMemberRole, 'cfp:review')
-            ) {
-              return {
-                role: 'reviewer',
-                clerkUserId: userId,
-                reviewerId: memberAccess.memberId,
-                via: 'clerk',
-              };
-            }
-          } catch {
-            // Fail closed for membership path; fall through to magic.
-          }
+        } catch {
+          // Fail closed for membership path; fall through to magic.
         }
       }
     } catch {

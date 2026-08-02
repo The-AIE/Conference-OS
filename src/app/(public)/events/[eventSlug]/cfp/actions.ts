@@ -8,7 +8,8 @@
 import { prisma } from '@/lib/db';
 import { sendEmail } from '@/lib/resend';
 import { assertNotBot } from '@/lib/bot-protection';
-import { getCurrentUser, requireAdmin } from '@/lib/auth';
+import { requireAdmin } from '@/lib/auth';
+import { getCurrentUserOrTestIdentity } from '@/lib/test-mode-server';
 import { getEventCfpReviewerAccess } from '@/lib/cfp-reviewer-access';
 import { CFP_RECUSAL_REASON_MAX, isActiveRecusal } from '@/lib/cfp-recusal';
 import { assertNotDemoEvent, DemoModeMutationError } from '@/lib/demo-mode-guard';
@@ -154,7 +155,7 @@ export async function submitCfpProposal(
         return { success: false, error: 'Choose a track from this event' };
       }
 
-      const currentUser = await getCurrentUser().catch(() => null);
+      const currentUser = await getCurrentUserOrTestIdentity().catch(() => null);
 
       // The payload-bound request ID is also the primary key, so concurrent
       // double-clicks resolve through the database's atomic uniqueness check.
@@ -345,7 +346,7 @@ export async function submitCfpProposal(
 
     // Best-effort karma for a brand-new CFP create (never blocks submit).
     if (createdThisRequest) {
-      const awardUser = await getCurrentUser().catch(() => null);
+      const awardUser = await getCurrentUserOrTestIdentity().catch(() => null);
       if (awardUser?.id) {
         await tryAwardKarma(awardUser.id, 'cfp_submit', {
           eventId: event.id,

@@ -17,10 +17,9 @@ import type { EventMemberRole } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import {
   getCurrentUser,
-  isClerkConfigured,
+  isIdentityProviderConfigured,
   redirectFailClosed,
-  resolveClerkAdminRole,
-  resolveClerkCurrentUser,
+  resolveCurrentIdentity,
 } from "@/lib/auth";
 import {
   authorizeEventMember,
@@ -101,7 +100,7 @@ export function pickHighestEventMemberRole(
 export async function getEventMemberAccess(
   eventId: string
 ): Promise<EventMemberAccess | null> {
-  if (!eventId || !isClerkConfigured) {
+  if (!eventId || !isIdentityProviderConfigured()) {
     return null;
   }
 
@@ -110,28 +109,21 @@ export async function getEventMemberAccess(
 
   try {
     // Dedup-safe (#920): a raw `currentUser()` call here would share Next's
-    // per-request fetch memoization with `requireEventWorkspaceAccess`'s own
-    // earlier `resolveClerkAdminRole()` call for the SAME render — a bare
-    // `currentUser()` could replay that call's cached rejection (or hang on
-    // its still-pending request) even when the retry inside
-    // `resolveClerkAdminRole` already got a real answer. Using the same
-    // dedup-safe helper here means attempt 2, if needed, either reuses the
-    // memoized result of that earlier call's own attempt 2 (same URL — no
-    // new request) or makes its own fresh one; either way this can't
-    // silently fail-closed a legitimate non-admin EventMember just because
-    // the global-admin check above happened to hit a transient error first.
-    const result = await resolveClerkCurrentUser();
+    // per-request fetch memoization with the workspace's earlier admin check.
+    // The provider adapter owns the same alternate-endpoint retry, so this
+    // second provider-neutral resolution cannot silently deny a legitimate
+    // EventMember after a transient first attempt.
+    const result = await resolveCurrentIdentity();
     if (result.status !== "ok") {
       return null;
     }
-    userId = result.userId;
-    const user = result.user;
-    if (!user || user.id !== userId) {
+    userId = result.subject;
+    const user = result.actor;
+    if (!user || user.id !== result.subject) {
       return null;
     }
 
-    const globalRole = (user.publicMetadata as { role?: string } | null)?.role;
-    if (globalRole === "admin") {
+    if (user.role === "admin") {
       return {
         kind: "global_admin",
         clerkUserId: userId,
@@ -139,11 +131,8 @@ export async function getEventMemberAccess(
       };
     }
 
-    const primary = user.emailAddresses.find(
-      (e) => e.id === user.primaryEmailAddressId
-    );
-    if (primary?.verification?.status === "verified" && primary.emailAddress) {
-      verifiedEmail = normalizeEventMemberEmail(primary.emailAddress);
+    if (user.email) {
+      verifiedEmail = normalizeEventMemberEmail(user.email);
     }
   } catch {
     return null;
@@ -272,15 +261,16 @@ export async function requireEventWorkspaceAccess(
 
   let transientError = false;
 
-  if (isClerkConfigured) {
+  if (isIdentityProviderConfigured()) {
     // Resolves via a dedup-safe retry on a transient Clerk API failure
-    // (#920) — see resolveClerkAdminRole's docstring in @/lib/auth for why
-    // a naive same-endpoint retry doesn't work. A "transient_error" result
-    // is tracked so the fail-closed redirect at the bottom of this
-    // function (if we reach it) can show a distinguishable "temporary
-    // hiccup" state instead of /unauthorized.
-    const result = await resolveClerkAdminRole();
-    if (result.status === "ok" && result.role === "admin") {
+    // (#920) inside the configured identity adapter. A transient result is
+    // tracked so the fail-closed redirect can show a retry state.
+    const result = await resolveCurrentIdentity();
+    if (
+      result.status === "ok" &&
+      result.actor?.id === result.subject &&
+      result.actor.role === "admin"
+    ) {
       return {
         mode: "admin",
         readOnly: false,
@@ -302,7 +292,7 @@ export async function requireEventWorkspaceAccess(
     event = null;
   }
 
-  if (event && isClerkConfigured) {
+  if (event && isIdentityProviderConfigured()) {
     const memberAccess = await getEventMemberAccess(event.id);
     if (memberAccess?.kind === "member") {
       const role = memberAccess.eventMemberRole;
@@ -367,7 +357,7 @@ export async function requireEventWorkspaceAccess(
   // BOTH the Clerk admin resolution (another 2-attempt round trip) and the
   // event/demo-mode lookup already performed above, which risked pushing a
   // real transient-failure case well past the ~1-2s render budget (#920).
-  if (!isClerkConfigured) {
+  if (!isIdentityProviderConfigured()) {
     redirect("/setup-required");
   }
   await redirectFailClosed(`/organizer/events/${eventSlug}`, transientError);

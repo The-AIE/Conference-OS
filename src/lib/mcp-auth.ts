@@ -156,7 +156,7 @@ async function resolveClerkViaAuthHelper(): Promise<
     const { userId } = await auth();
     if (!userId) return null;
     const user = await currentUser();
-    if (!user) return null;
+    if (!user || user.id !== userId) return null;
     const meta = asPublicMetadata(user.publicMetadata);
     if (!isMcpAdminEnabled(meta)) {
       return jsonRpcAuthError(

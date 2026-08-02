@@ -6,7 +6,7 @@
  */
 
 import { revalidatePath } from 'next/cache';
-import { getCurrentUser } from '@/lib/auth';
+import { getCurrentUserOrTestIdentity } from '@/lib/test-mode-server';
 import { assertNotBot } from '@/lib/bot-protection';
 import { prisma } from '@/lib/db';
 import { assertNotDemoEventBySlug } from '@/lib/demo-mode-guard';
@@ -110,7 +110,7 @@ export async function submitVolunteerSignup(
       };
     }
 
-    const user = await getCurrentUser();
+    const user = await getCurrentUserOrTestIdentity();
 
     const signup = await prisma.volunteerSignup.create({
       data: {

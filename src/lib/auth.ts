@@ -6,14 +6,18 @@
 import { redirect } from "next/navigation";
 import { headers } from "next/headers";
 import { NextResponse } from "next/server";
-import type { User as ClerkBackendUser } from "@clerk/nextjs/server";
 import { buildSignInUrl, normalizeReturnPath } from "@/lib/auth-redirect";
 import { errorResponse } from "@/lib/errors";
-import { assertClerkProductionKeys } from "@/lib/clerk-production-keys";
-
-// Production hard-assert: refuse Clerk development keys (issue #120).
-// No-op for local/preview/staging. See docs/runbooks/issue-120-clerk-production-keys.md.
-assertClerkProductionKeys();
+import { clerkIdentityProvider } from "@/lib/identity/clerk";
+import {
+  getIdentityProvider,
+  isIdentityProviderConfigured,
+} from "@/lib/identity/provider";
+import type {
+  IdentityActor,
+  IdentityProvider,
+  IdentityResolution,
+} from "@/lib/identity/types";
 
 export type UserRole =
   | "admin"
@@ -30,12 +34,10 @@ export type UserRole =
  * instead of granting a synthetic admin session. Never widen this to "allow
  * through" on misconfiguration.
  */
-export const isClerkConfigured = Boolean(
-  process.env.CLERK_SECRET_KEY &&
-    process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY &&
-    !process.env.CLERK_SECRET_KEY.includes("placeholder") &&
-    !process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY.includes("placeholder")
-);
+export const isClerkConfigured = clerkIdentityProvider.isConfigured();
+
+/** Provider-neutral configuration check for new server-side code. */
+export { isIdentityProviderConfigured };
 
 /**
  * Best-effort return path for post-sign-in redirect. Prefers an explicit
@@ -71,12 +73,31 @@ async function redirectToSignIn(returnPath?: string): Promise<never> {
   redirect(buildSignInUrl(path));
 }
 
+async function actorForSubject(
+  identity: IdentityProvider,
+  subject: string
+): Promise<IdentityActor | null> {
+  const resolution = await identity.resolveActor();
+  return resolution.status === "ok" &&
+    resolution.subject === subject &&
+    resolution.actor?.id === subject
+    ? resolution.actor
+    : null;
+}
+
+/** Atomic provider-neutral resolution used by guards that distinguish outages. */
+export async function resolveCurrentIdentity(): Promise<IdentityResolution> {
+  const identity = getIdentityProvider();
+  if (!identity.isConfigured()) return { status: "unconfigured" };
+  return identity.resolveActor();
+}
+
 export async function requireAuth(returnPath?: string) {
-  if (!isClerkConfigured) {
+  const identity = getIdentityProvider();
+  if (!identity.isConfigured()) {
     redirect("/setup-required");
   }
-  const { auth } = await import("@clerk/nextjs/server");
-  const { userId } = await auth();
+  const userId = await identity.getSubject();
   if (!userId) {
     await redirectToSignIn(returnPath);
   }
@@ -84,11 +105,11 @@ export async function requireAuth(returnPath?: string) {
 }
 
 export async function requireRole(role: UserRole, returnPath?: string) {
-  if (!isClerkConfigured) {
+  const identity = getIdentityProvider();
+  if (!identity.isConfigured()) {
     redirect("/setup-required");
   }
-  const { auth, currentUser } = await import("@clerk/nextjs/server");
-  const { userId } = await auth();
+  const userId = await identity.getSubject();
   if (!userId) {
     await redirectToSignIn(returnPath);
   }
@@ -99,8 +120,8 @@ export async function requireRole(role: UserRole, returnPath?: string) {
   // Sessions → Customize session token → add {"metadata":
   // "{{user.public_metadata}}"}). Reading via currentUser() works
   // out of the box with zero dashboard configuration required.
-  const user = await currentUser();
-  const userRole = (user?.publicMetadata as { role?: string })?.role;
+  const user = await actorForSubject(identity, userId!);
+  const userRole = user?.role;
   if (userRole !== role && userRole !== "admin") {
     redirect("/unauthorized");
   }
@@ -117,17 +138,17 @@ export async function requireAdmin() {
  * and check-in mutations should call this.
  */
 export async function requireCheckinOrAdmin(returnPath?: string) {
-  if (!isClerkConfigured) {
+  const identity = getIdentityProvider();
+  if (!identity.isConfigured()) {
     redirect("/setup-required");
   }
-  const { auth, currentUser } = await import("@clerk/nextjs/server");
-  const { userId } = await auth();
+  const userId = await identity.getSubject();
   if (!userId) {
     await redirectToSignIn(returnPath);
   }
 
-  const user = await currentUser();
-  const userRole = (user?.publicMetadata as { role?: string })?.role;
+  const user = await actorForSubject(identity, userId!);
+  const userRole = user?.role;
   if (userRole !== "checkin" && userRole !== "admin") {
     redirect("/unauthorized");
   }
@@ -139,49 +160,20 @@ export async function requireCheckinOrAdmin(returnPath?: string) {
  * authorized; otherwise the NextResponse to return immediately.
  */
 export async function requireCheckinOrAdminApi(): Promise<NextResponse | null> {
-  if (!isClerkConfigured) {
+  const identity = getIdentityProvider();
+  if (!identity.isConfigured()) {
     return errorResponse("ERR_AUTH_003");
   }
-  const { auth, currentUser } = await import("@clerk/nextjs/server");
-  const { userId } = await auth();
+  const userId = await identity.getSubject();
   if (!userId) {
     return errorResponse("ERR_AUTH_001");
   }
-  const user = await currentUser();
-  const userRole = (user?.publicMetadata as { role?: string })?.role;
+  const user = await actorForSubject(identity, userId);
+  const userRole = user?.role;
   if (userRole !== "checkin" && userRole !== "admin") {
     return errorResponse("ERR_AUTH_002");
   }
   return null;
-}
-
-/**
- * How long a single Clerk attempt (either `currentUser()` or the
- * fallback `users.getUserList()` call) may run before we give up on it and
- * move on. Two attempts worst-case + one short backoff must stay within a
- * ~1-2s page-render budget (#920) — this is a page-render auth check, not a
- * background job.
- */
-const CLERK_ATTEMPT_TIMEOUT_MS = 900;
-const CLERK_RETRY_BACKOFF_MS = 150;
-
-class ClerkAttemptTimeoutError extends Error {
-  constructor() {
-    super("Clerk API attempt exceeded its timeout budget");
-    this.name = "ClerkAttemptTimeoutError";
-  }
-}
-
-async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
-  let timer!: ReturnType<typeof setTimeout>;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new ClerkAttemptTimeoutError()), ms);
-  });
-  try {
-    return await Promise.race([promise, timeout]);
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 /**
@@ -197,6 +189,7 @@ async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
  */
 export type ClerkAdminRoleResult =
   | { status: "ok"; userId: string; role: string | undefined }
+  | { status: "unconfigured" }
   | { status: "unauthenticated" }
   | { status: "transient_error" };
 
@@ -207,10 +200,7 @@ export type ClerkAdminRoleResult =
  * get the same dedup-safe retry instead of duplicating it with their own
  * unprotected `currentUser()` call.
  */
-export type ClerkCurrentUserResult =
-  | { status: "ok"; userId: string; user: ClerkBackendUser | null }
-  | { status: "unauthenticated" }
-  | { status: "transient_error" };
+export type ClerkCurrentUserResult = IdentityResolution;
 
 /**
  * `auth()` (local JWT check) + a resilient fetch of the signed-in user's
@@ -261,39 +251,7 @@ export type ClerkCurrentUserResult =
  * `@clerk/backend` version, not silently ignored.
  */
 export async function resolveClerkCurrentUser(): Promise<ClerkCurrentUserResult> {
-  const { auth, currentUser, clerkClient } = await import(
-    "@clerk/nextjs/server"
-  );
-  const { userId } = await auth();
-  if (!userId) {
-    return { status: "unauthenticated" };
-  }
-
-  // Attempt 1: the normal, single-call path.
-  try {
-    const user = await withTimeout(currentUser(), CLERK_ATTEMPT_TIMEOUT_MS);
-    return { status: "ok", userId, user };
-  } catch {
-    // Fall through to the dedup-safe retry below.
-  }
-
-  await new Promise((resolve) => setTimeout(resolve, CLERK_RETRY_BACKOFF_MS));
-
-  // Attempt 2: a genuinely different endpoint (see docstring above) so
-  // Next's per-request fetch memoization cannot replay attempt 1's cached
-  // rejection. If another gate already ran this same attempt 2 earlier in
-  // this render (identical URL), Next replays ITS settled result here
-  // instead of opening a second connection.
-  try {
-    const client = await clerkClient();
-    const { data } = await withTimeout(
-      client.users.getUserList({ userId: [userId], limit: 1 }),
-      CLERK_ATTEMPT_TIMEOUT_MS
-    );
-    return { status: "ok", userId, user: data[0] ?? null };
-  } catch {
-    return { status: "transient_error" };
-  }
+  return resolveCurrentIdentity();
 }
 
 /**
@@ -305,9 +263,9 @@ export async function resolveClerkAdminRole(): Promise<ClerkAdminRoleResult> {
   if (result.status !== "ok") {
     return result;
   }
-  const role = (result.user?.publicMetadata as { role?: string } | null)
-    ?.role;
-  return { status: "ok", userId: result.userId, role };
+  const role =
+    result.actor?.id === result.subject ? result.actor.role : undefined;
+  return { status: "ok", userId: result.subject, role };
 }
 
 /**
@@ -322,8 +280,11 @@ export async function redirectFailClosed(
   returnPath: string,
   transientError: boolean
 ): Promise<never> {
-  const { auth } = await import("@clerk/nextjs/server");
-  const { userId } = await auth();
+  const identity = getIdentityProvider();
+  if (!identity.isConfigured()) {
+    redirect("/setup-required");
+  }
+  const userId = await identity.getSubject();
   if (!userId) {
     await redirectToSignIn(returnPath);
   }
@@ -352,9 +313,13 @@ export async function requireAdminOrDemoEvent(
   let transientError = false;
 
   // Admin path first when Clerk is configured and the user is an admin.
-  if (isClerkConfigured) {
-    const result = await resolveClerkAdminRole();
-    if (result.status === "ok" && result.role === "admin") {
+  if (isIdentityProviderConfigured()) {
+    const result = await resolveCurrentIdentity();
+    if (
+      result.status === "ok" &&
+      result.actor?.id === result.subject &&
+      result.actor.role === "admin"
+    ) {
       return { mode: "admin", readOnly: false };
     }
     transientError = result.status === "transient_error";
@@ -384,9 +349,9 @@ export async function requireAdminOrDemoEvent(
   }
 
   // Fail closed — identical outcomes to requireAdmin on failure, except a
-  // transient Clerk-API failure lands on /auth-retry instead of
+  // transient identity-provider failure lands on /auth-retry instead of
   // /unauthorized (#920).
-  if (!isClerkConfigured) {
+  if (!isIdentityProviderConfigured()) {
     redirect("/setup-required");
   }
   return redirectFailClosed(`/organizer/events/${eventSlug}`, transientError);
@@ -401,16 +366,16 @@ export async function requireAdminOrDemoEvent(
  * 403 wrong role).
  */
 export async function requireAdminApi(): Promise<NextResponse | null> {
-  if (!isClerkConfigured) {
+  const identity = getIdentityProvider();
+  if (!identity.isConfigured()) {
     return errorResponse("ERR_AUTH_003");
   }
-  const { auth, currentUser } = await import("@clerk/nextjs/server");
-  const { userId } = await auth();
+  const userId = await identity.getSubject();
   if (!userId) {
     return errorResponse("ERR_AUTH_001");
   }
-  const user = await currentUser();
-  const userRole = (user?.publicMetadata as { role?: string })?.role;
+  const user = await actorForSubject(identity, userId);
+  const userRole = user?.role;
   if (userRole !== "admin") {
     return errorResponse("ERR_AUTH_002");
   }
@@ -421,26 +386,23 @@ export async function requireAdminApi(): Promise<NextResponse | null> {
  * Returns null when unauthenticated OR when Clerk isn't configured — never a
  * synthetic demo user. Callers must handle null explicitly.
  */
-export async function getCurrentUser() {
-  if (!isClerkConfigured) {
+export async function getCurrentSubject(): Promise<string | null> {
+  const identity = getIdentityProvider();
+  if (!identity.isConfigured()) {
     return null;
   }
-  const { currentUser } = await import("@clerk/nextjs/server");
-  const user = await currentUser();
-  if (!user) return null;
-  const primaryEmail = user.emailAddresses.find(
-    (emailAddress) => emailAddress.id === user.primaryEmailAddressId
-  );
-  const verifiedPrimaryEmail =
-    primaryEmail?.verification?.status === "verified"
-      ? primaryEmail.emailAddress
-      : undefined;
-  return {
-    id: user.id,
-    email: verifiedPrimaryEmail,
-    firstName: user.firstName,
-    lastName: user.lastName,
-    imageUrl: user.imageUrl,
-    role: (user.publicMetadata as { role?: string })?.role || "attendee",
-  };
+  return identity.getSubject();
+}
+
+export async function getCurrentActor(): Promise<IdentityActor | null> {
+  const resolution = await resolveCurrentIdentity();
+  return resolution.status === "ok" &&
+    resolution.actor?.id === resolution.subject
+    ? resolution.actor
+    : null;
+}
+
+/** Backward-compatible name while product call sites migrate to Actor. */
+export async function getCurrentUser(): Promise<IdentityActor | null> {
+  return getCurrentActor();
 }

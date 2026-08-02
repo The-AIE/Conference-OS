@@ -15,7 +15,7 @@ import ContactVerification from './contact-verification';
 import { isResendConfigured } from '@/lib/resend';
 import { isTwilioConfigured } from '@/lib/twilio';
 import { verifyConfirmationToken } from '@/lib/confirmation-token';
-import { auth } from '@clerk/nextjs/server';
+import { getCurrentSubject } from '@/lib/auth';
 
 interface ConfirmationPageProps {
   params: Promise<{
@@ -120,7 +120,7 @@ export default async function ConfirmationPage({
   } else {
     const bareId = (registrationId || orderId || '').trim();
     if (bareId) {
-      const { userId } = await auth();
+      const userId = await getCurrentSubject();
       if (userId) {
         const owned = await prisma.registration.findFirst({
           where: {

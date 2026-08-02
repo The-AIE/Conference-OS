@@ -132,6 +132,7 @@ describe('fail-closed authentication (BACKLOG B-1)', () => {
   test('current user selects only the verified primary email address', async () => {
     process.env.CLERK_SECRET_KEY = 'sk_test_real';
     process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY = 'pk_test_real';
+    const auth = vi.fn().mockResolvedValue({ userId: 'user_1' });
     const currentUser = vi.fn().mockResolvedValue({
       id: 'user_1',
       primaryEmailAddressId: 'email_primary',
@@ -152,7 +153,7 @@ describe('fail-closed authentication (BACKLOG B-1)', () => {
       imageUrl: 'https://example.com/ada.png',
       publicMetadata: { role: 'admin' },
     });
-    vi.doMock('@clerk/nextjs/server', () => ({ currentUser }));
+    vi.doMock('@clerk/nextjs/server', () => ({ auth, currentUser }));
 
     const { getCurrentUser } = await freshAuth();
     await expect(getCurrentUser()).resolves.toMatchObject({

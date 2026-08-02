@@ -7,7 +7,7 @@ export const dynamic = 'force-dynamic';
 
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { requireAdminOrDemoEvent } from '@/lib/auth';
+import { getCurrentSubject, requireAdminOrDemoEvent } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { resolveCrmSubject } from '@/lib/crm/local';
 import { CRM_ROLE_LABELS, isCrmSubjectKind } from '@/lib/crm/local-core';
@@ -29,11 +29,7 @@ export default async function SupportCaseDetailPage({ params }: CasePageProps) {
 
   let currentClerkId: string | null = null;
   try {
-    if (process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY) {
-      const { auth } = await import('@clerk/nextjs/server');
-      const { userId } = await auth();
-      currentClerkId = userId ?? null;
-    }
+    currentClerkId = await getCurrentSubject();
   } catch {
     currentClerkId = null;
   }

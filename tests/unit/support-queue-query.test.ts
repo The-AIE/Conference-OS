@@ -16,6 +16,7 @@ import {
 vi.mock('next/link', () => ({ default: (props: object) => props }));
 vi.mock('next/navigation', () => ({ notFound: vi.fn() }));
 vi.mock('@/lib/auth', () => ({
+  getCurrentSubject: vi.fn().mockResolvedValue(null),
   requireAdmin: vi.fn(),
   requireAdminOrDemoEvent: vi.fn(),
 }));

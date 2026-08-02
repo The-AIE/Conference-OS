@@ -10,6 +10,7 @@ import { Toaster } from "sonner";
 import { BugReporter } from "@/components/bug-reporter";
 import { ClerkProviderWrapper } from "@/components/clerk-provider-wrapper";
 import { SitewideDemoIndicator } from "@/components/demo-discovery";
+import { TestModeBanner } from "@/components/test-mode-banner";
 import { AppErrorBoundary } from "@/components/error-boundary";
 import { PwaRegister } from "@/components/pwa-register";
 import { StickyCountdownBar } from "@/components/sticky-countdown-bar";
@@ -148,6 +149,11 @@ export default function RootLayout({
             STAGING — test data, not production. Stripe/Twilio use TEST credentials only.
           </div>
         )}
+        {/* Admin-only Test Mode indicator (#742): cookie-driven, sitewide,
+            client-read so it never breaks ISR. Above the demo/staging chrome
+            (z-[60]) since a bypassed identity must never be mistaken for a
+            real one. */}
+        <TestModeBanner />
         {/* UI-only demo session chrome (cookie-driven). Client cookie read
             preserves homepage ISR — admin layout also server-reads cookies
             for zero-flash on /organizer/* (scope split avoids double bars). */}

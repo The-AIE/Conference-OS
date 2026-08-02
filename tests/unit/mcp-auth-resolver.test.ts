@@ -265,6 +265,21 @@ describe("resolveMcpAuth HTTP auth resolver", () => {
     expect(body.error.message).toMatch(/mcpAdmin/i);
   });
 
+  it("cookie fallback rejects a currentUser from a different subject", async () => {
+    mocks.authenticateRequest.mockResolvedValue({ isSignedIn: false });
+    mocks.auth.mockResolvedValue({ userId: "authenticated_subject" });
+    mocks.currentUser.mockResolvedValue({
+      id: "different_actor",
+      publicMetadata: { mcpAdmin: true },
+    });
+
+    const result = await resolveMcpAuth(mcpRequest());
+    const { status, body } = await asJsonRpcError(result);
+
+    expect(status).toBe(401);
+    expect(body.error.message).toMatch(/Unauthorized|Authenticate/i);
+  });
+
   it("invalid cos_ key normalizes validateApiKey failure to JSON-RPC 401", async () => {
     mocks.validateApiKey.mockResolvedValue(
       NextResponse.json(

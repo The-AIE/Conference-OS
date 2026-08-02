@@ -6,7 +6,7 @@
 export const dynamic = 'force-dynamic';
 
 import { notFound } from 'next/navigation';
-import { requireAdminOrDemoEvent } from '@/lib/auth';
+import { getCurrentSubject, requireAdminOrDemoEvent } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import {
   parseHiddenCategoriesParam,
@@ -16,14 +16,13 @@ import { getActivityFeedPage } from '@/lib/activity-feed-server';
 import { parseCursorParam, type SearchParamsRecord } from '@/lib/list-pagination';
 import { ActivityFeedClient } from './activity-feed-client';
 
-/** Best-effort Clerk id for per-organizer filter persistence (demo → local). */
+/** Best-effort actor id for per-organizer filter persistence (demo → local). */
 async function resolveOrganizerKey(): Promise<string> {
   try {
-    const { auth } = await import('@clerk/nextjs/server');
-    const { userId } = await auth();
+    const userId = await getCurrentSubject();
     if (userId) return userId;
   } catch {
-    // Clerk unavailable or misconfigured — fall through.
+    // Identity provider unavailable or misconfigured — fall through.
   }
   return 'local';
 }

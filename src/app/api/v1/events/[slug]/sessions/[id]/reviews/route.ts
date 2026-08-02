@@ -15,7 +15,7 @@ import {
   clientIpFromRequest,
   rateLimitResponse,
 } from "@/lib/rate-limit";
-import { auth } from "@clerk/nextjs/server";
+import { getCurrentSubject } from "@/lib/auth";
 
 // GET - list approved reviews for a session
 export async function GET(
@@ -72,7 +72,7 @@ export async function POST(
   }
 
   const { slug, id: sessionId } = await params;
-  const { userId } = await auth();
+  const userId = await getCurrentSubject();
 
   const { requirePublicEventAccess } = await import(
     "@/lib/public-event-access"

@@ -7,7 +7,7 @@ export const dynamic = 'force-dynamic';
 
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { requireAdminOrDemoEvent } from '@/lib/auth';
+import { getCurrentSubject, requireAdminOrDemoEvent } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { PRESENCE_STALE_MS } from '@/lib/support/presence';
 import { loadCsatRollup } from '@/lib/support/csat';
@@ -142,11 +142,7 @@ export default async function SupportDeskPage({
   let currentViewId: string | null = query.view?.trim() || null;
   let clerkUserId: string | null = null;
   try {
-    if (process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY) {
-      const { auth } = await import('@clerk/nextjs/server');
-      const { userId } = await auth();
-      clerkUserId = userId ?? null;
-    }
+    clerkUserId = await getCurrentSubject();
   } catch {
     clerkUserId = null;
   }

@@ -288,6 +288,37 @@ describe("getEventMemberAccess (#446)", () => {
     expect(eventMemberAllows(access, "cfp:review")).toBe(false);
   });
 
+  it("does not carry a membership from one event into another", async () => {
+    mocks.auth.mockResolvedValue({ userId: "user_rev" });
+    mocks.currentUser.mockResolvedValue(
+      verifiedUser("user_rev", "rev@example.com")
+    );
+    mocks.findFirst.mockImplementation(
+      ({ where }: { where: { eventId: string } }) =>
+        where.eventId === "event_1"
+          ? {
+              id: "em_1",
+              role: "REVIEWER",
+              userId: "user_rev",
+              status: "ACTIVE",
+            }
+          : null
+    );
+
+    const { getEventMemberAccess, eventMemberAllows } = await freshMember();
+    const eventOne = await getEventMemberAccess("event_1");
+    const eventTwo = await getEventMemberAccess("event_2");
+
+    expect(eventMemberAllows(eventOne, "cfp:review")).toBe(true);
+    expect(eventTwo).toBeNull();
+    expect(eventMemberAllows(eventTwo, "cfp:review")).toBe(false);
+    expect(mocks.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ eventId: "event_2" }),
+      })
+    );
+  });
+
   it("auto-links userId when matched by email", async () => {
     mocks.auth.mockResolvedValue({ userId: "user_new" });
     mocks.currentUser.mockResolvedValue(

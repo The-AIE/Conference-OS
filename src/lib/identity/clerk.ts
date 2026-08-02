@@ -1,0 +1,154 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import "server-only";
+import { assertClerkProductionKeys } from "@/lib/clerk-production-keys";
+import type {
+  IdentityActor,
+  IdentityProvider,
+  IdentityResolution,
+} from "@/lib/identity/types";
+
+// Production hard-assert: refuse Clerk development keys (issue #120).
+// No-op for local/preview/staging. See docs/runbooks/issue-120-clerk-production-keys.md.
+assertClerkProductionKeys();
+
+type ClerkEmailLike = {
+  id: string;
+  emailAddress: string;
+  verification?: { status?: string | null } | null;
+};
+
+export type ClerkUserLike = {
+  id: string;
+  primaryEmailAddressId?: string | null;
+  emailAddresses?: ClerkEmailLike[];
+  firstName?: string | null;
+  lastName?: string | null;
+  imageUrl?: string | null;
+  publicMetadata?: unknown;
+};
+
+/** Pure configuration check shared by the adapter and compatibility export. */
+export function isClerkIdentityConfigured(
+  env: Record<string, string | undefined> = process.env
+): boolean {
+  return Boolean(
+    env.CLERK_SECRET_KEY &&
+      env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY &&
+      !env.CLERK_SECRET_KEY.includes("placeholder") &&
+      !env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY.includes("placeholder")
+  );
+}
+
+/** Map the provider SDK object to the stable ConferenceOS actor contract. */
+export function mapClerkUserToActor(user: ClerkUserLike): IdentityActor {
+  const primaryEmail = (user.emailAddresses ?? []).find(
+    (emailAddress) => emailAddress.id === user.primaryEmailAddressId
+  );
+  const verifiedPrimaryEmail =
+    primaryEmail?.verification?.status === "verified"
+      ? primaryEmail.emailAddress
+      : undefined;
+  const rawRole = (user.publicMetadata as { role?: unknown } | null)?.role;
+  const role =
+    typeof rawRole === "string" && rawRole.length > 0
+      ? rawRole
+      : "attendee";
+
+  return {
+    id: user.id,
+    email: verifiedPrimaryEmail,
+    firstName: user.firstName ?? null,
+    lastName: user.lastName ?? null,
+    imageUrl: user.imageUrl ?? null,
+    role,
+  };
+}
+
+const CLERK_ATTEMPT_TIMEOUT_MS = 900;
+const CLERK_RETRY_BACKOFF_MS = 150;
+
+class ClerkAttemptTimeoutError extends Error {
+  constructor() {
+    super("Clerk API attempt exceeded its timeout budget");
+    this.name = "ClerkAttemptTimeoutError";
+  }
+}
+
+async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  let timer!: ReturnType<typeof setTimeout>;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new ClerkAttemptTimeoutError()), ms);
+  });
+  try {
+    return await Promise.race([promise, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Resolve Clerk identity with the dedup-safe retry introduced by #920.
+ * Attempt two uses the list-by-id endpoint because repeating currentUser()
+ * can replay Next.js request memoization's cached rejection for attempt one.
+ */
+export async function resolveClerkIdentity(): Promise<IdentityResolution> {
+  if (!isClerkIdentityConfigured()) return { status: "unconfigured" };
+
+  const { auth, currentUser } = await import("@clerk/nextjs/server");
+  const { userId } = await auth();
+  if (!userId) return { status: "unauthenticated" };
+
+  try {
+    const user = await withTimeout(currentUser(), CLERK_ATTEMPT_TIMEOUT_MS);
+    return {
+      status: "ok",
+      subject: userId,
+      actor: user ? mapClerkUserToActor(user) : null,
+    };
+  } catch {
+    // Fall through to a genuinely different Clerk endpoint.
+  }
+
+  await new Promise((resolve) => setTimeout(resolve, CLERK_RETRY_BACKOFF_MS));
+
+  try {
+    const { clerkClient } = await import("@clerk/nextjs/server");
+    const client = await clerkClient();
+    const { data } = await withTimeout(
+      client.users.getUserList({ userId: [userId], limit: 1 }),
+      CLERK_ATTEMPT_TIMEOUT_MS
+    );
+    const user = data[0] ?? null;
+    return {
+      status: "ok",
+      subject: userId,
+      actor: user ? mapClerkUserToActor(user) : null,
+    };
+  } catch {
+    return { status: "transient_error" };
+  }
+}
+
+export const clerkIdentityProvider: IdentityProvider = {
+  name: "clerk",
+  isConfigured: () => isClerkIdentityConfigured(),
+  resolveActor: resolveClerkIdentity,
+  async getSubject() {
+    if (!isClerkIdentityConfigured()) return null;
+    const { auth } = await import("@clerk/nextjs/server");
+    const { userId } = await auth();
+    return userId ?? null;
+  },
+  async getActor() {
+    const resolution = await resolveClerkIdentity();
+    return resolution.status === "ok" &&
+      resolution.actor?.id === resolution.subject
+      ? resolution.actor
+      : null;
+  },
+};

@@ -5,7 +5,7 @@
  * via any medium, is strictly prohibited.
  */
 
-import { getCurrentUser } from '@/lib/auth';
+import { getCurrentUserOrTestIdentity } from '@/lib/test-mode-server';
 import { prisma } from '@/lib/db';
 import { assertNotDemoEvent } from '@/lib/demo-mode-guard';
 import { revalidatePath } from 'next/cache';
@@ -35,7 +35,7 @@ function fail(error: unknown): ActionResult {
  * contact-email match (auto-links), or admin. Throws when not allowed.
  */
 async function authorize(eventSponsorId: string) {
-  const user = await getCurrentUser();
+  const user = await getCurrentUserOrTestIdentity();
   if (!user) throw new Error('Sign in to manage your sponsorship.');
 
   const es = await prisma.eventSponsor.findUnique({
