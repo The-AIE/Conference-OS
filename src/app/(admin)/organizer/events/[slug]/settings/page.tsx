@@ -54,6 +54,16 @@ export default async function SettingsPage({ params, searchParams }: SettingsPag
         orderBy: [{ displayOrder: 'asc' }, { createdAt: 'asc' }],
       },
       pageConfig: true,
+      // #322: hero marquee orgs for the Public page settings tab.
+      attendeeOrganizations: {
+        orderBy: [{ displayOrder: 'asc' }, { createdAt: 'asc' }],
+        select: {
+          id: true,
+          name: true,
+          logoUrl: true,
+          displayOrder: true,
+        },
+      },
     },
   });
 
@@ -64,8 +74,9 @@ export default async function SettingsPage({ params, searchParams }: SettingsPag
   // #116: never send the password hash to the client — only a boolean flag.
   // Keep accessPasswordHash: null so Event-typed child sections still typecheck.
   const hasAccessPassword = Boolean(event.accessPasswordHash);
+  const { attendeeOrganizations, ...eventWithoutOrgs } = event;
   const clientEvent = {
-    ...event,
+    ...eventWithoutOrgs,
     accessPasswordHash: null as string | null,
     hasAccessPassword,
   };
@@ -109,6 +120,7 @@ export default async function SettingsPage({ params, searchParams }: SettingsPag
       discordSettings={toDiscordSettingsDto(discordIntegration)}
       testimonials={testimonials}
       embedConfigs={embedConfigs.map((c) => toEmbedConfigDto(c))}
+      attendeeOrganizations={attendeeOrganizations}
       initialTab={initialTab}
     />
   );

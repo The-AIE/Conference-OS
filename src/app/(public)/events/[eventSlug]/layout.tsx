@@ -18,6 +18,7 @@ import {
   DemoOptInBanner,
   DemoRoleSelector,
 } from '@/components/demo-discovery';
+import { EventPublicFooter } from '@/components/event-public-footer';
 import { readDemoSessionCookies } from '@/lib/demo-mode-session-server';
 import {
   CSP_NONCE_HEADER,
@@ -73,6 +74,11 @@ export default async function EventPublicLayout({
   const event = await prisma.event.findUnique({
     where: { slug: eventSlug },
     select: {
+      name: true,
+      logoUrl: true,
+      xHandle: true,
+      linkedinUrl: true,
+      websiteUrl: true,
       demoMode: true,
       visibility: true,
       accessPasswordHash: true,
@@ -86,6 +92,7 @@ export default async function EventPublicLayout({
       metaPixelId: true,
       linkedinPartnerId: true,
       customHeadScripts: true,
+      pageConfig: { select: { logoUrl: true } },
     },
   });
 
@@ -217,6 +224,21 @@ s.parentNode.insertBefore(b,s)})(window.lintrk);`}
       ) : null}
 
       {children}
+
+      {/* #322: site-wide event footer on every public event page (socials,
+          branding, standard links). Replaces the minimal public-layout
+          footer for event routes (see (public)/layout.tsx). */}
+      <EventPublicFooter
+        eventSlug={eventSlug}
+        eventName={event.name}
+        logoUrl={event.pageConfig?.logoUrl || event.logoUrl}
+        social={{
+          xHandle: event.xHandle,
+          linkedinUrl: event.linkedinUrl,
+          websiteUrl: event.websiteUrl,
+        }}
+        visualTemplate={visualTemplate}
+      />
     </div>
   );
 }

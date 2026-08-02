@@ -37,6 +37,7 @@ import EmbedsSection from './sections/embeds';
 import type { SlackSettingsDto } from '@/lib/integrations/slack';
 import type { EmbedConfigDto } from '@/lib/embed-config';
 import type { DiscordSettingsDto } from '@/lib/integrations/discord';
+import type { AttendeeOrganizationDto } from './actions';
 
 type EventWithRelations = Event & {
   venue: (Venue & { rooms: Room[] }) | null;
@@ -56,6 +57,8 @@ interface SettingsPageClientProps {
   discordSettings: DiscordSettingsDto;
   testimonials: EventTestimonial[];
   embedConfigs: EmbedConfigDto[];
+  /** #322: curated attendee orgs for the public hero marquee. */
+  attendeeOrganizations?: AttendeeOrganizationDto[];
   initialTab?: string;
 }
 
@@ -111,6 +114,7 @@ export default function SettingsPageClient({
   discordSettings,
   testimonials,
   embedConfigs,
+  attendeeOrganizations = [],
   initialTab,
 }: SettingsPageClientProps) {
   const [activeTab, setActiveTab] = useState<SectionTab>(
@@ -168,7 +172,11 @@ export default function SettingsPageClient({
             <BrandingSection event={event} />
           )}
           {activeTab === 'public-page' && (
-            <PublicPageSection event={event} pageConfig={event.pageConfig} />
+            <PublicPageSection
+              event={event}
+              pageConfig={event.pageConfig}
+              attendeeOrganizations={attendeeOrganizations}
+            />
           )}
           {activeTab === 'custom-domain' && (
             <CustomDomainSection

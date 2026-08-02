@@ -18,11 +18,17 @@ import {
 } from '@/lib/event-page-config';
 import { getEventTypeLabel } from '@/lib/event-type';
 import { getReadableTextColor } from '@/lib/theme';
-import { updateEventPageConfig } from '../actions';
+import {
+  updateEventPageConfig,
+  type AttendeeOrganizationDto,
+} from '../actions';
+import AttendeeOrganizationsSection from './attendee-organizations';
 
 interface PublicPageSectionProps {
   event: Event;
   pageConfig: EventPageConfig | null;
+  /** #322: curated orgs for the public hero marquee. */
+  attendeeOrganizations?: AttendeeOrganizationDto[];
 }
 
 const HEX_RE = /^#[0-9a-fA-F]{6}$/;
@@ -85,6 +91,7 @@ function ColorField({
 export default function PublicPageSection({
   event,
   pageConfig,
+  attendeeOrganizations = [],
 }: PublicPageSectionProps) {
   const [isLoading, setIsLoading] = useState(false);
   const [sections, setSections] = useState<SectionConfigEntry[]>(() =>
@@ -340,6 +347,12 @@ export default function PublicPageSection({
           </div>
         </div>
       </div>
+
+      {/* #322: attendee-organization marquee under the hero */}
+      <AttendeeOrganizationsSection
+        eventId={event.id}
+        initialOrgs={attendeeOrganizations}
+      />
 
       {/* About */}
       <div>

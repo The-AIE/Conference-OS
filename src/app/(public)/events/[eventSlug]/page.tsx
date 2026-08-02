@@ -42,6 +42,7 @@ import {
   isEventRegistrationClosed,
   resolvePublicTicketCta,
 } from '@/lib/external-ticket';
+import { formatEventFormatLabel } from '@/lib/event-hero-ctas';
 import { resolveVisualTemplate } from '@/lib/visual-templates';
 
 const FEATURED_SPEAKER_LIMIT = 8;
@@ -157,6 +158,11 @@ export default async function EventPage({ params, searchParams }: EventPageProps
     include: {
       venue: true,
       pageConfig: true,
+      // #322: curated attendee orgs for the hero marquee (ordered).
+      attendeeOrganizations: {
+        orderBy: [{ displayOrder: 'asc' }, { createdAt: 'asc' }],
+        select: { name: true, logoUrl: true },
+      },
       tracks: {
         where: { sessions: { some: { isPublished: true } } },
         include: {
@@ -185,6 +191,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
         select: {
           registrations: true,
           volunteerNeeds: { where: { isPublished: true } },
+          ticketTypes: true,
         },
       },
     },
@@ -333,7 +340,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
           resolved={resolved}
           eventType={event.eventType}
           dateRange={dateRange}
-          eventFormatLabel={event.eventFormat.replace(/_/g, ' ').toLowerCase()}
+          eventFormatLabel={formatEventFormatLabel(event.eventFormat)}
           venue={
             event.venue
               ? {
@@ -346,14 +353,16 @@ export default async function EventPage({ params, searchParams }: EventPageProps
           capacityAvailability={capacityAvailability}
           registrationClosed={registrationClosed}
           scheduleIsPublished={scheduleIsPublished}
-          social={{
-            xHandle: event.xHandle,
-            linkedinUrl: event.linkedinUrl,
-            websiteUrl: event.websiteUrl,
-          }}
           ticketSaleOpen={ticketCta.kind !== 'hidden'}
           ticketCtaHref={ticketCta.kind === 'hidden' ? null : ticketCta.href}
           ticketCtaExternal={ticketCta.kind === 'external'}
+          ticketCtaKind={ticketCta.kind}
+          hasTicketTypes={event._count.ticketTypes > 0}
+          attendeeOrganizations={event.attendeeOrganizations.map((org) => ({
+            name: org.name,
+            imageUrl: org.logoUrl,
+            kind: 'company' as const,
+          }))}
           cfpOpen={typeCapabilities.showCfp && event.cfpOpen}
           scholarshipOpen={event.scholarshipOpen}
           hasPublishedVolunteerNeeds={hasPublishedVolunteerNeeds}
