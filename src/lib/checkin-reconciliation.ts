@@ -15,6 +15,7 @@ import type {
 import { ACTIVITY_EVENT_NAMES } from '@/lib/activity-write';
 import { recordActivity } from '@/lib/activity-write-server';
 import { mirrorCosCheckInToLuma } from '@/lib/luma-checkin-sync';
+import { logError } from '@/lib/logger';
 
 const MAX_IDENTIFIER_LENGTH = 512;
 const MAX_OFFLINE_AGE_MS = 7 * 24 * 60 * 60 * 1000;
@@ -244,8 +245,14 @@ export async function reconcileCheckInScan(
         eventId,
         registrationId: registration.id,
       });
-    } catch {
-      // swallow — mirror is best-effort
+    } catch (error) {
+      // Mirror is best-effort and never blocks the door scan, but the failure
+      // must stay observable so a persistently broken mirror is not invisible.
+      logError('COS→Luma check-in mirror failed', error, {
+        scope: 'checkin-reconciliation',
+        eventId,
+        registrationId: registration.id,
+      });
     }
 
     return {

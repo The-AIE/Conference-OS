@@ -14,6 +14,7 @@ import {
   type SlackMessageInput,
 } from '@/lib/integrations/slack';
 import { openSecret, SECRET_AAD } from '@/lib/secrets-encryption';
+import { logError } from '@/lib/logger';
 
 const TICKET_MILESTONES = [25, 50, 75, 100] as const;
 const CONFIRMED_REGISTRATION_STATUSES = [
@@ -381,8 +382,13 @@ export async function notifySlackRegistrationConfirmed(input: {
         },
       });
     }
-  } catch {
+  } catch (error) {
     // Best-effort side effect after the registration transaction commits.
+    // Never rethrows, but the failure must stay observable in telemetry.
+    logError('Slack registration/milestone notification failed', error, {
+      scope: 'slack-notifications',
+      eventId: input.eventId,
+    });
   }
 }
 
@@ -438,8 +444,14 @@ export async function retryFailedSlackRegistrationConfirmation(
       await notifySlackRegistrationConfirmed(input);
     }
     return true;
-  } catch {
+  } catch (error) {
     // Best-effort side effect after the payment transaction committed.
+    // Never rethrows, but the failure must stay observable in telemetry.
+    logError('Slack registration-confirmation retry failed', error, {
+      scope: 'slack-notifications',
+      eventId: input.eventId,
+      sourceKey: input.sourceKey,
+    });
     return false;
   }
 }

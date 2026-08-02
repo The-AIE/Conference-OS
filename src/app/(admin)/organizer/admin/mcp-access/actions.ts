@@ -14,6 +14,7 @@ import {
 } from "@/lib/mcp-admin-users";
 import { prisma } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
+import { logError } from "@/lib/logger";
 
 export type ToggleMcpAdminResult =
   | { success: true; user: McpAccessUserRow }
@@ -64,8 +65,15 @@ export async function toggleMcpAdminAction(
         },
       },
     });
-  } catch {
-    // Audit failure must not block the toggle — flag is already written to Clerk.
+  } catch (error) {
+    // Audit failure must not block the toggle — flag is already written to
+    // Clerk — but a dropped audit write must stay observable in telemetry.
+    logError("MCP admin audit-log write failed", error, {
+      scope: "mcp-access",
+      targetUserId: userId,
+      actorId: actor?.id ?? "unknown",
+      enabled,
+    });
   }
 
   return { success: true, user: result.user };

@@ -15,6 +15,7 @@ import {
 } from '@/lib/integrations/discord';
 import { reachedTicketMilestones } from '@/lib/integrations/slack-notifications';
 import { openSecret, SECRET_AAD } from '@/lib/secrets-encryption';
+import { logError } from '@/lib/logger';
 
 const CONFIRMED_REGISTRATION_STATUSES = [
   'GROUP_RESERVED',
@@ -335,8 +336,13 @@ export async function notifyDiscordRegistrationConfirmed(input: {
         },
       });
     }
-  } catch {
+  } catch (error) {
     // Best-effort side effect after the registration transaction commits.
+    // Never rethrows, but the failure must stay observable in telemetry.
+    logError('Discord registration/milestone notification failed', error, {
+      scope: 'discord-notifications',
+      eventId: input.eventId,
+    });
   }
 }
 
@@ -392,8 +398,14 @@ export async function retryFailedDiscordRegistrationConfirmation(
       await notifyDiscordRegistrationConfirmed(input);
     }
     return true;
-  } catch {
+  } catch (error) {
     // Best-effort side effect after the payment transaction committed.
+    // Never rethrows, but the failure must stay observable in telemetry.
+    logError('Discord registration-confirmation retry failed', error, {
+      scope: 'discord-notifications',
+      eventId: input.eventId,
+      sourceKey: input.sourceKey,
+    });
     return false;
   }
 }
