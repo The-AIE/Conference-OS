@@ -88,3 +88,77 @@ describe("withSerializableRetry (#80 code review — lost-update fix)", () => {
     expect(mocks.transaction).toHaveBeenCalledTimes(3);
   });
 });
+
+describe("withSerializableRetry options (#972 round 10 review, HIGH finding)", () => {
+  // `deleteEvent`'s cascade-delete transaction can exceed Prisma's 5000ms
+  // default timeout for a populated event, making it permanently
+  // undeletable. The fix threads an optional `{ timeout, maxWait }` through
+  // to the real `prisma.$transaction` call. A real elapsed-time timeout
+  // can't be exercised against a mocked `$transaction` (there's no actual
+  // Postgres transaction here to time out) — these tests instead prove the
+  // option is correctly threaded through, which is the mechanism the fix
+  // relies on; see delete-event-attachment-cleanup.test.ts for the same
+  // proof against the real `deleteEvent` call site.
+  it("passes an explicit timeout through to prisma.$transaction when provided", async () => {
+    mocks.transaction.mockImplementation(async (fn: (tx: unknown) => unknown) =>
+      fn("fake-tx"),
+    );
+    const fn = vi.fn().mockResolvedValue("ok");
+
+    await withSerializableRetry(fn, { timeout: 30_000 });
+
+    expect(mocks.transaction).toHaveBeenCalledWith(fn, {
+      isolationLevel: "Serializable",
+      timeout: 30_000,
+    });
+  });
+
+  it("passes an explicit maxWait through to prisma.$transaction when provided", async () => {
+    mocks.transaction.mockImplementation(async (fn: (tx: unknown) => unknown) =>
+      fn("fake-tx"),
+    );
+    const fn = vi.fn().mockResolvedValue("ok");
+
+    await withSerializableRetry(fn, { timeout: 30_000, maxWait: 5_000 });
+
+    expect(mocks.transaction).toHaveBeenCalledWith(fn, {
+      isolationLevel: "Serializable",
+      timeout: 30_000,
+      maxWait: 5_000,
+    });
+  });
+
+  it("omits timeout/maxWait entirely when no options are passed, so every existing caller keeps Prisma's own defaults", async () => {
+    mocks.transaction.mockImplementation(async (fn: (tx: unknown) => unknown) =>
+      fn("fake-tx"),
+    );
+    const fn = vi.fn().mockResolvedValue("ok");
+
+    await withSerializableRetry(fn);
+
+    const optionsArg = mocks.transaction.mock.calls[0][1] as Record<string, unknown>;
+    expect(optionsArg).toEqual({ isolationLevel: "Serializable" });
+    expect("timeout" in optionsArg).toBe(false);
+    expect("maxWait" in optionsArg).toBe(false);
+  });
+
+  it("still retries on P2034 when an explicit timeout is also provided", async () => {
+    mocks.transaction
+      .mockRejectedValueOnce(new FakePrismaClientKnownRequestError("P2034"))
+      .mockImplementationOnce(async (fn: (tx: unknown) => unknown) => fn("tx"));
+    const fn = vi.fn().mockResolvedValue("ok-second-try");
+
+    const result = await withSerializableRetry(fn, { timeout: 30_000 });
+
+    expect(result).toBe("ok-second-try");
+    expect(mocks.transaction).toHaveBeenCalledTimes(2);
+    expect(mocks.transaction).toHaveBeenNthCalledWith(1, fn, {
+      isolationLevel: "Serializable",
+      timeout: 30_000,
+    });
+    expect(mocks.transaction).toHaveBeenNthCalledWith(2, fn, {
+      isolationLevel: "Serializable",
+      timeout: 30_000,
+    });
+  });
+});

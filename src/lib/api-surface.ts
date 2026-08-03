@@ -642,6 +642,41 @@ export const API_SURFACE: readonly ApiRouteEntry[] = [
       },
     ],
   },
+  {
+    path: "/api/uploadthing",
+    source: "src/app/api/uploadthing/route.ts",
+    audience: "session",
+    operations: [
+      {
+        method: "GET",
+        summary: "UploadThing route-handler config/manifest endpoint",
+        auth: "none",
+        notes:
+          "#972 round 3 review (NIT): this GET is UploadThing's own " +
+          "public route manifest — `createRouteHandler`'s GET never " +
+          "invokes the file router's `.middleware()`, so no auth of any " +
+          "kind (Clerk or otherwise) runs for it. The previous " +
+          "`clerk_session` label was stale/incorrect; only POST reaches " +
+          "requireEventMemberAction.",
+      },
+      {
+        method: "POST",
+        summary: "Presign and complete Production Hub task attachment uploads",
+        auth: "clerk_session",
+        notes:
+          "#972 round 3 review (NIT): one POST handler serves two distinct " +
+          "phases with different callers/auth. Presign (browser call before " +
+          "upload) IS Clerk-gated: the file router's `.middleware()` calls " +
+          "requireEventMemberAction(eventId, 'tasks:manage') — an ACTIVE " +
+          "EventMember (OWNER/ADMIN) OR global admin, not site-admin-only " +
+          "(#972 round 2 review; no longer clerk_admin). Completion " +
+          "(`onUploadComplete`) is a server-to-server callback from " +
+          "UploadThing's own infrastructure after the file is stored — " +
+          "provider-authenticated (signed by UploadThing), not a Clerk " +
+          "session. `clerk_session` here describes the presign phase only.",
+      },
+    ],
+  },
 
   // ── Versioned REST API ──────────────────────────────────────────────
   {

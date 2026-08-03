@@ -1,0 +1,353 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import { z } from 'zod';
+import { createUploadthing, type FileRouter } from 'uploadthing/next';
+import { UploadThingError } from 'uploadthing/server';
+import { Prisma } from '@prisma/client';
+import { prisma } from '@/lib/db';
+import { requireEventMemberAction } from '@/lib/event-member';
+import { withSerializableRetry } from '@/lib/prisma-retry';
+import {
+  PROJECT_ATTACHMENT_MAX_BYTES,
+  PROJECT_ATTACHMENT_MAX_PER_TASK,
+  PROJECT_ATTACHMENT_UPLOADTHING_ROUTES,
+  isAllowedAttachmentContentType,
+  isAllowedUploadThingUrl,
+  validateUploadCandidateFiles,
+} from '@/lib/project-collab-core';
+import { deleteUploadThingFiles } from '@/lib/uploadthing-cleanup';
+import { recordActivity } from '@/lib/activity-write-server';
+import { ACTIVITY_EVENT_NAMES } from '@/lib/activity-write';
+
+const f = createUploadthing();
+
+/**
+ * Best-effort provider cleanup for a file that was uploaded but then rejected
+ * by onUploadComplete (finding 1) — never lets cleanup failure mask the
+ * rejection result.
+ *
+ * #972 round 3 review, BLOCKER: never delete a `fileKey` that currently
+ * exists in the database, full stop. This function is called from several
+ * rejection branches (bad content type, oversized file, invalid URL, the
+ * "already recorded for a different task" branch, and the generic
+ * persistence-failure catch), and more than one of those can race a
+ * DIFFERENT callback that legitimately owns this exact fileKey by the time
+ * we get here (e.g. two concurrent callbacks for the same file: the loser
+ * lands in the generic catch below with a stale belief that "my insert
+ * failed," but the winner's row already exists and actively references
+ * this provider object). Always re-check existence immediately before any
+ * delete call — if a row now owns this key, the file is no longer ours to
+ * delete, and we skip cleanup entirely rather than removing a file the
+ * database still points at.
+ */
+async function rejectUploadedFile<T extends { ok: false; error: string }>(
+  fileKey: string | null | undefined,
+  result: T
+): Promise<T> {
+  if (fileKey) {
+    const owner = await prisma.projectTaskAttachment.findUnique({
+      where: { fileKey },
+      select: { id: true },
+    });
+    if (owner) {
+      return result;
+    }
+  }
+  await deleteUploadThingFiles([fileKey]).catch(() => undefined);
+  return result;
+}
+
+/**
+ * Client-side UploadThing router for Production Hub task attachments (#972).
+ *
+ * Security boundary (Tier C):
+ * - Auth: event-scoped `tasks:manage` via EventMember (OWNER/ADMIN) or global
+ *   admin — same authorization spine as the rest of the Production Hub
+ *   (review finding 3; no site-global requireAdmin).
+ * - Types: exact MIME routes only (no `blob`, no broad `text`) so UploadThing
+ *   refuses disallowed types BEFORE presigning; middleware re-validates the
+ *   client-declared type/size/cap before any presign (finding 1).
+ * - Caps: per-task attachment cap enforced inside a SERIALIZABLE transaction
+ *   at completion so concurrent callbacks cannot overshoot (finding 10).
+ * - Persistence: onUploadComplete writes URL metadata + provider fileKey only
+ *   (never blobs); any post-upload rejection deletes the vendor copy
+ *   (findings 1–2).
+ */
+export const ourFileRouter = {
+  projectTaskAttachment: f(PROJECT_ATTACHMENT_UPLOADTHING_ROUTES)
+    .input(
+      z.object({
+        // Cuid-ish ids used by Prisma @default(cuid()) — reject obvious junk early.
+        taskId: z
+          .string()
+          .trim()
+          .min(8)
+          .max(64)
+          .regex(/^[a-z][a-z0-9_-]*$/i, 'Invalid task id'),
+      })
+    )
+    .middleware(async ({ input, files }) => {
+      const { taskId } = input;
+
+      const task = await prisma.projectTask.findFirst({
+        where: { id: taskId },
+        select: {
+          id: true,
+          eventId: true,
+          projectId: true,
+          title: true,
+          event: { select: { id: true, slug: true } },
+          project: { select: { id: true, eventId: true } },
+          _count: { select: { attachments: true } },
+        },
+      });
+      if (!task || !task.event || !task.project) {
+        // Do not leak whether the id exists vs cross-event — same message.
+        throw new UploadThingError('Task not found');
+      }
+      // Defense in depth: denormalized eventId must match the project's event.
+      if (task.eventId !== task.project.eventId || task.eventId !== task.event.id) {
+        throw new UploadThingError('Task not found');
+      }
+
+      // Event-scoped authorization (finding 3): uploads need tasks:manage on
+      // THIS task's event (EventMember OWNER/ADMIN or global admin).
+      const access = await requireEventMemberAction(task.eventId, 'tasks:manage');
+      if (!access) {
+        throw new UploadThingError('Unauthorized');
+      }
+
+      // Validate the client-declared files BEFORE presigning (finding 1):
+      // MIME allowlist, per-file size, and per-task cap headroom.
+      const candidates = validateUploadCandidateFiles(
+        files.map((file) => ({ name: file.name, size: file.size, type: file.type })),
+        task._count.attachments
+      );
+      if (!candidates.ok) {
+        throw new UploadThingError(candidates.error);
+      }
+
+      return {
+        userId: access.clerkUserId,
+        taskId: task.id,
+        eventId: task.eventId,
+        projectId: task.projectId,
+        taskTitle: task.title,
+        eventSlug: task.event.slug,
+      };
+    })
+    .onUploadComplete(async ({ metadata, file }) => {
+      const contentType = file.type || 'application/octet-stream';
+      if (!isAllowedAttachmentContentType(contentType)) {
+        console.error('Rejected attachment content type after upload', contentType);
+        return rejectUploadedFile(file.key, {
+          ok: false as const,
+          error: 'File type not allowed',
+        });
+      }
+      if (file.size <= 0 || file.size > PROJECT_ATTACHMENT_MAX_BYTES) {
+        return rejectUploadedFile(file.key, {
+          ok: false as const,
+          error: 'File too large',
+        });
+      }
+
+      const url = file.ufsUrl || file.url;
+      if (!url || !isAllowedUploadThingUrl(url)) {
+        console.error('Rejected non-UploadThing attachment URL');
+        return rejectUploadedFile(file.key, {
+          ok: false as const,
+          error: 'Invalid file URL',
+        });
+      }
+
+      // Cap + task re-verification + insert are one SERIALIZABLE transaction
+      // (finding 10): concurrent completion callbacks cannot all observe 19
+      // rows and overshoot the per-task cap — conflicting writers retry and
+      // then see the true count.
+      let row: {
+        id: string;
+        filename: string;
+        url: string;
+        contentType: string;
+        sizeBytes: number;
+      } | null = null;
+      let rejection: string | null = null;
+      try {
+        row = await withSerializableRetry(async (tx) => {
+          // Idempotency (round 2 review, HIGH finding): a retried/replayed
+          // callback for the SAME provider file must be a no-op — not a
+          // duplicate row, and not a second attempt against the per-task
+          // cap (which, on a replay after the cap had since filled, would
+          // otherwise reject a file that was already accepted and go on to
+          // delete the WRONG — original, still-referenced — provider
+          // object via rejectUploadedFile). The `fileKey` unique index
+          // makes this lookup exact.
+          //
+          // #972 round 5 review, HIGH — round 7's re-review explicitly
+          // ruled this ACCEPTABLE TO DEFER (see PR #1026 review comments);
+          // this lookup is ALSO the exact vulnerable point of a narrower,
+          // separate race. It only recognizes a replay while the original
+          // attachment row still exists. If a human deletes the attachment
+          // (task-collab-actions.ts `deleteTaskAttachmentAction`, which
+          // hard-deletes the row and its provider file) and UploadThing then
+          // redelivers the ORIGINAL `onUploadComplete` callback for that same
+          // `fileKey`, this lookup finds nothing, falls through to the
+          // create branch below, and resurrects a row pointing at a
+          // provider file that's already gone — a dangling download link,
+          // not unauthorized access (the key can only be one this task's own
+          // users uploaded). Closing this needs a durable deletion tombstone
+          // (e.g. a `deletedFileKeys` table, or soft-delete via a
+          // `deletedAt` column) so a replay for a deliberately-deleted key
+          // is rejected instead of recreated. That's a schema change outside
+          // this round's authorized surface and belongs in the normal
+          // additive-schema-PR process.
+          const existingByKey = await tx.projectTaskAttachment.findUnique({
+            where: { fileKey: file.key },
+            select: {
+              id: true,
+              taskId: true,
+              filename: true,
+              url: true,
+              contentType: true,
+              sizeBytes: true,
+            },
+          });
+          if (existingByKey) {
+            if (existingByKey.taskId !== metadata.taskId) {
+              // Should never happen (a provider file key belongs to exactly
+              // one upload session/task) — fail closed rather than silently
+              // attribute someone else's row to this task.
+              rejection = 'Attachment already recorded for a different task';
+              return null;
+            }
+            const { taskId: _taskId, ...existingRow } = existingByKey;
+            return existingRow;
+          }
+
+          const stillThere = await tx.projectTask.findFirst({
+            where: {
+              id: metadata.taskId,
+              eventId: metadata.eventId,
+              projectId: metadata.projectId,
+            },
+            select: { id: true },
+          });
+          if (!stillThere) {
+            rejection = 'Task not found';
+            return null;
+          }
+          const currentCount = await tx.projectTaskAttachment.count({
+            where: { taskId: metadata.taskId },
+          });
+          if (currentCount >= PROJECT_ATTACHMENT_MAX_PER_TASK) {
+            rejection = 'Attachment limit reached';
+            return null;
+          }
+          return tx.projectTaskAttachment.create({
+            data: {
+              taskId: metadata.taskId,
+              filename: (file.name || 'attachment').slice(0, 255),
+              contentType,
+              url,
+              sizeBytes: file.size,
+              uploadedByClerkId: metadata.userId,
+              fileKey: file.key,
+            },
+            select: {
+              id: true,
+              filename: true,
+              url: true,
+              contentType: true,
+              sizeBytes: true,
+            },
+          });
+        });
+      } catch (error) {
+        // #972 round 3 review, BLOCKER: two simultaneous callbacks for the
+        // SAME provider file can both pass the idempotency pre-check above
+        // (neither sees the other's row yet) and both attempt the create.
+        // Postgres unique-index enforcement for concurrent INSERTs against
+        // the same key is NOT covered by SERIALIZABLE's predicate locking —
+        // the loser gets a genuine unique-constraint violation (P2002), not
+        // a retryable serialization failure (P2034), so
+        // `withSerializableRetry` does not retry it. Treating that as "this
+        // upload failed" would fall into the rejection path below and try
+        // to delete the provider file the WINNING row now references. The
+        // loser instead re-reads the row the winner committed and reports
+        // success as a no-op — this callback did no real work, but the
+        // attachment it was trying to create already exists.
+        const isUniqueConflict =
+          error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
+        if (isUniqueConflict) {
+          const winner = await prisma.projectTaskAttachment.findUnique({
+            where: { fileKey: file.key },
+            select: { id: true, filename: true, url: true, contentType: true, sizeBytes: true },
+          });
+          if (winner) {
+            row = winner;
+          } else {
+            // Vanishingly unlikely: the winner's row was itself removed
+            // between the conflict and this read. Fall through to the
+            // ordinary failure path — `rejectUploadedFile` re-checks
+            // existence immediately before any delete, so it still will not
+            // remove a file some other row now owns.
+            rejection = 'Failed to store attachment';
+          }
+        } else {
+          console.error(
+            'Attachment persistence failed',
+            error instanceof Error ? error.message : 'unknown'
+          );
+          rejection = 'Failed to store attachment';
+        }
+      }
+      if (!row) {
+        return rejectUploadedFile(file.key, {
+          ok: false as const,
+          error: rejection ?? 'Failed to store attachment',
+        });
+      }
+
+      // #972 round 3 review, MEDIUM finding: apply the same logged-not-
+      // silently-discarded pattern already used for note activity (round 2)
+      // and the attachment-removed path (round 3) — a lost activity record
+      // here (the attachment row already committed, no retry queue exists)
+      // must at least be diagnosable from logs instead of vanishing.
+      await recordActivity({
+        eventId: metadata.eventId,
+        name: ACTIVITY_EVENT_NAMES.projectTaskAttachmentAdded,
+        summary: `Attachment "${row.filename}" added to task "${metadata.taskTitle}"`,
+        subject: { kind: 'project_task', id: metadata.taskId },
+        fields: {
+          projectId: metadata.projectId,
+          taskId: metadata.taskId,
+          attachmentId: row.id,
+        },
+        actorType: 'HUMAN',
+        actorId: metadata.userId,
+        idempotencyKey: `project-task-attachment-added-${row.id}`,
+      }).catch((error) => {
+        console.error(
+          'Task attachment-added activity record lost (attachment already saved, no retry queue exists):',
+          row.id,
+          error instanceof Error ? error.message : 'unknown error'
+        );
+      });
+
+      return {
+        ok: true as const,
+        attachmentId: row.id,
+        url: row.url,
+        filename: row.filename,
+        contentType: row.contentType,
+        sizeBytes: row.sizeBytes,
+      };
+    }),
+} satisfies FileRouter;
+
+export type OurFileRouter = typeof ourFileRouter;

@@ -7,6 +7,8 @@
 
 import { requireAdmin } from '@/lib/auth';
 import { prisma } from '@/lib/db';
+import { withSerializableRetry } from '@/lib/prisma-retry';
+import { deleteUploadThingFiles } from '@/lib/uploadthing-cleanup';
 import { revalidatePath } from 'next/cache';
 import {
   EventFormat,
@@ -893,9 +895,61 @@ export async function updateAiAgent(
 export async function deleteEvent(eventId: string) {
   await requireAdmin();
 
-  await prisma.event.delete({
-    where: { id: eventId },
-  });
+  // Collect every attachment's fileKey across every task under every
+  // project under this event BEFORE the cascade removes those rows, so the
+  // provider-side files can be cleaned up too (#972 round 3 review,
+  // BLOCKER — this was the exact orphan risk `deleteTaskAction` already
+  // fixed in round 2, just unhandled here). ProjectTaskAttachment ->
+  // ProjectTask carries `eventId` directly (see prisma/schema.prisma), so a
+  // single join covers every project/task under the event without walking
+  // Project rows individually.
+  //
+  // Read-then-delete inside ONE SERIALIZABLE transaction, same pattern as
+  // `deleteTaskAction`: a plain pre-read followed by a separate delete
+  // would leave a window where an in-flight UploadThing callback (also
+  // SERIALIZABLE — src/app/api/uploadthing/core.ts) could insert a new
+  // attachment row after the read but before the event delete's cascade
+  // removed it, orphaning that file's provider copy forever with no record
+  // of its key. Postgres SSI detects the read-write conflict and aborts one
+  // side for retry, so the key list this transaction commits with is
+  // always the true, final set.
+  //
+  // #972 round 10 review, HIGH finding: this transaction has no explicit
+  // `timeout`, so it inherited Prisma's 5000ms interactive-transaction
+  // default. `tx.event.delete` here fires the FULL cascade delete for the
+  // event — every Project, ProjectTask, ProjectTaskNote,
+  // ProjectTaskAttachment row, plus every other `onDelete: Cascade` child
+  // table reachable from Event (prisma/schema.prisma) — all inside this one
+  // transaction. A sufficiently populated event (many projects/tasks/
+  // attachments/notes) can take longer than 5s to cascade, and once it does,
+  // the transaction ALWAYS times out and rolls back: the event becomes
+  // permanently undeletable with no path to success short of manually
+  // deleting rows out from under it first. `timeout: 30_000` (30s) is a
+  // deliberately generous but bounded ceiling — six times Prisma's default,
+  // enough headroom for a "large but not absurd" event's full cascade
+  // (hundreds to low thousands of rows across a handful of child tables),
+  // while still failing loudly (rather than hanging indefinitely) if
+  // something is genuinely stuck (e.g. lock contention). `maxWait` is left
+  // at Prisma's default (2000ms) — this transaction's actual expense is
+  // cascade-delete row count, not waiting for a pool connection, so widening
+  // that knob would not help and would only delay surfacing a real pool-
+  // exhaustion problem.
+  const fileKeys = await withSerializableRetry(
+    async (tx) => {
+      const attachments = await tx.projectTaskAttachment.findMany({
+        where: { task: { eventId } },
+        select: { fileKey: true },
+      });
+      await tx.event.delete({ where: { id: eventId } });
+      return attachments.map((a) => a.fileKey);
+    },
+    { timeout: 30_000 }
+  );
+
+  // Attachment rows were cascade-deleted with the event; delete the
+  // provider copies too. Best-effort with logged failure (never blocks the
+  // event delete, which has already committed) — see uploadthing-cleanup.ts.
+  await deleteUploadThingFiles(fileKeys).catch(() => undefined);
 
   revalidatePath('/organizer/events');
 }

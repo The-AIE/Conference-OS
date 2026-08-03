@@ -1596,6 +1596,13 @@ model DomainEvent {
   createdAt    DateTime  @default(now())
 
   @@index([dispatchedAt, createdAt])
+  /// Round 2 review (additive, lower priority): Production Hub task activity
+  /// (listTaskCollabAction in task-collab-actions.ts) filters by `eventId` +
+  /// `name IN (...)` + a JSON-path OR, ordered by `createdAt desc`. Neither
+  /// the name filter nor the JSON path is indexable here, but this lets
+  /// Postgres narrow to the event's rows (and that sort order) before
+  /// evaluating the rest, instead of scanning every DomainEvent row.
+  @@index([eventId, createdAt])
 }
 
 model WebhookSubscription {
@@ -3894,6 +3901,13 @@ model ProjectTask {
   @@index([assigneeClerkId])
   @@index([projectId, status, sortOrder])
   @@index([projectId, milestoneId])
+  /// Round 2 review (additive, lower priority): the Inngest due-date
+  /// reminder scan (src/inngest/project-task-reminders.ts) queries GLOBALLY
+  /// across every event — `completedAt: null`, `dueAt <= horizon`, ordered
+  /// by `dueAt asc` — so the existing `[eventId, completedAt, dueAt]` index
+  /// (eventId-led) can't serve it. This leading `completedAt, dueAt` pair
+  /// matches that scan's filter + sort directly.
+  @@index([completedAt, dueAt])
 }
 
 /// #969 Markdown note on a task; @mentions fan out via mentionedClerkIds
@@ -3923,8 +3937,18 @@ model ProjectTaskAttachment {
   sizeBytes         Int
   uploadedByClerkId String?
   createdAt         DateTime    @default(now())
+  /// UploadThing file key for provider-side deletion when the row (or its
+  /// task) is removed (#972 review). Null on legacy rows created before this
+  /// column existed — those cannot be reaped and are skipped by cleanup.
+  fileKey           String?
 
   @@index([taskId])
+  /// Nullable unique index (round 2 review, HIGH finding): a retried/replayed
+  /// UploadThing callback for the SAME file must be a no-op, not a duplicate
+  /// row or a second attempt to consume the per-task attachment cap. NULL
+  /// (legacy rows with no fileKey) never collides — Postgres treats every
+  /// NULL in a unique index as distinct.
+  @@unique([fileKey])
 }
 
 /// #969 Playbook template — deployment-global (Organization is a singleton),

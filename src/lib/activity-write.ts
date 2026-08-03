@@ -50,6 +50,9 @@ export const ACTIVITY_EVENT_NAMES = {
   projectTaskCreated: 'project.task.created',
   projectTaskStatusChanged: 'project.task.status_changed',
   projectTaskAssigned: 'project.task.assigned',
+  projectTaskNoteAdded: 'project.task.note_added',
+  projectTaskAttachmentAdded: 'project.task.attachment_added',
+  projectTaskAttachmentRemoved: 'project.task.attachment_removed',
   projectTeamMemberAdded: 'project.team_member.added',
   projectTeamMemberRemoved: 'project.team_member.removed',
 } as const;
@@ -165,7 +168,6 @@ export function buildActivityPayload(
     if (kind && id) {
       payload.subjectKind = kind;
       payload.subjectId = id;
-      // Convenience aliases used by buildActivityHref.
       if (kind === 'registration') payload.registrationId = id;
       if (kind === 'cfp_submission') {
         payload.cfpSubmissionId = id;
@@ -193,7 +195,6 @@ export function buildActivityPayload(
     for (const [k, v] of Object.entries(fields)) {
       if (k === 'summary' || k === 'idempotencyKey') continue;
       if (v === undefined) continue;
-      // Keep payload JSON-serializable and bounded for common string fields.
       if (typeof v === 'string') {
         payload[k] = v.slice(0, 500);
       } else if (
@@ -225,10 +226,6 @@ export type NormalizedActivityWrite = {
   markDispatched: boolean;
 };
 
-/**
- * Validate + normalize a write request. Pure — safe for unit tests without DB.
- * Returns an error string when required fields are missing.
- */
 export function normalizeActivityWrite(
   input: RecordActivityInput
 ): { ok: true; value: NormalizedActivityWrite } | { ok: false; error: string } {
@@ -270,17 +267,10 @@ export function normalizeActivityWrite(
   };
 }
 
-/** True when the name lands in an organizer feed category. */
 export function isFeedVisibleActivityName(name: string): boolean {
   return categoryForEventName(name) !== null;
 }
 
-// ─── VirtualRegistration activity (#788 / B3) ─────────────────
-
-/**
- * Provenance of a webinar registration write.
- * Keep these three values stable — organizers filter/read them in the feed.
- */
 export const VIRTUAL_REGISTRATION_SOURCES = [
   'native',
   'beehiiv_pull',
@@ -312,10 +302,6 @@ export type VirtualRegistrationActivityParams = {
   externalId?: string | null;
   actorType?: ActivityActorType;
   actorId?: string | null;
-  /**
-   * Distinguishes multiple updates of the same VR so retries of the same
-   * logical op stay idempotent (e.g. `esp_success`, `esp_failed`, `link_reg`).
-   */
   updateKind?: string | null;
 };
 
@@ -338,11 +324,6 @@ function personLabel(params: {
   };
 }
 
-/**
- * Build a feed-visible activity write for a VirtualRegistration mutation.
- * Callers pass this to `recordActivity` (fail-soft) so registration I/O never
- * fails because of activity I/O.
- */
 export function buildVirtualRegistrationActivityInput(
   params: VirtualRegistrationActivityParams
 ): RecordActivityInput {
@@ -396,7 +377,6 @@ export function buildVirtualRegistrationActivityInput(
     },
     fields: {
       virtualSessionId: params.virtualSessionId,
-      // activity-feed webinar href also looks for sessionId
       sessionId: params.virtualSessionId,
       sessionTitle: params.sessionTitle ?? null,
       firstName: params.firstName ?? null,

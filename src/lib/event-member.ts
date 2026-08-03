@@ -371,6 +371,118 @@ export async function requireEventWorkspaceAccess(
 }
 
 /**
+ * Page gate for event-scoped surfaces that must admit an ACTIVE EventMember
+ * in addition to the site-global admin|demo modes `requireAdminOrDemoEvent`
+ * allows (cross-vendor review, #972 round 2: the Production Hub project
+ * pages called the admin|demo-only gate even though their own server actions
+ * already use event-scoped `tasks:view` / `tasks:manage` — an OWNER/ADMIN
+ * EventMember who passes the event-workspace layout could never reach the
+ * page itself). Mirrors `requireAdminOrDemoEvent`'s `{mode, readOnly}`
+ * contract so existing callers change only the import + action names:
+ * - Real site admin → `{mode:"admin", readOnly:false}` (unchanged).
+ * - ACTIVE EventMember holding `viewAction` → `{mode:"member", readOnly}`,
+ *   where `readOnly` is `true` unless the member also holds `manageAction`
+ *   (mutations still enforce `manageAction` themselves server-side — this
+ *   only decides whether the page renders at all and what it renders as).
+ * - Opted-in demo-preview session on a `demoMode` event → `{mode:"demo",
+ *   readOnly:true}` (unchanged).
+ * - Otherwise fail-closed to the same targets as `requireAdminOrDemoEvent`
+ *   (/setup-required, /auth-retry, or /unauthorized).
+ */
+export async function requireEventScopedPageAccess(
+  eventSlug: string,
+  eventId: string,
+  viewAction: AuthzAction,
+  manageAction: AuthzAction
+): Promise<{ mode: "admin" | "demo" | "member"; readOnly: boolean }> {
+  let transientError = false;
+
+  if (isIdentityProviderConfigured()) {
+    const result = await resolveCurrentIdentity();
+    if (
+      result.status === "ok" &&
+      result.actor?.id === result.subject &&
+      result.actor.role === "admin"
+    ) {
+      return { mode: "admin", readOnly: false };
+    }
+    transientError = result.status === "transient_error";
+
+    if (result.status === "ok") {
+      const access = await getEventMemberAccess(eventId);
+      if (eventMemberAllows(access, viewAction)) {
+        return {
+          mode: "member",
+          readOnly: !eventMemberAllows(access, manageAction),
+        };
+      }
+    }
+  }
+
+  // Demo path: same rule as requireAdminOrDemoEvent — DB must confirm
+  // demoMode AND the visitor must have an explicit demo-preview session
+  // cookie opt-in (#387). Never auto-grant on mere presence of demoMode.
+  try {
+    const event = await prisma.event.findUnique({
+      where: { id: eventId },
+      select: { demoMode: true },
+    });
+    if (event?.demoMode === true) {
+      const { readDemoSessionCookies } = await import(
+        "@/lib/demo-mode-session-server"
+      );
+      const session = await readDemoSessionCookies();
+      if (session.active) {
+        return { mode: "demo", readOnly: true };
+      }
+    }
+  } catch {
+    // DB / cookie error: fail closed below.
+  }
+
+  if (!isIdentityProviderConfigured()) {
+    redirect("/setup-required");
+  }
+  return redirectFailClosed(`/organizer/events/${eventSlug}`, transientError);
+}
+
+/**
+ * Server-Action-safe counterpart to `requireEventScopedPageAccess`'s demo
+ * branch, for read-only Server Actions that back a page already gated by
+ * that function (#972 round 9/10 review: `task-collab-actions.ts`'s
+ * `listTaskCollabAction` unconditionally required a real `tasks:view`
+ * EventMember, so a demo-preview visitor whose PAGE rendered fine — because
+ * the page's own `requireEventScopedPageAccess` grants `{mode:"demo",
+ * readOnly:true}` — hit "Not authorized for this event" the moment the
+ * client called this action to load the panel's contents).
+ *
+ * Same authoritative signal as the page gate: the DB `demoMode` column
+ * (never a client-supplied value) AND an explicit demo-preview session
+ * cookie opt-in (#387) — never auto-granted on `demoMode` alone. Actions
+ * cannot `redirect()`, so this returns a boolean instead of the page gate's
+ * redirect-or-object contract; callers that get `true` back must still
+ * treat the caller as read-only (no clerkUserId, no mutation authority) —
+ * this function grants VIEW access only, never `tasks:manage`.
+ */
+export async function hasDemoPreviewViewAccess(eventId: string): Promise<boolean> {
+  try {
+    const event = await prisma.event.findUnique({
+      where: { id: eventId },
+      select: { demoMode: true },
+    });
+    if (event?.demoMode !== true) return false;
+    const { readDemoSessionCookies } = await import(
+      "@/lib/demo-mode-session-server"
+    );
+    const session = await readDemoSessionCookies();
+    return session.active;
+  } catch {
+    // DB / cookie error: fail closed, same posture as the page gate.
+    return false;
+  }
+}
+
+/**
  * Upsert an ACTIVE EventMember row (used when inviting CFP reviewers).
  * Does not demote an existing OWNER/ADMIN to REVIEWER.
  */

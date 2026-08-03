@@ -592,6 +592,214 @@ describe("requireEventWorkspaceAccess global-admin + transient Clerk failure pat
   });
 });
 
+describe("requireEventScopedPageAccess (#972 round 2 — page-level authz)", () => {
+  // Cross-vendor review, HIGH finding: the Production Hub project pages
+  // called requireAdminOrDemoEvent (admin|demo only) even though the
+  // drawer's own server actions already use event-scoped tasks:view /
+  // tasks:manage — an OWNER/ADMIN EventMember who passes the event
+  // workspace layout could never reach the page itself. This proves the
+  // real end-to-end authorization chain (identity → getEventMemberAccess →
+  // eventMemberAllows), not just a mocked gate — see also the page-level
+  // render test in tests/unit/projects-page-authz.test.ts.
+  beforeEach(() => {
+    restoreEnv();
+    mocks.auth.mockReset();
+    mocks.currentUser.mockReset();
+    mocks.getUserList.mockReset();
+    mocks.findFirst.mockReset();
+    mocks.update.mockReset();
+    mocks.eventFindUnique.mockReset();
+    mocks.readDemoSessionCookies.mockReset();
+    process.env.CLERK_SECRET_KEY = "sk_test_live_configured_key";
+    process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY =
+      "pk_test_live_configured_key";
+    mocks.update.mockResolvedValue({});
+    mocks.readDemoSessionCookies.mockResolvedValue({
+      active: false,
+      eventSlug: null,
+    });
+    mocks.eventFindUnique.mockResolvedValue({
+      id: "event_1",
+      demoMode: false,
+    });
+  });
+
+  afterEach(() => {
+    restoreEnv();
+    vi.clearAllMocks();
+  });
+
+  it("grants a real site admin full access without ever querying EventMember", async () => {
+    mocks.auth.mockResolvedValue({ userId: "user_admin" });
+    mocks.currentUser.mockResolvedValue(
+      verifiedUser("user_admin", "admin@example.com", "admin")
+    );
+    const { requireEventScopedPageAccess } = await freshMember();
+    await expect(
+      requireEventScopedPageAccess("ata", "event_1", "tasks:view", "tasks:manage")
+    ).resolves.toEqual({ mode: "admin", readOnly: false });
+    expect(mocks.findFirst).not.toHaveBeenCalled();
+  });
+
+  it("admits an event OWNER (not a site-global admin) holding tasks:view, fully read-write via tasks:manage", async () => {
+    mocks.auth.mockResolvedValue({ userId: "user_own" });
+    mocks.currentUser.mockResolvedValue(
+      verifiedUser("user_own", "own@example.com")
+    );
+    mocks.findFirst.mockResolvedValue({
+      id: "em_own",
+      role: "OWNER",
+      userId: "user_own",
+      status: "ACTIVE",
+    });
+    const { requireEventScopedPageAccess } = await freshMember();
+    await expect(
+      requireEventScopedPageAccess("ata", "event_1", "tasks:view", "tasks:manage")
+    ).resolves.toEqual({ mode: "member", readOnly: false });
+  });
+
+  it("admits an ADMIN event member the same way", async () => {
+    mocks.auth.mockResolvedValue({ userId: "user_adm" });
+    mocks.currentUser.mockResolvedValue(
+      verifiedUser("user_adm", "adm@example.com")
+    );
+    mocks.findFirst.mockResolvedValue({
+      id: "em_adm",
+      role: "ADMIN",
+      userId: "user_adm",
+      status: "ACTIVE",
+    });
+    const { requireEventScopedPageAccess } = await freshMember();
+    await expect(
+      requireEventScopedPageAccess("ata", "event_1", "tasks:view", "tasks:manage")
+    ).resolves.toEqual({ mode: "member", readOnly: false });
+  });
+
+  it("marks readOnly:true for a member holding the view action but not the manage action", async () => {
+    // No real EventMemberRole is tasks:view-without-tasks:manage today, so
+    // this exercises the readOnly mechanism generically with a role/action
+    // pair that IS split that way: REVIEWER has cfp:review but not
+    // cfp:approve.
+    mocks.auth.mockResolvedValue({ userId: "user_rev" });
+    mocks.currentUser.mockResolvedValue(
+      verifiedUser("user_rev", "rev@example.com")
+    );
+    mocks.findFirst.mockResolvedValue({
+      id: "em_rev",
+      role: "REVIEWER",
+      userId: "user_rev",
+      status: "ACTIVE",
+    });
+    const { requireEventScopedPageAccess } = await freshMember();
+    await expect(
+      requireEventScopedPageAccess("ata", "event_1", "cfp:review", "cfp:approve")
+    ).resolves.toEqual({ mode: "member", readOnly: true });
+  });
+
+  it("fails closed to /unauthorized for a REVIEWER lacking the required view action (tasks:view)", async () => {
+    mocks.auth.mockResolvedValue({ userId: "user_rev" });
+    mocks.currentUser.mockResolvedValue(
+      verifiedUser("user_rev", "rev@example.com")
+    );
+    mocks.findFirst.mockResolvedValue({
+      id: "em_rev",
+      role: "REVIEWER",
+      userId: "user_rev",
+      status: "ACTIVE",
+    });
+    const { requireEventScopedPageAccess } = await freshMember();
+    await expect(
+      requireEventScopedPageAccess("ata", "event_1", "tasks:view", "tasks:manage")
+    ).rejects.toThrow("REDIRECT:/unauthorized");
+  });
+
+  it("fails closed to /unauthorized for a signed-in non-member with no demo mode", async () => {
+    mocks.auth.mockResolvedValue({ userId: "user_attendee" });
+    mocks.currentUser.mockResolvedValue(
+      verifiedUser("user_attendee", "attendee@example.com", "attendee")
+    );
+    mocks.findFirst.mockResolvedValue(null);
+    const { requireEventScopedPageAccess } = await freshMember();
+    await expect(
+      requireEventScopedPageAccess("ata", "event_1", "tasks:view", "tasks:manage")
+    ).rejects.toThrow("REDIRECT:/unauthorized");
+  });
+
+  it("admits an opted-in demo-preview session as read-only", async () => {
+    mocks.auth.mockResolvedValue({ userId: null });
+    mocks.currentUser.mockResolvedValue(null);
+    mocks.eventFindUnique.mockResolvedValue({ id: "event_1", demoMode: true });
+    mocks.readDemoSessionCookies.mockResolvedValue({
+      active: true,
+      eventSlug: "ata",
+    });
+    const { requireEventScopedPageAccess } = await freshMember();
+    await expect(
+      requireEventScopedPageAccess("ata", "event_1", "tasks:view", "tasks:manage")
+    ).resolves.toEqual({ mode: "demo", readOnly: true });
+  });
+});
+
+describe("hasDemoPreviewViewAccess (#972 round 10 review, MEDIUM finding)", () => {
+  // Server-Action-safe counterpart to requireEventScopedPageAccess's demo
+  // branch above — same authoritative signal (DB demoMode column AND an
+  // explicit demo-preview session cookie opt-in), just returning a boolean
+  // instead of redirecting, since Server Actions can't redirect(). Added so
+  // task-collab-actions.ts's listTaskCollabAction can grant demo-preview
+  // visitors the SAME read access the page already decided to show them,
+  // without duplicating the page gate's full redirect-based contract.
+  beforeEach(() => {
+    mocks.eventFindUnique.mockReset();
+    mocks.readDemoSessionCookies.mockReset();
+  });
+
+  afterEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("grants access when demoMode is true AND the demo-preview session cookie is active", async () => {
+    mocks.eventFindUnique.mockResolvedValue({ demoMode: true });
+    mocks.readDemoSessionCookies.mockResolvedValue({
+      active: true,
+      eventSlug: "ata",
+    });
+    const { hasDemoPreviewViewAccess } = await freshMember();
+    await expect(hasDemoPreviewViewAccess("event_1")).resolves.toBe(true);
+  });
+
+  it("denies when demoMode is true but there is no active session cookie (never auto-grants on demoMode alone)", async () => {
+    mocks.eventFindUnique.mockResolvedValue({ demoMode: true });
+    mocks.readDemoSessionCookies.mockResolvedValue({
+      active: false,
+      eventSlug: null,
+    });
+    const { hasDemoPreviewViewAccess } = await freshMember();
+    await expect(hasDemoPreviewViewAccess("event_1")).resolves.toBe(false);
+  });
+
+  it("denies when demoMode is false, even with an active session cookie (a forged/stale cookie can't grant access to a real event)", async () => {
+    mocks.eventFindUnique.mockResolvedValue({ demoMode: false });
+    mocks.readDemoSessionCookies.mockResolvedValue({
+      active: true,
+      eventSlug: "ata",
+    });
+    const { hasDemoPreviewViewAccess } = await freshMember();
+    await expect(hasDemoPreviewViewAccess("event_1")).resolves.toBe(false);
+  });
+
+  it("fails closed (false) when the event lookup throws", async () => {
+    mocks.eventFindUnique.mockRejectedValue(new Error("db down"));
+    const { hasDemoPreviewViewAccess } = await freshMember();
+    await expect(hasDemoPreviewViewAccess("event_1")).resolves.toBe(false);
+  });
+
+  it("fails closed (false) when the event does not exist", async () => {
+    mocks.eventFindUnique.mockResolvedValue(null);
+    const { hasDemoPreviewViewAccess } = await freshMember();
+    await expect(hasDemoPreviewViewAccess("event_1")).resolves.toBe(false);
+  });
+});
+
 describe("upsert/softRemove EventMember REVIEWER bridge (#446)", () => {
   beforeEach(() => {
     restoreEnv();

@@ -16,7 +16,9 @@ import {
   type ProjectTaskStatusValue,
 } from '@/lib/project-task-core';
 import { createTaskAction, deleteTaskAction, updateTaskAction } from '../actions';
+import { shouldCloseDrawerOnEscape } from '@/lib/project-collab-core';
 import type { MilestoneRow, TaskRow, TeamMemberOption } from './project-board-manager';
+import TaskCollabPanel from './task-collab-panel';
 
 function toDateInputValue(iso: string | null): string {
   if (!iso) return '';
@@ -65,21 +67,8 @@ export default function TaskDrawer({
   const titleInputRef = useRef<HTMLInputElement>(null);
   const panelRef = useRef<HTMLFormElement>(null);
 
-  // Basic modal semantics for this custom overlay (a fourth cross-vendor
-  // review round found none): move focus into the panel on open, restore it
-  // to whatever had focus before (e.g. the board card that opened this) on
-  // close, and close on Escape. Deliberately NOT a full Tab-focus trap — a
-  // native <dialog>/focus-trap library would be the complete fix, but this
-  // covers the two most user-visible gaps (focus starts on the obscured
-  // board; Escape does nothing) without a bigger rewrite of the overlay.
   useEffect(() => {
     const previouslyFocused = document.activeElement as HTMLElement | null;
-    // A fifth cross-vendor review round caught that the title input is
-    // `disabled` in read-only (demo) mode, and browsers silently ignore
-    // `.focus()` on a disabled control — so the dialog opened with focus
-    // still on the obscured board. Fall back to the panel itself
-    // (`tabIndex={-1}` below makes it a valid, if unremarkable, focus
-    // target) whenever the preferred field can't actually take focus.
     if (readOnly) {
       panelRef.current?.focus();
     } else {
@@ -87,10 +76,9 @@ export default function TaskDrawer({
     }
 
     function handleKeyDown(e: KeyboardEvent) {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        onClose();
-      }
+      if (!shouldCloseDrawerOnEscape(e)) return;
+      e.stopPropagation();
+      onClose();
     }
     document.addEventListener('keydown', handleKeyDown);
 
@@ -98,10 +86,6 @@ export default function TaskDrawer({
       document.removeEventListener('keydown', handleKeyDown);
       previouslyFocused?.focus?.();
     };
-    // onClose/readOnly intentionally omitted — both are stable for the
-    // lifetime of one drawer instance (a new TaskDrawer element is mounted
-    // per open, never re-purposed with a different task or mode); re-running
-    // this on every render would keep stealing focus back.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -342,6 +326,17 @@ export default function TaskDrawer({
             />
           </div>
         </div>
+
+        {/* Collaboration: notes, attachments, activity — existing tasks only (#972) */}
+        {task && (
+          <TaskCollabPanel
+            slug={slug}
+            eventId={eventId}
+            taskId={task.id}
+            readOnly={readOnly}
+            members={members}
+          />
+        )}
 
         <div className="mt-auto flex items-center justify-between border-t border-gray-800 pt-4">
           {isEditing && !readOnly ? (

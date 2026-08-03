@@ -36,15 +36,10 @@ import {
   supportIdleCaseCron,
   supportSlaBreachCron,
 } from "./support-workflows";
+import { projectTaskDueReminderCron } from "./project-task-reminders";
 
 const jobLog = createLogger("inngest");
 
-/**
- * Hello-world / infra-check function (NEXT.md 1.6). Runs hourly and writes
- * a DomainEvent row via the transactional-outbox model (schema-delta §G)
- * so we have a cheap, always-on signal that the Inngest wiring (cron
- * trigger → function execution → DB write) is actually working end to end.
- */
 export const heartbeat = inngest.createFunction(
   { id: "app-health-heartbeat", triggers: { cron: "0 * * * *" } },
   async ({ step }) => {
@@ -74,11 +69,6 @@ export const heartbeat = inngest.createFunction(
   }
 );
 
-/**
- * Daily sync of the all-things-ai-live Meetup group's events into
- * MeetupEvent (public iCal feed — see src/lib/meetup.ts). Also reachable
- * via POST /api/meetup/sync (admin or CRON_SECRET).
- */
 export const meetupDailySync = inngest.createFunction(
   { id: "meetup-daily-sync", triggers: { cron: "0 13 * * *" } },
   async ({ step }) => {
@@ -119,4 +109,6 @@ export const functions = [
   supportCaseInboundWorkflows,
   supportSlaBreachCron,
   supportIdleCaseCron,
+  // #972 Production Hub due-date reminders
+  projectTaskDueReminderCron,
 ];

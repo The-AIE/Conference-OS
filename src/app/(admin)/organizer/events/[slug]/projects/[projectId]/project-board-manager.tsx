@@ -32,6 +32,7 @@ import {
   filterTasksByMilestone,
   formatUtcCalendarDate,
 } from '@/lib/project-milestone-core';
+import { computeTaskDrawerKey } from '@/lib/project-collab-core';
 import {
   PROJECT_TASK_PRIORITY_LABELS,
   PROJECT_TASK_STATUSES,
@@ -563,6 +564,20 @@ export default function ProjectBoardManager({
 
       {(selectedTask || creatingForStatus) && (
         <TaskDrawer
+          // #972 round 10 review, MEDIUM finding: without a key tied to the
+          // selected task, switching from task A to task B (or from an
+          // existing task to "create new") doesn't unmount TaskDrawer / its
+          // child TaskCollabPanel — React just re-renders the same instance
+          // with new props. TaskCollabPanel's own state (notes/attachments/
+          // in-flight `reload()`) never resets on that path, so the OLD
+          // task's collaboration data could stay visible after switching,
+          // and an in-flight load for the OLD task could resolve AFTER the
+          // switch and overwrite the panel with stale data for the WRONG
+          // task. Keying by the selected task's id (or a dedicated "new-*"
+          // key while creating) forces a fresh mount on every switch — the
+          // standard, cheap fix for this class of bug — so TaskCollabPanel
+          // always starts clean for whichever task is now selected.
+          key={computeTaskDrawerKey(selectedTaskId, creatingForStatus)}
           slug={slug}
           eventId={eventId}
           projectId={project.id}

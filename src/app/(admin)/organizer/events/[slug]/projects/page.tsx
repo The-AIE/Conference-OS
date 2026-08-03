@@ -6,8 +6,8 @@
 export const dynamic = 'force-dynamic';
 
 import { notFound } from 'next/navigation';
-import { requireAdminOrDemoEvent } from '@/lib/auth';
 import { prisma } from '@/lib/db';
+import { requireEventScopedPageAccess } from '@/lib/event-member';
 import ProjectsListManager from './projects-list-manager';
 
 interface ProjectsPageProps {
@@ -16,13 +16,22 @@ interface ProjectsPageProps {
 
 export default async function ProjectsPage({ params }: ProjectsPageProps) {
   const { slug } = await params;
-  const access = await requireAdminOrDemoEvent(slug);
 
   const event = await prisma.event.findUnique({
     where: { slug },
     select: { id: true, slug: true, name: true },
   });
   if (!event) notFound();
+
+  // Event-scoped gate (cross-vendor review, #972 round 2) — see the sibling
+  // [projectId]/page.tsx comment: OWNER/ADMIN EventMembers must be able to
+  // load this list, not only site-global admin/demo.
+  const access = await requireEventScopedPageAccess(
+    slug,
+    event.id,
+    'tasks:view',
+    'tasks:manage'
+  );
 
   const projects = await prisma.project.findMany({
     where: { eventId: event.id },

@@ -6,9 +6,9 @@
 export const dynamic = 'force-dynamic';
 
 import { notFound } from 'next/navigation';
-import { getCurrentUser, requireAdminOrDemoEvent } from '@/lib/auth';
+import { getCurrentUser } from '@/lib/auth';
 import { prisma } from '@/lib/db';
-import { listEventMembers } from '@/lib/event-member';
+import { listEventMembers, requireEventScopedPageAccess } from '@/lib/event-member';
 import ProjectBoardManager from './project-board-manager';
 
 interface ProjectPageProps {
@@ -19,13 +19,24 @@ interface ProjectPageProps {
 export default async function ProjectPage({ params, searchParams }: ProjectPageProps) {
   const { slug, projectId } = await params;
   const { taskId } = await searchParams;
-  const access = await requireAdminOrDemoEvent(slug);
 
   const event = await prisma.event.findUnique({
     where: { slug },
     select: { id: true, slug: true, name: true, startDate: true },
   });
   if (!event) notFound();
+
+  // Event-scoped gate (cross-vendor review, #972 round 2): the site-global
+  // admin|demo-only requireAdminOrDemoEvent blocked event OWNER/ADMIN members
+  // even though the drawer's own server actions already enforce event-scoped
+  // tasks:view / tasks:manage — this let a legitimate member pass the event
+  // workspace layout only to be redirected off the page itself.
+  const access = await requireEventScopedPageAccess(
+    slug,
+    event.id,
+    'tasks:view',
+    'tasks:manage'
+  );
 
   const project = await prisma.project.findFirst({
     where: { id: projectId, eventId: event.id },

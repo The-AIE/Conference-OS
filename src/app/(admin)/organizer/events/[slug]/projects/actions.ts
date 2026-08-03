@@ -10,10 +10,12 @@ import { Prisma } from '@prisma/client';
 import { requireAdmin } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { withSerializableRetry } from '@/lib/prisma-retry';
+import { deleteUploadThingFiles } from '@/lib/uploadthing-cleanup';
 import { recordActivity } from '@/lib/activity-write-server';
 import { ACTIVITY_EVENT_NAMES } from '@/lib/activity-write';
 import {
   listEventMembers,
+  requireEventMemberAction,
   softRemoveEventMember,
   upsertEventMember,
   type EventMemberRole,
@@ -33,6 +35,10 @@ import {
   type ProjectFormInput,
   type TaskFormInput,
 } from '@/lib/project-task-forms';
+import {
+  notifyTaskAssigned,
+  notifyTaskBlocked,
+} from '@/lib/project-task-notifications';
 
 interface ActionResult<T = undefined> {
   success: boolean;
@@ -43,7 +49,7 @@ interface ActionResult<T = undefined> {
 async function resolveEventBySlug(slug: string) {
   return prisma.event.findUnique({
     where: { slug },
-    select: { id: true, slug: true },
+    select: { id: true, slug: true, name: true },
   });
 }
 
@@ -70,11 +76,20 @@ export async function createProjectAction(
   input: ProjectFormInput
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const adminId = await requireAdmin();
     const event = await resolveEventBySlug(slug);
     if (!event || event.id !== eventId) {
       return { success: false, error: 'Event not found' };
     }
+    // Event-scoped authorization (#972 round 3 review, HIGH finding): the
+    // page already grants edit controls to event OWNER/ADMIN via
+    // requireEventScopedPageAccess; every mutation action must accept the
+    // same authority, not just site-global admins. requireEventMemberAction
+    // treats a site-global admin as an implicit OWNER-equivalent allow (see
+    // eventMemberAllows in src/lib/event-member.ts), so this is not a
+    // narrowing of who could act before.
+    const access = await requireEventMemberAction(event.id, 'tasks:manage');
+    if (!access) return { success: false, error: 'Not authorized for this event' };
+    const actorId = access.clerkUserId;
 
     const parsed = parseProjectInput(input);
     if (!parsed.ok) return { success: false, error: parsed.error };
@@ -86,7 +101,7 @@ export async function createProjectAction(
         description: parsed.value.description,
         color: parsed.value.color,
         templateId: parsed.value.templateId,
-        createdByClerkId: adminId,
+        createdByClerkId: actorId,
       },
       select: { id: true },
     });
@@ -98,7 +113,7 @@ export async function createProjectAction(
       subject: { kind: 'project', id: project.id },
       fields: { projectId: project.id },
       actorType: 'HUMAN',
-      actorId: adminId,
+      actorId,
     });
 
     refreshProjectsRoot(slug);
@@ -118,9 +133,12 @@ export async function updateProjectAction(
   input: ProjectFormInput
 ): Promise<ActionResult> {
   try {
-    await requireAdmin();
     const event = await resolveEventBySlug(slug);
     if (!event) return { success: false, error: 'Event not found' };
+    // Event-scoped authorization (#972 round 3 review, HIGH finding) — see
+    // createProjectAction above for the full rationale.
+    const access = await requireEventMemberAction(event.id, 'tasks:manage');
+    if (!access) return { success: false, error: 'Not authorized for this event' };
 
     const existing = await prisma.project.findFirst({
       where: { id: projectId, eventId: event.id },
@@ -160,9 +178,12 @@ export async function setProjectStatusAction(
   status: 'ACTIVE' | 'ARCHIVED'
 ): Promise<ActionResult> {
   try {
-    await requireAdmin();
     const event = await resolveEventBySlug(slug);
     if (!event) return { success: false, error: 'Event not found' };
+    // Event-scoped authorization (#972 round 3 review, HIGH finding) — see
+    // createProjectAction above for the full rationale.
+    const access = await requireEventMemberAction(event.id, 'tasks:manage');
+    if (!access) return { success: false, error: 'Not authorized for this event' };
 
     const result = await prisma.project.updateMany({
       where: { id: projectId, eventId: event.id },
@@ -193,14 +214,19 @@ export async function createTaskAction(
   input: TaskFormInput
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const adminId = await requireAdmin();
     const event = await resolveEventBySlug(slug);
     if (!event || event.id !== eventId) {
       return { success: false, error: 'Event not found' };
     }
+    // Event-scoped authorization (#972 round 3 review, HIGH finding) — see
+    // createProjectAction above for the full rationale.
+    const access = await requireEventMemberAction(event.id, 'tasks:manage');
+    if (!access) return { success: false, error: 'Not authorized for this event' };
+    const actorId = access.clerkUserId;
+
     const project = await prisma.project.findFirst({
       where: { id: projectId, eventId: event.id },
-      select: { id: true },
+      select: { id: true, name: true },
     });
     if (!project) return { success: false, error: 'Project not found for this event' };
 
@@ -238,7 +264,7 @@ export async function createTaskAction(
         status: parsed.value.status,
         priority: parsed.value.priority,
         assigneeClerkId: parsed.value.assigneeClerkId,
-        createdByClerkId: adminId,
+        createdByClerkId: actorId,
         startAt: parsed.value.startAt,
         dueAt: parsed.value.dueAt,
         blockedReason: parsed.value.blockedReason,
@@ -246,7 +272,7 @@ export async function createTaskAction(
         sortOrder,
         completedAt: parsed.value.status === 'DONE' ? new Date() : null,
       },
-      select: { id: true },
+      select: { id: true, updatedAt: true },
     });
 
     await recordActivity({
@@ -256,8 +282,25 @@ export async function createTaskAction(
       subject: { kind: 'project_task', id: task.id },
       fields: { projectId, taskId: task.id },
       actorType: 'HUMAN',
-      actorId: adminId,
+      actorId,
     });
+
+    // Best-effort: notify new assignee on create (fail-soft).
+    if (parsed.value.assigneeClerkId) {
+      await notifyTaskAssigned({
+        eventId: event.id,
+        eventSlug: event.slug,
+        eventName: event.name,
+        projectId,
+        projectName: project.name,
+        taskId: task.id,
+        taskTitle: parsed.value.title,
+        actorClerkId: actorId,
+        assigneeClerkId: parsed.value.assigneeClerkId,
+        dueAt: parsed.value.dueAt ? parsed.value.dueAt.toISOString().slice(0, 10) : null,
+        updatedAt: task.updatedAt.toISOString(),
+      });
+    }
 
     refreshProjectBoard(slug, projectId);
     return { success: true, data: { id: task.id } };
@@ -277,15 +320,26 @@ export async function updateTaskAction(
   input: TaskFormInput
 ): Promise<ActionResult> {
   try {
-    const adminId = await requireAdmin();
     const event = await resolveEventBySlug(slug);
     if (!event || event.id !== eventId) {
       return { success: false, error: 'Event not found' };
     }
+    // Event-scoped authorization (#972 round 3 review, HIGH finding) — see
+    // createProjectAction above for the full rationale.
+    const access = await requireEventMemberAction(event.id, 'tasks:manage');
+    if (!access) return { success: false, error: 'Not authorized for this event' };
+    const actorId = access.clerkUserId;
 
     const existing = await prisma.projectTask.findFirst({
       where: { id: taskId, eventId: event.id },
-      select: { id: true, projectId: true, status: true, completedAt: true, assigneeClerkId: true },
+      select: {
+        id: true,
+        projectId: true,
+        status: true,
+        completedAt: true,
+        assigneeClerkId: true,
+        project: { select: { name: true } },
+      },
     });
     if (!existing) return { success: false, error: 'Task not found for this event' };
 
@@ -315,7 +369,11 @@ export async function updateTaskAction(
     );
     const blockedReason = deriveBlockedReason(parsed.value.status, parsed.value.blockedReason);
 
-    await prisma.projectTask.update({
+    // `updatedAt` from this exact write is captured (round 10 review, MEDIUM
+    // finding) as the stable idempotency-key anchor for the notifications
+    // below — NOT `Date.now()`, which made two calls for the identical
+    // transition produce different keys.
+    const updatedTask = await prisma.projectTask.update({
       where: { id: taskId },
       data: {
         title: parsed.value.title,
@@ -330,6 +388,7 @@ export async function updateTaskAction(
         tags: parsed.value.tags,
         completedAt,
       },
+      select: { updatedAt: true },
     });
 
     if (parsed.value.status !== existing.status) {
@@ -345,7 +404,7 @@ export async function updateTaskAction(
           toStatus: parsed.value.status,
         },
         actorType: 'HUMAN',
-        actorId: adminId,
+        actorId,
       });
     }
     if (parsed.value.assigneeClerkId !== existing.assigneeClerkId) {
@@ -356,7 +415,43 @@ export async function updateTaskAction(
         subject: { kind: 'project_task', id: taskId },
         fields: { projectId: existing.projectId, taskId },
         actorType: 'HUMAN',
-        actorId: adminId,
+        actorId,
+      });
+
+      // Best-effort assignment email to the new assignee only.
+      await notifyTaskAssigned({
+        eventId: event.id,
+        eventSlug: event.slug,
+        eventName: event.name,
+        projectId: existing.projectId,
+        projectName: existing.project.name,
+        taskId,
+        taskTitle: parsed.value.title,
+        actorClerkId: actorId,
+        assigneeClerkId: parsed.value.assigneeClerkId,
+        dueAt: parsed.value.dueAt ? parsed.value.dueAt.toISOString().slice(0, 10) : null,
+        updatedAt: updatedTask.updatedAt.toISOString(),
+      });
+    }
+
+    // Notify assignee when task newly becomes BLOCKED.
+    if (
+      parsed.value.status === 'BLOCKED' &&
+      existing.status !== 'BLOCKED' &&
+      parsed.value.assigneeClerkId
+    ) {
+      await notifyTaskBlocked({
+        eventId: event.id,
+        eventSlug: event.slug,
+        eventName: event.name,
+        projectId: existing.projectId,
+        projectName: existing.project.name,
+        taskId,
+        taskTitle: parsed.value.title,
+        actorClerkId: actorId,
+        assigneeClerkId: parsed.value.assigneeClerkId,
+        blockedReason,
+        updatedAt: updatedTask.updatedAt.toISOString(),
       });
     }
 
@@ -377,26 +472,67 @@ export async function deleteTaskAction(
   taskId: string
 ): Promise<ActionResult> {
   try {
-    await requireAdmin();
     const event = await resolveEventBySlug(slug);
     if (!event || event.id !== eventId) {
       return { success: false, error: 'Event not found' };
     }
-    const existing = await prisma.projectTask.findFirst({
-      where: { id: taskId, eventId: event.id },
-      select: { id: true, projectId: true },
+    // Event-scoped authorization (#972 round 3 review, HIGH finding) — see
+    // createProjectAction above for the full rationale.
+    const access = await requireEventMemberAction(event.id, 'tasks:manage');
+    if (!access) return { success: false, error: 'Not authorized for this event' };
+
+    // Read-then-delete inside ONE SERIALIZABLE transaction (round 2 review,
+    // BLOCKER 1b): a plain pre-read + separate delete left a window where an
+    // in-flight UploadThing callback (also SERIALIZABLE — see
+    // src/app/api/uploadthing/core.ts) could insert a new attachment row
+    // AFTER the read but BEFORE the task delete's cascade removed it,
+    // orphaning that file's provider copy forever with no record of its
+    // key. Postgres SSI detects the resulting read-write conflict between
+    // "read attachments for this task" (here) and "insert an attachment
+    // for this task" (the callback) and aborts one side for retry, so the
+    // key list this transaction commits with is always the true, final set.
+    const outcome = await withSerializableRetry(async (tx) => {
+      const existing = await tx.projectTask.findFirst({
+        where: { id: taskId, eventId: event.id },
+        select: {
+          id: true,
+          projectId: true,
+          attachments: { select: { fileKey: true } },
+        },
+      });
+      if (!existing) {
+        return { ok: false as const, error: 'Task not found for this event' };
+      }
+      await tx.projectTask.delete({ where: { id: taskId } });
+      return {
+        ok: true as const,
+        projectId: existing.projectId,
+        fileKeys: existing.attachments.map((a) => a.fileKey),
+      };
     });
-    if (!existing) return { success: false, error: 'Task not found for this event' };
 
-    await prisma.projectTask.delete({ where: { id: taskId } });
+    if (!outcome.ok) {
+      return { success: false, error: outcome.error };
+    }
 
-    refreshProjectBoard(slug, existing.projectId);
+    // Attachment rows were cascade-deleted with the task; delete the
+    // provider copies too (#972 review finding 2). Best-effort with logged
+    // failure (finding 1 in round 2 makes that failure real, not assumed).
+    await deleteUploadThingFiles(outcome.fileKeys).catch(() => undefined);
+
+    refreshProjectBoard(slug, outcome.projectId);
     return { success: true };
   } catch (error) {
     console.error('deleteTaskAction failed:', error);
+    const isSerializationConflict =
+      error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034';
     return {
       success: false,
-      error: error instanceof Error ? error.message : 'Failed to delete task',
+      error: isSerializationConflict
+        ? 'Someone else changed this task at the same moment — refresh and try again'
+        : error instanceof Error
+          ? error.message
+          : 'Failed to delete task',
     };
   }
 }
@@ -426,7 +562,6 @@ export async function moveTaskAction(
   orderedTaskIdsInDestinationColumn: string[]
 ): Promise<ActionResult> {
   try {
-    const adminId = await requireAdmin();
     if (!isProjectTaskStatus(destinationStatus)) {
       return { success: false, error: 'Invalid status' };
     }
@@ -434,6 +569,12 @@ export async function moveTaskAction(
     if (!event || event.id !== eventId) {
       return { success: false, error: 'Event not found' };
     }
+    // Event-scoped authorization (#972 round 3 review, HIGH finding) — see
+    // createProjectAction above for the full rationale.
+    const access = await requireEventMemberAction(event.id, 'tasks:manage');
+    if (!access) return { success: false, error: 'Not authorized for this event' };
+    const actorId = access.clerkUserId;
+
     const uniqueIds = new Set(orderedTaskIdsInDestinationColumn);
     if (uniqueIds.size !== orderedTaskIdsInDestinationColumn.length) {
       return { success: false, error: 'Destination column order has a duplicate task id' };
@@ -445,16 +586,19 @@ export async function moveTaskAction(
     const outcome = await withSerializableRetry(async (tx) => {
       const moved = await tx.projectTask.findFirst({
         where: { id: taskId, projectId, eventId: event.id },
-        select: { status: true, completedAt: true, title: true },
+        select: {
+          status: true,
+          completedAt: true,
+          title: true,
+          assigneeClerkId: true,
+          blockedReason: true,
+          project: { select: { name: true } },
+        },
       });
       if (!moved) {
         return { ok: false as const, error: 'Task not found for this project' };
       }
 
-      // Ground truth, re-read inside the transaction: every OTHER task
-      // actually in the destination column right now. The client's own
-      // list is only trusted for ORDERING among these — never for WHICH
-      // ids belong in the column, since a filtered view can't see them all.
       const currentColumnRows = await tx.projectTask.findMany({
         where: { projectId, status: destinationStatus, id: { not: taskId } },
         select: { id: true },
@@ -480,32 +624,50 @@ export async function moveTaskAction(
         moved.completedAt,
         new Date()
       );
-      // A plain drag never carries a blocked-reason string; clear the stale
-      // one when the destination column isn't BLOCKED (matches
-      // deriveBlockedReason's rule), leave it untouched otherwise — adding a
-      // reason for a newly-blocked task is the drawer's job, not the board's.
       const clearBlockedReason = destinationStatus !== 'BLOCKED';
 
+      // Capture the moved task's own update result (round 10 review, MEDIUM
+      // finding) — its `updatedAt` is the stable idempotency-key anchor the
+      // BLOCKED-transition notification below needs, in place of the
+      // previous `Date.now()` (which made every call's key unique even for
+      // the identical transition).
+      let movedUpdatedAt: Date | null = null;
       await Promise.all(
-        orderedTaskIdsInDestinationColumn.map((id) =>
-          id === taskId
-            ? tx.projectTask.update({
-                where: { id },
-                data: {
-                  sortOrder: sortOrders[id],
-                  status: destinationStatus,
-                  completedAt,
-                  ...(clearBlockedReason ? { blockedReason: null } : {}),
-                },
-              })
-            : tx.projectTask.update({
-                where: { id },
-                data: { sortOrder: sortOrders[id] },
-              })
-        )
+        orderedTaskIdsInDestinationColumn.map(async (id) => {
+          if (id === taskId) {
+            const row = await tx.projectTask.update({
+              where: { id },
+              data: {
+                sortOrder: sortOrders[id],
+                status: destinationStatus,
+                completedAt,
+                ...(clearBlockedReason ? { blockedReason: null } : {}),
+              },
+              select: { updatedAt: true },
+            });
+            movedUpdatedAt = row.updatedAt;
+          } else {
+            await tx.projectTask.update({
+              where: { id },
+              data: { sortOrder: sortOrders[id] },
+            });
+          }
+        })
       );
 
-      return { ok: true as const, fromStatus: moved.status, title: moved.title };
+      return {
+        ok: true as const,
+        fromStatus: moved.status,
+        title: moved.title,
+        assigneeClerkId: moved.assigneeClerkId,
+        blockedReason: moved.blockedReason,
+        projectName: moved.project.name,
+        // `taskId` is always present in `orderedTaskIdsInDestinationColumn`
+        // (enforced above), so `movedUpdatedAt` is always set here; the
+        // `?? new Date()` is a defensive fallback only, never expected to
+        // fire in practice.
+        updatedAt: movedUpdatedAt ?? new Date(),
+      };
     });
 
     if (!outcome.ok) {
@@ -525,7 +687,33 @@ export async function moveTaskAction(
           toStatus: destinationStatus,
         },
         actorType: 'HUMAN',
-        actorId: adminId,
+        actorId,
+      });
+    }
+
+    // Board drag-and-drop is the primary way tasks reach BLOCKED, but only
+    // updateTaskAction's dedicated form fired the blocked-transition
+    // notification — a task dragged straight into the BLOCKED column here
+    // never notified its assignee (round 2 review, HIGH finding). Fire the
+    // same best-effort path the dedicated action uses whenever this move IS
+    // the transition into BLOCKED.
+    if (
+      outcome.fromStatus !== 'BLOCKED' &&
+      destinationStatus === 'BLOCKED' &&
+      outcome.assigneeClerkId
+    ) {
+      await notifyTaskBlocked({
+        eventId: event.id,
+        eventSlug: event.slug,
+        eventName: event.name,
+        projectId,
+        projectName: outcome.projectName,
+        taskId,
+        taskTitle: outcome.title,
+        actorClerkId: actorId,
+        assigneeClerkId: outcome.assigneeClerkId,
+        blockedReason: outcome.blockedReason,
+        updatedAt: outcome.updatedAt.toISOString(),
       });
     }
 
@@ -547,6 +735,25 @@ export async function moveTaskAction(
 }
 
 // ─── Team members ───────────────────────────────────────────────────────────
+//
+// #972 round 3 review, HIGH finding (judgment call): every task/project
+// mutation action above was converted to event-scoped `tasks:manage`
+// authorization so an event OWNER/ADMIN without site-global admin can use
+// the controls requireEventScopedPageAccess already shows them. These two
+// actions are deliberately left on site-global `requireAdmin()` instead of
+// event-scoping them to `tasks:manage` (or any EventMember permission):
+// they grant and revoke EventMember ROLE membership itself — i.e. they
+// decide who counts as an event OWNER/ADMIN in the first place. Event-
+// scoping "who can add/remove team members" to the very role it grants
+// would let an event OWNER promote themselves or others, or remove another
+// OWNER, which is a materially bigger authorization-model change than this
+// round's scope (closing a page/action authority mismatch for task and
+// project mutations). No existing EventMemberRole/AuthzAction in
+// src/lib/authz.ts or src/lib/event-member.ts models "who may change
+// membership" as anything other than site-admin, so leaving this
+// site-admin-only preserves the current (narrower, safer) authority rather
+// than guessing at a new permission boundary. Revisit only as a deliberate,
+// reviewed decision about the team-management authorization model.
 
 export async function addTeamMemberAction(
   slug: string,
@@ -574,9 +781,6 @@ export async function addTeamMemberAction(
       role: role as EventMemberRole,
     });
 
-    // Only log a real change — a repeat/duplicate "add" for an already-
-    // ACTIVE member with the same role changed nothing and would otherwise
-    // record a false activity entry (cross-vendor review finding).
     if (changed) {
       await recordActivity({
         eventId: event.id,
@@ -612,9 +816,6 @@ export async function removeTeamMemberAction(
     }
     const { removed } = await softRemoveEventMember({ eventId: event.id, email });
 
-    // Only log a real change — a repeat removal (or an unknown email) is a
-    // no-op and would otherwise record a false "removed" activity entry
-    // every time (same class of finding as addTeamMemberAction's above).
     if (removed) {
       await recordActivity({
         eventId: event.id,
