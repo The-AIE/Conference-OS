@@ -44,6 +44,11 @@ import {
 } from '@/lib/external-ticket';
 import { formatEventFormatLabel } from '@/lib/event-hero-ctas';
 import { resolveVisualTemplate } from '@/lib/visual-templates';
+import {
+  annotatePublicTicketsWithLadders,
+  publicCatalogTicketTypeWhere,
+} from '@/lib/public-tickets';
+import { getTicketInventoryCounts } from './register/inventory';
 
 const FEATURED_SPEAKER_LIMIT = 8;
 const NON_SPEAKER_SESSION_TYPES = new Set(['BREAK', 'LUNCH', 'NETWORKING']);
@@ -187,11 +192,28 @@ export default async function EventPage({ params, searchParams }: EventPageProps
           tier: true,
         },
       },
+      // #322 fix: raw rows (not just a count) so the hero CTA can reuse the
+      // same purchasable-ticket-type gate as /register (see availability.ts /
+      // getRegistrationAvailability) instead of a naive `_count.ticketTypes`
+      // that would count zero-quantity/comped/scholarship/sold-out tiers.
+      ticketTypes: {
+        where: publicCatalogTicketTypeWhere(),
+        select: {
+          id: true,
+          quantity: true,
+          isComped: true,
+          isScholarship: true,
+          saleStartsAt: true,
+          saleEndsAt: true,
+          tierGroup: true,
+          tierOrder: true,
+          tierProgressionRule: true,
+        },
+      },
       _count: {
         select: {
           registrations: true,
           volunteerNeeds: { where: { isPublished: true } },
-          ticketTypes: true,
         },
       },
     },
@@ -201,12 +223,37 @@ export default async function EventPage({ params, searchParams }: EventPageProps
     notFound();
   }
 
-  const [localTestimonials, crossEventTestimonials, conferenceSocialProof] =
-    await Promise.all([
-      loadEventApprovedTestimonials(event.id),
-      loadCrossEventHighlightedTestimonials({ excludeEventId: event.id }),
-      loadPublicEventReviewSocialProof(event.id),
-    ]);
+  const now = new Date();
+  const [
+    localTestimonials,
+    crossEventTestimonials,
+    conferenceSocialProof,
+    ticketInventory,
+  ] = await Promise.all([
+    loadEventApprovedTestimonials(event.id),
+    loadCrossEventHighlightedTestimonials({ excludeEventId: event.id }),
+    loadPublicEventReviewSocialProof(event.id),
+    getTicketInventoryCounts(event.ticketTypes, { eventId: event.id }, now),
+  ]);
+
+  // #322 fix: same purchasable-inventory gate used by /register
+  // (getRegistrationAvailability / annotatePublicTicketsWithLadders) so the
+  // hero CTA never shows "Get Tickets" for an event whose only ticket types
+  // are sold out or outside their sale window (raw `_count.ticketTypes`
+  // cannot see any of that).
+  const hasPurchasableTicketTypes = annotatePublicTicketsWithLadders(
+    event.ticketTypes.map((ticket) => ({
+      ...ticket,
+      remaining: ticketInventory.get(ticket.id)?.remaining ?? ticket.quantity,
+    })),
+    new Map(
+      [...ticketInventory.entries()].map(([id, count]) => [
+        id,
+        { occupied: count.occupied, remaining: count.remaining },
+      ])
+    ),
+    now
+  ).some((ticket) => ticket.purchasable);
 
   const eventStartDate = format(event.startDate, 'MMMM d, yyyy');
   const eventEndDate = format(event.endDate, 'MMMM d, yyyy');
@@ -357,7 +404,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
           ticketCtaHref={ticketCta.kind === 'hidden' ? null : ticketCta.href}
           ticketCtaExternal={ticketCta.kind === 'external'}
           ticketCtaKind={ticketCta.kind}
-          hasTicketTypes={event._count.ticketTypes > 0}
+          hasTicketTypes={hasPurchasableTicketTypes}
           attendeeOrganizations={event.attendeeOrganizations.map((org) => ({
             name: org.name,
             imageUrl: org.logoUrl,

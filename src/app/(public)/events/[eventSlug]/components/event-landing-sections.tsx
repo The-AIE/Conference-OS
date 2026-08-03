@@ -290,7 +290,7 @@ function AttendeeOrganizationsMarquee({
       >
         Organizations at {eventName}
       </p>
-      <CompanyMarquee items={items} />
+      <CompanyMarquee items={items} variant={variant} />
     </section>
   );
 }

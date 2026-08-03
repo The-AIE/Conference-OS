@@ -97,7 +97,15 @@ export default async function EventPublicLayout({
   });
 
   if (!event) {
-    return <>{children}</>;
+    // #322 round-1 fix: the parent (public)/layout.tsx no longer wraps event
+    // routes in <main> (see comment there) — this layout owns that landmark
+    // for every event-route response, including this early-exit path (e.g.
+    // an unknown slug that page.tsx will resolve via notFound()).
+    return (
+      <main id="main-content" tabIndex={-1} className="flex-1 outline-none">
+        {children}
+      </main>
+    );
   }
 
   const visualTemplate = resolveVisualTemplate(event.features);
@@ -223,7 +231,14 @@ s.parentNode.insertBefore(b,s)})(window.lintrk);`}
         <DemoOptInBanner eventSlug={eventSlug} />
       ) : null}
 
-      {children}
+      {/* #322 round-1 fix: <main> now lives here (not in the parent
+          (public)/layout.tsx) and wraps only the page content, so
+          EventPublicFooter below is a true sibling of <main> and keeps its
+          implicit `contentinfo` landmark instead of being nested inside
+          `main`. */}
+      <main id="main-content" tabIndex={-1} className="flex-1 outline-none">
+        {children}
+      </main>
 
       {/* #322: site-wide event footer on every public event page (socials,
           branding, standard links). Replaces the minimal public-layout

@@ -15,6 +15,31 @@ import { resolveEventPageConfig } from '@/lib/event-page-config';
 import { CompanyMarquee } from '@/components/company-marquee';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { annotatePublicTicketsWithLadders } from '@/lib/public-tickets';
+
+/**
+ * Mirrors exactly what src/app/(public)/events/[eventSlug]/page.tsx now does
+ * to compute `hasTicketTypes` for the hero CTA: annotate the event's raw
+ * ticket-type rows with ladder/inventory status and require at least one
+ * `purchasable` row — the same signal /register's
+ * `getRegistrationAvailability` gates on, instead of a raw `_count`.
+ */
+function heroHasPurchasableTicketTypes(
+  ticketTypes: Array<{
+    id: string;
+    quantity: number;
+    isComped: boolean;
+    isScholarship: boolean;
+    saleStartsAt?: Date | null;
+    saleEndsAt?: Date | null;
+  }>,
+  inventory: Map<string, { occupied: number; remaining: number }>,
+  now: Date
+): boolean {
+  return annotatePublicTicketsWithLadders(ticketTypes, inventory, now).some(
+    (t) => t.purchasable
+  );
+}
 
 describe('shouldShowHeroGetTicketsCta (#322)', () => {
   it('hides when ticket CTA is closed/hidden', () => {
@@ -58,9 +83,41 @@ describe('shouldShowHeroGetTicketsCta (#322)', () => {
   });
 
   it('shows when organizer set a custom hero CTA even if sales closed', () => {
+    // Codex review round 1 (issue #322): this previously asserted `true` —
+    // a custom hero CTA does NOT get to resurrect a hidden ticket CTA. The
+    // availability gate always wins first; a custom CTA only overrides the
+    // *destination* (label/href) once tickets are not hidden. See the two
+    // tests immediately below for the corrected custom-CTA contract.
     expect(
       shouldShowHeroGetTicketsCta({
         ticketCtaKind: 'hidden',
+        hasTicketTypes: false,
+        customHeroCta: true,
+      })
+    ).toBe(false);
+  });
+
+  it('suppresses a custom hero CTA when the ticket CTA is hidden/closed', () => {
+    expect(
+      shouldShowHeroGetTicketsCta({
+        ticketCtaKind: 'hidden',
+        hasTicketTypes: true,
+        customHeroCta: true,
+      })
+    ).toBe(false);
+  });
+
+  it('shows a custom hero CTA (with its own label/href) when tickets are open', () => {
+    expect(
+      shouldShowHeroGetTicketsCta({
+        ticketCtaKind: 'native',
+        hasTicketTypes: false,
+        customHeroCta: true,
+      })
+    ).toBe(true);
+    expect(
+      shouldShowHeroGetTicketsCta({
+        ticketCtaKind: 'external',
         hasTicketTypes: false,
         customHeroCta: true,
       })
@@ -151,5 +208,97 @@ describe('formatEventFormatLabel / buildHeroMetaChips', () => {
         eventFormatLabel: null,
       })
     ).toEqual(['Meetup']);
+  });
+});
+
+describe('hero "Get Tickets" never shows for zero-purchasable inventory (#322 round 1)', () => {
+  const now = new Date('2026-08-01T12:00:00.000Z');
+
+  it('a raw ticketType count > 0 does not by itself make the hero show Get Tickets', () => {
+    // Event has three TicketType rows (a raw `_count.ticketTypes` of 3 — the
+    // old, buggy signal) but none of them are actually buyable: one is
+    // zero-quantity, one is comped, one is sold out.
+    const ticketTypes = [
+      { id: 'zero-qty', quantity: 0, isComped: false, isScholarship: false },
+      { id: 'comped', quantity: 25, isComped: true, isScholarship: false },
+      { id: 'sold-out', quantity: 10, isComped: false, isScholarship: false },
+    ];
+    const inventory = new Map([
+      ['zero-qty', { occupied: 0, remaining: 0 }],
+      ['comped', { occupied: 0, remaining: 25 }],
+      ['sold-out', { occupied: 10, remaining: 0 }],
+    ]);
+
+    const hasTicketTypes = heroHasPurchasableTicketTypes(
+      ticketTypes,
+      inventory,
+      now
+    );
+    expect(hasTicketTypes).toBe(false);
+
+    // Same signal the register page gates on: the hero must agree with it.
+    expect(
+      shouldShowHeroGetTicketsCta({
+        ticketCtaKind: 'native',
+        hasTicketTypes,
+        customHeroCta: false,
+      })
+    ).toBe(false);
+  });
+
+  it('a scholarship-only or out-of-window-only catalog also suppresses the hero CTA', () => {
+    const ticketTypes = [
+      { id: 'scholarship', quantity: 5, isComped: false, isScholarship: true },
+      {
+        id: 'not-yet-on-sale',
+        quantity: 100,
+        isComped: false,
+        isScholarship: false,
+        saleStartsAt: new Date('2026-09-01T00:00:00.000Z'),
+        saleEndsAt: null,
+      },
+      {
+        id: 'sale-ended',
+        quantity: 100,
+        isComped: false,
+        isScholarship: false,
+        saleStartsAt: null,
+        saleEndsAt: new Date('2026-07-01T00:00:00.000Z'),
+      },
+    ];
+    const inventory = new Map([
+      ['scholarship', { occupied: 0, remaining: 5 }],
+      ['not-yet-on-sale', { occupied: 0, remaining: 100 }],
+      ['sale-ended', { occupied: 0, remaining: 100 }],
+    ]);
+
+    expect(heroHasPurchasableTicketTypes(ticketTypes, inventory, now)).toBe(
+      false
+    );
+  });
+
+  it('shows the hero CTA once at least one ticket type is genuinely purchasable', () => {
+    const ticketTypes = [
+      { id: 'comped', quantity: 25, isComped: true, isScholarship: false },
+      { id: 'general', quantity: 100, isComped: false, isScholarship: false },
+    ];
+    const inventory = new Map([
+      ['comped', { occupied: 0, remaining: 25 }],
+      ['general', { occupied: 40, remaining: 60 }],
+    ]);
+
+    const hasTicketTypes = heroHasPurchasableTicketTypes(
+      ticketTypes,
+      inventory,
+      now
+    );
+    expect(hasTicketTypes).toBe(true);
+    expect(
+      shouldShowHeroGetTicketsCta({
+        ticketCtaKind: 'native',
+        hasTicketTypes,
+        customHeroCta: false,
+      })
+    ).toBe(true);
   });
 });

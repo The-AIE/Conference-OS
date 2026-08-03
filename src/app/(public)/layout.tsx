@@ -738,11 +738,22 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
         </div>
       </header>
 
-      {/* Main content */}
+      {/* Main content.
+          #322 round-1 fix (Codex MEDIUM): event routes must NOT be wrapped
+          in this <main> — the nested event layout
+          (events/[eventSlug]/layout.tsx) renders its own <main> around just
+          the page content and puts EventPublicFooter as a sibling after it,
+          so the footer keeps its implicit `contentinfo` landmark instead of
+          being buried inside <main>. Site-level pages (no eventSlug) still
+          get their single <main> wrap here, same as before. */}
       <AnalyticsTracker />
-      <main id="main-content" tabIndex={-1} className="flex-1 outline-none">
-        {children}
-      </main>
+      {eventSlug ? (
+        children
+      ) : (
+        <main id="main-content" tabIndex={-1} className="flex-1 outline-none">
+          {children}
+        </main>
+      )}
 
       {/* Footer — site-level pages only. Event routes render EventPublicFooter
           from the event layout (#322) so socials/branding/links are event-

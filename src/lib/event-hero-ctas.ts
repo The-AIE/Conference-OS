@@ -14,10 +14,16 @@
 /**
  * Whether the hero should show "Get Tickets".
  *
- * - Custom organizer CTA (label + href) always wins when both are set.
+ * - The availability gate (`ticketCtaKind === 'hidden'`) always wins first —
+ *   a custom organizer CTA may override the *destination* (label/href) but
+ *   must never resurrect a closed/past/sales-closed ticket CTA. Showing a
+ *   "Get Tickets" button that leads nowhere useful is worse than showing
+ *   nothing.
+ * - Once tickets are not hidden, a custom organizer CTA (label + href) wins.
  * - Otherwise the ticket CTA must already be open (via resolvePublicTicketCta).
- * - Native register CTAs require at least one TicketType so we never link to
- *   an empty cart. External third-party ticket URLs do not need local types.
+ * - Native register CTAs require at least one purchasable TicketType so we
+ *   never link to an empty/sold-out cart. External third-party ticket URLs
+ *   do not need local types.
  */
 export function shouldShowHeroGetTicketsCta(input: {
   /** kind from resolvePublicTicketCta (or a compatible subset). */
@@ -25,8 +31,8 @@ export function shouldShowHeroGetTicketsCta(input: {
   hasTicketTypes: boolean;
   customHeroCta: boolean;
 }): boolean {
-  if (input.customHeroCta) return true;
   if (input.ticketCtaKind === 'hidden') return false;
+  if (input.customHeroCta) return true;
   if (input.ticketCtaKind === 'external') return true;
   return input.hasTicketTypes;
 }
