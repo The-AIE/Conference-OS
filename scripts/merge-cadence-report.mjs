@@ -489,7 +489,7 @@ export function renderReport({
     `- Needs attention: **${queues.attention.length}**`,
     `- Remote branches represented in this report: **${remoteBranches}**`,
     "",
-    "> Automated-gate ready means the machine checks passed; it is not approval to merge. The merge captain still verifies the separate exact-head review gate, overlap/Tier C evidence, and preview before merging — Claude authorizes schema and Tier-C PRs directly (delegated by Mark), major-version bumps and other genuinely owner-gated classes still route to Mark.",
+    "> Automated-gate ready means the machine checks passed; it is not approval to merge. The merge captain still verifies the separate exact-head review gate, overlap/Tier C evidence, and preview before merging — Claude authorizes schema and auth/consent/security-surface Tier-C PRs directly (delegated by Mark); major-version bumps and any secrets/billing/pricing-surface Tier-C still route to Mark.",
     "",
     "## 1. Automated-gate ready",
     "",

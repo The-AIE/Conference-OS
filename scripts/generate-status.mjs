@@ -352,7 +352,7 @@ export function render({
   lines.push("");
   lines.push(
     `${prs.length} open — ${buckets.schema.length} schema (Claude-authorized), ` +
-      `${buckets.tierc.length} Tier-C (Claude-authorized), ` +
+      `${buckets.tierc.length} Tier-C (manual auth — Claude for auth/consent/security, Mark for secrets/billing), ` +
       `${buckets.majorBump.length} major dependency bump (owner-gated), ` +
       `${buckets.draft.length} draft, ${buckets.routine.length} routine ` +
       `(exact-head review required).`
@@ -376,9 +376,9 @@ export function render({
     "Merging to main applies committed migrations only to shared nonproduction (delegated to Claude, 2026-08-02, per cos-schema's single-claimant discipline). A later authorized release promotion may apply them to Production via `prisma migrate deploy` in scripts/build.mjs — that promotion remains Mark's separate, drift-checked call. Ship the migration file, rehearse, and never merge two schema PRs concurrently."
   );
   prSection(
-    "Tier-C — Claude authorization required",
+    "Tier-C — manual authorization required",
     buckets.tierc,
-    "Touches auth, money, consent, or security-sensitive surfaces. Authorized by Claude directly (delegated by Mark, 2026-08-03), same review rigor as before."
+    "Touches auth, money, consent, or security-sensitive surfaces. Authorized by Claude directly for auth/consent/security-surface reasons (delegated by Mark, 2026-08-03), same review rigor as before — EXCEPT when flagged for secrets/API-keys/env-vars or billing/pricing/payments specifically, which stay Mark's; check the actual changed files, the flag alone doesn't distinguish the reason."
   );
   prSection(
     "Major dependency bump — owner review required",

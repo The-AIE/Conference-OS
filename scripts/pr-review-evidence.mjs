@@ -355,7 +355,7 @@ export function evaluateReviewEvidence({
     required: true,
     evidenceType: "none",
     reason: ownerGated
-      ? "missing trusted-provider evidence or explicit owner attestation for the current head SHA; owner-gated risk also requires manual authorization (Claude for schema/Tier-C, per delegation; Mark for major-version bumps — see docs/runbooks/merge-cadence.md)"
+      ? "missing trusted-provider evidence or explicit owner attestation for the current head SHA; owner-gated risk also requires manual authorization (Claude for schema and auth/consent/security-surface Tier-C, per delegation; Mark for major-version bumps and any secrets/billing-surface Tier-C — see docs/runbooks/merge-cadence.md)"
       : "missing trusted-provider evidence or explicit owner attestation for the current head SHA",
   };
 }

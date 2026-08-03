@@ -96,7 +96,11 @@ owner/manual: major-version PRs, secrets, billing/pricing, legal, and
 Production release promotion. Schema and Tier-C PRs keep their own manual
 gate but are authorized by Claude directly rather than the owner personally
 (schema delegated 2026-08-02, Tier C delegated 2026-08-03 — see
-`docs/runbooks/merge-cadence.md`'s "Tier C fast path"). When a change is
+`docs/runbooks/merge-cadence.md`'s "Tier C fast path", including its
+carve-out: the Tier C classifier flags secrets/billing/pricing surfaces
+under the same flag as auth/consent/security, but those specific reasons
+stay owner-gated per (b) above — check the actual changed files, not just
+the Tier C label). When a change is
 technically sound but you are unsure whether it also carries a style commitment,
 flag it for the owner rather than self-approving.
 
