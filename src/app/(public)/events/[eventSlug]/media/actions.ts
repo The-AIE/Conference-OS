@@ -361,6 +361,12 @@ export async function bulkUpdateMediaRegistrationStatus(
    * selection against a partial failure instead of assuming all-or-nothing
    * (#791 round 2 MEDIUM finding). */
   succeededIds?: string[];
+  /** Count of successful decisions whose notification email failed to
+   * send (round-3 review finding: the single-row path reports this
+   * honestly via `emailSent`, but the bulk path was discarding it and
+   * reporting an unqualified success even when every email silently
+   * failed). Absent/0 means no known email failures among the successes. */
+  emailFailedCount?: number;
 }> {
   try {
     let actorId: string;
@@ -375,6 +381,7 @@ export async function bulkUpdateMediaRegistrationStatus(
     }
 
     let updatedCount = 0;
+    let emailFailedCount = 0;
     const succeededIds: string[] = [];
     const errors: string[] = [];
     for (const id of applicationIds) {
@@ -387,6 +394,7 @@ export async function bulkUpdateMediaRegistrationStatus(
       if (result.success) {
         updatedCount++;
         succeededIds.push(id);
+        if (result.emailSent === false) emailFailedCount++;
       } else {
         errors.push(`${id}: ${result.error ?? 'failed'}`);
       }
@@ -397,6 +405,7 @@ export async function bulkUpdateMediaRegistrationStatus(
       updatedCount,
       succeededIds,
       errors: errors.length ? errors : undefined,
+      emailFailedCount,
     };
   } catch {
     console.error('Error bulk updating media registration statuses');

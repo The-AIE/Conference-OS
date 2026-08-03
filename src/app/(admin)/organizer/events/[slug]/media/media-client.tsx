@@ -5,7 +5,7 @@
  * via any medium, is strictly prohibited.
  */
 
-import { Fragment, useState, type FormEvent, type ReactNode } from 'react';
+import { Fragment, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import {
@@ -206,30 +206,73 @@ export default function MediaManagementClient({
   const displayedCurrentPage = searchState ? searchState.page : currentPage;
   const totalPages = Math.max(1, Math.ceil(displayedTotalCount / pageSize));
 
-  const runSearch = async (q: string, page: number) => {
+  // Selection previously survived a page change, a new search, or a filter
+  // change, so bulk approve/deny could silently act on rows no longer
+  // visible, and select-all could read as checked purely because the
+  // selected-count happened to match the new (different) row count (round-3
+  // review finding). Reconcile on every scope change: drop any selected id
+  // that isn't in the currently displayed rows.
+  useEffect(() => {
+    const visibleIds = new Set(displayedApplications.map((app) => app.id));
+    setSelectedIds((prev) => {
+      let changed = false;
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (visibleIds.has(id)) {
+          next.add(id);
+        } else {
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+    // Only the identity of the currently visible rows should trigger this —
+    // not selectedIds itself, or every selection toggle would re-run it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [displayedApplications]);
+
+  // `currentFilters` is a server-rendered prop — it still holds the *old*
+  // status/sort immediately after `handleFilterChange` calls `router.push`,
+  // since that navigation hasn't landed a new render yet (round-3 review,
+  // #791 finding). Accept the active filter values as explicit overrides so
+  // a filter change re-searches under the *new* filter, not whatever
+  // `currentFilters` happened to say at the moment `runSearch` was called.
+  const runSearch = async (
+    q: string,
+    page: number,
+    filters: { status: string; sort: string } = currentFilters
+  ) => {
     if (!q) {
       setSearchState(null);
       return;
     }
     setIsLoading(true);
     setError(null);
-    const result = await searchMediaRegistrations(eventId, {
-      status: currentFilters.status,
-      sort: currentFilters.sort,
-      q,
-      page,
-    });
-    if (result.success && result.applications && typeof result.totalCount === 'number') {
-      setSearchState({
+    try {
+      const result = await searchMediaRegistrations(eventId, {
+        status: filters.status,
+        sort: filters.sort,
         q,
-        applications: result.applications as unknown as MediaRegistrationRow[],
-        totalCount: result.totalCount,
-        page: result.currentPage ?? page,
+        page,
       });
-    } else {
-      setError(result.error || 'Search failed');
+      if (result.success && result.applications && typeof result.totalCount === 'number') {
+        setSearchState({
+          q,
+          applications: result.applications as unknown as MediaRegistrationRow[],
+          totalCount: result.totalCount,
+          page: result.currentPage ?? page,
+        });
+      } else {
+        setError(result.error || 'Search failed');
+      }
+    } catch {
+      // A rejected search action (network/DB failure) must still clear the
+      // loading state — otherwise the UI is stuck spinning with no error
+      // shown and no way to retry (round-3 review finding).
+      setError('Search failed');
+    } finally {
+      setIsLoading(false);
     }
-    setIsLoading(false);
   };
 
   const handleFilterChange = (key: 'status' | 'sort', value: string) => {
@@ -242,9 +285,13 @@ export default function MediaManagementClient({
     params.set('page', '1');
     router.push(`?${params.toString()}`);
     // A status/sort change while a search is active re-runs the search
-    // under the new filter instead of silently keeping stale results.
+    // under the *new* filter (not the stale `currentFilters` prop) instead
+    // of silently keeping results from the previous filter.
     if (searchState) {
-      void runSearch(searchState.q, 1);
+      void runSearch(searchState.q, 1, {
+        status: key === 'status' ? value : currentFilters.status,
+        sort: key === 'sort' ? value : currentFilters.sort,
+      });
     }
   };
 
@@ -358,7 +405,14 @@ export default function MediaManagementClient({
     });
 
     if (result.success) {
-      setSuccess(`${updatedCount} applications ${status.toLowerCase()}`);
+      // Match the single-row path's honesty (round-3 review finding): a
+      // bulk decision that transitioned successfully but failed to notify
+      // the applicant must not read as an unqualified success.
+      setSuccess(
+        result.emailFailedCount
+          ? `${updatedCount} applications ${status.toLowerCase()} — ${result.emailFailedCount} notification email(s) failed to send. Those applicants were not notified; you may want to follow up.`
+          : `${updatedCount} applications ${status.toLowerCase()}`
+      );
     } else {
       setError(
         result.errors?.length

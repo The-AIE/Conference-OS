@@ -240,4 +240,28 @@ describe('Media registration approve/deny authorization (#791)', () => {
     expect(mocks.sendEmail).toHaveBeenCalledTimes(1);
     expect(mocks.recordActivity).toHaveBeenCalledTimes(1);
   });
+
+  it('bulk decision reports how many notification emails failed, not just an unqualified success (round-3 review finding)', async () => {
+    // The single-row path already reports `emailSent` honestly; the bulk
+    // path discarded that per-item signal and reported success/updatedCount
+    // only, so an organizer approving 2 applications where both DB writes
+    // succeeded but both emails failed still saw a plain "2 applications
+    // approved" banner with no hint anyone was left unnotified.
+    mocks.requireAdmin.mockResolvedValue('admin_clerk_1');
+    mocks.mediaFindUnique
+      .mockResolvedValueOnce(submittedApp({ id: 'media_1' }))
+      .mockResolvedValueOnce(submittedApp({ id: 'media_2' }));
+    mocks.sendEmail
+      .mockResolvedValueOnce({ success: true })
+      .mockResolvedValueOnce({ success: false, error: 'Email delivery failed' });
+
+    const result = await bulkUpdateMediaRegistrationStatus(
+      ['media_1', 'media_2'],
+      'APPROVED'
+    );
+
+    expect(result.success).toBe(true);
+    expect(result.updatedCount).toBe(2);
+    expect(result.emailFailedCount).toBe(1);
+  });
 });
