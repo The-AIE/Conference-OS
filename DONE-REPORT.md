@@ -1,6 +1,6 @@
 # DONE-REPORT — Issue #322 (event hero redesign + site-wide footer)
 
-**Branch:** `fleet/322-event-hero`
+**Branch (original lane, historical):** `fleet/322-event-hero`
 **Worktree:** `~/workspace/cos-lanes/lane-322`
 **Date:** 2026-08-02
 **Commits:**
@@ -20,7 +20,7 @@ tickets-band CTA not sharing that same availability gate (fixed in
 
 ---
 
-## What was buil
+## What was built
 
 ### 1. Hero redesign (allthingsai.org-style default / Orbit template)
 
@@ -35,7 +35,7 @@ Pure helpers in `src/lib/event-hero-ctas.ts`:
 
 | CTA | Shown when |
 | --- | --- |
-| **Get Tickets** | Custom hero CTA, **or** external ticket URL open, **or** native sales open **and** ≥1 `TicketType` |
+| **Get Tickets** | External ticket URL open, **or** native sales open **and** ≥1 purchasable `TicketType`. A custom hero CTA (organizer-configured label/href) only changes *where* the button points — it never bypasses this availability check (round 3 fix: an earlier version of this table, and the code, both let a custom CTA show with zero purchasable inventory). |
 | **Submit a Talk** | `cfpOpen` (and type allows CFP) |
 | Subscribe | Always (Beehiiv form) |
 
