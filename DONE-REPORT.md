@@ -1,8 +1,8 @@
 # DONE-REPORT — Issue #322 (event hero redesign + site-wide footer)
 
-**Branch:** `fleet/322-event-hero`  
-**Worktree:** `~/workspace/cos-lanes/lane-322`  
-**Date:** 2026-08-02  
+**Branch:** `fleet/322-event-hero`
+**Worktree:** `~/workspace/cos-lanes/lane-322`
+**Date:** 2026-08-02
 **Commits:**
 
 - `d275a93` feat(#322): add EventAttendeeOrganization for hero marquee
@@ -10,9 +10,17 @@
 
 No GitHub PR/push (coordinator owns claims/PRs).
 
+**Update (2026-08-03):** shipped as PR #1027 on branch
+`feat/322-event-hero-footer` (renamed from the lane branch above), through
+three cross-vendor review rounds. Round 3 caught the custom-hero-CTA
+availability bypass (fixed in `src/lib/event-hero-ctas.ts`), the lower
+tickets-band CTA not sharing that same availability gate (fixed in
+`page.tsx`), and an unnecessary inventory query for hidden/external events
+(also fixed in `page.tsx`). See the PR for the full review history.
+
 ---
 
-## What was built
+## What was buil
 
 ### 1. Hero redesign (allthingsai.org-style default / Orbit template)
 

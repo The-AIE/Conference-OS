@@ -107,14 +107,35 @@ describe('shouldShowHeroGetTicketsCta (#322)', () => {
     ).toBe(false);
   });
 
-  it('shows a custom hero CTA (with its own label/href) when tickets are open', () => {
+  it('a native custom hero CTA still requires purchasable inventory', () => {
+    // Round-3 review (issue #322): the round-1 fix made this assert `true`
+    // for a *native* CTA with zero purchasable ticket types — a custom
+    // label/href overriding availability itself, not just the destination,
+    // which is exactly the "dead button" bug this whole CTA-gating exercise
+    // was meant to eliminate. Corrected to `false`; `customHeroCta` may
+    // change *where* the button points, never *whether* it can show for a
+    // native (locally-inventoried) ticket flow.
     expect(
       shouldShowHeroGetTicketsCta({
         ticketCtaKind: 'native',
         hasTicketTypes: false,
         customHeroCta: true,
       })
+    ).toBe(false);
+  });
+
+  it('a native custom hero CTA shows once purchasable inventory exists', () => {
+    expect(
+      shouldShowHeroGetTicketsCta({
+        ticketCtaKind: 'native',
+        hasTicketTypes: true,
+        customHeroCta: true,
+      })
     ).toBe(true);
+  });
+
+  it('an external custom hero CTA shows regardless of local inventory', () => {
+    // External ticket URLs have no local TicketType rows to check at all.
     expect(
       shouldShowHeroGetTicketsCta({
         ticketCtaKind: 'external',

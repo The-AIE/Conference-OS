@@ -19,11 +19,15 @@
  *   must never resurrect a closed/past/sales-closed ticket CTA. Showing a
  *   "Get Tickets" button that leads nowhere useful is worse than showing
  *   nothing.
- * - Once tickets are not hidden, a custom organizer CTA (label + href) wins.
- * - Otherwise the ticket CTA must already be open (via resolvePublicTicketCta).
- * - Native register CTAs require at least one purchasable TicketType so we
- *   never link to an empty/sold-out cart. External third-party ticket URLs
- *   do not need local types.
+ * - `customHeroCta` only ever overrides the *destination* (label/href),
+ *   never the availability gate itself — a round-1 review fix accidentally
+ *   made it bypass `hasTicketTypes` too (caught by round 3 review), which
+ *   let a native custom CTA show "Get Tickets" with zero purchasable
+ *   inventory. Fixed: a native-kind CTA still requires at least one
+ *   purchasable TicketType whether or not it has a custom label/href.
+ * - External third-party ticket URLs do not depend on local TicketType rows
+ *   at all (there's nothing local to check), so they show whenever not
+ *   hidden, custom label/href or not.
  */
 export function shouldShowHeroGetTicketsCta(input: {
   /** kind from resolvePublicTicketCta (or a compatible subset). */
@@ -32,7 +36,6 @@ export function shouldShowHeroGetTicketsCta(input: {
   customHeroCta: boolean;
 }): boolean {
   if (input.ticketCtaKind === 'hidden') return false;
-  if (input.customHeroCta) return true;
   if (input.ticketCtaKind === 'external') return true;
   return input.hasTicketTypes;
 }
