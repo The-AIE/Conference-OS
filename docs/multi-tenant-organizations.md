@@ -138,7 +138,9 @@ Parent org → child “sub-accounts” (region/team) sharing billing but separa
 
 ## 5. Recommendation
 
-**Stay on Option A (install-per-org) until a second real organization wants *hosted multi-tenant* on the same deployment.**
+**Stay on Option A (install-per-customer, customer-owned — ADR-001, accepted
+2026-08-03) until a second real organization wants *hosted multi-tenant* on
+the same deployment.**
 
 Rationale:
 
@@ -417,4 +419,4 @@ Grounding facts from the tree at design time (will drift; re-verify before imple
 3. Nonprod-only second organization drill before any production backfill.
 4. Update `PRODUCT-POSITIONING.md` **only when** isolation is proven — not when schema lands.
 
-Until then: **close or park issue #4 as design-complete / deferred**, and treat install-per-org as the supported answer to “multi-tenant.”
+Until then: **close or park issue #4 as design-complete / deferred**, and treat install-per-customer, customer-owned as the supported answer to “multi-tenant.”
