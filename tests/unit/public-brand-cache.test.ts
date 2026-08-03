@@ -3,7 +3,7 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 
 const mocks = vi.hoisted(() => ({
@@ -12,6 +12,10 @@ const mocks = vi.hoisted(() => ({
   getSiteHeaderNav: vi.fn(),
   getEventHeaderNavOverride: vi.fn(),
 }));
+
+beforeEach(() => {
+  vi.clearAllMocks();
+});
 
 vi.mock('@/lib/db', () => ({
   prisma: {
@@ -53,17 +57,12 @@ describe('GET /api/public/brand cache headers (#784 follow-up)', () => {
     const response = await GET(makeRequest('test-event'));
     const cacheControl = response.headers.get('Cache-Control');
 
-    // Pin the exact directive set, not just a numeric ceiling — a Devin
-    // review of the original fix pointed out that a numeric-only assertion
-    // would silently pass if `stale-while-revalidate` were reintroduced
-    // (which extends the real worst-case staleness past max-age) or if
+    // Pin the exact directive set, not just a numeric ceiling: a bare
+    // max-age ceiling would silently pass if stale-while-revalidate were
+    // reintroduced (which extends the real worst case past max-age) or if
     // `public` were dropped. The organizer-controlled register-CTA
     // destination lives in this payload (externalTicketUrl/registerCta/
-    // showRegisterCta/cfpOpen) — the old `public, max-age=60` let the nav
-    // keep serving a pre-change CTA for up to a full minute after the
-    // organizer's save already revalidated the hero/register pages
-    // elsewhere; deliberately no stale-while-revalidate here, so the worst
-    // case is bounded exactly at max-age.
+    // showRegisterCta/cfpOpen), so its cache must stay short and exact.
     expect(cacheControl).toBe('public, max-age=5');
 
     const body = await response.json();
