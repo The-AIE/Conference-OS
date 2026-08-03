@@ -91,8 +91,12 @@ until that enforcement gap is closed.
 
 The owner (`mrhinkle`) is required only for (a) **style commitments** —
 subjective product, UX, copy, naming, or taste decisions where reasonable
-engineers disagree — and (b) the existing risk gates (schema, Tier-C, and
-major-version PRs remain owner/manual per the sections below). When a change is
+engineers disagree — and (b) the existing risk gates that remain genuinely
+owner/manual: major-version PRs, secrets, billing/pricing, legal, and
+Production release promotion. Schema and Tier-C PRs keep their own manual
+gate but are authorized by Claude directly rather than the owner personally
+(schema delegated 2026-08-02, Tier C delegated 2026-08-03 — see
+`docs/runbooks/merge-cadence.md`'s "Tier C fast path"). When a change is
 technically sound but you are unsure whether it also carries a style commitment,
 flag it for the owner rather than self-approving.
 
