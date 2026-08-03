@@ -256,7 +256,7 @@ export async function getBeehiivFieldMappingConfigAction(
       }),
     ]);
 
-    // Gated off pending Mark's consent decision — see
+    // Permanently disabled (issue #989) — see
     // CUSTOM_QUESTION_MAPPING_ENABLED's doc comment in field-mapping.ts.
     const sourceFields = buildSourceFieldCatalog(
       CUSTOM_QUESTION_MAPPING_ENABLED ? questions : [],
@@ -317,7 +317,7 @@ export async function saveBeehiivFieldMappingsAction(
       where: { eventId: event.id, active: true },
       select: { id: true, label: true },
     });
-    // Gated off pending Mark's consent decision — see
+    // Permanently disabled (issue #989) — see
     // CUSTOM_QUESTION_MAPPING_ENABLED's doc comment in field-mapping.ts.
     const sourceFields = buildSourceFieldCatalog(
       CUSTOM_QUESTION_MAPPING_ENABLED ? questions : [],

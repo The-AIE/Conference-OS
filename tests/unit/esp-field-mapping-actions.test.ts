@@ -95,8 +95,8 @@ describe("getBeehiivFieldMappingConfigAction", () => {
   });
 
   it("returns only the static catalog and an empty list when nothing is saved (custom-question mapping gated off — #80 code review round 6)", async () => {
-    // CUSTOM_QUESTION_MAPPING_ENABLED is false pending Mark's consent
-    // decision (see its doc comment in field-mapping.ts) — the event has
+    // CUSTOM_QUESTION_MAPPING_ENABLED is permanently false (#989 — see
+    // its doc comment in field-mapping.ts) — the event has
     // an active question (q1, per this file's default mock), but it must
     // NOT appear in the catalog while the flag is off.
     const result = await getBeehiivFieldMappingConfigAction(SLUG);

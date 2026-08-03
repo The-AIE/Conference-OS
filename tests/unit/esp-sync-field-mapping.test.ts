@@ -161,8 +161,8 @@ describe("syncRegistration — field mapping (#80)", () => {
   });
 
   it("drops a question-sourced mapping while custom-question mapping is gated off (#80 code review round 6)", async () => {
-    // CUSTOM_QUESTION_MAPPING_ENABLED is false pending Mark's consent
-    // decision (see its doc comment in field-mapping.ts) — even though
+    // CUSTOM_QUESTION_MAPPING_ENABLED is permanently false (#989 — see
+    // its doc comment in field-mapping.ts) — even though
     // the question exists, has an active answer, and a mapping rule was
     // configured for it, syncRegistration must not include it: the
     // catalog it builds allowedSourceKeys from gets an empty question

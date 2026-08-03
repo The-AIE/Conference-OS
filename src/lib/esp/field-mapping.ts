@@ -39,19 +39,18 @@
  *   provider layer (email/first/last name) or never sent at all — that
  *   part IS structurally enforced (STATIC_SOURCE_FIELDS is a closed list;
  *   there is no code path to map an arbitrary Registration column).
- *   IMPORTANT — what this does NOT do: a custom registration question's
- *   ANSWER is attendee-submitted free text (TEXT/TEXTAREA/SELECT/etc.),
- *   chosen by the organizer to ask but typed by the attendee, and it can
- *   contain sensitive content (health/dietary/accessibility needs, phone
- *   numbers typed into an unrelated question, anything). Organizer
- *   authorship of the QUESTION is not attendee consent to disclose the
- *   ANSWER to a third party (Beehiiv). This engine has no way to know
- *   what's actually in a given question's answers — enabling a mapping on
- *   a sensitive custom question is an organizer judgment call this code
- *   does not and cannot make for them. Surfaced as an explicit warning in
- *   the editor UI; a real per-question sensitivity flag or consent gate is
- *   future work (tracked in docs/FEATURE-BACKLOG.md's B39 entry), not
- *   something this PR claims to solve.
+ *   DECIDED (Mark, 2026-08-03 — see issue #989): a custom registration
+ *   question's ANSWER is attendee-submitted free text (TEXT/TEXTAREA/
+ *   SELECT/etc.), chosen by the organizer to ask but typed by the
+ *   attendee, and can contain sensitive content (health/dietary/
+ *   accessibility needs, anything). Organizer authorship of the QUESTION
+ *   is not attendee consent to disclose the ANSWER to a third party
+ *   (Beehiiv). Rather than building B8-style per-question consent
+ *   infrastructure, the decision is to keep this permanently restricted
+ *   to the static, structured fields below — question answers are simply
+ *   never eligible for Beehiiv sync. This is not a temporary placeholder
+ *   awaiting a future consent system; it's the final policy. See
+ *   CUSTOM_QUESTION_MAPPING_ENABLED below.
  */
 
 export type FieldMappingTransform = "copy" | "mapValues";
@@ -129,31 +128,37 @@ export interface RegistrationQuestionSummary {
 }
 
 /**
- * Mark-gated scope decision (#80 code review round 6 — flagged both by
- * issue #80's own text, which explicitly says "consent-gated," and by an
- * independent cross-vendor review round): a custom registration
- * question's ANSWER is attendee-submitted free text the organizer chose
- * to ask but did not write, and can contain sensitive content. B39's own
- * backlog guardrail says "only map fields the attendee consented to
- * share" — the per-question consent system (B8) that would satisfy that
- * literally doesn't exist yet.
+ * Permanently disabled (Mark, 2026-08-03 — issue #989). A custom
+ * registration question's ANSWER is attendee-submitted free text the
+ * organizer chose to ask but did not write, and can contain sensitive
+ * content (health/dietary/accessibility needs, anything). Organizer
+ * authorship of the QUESTION is not attendee consent to disclose the
+ * ANSWER to a third party (Beehiiv).
  *
- * Verified before shipping this flag off rather than blocking entirely:
- * `src/lib/reports/definitions/registration-answers.runner.ts` already
- * exports this exact data (admin-role-gated, zero attendee consent, only
- * an advisory PII banner) via CSV today — this feature isn't a NEW class
- * of exposure. Still, "organizer already CAN export this manually" and
- * "configure once, sync automatically forever" are different enough
- * risk postures that this shouldn't ship on a driver's own authority
- * without Mark's explicit call — queued in DIGEST-QUEUE.md.
+ * The decision is to keep this off permanently rather than build B8-style
+ * per-question consent infrastructure: only the fixed set of
+ * ConferenceOS source fields already vetted as safe (ticket type,
+ * checked-in status — see STATIC_SOURCE_FIELDS) may ever be mapped to an
+ * organizer-chosen Beehiiv custom field — never free-text question
+ * answers. This is not a placeholder awaiting a future flip.
  *
- * Until decided: every production call site gates on this flag and
- * passes an empty question list, so only the static fields below
- * (ticket type, checked-in status) are ever offered. The full
- * question-answer plumbing (`buildSourceData`'s answer flattening,
- * `applyFieldMapping`, the editor's per-question rows) stays fully
- * built and unit-tested — flipping this one flag is the entire
- * re-enable, not a rebuild.
+ * The separate "Registration Answers" CSV export
+ * (`src/lib/reports/definitions/registration-answers.runner.ts`) DOES
+ * still export the raw free-text answers, admin-role-gated with an
+ * advisory PII banner — deliberately left as-is (issue #989's resolution):
+ * it's an internal, admin-only operational tool organizers rely on for
+ * their own event logistics (e.g. seeing dietary/accessibility needs to
+ * actually accommodate attendees), not a sync to a third-party platform
+ * with no legitimate need to know that content. The two vectors are
+ * different in kind, not just degree, so they're held to different bars.
+ *
+ * Every production call site gates on this flag and passes an empty
+ * question list, so only the static fields below (ticket type,
+ * checked-in status) are ever offered. The full question-answer plumbing
+ * (`buildSourceData`'s answer flattening, `applyFieldMapping`, the
+ * editor's per-question rows) stays fully built and unit-tested in case
+ * a future, materially different feature needs it — but Beehiiv sync
+ * itself will never use it.
  */
 export const CUSTOM_QUESTION_MAPPING_ENABLED = false;
 
@@ -162,9 +167,11 @@ export const CUSTOM_QUESTION_MAPPING_ENABLED = false;
  * registration questions. Callers (server actions / the sync path) supply
  * `questions` freshly from the DB — this function itself does no I/O.
  * Every production call site currently passes `[]` here regardless of
- * what it queried, gated on `CUSTOM_QUESTION_MAPPING_ENABLED` above; this
- * function's own behavior with a non-empty `questions` array is exercised
- * only by tests until that flag flips.
+ * what it queried, gated on `CUSTOM_QUESTION_MAPPING_ENABLED` above (see
+ * that flag's doc comment — permanently disabled, not a pending flip);
+ * this function's own behavior with a non-empty `questions` array is
+ * exercised only by tests, which exist so the plumbing stays correct in
+ * case a future, materially different feature needs it.
  */
 export function buildSourceFieldCatalog(
   questions: readonly RegistrationQuestionSummary[],
