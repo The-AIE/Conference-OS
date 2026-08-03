@@ -101,7 +101,16 @@ export async function GET(request: NextRequest) {
       eventNavOverride,
     },
     {
-      headers: { 'Cache-Control': 'public, max-age=60' },
+      // A 60s cache here (matching the site-level branch above) let an
+      // organizer flip externalTicketUrl/ticketSaleOpen/cfpOpen and have the
+      // nav-fetched header keep showing the pre-change CTA for up to a full
+      // minute after a page revalidation already reflected the new value
+      // server-side elsewhere (hero, register page) — a real, observed
+      // staleness gap (#784 follow-up). This payload carries organizer
+      // decisions that must read as live, not branding that rarely changes;
+      // shorten it substantially rather than caching it like the site-level
+      // response.
+      headers: { 'Cache-Control': 'public, max-age=5, stale-while-revalidate=30' },
     }
   );
 }
