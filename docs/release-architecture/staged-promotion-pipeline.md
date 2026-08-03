@@ -10,6 +10,13 @@ Design + runbook for promoting a **core release pin** toward a live event site:
 **rehearsal → freeze check → promote → verify → rollback**. This is pipeline
 design and interface contracts — not a multi-tenant deploy farm.
 
+**Scope note (ADR-001, accepted 2026-08-03):** "Mark" below is the authority
+for the canonical ConferenceOS install (Phase A — today's only production
+deployment). A future Phase B customer-owned install runs this same pipeline
+under that customer's (or their delegated operator's) own authority — not
+Mark's. ConferenceOS/Mark's authority stops at which tags get published;
+each customer decides when and whether to promote on their own install.
+
 ---
 
 ## Goals and non-goals

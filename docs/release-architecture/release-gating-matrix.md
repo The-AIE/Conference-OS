@@ -21,6 +21,14 @@ This document is the **gate matrix**: for each change type, which reviews and
 checks are required before the change may merge to `main`, land on `release`,
 or advance a production pin.
 
+**Scope note (ADR-001, accepted 2026-08-03):** every "Mark" reference below
+(notably **G-OWN**) is the canonical ConferenceOS install's authority
+(Phase A — today's only production deployment). A future Phase B
+customer-owned install's **G-OWN** approval is that customer's (or their
+delegated operator's) own call on their own site — Mark's authority does not
+extend to a customer's pin advance. All other gates (G-SEC, G-CI, G-SCH,
+G-REV, G-REH, G-MIG, G-FRZ, G-PIN) are unaffected by who owns the site.
+
 It does **not** rewrite CI. It names how existing gates compose with pin
 advances for multi-version live reality.
 

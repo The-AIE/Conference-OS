@@ -256,12 +256,12 @@ remain exact tags. Do not make channel HEAD the production pin.
 |---|---|
 | One deploy to rule them all | Next.js is a single process / single build artifact — cannot run two App Router trees cleanly per request without a custom multi-build platform |
 | | Multi-version Prisma schema in one database is operationally hostile |
-| | Conflicts with issue #4 install-per-org direction |
-| | Huge complexity for zero current multi-org demand |
+| | Conflicts with issue #4's install-per-customer, customer-owned direction |
+| | Huge complexity for zero current multi-customer demand |
 
 **Verdict:** **Out of scope for #293. Explicitly rejected.** If multi-tenancy
-returns, revisit under a dedicated EPIC after install-per-org and multi-deploy
-pins are proven — not as a shortcut to versioning.
+returns, revisit under a dedicated EPIC after install-per-customer and
+multi-deploy pins are proven — not as a shortcut to versioning.
 
 ---
 
@@ -340,8 +340,8 @@ proof cheap and aligned with this ADR.
 ### Negative / accepted costs
 
 - **No magic isolation for two events in one deploy** — they share a pin. That
-  is correct for single-org; multi-org needs a second install, not engine
-  versions.
+  is correct for a single customer's install; a second customer needs a
+  second, customer-owned install, not engine versions.
 - **Phase B ops discipline** — operators must manage per-project pins; we will
   need inventory (#464) and promote runbooks (#462) before N grows.
 - **Extraction still hard later** — deferring does not make Next.js packaging
