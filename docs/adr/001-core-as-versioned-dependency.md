@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| **Status** | Proposed |
+| **Status** | **Accepted** (2026-08-03) |
 | **Date** | 2026-07-23 |
 | **Issue** | #455 (gate for EPIC #293) |
 | **Deciders** | Mark Hinkle (owner); cos-review Tier C |
@@ -38,8 +38,14 @@ core** becomes a **versioned dependency** that a live event site **pins** and
 
 EPIC #293 also requires an explicit call on whether **full multi-tenant
 rearchitecture** is in or out of this work. Related product direction
-(issue #4): prefer **install-per-org** until a second real organization wants
-hosted multi-tenancy — do not build tenant isolation speculatively.
+(issue #4, reconfirmed 2026-08-03): **install-per-customer, and the customer
+owns their install** — not a ConferenceOS-hosted multi-tenant SaaS where one
+deployment serves many organizations' data. Each customer's site is its own
+Vercel project + Neon database + pin, operated (or delegated) by that
+customer. Do not build shared-tenant isolation speculatively; Phase B's
+per-site promote/rollback cycle (#462) is something each customer's install
+runs on its own schedule, not something ConferenceOS operates centrally on
+their behalf.
 
 ### What "core as a versioned dependency" means *concretely* here
 
@@ -264,7 +270,7 @@ pins are proven — not as a shortcut to versioning.
 | Question | Answer |
 |---|---|
 | Is full multi-tenant rearchitecture (Organization above Event, shared DB, per-tenant engine versions) **in** EPIC #293? | **No — out.** |
-| What is the tenancy model assumed by this ADR? | **Install-per-org / install-per-deploy** (issue #4 direction). One deployment ≈ one org's database and pin. |
+| What is the tenancy model assumed by this ADR? | **Install-per-customer, customer-owned** (issue #4 direction, reconfirmed 2026-08-03). One deployment ≈ one customer's own database and pin — not a ConferenceOS-hosted shared-tenant SaaS. |
 | Multiple events under one org? | Already supported (multi-`Event` rows). They share one pin and one schema — correct for Phase A. |
 | When does multi-tenant get reconsidered? | Only when a second real organization wants *hosted* isolation on shared infra; that is a separate Tier C EPIC, not a sub-issue of #293. |
 
@@ -369,9 +375,15 @@ Suggested ownership after merge:
 
 ## Status and review
 
-- **Status:** Proposed — awaiting Mark's read + cos-review (Tier C architecture)
-  before any #293 extraction or multi-site pin scaffolding is treated as
-  decided fact.
+- **Status:** **Accepted 2026-08-03.** Mark reviewed and approved the chosen
+  model directly (phased git-tag pin; defer npm extraction until Phase B is
+  real and pays for itself; reject Option D's multi-tenant engine-version
+  selection), and reconfirmed the tenancy assumption it depends on:
+  install-per-customer, customer-owned — not a ConferenceOS-hosted
+  shared-tenant SaaS. Phase B mechanics (#462 promote/rollback, #464 pin
+  inventory) remain designed-but-dormant until a real second independent
+  live deployment actually exists; no new engineering is triggered by this
+  acceptance.
 - **Supersedes:** None (first ADR under `docs/adr/`).
 - **Amends:** Introductory "deferred until >1 deployment" language in
   `docs/RELEASING.md` with a pointer here; operational procedures in RELEASING
@@ -384,5 +396,5 @@ Suggested ownership after merge:
 - [x] Explicit relationship to RELEASING.md (extend, not supersede)
 - [x] Explicit go/no-go for package-boundary / extraction work
 - [x] Cross-link from RELEASING.md
-- [ ] Linked from EPIC #293 (issue comment after merge)
-- [ ] cos-review (Tier C) + Mark approval → Status: Accepted
+- [x] Linked from EPIC #293 (issue comment after merge)
+- [x] cos-review (Tier C) + Mark approval → Status: Accepted
