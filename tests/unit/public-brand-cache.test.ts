@@ -53,16 +53,18 @@ describe('GET /api/public/brand cache headers (#784 follow-up)', () => {
     const response = await GET(makeRequest('test-event'));
     const cacheControl = response.headers.get('Cache-Control');
 
-    expect(cacheControl).toBeTruthy();
-    const maxAgeMatch = cacheControl?.match(/max-age=(\d+)/);
-    expect(maxAgeMatch).not.toBeNull();
-    const maxAge = Number(maxAgeMatch?.[1]);
-    // The organizer-controlled register-CTA destination lives in this
-    // payload (externalTicketUrl/registerCta/showRegisterCta/cfpOpen) — a
-    // 60s cache here let the nav keep serving a pre-change CTA long after
-    // the organizer's save already revalidated the hero/register pages
-    // elsewhere. Assert this stays short, not the old 60s value.
-    expect(maxAge).toBeLessThanOrEqual(10);
+    // Pin the exact directive set, not just a numeric ceiling — a Devin
+    // review of the original fix pointed out that a numeric-only assertion
+    // would silently pass if `stale-while-revalidate` were reintroduced
+    // (which extends the real worst-case staleness past max-age) or if
+    // `public` were dropped. The organizer-controlled register-CTA
+    // destination lives in this payload (externalTicketUrl/registerCta/
+    // showRegisterCta/cfpOpen) — the old `public, max-age=60` let the nav
+    // keep serving a pre-change CTA for up to a full minute after the
+    // organizer's save already revalidated the hero/register pages
+    // elsewhere; deliberately no stale-while-revalidate here, so the worst
+    // case is bounded exactly at max-age.
+    expect(cacheControl).toBe('public, max-age=5');
 
     const body = await response.json();
     expect(body.externalTicketUrl).toBe('https://luma.com/test-event');
@@ -81,12 +83,13 @@ describe('GET /api/public/brand cache headers (#784 follow-up)', () => {
 
     const response = await GET(makeRequest());
     const cacheControl = response.headers.get('Cache-Control');
-    const maxAgeMatch = cacheControl?.match(/max-age=(\d+)/);
-    const maxAge = Number(maxAgeMatch?.[1]);
 
     // Site-level branding (org name/logo/nav) changes far less often than an
     // in-flight organizer decision on a specific event, so it keeps a longer
-    // cache window — this test pins that intentional difference.
-    expect(maxAge).toBe(60);
+    // cache window — this test pins that intentional difference. Safe only
+    // because this branch's registerCta/showRegisterCta/cfpOpen are always
+    // null/false/false (see the route's own comment on this branch) — if
+    // that ever changes, this assertion should too.
+    expect(cacheControl).toBe('public, max-age=60');
   });
 });

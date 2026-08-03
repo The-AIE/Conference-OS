@@ -40,6 +40,13 @@ export async function GET(request: NextRequest) {
         visualTemplate: resolveVisualTemplate(null),
         siteNav,
       },
+      // Safe to cache longer than the event-slug branch below only because
+      // every field here is either hardcoded (registerCta/showRegisterCta/
+      // cfpOpen are always null/false/false on this branch) or slow-changing
+      // org branding — there is no organizer-decision field whose staleness
+      // would matter. If this branch ever starts returning a real live
+      // decision field, shorten its cache to match the event-slug branch's
+      // reasoning, not this one's.
       { headers: { 'Cache-Control': 'public, max-age=60' } }
     );
   }
@@ -109,8 +116,13 @@ export async function GET(request: NextRequest) {
       // staleness gap (#784 follow-up). This payload carries organizer
       // decisions that must read as live, not branding that rarely changes;
       // shorten it substantially rather than caching it like the site-level
-      // response.
-      headers: { 'Cache-Control': 'public, max-age=5, stale-while-revalidate=30' },
+      // response. No `stale-while-revalidate`: that directive lets a client
+      // serve an already-stale response *while* refetching in the
+      // background, which would push the real worst case past max-age
+      // (a Devin review of this exact fix caught that a 30s SWR window
+      // means up to 35s of staleness, not the 5s this comment claims) — for
+      // organizer-decision state, bound the worst case exactly at max-age.
+      headers: { 'Cache-Control': 'public, max-age=5' },
     }
   );
 }
