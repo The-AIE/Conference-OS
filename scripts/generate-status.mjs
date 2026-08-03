@@ -279,9 +279,10 @@ export function render({
   lines.push(
     "7. Every PR needs authenticated review evidence for its exact current " +
       "head before merge. `.github/workflows/pr-risk-triage.yml` labels risk " +
-      "but never merges; schema and Tier-C (auth/money/consent/security) PRs " +
-      "also need explicit manual authorization (Claude, per delegation — " +
-      "see `docs/runbooks/merge-cadence.md`)."
+      "but never merges; schema and auth/consent/security-surface Tier-C " +
+      "PRs need explicit manual authorization from Claude (delegated); " +
+      "secrets- or billing-surface Tier-C PRs still need Mark — see " +
+      "`docs/runbooks/merge-cadence.md`."
   );
   lines.push("");
 
