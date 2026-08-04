@@ -40,6 +40,13 @@ export async function GET(request: NextRequest) {
         visualTemplate: resolveVisualTemplate(null),
         siteNav,
       },
+      // Safe to cache longer than the event-slug branch below only because
+      // every field here is either hardcoded (registerCta/showRegisterCta/
+      // cfpOpen are always null/false/false on this branch) or slow-changing
+      // org branding — there is no organizer-decision field whose staleness
+      // would matter. If this branch ever starts returning a real live
+      // decision field, shorten its cache to match the event-slug branch's
+      // reasoning, not this one's.
       { headers: { 'Cache-Control': 'public, max-age=60' } }
     );
   }
@@ -101,7 +108,19 @@ export async function GET(request: NextRequest) {
       eventNavOverride,
     },
     {
-      headers: { 'Cache-Control': 'public, max-age=60' },
+      // A 60s cache here (matching the site-level branch above) let an
+      // organizer flip externalTicketUrl/ticketSaleOpen/cfpOpen and have the
+      // nav-fetched header keep showing the pre-change CTA for up to a full
+      // minute after a page revalidation already reflected the new value
+      // server-side elsewhere (hero, register page) — a real, observed
+      // staleness gap (#784 follow-up). This payload carries organizer
+      // decisions that must read as live, not branding that rarely changes.
+      // Deliberately no `stale-while-revalidate`: that directive lets a
+      // client keep serving an already-stale response while refetching in
+      // the background, which would push the real worst case past
+      // max-age — for organizer-decision state, the worst case must be
+      // bounded exactly at max-age.
+      headers: { 'Cache-Control': 'public, max-age=5' },
     }
   );
 }
