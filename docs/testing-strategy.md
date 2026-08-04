@@ -93,6 +93,28 @@ Coverage is generated from three sources, in order:
 
 Rules: no silent caps (if a generator samples, it logs what it skipped); every bug fixed gets a regression test in the same PR; flaky tests are quarantined within 24h or deleted — a red suite nobody trusts is worse than no suite.
 
+### Coverage instrumentation (informational, added 2026-08-03)
+
+`npm run test:coverage` (`vitest run --coverage`, `@vitest/coverage-v8`) is
+run locally today — CI's "Unit + spec tests" step still runs plain
+`npx vitest run --reporter=verbose`, no `--coverage`. Wiring it into CI is a
+tracked follow-up (the `cos-agent-lanes` GitHub App's token lacks the
+`workflows` permission scope needed to push a `.github/workflows/ci.yml`
+change; expanding that scope or a manual push are both Mark's call, not
+routine execution — see `docs/runbooks/merge-cadence.md`'s "Devin Review as
+default review-evidence" section for the same class of App-permission
+limitation). Once wired, it will print a line/statement/branch/function
+percentage. **This is not the completeness signal above and enforces no
+threshold** — a spec/matrix suite intentionally reads as "low coverage" by a
+line-counting tool while a formally-specified
+requirement it exercises stays fully covered in the sense that actually
+matters here. This instrumentation exists to catch the *opposite* blind
+spot: a file with no test suite at all, which spec extraction and matrix
+expansion can silently miss if nobody wrote the spec section for it in the
+first place. Read a low or dropping number as "go check whether this area
+has a spec/matrix suite," not as a merge gate — do not add a coverage
+threshold to this step without a separate, explicit decision to do so.
+
 ## Agent quality regression sensors
 
 The PR-only `Agent quality regression sensors` workflow runs under

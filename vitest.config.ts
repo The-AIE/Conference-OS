@@ -34,5 +34,23 @@ export default defineConfig({
     // Spec suites are executable documentation: test.todo entries are the
     // contract agents must implement. CI fails on .only, never on .todo.
     allowOnly: false,
+    // Informational only (docs/testing-strategy.md "Coverage instrumentation").
+    // This repo's primary completeness signal is spec-driven (todos from spec
+    // + matrix expansion + adversarial generation), not a line-coverage
+    // percentage — a spec/matrix suite intentionally reads as "low coverage"
+    // by this tool while a formally-specified requirement it exercises stays
+    // fully covered in the sense that matters. No threshold is enforced here;
+    // this exists to surface the opposite blind spot — a file with no test
+    // suite at all, which the spec/matrix methodology can silently miss.
+    coverage: {
+      provider: 'v8',
+      reporter: ['text-summary', 'json-summary'],
+      include: ['src/**/*.{ts,tsx}'],
+      exclude: [
+        'src/**/*.d.ts',
+        'src/app/**/generated.ts',
+        'src/lib/reports/generated/**',
+      ],
+    },
   },
 });
