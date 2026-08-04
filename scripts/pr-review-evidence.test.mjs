@@ -10,6 +10,7 @@ import test from "node:test";
 
 import {
   evaluateReviewEvidence,
+  priorReviewedHeads,
   requireExpectedHead,
 } from "./pr-review-evidence.mjs";
 
@@ -805,4 +806,357 @@ test("#925: an explicitly empty headCommitActors still lets an independent trust
 
   assert.equal(result.pass, true);
   assert.equal(result.evidenceType, "trusted-check");
+});
+
+test("absent evidence reports pending, not a failure", () => {
+  const result = evaluateReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: ROUTINE,
+    ownerLogin: "owner",
+    trustConfig: TRUST_CONFIG,
+  });
+
+  assert.equal(result.pass, false);
+  assert.equal(result.status, "pending");
+  assert.equal(result.required, true);
+  assert.match(result.reason, /awaiting/);
+});
+
+test("a substantive rejection still reports a failure, not pending", async () => {
+  const repoTrustConfig = JSON.parse(await readFile(TRUST_CONFIG_PATH, "utf8"));
+  for (const scenario of [
+    {
+      name: "trusted rejection",
+      input: { comments: [evidenceComment({ result: "fail" })] },
+    },
+    {
+      name: "owner rejection",
+      input: {
+        comments: [
+          evidenceComment({
+            marker: "owner-review-attestation:v1",
+            actor: "owner",
+            association: "OWNER",
+            app: null,
+            result: "fail",
+          }),
+        ],
+      },
+    },
+    {
+      name: "provider self-review",
+      input: {
+        comments: [devinEvidenceComment()],
+        ownerLogin: "mrhinkle",
+        trustConfig: repoTrustConfig,
+        pullRequestAuthor: "devin-ai-integration[bot]",
+        headCommitActors: ["devin-ai-integration[bot]"],
+      },
+    },
+    {
+      name: "unusable head",
+      input: { headSha: "not-a-sha" },
+    },
+  ]) {
+    const result = evaluateReviewEvidence({
+      headSha: HEAD_SHA,
+      classification: TIER_C,
+      ownerLogin: "owner",
+      trustConfig: TRUST_CONFIG,
+      ...scenario.input,
+    });
+
+    assert.equal(result.pass, false, scenario.name);
+    assert.equal(result.status, "failure", scenario.name);
+  }
+});
+
+test("a passing result reports success", () => {
+  const result = evaluateReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: TIER_C,
+    checks: [providerCheck()],
+    ownerLogin: "owner",
+    trustConfig: TRUST_CONFIG,
+  });
+
+  assert.equal(result.status, "success");
+});
+
+test("trusted evidence carries forward to a proven-equivalent head", () => {
+  const result = evaluateReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: TIER_C,
+    comments: [evidenceComment({ headSha: STALE_SHA })],
+    ownerLogin: "owner",
+    trustConfig: TRUST_CONFIG,
+    equivalentHeads: [STALE_SHA],
+  });
+
+  assert.equal(result.pass, true);
+  assert.equal(result.evidenceType, "trusted-comment-carried");
+  assert.equal(result.carriedFrom, STALE_SHA);
+  assert.match(result.reason, /reviewed content is unchanged/);
+});
+
+test("a carried-forward rejection is still a rejection", () => {
+  const result = evaluateReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: TIER_C,
+    comments: [evidenceComment({ headSha: STALE_SHA, result: "fail" })],
+    ownerLogin: "owner",
+    trustConfig: TRUST_CONFIG,
+    equivalentHeads: [STALE_SHA],
+  });
+
+  assert.equal(result.pass, false);
+  assert.equal(result.status, "failure");
+  assert.equal(result.evidenceType, "trusted-rejection");
+});
+
+test("a carried PASS cannot override the same provider's current-head FAIL", () => {
+  const result = evaluateReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: TIER_C,
+    comments: [
+      evidenceComment({
+        id: 201,
+        headSha: STALE_SHA,
+        result: "pass",
+        updated_at: "2026-07-26T18:00:00Z",
+      }),
+      evidenceComment({
+        id: 202,
+        result: "fail",
+        updated_at: "2026-07-26T17:00:00Z",
+      }),
+    ],
+    ownerLogin: "owner",
+    trustConfig: TRUST_CONFIG,
+    equivalentHeads: [STALE_SHA],
+  });
+
+  assert.equal(result.pass, false);
+  assert.equal(result.status, "failure");
+  assert.equal(result.evidenceType, "trusted-rejection");
+  assert.match(result.reason, /rejected evidence for/);
+});
+
+test("a carried check PASS cannot override the same provider's current-head check FAIL", () => {
+  const result = evaluateReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: TIER_C,
+    checks: [
+      providerCheck({
+        head_sha: STALE_SHA,
+        id: 100,
+        completed_at: "2026-07-26T18:00:00Z",
+      }),
+      providerCheck({
+        head_sha: HEAD_SHA,
+        id: 101,
+        conclusion: "failure",
+        completed_at: "2026-07-26T17:00:00Z",
+      }),
+    ],
+    ownerLogin: "owner",
+    trustConfig: TRUST_CONFIG,
+    equivalentHeads: [STALE_SHA],
+  });
+
+  assert.equal(result.pass, false);
+  assert.equal(result.status, "failure");
+  assert.equal(result.evidenceType, "trusted-rejection");
+});
+
+test("an empty reviewed-head actor list is treated as unresolved", async () => {
+  const trustConfig = JSON.parse(await readFile(TRUST_CONFIG_PATH, "utf8"));
+  const result = evaluateReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: ROUTINE,
+    comments: [devinEvidenceComment({ headSha: STALE_SHA })],
+    ownerLogin: "mrhinkle",
+    trustConfig,
+    pullRequestAuthor: "cos-agent-lanes[bot]",
+    headCommitActors: ["cos-agent-lanes[bot]"],
+    equivalentHeads: [STALE_SHA],
+    equivalentHeadActors: { [STALE_SHA]: [] },
+  });
+
+  assert.equal(result.pass, false);
+  assert.equal(result.evidenceType, "provider-self-review-rejected");
+  assert.match(result.reason, /did not resolve to any account/);
+});
+
+test("evidence for an unproven head is never carried forward", () => {
+  const result = evaluateReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: TIER_C,
+    comments: [evidenceComment({ headSha: STALE_SHA })],
+    checks: [providerCheck({ head_sha: STALE_SHA })],
+    ownerLogin: "owner",
+    trustConfig: TRUST_CONFIG,
+    equivalentHeads: [],
+  });
+
+  assert.equal(result.pass, false);
+  assert.equal(result.status, "pending");
+  assert.equal(result.evidenceType, "none");
+});
+
+test("a malformed equivalent head cannot smuggle in stale evidence", () => {
+  for (const equivalentHeads of [["not-a-sha"], [STALE_SHA.slice(0, 39)], [""]]) {
+    const result = evaluateReviewEvidence({
+      headSha: HEAD_SHA,
+      classification: TIER_C,
+      comments: [evidenceComment({ headSha: STALE_SHA })],
+      ownerLogin: "owner",
+      trustConfig: TRUST_CONFIG,
+      equivalentHeads,
+    });
+
+    assert.equal(result.pass, false);
+  }
+});
+
+test("carried evidence is judged against the head it actually reviewed", async () => {
+  const trustConfig = JSON.parse(await readFile(TRUST_CONFIG_PATH, "utf8"));
+  // Devin implemented and reviewed STALE_SHA, then a different identity rebased
+  // it into HEAD_SHA. Devin looks distinct from the *current* implementer, so
+  // only the reviewed head's authorship exposes the self-review.
+  const result = evaluateReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: ROUTINE,
+    comments: [devinEvidenceComment({ headSha: STALE_SHA })],
+    ownerLogin: "mrhinkle",
+    trustConfig,
+    pullRequestAuthor: "cos-agent-lanes[bot]",
+    headCommitActors: ["cos-agent-lanes[bot]"],
+    equivalentHeads: [STALE_SHA],
+    equivalentHeadActors: { [STALE_SHA]: ["devin-ai-integration[bot]"] },
+  });
+
+  assert.equal(result.pass, false);
+  assert.equal(result.evidenceType, "provider-self-review-rejected");
+});
+
+test("carried evidence needs the reviewed head's authorship resolved", async () => {
+  const trustConfig = JSON.parse(await readFile(TRUST_CONFIG_PATH, "utf8"));
+  const result = evaluateReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: ROUTINE,
+    comments: [devinEvidenceComment({ headSha: STALE_SHA })],
+    ownerLogin: "mrhinkle",
+    trustConfig,
+    pullRequestAuthor: "cos-agent-lanes[bot]",
+    headCommitActors: ["cos-agent-lanes[bot]"],
+    equivalentHeads: [STALE_SHA],
+    equivalentHeadActors: {},
+  });
+
+  assert.equal(result.pass, false);
+  assert.equal(result.evidenceType, "provider-self-review-rejected");
+  assert.match(result.reason, /did not resolve to any account/);
+});
+
+test("carried evidence from a genuinely distinct provider still passes", async () => {
+  const trustConfig = JSON.parse(await readFile(TRUST_CONFIG_PATH, "utf8"));
+  const result = evaluateReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: ROUTINE,
+    comments: [devinEvidenceComment({ headSha: STALE_SHA })],
+    ownerLogin: "mrhinkle",
+    trustConfig,
+    pullRequestAuthor: "cos-agent-lanes[bot]",
+    headCommitActors: ["cos-agent-lanes[bot]"],
+    equivalentHeads: [STALE_SHA],
+    equivalentHeadActors: { [STALE_SHA]: ["cos-agent-lanes[bot]"] },
+  });
+
+  assert.equal(result.pass, true);
+  assert.equal(result.evidenceType, "trusted-comment-carried");
+});
+
+test("an owner attestation is never carried across heads", () => {
+  const result = evaluateReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: TIER_C,
+    comments: [
+      evidenceComment({
+        marker: "owner-review-attestation:v1",
+        actor: "owner",
+        association: "OWNER",
+        app: null,
+        headSha: STALE_SHA,
+      }),
+    ],
+    ownerLogin: "owner",
+    trustConfig: TRUST_CONFIG,
+    headCommitActors: ["cos-agent-lanes[bot]"],
+    equivalentHeads: [STALE_SHA],
+  });
+
+  assert.equal(result.pass, false);
+  assert.equal(result.evidenceType, "none");
+});
+
+test("carryover candidates come only from identities the gate would honor", () => {
+  const candidates = priorReviewedHeads({
+    comments: [
+      evidenceComment({ id: 1, headSha: STALE_SHA }),
+      evidenceComment({ id: 2, headSha: "c".repeat(40), actor: "attacker" }),
+      evidenceComment({
+        id: 3,
+        marker: "owner-review-attestation:v1",
+        actor: "owner",
+        association: "OWNER",
+        app: null,
+        headSha: "d".repeat(40),
+      }),
+      evidenceComment({ id: 4, headSha: HEAD_SHA }),
+    ],
+    checks: [providerCheck({ head_sha: "e".repeat(40) })],
+    headSha: HEAD_SHA,
+    ownerLogin: "owner",
+    trustConfig: TRUST_CONFIG,
+  });
+
+  assert.deepEqual(candidates.sort(), [
+    "d".repeat(40),
+    "e".repeat(40),
+    STALE_SHA,
+  ].sort());
+});
+
+test("an unrelated check run cannot spend a carryover candidate slot", () => {
+  const candidates = priorReviewedHeads({
+    comments: [],
+    checks: [
+      { name: "quality", head_sha: "c".repeat(40), app: { id: 15368, slug: "github-actions" } },
+      { ...providerCheck({ head_sha: "d".repeat(40) }), app: { id: 999, slug: "impostor" } },
+      { ...providerCheck({ head_sha: "e".repeat(40) }), name: "some other check" },
+      providerCheck({ head_sha: STALE_SHA }),
+    ],
+    headSha: HEAD_SHA,
+    ownerLogin: "owner",
+    trustConfig: TRUST_CONFIG,
+  });
+
+  assert.deepEqual(candidates, [STALE_SHA]);
+});
+
+test("carryover candidates are bounded", () => {
+  const candidates = priorReviewedHeads({
+    comments: Array.from({ length: 12 }, (_unused, index) =>
+      evidenceComment({
+        id: 300 + index,
+        headSha: index.toString(16).padStart(40, "0"),
+      })
+    ),
+    headSha: HEAD_SHA,
+    ownerLogin: "owner",
+    trustConfig: TRUST_CONFIG,
+  });
+
+  assert.equal(candidates.length, 5);
 });

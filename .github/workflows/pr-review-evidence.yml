@@ -89,7 +89,7 @@ jobs:
           gh api --method POST "repos/$GH_REPO/statuses/$HEAD_SHA" \
             -f state="pending" \
             -f context="review-evidence" \
-            -f description="re-evaluating authenticated review evidence for current head" \
+            -f description="IN PROGRESS: re-evaluating authenticated review evidence for current head" \
             -f target_url="$TARGET_URL" >/dev/null
 
       - name: Checkout trusted gate
@@ -118,21 +118,49 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ steps.evidence.outputs.head_sha || steps.pull.outputs.head_sha }}
-          RESULT: ${{ steps.evidence.outputs.result }}
+          STATUS: ${{ steps.evidence.outputs.status }}
           REASON: ${{ steps.evidence.outputs.reason || 'review evidence evaluation failed closed' }}
           TARGET_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
-          state=failure
-          if [ "$RESULT" = "pass" ]; then state=success; fi
+          # `pending` means nobody has reviewed this head yet, which is where
+          # every pull request starts. A pending required status blocks merge
+          # exactly like a failing one, so the gate is unchanged — but a red
+          # `review-evidence` now means a reviewer said no or evidence could not
+          # be trusted, instead of being the default state of the repository.
+          # STATUS is authoritative and nothing overrides it: an empty or unknown
+          # value means evaluation crashed before reporting, which must fail
+          # closed even if a stale `result` output says otherwise.
+          case "$STATUS" in
+            success) state=success ;;
+            pending) state=pending ;;
+            *) state=failure ;;
+          esac
+          # Both the in-progress status above and an unreviewed head are
+          # necessarily `pending` (GitHub has no third non-blocking state), so the
+          # description carries the distinction a captain needs: an unreviewed
+          # head reads UNREVIEWED, an in-flight evaluation reads IN PROGRESS.
+          if [ "$state" = "pending" ]; then
+            REASON="UNREVIEWED: ${REASON:0:128}"
+          fi
           gh api --method POST "repos/$GH_REPO/statuses/$HEAD_SHA" \
             -f state="$state" \
             -f context="review-evidence" \
             -f description="$REASON" \
             -f target_url="$TARGET_URL" >/dev/null
+          {
+            echo "### review-evidence: \`$state\`"
+            echo
+            echo "$REASON"
+            if [ "$state" != "success" ]; then
+              echo
+              echo "This head may not be merged. A pending status blocks merge exactly"
+              echo "like a failure; only \`success\` authorizes a merge."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Enforce exact-head review evidence
-        if: steps.evidence.outcome == 'failure'
+        if: steps.evidence.outcome == 'failure' && steps.evidence.outputs.status != 'pending'
         env:
           REASON: ${{ steps.evidence.outputs.reason || 'review evidence evaluation failed closed' }}
         run: |

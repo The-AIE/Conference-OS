@@ -122,6 +122,15 @@ test("classifies review-gate control changes as Tier C", () => {
   assert.equal(result.tierCFiles.length, 3);
 });
 
+test("classifies review-evidence carryover script alone as Tier C", () => {
+  const result = classifyPullRequestRisk(["scripts/pr-review-carryover.mjs"]);
+
+  assert.equal(result.risk, "tier-c");
+  assert.equal(result.tierC, true);
+  assert.equal(result.ownerGated, true);
+  assert.deepEqual(result.tierCFiles, ["scripts/pr-review-carryover.mjs"]);
+});
+
 test("rejects malformed file inputs instead of silently classifying routine", () => {
   assert.throws(() => classifyPullRequestRisk([null]), /non-empty string/);
   assert.throws(() => classifyPullRequestRisk("src/app/page.tsx"), /array/);

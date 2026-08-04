@@ -116,8 +116,29 @@ test("evaluation failure replaces prior success on the current head", async () =
   );
   assert.match(
     reviewWorkflow.slice(publishIndex),
-    /if: always\(\)[\s\S]*?state=failure[\s\S]*?if \[ "\$RESULT" = "pass" \]; then state=success; fi/
+    /if: always\(\)[\s\S]*?\*\) state=failure ;;/
   );
+  // The evaluator's `status` output is the only thing that decides the published
+  // state: a legacy pass/fail output must not be able to override a crash.
+  assert.doesNotMatch(reviewWorkflow, /\$RESULT/);
+});
+
+test("an unreviewed head is distinguishable from an evaluation still running", async () => {
+  const reviewWorkflow = await readFile(REVIEW_WORKFLOW_PATH, "utf8");
+
+  // GitHub has no third non-blocking commit-status state, so "nobody has
+  // reviewed this head" and "the evaluation is in flight" are both `pending`.
+  // The description is what tells a merge captain which one it is.
+  assert.match(
+    reviewWorkflow,
+    /-f description="IN PROGRESS: re-evaluating authenticated review evidence/
+  );
+  assert.match(reviewWorkflow, /REASON="UNREVIEWED: \$\{REASON:0:128\}"/);
+  assert.match(
+    reviewWorkflow.slice(reviewWorkflow.indexOf("Publish exact-head status")),
+    /GITHUB_STEP_SUMMARY[\s\S]*/
+  );
+  assert.match(reviewWorkflow, /This head may not be merged\./);
 });
 
 test("trusted-base job name cannot be confused with PR-head status context", async () => {

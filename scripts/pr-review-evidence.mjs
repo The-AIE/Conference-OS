@@ -10,10 +10,19 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 import {
+  resolveEquivalentHeads,
+  treeModeIndex,
+} from "./pr-review-carryover.mjs";
+import {
   classifyPullRequestRisk,
   fetchPullRequestRiskContext,
   FULL_SHA_PATTERN,
 } from "./pr-risk-classifier.mjs";
+
+// Prior heads to test for carried-forward evidence, newest first. A pull request
+// that has been reviewed at more heads than this is churning enough that the
+// oldest reviews are not worth an API round trip.
+const CARRYOVER_CANDIDATE_LIMIT = 5;
 
 const execFileAsync = promisify(execFile);
 
@@ -35,18 +44,19 @@ function parseEvidenceBlock(body, marker) {
     : null;
 }
 
-function matchingTrustedCheckIdentity(check, provider, headSha) {
+function matchingTrustedCheckIdentity(check, provider, acceptedHeads) {
   return (
     check?.name === provider.checkName &&
     Number(check?.app?.id) === Number(provider.appId) &&
     check?.app?.slug === provider.appSlug &&
-    normalize(check?.head_sha) === headSha
+    acceptedHeads.has(normalize(check?.head_sha))
   );
 }
 
-function trustedCommentEvidence(comment, provider, headSha) {
+function trustedCommentEvidence(comment, provider, acceptedHeads) {
   const evidence = parseEvidenceBlock(comment?.body, "review-evidence:v1");
-  return evidence?.headSha === headSha &&
+  return evidence &&
+    acceptedHeads.has(evidence.headSha) &&
     normalize(comment?.user?.login) === normalize(provider.actor) &&
     Number(comment?.performed_via_github_app?.id) === Number(provider.appId) &&
     comment?.performed_via_github_app?.slug === provider.appSlug
@@ -79,33 +89,56 @@ function newest(items) {
   })[0];
 }
 
-function latestTrustedCheck(checks, provider, headSha) {
-  const candidate = newest(
-    checks
-      .filter((check) => matchingTrustedCheckIdentity(check, provider, headSha))
-      .map((item) => ({ item }))
+function latestTrustedCheck(checks, provider, acceptedHeads, headSha) {
+  function candidateFrom(pool) {
+    const candidate = newest(pool.map((item) => ({ item })));
+    if (!candidate) return null;
+    return {
+      ...candidate,
+      provider,
+      reviewedHead: normalize(candidate.item?.head_sha),
+      result:
+        normalize(candidate.item?.status) === "completed" &&
+        normalize(candidate.item?.conclusion) === "success"
+          ? "pass"
+          : normalize(candidate.item?.status) === "completed"
+            ? "fail"
+            : "pending",
+    };
+  }
+
+  const exactHead = new Set(
+    [headSha].filter((sha) => FULL_SHA_PATTERN.test(sha))
   );
-  if (!candidate) return null;
-  return {
-    ...candidate,
-    provider,
-    result:
-      normalize(candidate.item?.status) === "completed" &&
-      normalize(candidate.item?.conclusion) === "success"
-        ? "pass"
-        : normalize(candidate.item?.status) === "completed"
-          ? "fail"
-          : "pending",
-  };
+  const current = checks.filter((check) =>
+    matchingTrustedCheckIdentity(check, provider, exactHead)
+  );
+  if (current.length > 0) {
+    return candidateFrom(current);
+  }
+  const carried = checks.filter((check) =>
+    matchingTrustedCheckIdentity(check, provider, acceptedHeads)
+  );
+  return candidateFrom(carried);
 }
 
-function latestTrustedComment(comments, provider, headSha) {
-  const candidate = newest(
-    comments.flatMap((item) => {
-      const evidence = trustedCommentEvidence(item, provider, headSha);
-      return evidence ? [{ item, result: evidence.result }] : [];
-    })
+function latestTrustedComment(comments, provider, acceptedHeads, headSha) {
+  function candidatesFor(headSet) {
+    return comments.flatMap((item) => {
+      const evidence = trustedCommentEvidence(item, provider, headSet);
+      return evidence
+        ? [{ item, result: evidence.result, reviewedHead: evidence.headSha }]
+        : [];
+    });
+  }
+
+  const exactHead = new Set(
+    [headSha].filter((sha) => FULL_SHA_PATTERN.test(sha))
   );
+  const current = candidatesFor(exactHead);
+  const candidates =
+    current.length > 0 ? current : candidatesFor(acceptedHeads);
+  const candidate = newest(candidates);
   return candidate ? { ...candidate, provider } : null;
 }
 
@@ -116,12 +149,25 @@ function latestTrustedComment(comments, provider, headSha) {
 // their prior behavior: the ChatGPT Codex Connector comments under the owner's
 // own account, which is also the account most head commits resolve to, so this
 // comparison cannot express its independence and must not be applied to it.
+//
+// Carried evidence is measured against the implementers of the head it actually
+// reviewed as well as the current one. Otherwise a separation-bound provider
+// could implement head A, review head A, and have a *different* identity rebase
+// A into head B: at B the provider looks distinct from the current implementer,
+// and its own self-review of A would carry forward.
 function implementerSeparation(
   provider,
-  { pullRequestAuthor, headCommitActors }
+  { pullRequestAuthor, headCommitActors, reviewedHeadActors }
 ) {
   if (provider?.requireDistinctImplementer !== true) return "unenforced";
-  const implementers = [pullRequestAuthor, ...(headCommitActors ?? [])]
+  // `null` means the caller could not resolve who produced the reviewed head, so
+  // independence from that implementer cannot be proven.
+  if (reviewedHeadActors === null) return "unresolved";
+  const implementers = [
+    pullRequestAuthor,
+    ...(headCommitActors ?? []),
+    ...(reviewedHeadActors ?? []),
+  ]
     .filter((login) => typeof login === "string" && login.length > 0)
     .map(normalize);
   if (implementers.length === 0) return "unresolved";
@@ -174,16 +220,45 @@ export function evaluateReviewEvidence({
   // it identifies who produced the reviewed work, for providers that must be
   // distinct from the implementer. `null` means the caller did not resolve it.
   pullRequestAuthor = null,
+  // Prior head SHAs whose reviewed content the caller has *proven* identical to
+  // the current head, and under which the base branch has not moved — see
+  // `scripts/pr-review-carryover.mjs` for the rule and its limits. Trusted
+  // provider evidence recorded against one of these heads still describes the
+  // current head, so a clean rebase no longer discards a review. The default
+  // (empty) keeps strict exact-head behavior for every existing caller.
+  //
+  // This deliberately does not extend to the owner-attestation path: that
+  // path's #925 same-actor check is evaluated against the *current* head's
+  // commit identity, and carrying an attestation across heads would compare an
+  // attestation to commit identities it was never checked against.
+  equivalentHeads = [],
+  // `{ [sha]: string[] }` — the GitHub-resolved author/committer logins of each
+  // equivalent head, so a separation-bound provider's independence is checked
+  // against the implementer of the head it actually reviewed. A head missing
+  // from this map resolves to `null` (unresolved) and cannot carry that
+  // provider's evidence.
+  equivalentHeadActors = {},
 }) {
   const normalizedHead = normalize(headSha);
   if (!FULL_SHA_PATTERN.test(normalizedHead)) {
     return {
       pass: false,
+      status: "failure",
       required: true,
       evidenceType: "none",
       reason: "current pull-request head is not a full 40-character SHA",
     };
   }
+  const acceptedHeads = new Set([
+    normalizedHead,
+    ...equivalentHeads
+      .map(normalize)
+      .filter((sha) => FULL_SHA_PATTERN.test(sha)),
+  ]);
+  const carriedFrom = (evidence) =>
+    evidence.reviewedHead && evidence.reviewedHead !== normalizedHead
+      ? evidence.reviewedHead
+      : null;
   const ownerGated =
     classification?.ownerGated === true ||
     classification?.schema === true ||
@@ -203,6 +278,7 @@ export function evaluateReviewEvidence({
   if (ownerEvidence?.result === "fail") {
     return {
       pass: false,
+      status: "failure",
       required: true,
       evidenceType: "owner-rejection",
       evidenceId: String(ownerEvidence.item.id),
@@ -211,20 +287,30 @@ export function evaluateReviewEvidence({
   }
   const trustedEvidence = [
     ...(trustConfig.trustedCheckProviders ?? []).map((provider) =>
-      latestTrustedCheck(checks, provider, normalizedHead)
+      latestTrustedCheck(checks, provider, acceptedHeads, normalizedHead)
     ),
     ...(trustConfig.trustedCommentProviders ?? []).map((provider) =>
-      latestTrustedComment(comments, provider, normalizedHead)
+      latestTrustedComment(comments, provider, acceptedHeads, normalizedHead)
     ),
   ]
     .filter(Boolean)
-    .map((evidence) => ({
-      ...evidence,
-      separation: implementerSeparation(evidence.provider, {
-        pullRequestAuthor,
-        headCommitActors,
-      }),
-    }));
+    .map((evidence) => {
+      const reviewedHead = normalize(evidence.reviewedHead);
+      const carried = reviewedHead && reviewedHead !== normalizedHead;
+      return {
+        ...evidence,
+        separation: implementerSeparation(evidence.provider, {
+          pullRequestAuthor,
+          headCommitActors,
+          reviewedHeadActors: carried
+            ? Array.isArray(equivalentHeadActors?.[reviewedHead]) &&
+                equivalentHeadActors[reviewedHead].length > 0
+              ? equivalentHeadActors[reviewedHead]
+              : null
+            : [],
+        }),
+      };
+    });
   const independent = (evidence) =>
     evidence.separation === "unenforced" || evidence.separation === "distinct";
   const trustedRejection = trustedEvidence.find(
@@ -241,12 +327,16 @@ export function evaluateReviewEvidence({
       !independent(evidence)
   );
   if (trustedRejection) {
+    const carried = carriedFrom(trustedRejection);
     return {
       pass: false,
+      status: "failure",
       required: true,
       evidenceType: "trusted-rejection",
       evidenceId: String(trustedRejection.item.id),
-      reason: `trusted provider rejected evidence for ${normalizedHead}`,
+      reason: carried
+        ? `trusted provider rejected ${carried}, whose reviewed content is unchanged at ${normalizedHead}`
+        : `trusted provider rejected evidence for ${normalizedHead}`,
     };
   }
 
@@ -270,6 +360,7 @@ export function evaluateReviewEvidence({
       // behavior for every pre-existing call site of this pure function.
       return {
         pass: true,
+        status: "success",
         required: true,
         evidenceType: "owner-attestation",
         evidenceId: String(ownerEvidence.item.id),
@@ -283,6 +374,7 @@ export function evaluateReviewEvidence({
     if (!selfPushed && !unresolved) {
       return {
         pass: true,
+        status: "success",
         required: true,
         evidenceType: "owner-attestation",
         evidenceId: String(ownerEvidence.item.id),
@@ -300,12 +392,17 @@ export function evaluateReviewEvidence({
       "head_sha" in evidence.item
   );
   if (trustedCheck) {
+    const carried = carriedFrom(trustedCheck);
     return {
       pass: true,
+      status: "success",
       required: true,
-      evidenceType: "trusted-check",
+      evidenceType: carried ? "trusted-check-carried" : "trusted-check",
       evidenceId: String(trustedCheck.item.id ?? trustedCheck.item.name),
-      reason: `trusted provider check passed for ${normalizedHead}`,
+      carriedFrom: carried ?? undefined,
+      reason: carried
+        ? `trusted provider check passed ${carried}, whose reviewed content is unchanged at ${normalizedHead}`
+        : `trusted provider check passed for ${normalizedHead}`,
     };
   }
 
@@ -316,24 +413,30 @@ export function evaluateReviewEvidence({
       !("head_sha" in evidence.item)
   );
   if (trustedComment) {
+    const carried = carriedFrom(trustedComment);
     return {
       pass: true,
+      status: "success",
       required: true,
-      evidenceType: "trusted-comment",
+      evidenceType: carried ? "trusted-comment-carried" : "trusted-comment",
       evidenceId: String(trustedComment.item.id),
-      reason: `trusted provider evidence passed for ${normalizedHead}`,
+      carriedFrom: carried ?? undefined,
+      reason: carried
+        ? `trusted provider evidence passed ${carried}, whose reviewed content is unchanged at ${normalizedHead}`
+        : `trusted provider evidence passed for ${normalizedHead}`,
     };
   }
 
   if (selfReview) {
     return {
       pass: false,
+      status: "failure",
       required: true,
       evidenceType: "provider-self-review-rejected",
       evidenceId: String(selfReview.item.id),
       reason:
         selfReview.separation === "unresolved"
-          ? `evidence for ${normalizedHead} from ${normalize(selfReview.provider.actor)} cannot be trusted: neither the pull-request author nor the head commit resolved to any account, so this provider's independence from the implementer cannot be confirmed`
+          ? `evidence for ${normalizedHead} from ${normalize(selfReview.provider.actor)} cannot be trusted: the pull-request author, the current head commit, or the head this evidence actually reviewed did not resolve to any account, so this provider's independence from the implementer cannot be confirmed`
           : `evidence for ${normalizedHead} was posted by ${normalize(selfReview.provider.actor)}, the account that authored this pull request or its head commit — a provider cannot review its own work`,
     };
   }
@@ -341,6 +444,7 @@ export function evaluateReviewEvidence({
   if (ownerSelfPushRejected) {
     return {
       pass: false,
+      status: "failure",
       required: true,
       evidenceType: "owner-self-push-rejected",
       evidenceId: String(ownerEvidence.item.id),
@@ -350,13 +454,20 @@ export function evaluateReviewEvidence({
     };
   }
 
+  // Absent evidence is the normal opening state of every pull request, not a
+  // fault: nobody has reviewed this head yet. Reporting it as `pending` rather
+  // than `failure` still blocks merge under branch protection, while keeping a
+  // red mark on this context meaningful — a red `review-evidence` now means a
+  // reviewer said no, or evidence could not be trusted. Before this split, 95
+  // of the last 100 failed workflow runs on the repository were this state.
   return {
     pass: false,
+    status: "pending",
     required: true,
     evidenceType: "none",
     reason: ownerGated
-      ? "missing trusted-provider evidence or explicit owner attestation for the current head SHA; owner-gated risk also requires manual authorization (Claude for schema and auth/consent/security-surface Tier-C, per delegation; Mark for major-version bumps and any secrets/billing-surface Tier-C — see docs/runbooks/merge-cadence.md)"
-      : "missing trusted-provider evidence or explicit owner attestation for the current head SHA",
+      ? "awaiting trusted-provider evidence or explicit owner attestation for the current head SHA; owner-gated risk also requires manual authorization (Claude for schema and auth/consent/security-surface Tier-C, per delegation; Mark for major-version bumps and any secrets/billing-surface Tier-C — see docs/runbooks/merge-cadence.md)"
+      : "awaiting trusted-provider evidence or explicit owner attestation for the current head SHA",
   };
 }
 
@@ -398,9 +509,73 @@ function githubOutputLines({ headSha, classification, result }) {
     `risk=${classification.risk}`,
     `required=${result.required}`,
     `result=${result.pass ? "pass" : "fail"}`,
+    // `pending` (nobody has reviewed this head yet) is reported separately from
+    // `failure` (a reviewer said no, or evidence could not be trusted). Both
+    // block merge; only one deserves a red mark.
+    `status=${result.status}`,
     `evidence_type=${result.evidenceType}`,
+    `carried_from=${result.carriedFrom ?? ""}`,
     `reason=${reason}`,
   ];
+}
+
+// Candidate prior heads are read only from evidence blocks posted by an identity
+// the trust config or the owner gate would actually honor. Any account can write
+// a SHA into a comment; sourcing candidates from arbitrary comments would let a
+// stranger spend this job's API budget on comparisons that can never satisfy the
+// gate anyway.
+export function priorReviewedHeads({
+  comments,
+  checks = [],
+  headSha,
+  ownerLogin,
+  trustConfig = {},
+  limit = CARRYOVER_CANDIDATE_LIMIT,
+}) {
+  const normalizedHead = normalize(headSha);
+  const trustedActors = new Set(
+    [
+      ...(trustConfig.trustedCommentProviders ?? []).map(
+        (provider) => provider.actor
+      ),
+      ownerLogin,
+    ]
+      .filter((actor) => typeof actor === "string" && actor.length > 0)
+      .map(normalize)
+  );
+  const candidates = [];
+  for (const comment of [...comments].sort(
+    (left, right) => evidenceTimestamp(right) - evidenceTimestamp(left)
+  )) {
+    if (!trustedActors.has(normalize(comment?.user?.login))) continue;
+    for (const marker of [
+      "review-evidence:v1",
+      "owner-review-attestation:v1",
+    ]) {
+      const evidence = parseEvidenceBlock(comment?.body, marker);
+      if (evidence && evidence.headSha !== normalizedHead) {
+        candidates.push(evidence.headSha);
+      }
+    }
+  }
+  // Check-sourced candidates are filtered by configured provider identity for the
+  // same reason: an unrelated check run's head SHA would otherwise consume one of
+  // the bounded candidate slots ahead of a genuine prior review.
+  for (const provider of trustConfig.trustedCheckProviders ?? []) {
+    for (const check of checks) {
+      const sha = normalize(check?.head_sha);
+      if (
+        check?.name === provider.checkName &&
+        Number(check?.app?.id) === Number(provider.appId) &&
+        check?.app?.slug === provider.appSlug &&
+        FULL_SHA_PATTERN.test(sha) &&
+        sha !== normalizedHead
+      ) {
+        candidates.push(sha);
+      }
+    }
+  }
+  return [...new Set(candidates)].slice(0, limit);
 }
 
 async function main(argv) {
@@ -463,6 +638,45 @@ async function main(argv) {
     riskContext.files,
     riskContext
   );
+  const { equivalentHeads, decisions } = await resolveEquivalentHeads({
+    baseRef: pullRequest?.base?.ref ?? null,
+    headSha,
+    candidateShas: priorReviewedHeads({
+      comments,
+      checks,
+      headSha,
+      ownerLogin: args.owner,
+      trustConfig,
+    }),
+    fetchCompare: (basish, headish) =>
+      ghJson([
+        `repos/${args.repo}/compare/${basish}...${headish}`,
+      ]).catch(() => null),
+    // The compare payload carries no file modes, so equivalence is proven against
+    // each head's git tree as well. A truncated tree yields null and blocks
+    // carryover rather than comparing an incomplete path set.
+    fetchTreeIndex: (sha) =>
+      ghJson([`repos/${args.repo}/git/trees/${sha}?recursive=1`])
+        .then(treeModeIndex)
+        .catch(() => null),
+  });
+  // Who produced each head whose review may carry forward — the same
+  // GitHub-resolved author/committer accounts used for the current head, so a
+  // separation-bound provider cannot inherit a review of its own work.
+  const equivalentHeadActors = Object.fromEntries(
+    await Promise.all(
+      equivalentHeads.map(async (sha) => {
+        const commit = await ghJson([`repos/${args.repo}/commits/${sha}`]).catch(
+          () => null
+        );
+        if (!commit) return [sha, null];
+        const actors = [commit?.author?.login, commit?.committer?.login].filter(
+          (login) => typeof login === "string" && login.length > 0
+        );
+        return [sha, actors.length > 0 ? actors : null];
+      })
+    )
+  );
   const result = evaluateReviewEvidence({
     headSha,
     classification,
@@ -472,6 +686,8 @@ async function main(argv) {
     trustConfig,
     headCommitActors,
     pullRequestAuthor: pullRequest?.user?.login ?? null,
+    equivalentHeads,
+    equivalentHeadActors,
   });
 
   if (args.githubOutput) {
@@ -481,9 +697,12 @@ async function main(argv) {
     );
   }
   process.stdout.write(
-    `${JSON.stringify({ headSha, classification, ...result })}\n`
+    `${JSON.stringify({ headSha, classification, carryover: decisions, ...result })}\n`
   );
-  if (!result.pass) process.exitCode = 1;
+  // Only a substantive failure fails this job. `pending` — nobody has reviewed
+  // the current head yet — is published as a pending commit status, which blocks
+  // merge just as effectively without reporting a fault.
+  if (result.status === "failure") process.exitCode = 1;
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

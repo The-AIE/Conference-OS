@@ -17,6 +17,7 @@ const TIER_C_CONTROL_FILES = new Set([
   ".github/workflows/dependabot-risk-triage.yml",
   ".github/workflows/pr-risk-triage.yml",
   ".github/workflows/pr-review-evidence.yml",
+  "scripts/pr-review-carryover.mjs",
   "scripts/pr-review-evidence.mjs",
   "scripts/pr-risk-classifier.mjs",
 ]);
