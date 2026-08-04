@@ -84,10 +84,18 @@ independence rule on every path. The #925 same-actor check applies only to the
 `owner-review-attestation:v1` path, where it compares the GitHub-resolved
 author/committer accounts of the head commit against the attesting owner and
 rejects a self-attestation. Trusted-provider `review-evidence:v1` comments are
-authenticated by configured App identity but are **not yet** subject to an
-implementer/reviewer same-actor check, so reviewer independence on that path
-must be enforced operationally (a genuinely distinct reviewer, verified by hand)
-until that enforcement gap is closed.
+authenticated by configured App identity, and per-provider same-actor
+enforcement now varies (2026-08-02, #1009): the Codex connector entry still
+has **no** distinct-implementer check by design (it comments as `mrhinkle`,
+the account most heads/PRs already resolve to, so comparing would reject
+genuine reviews instead of measuring independence) — reviewer independence
+on that path must still be enforced operationally. The Devin provider entry
+sets `requireDistinctImplementer: true` and is checked against
+`pull_request.user.login` and head-commit author/committer, since Devin
+comments and opens PRs under its own distinct bot identity. (Separately,
+that Devin trust-config entry does not currently produce matching evidence
+in practice — see `docs/runbooks/merge-cadence.md`'s "Devin Review as
+default review-evidence" section.)
 
 The owner (`mrhinkle`) is required only for (a) **style commitments** —
 subjective product, UX, copy, naming, or taste decisions where reasonable
