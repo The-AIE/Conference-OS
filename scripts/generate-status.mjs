@@ -279,8 +279,10 @@ export function render({
   lines.push(
     "7. Every PR needs authenticated review evidence for its exact current " +
       "head before merge. `.github/workflows/pr-risk-triage.yml` labels risk " +
-      "but never merges; schema and Tier-C (auth/money/consent/security) PRs " +
-      "also need explicit owner authorization."
+      "but never merges; schema and auth/consent/security-surface Tier-C " +
+      "PRs need explicit manual authorization from Claude (delegated); " +
+      "secrets- or billing-surface Tier-C PRs still need Mark — see " +
+      "`docs/runbooks/merge-cadence.md`."
   );
   lines.push("");
 
@@ -350,8 +352,8 @@ export function render({
   lines.push("## Open pull requests");
   lines.push("");
   lines.push(
-    `${prs.length} open — ${buckets.schema.length} schema (owner-gated), ` +
-      `${buckets.tierc.length} Tier-C (owner-gated), ` +
+    `${prs.length} open — ${buckets.schema.length} schema (Claude-authorized), ` +
+      `${buckets.tierc.length} Tier-C (manual auth — Claude for auth/consent/security, Mark for secrets/billing), ` +
       `${buckets.majorBump.length} major dependency bump (owner-gated), ` +
       `${buckets.draft.length} draft, ${buckets.routine.length} routine ` +
       `(exact-head review required).`
@@ -370,14 +372,14 @@ export function render({
   };
 
   prSection(
-    "Schema — owner authorization required",
+    "Schema — Claude authorization required",
     buckets.schema,
-    "Merging to main applies committed migrations only to shared nonproduction. A later authorized release promotion may apply them to Production via `prisma migrate deploy` in scripts/build.mjs. Ship the migration file, rehearse, and never merge two schema PRs concurrently."
+    "Merging to main applies committed migrations only to shared nonproduction (delegated to Claude, 2026-08-02, per cos-schema's single-claimant discipline). A later authorized release promotion may apply them to Production via `prisma migrate deploy` in scripts/build.mjs — that promotion remains Mark's separate, drift-checked call. Ship the migration file, rehearse, and never merge two schema PRs concurrently."
   );
   prSection(
-    "Tier-C — owner authorization required",
+    "Tier-C — manual authorization required",
     buckets.tierc,
-    "Touches auth, money, consent, or security-sensitive surfaces."
+    "Touches auth, money, consent, or security-sensitive surfaces. Authorized by Claude directly for auth/consent/security-surface reasons (delegated by Mark, 2026-08-03), same review rigor as before — EXCEPT when flagged for secrets/API-keys/env-vars or billing/pricing/payments specifically, which stay Mark's; check the actual changed files, the flag alone doesn't distinguish the reason."
   );
   prSection(
     "Major dependency bump — owner review required",

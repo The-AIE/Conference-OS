@@ -126,3 +126,33 @@ test("rejects malformed file inputs instead of silently classifying routine", ()
   assert.throws(() => classifyPullRequestRisk([null]), /non-empty string/);
   assert.throws(() => classifyPullRequestRisk("src/app/page.tsx"), /array/);
 });
+
+test("the Tier-C flag alone does not distinguish auth/consent/security from secrets/billing (2026-08-03 delegation carve-out)", () => {
+  // Claude's Tier-C authorization delegation (docs/runbooks/merge-cadence.md)
+  // covers auth/consent/security-surface reasons only — secrets, API keys,
+  // and billing/pricing/payments stay Mark's standing hard-block regardless
+  // of the Tier-C label. This is only safe because `tierC` is a flat boolean
+  // with no reason field: an auth-surface PR and a secrets-surface PR both
+  // classify identically as `tierC: true`, so authorizing on the label alone
+  // (instead of inspecting `tierCFiles`) would silently authorize a
+  // secrets/billing PR. If a future change adds a reason/category field to
+  // this classifier's output, update the delegation docs to use it instead
+  // of requiring manual file inspection.
+  const authSurface = classifyPullRequestRisk(["src/lib/authz.ts"]);
+  const secretsSurface = classifyPullRequestRisk(["src/lib/api-secret-store.ts"]);
+  const billingSurface = classifyPullRequestRisk(["src/app/billing/actions.ts"]);
+
+  assert.equal(authSurface.tierC, true);
+  assert.equal(secretsSurface.tierC, true);
+  assert.equal(billingSurface.tierC, true);
+  // Identical shape — the boolean genuinely cannot tell these apart.
+  assert.deepEqual(
+    { schema: authSurface.schema, tierC: authSurface.tierC, majorBump: authSurface.majorBump },
+    { schema: secretsSurface.schema, tierC: secretsSurface.tierC, majorBump: secretsSurface.majorBump }
+  );
+  // `tierCFiles` IS where the actual matched path lives — this is what a
+  // manual authorization check must inspect instead of the flag alone.
+  assert.deepEqual(authSurface.tierCFiles, ["src/lib/authz.ts"]);
+  assert.deepEqual(secretsSurface.tierCFiles, ["src/lib/api-secret-store.ts"]);
+  assert.deepEqual(billingSurface.tierCFiles, ["src/app/billing/actions.ts"]);
+});
