@@ -1,0 +1,58 @@
+name: Grok routine review
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: grok-routine-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    env:
+      GH_REPO: ${{ github.repository }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
+      HAS_GROK_REVIEW_TOKEN: ${{ secrets.GROK_REVIEW_TOKEN != '' }}
+      GROK_MODEL: grok-code-fast-1
+    steps:
+      - name: Checkout trusted default-branch code
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Classify pull request
+        id: classify
+        if: env.XAI_API_KEY != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/pr-risk-classifier.mjs --repo "$GH_REPO" --pr "$PR_NUMBER" --github-output "$GITHUB_OUTPUT" > risk.json
+
+      - name: Advisory review with Grok
+        if: steps.classify.outputs.risk == 'routine' && env.XAI_API_KEY != '' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/grok-review.mjs
+
+      # A machine-authoritative path is intentionally not enabled with
+      # github-actions[bot]. When a locked-down GROK_REVIEW_TOKEN and matching
+      # trusted provider entry with ["routine"] capabilities exist, enable this
+      # guarded path; otherwise Grok remains advisory-only. The env-based
+      # condition is equivalent to checking secrets.GROK_REVIEW_TOKEN != ''
+      # while remaining valid for GitHub Actions expression contexts.
+      - name: Authoritative Grok evidence (dedicated identity only)
+        if: env.HAS_GROK_REVIEW_TOKEN == 'true' && steps.classify.outputs.risk == 'routine' && env.XAI_API_KEY != '' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ secrets.GROK_REVIEW_TOKEN }}
+          POST_GROK_EVIDENCE: "1"
+        run: node scripts/grok-review.mjs

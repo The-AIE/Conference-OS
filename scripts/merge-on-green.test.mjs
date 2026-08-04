@@ -65,6 +65,9 @@ function routineClassification(overrides = {}) {
     tierC: false,
     majorBump: false,
     ownerGated: false,
+    tierCSensitive: false,
+    ownerRequired: false,
+    delegated: false,
     ...overrides,
   };
 }
@@ -118,6 +121,138 @@ test("labels alone cannot authorize a merge: risk is recomputed from the files",
     assert.equal(decision.merge, false, JSON.stringify(classification));
     assert.match(decision.reason, /recomputed|owner authorization/);
   }
+});
+
+test("delegated schema risk requires matching schema capability", () => {
+  const classification = routineClassification({
+    risk: "schema",
+    schema: true,
+    ownerGated: true,
+    delegated: true,
+  });
+  const merged = decide({
+    classification,
+    pullRequest: routinePullRequest({
+      labels: [{ name: "owner-gate-schema" }],
+    }),
+    evidence: {
+      pass: true,
+      authorizedBy: "provider",
+      capabilities: ["schema"],
+      separation: "distinct",
+    },
+  });
+  assert.equal(merged.merge, true);
+
+  const blocked = decide({
+    classification,
+    pullRequest: routinePullRequest({
+      labels: [{ name: "owner-gate-schema" }],
+    }),
+    evidence: {
+      pass: true,
+      authorizedBy: "provider",
+      capabilities: ["routine"],
+    },
+  });
+  assert.equal(blocked.merge, false);
+});
+
+test("delegated Tier-C risk requires tier-c-delegated capability", () => {
+  const classification = routineClassification({
+    risk: "tier-c",
+    tierC: true,
+    ownerGated: true,
+    delegated: true,
+  });
+  const merged = decide({
+    classification,
+    pullRequest: routinePullRequest({
+      labels: [{ name: "owner-gate-tierc" }],
+    }),
+    evidence: {
+      pass: true,
+      authorizedBy: "provider",
+      capabilities: ["tier-c-delegated"],
+      separation: "distinct",
+    },
+  });
+  assert.equal(merged.merge, true);
+
+  const blocked = decide({
+    classification,
+    pullRequest: routinePullRequest({
+      labels: [{ name: "owner-gate-tierc" }],
+    }),
+    evidence: {
+      pass: true,
+      authorizedBy: "provider",
+      capabilities: ["routine"],
+    },
+  });
+  assert.equal(blocked.merge, false);
+});
+
+test("delegated risk blocks provider evidence without proven implementer separation", () => {
+  const classification = routineClassification({
+    risk: "schema",
+    schema: true,
+    ownerGated: true,
+    delegated: true,
+  });
+  const blocked = decide({
+    classification,
+    pullRequest: routinePullRequest({
+      labels: [{ name: "owner-gate-schema" }],
+    }),
+    evidence: {
+      pass: true,
+      authorizedBy: "provider",
+      capabilities: ["schema"],
+      separation: "unenforced",
+    },
+  });
+  assert.equal(blocked.merge, false);
+  assert.match(blocked.reason, /independent provider|independence/);
+});
+
+test("owner-required risk blocks regardless of review evidence", () => {
+  const decision = decide({
+    classification: routineClassification({
+      risk: "tier-c",
+      tierC: true,
+      tierCSensitive: true,
+      ownerRequired: true,
+      ownerGated: true,
+    }),
+    pullRequest: routinePullRequest({
+      labels: [{ name: "owner-gate-tierc" }],
+    }),
+    evidence: {
+      pass: true,
+      authorizedBy: "owner",
+      capabilities: null,
+    },
+  });
+
+  assert.equal(decision.merge, false);
+});
+
+test("owner evidence may authorize delegated risk", () => {
+  const decision = decide({
+    classification: routineClassification({
+      risk: "schema",
+      schema: true,
+      ownerGated: true,
+      delegated: true,
+    }),
+    pullRequest: routinePullRequest({
+      labels: [{ name: "owner-gate-schema" }],
+    }),
+    evidence: { pass: true, authorizedBy: "owner", capabilities: null },
+  });
+
+  assert.equal(decision.merge, true);
 });
 
 test("a major dependency bump is owner-gated even when nothing is labelled", () => {

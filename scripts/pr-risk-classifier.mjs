@@ -28,17 +28,36 @@ const TIER_C_CONTROL_FILES = new Set([
 ]);
 const SCHEMA_GATE_LABEL = "owner-gate-schema";
 const TIER_C_GATE_LABEL = "owner-gate-tierc";
+const OWNER_REQUIRED_GATE_LABEL = "owner-gate-sensitive";
 const MAJOR_BUMP_GATE_LABEL = "owner-gate-major-bump";
 
-const TIER_C_PATTERNS = [
+// Tier C splits into two reasons that carry different authorization rules
+// (docs/runbooks/merge-cadence.md "Tier C fast path"):
+//
+//   - DELEGATED — auth, consent, security, and ESP surfaces. Their manual gate
+//     is authorized by a delegated agent reviewer (Claude, or any trusted
+//     provider with the `tier-c-delegated` capability), not the owner
+//     personally (delegated by Mark 2026-08-03).
+//   - SENSITIVE — secrets, API keys, and billing/pricing/payments. These stay
+//     the owner's (Mark's) standing hard-block; no provider capability
+//     authorizes them. The captain's own control plane (below) is sensitive
+//     too: a change there can weaken every later gate.
+//
+// A path that matches both groups is sensitive: the stronger gate wins.
+const TIER_C_DELEGATED_PATTERNS = [
   /(^|\/)(middleware|proxy)\.[cm]?[jt]sx?$/i,
   /(^|\/)(mcp-auth|mcp-acl|mcp-server|authz)\.[cm]?[jt]sx?$/i,
-  /(^|\/)[^/]*(auth|consent|security|secret|stripe)[^/]*\.[cm]?[jt]sx?$/i,
-  /(^|\/)[^/]*api[-_]?key[^/]*\.[cm]?[jt]sx?$/i,
-  /(^|\/)(auth|checkout|consent|billing|payments?|security)(\/|$)/i,
-  /\/webhooks\/stripe(\/|$)/i,
+  /(^|\/)[^/]*(auth|consent|security)[^/]*\.[cm]?[jt]sx?$/i,
+  /(^|\/)(auth|consent|security)(\/|$)/i,
   /\/esp(\/|$)/i,
   /(^|\/)security-gate\.ya?ml$/i,
+];
+
+const TIER_C_SENSITIVE_PATTERNS = [
+  /(^|\/)[^/]*(secret|stripe)[^/]*\.[cm]?[jt]sx?$/i,
+  /(^|\/)[^/]*api[-_]?key[^/]*\.[cm]?[jt]sx?$/i,
+  /(^|\/)(checkout|billing|payments?)(\/|$)/i,
+  /\/webhooks\/stripe(\/|$)/i,
 ];
 
 function normalizeFiles(files) {
@@ -75,17 +94,39 @@ export function classifyPullRequestRisk(files, metadata = {}) {
     (file) =>
       file === "prisma/schema.prisma" || file.startsWith("prisma/migrations/")
   );
-  const tierCFiles = normalized.filter(
+  const tierCSensitiveFiles = normalized.filter(
     (file) =>
       TIER_C_CONTROL_FILES.has(file) ||
-      TIER_C_PATTERNS.some((pattern) => pattern.test(file))
+      TIER_C_SENSITIVE_PATTERNS.some((pattern) => pattern.test(file))
+  );
+  const tierCDelegatedFiles = normalized.filter(
+    (file) =>
+      !tierCSensitiveFiles.includes(file) &&
+      TIER_C_DELEGATED_PATTERNS.some((pattern) => pattern.test(file))
+  );
+  const tierCFiles = normalized.filter(
+    (file) =>
+      tierCSensitiveFiles.includes(file) || tierCDelegatedFiles.includes(file)
   );
   const schemaByMetadata = gateLabels.includes(SCHEMA_GATE_LABEL);
   const tierCByMetadata = gateLabels.includes(TIER_C_GATE_LABEL);
+  const ownerRequiredByMetadata = gateLabels.includes(OWNER_REQUIRED_GATE_LABEL);
+  const tierC =
+    tierCFiles.length > 0 || tierCByMetadata || ownerRequiredByMetadata;
+  const tierCSensitive =
+    tierCSensitiveFiles.length > 0 ||
+    (tierCByMetadata && tierCFiles.length === 0) ||
+    ownerRequiredByMetadata;
+  const tierCReason = tierC
+    ? tierCSensitive
+      ? "sensitive"
+      : "delegated"
+    : null;
   const majorBump = gateLabels.includes(MAJOR_BUMP_GATE_LABEL);
   const schema = schemaFiles.length > 0 || schemaByMetadata;
-  const tierC = tierCFiles.length > 0 || tierCByMetadata;
   const ownerGated = schema || tierC || majorBump;
+  const ownerRequired = tierCSensitive || majorBump;
+  const delegated = ownerGated && !ownerRequired;
 
   return {
     risk: schema
@@ -99,12 +140,19 @@ export function classifyPullRequestRisk(files, metadata = {}) {
     tierC,
     majorBump,
     ownerGated,
+    tierCReason,
+    tierCSensitive,
+    ownerRequired,
+    delegated,
     schemaFiles,
     tierCFiles,
+    tierCSensitiveFiles,
+    tierCDelegatedFiles,
     gateLabels: gateLabels.filter(
       (label) =>
         label === SCHEMA_GATE_LABEL ||
         label === TIER_C_GATE_LABEL ||
+        label === OWNER_REQUIRED_GATE_LABEL ||
         label === MAJOR_BUMP_GATE_LABEL
     ),
   };
@@ -190,6 +238,9 @@ function outputLines(classification) {
     `tierc=${classification.tierC}`,
     `major_bump=${classification.majorBump}`,
     `owner_gated=${classification.ownerGated}`,
+    `owner_required=${classification.ownerRequired}`,
+    `delegated=${classification.delegated}`,
+    `tier_c_reason=${classification.tierCReason}`,
   ];
 }
 

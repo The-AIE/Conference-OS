@@ -264,6 +264,10 @@ export function evaluateReviewEvidence({
     classification?.schema === true ||
     classification?.tierC === true ||
     classification?.majorBump === true;
+  const ownerRequired =
+    classification?.ownerRequired === true ||
+    classification?.tierCSensitive === true ||
+    classification?.majorBump === true;
 
   const ownerEvidence = newest([
     ...comments.flatMap((comment) => {
@@ -364,6 +368,8 @@ export function evaluateReviewEvidence({
         required: true,
         evidenceType: "owner-attestation",
         evidenceId: String(ownerEvidence.item.id),
+        capabilities: null,
+        authorizedBy: "owner",
         reason: `owner attestation applies to ${normalizedHead}`,
       };
     }
@@ -378,6 +384,8 @@ export function evaluateReviewEvidence({
         required: true,
         evidenceType: "owner-attestation",
         evidenceId: String(ownerEvidence.item.id),
+        capabilities: null,
+        authorizedBy: "owner",
         reason: `owner attestation applies to ${normalizedHead}`,
       };
     }
@@ -391,7 +399,7 @@ export function evaluateReviewEvidence({
       independent(evidence) &&
       "head_sha" in evidence.item
   );
-  if (trustedCheck) {
+  if (trustedCheck && !ownerRequired) {
     const carried = carriedFrom(trustedCheck);
     return {
       pass: true,
@@ -399,6 +407,9 @@ export function evaluateReviewEvidence({
       required: true,
       evidenceType: carried ? "trusted-check-carried" : "trusted-check",
       evidenceId: String(trustedCheck.item.id ?? trustedCheck.item.name),
+      capabilities: trustedCheck.provider?.capabilities ?? null,
+      authorizedBy: "provider",
+      separation: trustedCheck.separation,
       carriedFrom: carried ?? undefined,
       reason: carried
         ? `trusted provider check passed ${carried}, whose reviewed content is unchanged at ${normalizedHead}`
@@ -412,7 +423,7 @@ export function evaluateReviewEvidence({
       independent(evidence) &&
       !("head_sha" in evidence.item)
   );
-  if (trustedComment) {
+  if (trustedComment && !ownerRequired) {
     const carried = carriedFrom(trustedComment);
     return {
       pass: true,
@@ -420,6 +431,9 @@ export function evaluateReviewEvidence({
       required: true,
       evidenceType: carried ? "trusted-comment-carried" : "trusted-comment",
       evidenceId: String(trustedComment.item.id),
+      capabilities: trustedComment.provider?.capabilities ?? null,
+      authorizedBy: "provider",
+      separation: trustedComment.separation,
       carriedFrom: carried ?? undefined,
       reason: carried
         ? `trusted provider evidence passed ${carried}, whose reviewed content is unchanged at ${normalizedHead}`
@@ -442,6 +456,9 @@ export function evaluateReviewEvidence({
   }
 
   if (ownerSelfPushRejected) {
+    const ownerOnlyReason = ownerRequired
+      ? ""
+      : "; a trusted-provider review for this exact head SHA still satisfies the gate";
     return {
       pass: false,
       status: "failure",
@@ -449,8 +466,8 @@ export function evaluateReviewEvidence({
       evidenceType: "owner-self-push-rejected",
       evidenceId: String(ownerEvidence.item.id),
       reason: ownerSelfPushUnresolved
-        ? `owner attestation for ${normalizedHead} cannot be trusted: GitHub could not resolve the current head commit's author/committer to any account, so this attestation's independence from whoever pushed it cannot be confirmed (#925); a trusted-provider review for this exact head SHA still satisfies the gate`
-        : `owner attestation for ${normalizedHead} was posted by ${normalize(ownerEvidence.item?.user?.login)}, an account GitHub also attributes this head commit to (author or committer) — a worker cannot attest its own push under the shared owner credential (#925); a trusted-provider review for this exact head SHA still satisfies the gate`,
+        ? `owner attestation for ${normalizedHead} cannot be trusted: GitHub could not resolve the current head commit's author/committer to any account, so this attestation's independence from whoever pushed it cannot be confirmed (#925)${ownerOnlyReason}`
+        : `owner attestation for ${normalizedHead} was posted by ${normalize(ownerEvidence.item?.user?.login)}, an account GitHub also attributes this head commit to (author or committer) — a worker cannot attest its own push under the shared owner credential (#925)${ownerOnlyReason}`,
     };
   }
 
@@ -466,7 +483,9 @@ export function evaluateReviewEvidence({
     required: true,
     evidenceType: "none",
     reason: ownerGated
-      ? "awaiting trusted-provider evidence or explicit owner attestation for the current head SHA; owner-gated risk also requires manual authorization (Claude for schema and auth/consent/security-surface Tier-C, per delegation; Mark for major-version bumps and any secrets/billing-surface Tier-C — see docs/runbooks/merge-cadence.md)"
+      ? ownerRequired
+        ? "awaiting explicit owner attestation for the current head SHA; owner-gated risk is authorized by Mark only (trusted-provider review does not satisfy secrets/billing-surface Tier-C or major-version bump gates — see docs/runbooks/merge-cadence.md)"
+        : "awaiting trusted-provider evidence or explicit owner attestation for the current head SHA; delegated risk requires a matching-capability provider review (Claude/Codex for schema and auth/consent/security-surface Tier-C, per delegation — see docs/runbooks/merge-cadence.md)"
       : "awaiting trusted-provider evidence or explicit owner attestation for the current head SHA",
   };
 }

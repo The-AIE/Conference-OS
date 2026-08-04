@@ -100,17 +100,19 @@ default review-evidence" section.)
 The owner (`mrhinkle`) is required only for (a) **style commitments** —
 subjective product, UX, copy, naming, or taste decisions where reasonable
 engineers disagree — and (b) the existing risk gates that remain genuinely
-owner/manual: major-version PRs, secrets, billing/pricing, legal, and
-Production release promotion. Schema and Tier-C PRs keep their own manual
-gate but are authorized by Claude directly rather than the owner personally
-(schema delegated 2026-08-02, Tier C delegated 2026-08-03 — see
-`docs/runbooks/merge-cadence.md`'s "Tier C fast path", including its
-carve-out: the Tier C classifier flags secrets/billing/pricing surfaces
-under the same flag as auth/consent/security, but those specific reasons
-stay owner-gated per (b) above — check the actual changed files, not just
-the Tier C label). When a change is
-technically sound but you are unsure whether it also carries a style commitment,
-flag it for the owner rather than self-approving.
+owner/manual: sensitive Tier-C (secrets, API keys, billing/pricing/payments,
+Stripe, and control-plane files), major-version PRs, legal, and Production
+release promotion. Schema and delegated Tier-C PRs are authorized by an
+independent trusted provider whose configured capabilities match the risk
+(`schema` or `tier-c-delegated`); see `docs/runbooks/merge-cadence.md`'s
+"Tier C and schema fast path". The default routine implementation/review lane
+is Grok advisory review; Codex/Claude cover schema and delegated Tier-C, and
+Devin covers merge-captain and high-value engineering work. Routing is
+adjustable through `.github/review-evidence-trust.json` capabilities and the
+runbook policy, as a reviewed configuration change rather than a gate
+weakening. When a change is technically sound but you are unsure whether it
+also carries a style commitment, flag it for the owner rather than
+self-approving.
 
 ## Autonomous development contract
 

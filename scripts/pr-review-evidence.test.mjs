@@ -23,6 +23,11 @@ const TIER_C = {
   majorBump: false,
   ownerGated: true,
 };
+const DELEGATED_TIER_C = {
+  ...TIER_C,
+  tierCSensitive: false,
+  delegated: true,
+};
 const ROUTINE = {
   risk: "routine",
   schema: false,
@@ -37,6 +42,10 @@ const MAJOR_BUMP = {
   majorBump: true,
   ownerGated: true,
 };
+const OWNER_REQUIRED = {
+  ...MAJOR_BUMP,
+  ownerRequired: true,
+};
 const TRUST_CONFIG_PATH = new URL(
   "../.github/review-evidence-trust.json",
   import.meta.url
@@ -47,6 +56,7 @@ const TRUST_CONFIG = {
       appId: 42,
       appSlug: "trusted-reviewer",
       checkName: "Trusted Agent Review",
+      capabilities: ["routine", "schema", "tier-c-delegated"],
     },
   ],
   trustedCommentProviders: [
@@ -54,6 +64,7 @@ const TRUST_CONFIG = {
       appId: 84,
       appSlug: "trusted-comment-reviewer",
       actor: "review-bot[bot]",
+      capabilities: ["routine", "schema", "tier-c-delegated"],
     },
   ],
 };
@@ -150,7 +161,7 @@ test("rejects an untrusted actor even when its body claims PASS", () => {
 test("accepts fresh exact-head evidence from a configured check provider", () => {
   const result = evaluateReviewEvidence({
     headSha: HEAD_SHA,
-    classification: TIER_C,
+    classification: DELEGATED_TIER_C,
     checks: [providerCheck()],
     ownerLogin: "owner",
     trustConfig: TRUST_CONFIG,
@@ -158,12 +169,13 @@ test("accepts fresh exact-head evidence from a configured check provider", () =>
 
   assert.equal(result.pass, true);
   assert.equal(result.evidenceType, "trusted-check");
+  assert.equal(result.separation, "unenforced");
 });
 
 test("accepts fresh exact-head evidence from a configured comment provider", () => {
   const result = evaluateReviewEvidence({
     headSha: HEAD_SHA,
-    classification: TIER_C,
+    classification: DELEGATED_TIER_C,
     comments: [evidenceComment()],
     ownerLogin: "owner",
     trustConfig: TRUST_CONFIG,
@@ -171,6 +183,21 @@ test("accepts fresh exact-head evidence from a configured comment provider", () 
 
   assert.equal(result.pass, true);
   assert.equal(result.evidenceType, "trusted-comment");
+  assert.equal(result.separation, "unenforced");
+});
+
+test("trusted-provider PASS does not satisfy owner-required risk", () => {
+  const result = evaluateReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: OWNER_REQUIRED,
+    checks: [providerCheck()],
+    ownerLogin: "owner",
+    trustConfig: TRUST_CONFIG,
+  });
+
+  assert.equal(result.pass, false);
+  assert.equal(result.status, "pending");
+  assert.equal(result.evidenceType, "none");
 });
 
 test("does not let an older provider PASS mask a newer failure", () => {
@@ -351,12 +378,14 @@ test("accepts the configured connector's observed actor and GitHub App identity"
       appId: 1144995,
       appSlug: "chatgpt-codex-connector",
       actor: "mrhinkle",
+      capabilities: ["routine", "schema", "tier-c-delegated"],
     },
     {
       appId: 811515,
       appSlug: "devin-ai-integration",
       actor: "devin-ai-integration[bot]",
       requireDistinctImplementer: true,
+      capabilities: ["routine", "schema", "tier-c-delegated"],
     },
   ]);
 

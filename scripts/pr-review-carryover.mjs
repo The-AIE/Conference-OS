@@ -191,9 +191,9 @@ export function evidenceCarriesForward({
   }
   if (currentBase === candidateBase) {
     return {
-      carried: false,
+      carried: true,
       reason:
-        "both heads share a merge base, so a differing head SHA means the commits themselves changed",
+        "identical contributed content on the same merge base (committer-only re-commit); no base movement to inspect",
     };
   }
 

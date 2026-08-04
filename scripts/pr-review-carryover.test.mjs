@@ -297,7 +297,7 @@ test("an added or removed file changes the contribution", () => {
   }
 });
 
-test("an unchanged merge base means the commits themselves changed", () => {
+test("a same-base committer-only re-commit carries identical contribution", () => {
   const files = [file()];
   const current = compare({ base: OLD_BASE, files });
   const decision = evidenceCarriesForward({
@@ -308,8 +308,8 @@ test("an unchanged merge base means the commits themselves changed", () => {
     candidateTree: treeFor(current),
   });
 
-  assert.equal(decision.carried, false);
-  assert.match(decision.reason, /share a merge base/);
+  assert.equal(decision.carried, true);
+  assert.match(decision.reason, /committer-only re-commit/);
 });
 
 test("missing or unusable base movement fails closed", () => {

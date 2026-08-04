@@ -18,8 +18,14 @@ test("classifies ordinary application and documentation paths as routine", () =>
       tierC: false,
       majorBump: false,
       ownerGated: false,
+      tierCReason: null,
+      tierCSensitive: false,
+      ownerRequired: false,
+      delegated: false,
       schemaFiles: [],
       tierCFiles: [],
+      tierCSensitiveFiles: [],
+      tierCDelegatedFiles: [],
       gateLabels: [],
     }
   );
@@ -136,32 +142,56 @@ test("rejects malformed file inputs instead of silently classifying routine", ()
   assert.throws(() => classifyPullRequestRisk("src/app/page.tsx"), /array/);
 });
 
-test("the Tier-C flag alone does not distinguish auth/consent/security from secrets/billing (2026-08-03 delegation carve-out)", () => {
-  // Claude's Tier-C authorization delegation (docs/runbooks/merge-cadence.md)
-  // covers auth/consent/security-surface reasons only — secrets, API keys,
-  // and billing/pricing/payments stay Mark's standing hard-block regardless
-  // of the Tier-C label. This is only safe because `tierC` is a flat boolean
-  // with no reason field: an auth-surface PR and a secrets-surface PR both
-  // classify identically as `tierC: true`, so authorizing on the label alone
-  // (instead of inspecting `tierCFiles`) would silently authorize a
-  // secrets/billing PR. If a future change adds a reason/category field to
-  // this classifier's output, update the delegation docs to use it instead
-  // of requiring manual file inspection.
+test("Tier-C delegation distinguishes delegated and sensitive surfaces (2026-08-03)", () => {
   const authSurface = classifyPullRequestRisk(["src/lib/authz.ts"]);
   const secretsSurface = classifyPullRequestRisk(["src/lib/api-secret-store.ts"]);
   const billingSurface = classifyPullRequestRisk(["src/app/billing/actions.ts"]);
 
   assert.equal(authSurface.tierC, true);
+  assert.equal(authSurface.tierCReason, "delegated");
+  assert.equal(authSurface.delegated, true);
+  assert.equal(authSurface.ownerRequired, false);
   assert.equal(secretsSurface.tierC, true);
+  assert.equal(secretsSurface.tierCReason, "sensitive");
+  assert.equal(secretsSurface.ownerRequired, true);
+  assert.equal(secretsSurface.delegated, false);
   assert.equal(billingSurface.tierC, true);
-  // Identical shape — the boolean genuinely cannot tell these apart.
-  assert.deepEqual(
-    { schema: authSurface.schema, tierC: authSurface.tierC, majorBump: authSurface.majorBump },
-    { schema: secretsSurface.schema, tierC: secretsSurface.tierC, majorBump: secretsSurface.majorBump }
-  );
-  // `tierCFiles` IS where the actual matched path lives — this is what a
-  // manual authorization check must inspect instead of the flag alone.
-  assert.deepEqual(authSurface.tierCFiles, ["src/lib/authz.ts"]);
-  assert.deepEqual(secretsSurface.tierCFiles, ["src/lib/api-secret-store.ts"]);
-  assert.deepEqual(billingSurface.tierCFiles, ["src/app/billing/actions.ts"]);
+  assert.equal(billingSurface.tierCReason, "sensitive");
+  assert.equal(billingSurface.ownerRequired, true);
+  assert.equal(billingSurface.delegated, false);
+});
+
+test("label-only Tier-C metadata is conservatively sensitive", () => {
+  const result = classifyPullRequestRisk(["docs/README.md"], {
+    prLabels: ["owner-gate-tierc"],
+  });
+
+  assert.equal(result.tierCSensitive, true);
+  assert.equal(result.ownerRequired, true);
+  assert.equal(result.delegated, false);
+});
+
+test("owner-gate-sensitive always escalates delegated Tier-C work", () => {
+  const result = classifyPullRequestRisk(["src/lib/authz.ts"], {
+    prLabels: ["owner-gate-sensitive"],
+  });
+
+  assert.equal(result.tierC, true);
+  assert.equal(result.tierCReason, "sensitive");
+  assert.equal(result.tierCSensitive, true);
+  assert.equal(result.ownerRequired, true);
+  assert.equal(result.delegated, false);
+  assert.deepEqual(result.gateLabels, ["owner-gate-sensitive"]);
+});
+
+test("owner-gate-sensitive alone is owner-required", () => {
+  const result = classifyPullRequestRisk([], {
+    prLabels: ["owner-gate-sensitive"],
+  });
+
+  assert.equal(result.tierC, true);
+  assert.equal(result.tierCReason, "sensitive");
+  assert.equal(result.tierCSensitive, true);
+  assert.equal(result.ownerRequired, true);
+  assert.equal(result.delegated, false);
 });

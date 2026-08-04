@@ -365,25 +365,50 @@ export function decideMerge({
       `major workflow action change (${workflowMajorBumps.join(", ")}) requires explicit owner authorization`
     );
   }
-  if (classification.ownerGated === true || classification.risk !== "routine") {
-    return block(
-      `recomputed risk is ${classification.risk}, which requires explicit owner authorization`
-    );
-  }
-
   const labels = labelNames(pullRequest);
-  const ownerGate = labels.filter((name) =>
-    name.startsWith(OWNER_GATE_LABEL_PREFIX)
-  );
-  if (ownerGate.length > 0) {
+  const ownerRequired =
+    classification.ownerRequired === true ||
+    classification.tierCSensitive === true ||
+    classification.majorBump === true;
+  if (ownerRequired) {
     return block(
-      `owner-gated risk (${ownerGate.join(", ")}) requires explicit owner authorization`
+      "recomputed risk requires explicit owner authorization (secrets/billing Tier-C or major-version bump); the captain does not auto-merge owner-required risk"
     );
   }
-  if (!labels.includes(ROUTINE_LABEL)) {
-    return block(
-      "not classified routine; risk triage has not labelled this head, or it is not routine"
+  const requiredCaps = [];
+  if (classification.risk === "routine") {
+    const ownerGate = labels.filter((name) =>
+      name.startsWith(OWNER_GATE_LABEL_PREFIX)
     );
+    if (ownerGate.length > 0) {
+      return block(
+        `owner-gated label(s) (${ownerGate.join(", ")}) present but files recompute as routine; requires re-triage or owner authorization`
+      );
+    }
+    if (!labels.includes(ROUTINE_LABEL)) {
+      return block(
+        "not classified routine; risk triage has not labelled this head, or it is not routine"
+      );
+    }
+  } else {
+    if (labels.includes(`${OWNER_GATE_LABEL_PREFIX}-major-bump`)) {
+      return block(
+        "recomputed risk is delegated but an owner-gate-major-bump label is present; requires owner authorization"
+      );
+    }
+    if (classification.schema === true) requiredCaps.push("schema");
+    if (classification.tierC === true && classification.tierCSensitive !== true) {
+      requiredCaps.push("tier-c-delegated");
+    }
+    const requiredLabel =
+      classification.schema === true
+        ? `${OWNER_GATE_LABEL_PREFIX}-schema`
+        : `${OWNER_GATE_LABEL_PREFIX}-tierc`;
+    if (!labels.includes(requiredLabel)) {
+      return block(
+        `recomputed risk is ${classification.risk} but the ${requiredLabel} label is not present; risk triage has not gated this head`
+      );
+    }
   }
 
   if (!FULL_SHA_PATTERN.test(normalize(baseSha))) {
@@ -413,6 +438,21 @@ export function decideMerge({
       evidence?.reason
         ? `review evidence: ${evidence.reason}`
         : `no authenticated review evidence for ${headSha}`
+    );
+  }
+  if (
+    classification.risk !== "routine" &&
+    !(
+      evidence.authorizedBy === "owner" ||
+      (Array.isArray(evidence.capabilities) &&
+        requiredCaps.every((capability) =>
+          evidence.capabilities.includes(capability)
+        ) &&
+        evidence.separation === "distinct")
+    )
+  ) {
+    return block(
+      `review evidence for delegated risk ${classification.risk} did not come from an independent provider with ${requiredCaps.join(", ")} capability; provider independence was not proven`
     );
   }
 
