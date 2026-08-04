@@ -45,6 +45,7 @@ suspect.
 | Deploy + schema apply path | [`DEPLOYMENT.md`](./DEPLOYMENT.md), [`runbooks/production-setup.md`](./runbooks/production-setup.md) |
 | Changing `prisma/schema.prisma` | [`runbooks/query-indexes.md`](./runbooks/query-indexes.md), the `cos-schema` workflow |
 | Test gates | [`testing-strategy.md`](./testing-strategy.md) |
+| Shipping an organizer/attendee-facing change | Update the relevant [`user/`](./user/) guide before the issue closes. Convention (Mark, 2026-08-03, issue #989), not a hard CI gate like the API catalog's — a feature still churning through review rounds shouldn't get user-facing prose written against behavior that's still moving. |
 
 ### If something is on fire
 | Goal | Read |
