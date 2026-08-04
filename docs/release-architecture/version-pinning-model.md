@@ -41,7 +41,7 @@ builds per event inside one process (rejected in ADR-001 Option D).
 | **Core version** | An immutable product revision identified by exact semver tag `vMAJOR.MINOR.PATCH` on a git SHA (GitHub Release when cut). See ADR-001 and #458. |
 | **Pin** | The exact core version a **deployment** (or, later, a named consumer site) is allowed to run in production. Always an exact tag — never a range (`^`, `~`, `latest`). |
 | **Global pin** | The production pin for the whole deployment. In Phase A this is the single production pin for ConferenceOS. |
-| **Per-event pin** | A pin scoped to one event **only when that event runs on its own deployment** (Phase B install-per-org / multi-deploy). Not a code-selector on a shared process. |
+| **Per-event pin** | A pin scoped to one event **only when that event runs on its own deployment** (Phase B install-per-customer / multi-deploy). Not a code-selector on a shared process. |
 | **Unpinned** | No explicit pin record beyond deploy-platform truth. Behavior is defined in §5. |
 | **Advance / promote** | Operator-initiated change of the pin from tag A → tag B after gates (§6). |
 | **Site** | An independent production deploy target (Vercel project + its database). Today: **N = 1**. Multiple `Event` rows in one DB are **not** multiple sites. |
@@ -131,11 +131,19 @@ under the hood they resolve to an exact tag (ADR-001 Option C).
 
 **Who may change a pin**
 
+Phase A (today's only deployment, the canonical ConferenceOS install):
+
 | Actor | May change | How |
 |---|---|---|
 | Owner (Mark) / release owner | Yes | Promote / cut-release / hotfix per RELEASING + matrix (#465) |
 | Automated agent | Only via reviewed PR + merge that deliberately advances the pin path; never silent Dependabot-style pin bumps to production | Claim + gates |
 | Runtime app code | **Never** auto-advances production pin | — |
+
+Phase B (ADR-001, accepted 2026-08-03): each install is customer-owned, so
+"release owner" above is that customer (or their delegated operator) on
+their own site — not Mark. ConferenceOS/Mark's authority is limited to which
+tags get published upstream; a customer decides if and when to promote their
+own install onto one.
 
 **Audit trail of pin changes**
 

@@ -10,6 +10,15 @@ release** that can reach a **live event site**. Fill this (or paste the PR
 snippet) before merging schema work when production traffic or a freeze window
 is possible.
 
+**Scope note (ADR-001, accepted 2026-08-03):** "Mark" below is the authority
+for the canonical ConferenceOS install ConferenceOS itself operates
+(Phase A — today's only production deployment). Per ADR-001, a future
+Phase B customer-owned install is operated by that customer, and the
+authority column below is theirs (or their delegated operator's) on their
+own install — not Mark's. ConferenceOS/Mark retains authority only over
+core publication (which tags exist) and repository/schema architecture, not
+over a customer's own promote/freeze/rollback decisions.
+
 ---
 
 ## Reality check (do not skip)
