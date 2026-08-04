@@ -8,11 +8,11 @@ Date: 2026-08-03
 
 Shipped the useful slice of Workstream G / #771 (full Media Room stays open as
 enhancement). Media get a **registration application + organizer approval
-queue**, not a role. Explicitly no MEDIA role, no ACL change, no Announcemen
+queue**, not a role. Explicitly no MEDIA role, no ACL change, no Announcement
 model, no tokenized resources page (#793), no approval→comped Registration
 conversion (#792).
 
-### What was buil
+### What was built
 
 1. **Schema (additive only)**
    - `MediaRegistration` model + `MediaRegistrationStatus` enum
