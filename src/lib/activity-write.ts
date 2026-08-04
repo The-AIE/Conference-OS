@@ -41,6 +41,7 @@ export const ACTIVITY_EVENT_NAMES = {
   virtualRegistrationUpdated: 'virtual_registration.updated',
   mediaApplicationSubmitted: 'media.application.submitted',
   mediaApplicationApproved: 'media.application.approved',
+  mediaApplicationDenied: 'media.application.denied',
   mediaAssetDownloaded: 'media.asset.downloaded',
   sponsorStageChanged: 'sponsor.stage_changed',
   speakerAssetSubmitted: 'speaker.asset.submitted',

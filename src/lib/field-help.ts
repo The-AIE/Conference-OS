@@ -246,6 +246,52 @@ export const FIELD_HELP = {
     learnMoreKey: 'event-operations',
   },
 
+  // --- Media registration (#791) ---
+  'media.firstName': {
+    hint: 'First name for your media badge and correspondence. Use the name you publish under.',
+    learnMoreKey: 'event-operations',
+  },
+  'media.lastName': {
+    hint: 'Last name for credentials and check-in. Must match the person covering the event.',
+    learnMoreKey: 'event-operations',
+  },
+  'media.email': {
+    hint: 'Work email where we send approval status. Double-check for typos before submitting.',
+    learnMoreKey: 'event-operations',
+  },
+  'media.outlet': {
+    hint: 'Publication, network, or platform you represent (for example Wired, independent newsletter).',
+    learnMoreKey: 'event-operations',
+  },
+  'media.roleTitle': {
+    hint: 'Your role at the outlet (reporter, editor, producer, photographer, and so on).',
+    learnMoreKey: 'event-operations',
+  },
+  'media.portfolioUrl': {
+    hint: 'Optional link to your byline page, portfolio, or outlet masthead so we can verify credentials.',
+    learnMoreKey: 'event-operations',
+  },
+  'media.coverageIntent': {
+    hint: 'What you plan to cover (keynotes, product news, a specific beat). Helps us prepare access and briefings.',
+    learnMoreKey: 'event-operations',
+  },
+  'media.datesAttending': {
+    hint: 'Which days you expect on site (for example “Day 1 only” or “Oct 12–14”). Free text is fine.',
+    learnMoreKey: 'event-operations',
+  },
+  'media.filterStatus': {
+    hint: 'Show only applications in this review state so you can work a focused queue.',
+    learnMoreKey: 'event-operations',
+  },
+  'media.search': {
+    hint: 'Search by name, email, outlet, or role. Matching is case-insensitive across the event’s applications.',
+    learnMoreKey: 'event-operations',
+  },
+  'media.reviewNotes': {
+    hint: 'Optional internal notes about this decision. Not emailed to the applicant unless you paste them yourself.',
+    learnMoreKey: 'event-operations',
+  },
+
   // --- Public register ---
   'register.firstName': {
     hint: 'First name printed on your badge and confirmation. Use the name you go by at the event.',

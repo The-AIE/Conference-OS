@@ -260,6 +260,8 @@ model Event {
   navItems               NavItem[]
   /// #322: curated attendee-organization logos for the public hero marquee.
   attendeeOrganizations  EventAttendeeOrganization[]
+  /// #791: press/media credential applications (no MEDIA role).
+  mediaRegistrations     MediaRegistration[]
 }
 
 /// Site-wide identity for a single ConferenceOS deployment.
@@ -4043,4 +4045,45 @@ model EventAttendeeOrganization {
   updatedAt    DateTime @updatedAt
 
   @@index([eventId, displayOrder])
+}
+
+// ─── Media registration (#791) ────────────────────────────
+// Press/media credential applications. Access is by approval + (future)
+// tokenized resources page — not a Clerk/ACL role. Mirrors the useful
+// slice of ScholarshipApplication's review workflow without inventory,
+// affiliate quotas, or registration conversion (those are #792/#793).
+
+enum MediaRegistrationStatus {
+  SUBMITTED
+  APPROVED
+  DENIED
+}
+
+model MediaRegistration {
+  id             String                  @id @default(cuid())
+  eventId        String
+  event          Event                   @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  firstName      String
+  lastName       String
+  /// Applicant email — PII (#95). Admin-gated views only; never log.
+  email          String
+  /// News outlet / publication / network name.
+  outlet         String
+  /// Role or title at the outlet (reporter, editor, producer, …).
+  roleTitle      String
+  /// Portfolio, byline page, or masthead URL (optional).
+  portfolioUrl   String?
+  /// What the applicant intends to cover at the event.
+  coverageIntent String
+  /// Free-text dates they plan to attend (e.g. "Day 1 only", "Oct 12–14").
+  datesAttending String
+  status         MediaRegistrationStatus @default(SUBMITTED)
+  reviewedBy     String?
+  reviewNotes    String?
+  createdAt      DateTime                @default(now())
+  updatedAt      DateTime                @updatedAt
+
+  @@index([eventId, status])
+  @@index([eventId, createdAt])
+  @@index([eventId, email])
 }

@@ -1,72 +1,68 @@
-# SCHEMA-NOTES — Issue #322 (event hero + attendee organizations)
+# SCHEMA-NOTES — #791 MediaRegistration
 
-Additive-only Prisma changes for the public event hero redesign and
-per-event attendee-organization logo marquee.
+Additive-only schema changes for Workstream G media credential applications.
+Mirrored from `ScholarshipApplication` (status lifecycle, reviewer notes,
+timestamps, event FK). Explicitly **no** MEDIA role, ACL change, Announcement
+model, ticket inventory, affiliate quota, or registration conversion
+(those belong to #792 / #793 / the cut Tier-C weight of #771).
 
-## Preference check — reuse vs new model
-
-No existing model cleanly stores **curated, per-event, reorderable
-organization logos independent of paid sponsors**:
-
-| Candidate | Why not |
-| --- | --- |
-| `EventSponsor` / `Sponsor` | Paid/prospecting sponsor spine; public filter is COMMITTED+PAID; not the right place for “companies represented at this event.” |
-| `Organization` (singleton) | Site-wide branding only, not per-event. |
-| Homepage marquee (`company-logos.ts` + session speaker companies) | Homepage-only, hardcoded domain map (Clearbit dead); not organizer-editable per event. |
-| `EventPageConfig` JSON | Could hold a blob, but loses queryability, ordering integrity, and a clear organizer CRUD surface. |
-
-**Decision:** new model `EventAttendeeOrganization` (appended).
-
-## Lines added to `prisma/schema.prisma`
-
-### On `model Event` (new relation field only — appended after `navItems`)
+## Event relation (append only)
 
 ```prisma
-  /// #322: curated attendee-organization logos for the public hero marquee.
-  attendeeOrganizations  EventAttendeeOrganization[]
+mediaRegistrations     MediaRegistration[]
 ```
 
-- Additive back-relation; no existing Event column renamed, reordered, or reformatted beyond this append.
+- Back-relation for `MediaRegistration.eventId`.
+- Appended after `navItems` so no existing Event field was renamed, reordered,
+  or reformatted.
+- Comment tags issue `#791`.
 
-### New model (appended at end of file)
+## Enum `MediaRegistrationStatus`
 
-```prisma
-model EventAttendeeOrganization {
-  id           String   @id @default(cuid())
-  eventId      String
-  event        Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
-  name         String
-  logoUrl      String?
-  displayOrder Int      @default(0)
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
-
-  @@index([eventId, displayOrder])
-}
-```
-
-| Field | Why |
+| Value | Meaning |
 | --- | --- |
-| `id` | Standard cuid PK. |
-| `eventId` + FK cascade | Scoped to one event; deleting the event removes orgs. |
-| `name` | Required label (alt text + text fallback when no logo). |
-| `logoUrl` | Optional https image URL; null → text treatment in `CompanyMarquee`. |
-| `displayOrder` | Organizer reorder (ascending). Default 0. |
-| `createdAt` / `updatedAt` | Audit timestamps. |
-| `@@index([eventId, displayOrder])` | Public page load ordered list. |
+| `SUBMITTED` | Default on create. Awaiting organizer review. |
+| `APPROVED` | Organizer approved (comped Registration conversion is #792). |
+| `DENIED` | Organizer denied. |
+
+Mirrors the useful core of `ScholarshipStatus` (`PENDING` / `APPROVED` /
+`DENIED`) but uses `SUBMITTED` to match the product language in the issue AC
+("Submitted → Approved / Denied"). Omits scholarship-only states
+`CODE_SENT` and `REGISTERED`.
+
+## Model `MediaRegistration`
+
+| Field | Type | Why |
+| --- | --- | --- |
+| `id` | `String @id @default(cuid())` | Same primary-key pattern as `ScholarshipApplication`. |
+| `eventId` + `event` | FK → `Event`, `onDelete: Cascade` | Same scoping as scholarships; deleting the event removes applications. |
+| `firstName` / `lastName` | `String` | AC "name"; split like scholarships for admin table sort/search. |
+| `email` | `String` | AC field; PII per #95 — admin-gated views only; never logged. |
+| `outlet` | `String` | AC "outlet" (publication / network). Maps to scholarship's `organization` conceptually. |
+| `roleTitle` | `String` | AC "role/title" at the outlet. |
+| `portfolioUrl` | `String?` | AC "portfolio or masthead URL"; optional. |
+| `coverageIntent` | `String` | AC "what they intend to cover". |
+| `datesAttending` | `String` | AC "dates attending" as free text (no rigid date range — applicants state coverage windows differently). |
+| `status` | `MediaRegistrationStatus @default(SUBMITTED)` | Lifecycle spine. |
+| `reviewedBy` | `String?` | Clerk subject of the reviewer (same idea as scholarship `reviewedBy`). |
+| `reviewNotes` | `String?` | Optional organizer notes on decide. |
+| `createdAt` / `updatedAt` | timestamps | Same audit fields as `ScholarshipApplication`. |
+
+### Indexes
+
+- `[eventId, status]` — organizer queue filter by status.
+- `[eventId, createdAt]` — newest-first queue default sort.
+- `[eventId, email]` — search / future de-dupe checks without a full table scan.
+
+### Intentionally omitted (out of scope)
+
+- `registrationId` / ticket pool / affiliate org (approval → comped Registration is #792).
+- Access token / resources page fields (#793).
+- `mediaOpen` Event flag (AC does not require a close toggle; applications always accepted while the event exists).
 
 ## Migration
 
-`prisma/migrations/20260802180000_event_attendee_organization/migration.sql`
+`prisma/migrations/20260803120000_media_registration/migration.sql`
 
-- `CREATE TABLE IF NOT EXISTS "EventAttendeeOrganization"`
-- Composite index on `(eventId, displayOrder)`
-- FK to `Event(id)` ON DELETE CASCADE, guarded for `duplicate_object`
-
-No existing tables, columns, indexes, or enums are altered.
-
-## Already present (no schema change)
-
-- `EventPageConfig.heroHeadline` / `heroSubhead` — organizer headline override (issue #318).
-- `Event.xHandle`, `linkedinUrl`, `websiteUrl` — moved from hero into the event footer (data only).
-- `Event.ticketSaleOpen`, `cfpOpen`, `TicketType[]` — drive availability-conditional CTAs.
+Creates the enum, table, three indexes, and the Event FK with `ON DELETE CASCADE`.
+No alters to existing tables beyond the new FK target (Event rows unchanged).

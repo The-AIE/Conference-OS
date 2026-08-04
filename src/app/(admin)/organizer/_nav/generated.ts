@@ -18,6 +18,7 @@ import checkin from './checkin.nav';
 import community_partners from './community-partners.nav';
 import crm from './crm.nav';
 import invites from './invites.nav';
+import media from './media.nav';
 import messaging from './messaging.nav';
 import moderation from './moderation.nav';
 import navigation from './navigation.nav';
@@ -54,6 +55,7 @@ export const ORGANIZER_NAV_REGISTRATIONS: OrganizerNavRegistration[] = [
   community_partners,
   crm,
   invites,
+  media,
   messaging,
   moderation,
   navigation,

@@ -153,4 +153,13 @@ export const BOTID_PROTECTED_PATHS: BotIdProtectedPath[] = [
   // leg's challenge signal regardless. See that route's own file-level
   // comment for the full reasoning.
   { path: "/api/subscribe", method: "POST", exemptFromCustomDomainVariant: true },
+
+  // --- Phase 6 (#791 round 2 review, MEDIUM finding) — media credentials
+  // application. submitMediaRegistration() already calls assertNotBot()
+  // server-side, but this route was never added to the `protect` list, so
+  // BotID's client-side challenge was never wired up for it — either a
+  // false block of real applicants (if the server check is later tightened
+  // to require the signal) or a false sense of protection today.
+  { path: "/events/*/media/apply", method: "POST" },
+  { path: "/media/apply", method: "POST" }, // custom-domain short path
 ];
