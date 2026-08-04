@@ -54,7 +54,22 @@ export default async function MediaRegistrationsPage({
   // used to reach Prisma directly and 500 (#791 round 2 MEDIUM finding).
   const statusFilter =
     status && isMediaRegistrationStatus(status) ? status : 'ALL';
-  const sortBy = sort || 'createdAt_desc';
+  // `status` was validated this way already; `sort` wasn't (Devin review
+  // finding) — the Prisma query below independently falls back to
+  // `createdAt` for an unknown sort *field*, but the raw string still
+  // reached the client's `<select value={currentFilters.sort}>`, so an
+  // arbitrary `?sort=bogus` rendered a controlled select with no matching
+  // option. Validate against the exact set the client's `<option>` values
+  // offer (media-client.tsx) before it ever reaches the client.
+  const MEDIA_SORT_OPTIONS = new Set([
+    'createdAt_desc',
+    'createdAt_asc',
+    'firstName_asc',
+    'firstName_desc',
+    'outlet_asc',
+  ]);
+  const sortBy =
+    sort && MEDIA_SORT_OPTIONS.has(sort) ? sort : 'createdAt_desc';
   const pageSize = 20;
   const requestedPage = Math.max(1, parseInt(page || '1', 10) || 1);
 

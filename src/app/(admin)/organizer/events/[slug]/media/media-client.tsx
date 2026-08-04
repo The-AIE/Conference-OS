@@ -387,29 +387,41 @@ export default function MediaManagementClient({
     setError(null);
     setSuccess(null);
 
-    const result = await updateMediaRegistrationStatus(
-      id,
-      status,
-      rowNotes[id] ?? null
-    );
-
-    if (result.success) {
-      setSuccess(
-        result.emailSent === false
-          ? `Application ${status.toLowerCase()} — the notification email failed to send. The applicant was not notified; you may want to follow up.`
-          : `Application ${status.toLowerCase()}`
+    // A transport-level failure (network drop, 500 from the Server Action
+    // endpoint) rejects this promise rather than returning an error object,
+    // and since this is invoked as `onConfirm={() => void
+    // confirmPendingDecision()}` the rejection would otherwise become an
+    // unhandled rejection: setIsLoading(false) never runs, every button
+    // stays disabled, no error is shown, and reload is the only recovery
+    // (Devin review finding — the same class of bug already fixed for
+    // runSearch below, left unwrapped here).
+    try {
+      const result = await updateMediaRegistrationStatus(
+        id,
+        status,
+        rowNotes[id] ?? null
       );
-      await refreshAfterMutation();
-      setSelectedIds((prev) => {
-        const next = new Set(prev);
-        next.delete(id);
-        return next;
-      });
-    } else {
-      setError(result.error || 'Failed to update status');
-    }
 
-    setIsLoading(false);
+      if (result.success) {
+        setSuccess(
+          result.emailSent === false
+            ? `Application ${status.toLowerCase()} — the notification email failed to send. The applicant was not notified; you may want to follow up.`
+            : `Application ${status.toLowerCase()}`
+        );
+        await refreshAfterMutation();
+        setSelectedIds((prev) => {
+          const next = new Set(prev);
+          next.delete(id);
+          return next;
+        });
+      } else {
+        setError(result.error || 'Failed to update status');
+      }
+    } catch {
+      setError('Failed to update status. Please try again.');
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   const performBulk = async (status: 'APPROVED' | 'DENIED') => {
@@ -418,37 +430,44 @@ export default function MediaManagementClient({
     setError(null);
     setSuccess(null);
 
-    const idsToUpdate = Array.from(selectedIds);
-    const result = await bulkUpdateMediaRegistrationStatus(
-      idsToUpdate,
-      status
-    );
+    // Same rejection-vs-error-object gap as performStatusUpdate above
+    // (Devin review finding): a transport-level failure here would
+    // otherwise leave every button disabled with no error shown.
+    try {
+      const idsToUpdate = Array.from(selectedIds);
+      const result = await bulkUpdateMediaRegistrationStatus(
+        idsToUpdate,
+        status
+      );
 
-    const updatedCount = result.updatedCount ?? 0;
-    // Refresh whenever ANYTHING changed, not only on full-batch success — a
-    // partial failure must not leave already-updated rows displayed as
-    // stale, still-actionable SUBMITTED records (#791 round 2 MEDIUM
-    // finding).
-    if (updatedCount > 0) {
-      await refreshAfterMutation();
+      const updatedCount = result.updatedCount ?? 0;
+      // Refresh whenever ANYTHING changed, not only on full-batch success — a
+      // partial failure must not leave already-updated rows displayed as
+      // stale, still-actionable SUBMITTED records (#791 round 2 MEDIUM
+      // finding).
+      if (updatedCount > 0) {
+        await refreshAfterMutation();
+      }
+      // Reconcile the selection against what the server actually reports
+      // changed, rather than assuming all-or-nothing.
+      const succeededIds = new Set(result.succeededIds ?? []);
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        for (const id of succeededIds) next.delete(id);
+        return next;
+      });
+
+      const message = buildBulkDecisionMessage(result, status);
+      if (message.kind === 'success') {
+        setSuccess(message.text);
+      } else {
+        setError(message.text);
+      }
+    } catch {
+      setError('Failed to update applications. Please try again.');
+    } finally {
+      setIsLoading(false);
     }
-    // Reconcile the selection against what the server actually reports
-    // changed, rather than assuming all-or-nothing.
-    const succeededIds = new Set(result.succeededIds ?? []);
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      for (const id of succeededIds) next.delete(id);
-      return next;
-    });
-
-    const message = buildBulkDecisionMessage(result, status);
-    if (message.kind === 'success') {
-      setSuccess(message.text);
-    } else {
-      setError(message.text);
-    }
-
-    setIsLoading(false);
   };
 
   const requestStatusUpdate = (id: string, status: 'APPROVED' | 'DENIED') => {
