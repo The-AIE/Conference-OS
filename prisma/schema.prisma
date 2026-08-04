@@ -320,6 +320,21 @@ model Organization {
   instagramUrl      String?
   facebookUrl       String?
 
+  // ─── Visual identity defaults (#1049) ────────────────────────────────
+  /// Org-level defaults for the five Event.theme* fields. An Event that
+  /// leaves its own theme field null inherits the value here, so every event
+  /// an organization runs looks like the same organization by default and
+  /// divergence has to be asked for. Resolution order and the fallbacks live
+  /// in `src/lib/event-identity.ts`; nothing reads these columns directly.
+  ///
+  /// Mirrors the event-logo cascade `resolvePublicHeaderLogo` already applies
+  /// to logoUrl (#834), for the same reason: so the two never drift.
+  themePrimaryColor String?
+  themeAccentColor  String?
+  themeDarkBg       String?
+  themeFont         String?
+  themeButtonStyle  String?
+
   // #876 org-scoped CRM contact spine (people across events)
   crmContacts       CrmContact[]
 
