@@ -91,9 +91,24 @@ describe('public a11y batch (#403–#405)', () => {
   });
 
   it('public layout exposes skip link, main target, mobile nav id, and aria-current', async () => {
+    // #322 round-1 fix (Codex MEDIUM): on event routes, PublicLayout itself
+    // no longer renders the `<main id="main-content">` wrapper — the nested
+    // event layout (events/[eventSlug]/layout.tsx) owns that landmark so its
+    // EventPublicFooter can render as a *sibling* of <main> instead of
+    // nested inside it. Simulate that contract here: the child passed to
+    // PublicLayout supplies its own `<main id="main-content">`, matching
+    // what the real nested layout renders.
     await act(async () => {
       root.render(
-        createElement(PublicLayout, null, createElement('p', null, 'Page body'))
+        createElement(
+          PublicLayout,
+          null,
+          createElement(
+            'main',
+            { id: 'main-content', tabIndex: -1 },
+            createElement('p', null, 'Page body')
+          )
+        )
       );
     });
 
@@ -103,6 +118,9 @@ describe('public a11y batch (#403–#405)', () => {
 
     const main = container.querySelector('#main-content');
     expect(main?.tagName).toBe('MAIN');
+    // PublicLayout must not add a second wrapping <main> around the child's
+    // own <main> on event routes — exactly one landmark, supplied once.
+    expect(container.querySelectorAll('main')).toHaveLength(1);
 
     const toggle = container.querySelector<HTMLButtonElement>(
       'button[aria-controls="event-mobile-navigation"]'
@@ -237,5 +255,45 @@ describe('public a11y batch (#403–#405)', () => {
     expect(register).toContain('htmlFor="register-billing-company"');
     expect(register).toContain('name="billingCompany"');
     expect(register).toContain('autoComplete="organization"');
+  });
+
+  it('site-level pages (no eventSlug) still get their own <main> from PublicLayout', async () => {
+    // Regression guard for the #322 round-1 fix above: only event routes
+    // skip PublicLayout's <main> wrap (the nested event layout supplies its
+    // own). Site-level pages must be unaffected.
+    navMocks.pathname = '/';
+    navMocks.eventSlug = '';
+    await act(async () => {
+      root.render(
+        createElement(PublicLayout, null, createElement('p', null, 'Homepage body'))
+      );
+    });
+
+    const main = container.querySelector('#main-content');
+    expect(main?.tagName).toBe('MAIN');
+    expect(main?.textContent).toContain('Homepage body');
+  });
+
+  it('event footer renders as a sibling of <main>, not nested inside it (#322 round 1, Codex MEDIUM)', () => {
+    // The parent (public)/layout.tsx no longer wraps event routes in <main>
+    // (verified above); this event layout must be the one place a <main>
+    // gets rendered for those routes, with EventPublicFooter as its sibling
+    // — never inside it, or the footer loses its implicit `contentinfo`
+    // landmark.
+    const eventLayout = source(
+      'src/app/(public)/events/[eventSlug]/layout.tsx'
+    );
+    const mainOpenIndex = eventLayout.indexOf('<main id="main-content"');
+    const mainCloseIndex = eventLayout.indexOf('</main>');
+    const footerIndex = eventLayout.indexOf('<EventPublicFooter');
+    expect(mainOpenIndex).toBeGreaterThan(-1);
+    expect(mainCloseIndex).toBeGreaterThan(mainOpenIndex);
+    expect(footerIndex).toBeGreaterThan(mainCloseIndex);
+
+    const publicLayout = source('src/app/(public)/layout.tsx');
+    // The parent must gate its own <main> wrap behind `eventSlug` (i.e. it
+    // must not also wrap event routes, which would put EventPublicFooter
+    // back inside a <main> one level up).
+    expect(publicLayout).toContain('{eventSlug ? (\n        children\n      ) : (');
   });
 });

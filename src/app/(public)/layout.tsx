@@ -738,69 +738,73 @@ export default function PublicLayout({ children }: PublicLayoutProps) {
         </div>
       </header>
 
-      {/* Main content */}
+      {/* Main content.
+          #322 round-1 fix (Codex MEDIUM): event routes must NOT be wrapped
+          in this <main> — the nested event layout
+          (events/[eventSlug]/layout.tsx) renders its own <main> around just
+          the page content and puts EventPublicFooter as a sibling after it,
+          so the footer keeps its implicit `contentinfo` landmark instead of
+          being buried inside <main>. Site-level pages (no eventSlug) still
+          get their single <main> wrap here, same as before. */}
       <AnalyticsTracker />
-      <main id="main-content" tabIndex={-1} className="flex-1 outline-none">
-        {children}
-      </main>
+      {eventSlug ? (
+        children
+      ) : (
+        <main id="main-content" tabIndex={-1} className="flex-1 outline-none">
+          {children}
+        </main>
+      )}
 
-      {/* Footer — Orbit keeps star field; Broadside is ink-on-paper. */}
-      <footer
-        className={`vt-public-footer relative overflow-hidden border-t ${
-          isBroadside
-            ? 'border-stone-200 bg-[#f5f2eb] text-stone-600'
-            : 'border-white/10 bg-space-900 text-gray-400'
-        }`}
-        data-testid="public-footer"
-      >
-        {!isBroadside ? (
-          <div className="vt-footer-starfield">
-            <SpaceBackground
-              starCount={25}
-              shootingStarCount={0}
-              showConstellations={false}
-              seed={512}
-            />
-          </div>
-        ) : null}
-        <div className="relative z-10 mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
-          <div className="flex flex-col items-center gap-3 text-center text-sm">
-            {eventSlug && (
-              <div className="flex flex-wrap justify-center gap-x-6 gap-y-2">
-                <Link
-                  href={`/events/${eventSlug}/policies`}
+      {/* Footer — site-level pages only. Event routes render EventPublicFooter
+          from the event layout (#322) so socials/branding/links are event-
+          scoped and we do not double-foot. Orbit keeps star field; Broadside
+          is ink-on-paper. */}
+      {!eventSlug ? (
+        <footer
+          className={`vt-public-footer relative overflow-hidden border-t ${
+            isBroadside
+              ? 'border-stone-200 bg-[#f5f2eb] text-stone-600'
+              : 'border-white/10 bg-space-900 text-gray-400'
+          }`}
+          data-testid="public-footer"
+        >
+          {!isBroadside ? (
+            <div className="vt-footer-starfield">
+              <SpaceBackground
+                starCount={25}
+                shootingStarCount={0}
+                showConstellations={false}
+                seed={512}
+              />
+            </div>
+          ) : null}
+          <div className="relative z-10 mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+            <div className="flex flex-col items-center gap-3 text-center text-sm">
+              {/* Real anchor, not a JS-injected link: every public page is a
+                  topically relevant backlink to the marketing site, and crawlers
+                  need it in the server-rendered payload. Deliberately not
+                  nofollowed — that would defeat the purpose. Destination is
+                  conferenceos.io; we do not own the .com. */}
+              <p>
+                <a
+                  href="https://conferenceos.io"
+                  target="_blank"
+                  rel="noopener"
                   className={
-                    isBroadside ? 'hover:text-stone-900' : 'hover:text-white'
+                    isBroadside
+                      ? 'underline decoration-stone-400 underline-offset-2 transition-colors hover:text-stone-900'
+                      : 'underline decoration-white/30 underline-offset-2 transition-colors hover:text-white'
                   }
                 >
-                  Event Policies
-                </Link>
-              </div>
-            )}
-            {/* Real anchor, not a JS-injected link: every public event page is a
-                topically relevant backlink to the marketing site, and crawlers
-                need it in the server-rendered payload. Deliberately not
-                nofollowed — that would defeat the purpose. Destination is
-                conferenceos.io; we do not own the .com. */}
-            <p>
-              <a
-                href="https://conferenceos.io"
-                target="_blank"
-                rel="noopener"
-                className={
-                  isBroadside
-                    ? 'underline decoration-stone-400 underline-offset-2 transition-colors hover:text-stone-900'
-                    : 'underline decoration-white/30 underline-offset-2 transition-colors hover:text-white'
-                }
-              >
-                Powered by ConferenceOS
-              </a>{' '}
-              — the first AI-native, agent-run conference operating system.
-            </p>
-            <p>&copy; 2026 ConferenceOS. All rights reserved.</p>
+                  Powered by ConferenceOS
+                </a>{' '}
+                — the first AI-native, agent-run conference operating system.
+              </p>
+              <p>&copy; 2026 ConferenceOS. All rights reserved.</p>
+            </div>
           </div>
-        </div>
-      </footer>
+        </footer>
+      ) : null}
     </div>
   );
 }

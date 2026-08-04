@@ -8,7 +8,7 @@ import type { CSSProperties, ReactNode } from 'react';
 import Link from 'next/link';
 import { Calendar, MapPin, Users, Clock, Video, Ticket, Mic2, GraduationCap, Film } from 'lucide-react';
 import { SpaceHeroBg } from '@/components/space-hero-bg';
-import { SocialIcon } from '@/components/social-icon';
+import { CompanyMarquee, type MarqueeEntry } from '@/components/company-marquee';
 import { PersonAvatar } from '@/components/person-avatar';
 import { ShareButtons } from '@/components/share-buttons';
 import { NewsletterSignupForm } from '@/components/newsletter-signup-form';
@@ -18,6 +18,11 @@ import {
   type EventPageSectionKey,
   type ResolvedEventPageConfig,
 } from '@/lib/event-page-config';
+import {
+  shouldShowHeroGetTicketsCta,
+  shouldShowHeroSubmitTalkCta,
+} from '@/lib/event-hero-ctas';
+import type { PublicTicketCta } from '@/lib/external-ticket';
 import {
   getEventTypeBadgeClassName,
   getEventTypeLabel,
@@ -87,7 +92,11 @@ export type EventLandingSectionsProps = {
    */
   registrationClosed?: boolean;
   scheduleIsPublished: boolean;
-  social: {
+  /**
+   * #322: socials render in EventPublicFooter (event layout), not the hero.
+   * Prop retained optional for callers that still pass it; ignored here.
+   */
+  social?: {
     xHandle: string | null;
     linkedinUrl: string | null;
     websiteUrl: string | null;
@@ -100,9 +109,21 @@ export type EventLandingSectionsProps = {
    */
   ticketCtaHref?: string | null;
   ticketCtaExternal?: boolean;
+  /**
+   * #322: resolved ticket CTA kind from resolvePublicTicketCta. When omitted,
+   * derived from ticketSaleOpen / ticketCtaHref for backward compatibility.
+   */
+  ticketCtaKind?: PublicTicketCta['kind'];
+  /** #322: at least one TicketType exists for this event. */
+  hasTicketTypes?: boolean;
   cfpOpen: boolean;
   scholarshipOpen: boolean;
   hasPublishedVolunteerNeeds: boolean;
+  /**
+   * #322: curated attendee organizations for the logo marquee under the hero.
+   * Empty / omitted → marquee section is not rendered (no placeholders).
+   */
+  attendeeOrganizations?: MarqueeEntry[];
   /** Type-driven presentation (#117). */
   showScheduleCta?: boolean;
   emphasizeVenue?: boolean;
@@ -168,6 +189,109 @@ function PrimaryCta({
     <Link href={href} className={classNameFull} style={style}>
       {children}
     </Link>
+  );
+}
+
+/** Secondary outline CTA (Submit a Talk, etc.) — never a dead button; parent gates. */
+function SecondaryCta({
+  href,
+  children,
+  className = '',
+  variant = 'orbit',
+}: {
+  href: string;
+  children: ReactNode;
+  className?: string;
+  variant?: 'orbit' | 'broadside';
+}) {
+  const base =
+    variant === 'broadside'
+      ? 'inline-flex items-center justify-center rounded-sm border border-stone-300 bg-white px-6 py-3 font-semibold text-stone-800 transition-colors hover:bg-stone-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-stone-700'
+      : 'inline-flex items-center justify-center rounded-full border border-[#66AAFF]/40 bg-[#66AAFF]/5 px-6 py-3 font-semibold text-[#66AAFF] transition-colors hover:bg-[#66AAFF]/15 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-nebula-400';
+  return (
+    <Link href={href} className={`${base} ${className}`}>
+      {children}
+    </Link>
+  );
+}
+
+/** Supporting meta under the dominant headline: name · date · format. */
+function HeroSupportingMeta({
+  eventName,
+  dateRange,
+  eventFormatLabel,
+  variant,
+}: {
+  eventName: string;
+  dateRange: string;
+  eventFormatLabel: string;
+  variant: 'orbit' | 'broadside';
+}) {
+  const isBroadside = variant === 'broadside';
+  const items = [eventName, dateRange, eventFormatLabel].filter((s) =>
+    Boolean(s?.trim())
+  );
+  if (items.length === 0) return null;
+  return (
+    <p
+      className={
+        isBroadside
+          ? 'mb-6 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm font-medium uppercase tracking-[0.12em] text-stone-500'
+          : 'mb-6 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs font-medium uppercase tracking-[0.16em] text-white/60 sm:text-[13px] sm:justify-start'
+      }
+      data-testid="event-hero-meta"
+    >
+      {items.map((item, i) => (
+        <span key={`${item}-${i}`} className="inline-flex items-center gap-3">
+          {i > 0 ? (
+            <span
+              className={isBroadside ? 'text-stone-300' : 'text-white/30'}
+              aria-hidden="true"
+            >
+              ·
+            </span>
+          ) : null}
+          <span className="normal-case tracking-normal">{item}</span>
+        </span>
+      ))}
+    </p>
+  );
+}
+
+/** #322: attendee-org logo scroller under the hero; omitted when empty. */
+function AttendeeOrganizationsMarquee({
+  items,
+  eventName,
+  variant = 'orbit',
+}: {
+  items: MarqueeEntry[];
+  eventName: string;
+  variant?: 'orbit' | 'broadside';
+}) {
+  if (!items || items.length === 0) return null;
+  const isBroadside = variant === 'broadside';
+  return (
+    <section
+      className={
+        isBroadside
+          ? 'border-b border-stone-200 bg-[#faf9f7] py-8'
+          : 'border-b border-white/10 bg-space-900 py-8'
+      }
+      style={isBroadside ? undefined : { backgroundColor: '#0B1426' }}
+      aria-label={`Organizations at ${eventName}`}
+      data-testid="attendee-orgs-marquee"
+    >
+      <p
+        className={
+          isBroadside
+            ? 'mb-4 text-center text-xs uppercase tracking-widest text-stone-500'
+            : 'mb-4 text-center text-xs uppercase tracking-widest text-white/55'
+        }
+      >
+        Organizations at {eventName}
+      </p>
+      <CompanyMarquee items={items} variant={variant} />
+    </section>
   );
 }
 
@@ -322,20 +446,21 @@ function HeroSection(props: EventLandingSectionsProps) {
     venue,
     capacityAvailability,
     registrationClosed = false,
-    social,
     ticketSaleOpen,
     ticketCtaHref = null,
     ticketCtaExternal = false,
+    ticketCtaKind,
+    hasTicketTypes = false,
+    cfpOpen,
+    attendeeOrganizations = [],
     emphasizeVenue = false,
     registerCtaLabel = 'Register',
     visualTemplate = 'orbit',
   } = props;
 
-  // #720: hero is exactly two CTAs — Get Tickets + Subscribe.
-  // Organizer custom CTA href still wins when both label + href are set;
+  // #322 / #784: availability-conditional CTAs — no dead buttons.
+  // Organizer custom CTA (label + href) still wins when both are set;
   // label is forced to "Get Tickets" so the hero stays focused.
-  // #784: when externalTicketUrl is set (and event is open), parent passes
-  // ticketCtaHref/external so we link out instead of native /register.
   const customHeroCta = Boolean(resolved.heroCtaLabel && resolved.heroCtaHref);
   const ticketsHref = customHeroCta
     ? resolved.heroCtaHref!
@@ -343,8 +468,23 @@ function HeroSection(props: EventLandingSectionsProps) {
   const ticketsExternal = customHeroCta
     ? /^https?:\/\//i.test(resolved.heroCtaHref || '')
     : ticketCtaExternal;
-  const showTicketsCta =
-    customHeroCta || Boolean(ticketCtaHref) || ticketSaleOpen;
+
+  const resolvedKind: PublicTicketCta['kind'] =
+    ticketCtaKind ??
+    (ticketCtaHref
+      ? ticketCtaExternal
+        ? 'external'
+        : 'native'
+      : ticketSaleOpen
+        ? 'native'
+        : 'hidden');
+
+  const showTicketsCta = shouldShowHeroGetTicketsCta({
+    ticketCtaKind: resolvedKind,
+    hasTicketTypes,
+    customHeroCta,
+  });
+  const showSubmitTalkCta = shouldShowHeroSubmitTalkCta({ cfpOpen });
   const isBroadside = visualTemplate === 'broadside';
 
   // Broadside: typographic / split magazine hero — no wallpaper, light ground.
@@ -373,21 +513,29 @@ function HeroSection(props: EventLandingSectionsProps) {
                     />
                   </div>
                 )}
-                <p className="vt-meta-label mb-4">
+                <p className="vt-meta-label mb-3">
                   {getEventTypeLabel(eventType)}
                 </p>
+                {/* #322: dominant headline; name/date/format as supporting meta. */}
                 <h1
                   id="event-hero-heading"
-                  className="vt-hero-display mb-6 text-4xl text-stone-950 sm:text-5xl lg:text-6xl"
+                  className="vt-hero-display mb-4 text-4xl text-stone-950 sm:text-5xl lg:text-6xl"
+                  data-testid="event-hero-headline"
                 >
                   {resolved.heroHeadline}
                 </h1>
+                <HeroSupportingMeta
+                  eventName={eventName}
+                  dateRange={dateRange}
+                  eventFormatLabel={eventFormatLabel}
+                  variant="broadside"
+                />
                 {resolved.heroSubhead && (
                   <p className="vt-hero-sub mb-10 text-lg leading-relaxed text-stone-600">
                     {resolved.heroSubhead}
                   </p>
                 )}
-                <div className="mb-10 flex flex-col gap-4 sm:flex-row sm:items-center">
+                <div className="mb-10 flex flex-col gap-4 sm:flex-row sm:flex-wrap sm:items-center">
                   {showTicketsCta ? (
                     <PrimaryCta
                       href={ticketsHref}
@@ -397,6 +545,15 @@ function HeroSection(props: EventLandingSectionsProps) {
                     >
                       Get Tickets
                     </PrimaryCta>
+                  ) : null}
+                  {showSubmitTalkCta ? (
+                    <SecondaryCta
+                      href={`/events/${eventSlug}/cfp`}
+                      variant="broadside"
+                      className="shrink-0"
+                    >
+                      Submit a Talk
+                    </SecondaryCta>
                   ) : null}
                   <div className="min-w-0 flex-1">
                     <NewsletterSignupForm
@@ -426,46 +583,16 @@ function HeroSection(props: EventLandingSectionsProps) {
                   registerCtaLabel={registerCtaLabel}
                   variant="broadside"
                 />
-                {(social.xHandle || social.linkedinUrl || social.websiteUrl) && (
-                  <div className="flex flex-wrap gap-4 pt-2">
-                    {social.xHandle && (
-                      <a
-                        href={`https://x.com/${social.xHandle.replace(/^@/, '')}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex min-h-11 items-center gap-2 text-sm font-medium text-stone-700 underline-offset-4 hover:underline"
-                      >
-                        <SocialIcon platform="x" className="h-4 w-4" /> X
-                      </a>
-                    )}
-                    {social.linkedinUrl && (
-                      <a
-                        href={social.linkedinUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex min-h-11 items-center gap-2 text-sm font-medium text-stone-700 underline-offset-4 hover:underline"
-                      >
-                        <SocialIcon platform="linkedin" className="h-4 w-4" />{' '}
-                        LinkedIn
-                      </a>
-                    )}
-                    {social.websiteUrl && (
-                      <a
-                        href={social.websiteUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex min-h-11 items-center gap-2 text-sm font-medium text-stone-700 underline-offset-4 hover:underline"
-                      >
-                        <SocialIcon platform="website" className="h-4 w-4" />{' '}
-                        Website
-                      </a>
-                    )}
-                  </div>
-                )}
               </div>
             </div>
           </div>
         </header>
+
+        <AttendeeOrganizationsMarquee
+          items={attendeeOrganizations}
+          eventName={eventName}
+          variant="broadside"
+        />
 
         {venue && emphasizeVenue ? (
           <VenueHighlight eventSlug={eventSlug} venue={venue} emphasize />
@@ -480,7 +607,7 @@ function HeroSection(props: EventLandingSectionsProps) {
     );
   }
 
-  // Orbit — full-bleed layered mission-control hero (current look, formalized).
+  // Orbit — full-bleed layered mission-control hero (allthingsai.org style).
   return (
     <>
       {resolved.heroImageUrl && (
@@ -509,9 +636,9 @@ function HeroSection(props: EventLandingSectionsProps) {
           imageOpacity={0.45}
           preload
         />
-        <div className="relative z-10 mx-auto max-w-7xl px-4 py-16 sm:px-6 sm:py-20 lg:px-8">
+        <div className="relative z-10 mx-auto max-w-4xl px-4 py-16 text-center sm:px-6 sm:py-24 lg:px-8 lg:py-28">
           {resolved.logoUrl && (
-            <div className="mb-6">
+            <div className="mb-6 flex justify-center">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={resolved.logoUrl}
@@ -523,7 +650,7 @@ function HeroSection(props: EventLandingSectionsProps) {
               />
             </div>
           )}
-          <div className="mb-4 flex flex-wrap items-center gap-2">
+          <div className="mb-4 flex flex-wrap items-center justify-center gap-2">
             <span
               className={`inline-block rounded-full px-3 py-1 text-xs font-semibold tracking-wide ${getEventTypeBadgeClassName(
                 eventType
@@ -532,32 +659,31 @@ function HeroSection(props: EventLandingSectionsProps) {
               {getEventTypeLabel(eventType)}
             </span>
           </div>
+          {/* #322: dominant evocative headline (organizer-overridable). */}
           <h1
             id="event-hero-heading"
-            className="vt-hero-display mb-4 text-4xl font-bold text-white sm:text-5xl"
+            className="vt-hero-display mx-auto mb-5 max-w-3xl text-4xl font-bold leading-tight text-white sm:text-5xl lg:text-6xl"
+            data-testid="event-hero-headline"
           >
             {resolved.heroHeadline}
           </h1>
+          <div className="flex justify-center">
+            <HeroSupportingMeta
+              eventName={eventName}
+              dateRange={dateRange}
+              eventFormatLabel={eventFormatLabel}
+              variant="orbit"
+            />
+          </div>
           {resolved.heroSubhead && (
-            <p className="vt-hero-sub mb-8 max-w-3xl text-lg leading-relaxed text-gray-300">
+            <p className="vt-hero-sub mx-auto mb-8 max-w-2xl text-base leading-relaxed text-white/70 sm:text-lg">
               {resolved.heroSubhead}
             </p>
           )}
 
-          <HeroMetaGrid
-            dateRange={dateRange}
-            venue={venue}
-            capacityAvailability={capacityAvailability}
-            eventFormatLabel={eventFormatLabel}
-            emphasizeVenue={emphasizeVenue}
-            registerCtaLabel={registerCtaLabel}
-            variant="orbit"
-          />
-
-          {/* #720: two hero CTAs only — Get Tickets + Beehiiv subscribe form.
-              Participation (Register/CFP/Scholarship/Volunteer) lives under
-              Get Involved in the public nav. */}
-          <div className="mb-8 flex flex-col gap-4 lg:flex-row lg:items-start lg:gap-5">
+          {/* #322: Get Tickets (only when types exist + open) + Submit a Talk
+              (only while CFP open) + subscribe. No dead buttons. Socials → footer. */}
+          <div className="mb-8 flex flex-col items-center gap-4 sm:flex-row sm:flex-wrap sm:justify-center">
             {showTicketsCta ? (
               <PrimaryCta
                 href={ticketsHref}
@@ -568,21 +694,45 @@ function HeroSection(props: EventLandingSectionsProps) {
                 Get Tickets
               </PrimaryCta>
             ) : null}
-            <div className="min-w-0 flex-1">
-              <NewsletterSignupForm
-                eventSlug={eventSlug}
-                buttonLabel="Subscribe to stay in the loop"
-                variant="hero"
-              />
-              <p className="mt-2 text-xs text-white/50">
-                Event news and speaker announcements. No spam.
-              </p>
-            </div>
+            {showSubmitTalkCta ? (
+              <SecondaryCta
+                href={`/events/${eventSlug}/cfp`}
+                variant="orbit"
+                className="shrink-0"
+              >
+                Submit a Talk
+              </SecondaryCta>
+            ) : null}
           </div>
+          <div className="mx-auto mb-8 max-w-xl">
+            <NewsletterSignupForm
+              eventSlug={eventSlug}
+              buttonLabel="Subscribe to stay in the loop"
+              variant="hero"
+            />
+            <p className="mt-2 text-xs text-white/50">
+              Event news and speaker announcements. No spam.
+            </p>
+          </div>
+
+          {/* Venue / capacity detail stays available but secondary to headline. */}
+          {(venue || capacityAvailability) && (
+            <div className="mx-auto max-w-3xl">
+              <HeroMetaGrid
+                dateRange={dateRange}
+                venue={venue}
+                capacityAvailability={capacityAvailability}
+                eventFormatLabel={eventFormatLabel}
+                emphasizeVenue={emphasizeVenue}
+                registerCtaLabel={registerCtaLabel}
+                variant="orbit"
+              />
+            </div>
+          )}
 
           {/* #745: share only makes sense while the event is still open. */}
           {!registrationClosed ? (
-            <div className="mb-6">
+            <div className="mb-2 flex justify-center">
               <ShareButtons
                 eventId={eventId}
                 eventSlug={eventSlug}
@@ -592,43 +742,14 @@ function HeroSection(props: EventLandingSectionsProps) {
               />
             </div>
           ) : null}
-
-          {(social.xHandle || social.linkedinUrl || social.websiteUrl) && (
-            <div className="flex flex-wrap gap-4 border-b border-white/10 pb-8">
-              {social.xHandle && (
-                <a
-                  href={`https://x.com/${social.xHandle.replace(/^@/, '')}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex min-h-11 items-center gap-2 text-sm font-medium text-nebula-300 hover:text-nebula-200"
-                >
-                  <SocialIcon platform="x" className="h-4 w-4" /> X (Twitter)
-                </a>
-              )}
-              {social.linkedinUrl && (
-                <a
-                  href={social.linkedinUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex min-h-11 items-center gap-2 text-sm font-medium text-nebula-300 hover:text-nebula-200"
-                >
-                  <SocialIcon platform="linkedin" className="h-4 w-4" /> LinkedIn
-                </a>
-              )}
-              {social.websiteUrl && (
-                <a
-                  href={social.websiteUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex min-h-11 items-center gap-2 text-sm font-medium text-nebula-300 hover:text-nebula-200"
-                >
-                  <SocialIcon platform="website" className="h-4 w-4" /> Website
-                </a>
-              )}
-            </div>
-          )}
         </div>
       </header>
+
+      <AttendeeOrganizationsMarquee
+        items={attendeeOrganizations}
+        eventName={eventName}
+        variant="orbit"
+      />
 
       {venue && emphasizeVenue ? (
         <VenueHighlight eventSlug={eventSlug} venue={venue} emphasize />

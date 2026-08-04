@@ -241,6 +241,13 @@
   will-change: transform;
 }
 
+/* Pause control (WCAG 2.2.2): the visible pause/resume button toggles this
+   data attribute; hover/focus alone is not sufficient on its own, but pausing
+   on hover is a reasonable supplement while the button is the primary control. */
+.ata-ticker-track[data-paused="true"] {
+  animation-play-state: paused;
+}
+
 @keyframes ata-ticker {
   0% { transform: translateX(0); }
   100% { transform: translateX(-50%); }

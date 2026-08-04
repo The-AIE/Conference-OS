@@ -155,12 +155,12 @@ describe('All Things AI de-branding stays de-branded', () => {
   });
 });
 
-describe('public event CTA labels (#271 / #720)', () => {
-  it('uses Get Tickets + Subscribe on the hero; Register stays a header CTA', () => {
+describe('public event CTA labels (#271 / #720 / #322)', () => {
+  it('uses availability-gated Get Tickets + Subscribe on the hero; Register stays a header CTA', () => {
     // #318 moved the configurable public-page sections (incl. the hero/primary
     // CTA) into event-landing-sections.tsx; page.tsx now delegates to it.
-    // #720: hero is exactly Get Tickets + Beehiiv subscribe. Type-aware
-    // register labels remain for non-hero bands (tickets section).
+    // #322: Get Tickets + optional Submit a Talk (CFP-open only) + subscribe.
+    // Type-aware register labels remain for non-hero bands (tickets section).
     const eventSections = source(
       'src/app/(public)/events/[eventSlug]/components/event-landing-sections.tsx'
     );
@@ -170,9 +170,13 @@ describe('public event CTA labels (#271 / #720)', () => {
     expect(eventSections).toContain('Get Tickets');
     expect(eventSections).toContain('Subscribe to stay in the loop');
     expect(eventSections).toContain('NewsletterSignupForm');
-    // Participation buttons must not clutter the hero.
+    // #322: Submit a Talk is gated by shouldShowHeroSubmitTalkCta (cfpOpen).
+    expect(eventSections).toContain('shouldShowHeroSubmitTalkCta');
+    expect(eventSections).toContain('shouldShowHeroGetTicketsCta');
+    expect(eventSections).toContain('Submit a Talk');
+    // Socials moved out of the hero into EventPublicFooter.
     expect(eventSections).not.toMatch(
-      /HeroSection[\s\S]*Submit a Talk[\s\S]*function AboutSection/
+      /HeroSection[\s\S]*SocialIcon[\s\S]*function AboutSection/
     );
     expect(layout).toContain('aria-label="Register for this event"');
     expect(nav).toContain("label: 'Get Involved'");

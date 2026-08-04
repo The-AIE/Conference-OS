@@ -42,7 +42,19 @@ import {
   isEventRegistrationClosed,
   resolvePublicTicketCta,
 } from '@/lib/external-ticket';
+import {
+  formatEventFormatLabel,
+  shouldShowHeroGetTicketsCta,
+} from '@/lib/event-hero-ctas';
 import { resolveVisualTemplate } from '@/lib/visual-templates';
+import {
+  annotatePublicTicketsWithLadders,
+  publicCatalogTicketTypeWhere,
+} from '@/lib/public-tickets';
+import {
+  getTicketInventoryCounts,
+  type TicketInventoryCount,
+} from './register/inventory';
 
 const FEATURED_SPEAKER_LIMIT = 8;
 const NON_SPEAKER_SESSION_TYPES = new Set(['BREAK', 'LUNCH', 'NETWORKING']);
@@ -157,6 +169,11 @@ export default async function EventPage({ params, searchParams }: EventPageProps
     include: {
       venue: true,
       pageConfig: true,
+      // #322: curated attendee orgs for the hero marquee (ordered).
+      attendeeOrganizations: {
+        orderBy: [{ displayOrder: 'asc' }, { createdAt: 'asc' }],
+        select: { name: true, logoUrl: true },
+      },
       tracks: {
         where: { sessions: { some: { isPublished: true } } },
         include: {
@@ -181,6 +198,24 @@ export default async function EventPage({ params, searchParams }: EventPageProps
           tier: true,
         },
       },
+      // #322 fix: raw rows (not just a count) so the hero CTA can reuse the
+      // same purchasable-ticket-type gate as /register (see availability.ts /
+      // getRegistrationAvailability) instead of a naive `_count.ticketTypes`
+      // that would count zero-quantity/comped/scholarship/sold-out tiers.
+      ticketTypes: {
+        where: publicCatalogTicketTypeWhere(),
+        select: {
+          id: true,
+          quantity: true,
+          isComped: true,
+          isScholarship: true,
+          saleStartsAt: true,
+          saleEndsAt: true,
+          tierGroup: true,
+          tierOrder: true,
+          tierProgressionRule: true,
+        },
+      },
       _count: {
         select: {
           registrations: true,
@@ -194,12 +229,56 @@ export default async function EventPage({ params, searchParams }: EventPageProps
     notFound();
   }
 
-  const [localTestimonials, crossEventTestimonials, conferenceSocialProof] =
-    await Promise.all([
-      loadEventApprovedTestimonials(event.id),
-      loadCrossEventHighlightedTestimonials({ excludeEventId: event.id }),
-      loadPublicEventReviewSocialProof(event.id),
-    ]);
+  const now = new Date();
+
+  // #784: single predicate for public ticket CTAs (hero, tickets band).
+  // Resolved before the inventory query below (round-3 review, #322): its
+  // kind only depends on already-loaded `event` fields, and knowing it lets
+  // the inventory query short-circuit for hidden/external events instead of
+  // running two Registration.groupBy aggregates whose result would never be
+  // used for CTA-gating in those cases (a real, if minor, wasted query pair
+  // on any event that still has local ticket-type rows after switching to
+  // external ticketing).
+  const ticketCta = resolvePublicTicketCta({
+    eventSlug,
+    ticketSaleOpen: event.ticketSaleOpen,
+    externalTicketUrl: event.externalTicketUrl,
+    status: event.status,
+    endDate: event.endDate,
+  });
+
+  const [
+    localTestimonials,
+    crossEventTestimonials,
+    conferenceSocialProof,
+    ticketInventory,
+  ] = await Promise.all([
+    loadEventApprovedTestimonials(event.id),
+    loadCrossEventHighlightedTestimonials({ excludeEventId: event.id }),
+    loadPublicEventReviewSocialProof(event.id),
+    ticketCta.kind === 'native'
+      ? getTicketInventoryCounts(event.ticketTypes, { eventId: event.id }, now)
+      : Promise.resolve(new Map<string, TicketInventoryCount>()),
+  ]);
+
+  // #322 fix: same purchasable-inventory gate used by /register
+  // (getRegistrationAvailability / annotatePublicTicketsWithLadders) so the
+  // hero CTA never shows "Get Tickets" for an event whose only ticket types
+  // are sold out or outside their sale window (raw `_count.ticketTypes`
+  // cannot see any of that).
+  const hasPurchasableTicketTypes = annotatePublicTicketsWithLadders(
+    event.ticketTypes.map((ticket) => ({
+      ...ticket,
+      remaining: ticketInventory.get(ticket.id)?.remaining ?? ticket.quantity,
+    })),
+    new Map(
+      [...ticketInventory.entries()].map(([id, count]) => [
+        id,
+        { occupied: count.occupied, remaining: count.remaining },
+      ])
+    ),
+    now
+  ).some((ticket) => ticket.purchasable);
 
   const eventStartDate = format(event.startDate, 'MMMM d, yyyy');
   const eventEndDate = format(event.endDate, 'MMMM d, yyyy');
@@ -267,13 +346,18 @@ export default async function EventPage({ params, searchParams }: EventPageProps
     scheduleIsPublished &&
     event.tracks.length > 0;
 
-  // #784: single predicate for public ticket CTAs (hero, tickets band).
-  const ticketCta = resolvePublicTicketCta({
-    eventSlug,
-    ticketSaleOpen: event.ticketSaleOpen,
-    externalTicketUrl: event.externalTicketUrl,
-    status: event.status,
-    endDate: event.endDate,
+  // Round-3 review (#322): `ticketCta.kind !== 'hidden'` alone let the lower
+  // "Tickets" band render a live-looking CTA for a native event with zero
+  // purchasable ticket types (sold out / outside sale window) — the same
+  // dead-button bug the hero's own gate (shouldShowHeroGetTicketsCta) was
+  // already fixed to avoid. Reuse that gate here too so both surfaces agree:
+  // hidden stays hidden, external always shows, native requires purchasable
+  // inventory. `customHeroCta` is irrelevant to this section (it has no
+  // custom-CTA concept of its own), so pass `false`.
+  const showTicketsBand = shouldShowHeroGetTicketsCta({
+    ticketCtaKind: ticketCta.kind,
+    hasTicketTypes: hasPurchasableTicketTypes,
+    customHeroCta: false,
   });
   const dataAvailability = buildEventPageDataAvailability({
     hasAboutBody: Boolean(event.pageConfig?.aboutBody?.trim()),
@@ -284,8 +368,8 @@ export default async function EventPage({ params, searchParams }: EventPageProps
     hasSponsors:
       typeCapabilities.showSponsors &&
       (sponsorsByTier.length > 0 || communityPartnerRows.length > 0),
-    // Show tickets band when sales are open (native or third-party).
-    ticketSaleOpen: ticketCta.kind !== 'hidden',
+    // Show tickets band only when there's a real, purchasable destination.
+    ticketSaleOpen: showTicketsBand,
     cfpOpen: typeCapabilities.showCfp && event.cfpOpen,
     scholarshipOpen: event.scholarshipOpen,
     hasTracks,
@@ -333,7 +417,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
           resolved={resolved}
           eventType={event.eventType}
           dateRange={dateRange}
-          eventFormatLabel={event.eventFormat.replace(/_/g, ' ').toLowerCase()}
+          eventFormatLabel={formatEventFormatLabel(event.eventFormat)}
           venue={
             event.venue
               ? {
@@ -346,14 +430,16 @@ export default async function EventPage({ params, searchParams }: EventPageProps
           capacityAvailability={capacityAvailability}
           registrationClosed={registrationClosed}
           scheduleIsPublished={scheduleIsPublished}
-          social={{
-            xHandle: event.xHandle,
-            linkedinUrl: event.linkedinUrl,
-            websiteUrl: event.websiteUrl,
-          }}
-          ticketSaleOpen={ticketCta.kind !== 'hidden'}
+          ticketSaleOpen={showTicketsBand}
           ticketCtaHref={ticketCta.kind === 'hidden' ? null : ticketCta.href}
           ticketCtaExternal={ticketCta.kind === 'external'}
+          ticketCtaKind={ticketCta.kind}
+          hasTicketTypes={hasPurchasableTicketTypes}
+          attendeeOrganizations={event.attendeeOrganizations.map((org) => ({
+            name: org.name,
+            imageUrl: org.logoUrl,
+            kind: 'company' as const,
+          }))}
           cfpOpen={typeCapabilities.showCfp && event.cfpOpen}
           scholarshipOpen={event.scholarshipOpen}
           hasPublishedVolunteerNeeds={hasPublishedVolunteerNeeds}

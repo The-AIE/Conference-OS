@@ -258,6 +258,8 @@ model Event {
   featuredByOrganization Organization?
   /// #832: organizer-configurable event header nav overrides.
   navItems               NavItem[]
+  /// #322: curated attendee-organization logos for the public hero marquee.
+  attendeeOrganizations  EventAttendeeOrganization[]
 }
 
 /// Site-wide identity for a single ConferenceOS deployment.
@@ -4021,4 +4023,24 @@ model NavItem {
   /// cascade-delete lookups on either column.
   @@index([eventId])
   @@index([parentId])
+}
+
+/// #322: Per-event attendee/participating organizations for the public hero
+/// logo marquee. Managed in the organizer control panel (name + logo URL +
+/// display order). When an event has zero rows, the marquee section is
+/// omitted entirely — never placeholder content.
+model EventAttendeeOrganization {
+  id           String   @id @default(cuid())
+  eventId      String
+  event        Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  /// Display name (shown as alt text and text fallback when logo is missing).
+  name         String
+  /// Optional logo image URL (https). Null → marquee renders the name as text.
+  logoUrl      String?
+  /// Sort position ascending within the event (lower first).
+  displayOrder Int      @default(0)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([eventId, displayOrder])
 }
