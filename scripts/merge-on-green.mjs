@@ -1,0 +1,816 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import { execFile } from "node:child_process";
+import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+
+import {
+  resolveEquivalentHeads,
+  treeModeIndex,
+} from "./pr-review-carryover.mjs";
+import {
+  evaluateReviewEvidence,
+  priorReviewedHeads,
+} from "./pr-review-evidence.mjs";
+import {
+  classifyPullRequestRisk,
+  fetchPullRequestRiskContext,
+} from "./pr-risk-classifier.mjs";
+
+const execFileAsync = promisify(execFile);
+
+const FULL_SHA_PATTERN = /^[0-9a-f]{40}$/;
+
+// Merging is only attempted once every gate a merge captain reads by hand is
+// green. These names must all be present and successful on the head commit;
+// a check that has not reported yet is not a pass, so an absent name blocks.
+export const REQUIRED_CHECK_NAMES = [
+  "DCO",
+  "quality",
+  "dependencies",
+  "secrets",
+  "build-e2e-required",
+  "Agent quality sensors (spec todo + test integrity)",
+];
+
+// The machine review gate. It is a plain commit status published by the
+// evaluator workflow. `main` protection requires it today, but protection is
+// configuration an admin can change without touching this repository, so an
+// unattended captain verifies it directly instead of trusting the merge API to
+// refuse. See docs/runbooks/merge-cadence.md.
+export const REVIEW_EVIDENCE_CONTEXT = "review-evidence";
+
+export const ROUTINE_LABEL = "routine";
+export const OWNER_GATE_LABEL_PREFIX = "owner-gate";
+
+export const MANIFEST_PATH = "package.json";
+
+// A major dependency bump is owner-gated, but the shared classifier can only
+// infer one from the `owner-gate-major-bump` label, which a triage actor can
+// remove. The captain derives it from the manifests at the two pinned SHAs
+// instead, so no label edit can turn a major bump routine.
+const DEPENDENCY_SECTIONS = [
+  "dependencies",
+  "devDependencies",
+  "optionalDependencies",
+  "peerDependencies",
+];
+
+function majorOf(range) {
+  const match = /^[^\d]*(\d+)\./.exec(String(range ?? "").trim());
+  return match ? match[1] : null;
+}
+
+// `null` for either manifest means "could not be read or parsed", which callers
+// treat as unproven rather than safe.
+export function manifestMajorBumps(baseManifest, headManifest) {
+  if (!baseManifest || !headManifest) return null;
+  const bumps = [];
+  for (const section of DEPENDENCY_SECTIONS) {
+    const before = baseManifest[section] ?? {};
+    const after = headManifest[section] ?? {};
+    for (const name of Object.keys(after)) {
+      if (!(name in before) || before[name] === after[name]) continue;
+      const [from, to] = [majorOf(before[name]), majorOf(after[name])];
+      // An unparseable range that changed is not provably minor either.
+      if (from === null || to === null || from !== to) {
+        bumps.push(`${name} ${before[name]} -> ${after[name]}`);
+      }
+    }
+  }
+  return bumps;
+}
+
+const WORKFLOW_DIR = ".github/workflows";
+const WORKFLOW_SUFFIXES = [".yml", ".yaml"];
+
+function isWorkflowPath(path) {
+  const lower = normalize(path);
+  return (
+    lower.startsWith(`${WORKFLOW_DIR}/`) &&
+    WORKFLOW_SUFFIXES.some((suffix) => lower.endsWith(suffix))
+  );
+}
+
+function parseActionRef(uses) {
+  const at = uses.lastIndexOf("@");
+  if (at <= 0) return null;
+  const coordinate = uses.slice(0, at).trim();
+  const ref = uses.slice(at + 1).trim();
+  if (coordinate.startsWith("./") || coordinate.startsWith("docker://")) {
+    return null;
+  }
+  if (coordinate.length === 0 || ref.length === 0) return null;
+  return { coordinate, ref };
+}
+
+function parseWorkflowActionRefs(content) {
+  const refs = [];
+  if (typeof content !== "string") return refs;
+  for (const match of content.matchAll(/^\s*(?:-\s+)?uses:\s*(\S+)/gm)) {
+    const uses = match[1].replace(/^["']|["']$/g, "");
+    const parsed = parseActionRef(uses);
+    if (parsed) refs.push(parsed);
+  }
+  return refs;
+}
+
+function actionMajorCategory(ref) {
+  if (FULL_SHA_PATTERN.test(ref)) return "sha";
+  const match = /^v?(\d+)(?:[.\-_]|$)/.exec(ref);
+  if (match) return Number(match[1]);
+  return "mutable";
+}
+
+// `null` when any changed workflow file could not be read. A workflow that pins
+// every action to a full 40-character SHA is treated as immutable; a change to
+// a different SHA is not a semver major. Any change to/from a branch or any
+// change of semver major is owner-gated because the shared classifier cannot
+// derive action severity from labels alone.
+export function workflowMajorBumps(workflowFiles) {
+  if (!Array.isArray(workflowFiles)) return null;
+  const bumps = [];
+  for (const { filename, baseContent, headContent } of workflowFiles) {
+    if (typeof baseContent !== "string" || typeof headContent !== "string") {
+      return null;
+    }
+    const baseActions = new Map();
+    for (const { coordinate, ref } of parseWorkflowActionRefs(baseContent)) {
+      baseActions.set(coordinate, ref);
+    }
+    const headActions = new Map();
+    for (const { coordinate, ref } of parseWorkflowActionRefs(headContent)) {
+      headActions.set(coordinate, ref);
+    }
+    for (const [coordinate, headRef] of headActions) {
+      const baseRef = baseActions.get(coordinate);
+      if (baseRef === headRef) continue;
+      const baseMajor =
+        baseRef === undefined ? undefined : actionMajorCategory(baseRef);
+      const headMajor = actionMajorCategory(headRef);
+      // A pinned SHA is considered immutable and may follow any previous ref.
+      if (headMajor === "sha") continue;
+      if (baseMajor === undefined) {
+        if (headMajor === "mutable") {
+          bumps.push(`${filename}: ${coordinate}@${headRef} (new mutable action)`);
+        }
+        continue;
+      }
+      if (typeof headMajor === "number") {
+        if (
+          baseMajor === "sha" ||
+          baseMajor === "mutable" ||
+          baseMajor !== headMajor
+        ) {
+          bumps.push(`${filename}: ${coordinate} ${baseRef} -> ${headRef}`);
+        }
+        continue;
+      }
+      bumps.push(`${filename}: ${coordinate} ${baseRef} -> ${headRef}`);
+    }
+  }
+  return bumps;
+}
+
+async function fileContentAt(repo, sha, path) {
+  try {
+    const blob = await ghJson(`repos/${repo}/contents/${path}?ref=${sha}`);
+    if (normalize(blob?.encoding) !== "base64") return null;
+    return Buffer.from(blob.content, "base64").toString("utf8");
+  } catch {
+    return null;
+  }
+}
+
+async function workflowMajorBumpsBetween(repo, baseSha, headSha, files, fileStatuses) {
+  if (!files) return null;
+  const changedWorkflows = files.filter(isWorkflowPath).map((filename) => ({
+    filename,
+    status: fileStatuses?.get?.(filename) ?? null,
+  }));
+  if (changedWorkflows.length === 0) return [];
+  const loaded = await Promise.all(
+    changedWorkflows.map(async ({ filename, status }) => {
+      const [baseContent, headContent] = await Promise.all([
+        fileContentAt(repo, baseSha, filename),
+        fileContentAt(repo, headSha, filename),
+      ]);
+      const baseMissing = baseContent === null;
+      const headMissing = headContent === null;
+      if (baseMissing && headMissing) return null;
+      if (
+        status &&
+        status !== "added" &&
+        status !== "removed" &&
+        (baseMissing || headMissing)
+      ) {
+        return null;
+      }
+      return {
+        filename,
+        baseContent: baseContent ?? "",
+        headContent: headContent ?? "",
+      };
+    })
+  );
+  if (loaded.some((entry) => entry === null)) return null;
+  return workflowMajorBumps(loaded);
+}
+
+// Branch protection treats a skipped or neutral job as satisfying a required
+// check, and `scripts/audit-merges.mjs` follows the same rule, so the general
+// scan does too. The explicitly required names above are held to `success`:
+// a lane that path-filters or conditionally skips itself has not actually
+// verified anything, and an unattended captain must not accept that.
+const PASSING_CONCLUSIONS = new Set(["success", "neutral", "skipped"]);
+const REQUIRED_CONCLUSIONS = new Set(["success"]);
+
+// GitHub keeps every check run ever created for a commit, including runs a rerun
+// superseded and runs cancelled when a workflow was replaced. Protection
+// evaluates only the latest run per check identity; reading all of them would
+// let a stale `cancelled` duplicate block the queue forever.
+//
+// Identity is the reporting App plus the name, not the name alone: two Apps may
+// publish the same name, and collapsing them would let one App's success hide
+// the other's failure. Ordering is total and deterministic — `started_at` has
+// only second resolution, so equal timestamps are broken by check-suite id and
+// then by run id, never by the order the API happened to return.
+function latestByCheckIdentity(checkRuns) {
+  const latest = new Map();
+  for (const check of checkRuns) {
+    const name = check?.name;
+    if (typeof name !== "string" || name.length === 0) continue;
+    const key = `${Number(check?.app?.id ?? 0)}\t${name}`;
+    const previous = latest.get(key);
+    if (!previous || compareCheckRuns(check, previous) > 0) {
+      latest.set(key, check);
+    }
+    // Two runs of one check whose ordering keys are all equal are
+    // indistinguishable, so the more pessimistic one wins rather than whichever
+    // the API listed last.
+    else if (
+      compareCheckRuns(check, previous) === 0 &&
+      !isPassing(check) &&
+      isPassing(previous)
+    ) {
+      latest.set(key, check);
+    }
+  }
+  return [...latest.values()];
+}
+
+function isPassing(check) {
+  return (
+    normalize(check?.status) === "completed" &&
+    PASSING_CONCLUSIONS.has(normalize(check?.conclusion))
+  );
+}
+
+function compareCheckRuns(left, right) {
+  const keys = [
+    (check) => Date.parse(check?.started_at ?? "") || 0,
+    (check) => Number(check?.check_suite?.id ?? 0),
+    (check) => Number(check?.id ?? 0),
+  ];
+  for (const key of keys) {
+    const difference = key(left) - key(right);
+    if (difference !== 0) return difference;
+  }
+  return 0;
+}
+
+function normalize(value) {
+  return typeof value === "string" ? value.trim().toLowerCase() : "";
+}
+
+function labelNames(pullRequest) {
+  return (pullRequest?.labels ?? [])
+    .map((label) => normalize(typeof label === "string" ? label : label?.name))
+    .filter((name) => name.length > 0);
+}
+
+function block(reason) {
+  return { merge: false, reason };
+}
+
+// A pure decision over authenticated GitHub state. Every unknown is a block:
+// this runs unattended, so "I could not tell" and "no" must behave the same.
+export function decideMerge({
+  pullRequest,
+  statuses = [],
+  checkRuns = [],
+  baseRef = "main",
+  // Risk recomputed from the pull request's own changed files at merge time.
+  // Labels are mutable by anyone with triage rights and are applied
+  // asynchronously, so they cannot be the authorization boundary on their own:
+  // removing `owner-gate-*` must not make a schema or Tier-C change mergeable.
+  classification = null,
+  // The base branch tip the caller read, and the base...head comparison that
+  // proves the head already contains it. `main` protection now requires
+  // branches to be up to date, which is the native race control; this check is
+  // the captain's own proof of the same property, since protection is
+  // admin-editable configuration and the whole decision must be verifiable from
+  // the two pinned SHAs.
+  baseSha = null,
+  baseComparison = null,
+  // `null` when the pull request touches `package.json` and the manifests at the
+  // two pinned SHAs could not be compared; an array of the major bumps found
+  // otherwise. Absent manifest changes, an empty array.
+  majorBumps = null,
+  // Same contract for GitHub Actions version bumps in changed workflow files.
+  // `null` means a workflow file could not be read; `[]` means nothing changed
+  // or every `uses:` pin stayed on the same immutable SHA or semver major.
+  workflowMajorBumps = [],
+  // Review evidence is evaluated by the trusted default-branch evaluator, not
+  // by reading the `review-evidence` commit status (any commit status can be
+  // posted by any actor with write access). `null` means evidence could not be
+  // evaluated, which is as much of a block as a fail.
+  evidence = null,
+}) {
+  const headSha = normalize(pullRequest?.head?.sha);
+  if (!FULL_SHA_PATTERN.test(headSha)) {
+    return block("head SHA is not a full 40-character SHA");
+  }
+  if (normalize(pullRequest?.state) !== "open") return block("not open");
+  if (pullRequest?.draft === true) return block("draft");
+  if (normalize(pullRequest?.base?.ref) !== normalize(baseRef)) {
+    return block(`does not target ${baseRef}`);
+  }
+
+  if (!classification) {
+    return block("risk could not be recomputed from the changed files");
+  }
+  if (majorBumps === null) {
+    return block(
+      `dependency severity could not be proven from ${MANIFEST_PATH} at the pinned SHAs`
+    );
+  }
+  if (majorBumps.length > 0) {
+    return block(
+      `major dependency bump (${majorBumps.join(", ")}) requires explicit owner authorization`
+    );
+  }
+  if (workflowMajorBumps === null) {
+    return block(
+      "workflow action severity could not be proven from changed workflow files at the pinned SHAs"
+    );
+  }
+  if (workflowMajorBumps.length > 0) {
+    return block(
+      `major workflow action change (${workflowMajorBumps.join(", ")}) requires explicit owner authorization`
+    );
+  }
+  if (classification.ownerGated === true || classification.risk !== "routine") {
+    return block(
+      `recomputed risk is ${classification.risk}, which requires explicit owner authorization`
+    );
+  }
+
+  const labels = labelNames(pullRequest);
+  const ownerGate = labels.filter((name) =>
+    name.startsWith(OWNER_GATE_LABEL_PREFIX)
+  );
+  if (ownerGate.length > 0) {
+    return block(
+      `owner-gated risk (${ownerGate.join(", ")}) requires explicit owner authorization`
+    );
+  }
+  if (!labels.includes(ROUTINE_LABEL)) {
+    return block(
+      "not classified routine; risk triage has not labelled this head, or it is not routine"
+    );
+  }
+
+  if (!FULL_SHA_PATTERN.test(normalize(baseSha))) {
+    return block("base branch tip could not be read");
+  }
+  if (
+    Number(baseComparison?.behind_by) !== 0 ||
+    normalize(baseComparison?.base_commit?.sha) !== normalize(baseSha)
+  ) {
+    return block(
+      `head does not contain the current ${baseRef} tip ${normalize(baseSha)}, so its checks were evaluated against an older base`
+    );
+  }
+
+  // GitHub computes `mergeable` asynchronously and reports null while it is
+  // still working, which is a block rather than a retry here: the next run
+  // re-reads it.
+  if (pullRequest?.mergeable !== true) {
+    return block(`mergeable is ${JSON.stringify(pullRequest?.mergeable)}`);
+  }
+  if (normalize(pullRequest?.mergeable_state) !== "clean") {
+    return block(`mergeable_state is ${pullRequest?.mergeable_state}`);
+  }
+
+  if (!evidence || typeof evidence !== "object" || evidence.pass !== true) {
+    return block(
+      evidence?.reason
+        ? `review evidence: ${evidence.reason}`
+        : `no authenticated review evidence for ${headSha}`
+    );
+  }
+
+  const headStatuses = statuses.filter(
+    (status) => normalize(status?.sha ?? headSha) === headSha
+  );
+
+  const headChecks = latestByCheckIdentity(
+    checkRuns.filter(
+      (check) => normalize(check?.head_sha ?? headSha) === headSha
+    )
+  );
+  for (const name of REQUIRED_CHECK_NAMES) {
+    const check = headChecks.find((candidate) => candidate?.name === name);
+    if (!check) return block(`required check ${name} has not reported`);
+    if (
+      normalize(check?.status) !== "completed" ||
+      !REQUIRED_CONCLUSIONS.has(normalize(check?.conclusion))
+    ) {
+      return block(
+        `required check ${name} is ${normalize(check?.status)}/${normalize(check?.conclusion)}`
+      );
+    }
+  }
+
+  const unfinished = headChecks.filter(
+    (check) => normalize(check?.status) !== "completed"
+  );
+  if (unfinished.length > 0) {
+    return block(
+      `${unfinished.length} check run(s) still running, including ${unfinished[0]?.name}`
+    );
+  }
+  const failed = headChecks.filter(
+    (check) => !PASSING_CONCLUSIONS.has(normalize(check?.conclusion))
+  );
+  if (failed.length > 0) {
+    return block(`check run ${failed[0]?.name} concluded ${failed[0]?.conclusion}`);
+  }
+  const unsuccessfulStatuses = headStatuses.filter(
+    (status) =>
+      normalize(status?.context) !== REVIEW_EVIDENCE_CONTEXT &&
+      normalize(status?.state) !== "success"
+  );
+  if (unsuccessfulStatuses.length > 0) {
+    return block(
+      `commit status ${unsuccessfulStatuses[0]?.context} is ${unsuccessfulStatuses[0]?.state}`
+    );
+  }
+
+  return {
+    merge: true,
+    headSha,
+    baseSha: normalize(baseSha),
+    reason: `routine by recomputed risk, up to date with ${baseRef} at ${normalize(baseSha)}, every required gate green, and review evidence passed at ${headSha}`,
+  };
+}
+
+async function ghJson(path, { paginate = false } = {}) {
+  const { stdout } = await execFileAsync(
+    "gh",
+    ["api", ...(paginate ? ["--paginate", "--slurp"] : []), path],
+    {
+      encoding: "utf8",
+      maxBuffer: 20 * 1024 * 1024,
+      env: process.env,
+    }
+  );
+  return JSON.parse(stdout);
+}
+
+// `--slurp` returns one array entry per page; flatten the field we asked for so
+// a non-green check or status on page 2 cannot be invisible. Unpaginated reads
+// would fail open, which is the one direction this script must never fail in.
+async function ghPaginated(path, field) {
+  const pages = await ghJson(path, { paginate: true });
+  return pages.flatMap((page) =>
+    Array.isArray(page) ? page : (page?.[field] ?? [])
+  );
+}
+
+async function baseTip(repo, baseRef) {
+  const branch = await ghJson(`repos/${repo}/branches/${baseRef}`);
+  return normalize(branch?.commit?.sha);
+}
+
+// The changed-file set has to come from the two immutable SHAs the rest of the
+// decision is pinned to. `pulls/:n/files` follows whatever the head is when it
+// is read, so a head that moved to B and back to A would pass
+// `--match-head-commit A` while carrying B's classification.
+//
+// GitHub's compare response caps its `files` array, so a diff at the cap is
+// treated as unreadable rather than as "these are all the files".
+const COMPARE_FILE_CAP = 300;
+
+async function compareResult(repo, baseSha, headSha) {
+  const pages = await ghJson(
+    `repos/${repo}/compare/${baseSha}...${headSha}?per_page=100`,
+    { paginate: true }
+  );
+  const files = pages.flatMap((page) => page?.files ?? []);
+  if (files.length >= COMPARE_FILE_CAP) return null;
+  const validFiles = files.filter(
+    (file) => typeof file?.filename === "string" && file.filename.length > 0
+  );
+  return {
+    files: validFiles.map((file) => file.filename),
+    fileStatuses: new Map(
+      validFiles.map((file) => [file.filename, normalize(file.status)])
+    ),
+  };
+}
+
+async function evaluatePullRequestEvidence({
+  repo,
+  pullNumber,
+  headSha,
+  pullRequest,
+  classification,
+  checkRuns,
+}) {
+  const ownerLogin = repo.split("/")[0];
+  const trustConfigPath = fileURLToPath(
+    new URL("../.github/review-evidence-trust.json", import.meta.url)
+  );
+  try {
+    const [trustConfig, comments, headCommit] = await Promise.all([
+      readFile(trustConfigPath, "utf8").then(JSON.parse),
+      ghPaginated(`repos/${repo}/issues/${pullNumber}/comments?per_page=100`),
+      ghJson(`repos/${repo}/commits/${headSha}`),
+    ]);
+    const checks = Array.isArray(checkRuns) ? checkRuns : [];
+    const headCommitActors = [
+      headCommit?.author?.login,
+      headCommit?.committer?.login,
+    ].filter((login) => typeof login === "string" && login.length > 0);
+    const candidateShas = priorReviewedHeads({
+      comments,
+      checks,
+      headSha,
+      ownerLogin,
+      trustConfig,
+    });
+    let equivalentHeads = [];
+    let equivalentHeadActors = {};
+    if (candidateShas.length > 0) {
+      const { equivalentHeads: eqHeads } = await resolveEquivalentHeads({
+        baseRef: pullRequest?.base?.ref ?? "main",
+        headSha,
+        candidateShas,
+        fetchCompare: (basish, headish) =>
+          ghJson(`repos/${repo}/compare/${basish}...${headish}`).catch(
+            () => null
+          ),
+        fetchTreeIndex: (sha) =>
+          ghJson(`repos/${repo}/git/trees/${sha}?recursive=1`)
+            .then(treeModeIndex)
+            .catch(() => null),
+      });
+      equivalentHeads = eqHeads;
+      equivalentHeadActors = Object.fromEntries(
+        await Promise.all(
+          equivalentHeads.map(async (sha) => {
+            const commit = await ghJson(`repos/${repo}/commits/${sha}`).catch(
+              () => null
+            );
+            if (!commit) return [sha, null];
+            return [
+              sha,
+              [commit?.author?.login, commit?.committer?.login].filter(
+                (login) => typeof login === "string" && login.length > 0
+              ),
+            ];
+          })
+        )
+      );
+    }
+    return evaluateReviewEvidence({
+      headSha,
+      classification,
+      checks,
+      comments,
+      ownerLogin,
+      trustConfig,
+      headCommitActors,
+      pullRequestAuthor: pullRequest?.user?.login ?? null,
+      equivalentHeads,
+      equivalentHeadActors,
+    });
+  } catch (error) {
+    return {
+      pass: false,
+      status: "failure",
+      required: true,
+      evidenceType: "error",
+      reason: `review evidence could not be evaluated: ${error.message}`,
+    };
+  }
+}
+
+// `null` on any unreadable or unparseable manifest: an unproven dependency
+// severity must behave like a major bump, not like a routine one.
+async function manifestAt(repo, sha) {
+  try {
+    const blob = await ghJson(
+      `repos/${repo}/contents/${MANIFEST_PATH}?ref=${sha}`
+    );
+    if (normalize(blob?.encoding) !== "base64") return null;
+    return JSON.parse(Buffer.from(blob.content, "base64").toString("utf8"));
+  } catch {
+    return null;
+  }
+}
+
+async function majorBumpsBetween(repo, baseSha, headSha, files) {
+  if (!files) return null;
+  if (!files.includes(MANIFEST_PATH)) return [];
+  const [base, head] = await Promise.all([
+    manifestAt(repo, baseSha),
+    manifestAt(repo, headSha),
+  ]);
+  return manifestMajorBumps(base, head);
+}
+
+async function mergePullRequest(repo, pullRequest, headSha) {
+  await execFileAsync(
+    "gh",
+    [
+      "pr",
+      "merge",
+      String(pullRequest.number),
+      "--repo",
+      repo,
+      "--squash",
+      // Refuse the merge if anything pushed between the decision and now.
+      "--match-head-commit",
+      headSha,
+    ],
+    { encoding: "utf8", env: process.env }
+  );
+}
+
+async function main(argv) {
+  // No default cap: a bounded sweep starves every eligible pull request sitting
+  // behind that many permanently blocked ones. `--limit` remains available for a
+  // deliberately shortened manual run.
+  const args = {
+    repo: process.env.GITHUB_REPOSITORY,
+    dryRun: false,
+    limit: null,
+    baseRef: "main",
+  };
+  for (let index = 0; index < argv.length; index += 1) {
+    const value = argv[index];
+    if (value === "--repo") args.repo = argv[++index];
+    else if (value === "--pr") args.pullNumber = Number(argv[++index]);
+    else if (value === "--limit") args.limit = Number(argv[++index]);
+    else if (value === "--base") args.baseRef = argv[++index];
+    else if (value === "--dry-run") args.dryRun = true;
+    else throw new Error(`unknown argument: ${value}`);
+  }
+  if (!args.repo) throw new Error("--repo is required");
+
+  // Oldest first: the longest-waiting pull request is the one this exists for,
+  // and the whole queue is read so a growing backlog cannot hide its own tail.
+  const queue = args.pullNumber
+    ? [{ number: args.pullNumber }]
+    : await ghPaginated(
+        `repos/${args.repo}/pulls?state=open&base=${args.baseRef}&sort=created&direction=asc&per_page=100`
+      );
+  const candidates =
+    args.limit && args.limit > 0 ? queue.slice(0, args.limit) : queue;
+
+  for (const candidate of candidates) {
+    // One unreadable pull request (rate limit, transient 5xx, deleted between
+    // the list and the read) must not cost the rest of the queue its sweep.
+    let pullRequest;
+    let statuses;
+    let checkRuns;
+    let headSha;
+    let classification;
+    let baseSha;
+    let baseComparison;
+    let majorBumps;
+    let workflowMajorBumps;
+    let evidence;
+    try {
+      // The list endpoint omits `mergeable`; re-read each PR individually.
+      pullRequest = await ghJson(`repos/${args.repo}/pulls/${candidate.number}`);
+      headSha = normalize(pullRequest?.head?.sha);
+      baseSha = await baseTip(args.repo, args.baseRef);
+      if (FULL_SHA_PATTERN.test(headSha) && FULL_SHA_PATTERN.test(baseSha)) {
+        let riskContext;
+        let compare;
+        [statuses, checkRuns, riskContext, baseComparison, compare] =
+          await Promise.all([
+            ghPaginated(
+              `repos/${args.repo}/commits/${headSha}/status?per_page=100`,
+              "statuses"
+            ),
+            ghPaginated(
+              `repos/${args.repo}/commits/${headSha}/check-runs?per_page=100`,
+              "check_runs"
+            ),
+            // Labels from this context can only add risk, so reading them from
+            // the mutable pull request is safe; its file list is not.
+            fetchPullRequestRiskContext(args.repo, candidate.number),
+            ghJson(`repos/${args.repo}/compare/${baseSha}...${headSha}`),
+            compareResult(args.repo, baseSha, headSha),
+          ]);
+        const files = compare?.files ?? null;
+        classification = files
+          ? classifyPullRequestRisk(files, riskContext)
+          : null;
+        majorBumps = await majorBumpsBetween(
+          args.repo,
+          baseSha,
+          headSha,
+          files
+        );
+        workflowMajorBumps = await workflowMajorBumpsBetween(
+          args.repo,
+          baseSha,
+          headSha,
+          files,
+          compare?.fileStatuses ?? null
+        );
+        evidence = await evaluatePullRequestEvidence({
+          repo: args.repo,
+          pullNumber: candidate.number,
+          headSha,
+          pullRequest,
+          classification,
+          checkRuns,
+        });
+      } else {
+        [statuses, checkRuns, classification, baseComparison, majorBumps] = [
+          [],
+          [],
+          null,
+          null,
+          null,
+        ];
+      }
+    } catch (error) {
+      process.stdout.write(
+        `${JSON.stringify({
+          pr: candidate.number,
+          merge: false,
+          reason: `could not read pull request state: ${error.message}`,
+        })}\n`
+      );
+      continue;
+    }
+    const decision = decideMerge({
+      pullRequest,
+      statuses,
+      checkRuns,
+      baseRef: args.baseRef,
+      classification,
+      baseSha,
+      baseComparison,
+      majorBumps,
+      workflowMajorBumps,
+      evidence,
+    });
+    process.stdout.write(
+      `${JSON.stringify({ pr: pullRequest.number, headSha, ...decision })}\n`
+    );
+    if (!decision.merge || args.dryRun) continue;
+    // The base can move between the reads above and the merge call. Strict
+    // protection rejects such a merge natively (no merge queue is available on
+    // this repository), and this re-read refuses before asking, so the failure is
+    // a logged skip rather than a merge attempt; the next run re-evaluates this
+    // pull request against the new base.
+    if ((await baseTip(args.repo, args.baseRef)) !== decision.baseSha) {
+      process.stdout.write(
+        `${JSON.stringify({
+          pr: pullRequest.number,
+          merge: false,
+          reason: `${args.baseRef} moved during evaluation; re-evaluating on the next run`,
+        })}\n`
+      );
+      return;
+    }
+    // Serialized on purpose: each merge invalidates the next candidate's base,
+    // so the following run re-evaluates it against the new main.
+    await mergePullRequest(args.repo, pullRequest, decision.headSha);
+    process.stdout.write(
+      `${JSON.stringify({ pr: pullRequest.number, merged: decision.headSha })}\n`
+    );
+    return;
+  }
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  main(process.argv.slice(2)).catch((error) => {
+    process.stderr.write(`merge-on-green failed: ${error.message}\n`);
+    process.exitCode = 1;
+  });
+}

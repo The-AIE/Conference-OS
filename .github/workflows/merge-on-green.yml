@@ -1,0 +1,105 @@
+name: Merge routine PRs on green
+
+# An automated merge captain for routine work only. It merges nothing that a
+# human captain would not have merged by hand: the pull request must be
+# classified `routine` (never `owner-gate-*`), every required check must be
+# green, and the `review-evidence` status must have passed at the exact current
+# head through an independent reviewer.
+#
+# Risk is recomputed from the diff between the two pinned SHAs at merge time
+# rather than read off labels or the mutable pull-request file list: labels are
+# editable by anyone with triage rights, and a major dependency bump is derived
+# from the manifests themselves, so no label edit can authorize a merge.
+#
+# This deliberately does not use GitHub's auto-merge. Auto-merge waits only on
+# checks that repository protection marks *required*; protection is
+# configuration an admin can change without touching this repository, so this
+# job verifies the review status, the risk, and the base itself
+# (docs/runbooks/merge-cadence.md).
+#
+# The merge is performed with MERGE_CAPTAIN_TOKEN, not GITHUB_TOKEN: GitHub does
+# not start workflow runs from events created by GITHUB_TOKEN, so merging with it
+# would silently skip every post-merge workflow on main (ci.yml, status-refresh,
+# the Clerk authorization matrix). Without that secret the sweep still reports
+# its decisions but merges nothing — configuring the identity is an owner
+# decision, and a merge that suppresses main's verification lifecycle is worse
+# than a slow queue.
+# https://docs.github.com/en/actions/concepts/security/github_token#when-github_token-triggers-workflow-runs
+
+on:
+  schedule:
+    # Evidence-pass to merge is where the queue's latency lives: p90 18 h across
+    # PRs #976-#1030, against a 12-minute median push-to-evidence. A ten-minute
+    # sweep bounds the tail without giving up any gate.
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+    inputs:
+      pull_number:
+        description: Evaluate a single PR instead of sweeping the queue
+        required: false
+        type: string
+      dry_run:
+        description: Report decisions without merging
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  pull-requests: write
+  checks: read
+  statuses: read
+
+concurrency:
+  # Merges are serialized repository-wide: each one invalidates the next
+  # candidate's base, so the following sweep re-evaluates it against new main.
+  group: merge-on-green
+  cancel-in-progress: false
+
+jobs:
+  merge:
+    name: Merge routine PRs on green
+    if: github.repository == 'mrhinkle/conference-os'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout trusted default-branch captain
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Merge eligible PRs
+        env:
+          # Reads are fine on the Actions token; the merge is not (see above).
+          GH_TOKEN: ${{ secrets.MERGE_CAPTAIN_TOKEN || secrets.GITHUB_TOKEN }}
+          HAS_MERGE_IDENTITY: ${{ secrets.MERGE_CAPTAIN_TOKEN != '' }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          # Never interpolated into the script body: a dispatch input is
+          # attacker-controlled text, and this job runs on the default branch
+          # with a write-capable token.
+          PULL_NUMBER: ${{ inputs.pull_number }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [ -n "${PULL_NUMBER:-}" ]; then
+            case "$PULL_NUMBER" in
+              ''|*[!0-9]*)
+                echo "::error::pull_number must be digits only"
+                exit 1
+                ;;
+            esac
+            args+=(--pr "$PULL_NUMBER")
+          fi
+          if [ "${DRY_RUN:-false}" = "true" ]; then
+            args+=(--dry-run)
+          fi
+          if [ "${HAS_MERGE_IDENTITY:-false}" != "true" ]; then
+            echo "::warning::MERGE_CAPTAIN_TOKEN is not configured; reporting decisions without merging so post-merge workflows on main are not suppressed"
+            args+=(--dry-run)
+          fi
+          node scripts/merge-on-green.mjs "${args[@]}"

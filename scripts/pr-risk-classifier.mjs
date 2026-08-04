@@ -12,11 +12,16 @@ import { promisify } from "node:util";
 const execFileAsync = promisify(execFile);
 const FULL_SHA_PATTERN = /^[0-9a-f]{40}$/i;
 
+// The control plane that decides what may merge and on whose evidence. A change
+// here can weaken every later gate, including the unattended merge authority
+// itself, so it never travels the routine lane.
 const TIER_C_CONTROL_FILES = new Set([
   ".github/review-evidence-trust.json",
   ".github/workflows/dependabot-risk-triage.yml",
+  ".github/workflows/merge-on-green.yml",
   ".github/workflows/pr-risk-triage.yml",
   ".github/workflows/pr-review-evidence.yml",
+  "scripts/merge-on-green.mjs",
   "scripts/pr-review-carryover.mjs",
   "scripts/pr-review-evidence.mjs",
   "scripts/pr-risk-classifier.mjs",

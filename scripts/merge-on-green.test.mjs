@@ -1,0 +1,615 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+
+import {
+  decideMerge,
+  manifestMajorBumps,
+  REQUIRED_CHECK_NAMES,
+  REVIEW_EVIDENCE_CONTEXT,
+  workflowMajorBumps,
+} from "./merge-on-green.mjs";
+import { classifyPullRequestRisk } from "./pr-risk-classifier.mjs";
+
+const HEAD_SHA = "a".repeat(40);
+const BASE_SHA = "d".repeat(40);
+const SCRIPT_PATH = new URL("./merge-on-green.mjs", import.meta.url);
+const WORKFLOW_PATH = new URL(
+  "../.github/workflows/merge-on-green.yml",
+  import.meta.url
+);
+
+function greenChecks(overrides = []) {
+  return [
+    ...REQUIRED_CHECK_NAMES.map((name) => ({
+      name,
+      head_sha: HEAD_SHA,
+      status: "completed",
+      conclusion: "success",
+    })),
+    ...overrides,
+  ];
+}
+
+function greenStatuses(overrides = []) {
+  return [
+    { context: REVIEW_EVIDENCE_CONTEXT, state: "success", sha: HEAD_SHA },
+    ...overrides,
+  ];
+}
+
+function routinePullRequest(overrides = {}) {
+  return {
+    number: 1234,
+    state: "open",
+    draft: false,
+    mergeable: true,
+    mergeable_state: "clean",
+    labels: [{ name: "routine" }],
+    head: { sha: HEAD_SHA },
+    base: { ref: "main" },
+    ...overrides,
+  };
+}
+
+function routineClassification(overrides = {}) {
+  return {
+    risk: "routine",
+    schema: false,
+    tierC: false,
+    majorBump: false,
+    ownerGated: false,
+    ...overrides,
+  };
+}
+
+function upToDateComparison(overrides = {}) {
+  return {
+    status: "ahead",
+    behind_by: 0,
+    base_commit: { sha: BASE_SHA },
+    ...overrides,
+  };
+}
+
+function decide(overrides = {}) {
+  return decideMerge({
+    pullRequest: routinePullRequest(overrides.pullRequest),
+    statuses: overrides.statuses ?? greenStatuses(),
+    checkRuns: overrides.checkRuns ?? greenChecks(),
+    classification:
+      "classification" in overrides
+        ? overrides.classification
+        : routineClassification(),
+    baseSha: "baseSha" in overrides ? overrides.baseSha : BASE_SHA,
+    baseComparison:
+      "baseComparison" in overrides
+        ? overrides.baseComparison
+        : upToDateComparison(),
+    majorBumps: "majorBumps" in overrides ? overrides.majorBumps : [],
+    workflowMajorBumps:
+      "workflowMajorBumps" in overrides ? overrides.workflowMajorBumps : [],
+    evidence: "evidence" in overrides ? overrides.evidence : { pass: true },
+  });
+}
+
+test("labels alone cannot authorize a merge: risk is recomputed from the files", () => {
+  // A triage actor can strip `owner-gate-*` and add `routine` faster than the
+  // label-triggered triage workflow can replace the evidence status, so the
+  // captain classifies the pull request's own changed files instead.
+  for (const classification of [
+    null,
+    routineClassification({ risk: "schema", schema: true, ownerGated: true }),
+    routineClassification({ risk: "tier-c", tierC: true, ownerGated: true }),
+    routineClassification({
+      risk: "major-bump",
+      majorBump: true,
+      ownerGated: true,
+    }),
+  ]) {
+    const decision = decide({ classification });
+
+    assert.equal(decision.merge, false, JSON.stringify(classification));
+    assert.match(decision.reason, /recomputed|owner authorization/);
+  }
+});
+
+test("a major dependency bump is owner-gated even when nothing is labelled", () => {
+  // `classifyPullRequestRisk` can only infer a major bump from
+  // `owner-gate-major-bump`, which a triage actor can remove, so severity is
+  // derived from the manifests at the two pinned SHAs instead.
+  const bumped = decide({
+    majorBumps: ["next 16.2.12 -> 17.0.0"],
+  });
+
+  assert.equal(bumped.merge, false);
+  assert.match(bumped.reason, /major dependency bump.*owner authorization/);
+
+  // Unreadable manifests are unproven, not routine.
+  const unproven = decide({ majorBumps: null });
+
+  assert.equal(unproven.merge, false);
+  assert.match(unproven.reason, /could not be proven/);
+});
+
+test("manifest major bumps are read from the manifests, not from labels", () => {
+  const base = {
+    dependencies: { next: "16.2.12", hono: "^4.12.30" },
+    devDependencies: { vitest: "^3.2.0" },
+  };
+
+  assert.deepEqual(manifestMajorBumps(base, base), []);
+  assert.deepEqual(
+    manifestMajorBumps(base, {
+      ...base,
+      dependencies: { next: "16.2.12", hono: "^4.13.0" },
+    }),
+    []
+  );
+  assert.deepEqual(
+    manifestMajorBumps(base, {
+      ...base,
+      dependencies: { next: "17.0.0", hono: "^4.12.30" },
+    }),
+    ["next 16.2.12 -> 17.0.0"]
+  );
+  // A range whose major cannot be parsed is not provably minor.
+  assert.deepEqual(
+    manifestMajorBumps(base, {
+      ...base,
+      devDependencies: { vitest: "github:vitest-dev/vitest#main" },
+    }),
+    ["vitest ^3.2.0 -> github:vitest-dev/vitest#main"]
+  );
+  // An unreadable manifest at either SHA proves nothing.
+  assert.equal(manifestMajorBumps(null, base), null);
+  assert.equal(manifestMajorBumps(base, null), null);
+});
+
+test("workflow action changes are gated by immutable SHA or semver major", () => {
+  const base = `jobs:\n  build:\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-node@v3`;
+  const headMajor = `jobs:\n  build:\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-node@v4`;
+  const headSha = `jobs:\n  build:\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-node@${"a".repeat(40)}`;
+  const headMutable = `jobs:\n  build:\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-node@main`;
+
+  assert.deepEqual(
+    workflowMajorBumps([
+      { filename: ".github/workflows/ci.yml", baseContent: base, headContent: headMajor },
+    ]),
+    [".github/workflows/ci.yml: actions/setup-node v3 -> v4"]
+  );
+  assert.deepEqual(
+    workflowMajorBumps([
+      { filename: ".github/workflows/ci.yml", baseContent: base, headContent: headSha },
+    ]),
+    []
+  );
+  assert.deepEqual(
+    workflowMajorBumps([
+      { filename: ".github/workflows/ci.yml", baseContent: base, headContent: headMutable },
+    ]),
+    [".github/workflows/ci.yml: actions/setup-node v3 -> main"]
+  );
+  // Missing content from either side is unproven.
+  assert.equal(
+    workflowMajorBumps([
+      { filename: ".github/workflows/ci.yml", baseContent: null, headContent: headMajor },
+    ]),
+    null
+  );
+});
+
+test("a major workflow action change is owner-gated", () => {
+  const bumped = decide({
+    workflowMajorBumps: [".github/workflows/ci.yml: actions/setup-node v3 -> v4"],
+  });
+
+  assert.equal(bumped.merge, false);
+  assert.match(bumped.reason, /major workflow action change.*owner authorization/);
+});
+
+test("the captain's own control plane is not routine", () => {
+  // Otherwise a later PR could weaken the unattended merge authority itself and
+  // be merged by the previous version of that authority.
+  for (const file of [
+    ".github/workflows/merge-on-green.yml",
+    "scripts/merge-on-green.mjs",
+    "scripts/pr-review-carryover.mjs",
+  ]) {
+    const classification = classifyPullRequestRisk([file], {
+      prLabels: [{ name: "routine" }],
+    });
+
+    assert.equal(classification.risk, "tier-c", file);
+    assert.equal(classification.ownerGated, true, file);
+  }
+});
+
+test("a head that does not contain the current base tip is not merged", () => {
+  for (const overrides of [
+    { baseSha: null },
+    { baseSha: "not-a-sha" },
+    { baseComparison: null },
+    { baseComparison: upToDateComparison({ behind_by: 1, status: "diverged" }) },
+    {
+      baseComparison: upToDateComparison({
+        base_commit: { sha: "e".repeat(40) },
+      }),
+    },
+  ]) {
+    const decision = decide(overrides);
+
+    assert.equal(decision.merge, false, JSON.stringify(overrides));
+  }
+});
+
+test("two Apps publishing one check name are evaluated separately", () => {
+  const required = REQUIRED_CHECK_NAMES[0];
+  const decision = decide({
+    checkRuns: [
+      ...greenChecks().map((check) => ({
+        ...check,
+        app: { id: 15368 },
+        started_at: "2026-08-01T10:00:00Z",
+      })),
+      {
+        name: required,
+        head_sha: HEAD_SHA,
+        status: "completed",
+        conclusion: "failure",
+        app: { id: 99 },
+        started_at: "2026-08-01T09:00:00Z",
+      },
+    ],
+  });
+
+  assert.equal(decision.merge, false);
+});
+
+test("same-second reruns are ordered deterministically, not by array order", () => {
+  // `started_at` has second resolution, so a failed rerun sharing a timestamp
+  // with the earlier success must still win on the run id.
+  const required = REQUIRED_CHECK_NAMES[0];
+  const success = {
+    name: required,
+    head_sha: HEAD_SHA,
+    status: "completed",
+    conclusion: "success",
+    app: { id: 15368 },
+    started_at: "2026-08-01T10:00:00Z",
+    id: 10,
+  };
+  const failure = { ...success, conclusion: "failure", id: 11 };
+  const rest = greenChecks()
+    .filter((check) => check.name !== required)
+    .map((check) => ({ ...check, app: { id: 15368 } }));
+
+  for (const checkRuns of [
+    [...rest, success, failure],
+    [...rest, failure, success],
+  ]) {
+    assert.equal(decide({ checkRuns }).merge, false);
+  }
+});
+
+test("merges a routine PR whose gates are all green", () => {
+  const decision = decide();
+
+  assert.equal(decision.merge, true);
+  assert.equal(decision.headSha, HEAD_SHA);
+});
+
+test("never merges owner-gated risk", () => {
+  for (const label of [
+    "owner-gate-schema",
+    "owner-gate-tierc",
+    "owner-gate-major-bump",
+  ]) {
+    const decision = decide({
+      pullRequest: { labels: [{ name: "routine" }, { name: label }] },
+    });
+
+    assert.equal(decision.merge, false, label);
+    assert.match(decision.reason, /owner authorization/);
+  }
+});
+
+test("never merges an unclassified PR", () => {
+  for (const labels of [[], [{ name: "documentation" }]]) {
+    assert.equal(decide({ pullRequest: { labels } }).merge, false);
+  }
+});
+
+test("never merges without authenticated review evidence for this head", () => {
+  for (const evidence of [
+    null,
+    undefined,
+    { pass: false, reason: "trusted provider rejected evidence" },
+    { pass: false, status: "pending", reason: "awaiting review" },
+  ]) {
+    const decision = decide({ evidence });
+
+    assert.equal(decision.merge, false);
+    assert.match(decision.reason, /review evidence|authenticated/);
+  }
+});
+
+test("a required check that has not reported is not a pass", () => {
+  for (const name of REQUIRED_CHECK_NAMES) {
+    const decision = decide({
+      checkRuns: greenChecks().filter((check) => check.name !== name),
+    });
+
+    assert.equal(decision.merge, false, name);
+    assert.match(decision.reason, /has not reported/);
+  }
+});
+
+test("a failing, running, or duplicated-and-failed check blocks", () => {
+  const required = REQUIRED_CHECK_NAMES[0];
+  for (const checkRuns of [
+    greenChecks().map((check) =>
+      check.name === required ? { ...check, conclusion: "failure" } : check
+    ),
+    greenChecks().map((check) =>
+      check.name === required
+        ? { ...check, status: "in_progress", conclusion: null }
+        : check
+    ),
+    greenChecks([
+      {
+        name: required,
+        head_sha: HEAD_SHA,
+        status: "completed",
+        conclusion: "failure",
+      },
+    ]),
+    greenChecks([
+      {
+        name: "some other check",
+        head_sha: HEAD_SHA,
+        status: "completed",
+        conclusion: "failure",
+      },
+    ]),
+    greenChecks([
+      {
+        name: "some other check",
+        head_sha: HEAD_SHA,
+        status: "queued",
+        conclusion: null,
+      },
+    ]),
+  ]) {
+    assert.equal(decide({ checkRuns }).merge, false);
+  }
+});
+
+test("a required check that skipped itself is not a pass", () => {
+  const required = REQUIRED_CHECK_NAMES[0];
+  for (const conclusion of ["skipped", "neutral"]) {
+    const decision = decide({
+      checkRuns: greenChecks().map((check) =>
+        check.name === required ? { ...check, conclusion } : check
+      ),
+    });
+
+    assert.equal(decision.merge, false, conclusion);
+    assert.match(decision.reason, new RegExp(conclusion));
+  }
+});
+
+test("a superseded check run does not block its rerun", () => {
+  // Real heads carry cancelled and stale duplicates of the same check name; only
+  // the latest run per name is the one protection evaluates.
+  const required = REQUIRED_CHECK_NAMES[0];
+  const decision = decide({
+    checkRuns: [
+      {
+        name: required,
+        head_sha: HEAD_SHA,
+        status: "completed",
+        conclusion: "cancelled",
+        started_at: "2026-08-01T10:00:00Z",
+      },
+      ...greenChecks().map((check) => ({
+        ...check,
+        started_at: "2026-08-01T11:00:00Z",
+      })),
+    ],
+  });
+
+  assert.equal(decision.merge, true);
+});
+
+test("a rerun that failed is not rescued by an earlier success", () => {
+  const required = REQUIRED_CHECK_NAMES[0];
+  const decision = decide({
+    checkRuns: [
+      ...greenChecks().map((check) => ({
+        ...check,
+        started_at: "2026-08-01T10:00:00Z",
+      })),
+      {
+        name: required,
+        head_sha: HEAD_SHA,
+        status: "completed",
+        conclusion: "failure",
+        started_at: "2026-08-01T11:00:00Z",
+      },
+    ],
+  });
+
+  assert.equal(decision.merge, false);
+});
+
+test("a skipped or neutral non-required check does not block", () => {
+  const decision = decide({
+    checkRuns: greenChecks([
+      {
+        name: "build-e2e (shard 1/2)",
+        head_sha: HEAD_SHA,
+        status: "completed",
+        conclusion: "skipped",
+      },
+      {
+        name: "Neon schema rehearsal",
+        head_sha: HEAD_SHA,
+        status: "completed",
+        conclusion: "neutral",
+      },
+    ]),
+  });
+
+  assert.equal(decision.merge, true);
+});
+
+test("a non-success commit status blocks even when every check run is green", () => {
+  const decision = decide({
+    statuses: greenStatuses([
+      { context: "security/snyk", state: "failure", sha: HEAD_SHA },
+    ]),
+  });
+
+  assert.equal(decision.merge, false);
+  assert.match(decision.reason, /snyk/);
+});
+
+test("state GitHub has not computed yet is a block, not an assumption", () => {
+  for (const pullRequest of [
+    { mergeable: null },
+    { mergeable: false },
+    { mergeable_state: "behind" },
+    { mergeable_state: "blocked" },
+    { mergeable_state: "dirty" },
+    { draft: true },
+    { state: "closed" },
+    { base: { ref: "release" } },
+    { head: { sha: "not-a-sha" } },
+    { head: {} },
+  ]) {
+    assert.equal(decide({ pullRequest }).merge, false, JSON.stringify(pullRequest));
+  }
+});
+
+test("checks and statuses belonging to another head are ignored", () => {
+  const otherHead = "c".repeat(40);
+  const decision = decide({
+    checkRuns: greenChecks([
+      {
+        name: REQUIRED_CHECK_NAMES[0],
+        head_sha: otherHead,
+        status: "completed",
+        conclusion: "failure",
+      },
+    ]),
+    statuses: greenStatuses([
+      { context: "security/snyk", state: "failure", sha: otherHead },
+    ]),
+  });
+
+  assert.equal(decision.merge, true);
+});
+
+test("the workflow merges from trusted default-branch code, serialized, and never uses GitHub auto-merge", async () => {
+  const workflow = await readFile(WORKFLOW_PATH, "utf8");
+
+  assert.match(workflow, /ref: \$\{\{ github\.event\.repository\.default_branch \}\}/);
+  assert.match(workflow, /persist-credentials: false/);
+  assert.match(workflow, /group: merge-on-green/);
+  assert.match(workflow, /cancel-in-progress: false/);
+  assert.match(workflow, /node scripts\/merge-on-green\.mjs/);
+  // The dispatch input reaches the shell only through the environment, is
+  // rejected unless it is digits, and is passed as a quoted argument.
+  assert.match(workflow, /PULL_NUMBER: \$\{\{ inputs\.pull_number \}\}/);
+  assert.match(workflow, /\*\[!0-9\]\*\)/);
+  assert.match(workflow, /args\+=\(--pr "\$PULL_NUMBER"\)/);
+  assert.doesNotMatch(workflow, /format\('--pr \{0\}'/);
+  assert.doesNotMatch(
+    workflow.slice(workflow.indexOf("run: |")),
+    /\$\{\{\s*inputs\./
+  );
+  assert.doesNotMatch(workflow, /^\s*pull_request(_target)?:/m);
+  assert.doesNotMatch(workflow, /\bautoMergeRequest\b/);
+  assert.doesNotMatch(workflow, /--auto\b/);
+});
+
+test("the merge identity is not the Actions token, which suppresses post-merge workflows", async () => {
+  // Events created by GITHUB_TOKEN do not start workflow runs, so merging with
+  // it would skip ci.yml, status-refresh.yml, and the Clerk matrix on main.
+  const workflow = await readFile(WORKFLOW_PATH, "utf8");
+
+  assert.match(
+    workflow,
+    /GH_TOKEN: \$\{\{ secrets\.MERGE_CAPTAIN_TOKEN \|\| secrets\.GITHUB_TOKEN \}\}/
+  );
+  assert.match(
+    workflow,
+    /HAS_MERGE_IDENTITY: \$\{\{ secrets\.MERGE_CAPTAIN_TOKEN != '' \}\}/
+  );
+  // Absent that identity the sweep still reports, but merges nothing.
+  assert.match(
+    workflow,
+    /if \[ "\$\{HAS_MERGE_IDENTITY:-false\}" != "true" \][\s\S]{0,400}args\+=\(--dry-run\)/
+  );
+});
+
+test("the classified file set comes from the two pinned SHAs", async () => {
+  // `pulls/:n/files` follows the head as it moves, so an A -> B -> A flap would
+  // satisfy `--match-head-commit A` while carrying B's classification.
+  const script = await readFile(SCRIPT_PATH, "utf8");
+
+  assert.match(
+    script,
+    /compare\/\$\{baseSha\}\.\.\.\$\{headSha\}\?per_page=100`,\s*\n?\s*\{ paginate: true \}/
+  );
+  assert.match(script, /files\.length >= COMPARE_FILE_CAP\) return null/);
+  assert.match(script, /classification = files\s*\n?\s*\? classifyPullRequestRisk\(files, riskContext\)/);
+  // The risk context is still read for its labels, but never for its files.
+  assert.doesNotMatch(script, /classifyPullRequestRisk\(\s*(context|riskContext)\.files/);
+  // Manifests are read at the pinned SHAs, not from the branch.
+  assert.match(script, /contents\/\$\{MANIFEST_PATH\}\?ref=\$\{sha\}/);
+});
+
+test("the merge call pins the reviewed head", async () => {
+  const script = await readFile(
+    new URL("./merge-on-green.mjs", import.meta.url),
+    "utf8"
+  );
+
+  assert.match(script, /"--match-head-commit"/);
+  assert.match(script, /"--squash"/);
+  // The base is re-read immediately before the merge, because GitHub's merge API
+  // pins only the head and `main` has no merge queue.
+  assert.match(
+    script,
+    /await baseTip\(args\.repo, args\.baseRef\)\) !== decision\.baseSha/
+  );
+  assert.doesNotMatch(script, /"--admin"/);
+  assert.doesNotMatch(script, /--auto\b/);
+});
+
+test("every list read is paginated, since an unread page would fail open", async () => {
+  const script = await readFile(
+    new URL("./merge-on-green.mjs", import.meta.url),
+    "utf8"
+  );
+
+  for (const path of [
+    /commits\/\$\{headSha\}\/status\?per_page=100`,\s*\n?\s*"statuses"/,
+    /commits\/\$\{headSha\}\/check-runs\?per_page=100`,\s*\n?\s*"check_runs"/,
+    /pulls\?state=open&base=\$\{args\.baseRef\}&sort=created&direction=asc&per_page=100/,
+  ]) {
+    assert.match(script, path);
+  }
+  assert.match(script, /"--paginate", "--slurp"/);
+  // No default cap: twenty permanently blocked pull requests must not starve
+  // every eligible one behind them.
+  assert.doesNotMatch(script, /limit: 20/);
+});
