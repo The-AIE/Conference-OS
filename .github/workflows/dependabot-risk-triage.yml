@@ -31,11 +31,20 @@ jobs:
     env:
       GH_REPO: ${{ github.repository }}
     steps:
+      # Dependabot occasionally pushes an unsigned commit; fetch-metadata then
+      # refuses to read metadata. Commit verification is kept on (this job holds
+      # write scopes), so such a PR is simply left unlabeled for manual triage
+      # instead of failing the PR's checks.
       - name: Dependabot metadata
         id: metadata
+        continue-on-error: true
         uses: dependabot/fetch-metadata@v3
         with:
           github-token: ${{ github.token }}
+
+      - name: Note unreadable metadata
+        if: steps.metadata.outcome == 'failure'
+        run: echo "::warning::Dependabot metadata unavailable (unverified commit signature); skipping advisory labels. Triage this PR manually per docs/runbooks/backlog-triage.md."
 
       - name: Label major bumps for owner review
         if: steps.metadata.outputs.update-type == 'version-update:semver-major'

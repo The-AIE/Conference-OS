@@ -153,7 +153,15 @@ Merge lifecycle: `docs/runbooks/merge-cadence.md`, `docs/CODEX-HANDOFF.md`
    - **Owner decision within 14 days:** accept (merge), reject (close), or defer (comment with next review date). Sitting open without a decision is a triage failure.  
    - Bumping the major is a **dedicated PR per dependency** (or a tightly related pair), never folded into the minor/patch group.
 
-4. **Security advisories.**  
+4. **Unlabeled Dependabot PR (unverified commit signature).**  
+   `dependabot/fetch-metadata` refuses to read metadata when Dependabot's head
+   commit is not signature-verified, so the `triage` job emits a warning
+   annotation and applies no label instead of failing the PR. Label such a PR by
+   hand from the bump table in its description (`routine` for minor/patch,
+   `owner-gate-major-bump` for a major); the label is advisory, the merge policy
+   above still applies.
+
+5. **Security advisories.**  
    Follow GitHub security updates; majors that are security-driven still get
    `owner-gate-major-bump` but should be prioritized above cosmetic majors.
 
