@@ -41,6 +41,41 @@ interface Stats {
   total: number;
 }
 
+/**
+ * Builds the banner text for a bulk approve/deny result — pulled out as a
+ * pure function so this exact scenario is unit-testable without a React
+ * render harness (round-3 review re-finding: the email-failure warning had
+ * only been appended in the all-succeeded branch, so a *mixed* outcome —
+ * some rows transition successfully with a failed email, others fail to
+ * transition at all — reported only "N updated, M failed" with the email
+ * failure silently dropped).
+ */
+export function buildBulkDecisionMessage(
+  result: {
+    success: boolean;
+    error?: string;
+    updatedCount?: number;
+    errors?: string[];
+    emailFailedCount?: number;
+  },
+  status: 'APPROVED' | 'DENIED'
+): { kind: 'success' | 'error'; text: string } {
+  const updatedCount = result.updatedCount ?? 0;
+  const emailWarning = result.emailFailedCount
+    ? ` — ${result.emailFailedCount} notification email(s) failed to send. Those applicants were not notified; you may want to follow up.`
+    : '';
+  if (result.success) {
+    return {
+      kind: 'success',
+      text: `${updatedCount} applications ${status.toLowerCase()}${emailWarning}`,
+    };
+  }
+  const base = result.errors?.length
+    ? `${updatedCount} updated, ${result.errors.length} failed — ${result.errors[0]}`
+    : result.error || 'Failed to update applications';
+  return { kind: 'error', text: base + emailWarning };
+}
+
 interface MediaManagementClientProps {
   eventId: string;
   eventName: string;
@@ -226,9 +261,11 @@ export default function MediaManagementClient({
       }
       return changed ? next : prev;
     });
-    // Only the identity of the currently visible rows should trigger this —
-    // not selectedIds itself, or every selection toggle would re-run it.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // Only the identity of the currently visible rows should trigger this.
+    // `selectedIds` doesn't need to be a dependency (and ESLint doesn't
+    // flag its absence): the functional `setSelectedIds((prev) => ...)`
+    // form above reads the latest state without the effect itself
+    // referencing `selectedIds` directly.
   }, [displayedApplications]);
 
   // `currentFilters` is a server-rendered prop — it still holds the *old*
@@ -404,21 +441,11 @@ export default function MediaManagementClient({
       return next;
     });
 
-    if (result.success) {
-      // Match the single-row path's honesty (round-3 review finding): a
-      // bulk decision that transitioned successfully but failed to notify
-      // the applicant must not read as an unqualified success.
-      setSuccess(
-        result.emailFailedCount
-          ? `${updatedCount} applications ${status.toLowerCase()} — ${result.emailFailedCount} notification email(s) failed to send. Those applicants were not notified; you may want to follow up.`
-          : `${updatedCount} applications ${status.toLowerCase()}`
-      );
+    const message = buildBulkDecisionMessage(result, status);
+    if (message.kind === 'success') {
+      setSuccess(message.text);
     } else {
-      setError(
-        result.errors?.length
-          ? `${updatedCount} updated, ${result.errors.length} failed — ${result.errors[0]}`
-          : result.error || 'Failed to update applications'
-      );
+      setError(message.text);
     }
 
     setIsLoading(false);
