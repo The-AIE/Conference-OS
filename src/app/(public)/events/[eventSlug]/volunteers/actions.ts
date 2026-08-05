@@ -17,6 +17,7 @@ import {
   type VolunteerSignupInput,
 } from '@/lib/volunteers-core';
 import { assertPublicActionRateLimit } from '@/lib/rate-limit';
+import { recordRecordingPhotoRelease } from '@/lib/recording-release-consent';
 
 interface SignupResult {
   success: boolean;
@@ -125,6 +126,21 @@ export async function submitVolunteerSignup(
       },
       select: { id: true },
     });
+
+    // #795: evidence row for recording/photo release at commitment.
+    try {
+      await recordRecordingPhotoRelease(prisma, {
+        eventId: event.id,
+        attendeeEmail: parsed.value.email,
+        clerkUserId: user?.id ?? null,
+        eventName: event.name,
+        surface: 'volunteer_signup',
+        granted: true,
+        subjectId: signup.id,
+      });
+    } catch (error) {
+      console.error('Failed to record volunteer recording/photo release:', error);
+    }
 
     revalidatePath(`/events/${event.slug}/volunteers`);
     revalidatePath(`/organizer/events/${event.slug}/volunteers`);

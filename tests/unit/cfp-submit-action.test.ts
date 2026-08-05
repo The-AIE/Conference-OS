@@ -70,6 +70,7 @@ const validProposal = {
   talkLevel: 'ALL_LEVELS',
   trackPreference: 'track-ai',
   travelNeeds: false,
+  recordingRelease: true,
 };
 const REQUEST_NONCE = '9b3f3d92-e4ca-4f03-8a9a-2f8b7f489f22';
 let requestId: string;

@@ -14,6 +14,7 @@ import {
   createCfpRequestId,
   matchesCfpRequestId,
 } from '@/lib/cfp-validation';
+import { RECORDING_RELEASE_REQUIRED_MESSAGE } from '@/lib/recording-release-consent';
 
 const validProposal = {
   firstName: ' Ada ',
@@ -26,6 +27,7 @@ const validProposal = {
   talkLevel: 'ALL_LEVELS' as const,
   trackPreference: 'track-ai',
   travelNeeds: false,
+  recordingRelease: true as const,
 };
 
 describe('shared CFP validation', () => {
@@ -45,8 +47,25 @@ describe('shared CFP validation', () => {
         organization: undefined,
         websiteUrl: 'https://example.com/',
         linkedinUrl: undefined,
+        recordingRelease: true,
       })
     );
+  });
+
+  it('rejects missing or false recording/photo release (#795)', () => {
+    expect(
+      cfpSubmissionSchema.safeParse({ ...validProposal, recordingRelease: false }).success
+    ).toBe(false);
+    const without = { ...validProposal } as Record<string, unknown>;
+    delete without.recordingRelease;
+    const result = cfpSubmissionSchema.safeParse(without);
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      const messages = result.error.issues.map((i) => i.message);
+      expect(messages.some((m) => m.includes(RECORDING_RELEASE_REQUIRED_MESSAGE) || m.includes('recording'))).toBe(
+        true
+      );
+    }
   });
 
   it.each([
@@ -138,7 +157,9 @@ describe('shared CFP validation', () => {
     expect(form).toContain('createCfpRequestId(');
     expect(form).toContain('submitCfpProposal(event.id, requestId, data)');
     expect(form).not.toContain('const cfpFormSchema =');
+    expect(form).toContain('recordingRelease');
     expect(action).toContain("cfpSubmissionSchema");
     expect(action).toContain("from '@/lib/cfp-validation'");
+    expect(action).toContain('recordRecordingPhotoRelease');
   });
 });

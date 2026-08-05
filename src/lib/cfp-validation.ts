@@ -11,6 +11,7 @@ import {
   detectDisallowedContent,
 } from '@/lib/moderation';
 import { optionalHttpUrlSchema } from '@/lib/url-validation';
+import { RECORDING_RELEASE_REQUIRED_MESSAGE } from '@/lib/recording-release-consent';
 
 export const CFP_URL_MAX_LENGTH = 2_048;
 
@@ -83,6 +84,10 @@ export const cfpSubmissionSchema = z
     travelDetails: optionalText(5_000),
     avNeeds: optionalText(5_000),
     shirtSize: optionalEnum(['XS', 'S', 'M', 'L', 'XL', 'XXL']),
+    /** #795: required recording/photo release at CFP commit. */
+    recordingRelease: z.literal(true, {
+      error: () => RECORDING_RELEASE_REQUIRED_MESSAGE,
+    }),
   })
   .strict()
   .superRefine((data, ctx) => {

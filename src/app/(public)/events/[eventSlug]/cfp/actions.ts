@@ -24,6 +24,7 @@ import {
   matchesCfpRequestId,
 } from '@/lib/cfp-validation';
 import { normalizeSafeText } from '@/lib/input-security';
+import { recordRecordingPhotoRelease } from '@/lib/recording-release-consent';
 import { tryAwardEligibleBadges } from '@/lib/badges';
 import { tryAwardKarma } from '@/lib/karma';
 import { escapeHtml } from '@/lib/safe-html';
@@ -195,6 +196,21 @@ export async function submitCfpProposal(
           },
         });
         createdThisRequest = true;
+
+        // #795: evidence row for recording/photo release at CFP commit.
+        try {
+          await recordRecordingPhotoRelease(prisma, {
+            eventId: event.id,
+            attendeeEmail: input.email,
+            clerkUserId: currentUser?.id ?? null,
+            eventName: event.name,
+            surface: 'cfp',
+            granted: true,
+            subjectId: submission.id,
+          });
+        } catch (error) {
+          console.error('Failed to record CFP recording/photo release:', error);
+        }
       } catch (error) {
         if (!hasPrismaCode(error, 'P2002')) throw error;
 

@@ -699,6 +699,38 @@ export default function CfpForm({
                 </select>
               </div>
 
+              <fieldset className="rounded-lg border border-gray-200 bg-gray-50/80 p-4">
+                <legend className="px-1 text-sm font-semibold text-gray-900">
+                  Recording &amp; photo release *
+                </legend>
+                <label
+                  htmlFor="cfp-recording-release"
+                  className="flex items-start gap-3 cursor-pointer text-sm text-gray-700"
+                >
+                  <input
+                    {...register('recordingRelease')}
+                    id="cfp-recording-release"
+                    name="recordingRelease"
+                    type="checkbox"
+                    required
+                    aria-required="true"
+                    className="mt-0.5 h-4 w-4 rounded border-gray-300 text-nebula-600 focus:ring-nebula-500"
+                  />
+                  <span>
+                    I grant {event.name} and its organizers permission to
+                    photograph and/or record me as a speaker, and to use those
+                    photos, audio, and video for event coverage, promotion,
+                    education, and archival purposes. This release is required
+                    to submit a proposal.
+                  </span>
+                </label>
+                {errors.recordingRelease && (
+                  <p className="text-sm text-red-600 mt-1">
+                    {errors.recordingRelease.message}
+                  </p>
+                )}
+              </fieldset>
+
               <div className="rounded-lg bg-nebula-50 border border-nebula-200 p-4">
                 <h3 className="font-semibold text-nebula-900 mb-2">Proposal Summary</h3>
                 <dl className="space-y-1 text-sm text-nebula-800">

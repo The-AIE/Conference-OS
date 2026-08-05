@@ -9,6 +9,8 @@
  * organizer actions, public sign-up, and unit tests.
  */
 
+import { RECORDING_RELEASE_REQUIRED_MESSAGE } from '@/lib/recording-release-consent';
+
 export type VolunteerSignupStatusValue =
   | 'SIGNED_UP'
   | 'CONFIRMED'
@@ -180,6 +182,8 @@ export interface VolunteerSignupInput {
   email: string;
   phone?: string | null;
   notes?: string | null;
+  /** #795: required recording/photo release at volunteer commitment. */
+  recordingRelease?: boolean;
 }
 
 export interface ParsedVolunteerSignup {
@@ -188,11 +192,12 @@ export interface ParsedVolunteerSignup {
   email: string;
   phone: string | null;
   notes: string | null;
+  recordingRelease: true;
 }
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-/** Validate public volunteer sign-up form fields (needId + contact). */
+/** Validate public volunteer sign-up form fields (needId + contact + release). */
 export function parseVolunteerSignupInput(
   input: VolunteerSignupInput
 ): ParseResult<ParsedVolunteerSignup> {
@@ -222,9 +227,13 @@ export function parseVolunteerSignupInput(
     return { ok: false, error: 'Notes must be 2,000 characters or fewer' };
   }
 
+  if (input.recordingRelease !== true) {
+    return { ok: false, error: RECORDING_RELEASE_REQUIRED_MESSAGE };
+  }
+
   return {
     ok: true,
-    value: { needId, name, email, phone, notes },
+    value: { needId, name, email, phone, notes, recordingRelease: true },
   };
 }
 
