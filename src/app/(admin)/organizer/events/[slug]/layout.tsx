@@ -66,8 +66,11 @@ export default async function EventLayout({ children, params }: EventLayoutProps
 
   return (
     <>
-      {/* Demo banner on read-only demo backend pages (demoMode events only). */}
-      {event?.demoMode === true && access.mode === 'demo' && (
+      {/* Demo banner on demoMode event backend pages (#1067).
+          Key off demoMode alone — not access.mode === 'demo' — so admins
+          and EventMembers also see the bar. shouldSuppressSitewideDemoBar
+          already assumes this layout renders DemoRoleSelector here. */}
+      {event?.demoMode === true && (
         <DemoRoleSelector eventSlug={eventSlug} />
       )}
       <EventWorkspaceShell
