@@ -442,6 +442,16 @@ export function decideMerge({
   }
   if (
     classification.risk !== "routine" &&
+    (evidence.carriedFrom ||
+      (evidence.reviewedHead &&
+        normalize(evidence.reviewedHead) !== headSha))
+  ) {
+    return block(
+      `review evidence is not tied to the exact current head ${headSha}`
+    );
+  }
+  if (
+    classification.risk !== "routine" &&
     !(
       evidence.authorizedBy === "owner" ||
       (Array.isArray(evidence.capabilities) &&

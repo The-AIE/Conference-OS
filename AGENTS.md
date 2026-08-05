@@ -106,7 +106,7 @@ release promotion. Schema and delegated Tier-C PRs are authorized by an
 independent trusted provider whose configured capabilities match the risk
 (`schema` or `tier-c-delegated`); see `docs/runbooks/merge-cadence.md`'s
 "Tier C and schema fast path". The default routine implementation/review lane
-is Grok advisory review; Codex/Claude cover schema and delegated Tier-C, and
+is Grok advisory review; Devin, Codex, and Claude cover schema and delegated Tier-C, and
 Devin covers merge-captain and high-value engineering work. Routing is
 adjustable through `.github/review-evidence-trust.json` capabilities and the
 runbook policy, as a reviewed configuration change rather than a gate

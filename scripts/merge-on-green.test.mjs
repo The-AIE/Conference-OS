@@ -440,12 +440,101 @@ test("merges a routine PR whose gates are all green", () => {
   assert.equal(decision.headSha, HEAD_SHA);
 });
 
-test("never merges owner-gated risk", () => {
-  for (const label of [
-    "owner-gate-schema",
-    "owner-gate-tierc",
-    "owner-gate-major-bump",
-  ]) {
+test("schema owner-gate merges with matching exact-head Devin evidence", () => {
+  const decision = decide({
+    classification: routineClassification({
+      risk: "schema",
+      schema: true,
+      ownerGated: true,
+      delegated: true,
+    }),
+    pullRequest: routinePullRequest({
+      labels: [{ name: "owner-gate-schema" }],
+    }),
+    evidence: {
+      pass: true,
+      authorizedBy: "provider",
+      capabilities: ["schema"],
+      separation: "distinct",
+    },
+  });
+
+  assert.equal(decision.merge, true);
+});
+
+test("schema owner-gate refuses stale-head evidence", () => {
+  const decision = decide({
+    classification: routineClassification({
+      risk: "schema",
+      schema: true,
+      ownerGated: true,
+      delegated: true,
+    }),
+    pullRequest: routinePullRequest({
+      labels: [{ name: "owner-gate-schema" }],
+    }),
+    evidence: {
+      pass: true,
+      authorizedBy: "provider",
+      capabilities: ["schema"],
+      separation: "distinct",
+      carriedFrom: "b".repeat(40),
+    },
+  });
+
+  assert.equal(decision.merge, false);
+  assert.match(decision.reason, /exact current head/);
+});
+
+test("sensitive Tier-C remains blocked despite Devin delegated evidence", () => {
+  const decision = decide({
+    classification: routineClassification({
+      risk: "tier-c",
+      tierC: true,
+      tierCSensitive: true,
+      ownerRequired: true,
+      ownerGated: true,
+    }),
+    pullRequest: routinePullRequest({
+      labels: [{ name: "owner-gate-tierc" }],
+    }),
+    evidence: {
+      pass: true,
+      authorizedBy: "provider",
+      capabilities: ["tier-c-delegated"],
+      separation: "distinct",
+    },
+  });
+
+  assert.equal(decision.merge, false);
+  assert.match(decision.reason, /owner authorization|owner-required/i);
+});
+
+test("delegated Tier-C self-review remains blocked", () => {
+  const decision = decide({
+    classification: routineClassification({
+      risk: "tier-c",
+      tierC: true,
+      ownerGated: true,
+      delegated: true,
+    }),
+    pullRequest: routinePullRequest({
+      labels: [{ name: "owner-gate-tierc" }],
+    }),
+    evidence: {
+      pass: true,
+      authorizedBy: "provider",
+      capabilities: ["tier-c-delegated"],
+      separation: "self",
+    },
+  });
+
+  assert.equal(decision.merge, false);
+  assert.match(decision.reason, /independent provider|independence/);
+});
+
+test("routine and major owner-gate labels remain blocked", () => {
+  for (const label of ["owner-gate-schema", "owner-gate-tierc", "owner-gate-major-bump"]) {
     const decision = decide({
       pullRequest: { labels: [{ name: "routine" }, { name: label }] },
     });

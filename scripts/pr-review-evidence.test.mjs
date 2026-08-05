@@ -407,6 +407,20 @@ test("accepts the configured connector's observed actor and GitHub App identity"
   assert.equal(result.evidenceType, "trusted-comment");
 });
 
+test("routes schema and delegated Tier-C authorization to Devin's trusted provider", async () => {
+  const trustConfig = JSON.parse(await readFile(TRUST_CONFIG_PATH, "utf8"));
+  const devin = trustConfig.trustedCommentProviders.find(
+    (provider) => provider.appSlug === "devin-ai-integration"
+  );
+
+  assert.deepEqual(devin?.capabilities, [
+    "routine",
+    "schema",
+    "tier-c-delegated",
+  ]);
+  assert.equal(devin?.requireDistinctImplementer, true);
+});
+
 test("accepts the Devin connector's observed actor and GitHub App identity", async () => {
   const trustConfig = JSON.parse(await readFile(TRUST_CONFIG_PATH, "utf8"));
 

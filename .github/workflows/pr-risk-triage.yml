@@ -4,7 +4,8 @@ name: PR risk triage
 # state changes. This workflow never merges a PR, enables auto-merge, or executes
 # pull-request code. Every class still requires authenticated exact-head review
 # evidence and a merge-captain decision. Schema and delegated Tier-C PRs are
-# delegated-gated (authorized by Claude/Codex, not the owner personally);
+# delegated-gated (authorized by an independent trusted provider, including
+# Devin, Claude, or Codex, not the owner personally);
 # secrets/billing Tier-C and major bumps remain owner-gated (Mark).
 
 on:
@@ -63,7 +64,7 @@ jobs:
           reasons=""
           if [ "$SCHEMA" = "true" ]; then
             gh pr edit "$PR_NUMBER" --add-label owner-gate-schema
-            reasons="schema (delegated-gated: authorized by Claude/Codex, not the owner personally; merging applies committed migrations via \`prisma migrate deploy\`)"
+            reasons="schema (delegated-gated: authorized by an independent trusted provider with the schema capability, including Devin; merging applies committed migrations via \`prisma migrate deploy\`)"
           else
             gh pr edit "$PR_NUMBER" --remove-label owner-gate-schema >/dev/null 2>&1 || true
           fi
@@ -72,7 +73,7 @@ jobs:
             if [ "$TIER_C_REASON" = "sensitive" ] || [ "$OWNER_REQUIRED" = "true" ]; then
               reasons="${reasons:+$reasons, }Tier-C sensitive (owner-gated: Mark)"
             else
-              reasons="${reasons:+$reasons, }Tier-C delegated-gated (authorized by Claude/Codex, not the owner personally)"
+              reasons="${reasons:+$reasons, }Tier-C delegated-gated (authorized by an independent trusted provider with the tier-c-delegated capability, including Devin)"
             fi
           else
             gh pr edit "$PR_NUMBER" --remove-label owner-gate-tierc >/dev/null 2>&1 || true
