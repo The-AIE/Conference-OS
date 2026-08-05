@@ -18,12 +18,13 @@ env:
   NODE_OPTIONS: --max-old-space-size=6144
 
 jobs:
-  # quality is intentionally NOT path-filtered. The active-work isolation gate
-  # reads docs/active-work.md on every PR, and typecheck/lint/unit still matter
-  # for docs/scripts/workflow changes that touch repo scripts or config. Only
+  # quality is intentionally NOT path-filtered. Typecheck/lint/unit still matter
+  # for docs/scripts/workflow changes that touch repo scripts or config. The
+  # active-work isolation check is advisory because its live claim lookup can
+  # be unavailable without making the real quality checks meaningless. Only
   # the expensive build-e2e job is gated by detect-e2e-paths (issue #648).
   # Do not "simplify" by adding paths-ignore at the workflow level — that would
-  # skip quality on doc PRs and break the active-work gate.
+  # skip quality on doc PRs.
   quality:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -42,6 +43,7 @@ jobs:
         with: { node-version: 22, cache: npm }
       - name: Active-work isolation gate
         if: github.event_name == 'pull_request'
+        continue-on-error: true
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/check-active-work.mjs
