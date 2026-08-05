@@ -39,6 +39,8 @@ test("both PR lifecycle workflows use trusted default-branch code and one classi
     reviewWorkflow,
     /synchronize, edited, ready_for_review, labeled, unlabeled/
   );
+  assert.match(reviewWorkflow, /^\s*pull_request_review:/m);
+  assert.match(reviewWorkflow, /^\s*pull_request_review_comment:/m);
   assert.match(riskTriage, /ref: \$\{\{ github\.event\.repository\.default_branch \}\}/);
   assert.match(reviewWorkflow, /ref: \$\{\{ github\.event\.repository\.default_branch \}\}/);
   assert.match(riskTriage, /node scripts\/pr-risk-classifier\.mjs/);
@@ -83,7 +85,8 @@ test("review workflow enforces evidence for every PR class", async () => {
   ]);
 
   assert.match(reviewWorkflow, /Enforce exact-head review evidence/);
-  assert.doesNotMatch(reviewWorkflow, /^\s*pull_request_review:/m);
+  assert.match(reviewWorkflow, /^\s*pull_request_review:/m);
+  assert.match(reviewWorkflow, /^\s*pull_request_review_comment:/m);
   assert.doesNotMatch(reviewWorkflow, /^\s*check_run:/m);
   assert.doesNotMatch(reviewWorkflow, /^\s+checks:\s*(?:read|write)\s*$/m);
   assert.match(reviewWorkflow, /cancel-in-progress: false/);

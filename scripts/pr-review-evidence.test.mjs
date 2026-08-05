@@ -67,6 +67,15 @@ const TRUST_CONFIG = {
       capabilities: ["routine", "schema", "tier-c-delegated"],
     },
   ],
+  trustedReviewProviders: [
+    {
+      appId: 811515,
+      appSlug: "devin-ai-integration",
+      actor: "devin-ai-integration[bot]",
+      requireDistinctImplementer: true,
+      capabilities: ["routine", "schema", "tier-c-delegated"],
+    },
+  ],
 };
 
 function providerCheck(overrides = {}) {
@@ -108,6 +117,27 @@ function devinEvidenceComment(overrides = {}) {
     ...overrides,
   });
 }
+
+function devinReview(overrides = {}) {
+  return {
+    id: 300,
+    user: { login: "devin-ai-integration[bot]", type: "Bot" },
+    performed_via_github_app: {
+      id: 811515,
+      slug: "devin-ai-integration",
+    },
+    commit_id: HEAD_SHA,
+    state: "APPROVED",
+    ...overrides,
+  };
+}
+
+// Bodies copied from the real pull_request_review_comment payloads on PR #1053.
+const DEVIN_BLOCKING_COMMENT_BODY = `<!-- devin-review-comment {"id":"BUG_pr-review-job-real_0001","file_path":"vitest.config.ts","start_line":32,"end_line":32,"side":"RIGHT"} -->
+
+🔴 **Test command now picks up browser tests and script tests it cannot run, breaking the whole test run**
+
+The unit-test runner is told to pick up every file named like a test anywhere in the project.`;
 
 test("rejects trusted evidence tied to a stale SHA", () => {
   const result = evaluateReviewEvidence({
@@ -436,6 +466,136 @@ test("accepts the Devin connector's observed actor and GitHub App identity", asy
 
   assert.equal(result.pass, true);
   assert.equal(result.evidenceType, "trusted-comment");
+});
+
+test("accepts an authenticated Devin review at the exact current head", () => {
+  const result = evaluateReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: DELEGATED_TIER_C,
+    reviews: [devinReview()],
+    ownerLogin: "mrhinkle",
+    trustConfig: TRUST_CONFIG,
+    pullRequestAuthor: "mrhinkle",
+    headCommitActors: ["mrhinkle"],
+  });
+
+  assert.equal(result.pass, true);
+  assert.equal(result.evidenceType, "devin-review");
+  assert.equal(result.reviewedHead, undefined);
+  assert.equal(result.separation, "distinct");
+});
+
+test("maps an authenticated Devin blocking finding to failure", () => {
+  const result = evaluateReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: DELEGATED_TIER_C,
+    reviewComments: [
+      {
+        id: 301,
+        user: { login: "devin-ai-integration[bot]" },
+        performed_via_github_app: {
+          id: 811515,
+          slug: "devin-ai-integration",
+        },
+        commit_id: HEAD_SHA,
+        body: DEVIN_BLOCKING_COMMENT_BODY.replace("🔴 **", "Finding **"),
+      },
+    ],
+    ownerLogin: "mrhinkle",
+    trustConfig: TRUST_CONFIG,
+    pullRequestAuthor: "mrhinkle",
+    headCommitActors: ["mrhinkle"],
+  });
+
+  assert.equal(result.pass, false);
+  assert.equal(result.evidenceType, "trusted-rejection");
+  assert.match(result.reason, /trusted provider rejected evidence/);
+});
+
+test("an authenticated inline finding overrides an approved Devin summary", () => {
+  const result = evaluateReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: DELEGATED_TIER_C,
+    reviews: [devinReview({ state: "APPROVED" })],
+    reviewComments: [
+      {
+        id: 302,
+        user: { login: "devin-ai-integration[bot]" },
+        performed_via_github_app: {
+          id: 811515,
+          slug: "devin-ai-integration",
+        },
+        commit_id: HEAD_SHA,
+        body: "<!-- devin-review-comment {\"id\":\"BUG_real_0002\"} -->\n\nFinding without emoji formatting",
+      },
+    ],
+    ownerLogin: "mrhinkle",
+    trustConfig: TRUST_CONFIG,
+    pullRequestAuthor: "mrhinkle",
+    headCommitActors: ["mrhinkle"],
+  });
+
+  assert.equal(result.pass, false);
+  assert.equal(result.evidenceType, "trusted-rejection");
+});
+
+test("accepts a real Devin-shaped review without App metadata on the review path", () => {
+  const result = evaluateReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: DELEGATED_TIER_C,
+    reviews: [
+      devinReview({
+        performed_via_github_app: null,
+      }),
+    ],
+    ownerLogin: "mrhinkle",
+    trustConfig: TRUST_CONFIG,
+    pullRequestAuthor: "mrhinkle",
+    headCommitActors: ["mrhinkle"],
+  });
+
+  assert.equal(result.pass, true);
+  assert.equal(result.evidenceType, "devin-review");
+});
+
+test("rejects a look-alike review with the Devin login but non-Bot user type", () => {
+  const result = evaluateReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: DELEGATED_TIER_C,
+    reviews: [
+      devinReview({
+        user: { login: "devin-ai-integration[bot]", type: "User" },
+        performed_via_github_app: null,
+      }),
+    ],
+    ownerLogin: "mrhinkle",
+    trustConfig: TRUST_CONFIG,
+    pullRequestAuthor: "mrhinkle",
+    headCommitActors: ["mrhinkle"],
+  });
+
+  assert.equal(result.pass, false);
+  assert.equal(result.evidenceType, "none");
+});
+
+test("does not carry an earlier-head Devin review into a gated merge", () => {
+  const result = evaluateReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: DELEGATED_TIER_C,
+    reviews: [
+      devinReview({
+        commit_id: STALE_SHA,
+      }),
+    ],
+    ownerLogin: "mrhinkle",
+    trustConfig: TRUST_CONFIG,
+    equivalentHeads: [STALE_SHA],
+    pullRequestAuthor: "mrhinkle",
+    headCommitActors: ["mrhinkle"],
+  });
+
+  assert.equal(result.pass, false);
+  assert.equal(result.evidenceType, "none");
 });
 
 test("rejects Devin evidence on a pull request Devin authored", async () => {

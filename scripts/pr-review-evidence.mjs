@@ -142,6 +142,61 @@ function latestTrustedComment(comments, provider, acceptedHeads, headSha) {
   return candidate ? { ...candidate, provider } : null;
 }
 
+function latestTrustedDevinReview(
+  reviews,
+  reviewComments,
+  provider,
+  headSha
+) {
+  const exactHead = new Set(
+    [headSha].filter((sha) => FULL_SHA_PATTERN.test(sha))
+  );
+  // GitHub's pull-request review payloads for Devin Review currently carry
+  // `performed_via_github_app: null`, so the review path authenticates the
+  // configured `[bot]` login together with GitHub's `user.type: "Bot"`.
+  // Ordinary users cannot claim that `[bot]` login. Inline comments retain the
+  // stronger App id/slug check because GitHub populates it on that endpoint.
+  const authenticatedReview = (review) =>
+    exactHead.has(normalize(review?.commit_id)) &&
+    normalize(review?.user?.login) === normalize(provider.actor) &&
+    review?.user?.type === "Bot";
+  const authenticatedComment = (comment) =>
+    exactHead.has(normalize(comment?.commit_id)) &&
+    normalize(comment?.user?.login) === normalize(provider.actor) &&
+    Number(comment?.performed_via_github_app?.id) === Number(provider.appId) &&
+    comment?.performed_via_github_app?.slug === provider.appSlug;
+  const blockingComment = reviewComments.find(
+    (comment) => authenticatedComment(comment)
+  );
+  if (blockingComment) {
+    return {
+      item: blockingComment,
+      result: "fail",
+      reviewedHead: headSha,
+      provider,
+      source: "devin-review",
+    };
+  }
+  const candidates = reviews
+    .filter(authenticatedReview)
+    .flatMap((review) => {
+      const state = normalize(review?.state);
+      if (state === "approved" || state === "changes_requested") {
+        return [
+          {
+            item: review,
+            result: state === "approved" ? "pass" : "fail",
+            reviewedHead: headSha,
+            provider,
+            source: "devin-review",
+          },
+        ];
+      }
+      return [];
+    });
+  return newest(candidates);
+}
+
 // A provider configured with `requireDistinctImplementer` may only review work
 // it did not produce. Independence is measured against authenticated GitHub
 // fields — the pull request's author account and the accounts GitHub attributes
@@ -193,6 +248,8 @@ export function evaluateReviewEvidence({
   classification,
   checks = [],
   comments = [],
+  reviews = [],
+  reviewComments = [],
   ownerLogin,
   trustConfig = {},
   // GitHub-resolved account logins for the current head commit's
@@ -295,6 +352,14 @@ export function evaluateReviewEvidence({
     ),
     ...(trustConfig.trustedCommentProviders ?? []).map((provider) =>
       latestTrustedComment(comments, provider, acceptedHeads, normalizedHead)
+    ),
+    ...(trustConfig.trustedReviewProviders ?? []).map((provider) =>
+      latestTrustedDevinReview(
+        reviews,
+        reviewComments,
+        provider,
+        normalizedHead
+      )
     ),
   ]
     .filter(Boolean)
@@ -429,7 +494,9 @@ export function evaluateReviewEvidence({
       pass: true,
       status: "success",
       required: true,
-      evidenceType: carried ? "trusted-comment-carried" : "trusted-comment",
+      evidenceType: carried
+        ? `${trustedComment.source ?? "trusted-comment"}-carried`
+        : trustedComment.source ?? "trusted-comment",
       evidenceId: String(trustedComment.item.id),
       capabilities: trustedComment.provider?.capabilities ?? null,
       authorizedBy: "provider",
@@ -622,12 +689,18 @@ async function main(argv) {
     throw new Error("--repo, --pr, --owner, and --expected-head are required");
   }
 
-  const [pullRequest, riskContext, comments, trustConfig] =
+  const [pullRequest, riskContext, comments, reviews, reviewComments, trustConfig] =
     await Promise.all([
       ghJson([`repos/${args.repo}/pulls/${args.pullNumber}`]),
       fetchPullRequestRiskContext(args.repo, args.pullNumber),
       ghPages(
         `repos/${args.repo}/issues/${args.pullNumber}/comments?per_page=100`
+      ),
+      ghPages(
+        `repos/${args.repo}/pulls/${args.pullNumber}/reviews?per_page=100`
+      ),
+      ghPages(
+        `repos/${args.repo}/pulls/${args.pullNumber}/comments?per_page=100`
       ),
       readFile(args.trustConfig, "utf8").then(JSON.parse),
     ]);
@@ -701,6 +774,8 @@ async function main(argv) {
     classification,
     checks,
     comments,
+    reviews,
+    reviewComments,
     ownerLogin: args.owner,
     trustConfig,
     headCommitActors,
