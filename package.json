@@ -41,7 +41,8 @@
     "purge:ata": "tsx scripts/purge-ata-from-nonprod.ts",
     "status": "node scripts/generate-status.mjs",
     "agent:preflight": "node scripts/agent-preflight.mjs",
-    "agent:packet": "node scripts/agent-dispatch-packet.mjs"
+    "agent:packet": "node scripts/agent-dispatch-packet.mjs",
+    "scale:bar:check": "node scripts/scale-bar-check.mjs"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"

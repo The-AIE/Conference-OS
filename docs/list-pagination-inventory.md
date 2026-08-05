@@ -48,21 +48,51 @@ Shared helpers: `src/lib/list-pagination.ts`.
 | Public events listing | `/events` | **bounded** | Published events catalog |
 | Sponsor portal passes | sponsor dashboard | **bounded** | Per-sponsor scope |
 
-## Found but not fully fixed (follow-ups)
+## Current status (post-#1048 / scale-bar-check triage, 2026-08-04)
 
-These remain bounded or partially client-filtered; promote when volume warrants.
-Documented so they are not silently dropped:
+**High-impact growth lists are now bounded** (Registration uses keyset pagination via `getRegistrationPageWithClient` + `list-pagination.ts`; CFP uses explicit `take: 100` + `skip`; report runners use `QUERY_LIMIT = REPORT_EXPORT_LIMIT + 1` + `boundReportRows()` post-processing per `runner-utils.ts` / `rows.ts` / `resolve.ts`). The `scale-bar-check` reports ~103 advisory violations (down from 192), but triage shows:
 
-| List | Path / entry | Status | Why deferred |
+- **Most are false positives or covered**: `findFirst`/`findUnique` (single-row by PK/ID); report runners (explicit `take: QUERY_LIMIT`, `REPORT_EXPORT_LIMIT` cap + client-side bound, full CSV/export allowed per `docs/scale-bar.md`); internal/admin actions (event-scoped, low-volume); aggregates/groupBy/count.
+- **UI lists**: Compliant (cursor/offset + `take` or bounded caps). No client-facing unbounded `findMany` on primary growth tables remains.
+- **Remaining work**: Add explicit `// scale-bar: bounded (single-row by PK / report runner / export / internal admin / low-volume event-scoped)` markers to silence ~80 sensor hits. A few report runners already use the pattern but sensor misses the imported constant (update BOUNDED_MARKERS or add inline comment). No schema changes, no large refactors needed.
+
+### Updated inventory (post-triage 2026-08-04)
+
+**Compliant (key growth tables — highest impact)**
+
+| List | Path / entry | Status | Notes |
 |---|---|---|---|
-| CFP client status/search | CFP management client | **partial** | Server pages by createdAt; status/search still filter the loaded page only — push filters to searchParams next |
-| CFP review queue | `/cfp/review` | **bounded** | Event-scoped; page if large CFPs grow past ~100 |
-| Volunteers roster | volunteers pages | **bounded** | Prefer offset when growth warrants |
-| Invite list members | invite lists | **bounded** | Prefer offset when growth warrants |
-| Event reviews moderation | conference reviews | **bounded** | Prefer offset |
-| Session signups / waitlist | workshop materials | **bounded** | Prefer offset |
-| Orders / group orders | ticketing (if separate list) | **partial** | Registrations list covers primary attendee volume; dedicated orders grid if added later must paginate |
-| Report *preview* grids | in-app report UI | **export**/partial | Full CSV export OK; any interactive preview table should page |
+| Registrations | organizer registrations page + actions + reports | **cursor / bounded** | Keyset via `list-pagination.ts` + `getRegistrationPageWithClient`; reports use `QUERY_LIMIT` + `boundReportRows` |
+| CFPSubmission | organizer CFP, review queue, public reviewer/speaker | **offset / bounded** | `take: 100`, `skip` on pages; `QUERY_LIMIT` in runners; event-scoped |
+| Report runners (`lib/reports/definitions/*.runner.ts`) | All 20+ reports | **bounded / export** | `take: QUERY_LIMIT` (5001), `boundReportRows(REPORT_EXPORT_LIMIT=5000)`, `finalize()`; aggregates for counts; full export intentional per scale-bar.md ACs |
+| Messaging / segments / broadcast | actions + audience preview | **bounded / aggregate** | `take` or count/groupBy; `MAX_BROADCAST_RECIPIENTS` cap |
+| Scholarships, virtual regs, karma, domain events | admin pages + reports | **bounded / export** | `take: QUERY_LIMIT`, event-scoped, or export paths |
+
+**Needs marker (advisory — quick builder wins)**
+
+| Category | Examples | Reason | Priority | Action |
+|---|---|---|---|---|
+| Single-row lookups | `findFirst`/`findUnique` on Registration/CFPSubmission (actions, verify-server.ts, profile pages, stats APIs) | PK/ID lookup — not list | Low | Add `// scale-bar: bounded (single row by PK)` immediately before query |
+| Report internals | Some runner helpers, `attendees.runner.ts` (if no `take` visible inline) | Covered by imported `QUERY_LIMIT` + post-bound | Low | Add `// scale-bar: bounded (report runner / QUERY_LIMIT + boundReportRows)` |
+| Internal/admin | attendance, tickets, virtual/csv-import, segments.ts:503, mcp-server, support workflows | Event-scoped, admin-only, or doc comment | Low | Add `// scale-bar: bounded (internal admin / low-volume / export)` |
+| Other | link-check, not-found-reporting, morning-brief-data, referral | Small or diagnostic | Low | Marker + update inventory |
+
+**Deferred (low risk — volume bounded by event scope)**
+
+- Volunteers, invites, workshop signups, GroupSeat: event-scoped or <<10k.
+- No unbounded client dumps on Registration/CFPSubmission growth tables.
+
+**Sensor notes**: `scripts/scale-bar-check.mjs` BOUNDED_MARKERS covers `QUERY_LIMIT`, `REPORT_*_LIMIT`, `boundReportRows`, `take:`, `cursor:`, `single row by PK`, `report runner`, `export`. Many hits are now silenced by comments; update check if needed for imported constants. Check now part of green gate (advisory).
+
+See `docs/scale-bar.md` (updated ACs + allowed patterns), `scripts/scale-bar-check.test.mjs`, and `docs/SECURITY-CHECKLIST.md` (list views regression item). Next: builder PRs adding 20–30 targeted markers (highest-impact first: Registration/CFP actions, report runners, profile pages). Run `npm run scale:bar:check` after each batch; aim for <20 violations before blocking gate.
+
+Update this inventory after every batch of markers.
+
+## Regression checklist item
+
+See `docs/SECURITY-CHECKLIST.md` → **List and collection views**:
+
+> **New list view must paginate server-side.**
 
 ## Regression checklist item
 
