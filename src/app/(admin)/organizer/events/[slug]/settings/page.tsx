@@ -54,6 +54,7 @@ export default async function SettingsPage({ params, searchParams }: SettingsPag
         orderBy: [{ displayOrder: 'asc' }, { createdAt: 'asc' }],
       },
       pageConfig: true,
+      justificationConfig: true,
       // #322: hero marquee orgs for the Public page settings tab.
       attendeeOrganizations: {
         orderBy: [{ displayOrder: 'asc' }, { createdAt: 'asc' }],

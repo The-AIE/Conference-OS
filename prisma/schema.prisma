@@ -200,6 +200,7 @@ model Event {
   integrations           EventIntegration[]
   vendors                Vendor[]
   pageConfig             EventPageConfig?
+  justificationConfig    EventJustificationConfig?
   inviteLists            InviteList[]
   offsiteEvents          OffsiteEvent[]
   crmSyncs               CrmSync[]
@@ -4104,4 +4105,46 @@ model MediaRegistration {
   @@index([eventId, status])
   @@index([eventId, createdAt])
   @@index([eventId, email])
+}
+
+/// #1062: "Convince Your Boss" — per-event manager-approval letter generator.
+///
+/// Holds ONLY the organizer's persuasion copy. Every *fact* in the rendered
+/// letter (dates, venue, ticket price, early-bird deadline) is derived at
+/// render time from Event + TicketType, so a price or deadline can never go
+/// stale here. 1:1 with Event. New table => additive by construction.
+///
+/// `enabled` defaults false so no existing event gains a new public URL
+/// without its organizer opting in.
+model EventJustificationConfig {
+  id      String @id @default(cuid())
+  eventId String @unique
+  event   Event  @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  /// Master switch for /events/[eventSlug]/convince-your-boss.
+  enabled Boolean @default(false)
+
+  /// Ordered "what the organization gets" bullets (max 5, app-validated).
+  /// Json rather than String[] so ordering and future per-bullet metadata are
+  /// cheap to add without a migration.
+  valueBullets Json?
+
+  /// ROI math inputs. If either is null the ROI paragraph is omitted whole —
+  /// never rendered with a placeholder number.
+  roiHourlyRate        Int?
+  roiHoursSavedPerWeek Int?
+  showRoiMath          Boolean @default(true)
+
+  /// Offer to brief the team after the event.
+  showKnowledgeShare Boolean @default(true)
+
+  /// Expense-receipt sentence. Falls back to Event.supportEmail at render.
+  receiptLine String?
+
+  /// Optional organizer overrides for the opening / closing paragraphs.
+  introOverride   String?
+  closingOverride String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 }

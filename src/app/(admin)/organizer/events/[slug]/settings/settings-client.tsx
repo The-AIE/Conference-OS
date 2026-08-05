@@ -9,6 +9,7 @@ import { useState } from 'react';
 import {
   Event,
   EventPageConfig,
+  EventJustificationConfig,
   EventTestimonial,
   Venue,
   Room,
@@ -24,6 +25,7 @@ import CfpConfigSection from './sections/cfp-config';
 import PoliciesSection from './sections/policies';
 import BrandingSection from './sections/branding';
 import PublicPageSection from './sections/public-page';
+import ConvinceYourBossSection from './sections/convince-your-boss';
 import TrackingSection from './sections/tracking';
 import SlackIntegrationSection from './sections/slack-integration';
 import DiscordIntegrationSection from './sections/discord-integration';
@@ -46,6 +48,7 @@ type EventWithRelations = Event & {
   customPolicies: EventPolicy[];
   faqItems: FaqItem[];
   pageConfig: EventPageConfig | null;
+  justificationConfig: EventJustificationConfig | null;
   /** #116: whether a password hash is stored (never the hash itself). */
   hasAccessPassword: boolean;
 };
@@ -67,6 +70,7 @@ type SectionTab =
   | 'visibility'
   | 'branding'
   | 'public-page'
+  | 'convince-your-boss'
   | 'tracking'
   | 'venue-rooms'
   | 'tickets'
@@ -86,6 +90,7 @@ const SECTIONS: { id: SectionTab; label: string }[] = [
   { id: 'visibility', label: 'Visibility' },
   { id: 'branding', label: 'Branding & Theme' },
   { id: 'public-page', label: 'Public page' },
+  { id: 'convince-your-boss', label: 'Convince Your Boss' },
   { id: 'custom-domain', label: 'Custom domain' },
   { id: 'tracking', label: 'Tracking & Pixels' },
   { id: 'venue-rooms', label: 'Venue & Rooms' },
@@ -176,6 +181,12 @@ export default function SettingsPageClient({
               event={event}
               pageConfig={event.pageConfig}
               attendeeOrganizations={attendeeOrganizations}
+            />
+          )}
+          {activeTab === 'convince-your-boss' && (
+            <ConvinceYourBossSection
+              event={event}
+              justificationConfig={event.justificationConfig}
             />
           )}
           {activeTab === 'custom-domain' && (
