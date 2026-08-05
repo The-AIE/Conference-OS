@@ -5,6 +5,7 @@
  */
 import type { Metadata, Viewport } from "next";
 import { unstable_cache } from "next/cache";
+import { Suspense } from "react";
 import { Geist, Geist_Mono, JetBrains_Mono, Montserrat } from "next/font/google";
 import { Toaster } from "sonner";
 import { BugReporter } from "@/components/bug-reporter";
@@ -14,6 +15,7 @@ import { TestModeBanner } from "@/components/test-mode-banner";
 import { AppErrorBoundary } from "@/components/error-boundary";
 import { PwaRegister } from "@/components/pwa-register";
 import { StickyCountdownBar } from "@/components/sticky-countdown-bar";
+import { QaWalkthroughPanel } from "@/components/qa-walkthrough-panel";
 import { isUsableFaviconSourceUrl } from "@/lib/event-favicon";
 import { getOrganization } from "@/lib/organization";
 import { resolvePublicAppOrigin } from "@/lib/public-app-url";
@@ -160,6 +162,11 @@ export default function RootLayout({
         <SitewideDemoIndicator scope="public" />
         <ClerkProviderWrapper>
           <AppErrorBoundary source="root">
+            {/* QA walkthrough top-drop panel (#1059 thin slice): cookie-gated,
+                fail-closed. Suspense required for useSearchParams. z-[70]. */}
+            <Suspense fallback={null}>
+              <QaWalkthroughPanel />
+            </Suspense>
             {children}
             <StickyCountdownBar />
             {/* In-app bug reporter (#291): demo session or signed-in users */}
