@@ -706,11 +706,12 @@ export const API_SURFACE: readonly ApiRouteEntry[] = [
     operations: [
       {
         method: "GET",
-        summary: "Get event detail (venue, tickets, tracks, published sessions/FAQ)",
+        summary:
+          "Get event detail (venue, tickets, tracks, published sessions/FAQ, featured session fields)",
         auth: "api_key",
         scope: "events:read",
         notes:
-          "Sessions array is empty when schedule is not published (scheduleStatus gate).",
+          "Sessions array is empty when schedule is not published (scheduleStatus gate). Sessions include only isPublished=true rows and expose isFeatured/featuredOrder for track widgets.",
       },
       {
         method: "PATCH",

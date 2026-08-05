@@ -16,6 +16,8 @@ import {
   updateTrack,
   deleteTrack,
   togglePublishSession,
+  toggleFeaturedSession,
+  moveFeaturedSession,
   bulkPublishSessions,
   moveSessionOnSchedule,
   scheduleAcceptedTalkOnSchedule,
@@ -48,6 +50,7 @@ import {
   sessionHasCapacity,
 } from '@/lib/session-signups';
 import { EmptyState } from '@/components/organizer';
+import { ChevronDown, ChevronUp, Star } from 'lucide-react';
 
 // page.tsx serializes Date fields to ISO strings before passing initial
 // props across the client boundary, but sessions/tracks created or updated
@@ -250,6 +253,47 @@ export default function ScheduleBuilder({
     } catch (error) {
       console.error(error);
       toast.error('Failed to update publish status');
+    }
+  };
+
+  const handleToggleFeatured = async (sessionId: string) => {
+    try {
+      const updated = await toggleFeaturedSession(sessionId);
+      setSessions((current) =>
+        current.map((session) =>
+          session.id === sessionId
+            ? {
+                ...session,
+                isFeatured: updated.isFeatured,
+                featuredOrder: updated.featuredOrder,
+              }
+            : session
+        )
+      );
+      toast.success(updated.isFeatured ? 'Session featured' : 'Session unfeatured');
+    } catch (error) {
+      console.error(error);
+      toast.error('Failed to update featured status');
+    }
+  };
+
+  const handleMoveFeatured = async (
+    sessionId: string,
+    direction: 'up' | 'down'
+  ) => {
+    try {
+      const updated = await moveFeaturedSession(sessionId, direction);
+      setSessions((current) =>
+        current.map((session) =>
+          session.id === sessionId
+            ? { ...session, featuredOrder: updated.featuredOrder }
+            : session
+        )
+      );
+      toast.success('Featured order updated');
+    } catch (error) {
+      console.error(error);
+      toast.error('Failed to reorder featured session');
     }
   };
 
@@ -738,6 +782,40 @@ export default function ScheduleBuilder({
                   </div>
 
                   <div className="flex gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleToggleFeatured(session.id)}
+                      aria-pressed={session.isFeatured}
+                      title={session.isFeatured ? 'Remove featured status' : 'Feature this session'}
+                      className={`px-3 py-1 rounded text-sm font-medium transition ${
+                        session.isFeatured
+                          ? 'bg-amber-700 text-white hover:bg-amber-600'
+                          : 'bg-gray-700 text-gray-300 hover:bg-gray-600'
+                      }`}
+                    >
+                      <Star className="mr-1 inline size-3.5" aria-hidden="true" />
+                      {session.isFeatured ? 'Featured' : 'Feature'}
+                    </button>
+                    {session.isFeatured && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => handleMoveFeatured(session.id, 'up')}
+                          title="Move featured session up"
+                          className="rounded bg-gray-700 px-2 py-1 text-gray-300 hover:bg-gray-600"
+                        >
+                          <ChevronUp className="size-4" aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleMoveFeatured(session.id, 'down')}
+                          title="Move featured session down"
+                          className="rounded bg-gray-700 px-2 py-1 text-gray-300 hover:bg-gray-600"
+                        >
+                          <ChevronDown className="size-4" aria-hidden="true" />
+                        </button>
+                      </>
+                    )}
                     <button
                       onClick={() => handleTogglePublish(session.id)}
                       className={`px-3 py-1 rounded text-sm font-medium transition ${

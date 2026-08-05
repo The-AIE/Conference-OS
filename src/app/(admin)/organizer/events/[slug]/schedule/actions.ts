@@ -70,6 +70,8 @@ function revalidateScheduleSurfaces(eventSlug: string) {
   revalidatePath(`/events/${eventSlug}/schedule`);
   revalidatePath(`/events/${eventSlug}/sessions`);
   revalidatePath(`/events/${eventSlug}/recap`);
+  // Featured-talk widgets live on track pages; keep them in the public invalidate set.
+  revalidatePath(`/events/${eventSlug}/tracks`);
   revalidatePath(`/api/v1/events/${eventSlug}`);
 }
 
@@ -198,7 +200,7 @@ export async function scheduleAcceptedTalkOnSchedule(input: unknown) {
   }
 }
 
-// ─── SESSION ACTIONS ───────────────────────────────────────────────
+// ─── SESSION ACTIONS ───────────────────────────────
 
 export async function createSession(
   eventId: string,
@@ -222,6 +224,8 @@ export async function createSession(
     slidesBaseUrl?: string | null;
     recordingUrl?: string | null;
     isPublished?: boolean;
+    isFeatured?: boolean;
+    featuredOrder?: number | null;
     tags?: string[];
   }
 ) {
@@ -292,6 +296,8 @@ export async function createSession(
       slidesBaseUrl: data.slidesBaseUrl ?? null,
       recordingUrl,
       isPublished: data.isPublished ?? false,
+      isFeatured: data.isFeatured ?? false,
+      featuredOrder: data.featuredOrder ?? null,
       tags: data.tags ?? [],
     },
     include: {
@@ -335,6 +341,8 @@ export async function updateSession(
     slidesBaseUrl: string | null;
     recordingUrl: string | null;
     isPublished: boolean;
+    isFeatured: boolean;
+    featuredOrder: number | null;
     tags: string[];
   }>
 ) {
@@ -387,6 +395,8 @@ export async function updateSession(
     }
   }
   if (data.isPublished !== undefined) updateData.isPublished = data.isPublished;
+  if (data.isFeatured !== undefined) updateData.isFeatured = data.isFeatured;
+  if (data.featuredOrder !== undefined) updateData.featuredOrder = data.featuredOrder;
   if (data.tags !== undefined) updateData.tags = data.tags;
 
   await validateSessionRelations(parsedEventId, {
@@ -479,7 +489,6 @@ export async function updateSession(
 export async function deleteSession(sessionId: string) {
   await requireAdmin();
 
-  // Get event slug before deletion
   const session = await prisma.session.findUnique({
     where: { id: sessionId },
     select: { eventId: true },
@@ -489,7 +498,6 @@ export async function deleteSession(sessionId: string) {
     where: { id: sessionId },
   });
 
-  // Revalidate after deletion
   if (session) {
     const event = await prisma.event.findUnique({
       where: { id: session.eventId },
@@ -507,7 +515,6 @@ export async function deleteSession(sessionId: string) {
 export async function togglePublishSession(sessionId: string) {
   await requireAdmin();
 
-  // Get current state
   const current = await prisma.session.findUnique({
     where: { id: sessionId },
     select: { isPublished: true, eventId: true },
@@ -526,7 +533,6 @@ export async function togglePublishSession(sessionId: string) {
     },
   });
 
-  // Revalidate
   const event = await prisma.event.findUnique({
     where: { id: current.eventId },
     select: { slug: true },
@@ -539,6 +545,110 @@ export async function togglePublishSession(sessionId: string) {
   return updated;
 }
 
+export async function toggleFeaturedSession(sessionId: string) {
+  await requireAdmin();
+
+  const current = await prisma.session.findUnique({
+    where: { id: sessionId },
+    select: {
+      id: true,
+      eventId: true,
+      trackId: true,
+      isFeatured: true,
+      featuredOrder: true,
+    },
+  });
+
+  if (!current) {
+    throw new Error('Session not found');
+  }
+
+  const nextFeatured = !current.isFeatured;
+  const nextOrder = nextFeatured
+    ? (
+        await prisma.session.aggregate({
+          where: {
+            eventId: current.eventId,
+            trackId: current.trackId,
+            isFeatured: true,
+          },
+          _max: { featuredOrder: true },
+        })
+      )._max.featuredOrder ?? -1
+    : null;
+
+  const updated = await prisma.session.update({
+    where: { id: sessionId },
+    data: {
+      isFeatured: nextFeatured,
+      featuredOrder: nextOrder === null ? null : nextOrder + 1,
+    },
+    include: { track: true, room: true },
+  });
+
+  const event = await prisma.event.findUnique({
+    where: { id: current.eventId },
+    select: { slug: true },
+  });
+  if (event) revalidateScheduleSurfaces(event.slug);
+
+  return updated;
+}
+
+export async function moveFeaturedSession(
+  sessionId: string,
+  direction: 'up' | 'down'
+) {
+  await requireAdmin();
+
+  const current = await prisma.session.findUnique({
+    where: { id: sessionId },
+    select: {
+      id: true,
+      eventId: true,
+      trackId: true,
+      isFeatured: true,
+      featuredOrder: true,
+    },
+  });
+  if (!current) throw new Error('Session not found');
+  if (!current.isFeatured) throw new Error('Only featured sessions can be reordered');
+
+  const peers = await prisma.session.findMany({
+    where: {
+      eventId: current.eventId,
+      trackId: current.trackId,
+      isFeatured: true,
+    },
+    select: { id: true, featuredOrder: true, startTime: true },
+    orderBy: [{ featuredOrder: 'asc' }, { startTime: 'asc' }, { id: 'asc' }],
+  });
+  const index = peers.findIndex((peer) => peer.id === sessionId);
+  const swapIndex = direction === 'up' ? index - 1 : index + 1;
+  if (index < 0 || !peers[swapIndex]) return current;
+
+  const currentOrder = current.featuredOrder ?? index;
+  const swapOrder = peers[swapIndex].featuredOrder ?? swapIndex;
+  await prisma.$transaction([
+    prisma.session.update({
+      where: { id: current.id },
+      data: { featuredOrder: swapOrder },
+    }),
+    prisma.session.update({
+      where: { id: peers[swapIndex].id },
+      data: { featuredOrder: currentOrder },
+    }),
+  ]);
+
+  const event = await prisma.event.findUnique({
+    where: { id: current.eventId },
+    select: { slug: true },
+  });
+  if (event) revalidateScheduleSurfaces(event.slug);
+
+  return { ...current, isFeatured: true, featuredOrder: swapOrder };
+}
+
 export async function bulkPublishSessions(sessionIds: string[]) {
   await requireAdmin();
 
@@ -546,7 +656,6 @@ export async function bulkPublishSessions(sessionIds: string[]) {
     return [];
   }
 
-  // Get event from first session for revalidation
   const firstSession = await prisma.session.findUnique({
     where: { id: sessionIds[0] },
     select: { eventId: true },
@@ -557,7 +666,6 @@ export async function bulkPublishSessions(sessionIds: string[]) {
     data: { isPublished: true },
   });
 
-  // Fetch updated sessions for return
   const sessions = await prisma.session.findMany({
     where: { id: { in: sessionIds } },
     include: {
@@ -566,7 +674,6 @@ export async function bulkPublishSessions(sessionIds: string[]) {
     },
   });
 
-  // Revalidate
   if (firstSession) {
     const event = await prisma.event.findUnique({
       where: { id: firstSession.eventId },
@@ -581,7 +688,7 @@ export async function bulkPublishSessions(sessionIds: string[]) {
   return sessions;
 }
 
-// ─── TRACK ACTIONS ────────────────────────────────────────────────
+// ─── TRACK ACTIONS ────────────────────────────────
 
 async function getTrackEvent(eventId: string, roomId?: string | null) {
   const event = await prisma.event.findUnique({
@@ -716,7 +823,7 @@ export async function deleteTrack(eventId: string, trackId: string) {
   return { id: track.id };
 }
 
-// ─── WORKSHOP MATERIALS ───────────────────────────────────────────
+// ─── WORKSHOP MATERIALS ───────────────────────────
 
 const workshopMaterialKindSchema = z.enum([
   'handout',

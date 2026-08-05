@@ -51,11 +51,7 @@ describe('public track page isolation and publication gate', () => {
     expect(mocks.trackFindFirst).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { id: 'track-b', eventId: 'event-a-id' },
-        select: expect.objectContaining({
-          sessions: expect.objectContaining({
-            where: { isPublished: true, eventId: 'event-a-id' },
-          }),
-        }),
+        select: { id: true, name: true, description: true, color: true },
       })
     );
     expect(mocks.notFound).toHaveBeenCalledOnce();

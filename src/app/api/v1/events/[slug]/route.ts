@@ -7,6 +7,7 @@ import { NextRequest } from "next/server";
 import { prisma } from "@/lib/db";
 import { validateApiKey, apiResponse, apiError } from "@/lib/api-auth";
 import { isSchedulePublished } from "@/lib/schedule-visibility";
+import { publicSessionSelect } from "@/lib/public-event-contract";
 
 export async function GET(
   request: NextRequest,
@@ -44,17 +45,7 @@ export async function GET(
         },
         sessions: {
           where: { isPublished: true },
-          select: {
-            id: true,
-            title: true,
-            description: true,
-            startTime: true,
-            endTime: true,
-            speakerName: true,
-            sessionType: true,
-            room: { select: { id: true, name: true } },
-            track: { select: { id: true, name: true } },
-          },
+          select: publicSessionSelect,
           orderBy: { startTime: "asc" },
         },
         faqItems: {

@@ -1064,6 +1064,8 @@ model Session {
   slidesUrl         String?
   recordingUrl      String?
   isPublished       Boolean            @default(false)
+  isFeatured        Boolean            @default(false)
+  featuredOrder     Int?
   /// #166 AI recap pipeline (stage 2) — additive, never auto-published.
   /// Public recap page paragraph (organizer must set recapPublished=true).
   recapSummary        String?
@@ -1087,6 +1089,7 @@ model Session {
   @@index([eventId, trackId])
   @@index([eventId, isPublished])
   @@index([eventId, startTime])
+  @@index([eventId, trackId, isFeatured, featuredOrder])
 }
 
 /// Multi-speaker support: denormalized speaker entries per session.

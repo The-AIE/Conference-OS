@@ -11,6 +11,8 @@ import { ScheduleComingSoon } from '@/components/schedule-coming-soon';
 import { tzTimeWithZone } from '@/lib/format-time';
 import { PersonAvatar } from '@/components/person-avatar';
 import { getReadableTextColor } from '@/lib/theme';
+import { selectFeaturedSession } from '@/lib/featured-session';
+import { getPublishedTrackSessions } from '@/lib/public-event-contract';
 import { Clock, MapPin, Star, ArrowRight, Layers } from 'lucide-react';
 
 interface Props {
@@ -58,19 +60,18 @@ export default async function TrackPage({ params }: Props) {
   // Step 3: Load track scoped to this event only
   const track = await prisma.track.findFirst({
     where: { id: trackId, eventId: event.id },
-    select: { id: true, name: true, description: true, color: true, sessions: { where: { isPublished: true, eventId: event.id }, select: { id: true, title: true, sessionType: true, speakerName: true, speakerTitle: true, speakerCompany: true, speakerPhoto: true, description: true, startTime: true, endTime: true, room: { select: { name: true } } } } },
+    select: { id: true, name: true, description: true, color: true },
   });
   if (!track) notFound();
 
-  const sessions = track.sessions;
+  const sessions = await getPublishedTrackSessions({
+    eventId: event.id,
+    trackId: track.id,
+    scheduleStatus: event.scheduleStatus,
+  });
 
-  // Featured talk: first KEYNOTE, else first WORKSHOP, else first TALK
-  const featured =
-    sessions.find((s) => s.sessionType === 'KEYNOTE') ??
-    sessions.find((s) => s.sessionType === 'WORKSHOP') ??
-    sessions.find((s) => s.sessionType === 'TALK') ??
-    sessions[0] ??
-    null;
+  // Curated selections win; the session-type heuristic keeps uncurated tracks useful.
+  const featured = selectFeaturedSession(sessions);
 
   // Remaining sessions (exclude featured)
   const rest = featured ? sessions.filter((s) => s.id !== featured.id) : sessions;

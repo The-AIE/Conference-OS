@@ -224,6 +224,9 @@ export default function SessionModal({
       const baseTags = session?.tags ?? [];
       const tags = withOnePerTimeslotTag(baseTags, formData.onePerTimeslot);
 
+      // isFeatured / featuredOrder are intentionally omitted — they are owned
+      // by toggleFeaturedSession / moveFeaturedSession. Sending stale client
+      // values here undoes a just-made reorder (#1064).
       const data = {
         title: formData.title,
         description: formData.description || null,
