@@ -17,6 +17,10 @@ import {
   CUSTOM_QUESTION_MAPPING_ENABLED,
   parseStoredFieldMappings,
 } from "@/lib/esp/field-mapping";
+import {
+  reconstructSignupRoutingConfig,
+  registrationSignupFlowTags,
+} from "@/lib/esp/signup-routing";
 
 /** Only Beehiiv has a configurable field-mapping engine today (#80). */
 const FIELD_MAPPING_INTEGRATION_ID = "beehiiv";
@@ -29,23 +33,16 @@ const FIELD_MAPPING_INTEGRATION_ID = "beehiiv";
  * unset exactly as before this feature existed (zero behavior change for
  * every event that hasn't opted in).
  */
-async function resolveMappedCustomFields(registration: {
-  eventId: string;
-  ticketType: { name: string };
-  checkInAt: Date | null;
-  answers: readonly { questionId: string; value: unknown }[];
-}): Promise<Record<string, string> | undefined> {
-  const integration = await prisma.eventIntegration.findUnique({
-    where: {
-      eventId_integrationId: {
-        eventId: registration.eventId,
-        integrationId: FIELD_MAPPING_INTEGRATION_ID,
-      },
-    },
-    select: { config: true },
-  });
-
-  const rawMappings = (integration?.config as Record<string, unknown> | null)
+async function resolveMappedCustomFields(
+  config: unknown,
+  registration: {
+    eventId: string;
+    ticketType: { name: string };
+    checkInAt: Date | null;
+    answers: readonly { questionId: string; value: unknown }[];
+  },
+): Promise<Record<string, string> | undefined> {
+  const rawMappings = (config as Record<string, unknown> | null)
     ?.fieldMappings;
   if (!Array.isArray(rawMappings) || rawMappings.length === 0) {
     return undefined;
@@ -166,19 +163,58 @@ export async function syncRegistration(
       };
     }
 
-    // Configurable field-mapping (#80) is Beehiiv-specific for now (its
-    // config lives under EventIntegration.integrationId "beehiiv"). Gate
-    // the extra lookups so Kit/Mailchimp syncs never pay for a query that
-    // can only ever return undefined for them.
-    const mappedCustomFields =
-      registration.event.espProvider === "BEEHIIV"
-        ? await resolveMappedCustomFields({
+    // Configurable field-mapping (#80) and optional registration
+    // signup-flow tags (#79) are both Beehiiv-specific and both live under
+    // the SAME EventIntegration row (integrationId "beehiiv", different
+    // keys of the same `config` JSON blob) — fetch it ONCE and derive both
+    // from that single read instead of two separate queries against the
+    // identical row. Gated behind BEEHIIV so Kit/Mailchimp syncs never pay
+    // for a query that can only ever return undefined/empty for them.
+    let mappedCustomFields: Record<string, string> | undefined;
+    let registrationFlowTags: string[] = [];
+    if (registration.event.espProvider === "BEEHIIV") {
+      const integration = await prisma.eventIntegration.findUnique({
+        where: {
+          eventId_integrationId: {
             eventId: registration.event.id,
-            ticketType: registration.ticketType,
-            checkInAt: registration.checkInAt,
-            answers: registration.answers,
-          })
-        : undefined;
+            integrationId: FIELD_MAPPING_INTEGRATION_ID,
+          },
+        },
+        select: { config: true },
+      });
+
+      mappedCustomFields = await resolveMappedCustomFields(
+        integration?.config,
+        {
+          eventId: registration.event.id,
+          ticketType: registration.ticketType,
+          checkInAt: registration.checkInAt,
+          answers: registration.answers,
+        },
+      );
+
+      // #79: fail-open on the PARSING step only — missing/malformed
+      // routing config never blocks ESP sync or registration. The fetch
+      // above is unguarded (matches #80's pre-existing behavior of
+      // propagating a DB read failure to fail the whole sync); parsing an
+      // already-successfully-fetched JSON blob is not expected to throw,
+      // but this keeps the same defensive posture #79 shipped with.
+      try {
+        const routing = reconstructSignupRoutingConfig(
+          (integration?.config as Record<string, unknown> | null)?.signupRouting,
+        );
+        registrationFlowTags = registrationSignupFlowTags(
+          routing?.registrationSignupFlowId,
+        );
+      } catch {
+        registrationFlowTags = [];
+      }
+    }
+
+    const tags = [
+      registration.ticketType.name,
+      ...registrationFlowTags,
+    ].filter((t, i, arr) => t && arr.indexOf(t) === i);
 
     // Prepare contact parameters
     const contactParams: AddContactParams = {
@@ -188,7 +224,7 @@ export async function syncRegistration(
       organization: registration.organization || "",
       jobTitle: registration.jobTitle || "",
       eventSlug: registration.event.slug,
-      tags: [registration.ticketType.name],
+      tags,
       ...(mappedCustomFields ? { customFields: mappedCustomFields } : {}),
     };
 
@@ -200,10 +236,9 @@ export async function syncRegistration(
     if (existingContact) {
       // Update existing contact with new tag
       try {
-        await provider.applyTag(
-          existingContact.externalId,
-          registration.ticketType.name
-        );
+        for (const tag of tags) {
+          await provider.applyTag(existingContact.externalId, tag);
+        }
         espContactId = existingContact.externalId;
       } catch (error) {
         const errorMessage =

@@ -412,6 +412,8 @@ interface GetBeehiivSignupRoutingConfigResult {
    * shows it as an unresolved selection rather than silently dropping it).
    */
   selectedFlowId?: string | null;
+  /** Registration → ESP sync signup-flow id (#79 registration entry point). */
+  selectedRegistrationFlowId?: string | null;
   /** Best-effort: set when the flow list itself couldn't be fetched (network/API error), while the save UI still renders. */
   flowsError?: string;
   error?: string;
@@ -465,6 +467,8 @@ export async function getBeehiivSignupRoutingConfigAction(
         ?.signupRouting,
     );
     const selectedFlowId = storedRouting?.newsletterBoxSignupFlowId ?? null;
+    const selectedRegistrationFlowId =
+      storedRouting?.registrationSignupFlowId ?? null;
 
     if (!target) {
       return {
@@ -472,6 +476,7 @@ export async function getBeehiivSignupRoutingConfigAction(
         connected: false,
         signupFlows: [],
         selectedFlowId,
+        selectedRegistrationFlowId,
       };
     }
 
@@ -480,13 +485,20 @@ export async function getBeehiivSignupRoutingConfigAction(
         publicationId: target.publicationId,
       });
       const signupFlows = await provider.listSignupFlows();
-      return { success: true, connected: true, signupFlows, selectedFlowId };
+      return {
+        success: true,
+        connected: true,
+        signupFlows,
+        selectedFlowId,
+        selectedRegistrationFlowId,
+      };
     } catch (error) {
       return {
         success: true,
         connected: true,
         signupFlows: [],
         selectedFlowId,
+        selectedRegistrationFlowId,
         flowsError:
           error instanceof Error
             ? error.message
@@ -508,34 +520,36 @@ export async function getBeehiivSignupRoutingConfigAction(
   }
 }
 
+export type SaveBeehiivSignupRoutingInput = {
+  newsletterBoxSignupFlowId?: string | null;
+  registrationSignupFlowId?: string | null;
+};
+
 interface SaveBeehiivSignupRoutingResult {
   success: boolean;
   selectedFlowId?: string | null;
+  selectedRegistrationFlowId?: string | null;
   error?: string;
 }
 
 /**
- * Save (or clear, when `signupFlowId` is null) which Beehiiv signup flow
- * the public newsletter box redirects a subscriber to after a successful
- * `/api/subscribe` for this event (#79). Re-validates the chosen id
- * against a FRESH fetch of the event's live signup flows — mirrors
- * `saveBeehiivFieldMappingsAction`'s "validate against the event's CURRENT
- * catalog" discipline, so a stale/removed flow id can never be saved.
+ * Save Beehiiv signup-flow routing for newsletter box and/or registration
+ * (#79). Either field may be null to clear. Re-validates any non-null id
+ * against a FRESH fetch of live signup flows so a stale/removed flow can
+ * never be saved. Clearing always works even when Beehiiv is disconnected.
+ *
+ * Backward-compat: a bare `string | null` second argument is treated as
+ * newsletter-box only (preserves any existing registration flow id).
  */
 export async function saveBeehiivSignupRoutingAction(
   eventSlug: string,
-  signupFlowId: string | null,
+  input: string | null | SaveBeehiivSignupRoutingInput,
 ): Promise<SaveBeehiivSignupRoutingResult> {
   try {
     const adminId = await requireAdmin().catch(() => null);
     if (!adminId) {
       return { success: false, error: "Unauthorized" };
     }
-
-    if (signupFlowId !== null && typeof signupFlowId !== "string") {
-      return { success: false, error: "Invalid signup flow selection" };
-    }
-    const trimmedFlowId = signupFlowId?.trim() || null;
 
     const event = await prisma.event.findUnique({
       where: { slug: eventSlug },
@@ -551,7 +565,57 @@ export async function saveBeehiivSignupRoutingAction(
       return { success: false, error: "Event not found" };
     }
 
-    if (trimmedFlowId) {
+    // Determine what the caller actually wants to change. Fields the caller
+    // OMITS must be preserved from a FRESH read taken INSIDE the atomic
+    // transaction below, never from a pre-transaction snapshot — otherwise
+    // two concurrent partial saves (one touching only the newsletter field,
+    // one touching only the registration field) can each read a stale copy
+    // of the field they're not changing and clobber the other's newer write
+    // on commit. This is exactly the "lost update" class `withSerializableRetry`
+    // exists to prevent (see its docstring, #80 code review) — but only if
+    // the merge-worthy read happens inside `fn`, where a retry re-runs it.
+    let newsletterSupplied = false;
+    let newsletterValue: string | null = null;
+    let registrationSupplied = false;
+    let registrationValue: string | null = null;
+
+    if (input === null || typeof input === "string") {
+      if (input !== null && typeof input !== "string") {
+        return { success: false, error: "Invalid signup flow selection" };
+      }
+      newsletterSupplied = true;
+      newsletterValue = typeof input === "string" ? input.trim() || null : null;
+      // Legacy single-arg form never touches registration.
+    } else if (input && typeof input === "object" && !Array.isArray(input)) {
+      if ("newsletterBoxSignupFlowId" in input) {
+        const v = input.newsletterBoxSignupFlowId;
+        if (v !== null && v !== undefined && typeof v !== "string") {
+          return { success: false, error: "Invalid newsletter signup flow selection" };
+        }
+        newsletterSupplied = true;
+        newsletterValue = typeof v === "string" ? v.trim() || null : null;
+      }
+      if ("registrationSignupFlowId" in input) {
+        const v = input.registrationSignupFlowId;
+        if (v !== null && v !== undefined && typeof v !== "string") {
+          return {
+            success: false,
+            error: "Invalid registration signup flow selection",
+          };
+        }
+        registrationSupplied = true;
+        registrationValue = typeof v === "string" ? v.trim() || null : null;
+      }
+    } else {
+      return { success: false, error: "Invalid signup flow selection" };
+    }
+
+    const idsToValidate = [
+      newsletterSupplied ? newsletterValue : null,
+      registrationSupplied ? registrationValue : null,
+    ].filter((id): id is string => Boolean(id));
+
+    if (idsToValidate.length > 0) {
       const { resolveBeehiivSubscribeTarget } = await import(
         "@/lib/esp/newsletter-subscribe"
       );
@@ -568,14 +632,20 @@ export async function saveBeehiivSignupRoutingAction(
         publicationId: target.publicationId,
       });
       const liveFlows = await provider.listSignupFlows();
-      if (!liveFlows.some((flow) => flow.id === trimmedFlowId)) {
-        return {
-          success: false,
-          error:
-            "That signup flow no longer exists in Beehiiv. Refresh and pick another.",
-        };
+      const liveIds = new Set(liveFlows.map((f) => f.id));
+      for (const id of idsToValidate) {
+        if (!liveIds.has(id)) {
+          return {
+            success: false,
+            error:
+              "That signup flow no longer exists in Beehiiv. Refresh and pick another.",
+          };
+        }
       }
     }
+
+    let finalNewsletterBoxSignupFlowId: string | null = null;
+    let finalRegistrationSignupFlowId: string | null = null;
 
     await withSerializableRetry(async (tx) => {
       const existing = await tx.eventIntegration.findUnique({
@@ -587,16 +657,34 @@ export async function saveBeehiivSignupRoutingAction(
         },
         select: { config: true },
       });
+
+      // Re-derive the omitted field from THIS attempt's fresh read, not any
+      // snapshot taken before the transaction started.
+      const existingRouting = reconstructSignupRoutingConfig(
+        (existing?.config as Record<string, unknown> | null)?.signupRouting,
+      );
+      finalNewsletterBoxSignupFlowId = newsletterSupplied
+        ? newsletterValue
+        : (existingRouting?.newsletterBoxSignupFlowId ?? null);
+      finalRegistrationSignupFlowId = registrationSupplied
+        ? registrationValue
+        : (existingRouting?.registrationSignupFlowId ?? null);
+
       const preserved = preserveKnownConfigKeys(
         existing?.config,
         SIGNUP_ROUTING_INTEGRATION_ID,
         SIGNUP_ROUTING_OWN_KEYS,
       );
       const nextConfig: Record<string, unknown> = { ...preserved };
-      if (trimmedFlowId) {
-        nextConfig.signupRouting = {
-          newsletterBoxSignupFlowId: trimmedFlowId,
-        };
+      const routing: Record<string, string> = {};
+      if (finalNewsletterBoxSignupFlowId) {
+        routing.newsletterBoxSignupFlowId = finalNewsletterBoxSignupFlowId;
+      }
+      if (finalRegistrationSignupFlowId) {
+        routing.registrationSignupFlowId = finalRegistrationSignupFlowId;
+      }
+      if (Object.keys(routing).length > 0) {
+        nextConfig.signupRouting = routing;
       } else {
         delete nextConfig.signupRouting;
       }
@@ -622,7 +710,11 @@ export async function saveBeehiivSignupRoutingAction(
 
     revalidatePath(`/organizer/events/${eventSlug}/esp`);
 
-    return { success: true, selectedFlowId: trimmedFlowId };
+    return {
+      success: true,
+      selectedFlowId: finalNewsletterBoxSignupFlowId,
+      selectedRegistrationFlowId: finalRegistrationSignupFlowId,
+    };
   } catch (error) {
     console.error(
       "Failed to save Beehiiv signup routing:",

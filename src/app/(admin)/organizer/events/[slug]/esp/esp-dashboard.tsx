@@ -61,6 +61,7 @@ interface EspDashboardProps {
   signupRoutingConnected: boolean;
   signupFlows: BeehiivSignupFlowSummary[];
   initialSelectedSignupFlowId: string | null;
+  initialSelectedRegistrationFlowId?: string | null;
   signupFlowsError?: string;
 }
 
@@ -92,6 +93,7 @@ export default function EspDashboard({
   signupRoutingConnected,
   signupFlows,
   initialSelectedSignupFlowId,
+  initialSelectedRegistrationFlowId = null,
   signupFlowsError,
 }: EspDashboardProps) {
   const router = useRouter();
@@ -458,6 +460,7 @@ export default function EspDashboard({
         connected={signupRoutingConnected}
         signupFlows={signupFlows}
         initialSelectedFlowId={initialSelectedSignupFlowId}
+        initialSelectedRegistrationFlowId={initialSelectedRegistrationFlowId}
         flowsError={signupFlowsError}
       />
 

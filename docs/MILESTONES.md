@@ -164,7 +164,7 @@ re-summary of `AGENTS.md`.
 | Phase | Mutating lanes | Model | Review |
 |-------|----------------:|-------|--------|
 | **Mercury (1.0)** | up to 3 | mid default | full on consent/encryption; spot-check rest |
-| **Venus (2.0)** | 0 (empty, no scope yet) | — | — |
+| **Venus (2.0)** | up to 2, non-overlapping lanes only (active since 2026-08-06 — see change log) | mid default | full on schema/Tier C; spot-check rest |
 | **Earth (3.0)** | 0 (skip-by-default parking lot) | — | — |
 
 ### Session shape
@@ -190,6 +190,7 @@ re-summary of `AGENTS.md`.
 | Date | Change |
 |------|--------|
 | 2026-07-30 | Reorganized again per Mark: **1.0 → Mercury (1.0)**, new **Venus (2.0)** reserved empty for the next release, all `later`-labeled open issues (10) → **Earth (3.0)**. Everything else open (46 issues, excluding meta #673) → Mercury. 1.0/1.1/Enhancements/Mars/Uranus milestones closed (all now 0 open). |
+| 2026-08-06 | **Venus is no longer empty in practice.** Production Hub (#969–#972 closed; #973 Playbook in flight), Beehiiv onboarding (#79), demo shop-window (#918), CRM epic (#875, schema-gated), and related Venus-milestone issues are active next-release work. Prefer Mercury for launch path, but agents may take **non-overlapping Venus lanes** while Mercury PRs sit in CI/review. Track live claims in `docs/fleet-board.md` + open PR bodies — not this table's open counts (always re-query GitHub). |
 | 2026-07-27 | Ticket Tailor chosen as the ticketing platform after a ten-platform evaluation; #781–#785 rescoped, Luma epic (#512–#514) superseded to Enhancements. Spec at `docs/integrations/ticket-tailor.md`. |
 | 2026-07-27 | Replaced M0–M3 with **1.0 / 1.1 / Enhancements**; M0–M3 closed. Ticket sales deferred to ~Oct 2026, which moved the entire money path out of the near term. Scope doc: `docs/MVP-1.0.md`. |
 | 2026-07-26 | Created M0–M3; parked CE/Credly, matchmaking, ads, 10k, reminders, hotel, walkthroughs, IP legal, AI recap, demo avatars into M3. |

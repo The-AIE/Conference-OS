@@ -149,6 +149,8 @@ export default async function EspPage(props: EspPageProps) {
   );
   const initialSelectedFlowId =
     storedSignupRouting?.newsletterBoxSignupFlowId ?? null;
+  const initialSelectedRegistrationFlowId =
+    storedSignupRouting?.registrationSignupFlowId ?? null;
 
   const signupRoutingTarget = resolveBeehiivSubscribeTarget(event);
   let signupFlows: BeehiivSignupFlowSummary[] = [];
@@ -209,6 +211,7 @@ export default async function EspPage(props: EspPageProps) {
         signupRoutingConnected={Boolean(signupRoutingTarget)}
         signupFlows={signupFlows}
         initialSelectedSignupFlowId={initialSelectedFlowId}
+        initialSelectedRegistrationFlowId={initialSelectedRegistrationFlowId}
         signupFlowsError={signupFlowsError}
       />
     </div>

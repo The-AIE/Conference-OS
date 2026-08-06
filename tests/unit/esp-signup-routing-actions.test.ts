@@ -135,13 +135,19 @@ describe("getBeehiivSignupRoutingConfigAction", () => {
       connected: false,
       signupFlows: [],
       selectedFlowId: null,
+      selectedRegistrationFlowId: null,
     });
     expect(mocks.listSignupFlows).not.toHaveBeenCalled();
   });
 
   it("returns the live signup flows and the stored selection when connected", async () => {
     mocks.eventIntegrationFindUnique.mockResolvedValue({
-      config: { signupRouting: { newsletterBoxSignupFlowId: "flow_1" } },
+      config: {
+        signupRouting: {
+          newsletterBoxSignupFlowId: "flow_1",
+          registrationSignupFlowId: "flow_reg",
+        },
+      },
     });
 
     const result = await getBeehiivSignupRoutingConfigAction(SLUG);
@@ -149,6 +155,7 @@ describe("getBeehiivSignupRoutingConfigAction", () => {
     expect(result.success).toBe(true);
     expect(result.connected).toBe(true);
     expect(result.selectedFlowId).toBe("flow_1");
+    expect(result.selectedRegistrationFlowId).toBe("flow_reg");
     expect(result.signupFlows).toEqual([
       { id: "flow_1", name: "Recs", isDefault: true, entryUrl: "https://example.com/recs" },
     ]);
@@ -228,12 +235,39 @@ describe("saveBeehiivSignupRoutingAction", () => {
 
     const result = await saveBeehiivSignupRoutingAction(SLUG, "flow_1");
 
-    expect(result).toEqual({ success: true, selectedFlowId: "flow_1" });
+    expect(result).toEqual({
+      success: true,
+      selectedFlowId: "flow_1",
+      selectedRegistrationFlowId: null,
+    });
     expect(mocks.eventIntegrationUpsert).toHaveBeenCalledTimes(1);
     const call = mocks.eventIntegrationUpsert.mock.calls[0][0];
     expect(call.update.config).toEqual({
       fieldMappings: [{ id: "r1", source: "ticketTypeName", target: "tier", transform: "copy" }],
       signupRouting: { newsletterBoxSignupFlowId: "flow_1" },
+    });
+  });
+
+  it("saves both newsletter and registration flow ids", async () => {
+    mocks.listSignupFlows.mockResolvedValue([
+      { id: "flow_1", name: "Recs", isDefault: true, entryUrl: "https://example.com/recs" },
+      { id: "flow_reg", name: "Reg", isDefault: false, entryUrl: null },
+    ]);
+
+    const result = await saveBeehiivSignupRoutingAction(SLUG, {
+      newsletterBoxSignupFlowId: "flow_1",
+      registrationSignupFlowId: "flow_reg",
+    });
+
+    expect(result).toEqual({
+      success: true,
+      selectedFlowId: "flow_1",
+      selectedRegistrationFlowId: "flow_reg",
+    });
+    const call = mocks.eventIntegrationUpsert.mock.calls[0][0];
+    expect(call.update.config.signupRouting).toEqual({
+      newsletterBoxSignupFlowId: "flow_1",
+      registrationSignupFlowId: "flow_reg",
     });
   });
 
@@ -245,9 +279,47 @@ describe("saveBeehiivSignupRoutingAction", () => {
 
     const result = await saveBeehiivSignupRoutingAction(SLUG, null);
 
-    expect(result).toEqual({ success: true, selectedFlowId: null });
+    expect(result).toEqual({
+      success: true,
+      selectedFlowId: null,
+      selectedRegistrationFlowId: null,
+    });
     expect(mocks.listSignupFlows).not.toHaveBeenCalled();
     const call = mocks.eventIntegrationUpsert.mock.calls[0][0];
     expect(call.update.config).toEqual({});
+  });
+
+  it("preserves a concurrently-written field from a single fresh in-transaction read, not a pre-transaction snapshot (lost-update guard)", async () => {
+    // The row already has a registration flow — as if a DIFFERENT, concurrent
+    // save committed it after this request loaded the page. This save only
+    // supplies the newsletter field. The omitted registration field must be
+    // read fresh from INSIDE the same transaction that performs the write —
+    // not from any read taken before the transaction opened — or a
+    // concurrent partial save can be silently overwritten with a stale
+    // value (the class of bug `withSerializableRetry` exists to prevent).
+    mocks.eventIntegrationFindUnique.mockResolvedValue({
+      config: {
+        signupRouting: { registrationSignupFlowId: "flow_reg_concurrent" },
+      },
+    });
+
+    const result = await saveBeehiivSignupRoutingAction(SLUG, {
+      newsletterBoxSignupFlowId: "flow_1",
+    });
+
+    expect(result).toEqual({
+      success: true,
+      selectedFlowId: "flow_1",
+      selectedRegistrationFlowId: "flow_reg_concurrent",
+    });
+    const call = mocks.eventIntegrationUpsert.mock.calls[0][0];
+    expect(call.update.config.signupRouting).toEqual({
+      newsletterBoxSignupFlowId: "flow_1",
+      registrationSignupFlowId: "flow_reg_concurrent",
+    });
+    // Exactly one read of the row: the merge decision and the write must
+    // come from the SAME read (inside the transaction), so a retry re-runs
+    // both together instead of retrying the write against a stale merge.
+    expect(mocks.eventIntegrationFindUnique).toHaveBeenCalledTimes(1);
   });
 });

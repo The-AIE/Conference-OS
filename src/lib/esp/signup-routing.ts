@@ -10,30 +10,48 @@
  * entry point — registration opt-in, newsletter box on the event site,
  * community join").
  *
- * Scope this iteration: only the "newsletter box" entry point
- * (`/api/subscribe`, `<NewsletterSignupForm>`) is wired end-to-end — it is
- * the only one of the three with an already-existing, reachable public
- * code path today. "Registration opt-in" (checkout-time consent, part of
- * #20's Tier-C checkout-compliance build) and "community join" (Beehiiv
- * Community itself, B36) don't have an equivalent existing entry point to
- * attach routing to yet; adding a key here for either would be UI for a
- * feature that doesn't exist. Tracked as explicit follow-up scope, not
- * silently dropped — see the issue this ships against.
+ * Entry points wired end-to-end:
+ * - **Newsletter box** (`/api/subscribe`, `<NewsletterSignupForm>`): after a
+ *   successful subscribe, redirect to the chosen flow's first step URL.
+ * - **Registration** (ESP outbound sync via `syncRegistration`): when a
+ *   registration is pushed to Beehiiv, apply a stable tag
+ *   `signup-flow:<flowId>` so Beehiiv automations/signup sequences can pick
+ *   the subscriber up without a post-checkout redirect. No flow selected →
+ *   plain subscribe/sync (never blocks registration).
  *
- * Deliberately NOT `server-only`: like field-mapping.ts, this is a pure
- * data transform reusable from both server actions and (if ever needed) a
- * client-side preview, with zero DB/env access of its own.
+ * "Community join" (Beehiiv Community, B36) still has no reachable COS entry
+ * point — intentionally not configured here.
+ *
+ * Deliberately NOT `server-only`: pure data transform reusable from server
+ * actions and unit tests, with zero DB/env access of its own.
  */
 
 export interface SignupRoutingConfig {
   /**
-   * The Beehiiv signup flow whose first step a subscriber is redirected to
-   * immediately after a successful `/api/subscribe` call for THIS event
-   * (i.e. the public "stay in the loop" newsletter box). `undefined` means
-   * no redirect — the existing "You're subscribed!" inline confirmation
-   * stays unchanged.
+   * Beehiiv signup flow whose first step a subscriber is redirected to
+   * immediately after a successful `/api/subscribe` for THIS event.
+   * `undefined` means no redirect — plain inline confirmation.
    */
   newsletterBoxSignupFlowId?: string;
+  /**
+   * Beehiiv signup flow associated with registration → ESP sync (#79).
+   * Applied as tags on the subscription (never a hard redirect after
+   * checkout). `undefined` means plain subscribe/sync only.
+   */
+  registrationSignupFlowId?: string;
+}
+
+/**
+ * Stable Beehiiv tags applied when a registration is synced and a
+ * registration signup flow is configured. Organizers map these tags to
+ * automations inside Beehiiv; ConferenceOS does not run welcome sequences.
+ */
+export function registrationSignupFlowTags(
+  flowId: string | null | undefined,
+): string[] {
+  const id = typeof flowId === "string" ? flowId.trim() : "";
+  if (!id) return [];
+  return [`signup-flow:${id}`, "registration-opt-in"];
 }
 
 /**
@@ -41,9 +59,9 @@ export interface SignupRoutingConfig {
  * original input" (this campaign's established #80-review lesson: a
  * validator that only checks shape and then preserves the raw value lets
  * any OTHER property on that same object ride along unexamined). Returns a
- * freshly-constructed object containing only the one field this codebase
- * recognizes, or `undefined` when there is nothing valid to keep — never
- * the original `value` reference.
+ * freshly-constructed object containing only the recognized fields, or
+ * `undefined` when there is nothing valid to keep — never the original
+ * `value` reference.
  */
 export function reconstructSignupRoutingConfig(
   value: unknown,
@@ -53,11 +71,20 @@ export function reconstructSignupRoutingConfig(
   }
 
   const raw = value as Record<string, unknown>;
-  const flowId = raw.newsletterBoxSignupFlowId;
+  const out: SignupRoutingConfig = {};
 
-  if (typeof flowId === "string" && flowId.trim()) {
-    return { newsletterBoxSignupFlowId: flowId.trim() };
+  const newsletter = raw.newsletterBoxSignupFlowId;
+  if (typeof newsletter === "string" && newsletter.trim()) {
+    out.newsletterBoxSignupFlowId = newsletter.trim();
   }
 
-  return undefined;
+  const registration = raw.registrationSignupFlowId;
+  if (typeof registration === "string" && registration.trim()) {
+    out.registrationSignupFlowId = registration.trim();
+  }
+
+  if (!out.newsletterBoxSignupFlowId && !out.registrationSignupFlowId) {
+    return undefined;
+  }
+  return out;
 }

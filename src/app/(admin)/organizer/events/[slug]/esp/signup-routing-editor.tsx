@@ -6,16 +6,9 @@
  */
 
 /**
- * Onboarding entry-point routing editor (#79, backlog B38): lets an
- * organizer pick which Beehiiv signup flow drives the "newsletter box"
- * entry point (the public `<NewsletterSignupForm>` / `/api/subscribe`).
- * A subscriber who signs up through this event's newsletter box is
- * redirected to the chosen flow's first step immediately after a
- * successful subscribe, instead of the plain inline confirmation.
- *
- * "Registration opt-in" and "community join" entry points from B38's own
- * text are NOT built here — see signup-routing.ts's file-level comment for
- * why (no existing reachable code path to attach routing to yet).
+ * Onboarding entry-point routing editor (#79, backlog B38):
+ * - Newsletter box → post-subscribe redirect to a Beehiiv signup flow
+ * - Registration → ESP sync tags (`signup-flow:<id>`) for Beehiiv automations
  */
 
 import { useId, useState } from "react";
@@ -29,6 +22,7 @@ interface SignupRoutingEditorProps {
   connected: boolean;
   signupFlows: BeehiivSignupFlowSummary[];
   initialSelectedFlowId: string | null;
+  initialSelectedRegistrationFlowId?: string | null;
   flowsError?: string;
 }
 
@@ -39,34 +33,51 @@ export default function SignupRoutingEditor({
   connected,
   signupFlows,
   initialSelectedFlowId,
+  initialSelectedRegistrationFlowId = null,
   flowsError,
 }: SignupRoutingEditorProps) {
   const router = useRouter();
-  const selectId = useId();
-  const [draftFlowId, setDraftFlowId] = useState(initialSelectedFlowId ?? NONE_VALUE);
+  const newsletterSelectId = useId();
+  const registrationSelectId = useId();
+  const [newsletterFlowId, setNewsletterFlowId] = useState(
+    initialSelectedFlowId ?? NONE_VALUE,
+  );
+  const [registrationFlowId, setRegistrationFlowId] = useState(
+    initialSelectedRegistrationFlowId ?? NONE_VALUE,
+  );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
-  const savedFlowStillListed =
+  const newsletterStillListed =
     !initialSelectedFlowId ||
     signupFlows.some((flow) => flow.id === initialSelectedFlowId);
+  const registrationStillListed =
+    !initialSelectedRegistrationFlowId ||
+    signupFlows.some((flow) => flow.id === initialSelectedRegistrationFlowId);
 
   const handleSave = async () => {
     setSaving(true);
     setError(null);
     setSuccess(null);
     try {
-      const result = await saveBeehiivSignupRoutingAction(
-        eventSlug,
-        draftFlowId || null,
-      );
+      const result = await saveBeehiivSignupRoutingAction(eventSlug, {
+        newsletterBoxSignupFlowId: newsletterFlowId || null,
+        registrationSignupFlowId: registrationFlowId || null,
+      });
       if (result.success) {
-        setSuccess(
-          result.selectedFlowId
-            ? "Newsletter box will now redirect to the selected signup flow."
-            : "Signup-flow redirect cleared — the newsletter box shows its plain confirmation again.",
-        );
+        const parts: string[] = [];
+        if (result.selectedFlowId) {
+          parts.push("newsletter box redirects to its signup flow");
+        } else {
+          parts.push("newsletter box uses plain confirmation");
+        }
+        if (result.selectedRegistrationFlowId) {
+          parts.push("registration ESP sync tags the chosen signup flow");
+        } else {
+          parts.push("registration ESP sync has no signup-flow tag");
+        }
+        setSuccess(`Saved — ${parts.join("; ")}.`);
         router.refresh();
       } else {
         setError(result.error || "Failed to save signup routing");
@@ -84,10 +95,9 @@ export default function SignupRoutingEditor({
         Onboarding entry points
       </h2>
       <p className="mt-1 text-sm text-gray-400">
-        Route the newsletter box (the public &ldquo;stay in the loop&rdquo;
-        form on this event&rsquo;s page) through a Beehiiv signup flow.
-        Subscribers are redirected to the flow&rsquo;s first step right
-        after subscribing, instead of the plain confirmation message.
+        Pick which Beehiiv signup flows drive ConferenceOS entry points.
+        Welcome sequences and tagging stay in Beehiiv — we only subscribe and
+        route (newsletter redirect or registration tags).
       </p>
 
       {error && (
@@ -113,81 +123,96 @@ export default function SignupRoutingEditor({
           className="mt-4 rounded-lg border border-amber-500/20 bg-amber-500/10 p-3 text-sm text-amber-200"
         >
           Beehiiv isn&rsquo;t connected for this event yet — enable ESP above
-          with Beehiiv and a publication ID to pick a signup flow.
-          {initialSelectedFlowId && (
-            <span className="mt-2 block">
-              A routing choice is still saved ({initialSelectedFlowId}) from
-              before. Reconnect Beehiiv to verify it, or clear it below.
-            </span>
+          with Beehiiv and a publication ID to pick signup flows.
+        </div>
+      ) : (
+        <div className="mt-4 space-y-5">
+          {flowsError && (
+            <div
+              role="status"
+              className="rounded-lg border border-amber-500/20 bg-amber-500/10 p-3 text-sm text-amber-200"
+            >
+              Could not refresh signup flows from Beehiiv: {flowsError}
+            </div>
           )}
-        </div>
-      ) : flowsError ? (
-        <div
-          role="alert"
-          className="mt-4 rounded-lg border border-red-500/20 bg-red-500/10 p-3 text-sm text-red-400"
-        >
-          Couldn&rsquo;t load Beehiiv signup flows: {flowsError}
-        </div>
-      ) : signupFlows.length === 0 ? (
-        <div
-          role="status"
-          className="mt-4 rounded-lg border border-slate-600 bg-slate-900/50 p-3 text-sm text-gray-400"
-        >
-          No signup flows found for this publication yet. Create one in
-          Beehiiv, then return here.
-        </div>
-      ) : null}
 
-      {initialSelectedFlowId && !savedFlowStillListed && connected && !flowsError && (
-        <div
-          role="status"
-          className="mt-4 rounded-lg border border-amber-500/20 bg-amber-500/10 p-3 text-sm text-amber-200"
-        >
-          The previously-saved flow ({initialSelectedFlowId}) no longer
-          appears in this publication&rsquo;s signup flows — it may have been
-          renamed or deleted in Beehiiv. Pick another, or clear it below.
+          <div>
+            <label
+              htmlFor={newsletterSelectId}
+              className="block text-sm font-medium text-gray-200"
+            >
+              Newsletter box flow
+            </label>
+            <p className="mt-0.5 text-xs text-gray-500">
+              After a successful public subscribe, redirect to this flow&rsquo;s
+              first step (optional).
+            </p>
+            <select
+              id={newsletterSelectId}
+              value={newsletterFlowId}
+              onChange={(e) => setNewsletterFlowId(e.target.value)}
+              className="mt-2 w-full rounded-md border border-slate-600 bg-slate-900 px-3 py-2 text-sm text-white"
+            >
+              <option value={NONE_VALUE}>None — plain confirmation</option>
+              {!newsletterStillListed && initialSelectedFlowId && (
+                <option value={initialSelectedFlowId}>
+                  {initialSelectedFlowId} (saved — not in live list)
+                </option>
+              )}
+              {signupFlows.map((flow) => (
+                <option key={flow.id} value={flow.id}>
+                  {flow.name}
+                  {flow.isDefault ? " (default)" : ""}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label
+              htmlFor={registrationSelectId}
+              className="block text-sm font-medium text-gray-200"
+            >
+              Registration opt-in flow
+            </label>
+            <p className="mt-0.5 text-xs text-gray-500">
+              When a registration is synced to Beehiiv, tag the subscriber with{" "}
+              <code className="rounded bg-slate-900 px-1">{"signup-flow:<id>"}</code>{" "}
+              so your Beehiiv automation can enroll them. Never blocks
+              registration if unset.
+            </p>
+            <select
+              id={registrationSelectId}
+              value={registrationFlowId}
+              onChange={(e) => setRegistrationFlowId(e.target.value)}
+              className="mt-2 w-full rounded-md border border-slate-600 bg-slate-900 px-3 py-2 text-sm text-white"
+            >
+              <option value={NONE_VALUE}>None — plain ESP sync only</option>
+              {!registrationStillListed && initialSelectedRegistrationFlowId && (
+                <option value={initialSelectedRegistrationFlowId}>
+                  {initialSelectedRegistrationFlowId} (saved — not in live list)
+                </option>
+              )}
+              {signupFlows.map((flow) => (
+                <option key={`reg-${flow.id}`} value={flow.id}>
+                  {flow.name}
+                  {flow.isDefault ? " (default)" : ""}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleSave}
+            disabled={saving}
+            className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-500 disabled:opacity-50"
+          >
+            {saving && <LoadingSpinner className="h-4 w-4" />}
+            Save entry-point routing
+          </button>
         </div>
       )}
-
-      <div className="mt-4">
-        <label
-          htmlFor={selectId}
-          className="mb-2 block text-sm font-medium text-gray-300"
-        >
-          Newsletter box redirect
-        </label>
-        <select
-          id={selectId}
-          value={draftFlowId}
-          onChange={(e) => setDraftFlowId(e.target.value)}
-          disabled={saving || (connected && signupFlows.length === 0 && !flowsError)}
-          className="w-full rounded border border-slate-600 bg-slate-700 px-3 py-2 text-white focus:border-blue-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          <option value={NONE_VALUE}>None — plain confirmation message</option>
-          {signupFlows.map((flow) => (
-            <option key={flow.id} value={flow.id}>
-              {flow.name}
-              {flow.isDefault ? " (default)" : ""}
-              {flow.entryUrl ? "" : " — no destination URL"}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      <button
-        type="button"
-        onClick={handleSave}
-        disabled={saving}
-        className="mt-4 inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 disabled:cursor-not-allowed disabled:opacity-50"
-      >
-        {saving ? (
-          <>
-            <LoadingSpinner /> Saving…
-          </>
-        ) : (
-          "Save routing"
-        )}
-      </button>
     </div>
   );
 }
