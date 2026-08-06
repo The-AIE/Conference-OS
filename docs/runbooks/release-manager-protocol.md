@@ -119,7 +119,22 @@ node scripts/release-manager/audit.mjs
 **Goal:** Close the audit finding that Production can bypass `main`, and that
 merges ship without independent review / green checks.
 
-### 4.1 Required status check contexts
+**Not currently applied (2026-08-06).** Live `main` protection today is the
+lighter step below, not this section's target — deliberately chosen to keep
+agent-driven velocity while still catching what actually broke `main` that
+day (a syntax error, a type error, a lint-boundary violation, none of which
+had *any* required check before). Running this mode's `--apply` turns on
+`enforce_admins: true` and `required_approving_review_count: 1`, which stops
+all self-merge (including `gh pr merge --admin`) until a real approval
+source is wired up — that's a deliberate, larger decision, not a doc fix.
+
+**Currently live:** `required_status_checks.contexts = [quality,
+build-e2e-required, DCO]` only, `enforce_admins: false`,
+`required_approving_review_count: 0`. `review-evidence` is real (see
+`docs/runbooks/merge-cadence.md`) but is not in the required list, so it's
+informational, not a merge gate, until/unless harden mode is applied.
+
+### 4.1 Required status check contexts (harden-mode target)
 
 Keep in sync with live protection and CI job names:
 
