@@ -32,6 +32,8 @@ const mocks = vi.hoisted(() => ({
   taskFindMany: vi.fn(),
   milestoneFindMany: vi.fn(),
   taskGroupBy: vi.fn(),
+  templateUpsert: vi.fn(),
+  templateFindMany: vi.fn(),
   notFound: vi.fn(() => {
     throw new Error('NEXT_NOT_FOUND');
   }),
@@ -52,6 +54,7 @@ vi.mock('@/lib/db', () => ({
     project: { findFirst: mocks.projectFindFirst, findMany: mocks.projectFindMany },
     projectTask: { findMany: mocks.taskFindMany, groupBy: mocks.taskGroupBy },
     projectMilestone: { findMany: mocks.milestoneFindMany },
+    projectTemplate: { upsert: mocks.templateUpsert, findMany: mocks.templateFindMany },
   },
 }));
 
@@ -100,6 +103,8 @@ beforeEach(() => {
   mocks.milestoneFindMany.mockResolvedValue([]);
   mocks.projectFindMany.mockResolvedValue([]);
   mocks.taskGroupBy.mockResolvedValue([]);
+  mocks.templateUpsert.mockResolvedValue({});
+  mocks.templateFindMany.mockResolvedValue([]);
 });
 
 describe('projects/[projectId]/page.tsx — event-scoped gate (round 2 HIGH finding)', () => {

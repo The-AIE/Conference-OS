@@ -8,6 +8,7 @@ export const dynamic = 'force-dynamic';
 import { notFound } from 'next/navigation';
 import { prisma } from '@/lib/db';
 import { requireEventScopedPageAccess } from '@/lib/event-member';
+import { ensureAndListProjectTemplates } from '@/lib/project-template-seed';
 import ProjectsListManager from './projects-list-manager';
 
 interface ProjectsPageProps {
@@ -19,7 +20,7 @@ export default async function ProjectsPage({ params }: ProjectsPageProps) {
 
   const event = await prisma.event.findUnique({
     where: { slug },
-    select: { id: true, slug: true, name: true },
+    select: { id: true, slug: true, name: true, startDate: true },
   });
   if (!event) notFound();
 
@@ -59,11 +60,18 @@ export default async function ProjectsPage({ params }: ProjectsPageProps) {
     doneCounts.map((row) => [row.projectId, row._count._all])
   );
 
+  // Curated Playbooks (#973) — upsert defaults, then list for the picker.
+  const templates = await ensureAndListProjectTemplates();
+
   return (
     <ProjectsListManager
       eventId={event.id}
       slug={event.slug}
       readOnly={access.readOnly}
+      eventStartDate={
+        event.startDate ? event.startDate.toISOString().slice(0, 10) : null
+      }
+      templates={templates}
       projects={projects.map((p) => ({
         id: p.id,
         name: p.name,

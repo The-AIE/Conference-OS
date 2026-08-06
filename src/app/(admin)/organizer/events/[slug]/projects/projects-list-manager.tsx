@@ -8,9 +8,12 @@
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { Archive, ArchiveRestore, FolderKanban, Plus, Users, X } from 'lucide-react';
+import { Archive, ArchiveRestore, BookOpen, FolderKanban, Plus, Users, X } from 'lucide-react';
 import type { ProjectFormInput } from '@/lib/project-task-forms';
 import { createProjectAction, setProjectStatusAction } from './actions';
+import PlaybookModal, {
+  type PlaybookTemplateOption,
+} from './playbook-modal';
 
 export interface ProjectRow {
   id: string;
@@ -29,16 +32,23 @@ export default function ProjectsListManager({
   slug,
   readOnly,
   projects,
+  templates = [],
+  eventStartDate = null,
 }: {
   eventId: string;
   slug: string;
   readOnly: boolean;
   projects: ProjectRow[];
+  /** Curated + custom Playbook templates (#973). */
+  templates?: PlaybookTemplateOption[];
+  /** YYYY-MM-DD event start for T-offset preview; null if unset. */
+  eventStartDate?: string | null;
 }) {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
   const [showForm, setShowForm] = useState(false);
+  const [showPlaybook, setShowPlaybook] = useState(false);
   const [form, setForm] = useState<ProjectFormInput>(EMPTY_FORM);
   const [showArchived, setShowArchived] = useState(false);
 
@@ -102,18 +112,33 @@ export default function ProjectsListManager({
             Team
           </Link>
           {!readOnly && (
-            <button
-              type="button"
-              onClick={() => {
-                setForm(EMPTY_FORM);
-                setShowForm(true);
-                setError(null);
-              }}
-              className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-500"
-            >
-              <Plus className="h-4 w-4" aria-hidden={true} />
-              New project
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowPlaybook(true);
+                  setShowForm(false);
+                  setError(null);
+                }}
+                className="flex items-center gap-2 rounded-lg border border-blue-500/50 bg-blue-500/10 px-4 py-2 text-sm font-medium text-blue-100 hover:bg-blue-500/20"
+              >
+                <BookOpen className="h-4 w-4" aria-hidden={true} />
+                New from Playbook
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setForm(EMPTY_FORM);
+                  setShowForm(true);
+                  setShowPlaybook(false);
+                  setError(null);
+                }}
+                className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-500"
+              >
+                <Plus className="h-4 w-4" aria-hidden={true} />
+                New project
+              </button>
+            </>
           )}
         </div>
       </div>
@@ -253,6 +278,16 @@ export default function ProjectsListManager({
             </div>
           ))}
         </div>
+      )}
+
+      {showPlaybook && !readOnly && (
+        <PlaybookModal
+          slug={slug}
+          eventId={eventId}
+          templates={templates}
+          eventStartDate={eventStartDate}
+          onClose={() => setShowPlaybook(false)}
+        />
       )}
     </div>
   );
