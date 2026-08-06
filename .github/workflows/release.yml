@@ -11,15 +11,28 @@ on:
 
 permissions:
   contents: write
+  # security-gate.yml's secrets job requests pull-requests: write (gitleaks PR
+  # comments). On workflow_call the callee cannot elevate beyond the caller, so
+  # omitting this caused startup_failure with zero jobs on tag push (#996).
+  pull-requests: write
 
 jobs:
   # Hard security gate — the GitHub Release is not created if this fails.
   security-gate:
     uses: ./.github/workflows/security-gate.yml
+    # Explicitly pass the permission set the callee jobs declare. Without this
+    # (or top-level pull-requests: write), reusable-workflow validation fails
+    # before any job is scheduled — GitHub reports conclusion startup_failure.
+    permissions:
+      contents: read
+      pull-requests: write
+    secrets: inherit
 
   github-release:
     needs: security-gate
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v7
         with:
