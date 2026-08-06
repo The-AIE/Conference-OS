@@ -24,6 +24,7 @@ export const ALLOWED_CLERK_IMPORT_FILES = new Set([
   "src/app/sign-up/[[...sign-up]]/page.tsx",
   "src/components/account-user-button.tsx",
   "src/components/bug-reporter.tsx",
+  "src/components/qa-walkthrough-panel.tsx",
   "src/components/clerk-provider-wrapper.tsx",
   "src/components/qa-walkthrough-panel.tsx",
   "src/app/(public)/profile/clerk-account-section.tsx",

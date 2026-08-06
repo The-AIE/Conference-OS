@@ -9,6 +9,11 @@
  *
  * Pure helpers for page-context capture, export shaping, and optional
  * GitHub issue mirroring. Schema lives on main (BugReport) — no migrations.
+ *
+ * Shared by:
+ * - Signed-in / demo-session BugReporter (#291)
+ * - Report-a-problem widget + error boundary (#46a)
+ * - QA walkthrough panel (#1059) — marks pageContext.qaWalkthrough
  */
 
 import {
@@ -32,6 +37,37 @@ export function isBugReportStatus(value: unknown): value is BugReportStatus {
   );
 }
 
+// ── Source classification (QA / error boundary / general) ────
+
+export const BUG_REPORT_SOURCES = ['ALL', 'QA', 'ERROR', 'GENERAL'] as const;
+export type BugReportSourceFilter = (typeof BUG_REPORT_SOURCES)[number];
+export type BugReportSource = Exclude<BugReportSourceFilter, 'ALL'>;
+
+export function isBugReportSourceFilter(
+  value: unknown
+): value is BugReportSourceFilter {
+  return (
+    typeof value === 'string' &&
+    (BUG_REPORT_SOURCES as readonly string[]).includes(value)
+  );
+}
+
+/**
+ * Sanitize a client-supplied metadata token before storage / GitHub mirror.
+ * Strips control, zero-width, and bidi characters and constrains to a safe
+ * character class so the value cannot break Markdown formatting.
+ */
+function sanitizeContextToken(raw: string, maxLen: number): string | undefined {
+  const cleaned = raw
+    // eslint-disable-next-line no-control-regex -- intentional control/bidi strip
+    .replace(/[\u0000-\u001F\u007F\u200B-\u200F\u202A-\u202E\u2066-\u2069]/g, '')
+    .trim();
+  if (!cleaned) return undefined;
+  // Allow alphanumerics, separators common in keys/codes, and limited punctuation.
+  const safe = cleaned.replace(/[^A-Za-z0-9_.:\-/@]/g, '').slice(0, maxLen);
+  return safe || undefined;
+}
+
 // ── Page context ────────────────────────────────────────────
 
 export type BugReportPageContext = {
@@ -40,6 +76,14 @@ export type BugReportPageContext = {
   viewport?: { width: number; height: number };
   userAgent?: string;
   capturedAt?: string;
+  /** Set by QA walkthrough panel (#1059). */
+  qaWalkthrough?: boolean;
+  /** Registry key from src/lib/qa/page-tree.ts when submitted from QA mode. */
+  qaPageKey?: string;
+  /** Error registry code when reported from AppErrorBoundary (#46a). */
+  errorCode?: string;
+  /** Logical source label (e.g. error-boundary, root). */
+  source?: string;
   [key: string]: unknown;
 };
 
@@ -58,6 +102,49 @@ export function capturePageContextClient(): BugReportPageContext {
       typeof navigator !== 'undefined' ? navigator.userAgent : undefined,
     capturedAt: new Date().toISOString(),
   };
+}
+
+/** True when pageContext was produced by the QA walkthrough panel. */
+export function isQaWalkthroughContext(ctx: unknown): boolean {
+  if (ctx == null || typeof ctx !== 'object' || Array.isArray(ctx)) return false;
+  const c = ctx as BugReportPageContext;
+  if (c.qaWalkthrough === true) return true;
+  if (typeof c.qaPageKey === 'string' && c.qaPageKey.trim()) return true;
+  return false;
+}
+
+/**
+ * Classify a stored BugReport for triage filters.
+ * Prefers structured pageContext; falls back to description markers from
+ * the anonymous report-problem route (which folds code/source into text).
+ */
+export function classifyBugReportSource(report: {
+  pageContext?: unknown;
+  title?: string | null;
+  description?: string | null;
+}): BugReportSource {
+  if (isQaWalkthroughContext(report.pageContext)) return 'QA';
+
+  const ctx =
+    report.pageContext &&
+    typeof report.pageContext === 'object' &&
+    !Array.isArray(report.pageContext)
+      ? (report.pageContext as BugReportPageContext)
+      : null;
+
+  if (ctx?.source === 'error-boundary' || ctx?.errorCode) return 'ERROR';
+
+  const desc = report.description ?? '';
+  // Anchor to the leading [code: … · source: error-boundary] prefix that the
+  // anonymous report-problem route emits, not free-text quotes of error codes.
+  if (/^\[[^\]]*\bcode:\s*ERR_[^\]]*\]/i.test(desc.trim())) {
+    return 'ERROR';
+  }
+
+  const title = report.title ?? '';
+  if (/^QA feedback:/i.test(title)) return 'QA';
+
+  return 'GENERAL';
 }
 
 /** Normalize/clamp a client-supplied pageContext blob for storage. */
@@ -96,6 +183,25 @@ export function normalizePageContext(
         height: Math.max(0, Math.min(height, 100_000)),
       };
     }
+  }
+
+  // QA walkthrough (#1059) — must survive storage so triage can filter.
+  if (src.qaWalkthrough === true) {
+    out.qaWalkthrough = true;
+  }
+  if (typeof src.qaPageKey === 'string' && src.qaPageKey.trim()) {
+    const key = sanitizeContextToken(src.qaPageKey, 128);
+    if (key) out.qaPageKey = key;
+  }
+
+  // Error-boundary / report-problem structured metadata (#46a).
+  if (typeof src.errorCode === 'string' && src.errorCode.trim()) {
+    const code = sanitizeContextToken(src.errorCode, 64);
+    if (code) out.errorCode = code;
+  }
+  if (typeof src.source === 'string' && src.source.trim()) {
+    const source = sanitizeContextToken(src.source, 128);
+    if (source) out.source = source;
   }
 
   return Object.keys(out).length > 0 ? out : null;
@@ -405,6 +511,11 @@ export function buildGitHubIssueBody(report: {
     }
     if (c.userAgent) lines.push(`- **User-Agent:** \`${c.userAgent}\``);
     if (c.capturedAt) lines.push(`- **Captured at:** ${c.capturedAt}`);
+    if (c.qaWalkthrough) lines.push(`- **QA walkthrough:** yes`);
+    if (c.qaPageKey) lines.push(`- **QA page key:** \`${c.qaPageKey}\``);
+    if (c.errorCode) lines.push(`- **Error code:** \`${c.errorCode}\``);
+    // Always backtick source so client-supplied tokens cannot break Markdown.
+    if (c.source) lines.push(`- **Source:** \`${c.source}\``);
   } else if (typeof ctx === 'string' && ctx) {
     lines.push(`- **Raw context:** ${ctx.slice(0, DEFAULT_SHORT_TEXT_MAX)}`);
   }

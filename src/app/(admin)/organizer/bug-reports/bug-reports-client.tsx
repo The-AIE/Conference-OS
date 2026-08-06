@@ -17,7 +17,11 @@ import {
   Loader2,
 } from 'lucide-react';
 import {
+  BUG_REPORT_SOURCES,
   BUG_REPORT_STATUSES,
+  classifyBugReportSource,
+  type BugReportSource,
+  type BugReportSourceFilter,
   type BugReportStatus,
 } from '@/lib/bug-reports';
 import {
@@ -46,6 +50,7 @@ export type BugReportRow = {
 type Props = {
   rows: BugReportRow[];
   initialStatus: BugReportStatus | 'ALL';
+  initialSource?: BugReportSourceFilter;
   githubConfigured: boolean;
   page?: number;
   pageSize?: number;
@@ -77,6 +82,18 @@ function statusBadgeClass(status: string): string {
   }
 }
 
+function sourceBadgeClass(source: BugReportSource): string {
+  switch (source) {
+    case 'QA':
+      return 'bg-violet-900/40 text-violet-200 border-violet-700/60';
+    case 'ERROR':
+      return 'bg-rose-900/40 text-rose-200 border-rose-700/60';
+    case 'GENERAL':
+    default:
+      return 'bg-slate-800 text-slate-300 border-slate-600';
+  }
+}
+
 function formatContext(ctx: unknown): string {
   if (ctx == null) return '—';
   if (typeof ctx === 'string') return ctx;
@@ -90,6 +107,7 @@ function formatContext(ctx: unknown): string {
 export function BugReportsClient({
   rows,
   initialStatus,
+  initialSource = 'ALL',
   githubConfigured,
   page = 1,
   pageSize = 50,
@@ -100,6 +118,8 @@ export function BugReportsClient({
   const [statusFilter, setStatusFilter] = useState<BugReportStatus | 'ALL'>(
     initialStatus
   );
+  const [sourceFilter, setSourceFilter] =
+    useState<BugReportSourceFilter>(initialSource);
   const [expandedId, setExpandedId] = useState<string | null>(
     rows[0]?.id ?? null
   );
@@ -111,17 +131,21 @@ export function BugReportsClient({
     setLocalRows(rows);
   }, [rows]);
 
-  // Page is already filtered/paginated on the server (#450).
+  // Status and source are both filtered/paginated on the server now (#1073
+  // review): rows already reflect the current sourceFilter, so just use them.
   const filtered = localRows;
 
   const buildHref = (next: {
     status?: BugReportStatus | 'ALL';
+    source?: BugReportSourceFilter;
     page?: number;
   }) => {
     const status = next.status ?? statusFilter;
+    const source = next.source ?? sourceFilter;
     const p = next.page ?? page;
     const params = new URLSearchParams();
     if (status !== 'ALL') params.set('status', status);
+    if (source !== 'ALL') params.set('source', source);
     if (p > 1) params.set('page', String(p));
     const qs = params.toString();
     return qs ? `/organizer/bug-reports?${qs}` : '/organizer/bug-reports';
@@ -130,6 +154,11 @@ export function BugReportsClient({
   const applyStatusFilter = (next: BugReportStatus | 'ALL') => {
     setStatusFilter(next);
     router.replace(buildHref({ status: next, page: 1 }));
+  };
+
+  const applySourceFilter = (next: BugReportSourceFilter) => {
+    setSourceFilter(next);
+    router.replace(buildHref({ source: next, page: 1 }));
   };
 
   const onStatusChange = (id: string, status: BugReportStatus) => {
@@ -209,7 +238,8 @@ export function BugReportsClient({
           </div>
           <p className="mt-1 text-sm text-gray-400">
             Triage in-app feedback and bug reports. Export for issue trackers
-            or mirror to GitHub when configured.
+            or mirror to GitHub when configured. Filter by status or source
+            (QA walkthrough, error boundary, general).
           </p>
         </div>
 
@@ -244,7 +274,7 @@ export function BugReportsClient({
       </div>
 
       <div
-        className="mb-4 flex flex-wrap gap-2"
+        className="mb-3 flex flex-wrap gap-2"
         role="group"
         aria-label="Filter by status"
       >
@@ -268,6 +298,35 @@ export function BugReportsClient({
         })}
       </div>
 
+      <div
+        className="mb-4 flex flex-wrap gap-2"
+        role="group"
+        aria-label="Filter by source"
+      >
+        {BUG_REPORT_SOURCES.map((s) => {
+          const active = sourceFilter === s;
+          return (
+            <button
+              key={s}
+              type="button"
+              onClick={() => applySourceFilter(s)}
+              className={`inline-flex min-h-11 items-center rounded-full border px-3 text-xs font-medium uppercase tracking-wide ${
+                active
+                  ? s === 'QA'
+                    ? 'border-violet-500 bg-violet-600/30 text-white'
+                    : s === 'ERROR'
+                      ? 'border-rose-500 bg-rose-600/30 text-white'
+                      : 'border-blue-500 bg-blue-600/30 text-white'
+                  : 'border-gray-600 bg-gray-900 text-gray-300 hover:bg-gray-800'
+              }`}
+              aria-pressed={active}
+            >
+              {s === 'ALL' ? 'All sources' : s}
+            </button>
+          );
+        })}
+      </div>
+
       {!githubConfigured ? (
         <p className="mb-4 rounded-md border border-gray-700 bg-gray-900/80 px-3 py-2 text-xs text-gray-400">
           GitHub mirror is disabled (set{' '}
@@ -279,12 +338,19 @@ export function BugReportsClient({
 
       {filtered.length === 0 ? (
         <div className="rounded-xl border border-dashed border-gray-700 bg-gray-900/40 px-6 py-12 text-center text-sm text-gray-400">
-          No bug reports{statusFilter !== 'ALL' ? ` with status ${statusFilter}` : ''}.
+          No bug reports
+          {statusFilter !== 'ALL' ? ` with status ${statusFilter}` : ''}
+          {sourceFilter !== 'ALL' ? ` from source ${sourceFilter}` : ''}.
         </div>
       ) : (
         <ul className="space-y-3">
           {filtered.map((row) => {
             const expanded = expandedId === row.id;
+            const source = classifyBugReportSource({
+              pageContext: row.pageContext,
+              title: row.title,
+              description: row.description,
+            });
             return (
               <li
                 key={row.id}
@@ -304,6 +370,12 @@ export function BugReportsClient({
                         className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${statusBadgeClass(row.status)}`}
                       >
                         {row.status}
+                      </span>
+                      <span
+                        className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${sourceBadgeClass(source)}`}
+                        title={`Source: ${source}`}
+                      >
+                        {source}
                       </span>
                       <span className="text-sm font-semibold text-white">
                         {row.title}
@@ -438,6 +510,7 @@ export function BugReportsClient({
                             )}
                           </li>
                           <li>Event id: {row.eventId || '—'}</li>
+                          <li>Source: {source}</li>
                         </ul>
                       </div>
                     </div>
@@ -462,6 +535,9 @@ export function BugReportsClient({
           <p>
             {total.toLocaleString()} report{total === 1 ? '' : 's'}
             {totalPages > 1 ? ` · page ${page} of ${totalPages}` : ''}
+            {sourceFilter !== 'ALL'
+              ? ` · showing ${filtered.length} ${sourceFilter} on this page`
+              : ''}
           </p>
           <div className="flex items-center gap-2">
             {page > 1 ? (
