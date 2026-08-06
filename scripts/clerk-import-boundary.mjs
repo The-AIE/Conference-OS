@@ -26,7 +26,6 @@ export const ALLOWED_CLERK_IMPORT_FILES = new Set([
   "src/components/bug-reporter.tsx",
   "src/components/qa-walkthrough-panel.tsx",
   "src/components/clerk-provider-wrapper.tsx",
-  "src/components/qa-walkthrough-panel.tsx",
   "src/app/(public)/profile/clerk-account-section.tsx",
   "src/app/(public)/events/[eventSlug]/schedule/session-signup-form.tsx",
   "src/lib/mcp-admin-users.ts",

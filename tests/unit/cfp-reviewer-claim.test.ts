@@ -52,12 +52,15 @@ process.env.CFP_REVIEWER_INVITE_SECRET = testEnv.CFP_REVIEWER_INVITE_SECRET;
 
 import { claimCfpReviewerInviteAction } from '../../src/app/(public)/events/[eventSlug]/reviewer-invite/actions';
 
+// Issued at real "now" (not a fixed past date) so this stays valid against
+// claimCfpReviewerInviteAction's real-clock verification indefinitely,
+// instead of silently expiring CFP_REVIEWER_INVITE_TTL_MS after whenever
+// this file was last edited.
 const issued = issueCfpReviewerInviteToken(
   {
     reviewerId: 'cr_1',
     eventId: 'event_1',
     jti: 'jti_claim_1',
-    now: new Date('2026-07-23T12:00:00.000Z'),
   },
   testEnv
 );
@@ -219,11 +222,7 @@ describe('claimCfpReviewerInviteAction', () => {
   });
 
   it('payload verifies against known jti for unit contract', () => {
-    const parsed = verifyCfpReviewerInviteToken(
-      issued.token,
-      testEnv,
-      new Date('2026-07-23T12:00:00.000Z')
-    );
+    const parsed = verifyCfpReviewerInviteToken(issued.token, testEnv);
     expect(parsed?.jti).toBe('jti_claim_1');
   });
 });

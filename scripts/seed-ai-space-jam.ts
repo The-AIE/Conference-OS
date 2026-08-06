@@ -28,19 +28,87 @@ import { createPrismaClient } from "@/lib/prisma-factory";
  * - Never touches all-things-ai-2026, all-things-ai-2027, or any other event.
  * - Never deletes global Sponsor or Venue rows used by other events.
  * - No unscoped deleteMany.
+ * - Refuses every protected Production database host with no override.
+ * - Requires DEMO_DATABASE_HOST_MARKER to match the dedicated demo endpoint,
+ *   which prevents accidentally seeding the shared PR-preview database.
  *
  * Usage (operator-run only — agents must NOT execute this against a DB):
- *   DATABASE_URL="..." npx tsx scripts/seed-ai-space-jam.ts
+ *   DEMO_DATABASE_HOST_MARKER="ep-demo-fingerprint" \
+ *     DATABASE_URL="..." npx tsx scripts/seed-ai-space-jam.ts
  */
 
-import {
+import type {
   PrismaClient,
-  type CfpStatus,
-  type ScholarshipCategory,
-  type SessionType,
-  type TalkFormat,
-  type TalkLevel,
+  CfpStatus,
+  ScholarshipCategory,
+  SessionType,
+  TalkFormat,
+  TalkLevel,
 } from "@prisma/client";
+import { matchesProtectedDatabaseHost } from "../src/lib/protected-database-hosts";
+
+/**
+ * Non-secret endpoint fingerprint that must match the dedicated demo Neon
+ * hostname before this destructive, event-scoped refresh may run.
+ */
+export const DEMO_DATABASE_HOST_MARKER_ENV =
+  "DEMO_DATABASE_HOST_MARKER" as const;
+
+/**
+ * Validate the operator-selected database before Prisma is constructed.
+ *
+ * This seeder intentionally has no SEED_FORCE escape hatch: AI Space Jam is a
+ * shop-window fixture, so there is never a valid reason to refresh it against
+ * Production. Requiring the documented demo endpoint fingerprint also prevents
+ * an accidental refresh of the shared PR-preview database.
+ */
+export function validateAiSpaceJamSeedTarget(
+  databaseUrl: string | undefined,
+  expectedDemoHostMarker: string | undefined,
+): string | null {
+  if (!databaseUrl?.trim()) {
+    return "DATABASE_URL is not set";
+  }
+
+  let hostname: string;
+  try {
+    hostname = new URL(databaseUrl).hostname.toLowerCase();
+  } catch {
+    return "DATABASE_URL is not a valid URL";
+  }
+
+  if (matchesProtectedDatabaseHost(hostname)) {
+    return `refuses protected Production database host (${hostname})`;
+  }
+
+  const marker = expectedDemoHostMarker?.trim().toLowerCase();
+  if (!marker) {
+    return `${DEMO_DATABASE_HOST_MARKER_ENV} is not set; use the dedicated demo endpoint fingerprint from docs/DEPLOYMENT.md`;
+  }
+  if (!/^ep-[a-z0-9-]+$/.test(marker)) {
+    return `${DEMO_DATABASE_HOST_MARKER_ENV} must be an endpoint fingerprint such as ep-example (not a URL or connection string)`;
+  }
+  const endpointLabel = hostname.split(".")[0] ?? "";
+  if (endpointLabel !== `${marker}-pooler`) {
+    return `database host (${hostname}) is not the pooled dedicated demo endpoint (${marker}-pooler)`;
+  }
+
+  return null;
+}
+
+export function assertAiSpaceJamSeedTarget(
+  databaseUrl: string | undefined = process.env.DATABASE_URL,
+  expectedDemoHostMarker: string | undefined =
+    process.env.DEMO_DATABASE_HOST_MARKER,
+): void {
+  const error = validateAiSpaceJamSeedTarget(
+    databaseUrl,
+    expectedDemoHostMarker,
+  );
+  if (error) {
+    throw new Error(`AI Space Jam seed target refused: ${error}.`);
+  }
+}
 
 const EVENT_SLUG = "ai-space-jam" as const;
 // Slug stays `ai-space-jam` — it is linked from docs, tests and prod URLs, and
@@ -2905,12 +2973,7 @@ async function clearEventChildren(
 // ─── Main ──────────────────────────────────────────────────
 
 async function main() {
-  if (!process.env.DATABASE_URL) {
-    console.error(
-      "🛑 DATABASE_URL is not set. Export it explicitly before running this seeder."
-    );
-    process.exit(1);
-  }
+  assertAiSpaceJamSeedTarget();
 
   const prisma = createPrismaClient();
 
@@ -3839,7 +3902,15 @@ async function main() {
   }
 }
 
-main().catch((err: unknown) => {
-  console.error("\n💥 Seed failed:", err);
-  process.exit(1);
-});
+// Only run when executed as a script (not when imported by unit tests).
+const isDirectRun =
+  typeof process.argv[1] === "string" &&
+  (process.argv[1].endsWith("seed-ai-space-jam.ts") ||
+    process.argv[1].endsWith("seed-ai-space-jam.js"));
+
+if (isDirectRun) {
+  main().catch((err: unknown) => {
+    console.error("\n💥 Seed failed:", err);
+    process.exit(1);
+  });
+}

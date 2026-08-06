@@ -139,6 +139,56 @@ or change Production authentication, customer identities, or data.
   exact SHA and repeat the identity, route, authorization, cleanup, and fixture
   assertions before using the result as a merge gate.
 
+## Demo environment: `conference-os-demo`
+
+The durable shop-window demo is a separate Vercel project. It is not the
+canonical Production project and it must not share the Preview/Development
+database.
+
+- Team/project: **the-aie / `conference-os-demo`** (project id
+  `prj_LS5H5tN9QM67RXdMmQAASfexkkgP`). Do not reconnect the deprecated
+  `conference-os` (puce) project.
+- Public aliases: **https://demo.conferenceos.io** and
+  **https://conference-os-demo.vercel.app**.
+- Provisioning-time known-good pin: release commit
+  `3afd40a93bc3ec2fecd3d7d1be05ce2e06ccc44b`, deployment
+  `dpl_HE8jK2jS69E2icMUGoEDd7D5Qxmy`. Treat this as a historical cutover
+  record, not permission to substitute a newer deployment for an exact SHA.
+- Production database: dedicated Neon resource **`conference-os-demo`**,
+  endpoint fingerprint **`ep-divine-mud-aub01pjx`**, attached only to the demo
+  Vercel project and scoped to that project's **Production** environment. Its
+  canonical `DATABASE_URL` is pooled.
+- Preview database: dedicated Neon resource **`conference-os-demo-staging`**,
+  endpoint fingerprint **`ep-autumn-pine-aw2vw5gd`**, attached only to the demo
+  Vercel project and scoped to that project's **Preview** environment. Its
+  canonical `DATABASE_URL` is pooled.
+- Auth: Clerk development keys (`pk_test_` + matched `sk_test_`) only. Because
+  a separate Vercel project's stable alias is a Vercel Production target,
+  `ALLOW_CLERK_TEST_KEYS=1` is expected there. No live Clerk key is permitted
+  on this project. Stripe/payment setup is tracked separately in #1072 and is
+  not an issue-#1061 completion gate.
+
+### Issue #1061 isolation block (2026-08-05)
+
+The database cutover completed on 2026-08-05. The shared
+`conference-os-nonprod` resource was disconnected from `conference-os-demo`
+only and remains attached to `conference-os-vercel`. A read-only inventory
+immediately after provisioning found no application rows in either dedicated
+database: Production had 142 public tables with only 74 `_prisma_migrations`
+rows, and Preview had 146 public tables with only 83 `_prisma_migrations` rows.
+Those counts establish that the databases were blank before demo use; they are
+not expected to remain zero after an operator seeds AI Space Jam.
+
+Neither demo endpoint matches canonical Production
+(`ep-noisy-wildflower-amb4t05z`) or the former shared Preview endpoint
+(`ep-bold-base-avsfy12a`). Do not change or disconnect anything on
+`conference-os-vercel` Production as part of demo refreshes.
+
+The complete owner/operator cutover, refresh, seed, and smoke procedure is
+[`docs/runbooks/demo-refresh.md`](./runbooks/demo-refresh.md). The seeder now
+requires the documented `DEMO_DATABASE_HOST_MARKER` and refuses protected
+Production hosts with no override.
+
 ## Schema apply during Vercel builds
 
 - The checked-in `vercel.json` overrides the dashboard Build Command with `node scripts/build.mjs`. This is the reviewable source of truth for Preview and Production builds.
