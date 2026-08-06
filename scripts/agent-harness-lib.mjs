@@ -342,7 +342,9 @@ export function buildDispatchPacket(issue, preflightResult, options = {}) {
   lines.push("");
   lines.push("- Acceptance criteria in the issue body are met (or gaps called out explicitly).");
   lines.push("- `npx prisma generate && npm run typecheck:ci` clean for **new** errors vs branch point.");
-  lines.push("- Focused tests for changed behavior pass.");
+  lines.push("- `npm run build` succeeds — production build catches parse-level errors typecheck alone can miss.");
+  lines.push("- `npx vitest run` passes **in full**, not just tests you touched — an unrelated same-day feature once broke 7 tests across 4 files with no overlap in the diff.");
+  lines.push("- `npm run auth:boundary:check` and `npm run lint` clean.");
   lines.push("- PR opened with DCO (`git commit -s`) and a short summary.");
   lines.push("");
   lines.push("## Return format (only)");
