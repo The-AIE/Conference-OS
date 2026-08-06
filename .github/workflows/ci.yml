@@ -75,6 +75,13 @@ jobs:
         run: node --test scripts/*.test.mjs
       - name: Dependency audit (fail on high, documented allowlist)
         run: node scripts/audit-check.mjs
+      # Report-only (#1080): surfaces hardcoded now:new Date(...) test fixtures
+      # that can silently expire once real time passes whatever TTL the code
+      # under test checks. A human triages the list; some are legitimately
+      # safe forever (e.g. a deliberate "already expired" fixture).
+      - name: Stale test dates (report)
+        continue-on-error: true
+        run: npm run check:stale-test-dates
 
   # ---------------------------------------------------------------------------
   # Detect whether this run touches paths that can break build/e2e/Lighthouse.
