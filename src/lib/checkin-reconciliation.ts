@@ -14,8 +14,6 @@ import type {
 } from '@/lib/checkin-contract';
 import { ACTIVITY_EVENT_NAMES } from '@/lib/activity-write';
 import { recordActivity } from '@/lib/activity-write-server';
-import { mirrorCosCheckInToLuma } from '@/lib/luma-checkin-sync';
-import { logError } from '@/lib/logger';
 
 const MAX_IDENTIFIER_LENGTH = 512;
 const MAX_OFFLINE_AGE_MS = 7 * 24 * 60 * 60 * 1000;
@@ -29,7 +27,6 @@ interface RegistrationSnapshot {
   avatarUrl: string | null;
   status: RegistrationStatus;
   checkInAt: Date | null;
-  /** Synthetic luma:{guestId} when imported via A2 (#782/#783). */
   clerkUserId: string | null;
   ticketType: { name: string };
 }
@@ -226,34 +223,12 @@ export async function reconcileCheckInScan(
         attendeeName: fullName || null,
         ticketTypeName: registration.ticketType.name,
         checkInAt: checkInAt.toISOString(),
-        // #783: mark Luma-imported door scans for operators / audit.
-        source: registration.clerkUserId?.startsWith('luma:')
-          ? 'conference-os-door'
-          : 'conference-os',
+        source: 'conference-os',
       },
       actorType: 'SYSTEM',
       idempotencyKey: `${ACTIVITY_EVENT_NAMES.checkInCompleted}:${registration.id}`,
     });
 
-    // #783: fail-soft COS→Luma mirror (no public check-in write API today).
-    // Never blocks or fails the door scan.
-    try {
-      await mirrorCosCheckInToLuma({
-        clerkUserId: registration.clerkUserId,
-        status: RegistrationStatus.CHECKED_IN,
-        checkInAt,
-        eventId,
-        registrationId: registration.id,
-      });
-    } catch (error) {
-      // Mirror is best-effort and never blocks the door scan, but the failure
-      // must stay observable so a persistently broken mirror is not invisible.
-      logError('COS→Luma check-in mirror failed', error, {
-        scope: 'checkin-reconciliation',
-        eventId,
-        registrationId: registration.id,
-      });
-    }
 
     return {
       clientScanId: value.clientScanId,

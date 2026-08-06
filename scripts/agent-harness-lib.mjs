@@ -13,7 +13,7 @@
 /** Execution milestones created 2026-07-26 (see docs/MILESTONES.md). */
 export const EXECUTION_MILESTONE_TITLES = Object.freeze({
   M0: "M0 — Launch foundation",
-  M1: "M1 — Luma path",
+  M1: "M1 — Ticketing path",
   M2: "M2 — Core OS",
   M3: "M3 — Later / nice-to-have",
 });
@@ -29,7 +29,7 @@ const TIER_C_LABELS = new Set([
 ]);
 
 const TIER_C_TITLE_RE =
-  /\b(luma|stripe|clerk|webhook|encrypt|pii|consent|checkout|payment|authz|acl)\b/i;
+  /\b(stripe|clerk|webhook|encrypt|pii|consent|checkout|payment|authz|acl|ticket.?tailor)\b/i;
 
 /**
  * Map a GitHub milestone title to M0|M1|M2|M3|null.
@@ -53,7 +53,7 @@ export function classifyMilestoneTitle(title) {
   // Loose match on the human label after the em dash
   const lower = t.toLowerCase();
   if (lower.includes("launch foundation")) return "M0";
-  if (lower.includes("luma path") || lower === "luma") return "M1";
+  if (lower.includes("ticketing path") || lower.includes("ticket tailor") || lower === "ticketing") return "M1";
   if (lower.includes("core os")) return "M2";
   if (lower.includes("later") || lower.includes("nice-to-have")) return "M3";
 
@@ -110,8 +110,8 @@ export function isTierCIssue(issue) {
   if (TIER_C_TITLE_RE.test(title) && (labels.includes("risk") || labels.includes("compliance") || labels.includes("integration"))) {
     return true;
   }
-  // Luma money path
-  if (/\bluma\b/i.test(title) && labels.includes("integration")) return true;
+  // Ticketing integrations are money-path Tier C
+  if (/\b(ticket\s*tailor|ticketing)\b/i.test(title) && labels.includes("integration")) return true;
   return false;
 }
 

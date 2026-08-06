@@ -46,7 +46,7 @@ describe('GET /api/public/brand cache headers (#784 follow-up)', () => {
       logoUrl: null,
       slug: 'test-event',
       ticketSaleOpen: true,
-      externalTicketUrl: 'https://luma.com/test-event',
+      externalTicketUrl: 'https://www.eventbrite.com/test-event',
       status: 'PUBLISHED',
       endDate: new Date(Date.now() + 86_400_000),
       features: {},
@@ -66,9 +66,9 @@ describe('GET /api/public/brand cache headers (#784 follow-up)', () => {
     expect(cacheControl).toBe('public, max-age=5');
 
     const body = await response.json();
-    expect(body.externalTicketUrl).toBe('https://luma.com/test-event');
+    expect(body.externalTicketUrl).toBe('https://www.eventbrite.com/test-event');
     expect(body.registerCta).toEqual({
-      href: 'https://luma.com/test-event',
+      href: 'https://www.eventbrite.com/test-event',
       external: true,
     });
   });

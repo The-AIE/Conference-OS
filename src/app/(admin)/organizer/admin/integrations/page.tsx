@@ -19,7 +19,7 @@ export const metadata = {
  * Site-admin hub for the per-event integrations inventory (#730, #658).
  *
  * Scoped narrowly to what THIS hub actually manages: static, app-level
- * credentials (Resend/Beehiiv/Stripe/Luma/Monday API keys) live in
+ * credentials (Resend/Beehiiv/Stripe/Monday API keys) live in
  * deployment env only — this hub never touches those. The Slack/Discord
  * webhook URL is the one credential this hub's linked pages DO store in
  * the database (per event, by design) — it is encrypted at rest via
@@ -78,7 +78,7 @@ export default async function AdminIntegrationsHubPage() {
         <h1 className="mt-1 text-3xl font-bold text-white">Integrations</h1>
         <p className="mt-2 max-w-2xl text-gray-400">
           Platform connection inventory and per-event enablement. Static
-          app-level API keys (Resend, Beehiiv, Stripe, Luma, Monday, ads
+          app-level API keys (Resend, Beehiiv, Stripe, Monday, ads
           OAuth app secrets) never leave deployment env; this panel only
           shows connection state and non-secret configuration. The one
           credential this hub&apos;s pages DO store per event — the
@@ -93,12 +93,12 @@ export default async function AdminIntegrationsHubPage() {
         <ul className="mt-2 list-disc space-y-1 pl-5 text-blue-100/90">
           <li>
             <strong className="font-medium text-white">Deployment env</strong> —
-            API keys and tokens (Resend, Beehiiv, Stripe, Luma, Monday, ads
+            API keys and tokens (Resend, Beehiiv, Stripe, Monday, ads
             OAuth app secrets, etc.).
           </li>
           <li>
             <strong className="font-medium text-white">Per-event inventory</strong>{" "}
-            — enable/disable and non-secret ids (list ids, board ids, Luma event
+            — enable/disable and non-secret ids (list ids, board ids, event
             id) via the event link below.
           </li>
           <li>

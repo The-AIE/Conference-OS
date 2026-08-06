@@ -170,7 +170,6 @@ describe("integration catalog", () => {
     expect(catalog.map(({ id }) => id)).toEqual([
       "clerk",
       "stripe",
-      "luma",
       "resend",
       "twilio",
       "web-push",
@@ -238,33 +237,6 @@ describe("integration catalog", () => {
     );
   });
 
-  it("includes Luma with env-gated status under Payments (#781)", () => {
-    const missing = card("luma");
-    expect(missing.status).toBe("not_configured");
-    expect(missing.requiredEnv).toEqual(["LUMA_API_KEY"]);
-    expect(missing.missingEnv).toEqual(["LUMA_API_KEY"]);
-    expect(missing.category).toBe("Payments");
-    expect(missing.description).toMatch(/Luma/i);
-    expect(missing.capabilities.configure.mode).toBe("deployment");
-    expect(missing.capabilities.toggle.mode).toBe("deployment");
-
-    const connected = card("luma", { LUMA_API_KEY: "luma_live_calendar_key" });
-    expect(connected.status).toBe("connected");
-    expect(connected.missingEnv).toEqual([]);
-
-    const placeholder = card("luma", { LUMA_API_KEY: "replace-me" });
-    expect(placeholder.status).toBe("error");
-
-    const serialized = JSON.stringify(
-      buildIntegrationCatalog({
-        eventSlug: "demo",
-        event,
-        env: { LUMA_API_KEY: "canary-luma-secret-key-token" },
-      }),
-    );
-    expect(serialized).not.toContain("canary-luma-secret-key-token");
-    expect(serialized).toContain("LUMA_API_KEY");
-  });
 
   it("includes Monday.com with env-gated status and CRM-oriented capabilities", () => {
     const missing = card("monday");

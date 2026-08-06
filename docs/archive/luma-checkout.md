@@ -1,3 +1,12 @@
+---
+status: superseded
+superseded_by: Ticket Tailor
+superseded_on: 2026-07-27
+issue: "#1063"
+---
+
+**Superseded by Ticket Tailor (2026-07-27).** See `docs/integrations/ticket-tailor.md` and `docs/MILESTONES.md`. Kept for historical design context only.
+
 # Luma Checkout Integration — Design Doc
 
 **Status:** Proposed

@@ -8,7 +8,6 @@ export const dynamic = 'force-dynamic';
 import { notFound } from 'next/navigation';
 import { requireAdminOrDemoEvent } from '@/lib/auth';
 import { prisma } from '@/lib/db';
-import { isLumaConfigured, LUMA_INTEGRATION_ID, parseLumaEventConfig } from '@/lib/luma';
 import { getRegistrationPage } from '@/lib/ticketing-data-server';
 import {
   parseRegistrationQuery,
@@ -41,7 +40,6 @@ export default async function RegistrationsPage({
     registrationQuestions,
     invoiceOrders,
     selectedCode,
-    lumaIntegration,
   ] = await Promise.all([
       getRegistrationPage(event.id, query),
       prisma.ticketType.findMany({
@@ -67,35 +65,9 @@ export default async function RegistrationsPage({
             where: { id: query.codeId, eventId: event.id },
             select: { id: true, code: true },
           })
-        : Promise.resolve(null),
-      prisma.eventIntegration.findUnique({
-        where: {
-          eventId_integrationId: {
-            eventId: event.id,
-            integrationId: LUMA_INTEGRATION_ID,
-          },
-        },
-        select: { enabled: true, config: true },
-      }),
+        : Promise.resolve(null)
     ]);
 
-  const lumaConfig = parseLumaEventConfig(
-    lumaIntegration?.config &&
-      typeof lumaIntegration.config === 'object' &&
-      !Array.isArray(lumaIntegration.config)
-      ? Object.fromEntries(
-          Object.entries(lumaIntegration.config as Record<string, unknown>).filter(
-            (entry): entry is [string, string] => typeof entry[1] === 'string'
-          )
-        )
-      : null
-  );
-  const lumaImportAvailable = Boolean(
-    isLumaConfigured() &&
-      lumaIntegration?.enabled &&
-      lumaConfig.lumaEventId &&
-      ticketTypes.length > 0
-  );
 
   return (
     <div className="min-h-screen bg-gray-900 p-6 text-white">
@@ -115,7 +87,6 @@ export default async function RegistrationsPage({
           registrationQuestions={registrationQuestions}
           invoiceOrders={invoiceOrders}
           stripeConfigured={Boolean(process.env.STRIPE_SECRET_KEY)}
-          lumaImportAvailable={lumaImportAvailable}
         />
       </div>
     </div>

@@ -26,10 +26,6 @@ import {
   notFoundSpikeHourly,
   outboundLinkCheckWeekly,
 } from "./link-check";
-import {
-  lumaGuestImportCron,
-  lumaGuestImportOnDemand,
-} from "./luma-guest-import";
 import { meetupMemberDailySync } from "./meetup-member-sync";
 import {
   supportCaseInboundWorkflows,
@@ -103,8 +99,6 @@ export const functions = [
   webinarRegistrantDailyReconcile,
   outboundLinkCheckWeekly,
   notFoundSpikeHourly,
-  lumaGuestImportCron,
-  lumaGuestImportOnDemand,
   // #879 support desk workflows
   supportCaseInboundWorkflows,
   supportSlaBreachCron,

@@ -7,7 +7,7 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Event, TicketType } from '@prisma/client';
+import type { Event, TicketType } from '@prisma/client';
 import { FieldHelp, fieldHelpDescribedById } from '@/components/field-help';
 import { dollarsToCents, formatCentsUsd } from '@/lib/ticket-price';
 import {
@@ -230,7 +230,7 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
                 autoComplete="url"
                 value={externalTicketUrl}
                 onChange={(e) => setExternalTicketUrl(e.target.value)}
-                placeholder="https://luma.com/your-event"
+                placeholder="https://www.tickettailor.com/events/your-event"
                 aria-describedby={fieldHelpDescribedById(
                   'event-settings.externalTicketUrl'
                 )}

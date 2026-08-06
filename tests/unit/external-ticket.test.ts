@@ -21,8 +21,8 @@ const now = new Date('2026-07-26T12:00:00.000Z');
 
 describe('normalizeExternalTicketUrl', () => {
   it('accepts https URLs and normalizes them', () => {
-    expect(normalizeExternalTicketUrl(' https://luma.com/event ')).toBe(
-      'https://luma.com/event'
+    expect(normalizeExternalTicketUrl(' https://www.eventbrite.com/event ')).toBe(
+      'https://www.eventbrite.com/event'
     );
   });
 
@@ -33,7 +33,7 @@ describe('normalizeExternalTicketUrl', () => {
   });
 
   it('rejects http (https only)', () => {
-    expect(() => normalizeExternalTicketUrl('http://luma.com/event')).toThrow(
+    expect(() => normalizeExternalTicketUrl('http://www.eventbrite.com/event')).toThrow(
       /HTTPS/
     );
   });
@@ -100,7 +100,7 @@ describe('resolvePublicTicketCta', () => {
       resolvePublicTicketCta({
         ...base,
         ticketSaleOpen: false,
-        externalTicketUrl: 'https://luma.com/x',
+        externalTicketUrl: 'https://www.eventbrite.com/x',
       })
     ).toEqual({ kind: 'hidden' });
   });
@@ -111,7 +111,7 @@ describe('resolvePublicTicketCta', () => {
         ...base,
         ticketSaleOpen: true,
         status: 'COMPLETED',
-        externalTicketUrl: 'https://luma.com/x',
+        externalTicketUrl: 'https://www.eventbrite.com/x',
       })
     ).toEqual({ kind: 'hidden' });
     expect(
@@ -119,7 +119,7 @@ describe('resolvePublicTicketCta', () => {
         ...base,
         ticketSaleOpen: true,
         endDate: past,
-        externalTicketUrl: 'https://luma.com/x',
+        externalTicketUrl: 'https://www.eventbrite.com/x',
       })
     ).toEqual({ kind: 'hidden' });
   });
@@ -165,11 +165,11 @@ describe('resolvePublicTicketCta', () => {
 
 describe('native paid checkout gate', () => {
   it('blocks when any non-empty external URL is configured', () => {
-    expect(hasExternalTicketConfigured('https://luma.com/x')).toBe(true);
+    expect(hasExternalTicketConfigured('https://www.eventbrite.com/x')).toBe(true);
     expect(hasExternalTicketConfigured('  ')).toBe(false);
     expect(hasExternalTicketConfigured(null)).toBe(false);
     expect(
-      nativePaidCheckoutBlockedReason('https://luma.com/x')
+      nativePaidCheckoutBlockedReason('https://www.eventbrite.com/x')
     ).toMatch(/external/i);
     expect(nativePaidCheckoutBlockedReason(null)).toBeNull();
   });

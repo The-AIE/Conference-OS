@@ -30,7 +30,7 @@ const issue = (overrides = {}) => ({
 
 test("classifyMilestoneTitle maps M0–M3 titles and prefixes", () => {
   assert.equal(classifyMilestoneTitle(EXECUTION_MILESTONE_TITLES.M0), "M0");
-  assert.equal(classifyMilestoneTitle("M1 — Luma path"), "M1");
+  assert.equal(classifyMilestoneTitle("M1 — Ticketing path"), "M1");
   assert.equal(classifyMilestoneTitle("M2"), "M2");
   assert.equal(classifyMilestoneTitle("M3 — Later / nice-to-have"), "M3");
   assert.equal(classifyMilestoneTitle("Launch foundation"), "M0");
@@ -53,7 +53,7 @@ test("estimateIssueSize prefers size:* labels and EPIC titles", () => {
   assert.equal(estimateIssueSize(issue({ title: "Ordinary feature" })), "M");
 });
 
-test("isTierCIssue flags owner-gate-tierc and Luma integration", () => {
+test("isTierCIssue flags owner-gate-tierc and ticketing integration", () => {
   assert.equal(
     isTierCIssue(
       issue({
@@ -66,7 +66,7 @@ test("isTierCIssue flags owner-gate-tierc and Luma integration", () => {
   assert.equal(
     isTierCIssue(
       issue({
-        title: "Luma webhook ingest (Tier C)",
+        title: "Ticket Tailor webhook ingest (Tier C)",
         labels: [{ name: "integration" }],
       })
     ),

@@ -79,16 +79,7 @@ export const FIELD_HELP = {
     learnMoreKey: 'event-operations',
   },
   'event-settings.externalTicketUrl': {
-    hint: 'HTTPS link to Luma, Eventbrite, or another ticket page. When set, public Buy/Register buttons open it and native checkout turns off.',
-    learnMoreKey: 'event-operations',
-  },
-  // Luma integration config (#781) — shown on Integrations inventory Configure.
-  'integrations.luma.lumaEventId': {
-    hint: 'Luma event id for this ConferenceOS event (usually evt-…). API key stays in deployment env, not here.',
-    learnMoreKey: 'event-operations',
-  },
-  'integrations.luma.lumaCalendarId': {
-    hint: 'Optional Luma calendar id when one deployment key serves several calendars. Leave blank if the key is already scoped.',
+    hint: 'HTTPS link to Ticket Tailor, Eventbrite, or another ticket page. When set, public Buy/Register buttons open it and native checkout turns off.',
     learnMoreKey: 'event-operations',
   },
   'event-settings.cfpOpen': {

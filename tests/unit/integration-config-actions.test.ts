@@ -95,8 +95,6 @@ describe("integration config field registry", () => {
       "objectName",
     ]);
 
-    const lumaKeys = getConfigFieldsForIntegration("luma").map((f) => f.key);
-    expect(lumaKeys).toEqual(["lumaEventId", "lumaCalendarId"]);
 
     const generic = getConfigFieldsForIntegration("future-provider");
     expect(generic.map((f) => f.key)).toEqual(["notes"]);
@@ -109,7 +107,6 @@ describe("integration config field registry", () => {
       "twilio",
       "monday",
       "twenty",
-      "luma",
       "beehiiv",
       "slack",
       "unknown-x",
@@ -149,9 +146,6 @@ describe("integration config field registry", () => {
     expect(getIntegrationEnvStatusMessage("twenty")).toContain("TWENTY_API_KEY");
     expect(getIntegrationEnvStatusMessage("twenty")).toMatch(/Never store/i);
     expect(getIntegrationEnvStatusMessage("twenty")).toMatch(/100/);
-    expect(getIntegrationEnvStatusMessage("luma")).toContain("LUMA_API_KEY");
-    expect(getIntegrationEnvStatusMessage("luma")).toMatch(/Never store/i);
-    expect(getIntegrationEnvStatusMessage("luma")).toMatch(/200/);
     expect(
       getIntegrationEnvStatusMessage("beehiiv", ["BEEHIIV_API_KEY"]),
     ).toContain("BEEHIIV_API_KEY");
@@ -238,29 +232,6 @@ describe("sanitizeIntegrationConfig", () => {
     assertNoSecretLeak(result);
   });
 
-  it("persists only Luma event/calendar ids and rejects API keys (#781)", () => {
-    const result = sanitizeIntegrationConfig("luma", {
-      lumaEventId: "  evt-abc  ",
-      lumaCalendarId: "cal-1",
-      apiKey: SECRET_VALUE,
-      LUMA_API_KEY: SECRET_VALUE,
-      accessToken: SECRET_VALUE,
-      notes: "not on luma form",
-    });
-    expect(result.config).toEqual({
-      lumaEventId: "evt-abc",
-      lumaCalendarId: "cal-1",
-    });
-    expect(result.rejectedKeys).toEqual(
-      expect.arrayContaining([
-        "apiKey",
-        "LUMA_API_KEY",
-        "accessToken",
-        "notes",
-      ]),
-    );
-    assertNoSecretLeak(result);
-  });
 });
 
 describe("setEventIntegrationEnabledAction", () => {
