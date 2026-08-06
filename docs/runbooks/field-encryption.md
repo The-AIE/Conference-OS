@@ -1,10 +1,10 @@
 # Field-level encryption at rest (#95 / I-14)
 
-> **Scope, as of 2026-07-27:** the wired fields are **OAuth tokens and webhook
-> URLs only**. **No PII field is encrypted yet** — dietary requirements,
-> licenses, and contracts are in the "Catalogued, not yet wired" table below,
-> and issue #95 remains **open**. Do not represent PII as encrypted at rest to
-> a customer, in a security questionnaire, or in marketing copy.
+> **Scope, as of 2026-08-06:** OAuth tokens, webhook URLs, **and dietary /
+> accessibility registration answers** are wired. Contract URLs and CE license
+> maps remain catalogued-but-unwired (no active write path yet). Issue #95 is
+> partially complete — do not claim full PII encryption until the remaining
+> catalog rows are wired.
 
 Credentials wired into this slice are sealed with AES-256-GCM before write so a
 database dump or backup alone is not enough to recover them. Neon disk
@@ -75,18 +75,20 @@ Empty string is intentionally never sealed so disconnect paths that clear
 | `GoogleAdsConnection.refreshToken` | `FIELD_AAD.GOOGLE_ADS_REFRESH_TOKEN` | same |
 | `SlackIntegration.webhookUrl` | `SECRET_AAD.SLACK_WEBHOOK_URL` | #502 (`secrets-encryption`) |
 | `DiscordIntegration.webhookUrl` | `SECRET_AAD.DISCORD_WEBHOOK_URL` | #502 / Discord integration |
+| `RegistrationAnswer.value` (dietary / accessibility labels) | `FIELD_AAD.REGISTRATION_ANSWER_SENSITIVE` | `registration-answer-encryption.ts` seals/opens (`sealRegistrationAnswerValue` / `openRegistrationAnswerValue`); `registration-questions.ts` classifies labels; dual-read in reports, special-needs roster, ESP sync, and DSR export |
 
 Schema comments on LinkedIn/Meta marketing connections already pointed at #95
 for these OAuth tokens. Existing plaintext rows dual-read; the next OAuth
-connect/refresh seals them.
+connect/refresh seals them. Dietary/accessibility answers seal when the
+question **label** matches the special-needs classifiers (t-shirt sizes stay
+plaintext — lower sensitivity).
 
 ### Catalogued, not yet wired (helpers ready)
 
 | Field | AAD constant | Why deferred |
 |---|---|---|
-| `EventSponsor.contractUrl` | `FIELD_AAD.EVENT_SPONSOR_CONTRACT_URL` | Need a single write/read choke-point; contract e-sign path is sparse |
-| `CeParticipantProfile.licenseIdsJson` | `FIELD_AAD.CE_LICENSE_IDS_JSON` | Json column; use `sealJsonField` / `openJsonField` when CE profile write path lands consumers |
-| `RegistrationAnswer.value` (dietary / special-needs) | `FIELD_AAD.REGISTRATION_ANSWER_SENSITIVE` | Many write/read sites; needs question classification + report dual-read |
+| `EventSponsor.contractUrl` | `FIELD_AAD.EVENT_SPONSOR_CONTRACT_URL` | No active write path; public booth strips the field |
+| `CeParticipantProfile.licenseIdsJson` | `FIELD_AAD.CE_LICENSE_IDS_JSON` | No CE profile write consumer yet; use sealJsonField when it lands |
 | `BoothStaffToken` / lead-capture tokens | `FIELD_AAD.BOOTH_STAFF_TOKEN` / `LEAD_CAPTURE_TOKEN` | Models not on schema yet (F-39) |
 
 ## Application API
@@ -130,7 +132,9 @@ live database without backup + dry-run review. Agents do not execute it.
 
 Slack/Discord webhooks: `scripts/backfill-slack-webhook-encryption.ts` (#502).
 
-Dietary / license / contract backfills wait until those write paths are wired.
+Dietary/accessibility answers seal on the next write; legacy plaintext rows
+are not backfilled (operator procedure, agents do not run it). License /
+contract backfills wait until those write paths are wired.
 
 ## Tests
 
@@ -149,5 +153,5 @@ JSON field seal/open.
 - Separate per-tenant or per-field key hierarchy (KMS, envelope encryption)
 - Querying sealed columns (equality search on ciphertext is intentionally broken)
 - BoothStaffToken / Lead models (not present; F-39)
-- Full dietary RegistrationAnswer consumer wiring across register + reports
-- Production data backfill job
+- `EventSponsor.contractUrl` / `CeParticipantProfile.licenseIdsJson` (no active write path yet)
+- Production data backfill job for legacy plaintext dietary/accessibility rows

@@ -14,6 +14,7 @@
 
 import { createHash } from 'node:crypto';
 import type { Prisma, PrismaClient } from '@prisma/client';
+import { openRegistrationAnswerValue } from '@/lib/registration-answer-encryption';
 
 export const REDACTED_NAME = 'Redacted';
 export const ERASED_EMAIL_DOMAIN = 'erased.invalid';
@@ -307,6 +308,23 @@ function registrationsToCsv(
  * EXPORT: gather the subject's data, create a COMPLETED DataSubjectRequest,
  * and write an AuditLog trail entry. Never includes other subjects' rows.
  */
+
+/** Open sealed registration answers so DSR export never returns ciphertext. */
+function withOpenedRegistrationAnswers<T extends { answers?: Array<{ value: unknown } & Record<string, unknown>> }>(
+  registrations: T[]
+): T[] {
+  return registrations.map((reg) => {
+    if (!reg.answers) return reg;
+    return {
+      ...reg,
+      answers: reg.answers.map((answer) => ({
+        ...answer,
+        value: openRegistrationAnswerValue(answer.value),
+      })),
+    };
+  });
+}
+
 export async function exportDataSubject(
   db: DataSubjectDb,
   input: {
@@ -423,10 +441,12 @@ export async function exportDataSubject(
       subjectEmail,
       clerkIdSet
     );
-    const scopedRegs = filterExportRowsToSubject(
-      registrations,
-      subjectEmail,
-      clerkIdSet
+    const scopedRegs = withOpenedRegistrationAnswers(
+      filterExportRowsToSubject(
+        registrations,
+        subjectEmail,
+        clerkIdSet
+      )
     );
 
     const bundle: DataSubjectExportBundle = {

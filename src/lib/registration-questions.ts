@@ -148,3 +148,21 @@ export function validateRegistrationAnswers(
   }
   return { ok: true, values };
 }
+
+// Dietary + accessibility question labels — same spirit as special-needs roster
+// categorization, but t-shirt sizes are intentionally NOT sealed (low sensitivity).
+const SENSITIVE_DIETARY =
+  /\b(diet\w*|meal\w*|food\w*|allerg\w*|vegan|vegetarian|kosher|halal|gluten\w*|lactose\w*)\b/i;
+const SENSITIVE_ACCESSIBILITY =
+  /\b(accessib\w*|ada\b|wheelchair|mobility|asl|accommodat\w*|assistive|service\s*animal|hearing|vision)\b/i;
+
+/**
+ * True when a registration question label collects dietary or accessibility
+ * special-needs data that must be encrypted at rest (#95 / I-14).
+ */
+export function isSensitiveRegistrationQuestionLabel(
+  label: string | null | undefined
+): boolean {
+  if (!label) return false;
+  return SENSITIVE_DIETARY.test(label) || SENSITIVE_ACCESSIBILITY.test(label);
+}

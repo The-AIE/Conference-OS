@@ -23,6 +23,7 @@ import {
   validateRegistrationAnswers,
   type RegistrationAnswerInput,
 } from '@/lib/registration-questions';
+import { toRegistrationAnswerCreateRows } from '@/lib/registration-answer-encryption';
 import { registrationAttributionData } from '@/lib/marketing-attribution-server';
 import type { UtmTouchInput } from '@/lib/marketing-attribution';
 import { notifySlackRegistrationConfirmed } from '@/lib/integrations/slack-notifications';
@@ -109,11 +110,11 @@ async function createRegistrationAndAnswers(
     const registration = await createRegistrationInInventoryTransaction(tx, input);
     if (validation.values.length > 0) {
       await tx.registrationAnswer.createMany({
-        data: validation.values.map((answer) => ({
-          registrationId: registration.id,
-          questionId: answer.questionId,
-          value: answer.value,
-        })),
+        data: toRegistrationAnswerCreateRows(
+          registration.id,
+          validation.values,
+          questions
+        ),
       });
     }
     return registration;
@@ -626,11 +627,11 @@ export async function requestInvoiceRegistration(
       });
       if (validation.values.length > 0) {
         await tx.registrationAnswer.createMany({
-          data: validation.values.map((answer) => ({
-            registrationId: registration.id,
-            questionId: answer.questionId,
-            value: answer.value,
-          })),
+          data: toRegistrationAnswerCreateRows(
+            registration.id,
+            validation.values,
+            questions
+          ),
         });
       }
       return { registrationId: registration.id, invoiceToken: order.invoice!.accessToken };

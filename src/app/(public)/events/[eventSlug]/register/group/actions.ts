@@ -19,6 +19,7 @@ import {
   validateRegistrationAnswers,
   type RegistrationAnswerInput,
 } from "@/lib/registration-questions";
+import { toRegistrationAnswerCreateRows } from "@/lib/registration-answer-encryption";
 import {
   groupUnitPrice,
   validateGroupOrderSize,
@@ -387,11 +388,11 @@ export async function claimGroupSeat(
       });
       if (validation.values.length)
         await tx.registrationAnswer.createMany({
-          data: validation.values.map((answer) => ({
-            registrationId: seat.registrationId!,
-            questionId: answer.questionId,
-            value: answer.value,
-          })),
+          data: toRegistrationAnswerCreateRows(
+            seat.registrationId!,
+            validation.values,
+            questions
+          ),
         });
       const claimed = await tx.groupSeat.updateMany({
         where: { id: seat.id, claimedAt: null, revokedAt: null },

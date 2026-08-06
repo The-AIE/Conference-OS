@@ -18,6 +18,7 @@ import {
   validateRegistrationAnswers,
   type RegistrationAnswerInput,
 } from '@/lib/registration-questions';
+import { toRegistrationAnswerCreateRows } from '@/lib/registration-answer-encryption';
 import {
   createRegistrationInInventoryTransaction,
   runInventoryTransaction,
@@ -175,11 +176,11 @@ export async function claimInviteRegistrationAction(input: {
 
       if (validation.values.length) {
         await tx.registrationAnswer.createMany({
-          data: validation.values.map((answer) => ({
-            registrationId: registration.id,
-            questionId: answer.questionId,
-            value: answer.value,
-          })),
+          data: toRegistrationAnswerCreateRows(
+            registration.id,
+            validation.values,
+            questions
+          ),
         });
       }
 

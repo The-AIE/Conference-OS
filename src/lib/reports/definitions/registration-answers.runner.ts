@@ -15,6 +15,7 @@ import {
 } from "../runner-utils";
 import { REPORT_EXPORT_LIMIT } from "../types";
 import type { ReportRunner } from "../runner-types";
+import { openRegistrationAnswerValue } from "@/lib/registration-answer-encryption";
 
 
 const runner: ReportRunner = async ({ eventId, timezone, filters }) => {
@@ -48,9 +49,12 @@ const runner: ReportRunner = async ({ eventId, timezone, filters }) => {
       email: answer.registration.email,
       ticketType: answer.registration.ticketType.name,
       question: answer.question.label,
-      answer: Array.isArray(answer.value)
-        ? answer.value.join("; ")
-        : String(answer.value),
+      answer: (() => {
+        const opened = openRegistrationAnswerValue(answer.value);
+        return Array.isArray(opened)
+          ? opened.join("; ")
+          : String(opened ?? "");
+      })(),
       answeredAt: dt(answer.createdAt, timezone),
     })),
     answers.length > REPORT_EXPORT_LIMIT

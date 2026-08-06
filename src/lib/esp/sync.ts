@@ -21,6 +21,7 @@ import {
   reconstructSignupRoutingConfig,
   registrationSignupFlowTags,
 } from "@/lib/esp/signup-routing";
+import { openRegistrationAnswerValue } from "@/lib/registration-answer-encryption";
 
 /** Only Beehiiv has a configurable field-mapping engine today (#80). */
 const FIELD_MAPPING_INTEGRATION_ID = "beehiiv";
@@ -68,7 +69,13 @@ async function resolveMappedCustomFields(
   const mappings = parseStoredFieldMappings(rawMappings, allowedSourceKeys);
   if (mappings.length === 0) return undefined;
 
-  const sourceData = buildSourceData(registration);
+  const sourceData = buildSourceData({
+    ...registration,
+    answers: registration.answers.map((answer) => ({
+      ...answer,
+      value: openRegistrationAnswerValue(answer.value),
+    })),
+  });
   const customFields = applyFieldMapping(sourceData, mappings);
   return Object.keys(customFields).length > 0 ? customFields : undefined;
 }

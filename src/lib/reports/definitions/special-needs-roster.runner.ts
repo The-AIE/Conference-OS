@@ -10,6 +10,7 @@ import {
   buildSpecialNeedsRows,
   type NeedCategory,
 } from "../ops-aggregation";
+import { openRegistrationAnswerValue } from "@/lib/registration-answer-encryption";
 import { finalize, QUERY_LIMIT } from "../runner-utils";
 import { REPORT_EXPORT_LIMIT } from "../types";
 import type { ReportRunner } from "../runner-types";
@@ -44,7 +45,7 @@ const runner: ReportRunner = async ({ eventId, filters }) => {
   const rows = buildSpecialNeedsRows(
     answers.map((answer) => ({
       id: answer.id,
-      value: answer.value,
+      value: openRegistrationAnswerValue(answer.value),
       questionLabel: answer.question.label,
       firstName: answer.registration.firstName,
       lastName: answer.registration.lastName,
