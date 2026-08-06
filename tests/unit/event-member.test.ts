@@ -439,6 +439,48 @@ describe("requireEventWorkspaceAccess pure REVIEWER paths (#446)", () => {
   });
 });
 
+describe("requireEventWorkspaceAccess demo interstitial (#1068)", () => {
+  beforeEach(() => {
+    restoreEnv();
+    mocks.auth.mockReset();
+    mocks.currentUser.mockReset();
+    mocks.getUserList.mockReset();
+    mocks.findFirst.mockReset();
+    mocks.eventFindUnique.mockReset();
+    mocks.readDemoSessionCookies.mockReset();
+    process.env.CLERK_SECRET_KEY = "sk_test_live_configured_key";
+    process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY = "pk_test_live_configured_key";
+    mocks.auth.mockResolvedValue({ userId: null });
+    mocks.currentUser.mockResolvedValue(null);
+    mocks.findFirst.mockResolvedValue(null);
+    mocks.readDemoSessionCookies.mockResolvedValue({
+      active: false,
+      eventSlug: null,
+    });
+  });
+
+  afterEach(() => {
+    restoreEnv();
+    vi.clearAllMocks();
+  });
+
+  it("redirects cold visitor on demoMode event to /demo-preview (not sign-in)", async () => {
+    mocks.eventFindUnique.mockResolvedValue({ id: "event_1", demoMode: true });
+    const { requireEventWorkspaceAccess } = await freshMember();
+    await expect(
+      requireEventWorkspaceAccess("ata", "/organizer/events/ata/checkin")
+    ).rejects.toThrow(/REDIRECT:\/demo-preview\?event=ata/);
+  });
+
+  it("still fails closed to sign-in for non-demo events without membership", async () => {
+    mocks.eventFindUnique.mockResolvedValue({ id: "event_1", demoMode: false });
+    const { requireEventWorkspaceAccess } = await freshMember();
+    await expect(
+      requireEventWorkspaceAccess("ata", "/organizer/events/ata/checkin")
+    ).rejects.toThrow(/REDIRECT:\/sign-in/);
+  });
+});
+
 describe("requireEventWorkspaceAccess global-admin + transient Clerk failure paths (#920)", () => {
   beforeEach(() => {
     restoreEnv();
@@ -737,6 +779,20 @@ describe("requireEventScopedPageAccess (#972 round 2 — page-level authz)", () 
     await expect(
       requireEventScopedPageAccess("ata", "event_1", "tasks:view", "tasks:manage")
     ).resolves.toEqual({ mode: "demo", readOnly: true });
+  });
+
+  it("sends cold demoMode visitor without cookie to interstitial (#1068)", async () => {
+    mocks.auth.mockResolvedValue({ userId: null });
+    mocks.currentUser.mockResolvedValue(null);
+    mocks.eventFindUnique.mockResolvedValue({ id: "event_1", demoMode: true });
+    mocks.readDemoSessionCookies.mockResolvedValue({
+      active: false,
+      eventSlug: null,
+    });
+    const { requireEventScopedPageAccess } = await freshMember();
+    await expect(
+      requireEventScopedPageAccess("ata", "event_1", "tasks:view", "tasks:manage")
+    ).rejects.toThrow(/REDIRECT:\/demo-preview\?event=ata/);
   });
 });
 

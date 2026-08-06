@@ -211,4 +211,38 @@ describe("middleware fail-closed without Clerk (#385 #386)", () => {
 
     void withCookie;
   });
+  it("cold event-scoped organizer deep link redirects to demo-preview interstitial (#1068)", async () => {
+    delete process.env.CLERK_SECRET_KEY;
+    delete process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
+
+    const { middleware, NextRequest } = await freshMiddleware();
+
+    const cold = await middleware(
+      new NextRequest(
+        new URL("http://localhost/organizer/events/ai-space-jam/checkin")
+      )
+    );
+    expect(cold.status).toBe(307);
+    const loc = cold.headers.get("location") ?? "";
+    expect(loc).toContain("/demo-preview");
+    expect(loc).toContain("event=ai-space-jam");
+    expect(loc).toContain("next=");
+    expect(decodeURIComponent(loc)).toContain(
+      "/organizer/events/ai-space-jam/checkin"
+    );
+
+    // Sitewide organizer list still setup-required (no event slug).
+    const sitewide = await middleware(
+      new NextRequest(new URL("http://localhost/organizer/events"))
+    );
+    expect(sitewide.status).toBe(307);
+    expect(sitewide.headers.get("location")).toContain("/setup-required");
+
+    // /organizer/events/new stays gated.
+    const newEvent = await middleware(
+      new NextRequest(new URL("http://localhost/organizer/events/new"))
+    );
+    expect(newEvent.status).toBe(307);
+    expect(newEvent.headers.get("location")).toContain("/setup-required");
+  });
 });

@@ -27,6 +27,11 @@ import {
   buildDemoSessionCookieWrites,
   buildDemoSessionCookieClears,
   isSecureDemoCookieHost,
+  DEMO_PREVIEW_INTERSTITIAL_PATH,
+  extractOrganizerEventSlug,
+  isEventScopedOrganizerPath,
+  isSafeDemoPreviewNextPath,
+  buildDemoPreviewInterstitialPath,
 } from '@/lib/demo-mode';
 import type { Event } from '@prisma/client';
 
@@ -651,5 +656,64 @@ describe('Demo Mode — no real-role/session changes', () => {
     expect(projection).not.toHaveProperty('clerkId');
     expect(projection).not.toHaveProperty('publicMetadata');
     expect(projection).not.toHaveProperty('sessionToken');
+  });
+});
+
+describe('Demo Mode — deep-link interstitial helpers (#1068)', () => {
+  it('extractOrganizerEventSlug reads nested organizer paths and rejects list/new', () => {
+    expect(extractOrganizerEventSlug('/organizer/events/ai-space-jam/checkin')).toBe(
+      'ai-space-jam'
+    );
+    expect(extractOrganizerEventSlug('/organizer/events/ai-space-jam')).toBe(
+      'ai-space-jam'
+    );
+    expect(extractOrganizerEventSlug('/organizer/events')).toBe(null);
+    expect(extractOrganizerEventSlug('/organizer/events/new')).toBe(null);
+    expect(extractOrganizerEventSlug('/organizer/venues')).toBe(null);
+    expect(extractOrganizerEventSlug('/events/ai-space-jam')).toBe(null);
+  });
+
+  it('isEventScopedOrganizerPath matches only event workspace paths', () => {
+    expect(isEventScopedOrganizerPath('/organizer/events/ai-space-jam/revenue')).toBe(
+      true
+    );
+    expect(isEventScopedOrganizerPath('/organizer/events/new')).toBe(false);
+    expect(isEventScopedOrganizerPath('/organizer/events')).toBe(false);
+  });
+
+  it('isSafeDemoPreviewNextPath enforces same-event organizer prefix (open redirect defense)', () => {
+    const slug = 'ai-space-jam';
+    expect(isSafeDemoPreviewNextPath(`/organizer/events/${slug}/checkin`, slug)).toBe(
+      true
+    );
+    expect(
+      isSafeDemoPreviewNextPath(`/organizer/events/${slug}/checkin?tab=a`, slug)
+    ).toBe(true);
+    expect(isSafeDemoPreviewNextPath(`/organizer/events/${slug}`, slug)).toBe(true);
+    expect(isSafeDemoPreviewNextPath('/organizer/events/other/checkin', slug)).toBe(
+      false
+    );
+    expect(isSafeDemoPreviewNextPath('//evil.com', slug)).toBe(false);
+    expect(isSafeDemoPreviewNextPath('https://evil.com', slug)).toBe(false);
+    expect(isSafeDemoPreviewNextPath('/sign-in', slug)).toBe(false);
+    expect(isSafeDemoPreviewNextPath(null, slug)).toBe(false);
+  });
+
+  it('buildDemoPreviewInterstitialPath preserves safe next and falls back for unsafe', () => {
+    const path = buildDemoPreviewInterstitialPath(
+      'ai-space-jam',
+      '/organizer/events/ai-space-jam/checkin'
+    );
+    expect(path.startsWith(DEMO_PREVIEW_INTERSTITIAL_PATH + '?')).toBe(true);
+    expect(path).toContain('event=ai-space-jam');
+    expect(path).toContain('next=%2Forganizer%2Fevents%2Fai-space-jam%2Fcheckin');
+
+    const unsafe = buildDemoPreviewInterstitialPath(
+      'ai-space-jam',
+      'https://evil.example/phish'
+    );
+    expect(unsafe).toContain('event=ai-space-jam');
+    expect(unsafe).toContain('next=%2Forganizer%2Fevents%2Fai-space-jam');
+    expect(unsafe).not.toContain('evil');
   });
 });

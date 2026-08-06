@@ -26,6 +26,8 @@ import {
 import { buildSignInAbsoluteUrl } from "@/lib/auth-redirect";
 import {
   DEMO_SESSION_COOKIE,
+  buildDemoPreviewInterstitialPath,
+  extractOrganizerEventSlug,
   isDemoSessionCookieActive,
 } from "@/lib/demo-mode";
 import {
@@ -270,8 +272,28 @@ if (isClerkConfigured) {
           // Explicit demo-preview session may view event-scoped organizer
           // pages without a Clerk session; page-level requireAdminOrDemoEvent
           // still requires Event.demoMode === true (#387).
+          //
+          // Cold visitors on event-scoped organizer deep links land on the
+          // public /demo-preview interstitial instead of Clerk (#1068). The
+          // interstitial re-checks Event.demoMode and only grants the cookie
+          // after an explicit click — never auto-grant (#387).
           const returnPath =
             request.nextUrl.pathname + request.nextUrl.search;
+          const eventSlug = extractOrganizerEventSlug(request.nextUrl.pathname);
+          if (eventSlug) {
+            const session = await auth();
+            if (!session.userId) {
+              return withCspHeader(
+                NextResponse.redirect(
+                  new URL(
+                    buildDemoPreviewInterstitialPath(eventSlug, returnPath),
+                    request.url,
+                  ),
+                ),
+                request,
+              );
+            }
+          }
           await auth.protect({
             unauthenticatedUrl: buildSignInAbsoluteUrl(request.url, returnPath),
           });
@@ -673,10 +695,26 @@ export default async function middleware(req: NextRequest) {
   // Fail closed: Clerk isn't configured (or failed to init). Only
   // non-protected routes are reachable; protected surfaces redirect to
   // setup-required. Unknown paths fall through (Next 404) — not setup (#385).
+  // Event-scoped organizer deep links still go to the demo interstitial so
+  // demoMode events can be previewed without Clerk (#1068); the interstitial
+  // page fails non-demo events closed itself.
   if (
     isProtectedRouteFallback(req.nextUrl.pathname) &&
     !isDemoOrganizerPreviewBypass(req)
   ) {
+    const eventSlug = extractOrganizerEventSlug(req.nextUrl.pathname);
+    if (eventSlug) {
+      const returnPath = req.nextUrl.pathname + req.nextUrl.search;
+      return withCspHeader(
+        NextResponse.redirect(
+          new URL(
+            buildDemoPreviewInterstitialPath(eventSlug, returnPath),
+            req.url,
+          ),
+        ),
+        req,
+      );
+    }
     return withCspHeader(
       NextResponse.redirect(new URL("/setup-required", req.url)),
       req,

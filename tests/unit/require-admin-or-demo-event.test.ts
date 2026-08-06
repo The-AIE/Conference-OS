@@ -203,7 +203,7 @@ describe("requireAdminOrDemoEvent", () => {
     });
   });
 
-  it("denies anonymous demoMode event without demo session cookie (#387)", async () => {
+  it("sends anonymous demoMode event without demo session cookie to interstitial (#1068 / #387)", async () => {
     mocks.auth.mockResolvedValue({ userId: null });
     mocks.findUnique.mockResolvedValue({ demoMode: true });
     mocks.readDemoSessionCookies.mockResolvedValue({
@@ -213,7 +213,29 @@ describe("requireAdminOrDemoEvent", () => {
 
     const { requireAdminOrDemoEvent } = await freshAuth();
     await expect(requireAdminOrDemoEvent("demo-event")).rejects.toMatchObject({
-      digest: expect.stringContaining("NEXT_REDIRECT;replace;/sign-in"),
+      digest: expect.stringContaining(
+        "NEXT_REDIRECT;replace;/demo-preview?event=demo-event"
+      ),
+    });
+  });
+
+  it("sends signed-in non-admin on demoMode event without cookie to interstitial (#1068)", async () => {
+    mocks.auth.mockResolvedValue({ userId: "user_attendee" });
+    mocks.currentUser.mockResolvedValue({
+      id: "user_attendee",
+      publicMetadata: { role: "attendee" },
+    });
+    mocks.findUnique.mockResolvedValue({ demoMode: true });
+    mocks.readDemoSessionCookies.mockResolvedValue({
+      active: false,
+      eventSlug: null,
+    });
+
+    const { requireAdminOrDemoEvent } = await freshAuth();
+    await expect(requireAdminOrDemoEvent("demo-event")).rejects.toMatchObject({
+      digest: expect.stringContaining(
+        "NEXT_REDIRECT;replace;/demo-preview?event=demo-event"
+      ),
     });
   });
 

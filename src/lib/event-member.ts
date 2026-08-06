@@ -19,6 +19,7 @@ import {
   getCurrentUser,
   isIdentityProviderConfigured,
   redirectFailClosed,
+  redirectToDemoPreviewInterstitial,
   resolveCurrentIdentity,
 } from "@/lib/auth";
 import {
@@ -332,23 +333,28 @@ export async function requireEventWorkspaceAccess(
   }
 
   // Demo path (same rules as requireAdminOrDemoEvent).
+  // Cold visitors without the opt-in cookie go to the interstitial (#1068),
+  // never auto-granted on demoMode alone (#387).
   if (event?.demoMode === true) {
+    let sessionActive = false;
     try {
       const { readDemoSessionCookies } = await import(
         "@/lib/demo-mode-session-server"
       );
       const session = await readDemoSessionCookies();
-      if (session.active) {
-        return {
-          mode: "demo",
-          readOnly: true,
-          eventMemberRole: null,
-          reviewerOnly: false,
-        };
-      }
+      sessionActive = session.active;
     } catch {
-      // fail closed below
+      sessionActive = false;
     }
+    if (sessionActive) {
+      return {
+        mode: "demo",
+        readOnly: true,
+        eventMemberRole: null,
+        reviewerOnly: false,
+      };
+    }
+    return redirectToDemoPreviewInterstitial(eventSlug, pathname);
   }
 
   // Fall back to existing fail-closed behavior (sign-in / unauthorized /
@@ -422,12 +428,15 @@ export async function requireEventScopedPageAccess(
   // Demo path: same rule as requireAdminOrDemoEvent — DB must confirm
   // demoMode AND the visitor must have an explicit demo-preview session
   // cookie opt-in (#387). Never auto-grant on mere presence of demoMode.
+  // Cold visitors go to the interstitial (#1068), not Clerk sign-in.
+  let demoModeConfirmed = false;
   try {
     const event = await prisma.event.findUnique({
       where: { id: eventId },
       select: { demoMode: true },
     });
     if (event?.demoMode === true) {
+      demoModeConfirmed = true;
       const { readDemoSessionCookies } = await import(
         "@/lib/demo-mode-session-server"
       );
@@ -438,6 +447,9 @@ export async function requireEventScopedPageAccess(
     }
   } catch {
     // DB / cookie error: fail closed below.
+  }
+  if (demoModeConfirmed) {
+    return redirectToDemoPreviewInterstitial(eventSlug);
   }
 
   if (!isIdentityProviderConfigured()) {

@@ -527,3 +527,80 @@ export function clearDemoSessionClient(): void {
     // ignore storage failures
   }
 }
+
+
+// ── Deep-link interstitial (#1068) ──────────────────────────────────────────
+
+/**
+ * Path of the public demo-preview interstitial (no Clerk, no organizer shell).
+ * Cold shared links land here before cos-demo-session is set.
+ */
+export const DEMO_PREVIEW_INTERSTITIAL_PATH = '/demo-preview';
+
+/**
+ * Extract event slug from an event-scoped organizer pathname, or null.
+ * Matches `/organizer/events/:slug` and nested paths; excludes list/new.
+ */
+export function extractOrganizerEventSlug(
+  pathname: string | null | undefined
+): string | null {
+  if (!pathname) return null;
+  const m = pathname.match(/^\/organizer\/events\/([^/]+)(?:\/|$)/);
+  if (!m) return null;
+  const slug = m[1] ?? '';
+  if (slug === 'new') return null;
+  return parseDemoEventSlugCookie(slug);
+}
+
+/**
+ * True for event-scoped organizer workspace paths that may be demo-previewed
+ * (not the sitewide events index or new-event form).
+ */
+export function isEventScopedOrganizerPath(
+  pathname: string | null | undefined
+): boolean {
+  return extractOrganizerEventSlug(pathname) != null;
+}
+
+/**
+ * Validate a post-interstitial return path. Must be a same-origin relative
+ * path under the same event's organizer workspace (open redirect defense).
+ */
+export function isSafeDemoPreviewNextPath(
+  next: string | null | undefined,
+  eventSlug: string
+): boolean {
+  if (!next || typeof next !== 'string') return false;
+  if (!next.startsWith('/')) return false;
+  if (next.startsWith('//')) return false;
+  if (next.includes('\\') || next.includes('\0')) return false;
+  // Block scheme-relative / protocol tricks
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(next)) return false;
+  const pathOnly = next.split('?')[0]?.split('#')[0] ?? '';
+  const expectedPrefix = `/organizer/events/${eventSlug}`;
+  if (pathOnly !== expectedPrefix && !pathOnly.startsWith(`${expectedPrefix}/`)) {
+    return false;
+  }
+  // Interstitial itself is not a useful destination
+  if (pathOnly === `${expectedPrefix}/demo-preview`) return false;
+  return true;
+}
+
+/**
+ * Build interstitial URL for a cold visitor who hit an organizer deep link.
+ */
+export function buildDemoPreviewInterstitialPath(
+  eventSlug: string,
+  nextPath: string
+): string {
+  const slug = parseDemoEventSlugCookie(eventSlug);
+  if (!slug) return DEMO_PREVIEW_INTERSTITIAL_PATH;
+  const params = new URLSearchParams();
+  params.set('event', slug);
+  if (isSafeDemoPreviewNextPath(nextPath, slug)) {
+    params.set('next', nextPath);
+  } else {
+    params.set('next', `/organizer/events/${slug}`);
+  }
+  return `${DEMO_PREVIEW_INTERSTITIAL_PATH}?${params.toString()}`;
+}

@@ -7,6 +7,10 @@ import { redirect } from "next/navigation";
 import { headers } from "next/headers";
 import { NextResponse } from "next/server";
 import { buildSignInUrl, normalizeReturnPath } from "@/lib/auth-redirect";
+import {
+  buildDemoPreviewInterstitialPath,
+  isSafeDemoPreviewNextPath,
+} from "@/lib/demo-mode";
 import { errorResponse } from "@/lib/errors";
 import { clerkIdentityProvider } from "@/lib/identity/clerk";
 import {
@@ -299,6 +303,42 @@ export async function redirectFailClosed(
   redirect("/unauthorized");
 }
 
+
+/**
+ * Best-effort organizer return path for the demo-preview interstitial (#1068).
+ * Prefers an explicit path, then request headers; falls back to the event root.
+ */
+async function resolveDemoPreviewReturnPath(
+  eventSlug: string,
+  preferred?: string
+): Promise<string> {
+  const fallback = `/organizer/events/${eventSlug}`;
+  if (preferred && isSafeDemoPreviewNextPath(preferred, eventSlug)) {
+    return preferred;
+  }
+  const fromHeaders = await resolveReturnPath();
+  if (fromHeaders && isSafeDemoPreviewNextPath(fromHeaders, eventSlug)) {
+    return fromHeaders;
+  }
+  return fallback;
+}
+
+/**
+ * Cold visitor on a confirmed demoMode event: send them to the explicit
+ * click-through interstitial instead of Clerk sign-in (#1068). Never grants
+ * access here — the cookie is set only after the visitor clicks Continue.
+ */
+export async function redirectToDemoPreviewInterstitial(
+  eventSlug: string,
+  preferredReturnPath?: string
+): Promise<never> {
+  const nextPath = await resolveDemoPreviewReturnPath(
+    eventSlug,
+    preferredReturnPath
+  );
+  redirect(buildDemoPreviewInterstitialPath(eventSlug, nextPath));
+}
+
 /**
  * Event-scoped page gate for organizer views: real admins get full access;
  * non-admins may VIEW only when Event.demoMode is true AND an explicit
@@ -329,6 +369,9 @@ export async function requireAdminOrDemoEvent(
   // into demo preview (UI-only session cookie). Never auto-grant on mere
   // presence of demoMode — that exposed the organizer workspace to every
   // anonymous visitor on the demo event (#387).
+  // Cold visitors on a confirmed demoMode event go to the public interstitial
+  // (#1068) instead of Clerk sign-in — still no access until click-through.
+  let demoModeConfirmed = false;
   try {
     const { prisma } = await import("@/lib/db");
     const event = await prisma.event.findUnique({
@@ -336,6 +379,7 @@ export async function requireAdminOrDemoEvent(
       select: { demoMode: true },
     });
     if (event?.demoMode === true) {
+      demoModeConfirmed = true;
       const { readDemoSessionCookies } = await import(
         "@/lib/demo-mode-session-server"
       );
@@ -345,7 +389,10 @@ export async function requireAdminOrDemoEvent(
       }
     }
   } catch {
-    // DB / cookie error: fail closed below.
+    // DB / cookie error: fail closed below (demoModeConfirmed stays false).
+  }
+  if (demoModeConfirmed) {
+    return redirectToDemoPreviewInterstitial(eventSlug);
   }
 
   // Fail closed — identical outcomes to requireAdmin on failure, except a
