@@ -14,6 +14,7 @@ import {
   buildQaModeCookieClear,
   qaProgressSummary,
   exportQaProgressJson,
+  isQaModeQueryParamAllowed,
   type QaProgressSnapshot,
 } from '@/lib/qa/qa-mode';
 import {
@@ -220,5 +221,26 @@ describe('QA progress localStorage helpers', () => {
     expect(ensureQaProgress('')).toBeNull();
     expect(ensureQaProgress('not-an-email')).toBeNull();
     expect(setPageStatus('bad', 'public.home', 'reviewed')).toBeNull();
+  });
+});
+
+describe('QA mode query param gate (#1059)', () => {
+  it('allows ?qa=1 outside production auth environments', () => {
+    expect(isQaModeQueryParamAllowed(false, {})).toBe(true);
+  });
+
+  it('fails closed in production unless QA_MODE_QUERY_ENABLED', () => {
+    expect(isQaModeQueryParamAllowed(true, {})).toBe(false);
+    expect(
+      isQaModeQueryParamAllowed(true, { QA_MODE_QUERY_ENABLED: 'true' })
+    ).toBe(true);
+    expect(
+      isQaModeQueryParamAllowed(true, {
+        NEXT_PUBLIC_QA_MODE_QUERY_ENABLED: '1',
+      })
+    ).toBe(true);
+    expect(
+      isQaModeQueryParamAllowed(true, { QA_MODE_QUERY_ENABLED: 'no' })
+    ).toBe(false);
   });
 });

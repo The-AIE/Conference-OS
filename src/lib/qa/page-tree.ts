@@ -159,8 +159,13 @@ export const QA_PAGE_TREE: readonly QaPageGroup[] = [
     key: 'admin',
     label: 'Admin / site settings',
     children: [
-      { key: 'admin.site', label: 'Site administration', path: '/organizer/site' },
+      { key: 'admin.site', label: 'Site administration', path: '/organizer/admin' },
+      { key: 'admin.demo-mode', label: 'Demo Mode hub', path: '/organizer/admin/demo-mode' },
+      { key: 'admin.test-mode', label: 'Test Mode hub', path: '/organizer/admin/test-mode' },
+      { key: 'admin.qa-mode', label: 'QA walkthrough hub', path: '/organizer/admin/qa-mode' },
+      { key: 'admin.bug-reports', label: 'Bug reports triage', path: '/organizer/bug-reports' },
       { key: 'admin.venues', label: 'Venues', path: '/organizer/venues' },
+      { key: 'admin.integrations', label: 'Integrations', path: '/organizer/admin/integrations' },
     ],
   },
 ] as const;

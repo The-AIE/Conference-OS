@@ -78,6 +78,26 @@ export function buildQaModeCookieClear(
   return `${QA_MODE_COOKIE}=; ${base}`;
 }
 
+/**
+ * Whether the public `?qa=1` URL toggle is allowed in this environment.
+ * Fail-closed in production unless `QA_MODE_QUERY_ENABLED=true`.
+ * The admin hub always activates via requireAdmin server actions (no query).
+ */
+export function isQaModeQueryParamAllowed(
+  isProductionAuthEnvironment: boolean,
+  env: NodeJS.ProcessEnv | Record<string, string | undefined> = process.env
+): boolean {
+  if (!isProductionAuthEnvironment) return true;
+  const raw = (
+    env.QA_MODE_QUERY_ENABLED ??
+    env.NEXT_PUBLIC_QA_MODE_QUERY_ENABLED ??
+    ''
+  )
+    .trim()
+    .toLowerCase();
+  return raw === '1' || raw === 'true' || raw === 'yes';
+}
+
 /** Client-side: set QA mode cookie. */
 export function setQaModeClient(): void {
   if (typeof document === 'undefined') return;

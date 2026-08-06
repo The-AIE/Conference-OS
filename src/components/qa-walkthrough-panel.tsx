@@ -50,6 +50,7 @@ import {
   ensureQaProgress,
   exportQaProgressJson,
   isQaModeCookieActive,
+  isQaModeQueryParamAllowed,
   qaProgressSummary,
   readCookie,
   readQaProgress,
@@ -57,6 +58,7 @@ import {
   setQaModeClient,
   type QaProgressSnapshot,
 } from '@/lib/qa/qa-mode';
+import { isProductionAuthEnvironment } from '@/lib/clerk-production-keys';
 
 const isClerkConfigured = Boolean(
   process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY &&
@@ -130,10 +132,16 @@ function QaWalkthroughPanelInner({ auth }: { auth: AuthPrefill }) {
   const [prefillDone, setPrefillDone] = useState(false);
   const titleInputRef = useRef<HTMLInputElement>(null);
 
-  // Activate from ?qa=1 (thin-slice toggle) and sync cookie state.
+  // Activate from ?qa=1 when the query toggle is allowed for this env
+  // (non-production, or QA_MODE_QUERY_ENABLED). Admin hub uses a server action.
   useEffect(() => {
     const qaParam = searchParams?.get('qa');
-    if (qaParam === '1' || qaParam === 'true' || qaParam === 'yes') {
+    const queryTruthy =
+      qaParam === '1' || qaParam === 'true' || qaParam === 'yes';
+    if (
+      queryTruthy &&
+      isQaModeQueryParamAllowed(isProductionAuthEnvironment())
+    ) {
       setQaModeClient();
       setModeActive(true);
       return;
