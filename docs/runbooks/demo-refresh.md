@@ -62,29 +62,59 @@ Do not deploy, migrate, or seed an ambiguous target.
 ## Choose and deploy an exact revision
 
 1. Choose a commit that is already known good on ConferenceOS `main` after the
-   intended Mercury merges. Record the full 40-character SHA. Do not substitute
-   a newer descendant for the reviewed SHA.
-2. Verify its existing `conference-os-demo` build, or redeploy that exact
-   deployment after the environment cutover. For the provisioning-time pin:
+   intended Mercury merges **and that matches the migration set already applied
+   on the dedicated demo databases**. Record the full 40-character SHA.
+2. **Do not redeploy the historical cutover pin**
+   (`3afd40a93bc3ec2fecd3d7d1be05ce2e06ccc44b` /
+   `dpl_HE8jK2jS69E2icMUGoEDd7D5Qxmy`) against a database that has already
+   received later migrations. That pin only knew 74 migrations; both demo
+   databases now carry the full 83-migration set. Redeploying it fails the
+   additive-only drift gate with DROP-shaped SQL and leaves the previous alias
+   in place.
+3. **Authorization gate — before deploying, not after.** Demo aliases are
+   Vercel Production targets. If this deploy promotes a **new** SHA (not
+   simply restoring the already-authorized pin after credential-rotation
+   recovery — see "Credential rotation" below), obtain and record
+   Owner/Release-Manager authorization on the claim or issue **before**
+   running the command in step 4. Do not deploy first and seek authorization
+   afterward.
+4. Prefer a Production deploy from the claimed worktree (or a git-linked
+   deployment of the exact reviewed SHA) so `scripts/build.mjs` runs against the
+   Production-scoped demo `DATABASE_URL`:
 
    ```bash
-   vercel redeploy dpl_HE8jK2jS69E2icMUGoEDd7D5Qxmy \
-     --scope the-aie
+   # From the claimed worktree, project linked to conference-os-demo
+   vercel deploy --prod --scope the-aie
    ```
 
-3. Inspect the build log. It must name the selected Git SHA, log only the new
-   demo database hostname, pass the non-Production database isolation check,
-   scan committed migrations, and complete `prisma migrate deploy`. The
-   checked-in `scripts/build.mjs` is the migration path — `db push` does not exist as a supported apply path here (#89).
-4. Confirm the new deployment is `READY` before allowing any alias promotion.
-   A failed build leaves the previous known-good alias in place and is not a
-   refresh.
-5. **Authorization before alias promotion.** Demo aliases are Vercel Production
-   targets. Before promoting any Production demo alias, obtain **independent
-   approval** and **recorded authorization** from the Owner or Release Manager.
-   Document the authorizer, the exact deployment id, and the Git SHA in the
-   claim or issue before running any promote/alias command. READY status alone
-   is not sufficient.
+5. Inspect the build log. It must log only the demo database hostname (never a
+   secret), pass the non-Production database isolation check, scan committed
+   migrations, and complete `prisma migrate deploy`. The checked-in
+   `scripts/build.mjs` is the migration path — `db push` was retired as the apply path and must never be reintroduced (#89).
+6. Confirm the new deployment is `READY` and that
+   `https://demo.conferenceos.io/api/status` reports database + auth
+   **operational** before treating the refresh as complete.
+
+## Credential rotation (Neon role password)
+
+As a credential-safety step after provisioning (or after any suspected
+credential exposure):
+
+1. Reset `neondb_owner` on **both** demo Neon projects
+   (`spring-meadow-12232651` Production-scoped,
+   `soft-sunset-92466014` Preview-scoped) via Neon Console or the Neon API
+   `POST /projects/{id}/branches/{branch}/roles/neondb_owner/reset_password`.
+   Never print or commit the new password.
+2. The Vercel Marketplace Neon integration auto-syncs rotated credentials into
+   the project's encrypted env vars within about a minute. Confirm with
+   `vercel env ls` that Production and Preview `DATABASE_URL` (and related
+   `POSTGRES_*` / `PG*`) rows show a fresh `created` timestamp.
+3. **Redeploy Production** so the running deployment loads the new env. A
+   password rotate without redeploy leaves `/api/status` database **outage**
+   until the next READY Production deployment.
+4. Re-check `https://demo.conferenceos.io/api/status` (database + auth
+   operational). Optional services (jobs, payments, email, SMS) may remain
+   `not_configured` on the shop window.
 
 ## Seed or refresh AI Space Jam
 
@@ -97,22 +127,32 @@ Do not deploy, migrate, or seed an ambiguous target.
 - Confirm `DEMO_DATABASE_HOST_MARKER` matches the fingerprint in
   `docs/DEPLOYMENT.md`.
 
-Link the worktree to the demo project, pull Production env into a **gitignored**
-local file (never commit it), then run the seed. This matches other ConferenceOS
-seed runbooks (`vercel env pull`); do not put secrets on the command line.
+Obtain a short-lived Production connection string **without putting secrets on
+the shell history**. Preferred: `neonctl connection-string` for Neon project
+`spring-meadow-12232651` (pooled). `vercel env pull` may return empty
+`DATABASE_URL` for Marketplace-injected secrets even when the live deployment
+is healthy — do not treat an empty pull as proof the DB is missing.
 
 ```bash
 # From the claimed worktree only
 set -euo pipefail
-# Clear any leftover env file so a stale pull is never sourced by mistake
-rm -f .env.demo.local
-vercel link --yes --project conference-os-demo --scope the-aie
-vercel env pull .env.demo.local --environment=production --yes
-# Ensure .env.demo.local is gitignored and delete it after the run
-set -a && source .env.demo.local && set +a
-DEMO_DATABASE_HOST_MARKER="<fingerprint from docs/DEPLOYMENT.md>" \
+MARKER=ep-divine-mud-aub01pjx   # fingerprint from docs/DEPLOYMENT.md
+CS_FILE=$(mktemp)
+chmod 600 "$CS_FILE"
+trap 'rm -f "$CS_FILE"' EXIT   # clean up on any exit path, including failure
+neonctl connection-string \
+  --project-id spring-meadow-12232651 \
+  --org-id org-purple-math-31407388 \
+  --pooled > "$CS_FILE"
+# Prove host matches the documented fingerprint before any write
+node -e '
+  const u=new URL(require("fs").readFileSync(process.argv[1],"utf8").trim());
+  if (!u.hostname.startsWith(process.argv[2]+"-pooler")) process.exit(2);
+' "$CS_FILE" "$MARKER"
+set +x   # never let shell tracing echo the connection string below
+DATABASE_URL="$(cat "$CS_FILE")" \
+  DEMO_DATABASE_HOST_MARKER="$MARKER" \
   npx tsx scripts/seed-ai-space-jam.ts
-rm -f .env.demo.local
 ```
 
 The guard must print/refuse before connecting if the URL is missing, malformed,

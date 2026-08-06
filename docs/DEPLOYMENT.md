@@ -150,44 +150,60 @@ database.
   `conference-os` (puce) project.
 - Public aliases: **https://demo.conferenceos.io** and
   **https://conference-os-demo.vercel.app**.
-- Provisioning-time known-good pin: release commit
-  `3afd40a93bc3ec2fecd3d7d1be05ce2e06ccc44b`, deployment
-  `dpl_HE8jK2jS69E2icMUGoEDd7D5Qxmy`. Treat this as a historical cutover
-  record, not permission to substitute a newer deployment for an exact SHA.
-- Production database: dedicated Neon resource **`conference-os-demo`**,
-  endpoint fingerprint **`ep-divine-mud-aub01pjx`**, attached only to the demo
-  Vercel project and scoped to that project's **Production** environment. Its
-  canonical `DATABASE_URL` is pooled.
-- Preview database: dedicated Neon resource **`conference-os-demo-staging`**,
-  endpoint fingerprint **`ep-autumn-pine-aw2vw5gd`**, attached only to the demo
-  Vercel project and scoped to that project's **Preview** environment. Its
-  canonical `DATABASE_URL` is pooled.
 - Auth: Clerk development keys (`pk_test_` + matched `sk_test_`) only. Because
   a separate Vercel project's stable alias is a Vercel Production target,
   `ALLOW_CLERK_TEST_KEYS=1` is expected there. No live Clerk key is permitted
   on this project. Stripe/payment setup is tracked separately in #1072 and is
   not an issue-#1061 completion gate.
 
-### Issue #1061 isolation block (2026-08-05)
+### Topology (verified #1061)
 
-The database cutover completed on 2026-08-05. The shared
-`conference-os-nonprod` resource was disconnected from `conference-os-demo`
-only and remains attached to `conference-os-vercel`. A read-only inventory
-immediately after provisioning found no application rows in either dedicated
-database: Production had 142 public tables with only 74 `_prisma_migrations`
-rows, and Preview had 146 public tables with only 83 `_prisma_migrations` rows.
-Those counts establish that the databases were blank before demo use; they are
-not expected to remain zero after an operator seeds AI Space Jam.
+| Vercel scope | Marketplace resource | Neon project | Pooled endpoint fingerprint |
+|---|---|---|---|
+| Production | `conference-os-demo` | `spring-meadow-12232651` | `ep-divine-mud-aub01pjx` |
+| Preview | `conference-os-demo-staging` | `soft-sunset-92466014` | `ep-autumn-pine-aw2vw5gd` |
 
-Neither demo endpoint matches canonical Production
-(`ep-noisy-wildflower-amb4t05z`) or the former shared Preview endpoint
-(`ep-bold-base-avsfy12a`). Do not change or disconnect anything on
-`conference-os-vercel` Production as part of demo refreshes.
+Both resources attach only to `conference-os-demo`. Canonical `DATABASE_URL` is
+the **pooled** hostname (`…-pooler.…`). Neither fingerprint matches canonical
+Production (`ep-noisy-wildflower-amb4t05z`) or the former shared Preview
+endpoint (`ep-bold-base-avsfy12a`). Do not change or disconnect anything on
+`conference-os-vercel` as part of demo refreshes.
 
-The complete owner/operator cutover, refresh, seed, and smoke procedure is
-[`docs/runbooks/demo-refresh.md`](./runbooks/demo-refresh.md). The seeder now
-requires the documented `DEMO_DATABASE_HOST_MARKER` and refuses protected
-Production hosts with no override.
+`DEMO_DATABASE_HOST_MARKER` for the Production-scoped seeder is
+`ep-divine-mud-aub01pjx` (fingerprint only — never a connection string).
+
+### Release pin and schema parity
+
+- **Provisioning-time pin (historical cutover, 2026-08-05):** Git SHA
+  `3afd40a93bc3ec2fecd3d7d1be05ce2e06ccc44b`, deployment
+  `dpl_HE8jK2jS69E2icMUGoEDd7D5Qxmy`. That revision carried **74** migrations.
+  Do **not** redeploy it against a database that already has the full current
+  migration set — the additive-only drift gate in `scripts/build.mjs` correctly
+  refuses the destructive rollback shape.
+- **Current intended pin (post-#1061 finish, 2026-08-06):** deploy from
+  ConferenceOS `main` at **`06664c1614c2050830ca062eccfa8e502996d393`** (or a
+  later reviewed `main` SHA with the same 83-migration set). Production
+  deployment after credential rotation + reseed:
+  `dpl_7Mf5YpTGE3yftqPF6LCNTSDBUR8m`. Both dedicated demo databases are on the
+  full **83** migration history and **146** public tables after deliberate
+  `prisma migrate deploy` — the retired `db push` path is never reintroduced.
+
+### Isolation and seed state (#1061)
+
+Cutover completed 2026-08-05: `conference-os-nonprod` was disconnected from
+`conference-os-demo` only and remains on `conference-os-vercel`. Immediately
+after provisioning both demo databases were application-empty (only
+`_prisma_migrations` non-empty; provisional counts were 74 vs 83 migrations /
+142 vs 146 tables). Those provisional counts are historical. After the
+issue #1061 finish pass, both targets match the current migration set, and the
+Production-scoped database has the event-scoped AI Space Jam seed
+(`demoMode=true`, slug `ai-space-jam`).
+
+The complete owner/operator cutover, refresh, seed, credential rotation, and
+smoke procedure is
+[`docs/runbooks/demo-refresh.md`](./runbooks/demo-refresh.md). The seeder
+requires `DEMO_DATABASE_HOST_MARKER` and refuses protected Production hosts
+with no override.
 
 ## Schema apply during Vercel builds
 
