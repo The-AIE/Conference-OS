@@ -401,11 +401,16 @@ export default async function Home({
       <section aria-label="Site directory" className="border-t border-white/10 bg-space-900">
         <div className="mx-auto grid max-w-6xl gap-10 px-4 py-14 sm:grid-cols-2 sm:px-6 lg:grid-cols-4 lg:px-8">
           <div className="sm:col-span-2 lg:col-span-1">
-            {org?.logoUrl && (
+            {/* Logo or name, never both — matches the header's single-mark
+                lockup (resolvePublicHeaderLogo). An org shows its logo by
+                default; the "switch to text only" option is simply not
+                setting a logo, same signal the header already uses. */}
+            {org?.logoUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img src={org.logoUrl} alt={siteName} width={40} height={40} className="mb-4 h-10 w-auto" />
+            ) : (
+              <p className="text-lg font-bold text-white">{siteName}</p>
             )}
-            <p className="text-lg font-bold text-white">{siteName}</p>
             {org?.blurb && <p className="mb-4 mt-3 max-w-xs text-sm leading-relaxed text-white/55">{org.blurb}</p>}
             {org?.location && <p className="text-xs text-white/45">{org.location}</p>}
 
