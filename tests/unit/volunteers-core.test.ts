@@ -113,6 +113,7 @@ describe('parseVolunteerSignupInput', () => {
       email: 'Ada@Example.COM',
       phone: ' 555-0100 ',
       notes: ' mornings ',
+      recordingRelease: true,
     });
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -122,6 +123,7 @@ describe('parseVolunteerSignupInput', () => {
       email: 'ada@example.com',
       phone: '555-0100',
       notes: 'mornings',
+      recordingRelease: true,
     });
   });
 

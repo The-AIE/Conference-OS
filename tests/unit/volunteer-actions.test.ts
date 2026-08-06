@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   signupCreate: vi.fn(),
   signupFindFirst: vi.fn(),
   signupUpdateMany: vi.fn(),
+  attendeeConsentCreate: vi.fn(),
   revalidatePath: vi.fn(),
 }));
 
@@ -51,6 +52,7 @@ vi.mock('@/lib/db', () => ({
       findFirst: mocks.signupFindFirst,
       updateMany: mocks.signupUpdateMany,
     },
+    attendeeConsent: { create: mocks.attendeeConsentCreate },
   },
 }));
 
@@ -85,6 +87,7 @@ beforeEach(() => {
   mocks.signupUpdateMany.mockResolvedValue({ count: 1 });
   mocks.signupFindFirst.mockResolvedValue(null);
   mocks.signupCreate.mockResolvedValue({ id: 'signup_1' });
+  mocks.attendeeConsentCreate.mockResolvedValue({ id: 'consent_1' });
 });
 
 describe('organizer volunteer need actions', () => {
@@ -180,6 +183,7 @@ describe('submitVolunteerSignup', () => {
       email: 'ada@example.com',
       phone: '555-0100',
       notes: 'Mornings',
+      recordingRelease: true,
     });
 
     expect(result).toEqual({ success: true, id: 'signup_1' });
@@ -245,6 +249,7 @@ describe('submitVolunteerSignup', () => {
       needId: 'need_1',
       name: 'Ada Lovelace',
       email: 'ada@example.com',
+      recordingRelease: true,
     });
     expect(result.success).toBe(false);
     expect(result.error).toMatch(/full/i);
@@ -257,6 +262,7 @@ describe('submitVolunteerSignup', () => {
       needId: 'need_1',
       name: 'Ada Lovelace',
       email: 'ada@example.com',
+      recordingRelease: true,
     });
     expect(result).toEqual({
       success: false,
@@ -271,6 +277,7 @@ describe('submitVolunteerSignup', () => {
       needId: 'need_other',
       name: 'Ada Lovelace',
       email: 'ada@example.com',
+      recordingRelease: true,
     });
     expect(result.success).toBe(false);
     expect(result.error).toMatch(/not available/i);

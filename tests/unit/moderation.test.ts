@@ -161,6 +161,7 @@ describe('(c) UGC actions reject flagged input', () => {
       talkFormat: 'SESSION' as const,
       talkLevel: 'ALL_LEVELS' as const,
       travelNeeds: false,
+      recordingRelease: true as const,
     };
 
     const dirtyBio = cfpSubmissionSchema.safeParse({

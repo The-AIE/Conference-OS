@@ -180,7 +180,7 @@ export default function ScheduleBuilder({
   );
 
   // Handle session operations
-  const handleCreateSession = async (data: Omit<Session, 'id' | 'eventId' | 'createdAt'>) => {
+  const handleCreateSession = async (data: Omit<Session, 'id' | 'eventId' | 'createdAt' | 'isFeatured' | 'featuredOrder'>) => {
     try {
       const newSession = await createSession(event.id, data);
       setSessions([

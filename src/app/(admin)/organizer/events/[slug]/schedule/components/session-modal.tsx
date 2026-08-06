@@ -29,7 +29,7 @@ interface SessionModalProps {
   tracks: Track[];
   rooms: Room[];
   onClose: () => void;
-  onCreate: (data: Omit<Session, 'id' | 'eventId' | 'createdAt'>) => Promise<void>;
+  onCreate: (data: Omit<Session, 'id' | 'eventId' | 'createdAt' | 'isFeatured' | 'featuredOrder'>) => Promise<void>;
   onUpdate: (sessionId: string, data: Partial<Omit<Session, 'id' | 'eventId' | 'createdAt'>>) => Promise<void>;
   onWorkshopMaterialsChange?: (
     sessionId: string,

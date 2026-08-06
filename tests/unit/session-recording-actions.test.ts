@@ -253,6 +253,7 @@ describe('session recording actions', () => {
       '/events/cosmic-2027/schedule',
       '/events/cosmic-2027/sessions',
       '/events/cosmic-2027/recap',
+      '/events/cosmic-2027/tracks',
       '/api/v1/events/cosmic-2027',
     ]);
   });

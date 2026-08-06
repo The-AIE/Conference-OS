@@ -439,7 +439,7 @@ function QaWalkthroughPanelInner({ auth }: { auth: AuthPrefill }) {
               <div className="rounded-lg border border-gray-700 bg-gray-900/70 p-3">
                 <p className="text-xs font-medium text-gray-400">Current page</p>
                 <p className="mt-1 text-sm font-semibold text-white">
-                  {currentLeaf?.label ?? pathname || '—'}
+                  {(currentLeaf?.label ?? pathname) || '—'}
                 </p>
                 {currentLeaf ? (
                   <p className="mt-0.5 break-all text-xs text-gray-500">
