@@ -1,8 +1,9 @@
 # Field-level encryption at rest (#95 / I-14)
 
-> **Scope, as of 2026-08-06:** OAuth tokens, webhook URLs, **and dietary /
-> accessibility registration answers** are wired. Contract URLs and CE license
-> maps remain catalogued-but-unwired (no active write path yet). Issue #95 is
+> **Scope, as of 2026-08-06:** OAuth tokens, webhook URLs, dietary /
+> accessibility registration answers, **and EventSponsor.contractUrl** are
+> wired. CE license maps remain catalogued-but-unwired (no write consumer yet).
+> Booth/lead-capture token models are not on the schema (F-39). Issue #95 is
 > partially complete — do not claim full PII encryption until the remaining
 > catalog rows are wired.
 
@@ -76,18 +77,19 @@ Empty string is intentionally never sealed so disconnect paths that clear
 | `SlackIntegration.webhookUrl` | `SECRET_AAD.SLACK_WEBHOOK_URL` | #502 (`secrets-encryption`) |
 | `DiscordIntegration.webhookUrl` | `SECRET_AAD.DISCORD_WEBHOOK_URL` | #502 / Discord integration |
 | `RegistrationAnswer.value` (dietary / accessibility labels) | `FIELD_AAD.REGISTRATION_ANSWER_SENSITIVE` | `registration-answer-encryption.ts` seals/opens (`sealRegistrationAnswerValue` / `openRegistrationAnswerValue`); `registration-questions.ts` classifies labels; dual-read in reports, special-needs roster, ESP sync, and DSR export |
+| `EventSponsor.contractUrl` | `FIELD_AAD.EVENT_SPONSOR_CONTRACT_URL` | `event-sponsor-contract-encryption.ts` + sponsorship service choke-points (`setEventSponsorContractUrl` / `getEventSponsorWithContractUrl`); public booth strips the field |
 
 Schema comments on LinkedIn/Meta marketing connections already pointed at #95
 for these OAuth tokens. Existing plaintext rows dual-read; the next OAuth
 connect/refresh seals them. Dietary/accessibility answers seal when the
 question **label** matches the special-needs classifiers (t-shirt sizes stay
-plaintext — lower sensitivity).
+plaintext — lower sensitivity). Contract URLs seal via the sponsorship service
+write path; legacy plaintext dual-reads until operator backfill.
 
 ### Catalogued, not yet wired (helpers ready)
 
 | Field | AAD constant | Why deferred |
 |---|---|---|
-| `EventSponsor.contractUrl` | `FIELD_AAD.EVENT_SPONSOR_CONTRACT_URL` | No active write path; public booth strips the field |
 | `CeParticipantProfile.licenseIdsJson` | `FIELD_AAD.CE_LICENSE_IDS_JSON` | No CE profile write consumer yet; use sealJsonField when it lands |
 | `BoothStaffToken` / lead-capture tokens | `FIELD_AAD.BOOTH_STAFF_TOKEN` / `LEAD_CAPTURE_TOKEN` | Models not on schema yet (F-39) |
 
@@ -105,6 +107,14 @@ import {
 // String columns
 const atRest = sealField(plaintextToken, FIELD_AAD.META_ACCESS_TOKEN);
 const live = openField(row.accessToken, FIELD_AAD.META_ACCESS_TOKEN);
+
+// Sponsor contract document URL (prefer sponsorship service choke-points)
+import {
+  sealEventSponsorContractUrl,
+  openEventSponsorContractUrl,
+} from '@/lib/event-sponsor-contract-encryption';
+const sealedUrl = sealEventSponsorContractUrl(plaintextUrl);
+const liveUrl = openEventSponsorContractUrl(row.contractUrl);
 
 // Json columns (dietary answers, license id maps)
 const sealedJson = sealJsonField(answerValue, FIELD_AAD.REGISTRATION_ANSWER_SENSITIVE);
@@ -133,14 +143,18 @@ live database without backup + dry-run review. Agents do not execute it.
 Slack/Discord webhooks: `scripts/backfill-slack-webhook-encryption.ts` (#502).
 
 Dietary/accessibility answers seal on the next write; legacy plaintext rows
-are not backfilled (operator procedure, agents do not run it). License /
-contract backfills wait until those write paths are wired.
+are not bulk-backfilled here (operator procedure for answers, agents do not
+run it). `EventSponsor.contractUrl` is included in
+`scripts/backfill-field-encryption.ts` once the dual-read choke-points are
+deployed. CE license map backfill waits until that write path is wired.
 
 ## Tests
 
 ```bash
 npx vitest run tests/unit/field-encryption.test.ts
 npx vitest run tests/unit/secrets-encryption.test.ts
+npx vitest run tests/unit/registration-answer-encryption.test.ts
+npx vitest run tests/unit/event-sponsor-contract-encryption.test.ts
 ```
 
 Coverage includes round-trip encrypt/decrypt, random IV, AAD mismatch, tamper
@@ -153,5 +167,5 @@ JSON field seal/open.
 - Separate per-tenant or per-field key hierarchy (KMS, envelope encryption)
 - Querying sealed columns (equality search on ciphertext is intentionally broken)
 - BoothStaffToken / Lead models (not present; F-39)
-- `EventSponsor.contractUrl` / `CeParticipantProfile.licenseIdsJson` (no active write path yet)
+- `CeParticipantProfile.licenseIdsJson` (no CE write consumer yet)
 - Production data backfill job for legacy plaintext dietary/accessibility rows

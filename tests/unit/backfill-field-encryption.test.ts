@@ -89,7 +89,7 @@ describe('backfill-field-encryption (#638)', () => {
     }
   });
 
-  it('covers only wired OAuth token columns (not deferred catalog fields)', () => {
+  it('covers wired OAuth tokens + EventSponsor.contractUrl (not deferred catalog fields)', () => {
     const columns = BACKFILL_TARGETS.map((t) => `${t.table}.${t.column}`);
     expect(columns).toEqual([
       'LinkedInMarketingConnection.accessToken',
@@ -97,8 +97,9 @@ describe('backfill-field-encryption (#638)', () => {
       'MetaMarketingConnection.accessToken',
       'GoogleAdsConnection.accessToken',
       'GoogleAdsConnection.refreshToken',
+      'EventSponsor.contractUrl',
     ]);
-    expect(columns.join(' ')).not.toMatch(/EventSponsor|CeParticipant|BoothStaff|RegistrationAnswer/);
+    expect(columns.join(' ')).not.toMatch(/CeParticipant|BoothStaff|RegistrationAnswer/);
   });
 
   it('plans seal for plaintext and round-trips under the correct AAD', () => {

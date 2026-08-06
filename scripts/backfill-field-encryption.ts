@@ -62,10 +62,11 @@ export const PRODUCTION_HOST_MARKER: string =
 export const DEFAULT_BATCH_SIZE = 50;
 
 /**
- * Wired OAuth token columns only. Catalogued-but-unwired fields
- * (EventSponsor.contractUrl, CeParticipantProfile.licenseIdsJson, dietary
- * answers, booth tokens) are intentionally excluded — sealing them before
- * openField is on every read path would break the app.
+ * Wired string columns that seal/open via field-encryption. Catalogued-but-
+ * unwired fields (CeParticipantProfile.licenseIdsJson, booth/lead tokens)
+ * stay excluded — sealing them before openField is on every read path would
+ * break the app. Dietary RegistrationAnswer rows seal on write (#1087) and
+ * are not bulk-backfilled here.
  *
  * AAD strings MUST match FIELD_AAD exactly. Do not invent alternate strings.
  */
@@ -104,6 +105,13 @@ export const BACKFILL_TARGETS = [
     column: 'refreshToken',
     aad: FIELD_AAD.GOOGLE_ADS_REFRESH_TOKEN,
     aadKey: 'GOOGLE_ADS_REFRESH_TOKEN' as const,
+  },
+  {
+    table: 'EventSponsor',
+    model: 'eventSponsor' as const,
+    column: 'contractUrl',
+    aad: FIELD_AAD.EVENT_SPONSOR_CONTRACT_URL,
+    aadKey: 'EVENT_SPONSOR_CONTRACT_URL' as const,
   },
 ] as const;
 

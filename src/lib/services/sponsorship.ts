@@ -46,6 +46,16 @@ import {
   type RegistrationAnswerInput,
 } from "@/lib/registration-questions";
 import { toRegistrationAnswerCreateRows } from "@/lib/registration-answer-encryption";
+import {
+  sealEventSponsorContractUrl,
+  withOpenedEventSponsorContractUrl,
+} from "@/lib/event-sponsor-contract-encryption";
+
+export {
+  openEventSponsorContractUrl,
+  sealEventSponsorContractUrl,
+  withOpenedEventSponsorContractUrl,
+} from "@/lib/event-sponsor-contract-encryption";
 
 export {
   computeEffectiveBenefits,
@@ -956,6 +966,47 @@ export async function addSponsorToEvent(eventId: string, input: z.infer<typeof s
 
 export async function setSponsorPaid(eventSponsorId: string, paid: boolean) {
   return prisma.eventSponsor.update({ where: { id: eventSponsorId }, data: { paid } });
+}
+
+/**
+ * Set or clear EventSponsor.contractUrl. The URL is sealed at rest under
+ * FIELD_AAD.EVENT_SPONSOR_CONTRACT_URL (#95 / I-14). Empty/null clears.
+ * Prefer this over raw prisma writes so dual-write sealing stays consistent.
+ */
+export async function setEventSponsorContractUrl(
+  eventSponsorId: string,
+  contractUrl: string | null | undefined
+) {
+  const es = await prisma.eventSponsor.findUnique({
+    where: { id: eventSponsorId },
+    select: { id: true },
+  });
+  if (!es) throw new Error("Sponsorship not found.");
+
+  const normalized =
+    contractUrl == null || contractUrl === ""
+      ? null
+      : normalizeOptionalHttpUrl(contractUrl, { label: "Contract URL" });
+
+  const updated = await prisma.eventSponsor.update({
+    where: { id: eventSponsorId },
+    data: {
+      contractUrl: sealEventSponsorContractUrl(normalized),
+    },
+  });
+  return withOpenedEventSponsorContractUrl(updated);
+}
+
+/**
+ * Load one EventSponsor with contractUrl opened for application use.
+ * Dual-read: sealed blobs decrypt; legacy plaintext passes through.
+ */
+export async function getEventSponsorWithContractUrl(eventSponsorId: string) {
+  const es = await prisma.eventSponsor.findUnique({
+    where: { id: eventSponsorId },
+  });
+  if (!es) return null;
+  return withOpenedEventSponsorContractUrl(es);
 }
 
 export async function removeSponsorFromEvent(eventSponsorId: string) {

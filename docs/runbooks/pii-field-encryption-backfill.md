@@ -36,14 +36,16 @@ cells **in place**, with:
 | `MetaMarketingConnection` | `accessToken` | `META_ACCESS_TOKEN` |
 | `GoogleAdsConnection` | `accessToken` | `GOOGLE_ADS_ACCESS_TOKEN` |
 | `GoogleAdsConnection` | `refreshToken` | `GOOGLE_ADS_REFRESH_TOKEN` |
+| `EventSponsor` | `contractUrl` | `EVENT_SPONSOR_CONTRACT_URL` |
 
 **Not covered here** (use existing script): Slack/Discord webhooks →
 `scripts/backfill-slack-webhook-encryption.ts` (#502).
 
 **Not covered by design** (catalogued, write path not fully dual-read yet):
-`EventSponsor.contractUrl`, `CeParticipantProfile.licenseIdsJson`, sensitive
-`RegistrationAnswer.value`, booth/lead tokens. Do not seal those until
-consumers always open via `openField` / `openJsonField`.
+`CeParticipantProfile.licenseIdsJson`, sensitive `RegistrationAnswer.value`
+(seals on write; no bulk backfill here), booth/lead tokens (models not on
+schema). Do not seal those until consumers always open via `openField` /
+`openJsonField`.
 
 ## Prerequisites
 
