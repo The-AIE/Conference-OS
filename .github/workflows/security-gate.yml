@@ -12,6 +12,10 @@ name: Security gate
 #
 # Optional Snyk Code / Open Source steps run only when the SNYK_TOKEN repository
 # secret is present. Without it they skip (fail-open) so CI stays green.
+#
+# 2026-08: Added Semgrep (SAST) and Trivy (fs/SCA/secrets/misconfig) as
+# report-only (continue-on-error) so the existing green gate is preserved
+# while findings are triaged. Tighten exit codes after the first clean run.
 
 on:
   pull_request:
@@ -31,7 +35,7 @@ jobs:
   dependencies:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 1
       # No global npm reinstall: lockfileVersion 3 installs cleanly with the
@@ -79,6 +83,47 @@ jobs:
         # .snyk ignore rules suppress verified FPs (#859, #860). Report-only
         # until residual Highs are cleared; then drop continue-on-error.
         run: snyk code test --severity-threshold=medium --policy-path=.snyk
+
+      # Trivy filesystem scan (vuln + secret + misconfig). Report-only initially.
+      # skip-dirs avoids walking node_modules after npm ci (noise + runtime).
+      - name: Trivy filesystem scan (report)
+        continue-on-error: true
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,secret,misconfig
+          format: table
+          severity: CRITICAL,HIGH
+          exit-code: "0"
+          skip-dirs: node_modules
+
+  sast:
+    runs-on: ubuntu-latest
+    # Keep permissions ≤ caller (release.yml grants contents: write only).
+    # No PR-comment capability is exercised; do not request pull-requests: write.
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      # Official Semgrep container + CLI (semgrep/semgrep-action@v1 is legacy).
+      # Report-only until findings are triaged; then drop continue-on-error.
+      - name: Semgrep SAST (report)
+        continue-on-error: true
+        uses: docker://semgrep/semgrep@sha256:bdf7013b2c3634a487671158da77c554f531742326b543a9464d2adf6c433ac8 # latest
+        with:
+          args: >-
+            semgrep scan
+            --config=p/typescript
+            --config=p/nextjs
+            --config=p/react
+            --config=p/security-audit
+            --config=p/secrets
+            --error
+            --quiet
 
   secrets:
     runs-on: ubuntu-latest
