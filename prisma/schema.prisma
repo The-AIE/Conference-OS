@@ -1064,6 +1064,9 @@ model Session {
   slidesBaseUrl     String?
   slidesUrl         String?
   recordingUrl      String?
+  /// #917 short highlight clip for the public keynotes/featured-talks section,
+  /// distinct from `recordingUrl` (the full session recording).
+  highlightVideoUrl String?
   isPublished       Boolean            @default(false)
   isFeatured        Boolean            @default(false)
   featuredOrder     Int?

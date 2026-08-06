@@ -244,6 +244,7 @@ export default function SessionModal({
         roomId: formData.roomId || null,
         slidesUrl: formData.slidesUrl || null,
         recordingUrl: formData.recordingUrl || null,
+        highlightVideoUrl: null,
         // Store feature image in slidesBaseUrl until schema gets a dedicated field
         slidesBaseUrl: formData.featureImageUrl || null,
         isPublished: formData.isPublished,

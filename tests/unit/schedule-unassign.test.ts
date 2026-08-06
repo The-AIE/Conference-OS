@@ -92,6 +92,7 @@ const sessionBase = {
   slidesBaseUrl: null,
   slidesUrl: null,
   recordingUrl: null,
+  highlightVideoUrl: null,
   isPublished: false,
   isFeatured: false,
   featuredOrder: null,
