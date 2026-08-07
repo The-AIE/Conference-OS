@@ -28,6 +28,9 @@ export const DEFAULT_SECTION_ORDER = [
   'cfp',
   'scholarships',
   'tracks',
+  'sizzle',
+  'keynotes',
+  'reviews',
   'recap',
 ] as const;
 
@@ -46,6 +49,9 @@ export const EVENT_PAGE_SECTION_LABELS: Record<EventPageSectionKey, string> = {
   cfp: 'Call for proposals',
   scholarships: 'Scholarships',
   tracks: 'Tracks',
+  sizzle: 'Sizzle reel',
+  keynotes: 'Featured keynotes',
+  reviews: 'Reviews / testimonials',
   recap: 'Event recap',
 };
 
@@ -269,6 +275,15 @@ export function buildEventPageDataAvailability(flags: {
   cfpOpen?: boolean;
   scholarshipOpen?: boolean;
   hasTracks?: boolean;
+  /**
+   * #917: per-event sizzle reel URL. Event has no sizzle fields yet (only
+   * Organization does) — pass true only when a real video URL is available.
+   */
+  hasSizzleVideo?: boolean;
+  /** #917: at least one published Session with isFeatured=true. */
+  hasFeaturedKeynotes?: boolean;
+  /** #917: at least one APPROVED + isHighlighted EventTestimonial. */
+  hasHighlightedReviews?: boolean;
   isCompleted?: boolean;
 }): EventPageDataAvailability {
   return {
@@ -281,6 +296,9 @@ export function buildEventPageDataAvailability(flags: {
     cfp: Boolean(flags.cfpOpen),
     scholarships: Boolean(flags.scholarshipOpen),
     tracks: Boolean(flags.hasTracks),
+    sizzle: Boolean(flags.hasSizzleVideo),
+    keynotes: Boolean(flags.hasFeaturedKeynotes),
+    reviews: Boolean(flags.hasHighlightedReviews),
     recap: Boolean(flags.isCompleted),
   };
 }

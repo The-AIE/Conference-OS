@@ -6,12 +6,15 @@
 
 import type { CSSProperties, ReactNode } from 'react';
 import Link from 'next/link';
-import { Calendar, MapPin, Users, Clock, Video, Ticket, Mic2, GraduationCap, Film } from 'lucide-react';
+import { Calendar, MapPin, Users, Clock, Video, Ticket, Mic2, GraduationCap, Film, Play } from 'lucide-react';
 import { SpaceHeroBg } from '@/components/space-hero-bg';
 import { CompanyMarquee, type MarqueeEntry } from '@/components/company-marquee';
 import { PersonAvatar } from '@/components/person-avatar';
 import { ShareButtons } from '@/components/share-buttons';
 import { NewsletterSignupForm } from '@/components/newsletter-signup-form';
+import { SizzleReel } from '@/components/sizzle-reel';
+import { TestimonialScroller } from '@/components/testimonial-scroller';
+import type { TestimonialCard } from '@/lib/testimonials';
 import { getReadableTextColor } from '@/lib/theme';
 import {
   aboutBodyToSafeHtml,
@@ -47,6 +50,19 @@ export type FeaturedSession = {
   track: { name: string; color: string | null } | null;
   room: { name: string } | null;
   virtualSession: { id: string } | null;
+};
+
+/** #917 keynotes section card (isFeatured sessions). */
+export type KeynoteCard = {
+  id: string;
+  title: string;
+  speakerName: string | null;
+  speakerPhoto: string | null;
+  speakerTitle: string | null;
+  speakerCompany: string | null;
+  description: string | null;
+  /** highlightVideoUrl ?? recordingUrl, or null for placeholder. */
+  videoUrl: string | null;
 };
 
 export type SponsorCard = {
@@ -142,6 +158,19 @@ export type EventLandingSectionsProps = {
   formatSessionTime: (startTime: Date) => string;
   /** #661 visual template — structural art direction for hero/speakers. */
   visualTemplate?: 'orbit' | 'broadside';
+  /**
+   * #917 sizzle reel. Event has no per-event sizzle fields yet — only pass
+   * when a real URL is available (schema follow-up). Empty/omitted → section
+   * omitted via data availability.
+   */
+  sizzleVideoUrl?: string | null;
+  sizzlePosterUrl?: string | null;
+  /** #917 curated isFeatured sessions (already ordered). */
+  keynotes?: KeynoteCard[];
+  /** #917 highlighted EventTestimonial cards. */
+  highlightedTestimonials?: TestimonialCard[];
+  /** Event.reviewIcon for the reviews scroller. */
+  reviewIcon?: string | null;
 };
 
 function primaryButtonStyle(resolved: ResolvedEventPageConfig): CSSProperties | undefined {
@@ -1244,6 +1273,139 @@ function RecapSection(props: EventLandingSectionsProps) {
   );
 }
 
+/** #917: per-event sizzle — reuses homepage click-to-play pattern. */
+function SizzleSection(props: EventLandingSectionsProps) {
+  const videoUrl = props.sizzleVideoUrl?.trim();
+  if (!videoUrl) return null;
+  return (
+    <SizzleReel
+      videoUrl={videoUrl}
+      posterUrl={props.sizzlePosterUrl}
+      tone="light"
+      eyebrow="Watch"
+      heading="What it actually feels like"
+    />
+  );
+}
+
+/** #917: featured (isFeatured) talks grid with highlight/recording video. */
+function KeynotesSection(props: EventLandingSectionsProps) {
+  const keynotes = props.keynotes ?? [];
+  if (keynotes.length === 0) return null;
+
+  return (
+    <section className="bg-gray-50 py-16" aria-labelledby="keynotes-heading">
+      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+        <h2
+          id="keynotes-heading"
+          className="mb-3 text-3xl font-bold text-gray-900"
+        >
+          Featured keynotes
+        </h2>
+        <p className="mb-10 max-w-2xl text-sm text-gray-600">
+          Curated talks from the program — short clips when available.
+        </p>
+        <ul className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+          {keynotes.map((session) => {
+            const meta = [
+              session.speakerTitle,
+              session.speakerCompany,
+            ]
+              .filter(Boolean)
+              .join(' · ');
+            return (
+              <li key={session.id}>
+                <article className="flex h-full flex-col overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
+                  {session.videoUrl ? (
+                    <a
+                      href={session.videoUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="group relative block aspect-video bg-gray-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-nebula-600"
+                      aria-label={`Watch highlight: ${session.title}`}
+                    >
+                      {session.speakerPhoto ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={session.speakerPhoto}
+                          alt=""
+                          className="absolute inset-0 h-full w-full object-cover opacity-50 transition group-hover:opacity-60"
+                        />
+                      ) : null}
+                      <span className="absolute inset-0 flex items-center justify-center">
+                        <span className="flex h-14 w-14 items-center justify-center rounded-full bg-white/95 text-space-900 shadow-md transition group-hover:scale-105">
+                          <Play
+                            className="h-6 w-6 translate-x-0.5"
+                            fill="currentColor"
+                            aria-hidden="true"
+                          />
+                        </span>
+                      </span>
+                    </a>
+                  ) : (
+                    <div
+                      className="flex aspect-video items-center justify-center bg-gray-100 text-sm text-gray-500"
+                      aria-label="Video coming soon"
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <Video className="h-5 w-5" aria-hidden="true" />
+                        Highlight coming soon
+                      </span>
+                    </div>
+                  )}
+                  <div className="flex flex-1 flex-col p-5">
+                    <h3 className="text-lg font-semibold text-gray-900">
+                      {session.title}
+                    </h3>
+                    {session.speakerName ? (
+                      <div className="mt-3 flex items-center gap-3">
+                        <PersonAvatar
+                          name={session.speakerName}
+                          uploadedAvatarUrl={session.speakerPhoto}
+                          className="h-9 w-9 text-xs"
+                        />
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-medium text-gray-800">
+                            {session.speakerName}
+                          </p>
+                          {meta ? (
+                            <p className="truncate text-xs text-gray-500">
+                              {meta}
+                            </p>
+                          ) : null}
+                        </div>
+                      </div>
+                    ) : null}
+                    {session.description ? (
+                      <p className="mt-3 line-clamp-3 text-sm text-gray-600">
+                        {session.description}
+                      </p>
+                    ) : null}
+                  </div>
+                </article>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+    </section>
+  );
+}
+
+/** #917: highlighted EventTestimonial scroller (not SessionReview). */
+function ReviewsSection(props: EventLandingSectionsProps) {
+  const items = props.highlightedTestimonials ?? [];
+  if (items.length === 0) return null;
+  return (
+    <TestimonialScroller
+      items={items}
+      reviewIcon={props.reviewIcon}
+      heading="What people are saying"
+      description="Highlighted attendee and partner testimonials."
+    />
+  );
+}
+
 const SECTION_RENDERERS: Record<
   EventPageSectionKey,
   (props: EventLandingSectionsProps) => ReactNode
@@ -1257,6 +1419,9 @@ const SECTION_RENDERERS: Record<
   cfp: (p) => <CfpSection {...p} />,
   scholarships: (p) => <ScholarshipsSection {...p} />,
   tracks: (p) => <TracksSection {...p} />,
+  sizzle: (p) => <SizzleSection {...p} />,
+  keynotes: (p) => <KeynotesSection {...p} />,
+  reviews: (p) => <ReviewsSection {...p} />,
   recap: (p) => <RecapSection {...p} />,
 };
 

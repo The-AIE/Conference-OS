@@ -169,6 +169,9 @@ describe('event-type capabilities + section defaults (#117)', () => {
     cfp: true,
     scholarships: true,
     tracks: true,
+    sizzle: true,
+    keynotes: true,
+    reviews: true,
     recap: true,
   };
 

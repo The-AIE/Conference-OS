@@ -32,6 +32,9 @@ const FULL_DATA = buildEventPageDataAvailability({
   cfpOpen: true,
   scholarshipOpen: true,
   hasTracks: true,
+  hasSizzleVideo: true,
+  hasFeaturedKeynotes: true,
+  hasHighlightedReviews: true,
   isCompleted: true,
 });
 
@@ -70,6 +73,9 @@ describe('parseSectionConfig', () => {
       'cfp',
       'scholarships',
       'tracks',
+      'sizzle',
+      'keynotes',
+      'reviews',
       'recap',
     ]);
     expect(entries.find((e) => e.key === 'hero')?.visible).toBe(false);

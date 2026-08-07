@@ -35,6 +35,10 @@ import {
   buildEventPageDataAvailability,
   resolveEventPageConfig,
 } from '@/lib/event-page-config';
+import {
+  resolveHighlightVideoUrl,
+  selectFeaturedSessions,
+} from '@/lib/featured-session';
 import { EventLandingSections } from './components/event-landing-sections';
 import { captureReferralClickFromRequest } from '@/lib/referral-click-server';
 import { buildEventMetadata } from '@/lib/event-metadata';
@@ -317,6 +321,22 @@ export default async function EventPage({ params, searchParams }: EventPageProps
     ? pickFeaturedSpeakers(event.sessions)
     : [];
 
+  // #917 keynotes section: isFeatured + featuredOrder (published only).
+  const keynoteSessions = scheduleIsPublished
+    ? selectFeaturedSessions(event.sessions)
+    : [];
+  // #917 reviews section: APPROVED + isHighlighted EventTestimonial.
+  const highlightedTestimonials = localTestimonials.filter(
+    (t) => t.isHighlighted
+  );
+  // #917 sizzle gap: Event has no sizzleVideoUrl/sizzlePosterUrl (only
+  // Organization does). Section is wired; data flag stays false until a
+  // schema follow-up adds per-event fields. See PR description.
+  const sizzle = {
+    videoUrl: null as string | null,
+    posterUrl: null as string | null,
+  };
+
   // #735: COMMITTED + PAID only on public surfaces; PROSPECTs are organizer-only.
   // Paid / organizing sponsors only — community partners (free tier) render separately.
   const publicSponsors = filterPublicEventSponsors(event.sponsors);
@@ -373,6 +393,9 @@ export default async function EventPage({ params, searchParams }: EventPageProps
     cfpOpen: typeCapabilities.showCfp && event.cfpOpen,
     scholarshipOpen: event.scholarshipOpen,
     hasTracks,
+    hasSizzleVideo: Boolean(sizzle.videoUrl?.trim()),
+    hasFeaturedKeynotes: keynoteSessions.length > 0,
+    hasHighlightedReviews: highlightedTestimonials.length > 0,
     isCompleted: event.status === 'COMPLETED',
   });
 
@@ -500,6 +523,22 @@ export default async function EventPage({ params, searchParams }: EventPageProps
             tzDateTime(startTime, event.timezone)
           }
           visualTemplate={resolveVisualTemplate(event.features)}
+          sizzleVideoUrl={sizzle.videoUrl}
+          sizzlePosterUrl={sizzle.posterUrl}
+          keynotes={keynoteSessions.map((s) => ({
+            id: s.id,
+            title: s.title,
+            speakerName: s.speakerName,
+            speakerPhoto: s.speakerPhoto,
+            speakerTitle: s.speakerTitle,
+            speakerCompany: s.speakerCompany,
+            description: s.description,
+            // Prefer short highlight clip; fall back to full recording;
+            // null → "Highlight coming soon" placeholder on the card.
+            videoUrl: resolveHighlightVideoUrl(s),
+          }))}
+          highlightedTestimonials={highlightedTestimonials}
+          reviewIcon={event.reviewIcon}
         />
 
         {/* Conference EventReviews — APPROVED only aggregate + featured quotes */}
