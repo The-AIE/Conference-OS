@@ -3,7 +3,7 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   buildContentSecurityPolicy,
   buildSecurityHeaders,
@@ -11,8 +11,25 @@ import {
   injectScriptNonces,
   PUBLIC_EVENT_HTML_CACHE,
   PUBLIC_MARKETING_ASSET_CACHE,
+  resolveClerkFrontendApiHost,
   SENSITIVE_SURFACE_CACHE,
 } from "@/lib/security-headers";
+
+/** Encode a Clerk-style publishable key whose FAPI payload is `<host>$`. */
+function clerkPublishableKeyForHost(
+  host: string,
+  kind: "live" | "test" = "live",
+): string {
+  const payload = `${host}$`;
+  // Node Buffer is fine in vitest (environment: node); matches Clerk base64.
+  return `pk_${kind}_${Buffer.from(payload, "utf8").toString("base64")}`;
+}
+
+function directive(csp: string, name: string): string {
+  const found = csp.split(";").find((d) => d.trim().startsWith(name));
+  expect(found, `missing CSP directive ${name}`).toBeDefined();
+  return found!.trim();
+}
 
 describe("security headers", () => {
   it("emits the static header set without CSP (CSP is middleware/nonce)", () => {
@@ -116,5 +133,169 @@ describe("security headers", () => {
     // Sensitive surfaces (confirmation, organizer, auth) stay private.
     expect(SENSITIVE_SURFACE_CACHE).toBe("private, no-store");
     expect(SENSITIVE_SURFACE_CACHE).not.toContain("s-maxage");
+  });
+});
+
+describe("resolveClerkFrontendApiHost (#1161)", () => {
+  it("decodes a live key whose payload is the FAPI host plus trailing $", () => {
+    expect(
+      resolveClerkFrontendApiHost(
+        clerkPublishableKeyForHost("clerk.allthingsai.org", "live"),
+      ),
+    ).toBe("clerk.allthingsai.org");
+  });
+
+  it("decodes a test key the same way", () => {
+    expect(
+      resolveClerkFrontendApiHost(
+        clerkPublishableKeyForHost("clerk.example.com", "test"),
+      ),
+    ).toBe("clerk.example.com");
+  });
+
+  it("returns null for absent, empty, or whitespace keys without throwing", () => {
+    expect(resolveClerkFrontendApiHost(undefined)).toBeNull();
+    expect(resolveClerkFrontendApiHost("")).toBeNull();
+    expect(resolveClerkFrontendApiHost("   ")).toBeNull();
+  });
+
+  it("returns null for malformed or non-hostname payloads without throwing", () => {
+    expect(resolveClerkFrontendApiHost("garbage")).toBeNull();
+    expect(resolveClerkFrontendApiHost("pk_live_!!!")).toBeNull();
+    expect(resolveClerkFrontendApiHost("pk_live_not-valid-base64@@@")).toBeNull();
+    // Valid base64 but not a hostname after strip.
+    expect(
+      resolveClerkFrontendApiHost(
+        `pk_live_${Buffer.from("not a host$", "utf8").toString("base64")}`,
+      ),
+    ).toBeNull();
+    expect(
+      resolveClerkFrontendApiHost(
+        `pk_live_${Buffer.from("http://evil.example$", "utf8").toString("base64")}`,
+      ),
+    ).toBeNull();
+    expect(
+      resolveClerkFrontendApiHost(
+        `pk_live_${Buffer.from("1.2.3.4$", "utf8").toString("base64")}`,
+      ),
+    ).toBeNull();
+  });
+
+  it("returns null when the decoded payload lacks the trailing $ delimiter", () => {
+    // Valid base64 hostname with no `$` — must not be accepted into CSP.
+    const key = `pk_live_${Buffer.from("attacker.example", "utf8").toString("base64")}`;
+    expect(resolveClerkFrontendApiHost(key)).toBeNull();
+  });
+
+  it("tolerates trailing whitespace after the $ delimiter", () => {
+    const key = `pk_live_${Buffer.from("clerk.example.org$\n", "utf8").toString("base64")}`;
+    expect(resolveClerkFrontendApiHost(key)).toBe("clerk.example.org");
+  });
+
+  it("resolves ATA's real live publishable key to clerk.allthingsai.org", () => {
+    // Lock: real All Things AI key payload is clerk.allthingsai.org$
+    // (base64: Y2xlcmsuYWxsdGhpbmdzYWkub3JnJA). Must never regress.
+    expect(
+      resolveClerkFrontendApiHost(
+        "pk_live_Y2xlcmsuYWxsdGhpbmdzYWkub3JnJA",
+      ),
+    ).toBe("clerk.allthingsai.org");
+  });
+});
+
+describe("Clerk custom Frontend API host in CSP (#1161)", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  });
+
+  it("injects the derived host into script-src, img-src, frame-src, and connect-src (https + wss)", async () => {
+    const host = "clerk.allthingsai.org";
+    vi.stubEnv(
+      "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY",
+      clerkPublishableKeyForHost(host, "live"),
+    );
+    vi.resetModules();
+    const { buildContentSecurityPolicy: buildCsp } = await import(
+      "@/lib/security-headers"
+    );
+    const nonce = "customDomainNonce+/=";
+    const csp = buildCsp({ nonce });
+
+    const httpsHost = `https://${host}`;
+    const wssHost = `wss://${host}`;
+
+    expect(directive(csp, "script-src")).toContain(httpsHost);
+    expect(directive(csp, "img-src")).toContain(httpsHost);
+    expect(directive(csp, "frame-src")).toContain(httpsHost);
+    const connect = directive(csp, "connect-src");
+    expect(connect).toContain(httpsHost);
+    expect(connect).toContain(wssHost);
+
+    // Existing Clerk shared hosts must remain.
+    expect(csp).toContain("https://*.clerk.accounts.dev");
+    expect(csp).toContain("https://*.clerk.com");
+    // Must not reopen XSS surfaces.
+    expect(directive(csp, "script-src")).not.toContain("'unsafe-inline'");
+    expect(directive(csp, "script-src")).not.toContain("'unsafe-eval'");
+  });
+
+  it("is a no-op when the publishable key env var is unset (byte-identical baseline)", async () => {
+    vi.stubEnv("NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY", "");
+    vi.resetModules();
+    const { buildContentSecurityPolicy: buildCsp } = await import(
+      "@/lib/security-headers"
+    );
+    const nonce = "baselineNonce+/=";
+    const csp = buildCsp({ nonce });
+
+    // Regression lock: no custom FAPI host tokens and no stray scheme-only tokens.
+    expect(csp).not.toContain("clerk.allthingsai.org");
+    expect(csp).not.toContain("https://undefined");
+    expect(csp).not.toMatch(/(?:^|[\s;])https:\/\/(?=[\s;]|$)/);
+    expect(csp).not.toMatch(/(?:^|[\s;])wss:\/\/(?=[\s;]|$)/);
+
+    // Shared Clerk allowlist still present (pre-#1161 behavior).
+    expect(csp).toContain("https://*.clerk.accounts.dev");
+    expect(csp).toContain("https://*.clerk.com");
+    expect(csp).toContain("wss://*.clerk.accounts.dev");
+    expect(csp).toContain("https://img.clerk.com");
+
+    // Two builds with the same nonce must be byte-identical when env is empty.
+    expect(buildCsp({ nonce })).toBe(csp);
+  });
+
+  it("does not throw or inject a host when the key is malformed garbage", async () => {
+    vi.stubEnv("NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY", "not-a-clerk-key-at-all");
+    vi.resetModules();
+    const { buildContentSecurityPolicy: buildCsp } = await import(
+      "@/lib/security-headers"
+    );
+    const nonce = "garbageKeyNonce";
+    expect(() => buildCsp({ nonce })).not.toThrow();
+    const csp = buildCsp({ nonce });
+    expect(csp).not.toContain("https://undefined");
+    expect(csp).not.toMatch(/(?:^|[\s;])https:\/\/(?=[\s;]|$)/);
+    // Shared allowlist unchanged.
+    expect(csp).toContain("https://*.clerk.accounts.dev");
+  });
+
+  it("does not inject a host when the key payload is a bare hostname without $", async () => {
+    const bareHost = "attacker.example";
+    vi.stubEnv(
+      "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY",
+      `pk_live_${Buffer.from(bareHost, "utf8").toString("base64")}`,
+    );
+    vi.resetModules();
+    const { buildContentSecurityPolicy: buildCsp } = await import(
+      "@/lib/security-headers"
+    );
+    const csp = buildCsp({ nonce: "noDelimiterNonce" });
+    expect(csp).not.toContain(bareHost);
+    expect(csp).not.toContain(`https://${bareHost}`);
+    expect(csp).not.toContain(`wss://${bareHost}`);
+    // Shared allowlist still present.
+    expect(csp).toContain("https://*.clerk.accounts.dev");
+    expect(csp).toContain("https://*.clerk.com");
   });
 });

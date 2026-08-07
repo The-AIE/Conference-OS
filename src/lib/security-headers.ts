@@ -30,6 +30,21 @@ export type ContentSecurityPolicyOptions = {
   nonce: string;
 };
 
+/**
+ * Edge-safe IPv4 literal check (no `node:net`). Defined early so the Clerk
+ * Frontend API host resolver can use it at module load (#1161).
+ *
+ * Deliberately treats leading-zero octets ("01.02.03.04") as IP-like too:
+ * different URL/fetch implementations disagree on decimal vs. octal
+ * interpretation, so the safe default is to exclude the ambiguous form
+ * rather than risk one of them resolving it as a real IP.
+ */
+function isIPv4Literal(host: string): boolean {
+  const parts = host.split(".");
+  if (parts.length !== 4) return false;
+  return parts.every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255);
+}
+
 /** Hosts allowed to load scripts (fallback for browsers without strict-dynamic). */
 const SCRIPT_SRC_HOSTS = [
   "https://*.clerk.accounts.dev",
@@ -44,6 +59,76 @@ const SCRIPT_SRC_HOSTS = [
   "https://va.vercel-scripts.com",
   "https://vercel.live",
 ] as const;
+
+/**
+ * Hostname shape for Clerk Frontend API hosts derived from the publishable key
+ * (#1161). Same character class as imageRemoteHostSources — labels + dots only.
+ */
+const CLERK_FAPI_HOSTNAME_RE =
+  /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
+
+/**
+ * Decode the Clerk Frontend API hostname from a publishable key.
+ *
+ * Clerk keys are `pk_live_<base64>` / `pk_test_<base64>`; the decoded payload is
+ * the FAPI host plus a trailing `$` (e.g. `clerk.allthingsai.org$`). Returns
+ * null when the key is absent, empty, or malformed — never throws.
+ *
+ * Used so install-specific custom domains (not covered by `*.clerk.com` /
+ * `*.clerk.accounts.dev`) are allowlisted in CSP without hardcoding one org.
+ */
+export function resolveClerkFrontendApiHost(
+  publishableKey: string | undefined,
+): string | null {
+  if (typeof publishableKey !== "string") return null;
+  const trimmed = publishableKey.trim();
+  if (!trimmed) return null;
+
+  const match = /^pk_(?:live|test)_(.+)$/.exec(trimmed);
+  if (!match?.[1]) return null;
+
+  let decoded: string;
+  try {
+    // Edge-safe: atob is available on Vercel Edge and modern Node.
+    decoded = atob(match[1]);
+  } catch {
+    return null;
+  }
+
+  // Payload is `<hostname>$` (or occasionally with whitespace). Require the
+  // trailing `$` delimiter so a bare hostname cannot be injected into CSP;
+  // trim first so trailing whitespace after the marker still works, then strip.
+  const trimmedPayload = decoded.trim();
+  if (!trimmedPayload.endsWith("$")) return null;
+  const host = trimmedPayload.slice(0, -1).trim().toLowerCase();
+  if (!host || host.includes("/") || host.includes(":") || host.includes(" ")) {
+    return null;
+  }
+  if (!CLERK_FAPI_HOSTNAME_RE.test(host)) return null;
+  if (isIPv4Literal(host)) return null;
+  return host;
+}
+
+/**
+ * Install Clerk FAPI host from the publishable key, resolved once at module
+ * load. No-op (null) when the env var is absent or unusable — never emits
+ * `https://undefined` or a bare `https://`.
+ */
+const CLERK_FRONTEND_API_HOST = resolveClerkFrontendApiHost(
+  process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY,
+);
+
+/** Append `scheme://host` when host is set and not already present. */
+function withOptionalHost(
+  sources: readonly string[],
+  host: string | null,
+  scheme: "https" | "wss",
+): string[] {
+  if (!host) return [...sources];
+  const entry = `${scheme}://${host}`;
+  if (sources.includes(entry)) return [...sources];
+  return [...sources, entry];
+}
 
 /**
  * Cryptographically random CSP nonce for one request.
@@ -92,6 +177,10 @@ export function buildContentSecurityPolicy(
     throw new Error("buildContentSecurityPolicy requires a non-empty nonce");
   }
 
+  // Custom Clerk Frontend API domain (#1161): derived once at module load from
+  // NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY. Null when unset/malformed — no-op.
+  const clerkFapi = CLERK_FRONTEND_API_HOST;
+
   const directives: string[] = [
     "default-src 'self'",
     // Nonce + strict-dynamic: Next boot scripts and next/script get the nonce
@@ -102,7 +191,7 @@ export function buildContentSecurityPolicy(
       "'self'",
       `'nonce-${nonce}'`,
       "'strict-dynamic'",
-      ...SCRIPT_SRC_HOSTS,
+      ...withOptionalHost(SCRIPT_SRC_HOSTS, clerkFapi, "https"),
     ].join(" "),
     // Tailwind + runtime theme style tags need 'unsafe-inline'.
     // (style-src is out of scope for #505; script-src is the XSS priority.)
@@ -135,6 +224,8 @@ export function buildContentSecurityPolicy(
       "https://allthingsai-org.vercel.app",
       "https://images.unsplash.com",
       ...imageRemoteHostSources(),
+      // Clerk serves user avatars from the Frontend API host on custom domains.
+      ...withOptionalHost([], clerkFapi, "https"),
     ].join(" "),
     [
       "font-src",
@@ -162,6 +253,9 @@ export function buildContentSecurityPolicy(
       "https://*.uploadthing.com",
       "https://utfs.io",
       "wss://*.clerk.accounts.dev",
+      // Custom FAPI: HTTPS API calls + Clerk client websocket.
+      ...withOptionalHost([], clerkFapi, "https"),
+      ...withOptionalHost([], clerkFapi, "wss"),
     ].join(" "),
     [
       "frame-src",
@@ -173,6 +267,8 @@ export function buildContentSecurityPolicy(
       "https://hooks.stripe.com",
       "https://www.facebook.com",
       "https://vercel.live",
+      // Hosted Clerk components (captcha / UI) load from the FAPI origin.
+      ...withOptionalHost([], clerkFapi, "https"),
     ].join(" "),
     "worker-src 'self' blob:",
     "object-src 'none'",
@@ -218,17 +314,10 @@ export const PERMISSIONS_POLICY =
  * build time and can use the real `isIP`; this Edge-safe check only needs
  * to catch IPv4 dotted-quad literals, since the hostname regex above already
  * rejects IPv6 (colons aren't in the allowed character set).
+ *
+ * `isIPv4Literal` is defined near the top of this module (shared with the
+ * Clerk FAPI host resolver).
  */
-function isIPv4Literal(host: string): boolean {
-  const parts = host.split(".");
-  if (parts.length !== 4) return false;
-  // Deliberately treats leading-zero octets ("01.02.03.04") as IP-like too:
-  // different URL/fetch implementations disagree on decimal vs. octal
-  // interpretation, so the safe default is to exclude the ambiguous form
-  // rather than risk one of them resolving it as a real IP.
-  return parts.every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255);
-}
-
 export function imageRemoteHostSources(
   raw: string | undefined = process.env.IMAGE_REMOTE_HOSTS
 ): string[] {
