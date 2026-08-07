@@ -6,10 +6,11 @@
  */
 
 import { ReactNode } from 'react';
+import Link from 'next/link';
 // Safe to import statically regardless of config: importing the module
 // doesn't validate keys, only mounting <ClerkProvider>/<UserButton> does —
 // and both are gated behind isClerkConfigured below.
-import { ClerkProvider } from '@clerk/nextjs';
+import { ClerkProvider, useUser } from '@clerk/nextjs';
 import { AccountUserButton } from '@/components/account-user-button';
 
 // NEXT_PUBLIC_* vars are inlined at build time into both the server and
@@ -31,10 +32,44 @@ export function ClerkProviderWrapper({ children }: { children: ReactNode }) {
 }
 
 /** Role-aware UserButton shared by admin and public event layouts (#307). */
-export function ConditionalUserButton() {
+export function ConditionalUserButton({
+  signInClassName,
+}: {
+  /**
+   * #1154: styles the signed-out "Sign in" link. When omitted the link is
+   * not rendered — admin layouts sit behind auth already and only ever see
+   * the signed-in state, so they keep today's UserButton-only behavior.
+   */
+  signInClassName?: string;
+} = {}) {
   if (!isClerkConfigured) {
     return null;
   }
 
-  return <AccountUserButton />;
+  return <AuthStateButton signInClassName={signInClassName} />;
+}
+
+/**
+ * Inner component so useUser is only mounted when Clerk is configured
+ * (the hook throws outside <ClerkProvider>). This Clerk version does not
+ * export <SignedIn>/<SignedOut>, so signed-state branching uses the hook.
+ */
+function AuthStateButton({ signInClassName }: { signInClassName?: string }) {
+  const { isLoaded, isSignedIn } = useUser();
+
+  // Render nothing until the auth state resolves — a Sign-in link that
+  // flashes for already-signed-in users reads as a signed-out bug.
+  if (!isLoaded) {
+    return null;
+  }
+
+  if (isSignedIn) {
+    return <AccountUserButton />;
+  }
+
+  return signInClassName ? (
+    <Link href="/sign-in" className={signInClassName}>
+      Sign in
+    </Link>
+  ) : null;
 }

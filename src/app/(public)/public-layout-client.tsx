@@ -533,7 +533,13 @@ export default function PublicLayoutClient({
                 className="hidden lg:flex"
               />
               <ContextualHelpPanel />
-              <ConditionalUserButton />
+              <ConditionalUserButton
+                signInClassName={`inline-flex min-h-9 items-center rounded-md px-3 text-sm font-medium transition-colors ${
+                  isBroadside
+                    ? 'text-stone-700 hover:bg-stone-900/5 hover:text-stone-900'
+                    : 'text-gray-200 hover:bg-white/10 hover:text-white'
+                }`}
+              />
               <button
                 type="button"
                 onClick={() => setSidebarOpen(!sidebarOpen)}
