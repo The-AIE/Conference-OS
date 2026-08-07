@@ -127,6 +127,7 @@ export function buildContentSecurityPolicy(
       "https://utfs.io",
       "https://*.ufs.sh",
       "https://images.unsplash.com",
+      ...imageRemoteHostSources(),
     ].join(" "),
     [
       "font-src",
@@ -189,6 +190,51 @@ export const PERMISSIONS_POLICY =
  * policy), which would break nonce-only script-src. CSP is set per-request in
  * middleware (#505). HSTS and other transport headers stay here (#501).
  */
+/**
+ * Per-install image asset hosts (#1100, #1116).
+ *
+ * The same `IMAGE_REMOTE_HOSTS` list that widens next/image's
+ * `remotePatterns` must also widen CSP `img-src`, because they are two
+ * independent allowlists: remotePatterns decides what the optimizer will
+ * fetch server-side, while img-src decides what the browser will render.
+ * Satisfying only the first produces a page that serves HTTP 200 for every
+ * image and still shows none of them — which is exactly what shipped to
+ * events.allthingsai.org, where 174 speaker headshots and 84 sponsor logos
+ * were blocked client-side.
+ *
+ * Validation mirrors next.config.ts deliberately: lowercase, hostname shape
+ * only, and no bare IP literals.
+ *
+ * Deliberately does NOT import `isIP` from `node:net` — this module is
+ * pulled in by src/middleware.ts, which runs on the Vercel Edge runtime,
+ * where Node's `net` module is unavailable. next.config.ts runs in Node at
+ * build time and can use the real `isIP`; this Edge-safe check only needs
+ * to catch IPv4 dotted-quad literals, since the hostname regex above already
+ * rejects IPv6 (colons aren't in the allowed character set).
+ */
+function isIPv4Literal(host: string): boolean {
+  const parts = host.split(".");
+  if (parts.length !== 4) return false;
+  // Deliberately treats leading-zero octets ("01.02.03.04") as IP-like too:
+  // different URL/fetch implementations disagree on decimal vs. octal
+  // interpretation, so the safe default is to exclude the ambiguous form
+  // rather than risk one of them resolving it as a real IP.
+  return parts.every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255);
+}
+
+export function imageRemoteHostSources(
+  raw: string | undefined = process.env.IMAGE_REMOTE_HOSTS
+): string[] {
+  return (raw ?? "")
+    .split(",")
+    .map((h) => h.trim().toLowerCase())
+    .filter((h) =>
+      /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(h)
+    )
+    .filter((h) => !isIPv4Literal(h))
+    .map((h) => `https://${h}`);
+}
+
 export function buildSecurityHeaders(): SecurityHeader[] {
   return [
     {
