@@ -21,4 +21,18 @@ describe('schedule visibility', () => {
     expect(effectiveScheduleStatus('DRAFT')).toBe('DRAFT');
     expect(isSchedulePublished('PUBLISHED')).toBe(true);
   });
+
+  // Public "View Schedule" CTAs combine type capability (showScheduleCta)
+  // with publish state. DRAFT hides the button; null/PUBLISHED keep it when
+  // the event type allows a schedule CTA.
+  it('gates schedule CTAs: DRAFT hides, null/PUBLISHED show when capability allows', () => {
+    const showWhenPublished = (showScheduleCta: boolean, status: 'DRAFT' | 'PUBLISHED' | null) =>
+      showScheduleCta && isSchedulePublished(status);
+
+    expect(showWhenPublished(true, 'DRAFT')).toBe(false);
+    expect(showWhenPublished(true, null)).toBe(true);
+    expect(showWhenPublished(true, 'PUBLISHED')).toBe(true);
+    expect(showWhenPublished(false, 'PUBLISHED')).toBe(false);
+    expect(showWhenPublished(false, null)).toBe(false);
+  });
 });

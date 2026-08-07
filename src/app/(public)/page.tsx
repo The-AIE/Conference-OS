@@ -50,6 +50,7 @@ import { PastSpeakers, type PastSpeaker } from '@/components/past-speakers';
 import { SocialIcon } from '@/components/social-icon';
 import { loadHomepageData } from '@/lib/homepage-data';
 import { getEventTypeCapabilities, getEventTypeLabel } from '@/lib/event-type';
+import { isSchedulePublished } from '@/lib/schedule-visibility';
 import { isDemoFlagActive } from '@/lib/demo-mode';
 import { getDemoEnabledEvents } from '@/lib/demo-mode-server';
 import { DemoDiscovery } from '@/components/demo-discovery';
@@ -227,7 +228,8 @@ export default async function Home({
                 >
                   {featuredCaps.registerCtaLabel}
                 </Link>
-                {featuredCaps.showScheduleCta && (
+                {featuredCaps.showScheduleCta &&
+                  isSchedulePublished(featured.scheduleStatus) && (
                   <Link
                     href={`/events/${featured.slug}/schedule`}
                     className="inline-flex items-center gap-2 rounded-full border border-[#66AAFF]/40 bg-[#66AAFF]/5 px-7 py-3.5 text-sm font-bold text-[#66AAFF] transition hover:bg-[#66AAFF]/15"

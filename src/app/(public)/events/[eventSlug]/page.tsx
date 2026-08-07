@@ -466,7 +466,9 @@ export default async function EventPage({ params, searchParams }: EventPageProps
           cfpOpen={typeCapabilities.showCfp && event.cfpOpen}
           scholarshipOpen={event.scholarshipOpen}
           hasPublishedVolunteerNeeds={hasPublishedVolunteerNeeds}
-          showScheduleCta={typeCapabilities.showScheduleCta}
+          showScheduleCta={
+            typeCapabilities.showScheduleCta && scheduleIsPublished
+          }
           emphasizeVenue={typeCapabilities.emphasizeVenue}
           scheduleSectionTitle={typeCapabilities.scheduleSectionTitle}
           scheduleCtaLabel={typeCapabilities.scheduleCtaLabel}
