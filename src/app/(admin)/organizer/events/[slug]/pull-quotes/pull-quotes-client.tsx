@@ -85,8 +85,8 @@ export function PullQuotesClient({
   if (!active) {
     return (
       <div className="mx-auto max-w-3xl px-4 py-12">
-        <h1 className="text-2xl font-bold text-slate-900">Pull-quote cards</h1>
-        <p className="mt-3 text-slate-600">
+        <h1 className="text-2xl font-bold text-white">Pull-quote cards</h1>
+        <p className="mt-3 text-gray-400">
           Add sessions to the schedule first, then extract pull quotes from transcripts.
         </p>
       </div>
@@ -96,14 +96,14 @@ export function PullQuotesClient({
   return (
     <div className="mx-auto max-w-5xl space-y-8 px-4 py-8">
       <header>
-        <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+        <p className="text-xs font-semibold uppercase tracking-wider text-gray-400">
           {event.name}
         </p>
-        <h1 className="mt-1 flex items-center gap-2 text-2xl font-bold text-slate-900">
-          <Quote className="size-6 text-nebula-600" aria-hidden />
+        <h1 className="mt-1 flex items-center gap-2 text-2xl font-bold text-white">
+          <Quote className="size-6 text-nebula-400" aria-hidden />
           Speaker pull-quote cards
         </h1>
-        <p className="mt-2 max-w-2xl text-sm text-slate-600">
+        <p className="mt-2 max-w-2xl text-sm text-gray-400">
           Extract 2–3 shareable quotes per session from a transcript, edit them,
           generate branded cards, and publish only after review. Nothing auto-publishes.
         </p>
@@ -127,7 +127,7 @@ export function PullQuotesClient({
 
       <div className="grid gap-6 lg:grid-cols-[240px_1fr]">
         <aside className="space-y-1">
-          <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
+          <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-400">
             Sessions
           </p>
           {sessions.map((s) => {
@@ -245,7 +245,7 @@ export function PullQuotesClient({
           </div>
 
           <div className="space-y-4">
-            <h3 className="text-sm font-semibold uppercase tracking-wide text-slate-500">
+            <h3 className="text-sm font-semibold uppercase tracking-wide text-gray-400">
               Quotes ({active.quotes.length})
             </h3>
             {active.quotes.length === 0 && (
