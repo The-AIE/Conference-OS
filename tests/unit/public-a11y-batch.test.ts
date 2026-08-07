@@ -52,9 +52,28 @@ vi.mock('lucide-react', () => ({
   Video: (props: object) => createElement('svg', props),
 }));
 
-import PublicLayout from '../../src/app/(public)/layout';
+import PublicLayoutClient from '../../src/app/(public)/public-layout-client';
 import ScheduleClient from '../../src/app/(public)/events/[eventSlug]/schedule/schedule-client';
 import { SpeakerCard } from '../../src/components/SpeakerCard';
+import type { PublicBrandPayload } from '../../src/lib/public-brand';
+import { DEFAULT_VISUAL_TEMPLATE } from '../../src/lib/visual-templates';
+
+function testBrand(eventSlug: string): PublicBrandPayload {
+  return {
+    eventSlug,
+    name: eventSlug ? 'AI Space Jam' : 'Test Org',
+    logoUrl: null,
+    registerCta: eventSlug
+      ? { href: `/events/${eventSlug}/register`, external: false }
+      : null,
+    externalTicketUrl: null,
+    showRegisterCta: Boolean(eventSlug),
+    cfpOpen: false,
+    visualTemplate: DEFAULT_VISUAL_TEMPLATE,
+    eventNavOverride: eventSlug ? null : undefined,
+    siteNav: eventSlug ? undefined : undefined,
+  };
+}
 
 function source(rel: string): string {
   return readFileSync(join(process.cwd(), rel), 'utf8');
@@ -75,19 +94,11 @@ describe('public a11y batch (#403–#405)', () => {
     ).IS_REACT_ACT_ENVIRONMENT = true;
     navMocks.pathname = '/events/ai-space-jam/schedule';
     navMocks.eventSlug = 'ai-space-jam';
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({
-        name: 'AI Space Jam',
-        logoUrl: null,
-      }),
-    }));
   });
 
   afterEach(() => {
     act(() => root.unmount());
     container.remove();
-    vi.unstubAllGlobals();
   });
 
   it('public layout exposes skip link, main target, mobile nav id, and aria-current', async () => {
@@ -96,13 +107,14 @@ describe('public a11y batch (#403–#405)', () => {
     // event layout (events/[eventSlug]/layout.tsx) owns that landmark so its
     // EventPublicFooter can render as a *sibling* of <main> instead of
     // nested inside it. Simulate that contract here: the child passed to
-    // PublicLayout supplies its own `<main id="main-content">`, matching
+    // PublicLayoutClient supplies its own `<main id="main-content">`, matching
     // what the real nested layout renders.
+    // #1127: brand is server-seeded via initialBrand (no client fetch).
     await act(async () => {
       root.render(
         createElement(
-          PublicLayout,
-          null,
+          PublicLayoutClient,
+          { initialBrand: testBrand('ai-space-jam') },
           createElement(
             'main',
             { id: 'main-content', tabIndex: -1 },
@@ -265,7 +277,11 @@ describe('public a11y batch (#403–#405)', () => {
     navMocks.eventSlug = '';
     await act(async () => {
       root.render(
-        createElement(PublicLayout, null, createElement('p', null, 'Homepage body'))
+        createElement(
+          PublicLayoutClient,
+          { initialBrand: testBrand('') },
+          createElement('p', null, 'Homepage body')
+        )
       );
     });
 
@@ -290,7 +306,8 @@ describe('public a11y batch (#403–#405)', () => {
     expect(mainCloseIndex).toBeGreaterThan(mainOpenIndex);
     expect(footerIndex).toBeGreaterThan(mainCloseIndex);
 
-    const publicLayout = source('src/app/(public)/layout.tsx');
+    // #1127: interactive shell (including main gating) lives in the client.
+    const publicLayout = source('src/app/(public)/public-layout-client.tsx');
     // The parent must gate its own <main> wrap behind `eventSlug` (i.e. it
     // must not also wrap event routes, which would put EventPublicFooter
     // back inside a <main> one level up).

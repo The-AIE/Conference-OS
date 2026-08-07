@@ -15,8 +15,9 @@ const aboutPage = readFileSync(
 
 describe('public About page (#751)', () => {
   it('uses the public layout landmark and provides an accessible primary heading', () => {
+    // #1127: main landmark lives in the client shell (server layout seeds brand).
     const publicLayout = readFileSync(
-      join(process.cwd(), 'src/app/(public)/layout.tsx'),
+      join(process.cwd(), 'src/app/(public)/public-layout-client.tsx'),
       'utf8',
     );
     expect(publicLayout).toContain('<main id="main-content"');

@@ -44,7 +44,9 @@ describe('WCAG AA automated audit — source contracts (#103)', () => {
   it('public layout has skip link to #main-content and main target with tabIndex', () => {
     // The homepage moved inside the (public) route group (#657), so the
     // skip link and main landmark it used to own are the layout's contract.
-    const layout = source('src/app/(public)/layout.tsx');
+    // #1127: interactive chrome (including skip link / main) lives in the
+    // client shell; the server layout only seeds brand + wraps children.
+    const layout = source('src/app/(public)/public-layout-client.tsx');
     expect(layout).toMatch(/href=["']#main-content["']/);
     expect(layout).toMatch(/Skip to main content/);
     expect(layout).toMatch(/id=["']main-content["']/);

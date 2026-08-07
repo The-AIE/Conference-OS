@@ -29,7 +29,8 @@ describe('public page accessible link names (#270)', () => {
     // WCAG 2.4.1: the homepage lives inside the (public) route group (#657),
     // so the skip link and #main-content are layout-owned. The page must NOT
     // add its own — that would duplicate the landmark and the id.
-    const layout = source('src/app/(public)/layout.tsx');
+    // #1127: skip link / main live in the client shell.
+    const layout = source('src/app/(public)/public-layout-client.tsx');
     expect(layout).toContain('Skip to main content');
     expect(layout).toContain('id="main-content"');
     expect(home).not.toContain('id="main-content"');
@@ -39,7 +40,8 @@ describe('public page accessible link names (#270)', () => {
   it('keeps the (public) layout header contract for site-level pages', () => {
     // Successor to the deleted home-nav.test.ts (#657): the (public) layout
     // owns the site header now, so its composition rules are guarded here.
-    const layout = source('src/app/(public)/layout.tsx');
+    // #1127: header chrome is in public-layout-client.tsx.
+    const layout = source('src/app/(public)/public-layout-client.tsx');
 
     // Brand links to `/` on site-level pages — never `/events`, which 308s
     // back to `/` and would loop the primary nav affordance.
@@ -114,7 +116,8 @@ describe('All Things AI de-branding stays de-branded', () => {
   const PUBLIC_SURFACES = [
     'src/app/(public)/page.tsx',
     'src/app/(public)/events/page.tsx',
-    'src/app/(public)/layout.tsx',
+    // #1127: shell chrome moved to the client companion of the server layout.
+    'src/app/(public)/public-layout-client.tsx',
     'src/components/events-directory.tsx',
   ];
 
@@ -138,7 +141,8 @@ describe('All Things AI de-branding stays de-branded', () => {
   it('attributes the platform in the footer, as a real link', () => {
     // The homepage moved into (public) (#657), so attribution renders once,
     // from the layout footer — the page's own copyright bar was removed.
-    const layout = source('src/app/(public)/layout.tsx');
+    // #1127: footer chrome is in public-layout-client.tsx.
+    const layout = source('src/app/(public)/public-layout-client.tsx');
 
     expect(layout).toContain('https://conferenceos.io');
     expect(layout).toContain('Powered by ConferenceOS');
@@ -164,7 +168,8 @@ describe('public event CTA labels (#271 / #720 / #322)', () => {
     const eventSections = source(
       'src/app/(public)/events/[eventSlug]/components/event-landing-sections.tsx'
     );
-    const layout = source('src/app/(public)/layout.tsx');
+    // #1127: Register CTA chrome is in the client shell.
+    const layout = source('src/app/(public)/public-layout-client.tsx');
     const nav = source('src/lib/public-event-nav.ts');
 
     expect(eventSections).toContain('Get Tickets');
