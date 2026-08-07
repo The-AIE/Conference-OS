@@ -18,6 +18,7 @@ import { StickyCountdownBar } from "@/components/sticky-countdown-bar";
 import { QaWalkthroughPanel } from "@/components/qa-walkthrough-panel";
 import { isUsableFaviconSourceUrl } from "@/lib/event-favicon";
 import { getOrganization } from "@/lib/organization";
+import { TITLE_SEP } from "@/lib/page-title";
 import { resolvePublicAppOrigin } from "@/lib/public-app-url";
 import "./globals.css";
 
@@ -60,40 +61,138 @@ const DEFAULT_ICONS: NonNullable<Metadata["icons"]> = {
   apple: [{ url: "/icons/apple-touch-icon.png", sizes: "180x180" }],
 };
 
-/** Cached so root metadata does not force every page fully dynamic (#746). */
-const getCachedOrgFaviconUrl = unstable_cache(
-  async (): Promise<string | null> => {
+/**
+ * ConferenceOS product marketing copy — used only when no Organization is
+ * resolved or when a given field is unset (#1162). Byte-stable for the
+ * marketing domain so crawlers still see the product pitch there.
+ */
+export const ROOT_METADATA_DEFAULTS = {
+  siteName: "ConferenceOS",
+  title: "ConferenceOS — The AI-Native Conference Operating System",
+  description:
+    "The first AI-native, agent-run conference operating system. Built from the ground up to help event teams move faster, make better decisions, and deliver better event experiences.",
+  ogTitle: "The first AI-native, agent-run conference operating system",
+  ogDescription:
+    "Built from the ground up to help event teams move faster, make better decisions, and deliver better event experiences.",
+  twitterDescription:
+    "Built from the ground up to help event teams move faster and deliver better event experiences.",
+} as const;
+
+/** Branding fields the root layout needs from Organization (#746, #1162). */
+export type OrgRootBranding = {
+  faviconUrl: string | null;
+  name: string | null;
+  tagline: string | null;
+  blurb: string | null;
+};
+
+const EMPTY_ORG_BRANDING: OrgRootBranding = {
+  faviconUrl: null,
+  name: null,
+  tagline: null,
+  blurb: null,
+};
+
+/**
+ * Cached so root metadata does not force every page fully dynamic (#746).
+ * Loads favicon + name/tagline/blurb in one round-trip; revalidated via the
+ * existing `organization-favicon` tag on org save.
+ */
+const getCachedOrgRootBranding = unstable_cache(
+  async (): Promise<OrgRootBranding> => {
     try {
       const org = await getOrganization();
-      const raw = org?.faviconUrl?.trim() ?? null;
-      if (raw && isUsableFaviconSourceUrl(raw)) return raw;
-      return null;
+      if (!org) return EMPTY_ORG_BRANDING;
+
+      const rawFavicon = org.faviconUrl?.trim() ?? null;
+      const faviconUrl =
+        rawFavicon && isUsableFaviconSourceUrl(rawFavicon) ? rawFavicon : null;
+      const name = org.name?.trim() || null;
+      const tagline = org.tagline?.trim() || null;
+      const blurb = org.blurb?.trim() || null;
+
+      return { faviconUrl, name, tagline, blurb };
     } catch {
-      return null;
+      // DB down / missing table: degrade to product defaults, never 500.
+      return EMPTY_ORG_BRANDING;
     }
   },
-  ["organization-favicon-url"],
+  ["organization-root-branding"],
   { revalidate: 60, tags: ["organization-favicon"] }
 );
 
-export async function generateMetadata(): Promise<Metadata> {
-  // Site-wide mark from organizer settings; empty → public/icons/* defaults.
-  const orgFavicon = await getCachedOrgFaviconUrl();
+/**
+ * Resolve document title / description / OG strings from org branding.
+ * Exported for unit tests — keep fallbacks identical to ROOT_METADATA_DEFAULTS.
+ */
+export function resolveRootMetadataCopy(branding: OrgRootBranding): {
+  title: string;
+  description: string;
+  siteName: string;
+  ogTitle: string;
+  ogDescription: string;
+  twitterTitle: string;
+  twitterDescription: string;
+  applicationName: string;
+  appleWebAppTitle: string;
+} {
+  const name = branding.name;
+  const tagline = branding.tagline;
+  const blurb = branding.blurb;
 
-  const icons: NonNullable<Metadata["icons"]> = orgFavicon
+  // title / og:title ← name (+ tagline when set); site_name ← name
+  const title = name
+    ? tagline
+      ? `${name}${TITLE_SEP}${tagline}`
+      : name
+    : ROOT_METADATA_DEFAULTS.title;
+
+  const siteName = name ?? ROOT_METADATA_DEFAULTS.siteName;
+
+  // description ← blurb (Organization "social card" copy), else product defaults
+  const description = blurb ?? ROOT_METADATA_DEFAULTS.description;
+  const ogDescription = blurb ?? ROOT_METADATA_DEFAULTS.ogDescription;
+  const twitterDescription = blurb
+    ? blurb
+    : ROOT_METADATA_DEFAULTS.twitterDescription;
+
+  // When a tenant name is present, OG/Twitter titles match the document title
+  // (tenant branding). With no name, keep the historical product OG pitch
+  // (different from the document title) for byte-identical marketing output.
+  const ogTitle = name ? title : ROOT_METADATA_DEFAULTS.ogTitle;
+  const twitterTitle = name ? title : ROOT_METADATA_DEFAULTS.ogTitle;
+
+  return {
+    title,
+    description,
+    siteName,
+    ogTitle,
+    ogDescription,
+    twitterTitle,
+    twitterDescription,
+    applicationName: siteName,
+    appleWebAppTitle: siteName,
+  };
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  // Site-wide mark + branding from organizer settings; empty → product defaults.
+  const branding = await getCachedOrgRootBranding();
+  const copy = resolveRootMetadataCopy(branding);
+
+  const icons: NonNullable<Metadata["icons"]> = branding.faviconUrl
     ? {
-        icon: [{ url: orgFavicon }],
-        apple: [{ url: orgFavicon }],
-        shortcut: [{ url: orgFavicon }],
+        icon: [{ url: branding.faviconUrl }],
+        apple: [{ url: branding.faviconUrl }],
+        shortcut: [{ url: branding.faviconUrl }],
       }
     : DEFAULT_ICONS;
 
   return {
     metadataBase: new URL(resolvePublicAppOrigin()),
-    title: "ConferenceOS — The AI-Native Conference Operating System",
-    description:
-      "The first AI-native, agent-run conference operating system. Built from the ground up to help event teams move faster, make better decisions, and deliver better event experiences.",
-    applicationName: "ConferenceOS",
+    title: copy.title,
+    description: copy.description,
+    applicationName: copy.applicationName,
     creator: "Mark R. Hinkle",
     publisher: "ConferenceOS",
     // #74 B33: installable attendee PWA (distinct from booth-staff /scan).
@@ -101,7 +200,7 @@ export async function generateMetadata(): Promise<Metadata> {
     appleWebApp: {
       capable: true,
       statusBarStyle: "black-translucent",
-      title: "ConferenceOS",
+      title: copy.appleWebAppTitle,
     },
     icons,
     keywords: [
@@ -112,16 +211,14 @@ export async function generateMetadata(): Promise<Metadata> {
     ],
     openGraph: {
       type: "website",
-      siteName: "ConferenceOS",
-      title: "The first AI-native, agent-run conference operating system",
-      description:
-        "Built from the ground up to help event teams move faster, make better decisions, and deliver better event experiences.",
+      siteName: copy.siteName,
+      title: copy.ogTitle,
+      description: copy.ogDescription,
     },
     twitter: {
       card: "summary_large_image",
-      title: "The first AI-native, agent-run conference operating system",
-      description:
-        "Built from the ground up to help event teams move faster and deliver better event experiences.",
+      title: copy.twitterTitle,
+      description: copy.twitterDescription,
     },
     // Staging must never be indexed (NEXT.md 1.7) — see also the
     // X-Robots-Tag header in next.config.ts for non-meta-reading crawlers.
