@@ -19,6 +19,14 @@ import {
   isAllowedUploadThingUrl,
   validateUploadCandidateFiles,
 } from '@/lib/project-collab-core';
+import {
+  EVENT_IMAGE_UPLOADTHING_ROUTES,
+  isAllowedEventImageContentType,
+  isAllowedEventImageSize,
+  maxBytesForEventImageKind,
+  validateEventImageUploadCandidate,
+  type EventImageKind,
+} from '@/lib/event-image-upload';
 import { deleteUploadThingFiles } from '@/lib/uploadthing-cleanup';
 import { recordActivity } from '@/lib/activity-write-server';
 import { ACTIVITY_EVENT_NAMES } from '@/lib/activity-write';
@@ -346,6 +354,100 @@ export const ourFileRouter = {
         filename: row.filename,
         contentType: row.contentType,
         sizeBytes: row.sizeBytes,
+      };
+    }),
+
+  /**
+   * Organizer event imagery (#1099): banner / logo / hero.
+   *
+   * Security boundary:
+   * - Auth: event-scoped `event:manage` via EventMember (OWNER/ADMIN) or
+   *   global admin — same organizer spine as event settings, not tasks:manage.
+   * - Types: exact MIME routes only (png/jpeg/webp; no SVG XSS vector).
+   * - Caps: 8MB banner/hero, 4MB logo (logo re-checked in middleware + complete).
+   * - Persistence: onUploadComplete returns the hosted URL only; the client
+   *   writes it into the existing controlled URL input and saves through the
+   *   existing event-settings actions. Rejected uploads are cleaned up via
+   *   rejectUploadedFile (never deletes a fileKey the DB owns).
+   */
+  eventImage: f(EVENT_IMAGE_UPLOADTHING_ROUTES)
+    .input(
+      z.object({
+        eventId: z
+          .string()
+          .trim()
+          .min(8)
+          .max(64)
+          .regex(/^[a-z][a-z0-9_-]*$/i, 'Invalid event id'),
+        kind: z.enum(['banner', 'logo', 'hero']),
+      })
+    )
+    .middleware(async ({ input, files }) => {
+      const { eventId, kind } = input;
+
+      const event = await prisma.event.findFirst({
+        where: { id: eventId },
+        select: { id: true, slug: true },
+      });
+      if (!event) {
+        throw new UploadThingError('Event not found');
+      }
+
+      // Organizer-level authorization: EventMember OWNER/ADMIN or global admin.
+      const access = await requireEventMemberAction(event.id, 'event:manage');
+      if (!access) {
+        throw new UploadThingError('Unauthorized');
+      }
+
+      // Validate the client-declared files BEFORE presigning: MIME allowlist
+      // and per-kind size (logo 4MB / banner+hero 8MB).
+      const candidates = validateEventImageUploadCandidate(
+        files.map((file) => ({ name: file.name, size: file.size, type: file.type })),
+        kind
+      );
+      if (!candidates.ok) {
+        throw new UploadThingError(candidates.error);
+      }
+
+      return {
+        userId: access.clerkUserId,
+        eventId: event.id,
+        eventSlug: event.slug,
+        kind: kind as EventImageKind,
+      };
+    })
+    .onUploadComplete(async ({ metadata, file }) => {
+      const kind = metadata.kind as EventImageKind;
+      const contentType = file.type || 'application/octet-stream';
+      if (!isAllowedEventImageContentType(contentType)) {
+        console.error('Rejected event-image content type after upload', contentType);
+        return rejectUploadedFile(file.key, {
+          ok: false as const,
+          error: 'File type not allowed',
+        });
+      }
+      if (!isAllowedEventImageSize(kind, file.size)) {
+        return rejectUploadedFile(file.key, {
+          ok: false as const,
+          error: `File must be between 1 byte and ${maxBytesForEventImageKind(kind)} bytes`,
+        });
+      }
+
+      const url = file.ufsUrl || file.url;
+      if (!url || !isAllowedUploadThingUrl(url)) {
+        console.error('Rejected non-UploadThing event-image URL');
+        return rejectUploadedFile(file.key, {
+          ok: false as const,
+          error: 'Invalid file URL',
+        });
+      }
+
+      return {
+        ok: true as const,
+        url,
+        kind,
+        contentType,
+        sizeBytes: file.size,
       };
     }),
 } satisfies FileRouter;

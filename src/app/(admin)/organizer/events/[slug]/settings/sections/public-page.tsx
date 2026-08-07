@@ -23,6 +23,7 @@ import {
   type AttendeeOrganizationDto,
 } from '../actions';
 import AttendeeOrganizationsSection from './attendee-organizations';
+import { EventImageUploadButton } from './event-image-upload';
 
 interface PublicPageSectionProps {
   event: Event;
@@ -393,14 +394,25 @@ export default function PublicPageSection({
           >
             Logo URL
           </label>
-          <input
-            id="public-logo-url"
-            type="url"
-            value={logoUrl}
-            onChange={(e) => setLogoUrl(e.target.value)}
-            placeholder={event.logoUrl || 'https://example.com/logo.svg'}
-            className="w-full rounded-md border border-gray-600 bg-gray-800 px-3 py-2 text-sm text-white"
-          />
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-start">
+            <input
+              id="public-logo-url"
+              type="url"
+              value={logoUrl}
+              onChange={(e) => setLogoUrl(e.target.value)}
+              placeholder={event.logoUrl || 'https://example.com/logo.png'}
+              className="min-w-0 flex-1 rounded-md border border-gray-600 bg-gray-800 px-3 py-2 text-sm text-white"
+            />
+            <EventImageUploadButton
+              eventId={event.id}
+              kind="logo"
+              disabled={isLoading}
+              onUploaded={setLogoUrl}
+            />
+          </div>
+          <p className="mt-1 text-xs text-gray-500">
+            Upload a PNG, JPG, or WebP (max 4MB), or paste an image URL.
+          </p>
           {logoUrl && (
             <div
               className="mt-3 inline-block rounded-md p-3"
@@ -418,14 +430,25 @@ export default function PublicPageSection({
           >
             Hero image / background URL
           </label>
-          <input
-            id="public-hero-image-url"
-            type="url"
-            value={heroImageUrl}
-            onChange={(e) => setHeroImageUrl(e.target.value)}
-            placeholder={event.bannerUrl || 'https://example.com/hero.jpg'}
-            className="w-full rounded-md border border-gray-600 bg-gray-800 px-3 py-2 text-sm text-white"
-          />
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-start">
+            <input
+              id="public-hero-image-url"
+              type="url"
+              value={heroImageUrl}
+              onChange={(e) => setHeroImageUrl(e.target.value)}
+              placeholder={event.bannerUrl || 'https://example.com/hero.jpg'}
+              className="min-w-0 flex-1 rounded-md border border-gray-600 bg-gray-800 px-3 py-2 text-sm text-white"
+            />
+            <EventImageUploadButton
+              eventId={event.id}
+              kind="hero"
+              disabled={isLoading}
+              onUploaded={setHeroImageUrl}
+            />
+          </div>
+          <p className="mt-1 text-xs text-gray-500">
+            Upload a PNG, JPG, or WebP (max 8MB), or paste an image URL.
+          </p>
         </div>
         <ColorField
           label="Accent color"

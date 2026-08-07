@@ -11,6 +11,7 @@ import { FieldHelp, fieldHelpDescribedById } from '@/components/field-help';
 import { EVENT_TYPE_OPTIONS } from '@/lib/event-type';
 import { updateEventDetails } from '../actions';
 import { toast } from 'sonner';
+import { EventImageUploadButton } from './event-image-upload';
 
 interface EventDetailsSectionProps {
   event: Event;
@@ -321,15 +322,28 @@ export default function EventDetailsSection({ event }: EventDetailsSectionProps)
           >
             Banner URL
           </label>
-          <input
-            id="event-settings-banner-url"
-            type="url"
-            name="bannerUrl"
-            value={formData.bannerUrl}
-            onChange={handleChange}
-            placeholder="https://example.com/banner.jpg"
-            className="w-full rounded-lg border border-gray-600 bg-gray-700 px-4 py-2 text-white placeholder-gray-400 focus:border-blue-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
-          />
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-start">
+            <input
+              id="event-settings-banner-url"
+              type="url"
+              name="bannerUrl"
+              value={formData.bannerUrl}
+              onChange={handleChange}
+              placeholder="https://example.com/banner.jpg"
+              className="min-w-0 flex-1 rounded-lg border border-gray-600 bg-gray-700 px-4 py-2 text-white placeholder-gray-400 focus:border-blue-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+            />
+            <EventImageUploadButton
+              eventId={event.id}
+              kind="banner"
+              disabled={isLoading}
+              onUploaded={(url) =>
+                setFormData((prev) => ({ ...prev, bannerUrl: url }))
+              }
+            />
+          </div>
+          <p className="mt-1 text-xs text-gray-500">
+            Upload a PNG, JPG, or WebP (max 8MB), or paste an image URL.
+          </p>
         </div>
 
         <div>

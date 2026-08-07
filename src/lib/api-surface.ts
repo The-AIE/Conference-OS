@@ -661,19 +661,22 @@ export const API_SURFACE: readonly ApiRouteEntry[] = [
       },
       {
         method: "POST",
-        summary: "Presign and complete Production Hub task attachment uploads",
+        summary:
+          "Presign and complete Production Hub task attachment uploads and " +
+          "organizer event image uploads (banner/logo/hero)",
         auth: "clerk_session",
         notes:
           "#972 round 3 review (NIT): one POST handler serves two distinct " +
           "phases with different callers/auth. Presign (browser call before " +
           "upload) IS Clerk-gated: the file router's `.middleware()` calls " +
-          "requireEventMemberAction(eventId, 'tasks:manage') — an ACTIVE " +
-          "EventMember (OWNER/ADMIN) OR global admin, not site-admin-only " +
-          "(#972 round 2 review; no longer clerk_admin). Completion " +
-          "(`onUploadComplete`) is a server-to-server callback from " +
-          "UploadThing's own infrastructure after the file is stored — " +
-          "provider-authenticated (signed by UploadThing), not a Clerk " +
-          "session. `clerk_session` here describes the presign phase only.",
+          "requireEventMemberAction — `tasks:manage` for project task " +
+          "attachments (#972) and `event:manage` for event images (#1099) — " +
+          "an ACTIVE EventMember (OWNER/ADMIN) OR global admin, not " +
+          "site-admin-only. Completion (`onUploadComplete`) is a " +
+          "server-to-server callback from UploadThing's own infrastructure " +
+          "after the file is stored — provider-authenticated (signed by " +
+          "UploadThing), not a Clerk session. `clerk_session` here describes " +
+          "the presign phase only.",
       },
     ],
   },
