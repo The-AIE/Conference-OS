@@ -1,0 +1,85 @@
+# Pinned-install promotion (design point + runbook)
+
+ConferenceOS customer installs are **pinned, not continuously deployed**. This
+is a deliberate design point, confirmed by the Owner on 2026-08-06: mainline
+development must never change what a live customer install serves. Each install
+advances only by a deliberate, human-initiated promotion.
+
+## The pattern
+
+One customer install =
+
+1. **One dedicated Vercel project** (never the canonical
+   `conference-os-vercel`), git-linked to `mrhinkle/conference-os`, with its
+   own database and full env-var set.
+2. **One pin branch** named `<install>/release` whose tip is exactly what that
+   install serves. The Vercel project's Production Branch is set to this pin
+   branch.
+3. **Promotion = fast-forwarding the pin branch** to a commit already on
+   `release` (the blessed promotion branch), then letting the git-triggered
+   Production deployment go READY. Nothing else deploys to the install's
+   production target.
+
+Mainline merges to `main` and even promotions of the canonical `release`
+branch have zero effect on an install until someone advances its pin branch.
+
+## Live installs
+
+| Install | Vercel project | Pin branch | Domain |
+| --- | --- | --- | --- |
+| All Things AI | `conference-os-ata` (`prj_t24vsP1kOklbmse8E53xR3pTej9d`) | `ata/release` | events.allthingsai.org |
+
+## Promotion runbook
+
+1. **Pick the target commit.** It must be an ancestor of `origin/release`
+   (i.e. already blessed by the normal release promotion). Never promote an
+   install to a commit that is only on `main`.
+2. **Check the migration delta** between the install's current pin and the
+   target: `git diff <current-pin>..<target> -- prisma/migrations/`. It must be
+   additive-only (the build's own additive gate in `scripts/build.mjs` also
+   enforces this at deploy time, against the install's database).
+3. **Advance the pin branch.** If the target SHA was already built in that
+   Vercel project, Vercel may skip the push silently — create an explicit
+   promotion marker commit instead:
+
+   ```
+   git worktree add /tmp/promote <target-sha>
+   cd /tmp/promote
+   git commit --allow-empty -s -m "chore(<install>): promote <domain> to release <target-sha>"
+   git push origin HEAD:refs/heads/<install>/release --force-with-lease
+   ```
+
+   The marker commit also gives the promotion an auditable author, timestamp,
+   and rationale in the branch history.
+4. **Watch the deployment** on the install's Vercel project until the
+   Production deployment for the pin-branch commit is READY. Vercel only
+   switches the domain alias on READY, so a failed build leaves the old
+   version serving.
+5. **Verify the live site**: `/api/status` must report the new version, and
+   the homepage must render the ConferenceOS default template from the
+   install's Organization data.
+
+## Hard rules
+
+- **Never delete a pin branch.** The `ata/release` branch was deleted from
+  origin after the 2026-07-25 deploy; the install then froze silently on a
+  stale build for 12 days with no branch left to audit or advance. Pin
+  branches are permanent install state, not feature branches to clean up.
+- **Never point an install's Vercel project at `main` or `release`** — that
+  converts a pinned install into continuous deployment and defeats the design
+  point.
+- **No hardcoded install branding in app code.** Install identity comes from
+  the Organization singleton and the database
+  (`tests/unit/public-link-names.test.ts` guards the public surfaces). If an
+  install needs different content, it's a data change, not a fork.
+
+## New install checklist
+
+1. Create the Vercel project (framework Next.js, team the-aie), link the repo.
+2. Set Production Branch to `<install>/release`.
+3. Provision a dedicated database; configure the full env-var set (see
+   [DEPLOYMENT.md](../DEPLOYMENT.md) for the canonical variable inventory).
+   Never reuse another install's or the canonical project's database.
+4. Push the pin branch at the chosen release ancestor; verify the Production
+   deployment goes READY and the domain serves it.
+5. Add the install to the table above.

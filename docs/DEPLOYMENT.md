@@ -2,6 +2,10 @@
 
 Single source of truth for where ConferenceOS deploys. Verified from the live Vercel + Neon config, not inferred. If tooling or another doc disagrees, this file wins.
 
+Customer installs (e.g. `conference-os-ata` / events.allthingsai.org) are
+separate pinned Vercel projects that do NOT follow this file's promotion flow —
+see [`docs/runbooks/pinned-install-promotion.md`](./runbooks/pinned-install-promotion.md).
+
 ## Canonical Vercel project: `conference-os-vercel`
 
 - Team: **the-aie** (`team_uY30O2yqZCvo3E2BptyJQmXi`). Project id `prj_w7ADWVbL…`.
