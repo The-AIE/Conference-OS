@@ -184,39 +184,127 @@ export function getDemoRoleNav(role: DemoRole): DemoRoleNav {
 }
 
 /**
- * Deep link into each persona's default demo profile/view for an event (#741).
+ * Optional context for persona default-profile links (#1116).
+ * When a representative EventSponsor id is known (server-resolved), sponsor
+ * previews deep-link straight into that company's portal; otherwise the
+ * pure client path uses a resolver under `/demo/role`.
+ */
+export type DemoDefaultProfileHrefOptions = {
+  /** Representative EventSponsor id for the sponsor portal home. */
+  eventSponsorId?: string | null;
+};
+
+/**
+ * Score a demo EventSponsor for "most complete deliverables/benefits" (#1116).
+ * Prefer paid / presenting tiers with the densest benefit checklist + booth.
+ * Pure — safe for unit tests without Prisma.
+ */
+export function scoreDemoEventSponsorCompleteness(row: {
+  paid: boolean;
+  boothNumber: string | null;
+  benefitStatusCount: number;
+  tierDisplayOrder: number | null;
+  tierName: string | null;
+  eventStartDate: Date;
+  eventEndDate: Date;
+  now?: Date;
+}): number {
+  const now = row.now ?? new Date();
+  // Prefer upcoming / in-progress events over past ones.
+  const upcomingBoost =
+    row.eventEndDate.getTime() >= now.getTime() - 24 * 60 * 60 * 1000
+      ? 10_000
+      : 0;
+  // Sooner upcoming events slightly preferred among the future set.
+  const startMs = row.eventStartDate.getTime();
+  const proximity =
+    startMs >= now.getTime()
+      ? Math.max(
+          0,
+          1000 -
+            Math.floor((startMs - now.getTime()) / (24 * 60 * 60 * 1000))
+        )
+      : 0;
+  // Lower displayOrder = higher tier in seed (Presenting first).
+  const tierBoost =
+    row.tierDisplayOrder != null
+      ? Math.max(0, 50 - row.tierDisplayOrder) * 20
+      : 0;
+  const paidBoost = row.paid ? 200 : 0;
+  const boothBoost = row.boothNumber ? 50 : 0;
+  const benefitBoost = row.benefitStatusCount * 25;
+  const presentingBoost =
+    row.tierName && /presenting/i.test(row.tierName) ? 300 : 0;
+  return (
+    upcomingBoost +
+    proximity +
+    tierBoost +
+    paidBoost +
+    boothBoost +
+    benefitBoost +
+    presentingBoost
+  );
+}
+
+/**
+ * Deep link into each persona's default home experience for Demo Mode (#741, #1116).
  * Pure / UI-only — never grants auth. Callers that need the demo session
  * cookie (organizer/staff backend) should call {@link setDemoSessionClient}
  * before navigation.
+ *
+ * Destinations are each role's real product home where one exists:
+ * - organizer → cross-event organizer console (`/organizer`)
+ * - staff → check-in staff home (`/checkin`), not a single tool page
+ * - volunteer → event volunteer shifts surface (no personal volunteer portal yet)
+ * - sponsor → that sponsor's portal (`/sponsor/[eventSponsorId]`) when resolved
+ * - attendee → private profile (`/profile`); requires a real session today
  */
 export function getDemoDefaultProfileHref(
   role: DemoRole,
-  eventSlug: string
+  eventSlug: string,
+  options?: DemoDefaultProfileHrefOptions
 ): string {
   switch (role) {
     case 'organizer':
-      return `/organizer/events/${eventSlug}`;
+      // Cross-event organizer home (post-login admin landing → events list).
+      return '/organizer';
     case 'staff':
-      // Event check-in is reachable via requireAdminOrDemoEvent (read-only demo).
-      return `/organizer/events/${eventSlug}/checkin`;
+      // CHECKIN-role home is the event picker, not the kiosk for one event.
+      return '/checkin';
     case 'volunteer':
+      // Product has no personal volunteer dashboard yet; the event volunteer
+      // shifts/signup surface is the volunteer-facing home.
       return `/events/${eventSlug}/volunteers?demo=volunteer`;
-    case 'sponsor':
-      return `/events/${eventSlug}/sponsors?demo=sponsor`;
+    case 'sponsor': {
+      const id =
+        typeof options?.eventSponsorId === 'string'
+          ? options.eventSponsorId.trim()
+          : '';
+      if (id.length > 0 && /^[a-zA-Z0-9_-]{8,128}$/.test(id)) {
+        return `/sponsor/${id}`;
+      }
+      // Client-safe fallback: server route resolves a representative
+      // EventSponsor for this event and redirects to `/sponsor/[id]`.
+      return `/demo/role?role=sponsor&event=${encodeURIComponent(eventSlug)}`;
+    }
     case 'attendee':
     default:
-      return `/events/${eventSlug}?demo=attendee`;
+      // Attendee post-sign-in home (ROLE_HOME_PATHS.attendee). Demo mode does
+      // not mint a Clerk session — unsigned visitors still hit the real
+      // sign-in wall (documented gap for #1116).
+      return '/profile';
   }
 }
 
 /** All default-profile links for a demo event (ordered like {@link DEMO_ROLES}). */
 export function getDemoDefaultProfileLinks(
-  eventSlug: string
+  eventSlug: string,
+  options?: DemoDefaultProfileHrefOptions
 ): { role: DemoRole; label: string; href: string }[] {
   return DEMO_ROLES.map((role) => ({
     role,
     label: DEMO_ROLE_LABELS[role],
-    href: getDemoDefaultProfileHref(role, eventSlug),
+    href: getDemoDefaultProfileHref(role, eventSlug, options),
   }));
 }
 
@@ -564,7 +652,15 @@ export function isEventScopedOrganizerPath(
 
 /**
  * Validate a post-interstitial return path. Must be a same-origin relative
- * path under the same event's organizer workspace (open redirect defense).
+ * path under an allowed demo-preview destination (open redirect defense).
+ *
+ * Allowed (#1068, #1116):
+ * - event-scoped organizer workspace for the given event
+ * - cross-event organizer home (`/organizer`, `/organizer/events`)
+ * - staff check-in home (`/checkin`, `/checkin/:slug`)
+ * - sponsor portal (`/sponsor`, `/sponsor/:id`)
+ * - attendee profile (`/profile`)
+ * - volunteer public shifts for the same event
  */
 export function isSafeDemoPreviewNextPath(
   next: string | null | undefined,
@@ -577,13 +673,50 @@ export function isSafeDemoPreviewNextPath(
   // Block scheme-relative / protocol tricks
   if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(next)) return false;
   const pathOnly = next.split('?')[0]?.split('#')[0] ?? '';
-  const expectedPrefix = `/organizer/events/${eventSlug}`;
-  if (pathOnly !== expectedPrefix && !pathOnly.startsWith(`${expectedPrefix}/`)) {
-    return false;
-  }
   // Interstitial itself is not a useful destination
-  if (pathOnly === `${expectedPrefix}/demo-preview`) return false;
-  return true;
+  if (pathOnly === DEMO_PREVIEW_INTERSTITIAL_PATH) return false;
+  if (pathOnly === '/demo/role') return false;
+
+  const expectedPrefix = `/organizer/events/${eventSlug}`;
+  if (
+    pathOnly === expectedPrefix ||
+    pathOnly.startsWith(`${expectedPrefix}/`)
+  ) {
+    if (pathOnly === `${expectedPrefix}/demo-preview`) return false;
+    return true;
+  }
+
+  // Cross-event organizer home (not venues/admin/new — those stay admin-only).
+  if (
+    pathOnly === '/organizer' ||
+    pathOnly === '/organizer/events'
+  ) {
+    return true;
+  }
+
+  // Staff check-in home / kiosk picker.
+  if (pathOnly === '/checkin' || pathOnly.startsWith('/checkin/')) {
+    // Only allow the event's own kiosk path or the index.
+    if (pathOnly === '/checkin') return true;
+    return pathOnly === `/checkin/${eventSlug}`;
+  }
+
+  // Sponsor company portal (id is opaque; page gate enforces demoMode).
+  if (pathOnly === '/sponsor' || /^\/sponsor\/[a-zA-Z0-9_-]{8,128}$/.test(pathOnly)) {
+    return true;
+  }
+
+  // Attendee private profile hub.
+  if (pathOnly === '/profile' || pathOnly.startsWith('/profile/')) {
+    return true;
+  }
+
+  // Volunteer-facing shifts surface for this event.
+  if (pathOnly === `/events/${eventSlug}/volunteers`) {
+    return true;
+  }
+
+  return false;
 }
 
 /**

@@ -70,11 +70,15 @@ describe("Site Admin Demo Mode hub (#741)", () => {
     expect(markup).toContain('data-demo-default-profile="volunteer"');
     expect(markup).toContain('data-demo-default-profile="sponsor"');
     expect(markup).toContain('data-demo-default-profile="attendee"');
-    expect(markup).toContain("/organizer/events/ai-space-jam");
-    expect(markup).toContain("/organizer/events/ai-space-jam/checkin");
+    // #1116 persona homes (not public directory / single-tool pages)
+    expect(markup).toContain('href="/organizer"');
+    expect(markup).toContain('href="/checkin"');
     expect(markup).toContain("/events/ai-space-jam/volunteers?demo=volunteer");
-    expect(markup).toContain("/events/ai-space-jam/sponsors?demo=sponsor");
-    expect(markup).toContain("/events/ai-space-jam?demo=attendee");
+    // React encodes & in HTML attributes as &amp;
+    expect(markup).toContain(
+      "/demo/role?role=sponsor&amp;event=ai-space-jam"
+    );
+    expect(markup).toContain('href="/profile"');
     expect(markup).toContain("1 enabled · 2 events");
   });
 

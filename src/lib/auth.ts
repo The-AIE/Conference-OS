@@ -160,6 +160,138 @@ export async function requireCheckinOrAdmin(returnPath?: string) {
 }
 
 /**
+ * Staff check-in home gate with Demo Mode preview (#1116).
+ * Real checkin/admin users get full access; demo-session visitors may view
+ * when at least one demoMode event exists (read-only index of demo events).
+ * Never authorizes check-in mutations.
+ */
+export async function requireCheckinAdminOrDemoSession(
+  returnPath = "/checkin"
+): Promise<{ mode: "staff" | "demo"; readOnly: boolean }> {
+  if (isIdentityProviderConfigured()) {
+    const result = await resolveCurrentIdentity();
+    if (
+      result.status === "ok" &&
+      result.actor?.id === result.subject &&
+      (result.actor.role === "admin" || result.actor.role === "checkin")
+    ) {
+      return { mode: "staff", readOnly: false };
+    }
+  }
+
+  try {
+    const { readDemoSessionCookies } = await import(
+      "@/lib/demo-mode-session-server"
+    );
+    const session = await readDemoSessionCookies();
+    if (session.active) {
+      const { prisma } = await import("@/lib/db");
+      const demoEventCount = await prisma.event.count({
+        where: { demoMode: true },
+      });
+      if (demoEventCount > 0) {
+        return { mode: "demo", readOnly: true };
+      }
+    }
+  } catch {
+    // fail closed below
+  }
+
+  if (!isIdentityProviderConfigured()) {
+    redirect("/setup-required");
+  }
+  await redirectToSignIn(returnPath);
+  // Unreachable — redirect throws
+  return { mode: "staff", readOnly: false };
+}
+
+/**
+ * Sitewide organizer events list gate with Demo Mode preview (#1116).
+ * Admins get the full catalog; demo-session visitors see only demoMode events.
+ */
+export async function requireAdminOrDemoSessionForOrganizerHome(): Promise<{
+  mode: "admin" | "demo";
+  readOnly: boolean;
+}> {
+  if (isIdentityProviderConfigured()) {
+    const result = await resolveCurrentIdentity();
+    if (
+      result.status === "ok" &&
+      result.actor?.id === result.subject &&
+      result.actor.role === "admin"
+    ) {
+      return { mode: "admin", readOnly: false };
+    }
+  }
+
+  try {
+    const { readDemoSessionCookies } = await import(
+      "@/lib/demo-mode-session-server"
+    );
+    const session = await readDemoSessionCookies();
+    if (session.active) {
+      const { prisma } = await import("@/lib/db");
+      const demoEventCount = await prisma.event.count({
+        where: { demoMode: true },
+      });
+      if (demoEventCount > 0) {
+        return { mode: "demo", readOnly: true };
+      }
+    }
+  } catch {
+    // fail closed
+  }
+
+  if (!isIdentityProviderConfigured()) {
+    redirect("/setup-required");
+  }
+  await redirectToSignIn("/organizer/events");
+  return { mode: "admin", readOnly: false };
+}
+
+/**
+ * Sponsor portal gate with Demo Mode preview (#1116).
+ * Linked sponsors / admins keep full access; demo-session visitors may view
+ * only EventSponsors whose event has demoMode === true (read-only).
+ */
+export async function requireAuthOrDemoEventSponsor(
+  eventSponsorId: string,
+  returnPath: string
+): Promise<{ mode: "user" | "demo"; readOnly: boolean; userId: string | null }> {
+  if (isIdentityProviderConfigured()) {
+    const result = await resolveCurrentIdentity();
+    if (result.status === "ok" && result.subject) {
+      return {
+        mode: "user",
+        readOnly: false,
+        userId: result.subject,
+      };
+    }
+  }
+
+  try {
+    const { readDemoSessionCookies } = await import(
+      "@/lib/demo-mode-session-server"
+    );
+    const session = await readDemoSessionCookies();
+    if (session.active) {
+      const { isDemoModeEventSponsor } = await import("@/lib/demo-mode-server");
+      if (await isDemoModeEventSponsor(eventSponsorId)) {
+        return { mode: "demo", readOnly: true, userId: null };
+      }
+    }
+  } catch {
+    // fail closed
+  }
+
+  if (!isIdentityProviderConfigured()) {
+    redirect("/setup-required");
+  }
+  await redirectToSignIn(returnPath);
+  return { mode: "user", readOnly: false, userId: null };
+}
+
+/**
  * Route Handler variant of requireCheckinOrAdmin. Returns null when
  * authorized; otherwise the NextResponse to return immediately.
  */

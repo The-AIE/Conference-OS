@@ -343,22 +343,57 @@ export function isPublicRouteFallback(pathname: string): boolean {
   return !isProtectedRouteFallback(pathname);
 }
 
-/** Event-scoped organizer path with an active UI-only demo session cookie. */
+/**
+ * Protected routes reachable with an active UI-only demo session cookie (#387, #1116).
+ * Page-level gates still require Event.demoMode (or a representative demo
+ * EventSponsor) — the cookie alone never authorizes non-demo data or mutations.
+ *
+ * Includes:
+ * - event-scoped organizer workspace
+ * - cross-event organizer home (`/organizer`, `/organizer/events` list only)
+ * - staff check-in home (`/checkin`, `/checkin/:slug`)
+ * - sponsor portal (`/sponsor`, `/sponsor/:id`)
+ */
 export function isDemoOrganizerPreviewBypass(req: NextRequest): boolean {
-  const { pathname } = req.nextUrl;
-  if (!/^\/organizer\/events\/[^/]+(\/.*)?$/.test(pathname)) {
-    return false;
-  }
-  // Sitewide organizer list/new stay gated even with a demo cookie.
-  if (
-    pathname === "/organizer/events" ||
-    pathname === "/organizer/events/" ||
-    pathname.startsWith("/organizer/events/new")
-  ) {
-    return false;
-  }
   const session = req.cookies.get(DEMO_SESSION_COOKIE)?.value;
-  return isDemoSessionCookieActive(session);
+  if (!isDemoSessionCookieActive(session)) return false;
+
+  const { pathname } = req.nextUrl;
+
+  // Cross-event organizer home (list only — not /new, venues, site admin, …).
+  if (
+    pathname === "/organizer" ||
+    pathname === "/organizer/" ||
+    pathname === "/organizer/events" ||
+    pathname === "/organizer/events/"
+  ) {
+    return true;
+  }
+
+  // Event-scoped organizer workspace (not list/new — handled above / rejected).
+  if (extractOrganizerEventSlug(pathname)) {
+    return true;
+  }
+
+  // Staff check-in home + per-event kiosk.
+  if (
+    pathname === "/checkin" ||
+    pathname === "/checkin/" ||
+    /^\/checkin\/[^/]+(\/.*)?$/.test(pathname)
+  ) {
+    return true;
+  }
+
+  // Sponsor portal (index + company deliverables).
+  if (
+    pathname === "/sponsor" ||
+    pathname === "/sponsor/" ||
+    /^\/sponsor\/[^/]+(\/.*)?$/.test(pathname)
+  ) {
+    return true;
+  }
+
+  return false;
 }
 
 function captureMarketingAttribution(req: NextRequest, response: NextResponse) {

@@ -5,7 +5,10 @@
  */
 export const dynamic = "force-dynamic";
 
-import { requireAuth, getCurrentUser } from "@/lib/auth";
+import {
+  getCurrentUser,
+  requireAuthOrDemoEventSponsor,
+} from "@/lib/auth";
 import { buildSignInUrl } from "@/lib/auth-redirect";
 import { prisma } from "@/lib/db";
 import {
@@ -33,9 +36,12 @@ interface PageProps {
 export default async function SponsorshipDetailPage({ params }: PageProps) {
   const { eventSponsorId } = await params;
   const returnPath = `/sponsor/${eventSponsorId}`;
-  await requireAuth(returnPath);
-  const user = await getCurrentUser();
-  if (!user) redirect(buildSignInUrl(returnPath));
+  // Demo Mode sponsor role preview may open a representative EventSponsor
+  // without a Clerk session when the event is demoMode (#1116).
+  const access = await requireAuthOrDemoEventSponsor(eventSponsorId, returnPath);
+  const demoPreview = access.mode === "demo";
+  const user = demoPreview ? null : await getCurrentUser();
+  if (!demoPreview && !user) redirect(buildSignInUrl(returnPath));
 
   const es = await prisma.eventSponsor.findUnique({
     where: { id: eventSponsorId },
@@ -47,6 +53,7 @@ export default async function SponsorshipDetailPage({ params }: PageProps) {
           slug: true,
           startDate: true,
           endDate: true,
+          demoMode: true,
           sponsorAddOns: {
             where: { isActive: true },
             orderBy: { displayOrder: "asc" },
@@ -70,11 +77,15 @@ export default async function SponsorshipDetailPage({ params }: PageProps) {
 
   if (!es) notFound();
 
-  // Access: linked sponsor account, contact-email match (auto-link), or admin
-  if (user.role !== "admin") {
-    const sponsor = await sponsorForUser(user.id, user.email);
-    if (!sponsor || sponsor.id !== es.sponsorId) {
-      redirect("/sponsor");
+  // Access: linked sponsor account, contact-email match (auto-link), or admin.
+  // Demo Mode: already verified demoMode EventSponsor in the gate above.
+  if (!demoPreview) {
+    if (!user) redirect(buildSignInUrl(returnPath));
+    if (user.role !== "admin") {
+      const sponsor = await sponsorForUser(user.id, user.email);
+      if (!sponsor || sponsor.id !== es.sponsorId) {
+        redirect("/sponsor");
+      }
     }
   }
 

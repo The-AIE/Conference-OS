@@ -173,11 +173,12 @@ describe('CHECKIN role (#5)', () => {
     expect(kiosk).toContain('requireCheckinOrAdmin');
     expect(kiosk).toContain('CheckInApp');
 
+    // Staff home admits checkin/admin OR Demo Mode session (#1116).
     const index = readFileSync(
       join(process.cwd(), 'src/app/(public)/checkin/page.tsx'),
       'utf8'
     );
-    expect(index).toContain('requireCheckinOrAdmin');
+    expect(index).toContain('requireCheckinAdminOrDemoSession');
 
     const middleware = readFileSync(
       join(process.cwd(), 'src/middleware.ts'),

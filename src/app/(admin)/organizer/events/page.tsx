@@ -5,7 +5,7 @@
  */
 export const dynamic = 'force-dynamic';
 
-import { requireAdmin } from '@/lib/auth';
+import { requireAdminOrDemoSessionForOrganizerHome } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import Link from 'next/link';
 import { ExternalLink, Plus } from 'lucide-react';
@@ -32,9 +32,13 @@ const statusLabels: Record<EventStatus, string> = {
 };
 
 export default async function EventsPage() {
-  await requireAdmin();
+  // Demo Mode role preview may land organizers on this cross-event home
+  // (#1116). Demo visitors only see demoMode events and never Create Event.
+  const access = await requireAdminOrDemoSessionForOrganizerHome();
+  const demoOnly = access.mode === 'demo';
 
   const events = await prisma.event.findMany({
+    where: demoOnly ? { demoMode: true } : undefined,
     orderBy: { createdAt: 'desc' },
     select: {
       name: true,
@@ -58,20 +62,30 @@ export default async function EventsPage() {
       <div className="mb-8 flex items-center justify-between">
         <div>
           <h1 className="text-3xl font-bold text-white">Events</h1>
-          <p className="mt-2 text-gray-400">Manage conference events</p>
+          <p className="mt-2 text-gray-400">
+            {demoOnly
+              ? 'Demo Mode — sample events only (read-only)'
+              : 'Manage conference events'}
+          </p>
         </div>
-        <Link
-          href="/organizer/events/new"
-          className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 font-medium text-white hover:bg-blue-700 transition-colors"
-        >
-          <Plus className="h-5 w-5" />
-          Create Event
-        </Link>
+        {!demoOnly ? (
+          <Link
+            href="/organizer/events/new"
+            className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 font-medium text-white hover:bg-blue-700 transition-colors"
+          >
+            <Plus className="h-5 w-5" />
+            Create Event
+          </Link>
+        ) : null}
       </div>
 
       {events.length === 0 ? (
         <div className="rounded-lg border border-gray-700 bg-gray-800 px-6 py-12 text-center">
-          <p className="text-gray-400">No events yet. Create one to get started!</p>
+          <p className="text-gray-400">
+            {demoOnly
+              ? 'No demo events are enabled. An admin can enable Demo Mode from Site Administration.'
+              : 'No events yet. Create one to get started!'}
+          </p>
         </div>
       ) : (
         <div className="overflow-x-auto rounded-lg border border-gray-700">

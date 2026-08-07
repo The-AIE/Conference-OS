@@ -63,7 +63,10 @@ function formatCfpStatus(status: string): string {
 }
 
 export default async function ProfilePage() {
-  const userId = await requireAuth();
+  // Always pass an explicit return path so post-sign-in lands back on
+  // /profile (not a stale path from request headers after a prior demo
+  // staff preview — see #1116 investigation note).
+  const userId = await requireAuth("/profile");
   const user = await getCurrentUser();
   const role = user?.role ?? "attendee";
 

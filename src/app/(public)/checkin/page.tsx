@@ -4,14 +4,8 @@
  * via any medium, is strictly prohibited.
  */
 import Link from 'next/link';
-import { redirect } from 'next/navigation';
 import { prisma } from '@/lib/db';
-import {
-  getCurrentUser,
-  isClerkConfigured,
-  requireCheckinOrAdmin,
-} from '@/lib/auth';
-import { buildSignInUrl } from '@/lib/auth-redirect';
+import { requireCheckinAdminOrDemoSession } from '@/lib/auth';
 
 export const dynamic = 'force-dynamic';
 
@@ -23,36 +17,34 @@ export const metadata = {
 /**
  * CHECKIN-role event picker (#5). Admins may also use this kiosk entry.
  * Does not open the general organizer workspace.
+ * Demo Mode staff preview lands here as the staff home (#1116).
  */
 export default async function CheckinIndexPage() {
-  if (!isClerkConfigured) {
-    redirect('/setup-required');
-  }
-
-  await requireCheckinOrAdmin('/checkin');
-  const user = await getCurrentUser();
-  if (!user) {
-    redirect(buildSignInUrl('/checkin'));
-  }
+  const access = await requireCheckinAdminOrDemoSession('/checkin');
+  const demoOnly = access.mode === 'demo';
 
   // Upcoming + recent events only — kiosk should not dump the full catalog.
+  // Demo preview lists demoMode events regardless of the narrow window so
+  // sample summits (e.g. AI Space Jam 2027) remain reachable.
   const now = new Date();
   const windowStart = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
   const windowEnd = new Date(now.getTime() + 90 * 24 * 60 * 60 * 1000);
 
   const events = await prisma.event.findMany({
-    where: {
-      OR: [
-        { startDate: { gte: windowStart, lte: windowEnd } },
-        { endDate: { gte: windowStart, lte: windowEnd } },
-        {
-          AND: [
-            { startDate: { lte: windowStart } },
-            { endDate: { gte: windowEnd } },
+    where: demoOnly
+      ? { demoMode: true, status: { in: ['PUBLISHED', 'COMING_SOON'] } }
+      : {
+          OR: [
+            { startDate: { gte: windowStart, lte: windowEnd } },
+            { endDate: { gte: windowStart, lte: windowEnd } },
+            {
+              AND: [
+                { startDate: { lte: windowStart } },
+                { endDate: { gte: windowEnd } },
+              ],
+            },
           ],
         },
-      ],
-    },
     select: {
       id: true,
       name: true,
@@ -74,25 +66,32 @@ export default async function CheckinIndexPage() {
           </p>
           <h1 className="mt-1 text-3xl font-bold tracking-tight">Check-in</h1>
           <p className="mt-2 text-sm text-gray-400">
-            Search or scan attendees for check-in only. This surface does not
-            include organizer tools.
+            {demoOnly
+              ? 'Demo Mode staff home — pick a sample event to open the read-only check-in desk.'
+              : 'Search or scan attendees for check-in only. This surface does not include organizer tools.'}
           </p>
         </header>
 
         {events.length === 0 ? (
           <div className="rounded-lg border border-gray-800 bg-gray-900 p-6 text-gray-300">
-            No events in the current check-in window. Ask an organizer if you
-            expected an event here.
+            {demoOnly
+              ? 'No demo events are enabled for staff preview.'
+              : 'No events in the current check-in window. Ask an organizer if you expected an event here.'}
           </div>
         ) : (
           <ul className="space-y-3">
             {events.map((event) => {
               const place =
                 event.venue?.city || event.venue?.name || null;
+              // Demo Mode uses the organizer check-in desk path which already
+              // supports requireAdminOrDemoEvent; live staff keep /checkin/:slug.
+              const href = demoOnly
+                ? `/organizer/events/${encodeURIComponent(event.slug)}/checkin`
+                : `/checkin/${encodeURIComponent(event.slug)}`;
               return (
                 <li key={event.id}>
                   <Link
-                    href={`/checkin/${encodeURIComponent(event.slug)}`}
+                    href={href}
                     className="block rounded-lg border border-gray-800 bg-gray-900 p-5 transition hover:border-blue-500 hover:bg-gray-900/80 focus:outline-none focus:ring-2 focus:ring-blue-500"
                   >
                     <span className="text-lg font-semibold text-white">

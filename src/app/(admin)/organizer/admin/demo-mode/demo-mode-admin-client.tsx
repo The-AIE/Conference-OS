@@ -127,12 +127,9 @@ export default function DemoModeAdminClient({
                             key={link.role}
                             href={link.href}
                             onClick={() => {
-                              if (
-                                link.role === "organizer" ||
-                                link.role === "staff"
-                              ) {
-                                setDemoSessionClient(event.slug);
-                              }
+                              // All persona homes that sit behind auth gates
+                              // need the UI-only demo session (#1116).
+                              setDemoSessionClient(event.slug);
                             }}
                             className="rounded-md border border-gray-600 bg-gray-900/60 px-2.5 py-1 text-xs font-medium text-gray-200 transition-colors hover:border-blue-500/50 hover:text-white"
                             data-demo-default-profile={link.role}

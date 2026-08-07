@@ -179,28 +179,31 @@ describe("middleware fail-closed without Clerk (#385 #386)", () => {
     expect(adminRes.headers.get("location")).toContain("/setup-required");
   });
 
-  it("demo session cookie bypasses middleware protect for event organizer only (#387)", async () => {
+  it("demo session cookie bypasses middleware for role homes + event organizer (#387 #1116)", async () => {
     delete process.env.CLERK_SECRET_KEY;
     delete process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
 
     const { middleware, NextRequest } = await freshMiddleware();
 
-    const withCookie = new NextRequest(
-      new URL("http://localhost/organizer/events/ai-space-jam/analytics")
-    );
     // NextRequest cookies are set via the Cookie header in tests.
     const headers = new Headers();
     headers.set("cookie", `${DEMO_SESSION_COOKIE}=${DEMO_SESSION_COOKIE_VALUE}`);
-    const bypassRes = await middleware(
-      new NextRequest(
-        new URL("http://localhost/organizer/events/ai-space-jam/analytics"),
-        { headers }
-      )
-    );
-    expect(bypassRes.status).toBe(200);
-    expect(bypassRes.headers.get("location")).toBeNull();
 
-    // Sitewide organizer stays gated even with the cookie.
+    for (const path of [
+      "/organizer/events/ai-space-jam/analytics",
+      "/organizer",
+      "/organizer/events",
+      "/checkin",
+      "/sponsor/clxxxxxxxxsponsor01",
+    ]) {
+      const bypassRes = await middleware(
+        new NextRequest(new URL(`http://localhost${path}`), { headers })
+      );
+      expect(bypassRes.status).toBe(200);
+      expect(bypassRes.headers.get("location")).toBeNull();
+    }
+
+    // Non-home organizer surfaces stay gated even with the cookie.
     const sitewide = await middleware(
       new NextRequest(new URL("http://localhost/organizer/venues"), {
         headers,
@@ -209,7 +212,12 @@ describe("middleware fail-closed without Clerk (#385 #386)", () => {
     expect(sitewide.status).toBe(307);
     expect(sitewide.headers.get("location")).toContain("/setup-required");
 
-    void withCookie;
+    // Profile stays gated — demo does not mint an attendee persona session.
+    const profile = await middleware(
+      new NextRequest(new URL("http://localhost/profile"), { headers })
+    );
+    expect(profile.status).toBe(307);
+    expect(profile.headers.get("location")).toContain("/setup-required");
   });
   it("cold event-scoped organizer deep link redirects to demo-preview interstitial (#1068)", async () => {
     delete process.env.CLERK_SECRET_KEY;

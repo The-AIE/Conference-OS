@@ -307,25 +307,29 @@ describe('Demo Mode — role selection (#741)', () => {
     }
   });
 
-  it('default profile links cover every role for an event', () => {
+  it('default profile links cover every role for an event (#1116 homes)', () => {
     const slug = 'conferenceos-demo';
     const links = getDemoDefaultProfileLinks(slug);
     expect(links.map((l) => l.role)).toEqual([...DEMO_ROLES]);
-    expect(getDemoDefaultProfileHref('organizer', slug)).toBe(
-      `/organizer/events/${slug}`
-    );
-    expect(getDemoDefaultProfileHref('staff', slug)).toBe(
-      `/organizer/events/${slug}/checkin`
-    );
+    // Organizer: cross-event home, not a single event workspace.
+    expect(getDemoDefaultProfileHref('organizer', slug)).toBe('/organizer');
+    // Staff: check-in staff home (event picker), not a single tool.
+    expect(getDemoDefaultProfileHref('staff', slug)).toBe('/checkin');
+    // Volunteer: event volunteer shifts surface (no personal portal yet).
     expect(getDemoDefaultProfileHref('volunteer', slug)).toBe(
       `/events/${slug}/volunteers?demo=volunteer`
     );
+    // Sponsor without id: resolver route; with id: company portal.
     expect(getDemoDefaultProfileHref('sponsor', slug)).toBe(
-      `/events/${slug}/sponsors?demo=sponsor`
+      `/demo/role?role=sponsor&event=${encodeURIComponent(slug)}`
     );
-    expect(getDemoDefaultProfileHref('attendee', slug)).toBe(
-      `/events/${slug}?demo=attendee`
-    );
+    expect(
+      getDemoDefaultProfileHref('sponsor', slug, {
+        eventSponsorId: 'clxxxxxxxxsponsor01',
+      })
+    ).toBe('/sponsor/clxxxxxxxxsponsor01');
+    // Attendee: private profile hub (real Clerk gate — demo does not mint a session).
+    expect(getDemoDefaultProfileHref('attendee', slug)).toBe('/profile');
   });
 });
 
@@ -693,6 +697,20 @@ describe('Demo Mode — deep-link interstitial helpers (#1068)', () => {
     expect(isSafeDemoPreviewNextPath('/organizer/events/other/checkin', slug)).toBe(
       false
     );
+    // #1116 role homes
+    expect(isSafeDemoPreviewNextPath('/organizer', slug)).toBe(true);
+    expect(isSafeDemoPreviewNextPath('/organizer/events', slug)).toBe(true);
+    expect(isSafeDemoPreviewNextPath('/organizer/venues', slug)).toBe(false);
+    expect(isSafeDemoPreviewNextPath('/checkin', slug)).toBe(true);
+    expect(isSafeDemoPreviewNextPath(`/checkin/${slug}`, slug)).toBe(true);
+    expect(isSafeDemoPreviewNextPath('/checkin/other-event', slug)).toBe(false);
+    expect(isSafeDemoPreviewNextPath('/sponsor/clxxxxxxxxsponsor01', slug)).toBe(
+      true
+    );
+    expect(isSafeDemoPreviewNextPath('/profile', slug)).toBe(true);
+    expect(
+      isSafeDemoPreviewNextPath(`/events/${slug}/volunteers`, slug)
+    ).toBe(true);
     expect(isSafeDemoPreviewNextPath('//evil.com', slug)).toBe(false);
     expect(isSafeDemoPreviewNextPath('https://evil.com', slug)).toBe(false);
     expect(isSafeDemoPreviewNextPath('/sign-in', slug)).toBe(false);
