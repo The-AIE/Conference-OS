@@ -338,6 +338,8 @@ model Organization {
 
   // #876 org-scoped CRM contact spine (people across events)
   crmContacts       CrmContact[]
+  /// #1108 site-wide legal documents (terms, privacy, …) — not event-scoped.
+  legalDocuments    OrganizationLegalDocument[]
 
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
@@ -464,6 +466,8 @@ model TicketType {
   /// #198: 1-based position within tierGroup; unique per (event, group), app-validated.
   tierOrder               Int?
   tierProgressionRule     TierProgressionRule?
+  /// #1143: Map to EventBrite ticket_class_id for bulk import
+  eventbriteTicketClassId String?                  @unique
   createdAt               DateTime                 @default(now())
   registrations           Registration[]
   groupOrders             GroupOrder[]
@@ -478,7 +482,7 @@ model Registration {
   event                   Event                   @relation(fields: [eventId], references: [id], onDelete: Cascade)
   ticketTypeId            String
   ticketType              TicketType              @relation(fields: [ticketTypeId], references: [id])
-  clerkUserId             String
+  clerkUserId             String?
   firstName               String
   lastName                String
   email                   String
@@ -488,6 +492,11 @@ model Registration {
   xHandle                 String?
   linkedinUrl             String?
   phone                   String?
+  // #1141: EventBrite bulk import tracking
+  eventbriteAttendeeId    String?                 @unique
+  eventbriteOrderId       String?
+  eventbriteBarcode       String?
+  registrationSource      RegistrationSource      @default(NATIVE)
   // Attendee-granted consent to receive SMS. The timestamp/source preserve
   // the registration-time consent evidence until #50 adds granular prefs.
   smsConsent              Boolean?                @default(false)
@@ -573,6 +582,10 @@ model Registration {
   @@index([eventId, email])
   @@index([eventId, checkInAt])
   @@index([email])
+  // #1141: EventBrite bulk import deduplication + tracking
+  @@index([eventbriteAttendeeId])
+  @@index([eventbriteOrderId])
+  @@index([registrationSource])
 }
 
 model RegistrationQuestion {
@@ -755,6 +768,12 @@ enum RegistrationStatus {
   CONFIRMED
   CANCELLED
   CHECKED_IN
+}
+
+enum RegistrationSource {
+  NATIVE
+  EVENTBRITE
+  CSV
 }
 
 model DiscountCode {
@@ -4150,4 +4169,43 @@ model EventJustificationConfig {
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+}
+
+// ─── SITE-WIDE LEGAL DOCUMENTS (#1108) ────────────────────
+
+/// Which legal document this row is. One published body per type per org.
+enum LegalDocType {
+  TERMS
+  PRIVACY
+  COOKIE
+  CODE_OF_CONDUCT
+  ACCESSIBILITY
+  REFUNDS
+}
+
+/// Install-specific legal / policy text for public site-wide pages.
+///
+/// Lives on the Organization spine (not EventPolicy) so /terms, /privacy,
+/// /cookies, /code-of-conduct, /accessibility, and /refunds can serve real
+/// counsel-reviewed copy without hardcoding a customer's identity into
+/// shared source. When a row is absent or unpublished, public routes fall
+/// back to the in-repo template (with the "this is a template" notice).
+///
+/// Additive only: new table + enum. Body is markdown; rendered through a
+/// sanitizing path — never raw unsanitized HTML.
+model OrganizationLegalDocument {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  docType        LegalDocType
+  title          String
+  /// Markdown body. Public render converts + sanitizes; admin stores as markdown.
+  body           String
+  effectiveDate  DateTime?
+  isPublished    Boolean      @default(true)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@unique([organizationId, docType])
+  @@index([organizationId, isPublished])
 }
