@@ -1,0 +1,125 @@
+{
+  "eventbriteEventId": "eb-fixture-event-1",
+  "orders": [
+    {
+      "id": "ord-1001",
+      "email": "ada@example.com",
+      "first_name": "Ada",
+      "last_name": "Lovelace",
+      "status": "placed",
+      "costs": {
+        "gross": { "currency": "USD", "value": 19900, "major_value": "199.00" }
+      }
+    },
+    {
+      "id": "ord-1002",
+      "email": "grace@example.com",
+      "first_name": "Grace",
+      "last_name": "Hopper",
+      "status": "placed",
+      "costs": {
+        "gross": { "currency": "USD", "value": 0, "major_value": "0.00" }
+      }
+    }
+  ],
+  "attendees": [
+    {
+      "id": "att-1001",
+      "order_id": "ord-1001",
+      "ticket_class_id": "tc-ga",
+      "ticket_class_name": "General Admission",
+      "checked_in": true,
+      "cancelled": false,
+      "refunded": false,
+      "changed": "2025-03-24T18:00:00Z",
+      "profile": {
+        "first_name": "Ada",
+        "last_name": "Lovelace",
+        "email": "Ada@Example.com",
+        "company": "Analytical Engines",
+        "job_title": "Mathematician",
+        "cell_phone": "+1-555-0100"
+      },
+      "barcodes": [{ "barcode": "EB-BARCODE-1001", "status": "used" }],
+      "answers": [
+        {
+          "question_id": "q-tshirt",
+          "question": "T-shirt size",
+          "type": "text",
+          "answer": "M"
+        },
+        {
+          "question_id": "q-diet",
+          "question": "Dietary needs",
+          "type": "text",
+          "answer": "Vegetarian"
+        }
+      ],
+      "costs": {
+        "gross": { "currency": "USD", "value": 19900 }
+      }
+    },
+    {
+      "id": "att-1002",
+      "order_id": "ord-1002",
+      "ticket_class_id": "tc-comp",
+      "ticket_class_name": "Comp",
+      "checked_in": false,
+      "cancelled": false,
+      "refunded": false,
+      "profile": {
+        "first_name": "Grace",
+        "last_name": "Hopper",
+        "email": "grace@example.com",
+        "company": "USN",
+        "job_title": "Rear Admiral"
+      },
+      "barcodes": [{ "barcode": "EB-BARCODE-1002", "status": "unused" }],
+      "answers": [],
+      "costs": {
+        "gross": { "currency": "USD", "value": 0 }
+      }
+    },
+    {
+      "id": "att-1003",
+      "order_id": "ord-1003",
+      "ticket_class_id": "tc-ga",
+      "ticket_class_name": "General Admission",
+      "checked_in": false,
+      "cancelled": true,
+      "refunded": false,
+      "profile": {
+        "first_name": "Cancelled",
+        "last_name": "Person",
+        "email": "cancelled@example.com"
+      }
+    },
+    {
+      "id": "att-1004",
+      "order_id": "ord-1004",
+      "ticket_class_id": "tc-ga",
+      "ticket_class_name": "General Admission",
+      "checked_in": false,
+      "cancelled": false,
+      "refunded": false,
+      "profile": {
+        "first_name": "No",
+        "last_name": "Email"
+      }
+    },
+    {
+      "id": "att-1005",
+      "order_id": "ord-1005",
+      "ticket_class_id": "tc-unknown",
+      "ticket_class_name": "VIP Unmapped",
+      "checked_in": false,
+      "cancelled": false,
+      "refunded": false,
+      "profile": {
+        "first_name": "Unmapped",
+        "last_name": "Ticket",
+        "email": "unmapped@example.com"
+      }
+    }
+  ]
+}

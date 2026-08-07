@@ -216,6 +216,23 @@ describe('registration contact verification (#290)', () => {
       ).toBe(false);
     });
 
+    it('allows unauthenticated access for null-owner imports (EventBrite #1142)', () => {
+      expect(
+        canAccessRegistrationAsOwner({
+          registrationClerkUserId: null,
+          actorClerkUserId: null,
+        })
+      ).toBe(true);
+
+      // Signed-in actor is not the owner of a null-clerk registration.
+      expect(
+        canAccessRegistrationAsOwner({
+          registrationClerkUserId: null,
+          actorClerkUserId: 'user_alice',
+        })
+      ).toBe(false);
+    });
+
     it('builds email verify URLs scoped to the event slug and raw token', () => {
       const issued = issueEmailVerifyToken(now);
       const url = buildEmailVerifyUrl(

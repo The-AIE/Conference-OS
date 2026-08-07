@@ -26,6 +26,7 @@
     "neon:restore-drill": "node scripts/neon-restore-drill.mjs",
     "harden": "tsx scripts/harden.ts",
     "import:past-events": "node scripts/import-past-events.mjs",
+    "import:eventbrite": "tsx scripts/import-eventbrite-attendees.ts",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",

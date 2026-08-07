@@ -227,7 +227,7 @@ async function findSubjectRegistrations(
     ...new Set(
       byEmail
         .map((r) => r.clerkUserId)
-        .filter((id): id is string => typeof id === 'string' && id.length > 0)
+        .filter((id): id is string => typeof id === "string" && id.length > 0),
     ),
   ];
 
@@ -734,7 +734,9 @@ export async function eraseDataSubject(
         ...new Set(
           registrations
             .map((r) => r.clerkUserId)
-            .filter((id): id is string => typeof id === 'string' && id.length > 0)
+            .filter(
+              (id): id is string => typeof id === "string" && id.length > 0,
+            ),
         ),
       ];
       const cfps = await db.cfpSubmission.findMany({
