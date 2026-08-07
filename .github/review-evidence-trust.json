@@ -7,6 +7,11 @@
       "actor": "devin-ai-integration[bot]",
       "requireDistinctImplementer": true,
       "capabilities": ["routine", "schema", "tier-c-delegated"]
+    },
+    {
+      "actor": "coderabbitai[bot]",
+      "requireDistinctImplementer": true,
+      "capabilities": ["routine", "schema", "tier-c-delegated"]
     }
   ],
   "trustedCommentProviders": [
