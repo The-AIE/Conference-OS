@@ -1,0 +1,404 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+/*
+ * Site-wide legal documents (#1108).
+ *
+ * OrganizationLegalDocument rows override the in-repo template pages at
+ * /terms, /privacy, /cookies, /code-of-conduct, /accessibility, and /refunds.
+ * Pure helpers live here so unit tests cover the fallback-vs-override branch
+ * and docType uniqueness/lookup without a database.
+ */
+
+import type { OrganizationLegalDocument } from '@prisma/client';
+import sanitizeHtml from 'sanitize-html';
+
+/**
+ * All document types the platform knows about, in admin display order.
+ * Values match the Prisma `LegalDocType` enum (kept as a string union here so
+ * this module stays free of Prisma runtime imports and is safe for client
+ * components that only need labels/validation).
+ */
+export const LEGAL_DOC_TYPES = [
+  'TERMS',
+  'PRIVACY',
+  'COOKIE',
+  'CODE_OF_CONDUCT',
+  'ACCESSIBILITY',
+  'REFUNDS',
+] as const;
+
+export type LegalDocTypeValue = (typeof LEGAL_DOC_TYPES)[number];
+
+export const LEGAL_DOC_META: Record<
+  LegalDocTypeValue,
+  { path: string; defaultTitle: string; shortLabel: string }
+> = {
+  TERMS: {
+    path: '/terms',
+    defaultTitle: 'Terms of Service',
+    shortLabel: 'Terms of Service',
+  },
+  PRIVACY: {
+    path: '/privacy',
+    defaultTitle: 'Privacy Policy',
+    shortLabel: 'Privacy Policy',
+  },
+  COOKIE: {
+    path: '/cookies',
+    defaultTitle: 'Cookie Policy',
+    shortLabel: 'Cookie Policy',
+  },
+  CODE_OF_CONDUCT: {
+    path: '/code-of-conduct',
+    defaultTitle: 'Code of Conduct',
+    shortLabel: 'Code of Conduct',
+  },
+  ACCESSIBILITY: {
+    path: '/accessibility',
+    defaultTitle: 'Accessibility Statement',
+    shortLabel: 'Accessibility',
+  },
+  REFUNDS: {
+    path: '/refunds',
+    defaultTitle: 'Refunds & Transfers',
+    shortLabel: 'Refunds & Transfers',
+  },
+};
+
+export function isLegalDocType(value: string): value is LegalDocTypeValue {
+  return (LEGAL_DOC_TYPES as readonly string[]).includes(value);
+}
+
+/**
+ * A published override is usable only when body is non-empty after trim.
+ * Unpublished or empty rows intentionally fall through to the template.
+ */
+export function isPublishedLegalDocument(
+  doc: Pick<OrganizationLegalDocument, 'isPublished' | 'body'> | null | undefined
+): boolean {
+  if (!doc) return false;
+  if (!doc.isPublished) return false;
+  return doc.body.trim().length > 0;
+}
+
+export type LegalDocumentSource =
+  | {
+      kind: 'override';
+      title: string;
+      body: string;
+      /** ISO date (YYYY-MM-DD) for the shell "Last updated" line, if known. */
+      lastUpdated: string | null;
+    }
+  | { kind: 'template' };
+
+/**
+ * Decide override vs template from a loaded row (or null).
+ * Pure: no I/O. Template warning must appear only for `kind: 'template'`.
+ */
+export function resolveLegalDocumentSource(
+  doc: Pick<
+    OrganizationLegalDocument,
+    'title' | 'body' | 'isPublished' | 'effectiveDate'
+  > | null
+): LegalDocumentSource {
+  if (!isPublishedLegalDocument(doc) || !doc) {
+    return { kind: 'template' };
+  }
+  return {
+    kind: 'override',
+    title: doc.title.trim() || 'Legal document',
+    body: doc.body,
+    lastUpdated: formatEffectiveDateIso(doc.effectiveDate),
+  };
+}
+
+/** Format a Date as YYYY-MM-DD in UTC for the public shell. */
+export function formatEffectiveDateIso(date: Date | null | undefined): string | null {
+  if (!date) return null;
+  const y = date.getUTCFullYear();
+  const m = String(date.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(date.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export interface LegalDocumentFormInput {
+  docType: string;
+  title: string;
+  body: string;
+  effectiveDate: string | null;
+  isPublished: boolean;
+}
+
+export type LegalDocumentFieldErrors = Partial<{
+  docType: string;
+  title: string;
+  body: string;
+  effectiveDate: string;
+}>;
+
+export function validateLegalDocumentInput(
+  input: LegalDocumentFormInput
+): LegalDocumentFieldErrors {
+  const errors: LegalDocumentFieldErrors = {};
+
+  if (!isLegalDocType(input.docType)) {
+    errors.docType = 'Unknown document type.';
+  }
+
+  if (!input.title || input.title.trim() === '') {
+    errors.title = 'A title is required.';
+  } else if (input.title.trim().length > 200) {
+    errors.title = 'Title must be 200 characters or fewer.';
+  }
+
+  if (!input.body || input.body.trim() === '') {
+    errors.body = 'Body markdown is required.';
+  } else if (input.body.length > 200_000) {
+    errors.body = 'Body is too long (200,000 character limit).';
+  }
+
+  if (input.effectiveDate !== null && input.effectiveDate !== '') {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(input.effectiveDate)) {
+      errors.effectiveDate = 'Use YYYY-MM-DD for the effective date.';
+    } else {
+      const parsed = parseIsoDateOnly(input.effectiveDate);
+      if (!parsed) {
+        errors.effectiveDate = 'That date is not valid.';
+      }
+    }
+  }
+
+  return errors;
+}
+
+/** Parse YYYY-MM-DD as a UTC Date at midnight, or null if invalid. */
+export function parseIsoDateOnly(value: string): Date | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
+  if (!match) return null;
+  const y = Number(match[1]);
+  const m = Number(match[2]);
+  const d = Number(match[3]);
+  if (m < 1 || m > 12 || d < 1 || d > 31) return null;
+  const date = new Date(Date.UTC(y, m - 1, d));
+  if (
+    date.getUTCFullYear() !== y ||
+    date.getUTCMonth() !== m - 1 ||
+    date.getUTCDate() !== d
+  ) {
+    return null;
+  }
+  return date;
+}
+
+/**
+ * Convert markdown to sanitized HTML for public legal pages.
+ *
+ * No markdown package is a project dependency. Escape first, apply a small
+ * safe subset of CommonMark-style transforms, then sanitize-html. The public
+ * page may only set innerHTML from this function's return value.
+ */
+export function markdownToSafeLegalHtml(markdown: string): string {
+  const escaped = escapeHtml(markdown.replace(/\r\n/g, '\n'));
+  const withBlocks = renderMarkdownBlocks(escaped);
+  return sanitizeHtml(withBlocks, {
+    allowedTags: [
+      'p',
+      'br',
+      'strong',
+      'em',
+      'h2',
+      'h3',
+      'ul',
+      'ol',
+      'li',
+      'a',
+      'code',
+      'blockquote',
+      'hr',
+    ],
+    allowedAttributes: {
+      a: ['href', 'rel', 'target'],
+    },
+    allowedSchemes: ['http', 'https', 'mailto'],
+    allowedSchemesByTag: { a: ['http', 'https', 'mailto'] },
+    allowProtocolRelative: false,
+    disallowedTagsMode: 'discard',
+    transformTags: {
+      a: sanitizeHtml.simpleTransform('a', {
+        rel: 'noopener noreferrer',
+      }),
+    },
+  });
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/**
+ * Minimal block + inline markdown on already-escaped text.
+ * Order: fenced code out, then headings/lists/paragraphs, then inline.
+ */
+function renderMarkdownBlocks(escaped: string): string {
+  const lines = escaped.split('\n');
+  const out: string[] = [];
+  let i = 0;
+  let inUl = false;
+  let inOl = false;
+
+  const closeLists = () => {
+    if (inUl) {
+      out.push('</ul>');
+      inUl = false;
+    }
+    if (inOl) {
+      out.push('</ol>');
+      inOl = false;
+    }
+  };
+
+  while (i < lines.length) {
+    const line = lines[i] ?? '';
+    const trimmed = line.trim();
+
+    if (trimmed === '') {
+      closeLists();
+      i += 1;
+      continue;
+    }
+
+    if (trimmed === '---' || trimmed === '***' || trimmed === '___') {
+      closeLists();
+      out.push('<hr />');
+      i += 1;
+      continue;
+    }
+
+    const h2 = /^##\s+(.+)$/.exec(trimmed);
+    if (h2) {
+      closeLists();
+      out.push(`<h2>${renderInline(h2[1] ?? '')}</h2>`);
+      i += 1;
+      continue;
+    }
+
+    const h3 = /^###\s+(.+)$/.exec(trimmed);
+    if (h3) {
+      closeLists();
+      out.push(`<h3>${renderInline(h3[1] ?? '')}</h3>`);
+      i += 1;
+      continue;
+    }
+
+    const ul = /^[-*]\s+(.+)$/.exec(trimmed);
+    if (ul) {
+      if (inOl) {
+        out.push('</ol>');
+        inOl = false;
+      }
+      if (!inUl) {
+        out.push('<ul>');
+        inUl = true;
+      }
+      out.push(`<li>${renderInline(ul[1] ?? '')}</li>`);
+      i += 1;
+      continue;
+    }
+
+    const ol = /^\d+\.\s+(.+)$/.exec(trimmed);
+    if (ol) {
+      if (inUl) {
+        out.push('</ul>');
+        inUl = false;
+      }
+      if (!inOl) {
+        out.push('<ol>');
+        inOl = true;
+      }
+      out.push(`<li>${renderInline(ol[1] ?? '')}</li>`);
+      i += 1;
+      continue;
+    }
+
+    closeLists();
+    // Collect consecutive paragraph lines.
+    const para: string[] = [trimmed];
+    i += 1;
+    while (i < lines.length) {
+      const next = (lines[i] ?? '').trim();
+      if (
+        next === '' ||
+        /^##\s+/.test(next) ||
+        /^###\s+/.test(next) ||
+        /^[-*]\s+/.test(next) ||
+        /^\d+\.\s+/.test(next) ||
+        next === '---' ||
+        next === '***' ||
+        next === '___'
+      ) {
+        break;
+      }
+      para.push(next);
+      i += 1;
+    }
+    out.push(`<p>${renderInline(para.join(' '))}</p>`);
+  }
+
+  closeLists();
+  return out.join('\n');
+}
+
+/** Inline markdown on already-escaped text: code, bold, italic, links. */
+function renderInline(text: string): string {
+  let s = text;
+  // Inline code first so markup inside code is not reinterpreted.
+  s = s.replace(/`([^`]+)`/g, '<code>$1</code>');
+  // Links: [label](url) — only http(s)/mailto after decode of entities in url.
+  s = s.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_m, label: string, url: string) => {
+    const href = decodeBasicEntities(url).trim();
+    if (!isSafeHref(href)) return label;
+    return `<a href="${escapeHtmlAttr(href)}">${label}</a>`;
+  });
+  // Bold then italic (non-greedy).
+  s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  s = s.replace(/\*([^*]+)\*/g, '<em>$1</em>');
+  return s;
+}
+
+function decodeBasicEntities(value: string): string {
+  return value
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&');
+}
+
+function escapeHtmlAttr(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function isSafeHref(href: string): boolean {
+  if (!href || href.length > 2048) return false;
+  if (/[\u0000-\u001f\u007f]/.test(href)) return false;
+  try {
+    const parsed = new URL(href);
+    return ['http:', 'https:', 'mailto:'].includes(parsed.protocol);
+  } catch {
+    // Allow same-origin relative paths for policy cross-links.
+    return href.startsWith('/') && !href.startsWith('//');
+  }
+}

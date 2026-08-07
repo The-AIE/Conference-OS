@@ -5,7 +5,9 @@
  */
 
 import type { Metadata } from 'next';
-import { LegalPageShell } from '../_components/legal-page-shell';
+import { LegalDocumentPage } from '../_components/legal-document-page';
+
+export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = {
   title: 'Privacy Policy — ConferenceOS',
@@ -15,7 +17,17 @@ export const metadata: Metadata = {
 
 export default function PrivacyPolicyPage() {
   return (
-    <LegalPageShell title="Privacy Policy">
+    <LegalDocumentPage
+      docType="PRIVACY"
+      fallbackTitle="Privacy Policy"
+      fallback={<PrivacyTemplateFallback />}
+    />
+  );
+}
+
+function PrivacyTemplateFallback() {
+  return (
+    <>
       <h2>1. Who we are</h2>
       <p>
         <code>[ORGANISATION NAME]</code> (&quot;we&quot;, &quot;us&quot;)
@@ -272,6 +284,6 @@ export default function PrivacyPolicyPage() {
       <p>
         Privacy requests and questions: <code>[CONTACT EMAIL]</code>.
       </p>
-    </LegalPageShell>
+    </>
   );
 }

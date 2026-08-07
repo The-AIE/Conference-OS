@@ -1,0 +1,188 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import { describe, expect, it } from 'vitest';
+import {
+  LEGAL_DOC_META,
+  LEGAL_DOC_TYPES,
+  formatEffectiveDateIso,
+  isLegalDocType,
+  isPublishedLegalDocument,
+  markdownToSafeLegalHtml,
+  parseIsoDateOnly,
+  resolveLegalDocumentSource,
+  validateLegalDocumentInput,
+} from '@/lib/legal-documents';
+
+describe('legal docType inventory and lookup (#1108)', () => {
+  it('lists every public legal route once, with a unique path', () => {
+    expect(LEGAL_DOC_TYPES).toEqual([
+      'TERMS',
+      'PRIVACY',
+      'COOKIE',
+      'CODE_OF_CONDUCT',
+      'ACCESSIBILITY',
+      'REFUNDS',
+    ]);
+
+    const paths = LEGAL_DOC_TYPES.map((t) => LEGAL_DOC_META[t].path);
+    expect(new Set(paths).size).toBe(paths.length);
+    expect(paths).toEqual([
+      '/terms',
+      '/privacy',
+      '/cookies',
+      '/code-of-conduct',
+      '/accessibility',
+      '/refunds',
+    ]);
+  });
+
+  it('accepts only known docType enum values', () => {
+    expect(isLegalDocType('TERMS')).toBe(true);
+    expect(isLegalDocType('PRIVACY')).toBe(true);
+    expect(isLegalDocType('terms')).toBe(false);
+    expect(isLegalDocType('EULA')).toBe(false);
+    expect(isLegalDocType('')).toBe(false);
+  });
+});
+
+describe('resolveLegalDocumentSource — fallback vs override (#1108)', () => {
+  const base = {
+    title: 'All Things AI Terms',
+    body: '## Agreement\n\nThese are the real terms for this install.',
+    isPublished: true,
+    effectiveDate: new Date(Date.UTC(2026, 7, 1)),
+  };
+
+  it('uses the real body when the document is present and published', () => {
+    const source = resolveLegalDocumentSource(base);
+    expect(source.kind).toBe('override');
+    if (source.kind !== 'override') return;
+    expect(source.title).toBe('All Things AI Terms');
+    expect(source.body).toContain('These are the real terms for this install.');
+    expect(source.body).not.toContain('[ORGANISATION NAME]');
+    expect(source.body).not.toContain('These Terms are a template');
+    expect(source.lastUpdated).toBe('2026-08-01');
+  });
+
+  it('falls back to the template when the document is absent', () => {
+    expect(resolveLegalDocumentSource(null)).toEqual({ kind: 'template' });
+  });
+
+  it('falls back to the template when the document is unpublished', () => {
+    const source = resolveLegalDocumentSource({
+      ...base,
+      isPublished: false,
+    });
+    expect(source).toEqual({ kind: 'template' });
+  });
+
+  it('falls back to the template when the body is empty or whitespace', () => {
+    expect(
+      resolveLegalDocumentSource({ ...base, body: '' })
+    ).toEqual({ kind: 'template' });
+    expect(
+      resolveLegalDocumentSource({ ...base, body: '   \n\t  ' })
+    ).toEqual({ kind: 'template' });
+  });
+
+  it('isPublishedLegalDocument matches the override gate', () => {
+    expect(isPublishedLegalDocument(base)).toBe(true);
+    expect(isPublishedLegalDocument(null)).toBe(false);
+    expect(isPublishedLegalDocument({ ...base, isPublished: false })).toBe(false);
+    expect(isPublishedLegalDocument({ ...base, body: '  ' })).toBe(false);
+  });
+});
+
+describe('markdownToSafeLegalHtml', () => {
+  it('renders headings, lists, links, and emphasis without leaking script tags', () => {
+    const html = markdownToSafeLegalHtml(
+      [
+        '## 1. Agreement',
+        '',
+        'These are the **real** terms for *this* install.',
+        '',
+        '- First bullet',
+        '- Second with [Privacy](/privacy)',
+        '',
+        'Contact `legal@example.com`.',
+        '',
+        '<script>alert(1)</script>',
+        '',
+        '[Bad](javascript:alert(1))',
+      ].join('\n')
+    );
+
+    expect(html).toContain('<h2>1. Agreement</h2>');
+    expect(html).toContain('<strong>real</strong>');
+    expect(html).toContain('<em>this</em>');
+    expect(html).toContain('<ul>');
+    expect(html).toContain('<li>First bullet</li>');
+    expect(html).toContain('href="/privacy"');
+    expect(html).toContain('<code>legal@example.com</code>');
+    expect(html).not.toContain('<script');
+    expect(html).not.toContain('javascript:');
+    // Escaped angle brackets from the raw script line must not reintroduce tags.
+    expect(html).not.toMatch(/<script[\s>]/i);
+  });
+
+  it('never emits template-warning language from real override markdown', () => {
+    const html = markdownToSafeLegalHtml(
+      '## Agreement\n\nOur published policy for Acme Events.'
+    );
+    expect(html).toContain('Our published policy for Acme Events.');
+    expect(html).not.toContain('Template — not legal advice');
+    expect(html).not.toContain('[ORGANISATION NAME]');
+    expect(html).not.toContain('have counsel adapt');
+  });
+});
+
+describe('validateLegalDocumentInput', () => {
+  it('requires a known docType, title, and body', () => {
+    expect(validateLegalDocumentInput({
+      docType: 'NOPE',
+      title: '',
+      body: '',
+      effectiveDate: null,
+      isPublished: true,
+    })).toMatchObject({
+      docType: expect.any(String),
+      title: expect.any(String),
+      body: expect.any(String),
+    });
+
+    expect(
+      validateLegalDocumentInput({
+        docType: 'TERMS',
+        title: 'Terms',
+        body: '## Hello',
+        effectiveDate: '2026-08-01',
+        isPublished: true,
+      })
+    ).toEqual({});
+  });
+
+  it('rejects malformed effective dates', () => {
+    const errors = validateLegalDocumentInput({
+      docType: 'PRIVACY',
+      title: 'Privacy',
+      body: 'text',
+      effectiveDate: '08/01/2026',
+      isPublished: true,
+    });
+    expect(errors.effectiveDate).toBeDefined();
+  });
+});
+
+describe('date helpers', () => {
+  it('parseIsoDateOnly and formatEffectiveDateIso round-trip UTC calendar days', () => {
+    const parsed = parseIsoDateOnly('2026-08-06');
+    expect(parsed).not.toBeNull();
+    expect(formatEffectiveDateIso(parsed)).toBe('2026-08-06');
+    expect(parseIsoDateOnly('2026-02-30')).toBeNull();
+    expect(parseIsoDateOnly('not-a-date')).toBeNull();
+  });
+});

@@ -102,11 +102,17 @@ export function evaluatePhoneVerification(input: {
  * + unguessable registration id is the capability boundary in that case.
  */
 export function canAccessRegistrationAsOwner(input: {
-  registrationClerkUserId: string;
+  /** Null when the registration has no Clerk link yet (e.g. import pending link). */
+  registrationClerkUserId: string | null;
   actorClerkUserId: string | null | undefined;
 }): boolean {
   const actor = input.actorClerkUserId?.trim() || null;
   const owner = input.registrationClerkUserId;
+  if (!owner) {
+    // No Clerk owner: capability is the unguessable registration id / token.
+    // Authenticated actors still cannot claim ownership without a matching id.
+    return !actor;
+  }
   if (actor) return owner === actor;
   // Unauthenticated: only anonymous-created registrations (no real Clerk owner)
   return owner.startsWith('anon_');

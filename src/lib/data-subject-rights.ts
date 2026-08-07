@@ -224,7 +224,11 @@ async function findSubjectRegistrations(
   });
 
   const clerkUserIds = [
-    ...new Set(byEmail.map((r) => r.clerkUserId).filter(Boolean)),
+    ...new Set(
+      byEmail
+        .map((r) => r.clerkUserId)
+        .filter((id): id is string => typeof id === 'string' && id.length > 0)
+    ),
   ];
 
   if (clerkUserIds.length === 0) {
@@ -256,7 +260,7 @@ function registrationsToCsv(
     organization: string | null;
     jobTitle: string | null;
     status: string;
-    clerkUserId: string;
+    clerkUserId: string | null;
     createdAt: Date;
     event?: { slug: string; name: string } | null;
   }>
@@ -727,7 +731,11 @@ export async function eraseDataSubject(
       }
 
       const clerkUserIds = [
-        ...new Set(registrations.map((r) => r.clerkUserId).filter(Boolean)),
+        ...new Set(
+          registrations
+            .map((r) => r.clerkUserId)
+            .filter((id): id is string => typeof id === 'string' && id.length > 0)
+        ),
       ];
       const cfps = await db.cfpSubmission.findMany({
         where: {

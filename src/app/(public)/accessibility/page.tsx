@@ -5,7 +5,9 @@
  */
 
 import type { Metadata } from 'next';
-import { LegalPageShell } from '../_components/legal-page-shell';
+import { LegalDocumentPage } from '../_components/legal-document-page';
+
+export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = {
   title: 'Accessibility Statement — ConferenceOS',
@@ -15,7 +17,17 @@ export const metadata: Metadata = {
 
 export default function AccessibilityStatementPage() {
   return (
-    <LegalPageShell title="Accessibility Statement">
+    <LegalDocumentPage
+      docType="ACCESSIBILITY"
+      fallbackTitle="Accessibility Statement"
+      fallback={<AccessibilityTemplateFallback />}
+    />
+  );
+}
+
+function AccessibilityTemplateFallback() {
+  return (
+    <>
       <h2>1. Our commitment</h2>
       <p>
         <code>[ORGANISATION NAME]</code> aims to make our conference platform
@@ -184,6 +196,6 @@ export default function AccessibilityStatementPage() {
         this page. Operators should re-verify venue and product claims before
         each major Event.
       </p>
-    </LegalPageShell>
+    </>
   );
 }

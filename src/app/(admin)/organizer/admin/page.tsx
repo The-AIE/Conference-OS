@@ -7,7 +7,7 @@ export const dynamic = 'force-dynamic';
 
 import Link from 'next/link';
 import { requireAuthorized } from '@/lib/authz';
-import { Award, Building2, Calendar, ClipboardCheck, Eye, FlaskConical, Globe, KeyRound, Mail, MapPin, Palette, Plug, ShieldCheck, Signpost, Sparkles, Users } from 'lucide-react';
+import { Award, Building2, Calendar, ClipboardCheck, Eye, FileText, FlaskConical, Globe, KeyRound, Mail, MapPin, Palette, Plug, ShieldCheck, Signpost, Sparkles, Users } from 'lucide-react';
 
 /**
  * Whole-site Administration landing (#274).
@@ -83,6 +83,19 @@ export default async function SiteAdminPage() {
               <h3 className="font-semibold text-white">Site settings</h3>
               <p className="mt-1 text-sm text-gray-400">
                 Name, logo, featured event and social links for the public site.
+              </p>
+            </div>
+          </Link>
+          <Link
+            href="/organizer/legal"
+            className="flex gap-4 rounded-lg border border-gray-700 bg-gray-800 p-5 transition-colors hover:border-blue-600/50 hover:bg-gray-800/80"
+          >
+            <FileText className="h-6 w-6 shrink-0 text-blue-400" aria-hidden={true} />
+            <div>
+              <h3 className="font-semibold text-white">Legal documents</h3>
+              <p className="mt-1 text-sm text-gray-400">
+                Terms, privacy, cookies, code of conduct, accessibility, and
+                refunds — install-specific Markdown, not the template.
               </p>
             </div>
           </Link>

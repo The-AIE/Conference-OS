@@ -5,7 +5,9 @@
  */
 
 import type { Metadata } from 'next';
-import { LegalPageShell } from '../_components/legal-page-shell';
+import { LegalDocumentPage } from '../_components/legal-document-page';
+
+export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = {
   title: 'Cookie Policy — ConferenceOS',
@@ -15,7 +17,17 @@ export const metadata: Metadata = {
 
 export default function CookiePolicyPage() {
   return (
-    <LegalPageShell title="Cookie Policy">
+    <LegalDocumentPage
+      docType="COOKIE"
+      fallbackTitle="Cookie Policy"
+      fallback={<CookieTemplateFallback />}
+    />
+  );
+}
+
+function CookieTemplateFallback() {
+  return (
+    <>
       <h2>1. Overview</h2>
       <p>
         This Cookie Policy explains how <code>[ORGANISATION NAME]</code> uses
@@ -165,6 +177,6 @@ export default function CookiePolicyPage() {
       <p>
         Questions about cookies or this policy: <code>[CONTACT EMAIL]</code>.
       </p>
-    </LegalPageShell>
+    </>
   );
 }

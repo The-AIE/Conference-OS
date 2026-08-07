@@ -5,7 +5,10 @@
  */
 
 import type { Metadata } from 'next';
-import { LegalPageShell } from '../_components/legal-page-shell';
+import { LegalDocumentPage } from '../_components/legal-document-page';
+
+// Reads OrganizationLegalDocument at request time — do not prerender without DB.
+export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = {
   title: 'Terms of Service — ConferenceOS',
@@ -15,7 +18,18 @@ export const metadata: Metadata = {
 
 export default function TermsOfServicePage() {
   return (
-    <LegalPageShell title="Terms of Service">
+    <LegalDocumentPage
+      docType="TERMS"
+      fallbackTitle="Terms of Service"
+      fallback={<TermsTemplateFallback />}
+    />
+  );
+}
+
+/** In-repo template only — never rendered when a published override exists. */
+function TermsTemplateFallback() {
+  return (
+    <>
       <h2>1. Agreement</h2>
       <p>
         These Terms of Service (&quot;Terms&quot;) govern your access to and use
@@ -225,6 +239,6 @@ export default function TermsOfServicePage() {
       <p>
         Questions about these Terms: <code>[CONTACT EMAIL]</code>.
       </p>
-    </LegalPageShell>
+    </>
   );
 }

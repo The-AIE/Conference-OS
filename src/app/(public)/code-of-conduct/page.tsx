@@ -5,7 +5,9 @@
  */
 
 import type { Metadata } from 'next';
-import { LegalPageShell } from '../_components/legal-page-shell';
+import { LegalDocumentPage } from '../_components/legal-document-page';
+
+export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = {
   title: 'Code of Conduct — ConferenceOS',
@@ -15,7 +17,17 @@ export const metadata: Metadata = {
 
 export default function CodeOfConductPage() {
   return (
-    <LegalPageShell title="Code of Conduct">
+    <LegalDocumentPage
+      docType="CODE_OF_CONDUCT"
+      fallbackTitle="Code of Conduct"
+      fallback={<CodeOfConductTemplateFallback />}
+    />
+  );
+}
+
+function CodeOfConductTemplateFallback() {
+  return (
+    <>
       <h2>1. Purpose</h2>
       <p>
         <code>[ORGANISATION NAME]</code> is committed to a conference community
@@ -195,6 +207,6 @@ export default function CodeOfConductPage() {
       <p>
         General questions about this Code: <code>[CONTACT EMAIL]</code>.
       </p>
-    </LegalPageShell>
+    </>
   );
 }

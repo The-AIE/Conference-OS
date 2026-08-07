@@ -12,16 +12,23 @@ export interface LegalPageShellProps {
   title: string;
   /** ISO date string shown as "Last updated". Defaults to 2026-07-26. */
   lastUpdated?: string;
+  /**
+   * When true (default), show the template notice and placeholder legend.
+   * Must be false for published install-specific documents (#1108) so a
+   * customer site never emits "this is a template" language.
+   */
+  showTemplateNotice?: boolean;
   children: ReactNode;
 }
 
 /**
- * Shared chrome for platform legal / policy template pages.
- * Dark space palette, readable measure (~70ch), template notice, and prose container.
+ * Shared chrome for platform legal / policy pages.
+ * Dark space palette, readable measure (~70ch), optional template notice.
  */
 export function LegalPageShell({
   title,
   lastUpdated = DEFAULT_LAST_UPDATED,
+  showTemplateNotice = true,
   children,
 }: LegalPageShellProps) {
   const formattedDate = formatLastUpdated(lastUpdated);
@@ -29,20 +36,22 @@ export function LegalPageShell({
   return (
     <div className="ata-theme min-h-full bg-space-900 text-white">
       <div className="mx-auto max-w-[70ch] px-4 py-12 sm:px-6 sm:py-16 lg:py-20">
-        <div
-          role="note"
-          className="mb-10 rounded-lg border border-rocket-400/40 bg-rocket-400/10 px-4 py-4 sm:px-5 sm:py-5"
-        >
-          <p className="text-sm font-semibold tracking-wide text-rocket-300">
-            Template — not legal advice
-          </p>
-          <p className="mt-2 text-sm leading-relaxed text-white/80">
-            This page is a starter template for a conference platform. It must be
-            reviewed and adapted by qualified counsel for [ORGANISATION NAME]
-            before the site goes live. It does not constitute legal advice and
-            should not be treated as a finished, enforceable legal document.
-          </p>
-        </div>
+        {showTemplateNotice ? (
+          <div
+            role="note"
+            className="mb-10 rounded-lg border border-rocket-400/40 bg-rocket-400/10 px-4 py-4 sm:px-5 sm:py-5"
+          >
+            <p className="text-sm font-semibold tracking-wide text-rocket-300">
+              Template — not legal advice
+            </p>
+            <p className="mt-2 text-sm leading-relaxed text-white/80">
+              This page is a starter template for a conference platform. It must be
+              reviewed and adapted by qualified counsel for [ORGANISATION NAME]
+              before the site goes live. It does not constitute legal advice and
+              should not be treated as a finished, enforceable legal document.
+            </p>
+          </div>
+        ) : null}
 
         <header className="mb-10 border-b border-white/10 pb-8">
           <h1 className="text-3xl font-bold tracking-tight text-white sm:text-4xl">
@@ -52,13 +61,15 @@ export function LegalPageShell({
             Last updated:{' '}
             <time dateTime={lastUpdated}>{formattedDate}</time>
           </p>
-          <p className="mt-2 text-sm text-white/55">
-            Operator placeholders appear as{' '}
-            <code className="rounded bg-white/10 px-1.5 py-0.5 text-[0.85em] text-[#66aaff]">
-              [LIKE THIS]
-            </code>
-            . Replace them before launch.
-          </p>
+          {showTemplateNotice ? (
+            <p className="mt-2 text-sm text-white/55">
+              Operator placeholders appear as{' '}
+              <code className="rounded bg-white/10 px-1.5 py-0.5 text-[0.85em] text-[#66aaff]">
+                [LIKE THIS]
+              </code>
+              . Replace them before launch.
+            </p>
+          ) : null}
         </header>
 
         <article

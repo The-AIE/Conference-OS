@@ -5,7 +5,9 @@
  */
 
 import type { Metadata } from 'next';
-import { LegalPageShell } from '../_components/legal-page-shell';
+import { LegalDocumentPage } from '../_components/legal-document-page';
+
+export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = {
   title: 'Refunds & Transfers — ConferenceOS',
@@ -15,7 +17,17 @@ export const metadata: Metadata = {
 
 export default function RefundsAndTransfersPage() {
   return (
-    <LegalPageShell title="Refunds & Transfers">
+    <LegalDocumentPage
+      docType="REFUNDS"
+      fallbackTitle="Refunds & Transfers"
+      fallback={<RefundsTemplateFallback />}
+    />
+  );
+}
+
+function RefundsTemplateFallback() {
+  return (
+    <>
       <h2>1. Overview</h2>
       <p>
         This policy explains how <code>[ORGANISATION NAME]</code> handles
@@ -198,6 +210,6 @@ export default function RefundsAndTransfersPage() {
         Refunds, transfers, and name-change requests: <code>[CONTACT EMAIL]</code>
         .
       </p>
-    </LegalPageShell>
+    </>
   );
 }
