@@ -126,6 +126,13 @@ export function buildContentSecurityPolicy(
       "https://*.public.blob.vercel-storage.com",
       "https://utfs.io",
       "https://*.ufs.sh",
+      // All Things AI's legacy static asset host (sponsor logos, event
+      // feature images migrated from the pre-ConferenceOS site). Never
+      // allowlisted, so every image served from it — sponsor grid, past-event
+      // thumbnails — silently failed to load. One org's own asset host, not a
+      // general *.vercel.app pattern (that would allow images from any
+      // Vercel-hosted app).
+      "https://allthingsai-org.vercel.app",
       "https://images.unsplash.com",
       ...imageRemoteHostSources(),
     ].join(" "),
