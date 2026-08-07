@@ -5,10 +5,12 @@
  */
 export const dynamic = "force-dynamic";
 
+import { headers } from "next/headers";
 import Link from "next/link";
 import { requireAuthorized } from "@/lib/authz";
 import { listMcpAccessUsers } from "@/lib/mcp-admin-users";
 import { McpAccessClient } from "./mcp-access-client";
+import { McpConnectInstructions } from "./connect-instructions";
 
 export const metadata = {
   title: "MCP admin access",
@@ -22,6 +24,16 @@ export const metadata = {
  */
 export default async function McpAccessAdminPage() {
   await requireAuthorized("organizer:admin");
+
+  // Render the endpoint from the install's own host: every deployment answers
+  // on a different domain, so a constant would be wrong everywhere but one.
+  // x-forwarded-host wins because custom-domain installs are rewritten
+  // upstream (see rewriteCustomDomainHost in src/middleware.ts).
+  const requestHeaders = await headers();
+  const host =
+    requestHeaders.get("x-forwarded-host") ?? requestHeaders.get("host") ?? "";
+  const proto = host.startsWith("localhost") ? "http" : "https";
+  const mcpEndpoint = host ? `${proto}://${host}/api/mcp` : "/api/mcp";
 
   const listed = await listMcpAccessUsers();
   const users = listed.ok ? listed.users : [];
@@ -64,6 +76,8 @@ export default async function McpAccessAdminPage() {
       ) : null}
 
       <McpAccessClient users={users} />
+
+      <McpConnectInstructions endpoint={mcpEndpoint} />
     </div>
   );
 }
