@@ -23,12 +23,38 @@ const isClerkConfigured = Boolean(
     !process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY.includes('placeholder')
 );
 
-export function ClerkProviderWrapper({ children }: { children: ReactNode }) {
+export function ClerkProviderWrapper({
+  children,
+  nonce,
+}: {
+  children: ReactNode;
+  /**
+   * Per-request CSP nonce from middleware (`x-nonce`). Forwarded to
+   * ClerkProvider so clerk-js gets `nonce="…"` under script-src
+   * 'strict-dynamic' (#1166). Omit or leave undefined when absent
+   * (static generation, tests, local without middleware) — never pass "".
+   */
+  nonce?: string;
+}) {
   if (!isClerkConfigured) {
     return <>{children}</>;
   }
 
-  return <ClerkProvider>{children}</ClerkProvider>;
+  // Only forward a real nonce. Empty string would emit nonce="" which is
+  // useless under strict-dynamic and is a hard no-op requirement (#1166).
+  // When a nonce is present, also pass dynamic so ClerkProvider opts into
+  // dynamic rendering and emits the nonce on the clerk-js script tag
+  // (CodeRabbit #1168 / @clerk/nextjs 7.6.4). Absent nonce keeps today's
+  // behavior exactly (no nonce prop, no dynamic prop).
+  const clerkNonce = nonce && nonce.length > 0 ? nonce : undefined;
+
+  return (
+    <ClerkProvider
+      {...(clerkNonce ? { nonce: clerkNonce, dynamic: true } : {})}
+    >
+      {children}
+    </ClerkProvider>
+  );
 }
 
 /** Role-aware UserButton shared by admin and public event layouts (#307). */

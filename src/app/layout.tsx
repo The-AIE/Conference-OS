@@ -5,6 +5,7 @@
  */
 import type { Metadata, Viewport } from "next";
 import { unstable_cache } from "next/cache";
+import { headers } from "next/headers";
 import { Suspense } from "react";
 import { Geist, Geist_Mono, JetBrains_Mono, Montserrat } from "next/font/google";
 import { Toaster } from "sonner";
@@ -20,6 +21,7 @@ import { isUsableFaviconSourceUrl } from "@/lib/event-favicon";
 import { getOrganization } from "@/lib/organization";
 import { TITLE_SEP } from "@/lib/page-title";
 import { resolvePublicAppOrigin } from "@/lib/public-app-url";
+import { CSP_NONCE_HEADER } from "@/lib/security-headers";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -232,11 +234,20 @@ export const viewport: Viewport = {
   initialScale: 1,
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  // Middleware mints a per-request CSP nonce on `x-nonce` (CSP_NONCE_HEADER).
+  // ClerkProvider is client-side and cannot call headers(), so read here and
+  // pass through so clerk-js gets a matching nonce under 'strict-dynamic'
+  // (#1166). Absent during static generation / tests — leave undefined.
+  const headerList = await headers();
+  const rawNonce = headerList.get(CSP_NONCE_HEADER);
+  const nonce =
+    rawNonce && rawNonce.length > 0 ? rawNonce : undefined;
+
   return (
     <html
       lang="en"
@@ -257,7 +268,7 @@ export default function RootLayout({
             preserves homepage ISR — admin layout also server-reads cookies
             for zero-flash on /organizer/* (scope split avoids double bars). */}
         <SitewideDemoIndicator scope="public" />
-        <ClerkProviderWrapper>
+        <ClerkProviderWrapper {...(nonce ? { nonce } : {})}>
           <AppErrorBoundary source="root">
             {/* QA walkthrough top-drop panel (#1059 thin slice): cookie-gated,
                 fail-closed. Suspense required for useSearchParams. z-[70]. */}
