@@ -1,3 +1,4 @@
+import { isIP } from "node:net";
 import type { NextConfig } from "next";
 import { withSentryConfig } from "@sentry/nextjs";
 import { withBotId } from "botid/next/config";
@@ -33,6 +34,46 @@ const nextConfig: NextConfig = {
         hostname: "api.dicebear.com",
         pathname: "/**",
       },
+      {
+        // UploadThing storage (#1099 in-UI event image uploads). Product
+        // infrastructure — every install stores organizer uploads here.
+        protocol: "https",
+        hostname: "utfs.io",
+        pathname: "/**",
+      },
+      {
+        protocol: "https",
+        hostname: "*.ufs.sh",
+        pathname: "/**",
+      },
+      // Per-install asset hosts (#1100). Installs serve speaker photos,
+      // banners, and sponsor logos from their own hosts; hardcoding any of
+      // them here would be install branding in shared code. Each deployment
+      // declares its hosts as a comma-separated list, e.g.
+      //   IMAGE_REMOTE_HOSTS="allthingsai-org.vercel.app,assets.example.org"
+      //
+      // Read at BUILD time — remotePatterns is compiled into the app, so
+      // changing this variable requires a redeploy, not just a restart.
+      //
+      // Entries are lowercased because Next matches hostnames case-sensitively
+      // while the shape check below is case-insensitive; without this,
+      // "Example.com" would pass validation and then silently match nothing.
+      // Invalid entries (empty, wildcard, scheme, path, port) are dropped
+      // rather than passed through, since a malformed pattern would fail
+      // every image on the deployment. Bare IP literals are refused too: this
+      // allowlist governs what next/image will fetch and cache server-side, so
+      // an address-shaped entry is never a legitimate asset host and would
+      // widen SSRF reach toward link-local metadata endpoints.
+      ...(process.env.IMAGE_REMOTE_HOSTS ?? "")
+        .split(",")
+        .map((h) => h.trim().toLowerCase())
+        .filter((h) => /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(h))
+        .filter((h) => !isIP(h))
+        .map((hostname) => ({
+          protocol: "https" as const,
+          hostname,
+          pathname: "/**",
+        })),
     ],
   },
 
