@@ -18,7 +18,8 @@
  *
  * Populates: ISS venue (resolve-or-create) + 11 rooms, 6 tracks, ~14 published
  * sessions with SessionSpeakers, ticket types (sold-out story), event-scoped
- * sponsor tiers + EventSponsors, a few session recaps/reviews for the recap page.
+ * sponsor tiers + EventSponsors, a few session recaps/reviews for the recap page,
+ * and one published OffsiteEvent (Cupola reception aboard the ISS — no mapsUrl).
  *
  * HARD SAFETY
  * ───────────
@@ -1055,7 +1056,40 @@ Sessions covered day-of ops, reliability, logistics, human factors, and governan
 
 Produced by Space Jam as a past archive event. All speakers and sponsors are fictional sample content for ConferenceOS.`;
 
-const AGENT_CONTEXT = `Orbital Summit 2026 (slug orbital-summit-2026) is a COMPLETED fictional two-day conference (March 12–13, 2026) held at the International Space Station venue. Tracks: Orbital Ops, Systems & Reliability, Human Factors, Logistics Mesh, Compute in Vacuum, Governance & Safety. Status COMPLETED, sold out (~2,900). All speakers and sponsors are fictional.`;
+const AGENT_CONTEXT = `Orbital Summit 2026 (slug orbital-summit-2026) is a COMPLETED fictional two-day conference (March 12–13, 2026) held at the International Space Station venue. Tracks: Orbital Ops, Systems & Reliability, Human Factors, Logistics Mesh, Compute in Vacuum, Governance & Safety. Status COMPLETED, sold out (~2,900). All speakers and sponsors are fictional. Includes one published OffsiteEvent: Reception Aboard the International Space Station (Cupola Observation Dome, day-one evening; mapsUrl left null — no Earth maps for LEO).`;
+
+// ─── Offsite events (published social / venue extras) ──────
+//
+// OffsiteEvent is a separate model from Session: it powers the public
+// /offsite pages and the organizer offsite-events manager. The reception
+// below is deliberately "aboard" the same station the conference already
+// occupies — the offsite is a module, not a different planet. mapsUrl is
+// omitted (null): there is no real map for a fictional LEO berth, matching
+// the venue seed which also leaves maps alone.
+
+type OffsiteEventBlueprint = {
+  title: string;
+  description: string;
+  locationName: string;
+  day: typeof DAY1 | typeof DAY2;
+  start: string;
+  end: string;
+  isPublished: boolean;
+  // mapsUrl intentionally absent — leave null for unmappable / fictional sites.
+};
+
+const OFFSITE_EVENTS: OffsiteEventBlueprint[] = [
+  {
+    title: "Reception Aboard the International Space Station",
+    description:
+      "Day one closes in the Cupola Observation Dome with the full speaker roster, rehydrated small plates, and a view of the Earth that does not care about your session overrun. Capacity is whatever the current hatch configuration allows; Mission Control will not re-berth a visiting vehicle for one more guest. Bring a towel if you must — the air circulation will explain the rest. Drinks are pouch-sealed. Networking is not.",
+    locationName: "International Space Station",
+    day: DAY1,
+    start: "18:30",
+    end: "20:30",
+    isPublished: true,
+  },
+];
 
 // ─── Venue resolve-or-create (+ rooms by name) ─────────────
 
@@ -1303,6 +1337,11 @@ async function clearEventChildren(
     where: { eventId },
   });
   console.log(`   sponsorTier (+benefits cascade): ${delTiers.count}`);
+
+  const delOffsites = await prisma.offsiteEvent.deleteMany({
+    where: { eventId },
+  });
+  console.log(`   offsiteEvent: ${delOffsites.count}`);
   // NOTE: global Sponsor and Venue rows are intentionally NOT deleted.
 }
 
@@ -1770,6 +1809,32 @@ async function main() {
     }
 
     // ═══════════════════════════════════════════════════════
+    // INSERT — offsite events (published social / venue extras)
+    // ═══════════════════════════════════════════════════════
+    // mapsUrl is never set: ISS is fictional LEO content with no real map.
+    console.log("\n🛸 Offsite events…");
+    let offsiteCount = 0;
+    for (const o of OFFSITE_EVENTS) {
+      await prisma.offsiteEvent.create({
+        data: {
+          eventId,
+          title: o.title,
+          description: o.description,
+          locationName: o.locationName,
+          startTime: utc(o.day, o.start),
+          endTime: utc(o.day, o.end),
+          isPublished: o.isPublished,
+          // mapsUrl: leave null — unmappable fictional LEO venue
+        },
+      });
+      offsiteCount += 1;
+      console.log(
+        `   + ${o.title} @ ${o.locationName} (${o.day} ${o.start}–${o.end} UTC)`
+      );
+    }
+    console.log(`   offsite events: ${offsiteCount}`);
+
+    // ═══════════════════════════════════════════════════════
     // Summary
     // ═══════════════════════════════════════════════════════
     const sessionTypeCounts = await prisma.session.groupBy({
@@ -1791,6 +1856,7 @@ async function main() {
     console.log(`   ticket sold total: ${soldTotal}`);
     console.log(`   sponsors: ${SPONSORS.length}`);
     console.log(`   session reviews: ${reviewCount}`);
+    console.log(`   offsite events: ${offsiteCount}`);
     console.log("════════════════════════════════════════\n");
   } finally {
     await prisma.$disconnect();
