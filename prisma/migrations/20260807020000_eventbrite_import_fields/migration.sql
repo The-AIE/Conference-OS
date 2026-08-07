@@ -37,6 +37,9 @@ CREATE INDEX IF NOT EXISTS "Registration_eventbriteAttendeeId_idx" ON "Registrat
 CREATE INDEX IF NOT EXISTS "Registration_eventbriteOrderId_idx" ON "Registration"("eventbriteOrderId");
 CREATE INDEX IF NOT EXISTS "Registration_registrationSource_idx" ON "Registration"("registrationSource");
 
--- Make clerkUserId nullable (for imported attendees without Clerk accounts)
--- Note: This is a breaking change for existing logic; handle in application code
-ALTER TABLE "Registration" ALTER COLUMN "clerkUserId" DROP NOT NULL;
+-- `clerkUserId` nullability is deliberately NOT relaxed here. That's a real
+-- constraint change (not additive), which the guarded build path
+-- (scripts/build.mjs) correctly refuses to apply as drift. Deferred to
+-- #1142 (the EventBrite loader, the only consumer that actually needs
+-- imported attendees without a Clerk account) — ship it bundled with that
+-- feature's own reviewed PR, not ahead of any code that uses it.

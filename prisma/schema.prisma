@@ -482,7 +482,10 @@ model Registration {
   event                   Event                   @relation(fields: [eventId], references: [id], onDelete: Cascade)
   ticketTypeId            String
   ticketType              TicketType              @relation(fields: [ticketTypeId], references: [id])
-  clerkUserId             String?
+  /// Nullable only once #1142's migration ships alongside the EventBrite
+  /// loader that actually needs it — kept required until then so this field
+  /// and the live DB constraint never drift apart.
+  clerkUserId             String
   firstName               String
   lastName                String
   email                   String
