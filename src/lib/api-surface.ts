@@ -470,6 +470,19 @@ export const API_SURFACE: readonly ApiRouteEntry[] = [
     ],
   },
   {
+    path: "/api/public/contact",
+    source: "src/app/api/public/contact/route.ts",
+    audience: "public",
+    operations: [
+      {
+        method: "POST",
+        summary:
+          "Public contact form — email to org.contactEmail, tagged by category (#1123)",
+        auth: "rate_limited_public",
+      },
+    ],
+  },
+  {
     path: "/api/public/custom-domain",
     source: "src/app/api/public/custom-domain/route.ts",
     audience: "public",

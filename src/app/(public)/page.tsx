@@ -46,6 +46,7 @@ import { SpaceHeroBg } from '@/components/space-hero-bg';
 import { CountdownTimer } from '@/components/countdown-timer';
 import { CompanyMarquee, type MarqueeEntry } from '@/components/company-marquee';
 import { NewsletterSignupForm } from '@/components/newsletter-signup-form';
+import { ContactForm } from '@/components/contact-form';
 import { PastSpeakers, type PastSpeaker } from '@/components/past-speakers';
 import { SocialIcon } from '@/components/social-icon';
 import { loadHomepageData } from '@/lib/homepage-data';
@@ -395,6 +396,33 @@ export default async function Home({
             <p className="mt-3 text-xs text-white/55">No spam, unsubscribe anytime.</p>
           </div>
         </section>
+
+        {/* ─── 7b. Contact (#1123) — email-send-only to org.contactEmail ─ */}
+        {org?.contactEmail && (
+          <section
+            id="contact"
+            className="relative overflow-hidden border-t border-white/10 py-20 sm:py-24"
+            style={{ backgroundColor: '#0B1426' }}
+          >
+            <SpaceHeroBg seed={257} starCount={16} shootingStarCount={0} imageOpacity={0.35} />
+            <div className="relative z-10 mx-auto max-w-3xl px-4 text-center sm:px-6 lg:px-8">
+              <span className="text-xs uppercase tracking-widest text-white/55">
+                We read every message
+              </span>
+              <h2 className="mb-4 mt-3 text-3xl font-bold text-white sm:text-4xl">
+                Get in <span className="text-[#66AAFF]">Touch</span>
+              </h2>
+              <p className="mx-auto mb-8 max-w-xl leading-relaxed text-white/50">
+                Sponsoring, speaking, volunteering, partnering, or a general
+                question — pick a category and we&rsquo;ll route it to the right
+                inbox.
+              </p>
+              <div className="mx-auto max-w-lg text-left">
+                <ContactForm />
+              </div>
+            </div>
+          </section>
+        )}
       </div>
 
       {/* ─── 8. Site directory — the fat-footer link grid. Copyright and
@@ -472,7 +500,11 @@ export default async function Home({
                 </li>
               )}
               {org?.contactEmail && (
-                <li><a href={`mailto:${org.contactEmail}`} className="text-sm text-white/45 transition hover:text-white">Contact Us</a></li>
+                <li>
+                  <a href="#contact" className="text-sm text-white/45 transition hover:text-white">
+                    Contact Us
+                  </a>
+                </li>
               )}
             </ul>
           </div>

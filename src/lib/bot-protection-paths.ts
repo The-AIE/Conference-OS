@@ -153,6 +153,13 @@ export const BOTID_PROTECTED_PATHS: BotIdProtectedPath[] = [
   // leg's challenge signal regardless. See that route's own file-level
   // comment for the full reasoning.
   { path: "/api/subscribe", method: "POST", exemptFromCustomDomainVariant: true },
+  // Public contact form (#1123) — same-origin only (contact-form.tsx).
+  // Email-send-only path; rate-limited + honeypot + assertNotBot.
+  {
+    path: "/api/public/contact",
+    method: "POST",
+    exemptFromCustomDomainVariant: true,
+  },
 
   // --- Phase 6 (#791 round 2 review, MEDIUM finding) — media credentials
   // application. submitMediaRegistration() already calls assertNotBot()

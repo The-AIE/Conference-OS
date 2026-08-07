@@ -55,6 +55,13 @@ export const PUBLIC_FORM_INVENTORY: readonly PublicFormInventoryEntry[] = [
     contractAdopted: true,
   },
   {
+    id: 'contact',
+    path: 'src/components/contact-form.tsx',
+    summary: 'Public contact form (email + category → org.contactEmail)',
+    tierC: false,
+    contractAdopted: true,
+  },
+  {
     id: 'cfp',
     path: 'src/app/(public)/events/[eventSlug]/cfp/cfp-form.tsx',
     summary: 'CFP proposal submit',
