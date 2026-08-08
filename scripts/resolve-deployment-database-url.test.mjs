@@ -1,0 +1,204 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import assert from "node:assert/strict";
+import test from "node:test";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import {
+  parseArgs,
+  parseGitBranchFromAliases,
+  selectNeonTarget,
+  extractDatabaseHostname,
+  redactDatabaseUrl,
+  isProtectedDatabaseUrl,
+  loadInstallMap,
+  getInstallConfig,
+  resolveDeploymentDatabaseUrl,
+} from "./resolve-deployment-database-url.mjs";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const MAP = path.join(ROOT, "config", "install-database-map.json");
+
+test("parseArgs accepts deployment ref and flags", () => {
+  const a = parseArgs(["dpl_abc", "--host-only", "--json"]);
+  assert.equal(a.ref, "dpl_abc");
+  assert.equal(a.hostOnly, true);
+  assert.equal(a.json, true);
+});
+
+test("parseArgs project + branch + target", () => {
+  const a = parseArgs([
+    "--project",
+    "conference-os-ata",
+    "--branch",
+    "ata/upgrade",
+    "--target",
+    "preview",
+  ]);
+  assert.equal(a.project, "conference-os-ata");
+  assert.equal(a.branch, "ata/upgrade");
+  assert.equal(a.target, "preview");
+  assert.equal(a.ref, null);
+});
+
+test("parseArgs rejects bad target", () => {
+  assert.throws(() => parseArgs(["--target", "staging"]), /production\|preview/);
+});
+
+test("parseGitBranchFromAliases recovers ata/release", () => {
+  const branch = parseGitBranchFromAliases(
+    ["conference-os-vercel-git-ata-release-the-aie.vercel.app"],
+    "conference-os-ata",
+  );
+  assert.equal(branch, "ata/release");
+});
+
+test("parseGitBranchFromAliases recovers feat prefix", () => {
+  const branch = parseGitBranchFromAliases([
+    "https://conference-os-vercel-git-feat-foo-bar-the-aie.vercel.app",
+  ]);
+  assert.equal(branch, "feat/foo-bar");
+});
+
+test("parseGitBranchFromAliases returns null when no git alias", () => {
+  assert.equal(parseGitBranchFromAliases(["conference-os-ata.vercel.app"]), null);
+  assert.equal(parseGitBranchFromAliases(null), null);
+});
+
+test("loadInstallMap + getInstallConfig", () => {
+  const map = loadInstallMap(MAP);
+  const ata = getInstallConfig(map, "conference-os-ata");
+  assert.equal(ata.pinBranch, "ata/release");
+  assert.equal(ata.neon.production.projectId, "flat-wind-42132327");
+  assert.throws(() => getInstallConfig(map, "nope"), /Unknown Vercel project/);
+});
+
+test("selectNeonTarget production uses production branch", () => {
+  const map = loadInstallMap(MAP);
+  const ata = getInstallConfig(map, "conference-os-ata");
+  const t = selectNeonTarget(ata, { target: "production", gitBranch: "ata/x" });
+  assert.equal(t.branch, "main");
+  assert.equal(t.strategy, "neon-production-branch");
+  assert.equal(t.projectId, "flat-wind-42132327");
+});
+
+test("selectNeonTarget prefers live preview/<branch> when listed", () => {
+  const map = loadInstallMap(MAP);
+  const ata = getInstallConfig(map, "conference-os-ata");
+  const t = selectNeonTarget(ata, {
+    target: "preview",
+    gitBranch: "feat/917-schema",
+    neonBranchNames: ["main", "preview/feat/917-schema", "dev"],
+  });
+  assert.equal(t.branch, "preview/feat/917-schema");
+  assert.equal(t.strategy, "neon-preview-branch");
+});
+
+test("selectNeonTarget falls back to default preview branch when clone missing", () => {
+  const map = loadInstallMap(MAP);
+  const canonical = getInstallConfig(map, "conference-os-vercel");
+  const t = selectNeonTarget(canonical, {
+    target: "preview",
+    gitBranch: "feat/missing",
+    neonBranchNames: ["main", "demo"],
+  });
+  assert.equal(t.projectId, "late-bird-18331789");
+  assert.equal(t.branch, "main");
+  assert.equal(t.strategy, "neon-preview-default");
+});
+
+test("redactDatabaseUrl and extractDatabaseHostname", () => {
+  const url =
+    "postgresql://user:s3cret@ep-example-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require";
+  assert.equal(extractDatabaseHostname(url), "ep-example-pooler.us-east-1.aws.neon.tech");
+  assert.match(redactDatabaseUrl(url), /\*\*\*/);
+  assert.doesNotMatch(redactDatabaseUrl(url), /s3cret/);
+});
+
+test("isProtectedDatabaseUrl matches config markers", () => {
+  const prod =
+    "postgresql://u:p@ep-noisy-wildflower-amb4t05z-pooler.us-east-1.aws.neon.tech/db";
+  const nonprod =
+    "postgresql://u:p@ep-little-sound-avxpucoh-pooler.us-east-1.aws.neon.tech/db";
+  assert.equal(isProtectedDatabaseUrl(prod), true);
+  assert.equal(isProtectedDatabaseUrl(nonprod), false);
+});
+
+test("resolveDeploymentDatabaseUrl uses neonctl strategy via deps", () => {
+  const map = loadInstallMap(MAP);
+  const result = resolveDeploymentDatabaseUrl(
+    {
+      ref: "dpl_test",
+      project: null,
+      branch: null,
+      target: null,
+      scope: "the-aie",
+      mapPath: MAP,
+      hostOnly: false,
+      json: false,
+      exportName: null,
+      pooled: true,
+      neonProjectId: null,
+      neonBranch: null,
+      help: false,
+      allowProtected: false,
+    },
+    {
+      loadMap: () => map,
+      inspect: () => ({
+        id: "dpl_test",
+        name: "conference-os-ata",
+        url: "conference-os-ata-xxx.vercel.app",
+        target: "preview",
+        readyState: "READY",
+        aliases: ["conference-os-ata-git-ata-upgrade-test-the-aie.vercel.app"],
+      }),
+      listBranches: () => ["main", "preview/ata/upgrade-test"],
+      connectionString: ({ projectId, branch }) => {
+        assert.equal(projectId, "flat-wind-42132327");
+        assert.equal(branch, "preview/ata/upgrade-test");
+        return "postgresql://u:p@ep-preview-clone.neon.tech/neondb";
+      },
+    },
+  );
+  assert.equal(result.host, "ep-preview-clone.neon.tech");
+  assert.equal(result.neon.strategy, "neon-preview-branch");
+  assert.equal(result.vercelProject, "conference-os-ata");
+  assert.equal(result.gitBranch, "ata/upgrade-test");
+  assert.match(result.strategy, /neonctl-connection-string/);
+});
+
+test("resolveDeploymentDatabaseUrl explicit neon override", () => {
+  const result = resolveDeploymentDatabaseUrl(
+    {
+      ref: null,
+      project: null,
+      branch: null,
+      target: "preview",
+      scope: "the-aie",
+      mapPath: MAP,
+      hostOnly: false,
+      json: false,
+      exportName: null,
+      pooled: true,
+      neonProjectId: "late-bird-18331789",
+      neonBranch: "main",
+      help: false,
+      allowProtected: false,
+    },
+    {
+      connectionString: ({ projectId, branch }) => {
+        assert.equal(projectId, "late-bird-18331789");
+        assert.equal(branch, "main");
+        return "postgresql://u:p@ep-nonprod.neon.tech/neondb";
+      },
+    },
+  );
+  assert.equal(result.neon.strategy, "explicit-override");
+  assert.equal(result.host, "ep-nonprod.neon.tech");
+});

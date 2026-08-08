@@ -296,14 +296,33 @@ Documented interim answer for single-deploy:
 > running SHA is truth and a tag must be applied before the next formal
 > release — do not leave production untagged).
 
-### 7.2 Future scaffolding (only after ADR accepted; not in this PR)
+### 7.2 `/api/status` `version` vs recorded pin (explicit)
+
+`GET /api/status` exposes a `version` field via `resolveStatusVersion()` in
+`src/lib/status.ts`. That value is the **actual deployed short SHA**
+(`VERCEL_GIT_COMMIT_SHA`, first 7 chars), falling back to
+`npm_package_version` only when the git SHA env is absent (local dev).
+
+It is **not** the deliberately recorded pin:
+
+| Surface | Meaning |
+|---|---|
+| `/api/status` → `version` | What is running **now** (deploy platform truth) |
+| `release` / `v*` tag (Phase A) or `<install>/release` pin branch (Phase B) | What operators **intend** production to run |
+| Optional `CORE_VERSION=vX.Y.Z` env | Declared pin for ops scripts to *echo* — never selects code, never replaces the git pin |
+
+Operators should treat a mismatch between pin branch tip and `/api/status`
+version as a deploy/pin drift signal, not as two names for the same field.
+Scaffolding and promote dry-run: [tenant-upgrade-pipeline.md](../runbooks/tenant-upgrade-pipeline.md) (#1090).
+
+### 7.3 Scaffolding after ADR acceptance (#1090)
 
 Prefer in order (least invasive first):
 
-1. Ops inventory markdown/table under `docs/release-architecture/` or runbook
-2. Documented env `CORE_VERSION` for scripts that *echo* the declared pin
-3. Optional admin “About / version” read of build-time `CORE_VERSION` or git SHA
-4. Optional DB *audit* row of pin changes — **never** a code selector
+1. Ops inventory markdown/table under `docs/release-architecture/` or runbook — **done for live installs** in [pinned-install-promotion.md](../runbooks/pinned-install-promotion.md)
+2. Documented env `CORE_VERSION` for scripts that *echo* the declared pin — convention only; not wired as a deploy controller
+3. Optional admin “About / version” read of build-time `CORE_VERSION` or git SHA — **not required**; `/api/status` already exposes deployed SHA (see §7.2)
+4. Optional DB *audit* row of pin changes — **never** a code selector; still future
 
 Any schema for pin history requires the migration checklist (#460) and
 cos-schema / cos-review ([release-gating-matrix.md](./release-gating-matrix.md)).

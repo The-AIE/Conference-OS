@@ -55,9 +55,14 @@ branch have zero effect on an install until someone advances its pin branch.
    Production deployment for the pin-branch commit is READY. Vercel only
    switches the domain alias on READY, so a failed build leaves the old
    version serving.
-5. **Verify the live site**: `/api/status` must report the new version, and
-   the homepage must render the ConferenceOS default template from the
-   install's Organization data.
+5. **Verify the live site**: `/api/status` must report the new **deployed**
+   short SHA (`version` is actual `VERCEL_GIT_COMMIT_SHA`, not a separately
+   recorded pin — see [version-pinning-model.md §7.2](../release-architecture/version-pinning-model.md)),
+   and the homepage must render the ConferenceOS default template from the
+   install's Organization data. Preflight the promote with
+   `node scripts/promote-install.mjs --site <install> --target <sha> --dry-run`
+   and rehearse on Preview first via
+   [tenant-upgrade-pipeline.md](./tenant-upgrade-pipeline.md) (#1090).
 
 ## Hard rules
 

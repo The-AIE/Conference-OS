@@ -60,7 +60,20 @@ every Preview deployment gets automatically issued a **fresh, disposable,
 copy-on-write clone** of the real database — real data shape, zero contact
 with the live site or its real database.
 
-To test an upgrade:
+### Preferred: rehearsal script (#1090)
+
+```bash
+node scripts/rehearse-install-upgrade.mjs ata <target-sha> --name <descriptive-name>
+# Plan only:
+node scripts/rehearse-install-upgrade.mjs ata <target-sha> --dry-run
+```
+
+This pushes an `ata/<name>` branch, deploys Preview on `conference-os-ata`,
+and scans the build log for the `[database-env-isolation]` and `[schema]`
+signals below. It never touches `ata/release` or Production. Full pipeline
+context: [tenant-upgrade-pipeline.md](./tenant-upgrade-pipeline.md).
+
+### Manual fallback (same steps the script wraps)
 
 ```bash
 # From the shared checkout (read-only otherwise)
@@ -85,6 +98,21 @@ protected Production host"** before you trust anything else about the
 build. Also check the `[schema]` drift-scan output for the pending
 migration count and confirm it says **additive-only, no destructive SQL**
 before treating the migration batch as safe.
+
+### Credential resolution (why hand-hunting failed on 2026-08-06)
+
+`DATABASE_URL` is type=sensitive on Production and Preview, so
+`vercel env pull` writes an **empty** value. CLI deploys also skip pullable
+branch-scoped env overrides. Use:
+
+```bash
+node scripts/resolve-deployment-database-url.mjs <deployment-id-or-url> --host-only
+node scripts/resolve-deployment-database-url.mjs \
+  --project conference-os-ata --branch ata/<descriptive-name> --target preview
+```
+
+That path uses `neonctl` + `config/install-database-map.json` instead of
+`vercel env pull` (see tenant-upgrade-pipeline.md §1).
 
 Preview deployments are gated behind Vercel's deployment protection. Get a
 shareable access link via the Vercel toolbar's `get_access_to_vercel_url`
@@ -126,8 +154,19 @@ second one) and has its own production-host guard. Still operator-run
 only — same rule as every other seed script referenced in this runbook.
 
 Tested successfully against a Preview-clone rehearsal on 2026-08-06; see
-§2 above for how that environment was provisioned. Turning this manual
-process into real tooling is tracked in #1090 (implements #462/#464).
+§2 above for how that environment was provisioned. Tooling that wraps §2
+(credential resolution, Preview deploy, build-log safety scan) shipped in
+#1090 — see [tenant-upgrade-pipeline.md](./tenant-upgrade-pipeline.md) and:
+
+```bash
+node scripts/resolve-deployment-database-url.mjs --project conference-os-ata --branch ata/<name> --target preview
+node scripts/rehearse-install-upgrade.mjs ata <target-sha> --name <descriptive-name>
+node scripts/check-freeze-window.mjs
+node scripts/promote-install.mjs --site ata --target <tag-or-sha> --dry-run
+```
+
+The manual steps in this runbook remain the documented fallback and the
+source of truth for ATA-specific gotchas (Ignored Build Step, identity seed).
 
 **Add this step explicitly to any ATA upgrade or promotion checklist.** It
 is easy to miss because nothing errors — the site just silently loses its

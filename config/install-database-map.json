@@ -1,0 +1,64 @@
+{
+  "_comment": "Maps each Vercel install to its Neon project(s) for scripts/resolve-deployment-database-url.mjs (#1090). Neon project IDs are not secrets. Per-deployment Preview clones (when Neon Preview-branching is enabled) are named preview/<git-branch>.",
+  "neonOrgId": "org-purple-math-31407388",
+  "defaultDatabaseName": "neondb",
+  "installs": {
+    "conference-os-vercel": {
+      "slug": "canonical",
+      "vercelProject": "conference-os-vercel",
+      "pinBranch": "release",
+      "branchPrefix": null,
+      "neon": {
+        "production": {
+          "projectId": "quiet-dust-32833531",
+          "projectName": "neon-aquamarine-mountain",
+          "branch": "main"
+        },
+        "preview": {
+          "projectId": "late-bird-18331789",
+          "projectName": "conference-os-nonprod",
+          "branch": "main",
+          "previewBranchPrefix": "preview/"
+        }
+      }
+    },
+    "conference-os-ata": {
+      "slug": "ata",
+      "vercelProject": "conference-os-ata",
+      "pinBranch": "ata/release",
+      "branchPrefix": "ata/",
+      "neon": {
+        "production": {
+          "projectId": "flat-wind-42132327",
+          "projectName": "conference-os-ata",
+          "branch": "main"
+        },
+        "preview": {
+          "projectId": "flat-wind-42132327",
+          "projectName": "conference-os-ata",
+          "branch": "main",
+          "previewBranchPrefix": "preview/"
+        }
+      }
+    },
+    "conference-os-demo": {
+      "slug": "demo",
+      "vercelProject": "conference-os-demo",
+      "pinBranch": null,
+      "branchPrefix": null,
+      "neon": {
+        "production": {
+          "projectId": "spring-meadow-12232651",
+          "projectName": "conference-os-demo",
+          "branch": "main"
+        },
+        "preview": {
+          "projectId": "soft-sunset-92466014",
+          "projectName": "conference-os-demo-staging",
+          "branch": "main",
+          "previewBranchPrefix": "preview/"
+        }
+      }
+    }
+  }
+}

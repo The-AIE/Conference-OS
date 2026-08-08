@@ -200,6 +200,10 @@ Pick **one simple mechanism** operators and mercury-fixes can observe. Recommend
 ```bash
 # Before promote or when triaging HOTFIX-now vs next-release:
 gh issue list -R mrhinkle/conference-os --label freeze:live-event --state open
+
+# Scaffolding wrapper (#1090) — same signal, exit codes for scripts:
+node scripts/check-freeze-window.mjs
+node scripts/check-freeze-window.mjs --json
 ```
 
 | Observer | Behavior when signal present |
@@ -251,6 +255,15 @@ Design-only. Optional stub later; do not block this design on implementation.
 cos promote --site production --target v0.4.2 --dry-run
 cos promote --site production --target v0.4.2 --checklist ./notes/460.md
 ```
+
+**Scaffolding stub (#1090):** `scripts/promote-install.mjs` implements this
+input/output contract as a **dry-run-only** plan printer. It checks the freeze
+label, refuses floating targets (`latest` / ranges), and never advances a pin
+branch. Real pin writes stay manual per
+[pinned-install-promotion.md](../runbooks/pinned-install-promotion.md).
+Related: rehearsal `scripts/rehearse-install-upgrade.mjs`, credential
+resolution `scripts/resolve-deployment-database-url.mjs`, operator runbook
+[tenant-upgrade-pipeline.md](../runbooks/tenant-upgrade-pipeline.md).
 
 Workflow inputs (GitHub Actions `workflow_dispatch`) should mirror the same fields.
 
