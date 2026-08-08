@@ -5,7 +5,11 @@
  * via any medium, is strictly prohibited.
  */
 import { useState } from "react";
+import { toast } from "sonner";
 import { FieldHelp, fieldHelpDescribedById } from "@/components/field-help";
+import { UploadButton } from "@/lib/uploadthing";
+import { extractUploadRejectionMessage } from "@/lib/project-collab-core";
+import { resolveAvatarUrl } from "@/lib/person-avatar";
 
 export interface ProfileFormValues {
   city: string;
@@ -27,6 +31,11 @@ interface ProfileFormProps {
   accountName?: string | null;
   /** Clerk email — read-only. */
   accountEmail?: string | null;
+  /**
+   * Raw Clerk OAuth photo URL. Used for preview when no custom avatarUrl is
+   * set (same fallback resolveAvatarUrl uses server-side). Not saved.
+   */
+  oauthImageUrl?: string | null;
 }
 
 const inputClass =
@@ -39,11 +48,15 @@ export function ProfileForm({
   initialProfile,
   accountName,
   accountEmail,
+  oauthImageUrl = null,
 }: ProfileFormProps) {
   const [values, setValues] = useState<ProfileFormValues>(initialProfile);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+
+  const previewUrl = resolveAvatarUrl(values.avatarUrl, oauthImageUrl);
+  const hasCustomAvatar = Boolean(values.avatarUrl.trim());
 
   function handleChange(
     e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>
@@ -51,6 +64,15 @@ export function ProfileForm({
     const { name, value } = e.target;
     setValues((prev) => ({ ...prev, [name]: value }));
     setSaved(false);
+  }
+
+  function setAvatarUrl(url: string) {
+    setValues((prev) => ({ ...prev, avatarUrl: url }));
+    setSaved(false);
+  }
+
+  function clearCustomAvatar() {
+    setAvatarUrl("");
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -162,22 +184,98 @@ export function ProfileForm({
         </legend>
 
         <div>
-          <label htmlFor="avatarUrl" className={`${labelClass} inline-flex items-center gap-1.5`}>
-            Profile photo URL
-            <FieldHelp fieldKey="profile.avatarUrl" label="Profile photo URL" />
-          </label>
-          <input
-            id="avatarUrl"
-            name="avatarUrl"
-            type="url"
-            value={values.avatarUrl}
-            onChange={handleChange}
-            placeholder="https://example.com/your-photo.jpg"
-            className={inputClass}
-            disabled={isSaving}
-            autoComplete="photo"
+          <div className={`${labelClass} inline-flex items-center gap-1.5`}>
+            Profile photo
+            <FieldHelp fieldKey="profile.avatarUrl" label="Profile photo" />
+          </div>
+          <div
+            className="mt-2 flex flex-col gap-3 sm:flex-row sm:items-center"
             aria-describedby={fieldHelpDescribedById("profile.avatarUrl")}
-          />
+          >
+            <div className="flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-full border border-gray-200 bg-gray-50">
+              {previewUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element -- remote avatar host varies (Clerk / UploadThing)
+                <img
+                  src={previewUrl}
+                  alt=""
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <span className="text-xs font-medium text-gray-400" aria-hidden="true">
+                  No photo
+                </span>
+              )}
+            </div>
+            <div className="min-w-0 flex-1 space-y-2">
+              <div
+                className={
+                  isSaving
+                    ? "pointer-events-none opacity-50"
+                    : "[&_label]:cursor-pointer"
+                }
+                aria-disabled={isSaving || undefined}
+              >
+                <UploadButton
+                  endpoint="profileAvatar"
+                  onClientUploadComplete={(res) => {
+                    const rejectionMessage = extractUploadRejectionMessage(res);
+                    if (rejectionMessage) {
+                      toast.error(rejectionMessage);
+                      return;
+                    }
+                    const first = res?.[0];
+                    const serverData = first?.serverData as
+                      | { ok?: boolean; url?: string }
+                      | undefined;
+                    const url =
+                      (serverData?.ok !== false && serverData?.url) ||
+                      first?.ufsUrl ||
+                      first?.url;
+                    if (!url || typeof url !== "string") {
+                      toast.error("Upload completed but no URL was returned");
+                      return;
+                    }
+                    setAvatarUrl(url);
+                    toast.success("Photo uploaded — save your profile to apply");
+                  }}
+                  onUploadError={(uploadError) => {
+                    toast.error(uploadError.message || "Upload failed");
+                  }}
+                  appearance={{
+                    button:
+                      "ut-ready:bg-[#0055FF] ut-uploading:bg-[#0044CC] text-xs text-white rounded-md px-3 py-2 border border-transparent hover:bg-[#0044CC] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0055FF] focus-visible:ring-offset-2",
+                    allowedContent: "text-[10px] text-gray-500",
+                    container: "flex flex-col items-start gap-1",
+                  }}
+                  content={{
+                    button({ ready, isUploading }) {
+                      if (isUploading) return "Uploading…";
+                      if (ready) return "Upload photo";
+                      return "Preparing…";
+                    },
+                    allowedContent: "PNG, JPG, or WebP · max 4MB",
+                  }}
+                />
+              </div>
+              {hasCustomAvatar ? (
+                <button
+                  type="button"
+                  onClick={clearCustomAvatar}
+                  disabled={isSaving}
+                  className="text-xs font-medium text-gray-600 underline-offset-2 hover:text-gray-900 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0055FF] focus-visible:ring-offset-2 disabled:opacity-50"
+                >
+                  Remove custom photo
+                </button>
+              ) : null}
+              <p className="text-xs text-gray-500">
+                {hasCustomAvatar
+                  ? "Custom photo will be used after you save. Remove it to fall back to your sign-in photo."
+                  : "Uses your sign-in account photo until you upload a custom one."}
+              </p>
+              {/* Hidden so the existing PUT payload still includes avatarUrl. */}
+              <input type="hidden" name="avatarUrl" value={values.avatarUrl} />
+            </div>
+          </div>
         </div>
 
         <div className="grid gap-4 sm:grid-cols-2">

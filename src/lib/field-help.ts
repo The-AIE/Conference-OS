@@ -359,7 +359,7 @@ export const FIELD_HELP = {
 
   // --- Attendee profile ---
   'profile.avatarUrl': {
-    hint: 'Public https image link for your photo. Leave blank to keep the photo from your sign-in account.',
+    hint: 'Upload a PNG, JPG, or WebP (max 4MB). Leave blank or remove a custom photo to keep the photo from your sign-in account.',
     learnMoreKey: 'attendee-account',
   },
 

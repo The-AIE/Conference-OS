@@ -331,6 +331,7 @@ export default async function ProfilePage() {
         <ProfileForm
           accountName={name === "Your profile" ? null : name}
           accountEmail={user?.email ?? null}
+          oauthImageUrl={user?.imageUrl ?? null}
           initialProfile={{
             city: profile.city ?? "",
             state: profile.state ?? "",

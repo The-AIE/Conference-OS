@@ -20,6 +20,7 @@ import {
   validateUploadCandidateFiles,
 } from '@/lib/project-collab-core';
 import {
+  EVENT_IMAGE_LOGO_MAX_BYTES,
   EVENT_IMAGE_UPLOADTHING_ROUTES,
   isAllowedEventImageContentType,
   isAllowedEventImageSize,
@@ -30,8 +31,20 @@ import {
 import { deleteUploadThingFiles } from '@/lib/uploadthing-cleanup';
 import { recordActivity } from '@/lib/activity-write-server';
 import { ACTIVITY_EVENT_NAMES } from '@/lib/activity-write';
+import { getCurrentUser, isClerkConfigured } from '@/lib/auth';
 
 const f = createUploadthing();
+
+/**
+ * Profile avatar uploads (#1192): single raster image, avatar-sized cap.
+ * Matches the organizer logo cap (4MB) — not the larger banner/hero route.
+ * Exact MIME keys only (no SVG / image/*).
+ */
+const PROFILE_AVATAR_UPLOADTHING_ROUTES = {
+  'image/png': { maxFileSize: '4MB' as const, maxFileCount: 1 },
+  'image/jpeg': { maxFileSize: '4MB' as const, maxFileCount: 1 },
+  'image/webp': { maxFileSize: '4MB' as const, maxFileCount: 1 },
+} as const;
 
 /**
  * Best-effort provider cleanup for a file that was uploaded but then rejected
@@ -448,6 +461,86 @@ export const ourFileRouter = {
         kind,
         contentType,
         sizeBytes: file.size,
+      };
+    }),
+
+  /**
+   * Signed-in user profile avatar (#1192).
+   *
+   * Security boundary:
+   * - Auth: any signed-in Clerk user (same gate as requireProfileUser on
+   *   PUT /api/profile) — no event scoping; each user uploads their own photo.
+   * - Types: exact MIME routes only (png/jpeg/webp; no SVG XSS vector).
+   * - Cap: 4MB (avatar-sized; reuses the logo-sized event-image helpers).
+   * - Persistence: onUploadComplete returns the hosted URL only; the client
+   *   writes it into the existing profile form `avatarUrl` field and saves
+   *   through PUT /api/profile. Rejected uploads are cleaned up via
+   *   rejectUploadedFile (never deletes a fileKey the DB owns).
+   */
+  profileAvatar: f(PROFILE_AVATAR_UPLOADTHING_ROUTES)
+    .middleware(async ({ files }) => {
+      // Same fail-closed shape as requireProfileUser() in
+      // src/app/api/profile/route.ts — unconfigured or unsigned-in → deny.
+      if (!isClerkConfigured) {
+        throw new UploadThingError('Unauthorized');
+      }
+      const user = await getCurrentUser();
+      if (!user) {
+        throw new UploadThingError('Unauthorized');
+      }
+
+      // Reuse the event-image logo candidate check: images only, 4MB max,
+      // single file — same allowlist discipline as #1099 without inventing
+      // a parallel validator.
+      const candidates = validateEventImageUploadCandidate(
+        files.map((file) => ({
+          name: file.name,
+          size: file.size,
+          type: file.type,
+        })),
+        'logo'
+      );
+      if (!candidates.ok) {
+        throw new UploadThingError(candidates.error);
+      }
+
+      return { userId: user.id };
+    })
+    .onUploadComplete(async ({ metadata, file }) => {
+      const contentType = file.type || 'application/octet-stream';
+      if (!isAllowedEventImageContentType(contentType)) {
+        console.error('Rejected profile-avatar content type after upload', contentType);
+        return rejectUploadedFile(file.key, {
+          ok: false as const,
+          error: 'File type not allowed',
+        });
+      }
+      if (
+        !Number.isFinite(file.size) ||
+        file.size <= 0 ||
+        file.size > EVENT_IMAGE_LOGO_MAX_BYTES
+      ) {
+        return rejectUploadedFile(file.key, {
+          ok: false as const,
+          error: `File must be between 1 byte and ${EVENT_IMAGE_LOGO_MAX_BYTES} bytes`,
+        });
+      }
+
+      const url = file.ufsUrl || file.url;
+      if (!url || !isAllowedUploadThingUrl(url)) {
+        console.error('Rejected non-UploadThing profile-avatar URL');
+        return rejectUploadedFile(file.key, {
+          ok: false as const,
+          error: 'Invalid file URL',
+        });
+      }
+
+      return {
+        ok: true as const,
+        url,
+        contentType,
+        sizeBytes: file.size,
+        userId: metadata.userId,
       };
     }),
 } satisfies FileRouter;
