@@ -143,7 +143,11 @@ export class EventbriteClient {
       `/events/${encodeURIComponent(eventId)}/attendees/`,
       {
         page: String(page),
-        page_size: "50",
+        // `page_size` is not a valid parameter on this endpoint — EventBrite
+        // returns 400 ARGUMENTS_ERROR ("Unknown parameter") if it's sent.
+        // The API paginates at a fixed 50/page regardless; confirmed live
+        // against a real event on 2026-08-08 while running #1142's import
+        // for the first time (fixture-only tests never caught this).
         // Expand profile + answers when the token permits.
         expand: "answers",
       },

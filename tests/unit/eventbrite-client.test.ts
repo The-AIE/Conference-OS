@@ -62,6 +62,11 @@ describe("EventbriteClient", () => {
     expect(fetchImpl).toHaveBeenCalledTimes(2);
     const firstUrl = String(fetchImpl.mock.calls[0][0]);
     expect(firstUrl).toContain("/events/evt-1/attendees/");
+    // page_size is not a valid parameter on this endpoint — EventBrite
+    // returns 400 ARGUMENTS_ERROR if it's sent (confirmed live 2026-08-08).
+    // Fixtures alone never caught this; assert it directly so it can't
+    // silently regress.
+    expect(firstUrl).not.toContain("page_size");
     expect(fetchImpl.mock.calls[0][1]?.headers?.Authorization).toBe(
       "Bearer test-token",
     );
