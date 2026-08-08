@@ -5,10 +5,15 @@
  */
 
 import { z } from 'zod';
+import { cookies } from 'next/headers';
 import { createUploadthing, type FileRouter } from 'uploadthing/next';
 import { UploadThingError } from 'uploadthing/server';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db';
+import {
+  DEMO_SESSION_COOKIE,
+  isDemoSessionCookieActive,
+} from '@/lib/demo-mode';
 import { requireEventMemberAction } from '@/lib/event-member';
 import { withSerializableRetry } from '@/lib/prisma-retry';
 import {
@@ -28,6 +33,13 @@ import {
   validateEventImageUploadCandidate,
   type EventImageKind,
 } from '@/lib/event-image-upload';
+import {
+  BUG_REPORT_SCREENSHOT_MAX_BYTES,
+  BUG_REPORT_SCREENSHOT_UPLOADTHING_ROUTES,
+  isAllowedBugReportScreenshotContentType,
+  isAllowedBugReportScreenshotSize,
+  validateBugReportScreenshotUploadCandidate,
+} from '@/lib/bug-report-screenshot-upload';
 import { deleteUploadThingFiles } from '@/lib/uploadthing-cleanup';
 import { recordActivity } from '@/lib/activity-write-server';
 import { ACTIVITY_EVENT_NAMES } from '@/lib/activity-write';
@@ -461,6 +473,103 @@ export const ourFileRouter = {
         kind,
         contentType,
         sizeBytes: file.size,
+      };
+    }),
+
+  /**
+   * Bug / feedback reporter screenshot (#1191).
+   *
+   * Security boundary:
+   * - Auth: matches BugReporterInner visibility — signed-in Clerk user OR
+   *   active demo-session cookie. No event-scoped permission (a bug can be
+   *   reported from any page). Same gate as submitBugReportAction.
+   * - Types: exact MIME routes only (png/jpeg/gif/webp; no SVG XSS vector).
+   * - Cap: 8MB, single file — consistent with other image routes.
+   * - Persistence: onUploadComplete returns the hosted URL only; the client
+   *   writes it into screenshotUrl state and submitBugReportAction stores
+   *   the string. Rejected uploads are cleaned up via rejectUploadedFile.
+   */
+  bugReportScreenshot: f(BUG_REPORT_SCREENSHOT_UPLOADTHING_ROUTES)
+    .middleware(async ({ files }) => {
+      // Match BugReporterInner / assertCanSubmitBugReport: demo session OR
+      // signed-in user. Fail closed when neither is present.
+      let demoActive = false;
+      try {
+        const store = await cookies();
+        demoActive = isDemoSessionCookieActive(
+          store.get(DEMO_SESSION_COOKIE)?.value
+        );
+      } catch {
+        demoActive = false;
+      }
+
+      let userId: string | null = null;
+      if (demoActive) {
+        const user = await getCurrentUser();
+        userId = user?.id ?? null;
+      } else {
+        if (!isClerkConfigured) {
+          throw new UploadThingError('Unauthorized');
+        }
+        const user = await getCurrentUser();
+        if (!user) {
+          throw new UploadThingError('Unauthorized');
+        }
+        userId = user.id;
+      }
+
+      // Validate client-declared files BEFORE presigning (finding 1 discipline).
+      const candidates = validateBugReportScreenshotUploadCandidate(
+        files.map((file) => ({
+          name: file.name,
+          size: file.size,
+          type: file.type,
+        }))
+      );
+      if (!candidates.ok) {
+        throw new UploadThingError(candidates.error);
+      }
+
+      return {
+        userId,
+        demoSession: demoActive,
+      };
+    })
+    .onUploadComplete(async ({ metadata, file }) => {
+      const contentType = file.type || 'application/octet-stream';
+      if (!isAllowedBugReportScreenshotContentType(contentType)) {
+        console.error(
+          'Rejected bug-report screenshot content type after upload',
+          contentType
+        );
+        return rejectUploadedFile(file.key, {
+          ok: false as const,
+          error: 'File type not allowed',
+        });
+      }
+      if (!isAllowedBugReportScreenshotSize(file.size)) {
+        return rejectUploadedFile(file.key, {
+          ok: false as const,
+          error: `File must be between 1 byte and ${BUG_REPORT_SCREENSHOT_MAX_BYTES} bytes`,
+        });
+      }
+
+      const url = file.ufsUrl || file.url;
+      if (!url || !isAllowedUploadThingUrl(url)) {
+        console.error('Rejected non-UploadThing bug-report screenshot URL');
+        return rejectUploadedFile(file.key, {
+          ok: false as const,
+          error: 'Invalid file URL',
+        });
+      }
+
+      return {
+        ok: true as const,
+        url,
+        contentType,
+        sizeBytes: file.size,
+        userId: metadata.userId,
+        demoSession: metadata.demoSession,
       };
     }),
 
