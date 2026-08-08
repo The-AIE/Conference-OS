@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   virtualSessionFindUnique: vi.fn(),
   virtualSessionCreate: vi.fn(),
   virtualSessionUpdate: vi.fn(),
+  $transaction: vi.fn(),
 }));
 
 vi.mock('@/lib/auth', () => ({ requireAdmin: mocks.requireAdmin }));
@@ -36,6 +37,22 @@ vi.mock('@/lib/db', () => ({
       findUnique: mocks.virtualSessionFindUnique,
       create: mocks.virtualSessionCreate,
       update: mocks.virtualSessionUpdate,
+    },
+    // #1193 updateEventDetails writes inside $transaction; run the callback
+    // against a tx that shares the same event.update mock.
+    $transaction: (fn: (tx: {
+      event: { update: typeof mocks.eventUpdate };
+      cfpSubmission: { updateMany: ReturnType<typeof vi.fn> };
+      session: { deleteMany: ReturnType<typeof vi.fn> };
+      auditLog: { create: ReturnType<typeof vi.fn> };
+    }) => unknown) => {
+      mocks.$transaction();
+      return fn({
+        event: { update: mocks.eventUpdate },
+        cfpSubmission: { updateMany: vi.fn() },
+        session: { deleteMany: vi.fn() },
+        auditLog: { create: vi.fn() },
+      });
     },
   },
 }));
@@ -82,8 +99,16 @@ describe('URL save action boundaries', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.requireAdmin.mockResolvedValue('admin-1');
-    // #661 updateBranding reads features before update for visual_template merge
-    mocks.eventFindUnique.mockResolvedValue({ id: 'event-1', features: {} });
+    // #661 updateBranding reads features before update for visual_template merge.
+    // #1193 updateEventDetails also reads start/end + session count first.
+    mocks.eventFindUnique.mockResolvedValue({
+      id: 'event-1',
+      slug: 'cosmic-2027',
+      features: {},
+      startDate: new Date('2027-04-08T12:00:00.000Z'),
+      endDate: new Date('2027-04-09T20:00:00.000Z'),
+      _count: { sessions: 0 },
+    });
     mocks.eventUpdate.mockImplementation(({ data }) =>
       Promise.resolve({ id: 'event-1', slug: 'cosmic-2027', ...data })
     );

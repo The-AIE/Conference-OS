@@ -70,6 +70,34 @@ import {
   type EmbedConfigDto,
 } from '@/lib/embed-config';
 
+/**
+ * #1193: when event start/end dates change and sessions already exist, the
+ * organizer must explicitly choose whether to keep or clear the schedule.
+ * Never auto-purge — silent delete is worse than stranded sessions.
+ */
+export type ScheduleOnDateChange = 'keep' | 'clear';
+
+export type UpdateEventDetailsResult =
+  | {
+      status: 'updated';
+      event: {
+        id: string;
+        slug: string;
+        name: string;
+        startDate: Date;
+        endDate: Date;
+      };
+    }
+  | {
+      status: 'needs_schedule_confirmation';
+      sessionCount: number;
+    };
+
+/** Calendar-day key in UTC — matches the date-only form inputs. */
+function calendarDayUtc(value: Date): string {
+  return value.toISOString().slice(0, 10);
+}
+
 export async function updateEventDetails(
   eventId: string,
   data: {
@@ -87,9 +115,17 @@ export async function updateEventDetails(
     xHandle: string | null;
     linkedinUrl: string | null;
     hashtag: string | null;
+  },
+  options?: {
+    /**
+     * Required when dates are changing and the event has Session rows.
+     * `keep` updates dates only; `clear` deletes all sessions in the same
+     * transaction as the date write. Omitted → no write, client must confirm.
+     */
+    scheduleOnDateChange?: ScheduleOnDateChange;
   }
-) {
-  await requireAdmin();
+): Promise<UpdateEventDetailsResult> {
+  const actorId = await requireAdmin();
 
   const timezone = data.timezone?.trim();
   if (!timezone) {
@@ -98,6 +134,14 @@ export async function updateEventDetails(
 
   if (!isEventType(data.eventType)) {
     throw new Error('Invalid event type');
+  }
+
+  if (
+    options?.scheduleOnDateChange !== undefined &&
+    options.scheduleOnDateChange !== 'keep' &&
+    options.scheduleOnDateChange !== 'clear'
+  ) {
+    throw new Error('Invalid schedule action for date change');
   }
 
   const validatedData = {
@@ -123,13 +167,85 @@ export async function updateEventDetails(
     xHandle: data.xHandle,
     hashtag: data.hashtag,
   };
-  const updated = await prisma.event.update({
+
+  const existing = await prisma.event.findUnique({
     where: { id: eventId },
-    data: validatedData,
+    select: {
+      id: true,
+      slug: true,
+      startDate: true,
+      endDate: true,
+      _count: { select: { sessions: true } },
+    },
+  });
+  if (!existing) {
+    throw new Error('Event not found');
+  }
+
+  const datesChanging =
+    calendarDayUtc(existing.startDate) !== calendarDayUtc(data.startDate) ||
+    calendarDayUtc(existing.endDate) !== calendarDayUtc(data.endDate);
+  const sessionCount = existing._count.sessions;
+  // Only prompt when there is session data at risk — zero sessions stays a
+  // silent one-step save (issue #1193 guardrail).
+  const needsScheduleConfirmation = datesChanging && sessionCount > 0;
+
+  if (needsScheduleConfirmation && !options?.scheduleOnDateChange) {
+    return { status: 'needs_schedule_confirmation', sessionCount };
+  }
+
+  // Never honor clear/keep unless confirmation was actually required —
+  // prevents a stale client from purging on a no-date-change save.
+  const shouldClearSchedule =
+    needsScheduleConfirmation && options?.scheduleOnDateChange === 'clear';
+
+  const updated = await prisma.$transaction(async (tx) => {
+    if (shouldClearSchedule) {
+      // CfpSubmission.session has no onDelete (defaults to Restrict) — null
+      // the FK first or session deleteMany fails when any talk is linked.
+      // Cascades cover SessionSpeaker, VirtualSession (+ attendees),
+      // SessionReview, SessionSignup, WorkshopMaterial, SessionPullQuote,
+      // SessionAttendanceEvidence. AttendanceException.sessionId is a plain
+      // string (no FK) so orphans are harmless and left alone.
+      await tx.cfpSubmission.updateMany({
+        where: { eventId, sessionId: { not: null } },
+        data: { sessionId: null },
+      });
+      const deleted = await tx.session.deleteMany({ where: { eventId } });
+      await tx.auditLog.create({
+        data: {
+          actorType: 'HUMAN',
+          actorId,
+          action: 'event.schedule_purged_on_date_change',
+          entityType: 'Event',
+          entityId: eventId,
+          diff: {
+            deletedSessionCount: deleted.count,
+            previousStartDate: existing.startDate.toISOString(),
+            previousEndDate: existing.endDate.toISOString(),
+            newStartDate: data.startDate.toISOString(),
+            newEndDate: data.endDate.toISOString(),
+          },
+        },
+      });
+    }
+
+    return tx.event.update({
+      where: { id: eventId },
+      data: validatedData,
+    });
   });
 
   revalidatePath(`/organizer/events/${data.slug}/settings`);
-  return updated;
+  if (existing.slug !== data.slug) {
+    revalidatePath(`/organizer/events/${existing.slug}/settings`);
+  }
+  if (shouldClearSchedule) {
+    revalidatePath(`/organizer/events/${updated.slug}/schedule`);
+    revalidatePath(`/events/${updated.slug}`);
+  }
+
+  return { status: 'updated', event: updated };
 }
 
 export async function updateEventVenue(eventId: string, venueId: string | null) {

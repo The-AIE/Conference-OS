@@ -15,6 +15,18 @@ interface ConfirmDialogProps {
   onConfirm: () => void;
   onCancel: () => void;
   isDangerous?: boolean;
+  /** Override the primary action label (default: Delete when dangerous, else Confirm). */
+  confirmLabel?: string;
+  /** Override the dismiss button label (default: Cancel). */
+  cancelLabel?: string;
+  /**
+   * Optional second affirmative action for two-choice decisions (e.g. keep
+   * schedule vs clear schedule on event date change — #1193). When set with
+   * onSecondary, renders between Cancel and the primary Confirm button.
+   */
+  secondaryLabel?: string;
+  onSecondary?: () => void;
+  secondaryIsDangerous?: boolean;
 }
 
 export default function ConfirmDialog({
@@ -24,7 +36,17 @@ export default function ConfirmDialog({
   onConfirm,
   onCancel,
   isDangerous = true,
+  confirmLabel,
+  cancelLabel = 'Cancel',
+  secondaryLabel,
+  onSecondary,
+  secondaryIsDangerous = false,
 }: ConfirmDialogProps) {
+  const showDangerIcon = isDangerous || secondaryIsDangerous;
+  const primaryLabel =
+    confirmLabel ?? (isDangerous ? 'Delete' : 'Confirm');
+  const hasSecondary = Boolean(secondaryLabel && onSecondary);
+
   return (
     <Dialog.Root open={open} onOpenChange={(nextOpen) => !nextOpen && onCancel()}>
       <Dialog.Portal>
@@ -32,7 +54,7 @@ export default function ConfirmDialog({
         <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-lg border border-gray-700 bg-gray-800 shadow-2xl focus:outline-none">
           <div className="space-y-4 p-6">
           <div className="flex items-start gap-3">
-            {isDangerous && (
+            {showDangerIcon && (
               <div className="flex-shrink-0">
                 <AlertTriangle aria-hidden="true" className="h-6 w-6 text-red-500" />
               </div>
@@ -47,15 +69,34 @@ export default function ConfirmDialog({
             </div>
           </div>
 
-          <div className="flex gap-3 justify-end pt-4 border-t border-gray-700">
+          <div
+            className={`flex gap-3 pt-4 border-t border-gray-700 ${
+              hasSecondary
+                ? 'flex-col-reverse sm:flex-row sm:flex-wrap sm:justify-end'
+                : 'justify-end'
+            }`}
+          >
             <Dialog.Close asChild>
               <button
                 type="button"
                 className="rounded-lg bg-gray-700 px-4 py-2 font-medium text-white transition hover:bg-gray-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
               >
-                Cancel
+                {cancelLabel}
               </button>
             </Dialog.Close>
+            {hasSecondary ? (
+              <button
+                type="button"
+                onClick={onSecondary}
+                className={`rounded-lg px-4 py-2 font-medium text-white transition focus-visible:outline-none focus-visible:ring-2 ${
+                  secondaryIsDangerous
+                    ? 'bg-red-600 hover:bg-red-700 focus-visible:ring-red-300'
+                    : 'bg-gray-600 hover:bg-gray-500 focus-visible:ring-blue-400'
+                }`}
+              >
+                {secondaryLabel}
+              </button>
+            ) : null}
             <button
               type="button"
               onClick={onConfirm}
@@ -65,7 +106,7 @@ export default function ConfirmDialog({
                   : 'bg-blue-600 hover:bg-blue-700 focus-visible:ring-blue-300'
               }`}
             >
-              {isDangerous ? 'Delete' : 'Confirm'}
+              {primaryLabel}
             </button>
           </div>
           </div>

@@ -9,9 +9,17 @@ import { useState } from 'react';
 import { Event, EventFormat, EventStatus, EventType } from '@prisma/client';
 import { FieldHelp, fieldHelpDescribedById } from '@/components/field-help';
 import { EVENT_TYPE_OPTIONS } from '@/lib/event-type';
-import { updateEventDetails } from '../actions';
+import {
+  updateEventDetails,
+  type ScheduleOnDateChange,
+} from '../actions';
 import { toast } from 'sonner';
 import { EventImageUploadButton } from './event-image-upload';
+// Reused destructive-action confirmation pattern (#322 / #1193): ConfirmDialog
+// is the only structured confirm dialog in this codebase (schedule-builder,
+// attendee-organizations, task-collab-panel). Import across the settings/
+// schedule boundary is reuse, not a new pattern.
+import ConfirmDialog from '../../schedule/components/confirm-dialog';
 
 interface EventDetailsSectionProps {
   event: Event;
@@ -45,6 +53,9 @@ const TIMEZONE_SUGGESTIONS = [
 
 export default function EventDetailsSection({ event }: EventDetailsSectionProps) {
   const [isLoading, setIsLoading] = useState(false);
+  const [scheduleConfirm, setScheduleConfirm] = useState<{
+    sessionCount: number;
+  } | null>(null);
   const [formData, setFormData] = useState({
     name: event.name,
     slug: event.slug,
@@ -70,28 +81,45 @@ export default function EventDetailsSection({ event }: EventDetailsSectionProps)
     }));
   };
 
-  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    setIsLoading(true);
+  const buildPayload = () => ({
+    name: formData.name,
+    slug: formData.slug,
+    description: formData.description || null,
+    startDate: new Date(formData.startDate),
+    endDate: new Date(formData.endDate),
+    status: formData.status as EventStatus,
+    eventFormat: formData.eventFormat as EventFormat,
+    eventType: formData.eventType as EventType,
+    timezone: formData.timezone,
+    bannerUrl: formData.bannerUrl || null,
+    websiteUrl: formData.websiteUrl || null,
+    xHandle: formData.xHandle || null,
+    linkedinUrl: formData.linkedinUrl || null,
+    hashtag: formData.hashtag || null,
+  });
 
+  const commitDetails = async (
+    scheduleOnDateChange?: ScheduleOnDateChange
+  ) => {
+    setIsLoading(true);
     try {
-      await updateEventDetails(event.id, {
-        name: formData.name,
-        slug: formData.slug,
-        description: formData.description || null,
-        startDate: new Date(formData.startDate),
-        endDate: new Date(formData.endDate),
-        status: formData.status as EventStatus,
-        eventFormat: formData.eventFormat as EventFormat,
-        eventType: formData.eventType as EventType,
-        timezone: formData.timezone,
-        bannerUrl: formData.bannerUrl || null,
-        websiteUrl: formData.websiteUrl || null,
-        xHandle: formData.xHandle || null,
-        linkedinUrl: formData.linkedinUrl || null,
-        hashtag: formData.hashtag || null,
-      });
-      toast.success('Event details updated successfully');
+      const result = await updateEventDetails(
+        event.id,
+        buildPayload(),
+        scheduleOnDateChange ? { scheduleOnDateChange } : undefined
+      );
+
+      if (result.status === 'needs_schedule_confirmation') {
+        setScheduleConfirm({ sessionCount: result.sessionCount });
+        return;
+      }
+
+      setScheduleConfirm(null);
+      toast.success(
+        scheduleOnDateChange === 'clear'
+          ? 'Event dates updated and schedule cleared'
+          : 'Event details updated successfully'
+      );
     } catch (error) {
       toast.error(
         error instanceof Error ? error.message : 'Failed to update event details'
@@ -101,6 +129,14 @@ export default function EventDetailsSection({ event }: EventDetailsSectionProps)
       setIsLoading(false);
     }
   };
+
+  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    await commitDetails();
+  };
+
+  const sessionCount = scheduleConfirm?.sessionCount ?? 0;
+  const sessionWord = sessionCount === 1 ? 'session' : 'sessions';
 
   return (
     <div className="max-w-2xl">
@@ -430,6 +466,26 @@ export default function EventDetailsSection({ event }: EventDetailsSectionProps)
           </button>
         </div>
       </form>
+
+      {/* #1193: only shown when the server reports dates are changing AND
+          sessions already exist. Keep is the safe default; clear is the
+          secondary destructive path. Cancel aborts with no write. */}
+      <ConfirmDialog
+        open={scheduleConfirm !== null}
+        title="Event dates are changing"
+        description={`This event has ${sessionCount} scheduled ${sessionWord}. Changing the dates may leave them scheduled outside the new event window. Keep the existing schedule as-is (you can adjust session times later), or clear the schedule so it can be rebuilt for the new dates.`}
+        isDangerous={false}
+        confirmLabel="Keep schedule"
+        secondaryLabel="Clear schedule"
+        secondaryIsDangerous
+        onConfirm={() => {
+          void commitDetails('keep');
+        }}
+        onSecondary={() => {
+          void commitDetails('clear');
+        }}
+        onCancel={() => setScheduleConfirm(null)}
+      />
     </div>
   );
 }
