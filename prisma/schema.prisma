@@ -4213,3 +4213,50 @@ model OrganizationLegalDocument {
   @@unique([organizationId, docType])
   @@index([organizationId, isPublished])
 }
+
+// ─── #1190 MCP OAuth discovery (RFC 8414 / 7591 / 9728) ───────
+// Minimal authorization-server surface so MCP clients can one-click
+// connect. Bridges to existing credentials (short-lived cos_ key with
+// mcp scope + event_admin role matching the Clerk mcpAdmin path).
+// Additive only: two new tables, no changes to existing models.
+
+/// Dynamically registered public OAuth client (RFC 7591). No client
+/// secret — PKCE public clients only.
+model McpOAuthClient {
+  id                      String   @id @default(cuid())
+  /// Opaque client_id returned at registration (mcp_oauth_…).
+  clientId                String   @unique
+  clientName              String?
+  redirectUris            String[]
+  grantTypes              String[] @default(["authorization_code"])
+  responseTypes           String[] @default(["code"])
+  /// Always "none" for public PKCE clients.
+  tokenEndpointAuthMethod String   @default("none")
+  createdAt               DateTime @default(now())
+  codes                   McpOAuthAuthorizationCode[]
+
+  @@index([createdAt])
+}
+
+/// Short-lived authorization code issued after Clerk sign-in + mcpAdmin gate.
+/// codeHash is SHA-256 of the opaque code; plaintext is never stored.
+model McpOAuthAuthorizationCode {
+  id                  String    @id @default(cuid())
+  codeHash            String    @unique
+  clientId            String
+  client              McpOAuthClient @relation(fields: [clientId], references: [clientId], onDelete: Cascade)
+  redirectUri         String
+  /// PKCE S256 challenge (base64url SHA-256 of verifier).
+  codeChallenge       String
+  codeChallengeMethod String    @default("S256")
+  clerkUserId         String
+  /// Optional RFC 8707 resource indicator (MCP server URI).
+  resource            String?
+  expiresAt           DateTime
+  usedAt              DateTime?
+  createdAt           DateTime  @default(now())
+
+  @@index([clientId])
+  @@index([expiresAt])
+  @@index([clerkUserId])
+}

@@ -72,12 +72,18 @@ export async function GET() {
       "MCP endpoint for AI agent connectivity. JSON-RPC POST with dual auth: " +
       "API key Bearer (cos_…, scopes include mcp) or Clerk session/OAuth JWT " +
       "with publicMetadata.mcpAdmin=true (content-only event_admin tools). " +
-      "Sensitive non-content tools are denylisted.",
+      "Sensitive non-content tools are denylisted. " +
+      "OAuth discovery (#1190): /.well-known/oauth-protected-resource and " +
+      "/.well-known/oauth-authorization-server for one-click MCP connectors.",
     manifest: "/.well-known/mcp.json",
     auth: {
       apiKey: "Authorization: Bearer cos_<token> (ApiKey.mcpRole)",
       clerk:
         "Authorization: Bearer <clerk-jwt> or signed-in session; requires publicMetadata.mcpAdmin",
+      oauthDiscovery: {
+        protectedResource: "/.well-known/oauth-protected-resource",
+        authorizationServer: "/.well-known/oauth-authorization-server",
+      },
     },
   });
 }

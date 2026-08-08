@@ -1,0 +1,690 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+/**
+ * MCP OAuth authorization-server surface (#1190).
+ *
+ * Discovery (RFC 8414 / 9728) + dynamic client registration (RFC 7591) +
+ * authorization-code + PKCE so MCP clients can one-click connect.
+ *
+ * Does NOT invent a new credential type: token exchange mints a short-lived
+ * ConferenceOS API key (`cos_…`) with the `mcp` scope and the same role the
+ * Clerk mcpAdmin path already grants (`event_admin` / content-only). The
+ * existing `resolveMcpAuth` path accepts that token unchanged.
+ *
+ * The mcpAdmin gate is the shared helper from `mcp-admin-metadata.ts` —
+ * the same check `mcp-auth.ts` applies on the Clerk JWT path. Do not
+ * reimplement that boolean elsewhere.
+ */
+
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import type { ActorType } from "@prisma/client";
+import bcrypt from "bcryptjs";
+import { prisma } from "./db";
+import { CLERK_MCP_ADMIN_ROLE } from "./mcp-acl";
+import {
+  asPublicMetadata,
+  isMcpAdminEnabled,
+} from "./mcp-admin-metadata";
+import {
+  MCP_OAUTH_PATHS,
+  buildAuthorizationServerMetadata,
+  buildMcpWwwAuthenticate,
+  buildProtectedResourceMetadata,
+  mcpOAuthPaths,
+  resolveMcpOAuthOrigin,
+} from "./mcp-oauth-metadata";
+
+export {
+  MCP_OAUTH_PATHS,
+  buildAuthorizationServerMetadata,
+  buildMcpWwwAuthenticate,
+  buildProtectedResourceMetadata,
+  mcpOAuthPaths,
+  resolveMcpOAuthOrigin,
+};
+
+/** Opaque client_id prefix so logs and UI can identify OAuth clients. */
+export const MCP_OAUTH_CLIENT_ID_PREFIX = "mcp_oauth_";
+
+/** Authorization codes live 10 minutes (OAuth 2.1 guidance: short-lived). */
+export const MCP_OAUTH_CODE_TTL_MS = 10 * 60 * 1000;
+
+/** Access tokens (cos_ keys) expire after 24 hours. */
+export const MCP_OAUTH_ACCESS_TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
+
+/** Only S256 PKCE is accepted (OAuth 2.1 / MCP requirement). */
+export const MCP_OAUTH_CODE_CHALLENGE_METHOD = "S256" as const;
+
+// ─── Redirect URI validation ─────────────────────────────────
+
+/**
+ * Accept only https://… or loopback http:// (localhost / 127.0.0.1 / [::1]).
+ * Rejects fragments and empty values. Exact-match registration later.
+ */
+export function isAllowedRedirectUri(uri: string): boolean {
+  if (!uri || typeof uri !== "string") return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(uri);
+  } catch {
+    return false;
+  }
+  if (parsed.hash) return false;
+  if (parsed.protocol === "https:") return true;
+  if (parsed.protocol === "http:") {
+    const host = parsed.hostname.toLowerCase();
+    return (
+      host === "localhost" ||
+      host === "127.0.0.1" ||
+      host === "[::1]" ||
+      host === "::1"
+    );
+  }
+  // Custom schemes (e.g. cursor://, vscode://) used by some desktop MCP clients.
+  // Require a non-empty scheme that is not a known dangerous scheme.
+  if (/^[a-z][a-z0-9+.-]*:$/i.test(parsed.protocol)) {
+    const scheme = parsed.protocol.slice(0, -1).toLowerCase();
+    if (scheme === "javascript" || scheme === "data" || scheme === "file") {
+      return false;
+    }
+    return true;
+  }
+  return false;
+}
+
+// ─── PKCE ────────────────────────────────────────────────────
+
+/** RFC 7636 S256: BASE64URL(SHA256(ASCII(code_verifier))). */
+export function pkceS256Challenge(verifier: string): string {
+  return createHash("sha256").update(verifier, "ascii").digest("base64url");
+}
+
+export function timingSafeEqualString(a: string, b: string): boolean {
+  try {
+    const ba = Buffer.from(a);
+    const bb = Buffer.from(b);
+    if (ba.length !== bb.length) return false;
+    return timingSafeEqual(ba, bb);
+  } catch {
+    return false;
+  }
+}
+
+export function verifyPkceS256(
+  codeVerifier: string,
+  codeChallenge: string
+): boolean {
+  if (!codeVerifier || !codeChallenge) return false;
+  // RFC 7636: verifier length 43–128.
+  if (codeVerifier.length < 43 || codeVerifier.length > 128) return false;
+  const expected = pkceS256Challenge(codeVerifier);
+  return timingSafeEqualString(expected, codeChallenge);
+}
+
+export function hashAuthorizationCode(code: string): string {
+  return createHash("sha256").update(code, "utf8").digest("hex");
+}
+
+function newClientId(): string {
+  return `${MCP_OAUTH_CLIENT_ID_PREFIX}${randomBytes(16).toString("hex")}`;
+}
+
+function newAuthorizationCode(): string {
+  return randomBytes(32).toString("base64url");
+}
+
+// ─── Dynamic client registration (RFC 7591) ──────────────────
+
+export type RegisterClientInput = {
+  redirect_uris?: unknown;
+  client_name?: unknown;
+  grant_types?: unknown;
+  response_types?: unknown;
+  token_endpoint_auth_method?: unknown;
+};
+
+export type RegisterClientResult =
+  | {
+      ok: true;
+      client_id: string;
+      client_name: string | null;
+      redirect_uris: string[];
+      grant_types: string[];
+      response_types: string[];
+      token_endpoint_auth_method: string;
+      client_id_issued_at: number;
+    }
+  | { ok: false; error: string; error_description: string; status: number };
+
+export async function registerMcpOAuthClient(
+  input: RegisterClientInput
+): Promise<RegisterClientResult> {
+  const rawUris = input.redirect_uris;
+  if (!Array.isArray(rawUris) || rawUris.length === 0) {
+    return {
+      ok: false,
+      error: "invalid_client_metadata",
+      error_description: "redirect_uris is required and must be a non-empty array",
+      status: 400,
+    };
+  }
+
+  const redirectUris: string[] = [];
+  for (const u of rawUris) {
+    if (typeof u !== "string" || !isAllowedRedirectUri(u)) {
+      return {
+        ok: false,
+        error: "invalid_redirect_uri",
+        error_description: `Redirect URI not allowed: ${String(u)}`,
+        status: 400,
+      };
+    }
+    redirectUris.push(u);
+  }
+
+  // Public PKCE clients only.
+  const authMethod =
+    typeof input.token_endpoint_auth_method === "string"
+      ? input.token_endpoint_auth_method
+      : "none";
+  if (authMethod !== "none") {
+    return {
+      ok: false,
+      error: "invalid_client_metadata",
+      error_description:
+        'Only token_endpoint_auth_method "none" (public PKCE clients) is supported',
+      status: 400,
+    };
+  }
+
+  if (input.grant_types !== undefined) {
+    if (!Array.isArray(input.grant_types)) {
+      return {
+        ok: false,
+        error: "invalid_client_metadata",
+        error_description: "grant_types must be an array",
+        status: 400,
+      };
+    }
+    for (const g of input.grant_types) {
+      if (g !== "authorization_code") {
+        return {
+          ok: false,
+          error: "invalid_client_metadata",
+          error_description: `Unsupported grant_type: ${String(g)}`,
+          status: 400,
+        };
+      }
+    }
+  }
+
+  if (input.response_types !== undefined) {
+    if (!Array.isArray(input.response_types)) {
+      return {
+        ok: false,
+        error: "invalid_client_metadata",
+        error_description: "response_types must be an array",
+        status: 400,
+      };
+    }
+    for (const r of input.response_types) {
+      if (r !== "code") {
+        return {
+          ok: false,
+          error: "invalid_client_metadata",
+          error_description: `Unsupported response_type: ${String(r)}`,
+          status: 400,
+        };
+      }
+    }
+  }
+
+  const clientName =
+    typeof input.client_name === "string" && input.client_name.trim()
+      ? input.client_name.trim().slice(0, 200)
+      : null;
+
+  const clientId = newClientId();
+  const created = await prisma.mcpOAuthClient.create({
+    data: {
+      clientId,
+      clientName,
+      redirectUris,
+      grantTypes: ["authorization_code"],
+      responseTypes: ["code"],
+      tokenEndpointAuthMethod: "none",
+    },
+  });
+
+  return {
+    ok: true,
+    client_id: created.clientId,
+    client_name: created.clientName,
+    redirect_uris: created.redirectUris,
+    grant_types: created.grantTypes,
+    response_types: created.responseTypes,
+    token_endpoint_auth_method: created.tokenEndpointAuthMethod,
+    client_id_issued_at: Math.floor(created.createdAt.getTime() / 1000),
+  };
+}
+
+// ─── Authorization endpoint helpers ──────────────────────────
+
+export type AuthorizeQuery = {
+  response_type?: string | null;
+  client_id?: string | null;
+  redirect_uri?: string | null;
+  code_challenge?: string | null;
+  code_challenge_method?: string | null;
+  state?: string | null;
+  scope?: string | null;
+  resource?: string | null;
+};
+
+export type AuthorizeValidationFailure = {
+  ok: false;
+  /** When redirect_uri is untrusted, do not redirect — render error. */
+  redirectSafe: boolean;
+  error: string;
+  error_description: string;
+  redirect_uri?: string;
+  state?: string | null;
+};
+
+export type AuthorizeValidationSuccess = {
+  ok: true;
+  clientId: string;
+  redirectUri: string;
+  codeChallenge: string;
+  state: string | null;
+  resource: string | null;
+};
+
+export async function validateAuthorizeRequest(
+  query: AuthorizeQuery
+): Promise<AuthorizeValidationSuccess | AuthorizeValidationFailure> {
+  const responseType = query.response_type?.trim() ?? "";
+  const clientId = query.client_id?.trim() ?? "";
+  const redirectUri = query.redirect_uri?.trim() ?? "";
+  const codeChallenge = query.code_challenge?.trim() ?? "";
+  const method = (query.code_challenge_method?.trim() ||
+    MCP_OAUTH_CODE_CHALLENGE_METHOD) as string;
+  const state = query.state ?? null;
+  const resource = query.resource?.trim() || null;
+
+  if (!clientId) {
+    return {
+      ok: false,
+      redirectSafe: false,
+      error: "invalid_request",
+      error_description: "client_id is required",
+    };
+  }
+
+  const client = await prisma.mcpOAuthClient.findUnique({
+    where: { clientId },
+  });
+  if (!client) {
+    return {
+      ok: false,
+      redirectSafe: false,
+      error: "invalid_client",
+      error_description: "Unknown client_id",
+    };
+  }
+
+  if (!redirectUri || !client.redirectUris.includes(redirectUri)) {
+    return {
+      ok: false,
+      redirectSafe: false,
+      error: "invalid_request",
+      error_description:
+        "redirect_uri is required and must exactly match a registered URI",
+    };
+  }
+
+  if (responseType !== "code") {
+    return {
+      ok: false,
+      redirectSafe: true,
+      error: "unsupported_response_type",
+      error_description: 'Only response_type "code" is supported',
+      redirect_uri: redirectUri,
+      state,
+    };
+  }
+
+  if (!codeChallenge) {
+    return {
+      ok: false,
+      redirectSafe: true,
+      error: "invalid_request",
+      error_description: "code_challenge is required (PKCE)",
+      redirect_uri: redirectUri,
+      state,
+    };
+  }
+
+  if (method !== MCP_OAUTH_CODE_CHALLENGE_METHOD) {
+    return {
+      ok: false,
+      redirectSafe: true,
+      error: "invalid_request",
+      error_description: `code_challenge_method must be ${MCP_OAUTH_CODE_CHALLENGE_METHOD}`,
+      redirect_uri: redirectUri,
+      state,
+    };
+  }
+
+  // S256 challenges are base64url of 32 bytes → typically 43 chars.
+  if (codeChallenge.length < 43 || codeChallenge.length > 128) {
+    return {
+      ok: false,
+      redirectSafe: true,
+      error: "invalid_request",
+      error_description: "code_challenge has invalid length",
+      redirect_uri: redirectUri,
+      state,
+    };
+  }
+
+  return {
+    ok: true,
+    clientId,
+    redirectUri,
+    codeChallenge,
+    state,
+    resource,
+  };
+}
+
+/**
+ * Same mcpAdmin gate as `resolveClerkMcpPrincipal` / `buildClerkMcpContext`
+ * in mcp-auth.ts — boolean true on publicMetadata.mcpAdmin only.
+ */
+export function clerkUserHasMcpAdmin(publicMetadata: unknown): boolean {
+  return isMcpAdminEnabled(asPublicMetadata(publicMetadata));
+}
+
+export async function issueAuthorizationCode(input: {
+  clientId: string;
+  redirectUri: string;
+  codeChallenge: string;
+  clerkUserId: string;
+  resource?: string | null;
+  now?: number;
+}): Promise<{ code: string; expiresAt: Date }> {
+  const now = input.now ?? Date.now();
+  const code = newAuthorizationCode();
+  const codeHash = hashAuthorizationCode(code);
+  const expiresAt = new Date(now + MCP_OAUTH_CODE_TTL_MS);
+
+  await prisma.mcpOAuthAuthorizationCode.create({
+    data: {
+      codeHash,
+      clientId: input.clientId,
+      redirectUri: input.redirectUri,
+      codeChallenge: input.codeChallenge,
+      codeChallengeMethod: MCP_OAUTH_CODE_CHALLENGE_METHOD,
+      clerkUserId: input.clerkUserId,
+      resource: input.resource ?? null,
+      expiresAt,
+    },
+  });
+
+  return { code, expiresAt };
+}
+
+export function appendOAuthRedirectParams(
+  redirectUri: string,
+  params: Record<string, string | null | undefined>
+): string {
+  const url = new URL(redirectUri);
+  for (const [k, v] of Object.entries(params)) {
+    if (v != null && v !== "") url.searchParams.set(k, v);
+  }
+  return url.toString();
+}
+
+// ─── Token endpoint ──────────────────────────────────────────
+
+export type TokenRequestBody = {
+  grant_type?: unknown;
+  code?: unknown;
+  redirect_uri?: unknown;
+  client_id?: unknown;
+  code_verifier?: unknown;
+  resource?: unknown;
+};
+
+export type TokenResult =
+  | {
+      ok: true;
+      access_token: string;
+      token_type: "Bearer";
+      expires_in: number;
+      scope: string;
+    }
+  | {
+      ok: false;
+      error: string;
+      error_description: string;
+      status: number;
+    };
+
+/**
+ * Mint a short-lived cos_ API key with the same capability surface as a
+ * Clerk mcpAdmin human: role event_admin, eventId null, scopes ["mcp"] only.
+ * Reuses the same hashing/prefix scheme as mintApiKey without expanding
+ * REST scopes beyond what the Clerk path receives.
+ */
+export async function mintMcpOAuthAccessToken(input: {
+  clerkUserId: string;
+  clientId: string;
+  now?: number;
+}): Promise<
+  | { ok: true; token: string; expiresIn: number; keyId: string }
+  | { ok: false; error: string }
+> {
+  try {
+    const now = input.now ?? Date.now();
+    const expiresIn = Math.floor(MCP_OAUTH_ACCESS_TOKEN_TTL_MS / 1000);
+    const expiresAt = new Date(now + MCP_OAUTH_ACCESS_TOKEN_TTL_MS);
+    const token = `cos_${randomBytes(24).toString("hex")}`;
+    const keyHash = await bcrypt.hash(token, 10);
+    const keyPrefix = token.slice(0, 12);
+    const name = `MCP OAuth · ${input.clientId.slice(0, 24)}`;
+
+    const key = await prisma.apiKey.create({
+      data: {
+        name,
+        keyHash,
+        keyPrefix,
+        // Scope limited to mcp — matches Clerk path (scopes: ["mcp"]).
+        scopes: ["mcp"],
+        // Same role as CLERK_MCP_ADMIN_ROLE; system-wide (null eventId) like humans.
+        mcpRole: CLERK_MCP_ADMIN_ROLE,
+        eventId: null,
+        expiresAt,
+        createdBy: input.clerkUserId,
+      },
+      select: { id: true },
+    });
+
+    await prisma.auditLog.create({
+      data: {
+        actorType: "HUMAN" satisfies ActorType,
+        actorId: input.clerkUserId,
+        action: "CREATE_API_KEY",
+        entityType: "api_key",
+        entityId: key.id,
+        diff: {
+          name,
+          role: CLERK_MCP_ADMIN_ROLE,
+          eventId: null,
+          source: "mcp_oauth",
+          clientId: input.clientId,
+        },
+      },
+    });
+
+    return { ok: true, token, expiresIn, keyId: key.id };
+  } catch (err) {
+    const message =
+      err instanceof Error ? err.message : "Failed to mint access token";
+    return { ok: false, error: message };
+  }
+}
+
+export async function exchangeAuthorizationCode(
+  body: TokenRequestBody,
+  now = Date.now()
+): Promise<TokenResult> {
+  if (body.grant_type !== "authorization_code") {
+    return {
+      ok: false,
+      error: "unsupported_grant_type",
+      error_description: 'Only grant_type "authorization_code" is supported',
+      status: 400,
+    };
+  }
+
+  const code = typeof body.code === "string" ? body.code.trim() : "";
+  const redirectUri =
+    typeof body.redirect_uri === "string" ? body.redirect_uri.trim() : "";
+  const clientId =
+    typeof body.client_id === "string" ? body.client_id.trim() : "";
+  const codeVerifier =
+    typeof body.code_verifier === "string" ? body.code_verifier : "";
+
+  if (!code || !redirectUri || !clientId || !codeVerifier) {
+    return {
+      ok: false,
+      error: "invalid_request",
+      error_description:
+        "code, redirect_uri, client_id, and code_verifier are required",
+      status: 400,
+    };
+  }
+
+  const client = await prisma.mcpOAuthClient.findUnique({
+    where: { clientId },
+  });
+  if (!client) {
+    return {
+      ok: false,
+      error: "invalid_client",
+      error_description: "Unknown client_id",
+      status: 401,
+    };
+  }
+
+  const codeHash = hashAuthorizationCode(code);
+  const record = await prisma.mcpOAuthAuthorizationCode.findUnique({
+    where: { codeHash },
+  });
+
+  if (!record) {
+    return {
+      ok: false,
+      error: "invalid_grant",
+      error_description: "Invalid authorization code",
+      status: 400,
+    };
+  }
+
+  if (record.usedAt) {
+    return {
+      ok: false,
+      error: "invalid_grant",
+      error_description: "Authorization code has already been used",
+      status: 400,
+    };
+  }
+
+  if (record.expiresAt.getTime() <= now) {
+    return {
+      ok: false,
+      error: "invalid_grant",
+      error_description: "Authorization code has expired",
+      status: 400,
+    };
+  }
+
+  if (record.clientId !== clientId) {
+    return {
+      ok: false,
+      error: "invalid_grant",
+      error_description: "client_id does not match the authorization code",
+      status: 400,
+    };
+  }
+
+  if (record.redirectUri !== redirectUri) {
+    return {
+      ok: false,
+      error: "invalid_grant",
+      error_description: "redirect_uri does not match the authorization request",
+      status: 400,
+    };
+  }
+
+  if (record.codeChallengeMethod !== MCP_OAUTH_CODE_CHALLENGE_METHOD) {
+    return {
+      ok: false,
+      error: "invalid_grant",
+      error_description: "Unsupported code_challenge_method on stored code",
+      status: 400,
+    };
+  }
+
+  if (!verifyPkceS256(codeVerifier, record.codeChallenge)) {
+    return {
+      ok: false,
+      error: "invalid_grant",
+      error_description: "PKCE code_verifier does not match code_challenge",
+      status: 400,
+    };
+  }
+
+  // Mark used before minting so concurrent exchanges cannot double-spend.
+  const marked = await prisma.mcpOAuthAuthorizationCode.updateMany({
+    where: { id: record.id, usedAt: null },
+    data: { usedAt: new Date(now) },
+  });
+  if (marked.count !== 1) {
+    return {
+      ok: false,
+      error: "invalid_grant",
+      error_description: "Authorization code has already been used",
+      status: 400,
+    };
+  }
+
+  const minted = await mintMcpOAuthAccessToken({
+    clerkUserId: record.clerkUserId,
+    clientId,
+    now,
+  });
+
+  if (!minted.ok) {
+    return {
+      ok: false,
+      error: "server_error",
+      error_description: minted.error,
+      status: 500,
+    };
+  }
+
+  return {
+    ok: true,
+    access_token: minted.token,
+    token_type: "Bearer",
+    expires_in: minted.expiresIn,
+    scope: "mcp",
+  };
+}

@@ -24,20 +24,36 @@ import {
   asPublicMetadata,
   isMcpAdminEnabled,
 } from "./mcp-admin-metadata";
+import {
+  buildMcpWwwAuthenticate,
+  resolveMcpOAuthOrigin,
+} from "./mcp-oauth-metadata";
 
 const API_KEY_PREFIX = "cos_";
 
 function jsonRpcAuthError(
   status: number,
-  message: string
+  message: string,
+  requestUrl?: string
 ): NextResponse {
+  const headers: Record<string, string> = {};
+  // RFC 9728: point MCP clients at protected-resource metadata on 401.
+  if (status === 401) {
+    try {
+      headers["WWW-Authenticate"] = buildMcpWwwAuthenticate(
+        resolveMcpOAuthOrigin(requestUrl)
+      );
+    } catch {
+      // Never fail auth error construction on metadata helpers.
+    }
+  }
   return NextResponse.json(
     {
       jsonrpc: "2.0",
       id: 0,
       error: { code: status === 401 ? -32001 : -32003, message },
     },
-    { status }
+    { status, headers }
   );
 }
 
@@ -60,6 +76,7 @@ export async function resolveMcpAuth(
   req: NextRequest
 ): Promise<McpAuthContext | NextResponse> {
   const token = bearerToken(req);
+  const requestUrl = req.url;
 
   // Prefer explicit ConferenceOS API keys (always cos_ prefix).
   if (token && looksLikeApiKey(token)) {
@@ -71,7 +88,7 @@ export async function resolveMcpAuth(
         (body && typeof body === "object" && "error" in body && typeof body.error === "string"
           ? body.error
           : null) || "Invalid API key";
-      return jsonRpcAuthError(result.status, message);
+      return jsonRpcAuthError(result.status, message, requestUrl);
     }
     return {
       keyId: result.keyId,
@@ -88,12 +105,14 @@ export async function resolveMcpAuth(
     if (token) {
       return jsonRpcAuthError(
         401,
-        "Clerk is not configured; use an API key with the mcp scope."
+        "Clerk is not configured; use an API key with the mcp scope.",
+        requestUrl
       );
     }
     return jsonRpcAuthError(
       401,
-      "Missing Authorization Bearer token (API key or Clerk JWT)."
+      "Missing Authorization Bearer token (API key or Clerk JWT).",
+      requestUrl
     );
   }
 
@@ -105,13 +124,15 @@ export async function resolveMcpAuth(
     // Non-cos_ Bearer that failed Clerk verification.
     return jsonRpcAuthError(
       401,
-      "Invalid Bearer token. Use a ConferenceOS API key (cos_…) or a Clerk session/OAuth JWT with mcpAdmin enabled."
+      "Invalid Bearer token. Use a ConferenceOS API key (cos_…) or a Clerk session/OAuth JWT with mcpAdmin enabled.",
+      requestUrl
     );
   }
 
   return jsonRpcAuthError(
     401,
-    "Unauthorized. Authenticate with Authorization: Bearer <api-key|clerk-jwt> or a signed-in Clerk session with publicMetadata.mcpAdmin=true."
+    "Unauthorized. Authenticate with Authorization: Bearer <api-key|clerk-jwt> or a signed-in Clerk session with publicMetadata.mcpAdmin=true.",
+    requestUrl
   );
 }
 

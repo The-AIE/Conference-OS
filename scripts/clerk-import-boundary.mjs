@@ -31,6 +31,12 @@ export const ALLOWED_CLERK_IMPORT_FILES = new Set([
   "src/lib/mcp-admin-users.ts",
   "src/lib/mcp-auth.ts",
   "src/lib/meetup-member-link.ts",
+  // #1190: OAuth authorize endpoint does the same raw mcpAdmin publicMetadata
+  // lookup as mcp-auth.ts's Clerk-JWT path — same exception category, not a
+  // new one. resolveClerkIdentity()'s IdentityActor drops publicMetadata
+  // down to a derived `role` string, which loses the mcpAdmin bit this route
+  // needs.
+  "src/app/api/oauth/authorize/route.ts",
 ]);
 
 const DIRECT_CLERK_IMPORT =

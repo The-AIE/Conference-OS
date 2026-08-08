@@ -414,6 +414,44 @@ export const API_SURFACE: readonly ApiRouteEntry[] = [
     ],
   },
 
+  // ── OAuth (MCP connector discovery, #1190) ─────────────────────────
+  {
+    path: "/api/oauth/authorize",
+    source: "src/app/api/oauth/authorize/route.ts",
+    audience: "platform",
+    operations: [
+      {
+        method: "GET",
+        summary: "OAuth authorization endpoint — redirects through Clerk sign-in, gates on publicMetadata.mcpAdmin, issues a short-lived PKCE authorization code",
+        auth: "none",
+      },
+    ],
+  },
+  {
+    path: "/api/oauth/register",
+    source: "src/app/api/oauth/register/route.ts",
+    audience: "platform",
+    operations: [
+      {
+        method: "POST",
+        summary: "Dynamic client registration (RFC 7591) for public PKCE MCP clients",
+        auth: "none",
+      },
+    ],
+  },
+  {
+    path: "/api/oauth/token",
+    source: "src/app/api/oauth/token/route.ts",
+    audience: "platform",
+    operations: [
+      {
+        method: "POST",
+        summary: "Exchange an authorization code + PKCE verifier for an MCP access token",
+        auth: "none",
+      },
+    ],
+  },
+
   // ── OG images ───────────────────────────────────────────────────────
   {
     path: "/api/og/quote-card",
