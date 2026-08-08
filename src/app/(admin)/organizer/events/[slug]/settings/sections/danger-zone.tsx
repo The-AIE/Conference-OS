@@ -60,14 +60,26 @@ export default function DangerZoneSection({ event }: DangerZoneSectionProps) {
         ) : (
           <div className="space-y-4 rounded-lg bg-red-900/30 p-4 border border-red-900/50">
             <p className="text-sm text-red-200">
-              This action cannot be undone. Type the event name <span className="font-bold">{event.name}</span> to confirm deletion.
+              This action cannot be undone. Type the event name{' '}
+              <span
+                className="select-none font-bold"
+                onCopy={(e) => e.preventDefault()}
+                onCut={(e) => e.preventDefault()}
+                onContextMenu={(e) => e.preventDefault()}
+                onDragStart={(e) => e.preventDefault()}
+                title="Read it and type it — this can't be copied."
+              >
+                {event.name}
+              </span>{' '}
+              to confirm deletion. It can&apos;t be copied — type it out.
             </p>
 
             <input
               type="text"
               value={confirmationInput}
               onChange={(e) => setConfirmationInput(e.target.value)}
-              placeholder="Enter event name"
+              onPaste={(e) => e.preventDefault()}
+              placeholder="Type the event name — pasting is disabled"
               className="w-full rounded-lg bg-red-900/50 border border-red-900/70 px-4 py-2 text-white placeholder-red-300/50 focus:border-red-700 focus:outline-none"
             />
 
