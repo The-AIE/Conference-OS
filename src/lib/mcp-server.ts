@@ -14,6 +14,7 @@ import {
   isDeniedMcpTool,
   mcpAuditActor,
   MCP_READ_ONLY_ACL,
+  principalHasScopes,
   roleCanReach,
   type McpAccessMode,
   type McpAuthContext,
@@ -25,6 +26,7 @@ import { notifyCfpStatusChange } from "./cfp-comms";
 import { mintApiKey } from "./api-keys";
 import { buildSegmentRegistrationWhere } from "./segments";
 import { MCP_CRM_TOOLS } from "./mcp-crm";
+import { MCP_EXPENSE_TOOLS } from "./mcp-expenses";
 
 // ─── JSON-RPC Types ──────────────────────────────────────
 
@@ -103,6 +105,11 @@ interface ToolDescriptor {
   tier: McpToolTier;
   /** Whether the tool mutates state (affects audit-log action naming). */
   write: boolean;
+  /**
+   * Extra ApiKey scopes required beyond role tier (e.g. expenses:write).
+   * Enforced at tools/call via principalHasScopes — fail closed.
+   */
+  requiredScopes?: readonly string[];
   handler: ToolHandler;
 }
 
@@ -167,14 +174,15 @@ function makeDef(
   inputSchema: McpInputSchema,
   behaviorSummary: string,
   tier: McpToolTier,
-  write: boolean
+  write: boolean,
+  requiredScopes?: readonly string[]
 ): McpToolDefinition {
   return {
     name,
     description,
     inputSchema,
     behaviorSummary,
-    acl: aclForTool(tier, write),
+    acl: aclForTool(tier, write, requiredScopes),
   };
 }
 
@@ -1481,6 +1489,23 @@ const REGISTRY: ToolDescriptor[] = [
       t.write
     ),
   })),
+
+  // ── Expenses / budget (#1188) — agents populate event P&L ──
+  ...MCP_EXPENSE_TOOLS.map((t) => ({
+    tier: t.tier,
+    write: t.write,
+    requiredScopes: t.requiredScopes,
+    handler: t.handler,
+    def: makeDef(
+      t.name,
+      t.description,
+      t.inputSchema,
+      t.behaviorSummary,
+      t.tier,
+      t.write,
+      t.requiredScopes
+    ),
+  })),
 ];
 
 const BY_NAME = new Map(REGISTRY.map((t) => [t.def.name, t]));
@@ -1507,6 +1532,8 @@ export interface McpCapability {
   requiredPermission: McpPermission;
   /** Minimum role (enforced on tools/call via authorizeToolCall). */
   minRole: McpToolAcl["minRole"];
+  /** Extra scopes (e.g. expenses:write) enforced at tools/call. */
+  requiredScopes?: readonly string[];
   /** Single-line ACL summary suitable for UI. */
   aclSummary: string;
 }
@@ -1528,6 +1555,9 @@ export function listMcpCapabilities(
       access: tool.acl.access,
       requiredPermission: tool.acl.requiredPermission,
       minRole: tool.acl.minRole,
+      ...(tool.acl.requiredScopes && tool.acl.requiredScopes.length > 0
+        ? { requiredScopes: tool.acl.requiredScopes }
+        : {}),
       aclSummary: describeMcpAcl(tool.acl),
     }));
 }
@@ -1683,6 +1713,20 @@ export async function handleMcpRequest(
         jsonrpc: "2.0",
         id,
         error: { code: authz.code, message: authz.message },
+      };
+    }
+
+    // ── ACL: additional scopes (e.g. expenses:write for budget tools) ──
+    // Fail closed: missing scopes deny the call even when role tier is high.
+    if (!principalHasScopes(ctx, tool.requiredScopes)) {
+      const need = (tool.requiredScopes ?? []).join(", ");
+      return {
+        jsonrpc: "2.0",
+        id,
+        error: {
+          code: -32003,
+          message: `This tool requires the ${need} scope in addition to role authorization.`,
+        },
       };
     }
 

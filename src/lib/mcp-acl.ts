@@ -37,9 +37,18 @@ export type McpAccessMode = "read" | "write";
 /**
  * Permission string required on the authenticating principal.
  * Today every MCP call needs the ApiKey scope `"mcp"`. Role tiers refine
- * which tools are listed and callable after that gate.
+ * which tools are listed and callable after that gate. Some tools also
+ * require additional scopes (see `requiredScopes` / `MCP_SCOPE_EXPENSES_WRITE`).
  */
 export type McpPermission = "mcp";
+
+/**
+ * Distinct scope for expense/budget write tools (#1188).
+ * Granting schedule / event write must NOT confer P&L write.
+ * Not included in DEFAULT_SCOPES_FOR_ROLE — mint keys with this scope
+ * explicitly when an agent is allowed to populate budgets.
+ */
+export const MCP_SCOPE_EXPENSES_WRITE = "expenses:write";
 
 /**
  * Mintable MCP roles stored on ApiKey.mcpRole.
@@ -294,6 +303,12 @@ export interface McpToolAcl {
    * Enforced at tools/call via authorizeToolCall + roleCanReach.
    */
   minRole: McpMinRole;
+  /**
+   * Additional ApiKey scopes required beyond `requiredPermission` / role tier.
+   * Used for financial writes (#1188): tools may require `expenses:write`.
+   * Enforced at tools/call via principalHasScopes (fail closed).
+   */
+  requiredScopes?: readonly string[];
 }
 
 /** Default ACL for production read-only MCP tools. */
@@ -303,13 +318,34 @@ export const MCP_READ_ONLY_ACL: McpToolAcl = {
   minRole: "read_only",
 };
 
-/** Build ACL metadata for a tool from its tier and write flag. */
-export function aclForTool(tier: McpToolTier, write: boolean): McpToolAcl {
+/** Build ACL metadata for a tool from its tier, write flag, and optional extra scopes. */
+export function aclForTool(
+  tier: McpToolTier,
+  write: boolean,
+  requiredScopes?: readonly string[]
+): McpToolAcl {
   return {
     access: write ? "write" : "read",
     requiredPermission: "mcp",
     minRole: minRoleForTier(tier),
+    ...(requiredScopes && requiredScopes.length > 0
+      ? { requiredScopes: [...requiredScopes] }
+      : {}),
   };
+}
+
+/**
+ * True when the principal holds every required extra scope.
+ * Empty/undefined required list → allowed (role/tier already checked).
+ * Fail closed: missing scopes array on ctx is treated as no scopes.
+ */
+export function principalHasScopes(
+  ctx: McpAuthContext,
+  required: readonly string[] | undefined
+): boolean {
+  if (!required || required.length === 0) return true;
+  const have = new Set(ctx.scopes ?? []);
+  return required.every((scope) => have.has(scope));
 }
 
 export function isWriteAccess(access: McpAccessMode): boolean {
@@ -323,7 +359,11 @@ export function isReadAccess(access: McpAccessMode): boolean {
 /** Human- and agent-readable ACL line for docs and the capability manifest. */
 export function describeMcpAcl(acl: McpToolAcl): string {
   const mode = acl.access === "write" ? "write" : "read-only";
-  return `API key scope \`${acl.requiredPermission}\` (${mode}; min role ${acl.minRole})`;
+  let summary = `API key scope \`${acl.requiredPermission}\` (${mode}; min role ${acl.minRole})`;
+  if (acl.requiredScopes && acl.requiredScopes.length > 0) {
+    summary += `; also requires ${acl.requiredScopes.map((s) => `\`${s}\``).join(", ")}`;
+  }
+  return summary;
 }
 
 /**
