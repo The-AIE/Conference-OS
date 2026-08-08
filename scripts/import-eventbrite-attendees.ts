@@ -32,6 +32,9 @@
  * - Idempotent: skips by eventbriteAttendeeId and by (email, event).
  * - Never creates Clerk accounts; clerkUserId is left null (requires
  *   migration 20260807120000_registration_clerk_userid_nullable).
+ * - Returning attendees auto-claim those null rows on /profile or register
+ *   when their verified Clerk email matches — see
+ *   docs/runbooks/attendee-history-import.md (#1180).
  *
  * Phase 4 (bulk TicketType import) is intentionally OUT of scope.
  */

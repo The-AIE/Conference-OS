@@ -42,6 +42,7 @@ import { assertPublicActionRateLimit } from '@/lib/rate-limit';
 import { nativePaidCheckoutBlockedReason } from '@/lib/external-ticket';
 import { ACTIVITY_EVENT_NAMES } from '@/lib/activity-write';
 import { recordActivity } from '@/lib/activity-write-server';
+import { claimImportedRegistrationsForCurrentUser } from '@/lib/registration-claim';
 
 interface ValidateDiscountCodeInput {
   eventId: string;
@@ -322,6 +323,17 @@ export async function createRegistration(
         return { error: error.message };
       }
       throw error;
+    }
+
+    // #1180: after a successful native create, attach any unowned imported
+    // history for this signed-in user's verified email (no-op when anon).
+    try {
+      await claimImportedRegistrationsForCurrentUser();
+    } catch (claimError) {
+      console.error(
+        'Imported registration claim failed (registration still complete):',
+        claimError instanceof Error ? claimError.name : 'unknown'
+      );
     }
 
     if (finalPrice === 0) {

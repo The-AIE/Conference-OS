@@ -11,6 +11,7 @@ import { listUserBadges, tryAwardEligibleBadges } from "@/lib/badges";
 import { prisma } from "@/lib/db";
 import { karmaScore } from "@/lib/karma";
 import { getReferralStats } from "@/lib/referral";
+import { claimImportedRegistrationsForCurrentUser } from "@/lib/registration-claim";
 import {
   getProfilePortalSections,
   type ProfileRoleSection,
@@ -69,6 +70,17 @@ export default async function ProfilePage() {
   const userId = await requireAuth("/profile");
   const user = await getCurrentUser();
   const role = user?.role ?? "attendee";
+
+  // #1180: attach imported (unowned) registrations matched by verified email
+  // before the profile registrations query so history shows on this render.
+  try {
+    await claimImportedRegistrationsForCurrentUser();
+  } catch (claimError) {
+    console.error(
+      "Imported registration claim failed (profile still loads):",
+      claimError instanceof Error ? claimError.name : "unknown"
+    );
+  }
 
   const [
     profile,
@@ -381,8 +393,13 @@ export default async function ProfilePage() {
                 className="flex flex-col gap-3 rounded-lg border border-gray-200 bg-gray-50 p-4 sm:flex-row sm:items-center sm:justify-between"
               >
                 <div className="min-w-0">
-                  <p className="font-semibold text-gray-900">
-                    {reg.event.name}
+                  <p className="flex flex-wrap items-center gap-2 font-semibold text-gray-900">
+                    <span>{reg.event.name}</span>
+                    {reg.registrationSource !== "NATIVE" ? (
+                      <span className="inline-flex items-center rounded-full border border-slate-200 bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
+                        Imported
+                      </span>
+                    ) : null}
                   </p>
                   <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-gray-500">
                     <span className="inline-flex items-center gap-1.5">
