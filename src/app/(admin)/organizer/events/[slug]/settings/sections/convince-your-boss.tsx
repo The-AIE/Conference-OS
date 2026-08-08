@@ -42,6 +42,14 @@ export default function ConvinceYourBossSection({
   justificationConfig,
 }: Props) {
   const [enabled, setEnabled] = useState(justificationConfig?.enabled ?? false);
+  // Tracks what's actually persisted, separate from the checkbox's local
+  // state — the "Preview the page" link must never point at a URL that's
+  // still 404ing because only the rest of the form (bullets, ROI, etc.) is
+  // gated behind the manual "Save changes" button below.
+  const [savedEnabled, setSavedEnabled] = useState(
+    justificationConfig?.enabled ?? false
+  );
+  const [togglingEnabled, setTogglingEnabled] = useState(false);
   const [bullets, setBullets] = useState<string[]>(() => {
     const parsed = parseValueBullets(justificationConfig?.valueBullets);
     return parsed.length > 0 ? parsed : [...DEFAULT_VALUE_BULLETS];
@@ -97,6 +105,7 @@ export default function ConvinceYourBossSection({
         introOverride,
         closingOverride,
       });
+      setSavedEnabled(enabled);
       toast.success('Convince Your Boss settings saved');
     } catch (error) {
       toast.error(
@@ -104,6 +113,47 @@ export default function ConvinceYourBossSection({
       );
     } finally {
       setSaving(false);
+    }
+  }
+
+  // The publish checkbox saves itself the moment it's toggled, independent
+  // of the rest of the form's manual "Save changes" — checking the box is
+  // the one action an organizer expects to take effect immediately (it's
+  // phrased as "publish", not "stage a change"), and the page going live is
+  // the whole point of checking it. Everything else on this form (bullets,
+  // ROI inputs, overrides) still batches behind the explicit save button.
+  async function handleToggleEnabled(next: boolean) {
+    setEnabled(next);
+    setTogglingEnabled(true);
+    try {
+      await updateEventJustificationConfig(event.id, {
+        enabled: next,
+        valueBullets: bullets,
+        roiHourlyRate: roiHourlyRate.trim() ? Number(roiHourlyRate) : null,
+        roiHoursSavedPerWeek: roiHoursSavedPerWeek.trim()
+          ? Number(roiHoursSavedPerWeek)
+          : null,
+        showRoiMath,
+        showKnowledgeShare,
+        receiptLine,
+        introOverride,
+        closingOverride,
+      });
+      setSavedEnabled(next);
+      toast.success(
+        next
+          ? 'Convince Your Boss page is now live'
+          : 'Convince Your Boss page unpublished'
+      );
+    } catch (error) {
+      setEnabled(!next);
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : 'Could not update the publish state'
+      );
+    } finally {
+      setTogglingEnabled(false);
     }
   }
 
@@ -124,7 +174,8 @@ export default function ConvinceYourBossSection({
         <input
           type="checkbox"
           checked={enabled}
-          onChange={(e) => setEnabled(e.target.checked)}
+          disabled={togglingEnabled}
+          onChange={(e) => handleToggleEnabled(e.target.checked)}
           className="mt-1 h-4 w-4"
         />
         <span>
@@ -132,7 +183,7 @@ export default function ConvinceYourBossSection({
             Publish the Convince Your Boss page
           </span>
           <span className={HELP_CLASS}>
-            Off by default. When on, the page is live at{' '}
+            Saves immediately. When on, the page is live at{' '}
             <code className="text-gray-400">
               /events/{event.slug}/convince-your-boss
             </code>
@@ -141,7 +192,9 @@ export default function ConvinceYourBossSection({
         </span>
       </label>
 
-      {enabled && (
+      {togglingEnabled ? (
+        <p className="text-sm text-gray-400">Saving…</p>
+      ) : savedEnabled ? (
         <a
           href={`/events/${event.slug}/convince-your-boss`}
           target="_blank"
@@ -151,7 +204,7 @@ export default function ConvinceYourBossSection({
           Preview the page
           <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
         </a>
-      )}
+      ) : null}
 
       {/* Value bullets ----------------------------------------------------- */}
       <div>
