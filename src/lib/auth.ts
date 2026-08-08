@@ -168,12 +168,15 @@ export async function requireCheckinOrAdmin(returnPath?: string) {
 export async function requireCheckinAdminOrDemoSession(
   returnPath = "/checkin"
 ): Promise<{ mode: "staff" | "demo"; readOnly: boolean }> {
+  let identityResult: Awaited<ReturnType<typeof resolveCurrentIdentity>> | null =
+    null;
   if (isIdentityProviderConfigured()) {
-    const result = await resolveCurrentIdentity();
+    identityResult = await resolveCurrentIdentity();
     if (
-      result.status === "ok" &&
-      result.actor?.id === result.subject &&
-      (result.actor.role === "admin" || result.actor.role === "checkin")
+      identityResult.status === "ok" &&
+      identityResult.actor?.id === identityResult.subject &&
+      (identityResult.actor.role === "admin" ||
+        identityResult.actor.role === "checkin")
     ) {
       return { mode: "staff", readOnly: false };
     }
@@ -200,6 +203,13 @@ export async function requireCheckinAdminOrDemoSession(
   if (!isIdentityProviderConfigured()) {
     redirect("/setup-required");
   }
+  // #1175: a signed-in user who just isn't staff/admin is an authorization
+  // problem, not a login problem — sending them to /sign-in loops forever
+  // (Clerk sees a live session and immediately bounces them right back via
+  // redirect_url). Only genuinely unauthenticated visitors reach sign-in.
+  if (identityResult?.status === "ok" && identityResult.subject) {
+    redirect("/unauthorized");
+  }
   await redirectToSignIn(returnPath);
   // Unreachable — redirect throws
   return { mode: "staff", readOnly: false };
@@ -213,12 +223,14 @@ export async function requireAdminOrDemoSessionForOrganizerHome(): Promise<{
   mode: "admin" | "demo";
   readOnly: boolean;
 }> {
+  let identityResult: Awaited<ReturnType<typeof resolveCurrentIdentity>> | null =
+    null;
   if (isIdentityProviderConfigured()) {
-    const result = await resolveCurrentIdentity();
+    identityResult = await resolveCurrentIdentity();
     if (
-      result.status === "ok" &&
-      result.actor?.id === result.subject &&
-      result.actor.role === "admin"
+      identityResult.status === "ok" &&
+      identityResult.actor?.id === identityResult.subject &&
+      identityResult.actor.role === "admin"
     ) {
       return { mode: "admin", readOnly: false };
     }
@@ -244,6 +256,13 @@ export async function requireAdminOrDemoSessionForOrganizerHome(): Promise<{
 
   if (!isIdentityProviderConfigured()) {
     redirect("/setup-required");
+  }
+  // #1174: a signed-in non-admin is an authorization problem, not a login
+  // problem — sending them to /sign-in loops forever (Clerk sees a live
+  // session and immediately bounces them right back via redirect_url). Only
+  // genuinely unauthenticated visitors reach sign-in.
+  if (identityResult?.status === "ok" && identityResult.subject) {
+    redirect("/unauthorized");
   }
   await redirectToSignIn("/organizer/events");
   return { mode: "admin", readOnly: false };
