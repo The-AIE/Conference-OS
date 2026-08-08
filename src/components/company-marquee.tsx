@@ -5,7 +5,7 @@
  * via any medium, is strictly prohibited.
  */
 
-import { useId, useState, useSyncExternalStore } from 'react';
+import { useId, useState, useSyncExternalStore, type CSSProperties } from 'react';
 import { Pause, Play } from 'lucide-react';
 
 /*
@@ -123,11 +123,11 @@ function MarqueeItem({
         src={entry.imageUrl}
         alt={entry.name}
         title={entry.name}
-        width={140}
-        height={28}
+        width={200}
+        height={44}
         loading="lazy"
         decoding="async"
-        className="h-6 w-auto max-w-[140px] shrink-0 object-contain opacity-70 transition-opacity duration-150 hover:opacity-100 sm:h-7"
+        className="h-10 w-auto max-w-[200px] shrink-0 object-contain opacity-70 transition-opacity duration-150 hover:opacity-100 sm:h-12 sm:max-w-[240px]"
         onError={() => setErrored(true)}
       />
     );
@@ -171,9 +171,18 @@ function MarqueeItems({
 export function CompanyMarquee({
   items,
   variant = 'orbit',
+  speedSeconds = 220,
 }: {
   items: MarqueeEntry[];
   variant?: MarqueeVariant;
+  /**
+   * Full loop duration in seconds — lower is faster. Default 220s (slower
+   * than the original 150s, per Mark's follow-up ask after #1176 shipped
+   * full-color logos: bigger art reads better at a slower pace). Threaded
+   * through as a CSS custom property so a caller can tune per-instance
+   * without touching globals.css.
+   */
+  speedSeconds?: number;
 }) {
   // Two independent sources of "paused" so a hover-out never silently
   // resumes a scroll the user explicitly paused via the button — the
@@ -213,6 +222,7 @@ export function CompanyMarquee({
         <div
           className="ata-ticker-track flex w-max items-center gap-10 sm:gap-16"
           data-paused={paused ? 'true' : undefined}
+          style={{ '--marquee-duration': `${speedSeconds}s` } as CSSProperties}
           onMouseEnter={() => setHovering(true)}
           onMouseLeave={() => setHovering(false)}
         >

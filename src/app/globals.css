@@ -232,12 +232,14 @@
   100% { opacity: 0; transform: translate(-250px, 150px) rotate(-35deg); }
 }
 
-/* Company-logo/speaker-portrait marquee ticker. 150s, not 75s: Mark asked
-   for a slower scroll (2026-07-27), and the strip also carries more items
-   now (portraits joined the logos), which at a fixed duration would have
-   made the apparent px/s speed faster, not slower. */
+/* Company-logo/speaker-portrait marquee ticker. Duration comes from the
+   --marquee-duration custom property set inline by CompanyMarquee's
+   speedSeconds prop (default 220s — up from 150s, per Mark's 2026-08-08
+   follow-up after #1176 shipped bigger, full-color logos: slower reads
+   better at the larger size). The 220s fallback here only covers a caller
+   that renders .ata-ticker-track without going through the component. */
 .ata-ticker-track {
-  animation: ata-ticker 150s linear infinite;
+  animation: ata-ticker var(--marquee-duration, 220s) linear infinite;
   will-change: transform;
 }
 

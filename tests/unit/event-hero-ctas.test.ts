@@ -174,6 +174,24 @@ describe('CompanyMarquee empty-state omission (#322)', () => {
   });
 });
 
+describe('CompanyMarquee speedSeconds (2026-08-08 follow-up to #1176)', () => {
+  const oneItem = [{ name: 'Acme', imageUrl: null, kind: 'company' as const }];
+
+  it('defaults --marquee-duration to 220s', () => {
+    const html = renderToStaticMarkup(
+      createElement(CompanyMarquee, { items: oneItem })
+    );
+    expect(html).toContain('--marquee-duration:220s');
+  });
+
+  it('threads a custom speedSeconds through to the CSS variable', () => {
+    const html = renderToStaticMarkup(
+      createElement(CompanyMarquee, { items: oneItem, speedSeconds: 90 })
+    );
+    expect(html).toContain('--marquee-duration:90s');
+  });
+});
+
 describe('hero headline override fallback (#322)', () => {
   const FALLBACK = {
     name: 'All Things AI 2027',
