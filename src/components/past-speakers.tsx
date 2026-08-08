@@ -41,9 +41,6 @@ function isSameOriginPhoto(photo: string): boolean {
 
 /**
  * Drop hotlinks to hosts we no longer control for product branding.
- * Exported: the homepage marquee applies the same gate before putting a
- * portrait in the scroller, so the two surfaces cannot disagree about
- * which photos are usable.
  */
 export function isUsableSpeakerPhoto(photo: string): boolean {
   if (isSameOriginPhoto(photo)) return true;
@@ -51,9 +48,12 @@ export function isUsableSpeakerPhoto(photo: string): boolean {
     const { hostname, protocol } = new URL(photo);
     // External photos must be HTTPS only (no mixed-content http:).
     if (protocol !== 'https:') return false;
-    if (hostname === 'allthingsai.org' || hostname.endsWith('.allthingsai.org')) {
-      return false;
-    }
+    // allthingsai.org (and its 2025/2026 subdomains) was rejected here
+    // pre-#1116/#1118: at the time it was an uncontrolled third-party host.
+    // It is now the deliberately mined source for this install's real
+    // speaker photos, and IMAGE_REMOTE_HOSTS + CSP img-src both allow it —
+    // rejecting it here just meant these portraits fell back to initials
+    // even though CSP would have rendered them fine.
     // DiceBear robots are seed placeholders, not portraits. Current seeds
     // ship painted assets under public/avatars/ (#717), but a database
     // seeded before that still carries these URLs — degrade to initials
