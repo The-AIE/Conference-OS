@@ -1,0 +1,154 @@
+# Runbook: upgrading the All Things AI (ATA) production instance
+
+`conference-os-ata` (`events.allthingsai.org`) is a separate Vercel project
+and Neon database from both the flagship product and `conference-os-demo`.
+It runs real production data — real registrants, real sponsors, real
+attendee PII — and has no automated tracking branch today. This runbook
+exists because that combination (real data + no established upgrade path)
+caused real confusion the first time it was attempted (2026-08-06).
+
+## Why this needed its own runbook
+
+`docs/runbooks/demo-refresh.md` covers `conference-os-demo`, which is
+fictional sample data and can be reseeded destructively at will. ATA cannot:
+it is a live community's real conference history. The two projects look
+similar in the Vercel dashboard but must not be treated the same way.
+
+## Safety boundaries
+
+- ATA's Neon database contains real attendee/registrant PII. Never point a
+  Preview or test deployment's env pull at it directly without the
+  Preview-branch cloning setup in §2 — a raw clone is still real PII sitting
+  in a nonprod environment, which is exactly what
+  `scripts/purge-ata-from-nonprod.ts` exists to clean up. Don't leave a
+  clone-backed Preview deployment running longer than the test requires.
+- Real production has two protected-host fingerprints checked by this
+  repo's seed guards: `ep-noisy-wildflower-amb4t05z` (flagship prod) and
+  `quiet-dust-32833531`. ATA's own production host is a third value —
+  confirm it by hand from the Vercel dashboard before running anything
+  against it; do not assume it matches either marker above.
+- Agents must not run any `--apply` / `--force` seed or migration step
+  against ATA's real production database. Operator-run only, same posture
+  as `scripts/seed-ai-space-jam.ts` and `scripts/seed-orbital-summit-2026.ts`.
+
+## 1. The Ignored Build Step gotcha
+
+`conference-os-ata`'s Vercel project has an **Ignored Build Step** configured:
+
+```bash
+bash -c '[[ "$VERCEL_GIT_COMMIT_REF" == ata/* ]] && exit 1 || exit 0'
+```
+
+This means **only branches whose name starts with `ata/` will build here** —
+every other branch (`main`, `release`, `feat/*`, `docs/*`, etc.) is silently
+skipped. This project is connected to the same GitHub repo as every other
+ConferenceOS Vercel project, so without this filter it would rebuild on
+every unrelated PR push across the whole repo.
+
+The previous tracking branch, `ata/release`, was deleted at some point
+after its last deploy (2026-07-25), which is why Production sat stale for
+~2 weeks with nothing able to build. **Any branch used to test or upgrade
+ATA must be named `ata/<something>`**, or the build silently cancels with
+no useful error beyond the build log.
+
+## 2. Safe upgrade testing (Preview-branch database cloning)
+
+`conference-os-ata`'s Neon store must have **both Production and Preview**
+environment scopes connected (Vercel → project → Storage → the store card →
+add the Preview scope alongside the existing Production one). Once set,
+every Preview deployment gets automatically issued a **fresh, disposable,
+copy-on-write clone** of the real database — real data shape, zero contact
+with the live site or its real database.
+
+To test an upgrade:
+
+```bash
+# From the shared checkout (read-only otherwise)
+git fetch origin main
+git push origin origin/main:refs/heads/ata/<descriptive-name>
+```
+
+Vercel auto-builds a Preview deployment for that branch. If GitHub webhook
+delivery is delayed (check https://www.githubstatus.com if builds don't
+appear within a minute or two), trigger it directly instead:
+
+```bash
+git worktree add /tmp/cos-ata-preview ata/<descriptive-name>
+cd /tmp/cos-ata-preview
+vercel link --yes --project conference-os-ata --scope the-aie
+vercel deploy --yes
+```
+
+Check the build log for the `[database-env-isolation]` hardening check —
+it must report **"Non-production environments are not targeting a
+protected Production host"** before you trust anything else about the
+build. Also check the `[schema]` drift-scan output for the pending
+migration count and confirm it says **additive-only, no destructive SQL**
+before treating the migration batch as safe.
+
+Preview deployments are gated behind Vercel's deployment protection. Get a
+shareable access link via the Vercel toolbar's `get_access_to_vercel_url`
+(or the dashboard's own share-link feature) rather than disabling
+protection project-wide.
+
+## 3. The Organization identity gap (post-#657 upgrades)
+
+As of the refactor tracked informally as "#657" (2026-07-27 era), the
+public homepage (`src/app/(public)/page.tsx`) no longer hardcodes site
+identity — name, logo, socials, FAQ, stats, featured speakers — as string
+literals. All of that now comes from a single `Organization` database row
+(see `scripts/seed-organization.ts`). Absence of that row is handled
+gracefully (the page renders a generic "ConferenceOS" shell and still
+returns 200), but it means **any tenant whose database predates this
+refactor will lose its branding entirely on upgrade** until the identity
+row is (re)seeded.
+
+ATA's production database predates this refactor. **Any upgrade past it
+requires running the identity seed once, after the code/schema upgrade is
+live.**
+
+`scripts/seed-organization.ts` (`npm run seed:org`) is **not** this script —
+it is hardcoded to the AI Space Jam demo identity (`FEATURED_EVENT_SLUG =
+"ai-space-jam"`, Space Jam branding literals) and used by
+`conference-os-demo`. Running it against ATA would write the wrong brand.
+ATA has its own sibling script instead:
+
+```bash
+npm run seed:org:ata                 # dry run — review before writing anything
+npm run seed:org:ata -- --apply      # writes the singleton row
+```
+
+Real content sourced 2026-08-06 from the pre-refactor homepage (`git show
+d801f594^:"src/app/page.tsx"`) plus direct confirmation from Mark — see
+`scripts/seed-organization-ata.ts` for the full field list and sourcing
+notes. This is idempotent (updates the existing row, refuses to create a
+second one) and has its own production-host guard. Still operator-run
+only — same rule as every other seed script referenced in this runbook.
+
+Tested successfully against a Preview-clone rehearsal on 2026-08-06; see
+§2 above for how that environment was provisioned. Turning this manual
+process into real tooling is tracked in #1090 (implements #462/#464).
+
+**Add this step explicitly to any ATA upgrade or promotion checklist.** It
+is easy to miss because nothing errors — the site just silently loses its
+identity and looks like a fresh, empty install.
+
+## 4. Promoting a verified upgrade to real Production
+
+Not yet exercised end-to-end as of this runbook's writing (2026-08-06) —
+the Preview-clone test in §2–3 validated the code, migration, and identity
+steps work, but promotion to the real `events.allthingsai.org` domain is a
+separate, explicitly authorized action, following the same posture as
+`demo-refresh.md`: obtain independent Owner/Release-Manager authorization,
+record the exact deployment id and Git SHA, and only then promote. Update
+this section once that path has actually been run once, rather than
+speculating about it here.
+
+## 5. Cleanup
+
+Once a Preview-clone test is done — pass or fail — delete the test
+deployment and its Neon branch clone rather than leaving real ATA data
+sitting in a nonprod environment. Do not run
+`scripts/purge-ata-from-nonprod.ts` against anything that isn't confirmed
+nonprod first; it has its own production-host refusal but double-check by
+hand anyway, per the safety boundaries above.
