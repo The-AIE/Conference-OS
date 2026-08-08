@@ -17,6 +17,7 @@ import {
   isResendEnvConfigured,
   isStripeConfigured,
   isTwilioEnvConfigured,
+  resolveDeploymentSnapshot,
   resolveStatusVersion,
   type StatusComponent,
   type StatusEnv,
@@ -72,6 +73,43 @@ describe("config helpers", () => {
     expect(resolveStatusVersion(fullyConfiguredEnv)).toBe("abcdef0");
     expect(resolveStatusVersion({ npm_package_version: "1.2.3" })).toBe("1.2.3");
     expect(resolveStatusVersion({})).toBeNull();
+  });
+});
+
+describe("resolveDeploymentSnapshot (#1125)", () => {
+  it("prefers short SHA version and surfaces full SHA, env, and ref", () => {
+    const env: StatusEnv = {
+      VERCEL_GIT_COMMIT_SHA: "abcdef0123456789deadbeef",
+      VERCEL_ENV: "production",
+      VERCEL_GIT_COMMIT_REF: "release",
+      npm_package_version: "0.1.19",
+    };
+    expect(resolveDeploymentSnapshot(env)).toEqual({
+      version: "abcdef0",
+      commitSha: "abcdef0123456789deadbeef",
+      environment: "production",
+      gitRef: "release",
+    });
+  });
+
+  it("falls back to package version and labels missing Vercel env as local", () => {
+    expect(
+      resolveDeploymentSnapshot({ npm_package_version: "1.2.3" })
+    ).toEqual({
+      version: "1.2.3",
+      commitSha: null,
+      environment: "local",
+      gitRef: null,
+    });
+  });
+
+  it("returns null version when nothing is set", () => {
+    expect(resolveDeploymentSnapshot({})).toEqual({
+      version: null,
+      commitSha: null,
+      environment: "local",
+      gitRef: null,
+    });
   });
 });
 

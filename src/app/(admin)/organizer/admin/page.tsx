@@ -7,7 +7,7 @@ export const dynamic = 'force-dynamic';
 
 import Link from 'next/link';
 import { requireAuthorized } from '@/lib/authz';
-import { Award, Building2, Calendar, ClipboardCheck, Eye, FileText, FlaskConical, Globe, KeyRound, Mail, MapPin, Palette, Plug, ShieldCheck, Signpost, Sparkles, Users } from 'lucide-react';
+import { Award, Building2, Calendar, ClipboardCheck, Eye, FileText, FlaskConical, Globe, KeyRound, Mail, MapPin, Palette, Plug, Server, ShieldCheck, Signpost, Sparkles, Users } from 'lucide-react';
 
 /**
  * Whole-site Administration landing (#274).
@@ -250,6 +250,19 @@ export default async function SiteAdminPage() {
                 Switch your effective login to a fabricated test identity to
                 submit registration/CFP/sponsor/volunteer forms. Admin-only,
                 disabled in production (#742).
+              </p>
+            </div>
+          </Link>
+          <Link
+            href="/organizer/admin/system"
+            className="flex gap-4 rounded-lg border border-gray-700 bg-gray-800 p-5 transition-colors hover:border-blue-600/50 hover:bg-gray-800/80"
+          >
+            <Server className="h-6 w-6 shrink-0 text-blue-400" aria-hidden={true} />
+            <div>
+              <h3 className="font-semibold text-white">System</h3>
+              <p className="mt-1 text-sm text-gray-400">
+                This deployment&apos;s version/build SHA and environment — read-only
+                identity of what is running now (#1125).
               </p>
             </div>
           </Link>

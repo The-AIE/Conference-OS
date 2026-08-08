@@ -73,6 +73,8 @@ export type StatusEnv = {
   INNGEST_EVENT_KEY?: string;
   INNGEST_SIGNING_KEY?: string;
   VERCEL_GIT_COMMIT_SHA?: string;
+  VERCEL_GIT_COMMIT_REF?: string;
+  VERCEL_ENV?: string;
   npm_package_version?: string;
 };
 
@@ -129,6 +131,41 @@ export function resolveStatusVersion(env: StatusEnv = process.env): string | nul
   if (sha) return sha.slice(0, 7);
   const pkg = env.npm_package_version?.trim();
   return pkg || null;
+}
+
+/**
+ * Read-only snapshot of *this* deployment for the site-admin System page (#1125).
+ * Reuses {@link resolveStatusVersion}; never compares against upstream releases.
+ *
+ * Vercel does not expose a commit timestamp as a system env var, so that field
+ * is omitted rather than invented.
+ */
+export type DeploymentSnapshot = {
+  /** Short version id: 7-char SHA when on Vercel, else package version if set. */
+  version: string | null;
+  /** Full git commit SHA when `VERCEL_GIT_COMMIT_SHA` is present. */
+  commitSha: string | null;
+  /**
+   * Deployment environment label from `VERCEL_ENV`
+   * (`production` | `preview` | `development`), or `local` when unset.
+   */
+  environment: string;
+  /** Git branch/ref when `VERCEL_GIT_COMMIT_REF` is present. */
+  gitRef: string | null;
+};
+
+export function resolveDeploymentSnapshot(
+  env: StatusEnv = process.env
+): DeploymentSnapshot {
+  const commitSha = env.VERCEL_GIT_COMMIT_SHA?.trim() || null;
+  const environment = env.VERCEL_ENV?.trim() || "local";
+  const gitRef = env.VERCEL_GIT_COMMIT_REF?.trim() || null;
+  return {
+    version: resolveStatusVersion(env),
+    commitSha,
+    environment,
+    gitRef,
+  };
 }
 
 /**
