@@ -380,6 +380,16 @@ export default function ScheduleBuilder({
     });
   };
 
+  const requestSessionDeletion = (session: SessionWithRelations) => {
+    setSessionModal({ open: false, mode: 'create' });
+    setDeleteConfirm({
+      open: true,
+      type: 'session',
+      id: session.id,
+      title: session.title,
+    });
+  };
+
   const cancelDeletion = () => {
     if (deleteConfirm?.type === 'track') {
       setTracksManagerOpen(true);
@@ -874,6 +884,7 @@ export default function ScheduleBuilder({
         onClose={() => setSessionModal({ open: false, mode: 'create' })}
         onCreate={handleCreateSession}
         onUpdate={handleUpdateSession}
+        onDelete={requestSessionDeletion}
         onWorkshopMaterialsChange={(sessionId, materials) => {
           setSessions((prev) =>
             prev.map((s) =>

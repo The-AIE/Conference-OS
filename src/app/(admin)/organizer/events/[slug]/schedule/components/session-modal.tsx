@@ -31,6 +31,8 @@ interface SessionModalProps {
   onClose: () => void;
   onCreate: (data: Omit<Session, 'id' | 'eventId' | 'createdAt' | 'isFeatured' | 'featuredOrder'>) => Promise<void>;
   onUpdate: (sessionId: string, data: Partial<Omit<Session, 'id' | 'eventId' | 'createdAt'>>) => Promise<void>;
+  /** Only offered in edit mode — opens the parent's confirm dialog. */
+  onDelete?: (session: SessionWithRelations) => void;
   onWorkshopMaterialsChange?: (
     sessionId: string,
     materials: WorkshopMaterialSummary[]
@@ -58,6 +60,7 @@ export default function SessionModal({
   onClose,
   onCreate,
   onUpdate,
+  onDelete,
   onWorkshopMaterialsChange,
 }: SessionModalProps) {
   const [isLoading, setIsLoading] = useState(false);
@@ -688,6 +691,16 @@ export default function SessionModal({
 
           {/* Form Actions */}
           <div className="border-t border-gray-700 pt-6 flex gap-3 justify-end">
+            {mode === 'edit' && session && onDelete && (
+              <button
+                type="button"
+                onClick={() => onDelete(session)}
+                className="mr-auto inline-flex items-center gap-1.5 rounded-md bg-red-950 px-3 py-2 text-sm font-medium text-red-300 transition hover:bg-red-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400 disabled:cursor-not-allowed disabled:opacity-45"
+                disabled={isLoading}
+              >
+                Delete session
+              </button>
+            )}
             <button
               type="button"
               onClick={onClose}
