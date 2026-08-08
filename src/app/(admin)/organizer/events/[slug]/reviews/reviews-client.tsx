@@ -198,7 +198,7 @@ export function ReviewsClient({
             className={`px-4 py-2 text-sm font-medium rounded-t-md min-h-[40px] border-b-2 -mb-0.5 ${
               tab === t.id
                 ? 'border-primary text-primary'
-                : 'border-transparent text-black hover:text-black'
+                : 'border-transparent text-gray-400 hover:text-gray-200'
             }`}
           >
             {t.label}
@@ -216,7 +216,7 @@ export function ReviewsClient({
             className={`px-3 py-2 text-sm font-medium rounded-md border min-h-[36px] ${
               filter === f
                 ? 'bg-primary text-primary-foreground border-primary'
-                : 'bg-background text-black border-gray-900'
+                : 'bg-white text-black border-gray-900'
             }`}
           >
             {f.charAt(0).toUpperCase() + f.slice(1)}
@@ -250,7 +250,7 @@ export function ReviewsClient({
                         />
                         <StatusBadge status={review.status} />
                         {review.npsScore != null && (
-                          <span className="text-xs text-muted-foreground">
+                          <span className="text-xs text-gray-500">
                             NPS: {review.npsScore}/10
                           </span>
                         )}
@@ -258,7 +258,7 @@ export function ReviewsClient({
                       {review.comment && (
                         <p className="text-sm mt-2">{review.comment}</p>
                       )}
-                      <p className="text-xs text-muted-foreground mt-1">
+                      <p className="text-xs text-gray-500 mt-1">
                         — {review.attendeeName || 'Anonymous'} ·{' '}
                         {format(new Date(review.createdAt), 'MMM d, yyyy')}
                       </p>
@@ -390,7 +390,7 @@ export function ReviewsClient({
               </Card>
             ))}
             {filteredConference.length === 0 && (
-              <p className="text-center text-muted-foreground py-8">
+              <p className="text-center text-gray-400 py-8">
                 No conference reviews match this filter.
               </p>
             )}
@@ -398,7 +398,7 @@ export function ReviewsClient({
         </div>
       ) : (
         <div className="space-y-3">
-          <p className="text-sm text-muted-foreground">
+          <p className="text-sm text-gray-400">
             {sessionReviews.length} total session reviews
           </p>
           {filteredSession.map((review) => (
@@ -413,7 +413,7 @@ export function ReviewsClient({
                       {review.session.title}
                     </p>
                     {review.session.speakerName && (
-                      <p className="text-xs text-muted-foreground">
+                      <p className="text-xs text-gray-400">
                         {review.session.speakerName}
                       </p>
                     )}
@@ -427,7 +427,7 @@ export function ReviewsClient({
                     {review.comment && (
                       <p className="text-sm mt-2">{review.comment}</p>
                     )}
-                    <p className="text-xs text-muted-foreground mt-1">
+                    <p className="text-xs text-gray-400 mt-1">
                       — {review.attendeeName || 'Anonymous'} ·{' '}
                       {format(new Date(review.createdAt), 'MMM d, yyyy')}
                     </p>
@@ -477,7 +477,7 @@ export function ReviewsClient({
             </Card>
           ))}
           {filteredSession.length === 0 && (
-            <p className="text-center text-muted-foreground py-8">
+            <p className="text-center text-gray-400 py-8">
               No session reviews match this filter.
             </p>
           )}
@@ -499,9 +499,9 @@ function ConferenceAggregateHeader({
   reviewIcon: string | null;
 }) {
   return (
-    <div className="rounded-lg border bg-muted/30 p-4 grid gap-4 sm:grid-cols-3">
+    <div className="rounded-lg border bg-gray-800/60 p-4 grid gap-4 sm:grid-cols-3">
       <div>
-        <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+        <p className="text-xs font-medium uppercase tracking-wide text-gray-400">
           Average rating
         </p>
         <div className="mt-1 flex items-center gap-2">
@@ -517,19 +517,19 @@ function ConferenceAggregateHeader({
               </span>
             </>
           ) : (
-            <span className="text-sm text-muted-foreground">No ratings yet</span>
+            <span className="text-sm text-gray-400">No ratings yet</span>
           )}
         </div>
-        <p className="mt-1 text-xs text-muted-foreground">
+        <p className="mt-1 text-xs text-gray-400">
           {count} conference review{count === 1 ? '' : 's'}
         </p>
       </div>
       <div className="sm:col-span-2">
-        <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+        <p className="text-xs font-medium uppercase tracking-wide text-gray-400">
           Net Promoter Score
         </p>
         {nps.total === 0 || nps.nps == null ? (
-          <p className="mt-1 text-sm text-muted-foreground">
+          <p className="mt-1 text-sm text-gray-400">
             No recommendation scores yet
           </p>
         ) : (
@@ -537,7 +537,7 @@ function ConferenceAggregateHeader({
             <p className="mt-1 text-2xl font-bold tabular-nums">
               {nps.nps > 0 ? `+${nps.nps}` : nps.nps}
             </p>
-            <p className="mt-1 text-xs text-muted-foreground">
+            <p className="mt-1 text-xs text-gray-400">
               {nps.promoterPct}% promoters (9–10) · {nps.passivePct}% passives
               (7–8) · {nps.detractorPct}% detractors (0–6) · n={nps.total}
             </p>

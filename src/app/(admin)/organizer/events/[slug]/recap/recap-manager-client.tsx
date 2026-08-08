@@ -178,7 +178,7 @@ export default function RecapManagerClient({
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="flex flex-wrap items-center gap-4 text-sm text-muted-foreground">
+        <div className="flex flex-wrap items-center gap-4 text-sm text-gray-400">
           <span className="flex items-center gap-1.5">
             <CheckCircle2 className="size-4 text-green-500" />
             {published} published
@@ -197,7 +197,7 @@ export default function RecapManagerClient({
             type="button"
             onClick={() => handleExportBeehiiv(false)}
             disabled={isPending || published === 0}
-            className="inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium transition-colors hover:bg-muted disabled:opacity-50"
+            className="inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium transition-colors hover:bg-gray-800 disabled:opacity-50"
           >
             <Download className="size-4" />
             Export published (Beehiiv)
@@ -206,7 +206,7 @@ export default function RecapManagerClient({
             type="button"
             onClick={() => handleExportBeehiiv(true)}
             disabled={isPending}
-            className="inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium transition-colors hover:bg-muted disabled:opacity-50"
+            className="inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium transition-colors hover:bg-gray-800 disabled:opacity-50"
           >
             <Download className="size-4" />
             Export all drafts
@@ -227,7 +227,7 @@ export default function RecapManagerClient({
         </div>
       </div>
 
-      <p className="text-xs text-muted-foreground">
+      <p className="text-xs text-gray-400">
         AI never auto-publishes. Review each draft, edit voice if needed, then
         publish to the public recap page. Beehiiv export is a markdown download
         for paste into a draft post — it does not call Beehiiv APIs.
@@ -268,7 +268,7 @@ export default function RecapManagerClient({
       <div className="space-y-3">
         {sessions.length === 0 && (
           <Card>
-            <CardContent className="py-8 text-center text-sm text-muted-foreground">
+            <CardContent className="py-8 text-center text-sm text-gray-500">
               No published sessions yet. Publish sessions on the schedule first,
               attach recordings via intake when available, then generate recaps.
             </CardContent>
@@ -309,7 +309,7 @@ export default function RecapManagerClient({
                     )}
                   </div>
                   {session.speakerName && (
-                    <p className="mt-0.5 text-xs text-muted-foreground">
+                    <p className="mt-0.5 text-xs text-gray-500">
                       {session.speakerName}
                     </p>
                   )}
@@ -360,9 +360,9 @@ export default function RecapManagerClient({
               </div>
 
               {editingId === session.id ? (
-                <div className="space-y-3 rounded-lg border bg-muted/30 p-3">
+                <div className="space-y-3 rounded-lg border bg-gray-100 p-3">
                   <label className="block space-y-1">
-                    <span className="text-xs font-medium text-muted-foreground">
+                    <span className="text-xs font-medium text-gray-500">
                       Recap paragraph (public page)
                     </span>
                     <textarea
@@ -378,7 +378,7 @@ export default function RecapManagerClient({
                     />
                   </label>
                   <label className="block space-y-1">
-                    <span className="text-xs font-medium text-muted-foreground">
+                    <span className="text-xs font-medium text-gray-500">
                       Newsletter summary (Beehiiv export)
                     </span>
                     <textarea
@@ -418,16 +418,16 @@ export default function RecapManagerClient({
                       {session.recapSummary}
                     </p>
                   ) : (
-                    <p className="text-sm text-muted-foreground italic">
+                    <p className="text-sm text-gray-500 italic">
                       No recap draft yet.
                     </p>
                   )}
                   {session.newsletterSummary && (
                     <div className="rounded-md border border-dashed bg-background/60 p-3">
-                      <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                      <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-gray-500">
                         Newsletter block
                       </p>
-                      <p className="whitespace-pre-wrap text-sm text-muted-foreground">
+                      <p className="whitespace-pre-wrap text-sm text-gray-500">
                         {session.newsletterSummary}
                       </p>
                     </div>

@@ -140,7 +140,7 @@ export function PullQuotesClient({
                 className={`w-full rounded-lg border px-3 py-2 text-left text-sm transition ${
                   s.id === active.id
                     ? 'border-nebula-400 bg-nebula-50 text-nebula-900'
-                    : 'border-slate-200 bg-white hover:border-slate-300'
+                    : 'border-slate-200 bg-white text-slate-900 hover:border-slate-300'
                 }`}
               >
                 <span className="line-clamp-2 font-medium">{s.title}</span>

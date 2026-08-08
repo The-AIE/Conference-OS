@@ -56,10 +56,10 @@ export default async function OrganizerRecapPage({ params }: Props) {
           <FileText className="size-5 text-primary-foreground" />
         </div>
         <div>
-          <h1 className="font-heading text-2xl font-bold tracking-tight text-foreground">
+          <h1 className="font-heading text-2xl font-bold tracking-tight text-gray-100">
             Recap Manager
           </h1>
-          <p className="text-sm text-muted-foreground">
+          <p className="text-sm text-gray-400">
             Generate AI session recaps and newsletter blocks, edit them, then
             publish. Nothing goes live until you approve it.
           </p>
