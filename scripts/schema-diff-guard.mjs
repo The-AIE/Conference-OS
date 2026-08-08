@@ -5,6 +5,86 @@
  */
 
 /**
+ * Schema drift guard for Vercel deploy builds.
+ *
+ * Additive-only by default. Deliberate non-additive migrations require a
+ * git-reviewed entry in `prisma/schema-drift-exceptions.json` (hash-bound to
+ * the normalized statement text). See `prisma/schema-drift-exceptions.md`.
+ * There is no env-var or runtime toggle that bypasses this guard.
+ */
+
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const DEFAULT_DRIFT_EXCEPTIONS_PATH = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "..",
+  "prisma",
+  "schema-drift-exceptions.json"
+);
+
+/**
+ * Normalize statement text the same way classifyAdditiveStatement does, then
+ * return the sha256 hex digest. Single definition of "the hash" for exception
+ * entries and `scripts/print-drift-exception-hash.mjs`.
+ * @param {string} statement
+ * @returns {string}
+ */
+export function hashNormalizedStatement(statement) {
+  const normalized = statement.trim().replace(/\s+/g, " ");
+  return createHash("sha256").update(normalized, "utf8").digest("hex");
+}
+
+/**
+ * Load coordinator-authorized drift exceptions from disk.
+ * Missing or invalid files yield an empty list (no exemptions), not a crash.
+ * @param {string} [exceptionsPath]
+ * @param {{ readFileSync: Function }} [fsModule]
+ * @returns {Array<{ migration: string, statementHash: string, approvedBy: string, approvedAt: string, issue: string, reason: string }>}
+ */
+export function loadSchemaDriftExceptions(
+  exceptionsPath = DEFAULT_DRIFT_EXCEPTIONS_PATH,
+  fsModule = fs
+) {
+  try {
+    const raw = fsModule.readFileSync(exceptionsPath, "utf8");
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Find a drift-exception entry for a statement.
+ * When `migration` is provided, both hash and migration name must match.
+ * When `migration` is omitted (live `prisma migrate diff` has no migration
+ * folder name), match by hash alone — the hash binds the exact SQL text.
+ * @param {string} statement
+ * @param {Array<{ migration: string, statementHash: string, reason?: string }>} exceptions
+ * @param {string | null | undefined} migration
+ * @returns {{ migration: string, statementHash: string, reason?: string } | null}
+ */
+export function matchDriftException(statement, exceptions, migration) {
+  if (!Array.isArray(exceptions) || exceptions.length === 0) {
+    return null;
+  }
+  const hash = hashNormalizedStatement(statement);
+  for (const entry of exceptions) {
+    if (!entry || entry.statementHash !== hash) {
+      continue;
+    }
+    if (migration != null && entry.migration !== migration) {
+      continue;
+    }
+    return entry;
+  }
+  return null;
+}
+
+/**
  * Strip `--` line comments and `/* ... *\/` block comments from SQL, but
  * quote-aware: a comment-marker sequence inside a single-quoted string,
  * double-quoted identifier, or dollar-quoted string is literal text, not the
@@ -673,7 +753,29 @@ export function classifyAdditiveStatement(statement) {
   return classifyAlterTable(normalized);
 }
 
-export function inspectSchemaDiff(sql) {
+/**
+ * Classify schema-diff SQL as additive-only, with an optional
+ * coordinator-authorized exception path for deliberate non-additive statements.
+ *
+ * @param {string} sql
+ * @param {{
+ *   exceptions?: Array<{ migration: string, statementHash: string, reason?: string }>,
+ *   migration?: string | null,
+ * }} [options]
+ *   `exceptions` — entries from `prisma/schema-drift-exceptions.json`. When
+ *   omitted, the default file is loaded. Pass an explicit array (including
+ *   `[]`) in tests to avoid disk I/O.
+ *   `migration` — optional migration folder name. When set, exceptions must
+ *   match both hash and migration name. When omitted (live migrate diff),
+ *   exceptions match by hash alone.
+ */
+export function inspectSchemaDiff(sql, options = {}) {
+  const exceptions =
+    options.exceptions !== undefined
+      ? options.exceptions
+      : loadSchemaDriftExceptions();
+  const migration = options.migration ?? null;
+
   const statements = splitSqlStatements(sql);
   if (statements === null) {
     // Same unterminated-dollar-quote fail-closed shape as
@@ -689,7 +791,20 @@ export function inspectSchemaDiff(sql) {
     if (operation) {
       approved.push({ operation, statement });
     } else {
-      rejected.push(statement);
+      // Coordinator-authorized exception: hash-bound, git-reviewed only.
+      // No env-var / runtime bypass. Destructive SQL is a separate gate
+      // (classifyDestructiveStatement / inspectMigrationSql) with no
+      // exception path — this branch only covers non-additive non-destructive.
+      const matched = matchDriftException(statement, exceptions, migration);
+      if (matched) {
+        const reason = matched.reason?.trim() || "approved exception";
+        approved.push({
+          operation: `coordinator-exempted: ${reason}`,
+          statement,
+        });
+      } else {
+        rejected.push(statement);
+      }
     }
   }
 
@@ -1985,18 +2100,41 @@ export function inspectMigrationSql(sql) {
 
 /**
  * Read all migration.sql files under prisma/migrations and reject destructive ones.
+ * Also applies the coordinator-authorized exception path for non-additive
+ * statements (same hash + migration binding as inspectSchemaDiff): when a
+ * statement is not additive, a matching exception promotes it to approved
+ * rather than rejected. Destructive SQL still has no exception path.
+ *
+ * Historical non-additive non-destructive statements without an exception
+ * remain allowed here as "other" (inspectMigrationSql) — this path only
+ * *rejects* destructive SQL. The additive-only gate for live drift is
+ * inspectSchemaDiff. Exceptions are still resolved here so a committed
+ * migration's exempted statements are recognized with the same hash rules
+ * when callers inspect approved operations.
+ *
  * @param {string} migrationsDir absolute path to prisma/migrations
  * @param {{ readFileSync: Function, readdirSync: Function, statSync: Function }} fs
+ * @param {{
+ *   exceptions?: Array<{ migration: string, statementHash: string, reason?: string }>,
+ * }} [options]
  */
-export function inspectCommittedMigrations(migrationsDir, fs) {
+export function inspectCommittedMigrations(migrationsDir, fs, options = {}) {
+  const exceptions =
+    options.exceptions !== undefined
+      ? options.exceptions
+      : loadSchemaDriftExceptions(
+          path.join(path.dirname(migrationsDir), "schema-drift-exceptions.json"),
+          fs
+        );
   const rejected = [];
   const scanned = [];
+  const exempted = [];
 
   let entries;
   try {
     entries = fs.readdirSync(migrationsDir, { withFileTypes: true });
   } catch {
-    return { safe: true, scanned: [], rejected: [] };
+    return { safe: true, scanned: [], rejected: [], exempted: [] };
   }
 
   for (const entry of entries) {
@@ -2009,6 +2147,8 @@ export function inspectCommittedMigrations(migrationsDir, fs) {
       continue;
     }
     scanned.push(entry.name);
+
+    // Destructive gate — no exception path (issue #1170 out of scope).
     const result = inspectMigrationSql(sql);
     if (!result.safe) {
       for (const item of result.rejected) {
@@ -2019,12 +2159,41 @@ export function inspectCommittedMigrations(migrationsDir, fs) {
         });
       }
     }
+
+    // Non-additive exception recognition for this migration (hash + name).
+    // Mirrors inspectSchemaDiff's match rules so a committed exempted
+    // statement is not a silent special case.
+    const statements = splitSqlStatements(sql);
+    if (statements === null) {
+      continue;
+    }
+    for (const statement of statements) {
+      if (classifyDestructiveStatement(statement)) {
+        continue;
+      }
+      if (classifyAdditiveStatement(statement)) {
+        continue;
+      }
+      if (!statement.trim()) {
+        continue;
+      }
+      const matched = matchDriftException(statement, exceptions, entry.name);
+      if (matched) {
+        const reason = matched.reason?.trim() || "approved exception";
+        exempted.push({
+          migration: entry.name,
+          operation: `coordinator-exempted: ${reason}`,
+          statement,
+        });
+      }
+    }
   }
 
   return {
     safe: rejected.length === 0,
     scanned,
     rejected,
+    exempted,
   };
 }
 

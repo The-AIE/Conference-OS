@@ -7,8 +7,11 @@ import { describe, expect, it } from "vitest";
 import {
   classifyAdditiveStatement,
   classifyDestructiveStatement,
+  hashNormalizedStatement,
+  inspectCommittedMigrations,
   inspectMigrationSql,
   inspectSchemaDiff,
+  matchDriftException,
   parseCtePrologue,
   parseDoBlockBody,
   redactDatabaseCredentials,
@@ -1423,5 +1426,179 @@ END $outer$;`;
     expect(redacted).not.toContain("p%40ssword");
     expect(redacted).not.toContain("p@ssword");
     expect(redacted).toContain("[REDACTED_DATABASE_URL]");
+  });
+
+  describe("coordinator drift exceptions (#1170)", () => {
+    const nonAdditiveSql =
+      'ALTER TABLE "Registration" ALTER COLUMN "clerkUserId" DROP NOT NULL';
+    const migrationName = "20260807120000_registration_clerk_userid_nullable";
+    const reason =
+      "EventBrite-imported attendees never had a Clerk account; loader creates Registration rows with clerkUserId=NULL and links on first sign-in.";
+
+    function exceptionFor(statement: string, overrides: Record<string, string> = {}) {
+      return {
+        migration: migrationName,
+        statementHash: hashNormalizedStatement(statement),
+        approvedBy: "Mark Hinkle",
+        approvedAt: "2026-08-07",
+        issue: "#1142",
+        reason,
+        ...overrides,
+      };
+    }
+
+    it("rejects a non-additive statement with no matching exception", () => {
+      const result = inspectSchemaDiff(nonAdditiveSql, { exceptions: [] });
+
+      expect(result.safe).toBe(false);
+      expect(result.rejected).toHaveLength(1);
+      expect(result.approved).toEqual([]);
+    });
+
+    it("approves a non-additive statement when a matching exception is present", () => {
+      const exceptions = [exceptionFor(nonAdditiveSql)];
+      const result = inspectSchemaDiff(nonAdditiveSql, {
+        exceptions,
+        migration: migrationName,
+      });
+
+      expect(result.safe).toBe(true);
+      expect(result.rejected).toEqual([]);
+      expect(result.approved).toHaveLength(1);
+      expect(result.approved[0].operation).toBe(
+        `coordinator-exempted: ${reason}`
+      );
+      expect(summarizeApprovedOperations(result.approved)).toContain(
+        "coordinator-exempted:"
+      );
+    });
+
+    it("rejects when the exception hash no longer matches (SQL changed)", () => {
+      const exceptions = [
+        exceptionFor(nonAdditiveSql, {
+          statementHash: hashNormalizedStatement(
+            'ALTER TABLE "Registration" ALTER COLUMN "clerkUserId" SET NOT NULL'
+          ),
+        }),
+      ];
+      const result = inspectSchemaDiff(nonAdditiveSql, {
+        exceptions,
+        migration: migrationName,
+      });
+
+      expect(result.safe).toBe(false);
+      expect(result.rejected).toHaveLength(1);
+    });
+
+    it("hash normalization matches functionally-identical whitespace variants", () => {
+      const compact = nonAdditiveSql;
+      const spaced = `
+        ALTER TABLE  "Registration"
+          ALTER   COLUMN  "clerkUserId"
+          DROP   NOT   NULL
+      `;
+
+      expect(hashNormalizedStatement(compact)).toBe(
+        hashNormalizedStatement(spaced)
+      );
+      expect(matchDriftException(spaced, [exceptionFor(compact)], migrationName))
+        .not.toBeNull();
+
+      const result = inspectSchemaDiff(spaced, {
+        exceptions: [exceptionFor(compact)],
+        migration: migrationName,
+      });
+      expect(result.safe).toBe(true);
+      expect(result.approved[0].operation).toContain("coordinator-exempted:");
+    });
+
+    it("requires the migration name to match when one is provided", () => {
+      const exceptions = [exceptionFor(nonAdditiveSql)];
+      const wrongMigration = inspectSchemaDiff(nonAdditiveSql, {
+        exceptions,
+        migration: "some_other_migration",
+      });
+      expect(wrongMigration.safe).toBe(false);
+
+      // Live migrate diff has no migration folder name — match by hash alone.
+      const liveDiff = inspectSchemaDiff(nonAdditiveSql, { exceptions });
+      expect(liveDiff.safe).toBe(true);
+    });
+
+    it("inspectCommittedMigrations recognizes an exempted non-additive statement for that migration", () => {
+      const exceptions = [exceptionFor(nonAdditiveSql)];
+      const files = new Map<string, string>([
+        [
+          `/migrations/${migrationName}/migration.sql`,
+          `${nonAdditiveSql};`,
+        ],
+      ]);
+      const mockFs = {
+        readdirSync(dir: string) {
+          if (dir !== "/migrations") return [];
+          return [
+            {
+              name: migrationName,
+              isDirectory: () => true,
+            },
+          ];
+        },
+        readFileSync(filePath: string) {
+          const sql = files.get(filePath);
+          if (sql === undefined) {
+            throw new Error(`ENOENT: ${filePath}`);
+          }
+          return sql;
+        },
+        statSync() {
+          return { isDirectory: () => true };
+        },
+      };
+
+      const result = inspectCommittedMigrations("/migrations", mockFs, {
+        exceptions,
+      });
+
+      expect(result.safe).toBe(true);
+      expect(result.scanned).toEqual([migrationName]);
+      expect(result.rejected).toEqual([]);
+      expect(result.exempted).toHaveLength(1);
+      expect(result.exempted[0].operation).toBe(
+        `coordinator-exempted: ${reason}`
+      );
+    });
+
+    it("does not exempt destructive SQL even when a hash entry is present", () => {
+      const dropSql = 'DROP TABLE "Registration"';
+      const exceptions = [exceptionFor(dropSql)];
+      // Destructive gate (inspectMigrationSql / inspectCommittedMigrations)
+      // has no exception path — #1170 only exempts non-additive non-destructive.
+      const migrationResult = inspectMigrationSql(dropSql);
+      expect(migrationResult.safe).toBe(false);
+      expect(migrationResult.rejected[0].reason).toBe("DROP TABLE");
+
+      const files = new Map<string, string>([
+        [`/migrations/${migrationName}/migration.sql`, `${dropSql};`],
+      ]);
+      const mockFs = {
+        readdirSync() {
+          return [{ name: migrationName, isDirectory: () => true }];
+        },
+        readFileSync(filePath: string) {
+          const sql = files.get(filePath);
+          if (sql === undefined) throw new Error(`ENOENT: ${filePath}`);
+          return sql;
+        },
+        statSync() {
+          return { isDirectory: () => true };
+        },
+      };
+      const committed = inspectCommittedMigrations("/migrations", mockFs, {
+        exceptions,
+      });
+      expect(committed.safe).toBe(false);
+      expect(committed.rejected[0].reason).toBe("DROP TABLE");
+      expect(committed.exempted).toEqual([]);
+    });
   });
 });
