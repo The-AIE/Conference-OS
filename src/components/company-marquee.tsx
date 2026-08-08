@@ -14,20 +14,26 @@ import { Pause, Play } from 'lucide-react';
  * not fabricated logos or stock faces).
  *
  * Two kinds of entry (2026-07-27, Mark): `company` renders the sponsor
- * logo tinted for the current background at wordmark height; `person`
- * renders the speaker portrait as a round face chip, untinted — the
- * invert/darken filter that makes logos legible would posterize a
- * photograph. Companies without a real logo fall back to their name as
- * text (see src/lib/company-logos.ts for why Clearbit lookups are gone);
- * a person whose portrait fails to load drops out instead — a text-only
- * name floating in the strip reads as a rendering bug, and the
+ * logo at wordmark height; `person` renders the speaker portrait as a
+ * round face chip. Companies without a real logo fall back to their name
+ * as text (see src/lib/company-logos.ts for why Clearbit lookups are
+ * gone); a person whose portrait fails to load drops out instead — a
+ * text-only name floating in the strip reads as a rendering bug, and the
  * PastSpeakers grid below already names them.
  *
+ * Logos render full-color, untinted (#1176, Mark's call): an earlier
+ * `brightness-0`/`invert` monochrome tint only works on transparent
+ * PNG/SVG artwork — against an opaque JPEG (most real sponsor logos in
+ * practice) it turns the whole rectangle into a solid white or black
+ * block. Full color loses the unified monochrome strip look but shows
+ * every logo correctly regardless of source format.
+ *
  * `variant` (#322 round-1 fix, Codex HIGH): the Broadside hero variant sits
- * on an off-white ground (`#faf9f7`), and forcing every logo/fallback name
- * to white there was a genuine WCAG contrast failure (white text on
+ * on an off-white ground (`#faf9f7`), and forcing the fallback-name text to
+ * white there was a genuine WCAG contrast failure (white text on
  * off-white — not just borderline). Orbit's dark `#0B1426` ground keeps the
- * original white treatment.
+ * original white text treatment; this is now the only remaining use of
+ * `isBroadside` for the company branch.
  *
  * CSS animation (.ata-ticker-track) drives the scroll; a visible
  * pause/resume button satisfies WCAG 2.2.2 (Pause, Stop, Hide) for content
@@ -121,12 +127,7 @@ function MarqueeItem({
         height={28}
         loading="lazy"
         decoding="async"
-        className={`h-6 w-auto max-w-[140px] shrink-0 object-contain opacity-70 transition-opacity duration-150 hover:opacity-100 sm:h-7 ${
-          // Broadside sits on an off-white ground: darken logos to near-black
-          // instead of inverting to white (WCAG AA contrast fix). Orbit's
-          // dark ground keeps the original white-inverted treatment.
-          isBroadside ? 'brightness-0' : 'brightness-0 invert'
-        }`}
+        className="h-6 w-auto max-w-[140px] shrink-0 object-contain opacity-70 transition-opacity duration-150 hover:opacity-100 sm:h-7"
         onError={() => setErrored(true)}
       />
     );
