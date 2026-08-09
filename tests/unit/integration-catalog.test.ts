@@ -102,10 +102,12 @@ describe("integration catalog", () => {
     );
     expect(ready.status).toBe("connected");
     expect(ready.enabledForEvent).toBe(true);
+    // #658: ESP configuration moved to the deployment-wide site settings
+    // singleton; the event-scoped deep link is no longer offered here.
     expect(ready.capabilities.configure).toEqual({
       mode: "in_app",
-      label: "Configure event ESP",
-      href: "/organizer/events/demo/esp",
+      label: "Site ESP settings",
+      href: "/organizer/admin/esp",
     });
     expect(ready.capabilities.test.mode).toBe("unavailable");
   });

@@ -13,16 +13,24 @@ platform's site-admin surfaces (`/organizer/admin/integrations`,
 `/organizer/admin/esp`), not on a per-event organizer nav tab. The Slack
 *destination channel* is a deliberate, documented per-event override
 (different events may reasonably want different channels), so it is still
-configured per event — but saving or changing it always requires the
-site-admin role: every mutation (`updateSlackIntegration`,
+**stored and configured per event** — but saving or changing it always
+requires the site-admin role: every mutation (`updateSlackIntegration`,
 `testSlackIntegration`) calls `requireAdmin()`. The page itself uses the
 broader `requireAdminOrDemoEvent()` (this app's standard demo-preview
 pattern — an active demo session may view the page read-only, redacted
 values, mutations blocked), but a plain event organizer without the
 admin role or an active demo session cannot reach it either way. Discord
-follows the identical page/mutation split. The per-event ESP list/
-publication id is a *different, stricter* pattern: its page uses
-`requireAdmin()` directly, with no demo-preview exception.
+follows the identical page/mutation split.
+
+**Site-admin status listing.** `/organizer/admin/integrations` also shows
+which events have Slack/Discord connected and whether delivery is enabled
+or paused. That listing never renders webhook URLs (encrypted credentials
+stay off list views). Configure a channel from an event's Settings →
+Slack/Discord as before.
+
+ESP provider / list / enablement is deployment-wide on
+`SiteIntegrationSettings` (Site Admin → ESP), not per event. Event ESP
+pages remain for field mapping, signup routing, and bulk sync status.
 
 ## Configure an event
 
@@ -33,8 +41,9 @@ publication id is a *different, stricter* pattern: its page uses
    `https://hooks.slack.com/services/...` URL. Slack Gov webhooks on
    `hooks.slack-gov.com` are also supported.
 4. As a site admin, open **Site administration → Integrations**
-   (`/organizer/admin/integrations`), pick the event, then open its
-   **Settings → Slack** section (`/organizer/events/[slug]/settings`).
+   (`/organizer/admin/integrations`) to see connection status across events,
+   then open the event's **Settings → Slack** section
+   (`/organizer/events/[slug]/settings?tab=slack`).
 5. Paste the URL, select notification triggers, enable the integration, and
    save.
 6. Select **Send test message**. A successful toast confirms Slack accepted the

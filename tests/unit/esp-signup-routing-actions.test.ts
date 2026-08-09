@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   revalidatePath: vi.fn(),
   listSignupFlows: vi.fn(),
   resolveBeehiivSubscribeTarget: vi.fn(),
+  resolveEspBinding: vi.fn(),
 }));
 
 // actions.ts dynamically imports this module (`await import(...)`) —
@@ -23,6 +24,15 @@ const mocks = vi.hoisted(() => ({
 // would make every "connected" test flaky).
 vi.mock("@/lib/esp/newsletter-subscribe", () => ({
   resolveBeehiivSubscribeTarget: mocks.resolveBeehiivSubscribeTarget,
+}));
+
+// #658 moved ESP config resolution to a deployment-wide singleton; the
+// event-scoped ESP actions under test now call resolveEspBinding() before
+// falling back to the event's own (legacy, dual-read) columns. Mock it and
+// default to passing the eventFallback through unchanged, reproducing this
+// suite's pre-#658 behavior (no site-level row configured in tests).
+vi.mock("@/lib/site-integration-settings", () => ({
+  resolveEspBinding: mocks.resolveEspBinding,
 }));
 
 vi.mock("@/lib/auth", () => ({
@@ -110,6 +120,10 @@ beforeEach(() => {
       event?.espEnabled && event.espProvider === "BEEHIIV" && event.espListId
         ? { publicationId: event.espListId, fromEvent: true }
         : null,
+  );
+  mocks.resolveEspBinding.mockImplementation(
+    async (opts?: { eventFallback?: unknown }) =>
+      opts?.eventFallback ?? { espEnabled: false, espProvider: null, espListId: null },
   );
 });
 

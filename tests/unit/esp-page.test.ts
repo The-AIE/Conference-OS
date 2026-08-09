@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   espSyncFindMany: vi.fn(),
   registrationQuestionFindMany: vi.fn(),
   eventIntegrationFindUnique: vi.fn(),
+  resolveEspBinding: vi.fn(),
   notFound: vi.fn(() => {
     throw new Error("NEXT_NOT_FOUND");
   }),
@@ -54,6 +55,9 @@ vi.mock(
     default: mocks.EspDashboard,
   }),
 );
+vi.mock("@/lib/site-integration-settings", () => ({
+  resolveEspBinding: mocks.resolveEspBinding,
+}));
 
 import EspPage from "../../src/app/(admin)/organizer/events/[slug]/esp/page";
 
@@ -76,6 +80,11 @@ describe("ESP page", () => {
     mocks.espSyncFindMany.mockResolvedValue([]);
     mocks.registrationQuestionFindMany.mockResolvedValue([]);
     mocks.eventIntegrationFindUnique.mockResolvedValue(null);
+    mocks.resolveEspBinding.mockResolvedValue({
+      espEnabled: true,
+      espProvider: "BEEHIIV",
+      espListId: "list-1",
+    });
   });
 
   it("requires admin before reading event state (#728)", async () => {

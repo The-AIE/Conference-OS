@@ -25,11 +25,17 @@ interface MailchimpApiError {
   errors?: Array<{ message: string }>;
 }
 
+interface MailchimpProviderOptions {
+  /** Override list/audience id (defaults to MAILCHIMP_LIST_ID). */
+  listId?: string | null;
+}
+
 export class MailchimpProvider implements EspProviderInterface {
   private apiKey: string;
   private serverPrefix: string;
+  private listIdOverride: string | null;
 
-  constructor() {
+  constructor(options: MailchimpProviderOptions = {}) {
     const apiKey = process.env.MAILCHIMP_API_KEY;
     const serverPrefix = process.env.MAILCHIMP_SERVER_PREFIX;
 
@@ -41,6 +47,7 @@ export class MailchimpProvider implements EspProviderInterface {
 
     this.apiKey = apiKey;
     this.serverPrefix = serverPrefix;
+    this.listIdOverride = options.listId?.trim() || null;
   }
 
   private getBaseUrl(): string {
@@ -88,9 +95,7 @@ export class MailchimpProvider implements EspProviderInterface {
   }
 
   private getListId(): string {
-    // Extract list ID from environment if stored separately, otherwise use a default
-    // In practice, you'd want to store this in the Event model
-    const listId = process.env.MAILCHIMP_LIST_ID;
+    const listId = this.listIdOverride || process.env.MAILCHIMP_LIST_ID;
     if (!listId) {
       throw new Error("MAILCHIMP_LIST_ID environment variable is required");
     }

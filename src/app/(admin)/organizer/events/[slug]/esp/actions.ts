@@ -6,17 +6,16 @@
  */
 
 import { prisma } from "@/lib/db";
-import { EspProvider, Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import { revalidatePath } from "next/cache";
 import { bulkSyncEvent } from "@/lib/esp/sync";
 import { requireAdmin } from "@/lib/auth";
 import { withSerializableRetry } from "@/lib/prisma-retry";
 import {
-  parseEspConfigFormData,
   testBeehiivConnection,
-  validateEspConfigInput,
   type BeehiivConnectionResult,
 } from "@/lib/esp/beehiiv-connection";
+import { resolveEspBinding } from "@/lib/site-integration-settings";
 import {
   buildSourceFieldCatalog,
   CUSTOM_QUESTION_MAPPING_ENABLED,
@@ -62,12 +61,14 @@ export type TestBeehiivConnectionActionResult = BeehiivConnectionResult & {
 };
 
 /**
- * Persist non-secret ESP settings on Event (espProvider / espListId / espEnabled).
- * Never accepts, stores, or logs API keys — keys remain env-gated only.
+ * @deprecated (#658) Provider binding moved to SiteIntegrationSettings.
+ * Event-level writes are rejected — use Site Admin → ESP
+ * (`updateSiteEspConfigAction`). Kept so stale clients get a clear error
+ * instead of silently writing deprecated Event columns.
  */
 export async function updateEspConfigAction(
-  formData: FormData,
-  eventSlug: string,
+  _formData: FormData,
+  _eventSlug: string,
 ): Promise<UpdateEspConfigResult> {
   try {
     const adminId = await requireAdmin().catch(() => null);
@@ -75,30 +76,12 @@ export async function updateEspConfigAction(
       return { success: false, error: "Unauthorized" };
     }
 
-    const parsed = parseEspConfigFormData(formData);
-    // rejectedSecretFields is intentionally unused beyond parse — secrets are dropped.
-
-    const validation = validateEspConfigInput(parsed);
-    if (!validation.ok) {
-      return { success: false, error: validation.error };
-    }
-
-    const { espEnabled, espProvider, espListId } = parsed;
-
-    await prisma.event.update({
-      where: { slug: eventSlug },
-      data: {
-        espEnabled,
-        espProvider: espEnabled
-          ? (espProvider as EspProvider)
-          : null,
-        espListId: espEnabled ? espListId : null,
-      },
-    });
-
-    return { success: true };
+    return {
+      success: false,
+      error:
+        "ESP provider and list ID are managed deployment-wide under Site Admin → ESP. This event page is read-only for the binding.",
+    };
   } catch (error) {
-    // Never log form payloads — they might include smuggled secret fields.
     console.error(
       "Failed to update ESP configuration:",
       error instanceof Error ? error.message : "unknown error",
@@ -137,9 +120,22 @@ export async function testBeehiivConnectionAction(
     if (!listId) {
       const event = await prisma.event.findUnique({
         where: { slug: eventSlug },
-        select: { espListId: true },
+        select: {
+          espListId: true,
+          espEnabled: true,
+          espProvider: true,
+        },
       });
-      listId = event?.espListId ?? null;
+      const binding = await resolveEspBinding({
+        eventFallback: event
+          ? {
+              espEnabled: event.espEnabled,
+              espProvider: event.espProvider,
+              espListId: event.espListId,
+            }
+          : null,
+      });
+      listId = binding.espListId ?? null;
     }
 
     const result = await testBeehiivConnection({
@@ -447,6 +443,14 @@ export async function getBeehiivSignupRoutingConfigAction(
       return { success: false, error: "Event not found" };
     }
 
+    const binding = await resolveEspBinding({
+      eventFallback: {
+        espEnabled: event.espEnabled,
+        espProvider: event.espProvider,
+        espListId: event.espListId,
+      },
+    });
+
     const integration = await prisma.eventIntegration.findUnique({
       where: {
         eventId_integrationId: {
@@ -460,7 +464,10 @@ export async function getBeehiivSignupRoutingConfigAction(
     const { resolveBeehiivSubscribeTarget } = await import(
       "@/lib/esp/newsletter-subscribe"
     );
-    const target = resolveBeehiivSubscribeTarget(event);
+    const target = resolveBeehiivSubscribeTarget({
+      slug: event.slug,
+      ...binding,
+    });
 
     const storedRouting = reconstructSignupRoutingConfig(
       (integration?.config as Record<string, unknown> | null)
@@ -565,6 +572,14 @@ export async function saveBeehiivSignupRoutingAction(
       return { success: false, error: "Event not found" };
     }
 
+    const binding = await resolveEspBinding({
+      eventFallback: {
+        espEnabled: event.espEnabled,
+        espProvider: event.espProvider,
+        espListId: event.espListId,
+      },
+    });
+
     // Determine what the caller actually wants to change. Fields the caller
     // OMITS must be preserved from a FRESH read taken INSIDE the atomic
     // transaction below, never from a pre-transaction snapshot — otherwise
@@ -619,12 +634,15 @@ export async function saveBeehiivSignupRoutingAction(
       const { resolveBeehiivSubscribeTarget } = await import(
         "@/lib/esp/newsletter-subscribe"
       );
-      const target = resolveBeehiivSubscribeTarget(event);
+      const target = resolveBeehiivSubscribeTarget({
+        slug: event.slug,
+        ...binding,
+      });
       if (!target) {
         return {
           success: false,
           error:
-            "Beehiiv is not connected for this event — enable ESP with Beehiiv and a publication ID first.",
+            "Beehiiv is not connected — enable ESP with Beehiiv and a publication ID under Site Admin → ESP first.",
         };
       }
 

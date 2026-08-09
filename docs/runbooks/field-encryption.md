@@ -1,8 +1,9 @@
 # Field-level encryption at rest (#95 / I-14)
 
-> **Scope, as of 2026-08-06:** OAuth tokens, webhook URLs, dietary /
-> accessibility registration answers, **and EventSponsor.contractUrl** are
-> wired. CE license maps remain catalogued-but-unwired (no write consumer yet).
+> **Scope, as of 2026-08-09:** OAuth tokens, webhook URLs, dietary /
+> accessibility registration answers, EventSponsor.contractUrl, **and
+> SiteIntegrationSettings.webinarApiKey** are wired. CE license maps remain
+> catalogued-but-unwired (no write consumer yet).
 > Booth/lead-capture token models are not on the schema (F-39). Issue #95 is
 > partially complete — do not claim full PII encryption until the remaining
 > catalog rows are wired.
@@ -78,6 +79,7 @@ Empty string is intentionally never sealed so disconnect paths that clear
 | `DiscordIntegration.webhookUrl` | `SECRET_AAD.DISCORD_WEBHOOK_URL` | #502 / Discord integration |
 | `RegistrationAnswer.value` (dietary / accessibility labels) | `FIELD_AAD.REGISTRATION_ANSWER_SENSITIVE` | `registration-answer-encryption.ts` seals/opens (`sealRegistrationAnswerValue` / `openRegistrationAnswerValue`); `registration-questions.ts` classifies labels; dual-read in reports, special-needs roster, ESP sync, and DSR export |
 | `EventSponsor.contractUrl` | `FIELD_AAD.EVENT_SPONSOR_CONTRACT_URL` | `event-sponsor-contract-encryption.ts` + sponsorship service choke-points (`setEventSponsorContractUrl` / `getEventSponsorWithContractUrl`); public booth strips the field |
+| `SiteIntegrationSettings.webinarApiKey` | `FIELD_AAD.SITE_WEBINAR_API_KEY` | `site-integration-settings-encryption.ts` + `site-integration-settings.ts` choke-points; site-admin ESP form shows last-4 only |
 
 Schema comments on LinkedIn/Meta marketing connections already pointed at #95
 for these OAuth tokens. Existing plaintext rows dual-read; the next OAuth
@@ -142,6 +144,12 @@ live database without backup + dry-run review. Agents do not execute it.
 
 Slack/Discord webhooks: `scripts/backfill-slack-webhook-encryption.ts` (#502).
 
+Site integration settings: `scripts/backfill-site-integration-settings.ts`
+(#658). Dry-run is the default; `--apply` writes. The script refuses to run
+against a protected production host unless `BACKFILL_FORCE=1` is set after an
+explicit ops decision. It refuses to auto-pick when event configs diverge.
+Agents do not execute it.
+
 Dietary/accessibility answers seal on the next write; legacy plaintext rows
 are not bulk-backfilled here (operator procedure for answers, agents do not
 run it). `EventSponsor.contractUrl` is included in
@@ -155,6 +163,7 @@ npx vitest run tests/unit/field-encryption.test.ts
 npx vitest run tests/unit/secrets-encryption.test.ts
 npx vitest run tests/unit/registration-answer-encryption.test.ts
 npx vitest run tests/unit/event-sponsor-contract-encryption.test.ts
+npx vitest run tests/unit/site-integration-settings-encryption.test.ts
 ```
 
 Coverage includes round-trip encrypt/decrypt, random IV, AAD mismatch, tamper

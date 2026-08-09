@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
   eventFindUnique: vi.fn(),
   buildIntegrationCatalog: vi.fn(),
+  resolveEspBinding: vi.fn(),
   notFound: vi.fn(() => {
     throw new Error("NEXT_NOT_FOUND");
   }),
@@ -26,6 +27,9 @@ vi.mock("@/lib/db", () => ({
 vi.mock("next/navigation", () => ({ notFound: mocks.notFound }));
 vi.mock("@/lib/integrations/catalog", () => ({
   buildIntegrationCatalog: mocks.buildIntegrationCatalog,
+}));
+vi.mock("@/lib/site-integration-settings", () => ({
+  resolveEspBinding: mocks.resolveEspBinding,
 }));
 
 // Client inventory imports server actions; stub them for static render.
@@ -155,6 +159,11 @@ describe("integrations page", () => {
       ],
     });
     mocks.buildIntegrationCatalog.mockReturnValue([safeCard]);
+    mocks.resolveEspBinding.mockResolvedValue({
+      espEnabled: false,
+      espProvider: null,
+      espListId: null,
+    });
   });
 
   it("authorizes with requireAdmin before reading event state and selects no secret fields", async () => {

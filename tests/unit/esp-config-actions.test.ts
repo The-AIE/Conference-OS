@@ -224,14 +224,14 @@ describe("testBeehiivConnection helper", () => {
   });
 });
 
-describe("updateEspConfigAction", () => {
+describe("updateEspConfigAction (#658 deprecated event write path)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.requireAdmin.mockResolvedValue("admin-1");
     mocks.eventUpdate.mockResolvedValue({ id: "evt_1" });
   });
 
-  it("persists non-secret ESP settings and ignores smuggled API keys", async () => {
+  it("rejects event-level ESP writes and points admins to site admin", async () => {
     const result = await updateEspConfigAction(
       form({
         espEnabled: "on",
@@ -243,60 +243,9 @@ describe("updateEspConfigAction", () => {
       "demo-event",
     );
 
-    expect(result).toEqual({ success: true });
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/Site Admin → ESP/i);
     assertNoSecretLeak(result);
-
-    expect(mocks.eventUpdate).toHaveBeenCalledWith({
-      where: { slug: "demo-event" },
-      data: {
-        espEnabled: true,
-        espProvider: "BEEHIIV",
-        espListId: "pub_allthingsai",
-      },
-    });
-
-    const data = mocks.eventUpdate.mock.calls[0]?.[0]?.data as Record<
-      string,
-      unknown
-    >;
-    expect(data).not.toHaveProperty("apiKey");
-    expect(data).not.toHaveProperty("token");
-    expect(JSON.stringify(data)).not.toContain(SECRET_KEY);
-  });
-
-  it("clears provider and list id when ESP is disabled", async () => {
-    const result = await updateEspConfigAction(
-      form({
-        espProvider: "BEEHIIV",
-        espListId: "pub_x",
-      }),
-      "demo-event",
-    );
-
-    expect(result.success).toBe(true);
-    expect(mocks.eventUpdate).toHaveBeenCalledWith({
-      where: { slug: "demo-event" },
-      data: {
-        espEnabled: false,
-        espProvider: null,
-        espListId: null,
-      },
-    });
-  });
-
-  it("rejects enable without list id", async () => {
-    const result = await updateEspConfigAction(
-      form({
-        espEnabled: "on",
-        espProvider: "BEEHIIV",
-      }),
-      "demo-event",
-    );
-
-    expect(result).toEqual({
-      success: false,
-      error: "List ID is required when ESP is enabled",
-    });
     expect(mocks.eventUpdate).not.toHaveBeenCalled();
   });
 

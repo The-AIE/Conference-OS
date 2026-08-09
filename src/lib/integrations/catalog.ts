@@ -161,18 +161,19 @@ function withEventEspState(
   const enabledForEvent = selected && event.espEnabled;
   const eventIncomplete = enabledForEvent && !event.espListId?.trim();
   const status = eventIncomplete ? "error" : card.status;
+  // #658: ESP binding is deployment-wide; event inventory shows status only.
   const eventDetail = selected
     ? enabledForEvent
-      ? " This provider is enabled for the event."
-      : " This provider is selected but paused for the event."
-    : " This provider is not selected for the event.";
+      ? " This provider is the deployment ESP binding (enabled)."
+      : " This provider is selected deployment-wide but paused."
+    : " This provider is not the deployment ESP binding.";
 
   return {
     ...card,
     status,
     statusLabel: statusLabel(status),
     statusDetail: eventIncomplete
-      ? "The event is enabled for this provider but its list ID is missing."
+      ? "Deployment ESP is enabled for this provider but its list ID is missing."
       : `${card.statusDetail}${eventDetail}`,
     enabledForEvent,
   };
@@ -192,6 +193,7 @@ export function buildIntegrationCatalog({
   const discordSettingsHref = `${settingsHref}?tab=discord`;
   const agentSettingsHref = `${settingsHref}?tab=agent`;
   const espHref = `/organizer/events/${eventSlug}/esp`;
+  const siteEspHref = "/organizer/admin/esp";
 
   const beehiiv = withEventEspState(
     envCard({
@@ -201,8 +203,8 @@ export function buildIntegrationCatalog({
       description: "Synchronize event contacts with a Beehiiv publication.",
       groups: [["BEEHIIV_API_KEY"], ["BEEHIIV_PUBLICATION_ID"]],
       env,
-      configure: inAppCapability("Configure event ESP", espHref),
-      toggle: inAppCapability("Manage event toggle", espHref),
+      configure: inAppCapability("Site ESP settings", siteEspHref),
+      toggle: inAppCapability("View event ESP status", espHref),
     }),
     "BEEHIIV",
     event,
@@ -215,8 +217,8 @@ export function buildIntegrationCatalog({
       description: "Synchronize event contacts with Kit.",
       groups: [["KIT_API_KEY"]],
       env,
-      configure: inAppCapability("Configure event ESP", espHref),
-      toggle: inAppCapability("Manage event toggle", espHref),
+      configure: inAppCapability("Site ESP settings", siteEspHref),
+      toggle: inAppCapability("View event ESP status", espHref),
     }),
     "KIT",
     event,
@@ -233,8 +235,8 @@ export function buildIntegrationCatalog({
         ["MAILCHIMP_LIST_ID"],
       ],
       env,
-      configure: inAppCapability("Configure event ESP", espHref),
-      toggle: inAppCapability("Manage event toggle", espHref),
+      configure: inAppCapability("Site ESP settings", siteEspHref),
+      toggle: inAppCapability("View event ESP status", espHref),
     }),
     "MAILCHIMP",
     event,

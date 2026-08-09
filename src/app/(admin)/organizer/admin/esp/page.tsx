@@ -12,6 +12,11 @@ import {
   getBeehiivApiKeyStatus,
   getBeehiivEnvConnectionStatus,
 } from "@/lib/esp/beehiiv-connection";
+import {
+  espConfigFingerprintKey,
+  getSiteIntegrationSettingsForAdmin,
+} from "@/lib/site-integration-settings";
+import SiteEspSettingsClient from "./site-esp-settings-client";
 
 export const metadata = {
   title: "ESP (email service providers)",
@@ -19,18 +24,21 @@ export const metadata = {
 };
 
 /**
- * Site-admin hub for ESP (#728).
+ * Site-admin hub for ESP (#728 / #658).
  *
- * Model:
- * - API keys / provider credentials are deployment-global (env).
- * - Per-event fields (espEnabled, espProvider, espListId) select which list
- *   an event syncs into — still configured on the event, but only by admins.
+ * Model after #658:
+ * - Beehiiv (and similar) API keys remain deployment-global env vars.
+ * - Provider binding (espProvider / espListId / espEnabled) and the optional
+ *   webinar API key live on SiteIntegrationSettings (singleton), not per event.
+ * - Event ESP pages are read-only status + per-event field mapping / sync.
+ * - Access is site-admin only (`requireAdmin()`).
  */
 export default async function AdminEspPage() {
   await requireAdmin();
 
   const apiKeyStatus = getBeehiivApiKeyStatus();
   const connectionStatus = getBeehiivEnvConnectionStatus();
+  const resolved = await getSiteIntegrationSettingsForAdmin();
 
   const events = await prisma.event.findMany({
     orderBy: [{ startDate: "desc" }, { name: "asc" }],
@@ -40,13 +48,46 @@ export default async function AdminEspPage() {
       slug: true,
       status: true,
       startDate: true,
-      espEnabled: true,
-      espProvider: true,
-      espListId: true,
     },
   });
 
-  const enabledCount = events.filter((e) => e.espEnabled).length;
+  const divergenceGroups =
+    resolved.status === "divergent"
+      ? resolved.groups.map((g) => ({
+          fingerprintKey: espConfigFingerprintKey(g.fingerprint),
+          espEnabled: g.fingerprint.espEnabled,
+          espProvider: g.fingerprint.espProvider,
+          espListId: g.fingerprint.espListId,
+          hasWebinarApiKey: g.fingerprint.hasWebinarApiKey,
+          events: g.events,
+        }))
+      : [];
+
+  const initial =
+    resolved.status === "ready" && resolved.settings
+      ? {
+          espEnabled: resolved.settings.espEnabled,
+          espProvider: resolved.settings.espProvider,
+          espListId: resolved.settings.espListId,
+          webinarApiKeyConfigured: resolved.settings.webinarApiKeyConfigured,
+          webinarApiKeyLast4: resolved.settings.webinarApiKeyLast4,
+        }
+      : resolved.status === "empty"
+        ? {
+            espEnabled: false,
+            espProvider: null as string | null,
+            espListId: null as string | null,
+            webinarApiKeyConfigured: false,
+            webinarApiKeyLast4: null as string | null,
+          }
+        : null;
+
+  const mode =
+    resolved.status === "divergent"
+      ? ("divergent" as const)
+      : resolved.status === "ready"
+        ? ("ready" as const)
+        : ("empty" as const);
 
   return (
     <div className="mx-auto max-w-5xl">
@@ -65,78 +106,44 @@ export default async function AdminEspPage() {
           ESP (email service providers)
         </h1>
         <p className="mt-2 max-w-2xl text-gray-400">
-          Platform-level email provider credentials live in the deployment
-          environment. Enablement and list/publication IDs are per event and
-          only editable by platform administrators — not from the organizer
-          event sidebar.
+          Deployment-wide email provider binding and optional webinar API key.
+          Platform credentials (Beehiiv API key) stay in the deployment
+          environment. Event workspaces show this binding read-only.
         </p>
       </div>
 
-      <section
-        aria-labelledby="esp-platform-heading"
-        className="mb-8 rounded-xl border border-gray-700 bg-gray-800/60 p-5"
-      >
-        <h2
-          id="esp-platform-heading"
-          className="text-sm font-semibold uppercase tracking-wide text-gray-400"
-        >
-          Platform (deployment)
-        </h2>
-        <dl className="mt-4 grid gap-4 sm:grid-cols-2">
-          <div>
-            <dt className="text-xs font-medium uppercase tracking-wide text-gray-500">
-              Beehiiv API key
-            </dt>
-            <dd className="mt-1 text-sm text-gray-200">{apiKeyStatus.label}</dd>
-          </div>
-          <div>
-            <dt className="text-xs font-medium uppercase tracking-wide text-gray-500">
-              Env connection status
-            </dt>
-            <dd className="mt-1 text-sm text-gray-200">
-              <span
-                className={
-                  connectionStatus === "connected"
-                    ? "text-green-400"
-                    : connectionStatus === "error"
-                      ? "text-red-400"
-                      : "text-gray-300"
-                }
-              >
-                {connectionStatus === "connected"
-                  ? "Connected"
-                  : connectionStatus === "error"
-                    ? "Error"
-                    : "Not configured"}
-              </span>
-            </dd>
-          </div>
-        </dl>
-        <p className="mt-4 text-xs leading-5 text-gray-500">
-          Secrets never appear on this page. Set{" "}
-          <code className="rounded bg-gray-900 px-1.5 py-0.5 text-[11px] text-gray-300">
-            BEEHIIV_API_KEY
-          </code>{" "}
-          (and optional related vars) in the deployment environment only.
-        </p>
-      </section>
+      <SiteEspSettingsClient
+        mode={mode === "divergent" ? "divergent" : mode === "ready" ? "ready" : "empty"}
+        initial={initial}
+        divergenceGroups={divergenceGroups}
+        apiKeyLabel={apiKeyStatus.label}
+        apiKeyConfigured={apiKeyStatus.configured}
+        initialConnectionStatus={connectionStatus}
+        autoBackfilled={
+          resolved.status === "ready" ? resolved.autoBackfilled : false
+        }
+      />
 
-      <section aria-labelledby="esp-events-heading">
+      <section aria-labelledby="esp-events-heading" className="mt-10">
         <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
           <h2
             id="esp-events-heading"
             className="text-sm font-semibold uppercase tracking-wide text-gray-400"
           >
-            Per-event configuration
+            Event sync dashboards
           </h2>
           <p className="text-xs text-gray-500">
-            {enabledCount} enabled · {events.length} events
+            {events.length} events · binding is deployment-wide
           </p>
         </div>
+        <p className="mb-4 text-sm text-gray-500">
+          Per-event field mapping, signup-flow routing, and bulk sync remain on
+          each event&apos;s ESP page. Provider / list ID editing moved here.
+        </p>
 
         {events.length === 0 ? (
           <p className="rounded-lg border border-dashed border-gray-700 bg-gray-900/40 px-4 py-8 text-center text-sm text-gray-500">
-            No events yet. Create an event, then configure its ESP list here.
+            No events yet. Create an event to open its sync dashboard.
           </p>
         ) : (
           <ul className="divide-y divide-gray-800 overflow-hidden rounded-xl border border-gray-700 bg-gray-800/40">
@@ -154,29 +161,9 @@ export default async function AdminEspPage() {
                       {event.slug} · {event.status}
                     </p>
                   </div>
-                  <div className="flex flex-wrap items-center gap-2 text-xs">
-                    <span
-                      className={
-                        event.espEnabled
-                          ? "rounded-full border border-green-500/30 bg-green-500/10 px-2 py-0.5 text-green-300"
-                          : "rounded-full border border-gray-600 bg-gray-900/50 px-2 py-0.5 text-gray-400"
-                      }
-                    >
-                      {event.espEnabled ? "Enabled" : "Disabled"}
-                    </span>
-                    <span className="text-gray-400">
-                      {event.espProvider ?? "No provider"}
-                    </span>
-                    {event.espListId ? (
-                      <span
-                        className="max-w-[12rem] truncate font-mono text-gray-500"
-                        title={event.espListId}
-                      >
-                        {event.espListId}
-                      </span>
-                    ) : null}
-                    <span className="text-blue-400">Configure →</span>
-                  </div>
+                  <span className="text-sm text-blue-400">
+                    Sync dashboard →
+                  </span>
                 </Link>
               </li>
             ))}

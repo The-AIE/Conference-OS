@@ -12,6 +12,7 @@ import {
   resolveSignupFlowRedirectUrl,
 } from '@/lib/esp/newsletter-subscribe';
 import { reconstructSignupRoutingConfig } from '@/lib/esp/signup-routing';
+import { resolveEspBinding } from '@/lib/site-integration-settings';
 import {
   checkRateLimitPreset,
   clientIpFromRequest,
@@ -190,12 +191,20 @@ export async function POST(request: NextRequest) {
       if (!event) {
         return json(request, { error: 'Event not found' }, { status: 404 });
       }
+      // Prefer deployment-wide SiteIntegrationSettings (#658).
+      const binding = await resolveEspBinding({
+        eventFallback: {
+          espEnabled: event.espEnabled,
+          espProvider: event.espProvider,
+          espListId: event.espListId,
+        },
+      });
       eventEsp = {
         id: event.id,
         slug: event.slug,
-        espEnabled: event.espEnabled,
-        espProvider: event.espProvider,
-        espListId: event.espListId,
+        espEnabled: binding.espEnabled,
+        espProvider: binding.espProvider,
+        espListId: binding.espListId,
       };
     }
 

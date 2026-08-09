@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   providerApplyTag: vi.fn(),
   providerAddContact: vi.fn(),
   providerUpdateContact: vi.fn(),
+  resolveEspBinding: vi.fn(),
 }));
 
 vi.mock("@/lib/db", () => ({
@@ -39,6 +40,14 @@ vi.mock("@/lib/db", () => ({
 
 vi.mock("@/lib/esp/index", () => ({
   getEspProvider: mocks.getEspProvider,
+}));
+
+// #658 moved ESP config resolution to a deployment-wide singleton;
+// syncRegistration() now calls resolveEspBinding() before syncing. Mock it
+// at the module boundary and default to passing the eventFallback through,
+// reproducing this suite's pre-#658 behavior (no site-level row in tests).
+vi.mock("@/lib/site-integration-settings", () => ({
+  resolveEspBinding: mocks.resolveEspBinding,
 }));
 
 // syncRegistration is imported after the mocks above are registered.
@@ -80,6 +89,10 @@ beforeEach(() => {
   mocks.registrationFindUnique.mockResolvedValue(BASE_REGISTRATION);
   mocks.registrationQuestionFindMany.mockResolvedValue([]);
   mocks.eventIntegrationFindUnique.mockResolvedValue(null);
+  mocks.resolveEspBinding.mockImplementation(
+    async (opts?: { eventFallback?: unknown }) =>
+      opts?.eventFallback ?? { espEnabled: false, espProvider: null, espListId: null }
+  );
   mocks.espSyncCreate.mockResolvedValue({});
   mocks.registrationUpdate.mockResolvedValue({});
   mocks.providerAddContact.mockResolvedValue({
@@ -93,6 +106,26 @@ beforeEach(() => {
 });
 
 describe("syncRegistration — field mapping (#80)", () => {
+  it("passes the resolved ESP binding's list id into getEspProvider (#658)", async () => {
+    mocks.providerGetContact.mockResolvedValue(null);
+    mocks.resolveEspBinding.mockResolvedValue({
+      espEnabled: true,
+      espProvider: "BEEHIIV",
+      espListId: "site_level_pub_id",
+    });
+
+    await syncRegistration("reg_1");
+
+    // Regression guard: getEspProvider must receive the RESOLVED binding's
+    // list id, not just the provider name — otherwise BeehiivProvider
+    // silently falls back to the BEEHIIV_PUBLICATION_ID env var and #658's
+    // site-level override has no effect on the actual sync call.
+    expect(mocks.getEspProvider).toHaveBeenCalledWith(
+      "BEEHIIV",
+      "site_level_pub_id"
+    );
+  });
+
   it("new contact, no mappings configured: customFields stays unset (zero behavior change)", async () => {
     mocks.providerGetContact.mockResolvedValue(null);
 

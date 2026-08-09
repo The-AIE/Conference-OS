@@ -64,6 +64,9 @@ export const FIELD_AAD = {
   // ── Contracts (I-14) ──
   EVENT_SPONSOR_CONTRACT_URL: 'EventSponsor.contractUrl',
 
+  // ── Site-level integration settings (#658) ──
+  SITE_WEBINAR_API_KEY: 'SiteIntegrationSettings.webinarApiKey',
+
   // ── CE / professional PII (schema comment → #95) ──
   CE_LICENSE_IDS_JSON: 'CeParticipantProfile.licenseIdsJson',
 

@@ -22,6 +22,7 @@ import {
   registrationSignupFlowTags,
 } from "@/lib/esp/signup-routing";
 import { openRegistrationAnswerValue } from "@/lib/registration-answer-encryption";
+import { resolveEspBinding } from "@/lib/site-integration-settings";
 
 /** Only Beehiiv has a configurable field-mapping engine today (#80). */
 const FIELD_MAPPING_INTEGRATION_ID = "beehiiv";
@@ -144,29 +145,40 @@ export async function syncRegistration(
       };
     }
 
+    const espBinding = await resolveEspBinding({
+      eventFallback: {
+        espEnabled: registration.event.espEnabled,
+        espProvider: registration.event.espProvider,
+        espListId: registration.event.espListId,
+      },
+    });
+
     eventContext = {
       id: registration.event.id,
-      espProvider: registration.event.espProvider,
+      espProvider: espBinding.espProvider,
     };
 
-    // Check if ESP is configured for the event
+    // Site-wide ESP binding (#658); event columns are dual-read fallback only.
     if (
-      !registration.event.espEnabled ||
-      !registration.event.espProvider ||
-      !registration.event.espListId
+      !espBinding.espEnabled ||
+      !espBinding.espProvider ||
+      !espBinding.espListId
     ) {
       return {
         success: false,
-        error: "ESP not configured for this event",
+        error: "ESP not configured for this deployment",
       };
     }
 
     // Get the ESP provider instance
-    const provider = await getEspProvider(registration.event.espProvider);
+    const provider = await getEspProvider(
+      espBinding.espProvider,
+      espBinding.espListId
+    );
     if (!provider) {
       return {
         success: false,
-        error: `ESP provider ${registration.event.espProvider} not available`,
+        error: `ESP provider ${espBinding.espProvider} not available`,
       };
     }
 
@@ -179,7 +191,7 @@ export async function syncRegistration(
     // for a query that can only ever return undefined/empty for them.
     let mappedCustomFields: Record<string, string> | undefined;
     let registrationFlowTags: string[] = [];
-    if (registration.event.espProvider === "BEEHIIV") {
+    if (espBinding.espProvider === "BEEHIIV") {
       const integration = await prisma.eventIntegration.findUnique({
         where: {
           eventId_integrationId: {
@@ -285,7 +297,7 @@ export async function syncRegistration(
     await prisma.espSync.create({
       data: {
         eventId: registration.event.id,
-        provider: registration.event.espProvider,
+        provider: espBinding.espProvider,
         direction: "OUTBOUND",
         recordType: "REGISTRATION",
         recordId: registrationId,
@@ -335,7 +347,7 @@ export async function syncRegistration(
 
 export async function bulkSyncEvent(eventSlug: string): Promise<BulkSyncResult> {
   try {
-    // Get event and check ESP configuration
+    // Get event and resolve site-wide ESP configuration (#658)
     const event = await prisma.event.findUnique({
       where: { slug: eventSlug },
       select: {
@@ -356,13 +368,28 @@ export async function bulkSyncEvent(eventSlug: string): Promise<BulkSyncResult> 
       };
     }
 
-    if (!event.espEnabled || !event.espProvider || !event.espListId) {
+    const espBinding = await resolveEspBinding({
+      eventFallback: {
+        espEnabled: event.espEnabled,
+        espProvider: event.espProvider,
+        espListId: event.espListId,
+      },
+    });
+
+    if (
+      !espBinding.espEnabled ||
+      !espBinding.espProvider ||
+      !espBinding.espListId
+    ) {
       return {
         total: 0,
         synced: 0,
         failed: 0,
         errors: [
-          { registrationId: "", error: "ESP not configured for this event" },
+          {
+            registrationId: "",
+            error: "ESP not configured for this deployment",
+          },
         ],
       };
     }

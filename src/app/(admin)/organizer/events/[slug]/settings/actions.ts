@@ -600,27 +600,22 @@ export async function deleteCustomPolicy(policyId: string) {
   return policy;
 }
 
+/**
+ * @deprecated (#658) ESP binding is deployment-wide on SiteIntegrationSettings.
+ * Rejects writes so stale clients cannot mutate deprecated Event columns.
+ */
 export async function updateEspIntegration(
-  eventId: string,
-  data: {
+  _eventId: string,
+  _data: {
     espProvider: EspProvider | null;
     espListId: string | null;
     espEnabled: boolean;
-  }
-) {
+  },
+): Promise<never> {
   await requireAdmin();
-
-  const updated = await prisma.event.update({
-    where: { id: eventId },
-    data: {
-      espProvider: data.espProvider,
-      espListId: data.espListId,
-      espEnabled: data.espEnabled,
-    },
-  });
-
-  revalidatePath(`/organizer/events/${updated.slug}/settings`);
-  return updated;
+  throw new Error(
+    "ESP provider and list ID are managed under Site Admin → ESP. Event settings no longer accept ESP edits.",
+  );
 }
 
 export async function updateSlackIntegration(
