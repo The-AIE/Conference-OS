@@ -169,4 +169,8 @@ export const BOTID_PROTECTED_PATHS: BotIdProtectedPath[] = [
   // to require the signal) or a false sense of protection today.
   { path: "/events/*/media/apply", method: "POST" },
   { path: "/media/apply", method: "POST" }, // custom-domain short path
+
+  // --- #1248 media partner organization application ---
+  { path: "/events/*/media-partners/apply", method: "POST" },
+  { path: "/media-partners/apply", method: "POST" },
 ];

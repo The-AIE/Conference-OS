@@ -268,6 +268,8 @@ model Event {
   attendeeOrganizations  EventAttendeeOrganization[]
   /// #791: press/media credential applications (no MEDIA role).
   mediaRegistrations     MediaRegistration[]
+  /// #1248: media partner organization applications (Logo / Email tiers).
+  mediaPartnerApplications MediaPartnerApplication[]
 }
 
 /// Site-wide identity for a single ConferenceOS deployment.
@@ -1177,11 +1179,14 @@ model SponsorTier {
   isPublished      Boolean          @default(true)
   benefitItems     SponsorBenefit[]
   eventSponsors    EventSponsor[]
+  /// #1248: public applications targeting this MEDIA tier.
+  mediaPartnerApplications MediaPartnerApplication[]
 }
 
 enum SponsorTierKind {
   LEVEL // paid sponsorship level (Presenting, Gold, Silver, ...)
   ORGANIZING // organizing sponsor — billed as organizer, not priced
+  MEDIA // #1248 in-kind media partner program (Logo / Email tiers)
 }
 
 /// A single benefit line on a sponsorship level — shown on the public
@@ -1408,6 +1413,15 @@ model EventSponsor {
   boothStaffTokens BoothStaffToken[]
   /// #1249 F-39: leads this sponsor captured (booth scan or virtual booth).
   leads            Lead[]
+  /// #1248: VirtualBoothOffer-shaped CTA on the public media-partner page.
+  ctaTitle         String?
+  ctaDescription   String?
+  ctaUrl           String?
+  ctaLabel         String?
+  /// #1248: individual press apps linked to this partner's sponsored slots.
+  sponsoredMediaRegistrations MediaRegistration[]
+  /// #1248: applications that were approved into this EventSponsor row.
+  mediaPartnerApplications    MediaPartnerApplication[]
 }
 
 // ─── ESP INTEGRATION ──────────────────────────────────────
@@ -4163,12 +4177,60 @@ model MediaRegistration {
   status         MediaRegistrationStatus @default(SUBMITTED)
   reviewedBy     String?
   reviewNotes    String?
+  /// #1248: optional link to the media partner (EventSponsor) granting a
+  /// sponsored press-credential slot. Null = independent #791 journalist flow.
+  sponsoringEventSponsorId String?
+  sponsoringEventSponsor   EventSponsor? @relation(fields: [sponsoringEventSponsorId], references: [id], onDelete: SetNull)
   createdAt      DateTime                @default(now())
   updatedAt      DateTime                @updatedAt
 
   @@index([eventId, status])
   @@index([eventId, createdAt])
   @@index([eventId, email])
+  @@index([sponsoringEventSponsorId])
+}
+
+/// #1248: public "become a media partner" application (org-level, not #791
+/// individual press credentials). On approve, creates Sponsor + EventSponsor
+/// under the chosen MEDIA tier.
+enum MediaPartnerApplicationStatus {
+  SUBMITTED
+  APPROVED
+  DENIED
+}
+
+model MediaPartnerApplication {
+  id             String                        @id @default(cuid())
+  eventId        String
+  event          Event                         @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  /// MEDIA-kind SponsorTier the applicant selected (Logo or Email).
+  tierId         String
+  tier           SponsorTier                   @relation(fields: [tierId], references: [id])
+  orgName        String
+  website        String?
+  logoUrl        String?
+  description    String?
+  contactName    String
+  /// Contact email — PII (#95). Admin-gated views only; never log.
+  contactEmail   String
+  /// Optional CTA the partner wants on their public page (VirtualBoothOffer shape).
+  ctaTitle       String?
+  ctaDescription String?
+  ctaUrl         String?
+  ctaLabel       String?
+  status         MediaPartnerApplicationStatus @default(SUBMITTED)
+  reviewedBy     String?
+  reviewNotes    String?
+  /// Set when approved — the created EventSponsor row.
+  eventSponsorId String?
+  eventSponsor   EventSponsor?                 @relation(fields: [eventSponsorId], references: [id], onDelete: SetNull)
+  createdAt      DateTime                      @default(now())
+  updatedAt      DateTime                      @updatedAt
+
+  @@index([eventId, status])
+  @@index([eventId, createdAt])
+  @@index([tierId])
+  @@index([eventSponsorId])
 }
 
 /// #1062: "Convince Your Boss" — per-event manager-approval letter generator.

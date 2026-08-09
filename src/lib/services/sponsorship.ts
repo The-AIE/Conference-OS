@@ -70,7 +70,7 @@ export const BOOTH_HOLD_MINUTES = 30;
 export const tierInputSchema = z.object({
   name: z.string().min(1).max(80),
   description: z.string().max(2000).optional().nullable(),
-  kind: z.enum(["LEVEL", "ORGANIZING"]).default("LEVEL"),
+  kind: z.enum(["LEVEL", "ORGANIZING", "MEDIA"]).default("LEVEL"),
   price: z.number().int().min(0), // cents
   maxSponsors: z.number().int().min(1).nullable().optional(),
   logoSize: z.string().default("medium"),

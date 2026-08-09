@@ -82,6 +82,7 @@ export function categoryForEventName(name: string): ActivityCategory | null {
 
   if (
     n.startsWith('media.') ||
+    n.startsWith('media_partner.') ||
     n.startsWith('press.') ||
     n.startsWith('announcement.')
   ) {
@@ -126,7 +127,7 @@ export function namePrefixesForCategory(category: ActivityCategory): string[] {
         'virtual-registration.',
       ];
     case 'media':
-      return ['media.', 'press.', 'announcement.'];
+      return ['media.', 'media_partner.', 'press.', 'announcement.'];
     case 'sponsor':
       return ['sponsor.', 'sponsorship.'];
     case 'speaker':

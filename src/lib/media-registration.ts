@@ -113,6 +113,16 @@ export const mediaRegistrationFormSchema = z.object({
     .min(20, 'Please describe what you intend to cover (at least 20 characters)')
     .max(2000, 'Please keep coverage plans under 2000 characters'),
   datesAttending: trimmedRequired('Dates attending', 2, 500),
+  /**
+   * #1248 optional media-partner EventSponsor id for a sponsored
+   * press-credential slot. Empty/omitted = independent #791 flow.
+   */
+  sponsoringEventSponsorId: z
+    .string()
+    .trim()
+    .max(64)
+    .optional()
+    .or(z.literal('')),
   /** Honeypot — bots fill this; humans never see it. */
   website: z.string().optional(),
 });

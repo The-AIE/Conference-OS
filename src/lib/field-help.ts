@@ -282,6 +282,68 @@ export const FIELD_HELP = {
     hint: 'Optional internal notes about this decision. Not emailed to the applicant unless you paste them yourself.',
     learnMoreKey: 'event-operations',
   },
+  'media.sponsoringPartner': {
+    hint: 'Optional: link this press application to a media partner’s sponsored credential slots. Leave blank for independent journalist applications.',
+    learnMoreKey: 'event-operations',
+  },
+
+  // --- Media partner program (#1248) ---
+  'media-partner.orgName': {
+    hint: 'Publication, network, or company name shown on the public media-partner page and thank-you email.',
+    learnMoreKey: 'event-operations',
+  },
+  'media-partner.website': {
+    hint: 'Optional homepage for your organization. Used on the public partner page when approved.',
+    learnMoreKey: 'event-operations',
+  },
+  'media-partner.logoUrl': {
+    hint: 'HTTPS URL to a logo image (PNG/SVG preferred). Displayed on your partner page and thank-you email.',
+    learnMoreKey: 'event-operations',
+  },
+  'media-partner.description': {
+    hint: 'Short public blurb about your outlet or show. Shown on the partner page after approval.',
+    learnMoreKey: 'event-operations',
+  },
+  'media-partner.contactName': {
+    hint: 'Primary contact for partnership logistics. Not shown on the public partner page.',
+    learnMoreKey: 'event-operations',
+  },
+  'media-partner.contactEmail': {
+    hint: 'Work email for approval status. Admin-only; never published. Double-check for typos.',
+    learnMoreKey: 'event-operations',
+  },
+  'media-partner.tierId': {
+    hint: 'Logo tier covers placement and thank-you email. Email tier adds a commitment to promote the event to your list.',
+    learnMoreKey: 'event-operations',
+  },
+  'media-partner.ctaTitle': {
+    hint: 'Optional headline for the call-to-action on your public partner page (for example “Subscribe to our show”).',
+    learnMoreKey: 'event-operations',
+  },
+  'media-partner.ctaUrl': {
+    hint: 'Optional destination URL for the CTA button. Leave blank if you only want logo placement.',
+    learnMoreKey: 'event-operations',
+  },
+  'media-partner.ctaLabel': {
+    hint: 'Button label for the CTA (defaults to “Learn more” when a URL is set).',
+    learnMoreKey: 'event-operations',
+  },
+  'media-partner.ctaDescription': {
+    hint: 'Optional short supporting text under the CTA title on your public page.',
+    learnMoreKey: 'event-operations',
+  },
+  'media-partner.filterStatus': {
+    hint: 'Show only applications in this review state so you can work a focused queue.',
+    learnMoreKey: 'event-operations',
+  },
+  'media-partner.search': {
+    hint: 'Search by organization, contact name, or contact email. Matching is case-insensitive.',
+    learnMoreKey: 'event-operations',
+  },
+  'media-partner.reviewNotes': {
+    hint: 'Optional internal notes about this decision. Not emailed to the applicant unless you paste them yourself.',
+    learnMoreKey: 'event-operations',
+  },
 
   // --- Public register ---
   'register.firstName': {

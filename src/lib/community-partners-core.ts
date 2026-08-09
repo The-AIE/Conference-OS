@@ -71,6 +71,8 @@ export type CommunityPartnerTierLike = {
 export function partnerKindForTier(
   tier: CommunityPartnerTierLike
 ): PartnerKind | null {
+  // #1248: MEDIA-kind tiers are always media partners (Logo / Email program).
+  if (tier.kind === 'MEDIA') return 'media';
   if (tier.price !== 0) return null;
   if (tier.kind != null && tier.kind !== 'LEVEL') return null;
   const name = tier.name.trim().toLowerCase();

@@ -153,7 +153,9 @@ function PublicSponsorBooth({ booth }: { booth: PublicSponsorBoothView }) {
   const tierLabel =
     booth.tierKind === "ORGANIZING"
       ? "Organizing Sponsor"
-      : `${booth.tierName} Sponsor`;
+      : booth.tierKind === "MEDIA"
+        ? booth.tierName || "Media Partner"
+        : `${booth.tierName} Sponsor`;
   const hasSocial = Boolean(booth.website || booth.linkedinUrl || xHref);
   const hasOffers = booth.offers.length > 0;
   const hasContent =

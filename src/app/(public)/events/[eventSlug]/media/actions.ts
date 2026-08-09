@@ -23,6 +23,7 @@ import {
   type MediaRegistrationFormData,
   type MediaRegistrationStatus,
 } from '@/lib/media-registration';
+import { claimSponsoredPressSlot } from '@/lib/media-partner-press-quota';
 import { revalidatePath } from 'next/cache';
 import type { MediaRegistration, Prisma } from '@prisma/client';
 
@@ -80,26 +81,78 @@ export async function submitMediaRegistration(
         ? validated.portfolioUrl
         : null;
 
-    const application = await prisma.mediaRegistration.create({
-      data: {
-        eventId: event.id,
-        firstName: validated.firstName,
-        lastName: validated.lastName,
-        email: validated.email,
-        outlet: validated.outlet,
-        roleTitle: validated.roleTitle,
-        portfolioUrl,
-        coverageIntent: validated.coverageIntent,
-        datesAttending: validated.datesAttending,
-        status: 'SUBMITTED',
-      },
-      select: {
-        id: true,
-        firstName: true,
-        lastName: true,
-        outlet: true,
-      },
-    });
+    // #1248: optional sponsored press-credential slot on a media partner.
+    // Null/empty preserves the independent #791 journalist flow exactly.
+    const rawSponsorId =
+      typeof validated.sponsoringEventSponsorId === 'string'
+        ? validated.sponsoringEventSponsorId.trim()
+        : '';
+
+    let application: {
+      id: string;
+      firstName: string;
+      lastName: string;
+      outlet: string;
+    };
+
+    if (rawSponsorId) {
+      // Verify partner belongs to this event and is MEDIA-kind before claim.
+      const sponsor = await prisma.eventSponsor.findFirst({
+        where: {
+          id: rawSponsorId,
+          eventId: event.id,
+          tier: { kind: 'MEDIA' },
+        },
+        select: { id: true },
+      });
+      if (!sponsor) {
+        return {
+          success: false,
+          error: 'Invalid media partner for sponsored press credentials.',
+        };
+      }
+      // Atomic quota consumption (FOR UPDATE + insert; DB unique backstop).
+      const claimed = await claimSponsoredPressSlot({
+        eventSponsorId: sponsor.id,
+        data: {
+          eventId: event.id,
+          firstName: validated.firstName,
+          lastName: validated.lastName,
+          email: validated.email,
+          outlet: validated.outlet,
+          roleTitle: validated.roleTitle,
+          portfolioUrl,
+          coverageIntent: validated.coverageIntent,
+          datesAttending: validated.datesAttending,
+        },
+      });
+      if (!claimed.ok) {
+        return { success: false, error: claimed.error };
+      }
+      application = claimed.application;
+    } else {
+      application = await prisma.mediaRegistration.create({
+        data: {
+          eventId: event.id,
+          firstName: validated.firstName,
+          lastName: validated.lastName,
+          email: validated.email,
+          outlet: validated.outlet,
+          roleTitle: validated.roleTitle,
+          portfolioUrl,
+          coverageIntent: validated.coverageIntent,
+          datesAttending: validated.datesAttending,
+          sponsoringEventSponsorId: null,
+          status: 'SUBMITTED',
+        },
+        select: {
+          id: true,
+          firstName: true,
+          lastName: true,
+          outlet: true,
+        },
+      });
+    }
 
     const safeFirst = escapeHtml(validated.firstName);
     const safeEvent = escapeHtml(event.name);

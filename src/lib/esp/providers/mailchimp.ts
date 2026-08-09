@@ -178,6 +178,49 @@ export class MailchimpProvider implements EspProviderInterface {
     );
   }
 
+  /**
+   * Page subscribed member emails for bulk sends (#1248 thank-you).
+   * Bounded by `limit`; never logs addresses. Optional on EspProviderInterface.
+   */
+  async listActiveEmails(opts: { limit: number }): Promise<string[]> {
+    const limit = Math.max(1, Math.min(Math.floor(opts.limit) || 1, 1000));
+    const listId = this.getListId();
+    const emails: string[] = [];
+    let offset = 0;
+    const count = Math.min(100, limit);
+
+    while (emails.length < limit) {
+      const response = await this.request<{
+        members?: Array<{ email_address?: string; status?: string }>;
+        total_items?: number;
+      }>(
+        "GET",
+        `/lists/${listId}/members?status=subscribed&count=${count}&offset=${offset}`
+      );
+      const members = Array.isArray(response.members) ? response.members : [];
+      if (members.length === 0) break;
+      for (const member of members) {
+        if (
+          typeof member.email_address === "string" &&
+          member.email_address.trim()
+        ) {
+          emails.push(member.email_address.trim());
+          if (emails.length >= limit) break;
+        }
+      }
+      offset += members.length;
+      if (
+        typeof response.total_items === "number" &&
+        offset >= response.total_items
+      ) {
+        break;
+      }
+      if (members.length < count) break;
+    }
+
+    return emails;
+  }
+
   async getContact(email: string): Promise<EspContact | null> {
     try {
       const listId = this.getListId();
