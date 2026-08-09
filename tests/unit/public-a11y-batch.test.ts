@@ -64,7 +64,11 @@ function testBrand(eventSlug: string): PublicBrandPayload {
     name: eventSlug ? 'AI Space Jam' : 'Test Org',
     logoUrl: null,
     registerCta: eventSlug
-      ? { href: `/events/${eventSlug}/register`, external: false }
+      ? {
+          href: `/events/${eventSlug}/register`,
+          external: false,
+          label: 'Buy Tickets',
+        }
       : null,
     externalTicketUrl: null,
     showRegisterCta: Boolean(eventSlug),

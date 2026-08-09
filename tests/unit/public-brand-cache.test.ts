@@ -9,24 +9,34 @@ import { NextRequest } from 'next/server';
 const mocks = vi.hoisted(() => ({
   organizationFindFirst: vi.fn(),
   eventFindUnique: vi.fn(),
+  ticketTypeFindMany: vi.fn(),
   getSiteHeaderNav: vi.fn(),
   getEventHeaderNavOverride: vi.fn(),
+  viewerHoldsEventTicket: vi.fn(),
 }));
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.ticketTypeFindMany.mockResolvedValue([]);
+  mocks.viewerHoldsEventTicket.mockResolvedValue(false);
 });
 
 vi.mock('@/lib/db', () => ({
   prisma: {
     organization: { findFirst: mocks.organizationFindFirst },
     event: { findUnique: mocks.eventFindUnique },
+    ticketType: { findMany: mocks.ticketTypeFindMany },
   },
 }));
 
 vi.mock('@/lib/nav-items-query', () => ({
   getSiteHeaderNav: mocks.getSiteHeaderNav,
   getEventHeaderNavOverride: mocks.getEventHeaderNavOverride,
+}));
+
+// #1231: brand path may import the workshop ticket helper; keep unit tests free of auth.
+vi.mock('@/lib/workshop-access-server', () => ({
+  viewerHoldsEventTicket: mocks.viewerHoldsEventTicket,
 }));
 
 import { GET } from '../../src/app/api/public/brand/route';
@@ -70,6 +80,7 @@ describe('GET /api/public/brand cache headers (#784 follow-up)', () => {
     expect(body.registerCta).toEqual({
       href: 'https://www.eventbrite.com/test-event',
       external: true,
+      label: 'Register',
     });
   });
 

@@ -183,7 +183,10 @@ describe('public event CTA labels (#271 / #720 / #322)', () => {
     expect(eventSections).not.toMatch(
       /HeroSection[\s\S]*SocialIcon[\s\S]*function AboutSection/
     );
-    expect(layout).toContain('aria-label="Register for this event"');
+    // #1231: aria-label is dynamic (Register vs Buy tickets) via registerCtaAriaLabel.
+    expect(layout).toContain('registerCtaAriaLabel');
+    expect(layout).toContain('Register for this event');
+    expect(layout).toContain('Buy tickets for this event');
     expect(nav).toContain("label: 'Get Involved'");
     expect(nav).toContain("label: 'Register'");
     expect(nav).not.toContain("label: 'Tickets'");

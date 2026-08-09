@@ -7,9 +7,11 @@ import { describe, expect, it } from 'vitest';
 import {
   hasExternalTicketConfigured,
   isEventRegistrationClosed,
+  isEventSellableTicketsSoldOut,
   nativePaidCheckoutBlockedReason,
   nativeRegisterPath,
   normalizeExternalTicketUrl,
+  publicTicketCtaLabel,
   readExternalTicketUrl,
   resolvePublicTicketCta,
 } from '@/lib/external-ticket';
@@ -160,6 +162,123 @@ describe('resolvePublicTicketCta', () => {
         externalTicketUrl: 'http://insecure.example/path',
       })
     ).toEqual({ kind: 'hidden' });
+  });
+
+  it('hides CTAs when the viewer is already registered (#1231 / #1211)', () => {
+    expect(
+      resolvePublicTicketCta({
+        ...base,
+        ticketSaleOpen: true,
+        externalTicketUrl: null,
+        alreadyRegistered: true,
+      })
+    ).toEqual({ kind: 'hidden' });
+    // Even external destinations hide once the visitor already has a seat.
+    expect(
+      resolvePublicTicketCta({
+        ...base,
+        ticketSaleOpen: true,
+        externalTicketUrl: 'https://lu.ma/orbital',
+        alreadyRegistered: true,
+      })
+    ).toEqual({ kind: 'hidden' });
+  });
+
+  it('hides native CTAs when every sellable tier is sold out (#1231)', () => {
+    expect(
+      resolvePublicTicketCta({
+        ...base,
+        ticketSaleOpen: true,
+        externalTicketUrl: null,
+        allSellableTicketsSoldOut: true,
+      })
+    ).toEqual({ kind: 'hidden' });
+  });
+
+  it('does not let sold-out hide an external ticket CTA', () => {
+    // Third-party inventory is not reflected in TicketType.sold.
+    expect(
+      resolvePublicTicketCta({
+        ...base,
+        ticketSaleOpen: true,
+        externalTicketUrl: 'https://lu.ma/orbital',
+        allSellableTicketsSoldOut: true,
+      })
+    ).toEqual({
+      kind: 'external',
+      href: 'https://lu.ma/orbital',
+      external: true,
+    });
+  });
+});
+
+describe('isEventSellableTicketsSoldOut', () => {
+  it('returns true when every non-comped/scholarship tier is sold out', () => {
+    expect(
+      isEventSellableTicketsSoldOut([
+        { quantity: 100, sold: 100 },
+        { quantity: 50, sold: 50 },
+      ])
+    ).toBe(true);
+  });
+
+  it('returns false when any sellable tier still has remaining inventory', () => {
+    expect(
+      isEventSellableTicketsSoldOut([
+        { quantity: 100, sold: 100 },
+        { quantity: 50, sold: 49 },
+      ])
+    ).toBe(false);
+  });
+
+  it('ignores comped and scholarship tiers when deciding sold-out', () => {
+    expect(
+      isEventSellableTicketsSoldOut([
+        { quantity: 10, sold: 10, isComped: true },
+        { quantity: 5, sold: 0, isScholarship: true },
+        { quantity: 20, sold: 20 },
+      ])
+    ).toBe(true);
+    expect(
+      isEventSellableTicketsSoldOut([
+        { quantity: 10, sold: 10, isComped: true },
+        { quantity: 20, sold: 5 },
+      ])
+    ).toBe(false);
+  });
+
+  it('treats an empty sellable set as sold out (nothing to buy)', () => {
+    expect(isEventSellableTicketsSoldOut([])).toBe(true);
+    expect(
+      isEventSellableTicketsSoldOut([
+        { quantity: 100, sold: 0, isComped: true },
+        { quantity: 50, sold: 0, isScholarship: true },
+      ])
+    ).toBe(true);
+  });
+
+  it('uses quantity - sold <= 0 (not holds-aware occupied counts)', () => {
+    // Over-sold counter still counts as sold out.
+    expect(
+      isEventSellableTicketsSoldOut([{ quantity: 10, sold: 12 }])
+    ).toBe(true);
+    expect(
+      isEventSellableTicketsSoldOut([{ quantity: 10, sold: 0 }])
+    ).toBe(false);
+  });
+});
+
+describe('publicTicketCtaLabel', () => {
+  it('labels native sales-open CTAs "Buy Tickets"', () => {
+    expect(publicTicketCtaLabel({ kind: 'native' })).toBe('Buy Tickets');
+  });
+
+  it('keeps the external path labeled "Register"', () => {
+    expect(publicTicketCtaLabel({ kind: 'external' })).toBe('Register');
+  });
+
+  it('returns null when the CTA is hidden', () => {
+    expect(publicTicketCtaLabel({ kind: 'hidden' })).toBeNull();
   });
 });
 
