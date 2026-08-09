@@ -15,6 +15,153 @@ import {
   type OrganizationTextField,
 } from '@/lib/organization-form';
 import { isServerActionBodySizeError } from '@/lib/url-field-guard';
+import { extractUploadRejectionMessage } from '@/lib/project-collab-core';
+import { UploadButton } from '@/lib/uploadthing';
+
+/** Favicon aspect-ratio tolerance: within 5% of square is accepted. */
+const FAVICON_SQUARE_TOLERANCE = 0.05;
+
+/**
+ * Load natural dimensions for a hosted image URL (client-only). Used to
+ * surface non-square favicon uploads instead of silently accepting them.
+ */
+function loadImageNaturalSize(
+  url: string
+): Promise<{ width: number; height: number }> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    // A stalled request never fires load/error, which would otherwise leave
+    // the caller's await hanging forever with no toast and no completion.
+    const timer = setTimeout(() => {
+      img.onload = null;
+      img.onerror = null;
+      img.src = '';
+      reject(new Error('Timed out loading image to check dimensions'));
+    }, 8000);
+    img.onload = () => {
+      clearTimeout(timer);
+      resolve({ width: img.naturalWidth, height: img.naturalHeight });
+    };
+    img.onerror = () => {
+      clearTimeout(timer);
+      reject(new Error('Could not load image to check dimensions'));
+    };
+    img.src = url;
+  });
+}
+
+function isApproximatelySquare(
+  width: number,
+  height: number,
+  tolerance = FAVICON_SQUARE_TOLERANCE
+): boolean {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+    return false;
+  }
+  const ratio = Math.min(width, height) / Math.max(width, height);
+  return ratio >= 1 - tolerance;
+}
+
+type OrganizationImageKind = 'logo' | 'favicon';
+
+/**
+ * UploadThing button that writes a hosted URL into logoUrl / faviconUrl
+ * controlled state (#1114). Manual URL/path entry keeps working unchanged.
+ */
+function OrganizationImageUploadButton({
+  kind,
+  onUploaded,
+  disabled = false,
+}: {
+  kind: OrganizationImageKind;
+  onUploaded: (url: string) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <div
+      className={
+        disabled
+          ? 'pointer-events-none opacity-50'
+          : 'shrink-0 [&_label]:cursor-pointer'
+      }
+      aria-disabled={disabled || undefined}
+    >
+      <UploadButton
+        endpoint="organizationImage"
+        input={{ kind }}
+        disabled={disabled}
+        onClientUploadComplete={async (res) => {
+          const rejectionMessage = extractUploadRejectionMessage(res);
+          if (rejectionMessage) {
+            toast.error(rejectionMessage);
+            return;
+          }
+          const first = res?.[0];
+          const serverData = first?.serverData as
+            | { ok?: boolean; url?: string }
+            | undefined;
+          const url =
+            (serverData?.ok !== false && serverData?.url) ||
+            first?.ufsUrl ||
+            first?.url;
+          if (!url || typeof url !== 'string') {
+            toast.error('Upload completed but no URL was returned');
+            return;
+          }
+
+          // Favicon must be square — surface non-square uploads (do not
+          // silently accept a stretched tab icon). Manual URL entry is
+          // unchanged and may still point at non-square assets.
+          if (kind === 'favicon') {
+            try {
+              const { width, height } = await loadImageNaturalSize(url);
+              if (!isApproximatelySquare(width, height)) {
+                toast.error(
+                  `Favicon should be square (got ${width}×${height}). Upload a square PNG, JPG, or WebP, or paste a URL/path to a square mark.`
+                );
+                return;
+              }
+            } catch {
+              // If dimensions cannot be read (CORS, transient network),
+              // still accept the hosted URL rather than blocking the save —
+              // the preview will show whatever was uploaded.
+              toast.warning(
+                'Could not verify favicon dimensions. Prefer a square PNG, JPG, or WebP.'
+              );
+            }
+          }
+
+          onUploaded(url);
+          toast.success(
+            kind === 'logo'
+              ? 'Logo uploaded — save site settings to apply'
+              : 'Favicon uploaded — save site settings to apply'
+          );
+        }}
+        onUploadError={(error) => {
+          toast.error(error.message || 'Upload failed');
+        }}
+        appearance={{
+          button:
+            'ut-ready:bg-gray-800 ut-uploading:bg-gray-700 text-xs text-gray-200 rounded-md px-3 py-2 border border-gray-600 hover:bg-gray-700',
+          allowedContent: 'text-[10px] text-gray-500',
+          container: 'flex flex-col items-start gap-1',
+        }}
+        content={{
+          button({ ready, isUploading }) {
+            if (isUploading) return 'Uploading…';
+            if (ready) return 'Upload';
+            return 'Preparing…';
+          },
+          allowedContent:
+            kind === 'favicon'
+              ? 'PNG, JPG, or WebP · square · max 4MB'
+              : 'PNG, JPG, or WebP · max 4MB',
+        }}
+      />
+    </div>
+  );
+}
 
 export interface EventOption {
   id: string;
@@ -73,13 +220,13 @@ const SECTIONS: Array<{
       {
         key: 'logoUrl',
         label: 'Logo URL',
-        help: 'Full URL (https://…) or a site path such as /brand/space-jam-lockup.svg. Do not paste an inlined image (data:…); host the file and use its URL.',
+        help: 'Upload a PNG/JPG/WebP, or paste a full URL (https://…) / site path such as /brand/space-jam-lockup.svg. Do not paste an inlined image (data:…).',
         placeholder: '/brand/space-jam-lockup.svg',
       },
       {
         key: 'faviconUrl',
         label: 'Favicon / square mark URL',
-        help: 'Site-wide tab icon (homepage and non-event pages). Square PNG/SVG as a URL or site path — not an inlined data: image. Per-event icons come from each event logo under Branding. Leave blank for the default ConferenceOS icons.',
+        help: 'Site-wide tab icon (homepage and non-event pages). Upload a square PNG/JPG/WebP, or paste a URL/path to a square mark (SVG still works via path, e.g. /brand/space-jam-mark.svg). Not an inlined data: image. Per-event icons come from each event logo under Branding. Leave blank for the default ConferenceOS icons.',
         placeholder: '/brand/space-jam-mark.svg',
       },
       { key: 'location', label: 'Location', placeholder: 'Low Earth Orbit · 408 km' },
@@ -199,6 +346,29 @@ export default function OrganizationClient({ organization, events }: Props) {
                       aria-describedby={describedBy}
                       className="mt-1 w-full rounded-md border border-gray-600 bg-gray-900 px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none"
                     />
+                  ) : f.key === 'logoUrl' || f.key === 'faviconUrl' ? (
+                    <div className="mt-1 flex flex-col gap-2 sm:flex-row sm:items-start">
+                      <input
+                        id={f.key}
+                        type="text"
+                        value={form[f.key]}
+                        placeholder={f.placeholder}
+                        onChange={(e) => set(f.key, e.target.value)}
+                        aria-invalid={err ? true : undefined}
+                        aria-describedby={describedBy}
+                        className="w-full min-w-0 flex-1 rounded-md border border-gray-600 bg-gray-900 px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none"
+                      />
+                      <OrganizationImageUploadButton
+                        kind={f.key === 'logoUrl' ? 'logo' : 'favicon'}
+                        disabled={saving}
+                        onUploaded={(url) => {
+                          set(f.key, url);
+                          if (errors[f.key]) {
+                            setErrors((e) => ({ ...e, [f.key]: undefined }));
+                          }
+                        }}
+                      />
+                    </div>
                   ) : (
                     <input
                       id={f.key}
@@ -214,6 +384,16 @@ export default function OrganizationClient({ organization, events }: Props) {
                   {f.help && (
                     <p id={`${f.key}-help`} className="mt-1 text-xs text-gray-500">{f.help}</p>
                   )}
+                  {f.key === 'logoUrl' && form.logoUrl.trim() ? (
+                    <div className="mt-2 flex h-10 max-w-xs items-center overflow-hidden rounded border border-gray-600 bg-gray-900 px-2">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={form.logoUrl.trim()}
+                        alt=""
+                        className="max-h-8 max-w-full object-contain"
+                      />
+                    </div>
+                  ) : null}
                   {f.key === 'faviconUrl' && (
                     <div className="mt-2 flex flex-wrap items-center gap-3">
                       <button

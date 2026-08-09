@@ -54,9 +54,16 @@ describe('isValidUrlOrPath', () => {
     expect(isValidUrlOrPath('   ')).toBe(true);
   });
 
+  it('accepts schemeless bare domains that normalize to https on save (#1115)', () => {
+    // Issue table: operators paste social URLs the way a browser shows them.
+    expect(isValidUrlOrPath('https://www.facebook.com/AllThingsAI')).toBe(true);
+    expect(isValidUrlOrPath('www.facebook.com/AllThingsAI')).toBe(true);
+    expect(isValidUrlOrPath('facebook.com/allthingsai')).toBe(true);
+    expect(isValidUrlOrPath('example.com')).toBe(true);
+  });
+
   it('rejects malformed values and non-http protocols', () => {
     expect(isValidUrlOrPath('not a url')).toBe(false);
-    expect(isValidUrlOrPath('example.com')).toBe(false);
     expect(isValidUrlOrPath('javascript:alert(1)')).toBe(false);
     // Protocol-relative is ambiguous and a common paste error.
     expect(isValidUrlOrPath('//example.com/logo.svg')).toBe(false);
@@ -149,11 +156,21 @@ describe('validateOrganizationInput', () => {
   it('flags each bad URL field individually rather than failing wholesale', () => {
     const errors = validateOrganizationInput({
       name: 'Valid',
-      linkedinUrl: 'nope',
+      linkedinUrl: 'nope not a url',
       youtubeUrl: 'https://youtube.com/@ok',
     });
     expect(errors.linkedinUrl).toBeDefined();
     expect(errors.youtubeUrl).toBeUndefined();
+  });
+
+  it('accepts schemeless bare-domain social URLs that will normalize on save (#1115)', () => {
+    expect(
+      validateOrganizationInput({
+        name: 'Valid',
+        facebookUrl: 'www.facebook.com/AllThingsAI',
+        linkedinUrl: 'linkedin.com/company/example',
+      })
+    ).toEqual({});
   });
 
   it('validates every declared URL field', () => {
@@ -206,6 +223,40 @@ describe('normalizeOrganizationInput', () => {
 
   it('ignores fields that were not submitted', () => {
     expect(normalizeOrganizationInput({ name: 'X' })).toEqual({ name: 'X' });
+  });
+
+  it('promotes schemeless bare-domain social URLs to https:// on save (#1115)', () => {
+    // Exact table from #1115.
+    expect(
+      normalizeOrganizationInput({
+        name: 'AI Space Jam',
+        facebookUrl: 'https://www.facebook.com/AllThingsAI',
+      }).facebookUrl
+    ).toBe('https://www.facebook.com/AllThingsAI');
+
+    expect(
+      normalizeOrganizationInput({
+        name: 'AI Space Jam',
+        facebookUrl: 'www.facebook.com/AllThingsAI',
+      }).facebookUrl
+    ).toBe('https://www.facebook.com/AllThingsAI');
+
+    expect(
+      normalizeOrganizationInput({
+        name: 'AI Space Jam',
+        facebookUrl: 'facebook.com/allthingsai',
+      }).facebookUrl
+    ).toBe('https://facebook.com/allthingsai');
+  });
+
+  it('leaves site-relative brand paths and already-schemed URLs alone', () => {
+    const out = normalizeOrganizationInput({
+      name: 'AI Space Jam',
+      logoUrl: '/brand/space-jam-lockup.svg',
+      linkedinUrl: 'https://linkedin.com/company/example',
+    });
+    expect(out.logoUrl).toBe('/brand/space-jam-lockup.svg');
+    expect(out.linkedinUrl).toBe('https://linkedin.com/company/example');
   });
 });
 

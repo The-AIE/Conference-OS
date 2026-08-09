@@ -19,6 +19,7 @@
 import {
   URL_FIELD_MAX_LENGTH,
   isValidUrlOrPath,
+  normalizeSchemelessBareDomain,
   urlFieldError,
 } from '@/lib/url-field-guard';
 
@@ -147,15 +148,24 @@ export function validateOrganizationInput(
   return errors;
 }
 
-/** Normalise for storage: trim everything, and store empty strings as null. */
+/**
+ * Normalise for storage: trim everything, store empty strings as null, and
+ * promote schemeless bare domains on URL fields to `https://…` (#1115).
+ * Site-relative paths (`/brand/…`) and already-schemed http(s) URLs are
+ * left unchanged.
+ */
 export function normalizeOrganizationInput(
   input: OrganizationFormInput
 ): Record<string, string | null> {
+  const urlFieldSet: ReadonlySet<string> = new Set(ORGANIZATION_URL_FIELDS);
   const out: Record<string, string | null> = {};
   for (const field of ORGANIZATION_TEXT_FIELDS) {
     const value = input[field];
     if (value === undefined) continue;
-    const trimmed = value.trim();
+    let trimmed = value.trim();
+    if (trimmed !== '' && urlFieldSet.has(field)) {
+      trimmed = normalizeSchemelessBareDomain(trimmed);
+    }
     out[field] = trimmed === '' ? null : trimmed;
   }
   // name is required, so never let it become null.
