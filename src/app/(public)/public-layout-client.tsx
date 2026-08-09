@@ -294,10 +294,10 @@ export default function PublicLayoutClient({
     (eventSlug ? `/events/${eventSlug}/register` : '/');
   const registerExternal = Boolean(currentBrand?.registerCta?.external);
   // Native open sales → "Buy Tickets"; external keeps "Register"; fallback
-  // while brand is in flight still says "Register" (prior always-on label).
-  const registerCtaLabel =
-    currentBrand?.registerCta?.label ??
-    (registerExternal ? 'Register' : showRegisterCta ? 'Buy Tickets' : 'Register');
+  // while brand is in flight still says "Register" (prior always-on label) —
+  // showRegisterCta's brand-less default of Boolean(eventSlug) says nothing
+  // about sale state, so it must not drive the label here (CodeRabbit, #1233).
+  const registerCtaLabel = currentBrand?.registerCta?.label ?? 'Register';
   const registerCtaAriaLabel =
     registerCtaLabel === 'Buy Tickets'
       ? 'Buy tickets for this event'
