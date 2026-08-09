@@ -410,6 +410,15 @@ export default function TicketTypesManagerClient({
                 className={`mt-2 w-full rounded border border-gray-600 bg-gray-700 px-3 py-2 ${focusRing}`}
               />
             </div>
+            <div className="md:col-span-2 rounded border border-blue-800/50 bg-blue-950/30 px-3 py-2 text-xs text-blue-200">
+              <span className="font-semibold">Progressive / tiered pricing:</span>{' '}
+              give two or more ticket types the exact same Tier group name (e.g.{' '}
+              <span className="font-mono">general</span>) with different prices,
+              quantities, and a Tier order (1, 2, 3…). Only the lowest-order tier
+              goes on sale first — e.g. 100 tickets at $249 (order 1), then 200 at
+              $299 (order 2). Set a Progression rule below to auto-unlock the next
+              tier when the current one sells out.
+            </div>
             <div>
               <label
                 htmlFor="ticket-manager-tier-group"
@@ -423,7 +432,7 @@ export default function TicketTypesManagerClient({
                 aria-describedby={fieldHelpDescribedById('tickets.tierGroup')}
                 value={form.tierGroup}
                 onChange={(e) => setForm({ ...form, tierGroup: e.target.value })}
-                placeholder="e.g. day-2 or leave blank"
+                placeholder="e.g. general — same name links tiers together"
                 className={`mt-2 w-full rounded border border-gray-600 bg-gray-700 px-3 py-2 ${focusRing}`}
               />
             </div>
