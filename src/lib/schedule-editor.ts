@@ -24,7 +24,8 @@ export interface ScheduleSessionSnapshot {
 export interface ScheduleRoomSnapshot {
   id: string;
   name: string;
-  capacity: number;
+  /** Null = unlimited / unknown — skip capacity-exceeded warnings. */
+  capacity: number | null;
   roomType: RoomType;
 }
 
@@ -164,8 +165,10 @@ export function evaluateSchedulePlacement(
     }
   }
 
+  // Null room.capacity = unlimited/unknown (session-signups semantic).
   if (
     room &&
+    room.capacity != null &&
     candidate.capacityOverride !== null &&
     candidate.capacityOverride > room.capacity
   ) {

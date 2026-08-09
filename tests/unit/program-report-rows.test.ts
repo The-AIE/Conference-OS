@@ -376,6 +376,27 @@ describe("buildSessionPopularityRows", () => {
     });
     expect(filtered).toHaveLength(0);
   });
+
+  it("treats null room capacity as unlimited (excludes from fill/over-capacity) (#1251)", () => {
+    const rows = buildSessionPopularityRows([
+      {
+        ...sessions[0],
+        capacityOverride: null,
+        roomCapacity: null,
+        signups: [
+          { status: "SIGNED_UP" },
+          { status: "SIGNED_UP" },
+          { status: "WAITLISTED" },
+        ],
+      },
+    ]);
+    expect(rows[0]).toMatchObject({
+      capacity: "",
+      interest: 3,
+      fillRate: "",
+      overCapacity: "No",
+    });
+  });
 });
 
 describe("buildSessionFeedbackScorecardRows", () => {

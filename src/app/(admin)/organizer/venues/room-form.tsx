@@ -7,6 +7,7 @@
 
 import { useState } from 'react';
 import { Room, type RoomType } from '@prisma/client';
+import { validateRoomCapacityField } from '@/lib/room-capacity';
 import { createRoom, updateRoom } from './actions';
 
 interface RoomFormProps {
@@ -43,7 +44,8 @@ export function RoomForm({ venueId, room, onSuccess, onCancel }: RoomFormProps) 
   const [formData, setFormData] = useState({
     name: room?.name || '',
     roomType: room?.roomType || 'BREAKOUT',
-    capacity: room?.capacity || 0,
+    // null = blank/unset; do not coerce missing capacity into 0
+    capacity: room?.capacity ?? null as number | null,
     softCapacity: room?.softCapacity || undefined,
     floor: room?.floor || '',
     building: room?.building || '',
@@ -75,11 +77,12 @@ export function RoomForm({ venueId, room, onSuccess, onCancel }: RoomFormProps) 
       if (!formData.name.trim()) {
         throw new Error('Room name is required');
       }
-      if (formData.capacity < 1) {
-        throw new Error('Capacity must be at least 1');
-      }
-      if (formData.softCapacity && formData.softCapacity > formData.capacity) {
-        throw new Error('Soft capacity cannot exceed capacity');
+      const capacityError = validateRoomCapacityField(
+        formData.capacity,
+        formData.softCapacity
+      );
+      if (capacityError) {
+        throw new Error(capacityError);
       }
 
       if (room) {
@@ -182,18 +185,25 @@ export function RoomForm({ venueId, room, onSuccess, onCancel }: RoomFormProps) 
 
         <div>
           <label htmlFor="capacity" className="block text-sm font-medium text-gray-300">
-            Capacity <span className="text-red-400">*</span>
+            Capacity
           </label>
           <input
             type="number"
             id="capacity"
-            value={formData.capacity}
-            onChange={(e) => setFormData((prev) => ({ ...prev, capacity: parseInt(e.target.value) || 0 }))}
-            placeholder="100"
+            value={formData.capacity ?? ''}
+            onChange={(e) =>
+              setFormData((prev) => ({
+                ...prev,
+                // Empty string → null (unset). Do not coerce blank into 0.
+                capacity: e.target.value === '' ? null : parseInt(e.target.value, 10),
+              }))
+            }
+            placeholder="Optional"
             min="1"
             className="mt-2 w-full rounded-lg border border-gray-600 bg-gray-700 px-4 py-2 text-white placeholder-gray-500 focus:border-blue-500 focus:outline-none"
             disabled={isLoading}
           />
+          <p className="mt-1 text-xs text-gray-400">Leave blank if capacity is unknown</p>
         </div>
 
         <div>

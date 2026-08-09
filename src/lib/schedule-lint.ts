@@ -26,7 +26,8 @@ export interface ScheduleLintSession {
 export interface ScheduleLintRoom {
   id: string;
   name: string;
-  capacity: number;
+  /** Null = unlimited / unknown — skip room-capacity comparisons. */
+  capacity: number | null;
 }
 
 export interface ScheduleLintTrack {
@@ -299,8 +300,11 @@ export function lintSchedule(input: ScheduleLintInput): ScheduleLintFinding[] {
       });
     }
 
+    // Null room.capacity = unlimited/unknown — same semantic as session-signups.
+    // Do not flag a session as over a capacity that was never specified.
     if (
       room &&
+      room.capacity != null &&
       session.capacityOverride !== null &&
       session.capacityOverride > room.capacity
     ) {
