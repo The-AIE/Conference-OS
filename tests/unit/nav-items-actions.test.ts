@@ -641,27 +641,11 @@ describe('materializeEventHeaderNav (#1223)', () => {
         createSeq += 1;
         const id = `real-${createSeq}`;
         createdIds.push(id);
-        // Group parents need a findUnique on create of children.
-        if (args.data.href === '#' && args.data.parentId === null) {
-          mocks.navItemFindUnique.mockResolvedValueOnce({
-            href: '#',
-            parentId: null,
-          });
-        }
         return { id };
       }
     );
-
-    // Children look up their parent after tops are created — return group shape.
-    mocks.navItemFindUnique.mockImplementation(
-      async (args: { where: { id: string } }) => {
-        // Any real id created for a group top is a group.
-        if (String(args.where.id).startsWith('real-')) {
-          return { href: '#', parentId: null };
-        }
-        return null;
-      }
-    );
+    // Parent-group validation is now a pure in-memory check (#1237) — no
+    // tx.navItem.findUnique round-trip during materialize, so no mock needed.
 
     const result = await materializeEventHeaderNav({
       eventId: 'evt_1',
@@ -707,6 +691,28 @@ describe('materializeEventHeaderNav (#1223)', () => {
     });
     expect(result.ok).toBe(false);
     expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
+  it('#1237: creates nothing when a later item fails validation (no partial commit)', async () => {
+    // A Prisma interactive transaction only rolls back on throw — returning
+    // { ok: false } after some tx.navItem.create() calls already ran would
+    // leave those rows permanently committed. This proves validation runs
+    // to completion over every item before any create is issued.
+    const items = seededItems('demo');
+    const last = items[items.length - 1]!;
+    last.label = 'x'.repeat(500); // exceeds MAX_LABEL_LENGTH
+
+    mocks.eventFindUnique.mockResolvedValue({ slug: 'demo' });
+    mocks.navItemCount.mockResolvedValue(0);
+
+    const result = await materializeEventHeaderNav({
+      eventId: 'evt_1',
+      items,
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.error).toMatch(/characters or fewer/i);
+    expect(mocks.navItemCreate).not.toHaveBeenCalled();
   });
 });
 
