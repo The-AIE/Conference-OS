@@ -1,0 +1,535 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+/**
+ * Integration coverage for the DB-backed half of #1249 F-39: issuance,
+ * revocation, and — most importantly — captureBoothLead's atomic
+ * device-binding race closure and idempotent offline-replay path. The
+ * pure state-machine (evaluateBoothStaffToken) already has direct
+ * coverage in booth-staff-tokens.test.ts; this file exercises the parts
+ * that only exist as live Prisma calls, mocked here.
+ */
+
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  eventSponsorFindFirst: vi.fn(),
+  boothStaffTokenCreate: vi.fn(),
+  boothStaffTokenFindFirst: vi.fn(),
+  boothStaffTokenFindUnique: vi.fn(),
+  boothStaffTokenUpdate: vi.fn(),
+  boothStaffTokenUpdateMany: vi.fn(),
+  boothStaffTokenFindMany: vi.fn(),
+  leadCreate: vi.fn(),
+  leadFindUnique: vi.fn(),
+}));
+
+vi.mock("@/lib/db", () => ({
+  prisma: {
+    eventSponsor: {
+      findFirst: mocks.eventSponsorFindFirst,
+    },
+    boothStaffToken: {
+      create: mocks.boothStaffTokenCreate,
+      findFirst: mocks.boothStaffTokenFindFirst,
+      findUnique: mocks.boothStaffTokenFindUnique,
+      update: mocks.boothStaffTokenUpdate,
+      updateMany: mocks.boothStaffTokenUpdateMany,
+      findMany: mocks.boothStaffTokenFindMany,
+    },
+    lead: {
+      create: mocks.leadCreate,
+      findUnique: mocks.leadFindUnique,
+    },
+  },
+}));
+
+vi.mock("@/lib/logger", () => ({
+  createLogger: () => ({
+    info: vi.fn(),
+    warn: vi.fn(),
+    error: vi.fn(),
+  }),
+}));
+
+import {
+  captureBoothLead,
+  issueBoothStaffToken,
+  revokeBoothStaffToken,
+  BOOTH_AUTH_FAILURE,
+} from "@/lib/booth-lead-capture";
+
+const NOW = new Date("2026-08-09T12:00:00.000Z");
+const FUTURE = new Date("2026-08-10T12:00:00.000Z");
+const PAST = new Date("2026-08-08T12:00:00.000Z");
+// Valid shape per RAW_TOKEN_SHAPE (43-char base64url).
+const RAW_TOKEN = "A".repeat(43);
+const DEVICE_A = "device-fingerprint-aaaa";
+const DEVICE_B = "device-fingerprint-bbbb";
+const IDEMPOTENCY_KEY = "550e8400-e29b-41d4-a716-446655440000";
+
+function baseTokenRow(overrides: Partial<Record<string, unknown>> = {}) {
+  return {
+    id: "tok_1",
+    eventSponsorId: "sponsor_1",
+    deviceFingerprint: null,
+    expiresAt: FUTURE,
+    revokedAt: null,
+    ...overrides,
+  };
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+});
+
+describe("issueBoothStaffToken", () => {
+  it("rejects issuance when the sponsor does not belong to the given event", async () => {
+    mocks.eventSponsorFindFirst.mockResolvedValue(null);
+
+    const result = await issueBoothStaffToken({
+      eventSponsorId: "sponsor_1",
+      eventId: "evt_1",
+      issuedByUserId: "user_1",
+      now: NOW,
+    });
+
+    expect(result).toEqual({
+      ok: false,
+      error: "Event sponsor not found for this event.",
+    });
+    expect(mocks.boothStaffTokenCreate).not.toHaveBeenCalled();
+  });
+
+  it("mints a token scoped to the verified sponsor and returns the raw secret once", async () => {
+    mocks.eventSponsorFindFirst.mockResolvedValue({ id: "sponsor_1" });
+    mocks.boothStaffTokenCreate.mockResolvedValue({
+      id: "tok_1",
+      eventSponsorId: "sponsor_1",
+      issuedAt: NOW,
+      expiresAt: FUTURE,
+      tokenHash: "abcdef0123456789",
+    });
+
+    const result = await issueBoothStaffToken({
+      eventSponsorId: "sponsor_1",
+      eventId: "evt_1",
+      issuedByUserId: "user_1",
+      now: NOW,
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error("unreachable");
+    expect(typeof result.rawToken).toBe("string");
+    expect(result.rawToken.length).toBeGreaterThan(0);
+    expect(mocks.boothStaffTokenCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          eventSponsorId: "sponsor_1",
+          issuedByUserId: "user_1",
+          // Never persists the raw token -- only a hash.
+          tokenHash: expect.any(String),
+        }),
+      })
+    );
+    const createArg = mocks.boothStaffTokenCreate.mock.calls[0][0];
+    expect(createArg.data.tokenHash).not.toBe(result.rawToken);
+    expect(createArg.data).not.toHaveProperty("rawToken");
+  });
+});
+
+describe("revokeBoothStaffToken", () => {
+  it("scopes revocation to the token's own event -- not found for a different event", async () => {
+    mocks.boothStaffTokenFindFirst.mockResolvedValue(null);
+
+    const result = await revokeBoothStaffToken({
+      tokenId: "tok_1",
+      eventId: "evt_other",
+      now: NOW,
+    });
+
+    expect(result).toEqual({
+      ok: false,
+      error: "Token not found for this event.",
+    });
+    expect(mocks.boothStaffTokenUpdate).not.toHaveBeenCalled();
+  });
+
+  it("is idempotent -- revoking an already-revoked token reports alreadyRevoked without a second write", async () => {
+    mocks.boothStaffTokenFindFirst.mockResolvedValue({
+      id: "tok_1",
+      revokedAt: PAST,
+      eventSponsorId: "sponsor_1",
+    });
+
+    const result = await revokeBoothStaffToken({
+      tokenId: "tok_1",
+      eventId: "evt_1",
+      now: NOW,
+    });
+
+    expect(result).toEqual({ ok: true, alreadyRevoked: true });
+    expect(mocks.boothStaffTokenUpdate).not.toHaveBeenCalled();
+  });
+
+  it("revokes an active token", async () => {
+    mocks.boothStaffTokenFindFirst.mockResolvedValue({
+      id: "tok_1",
+      revokedAt: null,
+      eventSponsorId: "sponsor_1",
+    });
+    mocks.boothStaffTokenUpdate.mockResolvedValue({});
+
+    const result = await revokeBoothStaffToken({
+      tokenId: "tok_1",
+      eventId: "evt_1",
+      now: NOW,
+    });
+
+    expect(result).toEqual({ ok: true, alreadyRevoked: false });
+    expect(mocks.boothStaffTokenUpdate).toHaveBeenCalledWith({
+      where: { id: "tok_1" },
+      data: { revokedAt: NOW },
+    });
+  });
+});
+
+describe("captureBoothLead — auth rejection paths (all must return the SAME generic error)", () => {
+  it("rejects a malformed raw token before touching the database", async () => {
+    const result = await captureBoothLead({
+      rawToken: "too-short",
+      deviceFingerprint: DEVICE_A,
+      idempotencyKey: IDEMPOTENCY_KEY,
+      contact: {},
+      now: NOW,
+    });
+
+    expect(result).toEqual({
+      ok: false,
+      status: 401,
+      error: BOOTH_AUTH_FAILURE.error,
+    });
+    expect(mocks.boothStaffTokenFindUnique).not.toHaveBeenCalled();
+  });
+
+  it("rejects an unknown token hash with the generic auth error (never reveals 'no such token')", async () => {
+    mocks.boothStaffTokenFindUnique.mockResolvedValue(null);
+
+    const result = await captureBoothLead({
+      rawToken: RAW_TOKEN,
+      deviceFingerprint: DEVICE_A,
+      idempotencyKey: IDEMPOTENCY_KEY,
+      contact: {},
+      now: NOW,
+    });
+
+    expect(result).toEqual({
+      ok: false,
+      status: 401,
+      error: BOOTH_AUTH_FAILURE.error,
+    });
+    expect(mocks.boothStaffTokenUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it("rejects a revoked token with the same generic error, not a distinct 'revoked' message", async () => {
+    mocks.boothStaffTokenFindUnique.mockResolvedValue(
+      baseTokenRow({ revokedAt: PAST })
+    );
+
+    const result = await captureBoothLead({
+      rawToken: RAW_TOKEN,
+      deviceFingerprint: DEVICE_A,
+      idempotencyKey: IDEMPOTENCY_KEY,
+      contact: {},
+      now: NOW,
+    });
+
+    expect(result).toEqual({
+      ok: false,
+      status: 401,
+      error: BOOTH_AUTH_FAILURE.error,
+    });
+  });
+
+  it("rejects an expired token", async () => {
+    mocks.boothStaffTokenFindUnique.mockResolvedValue(
+      baseTokenRow({ expiresAt: PAST })
+    );
+
+    const result = await captureBoothLead({
+      rawToken: RAW_TOKEN,
+      deviceFingerprint: DEVICE_A,
+      idempotencyKey: IDEMPOTENCY_KEY,
+      contact: {},
+      now: NOW,
+    });
+
+    expect(result).toEqual({
+      ok: false,
+      status: 401,
+      error: BOOTH_AUTH_FAILURE.error,
+    });
+  });
+});
+
+describe("captureBoothLead — device binding", () => {
+  it("binds an unbound token to the presenting device via the atomic updateMany guard", async () => {
+    mocks.boothStaffTokenFindUnique.mockResolvedValue(baseTokenRow());
+    mocks.boothStaffTokenUpdateMany.mockResolvedValue({ count: 1 });
+    mocks.leadCreate.mockResolvedValue({
+      id: "lead_1",
+      eventSponsorId: "sponsor_1",
+      source: "BOOTH_SCAN",
+      capturedAt: NOW,
+      firstName: null,
+      lastName: null,
+      email: null,
+      companyName: null,
+      jobTitle: null,
+    });
+
+    const result = await captureBoothLead({
+      rawToken: RAW_TOKEN,
+      deviceFingerprint: DEVICE_A,
+      idempotencyKey: IDEMPOTENCY_KEY,
+      contact: {},
+      now: NOW,
+    });
+
+    expect(result.ok).toBe(true);
+    // The atomic guard must re-check revoked/expiry/device match in the
+    // WHERE clause itself -- this is the actual race-closing enforcement,
+    // not just the earlier evaluateBoothStaffToken pre-check.
+    expect(mocks.boothStaffTokenUpdateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          id: "tok_1",
+          revokedAt: null,
+          expiresAt: { gt: NOW },
+        }),
+        data: expect.objectContaining({
+          deviceFingerprint: DEVICE_A,
+        }),
+      })
+    );
+  });
+
+  it("rejects a device-binding race loser -- second concurrent device sees updateMany.count === 0", async () => {
+    // Simulates: token was unbound when this request read it (findUnique),
+    // but another device's request won the atomic bind first, so this
+    // request's conditional updateMany matches zero rows.
+    mocks.boothStaffTokenFindUnique.mockResolvedValue(baseTokenRow());
+    mocks.boothStaffTokenUpdateMany.mockResolvedValue({ count: 0 });
+
+    const result = await captureBoothLead({
+      rawToken: RAW_TOKEN,
+      deviceFingerprint: DEVICE_B,
+      idempotencyKey: IDEMPOTENCY_KEY,
+      contact: {},
+      now: NOW,
+    });
+
+    expect(result).toEqual({
+      ok: false,
+      status: 401,
+      error: BOOTH_AUTH_FAILURE.error,
+    });
+    expect(mocks.leadCreate).not.toHaveBeenCalled();
+  });
+
+  it("rejects a second device against an already-bound token", async () => {
+    mocks.boothStaffTokenFindUnique.mockResolvedValue(
+      baseTokenRow({ deviceFingerprint: DEVICE_A })
+    );
+
+    const result = await captureBoothLead({
+      rawToken: RAW_TOKEN,
+      deviceFingerprint: DEVICE_B,
+      idempotencyKey: IDEMPOTENCY_KEY,
+      contact: {},
+      now: NOW,
+    });
+
+    expect(result).toEqual({
+      ok: false,
+      status: 401,
+      error: BOOTH_AUTH_FAILURE.error,
+    });
+    // evaluateBoothStaffToken's pre-check already rejects this case, so
+    // the atomic updateMany is never reached.
+    expect(mocks.boothStaffTokenUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it("accepts the already-bound device on a repeat scan", async () => {
+    mocks.boothStaffTokenFindUnique.mockResolvedValue(
+      baseTokenRow({ deviceFingerprint: DEVICE_A })
+    );
+    mocks.boothStaffTokenUpdateMany.mockResolvedValue({ count: 1 });
+    mocks.leadCreate.mockResolvedValue({
+      id: "lead_2",
+      eventSponsorId: "sponsor_1",
+      source: "BOOTH_SCAN",
+      capturedAt: NOW,
+      firstName: null,
+      lastName: null,
+      email: null,
+      companyName: null,
+      jobTitle: null,
+    });
+
+    const result = await captureBoothLead({
+      rawToken: RAW_TOKEN,
+      deviceFingerprint: DEVICE_A,
+      idempotencyKey: IDEMPOTENCY_KEY,
+      contact: {},
+      now: NOW,
+    });
+
+    expect(result.ok).toBe(true);
+  });
+});
+
+describe("captureBoothLead — idempotent offline replay", () => {
+  it("creates a new lead on first submission", async () => {
+    mocks.boothStaffTokenFindUnique.mockResolvedValue(baseTokenRow());
+    mocks.boothStaffTokenUpdateMany.mockResolvedValue({ count: 1 });
+    mocks.leadCreate.mockResolvedValue({
+      id: "lead_1",
+      eventSponsorId: "sponsor_1",
+      source: "BOOTH_SCAN",
+      capturedAt: NOW,
+      firstName: "Ada",
+      lastName: "Lovelace",
+      email: "ada@example.com",
+      companyName: "Analytical Engines",
+      jobTitle: "Engineer",
+    });
+
+    const result = await captureBoothLead({
+      rawToken: RAW_TOKEN,
+      deviceFingerprint: DEVICE_A,
+      idempotencyKey: IDEMPOTENCY_KEY,
+      contact: {
+        firstName: "Ada",
+        lastName: "Lovelace",
+        email: "Ada@Example.com",
+        companyName: "Analytical Engines",
+        jobTitle: "Engineer",
+      },
+      now: NOW,
+    });
+
+    expect(result).toEqual(
+      expect.objectContaining({ ok: true, created: true })
+    );
+    // Email normalized to lowercase before the create call.
+    expect(mocks.leadCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          idempotencyKey: IDEMPOTENCY_KEY,
+          email: "ada@example.com",
+          source: "BOOTH_SCAN",
+        }),
+      })
+    );
+  });
+
+  it("replaying the same (token, idempotencyKey) after a P2002 conflict returns the existing row, not a duplicate or an error", async () => {
+    mocks.boothStaffTokenFindUnique.mockResolvedValue(baseTokenRow());
+    mocks.boothStaffTokenUpdateMany.mockResolvedValue({ count: 1 });
+    const uniqueViolation = Object.assign(new Error("Unique constraint"), {
+      code: "P2002",
+    });
+    mocks.leadCreate.mockRejectedValue(uniqueViolation);
+    mocks.leadFindUnique.mockResolvedValue({
+      id: "lead_1",
+      eventSponsorId: "sponsor_1",
+      source: "BOOTH_SCAN",
+      capturedAt: NOW,
+      firstName: "Ada",
+      lastName: "Lovelace",
+      email: "ada@example.com",
+      companyName: "Analytical Engines",
+      jobTitle: "Engineer",
+    });
+
+    const result = await captureBoothLead({
+      rawToken: RAW_TOKEN,
+      deviceFingerprint: DEVICE_A,
+      idempotencyKey: IDEMPOTENCY_KEY,
+      contact: { firstName: "Ada" },
+      now: NOW,
+    });
+
+    expect(result).toEqual(
+      expect.objectContaining({
+        ok: true,
+        created: false,
+        lead: expect.objectContaining({ id: "lead_1" }),
+      })
+    );
+    expect(mocks.leadFindUnique).toHaveBeenCalledWith({
+      where: {
+        capturedByTokenId_idempotencyKey: {
+          capturedByTokenId: "tok_1",
+          idempotencyKey: IDEMPOTENCY_KEY,
+        },
+      },
+    });
+  });
+
+  it("propagates a non-idempotency database error rather than swallowing it", async () => {
+    mocks.boothStaffTokenFindUnique.mockResolvedValue(baseTokenRow());
+    mocks.boothStaffTokenUpdateMany.mockResolvedValue({ count: 1 });
+    mocks.leadCreate.mockRejectedValue(new Error("connection reset"));
+
+    await expect(
+      captureBoothLead({
+        rawToken: RAW_TOKEN,
+        deviceFingerprint: DEVICE_A,
+        idempotencyKey: IDEMPOTENCY_KEY,
+        contact: {},
+        now: NOW,
+      })
+    ).rejects.toThrow("connection reset");
+  });
+});
+
+describe("captureBoothLead — input validation", () => {
+  it("rejects a malformed device fingerprint before any database call", async () => {
+    const result = await captureBoothLead({
+      rawToken: RAW_TOKEN,
+      deviceFingerprint: "x",
+      idempotencyKey: IDEMPOTENCY_KEY,
+      contact: {},
+      now: NOW,
+    });
+
+    expect(result).toEqual({
+      ok: false,
+      status: 400,
+      error: "Invalid device fingerprint.",
+    });
+    expect(mocks.boothStaffTokenFindUnique).not.toHaveBeenCalled();
+  });
+
+  it("rejects a malformed idempotency key before any database call", async () => {
+    const result = await captureBoothLead({
+      rawToken: RAW_TOKEN,
+      deviceFingerprint: DEVICE_A,
+      idempotencyKey: "x",
+      contact: {},
+      now: NOW,
+    });
+
+    expect(result).toEqual({
+      ok: false,
+      status: 400,
+      error: "Invalid idempotency key.",
+    });
+    expect(mocks.boothStaffTokenFindUnique).not.toHaveBeenCalled();
+  });
+});
