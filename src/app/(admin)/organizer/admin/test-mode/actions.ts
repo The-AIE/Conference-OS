@@ -28,6 +28,7 @@ import {
 } from "@/lib/test-mode";
 import {
   issueTestModeToken,
+  resolveTestIdentityOverride,
   TEST_MODE_SESSION_COOKIE,
   TEST_MODE_SESSION_TTL_MS,
 } from "@/lib/test-mode-server";
@@ -78,19 +79,23 @@ export async function activateTestMode(
   // could still end up holding a valid, active bypass cookie despite the
   // action reporting an error. Fail the whole activation — no cookie is
   // ever issued — when the required audit entry cannot be recorded.
+  // Action names: `test_mode.enter` / `test_mode.exit` (issue #742 hard gate).
   try {
     await prisma.auditLog.create({
       data: {
         actorType: "HUMAN",
         actorId: clerkUserId,
-        action: "test_mode.activate",
-        entityType: "TestMode",
+        action: "test_mode.enter",
+        entityType: "TestPersona",
         entityId: personaKey,
-        diff: { persona: personaKey },
+        diff: {
+          persona: personaKey,
+          fabricatedId: `test-mode-${personaKey}`,
+        },
       },
     });
   } catch (error) {
-    console.error("Test Mode activation audit write failed; not activating.", error);
+    console.error("Test Mode enter audit write failed; not activating.", error);
     return {
       ok: false,
       error: "Could not record the required audit entry. Test Mode was not activated.",
@@ -130,6 +135,19 @@ export async function activateTestMode(
 export async function deactivateTestMode(): Promise<{ ok: true }> {
   const clerkUserId = await requireAdmin();
 
+  // Capture the persona being exited (if any) for the audit row's entityId
+  // before clearing cookies. Prefer the signed session cookie; fall back to
+  // the UI cookie (display-only, catalog-validated). Never invent an identity.
+  const store = await cookies();
+  const sessionRaw = store.get(TEST_MODE_SESSION_COOKIE)?.value ?? null;
+  const sessionPersona = resolveTestIdentityOverride(sessionRaw, {
+    userId: clerkUserId,
+    isAdmin: true,
+  });
+  const uiRaw = store.get(TEST_MODE_UI_COOKIE)?.value ?? null;
+  const exitingPersona =
+    sessionPersona ?? (isTestPersonaKey(uiRaw) ? uiRaw : null);
+
   // Audit first, same ordering discipline as activation — but unlike
   // activation, NEVER block deactivation on an audit-write failure: refusing
   // to clear an active bypass session because a log write failed would trap
@@ -140,17 +158,22 @@ export async function deactivateTestMode(): Promise<{ ok: true }> {
       data: {
         actorType: "HUMAN",
         actorId: clerkUserId,
-        action: "test_mode.deactivate",
-        entityType: "TestMode",
-        entityId: "none",
+        action: "test_mode.exit",
+        entityType: "TestPersona",
+        entityId: exitingPersona ?? "none",
+        diff: exitingPersona
+          ? {
+              persona: exitingPersona,
+              fabricatedId: `test-mode-${exitingPersona}`,
+            }
+          : { persona: null },
       },
     });
   } catch (error) {
-    console.error("Test Mode deactivation audit write failed; deactivating anyway.", error);
+    console.error("Test Mode exit audit write failed; deactivating anyway.", error);
   }
 
   const secure = await resolveSecure();
-  const store = await cookies();
   store.set({
     name: TEST_MODE_SESSION_COOKIE,
     value: "",
