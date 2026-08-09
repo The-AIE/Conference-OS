@@ -30,10 +30,20 @@ function loadImageNaturalSize(
 ): Promise<{ width: number; height: number }> {
   return new Promise((resolve, reject) => {
     const img = new Image();
+    // A stalled request never fires load/error, which would otherwise leave
+    // the caller's await hanging forever with no toast and no completion.
+    const timer = setTimeout(() => {
+      img.onload = null;
+      img.onerror = null;
+      img.src = '';
+      reject(new Error('Timed out loading image to check dimensions'));
+    }, 8000);
     img.onload = () => {
+      clearTimeout(timer);
       resolve({ width: img.naturalWidth, height: img.naturalHeight });
     };
     img.onerror = () => {
+      clearTimeout(timer);
       reject(new Error('Could not load image to check dimensions'));
     };
     img.src = url;
@@ -79,6 +89,7 @@ function OrganizationImageUploadButton({
       <UploadButton
         endpoint="organizationImage"
         input={{ kind }}
+        disabled={disabled}
         onClientUploadComplete={async (res) => {
           const rejectionMessage = extractUploadRejectionMessage(res);
           if (rejectionMessage) {

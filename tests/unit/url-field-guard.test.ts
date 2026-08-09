@@ -76,6 +76,14 @@ describe('schemeless bare domain helpers (#1115)', () => {
       '/brand/logo.svg'
     );
   });
+
+  it('rejects userinfo-shaped values (email-like strings are not bare domains)', () => {
+    expect(isSchemelessBareDomain('person@example.com')).toBe(false);
+    expect(isSchemelessBareDomain('person:secret@example.com')).toBe(false);
+    expect(normalizeSchemelessBareDomain('person@example.com')).toBe(
+      'person@example.com'
+    );
+  });
 });
 
 describe('urlFieldError (#1209 shared guard)', () => {

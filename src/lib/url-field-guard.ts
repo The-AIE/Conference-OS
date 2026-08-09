@@ -62,8 +62,17 @@ export function isSchemelessBareDomain(value: string): boolean {
     const parsed = new URL(`https://${trimmed}`);
     const host = parsed.hostname;
     // Require a multi-label DNS name (has a TLD). Single labels like
-    // "localhost" and empty hosts stay rejected.
-    if (!host || !host.includes('.') || host.startsWith('.') || host.endsWith('.')) {
+    // "localhost" and empty hosts stay rejected. Reject URL userinfo too —
+    // `new URL` parses "person@example.com" as username=person, host=
+    // example.com, which is an email-shaped string, not a bare domain.
+    if (
+      !host ||
+      !host.includes('.') ||
+      host.startsWith('.') ||
+      host.endsWith('.') ||
+      parsed.username ||
+      parsed.password
+    ) {
       return false;
     }
     return true;
