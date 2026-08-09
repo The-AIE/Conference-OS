@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   pushEmailToBeehiiv: vi.fn(),
   resolveSignupFlowRedirectUrl: vi.fn(),
   assertNotBot: vi.fn(),
+  resolveEspBinding: vi.fn(),
 }));
 
 vi.mock('@/lib/db', () => ({
@@ -39,6 +40,16 @@ vi.mock('@/lib/db', () => ({
 }));
 
 vi.mock('@/lib/bot-protection', () => ({ assertNotBot: mocks.assertNotBot }));
+
+// #658 moved ESP config resolution to a deployment-wide singleton. This
+// route now calls resolveEspBinding() before it ever pushes to Beehiiv;
+// mock it at the module boundary rather than pulling in
+// SiteIntegrationSettings/Event prisma calls this test suite doesn't own.
+// Defaulting to the passed-through eventFallback reproduces this suite's
+// pre-#658 behavior (no site-level row configured in these tests).
+vi.mock('@/lib/site-integration-settings', () => ({
+  resolveEspBinding: mocks.resolveEspBinding,
+}));
 
 vi.mock('@/lib/esp/newsletter-subscribe', async () => {
   const actual = await vi.importActual<
@@ -83,6 +94,11 @@ describe('POST /api/subscribe (#720)', () => {
     mocks.eventIntegrationFindUnique.mockResolvedValue(null);
     mocks.assertNotBot.mockReset();
     mocks.assertNotBot.mockResolvedValue({ ok: true });
+    mocks.resolveEspBinding.mockReset();
+    mocks.resolveEspBinding.mockImplementation(
+      async (opts?: { eventFallback?: unknown }) =>
+        opts?.eventFallback ?? { espEnabled: false, espProvider: null, espListId: null }
+    );
   });
 
   it('stores homepage subscribers locally when Beehiiv is not configured', async () => {

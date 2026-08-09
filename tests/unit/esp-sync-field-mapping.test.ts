@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   providerApplyTag: vi.fn(),
   providerAddContact: vi.fn(),
   providerUpdateContact: vi.fn(),
+  resolveEspBinding: vi.fn(),
 }));
 
 vi.mock("@/lib/db", () => ({
@@ -39,6 +40,14 @@ vi.mock("@/lib/db", () => ({
 
 vi.mock("@/lib/esp/index", () => ({
   getEspProvider: mocks.getEspProvider,
+}));
+
+// #658 moved ESP config resolution to a deployment-wide singleton;
+// syncRegistration() now calls resolveEspBinding() before syncing. Mock it
+// at the module boundary and default to passing the eventFallback through,
+// reproducing this suite's pre-#658 behavior (no site-level row in tests).
+vi.mock("@/lib/site-integration-settings", () => ({
+  resolveEspBinding: mocks.resolveEspBinding,
 }));
 
 // syncRegistration is imported after the mocks above are registered.
@@ -80,6 +89,10 @@ beforeEach(() => {
   mocks.registrationFindUnique.mockResolvedValue(BASE_REGISTRATION);
   mocks.registrationQuestionFindMany.mockResolvedValue([]);
   mocks.eventIntegrationFindUnique.mockResolvedValue(null);
+  mocks.resolveEspBinding.mockImplementation(
+    async (opts?: { eventFallback?: unknown }) =>
+      opts?.eventFallback ?? { espEnabled: false, espProvider: null, espListId: null }
+  );
   mocks.espSyncCreate.mockResolvedValue({});
   mocks.registrationUpdate.mockResolvedValue({});
   mocks.providerAddContact.mockResolvedValue({
