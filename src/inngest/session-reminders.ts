@@ -267,7 +267,6 @@ export async function sendReminderSmsLeg(
         '[session-reminders] SMS skipped — no Registration.smsConsent',
         JSON.stringify({
           signupId: signup.id,
-          email,
           hasRegistration: Boolean(registration),
         })
       );
@@ -288,7 +287,7 @@ export async function sendReminderSmsLeg(
     if (!allowed) {
       console.info(
         '[session-reminders] SMS skipped — CommPreference opt-out',
-        JSON.stringify({ signupId: signup.id, email })
+        JSON.stringify({ signupId: signup.id })
       );
       return { sent: false, reason: 'opted_out' };
     }
@@ -299,7 +298,6 @@ export async function sendReminderSmsLeg(
         JSON.stringify({
           signupId: signup.id,
           sessionId: signup.session.id,
-          email,
         })
       );
       return { sent: false, reason: 'twilio_unconfigured' };
@@ -365,7 +363,7 @@ async function loadRegistrationSmsContact(args: {
   return prisma.registration.findFirst({
     where: {
       eventId: args.eventId,
-      email: args.email,
+      email: { equals: args.email, mode: 'insensitive' },
     },
     select,
   });

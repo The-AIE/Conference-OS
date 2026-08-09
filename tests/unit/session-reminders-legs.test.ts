@@ -265,7 +265,10 @@ describe('sendReminderEmailLeg / sendReminderSmsLeg / sendReminderPushLeg', () =
     expect(registrationFindUniqueMock).not.toHaveBeenCalled();
     expect(registrationFindFirstMock).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { eventId: 'evt-1', email: 'ada@example.com' },
+        where: {
+          eventId: 'evt-1',
+          email: { equals: 'ada@example.com', mode: 'insensitive' },
+        },
       })
     );
   });
