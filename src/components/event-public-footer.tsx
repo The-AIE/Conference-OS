@@ -8,6 +8,12 @@ import Link from 'next/link';
 import { SocialIcon } from '@/components/social-icon';
 import { SpaceBackground } from '@/components/space-background';
 import {
+  defaultEventFooterFlatLinks,
+  type NavEntry,
+  type NavLink,
+} from '@/lib/nav-items';
+import { isNavGroup } from '@/lib/public-event-nav';
+import {
   resolveVisualTemplate,
   type VisualTemplateId,
 } from '@/lib/visual-templates';
@@ -24,12 +30,48 @@ export type EventPublicFooterProps = {
   /** Raw Event.features or already-resolved template id. */
   visualTemplate?: VisualTemplateId | 'orbit' | 'broadside' | null;
   features?: unknown;
+  /**
+   * #1232: organizer EVENT FOOTER override from `getEventFooterOverride`.
+   * - `null` / omitted → hardcoded flat links (`defaultEventFooterFlatLinks`)
+   * - array (possibly empty) → DB-driven columns; groups render as columns,
+   *   top-level links fall into a flat list when no columns are present
+   */
+  footerNav?: NavEntry[] | null;
 };
 
+function LinkItem({
+  link,
+  className,
+}: {
+  link: NavLink;
+  className: string;
+}) {
+  if (link.external) {
+    return (
+      <a
+        href={link.href}
+        target="_blank"
+        rel="noopener noreferrer"
+        className={className}
+      >
+        {link.label}
+      </a>
+    );
+  }
+  return (
+    <Link href={link.href} className={className}>
+      {link.label}
+    </Link>
+  );
+}
+
 /**
- * Site-wide footer for every public event page (#322).
+ * Site-wide footer for every public event page (#322 / #1232).
  * Rendered from the event layout so schedule/speakers/sponsors/etc. share it.
  * Socials live here (not the hero). Empty socials/logo degrade gracefully.
+ *
+ * Only the middle link-columns area is organizer-configurable. Branding,
+ * socials, "Powered by ConferenceOS", and the copyright line stay fixed.
  */
 export function EventPublicFooter({
   eventSlug,
@@ -38,6 +80,7 @@ export function EventPublicFooter({
   social,
   visualTemplate,
   features,
+  footerNav = null,
 }: EventPublicFooterProps) {
   const template: VisualTemplateId =
     visualTemplate && (visualTemplate === 'orbit' || visualTemplate === 'broadside')
@@ -50,14 +93,6 @@ export function EventPublicFooter({
   const websiteUrl = social?.websiteUrl?.trim() || null;
   const hasSocials = Boolean(xHandle || linkedinUrl || websiteUrl);
 
-  const standardLinks: { href: string; label: string }[] = [
-    { href: `/events/${eventSlug}`, label: 'Overview' },
-    { href: `/events/${eventSlug}/schedule`, label: 'Schedule' },
-    { href: `/events/${eventSlug}/speakers`, label: 'Speakers' },
-    { href: `/events/${eventSlug}/sponsors`, label: 'Sponsors' },
-    { href: `/events/${eventSlug}/policies`, label: 'Policies' },
-  ];
-
   const linkClass = isBroadside
     ? 'text-sm text-stone-600 transition-colors hover:text-stone-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-stone-700'
     : 'text-sm text-gray-400 transition-colors hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-nebula-400';
@@ -65,6 +100,22 @@ export function EventPublicFooter({
   const socialClass = isBroadside
     ? 'inline-flex min-h-11 items-center gap-2 text-sm font-medium text-stone-700 underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-stone-700'
     : 'inline-flex min-h-11 items-center gap-2 text-sm font-medium text-nebula-300 hover:text-nebula-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-nebula-400';
+
+  const headingClass = isBroadside
+    ? 'mb-3 text-xs font-semibold uppercase tracking-wide text-stone-500'
+    : 'mb-3 text-xs font-semibold uppercase tracking-wide text-gray-500';
+
+  // null → hardcoded fallback; array → DB override (empty array = intentional empty).
+  const usingOverride = footerNav !== null && footerNav !== undefined;
+  const columns = usingOverride
+    ? footerNav.filter(isNavGroup)
+    : [];
+  const flatOverrideLinks = usingOverride
+    ? footerNav.filter((entry): entry is NavLink => !isNavGroup(entry))
+    : [];
+  const fallbackLinks = usingOverride
+    ? null
+    : defaultEventFooterFlatLinks(eventSlug);
 
   return (
     <footer
@@ -89,7 +140,7 @@ export function EventPublicFooter({
 
       <div className="relative z-10 mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8">
         <div className="flex flex-col gap-8 lg:flex-row lg:items-start lg:justify-between">
-          {/* Branding */}
+          {/* Branding — not organizer-editable via the footer editor */}
           <div className="flex flex-col items-start gap-3">
             {logoUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
@@ -147,18 +198,47 @@ export function EventPublicFooter({
             ) : null}
           </div>
 
-          {/* Standard event links */}
-          <nav aria-label="Event pages">
-            <ul className="flex flex-wrap gap-x-6 gap-y-2">
-              {standardLinks.map((link) => (
-                <li key={link.href}>
-                  <Link href={link.href} className={linkClass}>
-                    {link.label}
-                  </Link>
-                </li>
+          {/* Link area: multi-column override, flat override, or hardcoded fallback */}
+          {usingOverride && columns.length > 0 ? (
+            <nav
+              aria-label="Event pages"
+              className="grid flex-1 gap-8 sm:grid-cols-2 lg:grid-cols-3 lg:justify-items-end"
+              data-testid="event-footer-columns"
+            >
+              {columns.map((column) => (
+                <div key={column.label} className="min-w-[8rem]">
+                  <p className={headingClass}>{column.label}</p>
+                  <ul className="space-y-2">
+                    {column.children.map((link) => (
+                      <li key={`${column.label}:${link.href}:${link.label}`}>
+                        <LinkItem link={link} className={linkClass} />
+                      </li>
+                    ))}
+                  </ul>
+                </div>
               ))}
-            </ul>
-          </nav>
+            </nav>
+          ) : usingOverride && flatOverrideLinks.length > 0 ? (
+            <nav aria-label="Event pages" data-testid="event-footer-flat-override">
+              <ul className="flex flex-wrap gap-x-6 gap-y-2">
+                {flatOverrideLinks.map((link) => (
+                  <li key={`${link.href}:${link.label}`}>
+                    <LinkItem link={link} className={linkClass} />
+                  </li>
+                ))}
+              </ul>
+            </nav>
+          ) : fallbackLinks ? (
+            <nav aria-label="Event pages" data-testid="event-footer-default-links">
+              <ul className="flex flex-wrap gap-x-6 gap-y-2">
+                {fallbackLinks.map((link) => (
+                  <li key={link.href}>
+                    <LinkItem link={link} className={linkClass} />
+                  </li>
+                ))}
+              </ul>
+            </nav>
+          ) : null}
         </div>
 
         <div

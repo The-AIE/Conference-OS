@@ -9,8 +9,12 @@ import { notFound } from 'next/navigation';
 import { requireAdminOrDemoEvent } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { listNavItemRows } from '@/lib/nav-items-query';
-import { seedRowsFromNavEntries } from '@/lib/nav-items';
+import {
+  defaultEventFooterNav,
+  seedRowsFromNavEntries,
+} from '@/lib/nav-items';
 import { NavItemEditor } from '@/components/organizer/nav-item-editor';
+import { EventFooterEditor } from '@/components/organizer/event-footer-editor';
 import { resolvePublicTicketCta } from '@/lib/external-ticket';
 import { publicEventNav } from '@/lib/public-event-nav';
 
@@ -19,11 +23,14 @@ interface EventNavigationPageProps {
 }
 
 /**
- * #832 / #1223: per-event navigation editor. When the organizer has saved
- * EVENT HEADER rows, those override `publicEventNav()` on the public site.
- * When zero rows exist, the public renderer still uses code defaults — and
- * this page seeds the editor with that same `publicEventNav()` tree so the
- * organizer sees (and first-saves) the live header instead of an empty list.
+ * #832 / #1223 / #1232: per-event navigation editor. Header section
+ * overrides `publicEventNav()` when EVENT HEADER rows exist; with zero rows
+ * the editor seeds that same `publicEventNav()` tree so the organizer sees
+ * (and first-saves) the live header instead of an empty list. Footer section
+ * overrides `EventPublicFooter`'s link area when EVENT FOOTER rows exist;
+ * with zero footer rows the editor seeds the Conference / Community /
+ * Connect defaults. Both sections share the #1223 seed+materialize pattern:
+ * the first save persists the full visible set, not just the touched item.
  */
 export default async function EventNavigationPage({
   params,
@@ -46,11 +53,18 @@ export default async function EventNavigationPage({
   });
   if (!event) notFound();
 
-  const dbRows = await listNavItemRows({
-    scope: 'EVENT',
-    placement: 'HEADER',
-    eventId: event.id,
-  });
+  const [dbRows, footerDbRows] = await Promise.all([
+    listNavItemRows({
+      scope: 'EVENT',
+      placement: 'HEADER',
+      eventId: event.id,
+    }),
+    listNavItemRows({
+      scope: 'EVENT',
+      placement: 'FOOTER',
+      eventId: event.id,
+    }),
+  ]);
 
   // Same ticket CTA resolution the public brand payload uses
   // (`public-brand.ts` → `public-layout-client.tsx` → `publicEventNav`).
@@ -82,30 +96,51 @@ export default async function EventNavigationPage({
         );
   const showingSeededDefaults = dbRows.length === 0;
 
+  // #1232: zero FOOTER rows → seed editor with code-derived columns.
+  const footerRows =
+    footerDbRows.length > 0
+      ? footerDbRows
+      : seedRowsFromNavEntries(defaultEventFooterNav(event.slug));
+  const showingSeededFooter = footerDbRows.length === 0;
+
   return (
     <div>
       <div className="mb-8">
         <h1 className="text-2xl font-bold text-white">Navigation</h1>
         <p className="mt-2 max-w-2xl text-gray-400">
-          {showingSeededDefaults
-            ? "Showing the live built-in header for this event. Your first save writes the full list below as this event's custom navigation."
-            : "Choose what appears in this event's public header. These links replace the built-in defaults on the public site."}
+          Choose what appears in this event&apos;s public header and footer.
+          Leave a section empty (or unsaved) to keep its built-in defaults.
         </p>
       </div>
-      <NavItemEditor
-        scope="EVENT"
-        placement="HEADER"
-        eventId={event.id}
-        title="Event header"
-        description={
-          showingSeededDefaults
-            ? 'Default items are a preview of what visitors see today. Editing any of them saves the entire list so nothing is dropped.'
-            : undefined
-        }
-        allowGroups
-        initialRows={rows}
-        registerHref={registerHref}
-      />
+
+      <div className="space-y-8">
+        <NavItemEditor
+          scope="EVENT"
+          placement="HEADER"
+          eventId={event.id}
+          title="Event header"
+          description={
+            showingSeededDefaults
+              ? 'Default items are a preview of what visitors see today. Editing any of them saves the entire list so nothing is dropped.'
+              : undefined
+          }
+          allowGroups
+          initialRows={rows}
+          registerHref={registerHref}
+        />
+
+        <EventFooterEditor
+          eventId={event.id}
+          eventSlug={event.slug}
+          title="Event footer columns"
+          description={
+            showingSeededFooter
+              ? 'Default columns are a preview of a multi-column footer. Editing any of them saves the entire list so nothing is dropped. Until then, the public site still shows the built-in flat link list.'
+              : 'These columns replace the built-in flat links on the public event footer. Branding, socials, and the ConferenceOS bar stay fixed.'
+          }
+          initialRows={footerRows}
+        />
+      </div>
     </div>
   );
 }

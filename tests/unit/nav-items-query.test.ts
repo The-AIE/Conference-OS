@@ -25,6 +25,7 @@ vi.mock('@/lib/db', () => ({
 }));
 
 import {
+  getEventFooterOverride,
   getEventHeaderNavOverride,
   getSiteFooterEventsLinks,
   getSiteFooterLegalLinks,
@@ -59,6 +60,7 @@ describe('navigation read fallbacks', () => {
       DEFAULT_SITE_FOOTER_LEGAL_LINKS
     );
     await expect(getEventHeaderNavOverride('evt_1')).resolves.toBeNull();
+    await expect(getEventFooterOverride('evt_1')).resolves.toBeNull();
   });
 
   it('preserves an explicitly empty configuration when rows are all hidden', async () => {
@@ -68,6 +70,7 @@ describe('navigation read fallbacks', () => {
     await expect(getSiteFooterEventsLinks()).resolves.toEqual([]);
     await expect(getSiteFooterLegalLinks()).resolves.toEqual([]);
     await expect(getEventHeaderNavOverride('evt_1')).resolves.toEqual([]);
+    await expect(getEventFooterOverride('evt_1')).resolves.toEqual([]);
   });
 
   it('fails soft to shipped defaults when the database read fails', async () => {
@@ -81,5 +84,48 @@ describe('navigation read fallbacks', () => {
       DEFAULT_SITE_FOOTER_LEGAL_LINKS
     );
     await expect(getEventHeaderNavOverride('evt_1')).resolves.toBeNull();
+    await expect(getEventFooterOverride('evt_1')).resolves.toBeNull();
+  });
+});
+
+describe('getEventFooterOverride null-vs-rows contract (#1232)', () => {
+  it('returns null when zero EVENT FOOTER rows exist', async () => {
+    mocks.findMany.mockResolvedValue([]);
+    await expect(getEventFooterOverride('evt_1')).resolves.toBeNull();
+    expect(mocks.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { scope: 'EVENT', placement: 'FOOTER', eventId: 'evt_1' },
+      })
+    );
+  });
+
+  it('returns a column tree when FOOTER rows exist', async () => {
+    mocks.findMany.mockResolvedValue([
+      {
+        id: 'col',
+        label: 'Conference',
+        href: '#',
+        visible: true,
+        external: false,
+        order: 0,
+        parentId: null,
+      },
+      {
+        id: 'link',
+        label: 'Schedule',
+        href: '/events/demo/schedule',
+        visible: true,
+        external: false,
+        order: 0,
+        parentId: 'col',
+      },
+    ]);
+
+    await expect(getEventFooterOverride('evt_1')).resolves.toEqual([
+      {
+        label: 'Conference',
+        children: [{ href: '/events/demo/schedule', label: 'Schedule' }],
+      },
+    ]);
   });
 });

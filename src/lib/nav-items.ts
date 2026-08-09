@@ -141,13 +141,13 @@ export function hasRenderedNavHref(
   return flattenToLinks(buildNavTree(rows)).some((link) => link.href === href);
 }
 
-// ─── #1223: editor preview of code-derived event header defaults ───────────
+// ─── #1223 / #1232: editor preview of code-derived event defaults ──────────
 
 /**
- * Synthetic id prefix for rows the event navigation editor shows when the
- * organizer has not yet saved any EVENT HEADER `NavItem` rows. These ids
+ * Synthetic id prefix for rows the event navigation/footer editors show when
+ * the organizer has not yet saved any matching `NavItem` rows. These ids
  * never exist in the database; the first editor mutation materializes the
- * full working set via `materializeEventHeaderNav`.
+ * full working set via `materializeEventHeaderNav` / `materializeEventFooterNav`.
  */
 export const SEEDED_NAV_ID_PREFIX = 'seed:' as const;
 
@@ -160,10 +160,9 @@ export function rowsAreSeededDefaults(rows: readonly NavItemRow[]): boolean {
 }
 
 /**
- * Converts a `publicEventNav()` (or other `NavEntry[]`) tree into flat
- * editor rows so the organizer sees the live defaults instead of an empty
- * list. Round-trips through `buildNavTree` for non-group tops and groups
- * with `href: '#'` parents — the same shape the editor already edits.
+ * Converts a `NavEntry[]` tree into flat editor rows so the organizer sees
+ * live defaults instead of an empty list. Groups become `href: '#'` parents
+ * with children nested under them — the same shape the editors already edit.
  *
  * Does not write to the database; ids are synthetic (`seed:…`).
  */
@@ -211,4 +210,51 @@ export function seedRowsFromNavEntries(
   }
 
   return rows;
+}
+
+/**
+ * Hardcoded flat links `EventPublicFooter` renders when no EVENT FOOTER
+ * override exists. Kept here so the public component and the editor seed
+ * share one source of truth for the pre-override surface.
+ */
+export function defaultEventFooterFlatLinks(eventSlug: string): NavLink[] {
+  const base = `/events/${eventSlug}`;
+  return [
+    { href: base, label: 'Overview' },
+    { href: `${base}/schedule`, label: 'Schedule' },
+    { href: `${base}/speakers`, label: 'Speakers' },
+    { href: `${base}/sponsors`, label: 'Sponsors' },
+    { href: `${base}/policies`, label: 'Policies' },
+  ];
+}
+
+/**
+ * #1232: code-derived default footer columns for the event footer editor.
+ * Split loosely from `defaultEventFooterFlatLinks` into Conference /
+ * Community / Connect groups so the first save materializes a multi-column
+ * structure instead of a flat list.
+ */
+export function defaultEventFooterNav(eventSlug: string): NavGroup[] {
+  const base = `/events/${eventSlug}`;
+  return [
+    {
+      label: 'Conference',
+      children: [
+        { href: base, label: 'Overview' },
+        { href: `${base}/schedule`, label: 'Schedule' },
+        { href: `${base}/speakers`, label: 'Speakers' },
+      ],
+    },
+    {
+      label: 'Community',
+      children: [
+        { href: `${base}/sponsors`, label: 'Sponsors' },
+        { href: `${base}/partners`, label: 'Partners' },
+      ],
+    },
+    {
+      label: 'Connect',
+      children: [{ href: `${base}/policies`, label: 'Policies' }],
+    },
+  ];
 }

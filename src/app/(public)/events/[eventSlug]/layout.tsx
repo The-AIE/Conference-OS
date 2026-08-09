@@ -19,6 +19,7 @@ import {
   DemoRoleSelector,
 } from '@/components/demo-discovery';
 import { EventPublicFooter } from '@/components/event-public-footer';
+import { getEventFooterOverride } from '@/lib/nav-items-query';
 import { readDemoSessionCookies } from '@/lib/demo-mode-session-server';
 import {
   CSP_NONCE_HEADER,
@@ -74,6 +75,7 @@ export default async function EventPublicLayout({
   const event = await prisma.event.findUnique({
     where: { slug: eventSlug },
     select: {
+      id: true,
       name: true,
       logoUrl: true,
       xHandle: true,
@@ -109,6 +111,8 @@ export default async function EventPublicLayout({
   }
 
   const visualTemplate = resolveVisualTemplate(event.features);
+  // #1232: null → hardcoded flat links; array → organizer footer columns.
+  const footerNav = await getEventFooterOverride(event.id);
 
   // #116: PRIVATE + password → gate all public event pages behind unlock cookie.
   const onAccessPath = await isEventAccessPath(eventSlug);
@@ -253,6 +257,7 @@ s.parentNode.insertBefore(b,s)})(window.lintrk);`}
           websiteUrl: event.websiteUrl,
         }}
         visualTemplate={visualTemplate}
+        footerNav={footerNav}
       />
     </div>
   );
