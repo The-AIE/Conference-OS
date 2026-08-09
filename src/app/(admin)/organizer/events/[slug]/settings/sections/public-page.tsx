@@ -156,6 +156,7 @@ export default function PublicPageSection({
     }
     // #1209: shared client-safe URL guard — data:/over-length must not leave
     // the browser (Next server-action body limit). Server still validates.
+    // Cover every URL column this form posts (logo, hero image, CTA href).
     const logoError = urlFieldError(logoUrl, {
       label: 'Public page logo URL',
       allowSiteRelativePath: false,
@@ -170,6 +171,15 @@ export default function PublicPageSection({
     });
     if (heroError) {
       toast.error(heroError);
+      return;
+    }
+    // CTA accepts site-relative paths (`/events/…/register`) as well as https.
+    const ctaError = urlFieldError(heroCtaHref, {
+      label: 'Primary CTA link',
+      allowSiteRelativePath: true,
+    });
+    if (ctaError) {
+      toast.error(ctaError);
       return;
     }
     setIsLoading(true);

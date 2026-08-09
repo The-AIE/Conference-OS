@@ -64,12 +64,32 @@ export function isValidUrlOrPath(
   }
 }
 
+function dataUriMessage(label: string, allowSiteRelativePath: boolean): string {
+  return allowSiteRelativePath
+    ? 'Inlined images (data:…) are not supported. Host the image and paste its https:// URL, or a site path such as /brand/logo.svg.'
+    : `${label}: inlined images (data:…) are not supported. Host the image and paste its https:// URL.`;
+}
+
+function overLengthMessage(
+  label: string,
+  maxLength: number,
+  allowSiteRelativePath: boolean
+): string {
+  return allowSiteRelativePath
+    ? `${label} holds a URL (max ${maxLength.toLocaleString()} characters), not an inlined image. Host the file and paste its https:// link or a site path starting with /.`
+    : `${label} holds a URL (max ${maxLength.toLocaleString()} characters), not an inlined image. Host the file and paste its https:// link.`;
+}
+
 /**
  * Field-level URL check with specific, actionable messages (#1209).
  *
  * Returns undefined when valid/empty. Pure — safe to call on the client before
  * invoking a server action so a multi-megabyte data URI never leaves the
  * browser (where Next would reject the body with no field context).
+ *
+ * Length is checked on the **raw** value (not the trimmed form). Forms submit
+ * the field as typed; a short URL padded with megabytes of whitespace must not
+ * pass the guard while the wire payload still exceeds Next's body limit.
  */
 export function urlFieldError(
   value: string,
@@ -78,21 +98,23 @@ export function urlFieldError(
   const maxLength = options.maxLength ?? URL_FIELD_MAX_LENGTH;
   const allowSiteRelativePath = options.allowSiteRelativePath !== false;
   const label = options.label?.trim() || 'This field';
+
+  // Transport limit first: validate the wire value. Prefer the data: diagnosis
+  // when the content is clearly an inlined image so organizers get the right fix.
+  if (value.length > maxLength) {
+    if (/^\s*data:/i.test(value)) {
+      return dataUriMessage(label, allowSiteRelativePath);
+    }
+    return overLengthMessage(label, maxLength, allowSiteRelativePath);
+  }
+
   const trimmed = value.trim();
   if (trimmed === '') return undefined;
 
-  // data: first — organizers who paste/inlined a banner need that diagnosis,
-  // not a generic "too long" or "not a URL" line.
+  // data: first among short values — organizers who paste/inlined a banner
+  // need that diagnosis, not a generic "not a URL" line.
   if (/^data:/i.test(trimmed)) {
-    return allowSiteRelativePath
-      ? 'Inlined images (data:…) are not supported. Host the image and paste its https:// URL, or a site path such as /brand/logo.svg.'
-      : `${label}: inlined images (data:…) are not supported. Host the image and paste its https:// URL.`;
-  }
-
-  if (trimmed.length > maxLength) {
-    return allowSiteRelativePath
-      ? `${label} holds a URL (max ${maxLength.toLocaleString()} characters), not an inlined image. Host the file and paste its https:// link or a site path starting with /.`
-      : `${label} holds a URL (max ${maxLength.toLocaleString()} characters), not an inlined image. Host the file and paste its https:// link.`;
+    return dataUriMessage(label, allowSiteRelativePath);
   }
 
   if (!isValidUrlOrPath(value, { allowSiteRelativePath })) {
@@ -102,6 +124,21 @@ export function urlFieldError(
   }
 
   return undefined;
+}
+
+/**
+ * True when a thrown server-action error message indicates the request body
+ * exceeded Next's transport limit (genuine oversized payload).
+ *
+ * Do **not** treat "Failed to find Server Action" as body-size: that also
+ * fires on a stale client / deployment mismatch with no image field involved.
+ * Shared by every organizer form that posts URL columns (#1209).
+ */
+export const SERVER_ACTION_BODY_SIZE_ERROR_RE =
+  /\b413\b|body exceeded|(?:body|payload).{0,20}too large/i;
+
+export function isServerActionBodySizeError(message: string): boolean {
+  return SERVER_ACTION_BODY_SIZE_ERROR_RE.test(message);
 }
 
 /**

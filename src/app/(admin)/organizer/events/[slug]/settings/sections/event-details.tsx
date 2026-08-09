@@ -14,6 +14,7 @@ import {
   type EventDetailsUrlField,
 } from '@/lib/event-details-form';
 import { EVENT_TYPE_OPTIONS } from '@/lib/event-type';
+import { isServerActionBodySizeError } from '@/lib/url-field-guard';
 import {
   updateEventDetails,
   type ScheduleOnDateChange,
@@ -166,7 +167,9 @@ export default function EventDetailsSection({ event }: EventDetailsSectionProps)
       );
     } catch (error) {
       const message = error instanceof Error ? error.message : '';
-      if (/body|too large|413|Body exceeded|Failed to find Server Action/i.test(message)) {
+      // Shared matcher: only genuine body-size signals — not stale-deployment
+      // "Failed to find Server Action" (#1209).
+      if (isServerActionBodySizeError(message)) {
         toast.error(
           'One of the URL fields is too large to save. Use an https:// URL, not an inlined image.'
         );

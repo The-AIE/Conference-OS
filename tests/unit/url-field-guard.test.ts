@@ -6,6 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   URL_FIELD_MAX_LENGTH,
+  isServerActionBodySizeError,
   isValidUrlOrPath,
   urlFieldError,
   validateUrlFields,
@@ -69,10 +70,42 @@ describe('urlFieldError (#1209 shared guard)', () => {
     expect(error).toMatch(/URL|characters|inlined/i);
   });
 
+  it('rejects a short URL padded with whitespace past the max (raw length is what the wire sees)', () => {
+    // Guard used to trim first, so ~1.1 MB of padding + a short https URL
+    // returned undefined while the raw form field still exceeded the body limit.
+    const shortUrl = 'https://cdn.example.com/logo.webp';
+    const padded = shortUrl + ' '.repeat(1_100_000);
+    expect(padded.length).toBeGreaterThan(1_100_000);
+    expect(padded.trim().length).toBeLessThanOrEqual(URL_FIELD_MAX_LENGTH);
+    const error = urlFieldError(padded, { label: 'Logo URL' });
+    expect(error).toBeDefined();
+    expect(error).toMatch(/URL|characters|inlined/i);
+  });
+
   it('prefers the data: diagnosis over the length diagnosis for huge inlined images', () => {
     const hugeDataUri = `data:image/webp;base64,${'A'.repeat(50_000)}`;
     const error = urlFieldError(hugeDataUri, { label: 'Banner URL' });
     expect(error).toMatch(/inlined|data:/i);
+  });
+
+  it('rejects a data: CTA href even when site-relative paths are allowed (public page heroCtaHref)', () => {
+    // Public page CTA accepts /events/…/register paths but must still block
+    // multi-MB data: values that recreate the transport failure (#1209).
+    const error = urlFieldError(
+      `data:text/html;base64,${'A'.repeat(4_000)}`,
+      { label: 'Primary CTA link', allowSiteRelativePath: true }
+    );
+    expect(error).toBeDefined();
+    expect(error).toMatch(/inlined|data:/i);
+  });
+
+  it('accepts a site-relative CTA path when allowSiteRelativePath is true', () => {
+    expect(
+      urlFieldError('/events/demo/register', {
+        label: 'Primary CTA link',
+        allowSiteRelativePath: true,
+      })
+    ).toBeUndefined();
   });
 
   it('rejects non-http schemes when site-relative paths are disallowed', () => {
@@ -82,6 +115,35 @@ describe('urlFieldError (#1209 shared guard)', () => {
     });
     expect(error).toBeDefined();
     expect(error).toMatch(/https:\/\//i);
+  });
+});
+
+describe('isServerActionBodySizeError (#1209 shared matcher)', () => {
+  it('matches genuine body-size / 413 transport signals', () => {
+    expect(isServerActionBodySizeError('Body exceeded 1 MB limit')).toBe(true);
+    expect(isServerActionBodySizeError('HTTP 413 Payload Too Large')).toBe(true);
+    expect(isServerActionBodySizeError('Request body too large')).toBe(true);
+    expect(isServerActionBodySizeError('payload is too large for this action')).toBe(
+      true
+    );
+  });
+
+  it('does not treat stale-deployment "Failed to find Server Action" as an image error', () => {
+    // Event Details previously used a broad /body|…|Failed to find Server Action/
+    // matcher and told organizers to fix an image field that was fine.
+    expect(
+      isServerActionBodySizeError('Failed to find Server Action "abc123".')
+    ).toBe(false);
+    expect(
+      isServerActionBodySizeError('Failed to find Server Action for this form.')
+    ).toBe(false);
+  });
+
+  it('does not match unrelated errors that merely contain the word body', () => {
+    expect(isServerActionBodySizeError('Invalid request body shape')).toBe(false);
+    expect(isServerActionBodySizeError('Could not save. Please try again.')).toBe(
+      false
+    );
   });
 });
 

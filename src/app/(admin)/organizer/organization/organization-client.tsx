@@ -14,6 +14,7 @@ import {
   type OrganizationFieldErrors,
   type OrganizationTextField,
 } from '@/lib/organization-form';
+import { isServerActionBodySizeError } from '@/lib/url-field-guard';
 
 export interface EventOption {
   id: string;
@@ -154,11 +155,9 @@ export default function OrganizationClient({ organization, events }: Props) {
       // Body-size and similar transport failures still surface if something
       // slips past client validation; prefer a specific recovery hint.
       const message = error instanceof Error ? error.message : '';
-      // Match only genuine body-size signals. "Failed to find Server Action"
-      // also fires on a stale client or deployment mismatch — saves with no
-      // image URL at all — and blaming an oversized image there sends the
-      // organizer chasing the wrong field (CodeRabbit, #1209).
-      if (/\b413\b|body exceeded|(?:body|payload).{0,20}too large/i.test(message)) {
+      // Match only genuine body-size signals via the shared helper. Stale
+      // "Failed to find Server Action" is not body-size (#1209).
+      if (isServerActionBodySizeError(message)) {
         toast.error(
           'One of the image URL fields is too large to save. Use an https:// URL or site path, not an inlined image.'
         );
