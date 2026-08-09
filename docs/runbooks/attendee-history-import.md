@@ -3,26 +3,29 @@
 How imported registration history becomes linked to a returning attendee’s
 Clerk account. Applies to **any** organizer/tenant doing a historical import
 (EventBrite bulk import via `scripts/import-eventbrite-attendees.ts`, CSV, or a
-future source that leaves `Registration.clerkUserId` null). Implementation:
-`src/lib/registration-claim.ts` (#1180).
+future source). Implementation: `src/lib/registration-claim.ts` (#1180) and
+ephemeral Clerk provisioning `src/lib/ephemeral-clerk-user.ts` (#1144).
 
-## Intentional unowned rows
+## Ephemeral Clerk users at import time (#1144)
 
-Imported `Registration` rows land with **`clerkUserId = null`**. That is by
-design:
+EventBrite live import **creates or links** a Clerk user per attendee email
+before writing `Registration`:
 
-- Historical attendees predate any ConferenceOS / Clerk account.
-- Import loaders must **not** invent Clerk accounts or invent ownership.
-- EventBrite import already documents this: it never provisions Clerk; it
-  requires the nullable `clerkUserId` migration.
+- Existing Clerk user with that email → link (`Registration.clerkUserId` =
+  that id).
+- No Clerk user → create an ephemeral account with
+  `publicMetadata: { importedFrom: 'eventbrite', importedAt: <ISO> }`.
+- Dry-run never calls Clerk `createUser` (may read `getUserList` to report
+  create vs link).
 
-Do **not** treat null ownership on import as a bug to work around at load time.
+This keeps `Registration.clerkUserId` non-null (required on Production).
 
 ## Auto-claim (no admin merge for the common case)
 
-When the same person later has a Clerk account whose **verified primary email**
-matches an unowned registration’s email (case-insensitive), ConferenceOS
-attaches those rows to that account:
+When the same person later signs in with a Clerk account whose **verified
+primary email** matches an imported registration’s email (case-insensitive),
+ConferenceOS re-points those rows from the **ephemeral** clerk user (or legacy
+`clerkUserId = null`) to the signed-in user’s id:
 
 | Trigger | Where |
 | --- | --- |
@@ -59,19 +62,21 @@ emails; changing import scripts so they set `clerkUserId` at import time.
 ## Operator checklist
 
 1. Run the historical import (dry-run first for EventBrite — see
-   `scripts/import-eventbrite-attendees.ts`).
-2. Confirm sample imported rows have `clerkUserId = null` and the expected
-   emails.
+   `scripts/import-eventbrite-attendees.ts`). Dry-run reports `clerk=would-create`
+   / `clerk=would-link` without writing Clerk users.
+2. Live import requires `CLERK_SECRET_KEY`. Confirm sample imported rows have a
+   non-null `clerkUserId` and the expected emails; ephemeral users carry
+   `publicMetadata.importedFrom = 'eventbrite'`.
 3. Have a test attendee sign in with a **verified** email that matches an
    imported row, then open `/profile` — the ticket should appear (Imported
-   badge for non-native sources).
+   badge for non-native sources). Claim re-points ephemeral → real when ids differ.
 4. Or have them register for another event with that account — claim also runs
    on register success.
 
 ## Related
 
 - EventBrite loader: `scripts/import-eventbrite-attendees.ts` (#1142 / #1151)
-- Claim implementation: `src/lib/registration-claim.ts`
+- Ephemeral Clerk provisioning: `src/lib/ephemeral-clerk-user.ts` (#1144)
+- Claim implementation: `src/lib/registration-claim.ts` (#1180 / #1144)
 - Identity boundary sibling: `canAccessRegistrationAsOwner` in
   `src/lib/registration-verify.ts`
-- Schema note on `Registration.clerkUserId` (nullable for imports)

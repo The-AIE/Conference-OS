@@ -336,7 +336,7 @@ describe("eventbrite planImport + dry-run apply", () => {
     expect(formatImportSummary(summary)).toMatch(/DRY-RUN/);
   });
 
-  it("live apply calls writer once per create", async () => {
+  it("live apply calls writer once per create with resolved clerkUserId", async () => {
     const fixture = loadFixture();
     const planned = planImport({
       attendees: fixture.attendees,
@@ -346,25 +346,88 @@ describe("eventbrite planImport + dry-run apply", () => {
     const writer = {
       createRegistration: vi.fn(async () => ({ id: "reg-new" })),
     };
+    const resolveClerkUser = vi.fn(async (attendee: { email: string }) => ({
+      clerkUserId: `user_for_${attendee.email}`,
+      outcome: "created" as const,
+    }));
     const summary = await applyImport({
       eventId: "evt-1",
       actions: planned.actions,
       questions: [{ id: "q1", label: "T-shirt size" }],
       dryRun: false,
       writer,
-      resolveClerkUserId: async () => null,
+      resolveClerkUser,
     });
     expect(writer.createRegistration).toHaveBeenCalledTimes(2);
+    expect(resolveClerkUser).toHaveBeenCalledTimes(2);
     expect(summary.dryRun).toBe(false);
     expect(summary.created).toBe(2);
-    // clerkUserId always null for historical imports
     const calls = writer.createRegistration.mock.calls as unknown as Array<
-      [{ clerkUserId: string | null }]
+      [{ clerkUserId: string }]
     >;
     expect(calls.length).toBe(2);
     for (const [args] of calls) {
-      expect(args.clerkUserId).toBeNull();
+      expect(args.clerkUserId).toMatch(/^user_for_/);
     }
+  });
+
+  it("dry-run apply never calls resolveClerkUser (live path) but may planClerkUser", async () => {
+    const fixture = loadFixture();
+    const planned = planImport({
+      attendees: fixture.attendees,
+      existingRegistrations: [],
+      ticketTypes: TICKET_TYPES,
+    });
+    const writer = {
+      createRegistration: vi.fn(async () => ({ id: "nope" })),
+    };
+    const resolveClerkUser = vi.fn(async () => ({
+      clerkUserId: "user_should_not_run",
+      outcome: "created" as const,
+    }));
+    const planClerkUser = vi.fn(async () => ({
+      clerkUserId: null,
+      outcome: "would-create" as const,
+    }));
+    const summary = await applyImport({
+      eventId: "evt-1",
+      actions: planned.actions,
+      questions: [],
+      dryRun: true,
+      writer,
+      resolveClerkUser,
+      planClerkUser,
+    });
+    expect(writer.createRegistration).not.toHaveBeenCalled();
+    expect(resolveClerkUser).not.toHaveBeenCalled();
+    expect(planClerkUser).toHaveBeenCalledTimes(2);
+    expect(summary.created).toBe(2);
+    expect(formatImportSummary(summary)).toMatch(/clerk=would-create/);
+  });
+
+  it("live apply without resolveClerkUser errors each create", async () => {
+    const fixture = loadFixture();
+    const planned = planImport({
+      attendees: fixture.attendees,
+      existingRegistrations: [],
+      ticketTypes: TICKET_TYPES,
+    });
+    const createCount = planned.actions.filter((a) => a.kind === "create").length;
+    const planErrorCount = planned.actions.filter((a) => a.kind === "error").length;
+    const writer = {
+      createRegistration: vi.fn(async () => ({ id: "nope" })),
+    };
+    const summary = await applyImport({
+      eventId: "evt-1",
+      actions: planned.actions,
+      questions: [],
+      dryRun: false,
+      writer,
+    });
+    expect(writer.createRegistration).not.toHaveBeenCalled();
+    // Each planned create becomes an apply error; plan-time errors still count.
+    expect(summary.errors).toBe(createCount + planErrorCount);
+    expect(summary.created).toBe(0);
   });
 });
 

@@ -37,6 +37,11 @@ export const ALLOWED_CLERK_IMPORT_FILES = new Set([
   // down to a derived `role` string, which loses the mcpAdmin bit this route
   // needs.
   "src/app/api/oauth/authorize/route.ts",
+  // #1144: ephemeral Clerk profile provisioning for bulk imports and the
+  // repaired claim flow both do raw Clerk Admin API lookups (getUserList /
+  // createUser / getUser) — same exception category as mcp-admin-users.ts.
+  "src/lib/ephemeral-clerk-user.ts",
+  "src/lib/registration-claim.ts",
 ]);
 
 const DIRECT_CLERK_IMPORT =

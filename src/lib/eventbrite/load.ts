@@ -147,8 +147,12 @@ export interface RegistrationWriteInput {
   eventId: string;
   ticketTypeId: string;
   attendee: NormalizedEventbriteAttendee;
-  /** Always null for historical EventBrite imports without Clerk accounts. */
-  clerkUserId: string | null;
+  /**
+   * Clerk user id for the registration (#1144 ephemeral create-or-link).
+   * Required for live writes — Registration.clerkUserId is non-null in
+   * Production; never leave undefined/null on a live create path.
+   */
+  clerkUserId: string;
   questionIdsByLabel: Map<string, string>;
 }
 
@@ -156,8 +160,22 @@ export interface RegistrationWriter {
   createRegistration(input: RegistrationWriteInput): Promise<{ id: string }>;
 }
 
+/** Attendee fields needed to provision / plan a Clerk user. */
+export type ClerkResolveAttendee = Pick<
+  NormalizedEventbriteAttendee,
+  "email" | "firstName" | "lastName"
+>;
+
+export type ClerkResolveResult = {
+  clerkUserId: string | null;
+  /** Optional plan/live outcome for summary lines (linked/created/would-*). */
+  outcome?: string;
+};
+
 /**
- * Apply planned create actions. When dryRun is true, no writer calls.
+ * Apply planned create actions. When dryRun is true, no writer calls and no
+ * Clerk write API — optional `planClerkUser` may read Clerk to report
+ * create vs link.
  */
 export async function applyImport(options: {
   eventId: string;
@@ -165,8 +183,21 @@ export async function applyImport(options: {
   questions: ReadonlyArray<QuestionLookupRow>;
   dryRun: boolean;
   writer: RegistrationWriter;
-  /** Optional: resolve an existing Clerk user id by email. Default: always null. */
-  resolveClerkUserId?: (email: string) => Promise<string | null>;
+  /**
+   * Live only: resolve clerkUserId via create-or-link before DB write.
+   * Must return a non-null clerkUserId; throw to mark the row as error.
+   * Never called when dryRun is true.
+   */
+  resolveClerkUser?: (
+    attendee: ClerkResolveAttendee,
+  ) => Promise<ClerkResolveResult>;
+  /**
+   * Dry-run only: read-only plan (create vs link). Never createUser.
+   * Not called on the live path.
+   */
+  planClerkUser?: (
+    attendee: ClerkResolveAttendee,
+  ) => Promise<ClerkResolveResult>;
 }): Promise<ImportSummary> {
   const { eventId, actions, dryRun, writer } = options;
   const questionIdsByLabel = new Map<string, string>();
@@ -204,24 +235,62 @@ export async function applyImport(options: {
     }
 
     if (dryRun) {
+      let clerkNote: string | undefined;
+      if (options.planClerkUser) {
+        try {
+          const plan = await options.planClerkUser({
+            email: action.attendee.email,
+            firstName: action.attendee.firstName,
+            lastName: action.attendee.lastName,
+          });
+          clerkNote = plan.outcome
+            ? `clerk=${plan.outcome}`
+            : plan.clerkUserId
+              ? `clerk=would-link:${plan.clerkUserId}`
+              : "clerk=would-create";
+        } catch (err) {
+          clerkNote = `clerk=plan-error:${err instanceof Error ? err.message : String(err)}`;
+        }
+      }
       created += 1;
-      applied.push(action);
+      applied.push(
+        clerkNote
+          ? { ...action, reason: action.reason ?? clerkNote }
+          : action,
+      );
       continue;
     }
 
     try {
-      const clerkUserId = options.resolveClerkUserId
-        ? await options.resolveClerkUserId(action.attendee.email)
-        : null;
+      if (!options.resolveClerkUser) {
+        throw new Error(
+          "resolveClerkUser is required for live EventBrite import (#1144)",
+        );
+      }
+      const resolved = await options.resolveClerkUser({
+        email: action.attendee.email,
+        firstName: action.attendee.firstName,
+        lastName: action.attendee.lastName,
+      });
+      if (!resolved.clerkUserId) {
+        throw new Error(
+          `Clerk create-or-link returned no user id for ${action.attendee.email}`,
+        );
+      }
       await writer.createRegistration({
         eventId,
         ticketTypeId: action.ticketTypeId!,
         attendee: action.attendee,
-        clerkUserId,
+        clerkUserId: resolved.clerkUserId,
         questionIdsByLabel,
       });
       created += 1;
-      applied.push(action);
+      applied.push({
+        ...action,
+        reason: resolved.outcome
+          ? `clerk=${resolved.outcome}`
+          : action.reason,
+      });
     } catch (err) {
       errors += 1;
       applied.push({
@@ -269,7 +338,13 @@ export function formatImportSummary(summary: ImportSummary): string {
     const id = action.attendee.eventbriteAttendeeId;
     const email = action.attendee.email;
     if (action.kind === "create") {
-      lines.push(`  + ${id} ${email} ticketType=${action.ticketTypeId}`);
+      const clerk =
+        action.reason && action.reason.startsWith("clerk=")
+          ? ` ${action.reason}`
+          : "";
+      lines.push(
+        `  + ${id} ${email} ticketType=${action.ticketTypeId}${clerk}`,
+      );
     } else if (action.kind === "skip") {
       lines.push(`  ~ ${id} ${email} (${action.reason ?? "skip"})`);
     } else {

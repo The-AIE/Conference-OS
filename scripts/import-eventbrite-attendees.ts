@@ -30,11 +30,13 @@
  * - Live mode refuses Production Neon hosts (same marker as seed-demo)
  *   unless IMPORT_FORCE=1 or SEED_FORCE=1.
  * - Idempotent: skips by eventbriteAttendeeId and by (email, event).
- * - Never creates Clerk accounts; clerkUserId is left null (requires
- *   migration 20260807120000_registration_clerk_userid_nullable).
- * - Returning attendees auto-claim those null rows on /profile or register
+ * - Live mode provisions/links a Clerk user per email via createOrLinkClerkUser
+ *   (#1144) so Registration.clerkUserId stays non-null. Dry-run never calls
+ *   Clerk's write API (createUser); it may read getUserList to report
+ *   create vs link.
+ * - Returning attendees claim ephemeral-owned rows on /profile or register
  *   when their verified Clerk email matches — see
- *   docs/runbooks/attendee-history-import.md (#1180).
+ *   docs/runbooks/attendee-history-import.md (#1180 / #1144).
  *
  * Phase 4 (bulk TicketType import) is intentionally OUT of scope.
  */
@@ -54,6 +56,10 @@ import {
   type EventbriteOrder,
   type RegistrationWriteInput,
 } from "@/lib/eventbrite";
+import {
+  IMPORTED_FROM_EVENTBRITE,
+  createOrLinkClerkUser,
+} from "@/lib/ephemeral-clerk-user";
 import type { PrismaClient, RegistrationStatus } from "@prisma/client";
 
 function usage(exitCode = 1): never {
@@ -80,6 +86,7 @@ Optional:
 Env:
   EVENTBRITE_API_TOKEN           EventBrite private/OAuth token (live source)
   DATABASE_URL                   Target database (live writes)
+  CLERK_SECRET_KEY               Required for --live (ephemeral Clerk users)
   IMPORT_FORCE=1 | SEED_FORCE=1  Allow live write against protected hosts
 `);
   process.exit(exitCode);
@@ -371,8 +378,38 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
       questions,
       dryRun,
       writer: createPrismaWriter(prisma),
-      // Historical imports leave clerkUserId null — no Clerk provisioning here.
-      resolveClerkUserId: async () => null,
+      // #1144: live creates/links ephemeral Clerk users; dry-run is read-only plan.
+      resolveClerkUser: async (attendee) => {
+        const result = await createOrLinkClerkUser(
+          attendee.email,
+          attendee.firstName,
+          attendee.lastName,
+          {
+            importedFrom: IMPORTED_FROM_EVENTBRITE,
+            importedAt: new Date().toISOString(),
+          },
+          { dryRun: false },
+        );
+        return {
+          clerkUserId: result.clerkUserId,
+          outcome: result.outcome,
+        };
+      },
+      planClerkUser: async (attendee) => {
+        const result = await createOrLinkClerkUser(
+          attendee.email,
+          attendee.firstName,
+          attendee.lastName,
+          {
+            importedFrom: IMPORTED_FROM_EVENTBRITE,
+          },
+          { dryRun: true },
+        );
+        return {
+          clerkUserId: result.clerkUserId,
+          outcome: result.outcome,
+        };
+      },
     });
 
     console.log(formatImportSummary(summary));
