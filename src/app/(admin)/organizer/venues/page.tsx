@@ -204,8 +204,11 @@ export default function VenuesPage() {
                             <div>
                               <p className="font-medium text-white">{room.name}</p>
                               <p className="text-xs text-gray-400">
-                                Type: {room.roomType} • Capacity: {room.capacity}
-                                {room.softCapacity && ` • Soft: ${room.softCapacity}`}
+                                Type: {room.roomType}
+                                {room.capacity != null
+                                  ? ` • Capacity: ${room.capacity}`
+                                  : ' • Capacity: —'}
+                                {room.softCapacity != null && ` • Soft: ${room.softCapacity}`}
                               </p>
                             </div>
                             <div className="flex items-center gap-2">

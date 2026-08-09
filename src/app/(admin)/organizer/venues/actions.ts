@@ -8,6 +8,7 @@
 import { requireAdmin } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { Venue, Room, VenueBoothLayout, VenueBooth } from '@prisma/client';
+import { normalizeOptionalRoomCapacity } from '@/lib/room-capacity';
 import { normalizeOptionalHttpUrl } from '@/lib/url-validation';
 import {
   geometryFromFormFields,
@@ -52,8 +53,9 @@ interface UpdateVenueInput extends CreateVenueInput {
 interface CreateRoomInput {
   venueId: string;
   name: string;
-  capacity: number;
-  softCapacity?: number;
+  /** Null/undefined = no capacity set (unlimited / unknown). Not a zero sentinel. */
+  capacity?: number | null;
+  softCapacity?: number | null;
   roomType: "MAIN_STAGE" | "BREAKOUT" | "WORKSHOP" | "KEYNOTE" | "EXPO" | "NETWORKING" | "GREEN_ROOM" | "REGISTRATION";
   floor?: string;
   building?: string;
@@ -227,16 +229,29 @@ export async function createRoom(input: CreateRoomInput): Promise<ActionResult &
   try {
     await requireAdmin();
 
-    if (!input.venueId || !input.name || !input.capacity || !input.roomType) {
-      return { success: false, error: 'Venue ID, name, capacity, and room type are required' };
+    if (!input.venueId || !input.name || !input.roomType) {
+      return { success: false, error: 'Venue ID, name, and room type are required' };
+    }
+
+    const capacityResult = normalizeOptionalRoomCapacity(input.capacity);
+    if (!capacityResult.ok) {
+      return { success: false, error: capacityResult.error };
+    }
+
+    if (
+      input.softCapacity != null &&
+      capacityResult.capacity != null &&
+      input.softCapacity > capacityResult.capacity
+    ) {
+      return { success: false, error: 'Soft capacity cannot exceed capacity' };
     }
 
     const room = await prisma.room.create({
       data: {
         venueId: input.venueId,
         name: input.name,
-        capacity: input.capacity,
-        softCapacity: input.softCapacity,
+        capacity: capacityResult.capacity,
+        softCapacity: input.softCapacity ?? null,
         roomType: input.roomType,
         floor: input.floor,
         building: input.building,
@@ -261,16 +276,39 @@ export async function updateRoom(input: UpdateRoomInput): Promise<ActionResult> 
   try {
     await requireAdmin();
 
-    if (!input.id || !input.name || !input.capacity || !input.roomType) {
-      return { success: false, error: 'ID, name, capacity, and room type are required' };
+    if (!input.id || !input.name || !input.roomType) {
+      return { success: false, error: 'ID, name, and room type are required' };
+    }
+
+    // Distinguish "capacity key omitted" (leave the existing value alone)
+    // from an explicit `capacity: null` (clear it) -- undefined written to
+    // a Prisma `data` field is omitted from the update, not written as NULL.
+    const hasCapacityField = 'capacity' in input;
+    let capacityToWrite: number | null | undefined;
+    if (hasCapacityField) {
+      const capacityResult = normalizeOptionalRoomCapacity(input.capacity);
+      if (!capacityResult.ok) {
+        return { success: false, error: capacityResult.error };
+      }
+      capacityToWrite = capacityResult.capacity;
+
+      if (
+        input.softCapacity != null &&
+        capacityToWrite != null &&
+        input.softCapacity > capacityToWrite
+      ) {
+        return { success: false, error: 'Soft capacity cannot exceed capacity' };
+      }
+    } else {
+      capacityToWrite = undefined;
     }
 
     await prisma.room.update({
       where: { id: input.id },
       data: {
         name: input.name,
-        capacity: input.capacity,
-        softCapacity: input.softCapacity,
+        capacity: capacityToWrite,
+        softCapacity: input.softCapacity ?? null,
         roomType: input.roomType,
         floor: input.floor,
         building: input.building,

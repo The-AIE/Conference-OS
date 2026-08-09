@@ -388,6 +388,47 @@ describe('full-schedule lint', () => {
     );
   });
 
+  it('does not fire room-capacity when room.capacity is null (#1251)', () => {
+    const findings = lintSchedule({
+      eventId: 'event-one',
+      sessions: [
+        session({
+          id: 'session-uncapped-room',
+          title: 'Big Expectations',
+          capacityOverride: 500,
+        }),
+      ],
+      rooms: [{ id: room.id, name: room.name, capacity: null }],
+      tracks: [track],
+    });
+
+    expect(findings.some((finding) => finding.code === 'room-capacity')).toBe(
+      false
+    );
+  });
+
+  it('still fires room-capacity when room.capacity is set and exceeded', () => {
+    const findings = lintSchedule({
+      eventId: 'event-one',
+      sessions: [
+        session({
+          id: 'session-over',
+          title: 'Overbooked',
+          capacityOverride: 150,
+        }),
+      ],
+      rooms: [room],
+      tracks: [track],
+    });
+
+    expect(findings).toContainEqual(
+      expect.objectContaining({
+        id: 'room-capacity:session-over:room-main',
+        code: 'room-capacity',
+      })
+    );
+  });
+
   it('changes the dismissal revision only when relevant event-local schedule data changes', () => {
     const alpha = session({ id: 'session-alpha', title: 'Alpha' });
     const beta = session({

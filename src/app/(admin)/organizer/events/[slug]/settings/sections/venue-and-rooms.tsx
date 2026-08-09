@@ -109,7 +109,7 @@ export default function VenueAndRoomsSection({
                             Type: {room.roomType}
                           </p>
                         )}
-                        {room.capacity && (
+                        {room.capacity != null && (
                           <p className="text-xs text-gray-400">
                             Capacity: {room.capacity}
                           </p>

@@ -100,6 +100,28 @@ describe('schedule placement guards', () => {
     expect(result.errors[0]).toMatch(/Ada Lovelace is already scheduled/);
   });
 
+  it('does not warn on capacity when room.capacity is null (#1251)', () => {
+    const result = evaluateSchedulePlacement(
+      {
+        ...session,
+        id: 'session_two',
+        title: 'Uncapped room talk',
+        speakerName: 'Grace Hopper',
+        capacityOverride: 999,
+      },
+      {
+        roomId: room.id,
+        startTime: '2027-04-08T16:00:00.000Z',
+        endTime: '2027-04-08T17:00:00.000Z',
+      },
+      [session],
+      [{ ...room, capacity: null }]
+    );
+
+    expect(result.blocked).toBe(false);
+    expect(result.warnings.some((w) => /capacity/i.test(w))).toBe(false);
+  });
+
   it('allows adjacent back-to-back sessions for the same room and speaker', () => {
     const result = evaluateSchedulePlacement(
       {

@@ -350,7 +350,10 @@ export function ScheduleBoard({
                 >
                   <p className="truncate text-sm font-semibold text-white">{room.name}</p>
                   <p className="text-xs text-gray-400">
-                    {room.capacity} seats · {room.roomType.replaceAll('_', ' ')}
+                    {room.capacity != null
+                      ? `${room.capacity} seats · `
+                      : ''}
+                    {room.roomType.replaceAll('_', ' ')}
                   </p>
                 </div>
               ))}

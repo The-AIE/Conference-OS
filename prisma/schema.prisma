@@ -39,7 +39,7 @@ model Room {
   venueId            String
   venue              Venue     @relation(fields: [venueId], references: [id])
   name               String
-  capacity           Int
+  capacity           Int?
   softCapacity       Int?
   roomType           RoomType  @default(BREAKOUT)
   floor              String?
