@@ -4,7 +4,9 @@
 > accessibility registration answers, EventSponsor.contractUrl, **and
 > SiteIntegrationSettings.webinarApiKey** are wired. CE license maps remain
 > catalogued-but-unwired (no write consumer yet).
-> Booth/lead-capture token models are not on the schema (F-39). Issue #95 is
+> Booth staff scanning credentials (#1249 / F-39) use **one-way SHA-256**
+> (`BoothStaffToken.tokenHash`), not sealField — reversible storage would let a
+> leaked `SECRETS_ENCRYPTION_KEY` recover every live scanner secret. Issue #95 is
 > partially complete — do not claim full PII encryption until the remaining
 > catalog rows are wired.
 
@@ -93,7 +95,7 @@ write path; legacy plaintext dual-reads until operator backfill.
 | Field | AAD constant | Why deferred |
 |---|---|---|
 | `CeParticipantProfile.licenseIdsJson` | `FIELD_AAD.CE_LICENSE_IDS_JSON` | No CE profile write consumer yet; use sealJsonField when it lands |
-| `BoothStaffToken` / lead-capture tokens | `FIELD_AAD.BOOTH_STAFF_TOKEN` / `LEAD_CAPTURE_TOKEN` | Models not on schema yet (F-39) |
+| `BoothStaffToken` / lead-capture tokens | `FIELD_AAD.BOOTH_STAFF_TOKEN` / `LEAD_CAPTURE_TOKEN` | #1249 stores `tokenHash` (SHA-256) instead of sealField; AAD reserved for a future reversible secret in this area |
 
 ## Application API
 
@@ -175,6 +177,6 @@ JSON field seal/open.
 - Schema changes / new columns for ciphertext
 - Separate per-tenant or per-field key hierarchy (KMS, envelope encryption)
 - Querying sealed columns (equality search on ciphertext is intentionally broken)
-- BoothStaffToken / Lead models (not present; F-39)
+- BoothStaffToken.tokenHash is one-way (F-39 / #1249); not a sealField field
 - `CeParticipantProfile.licenseIdsJson` (no CE write consumer yet)
 - Production data backfill job for legacy plaintext dietary/accessibility rows

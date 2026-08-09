@@ -1404,6 +1404,10 @@ model EventSponsor {
   compTickets     SponsorCompTicket[] // #139
   /// #889: CRM deliverables scoped to this event sponsor (e.g. booth graphics).
   deliverables    CrmDeliverable[]
+  /// #1249 F-39: booth staff scanning credentials (hash-only; never plaintext).
+  boothStaffTokens BoothStaffToken[]
+  /// #1249 F-39: leads this sponsor captured (booth scan or virtual booth).
+  leads            Lead[]
 }
 
 // ─── ESP INTEGRATION ──────────────────────────────────────
@@ -4246,6 +4250,72 @@ model OrganizationLegalDocument {
 
   @@unique([organizationId, docType])
   @@index([organizationId, isPublished])
+}
+
+// ─── #1249 F-39 Lead-capture authentication ───────────────────
+// Booth staff tokens are one-way SHA-256 hashes (never sealField /
+// reversible storage). FIELD_AAD.BOOTH_STAFF_TOKEN remains reserved for
+// a future reversible secret in this area — do not use it for the
+// bearer credential itself. Lead is shared with F-36 (VIRTUAL_BOOTH).
+
+/// Capture origin for a Lead row. BOOTH_SCAN is written by the
+/// token-authenticated capture API (#1249). VIRTUAL_BOOTH is reserved
+/// for F-36's virtual-booth form write path (not implemented here).
+enum LeadSource {
+  BOOTH_SCAN
+  VIRTUAL_BOOTH
+}
+
+/// Short-lived, sponsor-scoped booth staff scanning credential.
+/// Only `tokenHash` is stored — raw token returned once at issuance.
+model BoothStaffToken {
+  id                String       @id @default(cuid())
+  eventSponsorId    String
+  eventSponsor      EventSponsor @relation(fields: [eventSponsorId], references: [id], onDelete: Cascade)
+  /// SHA-256 hex of the raw base64url token. Unique, indexed for O(1) lookup.
+  tokenHash         String       @unique
+  /// Client-generated device id (e.g. localStorage UUID). Null until first use.
+  deviceFingerprint String?
+  issuedAt          DateTime     @default(now())
+  /// Clerk user id of the organizer who issued the token.
+  issuedByUserId    String
+  /// Short-lived; default 24h at issuance (organizer-configurable).
+  expiresAt         DateTime
+  /// Explicit organizer revoke. Checked with expiry in the same verification path.
+  revokedAt         DateTime?
+  lastUsedAt        DateTime?
+  leads             Lead[]
+
+  @@index([eventSponsorId])
+  @@index([expiresAt])
+}
+
+/// Sponsor-scoped captured lead (booth scan or virtual booth).
+/// Contact field names mirror CrmContact (firstName/lastName/email/companyName/jobTitle).
+model Lead {
+  id                String           @id @default(cuid())
+  eventSponsorId    String
+  eventSponsor      EventSponsor     @relation(fields: [eventSponsorId], references: [id], onDelete: Cascade)
+  source            LeadSource
+  /// Null for VIRTUAL_BOOTH (no staff token). Set for BOOTH_SCAN.
+  capturedByTokenId String?
+  capturedByToken   BoothStaffToken? @relation(fields: [capturedByTokenId], references: [id], onDelete: SetNull)
+  /// Client-generated at scan time (before network) for offline replay safety.
+  idempotencyKey    String
+  firstName         String?
+  lastName          String?
+  email             String?
+  companyName       String?
+  jobTitle          String?
+  capturedAt        DateTime         @default(now())
+
+  /// Offline replay: same token + same client key must not create two rows.
+  /// Postgres treats NULL capturedByTokenId as distinct, so VIRTUAL_BOOTH
+  /// writers (F-36) are not constrained by this unique pair.
+  @@unique([capturedByTokenId, idempotencyKey])
+  @@index([eventSponsorId])
+  @@index([capturedAt])
+  @@index([source])
 }
 
 // ─── #1190 MCP OAuth discovery (RFC 8414 / 7591 / 9728) ───────

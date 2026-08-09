@@ -1,0 +1,166 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+/**
+ * POST /api/booth/leads — token-authenticated booth lead capture (#1249 F-39).
+ *
+ * Auth: Bearer raw token (or X-Booth-Staff-Token) + X-Device-Fingerprint.
+ * Rate limit: per token id (not IP — conference NAT), 30/min.
+ * Never logs the raw token.
+ */
+
+import { NextRequest, NextResponse } from "next/server";
+import {
+  BOOTH_AUTH_FAILURE,
+  captureBoothLead,
+} from "@/lib/booth-lead-capture";
+import {
+  BOOTH_LEAD_CAPTURE_ANOMALY_THRESHOLD,
+  BOOTH_LEAD_CAPTURE_RATE_LIMIT,
+  BOOTH_LEAD_CAPTURE_RATE_WINDOW_MS,
+  hashBoothStaffToken,
+  isBoothStaffTokenShape,
+} from "@/lib/booth-staff-tokens";
+import { prisma } from "@/lib/db";
+import { createLogger } from "@/lib/logger";
+import {
+  checkRateLimit,
+  rateLimitResponse,
+} from "@/lib/rate-limit";
+
+const log = createLogger("booth-lead-capture-api");
+
+function extractRawToken(request: NextRequest): string | null {
+  const headerToken = request.headers.get("x-booth-staff-token")?.trim();
+  if (headerToken) return headerToken;
+  const auth = request.headers.get("authorization")?.trim();
+  if (!auth) return null;
+  const m = /^Bearer\s+(.+)$/i.exec(auth);
+  return m?.[1]?.trim() || null;
+}
+
+export async function POST(request: NextRequest) {
+  const rawToken = extractRawToken(request);
+  if (!rawToken || !isBoothStaffTokenShape(rawToken)) {
+    return NextResponse.json(BOOTH_AUTH_FAILURE, { status: 401 });
+  }
+
+  // Resolve token id for rate-limit key without treating missing tokens as
+  // a separate error path (still 401 later if invalid).
+  const tokenHash = hashBoothStaffToken(rawToken);
+  const tokenMeta = await prisma.boothStaffToken.findUnique({
+    where: { tokenHash },
+    select: { id: true },
+  });
+  const rateKey = tokenMeta?.id ?? `unknown:${tokenHash.slice(0, 16)}`;
+
+  /**
+   * Per-token ceiling: 30 requests / 60s (see BOOTH_LEAD_CAPTURE_RATE_LIMIT).
+   * Keyed by token id so legitimate booth devices behind shared conference
+   * wifi NAT are not blocked by unrelated peers on the same public IP.
+   */
+  const rl = await checkRateLimit({
+    bucket: "booth:lead-capture",
+    key: rateKey,
+    limit: BOOTH_LEAD_CAPTURE_RATE_LIMIT,
+    windowMs: BOOTH_LEAD_CAPTURE_RATE_WINDOW_MS,
+    failOpenOnBackendError: false,
+  });
+
+  if (!rl.allowed) {
+    log.warn("booth_lead_capture_rate_anomaly", {
+      code: "BOOTH_CAPTURE_RATE_LIMIT",
+      tokenId: tokenMeta?.id,
+      limit: rl.limit,
+      remaining: rl.remaining,
+    });
+    return rateLimitResponse(
+      rl,
+      "Too many scans for this booth token. Try again shortly."
+    );
+  }
+
+  // Threshold anomaly signal (still allowed): sustained high scan rate.
+  const hitsUsed = rl.limit - rl.remaining;
+  if (hitsUsed >= BOOTH_LEAD_CAPTURE_ANOMALY_THRESHOLD) {
+    log.warn("booth_lead_capture_rate_anomaly", {
+      code: "BOOTH_CAPTURE_RATE_ANOMALY",
+      tokenId: tokenMeta?.id,
+      hitsUsed,
+      threshold: BOOTH_LEAD_CAPTURE_ANOMALY_THRESHOLD,
+      limit: rl.limit,
+    });
+  }
+
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
+  }
+
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
+  }
+
+  const record = body as Record<string, unknown>;
+  const deviceFingerprint =
+    (typeof record.deviceFingerprint === "string"
+      ? record.deviceFingerprint
+      : null) ||
+    request.headers.get("x-device-fingerprint")?.trim() ||
+    "";
+  const idempotencyKey =
+    typeof record.idempotencyKey === "string" ? record.idempotencyKey : "";
+
+  let capturedAt: Date | null = null;
+  if (typeof record.capturedAt === "string" && record.capturedAt.trim()) {
+    const d = new Date(record.capturedAt);
+    if (!Number.isNaN(d.getTime())) capturedAt = d;
+  }
+
+  const result = await captureBoothLead({
+    rawToken,
+    deviceFingerprint,
+    idempotencyKey,
+    capturedAt,
+    contact: {
+      firstName:
+        typeof record.firstName === "string" ? record.firstName : null,
+      lastName: typeof record.lastName === "string" ? record.lastName : null,
+      email: typeof record.email === "string" ? record.email : null,
+      companyName:
+        typeof record.companyName === "string" ? record.companyName : null,
+      jobTitle: typeof record.jobTitle === "string" ? record.jobTitle : null,
+    },
+  });
+
+  if (!result.ok) {
+    return NextResponse.json(
+      { error: result.error },
+      { status: result.status }
+    );
+  }
+
+  return NextResponse.json(
+    {
+      success: true,
+      created: result.created,
+      lead: {
+        id: result.lead.id,
+        eventSponsorId: result.lead.eventSponsorId,
+        source: result.lead.source,
+        capturedAt: result.lead.capturedAt.toISOString(),
+        firstName: result.lead.firstName,
+        lastName: result.lead.lastName,
+        email: result.lead.email,
+        companyName: result.lead.companyName,
+        jobTitle: result.lead.jobTitle,
+      },
+    },
+    { status: result.created ? 201 : 200 }
+  );
+}

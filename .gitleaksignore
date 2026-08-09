@@ -9,3 +9,15 @@
 # real secret material.
 0d4aecafa57aa73dd7fd8a9dae59bb6ffc6441ae:tests/unit/authz-require.test.ts:stripe-access-token:24
 0d4aecafa57aa73dd7fd8a9dae59bb6ffc6441ae:scripts/clerk-authz-ci-preflight.test.mjs:stripe-access-token:50
+
+# #1249: an early mock value on a field named tokenHash, later renamed to a
+# non-hex fixture string, matched the generic-api-key rule on its original
+# commit -- the field name plus a short hex-shaped literal, not any real
+# secret. The renamed value in the current tree no longer matches; this
+# suppresses the finding still present in that earlier commit's history.
+a241729069076d9e68cd871f357379af7aae0945:tests/unit/booth-lead-capture.test.ts:generic-api-key:114
+# A follow-up commit's explanatory prose for the entry above quoted the
+# original flagged literal, which re-triggered the same rule against this
+# file's own diff at that commit. Suppresses that self-referential finding;
+# the current comment text above no longer quotes the literal.
+c82a3a35ecbdb30003cd3c5c8a03a8685f7f12d0:.gitleaksignore:generic-api-key:13

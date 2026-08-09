@@ -117,6 +117,23 @@ export const API_SURFACE: readonly ApiRouteEntry[] = [
     ],
   },
 
+  // ── Booth lead capture (#1249 F-39) ─────────────────────────────────
+  {
+    path: "/api/booth/leads",
+    source: "src/app/api/booth/leads/route.ts",
+    audience: "public",
+    operations: [
+      {
+        method: "POST",
+        summary:
+          "Capture a booth scan lead (device-bound booth staff token auth)",
+        auth: "rate_limited_public",
+        notes:
+          "Bearer / X-Booth-Staff-Token (raw secret; server stores SHA-256 only) + X-Device-Fingerprint. Per-token rate limit 30/min. Offline-replay idempotent via idempotencyKey.",
+      },
+    ],
+  },
+
   // ── Checkout ────────────────────────────────────────────────────────
   {
     path: "/api/checkout",

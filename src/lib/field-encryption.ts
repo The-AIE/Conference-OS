@@ -75,9 +75,11 @@ export const FIELD_AAD = {
   // answer string under this AAD when the question is classified sensitive.
   REGISTRATION_ANSWER_SENSITIVE: 'RegistrationAnswer.value.sensitive',
 
-  // ── Lead-capture / booth staff (I-14; models not yet on schema) ──
-  // Reserved for F-39 BoothStaffToken and lead-capture secrets when those
-  // tables land. Do not invent alternate AAD strings for the same fields.
+  // ── Lead-capture / booth staff (I-14) ──
+  // #1249 stores BoothStaffToken credentials as one-way SHA-256 (tokenHash),
+  // not sealField. Keep these AAD reservations for a future reversible secret
+  // in this area (e.g. admin-readable webhook/API material) — do not repurpose
+  // or delete; do not use for the bearer scanning token itself.
   BOOTH_STAFF_TOKEN: 'BoothStaffToken.token',
   LEAD_CAPTURE_TOKEN: 'LeadCapture.token',
 

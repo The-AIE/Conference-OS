@@ -197,6 +197,13 @@ export default function SponsorshipManager({
           >
             View public prospectus →
           </a>
+          {' · '}
+          <a
+            href={`/organizer/events/${slug}/lead-capture`}
+            className="text-blue-400 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 rounded"
+          >
+            Booth lead-capture tokens →
+          </a>
         </p>
       </header>
 
