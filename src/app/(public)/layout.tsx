@@ -36,8 +36,12 @@ export default async function PublicLayout({
     h.get('next-url')?.trim() ||
     '';
   const eventSlug = eventSlugFromPathname(pathname);
+  // #1231 / #1211: SSR path respects the signed-in viewer's registration so
+  // the header ticket CTA hides once they already hold a seat. The JSON brand
+  // API does not pass this flag (public cache must stay viewer-agnostic).
   const brand =
-    (await getPublicBrand(eventSlug)) ?? emptyPublicBrand(eventSlug);
+    (await getPublicBrand(eventSlug, { respectViewerRegistration: true })) ??
+    emptyPublicBrand(eventSlug);
 
   return (
     <PublicLayoutClient initialBrand={brand}>{children}</PublicLayoutClient>

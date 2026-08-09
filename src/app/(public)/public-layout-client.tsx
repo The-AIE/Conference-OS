@@ -284,7 +284,8 @@ export default function PublicLayoutClient({
   const brandName =
     currentBrand?.name?.trim() || CONFERENCEOS_PRODUCT_NAME;
   // Default: show native Register until brand payload arrives (matches prior
-  // always-on CTA). Brand then hides for closed/past or rewrites to external.
+  // always-on CTA). Brand then hides for closed/past/sold-out/already-
+  // registered, rewrites to external, or labels native "Buy Tickets" (#1231).
   const showRegisterCta = currentBrand
     ? currentBrand.showRegisterCta !== false && currentBrand.registerCta != null
     : Boolean(eventSlug);
@@ -292,6 +293,15 @@ export default function PublicLayoutClient({
     currentBrand?.registerCta?.href ??
     (eventSlug ? `/events/${eventSlug}/register` : '/');
   const registerExternal = Boolean(currentBrand?.registerCta?.external);
+  // Native open sales → "Buy Tickets"; external keeps "Register"; fallback
+  // while brand is in flight still says "Register" (prior always-on label) —
+  // showRegisterCta's brand-less default of Boolean(eventSlug) says nothing
+  // about sale state, so it must not drive the label here (CodeRabbit, #1233).
+  const registerCtaLabel = currentBrand?.registerCta?.label ?? 'Register';
+  const registerCtaAriaLabel =
+    registerCtaLabel === 'Buy Tickets'
+      ? 'Buy tickets for this event'
+      : 'Register for this event';
   // #851: fail-closed — omit Submit a Talk until brand payload confirms CFP open.
   const cfpOpen = currentBrand?.cfpOpen === true;
   // #832: an organizer-configured override takes over the header nav for
@@ -344,12 +354,23 @@ export default function PublicLayoutClient({
             ? 'bg-white/10 text-white'
             : 'text-gray-300 hover:bg-white/10 hover:text-white'
         }`;
+  // Utility-row CTA (desktop header cluster). Mobile uses a full-width twin
+  // inside the drawer so both breakpoints share the same label/href logic.
   const registerCtaClass = isBroadside
-    ? 'vt-register-cta ml-1 shrink-0 rounded-sm bg-nebula-700 px-3 py-2 text-sm font-semibold whitespace-nowrap text-white transition-colors hover:bg-nebula-800'
-    : 'vt-register-cta ml-1 shrink-0 rounded-full bg-[#0055FF] px-3 py-2 text-sm font-semibold whitespace-nowrap text-white transition-colors hover:bg-[#0044CC]';
+    ? 'vt-register-cta shrink-0 rounded-sm bg-nebula-700 px-3 py-2 text-sm font-semibold whitespace-nowrap text-white transition-colors hover:bg-nebula-800'
+    : 'vt-register-cta shrink-0 rounded-full bg-[#0055FF] px-3 py-2 text-sm font-semibold whitespace-nowrap text-white transition-colors hover:bg-[#0044CC]';
   const mobileRegisterCtaClass = isBroadside
     ? 'vt-register-cta mt-2 flex min-h-11 items-center justify-center rounded-sm bg-nebula-700 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-nebula-800'
     : 'vt-register-cta mt-2 flex min-h-11 items-center justify-center rounded-full bg-[#0055FF] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#0044CC]';
+
+  const registerCtaCurrent =
+    !registerExternal &&
+    eventSlug &&
+    isNavItemActive(pathname, {
+      href: `/events/${eventSlug}/register`,
+    })
+      ? ('page' as const)
+      : undefined;
 
   return (
     <div
@@ -370,7 +391,9 @@ export default function PublicLayoutClient({
       {/* Header — flex children use min-w-0 + overflow-x-auto so the 9-item
           event nav never expands document width (a11y overflow contract).
           Template-aware (#661): Orbit = compact dark sticky; Broadside =
-          editorial light ink-on-paper. */}
+          editorial light ink-on-paper.
+          #1231: event pages use two rows — utility cluster (CTA/Search/Help/
+          Avatar) above the primary nav links. Site pages stay single-row. */}
       <header
         className={`vt-public-header sticky top-0 z-40 border-b backdrop-blur ${
           isBroadside
@@ -381,15 +404,14 @@ export default function PublicLayoutClient({
         data-testid="public-header"
       >
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-          {/* Row height follows the logo. #837 took the event mark from 32px
-              to 56px; #834 always resolves a mark (event / org / product), so
-              the header stays at the branded height. */}
+          {/* Row 1 — brand + utility cluster (and site primary nav when not
+              on an event). Event primary links live in row 2 below. */}
           <div
             className={`flex min-w-0 items-center gap-3 sm:gap-4 ${
               isBroadside ? 'h-[5.25rem]' : 'h-20'
             }`}
           >
-            {/* Logo/Title — stays left; nav is right-justified so it clears the mark (#719) */}
+            {/* Logo/Title — stays left; utilities right-justified (#719 / #1231) */}
             {/* Site-level pages link the brand to `/` — the directory lives
                 there now, and `/events` is a 308 back to it (#657). */}
             <Link
@@ -418,70 +440,6 @@ export default function PublicLayoutClient({
               )}
             </Link>
 
-            {/* Desktop Navigation — right-justified within flex-1 so items sit
-                away from the logo; still scrolls inside the header on overflow
-                (a11y overflow contract). */}
-            {eventSlug && (
-              <nav
-                aria-label="Event navigation"
-                className="hidden min-w-0 flex-1 items-center justify-end gap-0.5 overflow-x-auto overscroll-x-contain [-ms-overflow-style:none] [scrollbar-width:none] md:flex [&::-webkit-scrollbar]:hidden"
-              >
-                {items.map((item) => {
-                  if (isNavGroup(item)) {
-                    return (
-                      <NavDropdown
-                        key={item.label}
-                        group={item}
-                        pathname={pathname}
-                        template={visualTemplate}
-                      />
-                    );
-                  }
-                  // #832: a top-level item can now be organizer-configured
-                  // as external (previously only a NESTED child ever was,
-                  // e.g. Get Involved's externalTicketUrl rewrite) — must
-                  // render via NavAnchor, not a plain next/link Link, or an
-                  // external top-level link silently opens same-tab with no
-                  // rel=noopener (#832 PR #990 round 1 finding).
-                  const active = !item.external && isNavItemActive(pathname, item);
-                  return (
-                    <NavAnchor
-                      key={`${item.href}:${item.label}`}
-                      href={item.href}
-                      external={item.external}
-                      aria-current={active ? 'page' : undefined}
-                      className={navLinkClass(active)}
-                      title={
-                        item.label === 'Tickets'
-                          ? 'View ticket pricing and tiers'
-                          : undefined
-                      }
-                    >
-                      {item.label}
-                    </NavAnchor>
-                  );
-                })}
-                {showRegisterCta ? (
-                  <NavAnchor
-                    href={registerHref}
-                    external={registerExternal}
-                    className={registerCtaClass}
-                    aria-label="Register for this event"
-                    aria-current={
-                      !registerExternal &&
-                      isNavItemActive(pathname, {
-                        href: `/events/${eventSlug}/register`,
-                      })
-                        ? 'page'
-                        : undefined
-                    }
-                  >
-                    Register
-                  </NavAnchor>
-                ) : null}
-              </nav>
-            )}
-
             {/* Site navigation — non-event pages (home, news, about, legal).
                 The search box sits inline with these in the same header row
                 (2026-07-27, Mark). "Primary" / "Primary mobile" are the
@@ -504,7 +462,7 @@ export default function PublicLayoutClient({
                     );
                   }
                   // #832: same NavAnchor-not-Link fix as the event nav
-                  // block above — a top-level site nav item can now be
+                  // block below — a top-level site nav item can now be
                   // organizer-configured as external.
                   const active = !item.external && isNavItemActive(pathname, item);
                   return (
@@ -522,8 +480,25 @@ export default function PublicLayoutClient({
               </nav>
             )}
 
-            {/* Right side actions */}
+            {/* Event pages: flex-1 spacer so the utility cluster sits flush
+                right above the primary nav row. */}
+            {eventSlug ? <div className="min-w-0 flex-1" aria-hidden="true" /> : null}
+
+            {/* Utility cluster — Register/Buy Tickets + Search + Help + Avatar
+                (#1231). On event pages this is its own logical row above the
+                primary nav; on site pages it still trails the Primary nav. */}
             <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+              {eventSlug && showRegisterCta ? (
+                <NavAnchor
+                  href={registerHref}
+                  external={registerExternal}
+                  className={`${registerCtaClass} hidden md:inline-flex`}
+                  aria-label={registerCtaAriaLabel}
+                  aria-current={registerCtaCurrent}
+                >
+                  {registerCtaLabel}
+                </NavAnchor>
+              ) : null}
               <SearchForm
                 action="/search"
                 placeholder="Search"
@@ -564,6 +539,54 @@ export default function PublicLayoutClient({
               </button>
             </div>
           </div>
+
+          {/* Row 2 — event primary nav only (desktop). Separated from the
+              utility cluster so Get Involved / Schedule / … never share a
+              row with Register/Buy Tickets + Search + Help + Avatar (#1231). */}
+          {eventSlug ? (
+            <nav
+              aria-label="Event navigation"
+              className={`hidden min-w-0 items-center justify-end gap-0.5 overflow-x-auto overscroll-x-contain border-t py-2 [-ms-overflow-style:none] [scrollbar-width:none] md:flex [&::-webkit-scrollbar]:hidden ${
+                isBroadside ? 'border-stone-200/80' : 'border-white/10'
+              }`}
+            >
+              {items.map((item) => {
+                if (isNavGroup(item)) {
+                  return (
+                    <NavDropdown
+                      key={item.label}
+                      group={item}
+                      pathname={pathname}
+                      template={visualTemplate}
+                    />
+                  );
+                }
+                // #832: a top-level item can now be organizer-configured
+                // as external (previously only a NESTED child ever was,
+                // e.g. Get Involved's externalTicketUrl rewrite) — must
+                // render via NavAnchor, not a plain next/link Link, or an
+                // external top-level link silently opens same-tab with no
+                // rel=noopener (#832 PR #990 round 1 finding).
+                const active = !item.external && isNavItemActive(pathname, item);
+                return (
+                  <NavAnchor
+                    key={`${item.href}:${item.label}`}
+                    href={item.href}
+                    external={item.external}
+                    aria-current={active ? 'page' : undefined}
+                    className={navLinkClass(active)}
+                    title={
+                      item.label === 'Tickets'
+                        ? 'View ticket pricing and tiers'
+                        : undefined
+                    }
+                  >
+                    {item.label}
+                  </NavAnchor>
+                );
+              })}
+            </nav>
+          ) : null}
 
           {/* Mobile site navigation — non-event pages. Same open/close state
               as the event menu; #home-mobile-navigation and "Primary mobile"
@@ -715,18 +738,11 @@ export default function PublicLayoutClient({
                   href={registerHref}
                   external={registerExternal}
                   className={mobileRegisterCtaClass}
-                  aria-label="Register for this event"
-                  aria-current={
-                    !registerExternal &&
-                    isNavItemActive(pathname, {
-                      href: `/events/${eventSlug}/register`,
-                    })
-                      ? 'page'
-                      : undefined
-                  }
+                  aria-label={registerCtaAriaLabel}
+                  aria-current={registerCtaCurrent}
                   onClick={() => setSidebarOpen(false)}
                 >
-                  Register
+                  {registerCtaLabel}
                 </NavAnchor>
               ) : null}
             </nav>

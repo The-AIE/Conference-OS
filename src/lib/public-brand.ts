@@ -17,6 +17,8 @@
 
 import { prisma } from '@/lib/db';
 import {
+  isEventSellableTicketsSoldOut,
+  publicTicketCtaLabel,
   readExternalTicketUrl,
   resolvePublicTicketCta,
 } from '@/lib/external-ticket';
@@ -26,6 +28,7 @@ import {
   resolveVisualTemplate,
   type VisualTemplateId,
 } from '@/lib/visual-templates';
+import { viewerHoldsEventTicket } from '@/lib/workshop-access-server';
 
 /** Brand fields the public header/nav needs, keyed by route event slug. */
 export type PublicBrandPayload = {
@@ -38,7 +41,11 @@ export type PublicBrandPayload = {
   eventSlug: string;
   name: string | null;
   logoUrl: string | null;
-  registerCta: { href: string; external: boolean } | null;
+  /**
+   * Header ticket CTA destination + label (#784 / #1231).
+   * `label` is "Buy Tickets" for native sales-open, "Register" for external.
+   */
+  registerCta: { href: string; external: boolean; label: string } | null;
   externalTicketUrl: string | null;
   showRegisterCta: boolean;
   /** #851: when true, Get Involved includes Submit a Talk. */
@@ -49,6 +56,18 @@ export type PublicBrandPayload = {
   siteNav?: NavEntry[];
   /** #832: event-level payload only. Null = no override, use publicEventNav(). */
   eventNavOverride?: NavEntry[] | null;
+};
+
+/** Options for {@link getPublicBrand}. */
+export type GetPublicBrandOptions = {
+  /**
+   * When true, hide the register/buy CTA if the signed-in viewer already has a
+   * non-cancelled Registration for this event (#1231 / #1211).
+   *
+   * Only the SSR public layout should pass this. The public JSON brand API is
+   * cached (`public, max-age=5`) and must not embed per-viewer state.
+   */
+  respectViewerRegistration?: boolean;
 };
 
 /**
@@ -85,11 +104,14 @@ export function emptyPublicBrand(eventSlug: string): PublicBrandPayload {
  * Load the brand payload for the public shell.
  *
  * @param eventSlug empty string → Organization singleton (site header)
+ * @param options.respectViewerRegistration SSR-only per-viewer hide for the
+ *        ticket CTA (see {@link GetPublicBrandOptions})
  * @returns payload, or `null` when a non-empty slug does not match any Event
  *          (API maps null → 404; layout maps null → emptyPublicBrand).
  */
 export async function getPublicBrand(
-  eventSlug: string
+  eventSlug: string,
+  options: GetPublicBrandOptions = {}
 ): Promise<PublicBrandPayload | null> {
   const slug = eventSlug.trim();
 
@@ -137,7 +159,9 @@ export async function getPublicBrand(
     return null;
   }
 
-  const ticketCta = resolvePublicTicketCta({
+  // Pre-resolve without sold-out / viewer so we can skip expensive queries when
+  // the CTA is already hidden (closed event, sales off, corrupt external URL).
+  const preliminaryCta = resolvePublicTicketCta({
     eventSlug: event.slug,
     ticketSaleOpen: event.ticketSaleOpen,
     externalTicketUrl: event.externalTicketUrl,
@@ -145,22 +169,57 @@ export async function getPublicBrand(
     endDate: event.endDate,
   });
 
-  // #832: organizer override for this event's header nav. Null when the
-  // organizer hasn't configured any rows — the client falls back to the
-  // computed publicEventNav() in that case, unchanged from before #832.
-  const eventNavOverride = await getEventHeaderNavOverride(event.id);
+  // #1231: native path only — sold-out is meaningless for external ticketing.
+  // #1231/#1211: already-registered only when the SSR layout asks for it
+  // (never on the publicly cached brand API).
+  const [allSellableTicketsSoldOut, alreadyRegistered, eventNavOverride] =
+    await Promise.all([
+      preliminaryCta.kind === 'native'
+        ? prisma.ticketType
+            .findMany({
+              where: {
+                eventId: event.id,
+                isComped: false,
+                isScholarship: false,
+              },
+              select: { quantity: true, sold: true },
+            })
+            .then(isEventSellableTicketsSoldOut)
+        : Promise.resolve(false),
+      options.respectViewerRegistration === true &&
+      preliminaryCta.kind !== 'hidden'
+        ? viewerHoldsEventTicket(event.id)
+        : Promise.resolve(false),
+      // #832: organizer override for this event's header nav. Null when the
+      // organizer hasn't configured any rows — the client falls back to the
+      // computed publicEventNav() in that case, unchanged from before #832.
+      getEventHeaderNavOverride(event.id),
+    ]);
+
+  const ticketCta = resolvePublicTicketCta({
+    eventSlug: event.slug,
+    ticketSaleOpen: event.ticketSaleOpen,
+    externalTicketUrl: event.externalTicketUrl,
+    status: event.status,
+    endDate: event.endDate,
+    alreadyRegistered,
+    allSellableTicketsSoldOut,
+  });
+
+  const label = publicTicketCtaLabel(ticketCta);
 
   return {
     eventSlug: event.slug,
     name: event.name,
     logoUrl: event.logoUrl,
-    // #784: public header Register CTA destination + visibility.
+    // #784 / #1231: public header ticket CTA destination, label, visibility.
     registerCta:
-      ticketCta.kind === 'hidden'
+      ticketCta.kind === 'hidden' || !label
         ? null
         : {
             href: ticketCta.href,
             external: ticketCta.kind === 'external',
+            label,
           },
     // Sanitized URL for nav "Get Involved → Register" rewrite when sales open.
     externalTicketUrl:

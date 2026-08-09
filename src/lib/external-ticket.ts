@@ -89,12 +89,46 @@ export function nativeRegisterPath(eventSlug: string): string {
 }
 
 /**
+ * Event-wide sold-out gate for public native ticket CTAs (#1231).
+ *
+ * Only non-comped / non-scholarship tiers count as sellable inventory. When
+ * every sellable tier has `quantity - sold <= 0` (or there are no sellable
+ * tiers at all), the header/native register CTA must hide. External ticket
+ * URLs ignore this — third-party inventory is not reflected in TicketType.sold.
+ *
+ * Pure helper: callers pass already-loaded rows (or a projection). Uses the
+ * denormalized `sold` counter rather than hold-aware occupied counts so the
+ * header brand path stays a cheap findMany without inventory groupBys.
+ */
+export type SellableTicketInventoryRow = {
+  quantity: number;
+  sold: number;
+  isComped?: boolean;
+  isScholarship?: boolean;
+};
+
+export function isEventSellableTicketsSoldOut(
+  tickets: readonly SellableTicketInventoryRow[]
+): boolean {
+  const sellable = tickets.filter(
+    (ticket) => ticket.isComped !== true && ticket.isScholarship !== true
+  );
+  if (sellable.length === 0) return true;
+  return sellable.every((ticket) => ticket.quantity - ticket.sold <= 0);
+}
+
+/**
  * Resolve the public register/buy CTA for hero, tickets band, nav, sessions.
  *
- * - Closed/past → hidden
+ * - Closed/past → hidden (via {@link isEventRegistrationClosed})
+ * - Viewer already registered for this event → hidden (#1231 / #1211)
  * - Valid external HTTPS URL + sales open → external (new tab)
- * - No external + sales open → native /register
+ * - No external + sales open + not sold out → native /register
+ * - Native path + every sellable tier sold out → hidden (#1231)
  * - Sales closed → hidden
+ *
+ * Optional `alreadyRegistered` / `allSellableTicketsSoldOut` default false so
+ * existing call sites and unit tests stay unchanged when omitted.
  */
 export function resolvePublicTicketCta(input: {
   eventSlug: string;
@@ -103,7 +137,18 @@ export function resolvePublicTicketCta(input: {
   status: string;
   endDate: Date | string;
   now?: Date;
+  /** Hide when the signed-in visitor already holds a non-cancelled Registration. */
+  alreadyRegistered?: boolean;
+  /**
+   * Hide native CTAs when every non-comped/scholarship TicketType is sold out.
+   * Ignored for external CTAs (local inventory does not gate third-party sales).
+   */
+  allSellableTicketsSoldOut?: boolean;
 }): PublicTicketCta {
+  if (input.alreadyRegistered) {
+    return { kind: 'hidden' };
+  }
+
   if (
     isEventRegistrationClosed({
       status: input.status,
@@ -128,11 +173,29 @@ export function resolvePublicTicketCta(input: {
     return { kind: 'hidden' };
   }
 
+  if (input.allSellableTicketsSoldOut) {
+    return { kind: 'hidden' };
+  }
+
   return {
     kind: 'native',
     href: nativeRegisterPath(input.eventSlug),
     external: false,
   };
+}
+
+/**
+ * Visible label for a resolved public ticket CTA (#1231).
+ *
+ * Native sales-open CTAs read "Buy Tickets". External keeps the prior
+ * "Register" label (do not relabel the third-party path). Hidden → null.
+ */
+export function publicTicketCtaLabel(
+  cta: Pick<PublicTicketCta, 'kind'>
+): string | null {
+  if (cta.kind === 'hidden') return null;
+  if (cta.kind === 'native') return 'Buy Tickets';
+  return 'Register';
 }
 
 /**
