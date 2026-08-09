@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   navItemFindUnique: vi.fn(),
   navItemFindFirst: vi.fn(),
   navItemFindMany: vi.fn(),
+  navItemCount: vi.fn(),
   navItemCreate: vi.fn(),
   navItemUpdate: vi.fn(),
   navItemDelete: vi.fn(),
@@ -45,6 +46,7 @@ const txClient = {
     findUnique: mocks.navItemFindUnique,
     findFirst: mocks.navItemFindFirst,
     findMany: mocks.navItemFindMany,
+    count: mocks.navItemCount,
     create: mocks.navItemCreate,
     update: mocks.navItemUpdate,
     delete: mocks.navItemDelete,
@@ -60,6 +62,7 @@ vi.mock('@/lib/db', () => ({
       findUnique: mocks.navItemFindUnique,
       findFirst: mocks.navItemFindFirst,
       findMany: mocks.navItemFindMany,
+      count: mocks.navItemCount,
       create: mocks.navItemCreate,
       update: mocks.navItemUpdate,
       delete: mocks.navItemDelete,
@@ -73,14 +76,21 @@ vi.mock('@/lib/db', () => ({
 
 import {
   deleteNavItem,
+  materializeEventHeaderNav,
   moveNavItem,
   upsertNavItem,
 } from '@/lib/nav-items-actions';
+import {
+  seedRowsFromNavEntries,
+  type NavItemRow,
+} from '@/lib/nav-items';
+import { publicEventNav } from '@/lib/public-event-nav';
 
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.requireAdmin.mockResolvedValue('user_1');
   mocks.navItemFindFirst.mockResolvedValue(null); // "no siblings yet" default
+  mocks.navItemCount.mockResolvedValue(0);
   // `$transaction` is used with the interactive-callback form everywhere in
   // the module under test — invoke the callback with a tx client and
   // return its result, exactly like real Prisma.
@@ -595,6 +605,108 @@ describe('upsertNavItem — serialization conflict', () => {
         visible: true,
       })
     ).rejects.toThrow('boom');
+  });
+});
+
+describe('materializeEventHeaderNav (#1223)', () => {
+  function seededItems(slug = 'demo') {
+    const rows = seedRowsFromNavEntries(
+      publicEventNav(slug, { showRegister: true, cfpOpen: false })
+    );
+    return rows.map((row: NavItemRow) => ({
+      tempId: row.id,
+      parentTempId: row.parentId,
+      label: row.label,
+      href: row.href,
+      external: row.external,
+      visible: row.visible,
+      order: row.order,
+    }));
+  }
+
+  it('first-save-persists-all-visible-items-not-just-the-edited-one', async () => {
+    const items = seededItems('demo');
+    // Simulate organizer editing only Schedule's label before first save.
+    const schedule = items.find((i) => i.label === 'Schedule');
+    expect(schedule).toBeDefined();
+    schedule!.label = 'Agenda';
+
+    mocks.eventFindUnique.mockResolvedValue({ slug: 'demo' });
+    mocks.navItemCount.mockResolvedValue(0);
+
+    let createSeq = 0;
+    const createdIds: string[] = [];
+    mocks.navItemCreate.mockImplementation(
+      async (args: { data: { label: string; href: string; parentId: string | null } }) => {
+        createSeq += 1;
+        const id = `real-${createSeq}`;
+        createdIds.push(id);
+        // Group parents need a findUnique on create of children.
+        if (args.data.href === '#' && args.data.parentId === null) {
+          mocks.navItemFindUnique.mockResolvedValueOnce({
+            href: '#',
+            parentId: null,
+          });
+        }
+        return { id };
+      }
+    );
+
+    // Children look up their parent after tops are created — return group shape.
+    mocks.navItemFindUnique.mockImplementation(
+      async (args: { where: { id: string } }) => {
+        // Any real id created for a group top is a group.
+        if (String(args.where.id).startsWith('real-')) {
+          return { href: '#', parentId: null };
+        }
+        return null;
+      }
+    );
+
+    const result = await materializeEventHeaderNav({
+      eventId: 'evt_1',
+      items,
+    });
+
+    expect(result.ok).toBe(true);
+    // Every seeded item (tops + children) must be created — not only Agenda.
+    expect(mocks.navItemCreate).toHaveBeenCalledTimes(items.length);
+    const createdLabels = mocks.navItemCreate.mock.calls.map(
+      (call: unknown[]) =>
+        (call[0] as { data: { label: string } }).data.label
+    );
+    expect(createdLabels).toContain('Agenda');
+    expect(createdLabels).toContain('Get Involved');
+    expect(createdLabels).toContain('Speakers');
+    expect(createdLabels).toContain('Register');
+    expect(createdLabels).toContain('About');
+    expect(mocks.revalidatePath).toHaveBeenCalledWith('/events/demo');
+    expect(mocks.revalidatePath).toHaveBeenCalledWith(
+      '/organizer/events/demo/navigation'
+    );
+  });
+
+  it('refuses when EVENT HEADER rows already exist', async () => {
+    mocks.eventFindUnique.mockResolvedValue({ slug: 'demo' });
+    mocks.navItemCount.mockResolvedValue(3);
+
+    const result = await materializeEventHeaderNav({
+      eventId: 'evt_1',
+      items: seededItems(),
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.error).toMatch(/already saved/i);
+    expect(mocks.navItemCreate).not.toHaveBeenCalled();
+  });
+
+  it('rejects an empty item list', async () => {
+    const result = await materializeEventHeaderNav({
+      eventId: 'evt_1',
+      items: [],
+    });
+    expect(result.ok).toBe(false);
+    expect(mocks.transaction).not.toHaveBeenCalled();
   });
 });
 
