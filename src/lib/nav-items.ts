@@ -140,3 +140,75 @@ export function hasRenderedNavHref(
 ): boolean {
   return flattenToLinks(buildNavTree(rows)).some((link) => link.href === href);
 }
+
+// ─── #1223: editor preview of code-derived event header defaults ───────────
+
+/**
+ * Synthetic id prefix for rows the event navigation editor shows when the
+ * organizer has not yet saved any EVENT HEADER `NavItem` rows. These ids
+ * never exist in the database; the first editor mutation materializes the
+ * full working set via `materializeEventHeaderNav`.
+ */
+export const SEEDED_NAV_ID_PREFIX = 'seed:' as const;
+
+export function isSeededNavItemId(id: string): boolean {
+  return id.startsWith(SEEDED_NAV_ID_PREFIX);
+}
+
+export function rowsAreSeededDefaults(rows: readonly NavItemRow[]): boolean {
+  return rows.length > 0 && rows.every((row) => isSeededNavItemId(row.id));
+}
+
+/**
+ * Converts a `publicEventNav()` (or other `NavEntry[]`) tree into flat
+ * editor rows so the organizer sees the live defaults instead of an empty
+ * list. Round-trips through `buildNavTree` for non-group tops and groups
+ * with `href: '#'` parents — the same shape the editor already edits.
+ *
+ * Does not write to the database; ids are synthetic (`seed:…`).
+ */
+export function seedRowsFromNavEntries(
+  entries: readonly NavEntry[]
+): NavItemRow[] {
+  const rows: NavItemRow[] = [];
+  let topOrder = 0;
+
+  for (const entry of entries) {
+    if (isNavGroup(entry)) {
+      const parentId = `${SEEDED_NAV_ID_PREFIX}top:${topOrder}`;
+      rows.push({
+        id: parentId,
+        label: entry.label,
+        href: '#',
+        visible: true,
+        external: false,
+        order: topOrder,
+        parentId: null,
+      });
+      entry.children.forEach((child, childOrder) => {
+        rows.push({
+          id: `${SEEDED_NAV_ID_PREFIX}top:${topOrder}:child:${childOrder}`,
+          label: child.label,
+          href: child.href,
+          visible: true,
+          external: Boolean(child.external),
+          order: childOrder,
+          parentId,
+        });
+      });
+    } else {
+      rows.push({
+        id: `${SEEDED_NAV_ID_PREFIX}top:${topOrder}`,
+        label: entry.label,
+        href: entry.href,
+        visible: true,
+        external: Boolean(entry.external),
+        order: topOrder,
+        parentId: null,
+      });
+    }
+    topOrder += 1;
+  }
+
+  return rows;
+}

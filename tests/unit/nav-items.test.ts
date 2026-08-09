@@ -9,9 +9,12 @@ import {
   buildNavTree,
   flattenToLinks,
   hasRenderedNavHref,
+  isSeededNavItemId,
+  rowsAreSeededDefaults,
+  seedRowsFromNavEntries,
   type NavItemRow,
 } from '@/lib/nav-items';
-import { isNavGroup } from '@/lib/public-event-nav';
+import { isNavGroup, publicEventNav } from '@/lib/public-event-nav';
 
 function row(overrides: Partial<NavItemRow> & { id: string }): NavItemRow {
   return {
@@ -166,5 +169,85 @@ describe('hasRenderedNavHref', () => {
       row({ id: 'register', href: '/events/demo/register', parentId: 'group' }),
     ];
     expect(hasRenderedNavHref(rows, '/events/demo/register')).toBe(false);
+  });
+});
+
+describe('seedRowsFromNavEntries (#1223)', () => {
+  it('seeded-defaults-shown-when-zero-rows: mirrors publicEventNav labels and hrefs', () => {
+    const entries = publicEventNav('all-things-ai-2027', {
+      showRegister: true,
+      cfpOpen: false,
+    });
+    const rows = seedRowsFromNavEntries(entries);
+
+    expect(rowsAreSeededDefaults(rows)).toBe(true);
+    expect(rows.every((r) => isSeededNavItemId(r.id))).toBe(true);
+
+    // Round-trip: editor rows rebuild the same public tree shape.
+    expect(buildNavTree(rows)).toEqual(
+      entries.map((entry) => {
+        if (isNavGroup(entry)) {
+          return {
+            label: entry.label,
+            children: entry.children.map((child) => {
+              const link: { href: string; label: string; external?: boolean } = {
+                href: child.href,
+                label: child.label,
+              };
+              if (child.external) link.external = true;
+              return link;
+            }),
+          };
+        }
+        const link: { href: string; label: string; external?: boolean } = {
+          href: entry.href,
+          label: entry.label,
+        };
+        if (entry.external) link.external = true;
+        return link;
+      })
+    );
+
+    const labels = rows.map((r) => r.label);
+    expect(labels).toContain('Get Involved');
+    expect(labels).toContain('Schedule');
+    expect(labels).toContain('Speakers');
+    expect(labels).toContain('Sponsors');
+    expect(labels).toContain('Partners');
+    expect(labels).toContain('About');
+    expect(labels).toContain('Register');
+  });
+
+  it('honours showRegister / externalTicketUrl / cfpOpen the same way publicEventNav does', () => {
+    const withExternal = seedRowsFromNavEntries(
+      publicEventNav('demo', {
+        externalTicketUrl: 'https://tickets.example.com/buy',
+        showRegister: true,
+        cfpOpen: true,
+      })
+    );
+    expect(withExternal.some((r) => r.href === 'https://tickets.example.com/buy')).toBe(
+      true
+    );
+    expect(withExternal.some((r) => r.label === 'Submit a Talk')).toBe(true);
+
+    const closed = seedRowsFromNavEntries(
+      publicEventNav('demo', { showRegister: false, cfpOpen: false })
+    );
+    expect(closed.some((r) => r.label === 'Register')).toBe(false);
+    expect(closed.some((r) => r.label === 'Submit a Talk')).toBe(false);
+  });
+
+  it('rowsAreSeededDefaults is false for real or mixed ids', () => {
+    expect(rowsAreSeededDefaults([])).toBe(false);
+    expect(
+      rowsAreSeededDefaults([row({ id: 'clxyz', label: 'Saved' })])
+    ).toBe(false);
+    expect(
+      rowsAreSeededDefaults([
+        row({ id: 'seed:top:0', label: 'A' }),
+        row({ id: 'clxyz', label: 'B' }),
+      ])
+    ).toBe(false);
   });
 });

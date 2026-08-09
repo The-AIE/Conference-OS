@@ -44,10 +44,17 @@ import {
 import type { NavPlacement, NavScope } from '@prisma/client';
 import {
   deleteNavItem,
+  materializeEventHeaderNav,
   moveNavItem,
   upsertNavItem,
+  type MaterializeEventHeaderNavItem,
 } from '@/lib/nav-items-actions';
-import { hasRenderedNavHref, type NavItemRow } from '@/lib/nav-items';
+import {
+  hasRenderedNavHref,
+  isSeededNavItemId,
+  rowsAreSeededDefaults,
+  type NavItemRow,
+} from '@/lib/nav-items';
 
 export interface NavItemEditorProps {
   scope: NavScope;
@@ -107,6 +114,7 @@ export function NavItemEditor({
   // freeze the list at first mount and silently stop reflecting later
   // prop updates.
   const rows = initialRows;
+  const seededDefaults = rowsAreSeededDefaults(rows);
   const [draft, setDraft] = useState<DraftState>(EMPTY_DRAFT);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [formOpen, setFormOpen] = useState(false);
@@ -129,11 +137,41 @@ export function NavItemEditor({
   const nestableParents = tops.filter((t) => t.href === '#');
 
   // No rows means the public renderer is using its built-in defaults, which
-  // include Register. Otherwise inspect the actual reachable public tree so
-  // a visible child under a hidden parent does not suppress the warning.
+  // include Register. Seeded preview rows are real tree shape, so inspect
+  // them the same way as saved rows — a visible child under a hidden parent
+  // must still raise the warning.
   const hasVisibleRegisterLink = registerHref
     ? rows.length === 0 || hasRenderedNavHref(rows, registerHref)
     : true;
+
+  function toMaterializeItems(nextRows: NavItemRow[]): MaterializeEventHeaderNavItem[] {
+    return nextRows.map((row) => ({
+      tempId: row.id,
+      parentTempId: row.parentId,
+      label: row.label,
+      href: row.href,
+      external: row.external,
+      visible: row.visible,
+      order: row.order,
+    }));
+  }
+
+  /**
+   * #1223: when the editor is showing code-derived defaults (zero DB rows),
+   * any first write must persist the full visible working set so the public
+   * override never becomes a single-item list.
+   */
+  async function materializeWorkingSet(
+    nextRows: NavItemRow[]
+  ): Promise<{ ok: boolean; error?: string }> {
+    if (!eventId) {
+      return { ok: false, error: 'Missing event context.' };
+    }
+    return materializeEventHeaderNav({
+      eventId,
+      items: toMaterializeItems(nextRows),
+    });
+  }
 
   function closeForm() {
     setFormOpen(false);
@@ -192,6 +230,47 @@ export function NavItemEditor({
 
     startTransition(async () => {
       const existing = editingId ? rows.find((r) => r.id === editingId) : undefined;
+      const external = draft.isGroup ? false : draft.external;
+      const visible = existing?.visible ?? true;
+
+      if (seededDefaults) {
+        let nextRows: NavItemRow[];
+        if (editingId && existing) {
+          nextRows = rows.map((r) =>
+            r.id === editingId
+              ? { ...r, label, href, external, visible }
+              : r
+          );
+        } else {
+          const parentId = draft.parentId || null;
+          const siblingOrders = rows
+            .filter((r) => r.parentId === parentId)
+            .map((r) => r.order);
+          const order =
+            siblingOrders.length === 0 ? 0 : Math.max(...siblingOrders) + 1;
+          nextRows = [
+            ...rows,
+            {
+              id: `seed:new:${Date.now()}`,
+              label,
+              href,
+              external,
+              visible,
+              order,
+              parentId,
+            },
+          ];
+        }
+        const result = await materializeWorkingSet(nextRows);
+        if (!result.ok) {
+          setError(result.error ?? 'Something went wrong.');
+          return;
+        }
+        closeForm();
+        router.refresh();
+        return;
+      }
+
       const result = await upsertNavItem({
         id: editingId ?? undefined,
         scope,
@@ -200,8 +279,8 @@ export function NavItemEditor({
         parentId: editingId ? existing?.parentId ?? null : draft.parentId || null,
         label,
         href,
-        external: draft.isGroup ? false : draft.external,
-        visible: existing?.visible ?? true,
+        external,
+        visible,
       });
       if (!result.ok) {
         setError(result.error ?? 'Something went wrong.');
@@ -215,6 +294,19 @@ export function NavItemEditor({
   function toggleVisible(row: NavItemRow) {
     setError(null);
     startTransition(async () => {
+      if (seededDefaults) {
+        const nextRows = rows.map((r) =>
+          r.id === row.id ? { ...r, visible: !r.visible } : r
+        );
+        const result = await materializeWorkingSet(nextRows);
+        if (!result.ok) {
+          setError(result.error ?? 'Something went wrong.');
+          return;
+        }
+        router.refresh();
+        return;
+      }
+
       const result = await upsertNavItem({
         id: row.id,
         scope,
@@ -246,6 +338,30 @@ export function NavItemEditor({
       return;
     }
     startTransition(async () => {
+      if (seededDefaults) {
+        // Drop the row and any direct children (depth is capped at one).
+        const dropIds = new Set([
+          row.id,
+          ...rows.filter((r) => r.parentId === row.id).map((r) => r.id),
+        ]);
+        const nextRows = rows.filter((r) => !dropIds.has(r.id));
+        if (nextRows.length === 0) {
+          // Saving an empty set would leave zero DB rows — same as defaults.
+          // Keep the preview until the organizer has something to persist.
+          setError(
+            'Cannot delete every default link before the first save. Hide items you do not want instead, or add a replacement first.'
+          );
+          return;
+        }
+        const result = await materializeWorkingSet(nextRows);
+        if (!result.ok) {
+          setError(result.error ?? 'Something went wrong.');
+          return;
+        }
+        router.refresh();
+        return;
+      }
+
       const result = await deleteNavItem(row.id);
       if (!result.ok) {
         setError(result.error ?? 'Something went wrong.');
@@ -258,6 +374,32 @@ export function NavItemEditor({
   function move(row: NavItemRow, direction: 'up' | 'down') {
     setError(null);
     startTransition(async () => {
+      if (seededDefaults) {
+        const siblings = rows
+          .filter((r) => r.parentId === row.parentId)
+          .sort(byOrder);
+        const idx = siblings.findIndex((s) => s.id === row.id);
+        const swapWith = direction === 'up' ? idx - 1 : idx + 1;
+        if (idx === -1 || swapWith < 0 || swapWith >= siblings.length) {
+          setError('Already at the edge.');
+          return;
+        }
+        const a = siblings[idx]!;
+        const b = siblings[swapWith]!;
+        const nextRows = rows.map((r) => {
+          if (r.id === a.id) return { ...r, order: b.order };
+          if (r.id === b.id) return { ...r, order: a.order };
+          return r;
+        });
+        const result = await materializeWorkingSet(nextRows);
+        if (!result.ok) {
+          setError(result.error ?? 'Something went wrong.');
+          return;
+        }
+        router.refresh();
+        return;
+      }
+
       const result = await moveNavItem(row.id, direction);
       if (!result.ok) {
         setError(result.error ?? 'Something went wrong.');
@@ -278,6 +420,11 @@ export function NavItemEditor({
         <div className="min-w-0">
           <p className={`font-medium ${row.visible ? 'text-white' : 'text-gray-500'}`}>
             {row.label}
+            {isSeededNavItemId(row.id) && (
+              <span className="ml-2 rounded border border-sky-700/60 bg-sky-950/40 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-sky-300">
+                Default
+              </span>
+            )}
             {!row.visible && <span className="ml-2 text-xs uppercase tracking-wide text-gray-500">Hidden</span>}
           </p>
           <p className="truncate text-xs text-gray-400">
