@@ -20,33 +20,14 @@ export const metadata = {
  *
  * Scoped narrowly to what THIS hub actually manages: static, app-level
  * credentials (Resend/Beehiiv/Stripe/Monday API keys) live in
- * deployment env only — this hub never touches those. The Slack/Discord
- * webhook URL is the one credential this hub's linked pages DO store in
- * the database (per event, by design) — it is encrypted at rest via
- * `sealSecret`/`SECRETS_ENCRYPTION_KEY` (`src/lib/secrets-encryption.ts`),
- * not plaintext. Per-event enablement and non-secret
- * config for the providers this hub covers live on EventIntegration /
- * SlackIntegration / DiscordIntegration — open an event below to manage
- * that inventory.
+ * deployment env only — this hub never touches those. ESP provider binding
+ * and the sealed webinar API key live on SiteIntegrationSettings (see
+ * `/organizer/admin/esp`). Slack/Discord webhook URLs stay per-event
+ * (deliberate channel override), encrypted at rest via #502 — this page
+ * shows connection STATUS only (never webhook URLs).
  *
- * Deliberately not managing ad-channel OAuth connections (LinkedIn/Meta/
- * Google Ads) from this hub — that's a different subsystem
- * (src/lib/promotions/channels), out of #658's scope. (A stale doc
- * contradiction about those connections' encryption status, found during
- * this PR's own review, was corrected in docs/runbooks/slack-integration.md
- * rather than left unresolved here.)
- *
- * Design decision (#658): the Slack/Discord destination channel (and the
- * ESP list/publication id on the companion ESP hub) are a deliberate,
- * documented per-event override, not an oversight — different events may
- * legitimately want different channels or lists. Access is NOT uniform
- * across every page that touches this data — every mutation (Server Action)
- * always requires `requireAdmin()`, but the page-level VIEW guard differs:
- * the event Settings page (Slack/Discord) uses `requireAdminOrDemoEvent()`
- * (an active demo-preview session may view it read-only, redacted), while
- * the event ESP page uses `requireAdmin()` with no demo-preview exception.
- * Either way, a plain event organizer without the admin role cannot reach
- * or edit any of these forms.
+ * Access: every mutation requires `requireAdmin()`; this page uses the
+ * same gate.
  */
 export default async function AdminIntegrationsHubPage() {
   await requireAdmin();
@@ -59,8 +40,18 @@ export default async function AdminIntegrationsHubPage() {
       slug: true,
       startDate: true,
       status: true,
+      // Status only — never select webhookUrl (credential).
+      slackIntegration: {
+        select: { enabled: true },
+      },
+      discordIntegration: {
+        select: { enabled: true },
+      },
     },
   });
+
+  const slackConnected = events.filter((e) => e.slackIntegration !== null);
+  const discordConnected = events.filter((e) => e.discordIntegration !== null);
 
   return (
     <div>
@@ -78,13 +69,16 @@ export default async function AdminIntegrationsHubPage() {
         <h1 className="mt-1 text-3xl font-bold text-white">Integrations</h1>
         <p className="mt-2 max-w-2xl text-gray-400">
           Platform connection inventory and per-event enablement. Static
-          app-level API keys (Resend, Beehiiv, Stripe, Monday, ads
-          OAuth app secrets) never leave deployment env; this panel only
-          shows connection state and non-secret configuration. The one
-          credential this hub&apos;s pages DO store per event — the
-          Slack/Discord webhook URL — lives in the database, encrypted at
-          rest, not in an env var. See &quot;What lives where&quot; below.
-          Event organizers no longer see Integrations under Operations.
+          app-level API keys (Resend, Beehiiv, Stripe, Monday) never leave
+          deployment env. ESP binding is managed under{" "}
+          <Link
+            href="/organizer/admin/esp"
+            className="text-blue-400 hover:text-blue-300"
+          >
+            Site Admin → ESP
+          </Link>
+          . Slack/Discord destination channels remain per-event overrides —
+          status is listed below without exposing webhook credentials.
         </p>
       </div>
 
@@ -93,40 +87,127 @@ export default async function AdminIntegrationsHubPage() {
         <ul className="mt-2 list-disc space-y-1 pl-5 text-blue-100/90">
           <li>
             <strong className="font-medium text-white">Deployment env</strong> —
-            API keys and tokens (Resend, Beehiiv, Stripe, Monday, ads
-            OAuth app secrets, etc.).
-          </li>
-          <li>
-            <strong className="font-medium text-white">Per-event inventory</strong>{" "}
-            — enable/disable and non-secret ids (list ids, board ids, event
-            id) via the event link below.
+            API keys and tokens (Resend, Beehiiv, Stripe, Monday, ads OAuth app
+            secrets, etc.).
           </li>
           <li>
             <strong className="font-medium text-white">
-              Event Settings — Slack/Discord
+              Site Admin → ESP
             </strong>{" "}
-            — the destination channel and notification toggles remain
-            configured per event (a deliberate override, since events may
-            want different channels). The webhook URL is a real,
-            encrypted-at-rest credential — saving or changing it always
-            requires the site-admin role (every mutation calls{" "}
-            <code>requireAdmin()</code>). The page itself uses the broader{" "}
-            <code>requireAdminOrDemoEvent()</code>, so an active
-            demo-preview session may view it read-only (redacted values, no
-            working save/test buttons) — a plain event organizer without
-            either the admin role or an active demo session cannot reach it
-            at all.
+            — deployment-wide ESP provider / list ID / enablement and the
+            optional sealed webinar API key (`SiteIntegrationSettings`).
           </li>
           <li>
             <strong className="font-medium text-white">
-              Event ESP (companion hub)
+              Slack / Discord (per event)
             </strong>{" "}
-            — the per-event list/publication id follows the same
-            deliberate-override design, but the guard is stricter:{" "}
-            <code>requireAdmin()</code> only, no demo-preview exception.
+            — destination channel is a deliberate per-event override. Webhook
+            URLs are encrypted at rest (#502). Mutations require{" "}
+            <code>requireAdmin()</code>. This hub shows status only — never the
+            URL.
+          </li>
+          <li>
+            <strong className="font-medium text-white">
+              Per-event inventory
+            </strong>{" "}
+            — enable/disable and non-secret config via the event link below.
           </li>
         </ul>
       </aside>
+
+      <section
+        aria-labelledby="admin-integrations-channels-heading"
+        className="mb-10"
+      >
+        <h2
+          id="admin-integrations-channels-heading"
+          className="mb-3 text-sm font-semibold uppercase tracking-wide text-gray-400"
+        >
+          Slack &amp; Discord connection status
+        </h2>
+        <p className="mb-4 text-sm text-gray-500">
+          Read-only. Webhook URLs are never rendered here. Open an event&apos;s
+          Settings → Slack/Discord to configure the channel.
+        </p>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div className="rounded-xl border border-gray-700 bg-gray-800/50 p-4">
+            <h3 className="font-semibold text-white">Slack</h3>
+            <p className="mt-1 text-xs text-gray-500">
+              {slackConnected.length} of {events.length} events have a saved
+              webhook
+            </p>
+            {slackConnected.length === 0 ? (
+              <p className="mt-3 text-sm text-gray-500">No Slack connections.</p>
+            ) : (
+              <ul className="mt-3 divide-y divide-gray-800">
+                {slackConnected.map((event) => (
+                  <li
+                    key={`slack-${event.id}`}
+                    className="flex items-center justify-between gap-2 py-2 text-sm"
+                  >
+                    <Link
+                      href={`/organizer/events/${event.slug}/settings?tab=slack`}
+                      className="truncate text-blue-400 hover:text-blue-300"
+                    >
+                      {event.name}
+                    </Link>
+                    <span
+                      className={
+                        event.slackIntegration?.enabled
+                          ? "shrink-0 rounded-full border border-green-500/30 bg-green-500/10 px-2 py-0.5 text-xs text-green-300"
+                          : "shrink-0 rounded-full border border-gray-600 bg-gray-900/50 px-2 py-0.5 text-xs text-gray-400"
+                      }
+                    >
+                      {event.slackIntegration?.enabled
+                        ? "Enabled"
+                        : "Paused"}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+          <div className="rounded-xl border border-gray-700 bg-gray-800/50 p-4">
+            <h3 className="font-semibold text-white">Discord</h3>
+            <p className="mt-1 text-xs text-gray-500">
+              {discordConnected.length} of {events.length} events have a saved
+              webhook
+            </p>
+            {discordConnected.length === 0 ? (
+              <p className="mt-3 text-sm text-gray-500">
+                No Discord connections.
+              </p>
+            ) : (
+              <ul className="mt-3 divide-y divide-gray-800">
+                {discordConnected.map((event) => (
+                  <li
+                    key={`discord-${event.id}`}
+                    className="flex items-center justify-between gap-2 py-2 text-sm"
+                  >
+                    <Link
+                      href={`/organizer/events/${event.slug}/settings?tab=discord`}
+                      className="truncate text-blue-400 hover:text-blue-300"
+                    >
+                      {event.name}
+                    </Link>
+                    <span
+                      className={
+                        event.discordIntegration?.enabled
+                          ? "shrink-0 rounded-full border border-green-500/30 bg-green-500/10 px-2 py-0.5 text-xs text-green-300"
+                          : "shrink-0 rounded-full border border-gray-600 bg-gray-900/50 px-2 py-0.5 text-xs text-gray-400"
+                      }
+                    >
+                      {event.discordIntegration?.enabled
+                        ? "Enabled"
+                        : "Paused"}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      </section>
 
       <section aria-labelledby="admin-integrations-events-heading">
         <h2

@@ -78,6 +78,7 @@ Empty string is intentionally never sealed so disconnect paths that clear
 | `DiscordIntegration.webhookUrl` | `SECRET_AAD.DISCORD_WEBHOOK_URL` | #502 / Discord integration |
 | `RegistrationAnswer.value` (dietary / accessibility labels) | `FIELD_AAD.REGISTRATION_ANSWER_SENSITIVE` | `registration-answer-encryption.ts` seals/opens (`sealRegistrationAnswerValue` / `openRegistrationAnswerValue`); `registration-questions.ts` classifies labels; dual-read in reports, special-needs roster, ESP sync, and DSR export |
 | `EventSponsor.contractUrl` | `FIELD_AAD.EVENT_SPONSOR_CONTRACT_URL` | `event-sponsor-contract-encryption.ts` + sponsorship service choke-points (`setEventSponsorContractUrl` / `getEventSponsorWithContractUrl`); public booth strips the field |
+| `SiteIntegrationSettings.webinarApiKey` | `FIELD_AAD.SITE_WEBINAR_API_KEY` | `site-integration-settings-encryption.ts` + `site-integration-settings.ts` choke-points; site-admin ESP form shows last-4 only |
 
 Schema comments on LinkedIn/Meta marketing connections already pointed at #95
 for these OAuth tokens. Existing plaintext rows dual-read; the next OAuth

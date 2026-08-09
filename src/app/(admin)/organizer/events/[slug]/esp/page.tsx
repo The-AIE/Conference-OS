@@ -20,6 +20,7 @@ import { reconstructSignupRoutingConfig } from "@/lib/esp/signup-routing";
 import { resolveBeehiivSubscribeTarget } from "@/lib/esp/newsletter-subscribe";
 import { BeehiivProvider } from "@/lib/esp/providers/beehiiv";
 import type { BeehiivSignupFlowSummary } from "@/lib/esp/providers/beehiiv";
+import { resolveEspBinding } from "@/lib/site-integration-settings";
 import EspDashboard from "./esp-dashboard";
 
 /** Only Beehiiv has a configurable field-mapping engine today (#80). */
@@ -46,18 +47,19 @@ export async function generateMetadata(props: EspPageProps) {
 }
 
 /**
- * Per-event ESP config + sync dashboard (#728).
+ * Per-event ESP sync dashboard (#728 / #658).
  *
- * Platform credentials are env-gated (global); list/provider enablement is
- * stored on Event. Access is admin-only — not exposed on the organizer nav
- * and not available via requireAdminOrDemoEvent demo preview.
+ * Platform credentials are env-gated (global). Provider/list binding is
+ * deployment-wide on SiteIntegrationSettings — this page shows that binding
+ * read-only and still owns per-event field mapping, signup routing, and bulk
+ * sync. Access is admin-only.
  */
 export default async function EspPage(props: EspPageProps) {
   const params = await props.params;
   // Fail closed: non-admins (including demo preview) must not reach ESP.
   await requireAdmin();
 
-  // Fetch event with ESP configuration and sync stats
+  // Fetch event with legacy ESP columns (fallback) and sync stats
   const event = await prisma.event.findUnique({
     where: { slug: params.slug },
     select: {
@@ -79,6 +81,14 @@ export default async function EspPage(props: EspPageProps) {
   if (!event) {
     notFound();
   }
+
+  const siteBinding = await resolveEspBinding({
+    eventFallback: {
+      espEnabled: event.espEnabled,
+      espProvider: event.espProvider,
+      espListId: event.espListId,
+    },
+  });
 
   // Calculate sync statistics
   const totalRegistrations = event.registrations.length;
@@ -152,7 +162,10 @@ export default async function EspPage(props: EspPageProps) {
   const initialSelectedRegistrationFlowId =
     storedSignupRouting?.registrationSignupFlowId ?? null;
 
-  const signupRoutingTarget = resolveBeehiivSubscribeTarget(event);
+  const signupRoutingTarget = resolveBeehiivSubscribeTarget({
+    slug: event.slug,
+    ...siteBinding,
+  });
   let signupFlows: BeehiivSignupFlowSummary[] = [];
   let signupFlowsError: string | undefined;
   if (signupRoutingTarget) {
@@ -177,7 +190,8 @@ export default async function EspPage(props: EspPageProps) {
         </p>
         <h1 className="mt-1 text-3xl font-bold text-white">{event.name}</h1>
         <p className="text-gray-400">
-          Email Service Provider Integration — admin-only. Manage all events from{" "}
+          Per-event sync, field mapping, and signup routing. Provider and list
+          ID are deployment-wide — edit under{" "}
           <Link
             href="/organizer/admin/esp"
             className="text-blue-400 hover:text-blue-300"
@@ -193,9 +207,9 @@ export default async function EspPage(props: EspPageProps) {
           id: event.id,
           slug: event.slug,
           name: event.name,
-          espEnabled: event.espEnabled,
-          espProvider: event.espProvider,
-          espListId: event.espListId,
+          espEnabled: siteBinding.espEnabled,
+          espProvider: siteBinding.espProvider,
+          espListId: siteBinding.espListId,
         }}
         stats={{
           totalRegistrations,

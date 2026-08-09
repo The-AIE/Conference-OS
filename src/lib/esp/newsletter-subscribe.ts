@@ -5,11 +5,12 @@
  */
 
 /**
- * Public newsletter / "stay in the loop" subscribe helpers (#720).
+ * Public newsletter / "stay in the loop" subscribe helpers (#720 / #658).
  *
  * Reuses the existing Beehiiv ESP provider. Publication resolution is
- * env-gated and event-aware:
- *   - When an event has espEnabled + BEEHIIV + espListId → use that list
+ * env-gated and binding-aware:
+ *   - When binding has espEnabled + BEEHIIV + espListId → use that list
+ *     (callers should pass SiteIntegrationSettings via resolveEspBinding)
  *   - Else fall back to deployment BEEHIIV_PUBLICATION_ID
  *   - If neither key nor publication is configured → local-only success
  *     (graceful degrade; never hardcode an event).
@@ -23,7 +24,7 @@ export type NewsletterSubscribeSource = "homepage" | `event:${string}`;
 export type BeehiivSubscribeTarget = {
   /** Publication/list id that will receive the subscription. */
   publicationId: string;
-  /** True when the id came from Event.espListId rather than env. */
+  /** True when the id came from site/event ESP binding rather than env. */
   fromEvent: boolean;
 };
 

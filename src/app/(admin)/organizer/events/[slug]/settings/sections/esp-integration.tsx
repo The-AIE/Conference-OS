@@ -1,51 +1,42 @@
-'use client';
 /**
  * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
+'use client';
 
-import { useState } from 'react';
-import { Event, EspProvider } from '@prisma/client';
-import { updateEspIntegration } from '../actions';
-import { toast } from 'sonner';
+import Link from 'next/link';
+import type { EspProvider } from '@prisma/client';
 
 interface EspIntegrationSectionProps {
-  event: Event;
+  /** Deployment-wide binding (from SiteIntegrationSettings), not editable here. */
+  binding: {
+    espProvider: EspProvider | null;
+    espListId: string | null;
+    espEnabled: boolean;
+  };
 }
 
-const espProviders: { value: EspProvider; label: string }[] = [
-  { value: 'BEEHIIV', label: 'Beehiiv' },
-  { value: 'KIT', label: 'Kit' },
-  { value: 'MAILCHIMP', label: 'Mailchimp' },
-  { value: 'ACTIVECAMPAIGN', label: 'ActiveCampaign' },
-  { value: 'HUBSPOT', label: 'HubSpot' },
-  { value: 'SENDGRID', label: 'SendGrid' },
-  { value: 'CUSTOM', label: 'Custom' },
-];
+const espProviderLabels: Record<string, string> = {
+  BEEHIIV: 'Beehiiv',
+  KIT: 'Kit',
+  MAILCHIMP: 'Mailchimp',
+  ACTIVECAMPAIGN: 'ActiveCampaign',
+  HUBSPOT: 'HubSpot',
+  SENDGRID: 'SendGrid',
+  CUSTOM: 'Custom',
+};
 
-export default function EspIntegrationSection({ event }: EspIntegrationSectionProps) {
-  const [isLoading, setIsLoading] = useState(false);
-  const [espProvider, setEspProvider] = useState<EspProvider | null>(event.espProvider);
-  const [espListId, setEspListId] = useState(event.espListId || '');
-  const [espEnabled, setEspEnabled] = useState(event.espEnabled);
-
-  const handleSaveEspConfig = async () => {
-    setIsLoading(true);
-    try {
-      await updateEspIntegration(event.id, {
-        espProvider: espProvider,
-        espListId: espListId || null,
-        espEnabled,
-      });
-      toast.success('ESP integration updated');
-    } catch (error) {
-      toast.error('Failed to update ESP integration');
-      console.error(error);
-    } finally {
-      setIsLoading(false);
-    }
-  };
+/**
+ * Read-only ESP status for the event settings tab (#658).
+ * Provider / list / enablement live on SiteIntegrationSettings.
+ */
+export default function EspIntegrationSection({
+  binding,
+}: EspIntegrationSectionProps) {
+  const providerLabel = binding.espProvider
+    ? (espProviderLabels[binding.espProvider] ?? binding.espProvider)
+    : 'None';
 
   return (
     <div className="max-w-2xl">
@@ -53,77 +44,40 @@ export default function EspIntegrationSection({ event }: EspIntegrationSectionPr
 
       <div className="rounded-lg bg-gray-800 border border-gray-700 p-6">
         <p className="text-sm text-gray-400 mb-6">
-          Configure email service provider integration for attendee communication and mailing list synchronization.
+          Email service provider binding is deployment-wide. This view is
+          read-only — change provider, list ID, or enablement under Site Admin
+          → ESP.
         </p>
 
-        <div className="space-y-6">
+        <dl className="space-y-4">
           <div>
-            <label className="block text-sm font-medium text-gray-300 mb-2">
-              Email Service Provider
-            </label>
-            <select
-              value={espProvider || ''}
-              onChange={(e) =>
-                setEspProvider((e.target.value as EspProvider) || null)
-              }
-              disabled={isLoading}
-              className="w-full rounded-lg bg-gray-700 border border-gray-600 px-4 py-2 text-white focus:border-blue-500 focus:outline-none disabled:opacity-50"
-            >
-              <option value="">Select a provider...</option>
-              {espProviders.map((provider) => (
-                <option key={provider.value} value={provider.value}>
-                  {provider.label}
-                </option>
-              ))}
-            </select>
+            <dt className="text-sm font-medium text-gray-400">Provider</dt>
+            <dd className="mt-1 text-white">{providerLabel}</dd>
           </div>
+          <div>
+            <dt className="text-sm font-medium text-gray-400">List / publication ID</dt>
+            <dd className="mt-1 font-mono text-sm text-white">
+              {binding.espListId || (
+                <span className="font-sans text-gray-500">Not set</span>
+              )}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-sm font-medium text-gray-400">Enabled</dt>
+            <dd className="mt-1 text-white">
+              {binding.espEnabled ? 'Yes' : 'No'}
+            </dd>
+          </div>
+        </dl>
 
-          {espProvider && (
-            <>
-              <div>
-                <label className="block text-sm font-medium text-gray-300 mb-2">
-                  List ID
-                </label>
-                <input
-                  type="text"
-                  value={espListId}
-                  onChange={(e) => setEspListId(e.target.value)}
-                  disabled={isLoading}
-                  placeholder="Enter your ESP list ID"
-                  className="w-full rounded-lg bg-gray-700 border border-gray-600 px-4 py-2 text-white placeholder-gray-400 focus:border-blue-500 focus:outline-none disabled:opacity-50"
-                />
-                <p className="text-xs text-gray-400 mt-1">
-                  The list ID from your {espProvider === 'CUSTOM' ? 'email provider' : espProviders.find(p => p.value === espProvider)?.label}
-                </p>
-              </div>
-
-              <div className="flex items-center gap-3">
-                <input
-                  type="checkbox"
-                  id="espEnabled"
-                  checked={espEnabled}
-                  onChange={(e) => setEspEnabled(e.target.checked)}
-                  disabled={isLoading}
-                  className="rounded bg-gray-700 border border-gray-600 text-blue-600 focus:ring-blue-500 disabled:opacity-50"
-                />
-                <label
-                  htmlFor="espEnabled"
-                  className="text-sm font-medium text-gray-300"
-                >
-                  Enable ESP Integration
-                </label>
-              </div>
-            </>
-          )}
-
-          <button
-            onClick={handleSaveEspConfig}
-            disabled={isLoading || !espProvider}
-            className="rounded-lg bg-blue-600 px-6 py-2 font-medium text-white hover:bg-blue-700 disabled:opacity-50 transition-colors"
+        <p className="mt-6">
+          <Link
+            href="/organizer/admin/esp"
+            className="text-sm font-medium text-blue-400 hover:text-blue-300"
           >
-            {isLoading ? 'Saving...' : 'Save Configuration'}
-          </button>
-        </div>
+            Open Site Admin → ESP
+          </Link>
+        </p>
       </div>
     </div>
   );

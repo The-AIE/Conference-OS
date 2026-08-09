@@ -194,8 +194,8 @@ export default async function SiteAdminPage() {
             <div>
               <h3 className="font-semibold text-white">ESP</h3>
               <p className="mt-1 text-sm text-gray-400">
-                Email service providers (Beehiiv, etc.): platform credentials and
-                per-event list enablement. Admin-only (#728).
+                Email service providers (Beehiiv, etc.): deployment-wide binding
+                and sealed webinar key. Admin-only (#728 / #658).
               </p>
             </div>
           </Link>

@@ -15,6 +15,7 @@ import {
   buildKeyedMap,
   parseStoredIntegrationConfig,
 } from "@/lib/integrations/config-fields";
+import { resolveEspBinding } from "@/lib/site-integration-settings";
 import IntegrationsInventory from "./integrations-inventory";
 
 interface IntegrationsPageProps {
@@ -65,6 +66,14 @@ export default async function IntegrationsPage({
 
   if (!event) notFound();
 
+  const espBinding = await resolveEspBinding({
+    eventFallback: {
+      espEnabled: event.espEnabled,
+      espProvider: event.espProvider,
+      espListId: event.espListId,
+    },
+  });
+
   // `EventIntegration.integrationId` is an unconstrained DB string —
   // `buildKeyedMap()` (not a `{}` literal + bracket-assignment loop) is
   // required here to stay safe against a `"__proto__"`-shaped one; see its
@@ -83,9 +92,9 @@ export default async function IntegrationsPage({
   const integrations = buildIntegrationCatalog({
     eventSlug: event.slug,
     event: {
-      espEnabled: event.espEnabled,
-      espProvider: event.espProvider,
-      espListId: event.espListId,
+      espEnabled: espBinding.espEnabled,
+      espProvider: espBinding.espProvider,
+      espListId: espBinding.espListId,
       agentEnabled: event.agentEnabled,
       slackConfigured: event.slackIntegration !== null,
       slackEnabled: event.slackIntegration?.enabled === true,

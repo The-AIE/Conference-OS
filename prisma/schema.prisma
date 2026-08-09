@@ -94,8 +94,11 @@ model Event {
   agentGreeting                    String?
   agentAvatarUrl                   String?
   supportEmail                     String?
+  /// @deprecated (#658) Prefer SiteIntegrationSettings.espProvider. Dual-read fallback until dropped.
   espProvider                      EspProvider?
+  /// @deprecated (#658) Prefer SiteIntegrationSettings.espListId. Dual-read fallback until dropped.
   espListId                        String?
+  /// @deprecated (#658) Prefer SiteIntegrationSettings.espEnabled. Dual-read fallback until dropped.
   espEnabled                       Boolean          @default(false)
   cfpOpen                          Boolean          @default(false)
   cfpCloseDate                     DateTime?
@@ -129,6 +132,8 @@ model Event {
   customHeadScripts                String?
   webinarProvider                  WebinarProvider?
   webinarAccountId                 String?
+  /// @deprecated (#658) Prefer SiteIntegrationSettings.webinarApiKey (sealed).
+  /// Kept for dual-read backfill until a follow-up PR drops the column.
   webinarApiKey                    String?
   customPolicies                   EventPolicy[]
   // "Coming soon" waitlist (api/events/[eventSlug]/notify) — real feature

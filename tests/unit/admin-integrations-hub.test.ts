@@ -33,6 +33,8 @@ describe("admin integrations hub (#730)", () => {
         slug: "ai-space-jam",
         startDate: new Date("2026-06-01"),
         status: "PUBLISHED",
+        slackIntegration: { enabled: true },
+        discordIntegration: null,
       },
     ]);
   });
@@ -48,6 +50,29 @@ describe("admin integrations hub (#730)", () => {
     expect(markup).toContain("AI Space Jam");
     expect(markup).toContain("/organizer/events/ai-space-jam/integrations");
     expect(markup).toContain("/organizer/admin");
+    expect(markup).toMatch(/Slack.*Discord connection status/);
+    expect(markup).toContain("Enabled");
+    // Never render webhook credentials.
+    expect(markup).not.toMatch(/hooks\.slack\.com|webhookUrl|discord\.com\/api\/webhooks/i);
+  });
+
+  it("selects only non-secret slack/discord status fields", async () => {
+    await AdminIntegrationsHubPage();
+    expect(mocks.eventFindMany).toHaveBeenCalledWith({
+      orderBy: [{ startDate: "desc" }, { name: "asc" }],
+      select: {
+        id: true,
+        name: true,
+        slug: true,
+        startDate: true,
+        status: true,
+        slackIntegration: { select: { enabled: true } },
+        discordIntegration: { select: { enabled: true } },
+      },
+    });
+    expect(JSON.stringify(mocks.eventFindMany.mock.calls)).not.toMatch(
+      /webhookUrl|webinarApiKey|token|secret/i,
+    );
   });
 
   it("fails closed without reading events when not admin", async () => {
