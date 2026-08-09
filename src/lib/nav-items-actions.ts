@@ -428,9 +428,13 @@ export async function materializeEventHeaderNav(input: {
           .filter((item) => item.parentTempId !== null)
           .slice()
           .sort((a, b) => a.order - b.order);
+        const topsByTempId = new Map(tops.map((item) => [item.tempId, item]));
 
-        const realIdByTemp = new Map<string, string>();
-
+        // Validate every item fully before any tx.navItem.create() call. A
+        // Prisma interactive transaction only rolls back on throw — an
+        // early `return { ok: false }` after some creates already ran would
+        // commit a partial header and permanently block retries behind the
+        // existingCount guard above (#1237, found by CodeRabbit on #1236).
         for (const item of tops) {
           const label = item.label.trim();
           if (label.length === 0) {
@@ -442,34 +446,16 @@ export async function materializeEventHeaderNav(input: {
               error: `Label must be ${MAX_LABEL_LENGTH} characters or fewer.`,
             };
           }
-          const href = item.href.trim();
           const hrefCheck = validateNavHref(
             'EVENT',
-            href,
+            item.href.trim(),
             item.external,
             event.slug
           );
           if (!hrefCheck.ok) {
             return { ok: false, error: hrefCheck.reason };
           }
-
-          const created = await tx.navItem.create({
-            data: {
-              scope: 'EVENT',
-              placement: 'HEADER',
-              eventId: input.eventId,
-              parentId: null,
-              label,
-              href,
-              external: href === '#' ? false : item.external,
-              visible: item.visible,
-              order: item.order,
-            },
-            select: { id: true },
-          });
-          realIdByTemp.set(item.tempId, created.id);
         }
-
         for (const item of children) {
           const label = item.label.trim();
           if (label.length === 0) {
@@ -481,37 +467,57 @@ export async function materializeEventHeaderNav(input: {
               error: `Label must be ${MAX_LABEL_LENGTH} characters or fewer.`,
             };
           }
-          const href = item.href.trim();
           const hrefCheck = validateNavHref(
             'EVENT',
-            href,
+            item.href.trim(),
             item.external,
             event.slug
           );
           if (!hrefCheck.ok) {
             return { ok: false, error: hrefCheck.reason };
           }
+          const parentItem = topsByTempId.get(item.parentTempId!);
+          if (!parentItem) {
+            return { ok: false, error: 'A nested link points at a missing parent.' };
+          }
+          if (parentItem.href.trim() !== '#') {
+            return { ok: false, error: 'Only a group can hold nested links.' };
+          }
+        }
 
+        // Every item validated with zero writes so far — now create for real.
+        const realIdByTemp = new Map<string, string>();
+        for (const item of tops) {
+          const href = item.href.trim();
+          const created = await tx.navItem.create({
+            data: {
+              scope: 'EVENT',
+              placement: 'HEADER',
+              eventId: input.eventId,
+              parentId: null,
+              label: item.label.trim(),
+              href,
+              external: href === '#' ? false : item.external,
+              visible: item.visible,
+              order: item.order,
+            },
+            select: { id: true },
+          });
+          realIdByTemp.set(item.tempId, created.id);
+        }
+        for (const item of children) {
           const parentRealId = realIdByTemp.get(item.parentTempId!);
           if (!parentRealId) {
             return { ok: false, error: 'A nested link points at a missing parent.' };
           }
-          const parent = await tx.navItem.findUnique({
-            where: { id: parentRealId },
-            select: { href: true, parentId: true },
-          });
-          if (!parent || parent.href !== '#' || parent.parentId !== null) {
-            return { ok: false, error: 'Only a group can hold nested links.' };
-          }
-
           await tx.navItem.create({
             data: {
               scope: 'EVENT',
               placement: 'HEADER',
               eventId: input.eventId,
               parentId: parentRealId,
-              label,
-              href,
+              label: item.label.trim(),
+              href: item.href.trim(),
               external: item.external,
               visible: item.visible,
               order: item.order,
