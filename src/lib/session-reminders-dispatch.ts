@@ -5,8 +5,14 @@
  */
 
 /**
- * Side-effectful session-reminder dispatch (#422).
+ * Side-effectful session-reminder dispatch (#422 / #1047).
  * Pure helpers live in session-reminders.ts.
+ *
+ * Schedules the Inngest `session-signup/reminder.requested` event. Channel
+ * selection is not done here: the Inngest function runs email, SMS, and
+ * push legs in parallel at send time (with per-channel consent gates).
+ * This module only builds the payload (signup identity + session copy)
+ * and never sends SMS/email itself.
  */
 
 import { inngest } from '@/inngest/client';

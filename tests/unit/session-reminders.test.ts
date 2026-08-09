@@ -9,6 +9,7 @@ import {
   buildReminderEmailBodies,
   buildReminderEmailSubject,
   buildReminderPushPayload,
+  buildReminderSmsBody,
   computeReminderAt,
   DEFAULT_REMINDER_MINUTES_BEFORE,
   resolveReminderMinutesBefore,
@@ -120,6 +121,40 @@ describe('buildReminderEmailSubject / bodies', () => {
     expect(html).toContain('&lt;script&gt;');
     expect(html).toContain('A &amp; B &lt;C&gt;');
     expect(html).not.toContain('<script>');
+  });
+});
+
+describe('buildReminderSmsBody', () => {
+  it('includes lead time, title, room, and agenda link', () => {
+    const body = buildReminderSmsBody({
+      sessionTitle: 'Intro to Agents',
+      eventName: 'All Things AI',
+      eventSlug: 'all-things-ai-2026',
+      minutesBefore: 15,
+      roomName: 'Ballroom A',
+      baseUrl: 'https://example.com',
+    });
+    expect(body).toContain('Starting in 15 min: Intro to Agents');
+    expect(body).toContain('Where: Ballroom A');
+    expect(body).toContain('All Things AI');
+    expect(body).toContain(
+      'https://example.com/events/all-things-ai-2026/me/agenda'
+    );
+    expect(body.length).toBeLessThanOrEqual(480);
+  });
+
+  it('omits the room line when absent', () => {
+    const body = buildReminderSmsBody({
+      sessionTitle: 'Intro to Agents',
+      eventName: 'All Things AI',
+      eventSlug: 'all-things-ai-2026',
+      minutesBefore: 5,
+      roomName: null,
+      baseUrl: null,
+    });
+    expect(body).toContain('Starting in 5 min: Intro to Agents');
+    expect(body).not.toContain('Where:');
+    expect(body).toContain('/events/all-things-ai-2026/me/agenda');
   });
 });
 

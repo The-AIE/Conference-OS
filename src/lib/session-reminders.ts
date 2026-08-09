@@ -5,14 +5,16 @@
  */
 
 /**
- * Session agenda reminders (#422) — pure helpers + event name constants.
+ * Session agenda reminders (#422 / #1047) — pure helpers + event name constants.
  *
  * Scheduling / cancel side-effects live in session-reminders-dispatch.ts
  * (Inngest + Prisma) so unit tests can import this module without a DB.
  *
- * CommPreference: reminders map to email × event_updates. Opt-outs are
- * enforced at send time in the Inngest function. Resend unconfigured →
- * log + skip (never throw).
+ * CommPreference: reminders map to event_updates on each channel (email,
+ * sms, push). Opt-outs are enforced at send time in the Inngest function.
+ * SMS additionally requires Registration.smsConsent === true (TCPA) —
+ * session signup alone never implies SMS consent. Provider unconfigured →
+ * log + skip (never throw for config).
  */
 
 /** Inngest event: schedule (or re-schedule) a session reminder. */
@@ -253,4 +255,42 @@ export function buildReminderPushPayload(input: {
     ? `${base}/events/${encodeURIComponent(input.eventSlug)}/me/agenda`
     : `/events/${input.eventSlug}/me/agenda`;
   return { title, body, url, tag: `session-reminder-${input.signupId}` };
+}
+
+/**
+ * Build a short SMS body for the session reminder (#1047).
+ * Keeps the payload under ~320 chars so a single GSM segment is typical;
+ * hard-caps at 480 to match morning-brief SMS hygiene.
+ */
+export function buildReminderSmsBody(input: {
+  sessionTitle: string;
+  eventName: string;
+  eventSlug: string;
+  minutesBefore: number;
+  roomName?: string | null;
+  baseUrl?: string | null;
+}): string {
+  const mins = Math.max(1, Math.floor(input.minutesBefore));
+  const title = input.sessionTitle.trim() || 'your session';
+  const room = input.roomName?.trim() || null;
+  const base =
+    input.baseUrl?.replace(/\/$/, '') ||
+    process.env.NEXT_PUBLIC_APP_URL?.replace(/\/$/, '') ||
+    '';
+  const agendaUrl = base
+    ? `${base}/events/${encodeURIComponent(input.eventSlug)}/me/agenda`
+    : `/events/${input.eventSlug}/me/agenda`;
+
+  const parts = [
+    `Starting in ${mins} min: ${title}`,
+    room ? `Where: ${room}` : null,
+    input.eventName.trim() || null,
+    `Agenda: ${agendaUrl}`,
+  ].filter((line): line is string => line != null);
+
+  let body = parts.join('\n');
+  if (body.length > 480) {
+    body = `${body.slice(0, 477)}…`;
+  }
+  return body;
 }
