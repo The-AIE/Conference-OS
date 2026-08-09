@@ -8,6 +8,8 @@ import { describe, expect, it, vi } from "vitest";
 import {
   EventbriteApiError,
   EventbriteClient,
+  EventbriteRateLimitError,
+  parseRateLimitResetSeconds,
   resolveEventbriteToken,
 } from "../../src/lib/eventbrite";
 
@@ -98,5 +100,102 @@ describe("EventbriteClient", () => {
     expect(
       resolveEventbriteToken({ EVENTBRITE_OAUTH_TOKEN: "xyz" }),
     ).toBe("xyz");
+  });
+
+  it("retries a transient 429 and succeeds without exhausting the budget", async () => {
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 429,
+        statusText: "TOO MANY REQUESTS",
+        json: async () => ({}),
+        text: async () => '{"error":"HIT_RATE_LIMIT"}',
+        headers: { get: () => "token:X 1999/2000 reset=5s" },
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        statusText: "OK",
+        json: async () => ({ id: "ord-1" }),
+        text: async () => "",
+      });
+    const sleepImpl = vi.fn().mockResolvedValue(undefined);
+    const client = new EventbriteClient({
+      token: "test-token",
+      fetchImpl,
+      sleepImpl,
+    });
+    const order = await client.getOrder("ord-1");
+    expect(order).toEqual({ id: "ord-1" });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(sleepImpl).toHaveBeenCalledTimes(1);
+    expect(sleepImpl).toHaveBeenCalledWith(2000);
+  });
+
+  it("gives up after maxRateLimitRetries and throws EventbriteRateLimitError with the parsed reset window", async () => {
+    const fetchImpl = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 429,
+      statusText: "TOO MANY REQUESTS",
+      json: async () => ({}),
+      text: async () => '{"error":"HIT_RATE_LIMIT"}',
+      headers: {
+        get: () => "token:X 2000/2000 reset=1963s, key:Y 2000/2000 reset=1963s",
+      },
+    });
+    const sleepImpl = vi.fn().mockResolvedValue(undefined);
+    const client = new EventbriteClient({
+      token: "test-token",
+      fetchImpl,
+      sleepImpl,
+      maxRateLimitRetries: 2,
+    });
+    const error = await client.getOrder("ord-1").catch((e) => e);
+    expect(error).toBeInstanceOf(EventbriteRateLimitError);
+    expect(error).toBeInstanceOf(EventbriteApiError);
+    expect(error.resetSeconds).toBe(1963);
+    expect(error.message).toMatch(/33 min/);
+    // 1 initial attempt + 2 retries = 3 total fetch calls, 2 sleeps.
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+    expect(sleepImpl).toHaveBeenCalledTimes(2);
+    expect(sleepImpl.mock.calls.map((c) => c[0])).toEqual([2000, 4000]);
+  });
+
+  it("does not retry non-429 errors — genuine errors still fail immediately", async () => {
+    const fetchImpl = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 400,
+      statusText: "BAD REQUEST",
+      json: async () => ({}),
+      text: async () => '{"error":"ARGUMENTS_ERROR"}',
+    });
+    const sleepImpl = vi.fn();
+    const client = new EventbriteClient({
+      token: "test-token",
+      fetchImpl,
+      sleepImpl,
+    });
+    const error = await client.getOrder("ord-1").catch((e) => e);
+    expect(error).toBeInstanceOf(EventbriteApiError);
+    expect(error).not.toBeInstanceOf(EventbriteRateLimitError);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(sleepImpl).not.toHaveBeenCalled();
+  });
+
+  describe("parseRateLimitResetSeconds", () => {
+    it("parses the reset= token out of a real x-rate-limit header", () => {
+      expect(
+        parseRateLimitResetSeconds(
+          "token:EXAMPLETOKEN0000000A 2000/2000 reset=1963s, key:EXAMPLEKEY00000000 2000/2000 reset=1963s",
+        ),
+      ).toBe(1963);
+    });
+
+    it("returns null for missing or unparseable headers", () => {
+      expect(parseRateLimitResetSeconds(null)).toBeNull();
+      expect(parseRateLimitResetSeconds(undefined)).toBeNull();
+      expect(parseRateLimitResetSeconds("no reset info here")).toBeNull();
+    });
   });
 });

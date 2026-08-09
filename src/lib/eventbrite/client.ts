@@ -38,6 +38,10 @@ export type FetchLike = (
   statusText: string;
   json(): Promise<unknown>;
   text(): Promise<string>;
+  /** Real fetch() Response objects already have this — needed to read
+   * `x-rate-limit` on a 429. Optional so pre-existing test mocks that
+   * don't set it keep compiling; treated as "no header available." */
+  headers?: { get(name: string): string | null };
 }>;
 
 export interface EventbriteClientOptions {
@@ -46,6 +50,15 @@ export interface EventbriteClientOptions {
   fetchImpl?: FetchLike;
   /** Delay between paginated requests (ms). Default 50 (~20 rps). */
   pageDelayMs?: number;
+  /**
+   * Max retry attempts on a 429 response before giving up (default 3).
+   * Only covers short, transient bursts — EventBrite's real quota window
+   * (`x-rate-limit: ... reset=<seconds>`) can run into the tens of minutes,
+   * which no in-process backoff can bridge. See EventbriteRateLimitError.
+   */
+  maxRateLimitRetries?: number;
+  /** Injectable sleep for tests. */
+  sleepImpl?: (ms: number) => Promise<void>;
 }
 
 export class EventbriteApiError extends Error {
@@ -60,8 +73,47 @@ export class EventbriteApiError extends Error {
   }
 }
 
+/**
+ * Thrown after exhausting retries on a 429. Carries the parsed
+ * `x-rate-limit` reset window (seconds) when EventBrite sends one, so the
+ * caller gets an actionable "try again in N minutes" instead of a bare
+ * stack trace — this quota can run into the tens of minutes (observed:
+ * reset=1963s / ~33min against a fully-exhausted 2000-request budget on
+ * 2026-08-08), which no in-process backoff can bridge.
+ */
+export class EventbriteRateLimitError extends EventbriteApiError {
+  readonly resetSeconds: number | null;
+
+  constructor(body: string, resetSeconds: number | null) {
+    const hint =
+      resetSeconds != null
+        ? ` EventBrite's rate-limit window resets in ~${Math.ceil(resetSeconds / 60)} min (${resetSeconds}s) — wait for that before retrying.`
+        : " EventBrite did not report a reset window in the response headers.";
+    super(429, "TOO MANY REQUESTS", body);
+    this.message = `EventBrite API 429 TOO MANY REQUESTS: rate limit exhausted after retries.${hint}`;
+    this.name = "EventbriteRateLimitError";
+    this.resetSeconds = resetSeconds;
+  }
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Parse the `reset=<seconds>` token out of EventBrite's `x-rate-limit`
+ * header, e.g. `token:ABC 2000/2000 reset=1963s, key:XYZ 2000/2000
+ * reset=1963s`. Returns null if the header is absent or unparseable —
+ * never throws on a malformed/missing header.
+ */
+export function parseRateLimitResetSeconds(
+  headerValue: string | null | undefined,
+): number | null {
+  if (!headerValue) return null;
+  const match = headerValue.match(/reset=(\d+)s?/);
+  if (!match) return null;
+  const seconds = Number.parseInt(match[1], 10);
+  return Number.isFinite(seconds) ? seconds : null;
 }
 
 export class EventbriteClient {
@@ -69,6 +121,8 @@ export class EventbriteClient {
   private readonly baseUrl: string;
   private readonly fetchImpl: FetchLike;
   private readonly pageDelayMs: number;
+  private readonly maxRateLimitRetries: number;
+  private readonly sleepImpl: (ms: number) => Promise<void>;
 
   constructor(options: EventbriteClientOptions) {
     if (!options.token?.trim()) {
@@ -86,8 +140,22 @@ export class EventbriteClient {
         throw new Error("No fetch implementation available");
       });
     this.pageDelayMs = options.pageDelayMs ?? 50;
+    this.maxRateLimitRetries = options.maxRateLimitRetries ?? 3;
+    this.sleepImpl = options.sleepImpl ?? sleep;
   }
 
+  /**
+   * On a 429, retries with exponential backoff (2s, 4s, 8s, ...) up to
+   * `maxRateLimitRetries` times — this only helps a short, transient burst.
+   * If EventBrite's quota is genuinely exhausted (observed: a reset window
+   * of ~33 minutes against a 2000-request budget), retrying within a
+   * single run cannot bridge it; after retries are exhausted this throws
+   * EventbriteRateLimitError with the parsed reset window so the caller
+   * can report something actionable instead of a bare stack trace.
+   * Non-429 errors (401, 404, 400, ...) throw immediately — retrying those
+   * would never succeed and previously-correct fail-fast behavior for
+   * genuine errors (e.g. #1142's page_size 400) must not change.
+   */
   private async request<T>(path: string, query?: Record<string, string>): Promise<T> {
     const url = new URL(`${this.baseUrl}${path.startsWith("/") ? path : `/${path}`}`);
     if (query) {
@@ -95,18 +163,34 @@ export class EventbriteClient {
         if (value != null && value !== "") url.searchParams.set(key, value);
       }
     }
-    const response = await this.fetchImpl(url.toString(), {
-      method: "GET",
-      headers: {
-        Authorization: `Bearer ${this.token}`,
-        Accept: "application/json",
-      },
-    });
-    if (!response.ok) {
+
+    let attempt = 0;
+    for (;;) {
+      const response = await this.fetchImpl(url.toString(), {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${this.token}`,
+          Accept: "application/json",
+        },
+      });
+      if (response.ok) {
+        return (await response.json()) as T;
+      }
+
       const body = await response.text().catch(() => "");
-      throw new EventbriteApiError(response.status, response.statusText, body);
+      if (response.status !== 429 || attempt >= this.maxRateLimitRetries) {
+        if (response.status === 429) {
+          const resetSeconds = parseRateLimitResetSeconds(
+            response.headers?.get("x-rate-limit") ?? null,
+          );
+          throw new EventbriteRateLimitError(body, resetSeconds);
+        }
+        throw new EventbriteApiError(response.status, response.statusText, body);
+      }
+
+      attempt += 1;
+      await this.sleepImpl(2 ** attempt * 1000);
     }
-    return (await response.json()) as T;
   }
 
   /** List events for an organization (single page). */
