@@ -215,6 +215,25 @@ describe('Demo Mode Guard — assertNotDemoEvent (unit)', () => {
     const { assertNotDemoEvent } = await import('@/lib/demo-mode-guard');
     await expect(assertNotDemoEvent('nonexistent')).resolves.toBeUndefined();
   });
+
+  it('#1068 AC: check-in style mutations still rejected on demoMode events (read-only)', async () => {
+    // assertNotDemoEvent / checkDemoEventBySlug remain the write gate even
+    // after deep-link interstitial grants a demo session cookie for views.
+    const {
+      assertNotDemoEventBySlug,
+      checkDemoEventBySlug,
+      DemoModeMutationError,
+    } = await import('@/lib/demo-mode-guard');
+    await expect(assertNotDemoEventBySlug(DEMO_SLUG)).rejects.toBeInstanceOf(
+      DemoModeMutationError
+    );
+    const check = await checkDemoEventBySlug(DEMO_SLUG);
+    expect(check.rejected).toBe(true);
+    if (check.rejected) {
+      expect(check.status).toBe(403);
+      expect(check.message).toMatch(/Demo Mode/i);
+    }
+  });
 });
 
 describe('Demo Mode Guard — assertNotDemoEventBySlug (unit)', () => {

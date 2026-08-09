@@ -239,6 +239,22 @@ describe("middleware fail-closed without Clerk (#385 #386)", () => {
       "/organizer/events/ai-space-jam/checkin"
     );
 
+    // Same interstitial path for other event-scoped organizer surfaces.
+    for (const path of [
+      "/organizer/events/ai-space-jam/analytics",
+      "/organizer/events/ai-space-jam/revenue",
+      "/organizer/events/ai-space-jam/cfp",
+    ]) {
+      const res = await middleware(
+        new NextRequest(new URL(`http://localhost${path}`))
+      );
+      expect(res.status).toBe(307);
+      const rLoc = res.headers.get("location") ?? "";
+      expect(rLoc).toContain("/demo-preview");
+      expect(rLoc).toContain("event=ai-space-jam");
+      expect(decodeURIComponent(rLoc)).toContain(path);
+    }
+
     // Sitewide organizer list still setup-required (no event slug).
     const sitewide = await middleware(
       new NextRequest(new URL("http://localhost/organizer/events"))
@@ -252,5 +268,36 @@ describe("middleware fail-closed without Clerk (#385 #386)", () => {
     );
     expect(newEvent.status).toBe(307);
     expect(newEvent.headers.get("location")).toContain("/setup-required");
+  });
+
+  it("sitewide organizer routes stay gated even with demo cookie (#1068 AC)", async () => {
+    delete process.env.CLERK_SECRET_KEY;
+    delete process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
+
+    const { middleware, NextRequest } = await freshMiddleware();
+    const headers = new Headers();
+    headers.set("cookie", `${DEMO_SESSION_COOKIE}=${DEMO_SESSION_COOKIE_VALUE}`);
+
+    // List home is intentionally bypassable for demo catalog (#1116).
+    const list = await middleware(
+      new NextRequest(new URL("http://localhost/organizer/events"), {
+        headers,
+      })
+    );
+    expect(list.status).toBe(200);
+
+    // Create + non-event organizer surfaces stay gated with cookie present.
+    for (const path of [
+      "/organizer/events/new",
+      "/organizer/venues",
+      "/organizer/admin",
+      "/organizer/reviews",
+    ]) {
+      const res = await middleware(
+        new NextRequest(new URL(`http://localhost${path}`), { headers })
+      );
+      expect(res.status).toBe(307);
+      expect(res.headers.get("location")).toContain("/setup-required");
+    }
   });
 });

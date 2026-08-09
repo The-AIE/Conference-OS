@@ -8,7 +8,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Calendar, Eye, LayoutDashboard, X } from 'lucide-react';
+import { Calendar, Eye, LayoutDashboard, Loader2, X } from 'lucide-react';
 import { format } from 'date-fns';
 import {
   DEMO_EVENT_SLUG_COOKIE,
@@ -21,6 +21,7 @@ import {
   getDemoDefaultProfileLinks,
   getDemoOrganizerNav,
   isDemoSessionCookieActive,
+  isSafeDemoPreviewNextPath,
   parseDemoEventSlugCookie,
   parseDemoRole,
   setDemoSessionClient,
@@ -174,17 +175,93 @@ export function DemoDiscovery({ events }: DemoDiscoveryProps) {
 }
 
 /**
+ * Shared explicit demo-preview cookie opt-in (#387 / #1068).
+ *
+ * UI-only `cos-demo-session` — never auth, never auto-activates on mere
+ * `Event.demoMode`. All discovery + deep-link surfaces must call this (or
+ * `activateDemoPreviewSession` which wraps it) rather than forking cookie
+ * writes.
+ */
+export function setDemoPreviewSessionCookie(eventSlug: string): void {
+  setDemoSessionClient(eventSlug);
+}
+
+/**
+ * Cookie opt-in + hard navigate for deep-link interstitial destinations
+ * (#1068). Path must pass open-redirect defense (`isSafeDemoPreviewNextPath`);
+ * unsafe paths fall back to the event's organizer root.
+ */
+export function activateDemoPreviewSession(
+  eventSlug: string,
+  nextPath: string
+): void {
+  setDemoPreviewSessionCookie(eventSlug);
+  if (typeof window === 'undefined') return;
+  const safe =
+    isSafeDemoPreviewNextPath(nextPath, eventSlug) && nextPath.startsWith('/')
+      ? nextPath
+      : `/organizer/events/${eventSlug}`;
+  window.location.assign(safe);
+}
+
+/**
+ * Click-through control for the public `/demo-preview` interstitial (#1068).
+ * Lives here so deep links reuse the same opt-in entry point as discovery
+ * rather than forking cookie-set + navigate logic.
+ */
+export function DemoPreviewContinueButton({
+  eventSlug,
+  eventName,
+  nextPath,
+}: {
+  eventSlug: string;
+  eventName: string;
+  nextPath: string;
+}) {
+  const [pending, setPending] = useState(false);
+
+  const continueToDemo = () => {
+    setPending(true);
+    activateDemoPreviewSession(eventSlug, nextPath);
+  };
+
+  return (
+    <div className="mt-8 space-y-3" data-demo-preview-continue="true">
+      <button
+        type="button"
+        onClick={continueToDemo}
+        disabled={pending}
+        className="flex w-full items-center justify-center gap-2 rounded-lg bg-amber-500 px-4 py-3 text-sm font-semibold text-gray-950 hover:bg-amber-400 disabled:opacity-60"
+      >
+        {pending ? (
+          <Loader2 className="h-4 w-4 animate-spin" aria-hidden={true} />
+        ) : (
+          <Eye className="h-4 w-4" aria-hidden={true} />
+        )}
+        Continue to read-only demo
+      </button>
+      <p className="text-center text-xs text-gray-500">
+        Opens the organizer tools for{' '}
+        <span className="text-gray-300">{eventName}</span> (sample data only).
+      </p>
+    </div>
+  );
+}
+
+/**
  * Compact opt-in for demoMode events when the visitor has NOT entered an
  * explicit demo-preview session. Keeps the default public attendee view
  * clean — no organizer chrome, no auto cookie (#387).
  */
 export function DemoOptInBanner({ eventSlug }: { eventSlug: string }) {
   const handleExplore = () => {
-    setDemoSessionClient(eventSlug);
+    setDemoPreviewSessionCookie(eventSlug);
     const url = new URL(window.location.href);
     if (!url.searchParams.get('demo')) {
       url.searchParams.set('demo', 'attendee');
     }
+    // Public attendee pages are outside isSafeDemoPreviewNextPath (organizer
+    // deep-link destinations only) — stay on the current public URL.
     window.location.href = url.toString();
   };
 

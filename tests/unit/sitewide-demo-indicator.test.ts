@@ -28,7 +28,10 @@ vi.mock('next/link', () => ({
   },
 }));
 
-import { SitewideDemoIndicator } from '@/components/demo-discovery';
+import {
+  DemoPreviewContinueButton,
+  SitewideDemoIndicator,
+} from '@/components/demo-discovery';
 
 function renderHtml(props: {
   active?: boolean;
@@ -107,5 +110,21 @@ describe('SitewideDemoIndicator', () => {
     pathnameState.pathname = '/organizer/venues';
     const html = renderHtml({ active: false, eventSlug: null, scope: 'admin' });
     expect(html).toBe('');
+  });
+});
+
+describe('DemoPreviewContinueButton (#1068 interstitial reuses discovery opt-in)', () => {
+  it('names the event and states read-only demo click-through', () => {
+    const html = renderToStaticMarkup(
+      createElement(DemoPreviewContinueButton, {
+        eventSlug: 'ai-space-jam',
+        eventName: 'AI Space Jam',
+        nextPath: '/organizer/events/ai-space-jam/checkin',
+      })
+    );
+    expect(html).toContain('data-demo-preview-continue="true"');
+    expect(html).toContain('Continue to read-only demo');
+    expect(html).toContain('AI Space Jam');
+    expect(html).toContain('sample data only');
   });
 });
