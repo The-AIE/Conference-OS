@@ -51,6 +51,8 @@ vi.mock("../../src/lib/db", () => ({
 }));
 
 import {
+  CLERK_MCP_ADMIN_ROLE,
+  DEFAULT_SCOPES_FOR_ROLE,
   MCP_SCOPE_EXPENSES_WRITE,
   authorizeToolCall,
   principalHasScopes,
@@ -64,6 +66,7 @@ import {
   createExpenseItemTool,
   importExpensesTool,
   listExpenseCategories,
+  updateExpenseItemTool,
   MCP_EXPENSE_TOOLS,
 } from "../../src/lib/mcp-expenses";
 import {
@@ -378,6 +381,156 @@ describe("MCP expense tools ACL (negative)", () => {
     expect(tierOk.ok).toBe(true);
     expect(principalHasScopes(ctx, [MCP_SCOPE_EXPENSES_WRITE])).toBe(false);
   });
+
+  it("API key with event_admin DEFAULT_SCOPES still cannot call expense write tools (-32003)", async () => {
+    // DEFAULT_SCOPES_FOR_ROLE deliberately excludes expenses:write — keys must
+    // mint it explicitly. This is the write-dead path for machine principals.
+    const defaultScopes = DEFAULT_SCOPES_FOR_ROLE.event_admin;
+    expect(defaultScopes).not.toContain(MCP_SCOPE_EXPENSES_WRITE);
+
+    const apiKey = key({
+      scopes: [...defaultScopes],
+      role: "event_admin",
+      principalType: "API_KEY",
+    });
+
+    for (const name of [
+      "create_expense_category",
+      "create_expense_item",
+      "update_expense_item",
+      "import_expenses",
+    ] as const) {
+      const args: Record<string, unknown> =
+        name === "create_expense_category"
+          ? { eventId: EVENT_A, name: "Venue", dryRun: true }
+          : name === "create_expense_item"
+            ? {
+                eventId: EVENT_A,
+                categoryId: "cat_1",
+                description: "Line",
+                dryRun: true,
+              }
+            : name === "update_expense_item"
+              ? {
+                  eventId: EVENT_A,
+                  itemId: "item_1",
+                  budgetedCents: 100,
+                  dryRun: true,
+                }
+              : {
+                  eventId: EVENT_A,
+                  categories: [{ name: "Venue", items: [] }],
+                  dryRun: true,
+                };
+
+      const res = await callTool(name, args, apiKey);
+      expect(res.error?.code, name).toBe(-32003);
+      expect(res.error?.message, name).toMatch(/expenses:write/i);
+    }
+  });
+
+  it("Clerk MCP admin principal CAN reach expense write tools (expenses:write granted)", async () => {
+    // Mirrors resolveMcpAuth Clerk return scopes after #1188 fix.
+    const clerkAdmin: McpAuthContext = {
+      keyId: "user_mcp_admin",
+      eventId: null,
+      scopes: ["mcp", MCP_SCOPE_EXPENSES_WRITE],
+      role: CLERK_MCP_ADMIN_ROLE,
+      principalType: "CLERK",
+      clerkUserId: "user_mcp_admin",
+    };
+    expect(principalHasScopes(clerkAdmin, [MCP_SCOPE_EXPENSES_WRITE])).toBe(
+      true
+    );
+    expect(authorizeToolCall("event", clerkAdmin, EVENT_A).ok).toBe(true);
+
+    mockExpenseCategoryFindUnique.mockResolvedValue(null);
+
+    // dryRun preview — must clear ACL/scope gate (not -32003) and not write.
+    const res = await callTool(
+      "create_expense_category",
+      { eventId: EVENT_A, name: "Venue", dryRun: true },
+      clerkAdmin
+    );
+    expect(res.error).toBeUndefined();
+    const body = parseResult(res);
+    expect(body.dryRun).toBe(true);
+    expect(mockExpenseCategoryCreate).not.toHaveBeenCalled();
+  });
+
+  it("OAuth-minted cos_ key passes expense write gate; plain event_admin defaults still -32003", async () => {
+    // OAuth token exchange resolves as an API key (cos_…). mintMcpOAuthAccessToken
+    // stamps exactly these scopes after the authorize-time mcpAdmin gate —
+    // same deliberate grant as the Clerk session path. Exact list is the
+    // mutation sensor (toContain would hide a scope drop).
+    const oauthMintedScopes = ["mcp", MCP_SCOPE_EXPENSES_WRITE];
+    expect(oauthMintedScopes).toEqual(["mcp", MCP_SCOPE_EXPENSES_WRITE]);
+    expect(oauthMintedScopes).toHaveLength(2);
+
+    const oauthPrincipal: McpAuthContext = {
+      keyId: "key_oauth_1",
+      eventId: null,
+      scopes: oauthMintedScopes,
+      role: CLERK_MCP_ADMIN_ROLE,
+      principalType: "API_KEY",
+    };
+    expect(principalHasScopes(oauthPrincipal, [MCP_SCOPE_EXPENSES_WRITE])).toBe(
+      true
+    );
+    expect(authorizeToolCall("event", oauthPrincipal, EVENT_A).ok).toBe(true);
+
+    mockExpenseCategoryFindUnique.mockResolvedValue(null);
+    const allowed = await callTool(
+      "create_expense_category",
+      { eventId: EVENT_A, name: "Venue", dryRun: true },
+      oauthPrincipal
+    );
+    expect(allowed.error).toBeUndefined();
+    expect(parseResult(allowed).dryRun).toBe(true);
+    expect(mockExpenseCategoryCreate).not.toHaveBeenCalled();
+
+    // Contrasting machine path: ordinary API keys still use DEFAULT_SCOPES
+    // (no expenses:write) and must remain write-dead at the scope gate.
+    const defaultScopes = DEFAULT_SCOPES_FOR_ROLE.event_admin;
+    expect(defaultScopes).not.toContain(MCP_SCOPE_EXPENSES_WRITE);
+    // Exact list: if DEFAULT_SCOPES ever gains expenses:write, this fails loudly.
+    expect(defaultScopes).toEqual([
+      "mcp",
+      "events:read",
+      "events:write",
+      "sessions:read",
+      "sessions:write",
+      "cfp:read",
+      "cfp:write",
+      "rooms:read",
+      "rooms:write",
+      "sponsors:read",
+      "sponsors:write",
+      "comms:read",
+      "comms:write",
+      "reports:read",
+      "faq:read",
+      "faq:write",
+      "registrations:read",
+      "scholarships:read",
+      "scholarships:write",
+      "checkin:write",
+    ]);
+
+    const plainApiKey = key({
+      scopes: [...defaultScopes],
+      role: "event_admin",
+      principalType: "API_KEY",
+    });
+    const denied = await callTool(
+      "create_expense_category",
+      { eventId: EVENT_A, name: "Venue", dryRun: true },
+      plainApiKey
+    );
+    expect(denied.error?.code).toBe(-32003);
+    expect(denied.error?.message).toMatch(/expenses:write/i);
+    expect(mockExpenseCategoryCreate).not.toHaveBeenCalled();
+  });
 });
 
 // ─── dryRun default true: no DB writes ───────────────────────────────────
@@ -628,6 +781,107 @@ describe("apply path + idempotent skip-by-name", () => {
       )
     ).rejects.toThrow(/not found for this event/i);
     expect(mockExpenseItemCreate).not.toHaveBeenCalled();
+  });
+});
+
+// ─── update_expense_item vendor/notes type safety ────────────────────────
+
+describe("update_expense_item vendor/notes validation", () => {
+  const existing = {
+    id: "item_1",
+    categoryId: "cat_1",
+    description: "Deposit",
+    vendor: "Old Vendor",
+    budgetedCents: 1000,
+    actualCents: null,
+    paid: false,
+    notes: "old notes",
+    displayOrder: 0,
+    category: { id: "cat_1", eventId: EVENT_A, name: "Venue" },
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockAuditLogCreate.mockResolvedValue({});
+    mockExpenseItemFindUnique.mockResolvedValue(existing);
+  });
+
+  it("rejects non-string vendor (does not silently clear)", async () => {
+    await expect(
+      updateExpenseItemTool(
+        { itemId: "item_1", vendor: 42, dryRun: true },
+        key(),
+        EVENT_A
+      )
+    ).rejects.toThrow(/vendor must be a string or null/i);
+    expect(mockExpenseItemUpdate).not.toHaveBeenCalled();
+  });
+
+  it("rejects non-string notes (does not silently clear)", async () => {
+    await expect(
+      updateExpenseItemTool(
+        { itemId: "item_1", notes: {}, dryRun: true },
+        key(),
+        EVENT_A
+      )
+    ).rejects.toThrow(/notes must be a string or null/i);
+    expect(mockExpenseItemUpdate).not.toHaveBeenCalled();
+  });
+
+  it("vendor:null still explicitly clears; vendor:string still sets", async () => {
+    const clearPreview = await updateExpenseItemTool(
+      { itemId: "item_1", vendor: null, dryRun: true },
+      key(),
+      EVENT_A
+    );
+    expect(clearPreview).toMatchObject({
+      ok: true,
+      dryRun: true,
+      wouldChange: { vendor: null },
+    });
+
+    const setPreview = await updateExpenseItemTool(
+      { itemId: "item_1", vendor: "x", dryRun: true },
+      key(),
+      EVENT_A
+    );
+    expect(setPreview).toMatchObject({
+      ok: true,
+      dryRun: true,
+      wouldChange: { vendor: "x" },
+    });
+
+    mockExpenseItemUpdate.mockResolvedValue({
+      ...existing,
+      vendor: null,
+    });
+    const cleared = await updateExpenseItemTool(
+      { itemId: "item_1", vendor: null, dryRun: false },
+      key(),
+      EVENT_A
+    );
+    expect(cleared).toMatchObject({ ok: true, dryRun: false });
+    expect(mockExpenseItemUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "item_1" },
+        data: expect.objectContaining({ vendor: null }),
+      })
+    );
+
+    mockExpenseItemUpdate.mockResolvedValue({
+      ...existing,
+      vendor: "x",
+    });
+    await updateExpenseItemTool(
+      { itemId: "item_1", vendor: "x", dryRun: false },
+      key(),
+      EVENT_A
+    );
+    expect(mockExpenseItemUpdate).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ vendor: "x" }),
+      })
+    );
   });
 });
 

@@ -10,6 +10,7 @@ import {
   isContentOnlyPrincipal,
   isDeniedMcpTool,
   mcpAuditActor,
+  MCP_SCOPE_EXPENSES_WRITE,
   MCP_TOOL_DENYLIST,
   roleCanReach,
   type McpAuthContext,
@@ -57,7 +58,8 @@ describe("Clerk content-only MCP principal", () => {
   const clerkCtx: McpAuthContext = {
     keyId: "user_abc",
     eventId: null,
-    scopes: ["mcp"],
+    // Mirrors resolveMcpAuth Clerk admin scopes (#1188 expenses:write grant).
+    scopes: ["mcp", MCP_SCOPE_EXPENSES_WRITE],
     role: CLERK_MCP_ADMIN_ROLE,
     principalType: "CLERK",
     clerkUserId: "user_abc",

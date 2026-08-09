@@ -507,8 +507,17 @@ export async function updateExpenseItemTool(
     patch.description = d;
   }
   if ("vendor" in params) {
-    patch.vendor =
-      params.vendor === null ? null : str(params.vendor)?.slice(0, 120) ?? null;
+    // null = explicitly clear; string = set; any other type rejects (do not
+    // silently wipe via str() → undefined → null).
+    if (params.vendor === null) {
+      patch.vendor = null;
+    } else if (typeof params.vendor === "string") {
+      patch.vendor = params.vendor.slice(0, 120);
+    } else if (params.vendor !== undefined) {
+      throw new Error(
+        `vendor must be a string or null (got ${typeof params.vendor})`
+      );
+    }
   }
   if ("budgetedCents" in params && params.budgetedCents !== undefined) {
     patch.budgetedCents = parseCents(params.budgetedCents, "budgetedCents");
@@ -526,8 +535,17 @@ export async function updateExpenseItemTool(
     patch.paid = p;
   }
   if ("notes" in params) {
-    patch.notes =
-      params.notes === null ? null : str(params.notes)?.slice(0, 2000) ?? null;
+    // null = explicitly clear; string = set; any other type rejects (do not
+    // silently wipe via str() → undefined → null).
+    if (params.notes === null) {
+      patch.notes = null;
+    } else if (typeof params.notes === "string") {
+      patch.notes = params.notes.slice(0, 2000);
+    } else if (params.notes !== undefined) {
+      throw new Error(
+        `notes must be a string or null (got ${typeof params.notes})`
+      );
+    }
   }
   if (
     "displayOrder" in params &&

@@ -12,7 +12,10 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { CLERK_MCP_ADMIN_ROLE } from "@/lib/mcp-acl";
+import {
+  CLERK_MCP_ADMIN_ROLE,
+  MCP_SCOPE_EXPENSES_WRITE,
+} from "@/lib/mcp-acl";
 
 const mocks = vi.hoisted(() => ({
   clerkConfigured: true,
@@ -120,7 +123,7 @@ describe("resolveMcpAuth HTTP auth resolver", () => {
     expect(mocks.validateApiKey).not.toHaveBeenCalled();
   });
 
-  it("signed-in Clerk user with mcpAdmin: true → content-only event_admin principal", async () => {
+  it("signed-in Clerk user with mcpAdmin: true → content-only event_admin principal with expenses:write", async () => {
     mocks.authenticateRequest.mockResolvedValue({
       isSignedIn: true,
       toAuth: () => ({ userId: "user_mcp_admin" }),
@@ -135,7 +138,8 @@ describe("resolveMcpAuth HTTP auth resolver", () => {
     expect(result).toEqual({
       keyId: "user_mcp_admin",
       eventId: null,
-      scopes: ["mcp"],
+      // #1188: Clerk MCP admins get expenses:write; API keys do not by default.
+      scopes: ["mcp", MCP_SCOPE_EXPENSES_WRITE],
       role: CLERK_MCP_ADMIN_ROLE,
       principalType: "CLERK",
       clerkUserId: "user_mcp_admin",
@@ -241,7 +245,9 @@ describe("resolveMcpAuth HTTP auth resolver", () => {
     expect(result).toEqual({
       keyId: "user_cookie",
       eventId: null,
-      scopes: ["mcp"],
+      // Cookie-session Clerk path is the second return site that must grant
+      // expenses:write (resolveClerkViaAuthHelper).
+      scopes: ["mcp", MCP_SCOPE_EXPENSES_WRITE],
       role: CLERK_MCP_ADMIN_ROLE,
       principalType: "CLERK",
       clerkUserId: "user_cookie",
