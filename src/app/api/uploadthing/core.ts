@@ -652,6 +652,88 @@ export const ourFileRouter = {
         userId: metadata.userId,
       };
     }),
+
+  /**
+   * Event AI agent avatar (#1228).
+   *
+   * Security boundary:
+   * - Auth: site admin only — matches updateAiAgent's requireAdmin() gate
+   *   in settings/actions.ts exactly. Checked inline via getCurrentUser()
+   *   rather than calling requireAdmin() directly: that helper calls
+   *   Next's redirect() on failure, which is a page/action-context
+   *   behavior that doesn't belong in UploadThing middleware — an
+   *   UploadThingError is the correct failure signal here.
+   * - Types: exact MIME routes only (png/jpeg/webp; no SVG XSS vector).
+   * - Cap: 4MB (avatar-sized; reuses the logo-sized event-image helpers,
+   *   same as profileAvatar above).
+   * - Persistence: onUploadComplete returns the hosted URL only; the client
+   *   writes it into the existing ai-agent form's agentAvatarUrl field and
+   *   saves through the existing updateAiAgent action. Rejected uploads are
+   *   cleaned up via rejectUploadedFile.
+   */
+  aiAgentAvatar: f(PROFILE_AVATAR_UPLOADTHING_ROUTES)
+    .middleware(async ({ files }) => {
+      if (!isClerkConfigured) {
+        throw new UploadThingError('Unauthorized');
+      }
+      const user = await getCurrentUser();
+      if (!user || user.role !== 'admin') {
+        throw new UploadThingError('Unauthorized');
+      }
+
+      // Validate client-declared files BEFORE presigning (finding 1
+      // discipline) — same logo-sized candidate check as profileAvatar.
+      const candidates = validateEventImageUploadCandidate(
+        files.map((file) => ({
+          name: file.name,
+          size: file.size,
+          type: file.type,
+        })),
+        'logo'
+      );
+      if (!candidates.ok) {
+        throw new UploadThingError(candidates.error);
+      }
+
+      return { userId: user.id };
+    })
+    .onUploadComplete(async ({ metadata, file }) => {
+      const contentType = file.type || 'application/octet-stream';
+      if (!isAllowedEventImageContentType(contentType)) {
+        console.error('Rejected ai-agent-avatar content type after upload', contentType);
+        return rejectUploadedFile(file.key, {
+          ok: false as const,
+          error: 'File type not allowed',
+        });
+      }
+      if (
+        !Number.isFinite(file.size) ||
+        file.size <= 0 ||
+        file.size > EVENT_IMAGE_LOGO_MAX_BYTES
+      ) {
+        return rejectUploadedFile(file.key, {
+          ok: false as const,
+          error: `File must be between 1 byte and ${EVENT_IMAGE_LOGO_MAX_BYTES} bytes`,
+        });
+      }
+
+      const url = file.ufsUrl || file.url;
+      if (!url || !isAllowedUploadThingUrl(url)) {
+        console.error('Rejected non-UploadThing ai-agent-avatar URL');
+        return rejectUploadedFile(file.key, {
+          ok: false as const,
+          error: 'Invalid file URL',
+        });
+      }
+
+      return {
+        ok: true as const,
+        url,
+        contentType,
+        sizeBytes: file.size,
+        userId: metadata.userId,
+      };
+    }),
 } satisfies FileRouter;
 
 export type OurFileRouter = typeof ourFileRouter;

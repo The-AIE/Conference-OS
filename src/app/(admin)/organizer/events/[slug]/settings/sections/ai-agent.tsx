@@ -10,6 +10,8 @@ import { Event } from '@prisma/client';
 import { FieldHelp, fieldHelpDescribedById } from '@/components/field-help';
 import { updateAiAgent } from '../actions';
 import { toast } from 'sonner';
+import { UploadButton } from '@/lib/uploadthing';
+import { extractUploadRejectionMessage } from '@/lib/project-collab-core';
 
 interface AiAgentSectionProps {
   event: Event;
@@ -115,11 +117,11 @@ export default function AiAgentSection({ event }: AiAgentSectionProps) {
 
               <div>
                 <label
-                  htmlFor="ai-agent-avatar-url"
+                  htmlFor="ai-agent-avatar-upload"
                   className="mb-2 flex items-center gap-1.5 text-sm font-medium text-gray-300"
                 >
-                  Avatar Image URL
-                  <FieldHelp fieldKey="ai-agent.avatarUrl" label="Avatar Image URL" />
+                  Avatar
+                  <FieldHelp fieldKey="ai-agent.avatarUrl" label="Avatar" />
                 </label>
                 <div className="flex items-center gap-3">
                   {agentAvatarUrl ? (
@@ -134,16 +136,64 @@ export default function AiAgentSection({ event }: AiAgentSectionProps) {
                       {(agentName || 'A').charAt(0).toUpperCase()}
                     </div>
                   )}
-                  <input
-                    id="ai-agent-avatar-url"
-                    type="url"
-                    value={agentAvatarUrl}
-                    onChange={(e) => setAgentAvatarUrl(e.target.value)}
-                    disabled={isLoading}
-                    placeholder="https://…/avatar.png"
+                  <div
+                    id="ai-agent-avatar-upload"
+                    className={isLoading ? 'pointer-events-none opacity-50' : '[&_label]:cursor-pointer'}
+                    aria-disabled={isLoading || undefined}
                     aria-describedby={fieldHelpDescribedById('ai-agent.avatarUrl')}
-                    className="flex-1 rounded-lg bg-gray-700 border border-gray-600 px-4 py-2 text-white placeholder-gray-400 focus:border-blue-500 focus:outline-none disabled:opacity-50"
-                  />
+                  >
+                    <UploadButton
+                      endpoint="aiAgentAvatar"
+                      onClientUploadComplete={(res) => {
+                        const rejectionMessage = extractUploadRejectionMessage(res);
+                        if (rejectionMessage) {
+                          toast.error(rejectionMessage);
+                          return;
+                        }
+                        const first = res?.[0];
+                        const serverData = first?.serverData as
+                          | { ok?: boolean; url?: string }
+                          | undefined;
+                        const url =
+                          (serverData?.ok !== false && serverData?.url) ||
+                          first?.ufsUrl ||
+                          first?.url;
+                        if (!url || typeof url !== 'string') {
+                          toast.error('Upload completed but no URL was returned');
+                          return;
+                        }
+                        setAgentAvatarUrl(url);
+                        toast.success('Avatar uploaded — save to apply');
+                      }}
+                      onUploadError={(uploadError) => {
+                        toast.error(uploadError.message || 'Upload failed');
+                      }}
+                      appearance={{
+                        button:
+                          'ut-ready:bg-blue-600 ut-uploading:bg-blue-700 text-xs text-white rounded-md px-3 py-2 border border-transparent hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2',
+                        allowedContent: 'text-[10px] text-gray-400',
+                        container: 'flex flex-col items-start gap-1',
+                      }}
+                      content={{
+                        button({ ready, isUploading }) {
+                          if (isUploading) return 'Uploading…';
+                          if (ready) return 'Upload avatar';
+                          return 'Preparing…';
+                        },
+                        allowedContent: 'PNG, JPG, or WebP · max 4MB',
+                      }}
+                    />
+                  </div>
+                  {agentAvatarUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setAgentAvatarUrl('')}
+                      disabled={isLoading}
+                      className="text-xs text-gray-400 hover:text-gray-200 disabled:opacity-50"
+                    >
+                      Remove
+                    </button>
+                  )}
                 </div>
               </div>
 
