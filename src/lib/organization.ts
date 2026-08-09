@@ -12,128 +12,32 @@
  * src/app/page.tsx, which is what made this codebase serve exactly one
  * conference.
  *
- * Validation lives here as PURE functions so it can be unit-tested without a
- * database, and so the server action and any future API surface share one
- * definition of "valid" rather than drifting apart.
+ * Pure form validation lives in organization-form.ts (client-safe). This
+ * module re-exports those helpers for server callers and unit tests, and owns
+ * the DB accessors that require prisma.
  */
 
 import type { Organization } from '@prisma/client';
 import { prisma } from '@/lib/db';
 import { withSerializableRetry } from '@/lib/prisma-retry';
 
-/** Fields an organizer may edit. `id`, timestamps and relations are excluded. */
-export const ORGANIZATION_TEXT_FIELDS = [
-  'name',
-  'tagline',
-  'logoUrl',
-  'faviconUrl',
-  'location',
-  'blurb',
-  'heroHeadline',
-  'heroSubhead',
-  'sizzleVideoUrl',
-  'sizzlePosterUrl',
-  'contactEmail',
-  'newsletterUrl',
-  'linkedinUrl',
-  'youtubeUrl',
-  'xUrl',
-  'instagramUrl',
-  'facebookUrl',
-] as const;
+export {
+  ORGANIZATION_TEXT_FIELDS,
+  ORGANIZATION_URL_FIELDS,
+  ORGANIZATION_IMAGE_URL_FIELDS,
+  ORGANIZATION_URL_MAX_LENGTH,
+  isValidUrlOrPath,
+  organizationUrlFieldError,
+  isValidEmail,
+  validateOrganizationInput,
+  normalizeOrganizationInput,
+} from '@/lib/organization-form';
 
-export type OrganizationTextField = (typeof ORGANIZATION_TEXT_FIELDS)[number];
-
-/**
- * Fields validated as URLs.
- *
- * logoUrl, faviconUrl and sizzlePosterUrl are commonly site-relative paths
- * (`/brand/space-jam-lockup.svg`), so a leading-slash path counts as valid —
- * rejecting those would make the seeded defaults un-saveable through the UI,
- * which is exactly the kind of inconsistency that erodes trust in a form.
- */
-export const ORGANIZATION_URL_FIELDS: readonly OrganizationTextField[] = [
-  'logoUrl',
-  'faviconUrl',
-  'sizzleVideoUrl',
-  'sizzlePosterUrl',
-  'newsletterUrl',
-  'linkedinUrl',
-  'youtubeUrl',
-  'xUrl',
-  'instagramUrl',
-  'facebookUrl',
-];
-
-export type OrganizationFormInput = Partial<Record<OrganizationTextField, string>> & {
-  featuredEventId?: string | null;
-};
-
-export type OrganizationFieldErrors = Partial<Record<OrganizationTextField, string>>;
-
-/** True for an absolute URL, or a site-relative path beginning with a slash. */
-export function isValidUrlOrPath(value: string): boolean {
-  const trimmed = value.trim();
-  if (trimmed === '') return true; // optional
-  if (trimmed.startsWith('/')) return !trimmed.startsWith('//');
-  try {
-    const parsed = new URL(trimmed);
-    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
-  } catch {
-    return false;
-  }
-}
-
-/** Deliberately permissive: shape check only, never a deliverability claim. */
-export function isValidEmail(value: string): boolean {
-  const trimmed = value.trim();
-  if (trimmed === '') return true; // optional
-  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(trimmed);
-}
-
-/**
- * Validate a submitted form. Returns field-level errors rather than throwing,
- * so the UI can mark the offending input instead of showing one opaque banner.
- * An empty object means valid.
- */
-export function validateOrganizationInput(
-  input: OrganizationFormInput
-): OrganizationFieldErrors {
-  const errors: OrganizationFieldErrors = {};
-
-  if (!input.name || input.name.trim() === '') {
-    errors.name = 'A site name is required — it appears in the nav, footer and page titles.';
-  }
-
-  for (const field of ORGANIZATION_URL_FIELDS) {
-    const value = input[field];
-    if (value !== undefined && !isValidUrlOrPath(value)) {
-      errors[field] = 'Enter a full URL (https://…) or a site path starting with /.';
-    }
-  }
-
-  if (input.contactEmail !== undefined && !isValidEmail(input.contactEmail)) {
-    errors.contactEmail = 'Enter a valid email address.';
-  }
-
-  return errors;
-}
-
-/** Normalise for storage: trim everything, and store empty strings as null. */
-export function normalizeOrganizationInput(
-  input: OrganizationFormInput
-): Record<string, string | null> {
-  const out: Record<string, string | null> = {};
-  for (const field of ORGANIZATION_TEXT_FIELDS) {
-    const value = input[field];
-    if (value === undefined) continue;
-    const trimmed = value.trim();
-    out[field] = trimmed === '' ? null : trimmed;
-  }
-  // name is required, so never let it become null.
-  if (out.name === null) delete out.name;
-  return out;
-}
+export type {
+  OrganizationTextField,
+  OrganizationFormInput,
+  OrganizationFieldErrors,
+} from '@/lib/organization-form';
 
 /**
  * Read the singleton.

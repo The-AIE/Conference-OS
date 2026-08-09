@@ -171,6 +171,43 @@ describe('saveOrganization', () => {
     expect(mocks.txUpdate).not.toHaveBeenCalled();
   });
 
+  it('rejects an inlined data: logo without writing (#1209) — fields store URLs, not base64', async () => {
+    // Under the 1MB body limit a data: URI still reaches the action; it must
+    // fail closed with a field error rather than attempting to persist a
+    // multi-kilobyte blob into logoUrl (a URL column).
+    const result = await saveOrganization({
+      name: 'AI Space Jam',
+      logoUrl: 'data:image/webp;base64,UklGRpzMAwBXRUJQVlA4IJDMAwCwq',
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.errors?.logoUrl).toMatch(/inlined|data:/i);
+    expect(mocks.transaction).not.toHaveBeenCalled();
+    expect(mocks.txFindFirst).not.toHaveBeenCalled();
+    expect(mocks.txCreate).not.toHaveBeenCalled();
+    expect(mocks.txUpdate).not.toHaveBeenCalled();
+  });
+
+  it('saves when logoUrl is a short https URL (#1209 positive path)', async () => {
+    mocks.txFindFirst.mockResolvedValue({ id: 'org-1' });
+    mocks.txUpdate.mockResolvedValue({ id: 'org-1' });
+
+    const result = await saveOrganization({
+      name: 'AI Space Jam',
+      logoUrl: 'https://cdn.example.com/brand/logo.webp',
+    });
+
+    expect(result).toEqual({ ok: true });
+    expect(mocks.txUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'org-1' },
+        data: expect.objectContaining({
+          logoUrl: 'https://cdn.example.com/brand/logo.webp',
+        }),
+      })
+    );
+  });
+
   it('requires admin before writing anything', async () => {
     mocks.requireAdmin.mockRejectedValue(new Error('nope'));
 

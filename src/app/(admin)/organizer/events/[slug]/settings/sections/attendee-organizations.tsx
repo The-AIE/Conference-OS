@@ -8,6 +8,7 @@
 import { useState } from 'react';
 import { ChevronDown, ChevronUp, Plus, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
+import { urlFieldError } from '@/lib/url-field-guard';
 import {
   createAttendeeOrganization,
   deleteAttendeeOrganization,
@@ -97,6 +98,15 @@ export default function AttendeeOrganizationsSection({
       toast.error('Organization name is required');
       return;
     }
+    // #1209: shared client-safe URL guard before the server action.
+    const logoError = urlFieldError(newLogoUrl, {
+      label: 'Organization logo URL',
+      allowSiteRelativePath: false,
+    });
+    if (logoError) {
+      toast.error(logoError);
+      return;
+    }
     setIsBusy(true);
     try {
       const row = await createAttendeeOrganization(eventId, {
@@ -120,6 +130,14 @@ export default function AttendeeOrganizationsSection({
     org: AttendeeOrganizationDto,
     patch: { name: string; logoUrl: string }
   ) => {
+    const logoError = urlFieldError(patch.logoUrl, {
+      label: 'Organization logo URL',
+      allowSiteRelativePath: false,
+    });
+    if (logoError) {
+      toast.error(logoError);
+      return;
+    }
     setIsBusy(true);
     try {
       const row = await updateAttendeeOrganization(eventId, org.id, {

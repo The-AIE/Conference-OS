@@ -18,6 +18,7 @@ import {
 } from '@/lib/event-page-config';
 import { getEventTypeLabel } from '@/lib/event-type';
 import { getReadableTextColor } from '@/lib/theme';
+import { urlFieldError } from '@/lib/url-field-guard';
 import {
   updateEventPageConfig,
   type AttendeeOrganizationDto,
@@ -151,6 +152,24 @@ export default function PublicPageSection({
   const handleSave = async () => {
     if (accentColor && !HEX_RE.test(accentColor)) {
       toast.error('Accent color must be a hex value like #ef8b39');
+      return;
+    }
+    // #1209: shared client-safe URL guard — data:/over-length must not leave
+    // the browser (Next server-action body limit). Server still validates.
+    const logoError = urlFieldError(logoUrl, {
+      label: 'Public page logo URL',
+      allowSiteRelativePath: false,
+    });
+    if (logoError) {
+      toast.error(logoError);
+      return;
+    }
+    const heroError = urlFieldError(heroImageUrl, {
+      label: 'Hero image URL',
+      allowSiteRelativePath: false,
+    });
+    if (heroError) {
+      toast.error(heroError);
       return;
     }
     setIsLoading(true);

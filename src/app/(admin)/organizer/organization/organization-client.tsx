@@ -9,7 +9,11 @@ import { useState } from 'react';
 import { toast } from 'sonner';
 import type { Organization } from '@prisma/client';
 import { saveOrganization } from './actions';
-import type { OrganizationFieldErrors, OrganizationTextField } from '@/lib/organization';
+import {
+  validateOrganizationInput,
+  type OrganizationFieldErrors,
+  type OrganizationTextField,
+} from '@/lib/organization-form';
 
 export interface EventOption {
   id: string;
@@ -65,11 +69,16 @@ const SECTIONS: Array<{
     fields: [
       { key: 'name', label: 'Site name', help: 'Required. Appears wherever the site names itself.', placeholder: 'AI Space Jam' },
       { key: 'tagline', label: 'Tagline', help: 'Site copy, not part of the logo lockup.', placeholder: 'The Spacial AI Community' },
-      { key: 'logoUrl', label: 'Logo', help: 'Full URL or a site path such as /brand/space-jam-lockup.svg.', placeholder: '/brand/space-jam-lockup.svg' },
+      {
+        key: 'logoUrl',
+        label: 'Logo URL',
+        help: 'Full URL (https://…) or a site path such as /brand/space-jam-lockup.svg. Do not paste an inlined image (data:…); host the file and use its URL.',
+        placeholder: '/brand/space-jam-lockup.svg',
+      },
       {
         key: 'faviconUrl',
-        label: 'Favicon / square mark',
-        help: 'Site-wide tab icon (homepage and non-event pages). Use a square PNG/SVG. Per-event icons are generated from each event logo under Branding. Leave blank for the default ConferenceOS icons.',
+        label: 'Favicon / square mark URL',
+        help: 'Site-wide tab icon (homepage and non-event pages). Square PNG/SVG as a URL or site path — not an inlined data: image. Per-event icons come from each event logo under Branding. Leave blank for the default ConferenceOS icons.',
         placeholder: '/brand/space-jam-mark.svg',
       },
       { key: 'location', label: 'Location', placeholder: 'Low Earth Orbit · 408 km' },
@@ -83,7 +92,11 @@ const SECTIONS: Array<{
       { key: 'heroHeadline', label: 'Hero headline', help: 'Overrides the event name in the hero.' },
       { key: 'heroSubhead', label: 'Hero subhead', multiline: true, help: 'Overrides the event description.' },
       { key: 'sizzleVideoUrl', label: 'Sizzle reel URL', help: 'Leave blank and the reel section hides itself.' },
-      { key: 'sizzlePosterUrl', label: 'Sizzle poster image' },
+      {
+        key: 'sizzlePosterUrl',
+        label: 'Sizzle poster image URL',
+        help: 'HTTPS URL or site path to a poster image. Inlined data: images are not supported.',
+      },
     ],
   },
   {
@@ -116,6 +129,17 @@ export default function OrganizationClient({ organization, events }: Props) {
   const onSave = async () => {
     setSaving(true);
     setErrors({});
+    // Client-side first (#1209): a multi-MB data: URI in logo/favicon/poster
+    // exceeds Next's default 1MB server-action body limit, so the action never
+    // runs and the organizer only saw a generic failure. Reject here with the
+    // same pure validator the server uses.
+    const clientErrors = validateOrganizationInput(form);
+    if (Object.keys(clientErrors).length > 0) {
+      setErrors(clientErrors);
+      toast.error('Some fields need attention.');
+      setSaving(false);
+      return;
+    }
     try {
       const result = await saveOrganization(form);
       if (result.ok) {
@@ -126,8 +150,21 @@ export default function OrganizationClient({ organization, events }: Props) {
       } else {
         toast.error(result.message ?? 'Could not save.');
       }
-    } catch {
-      toast.error('Could not save. Please try again.');
+    } catch (error) {
+      // Body-size and similar transport failures still surface if something
+      // slips past client validation; prefer a specific recovery hint.
+      const message = error instanceof Error ? error.message : '';
+      // Match only genuine body-size signals. "Failed to find Server Action"
+      // also fires on a stale client or deployment mismatch — saves with no
+      // image URL at all — and blaming an oversized image there sends the
+      // organizer chasing the wrong field (CodeRabbit, #1209).
+      if (/\b413\b|body exceeded|(?:body|payload).{0,20}too large/i.test(message)) {
+        toast.error(
+          'One of the image URL fields is too large to save. Use an https:// URL or site path, not an inlined image.'
+        );
+      } else {
+        toast.error('Could not save. Please try again.');
+      }
     } finally {
       setSaving(false);
     }

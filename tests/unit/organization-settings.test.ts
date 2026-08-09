@@ -24,12 +24,15 @@ vi.mock('@/lib/db', () => ({
 }));
 
 import {
+  ORGANIZATION_IMAGE_URL_FIELDS,
   ORGANIZATION_URL_FIELDS,
+  ORGANIZATION_URL_MAX_LENGTH,
   getOrCreateOrganization,
   getOrganization,
   isValidEmail,
   isValidUrlOrPath,
   normalizeOrganizationInput,
+  organizationUrlFieldError,
   validateOrganizationInput,
 } from '@/lib/organization';
 
@@ -57,6 +60,57 @@ describe('isValidUrlOrPath', () => {
     expect(isValidUrlOrPath('javascript:alert(1)')).toBe(false);
     // Protocol-relative is ambiguous and a common paste error.
     expect(isValidUrlOrPath('//example.com/logo.svg')).toBe(false);
+  });
+
+  it('rejects data: URIs — Organization image columns store URLs, not inlined files (#1209)', () => {
+    // The live bug: Banner/Logo held data:image/webp;base64,… which is not a
+    // URL column value. Shape check must fail closed for data: so a short
+    // inlined blob cannot sneak past as "valid" just because URL() parses it.
+    expect(
+      isValidUrlOrPath('data:image/webp;base64,UklGRpzMAwBXRUJQVlA4IJDMAwCwq')
+    ).toBe(false);
+    expect(isValidUrlOrPath('data:image/png;base64,iVBORw0KGgo=')).toBe(false);
+  });
+});
+
+describe('organizationUrlFieldError (#1209)', () => {
+  it('accepts empty, https, and site-relative paths', () => {
+    expect(organizationUrlFieldError('')).toBeUndefined();
+    expect(organizationUrlFieldError('   ')).toBeUndefined();
+    expect(organizationUrlFieldError('https://cdn.example.com/logo.webp')).toBeUndefined();
+    expect(organizationUrlFieldError('/brand/space-jam-lockup.svg')).toBeUndefined();
+  });
+
+  it('names inlined data: images specifically so the organizer knows what to do', () => {
+    // Generic "enter a URL" is true but useless when the field already looks
+    // like a URL and the real problem is base64 payload. Message must say
+    // data:/inlined and point at hosting + https/path.
+    const error = organizationUrlFieldError(
+      'data:image/webp;base64,UklGRpzMAwBXRUJQVlA4IJDMAwCwq'
+    );
+    expect(error).toBeDefined();
+    expect(error).toMatch(/inlined|data:/i);
+    expect(error).toMatch(/https:\/\/|host/i);
+  });
+
+  it('rejects values longer than ORGANIZATION_URL_MAX_LENGTH before they can blow the server-action body', () => {
+    // Next server actions default to a 1MB body limit. A multi-MB data URI
+    // never reaches validateOrganizationInput on the server. Cap URL fields
+    // well below that (2_048 chars — same as url-validation) so the pure
+    // client pre-check can flag the field without posting.
+    const oversized = `https://cdn.example.com/${'a'.repeat(ORGANIZATION_URL_MAX_LENGTH)}`;
+    expect(oversized.length).toBeGreaterThan(ORGANIZATION_URL_MAX_LENGTH);
+    const error = organizationUrlFieldError(oversized);
+    expect(error).toBeDefined();
+    expect(error).toMatch(/URL|characters|inlined/i);
+  });
+
+  it('prefers the data: diagnosis over the length diagnosis for huge inlined images', () => {
+    // A realistic pasted WebP banner is both data: AND multi-MB. The recovery
+    // step is "host it", not "shorten the string".
+    const hugeDataUri = `data:image/webp;base64,${'A'.repeat(50_000)}`;
+    const error = organizationUrlFieldError(hugeDataUri);
+    expect(error).toMatch(/inlined|data:/i);
   });
 });
 
@@ -111,6 +165,29 @@ describe('validateOrganizationInput', () => {
 
   it('flags a bad email', () => {
     expect(validateOrganizationInput({ name: 'Valid', contactEmail: 'bad' }).contactEmail).toBeDefined();
+  });
+
+  it('rejects inlined data: images on every image URL field with an actionable message (#1209)', () => {
+    // logoUrl / faviconUrl / sizzlePosterUrl are URL columns. Pasting a
+    // data:image/… base64 blob is the shape that made save fail silently
+    // when the payload exceeded the 1MB server-action body limit.
+    const dataUri = 'data:image/webp;base64,UklGRpzMAwBXRUJQVlA4IJDMAwCwq';
+    for (const field of ORGANIZATION_IMAGE_URL_FIELDS) {
+      const errors = validateOrganizationInput({ name: 'Valid', [field]: dataUri });
+      expect(errors[field], `${field} must reject data: URIs`).toBeDefined();
+      expect(errors[field]).toMatch(/inlined|data:/i);
+    }
+  });
+
+  it('still accepts a realistic short https logo so a correct save is not blocked (#1209)', () => {
+    expect(
+      validateOrganizationInput({
+        name: 'AI Space Jam',
+        logoUrl: 'https://cdn.example.com/brand/banner.webp',
+        faviconUrl: '/brand/space-jam-mark.svg',
+        sizzlePosterUrl: 'https://cdn.example.com/poster.jpg',
+      })
+    ).toEqual({});
   });
 });
 

@@ -16,6 +16,7 @@ import {
   matchThemePreset,
   type ThemePreset,
 } from '@/lib/theme';
+import { urlFieldError } from '@/lib/url-field-guard';
 import {
   VISUAL_TEMPLATES,
   VISUAL_TEMPLATE_IDS,
@@ -111,6 +112,27 @@ export default function BrandingSection({ event }: BrandingSectionProps) {
     ] as const) {
       if (v && !HEX_RE.test(v)) {
         toast.error(`${label} must be a hex value like #307fe2`);
+        return;
+      }
+    }
+
+    // #1209: reject data:/over-length logo URLs client-side before the action
+    // (same shared guard as org settings + event details banner).
+    const logoUrlError = urlFieldError(logoUrl, {
+      label: 'Logo URL',
+      allowSiteRelativePath: true,
+    });
+    if (logoUrlError) {
+      toast.error(logoUrlError);
+      return;
+    }
+    if (faviconMode === 'custom') {
+      const faviconError = urlFieldError(faviconSourceUrl, {
+        label: 'Favicon URL',
+        allowSiteRelativePath: true,
+      });
+      if (faviconError) {
+        toast.error(faviconError);
         return;
       }
     }

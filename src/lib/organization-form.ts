@@ -1,0 +1,164 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+/*
+ * Organization form validation — pure helpers only (no DB).
+ *
+ * Split from organization.ts so the organizer client can pre-validate before
+ * calling the server action (#1209) without pulling prisma / server-only into
+ * the browser bundle. organization.ts re-exports these for server callers and
+ * existing unit tests.
+ *
+ * URL-field shape checks live in url-field-guard.ts so the same client-safe
+ * guard is shared with event settings and any future form that posts a URL.
+ */
+
+import {
+  URL_FIELD_MAX_LENGTH,
+  isValidUrlOrPath,
+  urlFieldError,
+} from '@/lib/url-field-guard';
+
+/** Fields an organizer may edit. `id`, timestamps and relations are excluded. */
+export const ORGANIZATION_TEXT_FIELDS = [
+  'name',
+  'tagline',
+  'logoUrl',
+  'faviconUrl',
+  'location',
+  'blurb',
+  'heroHeadline',
+  'heroSubhead',
+  'sizzleVideoUrl',
+  'sizzlePosterUrl',
+  'contactEmail',
+  'newsletterUrl',
+  'linkedinUrl',
+  'youtubeUrl',
+  'xUrl',
+  'instagramUrl',
+  'facebookUrl',
+] as const;
+
+export type OrganizationTextField = (typeof ORGANIZATION_TEXT_FIELDS)[number];
+
+/**
+ * Fields validated as URLs.
+ *
+ * logoUrl, faviconUrl and sizzlePosterUrl are commonly site-relative paths
+ * (`/brand/space-jam-lockup.svg`), so a leading-slash path counts as valid —
+ * rejecting those would make the seeded defaults un-saveable through the UI,
+ * which is exactly the kind of inconsistency that erodes trust in a form.
+ */
+export const ORGANIZATION_URL_FIELDS: readonly OrganizationTextField[] = [
+  'logoUrl',
+  'faviconUrl',
+  'sizzleVideoUrl',
+  'sizzlePosterUrl',
+  'newsletterUrl',
+  'linkedinUrl',
+  'youtubeUrl',
+  'xUrl',
+  'instagramUrl',
+  'facebookUrl',
+];
+
+/**
+ * Image URL columns that organizers sometimes paste as inlined `data:` URIs
+ * (issue #1209). These are URL fields — not file storage — so inlined base64
+ * must be rejected with a specific message, and never posted through a server
+ * action (a multi-MB WebP exceeds Next's default 1MB body limit and the save
+ * fails with a generic client catch, not a field error).
+ */
+export const ORGANIZATION_IMAGE_URL_FIELDS: readonly OrganizationTextField[] = [
+  'logoUrl',
+  'faviconUrl',
+  'sizzlePosterUrl',
+];
+
+/**
+ * Hard cap on every URL field. Matches shared `URL_FIELD_MAX_LENGTH` /
+ * `DEFAULT_HTTP_URL_MAX_LENGTH`. A real URL never needs more; a base64 data
+ * URI often does — rejecting early keeps the payload under the server-action
+ * body limit.
+ */
+export const ORGANIZATION_URL_MAX_LENGTH = URL_FIELD_MAX_LENGTH;
+
+export type OrganizationFormInput = Partial<Record<OrganizationTextField, string>> & {
+  featuredEventId?: string | null;
+};
+
+export type OrganizationFieldErrors = Partial<Record<OrganizationTextField, string>>;
+
+/** Re-export shared path/URL shape check (site-relative paths allowed). */
+export { isValidUrlOrPath };
+
+/**
+ * Field-level URL check with specific, actionable messages (#1209).
+ * Thin wrapper over the shared client-safe guard; keeps site-relative paths
+ * valid for seeded brand defaults.
+ */
+export function organizationUrlFieldError(value: string): string | undefined {
+  return urlFieldError(value, {
+    maxLength: ORGANIZATION_URL_MAX_LENGTH,
+    allowSiteRelativePath: true,
+  });
+}
+
+/** Deliberately permissive: shape check only, never a deliverability claim. */
+export function isValidEmail(value: string): boolean {
+  const trimmed = value.trim();
+  if (trimmed === '') return true; // optional
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(trimmed);
+}
+
+/**
+ * Validate a submitted form. Returns field-level errors rather than throwing,
+ * so the UI can mark the offending input instead of showing one opaque banner.
+ * An empty object means valid.
+ *
+ * Safe to run on the client (pure). Call it before the server action so
+ * oversized/inlined image values are rejected without hitting the 1MB body
+ * limit (#1209).
+ */
+export function validateOrganizationInput(
+  input: OrganizationFormInput
+): OrganizationFieldErrors {
+  const errors: OrganizationFieldErrors = {};
+
+  if (!input.name || input.name.trim() === '') {
+    errors.name = 'A site name is required — it appears in the nav, footer and page titles.';
+  }
+
+  for (const field of ORGANIZATION_URL_FIELDS) {
+    const value = input[field];
+    if (value === undefined) continue;
+    const fieldError = organizationUrlFieldError(value);
+    if (fieldError) errors[field] = fieldError;
+  }
+
+  if (input.contactEmail !== undefined && !isValidEmail(input.contactEmail)) {
+    errors.contactEmail = 'Enter a valid email address.';
+  }
+
+  return errors;
+}
+
+/** Normalise for storage: trim everything, and store empty strings as null. */
+export function normalizeOrganizationInput(
+  input: OrganizationFormInput
+): Record<string, string | null> {
+  const out: Record<string, string | null> = {};
+  for (const field of ORGANIZATION_TEXT_FIELDS) {
+    const value = input[field];
+    if (value === undefined) continue;
+    const trimmed = value.trim();
+    out[field] = trimmed === '' ? null : trimmed;
+  }
+  // name is required, so never let it become null.
+  if (out.name === null) delete out.name;
+  return out;
+}

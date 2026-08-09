@@ -8,6 +8,11 @@
 import { useState } from 'react';
 import { Event, EventFormat, EventStatus, EventType } from '@prisma/client';
 import { FieldHelp, fieldHelpDescribedById } from '@/components/field-help';
+import {
+  validateEventDetailsUrlFields,
+  type EventDetailsFieldErrors,
+  type EventDetailsUrlField,
+} from '@/lib/event-details-form';
 import { EVENT_TYPE_OPTIONS } from '@/lib/event-type';
 import {
   updateEventDetails,
@@ -53,6 +58,7 @@ const TIMEZONE_SUGGESTIONS = [
 
 export default function EventDetailsSection({ event }: EventDetailsSectionProps) {
   const [isLoading, setIsLoading] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState<EventDetailsFieldErrors>({});
   const [scheduleConfirm, setScheduleConfirm] = useState<{
     sessionCount: number;
   } | null>(null);
@@ -79,6 +85,20 @@ export default function EventDetailsSection({ event }: EventDetailsSectionProps)
       ...prev,
       [name]: value,
     }));
+    if (
+      name === 'bannerUrl' ||
+      name === 'websiteUrl' ||
+      name === 'linkedinUrl'
+    ) {
+      const key = name as EventDetailsUrlField;
+      if (fieldErrors[key]) {
+        setFieldErrors((prev) => {
+          const next = { ...prev };
+          delete next[key];
+          return next;
+        });
+      }
+    }
   };
 
   const buildPayload = () => ({
@@ -98,9 +118,33 @@ export default function EventDetailsSection({ event }: EventDetailsSectionProps)
     hashtag: formData.hashtag || null,
   });
 
+  /**
+   * Client-side first (#1209): a multi-MB data: URI in Banner URL exceeds
+   * Next's default 1MB server-action body limit, so updateEventDetails never
+   * runs and the organizer only saw a generic failure. Reject here with the
+   * shared pure URL-field guard before any network write.
+   */
+  const validateUrlFieldsClientSide = (): boolean => {
+    const errors = validateEventDetailsUrlFields({
+      bannerUrl: formData.bannerUrl,
+      websiteUrl: formData.websiteUrl,
+      linkedinUrl: formData.linkedinUrl,
+    });
+    setFieldErrors(errors);
+    if (Object.keys(errors).length > 0) {
+      const first = errors.bannerUrl ?? errors.websiteUrl ?? errors.linkedinUrl;
+      toast.error(first ?? 'Some URL fields need attention.');
+      return false;
+    }
+    return true;
+  };
+
   const commitDetails = async (
     scheduleOnDateChange?: ScheduleOnDateChange
   ) => {
+    if (!validateUrlFieldsClientSide()) {
+      return;
+    }
     setIsLoading(true);
     try {
       const result = await updateEventDetails(
@@ -121,9 +165,14 @@ export default function EventDetailsSection({ event }: EventDetailsSectionProps)
           : 'Event details updated successfully'
       );
     } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : 'Failed to update event details'
-      );
+      const message = error instanceof Error ? error.message : '';
+      if (/body|too large|413|Body exceeded|Failed to find Server Action/i.test(message)) {
+        toast.error(
+          'One of the URL fields is too large to save. Use an https:// URL, not an inlined image.'
+        );
+      } else {
+        toast.error(message || 'Failed to update event details');
+      }
       console.error(error);
     } finally {
       setIsLoading(false);
@@ -361,25 +410,53 @@ export default function EventDetailsSection({ event }: EventDetailsSectionProps)
           <div className="flex flex-col gap-2 sm:flex-row sm:items-start">
             <input
               id="event-settings-banner-url"
-              type="url"
+              type="text"
               name="bannerUrl"
               value={formData.bannerUrl}
               onChange={handleChange}
               placeholder="https://example.com/banner.jpg"
+              aria-invalid={fieldErrors.bannerUrl ? true : undefined}
+              aria-describedby={
+                [
+                  'event-settings-banner-url-help',
+                  fieldErrors.bannerUrl
+                    ? 'event-settings-banner-url-error'
+                    : null,
+                ]
+                  .filter(Boolean)
+                  .join(' ') || undefined
+              }
               className="min-w-0 flex-1 rounded-lg border border-gray-600 bg-gray-700 px-4 py-2 text-white placeholder-gray-400 focus:border-blue-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
             />
             <EventImageUploadButton
               eventId={event.id}
               kind="banner"
               disabled={isLoading}
-              onUploaded={(url) =>
-                setFormData((prev) => ({ ...prev, bannerUrl: url }))
-              }
+              onUploaded={(url) => {
+                setFormData((prev) => ({ ...prev, bannerUrl: url }));
+                if (fieldErrors.bannerUrl) {
+                  setFieldErrors((prev) => {
+                    const next = { ...prev };
+                    delete next.bannerUrl;
+                    return next;
+                  });
+                }
+              }}
             />
           </div>
-          <p className="mt-1 text-xs text-gray-500">
-            Upload a PNG, JPG, or WebP (max 8MB), or paste an image URL.
+          <p id="event-settings-banner-url-help" className="mt-1 text-xs text-gray-500">
+            Upload a PNG, JPG, or WebP (max 8MB), or paste an https:// image URL.
+            Do not paste an inlined image (data:…); host the file and use its URL.
           </p>
+          {fieldErrors.bannerUrl && (
+            <p
+              id="event-settings-banner-url-error"
+              role="alert"
+              className="mt-1 text-sm text-red-400"
+            >
+              {fieldErrors.bannerUrl}
+            </p>
+          )}
         </div>
 
         <div>
@@ -391,13 +468,28 @@ export default function EventDetailsSection({ event }: EventDetailsSectionProps)
           </label>
           <input
             id="event-settings-website-url"
-            type="url"
+            type="text"
             name="websiteUrl"
             value={formData.websiteUrl}
             onChange={handleChange}
             placeholder="https://example.com"
+            aria-invalid={fieldErrors.websiteUrl ? true : undefined}
+            aria-describedby={
+              fieldErrors.websiteUrl
+                ? 'event-settings-website-url-error'
+                : undefined
+            }
             className="w-full rounded-lg border border-gray-600 bg-gray-700 px-4 py-2 text-white placeholder-gray-400 focus:border-blue-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
           />
+          {fieldErrors.websiteUrl && (
+            <p
+              id="event-settings-website-url-error"
+              role="alert"
+              className="mt-1 text-sm text-red-400"
+            >
+              {fieldErrors.websiteUrl}
+            </p>
+          )}
         </div>
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -427,13 +519,28 @@ export default function EventDetailsSection({ event }: EventDetailsSectionProps)
             </label>
             <input
               id="event-settings-linkedin-url"
-              type="url"
+              type="text"
               name="linkedinUrl"
               value={formData.linkedinUrl}
               onChange={handleChange}
               placeholder="https://linkedin.com/company/..."
+              aria-invalid={fieldErrors.linkedinUrl ? true : undefined}
+              aria-describedby={
+                fieldErrors.linkedinUrl
+                  ? 'event-settings-linkedin-url-error'
+                  : undefined
+              }
               className="w-full rounded-lg border border-gray-600 bg-gray-700 px-4 py-2 text-white placeholder-gray-400 focus:border-blue-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
             />
+            {fieldErrors.linkedinUrl && (
+              <p
+                id="event-settings-linkedin-url-error"
+                role="alert"
+                className="mt-1 text-sm text-red-400"
+              >
+                {fieldErrors.linkedinUrl}
+              </p>
+            )}
           </div>
         </div>
 

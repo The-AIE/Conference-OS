@@ -8,6 +8,7 @@
 import { useState } from 'react';
 import { Event } from '@prisma/client';
 import { FieldHelp, fieldHelpDescribedById } from '@/components/field-help';
+import { urlFieldError } from '@/lib/url-field-guard';
 import { updateAiAgent } from '../actions';
 import { toast } from 'sonner';
 import { UploadButton } from '@/lib/uploadthing';
@@ -27,6 +28,15 @@ export default function AiAgentSection({ event }: AiAgentSectionProps) {
   const [supportEmail, setSupportEmail] = useState(event.supportEmail || '');
 
   const handleSaveAiAgent = async () => {
+    // #1209: shared client-safe URL guard before the server action.
+    const avatarError = urlFieldError(agentAvatarUrl, {
+      label: 'Avatar Image URL',
+      allowSiteRelativePath: false,
+    });
+    if (avatarError) {
+      toast.error(avatarError);
+      return;
+    }
     setIsLoading(true);
     try {
       await updateAiAgent(event.id, {
