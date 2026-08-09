@@ -219,6 +219,97 @@ describe("requireAdminOrDemoEvent", () => {
     });
   });
 
+  /**
+   * #387 regression (hard AC for #1068): a cookie-less request on a demoMode
+   * organizer path must NEVER resolve to organizer access (mode admin/demo).
+   * Auto-grant on mere demoMode re-creates the exposure that returned
+   * "Revenue (actual) $367,500" at 200 for anonymous visitors.
+   *
+   * This test must fail if requireAdminOrDemoEvent is changed to:
+   *   if (event?.demoMode === true) return { mode: "demo", readOnly: true };
+   * without checking the session cookie. Verified by temporarily applying
+   * that auto-grant and confirming FAIL, then reapplying the dual-condition
+   * gate and confirming PASS.
+   */
+  it("#387 regression: cookie-less demoMode request never grants organizer access (no 200 data path)", async () => {
+    mocks.auth.mockResolvedValue({ userId: null });
+    mocks.findUnique.mockResolvedValue({ demoMode: true });
+    mocks.readDemoSessionCookies.mockResolvedValue({
+      active: false,
+      eventSlug: null,
+    });
+
+    const { requireAdminOrDemoEvent } = await freshAuth();
+
+    // Must reject (redirect) — a fulfilled { mode: "demo" } would mean the
+    // page could render organizer data at 200 without an explicit opt-in.
+    let granted: unknown = null;
+    let rejected: unknown = null;
+    try {
+      granted = await requireAdminOrDemoEvent("ai-space-jam");
+    } catch (err) {
+      rejected = err;
+    }
+
+    expect(granted).toBeNull();
+    expect(rejected).toBeTruthy();
+    expect(granted).not.toEqual({ mode: "demo", readOnly: true });
+    expect(granted).not.toEqual({ mode: "admin", readOnly: false });
+    // Dual-condition gate: cookie was consulted before deciding.
+    expect(mocks.readDemoSessionCookies).toHaveBeenCalled();
+    expect(rejected).toMatchObject({
+      digest: expect.stringMatching(
+        /NEXT_REDIRECT;replace;\/(demo-preview|sign-in)/
+      ),
+    });
+  });
+
+  it("preserves originally requested organizer path on interstitial redirect (#1068)", async () => {
+    mocks.auth.mockResolvedValue({ userId: null });
+    mocks.findUnique.mockResolvedValue({ demoMode: true });
+    mocks.readDemoSessionCookies.mockResolvedValue({
+      active: false,
+      eventSlug: null,
+    });
+
+    const { redirectToDemoPreviewInterstitial } = await freshAuth();
+    let digest = "";
+    try {
+      await redirectToDemoPreviewInterstitial(
+        "ai-space-jam",
+        "/organizer/events/ai-space-jam/checkin"
+      );
+    } catch (err) {
+      digest = String((err as { digest?: string })?.digest ?? err);
+    }
+    expect(digest).toContain(
+      "NEXT_REDIRECT;replace;/demo-preview?event=ai-space-jam"
+    );
+    expect(digest).toContain(
+      encodeURIComponent("/organizer/events/ai-space-jam/checkin")
+    );
+  });
+
+  it("non-demo event (all-things-ai-2027 style) still redirects anonymous to sign-in (#1068 AC)", async () => {
+    mocks.auth.mockResolvedValue({ userId: null });
+    mocks.findUnique.mockResolvedValue({ demoMode: false });
+    mocks.readDemoSessionCookies.mockResolvedValue({
+      active: false,
+      eventSlug: null,
+    });
+
+    const { requireAdminOrDemoEvent } = await freshAuth();
+    let digest = "";
+    try {
+      await requireAdminOrDemoEvent("all-things-ai-2027");
+    } catch (err) {
+      digest = String((err as { digest?: string })?.digest ?? err);
+    }
+    expect(digest).toContain("NEXT_REDIRECT;replace;/sign-in");
+    // Must not open the demo interstitial grant path for non-demo events.
+    expect(digest).not.toContain("/demo-preview");
+  });
+
   it("sends signed-in non-admin on demoMode event without cookie to interstitial (#1068)", async () => {
     mocks.auth.mockResolvedValue({ userId: "user_attendee" });
     mocks.currentUser.mockResolvedValue({
