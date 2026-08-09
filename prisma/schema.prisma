@@ -2173,6 +2173,33 @@ model EventIntegration {
   @@index([eventId])
 }
 
+/// Deployment-wide (site-level) integration settings, singleton like
+/// Organization but deliberately a SEPARATE model — never included in the
+/// public brand payload, the organizer-facing Organization read, or any
+/// existing broad-select path (#658). Real secrets are sealed at rest via
+/// sealField/openField (docs/runbooks/field-encryption.md) before this row
+/// is ever queried by app code; never select webinarApiKey in a list/index
+/// query, only in the single admin-only choke-point that needs the live
+/// value. Access is site-admin only.
+///
+/// Migrates what were per-event fields (Event.espProvider/espListId/
+/// espEnabled, Event.webinarApiKey) to one deployment-wide binding —
+/// existing per-event values are backfilled into this row, not dropped.
+/// Slack/Discord stay event-scoped (SlackIntegration/DiscordIntegration
+/// already @unique on eventId, already sealed via #502) because #658
+/// deliberately keeps a per-event channel override for those two.
+model SiteIntegrationSettings {
+  id            String       @id @default(cuid())
+  espProvider   EspProvider?
+  espListId     String?
+  espEnabled    Boolean      @default(false)
+  /// Sealed at rest: enc:v1:... via sealField(value, FIELD_AAD.SITE_WEBINAR_API_KEY).
+  /// Legacy plaintext dual-reads until the next save reseals it.
+  webinarApiKey String?
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+}
+
 /// A person an organizer has added as a CFP reviewer for an event. Reviewers
 /// may score submissions (CfpScore) but CANNOT approve talks — approval
 /// (status → ACCEPTED/DECLINED) stays organizer/admin-only. Additive.
