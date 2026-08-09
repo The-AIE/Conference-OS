@@ -102,6 +102,13 @@ describe("issueBoothStaffToken", () => {
       error: "Event sponsor not found for this event.",
     });
     expect(mocks.boothStaffTokenCreate).not.toHaveBeenCalled();
+    // Pin the actual event-scoping predicate, not just that the mock
+    // returned null -- a regression that drops the eventId filter would
+    // still pass this test without this assertion.
+    expect(mocks.eventSponsorFindFirst).toHaveBeenCalledWith({
+      where: { id: "sponsor_1", eventId: "evt_1" },
+      select: { id: true },
+    });
   });
 
   it("mints a token scoped to the verified sponsor and returns the raw secret once", async () => {
@@ -156,6 +163,14 @@ describe("revokeBoothStaffToken", () => {
       error: "Token not found for this event.",
     });
     expect(mocks.boothStaffTokenUpdate).not.toHaveBeenCalled();
+    // Pin the actual event-scoping predicate for the same reason as above.
+    expect(mocks.boothStaffTokenFindFirst).toHaveBeenCalledWith({
+      where: {
+        id: "tok_1",
+        eventSponsor: { eventId: "evt_other" },
+      },
+      select: { id: true, revokedAt: true, eventSponsorId: true },
+    });
   });
 
   it("is idempotent -- revoking an already-revoked token reports alreadyRevoked without a second write", async () => {
@@ -309,6 +324,11 @@ describe("captureBoothLead — device binding", () => {
           id: "tok_1",
           revokedAt: null,
           expiresAt: { gt: NOW },
+          // Without this branch asserted, a regression that drops the
+          // unbound-or-same-device condition could make legitimate repeat
+          // scans fail, or let a concurrent device silently overwrite the
+          // binding -- neither would be caught by the fields above alone.
+          OR: [{ deviceFingerprint: null }, { deviceFingerprint: DEVICE_A }],
         }),
         data: expect.objectContaining({
           deviceFingerprint: DEVICE_A,
