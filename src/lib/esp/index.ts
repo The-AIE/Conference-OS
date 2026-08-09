@@ -41,7 +41,16 @@ export interface EspProviderInterface {
 }
 
 export async function getEspProvider(
-  provider: string
+  provider: string,
+  /**
+   * Resolved list/publication id (#658 SiteIntegrationSettings, dual-read
+   * Event fallback). When omitted, each provider falls back to its own
+   * env var — callers that already resolved a binding (sync.ts) MUST pass
+   * it through here, or the provider silently reads the legacy env var
+   * regardless of what the resolved binding said, defeating the site-level
+   * override this was built for.
+   */
+  listId?: string | null
 ): Promise<EspProviderInterface | null> {
   try {
     switch (provider) {
@@ -49,7 +58,7 @@ export async function getEspProvider(
         const { BeehiivProvider } = await import(
           "@/lib/esp/providers/beehiiv"
         );
-        return new BeehiivProvider();
+        return new BeehiivProvider({ publicationId: listId ?? undefined });
       }
       case "KIT": {
         const { KitProvider } = await import("@/lib/esp/providers/kit");
@@ -59,7 +68,7 @@ export async function getEspProvider(
         const { MailchimpProvider } = await import(
           "@/lib/esp/providers/mailchimp"
         );
-        return new MailchimpProvider();
+        return new MailchimpProvider({ listId: listId ?? undefined });
       }
       case "ACTIVECAMPAIGN":
         return null;

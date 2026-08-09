@@ -1,8 +1,9 @@
 # Field-level encryption at rest (#95 / I-14)
 
-> **Scope, as of 2026-08-06:** OAuth tokens, webhook URLs, dietary /
-> accessibility registration answers, **and EventSponsor.contractUrl** are
-> wired. CE license maps remain catalogued-but-unwired (no write consumer yet).
+> **Scope, as of 2026-08-09:** OAuth tokens, webhook URLs, dietary /
+> accessibility registration answers, EventSponsor.contractUrl, **and
+> SiteIntegrationSettings.webinarApiKey** are wired. CE license maps remain
+> catalogued-but-unwired (no write consumer yet).
 > Booth/lead-capture token models are not on the schema (F-39). Issue #95 is
 > partially complete — do not claim full PII encryption until the remaining
 > catalog rows are wired.
@@ -143,6 +144,12 @@ live database without backup + dry-run review. Agents do not execute it.
 
 Slack/Discord webhooks: `scripts/backfill-slack-webhook-encryption.ts` (#502).
 
+Site integration settings: `scripts/backfill-site-integration-settings.ts`
+(#658). Dry-run is the default; `--apply` writes. The script refuses to run
+against a protected production host unless `BACKFILL_FORCE=1` is set after an
+explicit ops decision. It refuses to auto-pick when event configs diverge.
+Agents do not execute it.
+
 Dietary/accessibility answers seal on the next write; legacy plaintext rows
 are not bulk-backfilled here (operator procedure for answers, agents do not
 run it). `EventSponsor.contractUrl` is included in
@@ -156,6 +163,7 @@ npx vitest run tests/unit/field-encryption.test.ts
 npx vitest run tests/unit/secrets-encryption.test.ts
 npx vitest run tests/unit/registration-answer-encryption.test.ts
 npx vitest run tests/unit/event-sponsor-contract-encryption.test.ts
+npx vitest run tests/unit/site-integration-settings-encryption.test.ts
 ```
 
 Coverage includes round-trip encrypt/decrypt, random IV, AAD mismatch, tamper

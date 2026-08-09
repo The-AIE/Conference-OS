@@ -171,7 +171,10 @@ export async function syncRegistration(
     }
 
     // Get the ESP provider instance
-    const provider = await getEspProvider(espBinding.espProvider);
+    const provider = await getEspProvider(
+      espBinding.espProvider,
+      espBinding.espListId
+    );
     if (!provider) {
       return {
         success: false,

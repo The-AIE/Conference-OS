@@ -99,6 +99,33 @@ describe("groupDistinctEventEspConfigs (#658)", () => {
     expect(groups).toHaveLength(2);
   });
 
+  it("does not merge events that share a binding but hold different webinar keys", () => {
+    const groups = groupDistinctEventEspConfigs([
+      row({
+        id: "1",
+        slug: "a",
+        espEnabled: true,
+        espProvider: "BEEHIIV",
+        espListId: "pub_1",
+        webinarApiKey: "key-one",
+      }),
+      row({
+        id: "2",
+        slug: "b",
+        espEnabled: true,
+        espProvider: "BEEHIIV",
+        espListId: "pub_1",
+        webinarApiKey: "key-two",
+      }),
+    ]);
+    // Same espEnabled/espProvider/espListId, same hasWebinarApiKey=true —
+    // these must still land in separate groups, or one key is silently
+    // dropped when the second event merges into the first's group.
+    expect(groups).toHaveLength(2);
+    const plainKeys = groups.map((g) => g.webinarApiKeyPlain).sort();
+    expect(plainKeys).toEqual(["key-one", "key-two"]);
+  });
+
   it("keeps webinarApiKeyPlain only for seed paths (value present in pure helper)", () => {
     const groups = groupDistinctEventEspConfigs([
       row({

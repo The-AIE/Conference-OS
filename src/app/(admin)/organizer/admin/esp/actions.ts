@@ -78,10 +78,9 @@ export async function updateSiteEspConfigAction(
     );
     return {
       success: false,
-      error:
-        error instanceof Error
-          ? error.message
-          : "Failed to update site ESP configuration",
+      // Never surface error.message: it can reach Prisma and embed model/
+      // column/connection-target detail. Full detail is already logged above.
+      error: "Failed to update site ESP configuration",
     };
   }
 }
@@ -120,10 +119,8 @@ export async function resolveEspDivergenceAction(
     );
     return {
       success: false,
-      error:
-        error instanceof Error
-          ? error.message
-          : "Failed to resolve ESP configuration divergence",
+      // Never surface error.message — see updateSiteEspConfigAction above.
+      error: "Failed to resolve ESP configuration divergence",
     };
   }
 }
@@ -169,14 +166,9 @@ export async function testSiteBeehiivConnectionAction(
     return {
       success: false,
       status: "error",
-      message:
-        error instanceof Error
-          ? error.message
-          : "Beehiiv connection test failed",
-      error:
-        error instanceof Error
-          ? error.message
-          : "Beehiiv connection test failed",
+      // Never surface error.message — see updateSiteEspConfigAction above.
+      message: "Beehiiv connection test failed",
+      error: "Beehiiv connection test failed",
     };
   }
 }

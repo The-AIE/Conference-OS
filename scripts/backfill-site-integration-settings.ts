@@ -49,20 +49,31 @@ export function isForbiddenProductionHost(
   force: string | undefined,
 ): boolean {
   if (!databaseUrl) return false;
+  if (force === "1") return false;
   let host = "";
   try {
     host = new URL(databaseUrl).hostname;
   } catch {
-    return false;
+    // A connection string Prisma accepts but URL cannot parse must not
+    // bypass the protected-host check -- fail closed rather than assume
+    // non-production.
+    return true;
   }
-  return matchesProtectedDatabaseHost(host) && force !== "1";
+  return matchesProtectedDatabaseHost(host);
 }
 
+/**
+ * Returns true when it is safe for `main` to continue. Callers MUST stop
+ * on `false` -- the default `exitFn` (`process.exit`) never returns, but
+ * the injection seam exists for tests, so a caller that ignores the return
+ * value can fall through to the apply path against a protected host if a
+ * non-default `exitFn` is ever passed and returns instead of exiting.
+ */
 export function assertNotProductionDatabase(
   databaseUrl: string | undefined = process.env.DATABASE_URL,
   force: string | undefined = process.env.BACKFILL_FORCE,
   exitFn: (code: number) => void = (code) => process.exit(code),
-): void {
+): boolean {
   if (isForbiddenProductionHost(databaseUrl, force)) {
     console.error(
       "\n🛑 Refusing backfill: DATABASE_URL points at a protected production host.\n" +
@@ -70,7 +81,9 @@ export function assertNotProductionDatabase(
         "   only after an explicit ops decision (key match + backup verified).\n",
     );
     exitFn(1);
+    return false;
   }
+  return true;
 }
 
 function parseArgs(argv: string[]): { apply: boolean } {
@@ -79,7 +92,9 @@ function parseArgs(argv: string[]): { apply: boolean } {
 
 async function main(): Promise<void> {
   const { apply } = parseArgs(process.argv.slice(2));
-  assertNotProductionDatabase();
+  if (!assertNotProductionDatabase()) {
+    return;
+  }
 
   if (!process.env.DATABASE_URL) {
     console.error("DATABASE_URL is not set.");

@@ -78,14 +78,22 @@ export function groupDistinctEventEspConfigs(
   for (const event of events) {
     if (!eventHasAnyEspOrWebinar(event)) continue;
 
-    const hasWebinarApiKey = Boolean(event.webinarApiKey?.trim());
+    const webinarApiKeyTrimmed = event.webinarApiKey?.trim() || null;
+    const hasWebinarApiKey = Boolean(webinarApiKeyTrimmed);
     const fingerprint: EspConfigFingerprint = {
       espEnabled: event.espEnabled,
       espProvider: event.espProvider,
       espListId: event.espListId?.trim() || null,
       hasWebinarApiKey,
     };
-    const key = fingerprintKey(fingerprint);
+    // The public EspConfigFingerprint only ever exposes key *presence*
+    // (hasWebinarApiKey), never the value — but the grouping key itself
+    // must still distinguish two events that match on every displayed
+    // field yet hold DIFFERENT webinar keys, or the second key silently
+    // gets dropped when merged into the first event's group. The raw
+    // value is appended here only for Map-key uniqueness; it is never
+    // part of the returned fingerprint or any other caller-visible field.
+    const key = `${fingerprintKey(fingerprint)}|${webinarApiKeyTrimmed ?? ""}`;
     const existing = map.get(key);
     if (existing) {
       existing.events.push({
@@ -93,16 +101,16 @@ export function groupDistinctEventEspConfigs(
         slug: event.slug,
         name: event.name,
       });
+      // Same grouping key now guarantees every member shares the same
+      // (or absent) webinar key, so this can only ever set it once.
       if (!existing.webinarApiKeyPlain && hasWebinarApiKey) {
-        existing.webinarApiKeyPlain = event.webinarApiKey!.trim();
+        existing.webinarApiKeyPlain = webinarApiKeyTrimmed;
       }
     } else {
       map.set(key, {
         fingerprint,
         events: [{ id: event.id, slug: event.slug, name: event.name }],
-        webinarApiKeyPlain: hasWebinarApiKey
-          ? event.webinarApiKey!.trim()
-          : null,
+        webinarApiKeyPlain: webinarApiKeyTrimmed,
       });
     }
   }

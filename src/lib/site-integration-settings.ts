@@ -238,10 +238,33 @@ export async function getSiteIntegrationSettingsForAdmin(
 }
 
 /**
- * ESP binding for runtime (sync, newsletter). Prefer site row when present.
- * If site row missing and auto-backfill is unambiguous, seeds then returns.
- * If divergent, falls back to the optional event-shaped binding so existing
- * deployments keep working until an admin picks a default.
+ * Read-only runtime lookup of the site singleton — a single indexed
+ * `findFirst`, never a full `Event` table scan and never a write. Callers
+ * needing the admin-only auto-backfill/seed behavior use
+ * `ensureSiteIntegrationSettings` (or `getSiteIntegrationSettingsForAdmin`)
+ * directly instead.
+ */
+async function findSiteEspBindingRow(
+  db: DbClient,
+): Promise<SiteEspBinding | null> {
+  const row = await db.siteIntegrationSettings.findFirst({
+    orderBy: { createdAt: "asc" },
+    select: { espEnabled: true, espProvider: true, espListId: true },
+  });
+  return row;
+}
+
+/**
+ * ESP binding for runtime (sync, newsletter). Prefer the site row when
+ * present. Falls back to the optional event-shaped binding so existing
+ * deployments keep working until an admin visits the site ESP settings
+ * page and the singleton gets seeded there (or via the operator backfill
+ * script) — this never seeds itself.
+ *
+ * Deliberately does NOT call `ensureSiteIntegrationSettings`: that
+ * function can scan every `Event` row and INSERT the singleton, which is
+ * safe from admin surfaces but not from hot/unauthenticated runtime paths
+ * (ESP sync, the public `/api/subscribe` route) — see #658 code review.
  *
  * Never opens or returns webinarApiKey.
  */
@@ -251,14 +274,10 @@ export async function resolveEspBinding(options?: {
   db?: DbClient;
 }): Promise<SiteEspBinding> {
   const db = options?.db ?? prisma;
-  const resolved = await ensureSiteIntegrationSettings(db);
+  const row = await findSiteEspBindingRow(db);
 
-  if (resolved.status === "ready" && resolved.settings) {
-    return {
-      espEnabled: resolved.settings.espEnabled,
-      espProvider: resolved.settings.espProvider,
-      espListId: resolved.settings.espListId,
-    };
+  if (row) {
+    return row;
   }
 
   if (options?.eventFallback) {
@@ -302,8 +321,12 @@ export async function upsertSiteIntegrationSettings(
 
   const baseData = {
     espEnabled: input.espEnabled,
-    espProvider: input.espEnabled ? input.espProvider : null,
-    espListId: input.espEnabled ? input.espListId : null,
+    // Keep the binding while disabled so re-enabling does not require the
+    // admin to re-enter the provider and list id from memory. Runtime
+    // callers (resolveEspBinding consumers) already gate on espEnabled
+    // alone, so a disabled-but-populated row has no behavioral effect.
+    espProvider: input.espProvider,
+    espListId: input.espListId,
   };
 
   if (existing) {

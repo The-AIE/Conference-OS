@@ -18,3 +18,12 @@ CREATE TABLE "SiteIntegrationSettings" (
 
     CONSTRAINT "SiteIntegrationSettings_pkey" PRIMARY KEY ("id")
 );
+
+-- Enforce the deployment-wide singleton at the database level. Without
+-- this, two concurrent requests can both observe no row via findFirst and
+-- both insert -- the app then holds two rows and every reader silently
+-- picks the oldest one (lost admin writes, divergent ESP behavior).
+-- Unique index on a constant expression is the standard Postgres pattern
+-- for a single-row table; additive, does not touch existing data.
+CREATE UNIQUE INDEX "SiteIntegrationSettings_singleton_idx"
+    ON "SiteIntegrationSettings" ((TRUE));

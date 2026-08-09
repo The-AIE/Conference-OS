@@ -106,6 +106,26 @@ beforeEach(() => {
 });
 
 describe("syncRegistration — field mapping (#80)", () => {
+  it("passes the resolved ESP binding's list id into getEspProvider (#658)", async () => {
+    mocks.providerGetContact.mockResolvedValue(null);
+    mocks.resolveEspBinding.mockResolvedValue({
+      espEnabled: true,
+      espProvider: "BEEHIIV",
+      espListId: "site_level_pub_id",
+    });
+
+    await syncRegistration("reg_1");
+
+    // Regression guard: getEspProvider must receive the RESOLVED binding's
+    // list id, not just the provider name — otherwise BeehiivProvider
+    // silently falls back to the BEEHIIV_PUBLICATION_ID env var and #658's
+    // site-level override has no effect on the actual sync call.
+    expect(mocks.getEspProvider).toHaveBeenCalledWith(
+      "BEEHIIV",
+      "site_level_pub_id"
+    );
+  });
+
   it("new contact, no mappings configured: customFields stays unset (zero behavior change)", async () => {
     mocks.providerGetContact.mockResolvedValue(null);
 
