@@ -11,6 +11,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
   eventFindMany: vi.fn(),
+  routerRefresh: vi.fn(),
 }));
 
 vi.mock("@/lib/auth", () => ({
@@ -21,6 +22,11 @@ vi.mock("@/lib/db", () => ({
   prisma: {
     event: { findMany: mocks.eventFindMany },
   },
+}));
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ refresh: mocks.routerRefresh }),
+  usePathname: () => "/organizer/admin/demo-mode",
 }));
 
 import AdminDemoModePage from "../../src/app/(admin)/organizer/admin/demo-mode/page";
@@ -136,7 +142,8 @@ describe("Demo Mode not reachable from organizer settings (#741)", () => {
     );
     const fnStart = source.indexOf("export async function updateDemoMode");
     expect(fnStart).toBeGreaterThan(-1);
-    const snippet = source.slice(fnStart, fnStart + 500);
+    // Include the full function body (cookie invalidation + revalidatePath).
+    const snippet = source.slice(fnStart, fnStart + 2500);
     expect(snippet).toMatch(/await requireAdmin\(\)/);
     expect(snippet).toMatch(
       /revalidatePath\(`\/organizer\/admin\/demo-mode`\)/

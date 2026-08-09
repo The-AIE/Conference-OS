@@ -1512,6 +1512,11 @@ export async function deleteFaqItem(faqItemId: string) {
  * Administration (`/organizer/admin/demo-mode`), not organizer event settings.
  * Flag stays per-event (no schema change); public demo discovery and mutation
  * guards still read this column.
+ *
+ * #1210: turning demo mode OFF ends any active preview session that depended
+ * on this event (matching event-slug cookie, or a slug-less session when no
+ * other demoMode events remain). Banner + readers share that invalidation
+ * via clearDemoSessionCookiesServer / readDemoSessionCookies.
  */
 export async function updateDemoMode(eventId: string, demoMode: boolean) {
   await requireAdmin();
@@ -1520,6 +1525,46 @@ export async function updateDemoMode(eventId: string, demoMode: boolean) {
     where: { id: eventId },
     data: { demoMode },
   });
+
+  if (!demoMode) {
+    try {
+      const { cookies } = await import('next/headers');
+      const {
+        DEMO_SESSION_COOKIE,
+        DEMO_EVENT_SLUG_COOKIE,
+        isDemoSessionCookieActive,
+        parseDemoEventSlugCookie,
+      } = await import('@/lib/demo-mode');
+      const { clearDemoSessionCookiesServer } = await import(
+        '@/lib/demo-mode-session-server'
+      );
+      const store = await cookies();
+      const sessionActive = isDemoSessionCookieActive(
+        store.get(DEMO_SESSION_COOKIE)?.value
+      );
+      if (sessionActive) {
+        const sessionSlug = parseDemoEventSlugCookie(
+          store.get(DEMO_EVENT_SLUG_COOKIE)?.value
+        );
+        let shouldClear = false;
+        if (sessionSlug === updated.slug) {
+          shouldClear = true;
+        } else if (!sessionSlug) {
+          const remaining = await prisma.event.findFirst({
+            where: { demoMode: true },
+            select: { id: true },
+          });
+          shouldClear = remaining == null;
+        }
+        if (shouldClear) {
+          await clearDemoSessionCookiesServer();
+        }
+      }
+    } catch {
+      // Cookie write unavailable — layout readDemoSessionCookies will still
+      // report inactive once demoMode is false on the next request.
+    }
+  }
 
   revalidatePath(`/organizer/admin/demo-mode`);
   revalidatePath(`/organizer/admin`);

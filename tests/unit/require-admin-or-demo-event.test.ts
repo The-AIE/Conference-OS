@@ -272,6 +272,23 @@ describe("requireAdminOrDemoEvent", () => {
     });
   });
 
+  it("cookie alone never grants access to a non-demo event (#387 / #1210)", async () => {
+    // Stale or forged demo session cookie must not open a non-demo organizer page.
+    mocks.auth.mockResolvedValue({ userId: null });
+    mocks.findUnique.mockResolvedValue({ demoMode: false });
+    mocks.readDemoSessionCookies.mockResolvedValue({
+      active: true,
+      eventSlug: "private-event",
+    });
+
+    const { requireAdminOrDemoEvent } = await freshAuth();
+    await expect(requireAdminOrDemoEvent("private-event")).rejects.toMatchObject({
+      digest: expect.stringContaining("NEXT_REDIRECT;replace;/sign-in"),
+    });
+    // Gate must short-circuit on Event.demoMode — never treat cookie as sufficient.
+    expect(mocks.findUnique).toHaveBeenCalled();
+  });
+
   it("denies (redirect sign-in) when unauthenticated and demoMode is false", async () => {
     mocks.auth.mockResolvedValue({ userId: null });
     mocks.findUnique.mockResolvedValue({ demoMode: false });

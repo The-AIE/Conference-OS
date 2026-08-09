@@ -81,4 +81,31 @@ describe('SitewideDemoIndicator', () => {
       expect(html).toContain('data-demo-sitewide-bar="true"');
     }
   });
+
+  // #1210 — layouts pass active from readDemoSessionCookies (cookie AND demoMode).
+  it('cookie present + demo mode OFF (active=false) → banner hidden', () => {
+    pathnameState.pathname = '/organizer/admin/demo-mode';
+    const html = renderHtml({
+      active: false,
+      eventSlug: 'ai-space-jam-2027',
+      scope: 'admin',
+    });
+    expect(html).toBe('');
+  });
+
+  it('cookie present + demo mode ON (active=true) → banner shows', () => {
+    pathnameState.pathname = '/organizer/admin/demo-mode';
+    const html = renderHtml({
+      active: true,
+      eventSlug: 'ai-space-jam-2027',
+      scope: 'admin',
+    });
+    expect(html).toContain('data-demo-sitewide-bar="true"');
+  });
+
+  it('no session (active=false, no slug) → banner hidden', () => {
+    pathnameState.pathname = '/organizer/venues';
+    const html = renderHtml({ active: false, eventSlug: null, scope: 'admin' });
+    expect(html).toBe('');
+  });
 });

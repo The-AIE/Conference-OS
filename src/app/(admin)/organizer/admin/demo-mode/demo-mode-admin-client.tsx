@@ -7,9 +7,11 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import {
   DEMO_ROLE_LABELS,
+  clearDemoSessionClient,
   getDemoDefaultProfileLinks,
   setDemoSessionClient,
   type DemoRole,
@@ -30,6 +32,7 @@ export default function DemoModeAdminClient({
 }: {
   initialEvents: DemoModeEventRow[];
 }) {
+  const router = useRouter();
   const [events, setEvents] = useState(initialEvents);
   const [pendingId, setPendingId] = useState<string | null>(null);
 
@@ -43,6 +46,12 @@ export default function DemoModeAdminClient({
           row.id === event.id ? { ...row, demoMode: next } : row
         )
       );
+      // #1210: after disabling, drop any client-held preview cookie and
+      // refresh server layouts so the sitewide banner re-resolves immediately.
+      if (!next) {
+        clearDemoSessionClient();
+        router.refresh();
+      }
       toast.success(
         next
           ? `Demo Mode enabled for ${event.name}`

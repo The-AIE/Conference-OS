@@ -6,7 +6,6 @@
  */
 
 import { revalidatePath } from 'next/cache';
-import { cookies } from 'next/headers';
 import { Prisma } from '@prisma/client';
 import { getCurrentUser, isClerkConfigured, requireAdmin } from '@/lib/auth';
 import {
@@ -20,10 +19,7 @@ import {
   type CreateBugReportInput,
 } from '@/lib/bug-reports';
 import { prisma } from '@/lib/db';
-import {
-  DEMO_SESSION_COOKIE,
-  isDemoSessionCookieActive,
-} from '@/lib/demo-mode';
+import { readDemoSessionCookies } from '@/lib/demo-mode-session-server';
 import { InputSecurityError } from '@/lib/input-security';
 
 const TRIAGE_PATH = '/organizer/bug-reports';
@@ -57,8 +53,9 @@ export type SendToGitHubResult =
 
 async function isDemoSessionActive(): Promise<boolean> {
   try {
-    const store = await cookies();
-    return isDemoSessionCookieActive(store.get(DEMO_SESSION_COOKIE)?.value);
+    // Same pairing as the banner: cookie + Event.demoMode (#1210 / #387).
+    const session = await readDemoSessionCookies();
+    return session.active;
   } catch {
     return false;
   }

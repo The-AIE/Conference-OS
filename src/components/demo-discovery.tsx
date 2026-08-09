@@ -382,16 +382,19 @@ export function DemoRoleSelector({
 }
 
 /**
- * Compact sitewide Demo Mode indicator — driven purely by the UI-only demo
- * session cookie. Renders at the top of the app when a visitor previously
- * entered demo (landed on a demoMode event or selected a role). Exit clears
- * the cookies. Does not grant access; auth stays on requireAdminOrDemoEvent.
+ * Compact sitewide Demo Mode indicator. Server call sites pass `active` from
+ * `readDemoSessionCookies()`, which requires BOTH the UI-only demo session
+ * cookie AND Event.demoMode still enabled for the session scope (#1210).
+ * A stale cookie against a non-demo install must render nothing.
+ *
+ * Exit clears the cookies. Does not grant access; auth stays on
+ * requireAdminOrDemoEvent (cookie alone never authorizes — #387).
  *
  * Suppresses itself on the previewed event's own pages so it never stacks
  * above the full DemoRoleSelector from the event-scoped layout.
  *
  * `scope`:
- * - `"all"` (default) — show on any non-event-scoped path when cookie active
+ * - `"all"` (default) — show on any non-event-scoped path when session active
  * - `"admin"` — intended for (admin) layout server render
  * - `"public"` — hide under `/organizer` so the admin layout owns the bar
  *   (avoids double-render when both root and admin mount this component)
@@ -401,7 +404,12 @@ export function SitewideDemoIndicator({
   eventSlug: eventSlugProp,
   scope = 'all',
 }: {
-  /** Server-read presence of cos-demo-session. When omitted, reads document.cookie. */
+  /**
+   * Server-resolved demo-preview session (cookie AND demoMode). Prefer always
+   * passing this from layouts that call `readDemoSessionCookies()`. When
+   * omitted, falls back to document.cookie only — that path cannot see
+   * Event.demoMode and should not be used for production layouts.
+   */
   active?: boolean;
   /** Optional cos-demo-event-slug for back-to-event links. */
   eventSlug?: string | null;
@@ -409,8 +417,8 @@ export function SitewideDemoIndicator({
 }) {
   const pathname = usePathname() ?? '';
 
-  // Derive from props when provided; otherwise read cookies during render so
-  // SPA navigations (pathname changes) re-check without setState-in-effect.
+  // Server prop is authoritative when provided (already pairs cookie + demoMode).
+  // Client cookie fallback is for tests / non-layout mounts only.
   const active =
     activeProp !== undefined
       ? activeProp

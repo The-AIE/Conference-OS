@@ -5,15 +5,11 @@
  */
 
 import { z } from 'zod';
-import { cookies } from 'next/headers';
 import { createUploadthing, type FileRouter } from 'uploadthing/next';
 import { UploadThingError } from 'uploadthing/server';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db';
-import {
-  DEMO_SESSION_COOKIE,
-  isDemoSessionCookieActive,
-} from '@/lib/demo-mode';
+import { readDemoSessionCookies } from '@/lib/demo-mode-session-server';
 import { requireEventMemberAction } from '@/lib/event-member';
 import { withSerializableRetry } from '@/lib/prisma-retry';
 import {
@@ -493,12 +489,11 @@ export const ourFileRouter = {
     .middleware(async ({ files }) => {
       // Match BugReporterInner / assertCanSubmitBugReport: demo session OR
       // signed-in user. Fail closed when neither is present.
+      // Demo session = cookie + Event.demoMode still on (#1210 / #387).
       let demoActive = false;
       try {
-        const store = await cookies();
-        demoActive = isDemoSessionCookieActive(
-          store.get(DEMO_SESSION_COOKIE)?.value
-        );
+        const session = await readDemoSessionCookies();
+        demoActive = session.active;
       } catch {
         demoActive = false;
       }

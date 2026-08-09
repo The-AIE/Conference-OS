@@ -22,6 +22,7 @@ import { getOrganization } from "@/lib/organization";
 import { TITLE_SEP } from "@/lib/page-title";
 import { resolvePublicAppOrigin } from "@/lib/public-app-url";
 import { CSP_NONCE_HEADER } from "@/lib/security-headers";
+import { readDemoSessionCookies } from "@/lib/demo-mode-session-server";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -248,6 +249,19 @@ export default async function RootLayout({
   const nonce =
     rawNonce && rawNonce.length > 0 ? rawNonce : undefined;
 
+  // #1210: banner requires cookie AND Event.demoMode still on. Server-read
+  // also invalidates stale cookies so client-only paths cannot disagree.
+  // Root already reads headers() (dynamic); this does not newly force dynamic.
+  let demoSession: { active: boolean; eventSlug: string | null } = {
+    active: false,
+    eventSlug: null,
+  };
+  try {
+    demoSession = await readDemoSessionCookies();
+  } catch {
+    demoSession = { active: false, eventSlug: null };
+  }
+
   return (
     <html
       lang="en"
@@ -264,10 +278,14 @@ export default async function RootLayout({
             (z-[60]) since a bypassed identity must never be mistaken for a
             real one. */}
         <TestModeBanner />
-        {/* UI-only demo session chrome (cookie-driven). Client cookie read
-            preserves homepage ISR — admin layout also server-reads cookies
-            for zero-flash on /organizer/* (scope split avoids double bars). */}
-        <SitewideDemoIndicator scope="public" />
+        {/* UI-only demo session chrome. Server-resolved so a stale cookie
+            against a non-demo install never paints the banner (#1210).
+            Scope split avoids double bars with the admin layout. */}
+        <SitewideDemoIndicator
+          scope="public"
+          active={demoSession.active}
+          eventSlug={demoSession.eventSlug}
+        />
         <ClerkProviderWrapper {...(nonce ? { nonce } : {})}>
           <AppErrorBoundary source="root">
             {/* QA walkthrough top-drop panel (#1059 thin slice): cookie-gated,

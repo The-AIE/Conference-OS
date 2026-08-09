@@ -17,7 +17,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { UploadThingError } from 'uploadthing/server';
 import { BUG_REPORT_SCREENSHOT_MAX_BYTES } from '@/lib/bug-report-screenshot-upload';
-import { DEMO_SESSION_COOKIE } from '@/lib/demo-mode';
 
 const mocks = vi.hoisted(() => ({
   cookieGet: vi.fn(),
@@ -25,12 +24,17 @@ const mocks = vi.hoisted(() => ({
   isClerkConfigured: true as boolean,
   attachmentFindUnique: vi.fn(),
   deleteUploadThingFiles: vi.fn(),
+  readDemoSessionCookies: vi.fn(),
 }));
 
 vi.mock('next/headers', () => ({
   cookies: async () => ({
     get: mocks.cookieGet,
   }),
+}));
+
+vi.mock('@/lib/demo-mode-session-server', () => ({
+  readDemoSessionCookies: () => mocks.readDemoSessionCookies(),
 }));
 
 vi.mock('@/lib/auth', () => ({
@@ -127,6 +131,10 @@ describe('bugReportScreenshot UploadThing route (#1191)', () => {
     vi.clearAllMocks();
     mocks.isClerkConfigured = true;
     mocks.cookieGet.mockReturnValue(undefined);
+    mocks.readDemoSessionCookies.mockResolvedValue({
+      active: false,
+      eventSlug: null,
+    });
     mocks.getCurrentUser.mockResolvedValue(null);
     mocks.attachmentFindUnique.mockResolvedValue(null);
     mocks.deleteUploadThingFiles.mockResolvedValue({
@@ -139,6 +147,10 @@ describe('bugReportScreenshot UploadThing route (#1191)', () => {
   describe('middleware — auth gate (matches BugReporterInner visibility)', () => {
     it('rejects an unauthenticated non-demo caller', async () => {
       mocks.cookieGet.mockReturnValue(undefined);
+      mocks.readDemoSessionCookies.mockResolvedValue({
+        active: false,
+        eventSlug: null,
+      });
       mocks.getCurrentUser.mockResolvedValue(null);
 
       await expectUploadThingError(
@@ -152,6 +164,10 @@ describe('bugReportScreenshot UploadThing route (#1191)', () => {
 
     it('accepts a signed-in Clerk user', async () => {
       mocks.cookieGet.mockReturnValue(undefined);
+      mocks.readDemoSessionCookies.mockResolvedValue({
+        active: false,
+        eventSlug: null,
+      });
       mocks.getCurrentUser.mockResolvedValue(SIGNED_IN_USER);
 
       const meta = await middleware()({ files: validPng });
@@ -165,9 +181,11 @@ describe('bugReportScreenshot UploadThing route (#1191)', () => {
     });
 
     it('accepts an active demo-session cookie without a signed-in user', async () => {
-      mocks.cookieGet.mockImplementation((name: string) =>
-        name === DEMO_SESSION_COOKIE ? { value: '1' } : undefined
-      );
+      // #1210: gate uses readDemoSessionCookies (cookie + Event.demoMode).
+      mocks.readDemoSessionCookies.mockResolvedValue({
+        active: true,
+        eventSlug: 'demo-event',
+      });
       mocks.getCurrentUser.mockResolvedValue(null);
 
       const meta = await middleware()({ files: validPng });
@@ -183,6 +201,10 @@ describe('bugReportScreenshot UploadThing route (#1191)', () => {
     it('rejects when Clerk is unconfigured and no demo session is active', async () => {
       mocks.isClerkConfigured = false;
       mocks.cookieGet.mockReturnValue(undefined);
+      mocks.readDemoSessionCookies.mockResolvedValue({
+        active: false,
+        eventSlug: null,
+      });
       mocks.getCurrentUser.mockResolvedValue(null);
 
       await expectUploadThingError(
