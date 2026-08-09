@@ -7,6 +7,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildNavTree,
+  defaultEventFooterFlatLinks,
+  defaultEventFooterNav,
   flattenToLinks,
   hasRenderedNavHref,
   isSeededNavItemId,
@@ -249,5 +251,32 @@ describe('seedRowsFromNavEntries (#1223)', () => {
         row({ id: 'clxyz', label: 'B' }),
       ])
     ).toBe(false);
+  });
+});
+
+describe('default event footer (#1232)', () => {
+  it('flat fallback matches the historic EventPublicFooter standard links', () => {
+    expect(defaultEventFooterFlatLinks('demo')).toEqual([
+      { href: '/events/demo', label: 'Overview' },
+      { href: '/events/demo/schedule', label: 'Schedule' },
+      { href: '/events/demo/speakers', label: 'Speakers' },
+      { href: '/events/demo/sponsors', label: 'Sponsors' },
+      { href: '/events/demo/policies', label: 'Policies' },
+    ]);
+  });
+
+  it('column defaults seed into Conference / Community / Connect groups', () => {
+    const columns = defaultEventFooterNav('demo');
+    expect(columns.map((c) => c.label)).toEqual([
+      'Conference',
+      'Community',
+      'Connect',
+    ]);
+    const seeded = seedRowsFromNavEntries(columns);
+    expect(rowsAreSeededDefaults(seeded)).toBe(true);
+    expect(seeded.every((r) => isSeededNavItemId(r.id))).toBe(true);
+    // Round-trip through buildNavTree restores the column tree.
+    const tree = buildNavTree(seeded);
+    expect(tree).toEqual(columns);
   });
 });

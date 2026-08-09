@@ -76,11 +76,14 @@ vi.mock('@/lib/db', () => ({
 
 import {
   deleteNavItem,
+  materializeEventFooterNav,
   materializeEventHeaderNav,
   moveNavItem,
+  reorderNavSiblings,
   upsertNavItem,
 } from '@/lib/nav-items-actions';
 import {
+  defaultEventFooterNav,
   seedRowsFromNavEntries,
   type NavItemRow,
 } from '@/lib/nav-items';
@@ -852,5 +855,190 @@ describe('moveNavItem', () => {
     expect(mocks.revalidatePath).toHaveBeenCalledWith(
       '/organizer/events/real-event/navigation'
     );
+  });
+});
+
+describe('materializeEventFooterNav (#1232)', () => {
+  function seededItems(slug = 'demo') {
+    const rows = seedRowsFromNavEntries(defaultEventFooterNav(slug));
+    return rows.map((row: NavItemRow) => ({
+      tempId: row.id,
+      parentTempId: row.parentId,
+      label: row.label,
+      href: row.href,
+      external: row.external,
+      visible: row.visible,
+      order: row.order,
+    }));
+  }
+
+  it('first-save-persists-all-visible-items-not-just-the-edited-one', async () => {
+    const items = seededItems('demo');
+    // Simulate organizer editing only Schedule's label before first save.
+    const schedule = items.find((i) => i.label === 'Schedule');
+    expect(schedule).toBeDefined();
+    schedule!.label = 'Agenda';
+
+    mocks.eventFindUnique.mockResolvedValue({ slug: 'demo' });
+    mocks.navItemCount.mockResolvedValue(0);
+
+    let createSeq = 0;
+    mocks.navItemCreate.mockImplementation(
+      async (args: { data: { label: string; href: string; parentId: string | null } }) => {
+        createSeq += 1;
+        const id = `real-${createSeq}`;
+        return { id };
+      }
+    );
+    // Parent-group validation is now a pure in-memory check (#1237) — no
+    // tx.navItem.findUnique round-trip during materialize, so no mock needed.
+
+    const result = await materializeEventFooterNav({
+      eventId: 'evt_1',
+      items,
+    });
+
+    expect(result.ok).toBe(true);
+    // Every seeded item (columns + links) must be created — not only Agenda.
+    expect(mocks.navItemCreate).toHaveBeenCalledTimes(items.length);
+    const createdLabels = mocks.navItemCreate.mock.calls.map(
+      (call: unknown[]) =>
+        (call[0] as { data: { label: string } }).data.label
+    );
+    expect(createdLabels).toContain('Agenda');
+    expect(createdLabels).toContain('Conference');
+    expect(createdLabels).toContain('Community');
+    expect(createdLabels).toContain('Connect');
+    expect(createdLabels).toContain('Speakers');
+    expect(createdLabels).toContain('Policies');
+
+    // All creates target EVENT FOOTER placement.
+    for (const call of mocks.navItemCreate.mock.calls) {
+      const data = (call[0] as { data: { placement: string; scope: string } }).data;
+      expect(data.scope).toBe('EVENT');
+      expect(data.placement).toBe('FOOTER');
+    }
+
+    expect(mocks.revalidatePath).toHaveBeenCalledWith('/events/demo');
+    expect(mocks.revalidatePath).toHaveBeenCalledWith(
+      '/organizer/events/demo/navigation'
+    );
+  });
+
+  it('refuses when EVENT FOOTER rows already exist (race guard)', async () => {
+    mocks.eventFindUnique.mockResolvedValue({ slug: 'demo' });
+    mocks.navItemCount.mockResolvedValue(3);
+
+    const result = await materializeEventFooterNav({
+      eventId: 'evt_1',
+      items: seededItems(),
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.error).toMatch(/already saved/i);
+    expect(mocks.navItemCreate).not.toHaveBeenCalled();
+  });
+
+  it('rejects an empty item list', async () => {
+    const result = await materializeEventFooterNav({
+      eventId: 'evt_1',
+      items: [],
+    });
+    expect(result.ok).toBe(false);
+    expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
+  it('#1237: creates nothing when a later item fails validation (no partial commit)', async () => {
+    // A Prisma interactive transaction only rolls back on throw — returning
+    // { ok: false } after some tx.navItem.create() calls already ran would
+    // leave those rows permanently committed. This proves validation runs
+    // to completion over every item before any create is issued.
+    const items = seededItems('demo');
+    const last = items[items.length - 1]!;
+    last.label = 'x'.repeat(500); // exceeds MAX_LABEL_LENGTH
+
+    mocks.eventFindUnique.mockResolvedValue({ slug: 'demo' });
+    mocks.navItemCount.mockResolvedValue(0);
+
+    const result = await materializeEventFooterNav({
+      eventId: 'evt_1',
+      items,
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.error).toMatch(/characters or fewer/i);
+    expect(mocks.navItemCreate).not.toHaveBeenCalled();
+  });
+});
+
+describe('reorderNavSiblings (#1232)', () => {
+  it('rewrites order to 0..n-1 for the full sibling set', async () => {
+    mocks.navItemFindMany
+      .mockResolvedValueOnce([
+        {
+          id: 'a',
+          scope: 'EVENT',
+          placement: 'FOOTER',
+          eventId: 'evt_1',
+          parentId: null,
+        },
+        {
+          id: 'b',
+          scope: 'EVENT',
+          placement: 'FOOTER',
+          eventId: 'evt_1',
+          parentId: null,
+        },
+        {
+          id: 'c',
+          scope: 'EVENT',
+          placement: 'FOOTER',
+          eventId: 'evt_1',
+          parentId: null,
+        },
+      ])
+      .mockResolvedValueOnce([{ id: 'a' }, { id: 'b' }, { id: 'c' }]);
+    mocks.eventFindUnique.mockResolvedValue({ slug: 'demo' });
+
+    const result = await reorderNavSiblings(['c', 'a', 'b']);
+    expect(result.ok).toBe(true);
+    expect(mocks.navItemUpdate).toHaveBeenNthCalledWith(1, {
+      where: { id: 'c' },
+      data: { order: 0 },
+    });
+    expect(mocks.navItemUpdate).toHaveBeenNthCalledWith(2, {
+      where: { id: 'a' },
+      data: { order: 1 },
+    });
+    expect(mocks.navItemUpdate).toHaveBeenNthCalledWith(3, {
+      where: { id: 'b' },
+      data: { order: 2 },
+    });
+  });
+
+  it('rejects a partial sibling list', async () => {
+    mocks.navItemFindMany
+      .mockResolvedValueOnce([
+        {
+          id: 'a',
+          scope: 'EVENT',
+          placement: 'FOOTER',
+          eventId: 'evt_1',
+          parentId: null,
+        },
+        {
+          id: 'b',
+          scope: 'EVENT',
+          placement: 'FOOTER',
+          eventId: 'evt_1',
+          parentId: null,
+        },
+      ])
+      .mockResolvedValueOnce([{ id: 'a' }, { id: 'b' }, { id: 'c' }]);
+
+    const result = await reorderNavSiblings(['b', 'a']);
+    expect(result.ok).toBe(false);
+    expect(result.error).toMatch(/every sibling/i);
+    expect(mocks.navItemUpdate).not.toHaveBeenCalled();
   });
 });

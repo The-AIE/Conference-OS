@@ -4031,13 +4031,15 @@ enum NavScope {
   EVENT
 }
 
-/// Which rendered surface a row belongs to. FOOTER_LEGAL and FOOTER_EVENTS
-/// are SITE-only (the homepage site-directory grid); EVENT rows are always
-/// HEADER (an event has no footer link columns of its own today).
+/// Which rendered surface a row belongs to.
+/// - HEADER: site or event public header nav
+/// - FOOTER: EVENT-only link columns rendered by EventPublicFooter (#1232)
+/// - FOOTER_LEGAL / FOOTER_EVENTS: SITE-only homepage footer columns
 enum NavPlacement {
   HEADER
   FOOTER_LEGAL
   FOOTER_EVENTS
+  FOOTER
 }
 
 model NavItem {

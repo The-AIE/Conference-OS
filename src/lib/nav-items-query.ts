@@ -99,6 +99,24 @@ export async function getEventHeaderNavOverride(
   return buildNavTree(rows);
 }
 
+/**
+ * #1232: organizer override for one event's footer link columns. Same
+ * null-vs-rows contract as `getEventHeaderNavOverride`:
+ * - `null` → no EVENT FOOTER rows (or DB read failed); `EventPublicFooter`
+ *   falls back to its hardcoded flat links
+ * - `NavEntry[]` (possibly empty) → rows exist; groups are columns, children
+ *   are the links under each column
+ */
+export async function getEventFooterOverride(
+  eventId: string
+): Promise<NavEntry[] | null> {
+  const rows = await fetchRows({ scope: 'EVENT', placement: 'FOOTER', eventId });
+  if (rows === null || rows.length === 0) {
+    return null;
+  }
+  return buildNavTree(rows);
+}
+
 // ─── Editor read side (includes hidden rows, needs ids to edit) ───────────
 
 export async function listNavItemRows(where: {
