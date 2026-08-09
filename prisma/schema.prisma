@@ -2205,6 +2205,12 @@ model SiteIntegrationSettings {
   /// Sealed at rest: enc:v1:... via sealField(value, FIELD_AAD.SITE_WEBINAR_API_KEY).
   /// Legacy plaintext dual-reads until the next save reseals it.
   webinarApiKey String?
+  /// #1219: deployment-wide organizer toggles for paid ad channels.
+  /// Settings row is authoritative when present; defaults keep existing
+  /// env/OAuth-only deployments working until an organizer flips a toggle.
+  metaAdsEnabled     Boolean @default(true)
+  linkedInAdsEnabled Boolean @default(true)
+  googleAdsEnabled   Boolean @default(true)
   createdAt     DateTime     @default(now())
   updatedAt     DateTime     @updatedAt
 }

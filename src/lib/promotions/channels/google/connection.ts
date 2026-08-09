@@ -15,6 +15,12 @@ import 'server-only';
 import { prisma } from '@/lib/db';
 import { FIELD_AAD, openField, sealField } from '@/lib/field-encryption';
 import {
+  isAdsChannelEnabledForSite,
+} from '@/lib/site-integration-settings';
+import {
+  channelDisabledMessage,
+} from '@/lib/promotions/ads-channel-toggles';
+import {
   getGoogleAdsAppConfig,
   getGoogleAdsCustomerId,
   getGoogleAdsEnvAccessToken,
@@ -173,8 +179,18 @@ export async function resolveGoogleAdsAccessToken(
       customerId: string | null;
       loginCustomerId: string | null;
     }
-  | { ok: false; error: string; credentialError: true }
+  | { ok: false; error: string; credentialError: true | false }
 > {
+  // Organizer toggle is authoritative when the settings row exists (#1219).
+  // Off means the account is not used downstream — not merely hidden in UI.
+  if (!(await isAdsChannelEnabledForSite('google'))) {
+    return {
+      ok: false,
+      error: channelDisabledMessage('google'),
+      credentialError: false,
+    };
+  }
+
   const row = await getGoogleAdsConnection();
   if (row?.accessToken && row.status === 'CONNECTED') {
     const expiresSoon =

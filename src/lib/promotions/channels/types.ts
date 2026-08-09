@@ -31,9 +31,18 @@ export interface AdChannelConnectionState {
   status: AdChannelConnectionStatus;
   /** Human-readable credential / connection detail for organizers. */
   statusDetail: string;
-  /** Non-secret account label (e.g. ad account id). */
+  /**
+   * Non-secret account label for UI. Prefer a masked identifier — never ship
+   * full ad-account ids or tokens to the client (#1219).
+   */
   accountLabel?: string | null;
   missingEnv?: string[];
+  /**
+   * Organizer deployment-wide toggle (#1219). When false the channel must not
+   * be offered or used for campaign create/manage even if credentials exist.
+   * Defaults to true when omitted (pre-toggle clients / tests).
+   */
+  enabled?: boolean;
 }
 
 export type AdCampaignLifecycleStatus =

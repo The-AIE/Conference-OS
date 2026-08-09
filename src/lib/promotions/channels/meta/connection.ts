@@ -15,6 +15,12 @@ import 'server-only';
 import { prisma } from '@/lib/db';
 import { FIELD_AAD, openField, sealField } from '@/lib/field-encryption';
 import {
+  isAdsChannelEnabledForSite,
+} from '@/lib/site-integration-settings';
+import {
+  channelDisabledMessage,
+} from '@/lib/promotions/ads-channel-toggles';
+import {
   getMetaAdAccountId,
   getMetaAppConfig,
   getMetaEnvAccessToken,
@@ -151,8 +157,18 @@ export async function resolveMetaAccessToken(
       adAccountId: string | null;
       pageId: string | null;
     }
-  | { ok: false; error: string; credentialError: true }
+  | { ok: false; error: string; credentialError: true | false }
 > {
+  // Organizer toggle is authoritative when the settings row exists (#1219).
+  // Off means the account is not used downstream — not merely hidden in UI.
+  if (!(await isAdsChannelEnabledForSite('meta'))) {
+    return {
+      ok: false,
+      error: channelDisabledMessage('meta'),
+      credentialError: false,
+    };
+  }
+
   const row = await getMetaConnection();
   if (row?.accessToken && row.status === 'CONNECTED') {
     const expired =
