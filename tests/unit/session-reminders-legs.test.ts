@@ -8,10 +8,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { prisma } from '@/lib/db';
 import { sendEmail } from '@/lib/resend';
 import { sendPushToEmail } from '@/lib/push-subscriptions';
+import { sendSms } from '@/lib/twilio';
 import {
   runReminderLegs,
   sendReminderEmailLeg,
   sendReminderPushLeg,
+  sendReminderSmsLeg,
   type StepRunner,
 } from '@/inngest/session-reminders';
 import type { SessionReminderRequestData } from '@/lib/session-reminders';
@@ -21,6 +23,7 @@ type SignupRow = {
   status: string;
   email: string;
   name: string;
+  registrationId: string | null;
   session: {
     id: string;
     title: string;
@@ -33,10 +36,19 @@ type SignupRow = {
   };
 };
 
+type RegistrationRow = {
+  phone: string | null;
+  smsConsent: boolean | null;
+};
+
 vi.mock('@/lib/db', () => ({
   prisma: {
     sessionSignup: {
       findUnique: vi.fn(async (): Promise<SignupRow | null> => null),
+    },
+    registration: {
+      findUnique: vi.fn(async (): Promise<RegistrationRow | null> => null),
+      findFirst: vi.fn(async (): Promise<RegistrationRow | null> => null),
     },
     commPreference: {
       findUnique: vi.fn(async () => null),
@@ -58,9 +70,26 @@ vi.mock('@/lib/push-subscriptions', () => ({
   })),
 }));
 
+vi.mock('@/lib/twilio', () => ({
+  isTwilioConfigured: vi.fn(() => true),
+  normalizePhone: vi.fn((raw: string | null | undefined) => {
+    if (!raw) return null;
+    const digits = raw.replace(/\D/g, '');
+    if (digits.length === 10) return `+1${digits}`;
+    if (digits.length === 11 && digits.startsWith('1')) return `+${digits}`;
+    if (raw.startsWith('+') && digits.length >= 8) return `+${digits}`;
+    return null;
+  }),
+  sendSms: vi.fn(async () => ({ success: true, sid: 'SM-test' })),
+}));
+
 type MockedPrisma = {
   sessionSignup: {
     findUnique: (args: unknown) => Promise<SignupRow | null>;
+  };
+  registration: {
+    findUnique: (args: unknown) => Promise<RegistrationRow | null>;
+    findFirst: (args: unknown) => Promise<RegistrationRow | null>;
   };
   commPreference: {
     findUnique: (args: unknown) => Promise<{ optedIn: boolean } | null>;
@@ -69,15 +98,23 @@ type MockedPrisma = {
 
 const mockedPrisma = prisma as unknown as MockedPrisma;
 const findUniqueMock = vi.mocked(mockedPrisma.sessionSignup.findUnique);
+const registrationFindUniqueMock = vi.mocked(
+  mockedPrisma.registration.findUnique
+);
+const registrationFindFirstMock = vi.mocked(
+  mockedPrisma.registration.findFirst
+);
 const commPrefFindUniqueMock = vi.mocked(mockedPrisma.commPreference.findUnique);
 const sendEmailMock = vi.mocked(sendEmail);
 const sendPushToEmailMock = vi.mocked(sendPushToEmail);
+const sendSmsMock = vi.mocked(sendSms);
 
 const SIGNUP: SignupRow = {
   id: 'signup-1',
   status: 'SIGNED_UP',
   email: 'ada@example.com',
   name: 'Ada',
+  registrationId: 'reg-1',
   session: {
     id: 'session-1',
     title: 'Intro to Agents',
@@ -88,6 +125,11 @@ const SIGNUP: SignupRow = {
     speakers: [],
     event: { id: 'evt-1', name: 'All Things AI', slug: 'atai', timezone: 'UTC' },
   },
+};
+
+const REGISTRATION_CONSENTED: RegistrationRow = {
+  phone: '+15551234567',
+  smsConsent: true,
 };
 
 const DATA: SessionReminderRequestData = {
@@ -102,9 +144,13 @@ const DATA: SessionReminderRequestData = {
   attendeeName: 'Ada',
 };
 
-describe('sendReminderEmailLeg / sendReminderPushLeg', () => {
+describe('sendReminderEmailLeg / sendReminderSmsLeg / sendReminderPushLeg', () => {
   beforeEach(() => {
     findUniqueMock.mockReset().mockResolvedValue(SIGNUP);
+    registrationFindUniqueMock
+      .mockReset()
+      .mockResolvedValue(REGISTRATION_CONSENTED);
+    registrationFindFirstMock.mockReset().mockResolvedValue(null);
     commPrefFindUniqueMock.mockReset().mockResolvedValue(null);
     sendEmailMock.mockReset().mockResolvedValue({ success: true } as never);
     sendPushToEmailMock.mockReset().mockResolvedValue({
@@ -113,11 +159,32 @@ describe('sendReminderEmailLeg / sendReminderPushLeg', () => {
       results: [{ success: true }],
       skippedPreference: false,
     });
+    sendSmsMock.mockReset().mockResolvedValue({
+      success: true,
+      sid: 'SM-test',
+    } as never);
   });
 
   it('sends the email leg and returns sent: true', async () => {
     const result = await sendReminderEmailLeg(DATA, 15);
     expect(result).toEqual({ sent: true, reason: 'ok' });
+  });
+
+  it('sends the SMS leg when Registration has phone + smsConsent', async () => {
+    const result = await sendReminderSmsLeg(DATA, 15);
+    expect(result).toEqual({ sent: true, reason: 'ok' });
+    expect(sendSmsMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: '+15551234567',
+        body: expect.stringContaining('Starting in 15 min: Intro to Agents'),
+      })
+    );
+    expect(registrationFindUniqueMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'reg-1' },
+        select: { phone: true, smsConsent: true },
+      })
+    );
   });
 
   it('sends the push leg and returns sent > 0', async () => {
@@ -128,6 +195,95 @@ describe('sendReminderEmailLeg / sendReminderPushLeg', () => {
       expect.objectContaining({ tag: 'session-reminder-signup-1' }),
       expect.objectContaining({ category: 'event_updates' })
     );
+  });
+
+  it('SMS leg does not send when Registration.smsConsent is not true', async () => {
+    registrationFindUniqueMock.mockResolvedValue({
+      phone: '+15551234567',
+      smsConsent: false,
+    });
+    const result = await sendReminderSmsLeg(DATA, 15);
+    expect(result).toEqual({ sent: false, reason: 'no_sms_consent' });
+    expect(sendSmsMock).not.toHaveBeenCalled();
+  });
+
+  it('SMS leg does not send when smsConsent is null (no implied consent)', async () => {
+    registrationFindUniqueMock.mockResolvedValue({
+      phone: '+15551234567',
+      smsConsent: null,
+    });
+    const result = await sendReminderSmsLeg(DATA, 15);
+    expect(result).toEqual({ sent: false, reason: 'no_sms_consent' });
+    expect(sendSmsMock).not.toHaveBeenCalled();
+  });
+
+  it('SMS leg does not send when no Registration is found', async () => {
+    registrationFindUniqueMock.mockResolvedValue(null);
+    registrationFindFirstMock.mockResolvedValue(null);
+    const result = await sendReminderSmsLeg(DATA, 15);
+    expect(result).toEqual({ sent: false, reason: 'no_sms_consent' });
+    expect(sendSmsMock).not.toHaveBeenCalled();
+  });
+
+  it('SMS leg does not send when Registration has no usable phone', async () => {
+    registrationFindUniqueMock.mockResolvedValue({
+      phone: null,
+      smsConsent: true,
+    });
+    const result = await sendReminderSmsLeg(DATA, 15);
+    expect(result).toEqual({ sent: false, reason: 'no_phone' });
+    expect(sendSmsMock).not.toHaveBeenCalled();
+  });
+
+  it('SMS leg skips when CommPreference sms × event_updates is opted out', async () => {
+    commPrefFindUniqueMock.mockImplementation(async (args: unknown) => {
+      const a = args as {
+        where: {
+          email_channel_category: {
+            email: string;
+            channel: string;
+            category: string;
+          };
+        };
+      };
+      const key = a.where.email_channel_category;
+      if (key.channel === 'sms' && key.category === 'event_updates') {
+        return { optedIn: false };
+      }
+      return null;
+    });
+    const result = await sendReminderSmsLeg(DATA, 15);
+    expect(result).toEqual({ sent: false, reason: 'opted_out' });
+    expect(sendSmsMock).not.toHaveBeenCalled();
+  });
+
+  it('SMS leg falls back to email+eventId registration lookup', async () => {
+    findUniqueMock.mockResolvedValue({ ...SIGNUP, registrationId: null });
+    registrationFindFirstMock.mockResolvedValue(REGISTRATION_CONSENTED);
+    const result = await sendReminderSmsLeg(DATA, 15);
+    expect(result).toEqual({ sent: true, reason: 'ok' });
+    expect(registrationFindUniqueMock).not.toHaveBeenCalled();
+    expect(registrationFindFirstMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          eventId: 'evt-1',
+          email: { equals: 'ada@example.com', mode: 'insensitive' },
+        },
+      })
+    );
+  });
+
+  it('SMS leg never throws when sendSms rejects', async () => {
+    sendSmsMock.mockRejectedValue(new Error('connection reset'));
+    const result = await sendReminderSmsLeg(DATA, 15);
+    expect(result).toEqual({ sent: false, reason: 'sms_failed' });
+  });
+
+  it('SMS leg never throws when its own signup lookup rejects', async () => {
+    findUniqueMock.mockRejectedValue(new Error('db unreachable'));
+    const result = await sendReminderSmsLeg(DATA, 15);
+    expect(result).toEqual({ sent: false, reason: 'sms_failed' });
+    expect(sendSmsMock).not.toHaveBeenCalled();
   });
 
   it('push leg never throws when sendPushToEmail rejects', async () => {
@@ -144,15 +300,16 @@ describe('sendReminderEmailLeg / sendReminderPushLeg', () => {
   });
 
   it(
-    'the push leg still completes when run via Promise.all alongside a throwing email leg',
+    'the SMS and push legs still complete when run via Promise.all alongside a throwing email leg',
     async () => {
       sendEmailMock.mockResolvedValue({
         success: false,
         error: 'Resend 500',
       } as never);
 
-      const [emailSettled, pushSettled] = await Promise.allSettled([
+      const [emailSettled, smsSettled, pushSettled] = await Promise.allSettled([
         sendReminderEmailLeg(DATA, 15),
+        sendReminderSmsLeg(DATA, 15),
         sendReminderPushLeg(DATA, 15),
       ]);
 
@@ -160,19 +317,23 @@ describe('sendReminderEmailLeg / sendReminderPushLeg', () => {
       if (emailSettled.status === 'rejected') {
         expect(String(emailSettled.reason)).toContain('Resend 500');
       }
-      // The critical assertion: the email leg rejecting does NOT prevent
-      // the push leg — run concurrently via Promise.all — from completing
-      // and reporting its own real outcome.
+      // Critical: email rejecting does NOT prevent SMS or push — concurrent
+      // via Promise.all — from completing with their own outcomes.
+      expect(smsSettled.status).toBe('fulfilled');
+      if (smsSettled.status === 'fulfilled') {
+        expect(smsSettled.value).toEqual({ sent: true, reason: 'ok' });
+      }
       expect(pushSettled.status).toBe('fulfilled');
       if (pushSettled.status === 'fulfilled') {
         expect(pushSettled.value).toEqual({ attempted: 1, sent: 1, reason: 'ok' });
       }
+      expect(sendSmsMock).toHaveBeenCalledTimes(1);
       expect(sendPushToEmailMock).toHaveBeenCalledTimes(1);
     }
   );
 
   it(
-    'runReminderLegs dispatches both step.run calls before either settles',
+    'runReminderLegs dispatches all three step.run calls before either settles',
     async () => {
       sendEmailMock.mockResolvedValue({
         success: false,
@@ -181,9 +342,9 @@ describe('sendReminderEmailLeg / sendReminderPushLeg', () => {
 
       const calledIds: string[] = [];
       // Mimics Inngest's real step.run closely enough for this contract:
-      // both array elements of `Promise.all([step.run(a), step.run(b)])`
-      // are invoked synchronously (up to their first await) before either
-      // promise settles, per Inngest's own step-parallelism docs.
+      // all array elements of `Promise.all([step.run(a), ...])` are invoked
+      // synchronously (up to their first await) before either promise
+      // settles, per Inngest's own step-parallelism docs.
       const fakeStep: StepRunner = {
         run: async (id, fn) => {
           calledIds.push(id);
@@ -195,8 +356,45 @@ describe('sendReminderEmailLeg / sendReminderPushLeg', () => {
         'Resend 500'
       );
 
-      // Both steps were scheduled, not just the one that happened to fail.
-      expect(calledIds).toEqual(['send-reminder-email', 'send-reminder-push']);
+      // All three steps were scheduled, not just the one that failed.
+      expect(calledIds).toEqual([
+        'send-reminder-email',
+        'send-reminder-sms',
+        'send-reminder-push',
+      ]);
+      expect(sendSmsMock).toHaveBeenCalledTimes(1);
+      expect(sendPushToEmailMock).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it(
+    'runReminderLegs still runs email+push when the SMS leg returns a soft failure',
+    async () => {
+      registrationFindUniqueMock.mockResolvedValue({
+        phone: '+15551234567',
+        smsConsent: false,
+      });
+
+      const calledIds: string[] = [];
+      const fakeStep: StepRunner = {
+        run: async (id, fn) => {
+          calledIds.push(id);
+          return fn();
+        },
+      };
+
+      const result = await runReminderLegs(fakeStep, DATA, 15);
+
+      expect(calledIds).toEqual([
+        'send-reminder-email',
+        'send-reminder-sms',
+        'send-reminder-push',
+      ]);
+      expect(result.email).toEqual({ sent: true, reason: 'ok' });
+      expect(result.sms).toEqual({ sent: false, reason: 'no_sms_consent' });
+      expect(result.push).toEqual({ attempted: 1, sent: 1, reason: 'ok' });
+      expect(sendSmsMock).not.toHaveBeenCalled();
+      expect(sendEmailMock).toHaveBeenCalledTimes(1);
       expect(sendPushToEmailMock).toHaveBeenCalledTimes(1);
     }
   );
