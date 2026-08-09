@@ -143,6 +143,29 @@ describe('createRoom / updateRoom without capacity (#1251)', () => {
     );
   });
 
+  it('preserves the existing capacity when the field is omitted from the update', async () => {
+    // Regression guard: omitting `capacity` must leave the stored value
+    // alone (Prisma treats `undefined` as "don't touch this field"), not
+    // silently wipe it to null the way passing an explicit null does above.
+    const result = await updateRoom({
+      id: 'room-1',
+      venueId: 'venue-1',
+      name: 'Renamed Only',
+      roomType: 'BREAKOUT',
+    });
+
+    expect(result).toEqual({ success: true });
+    expect(mocks.roomUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'room-1' },
+        data: expect.objectContaining({
+          name: 'Renamed Only',
+          capacity: undefined,
+        }),
+      })
+    );
+  });
+
   it('still rejects create when name is missing (capacity no longer required)', async () => {
     const result = await createRoom({
       venueId: 'venue-1',

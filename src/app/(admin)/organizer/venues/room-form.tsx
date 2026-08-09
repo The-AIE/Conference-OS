@@ -194,8 +194,10 @@ export function RoomForm({ venueId, room, onSuccess, onCancel }: RoomFormProps) 
             onChange={(e) =>
               setFormData((prev) => ({
                 ...prev,
-                // Empty string → null (unset). Do not coerce blank into 0.
-                capacity: e.target.value === '' ? null : parseInt(e.target.value, 10),
+                // Empty string → null (unset). valueAsNumber (not parseInt)
+                // so a decimal like "100.5" surfaces as invalid instead of
+                // being silently truncated to 100.
+                capacity: e.target.value === '' ? null : e.target.valueAsNumber,
               }))
             }
             placeholder="Optional"
