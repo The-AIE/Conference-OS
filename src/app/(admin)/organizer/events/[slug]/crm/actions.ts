@@ -33,6 +33,7 @@ import {
   type ProspectCsvColumnMapping,
   type ProspectCsvImportPlan,
 } from '@/lib/crm/prospect-import';
+import { enrichCrmContact } from '@/lib/crm/enrichment';
 
 interface ActionResult {
   success: boolean;
@@ -690,6 +691,57 @@ export async function applyProspectCsvAction(
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Import failed',
+    };
+  }
+}
+
+// ── #1250 CRM contact enrichment ───────────────────────────────────────
+
+/**
+ * Organizer-triggered manual re-enrich. Replaces the 1:1 enrichment row;
+ * never mutates the entered CrmContact fields.
+ */
+export async function reEnrichCrmContactAction(
+  slug: string,
+  contactId: string,
+  kind?: string,
+  subjectId?: string,
+): Promise<ActionResult> {
+  try {
+    await requireAdmin();
+    const event = await resolveEventBySlug(slug);
+    if (!event) return { success: false, error: 'Event not found' };
+
+    if (!contactId || typeof contactId !== 'string') {
+      return { success: false, error: 'Contact id required' };
+    }
+
+    const contact = await prisma.crmContact.findUnique({
+      where: { id: contactId },
+      select: { id: true },
+    });
+    if (!contact) return { success: false, error: 'Contact not found' };
+
+    const result = await enrichCrmContact(contact.id);
+    if (!result.ok) {
+      return { success: false, error: result.error };
+    }
+
+    if (kind && subjectId) {
+      refreshCrm(slug, kind, subjectId);
+    } else {
+      refreshCrm(slug);
+    }
+    return {
+      success: true,
+      id: result.enrichmentId,
+      message: result.created ? 'Enrichment created' : 'Enrichment refreshed',
+    };
+  } catch (error) {
+    console.error('reEnrichCrmContactAction failed:', error);
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'Re-enrich failed',
     };
   }
 }

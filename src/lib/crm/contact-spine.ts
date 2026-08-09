@@ -13,6 +13,7 @@ import {
   normalizeCrmEmail,
   personDisplayName,
 } from "@/lib/crm/local-core";
+import { enrichCrmContactSafe } from "@/lib/crm/enrichment";
 
 /**
  * Resolve the singleton Organization row for this deployment.
@@ -159,6 +160,9 @@ export async function ensureCrmContact(
     },
     select: { id: true },
   });
+  // #1250: every new contact is enriched in the DB (provider is a stub today).
+  // Safe wrapper never throws into the create path.
+  await enrichCrmContactSafe(created.id);
   return { status: "created", contactId: created.id };
 }
 

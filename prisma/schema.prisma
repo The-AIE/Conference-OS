@@ -2844,10 +2844,39 @@ model CrmContact {
   /// environments that applied an earlier revision of the contact-spine migration.
   updatedAt      DateTime         @default(now()) @updatedAt
   links          CrmContactLink[]
+  /// #1250 Provider enrichment (1:1). Entered contact fields stay untouched.
+  enrichment     CrmContactEnrichment?
 
   @@unique([organizationId, email])
   @@index([organizationId, lastName, firstName])
   @@index([organizationId, isProspect])
+}
+
+/// #1250 Side-by-side enrichment for a CrmContact. Separate 1:1 model so the
+/// entered contact row remains source of truth and enrichment can be
+/// re-fetched without merging into self-reported fields. Provider-agnostic:
+/// all enrichable fields nullable; `raw` Json? holds provider-specific data.
+model CrmContactEnrichment {
+  id          String     @id @default(cuid())
+  contactId   String     @unique
+  contact     CrmContact @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  /// Enriched professional fields (mirror enrichable subset of CrmContact + extras).
+  companyName String?
+  jobTitle    String?
+  linkedInUrl String?
+  companySize String?
+  industry    String?
+  /// Unset until a real provider is wired (Clearbit/Apollo/PDL/…).
+  provider    String?
+  fetchedAt   DateTime   @default(now())
+  /// Optional 0–1 confidence from the provider.
+  confidence  Float?
+  /// Escape hatch for provider-specific fields that do not map cleanly.
+  raw         Json?
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  @@index([fetchedAt])
 }
 
 /// #876 Join: one contact → many subject rows (roles / events / years).
