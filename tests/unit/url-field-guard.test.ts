@@ -6,8 +6,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   URL_FIELD_MAX_LENGTH,
+  isSchemelessBareDomain,
   isServerActionBodySizeError,
   isValidUrlOrPath,
+  normalizeSchemelessBareDomain,
   urlFieldError,
   validateUrlFields,
 } from '@/lib/url-field-guard';
@@ -33,14 +35,46 @@ describe('isValidUrlOrPath', () => {
     expect(isValidUrlOrPath('   ')).toBe(true);
   });
 
-  it('rejects data:, javascript:, protocol-relative, and bare hosts', () => {
+  it('accepts schemeless bare domains (#1115)', () => {
+    expect(isValidUrlOrPath('https://www.facebook.com/AllThingsAI')).toBe(true);
+    expect(isValidUrlOrPath('www.facebook.com/AllThingsAI')).toBe(true);
+    expect(isValidUrlOrPath('facebook.com/allthingsai')).toBe(true);
+    expect(isValidUrlOrPath('example.com')).toBe(true);
+  });
+
+  it('rejects data:, javascript:, protocol-relative, and free text', () => {
     expect(isValidUrlOrPath('data:image/webp;base64,UklGRpzMAwBXRUJQVlA4')).toBe(
       false
     );
     expect(isValidUrlOrPath('javascript:alert(1)')).toBe(false);
     expect(isValidUrlOrPath('//example.com/logo.svg')).toBe(false);
-    expect(isValidUrlOrPath('example.com')).toBe(false);
     expect(isValidUrlOrPath('not a url')).toBe(false);
+  });
+});
+
+describe('schemeless bare domain helpers (#1115)', () => {
+  it('detects and normalizes host/path pastes without a scheme', () => {
+    expect(isSchemelessBareDomain('www.facebook.com/AllThingsAI')).toBe(true);
+    expect(isSchemelessBareDomain('facebook.com/allthingsai')).toBe(true);
+    expect(normalizeSchemelessBareDomain('www.facebook.com/AllThingsAI')).toBe(
+      'https://www.facebook.com/AllThingsAI'
+    );
+    expect(normalizeSchemelessBareDomain('facebook.com/allthingsai')).toBe(
+      'https://facebook.com/allthingsai'
+    );
+  });
+
+  it('does not rewrite already-schemed or site-relative values', () => {
+    expect(isSchemelessBareDomain('https://www.facebook.com/AllThingsAI')).toBe(
+      false
+    );
+    expect(isSchemelessBareDomain('/brand/logo.svg')).toBe(false);
+    expect(
+      normalizeSchemelessBareDomain('https://www.facebook.com/AllThingsAI')
+    ).toBe('https://www.facebook.com/AllThingsAI');
+    expect(normalizeSchemelessBareDomain('/brand/logo.svg')).toBe(
+      '/brand/logo.svg'
+    );
   });
 });
 

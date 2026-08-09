@@ -43,8 +43,51 @@ export type UrlFieldSpec<K extends string = string> = {
 };
 
 /**
- * True for an absolute http(s) URL, optionally a site-relative path, or empty
- * (optional fields).
+ * True when `value` looks like a schemeless host + optional path that we can
+ * safely promote to `https://` (e.g. `www.facebook.com/AllThingsAI`,
+ * `facebook.com/allthingsai`). Used by #1115: operators paste social URLs the
+ * way a browser displays them (no scheme).
+ *
+ * Rejects values that already carry a scheme, site-relative paths, protocol-
+ * relative URLs, whitespace, and anything that is not a plausible DNS host.
+ */
+export function isSchemelessBareDomain(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed || /\s/.test(trimmed)) return false;
+  // Already has a scheme (http:, https:, javascript:, data:, ftp:, …).
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) return false;
+  // Site-relative (`/brand/…`) or protocol-relative (`//evil.example/…`).
+  if (trimmed.startsWith('/')) return false;
+  try {
+    const parsed = new URL(`https://${trimmed}`);
+    const host = parsed.hostname;
+    // Require a multi-label DNS name (has a TLD). Single labels like
+    // "localhost" and empty hosts stay rejected.
+    if (!host || !host.includes('.') || host.startsWith('.') || host.endsWith('.')) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Prepend `https://` to a schemeless bare domain; leave everything else as-is
+ * (after trim). Pair with {@link isValidUrlOrPath} so validation and storage
+ * agree (#1115).
+ */
+export function normalizeSchemelessBareDomain(value: string): string {
+  const trimmed = value.trim();
+  if (isSchemelessBareDomain(trimmed)) {
+    return `https://${trimmed}`;
+  }
+  return trimmed;
+}
+
+/**
+ * True for an absolute http(s) URL, optionally a site-relative path, a
+ * schemeless bare domain (#1115), or empty (optional fields).
  */
 export function isValidUrlOrPath(
   value: string,
@@ -60,7 +103,9 @@ export function isValidUrlOrPath(
     const parsed = new URL(trimmed);
     return parsed.protocol === 'http:' || parsed.protocol === 'https:';
   } catch {
-    return false;
+    // #1115: schemeless bare domains pass shape validation; save normalizes
+    // them to https:// via normalizeSchemelessBareDomain.
+    return isSchemelessBareDomain(trimmed);
   }
 }
 

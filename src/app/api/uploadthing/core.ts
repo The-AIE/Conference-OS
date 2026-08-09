@@ -729,6 +729,99 @@ export const ourFileRouter = {
         userId: metadata.userId,
       };
     }),
+
+  /**
+   * Organization logo + square favicon (#1114 / #1115).
+   *
+   * Security boundary:
+   * - Auth: site admin only — matches saveOrganization's requireAdmin() gate
+   *   in organizer/organization/actions.ts. Checked inline via getCurrentUser()
+   *   rather than calling requireAdmin() (redirect is page/action-context;
+   *   UploadThingError is the correct failure signal here). Same shape as
+   *   aiAgentAvatar above.
+   * - Types: exact MIME routes only (png/jpeg/webp; no SVG XSS vector).
+   *   Manual URL/path entry still allows SVG at /brand/*.svg in public/.
+   * - Cap: 4MB (logo-sized; reuses the event-image logo helpers).
+   * - Persistence: onUploadComplete returns the hosted URL only; the client
+   *   writes it into logoUrl / faviconUrl controlled state and saves through
+   *   the existing saveOrganization action. Favicon squareness is enforced
+   *   client-side after the hosted URL is returned (Image natural dimensions).
+   */
+  organizationImage: f(PROFILE_AVATAR_UPLOADTHING_ROUTES)
+    .input(
+      z.object({
+        kind: z.enum(['logo', 'favicon']),
+      })
+    )
+    .middleware(async ({ input, files }) => {
+      if (!isClerkConfigured) {
+        throw new UploadThingError('Unauthorized');
+      }
+      const user = await getCurrentUser();
+      if (!user || user.role !== 'admin') {
+        throw new UploadThingError('Unauthorized');
+      }
+
+      // Validate client-declared files BEFORE presigning — same logo-sized
+      // candidate check as profileAvatar / aiAgentAvatar (no new validators).
+      const candidates = validateEventImageUploadCandidate(
+        files.map((file) => ({
+          name: file.name,
+          size: file.size,
+          type: file.type,
+        })),
+        'logo'
+      );
+      if (!candidates.ok) {
+        throw new UploadThingError(candidates.error);
+      }
+
+      return {
+        userId: user.id,
+        kind: input.kind as 'logo' | 'favicon',
+      };
+    })
+    .onUploadComplete(async ({ metadata, file }) => {
+      const contentType = file.type || 'application/octet-stream';
+      if (!isAllowedEventImageContentType(contentType)) {
+        console.error(
+          'Rejected organization-image content type after upload',
+          contentType
+        );
+        return rejectUploadedFile(file.key, {
+          ok: false as const,
+          error: 'File type not allowed',
+        });
+      }
+      if (
+        !Number.isFinite(file.size) ||
+        file.size <= 0 ||
+        file.size > EVENT_IMAGE_LOGO_MAX_BYTES
+      ) {
+        return rejectUploadedFile(file.key, {
+          ok: false as const,
+          error: `File must be between 1 byte and ${EVENT_IMAGE_LOGO_MAX_BYTES} bytes`,
+        });
+      }
+
+      const url = file.ufsUrl || file.url;
+      if (!url || !isAllowedUploadThingUrl(url)) {
+        console.error('Rejected non-UploadThing organization-image URL');
+        return rejectUploadedFile(file.key, {
+          ok: false as const,
+          error: 'Invalid file URL',
+        });
+      }
+
+      return {
+        ok: true as const,
+        url,
+        kind: metadata.kind,
+        contentType,
+        sizeBytes: file.size,
+        userId: metadata.userId,
+      };
+    }),
 } satisfies FileRouter;
 
 export type OurFileRouter = typeof ourFileRouter;
