@@ -31,6 +31,11 @@
  *   fabricated identity; the global `getCurrentUser()` in `./auth.ts` is
  *   untouched, so admin pages, `requireAuthorized()`, `requireAdmin()`, and
  *   every other Clerk-role check are completely unaffected by Test Mode.
+ * - Every enter/exit writes an `AuditLog` row (`test_mode.enter` /
+ *   `test_mode.exit`, actorType HUMAN, actorId = the real admin) before the
+ *   session cookies change. Fabricated personas only — never a real Clerk
+ *   user id. Writes on public forms attribute records to synthetic
+ *   `test-mode-*` ids; they never mint or swap a real Clerk session.
  */
 
 /** Fixed catalog of fabricated test personas (#742 acceptance criteria). */
