@@ -112,16 +112,21 @@ export function ScheduleBoard({
 }: ScheduleBoardProps) {
   const days = eventDateKeys(eventStart, eventEnd, timeZone, sessions);
   const [selectedDay, setSelectedDay] = useState(days[0]);
+  // useState only initializes on mount; when eventStart/eventEnd change, days
+  // recomputes but selectedDay can point at a day that no longer exists.
+  // Derive a valid day during render (eslint forbids setState-in-effect here).
+  const activeDay =
+    days.length === 0 || days.includes(selectedDay) ? selectedDay : days[0];
   const [activeData, setActiveData] = useState<ScheduleDragData | null>(null);
   const [hoverGuard, setHoverGuard] = useState<ScheduleGuardResult | null>(null);
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
     useSensor(KeyboardSensor, { coordinateGetter: gridKeyboardCoordinates })
   );
-  const { startMinute, endMinute } = dayTimeWindow(sessions, selectedDay, timeZone);
+  const { startMinute, endMinute } = dayTimeWindow(sessions, activeDay, timeZone);
   const slotMinutes = buildSlotMinutes(startMinute, endMinute);
   const daySessions = sessions.filter(
-    (session) => scheduleDateKey(session.startTime, timeZone) === selectedDay
+    (session) => scheduleDateKey(session.startTime, timeZone) === activeDay
   );
   const unassignedSessions = sessions.filter((session) => !session.roomId);
 
@@ -265,10 +270,10 @@ export function ScheduleBoard({
             <button
               key={day}
               type="button"
-              aria-pressed={selectedDay === day}
+              aria-pressed={activeDay === day}
               onClick={() => setSelectedDay(day)}
               className={`rounded-full px-4 py-2 text-sm font-medium ${
-                selectedDay === day
+                activeDay === day
                   ? 'bg-blue-600 text-white'
                   : 'bg-gray-800 text-gray-300 hover:bg-gray-700'
               }`}
@@ -353,7 +358,7 @@ export function ScheduleBoard({
               <div className="sticky left-0 z-20 bg-gray-900">
                 {slotMinutes.map((minute) => {
                   const time = zonedScheduleTime(
-                    selectedDay,
+                    activeDay,
                     Math.floor(minute / 60),
                     minute % 60,
                     timeZone
@@ -374,7 +379,7 @@ export function ScheduleBoard({
                 <div key={room.id} className="relative">
                   {slotMinutes.map((minute) => {
                     const time = zonedScheduleTime(
-                      selectedDay,
+                      activeDay,
                       Math.floor(minute / 60),
                       minute % 60,
                       timeZone
