@@ -2,14 +2,16 @@
   "trustedCheckProviders": [],
   "trustedReviewProviders": [
     {
+      "actor": "coderabbitai[bot]",
+      "requireDistinctImplementer": true,
+      "capabilities": ["routine", "schema", "tier-c-delegated"]
+    }
+  ],
+  "rejectOnlyReviewProviders": [
+    {
       "appId": 811515,
       "appSlug": "devin-ai-integration",
       "actor": "devin-ai-integration[bot]",
-      "requireDistinctImplementer": true,
-      "capabilities": ["routine", "schema", "tier-c-delegated"]
-    },
-    {
-      "actor": "coderabbitai[bot]",
       "requireDistinctImplementer": true,
       "capabilities": ["routine", "schema", "tier-c-delegated"]
     }
@@ -19,13 +21,6 @@
       "appId": 1144995,
       "appSlug": "chatgpt-codex-connector",
       "actor": "mrhinkle",
-      "capabilities": ["routine", "schema", "tier-c-delegated"]
-    },
-    {
-      "appId": 811515,
-      "appSlug": "devin-ai-integration",
-      "actor": "devin-ai-integration[bot]",
-      "requireDistinctImplementer": true,
       "capabilities": ["routine", "schema", "tier-c-delegated"]
     }
   ]

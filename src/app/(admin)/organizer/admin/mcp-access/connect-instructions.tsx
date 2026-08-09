@@ -16,6 +16,12 @@
  * The endpoint is rendered from the install's own request host rather than a
  * constant, because every deployment answers on a different domain and a
  * hardcoded example would be wrong for all but one of them.
+ *
+ * Covers three client shapes: a machine API key (Claude Code / CI), and the
+ * Claude and ChatGPT apps, which connect by URL and authenticate the person
+ * through the OAuth discovery endpoints under /.well-known — no shared secret
+ * is pasted into a consumer app. Vendor menu names drift, so those sections
+ * describe the action rather than promising an exact settings path.
  */
 export function McpConnectInstructions({ endpoint }: { endpoint: string }) {
   return (
@@ -42,6 +48,52 @@ export function McpConnectInstructions({ endpoint }: { endpoint: string }) {
 claude mcp add --transport http conference-os ${endpoint} \\
   --header "Authorization: Bearer \${COS_API_KEY}"`}</code>
       </pre>
+
+      <h3 className="mt-5 text-sm font-semibold text-gray-200">
+        Claude (web, desktop, or mobile)
+      </h3>
+      <p className="mt-1 text-sm text-gray-400">
+        The Claude apps connect by URL and sign you in with your own account —
+        no API key is pasted anywhere. In Claude&apos;s settings, find{' '}
+        <strong className="font-medium text-gray-300">Connectors</strong> and
+        add a custom connector using this URL:
+      </p>
+      <pre className="mt-2 overflow-x-auto rounded-md border border-gray-700 bg-black/50 p-3 text-xs text-gray-200">
+        <code>{endpoint}</code>
+      </pre>
+      <p className="mt-2 text-sm text-gray-400">
+        Claude discovers the authorization server automatically and sends you
+        through a normal sign-in. Approve the request and the tools appear in
+        the conversation. You act as{' '}
+        <strong className="font-medium text-gray-300">yourself</strong>, so the
+        audit log records a person, and your toggle above must be on.
+      </p>
+
+      <h3 className="mt-5 text-sm font-semibold text-gray-200">ChatGPT</h3>
+      <p className="mt-1 text-sm text-gray-400">
+        Same URL, same sign-in. In ChatGPT&apos;s settings, find{' '}
+        <strong className="font-medium text-gray-300">Connectors</strong> (some
+        plans surface remote MCP servers under a developer or beta setting) and
+        add a custom connector pointing at:
+      </p>
+      <pre className="mt-2 overflow-x-auto rounded-md border border-gray-700 bg-black/50 p-3 text-xs text-gray-200">
+        <code>{endpoint}</code>
+      </pre>
+      <p className="mt-2 text-sm text-gray-400">
+        Custom connectors are a paid-plan feature in ChatGPT, and both vendors
+        move these menus around — if the wording above does not match what you
+        see, look for whatever adds an MCP server by URL. The URL and the
+        sign-in flow are what matter, and neither changes.
+      </p>
+
+      <p className="mt-3 rounded-md border border-gray-700 bg-black/30 p-3 text-xs text-gray-400">
+        <strong className="font-medium text-gray-300">
+          If the connector fails to add:
+        </strong>{' '}
+        the usual cause is the toggle above being off for your account — the
+        sign-in succeeds and the connector still refuses, because MCP access is
+        a separate grant from normal login. Check your row first, then retry.
+      </p>
 
       <h3 className="mt-5 text-sm font-semibold text-gray-200">
         Verify the connection

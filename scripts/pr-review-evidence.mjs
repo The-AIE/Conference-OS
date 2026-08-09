@@ -346,6 +346,21 @@ export function evaluateReviewEvidence({
       reason: `owner rejected evidence for ${normalizedHead}`,
     };
   }
+  // rejectOnlyReviewProviders use the same exact-head review/inline-comment
+  // path as trustedReviewProviders, but only FAIL outcomes enter evaluation.
+  // Their APPROVED/pass never satisfies the gate (owner intent: Devin findings
+  // still block; Devin verdicts never green the status).
+  const rejectOnlyReviewEvidence = (
+    trustConfig.rejectOnlyReviewProviders ?? []
+  ).map((provider) => {
+    const evidence = latestTrustedDevinReview(
+      reviews,
+      reviewComments,
+      provider,
+      normalizedHead
+    );
+    return evidence?.result === "fail" ? evidence : null;
+  });
   const trustedEvidence = [
     ...(trustConfig.trustedCheckProviders ?? []).map((provider) =>
       latestTrustedCheck(checks, provider, acceptedHeads, normalizedHead)
@@ -361,6 +376,7 @@ export function evaluateReviewEvidence({
         normalizedHead
       )
     ),
+    ...rejectOnlyReviewEvidence,
   ]
     .filter(Boolean)
     .map((evidence) => {

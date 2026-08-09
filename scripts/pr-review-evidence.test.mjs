@@ -78,6 +78,39 @@ const TRUST_CONFIG = {
   ],
 };
 
+// Mechanism fixture: the pre-#1202 shape, with Devin as a satisfaction-capable
+// COMMENT provider. Production config no longer allows this — Codex's round-2
+// finding on #1202 was exactly that a Devin structured pass comment greened
+// the gate through this channel — so the production-config tests assert the
+// opposite. These mechanism tests (self-review rejection, separation,
+// carried-head handling) still need SOME comment provider configured with
+// requireDistinctImplementer semantics, so they run against this fixture.
+const DEVIN_COMMENT_MECHANISM_CONFIG = {
+  trustedCheckProviders: [],
+  trustedReviewProviders: [
+    {
+      actor: "coderabbitai[bot]",
+      requireDistinctImplementer: true,
+      capabilities: ["routine", "schema", "tier-c-delegated"],
+    },
+  ],
+  trustedCommentProviders: [
+    {
+      appId: 1144995,
+      appSlug: "chatgpt-codex-connector",
+      actor: "mrhinkle",
+      capabilities: ["routine", "schema", "tier-c-delegated"],
+    },
+    {
+      appId: 811515,
+      appSlug: "devin-ai-integration",
+      actor: "devin-ai-integration[bot]",
+      requireDistinctImplementer: true,
+      capabilities: ["routine", "schema", "tier-c-delegated"],
+    },
+  ],
+};
+
 function providerCheck(overrides = {}) {
   return {
     id: 100,
@@ -403,18 +436,13 @@ test("accepts routine work only with authenticated exact-head evidence", () => {
 
 test("accepts the configured connector's observed actor and GitHub App identity", async () => {
   const trustConfig = JSON.parse(await readFile(TRUST_CONFIG_PATH, "utf8"));
+  // Devin is deliberately absent here: a trustedCommentProviders entry can
+  // GREEN the gate, and Devin is reject-only (#1202, Codex round-2 finding).
   assert.deepEqual(trustConfig.trustedCommentProviders, [
     {
       appId: 1144995,
       appSlug: "chatgpt-codex-connector",
       actor: "mrhinkle",
-      capabilities: ["routine", "schema", "tier-c-delegated"],
-    },
-    {
-      appId: 811515,
-      appSlug: "devin-ai-integration",
-      actor: "devin-ai-integration[bot]",
-      requireDistinctImplementer: true,
       capabilities: ["routine", "schema", "tier-c-delegated"],
     },
   ]);
@@ -438,7 +466,7 @@ test("accepts the configured connector's observed actor and GitHub App identity"
 });
 
 test("routes schema and delegated Tier-C authorization to Devin's trusted provider", async () => {
-  const trustConfig = JSON.parse(await readFile(TRUST_CONFIG_PATH, "utf8"));
+  const trustConfig = DEVIN_COMMENT_MECHANISM_CONFIG;
   const devin = trustConfig.trustedCommentProviders.find(
     (provider) => provider.appSlug === "devin-ai-integration"
   );
@@ -451,7 +479,138 @@ test("routes schema and delegated Tier-C authorization to Devin's trusted provid
   assert.equal(devin?.requireDistinctImplementer, true);
 });
 
-test("accepts the Devin connector's observed actor and GitHub App identity", async () => {
+// Production trust JSON shape — these assertions load the real config so a
+// fixture that still puts Devin in trustedReviewProviders cannot hide a
+// fail-open regression where Devin is only a commenter and findings no longer
+// reject (PR #1202 / rejectOnlyReviewProviders).
+test("production trust config: CodeRabbit satisfies reviews; Devin is reject-only", async () => {
+  const trustConfig = JSON.parse(await readFile(TRUST_CONFIG_PATH, "utf8"));
+
+  assert.ok(
+    (trustConfig.trustedReviewProviders ?? []).some(
+      (provider) => normalizeActor(provider.actor) === "coderabbitai[bot]"
+    ),
+    "coderabbitai[bot] must remain in trustedReviewProviders"
+  );
+  assert.equal(
+    (trustConfig.trustedReviewProviders ?? []).some(
+      (provider) =>
+        provider.appSlug === "devin-ai-integration" ||
+        normalizeActor(provider.actor) === "devin-ai-integration[bot]"
+    ),
+    false,
+    "devin must not be a review-provider satisfier"
+  );
+  const rejectOnly = (trustConfig.rejectOnlyReviewProviders ?? []).find(
+    (provider) => provider.appSlug === "devin-ai-integration"
+  );
+  assert.ok(rejectOnly, "devin must be listed in rejectOnlyReviewProviders");
+  assert.equal(rejectOnly.actor, "devin-ai-integration[bot]");
+  assert.equal(rejectOnly.appId, 811515);
+  assert.equal(rejectOnly.requireDistinctImplementer, true);
+  // Codex round-2 finding on #1202: a trustedCommentProviders entry can GREEN
+  // the gate via a structured review-evidence:v1 pass comment. Devin must not
+  // appear in ANY satisfaction-capable list — reject-only is its only channel.
+  assert.equal(
+    (trustConfig.trustedCommentProviders ?? []).some(
+      (provider) =>
+        provider.appSlug === "devin-ai-integration" ||
+        normalizeActor(provider.actor) === "devin-ai-integration[bot]"
+    ),
+    false,
+    "devin must not be a comment-provider satisfier"
+  );
+});
+
+function normalizeActor(actor) {
+  return typeof actor === "string" ? actor.trim().toLowerCase() : "";
+}
+
+const REJECT_ONLY_DEVIN_CONFIG = {
+  trustedCheckProviders: [],
+  trustedReviewProviders: [
+    {
+      actor: "coderabbitai[bot]",
+      requireDistinctImplementer: true,
+      capabilities: ["routine", "schema", "tier-c-delegated"],
+    },
+  ],
+  rejectOnlyReviewProviders: [
+    {
+      appId: 811515,
+      appSlug: "devin-ai-integration",
+      actor: "devin-ai-integration[bot]",
+      requireDistinctImplementer: true,
+      capabilities: ["routine", "schema", "tier-c-delegated"],
+    },
+  ],
+  trustedCommentProviders: [
+    {
+      appId: 84,
+      appSlug: "trusted-comment-reviewer",
+      actor: "review-bot[bot]",
+      capabilities: ["routine", "schema", "tier-c-delegated"],
+    },
+  ],
+};
+
+test("reject-only provider exact-head inline finding still rejects", () => {
+  const result = evaluateReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: ROUTINE,
+    // A full review-provider approval would otherwise satisfy; the regression
+    // is that a reject-only finding must still veto that pass.
+    reviews: [
+      {
+        id: 400,
+        user: { login: "coderabbitai[bot]", type: "Bot" },
+        commit_id: HEAD_SHA,
+        state: "APPROVED",
+      },
+    ],
+    reviewComments: [
+      {
+        id: 401,
+        user: { login: "devin-ai-integration[bot]" },
+        performed_via_github_app: {
+          id: 811515,
+          slug: "devin-ai-integration",
+        },
+        commit_id: HEAD_SHA,
+        body: DEVIN_BLOCKING_COMMENT_BODY,
+      },
+    ],
+    ownerLogin: "mrhinkle",
+    trustConfig: REJECT_ONLY_DEVIN_CONFIG,
+    pullRequestAuthor: "mrhinkle",
+    headCommitActors: ["mrhinkle"],
+  });
+
+  assert.equal(result.pass, false);
+  assert.equal(result.evidenceType, "trusted-rejection");
+  assert.match(result.reason, /trusted provider rejected evidence/);
+});
+
+test("reject-only provider approval does not satisfy the gate", () => {
+  const result = evaluateReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: ROUTINE,
+    reviews: [devinReview({ state: "APPROVED" })],
+    ownerLogin: "mrhinkle",
+    trustConfig: REJECT_ONLY_DEVIN_CONFIG,
+    pullRequestAuthor: "mrhinkle",
+    headCommitActors: ["mrhinkle"],
+  });
+
+  assert.equal(result.pass, false);
+  assert.equal(result.evidenceType, "none");
+  assert.equal(result.status, "pending");
+});
+
+test("production config: a Devin structured pass comment does NOT satisfy the gate", async () => {
+  // Codex round-2 finding on #1202: with Devin still in trustedCommentProviders,
+  // an authenticated review-evidence:v1 pass produced trusted-comment success —
+  // fail-open through the comment channel. Devin is reject-only everywhere now.
   const trustConfig = JSON.parse(await readFile(TRUST_CONFIG_PATH, "utf8"));
 
   const result = evaluateReviewEvidence({
@@ -464,8 +623,68 @@ test("accepts the Devin connector's observed actor and GitHub App identity", asy
     headCommitActors: ["mrhinkle"],
   });
 
+  assert.equal(result.pass, false);
+  assert.equal(result.evidenceType, "none");
+  assert.equal(result.status, "pending");
+});
+
+test("production config: a Devin exact-head inline finding still rejects past a CodeRabbit approval", async () => {
+  const trustConfig = JSON.parse(await readFile(TRUST_CONFIG_PATH, "utf8"));
+
+  const result = evaluateReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: ROUTINE,
+    reviews: [
+      {
+        id: 700,
+        user: { login: "coderabbitai[bot]", type: "Bot" },
+        commit_id: HEAD_SHA,
+        state: "APPROVED",
+      },
+    ],
+    reviewComments: [
+      {
+        id: 701,
+        user: { login: "devin-ai-integration[bot]" },
+        performed_via_github_app: {
+          id: 811515,
+          slug: "devin-ai-integration",
+        },
+        commit_id: HEAD_SHA,
+        body: DEVIN_BLOCKING_COMMENT_BODY,
+      },
+    ],
+    ownerLogin: "mrhinkle",
+    trustConfig,
+    pullRequestAuthor: "mrhinkle",
+    headCommitActors: ["mrhinkle"],
+  });
+
+  assert.equal(result.pass, false);
+  assert.equal(result.evidenceType, "trusted-rejection");
+});
+
+test("production config: a CodeRabbit exact-head approval satisfies the gate", async () => {
+  const trustConfig = JSON.parse(await readFile(TRUST_CONFIG_PATH, "utf8"));
+
+  const result = evaluateReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: ROUTINE,
+    reviews: [
+      {
+        id: 702,
+        user: { login: "coderabbitai[bot]", type: "Bot" },
+        commit_id: HEAD_SHA,
+        state: "APPROVED",
+      },
+    ],
+    ownerLogin: "mrhinkle",
+    trustConfig,
+    pullRequestAuthor: "mrhinkle",
+    headCommitActors: ["mrhinkle"],
+  });
+
   assert.equal(result.pass, true);
-  assert.equal(result.evidenceType, "trusted-comment");
 });
 
 test("accepts an authenticated Devin review at the exact current head", () => {
@@ -599,7 +818,7 @@ test("does not carry an earlier-head Devin review into a gated merge", () => {
 });
 
 test("rejects Devin evidence on a pull request Devin authored", async () => {
-  const trustConfig = JSON.parse(await readFile(TRUST_CONFIG_PATH, "utf8"));
+  const trustConfig = DEVIN_COMMENT_MECHANISM_CONFIG;
 
   const result = evaluateReviewEvidence({
     headSha: HEAD_SHA,
@@ -617,7 +836,7 @@ test("rejects Devin evidence on a pull request Devin authored", async () => {
 });
 
 test("rejects Devin evidence on a head commit Devin authored", async () => {
-  const trustConfig = JSON.parse(await readFile(TRUST_CONFIG_PATH, "utf8"));
+  const trustConfig = DEVIN_COMMENT_MECHANISM_CONFIG;
 
   const result = evaluateReviewEvidence({
     headSha: HEAD_SHA,
@@ -634,7 +853,7 @@ test("rejects Devin evidence on a head commit Devin authored", async () => {
 });
 
 test("fails closed when a separation-bound provider's implementer is unresolvable", async () => {
-  const trustConfig = JSON.parse(await readFile(TRUST_CONFIG_PATH, "utf8"));
+  const trustConfig = DEVIN_COMMENT_MECHANISM_CONFIG;
 
   const result = evaluateReviewEvidence({
     headSha: HEAD_SHA,
@@ -652,7 +871,7 @@ test("fails closed when a separation-bound provider's implementer is unresolvabl
 });
 
 test("a Devin self-review never suppresses independent connector evidence", async () => {
-  const trustConfig = JSON.parse(await readFile(TRUST_CONFIG_PATH, "utf8"));
+  const trustConfig = DEVIN_COMMENT_MECHANISM_CONFIG;
 
   const result = evaluateReviewEvidence({
     headSha: HEAD_SHA,
@@ -677,7 +896,27 @@ test("a Devin self-review never suppresses independent connector evidence", asyn
 });
 
 test("a Devin self-review FAIL never suppresses independent connector evidence", async () => {
-  const trustConfig = JSON.parse(await readFile(TRUST_CONFIG_PATH, "utf8"));
+  const trustConfig = DEVIN_COMMENT_MECHANISM_CONFIG;
+
+  // Positive control (Codex round-4 vacuity finding): prove the Devin FAIL is
+  // actually parsed and bites on its own — otherwise the assertion below
+  // cannot distinguish "correctly outvoted" from "never seen at all".
+  const withoutConnector = evaluateReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: ROUTINE,
+    comments: [devinEvidenceComment({ result: "fail" })],
+    ownerLogin: "mrhinkle",
+    trustConfig,
+    pullRequestAuthor: "devin-ai-integration[bot]",
+    headCommitActors: ["devin-ai-integration[bot]"],
+  });
+  assert.equal(withoutConnector.pass, false);
+  // pass:false alone is ambiguous — an absent comment also fails (pending/
+  // none). The self-review evidenceType proves the FAIL was recognized.
+  assert.equal(
+    withoutConnector.evidenceType,
+    "provider-self-review-rejected"
+  );
 
   const result = evaluateReviewEvidence({
     headSha: HEAD_SHA,
@@ -702,7 +941,7 @@ test("a Devin self-review FAIL never suppresses independent connector evidence",
 });
 
 test("a Devin self-review FAIL is rejected as self-review when no independent evidence exists", async () => {
-  const trustConfig = JSON.parse(await readFile(TRUST_CONFIG_PATH, "utf8"));
+  const trustConfig = DEVIN_COMMENT_MECHANISM_CONFIG;
 
   const result = evaluateReviewEvidence({
     headSha: HEAD_SHA,
@@ -743,7 +982,23 @@ test("the connector keeps passing on owner-authored work it did not implement", 
 });
 
 test("rejects a Devin-shaped comment posted outside the Devin GitHub App", async () => {
-  const trustConfig = JSON.parse(await readFile(TRUST_CONFIG_PATH, "utf8"));
+  const trustConfig = DEVIN_COMMENT_MECHANISM_CONFIG;
+
+  // Positive control (Codex round-4 vacuity finding): the same comment WITH
+  // authentic App metadata is accepted under this fixture, so the rejection
+  // below is attributable to the missing App identity, not to the comment
+  // channel being closed entirely.
+  const authenticated = evaluateReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: ROUTINE,
+    comments: [devinEvidenceComment()],
+    ownerLogin: "mrhinkle",
+    trustConfig,
+    pullRequestAuthor: "mrhinkle",
+    headCommitActors: ["mrhinkle"],
+  });
+  assert.equal(authenticated.pass, true);
+  assert.equal(authenticated.evidenceType, "trusted-comment");
 
   const result = evaluateReviewEvidence({
     headSha: HEAD_SHA,
@@ -760,7 +1015,7 @@ test("rejects a Devin-shaped comment posted outside the Devin GitHub App", async
 });
 
 test("a current-head FAIL from either trusted provider is a stop", async () => {
-  const trustConfig = JSON.parse(await readFile(TRUST_CONFIG_PATH, "utf8"));
+  const trustConfig = DEVIN_COMMENT_MECHANISM_CONFIG;
 
   const result = evaluateReviewEvidence({
     headSha: HEAD_SHA,
@@ -1026,7 +1281,7 @@ test("absent evidence reports pending, not a failure", () => {
 });
 
 test("a substantive rejection still reports a failure, not pending", async () => {
-  const repoTrustConfig = JSON.parse(await readFile(TRUST_CONFIG_PATH, "utf8"));
+  const repoTrustConfig = DEVIN_COMMENT_MECHANISM_CONFIG;
   for (const scenario of [
     {
       name: "trusted rejection",
@@ -1173,7 +1428,7 @@ test("a carried check PASS cannot override the same provider's current-head chec
 });
 
 test("an empty reviewed-head actor list is treated as unresolved", async () => {
-  const trustConfig = JSON.parse(await readFile(TRUST_CONFIG_PATH, "utf8"));
+  const trustConfig = DEVIN_COMMENT_MECHANISM_CONFIG;
   const result = evaluateReviewEvidence({
     headSha: HEAD_SHA,
     classification: ROUTINE,
@@ -1223,7 +1478,7 @@ test("a malformed equivalent head cannot smuggle in stale evidence", () => {
 });
 
 test("carried evidence is judged against the head it actually reviewed", async () => {
-  const trustConfig = JSON.parse(await readFile(TRUST_CONFIG_PATH, "utf8"));
+  const trustConfig = DEVIN_COMMENT_MECHANISM_CONFIG;
   // Devin implemented and reviewed STALE_SHA, then a different identity rebased
   // it into HEAD_SHA. Devin looks distinct from the *current* implementer, so
   // only the reviewed head's authorship exposes the self-review.
@@ -1244,7 +1499,7 @@ test("carried evidence is judged against the head it actually reviewed", async (
 });
 
 test("carried evidence needs the reviewed head's authorship resolved", async () => {
-  const trustConfig = JSON.parse(await readFile(TRUST_CONFIG_PATH, "utf8"));
+  const trustConfig = DEVIN_COMMENT_MECHANISM_CONFIG;
   const result = evaluateReviewEvidence({
     headSha: HEAD_SHA,
     classification: ROUTINE,
@@ -1263,7 +1518,7 @@ test("carried evidence needs the reviewed head's authorship resolved", async () 
 });
 
 test("carried evidence from a genuinely distinct provider still passes", async () => {
-  const trustConfig = JSON.parse(await readFile(TRUST_CONFIG_PATH, "utf8"));
+  const trustConfig = DEVIN_COMMENT_MECHANISM_CONFIG;
   const result = evaluateReviewEvidence({
     headSha: HEAD_SHA,
     classification: ROUTINE,
