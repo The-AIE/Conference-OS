@@ -112,14 +112,22 @@ colour.
 
 ## Running
 
+This repo's dev server binds port **3111** (not 3000). Replace `PREVIEW_URL` with a real
+deployment URL — it is a placeholder, and angle brackets are avoided deliberately since they are
+shell operators.
+
 ```bash
-BASE_URL=http://localhost:3000 npx playwright test
-BASE_URL=http://localhost:3000 npx playwright test tests/e2e/organizer-form-integrity.spec.ts
-BASE_URL=https://<preview-url> npx playwright test --project=desktop-chrome
+BASE_URL=http://localhost:3111 npx playwright test
+BASE_URL=http://localhost:3111 npx playwright test tests/e2e/organizer-form-integrity.spec.ts
+BASE_URL=https://PREVIEW_URL npx playwright test --project=desktop-chrome
 ```
 
 Form-integrity specs need the `AUTHZ_REQUIRE_REAL_CLERK=1` lane and a `DATABASE_URL`; without them
-they should **skip loudly**, never silently pass.
+they should **skip loudly**, never silently pass. Locally that means an unmissable console warning.
+In CI, skipping must be **fail-closed**: run these specs inside the protected
+`clerk-authz-matrix` lane (#690), where `AUTHZ_REQUIRE_REAL_CLERK=1` makes a missing or broken env
+an error — otherwise a misconfigured secret quietly skips the whole suite forever and the checkmark
+lies (per CodeRabbit's review of this plan).
 
 ## Sequencing
 
