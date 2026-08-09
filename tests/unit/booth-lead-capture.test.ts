@@ -118,7 +118,10 @@ describe("issueBoothStaffToken", () => {
       eventSponsorId: "sponsor_1",
       issuedAt: NOW,
       expiresAt: FUTURE,
-      tokenHash: "abcdef0123456789",
+      // Deliberately not hex/high-entropy -- a plausible-looking mock hash
+      // here previously tripped gitleaks' generic-api-key heuristic even
+      // though it's an obviously fake fixture value, not a real secret.
+      tokenHash: "fixture-token-hash-not-a-real-secret",
     });
 
     const result = await issueBoothStaffToken({
