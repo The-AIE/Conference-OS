@@ -23,6 +23,17 @@ export interface LegalDocumentPageProps {
   fallbackTitle: string;
   /** Template JSX — only rendered when no published override exists. */
   fallback: ReactNode;
+  /**
+   * Organizer-configured entity name, threaded into the template notice so
+   * the banner matches the body's substitution (never shown on published
+   * overrides, which suppress the notice entirely).
+   */
+  legalEntityName?: string | null;
+  /**
+   * Revision date for the in-repo template fallback. Published overrides use
+   * their own row's lastUpdated; this only affects the template path.
+   */
+  fallbackLastUpdated?: string;
 }
 
 /**
@@ -36,6 +47,8 @@ export async function LegalDocumentPage({
   docType,
   fallbackTitle,
   fallback,
+  legalEntityName,
+  fallbackLastUpdated,
 }: LegalDocumentPageProps) {
   const row = await getPublishedLegalDocument(docType);
   const source = resolveLegalDocumentSource(row);
@@ -55,7 +68,12 @@ export async function LegalDocumentPage({
   }
 
   return (
-    <LegalPageShell title={fallbackTitle} showTemplateNotice={true}>
+    <LegalPageShell
+      title={fallbackTitle}
+      showTemplateNotice={true}
+      legalEntityName={legalEntityName}
+      lastUpdated={fallbackLastUpdated}
+    >
       {fallback}
     </LegalPageShell>
   );

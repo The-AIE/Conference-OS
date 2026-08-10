@@ -344,6 +344,14 @@ model Organization {
   themeFont         String?
   themeButtonStyle  String?
 
+  // ─── Legal / checkout identity (#20) ─────────────────────────────────
+  /// Seller-of-record name, shown in checkout/terms/receipts; filled in by
+  /// the organizer at go-live, not by platform defaults.
+  legalEntityName    String?
+  /// Stripe statement descriptor override; falls back to a platform default
+  /// when unset. Wiring of the Stripe path is a separate lane.
+  statementDescriptor String?
+
   // #876 org-scoped CRM contact spine (people across events)
   crmContacts       CrmContact[]
   /// #1108 site-wide legal documents (terms, privacy, …) — not event-scoped.

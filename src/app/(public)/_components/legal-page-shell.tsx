@@ -18,6 +18,13 @@ export interface LegalPageShellProps {
    * customer site never emits "this is a template" language.
    */
   showTemplateNotice?: boolean;
+  /**
+   * Organizer-configured legal entity name (Organization.legalEntityName).
+   * When set, the template notice names the entity instead of showing the
+   * literal [ORGANISATION NAME] placeholder — keeps the banner consistent
+   * with the body template, which substitutes the same value.
+   */
+  legalEntityName?: string | null;
   children: ReactNode;
 }
 
@@ -29,9 +36,11 @@ export function LegalPageShell({
   title,
   lastUpdated = DEFAULT_LAST_UPDATED,
   showTemplateNotice = true,
+  legalEntityName,
   children,
 }: LegalPageShellProps) {
   const formattedDate = formatLastUpdated(lastUpdated);
+  const noticeEntityName = legalEntityName?.trim() || '[ORGANISATION NAME]';
 
   return (
     <div className="ata-theme min-h-full bg-space-900 text-white">
@@ -46,7 +55,7 @@ export function LegalPageShell({
             </p>
             <p className="mt-2 text-sm leading-relaxed text-white/80">
               This page is a starter template for a conference platform. It must be
-              reviewed and adapted by qualified counsel for [ORGANISATION NAME]
+              reviewed and adapted by qualified counsel for {noticeEntityName}{' '}
               before the site goes live. It does not constitute legal advice and
               should not be treated as a finished, enforceable legal document.
             </p>
