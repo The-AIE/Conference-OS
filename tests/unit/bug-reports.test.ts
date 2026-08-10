@@ -10,18 +10,23 @@ import {
   bugReportsToJson,
   buildGitHubIssueBody,
   createGitHubIssueFromBugReport,
+  isBugReportSeverity,
   isBugReportStatus,
+  isBugReportType,
   isGitHubBugReportConfigured,
   normalizeCreateBugReportInput,
   normalizePageContext,
   shapeBugReportsForExport,
   type BugReportLike,
 } from '@/lib/bug-reports';
+import { InputSecurityError } from '@/lib/input-security';
 
 function sampleRow(overrides: Partial<BugReportLike> = {}): BugReportLike {
   return {
     id: 'br_1',
     status: 'OPEN',
+    type: 'BUG',
+    severity: 'MEDIUM',
     title: 'Broken register button',
     description: 'Clicking Register does nothing on mobile.',
     pageUrl: 'https://example.com/events/demo/register',
@@ -66,6 +71,9 @@ describe('bug reports (#291 / #292 core)', () => {
       });
 
       expect(normalized.status).toBe('OPEN');
+      // Backward compatible: omitted type defaults to BUG (#292 delta).
+      expect(normalized.type).toBe('BUG');
+      expect(normalized.severity).toBeNull();
       expect(normalized.title).toBe('Checkout crash');
       expect(normalized.description).toContain('Stripe modal freezes');
       expect(normalized.pageUrl).toBe('https://example.com/events/demo/register');
@@ -81,6 +89,114 @@ describe('bug reports (#291 / #292 core)', () => {
         userAgent: 'Mozilla/5.0 Vitest',
         capturedAt: '2026-07-22T15:00:00.000Z',
       });
+    });
+
+    it('defaults type to BUG when omitted and accepts FEEDBACK + bug severity', () => {
+      const omitted = normalizeCreateBugReportInput({
+        title: 'Legacy caller',
+        description: 'No type field supplied.',
+      });
+      expect(omitted.type).toBe('BUG');
+      expect(omitted.severity).toBeNull();
+
+      const feedback = normalizeCreateBugReportInput({
+        title: 'Wishlist item',
+        description: 'Please add dark mode for the schedule.',
+        type: 'FEEDBACK',
+        // Severity is ignored / nulled for feedback.
+        severity: 'HIGH',
+      });
+      expect(feedback.type).toBe('FEEDBACK');
+      expect(feedback.severity).toBeNull();
+
+      const bugWithSeverity = normalizeCreateBugReportInput({
+        title: 'Checkout 500',
+        description: 'Server error on submit.',
+        type: 'BUG',
+        severity: 'CRITICAL',
+      });
+      expect(bugWithSeverity.type).toBe('BUG');
+      expect(bugWithSeverity.severity).toBe('CRITICAL');
+
+      const caseInsensitive = normalizeCreateBugReportInput({
+        title: 'Case check',
+        description: 'Lowercase tokens should normalize.',
+        type: 'feedback',
+        severity: 'low',
+      });
+      expect(caseInsensitive.type).toBe('FEEDBACK');
+      expect(caseInsensitive.severity).toBeNull();
+    });
+
+    it('rejects invalid type and severity with InputSecurityError', () => {
+      expect(() =>
+        normalizeCreateBugReportInput({
+          title: 'Bad type',
+          description: 'Should not accept FEATURE_REQUEST.',
+          type: 'FEATURE_REQUEST',
+        })
+      ).toThrow(InputSecurityError);
+      expect(() =>
+        normalizeCreateBugReportInput({
+          title: 'Bad type',
+          description: 'Should not accept FEATURE_REQUEST.',
+          type: 'FEATURE_REQUEST',
+        })
+      ).toThrow(/Type must be BUG or FEEDBACK/);
+
+      expect(() =>
+        normalizeCreateBugReportInput({
+          title: 'Bad severity',
+          description: 'Should not accept BLOCKER.',
+          type: 'BUG',
+          severity: 'BLOCKER',
+        })
+      ).toThrow(InputSecurityError);
+      expect(() =>
+        normalizeCreateBugReportInput({
+          title: 'Bad severity',
+          description: 'Should not accept BLOCKER.',
+          type: 'BUG',
+          severity: 'BLOCKER',
+        })
+      ).toThrow(/Severity must be LOW, MEDIUM, HIGH, or CRITICAL/);
+
+      expect(isBugReportType('BUG')).toBe(true);
+      expect(isBugReportType('FEEDBACK')).toBe(true);
+      expect(isBugReportType('FEATURE_REQUEST')).toBe(false);
+      expect(isBugReportSeverity('CRITICAL')).toBe(true);
+      expect(isBugReportSeverity('BLOCKER')).toBe(false);
+    });
+
+    it('rejects non-string type/severity instead of coercing (Codex review: String(["FEEDBACK"]) === "FEEDBACK")', () => {
+      expect(() =>
+        normalizeCreateBugReportInput({
+          title: 'Array type',
+          description: 'Should not coerce an array into a valid type.',
+          // @ts-expect-error — intentionally malformed input, matching what
+          // an untyped/raw JSON caller could actually send at runtime.
+          type: ['FEEDBACK'],
+        })
+      ).toThrow(/Type must be BUG or FEEDBACK/);
+
+      expect(() =>
+        normalizeCreateBugReportInput({
+          title: 'Array severity',
+          description: 'Should not coerce an array into a valid severity.',
+          type: 'BUG',
+          // @ts-expect-error — same as above, for severity.
+          severity: ['HIGH'],
+        })
+      ).toThrow(/Severity must be LOW, MEDIUM, HIGH, or CRITICAL/);
+
+      expect(() =>
+        normalizeCreateBugReportInput({
+          title: 'Object type',
+          description: 'Should not coerce an object into a valid type.',
+          // @ts-expect-error — same, for a plain object.
+          type: { toString: () => 'BUG' },
+        })
+      ).toThrow(InputSecurityError);
     });
 
     it('accepts relative page paths and clamps hostile pageContext payloads', () => {
@@ -189,6 +305,8 @@ describe('bug reports (#291 / #292 core)', () => {
       expect(shaped[0]).toMatchObject({
         id: 'br_1',
         status: 'OPEN',
+        type: 'BUG',
+        severity: 'MEDIUM',
         title: 'Broken register button',
         reporterEmail: 'ada@example.com',
         createdAt: '2026-07-22T12:00:00.000Z',
@@ -198,15 +316,18 @@ describe('bug reports (#291 / #292 core)', () => {
 
       const csv = bugReportsToCsv(rows);
       expect(csv.startsWith('\uFEFF')).toBe(true);
-      expect(csv).toContain('id,status,title,description');
+      expect(csv).toContain('id,status,type,severity,title,description');
       expect(csv).toContain('Broken register button');
       expect(csv).toContain('Typo on homepage');
       expect(csv).toContain('ada@example.com');
+      expect(csv).toContain('MEDIUM');
 
       const json = bugReportsToJson(rows);
       const parsed = JSON.parse(json) as Array<Record<string, unknown>>;
       expect(parsed).toHaveLength(2);
       expect(parsed[0].id).toBe('br_1');
+      expect(parsed[0].type).toBe('BUG');
+      expect(parsed[0].severity).toBe('MEDIUM');
       expect(parsed[1].status).toBe('TRIAGED');
     });
 
@@ -299,6 +420,47 @@ describe('bug reports (#291 / #292 core)', () => {
       expect(body).toContain('user_ada');
       expect(body).toContain('390×844');
       expect(body).toContain('br_1');
+    });
+
+    it('mirrors a FEEDBACK report with a feedback title/label, not bug (Codex review)', async () => {
+      const fetchImpl = vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          html_url: 'https://github.com/mrhinkle/conference-os/issues/100',
+          number: 100,
+        }),
+      });
+
+      await createGitHubIssueFromBugReport(
+        sampleRow({ type: 'FEEDBACK', severity: null }),
+        {
+          env: {
+            GITHUB_BUGREPORT_TOKEN: 'ghp_test_token',
+            GITHUB_BUGREPORT_REPO: 'mrhinkle/conference-os',
+          },
+          fetchImpl: fetchImpl as unknown as typeof fetch,
+        }
+      );
+
+      const [, init] = fetchImpl.mock.calls[0] as [string, RequestInit];
+      const body = JSON.parse(String(init.body)) as {
+        title: string;
+        labels: string[];
+      };
+      expect(body.title).toContain('[Feedback]');
+      expect(body.title).not.toContain('[BugReport]');
+      expect(body.labels).toEqual(['feedback']);
+      expect(body.labels).not.toContain('bug');
+    });
+
+    it('buildGitHubIssueBody labels a FEEDBACK report distinctly from a bug', () => {
+      const bugBody = buildGitHubIssueBody(sampleRow());
+      const feedbackBody = buildGitHubIssueBody(
+        sampleRow({ type: 'FEEDBACK', severity: null })
+      );
+      expect(bugBody).toContain('## Bug report');
+      expect(feedbackBody).toContain('## Feedback');
+      expect(feedbackBody).not.toContain('## Bug report');
     });
   });
 });

@@ -2462,6 +2462,8 @@ model BugReport {
   reporterEmail   String?
   reporterClerkId String?
   status          String   @default("OPEN") // OPEN | TRIAGED | CLOSED
+  type            String   @default("BUG") // BUG | FEEDBACK
+  severity        String? // LOW | MEDIUM | HIGH | CRITICAL — bug reports only, null for feedback
   githubIssueUrl  String?
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt

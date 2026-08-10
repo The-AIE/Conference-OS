@@ -19,8 +19,12 @@ import { Bug, ImagePlus, Loader2, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { submitBugReportAction } from '@/app/(admin)/organizer/bug-reports/actions';
 import {
+  BUG_REPORT_SEVERITIES,
+  BUG_REPORT_TYPES,
   capturePageContextClient,
   type BugReportPageContext,
+  type BugReportSeverity,
+  type BugReportType,
 } from '@/lib/bug-reports';
 import {
   DEMO_SESSION_COOKIE,
@@ -95,6 +99,8 @@ function BugReporterInner({ auth }: { auth: AuthPrefill }) {
   const [demoActive, setDemoActive] = useState(false);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
+  const [reportType, setReportType] = useState<BugReportType>('BUG');
+  const [severity, setSeverity] = useState<BugReportSeverity | ''>('');
   const [reporterName, setReporterName] = useState('');
   const [reporterEmail, setReporterEmail] = useState('');
   const [screenshotUrl, setScreenshotUrl] = useState('');
@@ -171,6 +177,9 @@ function BugReporterInner({ auth }: { auth: AuthPrefill }) {
       const result = await submitBugReportAction({
         title,
         description,
+        type: reportType,
+        severity:
+          reportType === 'BUG' && severity ? severity : null,
         pageUrl:
           ctx.pageUrl ??
           (typeof window !== 'undefined' ? window.location.href : null),
@@ -186,6 +195,8 @@ function BugReporterInner({ auth }: { auth: AuthPrefill }) {
       setSuccess(true);
       setTitle('');
       setDescription('');
+      setReportType('BUG');
+      setSeverity('');
       setScreenshotUrl('');
       setScreenshotUploadError(null);
       window.setTimeout(() => {
@@ -246,6 +257,74 @@ function BugReporterInner({ auth }: { auth: AuthPrefill }) {
                     {pageContext.viewport.height}
                   </p>
                 ) : null}
+              </div>
+            ) : null}
+
+            <div>
+              <span
+                id="bug-report-type-label"
+                className="mb-1 block text-xs font-medium text-gray-300"
+              >
+                Type <span className="text-red-400">*</span>
+              </span>
+              <div
+                className="flex gap-2"
+                role="group"
+                aria-labelledby="bug-report-type-label"
+              >
+                {BUG_REPORT_TYPES.map((t) => {
+                  const active = reportType === t;
+                  const label =
+                    t === 'BUG' ? 'Bug report' : 'Feedback / feature';
+                  return (
+                    <button
+                      key={t}
+                      type="button"
+                      onClick={() => {
+                        setReportType(t);
+                        if (t === 'FEEDBACK') setSeverity('');
+                      }}
+                      className={`inline-flex min-h-11 flex-1 items-center justify-center rounded-md border px-2 text-xs font-medium ${
+                        active
+                          ? 'border-blue-500 bg-blue-600/30 text-white'
+                          : 'border-gray-600 bg-gray-950 text-gray-300 hover:bg-gray-800'
+                      }`}
+                      aria-pressed={active}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {reportType === 'BUG' ? (
+              <div>
+                <label
+                  htmlFor="bug-report-severity"
+                  className="mb-1 block text-xs font-medium text-gray-300"
+                >
+                  Severity{' '}
+                  <span className="font-normal text-gray-500">(optional)</span>
+                </label>
+                <select
+                  id="bug-report-severity"
+                  name="severity"
+                  value={severity}
+                  onChange={(e) =>
+                    setSeverity(
+                      (e.target.value as BugReportSeverity | '') || ''
+                    )
+                  }
+                  className="w-full rounded-md border border-gray-600 bg-gray-950 px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                >
+                  <option value="">Not set</option>
+                  {BUG_REPORT_SEVERITIES.map((s) => (
+                    <option key={s} value={s}>
+                      {s.charAt(0) + s.slice(1).toLowerCase()}
+                    </option>
+                  ))}
+                </select>
               </div>
             ) : null}
 

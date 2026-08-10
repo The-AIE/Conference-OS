@@ -19,10 +19,12 @@ import {
 import {
   BUG_REPORT_SOURCES,
   BUG_REPORT_STATUSES,
+  BUG_REPORT_TYPE_FILTERS,
   classifyBugReportSource,
   type BugReportSource,
   type BugReportSourceFilter,
   type BugReportStatus,
+  type BugReportTypeFilter,
 } from '@/lib/bug-reports';
 import {
   exportBugReportsAction,
@@ -35,6 +37,8 @@ export type BugReportRow = {
   title: string;
   description: string;
   status: string;
+  type: string;
+  severity: string | null;
   pageUrl: string | null;
   pageContext: unknown;
   screenshotUrl: string | null;
@@ -51,6 +55,7 @@ type Props = {
   rows: BugReportRow[];
   initialStatus: BugReportStatus | 'ALL';
   initialSource?: BugReportSourceFilter;
+  initialType?: BugReportTypeFilter;
   githubConfigured: boolean;
   page?: number;
   pageSize?: number;
@@ -94,6 +99,31 @@ function sourceBadgeClass(source: BugReportSource): string {
   }
 }
 
+function typeBadgeClass(type: string): string {
+  switch (type) {
+    case 'FEEDBACK':
+      return 'bg-cyan-900/40 text-cyan-200 border-cyan-700/60';
+    case 'BUG':
+    default:
+      return 'bg-orange-900/40 text-orange-200 border-orange-700/60';
+  }
+}
+
+function severityBadgeClass(severity: string): string {
+  switch (severity) {
+    case 'CRITICAL':
+      return 'bg-red-900/50 text-red-200 border-red-700/60';
+    case 'HIGH':
+      return 'bg-rose-900/40 text-rose-200 border-rose-700/60';
+    case 'MEDIUM':
+      return 'bg-amber-900/40 text-amber-200 border-amber-700/60';
+    case 'LOW':
+      return 'bg-slate-800 text-slate-300 border-slate-600';
+    default:
+      return 'bg-gray-800 text-gray-300 border-gray-600';
+  }
+}
+
 function formatContext(ctx: unknown): string {
   if (ctx == null) return '—';
   if (typeof ctx === 'string') return ctx;
@@ -108,6 +138,7 @@ export function BugReportsClient({
   rows,
   initialStatus,
   initialSource = 'ALL',
+  initialType = 'ALL',
   githubConfigured,
   page = 1,
   pageSize = 50,
@@ -120,6 +151,8 @@ export function BugReportsClient({
   );
   const [sourceFilter, setSourceFilter] =
     useState<BugReportSourceFilter>(initialSource);
+  const [typeFilter, setTypeFilter] =
+    useState<BugReportTypeFilter>(initialType);
   const [expandedId, setExpandedId] = useState<string | null>(
     rows[0]?.id ?? null
   );
@@ -131,21 +164,24 @@ export function BugReportsClient({
     setLocalRows(rows);
   }, [rows]);
 
-  // Status and source are both filtered/paginated on the server now (#1073
-  // review): rows already reflect the current sourceFilter, so just use them.
+  // Status, source, and type are filtered/paginated on the server (#1073
+  // review + #292 type dimension): rows already reflect current filters.
   const filtered = localRows;
 
   const buildHref = (next: {
     status?: BugReportStatus | 'ALL';
     source?: BugReportSourceFilter;
+    type?: BugReportTypeFilter;
     page?: number;
   }) => {
     const status = next.status ?? statusFilter;
     const source = next.source ?? sourceFilter;
+    const type = next.type ?? typeFilter;
     const p = next.page ?? page;
     const params = new URLSearchParams();
     if (status !== 'ALL') params.set('status', status);
     if (source !== 'ALL') params.set('source', source);
+    if (type !== 'ALL') params.set('type', type);
     if (p > 1) params.set('page', String(p));
     const qs = params.toString();
     return qs ? `/organizer/bug-reports?${qs}` : '/organizer/bug-reports';
@@ -159,6 +195,11 @@ export function BugReportsClient({
   const applySourceFilter = (next: BugReportSourceFilter) => {
     setSourceFilter(next);
     router.replace(buildHref({ source: next, page: 1 }));
+  };
+
+  const applyTypeFilter = (next: BugReportTypeFilter) => {
+    setTypeFilter(next);
+    router.replace(buildHref({ type: next, page: 1 }));
   };
 
   const onStatusChange = (id: string, status: BugReportStatus) => {
@@ -238,8 +279,8 @@ export function BugReportsClient({
           </div>
           <p className="mt-1 text-sm text-gray-400">
             Triage in-app feedback and bug reports. Export for issue trackers
-            or mirror to GitHub when configured. Filter by status or source
-            (QA walkthrough, error boundary, general).
+            or mirror to GitHub when configured. Filter by status, type (bug
+            vs feedback), or source (QA walkthrough, error boundary, general).
           </p>
         </div>
 
@@ -299,6 +340,35 @@ export function BugReportsClient({
       </div>
 
       <div
+        className="mb-3 flex flex-wrap gap-2"
+        role="group"
+        aria-label="Filter by type"
+      >
+        {BUG_REPORT_TYPE_FILTERS.map((t) => {
+          const active = typeFilter === t;
+          return (
+            <button
+              key={t}
+              type="button"
+              onClick={() => applyTypeFilter(t)}
+              className={`inline-flex min-h-11 items-center rounded-full border px-3 text-xs font-medium uppercase tracking-wide ${
+                active
+                  ? t === 'FEEDBACK'
+                    ? 'border-cyan-500 bg-cyan-600/30 text-white'
+                    : t === 'BUG'
+                      ? 'border-orange-500 bg-orange-600/30 text-white'
+                      : 'border-blue-500 bg-blue-600/30 text-white'
+                  : 'border-gray-600 bg-gray-900 text-gray-300 hover:bg-gray-800'
+              }`}
+              aria-pressed={active}
+            >
+              {t === 'ALL' ? 'All types' : t}
+            </button>
+          );
+        })}
+      </div>
+
+      <div
         className="mb-4 flex flex-wrap gap-2"
         role="group"
         aria-label="Filter by source"
@@ -340,6 +410,7 @@ export function BugReportsClient({
         <div className="rounded-xl border border-dashed border-gray-700 bg-gray-900/40 px-6 py-12 text-center text-sm text-gray-400">
           No bug reports
           {statusFilter !== 'ALL' ? ` with status ${statusFilter}` : ''}
+          {typeFilter !== 'ALL' ? ` of type ${typeFilter}` : ''}
           {sourceFilter !== 'ALL' ? ` from source ${sourceFilter}` : ''}.
         </div>
       ) : (
@@ -351,6 +422,7 @@ export function BugReportsClient({
               title: row.title,
               description: row.description,
             });
+            const rowType = row.type === 'FEEDBACK' ? 'FEEDBACK' : 'BUG';
             return (
               <li
                 key={row.id}
@@ -371,6 +443,20 @@ export function BugReportsClient({
                       >
                         {row.status}
                       </span>
+                      <span
+                        className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${typeBadgeClass(rowType)}`}
+                        title={`Type: ${rowType}`}
+                      >
+                        {rowType}
+                      </span>
+                      {row.severity ? (
+                        <span
+                          className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${severityBadgeClass(row.severity)}`}
+                          title={`Severity: ${row.severity}`}
+                        >
+                          {row.severity}
+                        </span>
+                      ) : null}
                       <span
                         className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${sourceBadgeClass(source)}`}
                         title={`Source: ${source}`}
@@ -510,6 +596,8 @@ export function BugReportsClient({
                             )}
                           </li>
                           <li>Event id: {row.eventId || '—'}</li>
+                          <li>Type: {rowType}</li>
+                          <li>Severity: {row.severity || '—'}</li>
                           <li>Source: {source}</li>
                         </ul>
                       </div>

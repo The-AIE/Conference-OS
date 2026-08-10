@@ -19,6 +19,7 @@
 import {
   DEFAULT_FREE_TEXT_MAX,
   DEFAULT_SHORT_TEXT_MAX,
+  InputSecurityError,
   assertSafeFreeText,
   normalizeEmail,
   normalizeUrl,
@@ -34,6 +35,50 @@ export function isBugReportStatus(value: unknown): value is BugReportStatus {
   return (
     typeof value === 'string' &&
     (BUG_REPORT_STATUSES as readonly string[]).includes(value)
+  );
+}
+
+// ── Type (bug vs general feedback / feature request) ────────
+
+export const BUG_REPORT_TYPES = ['BUG', 'FEEDBACK'] as const;
+export type BugReportType = (typeof BUG_REPORT_TYPES)[number];
+
+export function isBugReportType(value: unknown): value is BugReportType {
+  return (
+    typeof value === 'string' &&
+    (BUG_REPORT_TYPES as readonly string[]).includes(value)
+  );
+}
+
+/** Client/admin filter tokens; ALL is not stored on the row. */
+export const BUG_REPORT_TYPE_FILTERS = ['ALL', ...BUG_REPORT_TYPES] as const;
+export type BugReportTypeFilter = (typeof BUG_REPORT_TYPE_FILTERS)[number];
+
+export function isBugReportTypeFilter(
+  value: unknown
+): value is BugReportTypeFilter {
+  return (
+    typeof value === 'string' &&
+    (BUG_REPORT_TYPE_FILTERS as readonly string[]).includes(value)
+  );
+}
+
+// ── Severity (bugs only; null for feedback) ─────────────────
+
+export const BUG_REPORT_SEVERITIES = [
+  'LOW',
+  'MEDIUM',
+  'HIGH',
+  'CRITICAL',
+] as const;
+export type BugReportSeverity = (typeof BUG_REPORT_SEVERITIES)[number];
+
+export function isBugReportSeverity(
+  value: unknown
+): value is BugReportSeverity {
+  return (
+    typeof value === 'string' &&
+    (BUG_REPORT_SEVERITIES as readonly string[]).includes(value)
   );
 }
 
@@ -219,6 +264,10 @@ export type CreateBugReportInput = {
   reporterEmail?: string | null;
   reporterClerkId?: string | null;
   eventId?: string | null;
+  /** BUG | FEEDBACK — defaults to BUG when omitted (backward compatible). */
+  type?: string | null;
+  /** LOW | MEDIUM | HIGH | CRITICAL — optional; bugs only, null for feedback. */
+  severity?: string | null;
 };
 
 export type NormalizedBugReportCreate = {
@@ -232,6 +281,8 @@ export type NormalizedBugReportCreate = {
   reporterClerkId: string | null;
   eventId: string | null;
   status: 'OPEN';
+  type: BugReportType;
+  severity: BugReportSeverity | null;
 };
 
 const TITLE_MAX = 200;
@@ -313,6 +364,54 @@ export function normalizeCreateBugReportInput(
     eventId = input.eventId.trim().slice(0, 64);
   }
 
+  // Default BUG when omitted so existing callers stay valid (#291 → #292).
+  // Codex review: reject non-string input outright rather than coercing via
+  // String() — String(["FEEDBACK"]) === "FEEDBACK", which would otherwise
+  // let an array/object slip past validation as if it were a plain string.
+  let type: BugReportType = 'BUG';
+  if (input.type != null) {
+    if (typeof input.type !== 'string') {
+      throw new InputSecurityError(
+        'Type must be BUG or FEEDBACK.',
+        'invalid-format'
+      );
+    }
+    if (input.type.trim() !== '') {
+      const rawType = input.type.trim().toUpperCase();
+      if (!isBugReportType(rawType)) {
+        throw new InputSecurityError(
+          'Type must be BUG or FEEDBACK.',
+          'invalid-format'
+        );
+      }
+      type = rawType;
+    }
+  }
+
+  let severity: BugReportSeverity | null = null;
+  if (input.severity != null) {
+    if (typeof input.severity !== 'string') {
+      throw new InputSecurityError(
+        'Severity must be LOW, MEDIUM, HIGH, or CRITICAL.',
+        'invalid-format'
+      );
+    }
+    if (input.severity.trim() !== '') {
+      const rawSeverity = input.severity.trim().toUpperCase();
+      if (!isBugReportSeverity(rawSeverity)) {
+        throw new InputSecurityError(
+          'Severity must be LOW, MEDIUM, HIGH, or CRITICAL.',
+          'invalid-format'
+        );
+      }
+      severity = rawSeverity;
+    }
+  }
+  // Severity applies to bug reports only; feedback always stores null.
+  if (type === 'FEEDBACK') {
+    severity = null;
+  }
+
   const pageContext = normalizePageContext(input.pageContext);
 
   return {
@@ -326,6 +425,8 @@ export function normalizeCreateBugReportInput(
     reporterClerkId,
     eventId,
     status: 'OPEN',
+    type,
+    severity,
   };
 }
 
@@ -334,6 +435,8 @@ export function normalizeCreateBugReportInput(
 export type BugReportExportRow = {
   id: string;
   status: string;
+  type: string;
+  severity: string | null;
   title: string;
   description: string;
   pageUrl: string | null;
@@ -351,6 +454,8 @@ export type BugReportExportRow = {
 export type BugReportLike = {
   id: string;
   status: string;
+  type?: string | null;
+  severity?: string | null;
   title: string;
   description: string;
   pageUrl: string | null;
@@ -387,6 +492,8 @@ export function shapeBugReportsForExport(
   return rows.map((row) => ({
     id: row.id,
     status: row.status,
+    type: row.type ?? 'BUG',
+    severity: row.severity ?? null,
     title: row.title,
     description: row.description,
     pageUrl: row.pageUrl ?? null,
@@ -405,6 +512,8 @@ export function shapeBugReportsForExport(
 const CSV_COLUMNS: Array<{ key: keyof BugReportExportRow; label: string }> = [
   { key: 'id', label: 'id' },
   { key: 'status', label: 'status' },
+  { key: 'type', label: 'type' },
+  { key: 'severity', label: 'severity' },
   { key: 'title', label: 'title' },
   { key: 'description', label: 'description' },
   { key: 'pageUrl', label: 'pageUrl' },
@@ -483,9 +592,14 @@ export function buildGitHubIssueBody(report: {
   reporterClerkId?: string | null;
   status?: string;
   createdAt?: Date | string;
+  type?: string | null;
+  severity?: string | null;
 }): string {
+  const isFeedback = report.type === 'FEEDBACK';
   const lines: string[] = [
-    '## Bug report (from ConferenceOS)',
+    isFeedback
+      ? '## Feedback (from ConferenceOS)'
+      : '## Bug report (from ConferenceOS)',
     '',
     report.description.trim(),
     '',
@@ -528,6 +642,8 @@ export function buildGitHubIssueBody(report: {
     '',
     '### Internal',
     `- **BugReport id:** \`${report.id}\``,
+    `- **Type:** ${report.type ?? 'BUG'}`,
+    report.severity ? `- **Severity:** ${report.severity}` : '',
     `- **Status:** ${report.status ?? 'OPEN'}`,
     report.createdAt
       ? `- **Created:** ${iso(report.createdAt)}`
@@ -558,6 +674,8 @@ export async function createGitHubIssueFromBugReport(
     reporterClerkId?: string | null;
     status?: string;
     createdAt?: Date | string;
+    type?: string | null;
+    severity?: string | null;
   },
   options: {
     env?: NodeJS.ProcessEnv | Record<string, string | undefined>;
@@ -575,6 +693,7 @@ export async function createGitHubIssueFromBugReport(
   }
 
   const fetchImpl = options.fetchImpl ?? fetch;
+  const isFeedback = report.type === 'FEEDBACK';
   const title = report.title.slice(0, 200);
   const body = buildGitHubIssueBody(report);
 
@@ -591,9 +710,9 @@ export async function createGitHubIssueFromBugReport(
           'User-Agent': 'ConferenceOS-BugReporter',
         },
         body: JSON.stringify({
-          title: `[BugReport] ${title}`,
+          title: isFeedback ? `[Feedback] ${title}` : `[BugReport] ${title}`,
           body,
-          labels: ['bug'],
+          labels: isFeedback ? ['feedback'] : ['bug'],
         }),
       }
     );

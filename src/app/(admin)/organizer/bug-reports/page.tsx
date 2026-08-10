@@ -10,9 +10,12 @@ import {
   classifyBugReportSource,
   isBugReportSourceFilter,
   isBugReportStatus,
+  isBugReportType,
+  isBugReportTypeFilter,
   isGitHubBugReportConfigured,
   type BugReportSourceFilter,
   type BugReportStatus,
+  type BugReportTypeFilter,
 } from '@/lib/bug-reports';
 import { prisma } from '@/lib/db';
 import {
@@ -24,6 +27,7 @@ interface PageProps {
   searchParams?: Promise<{
     status?: string | string[];
     source?: string | string[];
+    type?: string | string[];
     page?: string | string[];
   }>;
 }
@@ -46,18 +50,29 @@ export default async function BugReportsTriagePage({ searchParams }: PageProps) 
   const sourceFilter: BugReportSourceFilter = isBugReportSourceFilter(sourceRaw)
     ? sourceRaw
     : 'ALL';
+  const typeRaw = first(params?.type).toUpperCase();
+  const typeFilter: BugReportTypeFilter = isBugReportTypeFilter(typeRaw)
+    ? typeRaw
+    : 'ALL';
   const pageRaw = Number.parseInt(first(params?.page), 10);
   const page = Number.isSafeInteger(pageRaw) && pageRaw > 0 ? pageRaw : 1;
-  const where = statusFilter ? { status: statusFilter } : undefined;
+  const where = {
+    ...(statusFilter ? { status: statusFilter } : {}),
+    ...(typeFilter !== 'ALL' && isBugReportType(typeFilter)
+      ? { type: typeFilter }
+      : {}),
+  };
+  const whereClause =
+    Object.keys(where).length > 0 ? where : undefined;
 
   let total: number;
   let rows: Awaited<ReturnType<typeof prisma.bugReport.findMany>>;
 
   if (sourceFilter === 'ALL') {
     [total, rows] = await Promise.all([
-      prisma.bugReport.count({ where }),
+      prisma.bugReport.count({ where: whereClause }),
       prisma.bugReport.findMany({
-        where,
+        where: whereClause,
         orderBy: { createdAt: 'desc' },
         take: BUG_REPORT_PAGE_SIZE,
         skip: (page - 1) * BUG_REPORT_PAGE_SIZE,
@@ -65,9 +80,9 @@ export default async function BugReportsTriagePage({ searchParams }: PageProps) 
     ]);
   } else {
     // Source is derived from pageContext, not a DB column, so filter the
-    // full status-filtered set in memory before paginating (#1073 review).
+    // full status/type-filtered set in memory before paginating (#1073 review).
     const all = await prisma.bugReport.findMany({
-      where,
+      where: whereClause,
       orderBy: { createdAt: 'desc' },
     });
     const matching = all.filter(
@@ -90,6 +105,8 @@ export default async function BugReportsTriagePage({ searchParams }: PageProps) 
     title: row.title,
     description: row.description,
     status: row.status,
+    type: row.type,
+    severity: row.severity,
     pageUrl: row.pageUrl,
     pageContext: row.pageContext,
     screenshotUrl: row.screenshotUrl,
@@ -107,6 +124,7 @@ export default async function BugReportsTriagePage({ searchParams }: PageProps) 
       rows={clientRows}
       initialStatus={statusFilter ?? 'ALL'}
       initialSource={sourceFilter}
+      initialType={typeFilter}
       githubConfigured={isGitHubBugReportConfigured()}
       page={page}
       pageSize={BUG_REPORT_PAGE_SIZE}

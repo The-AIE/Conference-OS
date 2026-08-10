@@ -118,6 +118,8 @@ export async function submitBugReportAction(
         reporterClerkId: normalized.reporterClerkId,
         eventId: normalized.eventId,
         status: normalized.status,
+        type: normalized.type,
+        severity: normalized.severity,
       },
       select: { id: true },
     });
