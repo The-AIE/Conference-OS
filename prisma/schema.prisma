@@ -3564,12 +3564,9 @@ model AttendanceException {
 
 /// #688: durable fixed-window rate-limit counters shared across serverless
 /// instances (Neon). Operational state only — not product data. Rows may be
-/// pruned after resetAt. Keyed by composite id (`bucket<US>subject`).
+/// pruned after resetAt. Keyed by composite id (`bucket\\0subject`).
 model RateLimitBucket {
-  /// Composite: bucket + U+001F + subject. NEVER a NUL separator:
-  /// Postgres rejects 0x00 in UTF8 text, which broke every durable
-  /// limiter write in production (#1257). Falls back to a digest of the
-  /// whole tuple when either part is long or carries a control char.
+  /// Composite: `${bucket}\\0${subject}` (hashed when subject is long).
   id        String   @id @db.VarChar(256)
   count     Int      @default(0)
   /// When the current fixed window ends.
