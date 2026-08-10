@@ -38,7 +38,13 @@ interface CrmSubjectPageProps {
 
 export default async function CrmSubjectPage({ params }: CrmSubjectPageProps) {
   const { slug, kind, id } = await params;
-  await requireAdminOrDemoEvent(slug);
+  // Demo Mode may open this page without a Clerk admin session when the
+  // event is demoMode (#1116). That is fine for the CRM UI shell, but
+  // contact enrichment is derived personal data (company, title, LinkedIn)
+  // and must not ride through the same auth bypass — same posture as the
+  // sponsor leads page (#1250).
+  const access = await requireAdminOrDemoEvent(slug);
+  const demoPreview = access.mode === 'demo';
 
   const event = await prisma.event.findUnique({
     where: { slug },
@@ -56,10 +62,13 @@ export default async function CrmSubjectPage({ params }: CrmSubjectPageProps) {
 
   // #1250: resolve org-scoped CrmContact for entered-vs-enriched panel.
   // PARTNER subjects are the contact id itself; other kinds match by email.
+  // Skip resolution entirely in demo mode so we never touch enrichment rows.
   const resolvedContactId =
-    detail.kind === 'PARTNER'
-      ? detail.id
-      : await resolveContactIdForSubjectEmail(detail.email);
+    demoPreview
+      ? null
+      : detail.kind === 'PARTNER'
+        ? detail.id
+        : await resolveContactIdForSubjectEmail(detail.email);
 
   const [
     enrichment,
@@ -87,6 +96,7 @@ export default async function CrmSubjectPage({ params }: CrmSubjectPageProps) {
       subjectKind: detail.kind,
       subjectId: detail.id,
     }),
+    // Demo visitors get no enrichment at all — do not load, do not render.
     resolvedContactId
       ? getContactEnrichmentView(resolvedContactId)
       : Promise.resolve(null),

@@ -57,7 +57,12 @@ export default function CrmEnrichmentPanel({
     });
   }
 
-  const hasAnyEnriched = sideBySide.some((row) => row.enriched);
+  // Entered values are the source of truth and must remain visible even when
+  // no enrichment row exists (the realistic production case with the no-op
+  // provider as default). Never gate the definition list on enriched data alone.
+  const hasAnyEntered = sideBySide.some((row) => Boolean(row.entered?.trim()));
+  const hasAnyEnriched = sideBySide.some((row) => Boolean(row.enriched?.trim()));
+  const showSideBySide = hasAnyEntered || hasAnyEnriched;
 
   return (
     <section
@@ -101,10 +106,10 @@ export default function CrmEnrichmentPanel({
         </p>
       ) : null}
 
-      {!hasAnyEnriched ? (
+      {!showSideBySide ? (
         <p className="text-sm text-gray-400">
-          No enriched values yet. Use Re-enrich to populate the fixture provider
-          data alongside the entered fields.
+          No entered or enriched values yet. Use Re-enrich to populate the
+          fixture provider data alongside the entered fields.
         </p>
       ) : (
         <dl className="space-y-3">

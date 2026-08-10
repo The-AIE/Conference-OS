@@ -738,10 +738,13 @@ export async function reEnrichCrmContactAction(
       message: result.created ? 'Enrichment created' : 'Enrichment refreshed',
     };
   } catch (error) {
+    // Never return raw exception text to the client — it can carry query
+    // fragments, connection detail, or provider internals. Log server-side
+    // only (no email / PII in either channel). Matches deliverable actions.
     console.error('reEnrichCrmContactAction failed:', error);
     return {
       success: false,
-      error: error instanceof Error ? error.message : 'Re-enrich failed',
+      error: 'Re-enrich failed',
     };
   }
 }
