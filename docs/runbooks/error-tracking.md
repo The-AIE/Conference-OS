@@ -3,7 +3,7 @@
 **Issues:** [#589](https://github.com/mrhinkle/conference-os/issues/589),
 [#96](https://github.com/mrhinkle/conference-os/issues/96)  
 **Audience:** Mark / operators during event week  
-**Related:** [uptime-status.md](./uptime-status.md), [production-setup.md](./production-setup.md)
+**Related:** [uptime-status.md](./uptime-status.md), [mcp-monitoring.md](./mcp-monitoring.md), [production-setup.md](./production-setup.md)
 
 ConferenceOS ships an **env-gated** [Sentry](https://sentry.io) integration via
 `@sentry/nextjs`. Only `DATABASE_URL` is required to run the app. When

@@ -2,7 +2,7 @@
 
 **Issue:** [#10](https://github.com/mrhinkle/conference-os/issues/10)  
 **Audience:** operators and on-call during event week  
-**Related:** [load-test.md](./load-test.md) (§6 external monitors), F-42 deep organizer health (backlog)
+**Related:** [load-test.md](./load-test.md) (§6 external monitors), [error-tracking.md](./error-tracking.md), [mcp-monitoring.md](./mcp-monitoring.md) (authenticated `/api/mcp` synthetic probe — not part of public `/status`), F-42 deep organizer health (backlog)
 
 This runbook documents the in-product status surface shipped for #10 and the
 Tier A external uptime posture. It is an **internal ops bar**, not a

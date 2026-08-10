@@ -26,6 +26,7 @@ import {
   notFoundSpikeHourly,
   outboundLinkCheckWeekly,
 } from "./link-check";
+import { mcpSyntheticCheck } from "./mcp-synthetic-check";
 import { meetupMemberDailySync } from "./meetup-member-sync";
 import {
   supportCaseInboundWorkflows,
@@ -99,6 +100,8 @@ export const functions = [
   webinarRegistrantDailyReconcile,
   outboundLinkCheckWeekly,
   notFoundSpikeHourly,
+  // #1265 MCP authenticated tools/list synthetic probe
+  mcpSyntheticCheck,
   // #879 support desk workflows
   supportCaseInboundWorkflows,
   supportSlaBreachCron,
