@@ -22,8 +22,9 @@
  *
  *   1. DRY RUN BY DEFAULT. Without `--apply` nothing is deleted; it prints
  *      exactly what would go. Destructive-by-accident is not possible.
- *   2. Refuses the production host unless SEED_FORCE=1, matching
- *      scripts/seed-demo.ts. Same marker, same escape hatch, no weaker.
+ *   2. Refuses every protected production host (canonical list) unless
+ *      SEED_FORCE=1, matching scripts/seed-demo.ts. Same escape hatch, no
+ *      weaker.
  *   3. Never deletes by slug, name, or date — only by `demoMode: true`. A
  *      typo cannot widen the blast radius.
  *   4. Aborts if the deletion set is empty of demo events but the caller
@@ -41,40 +42,25 @@
  */
 
 import { createPrismaClient } from "@/lib/prisma-factory";
+import { isProductionDatabaseHost } from "./database-env-guard.mjs";
 
 // Built lazily, matching seed-expenses.ts / seed-prospectus.ts. This module
-// exports guard constants that unit tests import for their own assertions;
-// constructing at module scope would demand a DATABASE_URL those tests have no
-// use for, and Prisma 7's factory throws without one.
+// exports isForbiddenProductionHost for unit tests; constructing at module
+// scope would demand a DATABASE_URL those tests have no use for, and Prisma
+// 7's factory throws without one.
 let _prisma: ReturnType<typeof createPrismaClient> | undefined;
 const db = () => (_prisma ??= createPrismaClient());
 
-/** Same marker seed-demo.ts uses. Keep these in lockstep. */
-export const PRODUCTION_HOST_MARKERS = [
-  "ep-noisy-wildflower-amb4t05z",
-  "quiet-dust-32833531",
-] as const;
-
 /**
- * True when DATABASE_URL points at a production host and SEED_FORCE is not
- * exactly "1". Pure — no side effects, so it is unit-testable.
+ * True when DATABASE_URL points at a production host (canonical protected
+ * list via isProductionDatabaseHost) and SEED_FORCE is not exactly "1".
+ * Pure — no side effects, so it is unit-testable.
  */
 export function isForbiddenProductionHost(
   databaseUrl: string | undefined,
   seedForce: string | undefined
 ): boolean {
-  if (!databaseUrl) return false;
-  let host = "";
-  try {
-    host = new URL(databaseUrl).hostname;
-  } catch {
-    // Malformed URL — let Prisma surface the connection error later.
-    return false;
-  }
-  return (
-    PRODUCTION_HOST_MARKERS.some((marker) => host.includes(marker)) &&
-    seedForce !== "1"
-  );
+  return isProductionDatabaseHost(databaseUrl) && seedForce !== "1";
 }
 
 /** Hostname only — never the credentials — so this is safe to print and log. */

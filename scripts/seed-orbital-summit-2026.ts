@@ -30,8 +30,9 @@
  * - Venue is resolve-or-create by name; never deleted.
  * - No unscoped deleteMany.
  * - Production-host guard (same spirit as scripts/seed-demo.ts): refuses
- *   DATABASE_URL hosts containing `ep-noisy-wildflower-amb4t05z` or
- *   `quiet-dust-32833531` unless SEED_FORCE=1.
+ *   DATABASE_URL hosts matching the canonical protected list in
+ *   config/protected-database-hosts.json (via isProductionDatabaseHost)
+ *   unless SEED_FORCE=1.
  *
  * Usage (operator-run only — agents must NOT execute this against a DB):
  *   npm run seed:orbital-summit-2026
@@ -43,43 +44,29 @@
 // requires a driver adapter, so `new PrismaClient()` throws).
 import type { PrismaClient, RoomType, SessionType } from "@prisma/client";
 import { createPrismaClient } from "@/lib/prisma-factory";
+import { isProductionDatabaseHost } from "./database-env-guard.mjs";
 
-// ─── Prod host guard (B-5 — same pattern as scripts/seed-demo.ts) ─────
-// This script is destructive for its event's children. Refuse known
-// production Neon hosts unless the operator explicitly opts in with
-// SEED_FORCE=1.
-
-/** Production Neon endpoint hostname fragments. */
-export const PRODUCTION_HOST_MARKERS = [
-  "ep-noisy-wildflower-amb4t05z",
-  "quiet-dust-32833531",
-] as const;
+// ─── Prod host guard (B-5 — same pattern as scripts/seed-rcc-booths.ts) ─
+// This script is destructive for its event's children. Refuse every host in
+// the canonical protected list (config/protected-database-hosts.json) unless
+// the operator explicitly opts in with SEED_FORCE=1.
 
 /**
  * True when DATABASE_URL points at a forbidden production host and SEED_FORCE
- * is not exactly `"1"`. Pure — no side effects.
+ * is not exactly `"1"`. Pure — no side effects. Delegates host matching to
+ * isProductionDatabaseHost so ATA production and every other protected host
+ * are covered without a local marker list.
  */
 export function isForbiddenProductionHost(
   databaseUrl: string | undefined,
   seedForce: string | undefined
 ): boolean {
-  if (!databaseUrl) return false;
-  let host = "";
-  try {
-    host = new URL(databaseUrl).hostname;
-  } catch {
-    // Malformed URL — let Prisma surface the connection error later.
-    return false;
-  }
-  const hitsProd = PRODUCTION_HOST_MARKERS.some((marker) =>
-    host.includes(marker)
-  );
-  return hitsProd && seedForce !== "1";
+  return isProductionDatabaseHost(databaseUrl) && seedForce !== "1";
 }
 
 /**
  * Refuse to seed against production Neon hosts (same behavior as
- * scripts/seed-demo.ts, with both known prod host markers). Injectable
+ * scripts/seed-demo.ts, full canonical protected-host list). Injectable
  * args for unit tests.
  */
 export function assertNotProductionDatabase(

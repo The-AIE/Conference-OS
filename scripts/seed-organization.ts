@@ -23,6 +23,7 @@
 
 import { config as loadEnv } from "dotenv";
 import { createPrismaClient } from "@/lib/prisma-factory";
+import { isProductionDatabaseHost } from "./database-env-guard.mjs";
 
 /*
  * `vercel env pull` writes .env.local by default, but only Next.js loads that
@@ -37,26 +38,16 @@ loadEnv({ path: ".env" });
 
 const prisma = createPrismaClient();
 
-/** Same marker the other seeders use. Keep these in lockstep. */
-const PRODUCTION_HOST_MARKERS = [
-  "ep-noisy-wildflower-amb4t05z",
-  "quiet-dust-32833531",
-] as const;
-
+/**
+ * True when DATABASE_URL points at a protected production host (canonical list
+ * in config/protected-database-hosts.json via isProductionDatabaseHost) and
+ * SEED_FORCE is not exactly "1". Pure — no side effects, so it is unit-testable.
+ */
 export function isForbiddenProductionHost(
   databaseUrl: string | undefined,
   seedForce: string | undefined
 ): boolean {
-  if (!databaseUrl) return false;
-  let host = "";
-  try {
-    host = new URL(databaseUrl).hostname;
-  } catch {
-    return false;
-  }
-  return (
-    PRODUCTION_HOST_MARKERS.some((m) => host.includes(m)) && seedForce !== "1"
-  );
+  return isProductionDatabaseHost(databaseUrl) && seedForce !== "1";
 }
 
 function describeTarget(databaseUrl: string | undefined): string {

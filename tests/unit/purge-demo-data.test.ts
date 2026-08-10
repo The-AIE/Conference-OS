@@ -38,51 +38,32 @@ mocks.count.mockResolvedValue(0);
 mocks.deleteMany.mockResolvedValue({ count: 0 });
 mocks.disconnect.mockResolvedValue(undefined);
 
-import {
-  PRODUCTION_HOST_MARKERS,
-  isForbiddenProductionHost,
-} from "../../scripts/purge-demo-data";
+import { isForbiddenProductionHost } from "../../scripts/purge-demo-data";
 
 // ─── Fixtures ──────────────────────────────────────────────
 
 const MARKER_NOISY = "ep-noisy-wildflower-amb4t05z";
-const MARKER_QUIET = "quiet-dust-32833531";
+/** ATA production (events.allthingsai.org) — the host the #1268 bug missed. */
+const MARKER_ATA = "ep-misty-poetry-awxezivj";
+/** Retired misleading project-id marker — never a hostname, must not protect. */
+const MARKER_QUIET_PROJECT_ID = "quiet-dust-32833531";
 
 /** Pooled Neon hostname form for the primary production marker. */
 const PROD_NOISY_POOLED = `postgresql://user:pass@${MARKER_NOISY}-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require`;
 /** Unpooled Neon hostname form for the primary production marker. */
 const PROD_NOISY_UNPOOLED = `postgresql://user:pass@${MARKER_NOISY}.us-east-1.aws.neon.tech/neondb?sslmode=require`;
-/** Pooled form for the secondary production marker. */
-const PROD_QUIET_POOLED = `postgresql://user:pass@ep-${MARKER_QUIET}-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require`;
-/** Unpooled form for the secondary production marker. */
-const PROD_QUIET_UNPOOLED = `postgresql://user:pass@ep-${MARKER_QUIET}.us-east-1.aws.neon.tech/neondb?sslmode=require`;
+/** ATA production pooled form (issue #1268). */
+const ATA_URL = `postgresql://user:pass@${MARKER_ATA}-pooler.c-12.us-east-1.aws.neon.tech/neondb?sslmode=require`;
+/** ATA production unpooled form. */
+const ATA_UNPOOLED = `postgresql://user:pass@${MARKER_ATA}.c-12.us-east-1.aws.neon.tech/neondb?sslmode=require`;
+/** Host that merely embeds quiet-dust project id — not a protected endpoint. */
+const QUIET_PROJECT_ID_URL = `postgresql://user:pass@ep-${MARKER_QUIET_PROJECT_ID}-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require`;
 
 const NONPROD_URL =
   "postgresql://user:pass@ep-little-sound-avxpucoh-pooler.c-11.us-east-1.aws.neon.tech/neondb?sslmode=require";
-const ATA_URL =
-  "postgresql://user:pass@ep-misty-poetry-awxezivj-pooler.c-12.us-east-1.aws.neon.tech/neondb?sslmode=require";
 
 /** Host that merely contains a marker as a substring of a longer name. */
 const SUBSTRING_MARKER_URL = `postgresql://user:pass@prefix-${MARKER_NOISY}-suffix.example.com/db`;
-
-// ─── PRODUCTION_HOST_MARKERS ───────────────────────────────
-
-describe("PRODUCTION_HOST_MARKERS", () => {
-  it("exports both known production host markers", () => {
-    expect([...PRODUCTION_HOST_MARKERS]).toEqual([
-      MARKER_NOISY,
-      MARKER_QUIET,
-    ]);
-  });
-
-  it("is a non-empty readonly list of substrings (not full hostnames)", () => {
-    expect(PRODUCTION_HOST_MARKERS.length).toBeGreaterThan(0);
-    for (const marker of PRODUCTION_HOST_MARKERS) {
-      expect(marker.includes(".")).toBe(false);
-      expect(marker.length).toBeGreaterThan(8);
-    }
-  });
-});
 
 // ─── isForbiddenProductionHost ─────────────────────────────
 
@@ -97,13 +78,20 @@ describe("isForbiddenProductionHost — production markers", () => {
     );
   });
 
-  it("detects the quiet-dust marker in pooled hostname form", () => {
-    expect(isForbiddenProductionHost(PROD_QUIET_POOLED, undefined)).toBe(true);
+  it("refuses ATA production ep-misty-poetry-awxezivj without SEED_FORCE (#1268)", () => {
+    // This is the actual bug: legacy markers omitted ATA production, so a
+    // seed/purge pointed at events.allthingsai.org did not refuse.
+    expect(isForbiddenProductionHost(ATA_URL, undefined)).toBe(true);
+    expect(isForbiddenProductionHost(ATA_UNPOOLED, undefined)).toBe(true);
+    expect(isForbiddenProductionHost(ATA_URL, "")).toBe(true);
+    expect(isForbiddenProductionHost(ATA_URL, "0")).toBe(true);
   });
 
-  it("detects the quiet-dust marker in unpooled hostname form", () => {
-    expect(isForbiddenProductionHost(PROD_QUIET_UNPOOLED, undefined)).toBe(
-      true
+  it("does not treat the retired quiet-dust project id as a host match", () => {
+    // quiet-dust-32833531 is a Neon project id, not an endpoint hostname.
+    // Matching it was misleading protection that never fired on a real URL.
+    expect(isForbiddenProductionHost(QUIET_PROJECT_ID_URL, undefined)).toBe(
+      false
     );
   });
 
@@ -113,12 +101,6 @@ describe("isForbiddenProductionHost — production markers", () => {
     expect(isForbiddenProductionHost(SUBSTRING_MARKER_URL, undefined)).toBe(
       true
     );
-    expect(
-      isForbiddenProductionHost(
-        `postgresql://u:p@x${MARKER_QUIET}y.neon.tech/db`,
-        undefined
-      )
-    ).toBe(true);
   });
 });
 
@@ -128,20 +110,14 @@ describe("isForbiddenProductionHost — non-production hosts", () => {
     expect(isForbiddenProductionHost(NONPROD_URL, "0")).toBe(false);
     expect(isForbiddenProductionHost(NONPROD_URL, "1")).toBe(false);
   });
-
-  it("returns false for the ATA misty-poetry host", () => {
-    expect(isForbiddenProductionHost(ATA_URL, undefined)).toBe(false);
-    expect(isForbiddenProductionHost(ATA_URL, "")).toBe(false);
-    expect(isForbiddenProductionHost(ATA_URL, "1")).toBe(false);
-  });
 });
 
 describe("isForbiddenProductionHost — SEED_FORCE override", () => {
   it("SEED_FORCE === '1' overrides the production refusal", () => {
     expect(isForbiddenProductionHost(PROD_NOISY_POOLED, "1")).toBe(false);
     expect(isForbiddenProductionHost(PROD_NOISY_UNPOOLED, "1")).toBe(false);
-    expect(isForbiddenProductionHost(PROD_QUIET_POOLED, "1")).toBe(false);
-    expect(isForbiddenProductionHost(PROD_QUIET_UNPOOLED, "1")).toBe(false);
+    expect(isForbiddenProductionHost(ATA_URL, "1")).toBe(false);
+    expect(isForbiddenProductionHost(ATA_UNPOOLED, "1")).toBe(false);
     expect(isForbiddenProductionHost(SUBSTRING_MARKER_URL, "1")).toBe(false);
   });
 
@@ -161,9 +137,7 @@ describe("isForbiddenProductionHost — SEED_FORCE override", () => {
       expect(isForbiddenProductionHost(PROD_NOISY_POOLED, seedForce)).toBe(
         true
       );
-      expect(isForbiddenProductionHost(PROD_QUIET_POOLED, seedForce)).toBe(
-        true
-      );
+      expect(isForbiddenProductionHost(ATA_URL, seedForce)).toBe(true);
     }
   );
 });
@@ -501,6 +475,33 @@ describe("purge main() — deletion selection (mock Prisma)", () => {
     // means no client is ever constructed, so nothing connects to it at all.
     // $disconnect is the observable proxy — it can only have been called if a
     // client existed. Previously this fired on every path, including refusal.
+    expect(mocks.disconnect).not.toHaveBeenCalled();
+  });
+
+  it("refuses --apply against ATA production ep-misty-poetry-awxezivj (#1268)", async () => {
+    await loadPurgeModuleAndAwaitMain({
+      apply: true,
+      databaseUrl: ATA_URL,
+      seedForce: undefined,
+      demoEvents: [
+        {
+          id: "should-not-matter",
+          slug: "demo",
+          name: "Demo",
+          status: "DRAFT",
+          _count: {
+            sessions: 0,
+            registrations: 0,
+            tracks: 0,
+            sponsors: 0,
+          },
+        },
+      ],
+    });
+
+    expect(mocks.findMany).not.toHaveBeenCalled();
+    expect(mocks.deleteMany).not.toHaveBeenCalled();
+    expect(process.exitCode).toBe(1);
     expect(mocks.disconnect).not.toHaveBeenCalled();
   });
 
