@@ -23,9 +23,14 @@ import {
   listSupportHistoryForCrmSubject,
   resolveEmailsForEventSponsor,
 } from '@/lib/support/crm-history';
+import {
+  getContactEnrichmentView,
+  resolveContactIdForSubjectEmail,
+} from '@/lib/crm/enrichment';
 import CrmSubjectPanel from './subject-panel';
 import CrmSupportHistorySection from './support-history';
 import CrmDeliverablesPanel from './deliverables-panel';
+import CrmEnrichmentPanel from './enrichment-panel';
 
 interface CrmSubjectPageProps {
   params: Promise<{ slug: string; kind: string; id: string }>;
@@ -33,7 +38,13 @@ interface CrmSubjectPageProps {
 
 export default async function CrmSubjectPage({ params }: CrmSubjectPageProps) {
   const { slug, kind, id } = await params;
-  await requireAdminOrDemoEvent(slug);
+  // Demo Mode may open this page without a Clerk admin session when the
+  // event is demoMode (#1116). That is fine for the CRM UI shell, but
+  // contact enrichment is derived personal data (company, title, LinkedIn)
+  // and must not ride through the same auth bypass — same posture as the
+  // sponsor leads page (#1250).
+  const access = await requireAdminOrDemoEvent(slug);
+  const demoPreview = access.mode === 'demo';
 
   const event = await prisma.event.findUnique({
     where: { slug },
@@ -49,27 +60,47 @@ export default async function CrmSubjectPage({ params }: CrmSubjectPageProps) {
       ? await resolveEmailsForEventSponsor(event.id, detail.id, detail.email)
       : [detail.email];
 
-  const [enrichment, timeline, supportHistory, members, deliverables] =
-    await Promise.all([
-      loadCrmSubjectEnrichment(event.id, detail.kind, detail.id),
-      buildSubjectTimeline(event.id, detail.kind, detail.id, detail),
-      listSupportHistoryForCrmSubject({
-        eventId: event.id,
-        subjectKind: detail.kind,
-        subjectId: detail.id,
-        emails: relatedEmails,
-        limit: 25,
-      }),
-      prisma.eventMember.findMany({
-        where: { eventId: event.id, status: 'ACTIVE', userId: { not: null } },
-        select: { userId: true, email: true },
-      }),
-      listDeliverablesForSubject({
-        eventId: event.id,
-        subjectKind: detail.kind,
-        subjectId: detail.id,
-      }),
-    ]);
+  // #1250: resolve org-scoped CrmContact for entered-vs-enriched panel.
+  // PARTNER subjects are the contact id itself; other kinds match by email.
+  // Skip resolution entirely in demo mode so we never touch enrichment rows.
+  const resolvedContactId =
+    demoPreview
+      ? null
+      : detail.kind === 'PARTNER'
+        ? detail.id
+        : await resolveContactIdForSubjectEmail(detail.email);
+
+  const [
+    enrichment,
+    timeline,
+    supportHistory,
+    members,
+    deliverables,
+    contactEnrichment,
+  ] = await Promise.all([
+    loadCrmSubjectEnrichment(event.id, detail.kind, detail.id),
+    buildSubjectTimeline(event.id, detail.kind, detail.id, detail),
+    listSupportHistoryForCrmSubject({
+      eventId: event.id,
+      subjectKind: detail.kind,
+      subjectId: detail.id,
+      emails: relatedEmails,
+      limit: 25,
+    }),
+    prisma.eventMember.findMany({
+      where: { eventId: event.id, status: 'ACTIVE', userId: { not: null } },
+      select: { userId: true, email: true },
+    }),
+    listDeliverablesForSubject({
+      eventId: event.id,
+      subjectKind: detail.kind,
+      subjectId: detail.id,
+    }),
+    // Demo visitors get no enrichment at all — do not load, do not render.
+    resolvedContactId
+      ? getContactEnrichmentView(resolvedContactId)
+      : Promise.resolve(null),
+  ]);
   const progress = deliverableProgress(deliverables);
 
   const memberLabels: Record<string, string> = {};
@@ -128,6 +159,21 @@ export default async function CrmSubjectPage({ params }: CrmSubjectPageProps) {
         </header>
 
         <div className="mb-8 space-y-6">
+          {contactEnrichment ? (
+            <CrmEnrichmentPanel
+              slug={event.slug}
+              kind={detail.kind}
+              subjectId={detail.id}
+              contactId={contactEnrichment.contactId}
+              sideBySide={contactEnrichment.sideBySide}
+              provider={contactEnrichment.enrichment?.provider ?? null}
+              fetchedAt={
+                contactEnrichment.enrichment?.fetchedAt
+                  ? contactEnrichment.enrichment.fetchedAt.toISOString()
+                  : null
+              }
+            />
+          ) : null}
           <CrmSupportHistorySection
             slug={event.slug}
             history={supportHistory}

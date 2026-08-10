@@ -283,7 +283,19 @@ export type CaptureLeadResult =
     }
   | { ok: false; status: 400 | 401; error: string };
 
-function leadPublicFields(lead: Lead) {
+export type LeadPublicFields = {
+  id: string;
+  eventSponsorId: string;
+  source: LeadSource;
+  capturedAt: Date;
+  firstName: string | null;
+  lastName: string | null;
+  email: string | null;
+  companyName: string | null;
+  jobTitle: string | null;
+};
+
+function leadPublicFields(lead: Lead): LeadPublicFields {
   return {
     id: lead.id,
     eventSponsorId: lead.eventSponsorId,
@@ -294,6 +306,82 @@ function leadPublicFields(lead: Lead) {
     email: lead.email,
     companyName: lead.companyName,
     jobTitle: lead.jobTitle,
+  };
+}
+
+/**
+ * #1249 authorization boundary: a lead belongs to a sponsor iff
+ * `Lead.eventSponsorId` matches. Always filter by eventSponsorId — never
+ * trust a bare leadId from a request without this scope.
+ */
+export async function getLeadForEventSponsor(input: {
+  leadId: string;
+  eventSponsorId: string;
+}): Promise<Lead | null> {
+  return prisma.lead.findFirst({
+    where: {
+      id: input.leadId,
+      eventSponsorId: input.eventSponsorId,
+    },
+  });
+}
+
+/**
+ * Default page size for sponsor lead lists (#1250).
+ *
+ * 50 is large enough for a busy booth half-day without an unbounded DOM,
+ * small enough that one page + one contact batch stays a fixed query budget.
+ * Callers may request up to {@link SPONSOR_LEADS_MAX_PAGE_SIZE}.
+ */
+export const SPONSOR_LEADS_DEFAULT_PAGE_SIZE = 50;
+
+/** Hard cap so a hostile or buggy caller cannot reintroduce unbounded load. */
+export const SPONSOR_LEADS_MAX_PAGE_SIZE = 100;
+
+export type ListLeadsForEventSponsorResult = {
+  leads: LeadPublicFields[];
+  /** Total rows owned by this eventSponsorId (ignores take/skip). */
+  total: number;
+  take: number;
+  skip: number;
+};
+
+/**
+ * List leads owned by one EventSponsor (newest first), with a bounded page.
+ * Same eventSponsorId boundary as capture and getLeadForEventSponsor.
+ *
+ * Always returns `total` so callers can show "N of M" instead of silently
+ * truncating. `take` is clamped to [1, SPONSOR_LEADS_MAX_PAGE_SIZE];
+ * `skip` is clamped to ≥ 0.
+ */
+export async function listLeadsForEventSponsor(
+  eventSponsorId: string,
+  options?: { take?: number; skip?: number },
+): Promise<ListLeadsForEventSponsorResult> {
+  const rawTake = options?.take ?? SPONSOR_LEADS_DEFAULT_PAGE_SIZE;
+  const take = Math.min(
+    Math.max(1, Math.floor(Number(rawTake)) || SPONSOR_LEADS_DEFAULT_PAGE_SIZE),
+    SPONSOR_LEADS_MAX_PAGE_SIZE,
+  );
+  const rawSkip = options?.skip ?? 0;
+  const skip = Math.max(0, Math.floor(Number(rawSkip)) || 0);
+
+  const where = { eventSponsorId };
+  const [rows, total] = await Promise.all([
+    prisma.lead.findMany({
+      where,
+      orderBy: { capturedAt: "desc" },
+      take,
+      skip,
+    }),
+    prisma.lead.count({ where }),
+  ]);
+
+  return {
+    leads: rows.map(leadPublicFields),
+    total,
+    take,
+    skip,
   };
 }
 

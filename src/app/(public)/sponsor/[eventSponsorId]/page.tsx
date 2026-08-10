@@ -21,8 +21,16 @@ import {
 } from "@/lib/services/sponsorship";
 import { shapeCompPasses } from "@/lib/sponsor-comp-passes";
 import { buildSponsorSuccessChecklist } from "@/lib/success-checklists";
+import {
+  listLeadsForEventSponsor,
+  SPONSOR_LEADS_DEFAULT_PAGE_SIZE,
+} from "@/lib/booth-lead-capture";
+import { getLeadsEnrichmentForSponsor } from "@/lib/crm/enrichment";
 import { notFound, redirect } from "next/navigation";
 import SponsorDashboard from "./sponsor-dashboard";
+import SponsorLeadsPanel, {
+  type SponsorLeadEnrichmentRow,
+} from "./sponsor-leads-panel";
 
 export const metadata = {
   title: "Your Sponsorship",
@@ -31,10 +39,15 @@ export const metadata = {
 
 interface PageProps {
   params: Promise<{ eventSponsorId: string }>;
+  searchParams: Promise<{ leadsPage?: string }>;
 }
 
-export default async function SponsorshipDetailPage({ params }: PageProps) {
+export default async function SponsorshipDetailPage({
+  params,
+  searchParams,
+}: PageProps) {
   const { eventSponsorId } = await params;
+  const { leadsPage: leadsPageRaw } = await searchParams;
   const returnPath = `/sponsor/${eventSponsorId}`;
   // Demo Mode sponsor role preview may open a representative EventSponsor
   // without a Clerk session when the event is demoMode (#1116).
@@ -168,26 +181,98 @@ export default async function SponsorshipDetailPage({ params }: PageProps) {
     benefitsCompletedCount,
   });
 
+  // #1250: leads scoped strictly by this EventSponsor id (#1249 boundary).
+  //
+  // Demo Mode reaches this page WITHOUT proving sponsor identity — the
+  // ownership check above is skipped for `demoPreview` (#1116). That is
+  // acceptable for sponsorship/benefit display, but captured leads carry
+  // attendee names and email addresses, so they must not ride through the
+  // same bypass. A demo visitor gets no leads at all.
+  //
+  // Pagination + batch enrichment keep the query budget O(1) in lead count
+  // for a single page (list page + count + org + one contact IN-batch).
+  const pageSize = SPONSOR_LEADS_DEFAULT_PAGE_SIZE;
+  const requestedPage = Math.max(
+    1,
+    Number.parseInt(leadsPageRaw || "1", 10) || 1,
+  );
+
+  let leadEnrichmentRows: SponsorLeadEnrichmentRow[] = [];
+  let leadsTotal = 0;
+  let leadsPage = 1;
+
+  if (!demoPreview) {
+    // First page fetch; if the page is past the end, re-clamp and re-fetch.
+    let page = requestedPage;
+    let listed = await listLeadsForEventSponsor(es.id, {
+      take: pageSize,
+      skip: (page - 1) * pageSize,
+    });
+    leadsTotal = listed.total;
+    const maxPage = Math.max(1, Math.ceil(leadsTotal / pageSize) || 1);
+    if (page > maxPage) {
+      page = maxPage;
+      listed = await listLeadsForEventSponsor(es.id, {
+        take: pageSize,
+        skip: (page - 1) * pageSize,
+      });
+      leadsTotal = listed.total;
+    }
+    leadsPage = page;
+
+    // Emails for the contact batch come only from leads already scoped by
+    // eventSponsorId inside listLeadsForEventSponsor.
+    const batch = await getLeadsEnrichmentForSponsor({
+      eventSponsorId: es.id,
+      leads: listed.leads,
+    });
+    leadEnrichmentRows = batch.map((view) => ({
+      leadId: view.lead.id,
+      capturedAt: view.lead.capturedAt.toISOString(),
+      source: view.lead.source,
+      firstName: view.lead.firstName,
+      lastName: view.lead.lastName,
+      email: view.lead.email,
+      companyName: view.lead.companyName,
+      jobTitle: view.lead.jobTitle,
+      status: view.status,
+      sideBySide: view.sideBySide,
+    }));
+  }
+
   return (
-    <SponsorDashboard
-      eventSponsor={{ ...es, benefitStatuses: effectiveStatuses }}
-      myBooth={myBooth}
-      pickableBooths={pickableBooths}
-      addOns={es.event.sponsorAddOns}
-      effectiveBenefits={effectiveBenefits}
-      passesPanel={passesPanel}
-      compUsage={{
-        allotment,
-        claimed: compUsage.claimed,
-        open: compUsage.open,
-        remaining: compUsage.remaining,
-        used: compUsage.used,
-        summaryLabel: compUsage.summaryLabel,
-        tierTicketsIncluded: compUsage.tierTicketsIncluded,
-        overrideAllotment: compUsage.overrideAllotment,
-      }}
-      ticketTypes={eventTicketTypes}
-      successChecklist={successChecklist}
-    />
+    <>
+      <SponsorDashboard
+        eventSponsor={{ ...es, benefitStatuses: effectiveStatuses }}
+        myBooth={myBooth}
+        pickableBooths={pickableBooths}
+        addOns={es.event.sponsorAddOns}
+        effectiveBenefits={effectiveBenefits}
+        passesPanel={passesPanel}
+        compUsage={{
+          allotment,
+          claimed: compUsage.claimed,
+          open: compUsage.open,
+          remaining: compUsage.remaining,
+          used: compUsage.used,
+          summaryLabel: compUsage.summaryLabel,
+          tierTicketsIncluded: compUsage.tierTicketsIncluded,
+          overrideAllotment: compUsage.overrideAllotment,
+        }}
+        ticketTypes={eventTicketTypes}
+        successChecklist={successChecklist}
+      />
+      <div className="mx-auto w-full max-w-4xl px-4 pb-12 sm:px-6">
+        <SponsorLeadsPanel
+          leads={leadEnrichmentRows}
+          pagination={{
+            page: leadsPage,
+            pageSize,
+            total: leadsTotal,
+            basePath: `/sponsor/${es.id}`,
+          }}
+        />
+      </div>
+    </>
   );
 }
