@@ -160,22 +160,6 @@ export const API_SURFACE: readonly ApiRouteEntry[] = [
     ],
   },
 
-  // ── Comms ───────────────────────────────────────────────────────────
-  {
-    path: "/api/comms/ticklers",
-    source: "src/app/api/comms/ticklers/route.ts",
-    audience: "platform",
-    operations: [
-      {
-        method: "GET",
-        summary: "Speaker deadline ticklers (stub — returns 501)",
-        auth: "cron_secret",
-        notes:
-          "Superseded by AssetDeadline + Inngest; responds 501 when authorized.",
-      },
-    ],
-  },
-
   // ── Docs / help ─────────────────────────────────────────────────────
   {
     path: "/api/docs",
