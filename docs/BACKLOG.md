@@ -13,7 +13,7 @@ Status: 🔴 open · 🟡 in progress · 🟢 done · ⚪ parked
 | B-3 | HIGH | 🟢 | Development/Preview database isolation. Completed 2026-07-20: `conference-os-nonprod` is a separate Neon resource scoped to Vercel Preview and Development; its schema cleanly replays all 21 committed migrations, while Production's canonical `DATABASE_URL` and data remained unchanged. Production migration-history reconciliation, tracked separately by #89, closed 2026-07-22. |
 | B-4 | MED | 🔴 | No `vercel.json` → `api/comms/ticklers` cron endpoint is never invoked. Superseded by Inngest plan. |
 | B-5 | MED | 🟢 | Destructive seeder guard and environment isolation. `prisma/seed.ts` refuses the known Production host unless explicitly bypassed; on 2026-07-20 the seed was verified only against the distinct `conference-os-nonprod` resource. It remains destructive to nonproduction fixtures and must follow the runbook. |
-| B-6 | LOW | 🔴 | `GETTING_STARTED.md`/`FEATURES.md`/`DOCUMENTATION.md` describe unbuilt features (volunteers, themes, networking, audit trail) — misleading for agents. Regenerate after stabilize. |
+| B-6 | LOW | 🟢 | `GETTING_STARTED.md`/`FEATURES.md`/`DOCUMENTATION.md` describe unbuilt features (volunteers, themes, networking, audit trail) — misleading for agents. Regenerate after stabilize. Closed 2026-08-10: general doc-staleness problem already solved by #776 (docs/README.md tiebreaker + docs/STATUS.md); the one remaining gap — GETTING_STARTED.md had no stale-warning banner — is fixed. FEATURES.md/DOCUMENTATION.md were already covered. |
 | B-7 | LOW | 🟢 | Seed venue was fictional Austin CC → replaced with Raleigh Convention Center (2027) + Durham Convention Center (2026 archive). |
 
 ## Phase gate 0 — Stabilize (blocks everything)

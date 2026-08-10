@@ -1,5 +1,26 @@
 # Getting Started with Conference OS
 
+> ## ⚠️ Stale — setup contract may lag the code
+>
+> This guide is useful for local setup, but it is **not** the environment or
+> architecture source of truth. When it disagrees with the code, the code wins.
+>
+> Known drift patterns (check before trusting a claim here):
+> - Environment levels and variable names must match `.env.example` and the
+>   registry in `scripts/bootstrap.ts` — not older prose tables in this file.
+> - The organizer surface is `/organizer` (`src/app/(admin)/organizer/`); paths
+>   under `/admin` 308-redirect (`next.config.ts`) and are not the live tree.
+> - Scheduled work runs on **Inngest** (`src/app/api/inngest/route.ts`);
+>   `vercel.json` has only `buildCommand` (no `crons` key).
+> - Optional integration env names and provider readiness change over time —
+>   stubbed ESP/webinar providers and renamed tokens have appeared here before.
+>
+> [`docs/README.md`](./docs/README.md) is the index and tiebreaker. Issue **#776**
+> shipped the general staleness-containment system; this banner closes the
+> remaining B-6 gap for this file.
+
+---
+
 Conference OS is a full-stack, proprietary conference management platform. This guide walks you through setting up the project locally and creating your first event.
 
 ## Prerequisites
@@ -18,9 +39,13 @@ Conference OS integrates with several services. Here's every account organized b
 |---------|---------|---------|------------|------|
 | **[Neon](https://neon.tech)** | PostgreSQL database hosting (all environments) | neon.tech | Yes | Free → paid tiers |
 
-Only `DATABASE_URL` and `NEXT_PUBLIC_APP_URL` are `required` to boot. The three
-below are `required-prod` — the app runs locally without them, with the
-corresponding features degrading gracefully.
+Only `DATABASE_URL` and `NEXT_PUBLIC_APP_URL` are level `required` to boot
+(`.env.example` lines 20–32; `scripts/bootstrap.ts` CHECKS for those keys at
+level `required`). The services below are account-backed `required-prod` items —
+the app process can start without them locally, but authenticated work, payments,
+and transactional email will not function until configured. Full `required-prod`
+also includes self-generated secrets (`CRON_SECRET`, `SECRETS_ENCRYPTION_KEY`)
+listed later (`scripts/bootstrap.ts` levels `required-prod`).
 
 | Service | Purpose | Sign Up | Free Tier? | Cost |
 |---------|---------|---------|------------|------|
@@ -39,16 +64,19 @@ corresponding features degrading gracefully.
 
 ### Optional — Email Service Providers (Pick One)
 
-Conference OS supports 6 ESP providers. Beehiiv is the primary/recommended option. You only need one.
+Beehiiv is the primary/recommended ESP. Live `getEspProvider` implementations
+today are **Beehiiv, Kit, and Mailchimp** (`src/lib/esp/index.ts`); ActiveCampaign,
+HubSpot, and SendGrid appear in enums/UI but currently return `null` from the
+provider factory — do not expect them to sync until implemented.
 
 | Service | Best For | Sign Up | Cost |
 |---------|----------|---------|------|
-| **[Beehiiv](https://beehiiv.com)** ★ Recommended | Newsletter-first creators, best free tier | beehiiv.com | Free → $39/mo |
-| **[Kit (ConvertKit)](https://kit.com)** | Creator economy, simple automations | kit.com | Free → $25/mo |
-| **[Mailchimp](https://mailchimp.com)** | Legacy lists, broad integrations | mailchimp.com | Free → $13/mo |
-| **[ActiveCampaign](https://activecampaign.com)** | Advanced automations, CRM features | activecampaign.com | $29/mo+ |
-| **[HubSpot](https://hubspot.com)** | Full CRM + marketing suite | hubspot.com | Free CRM → $45/mo Marketing |
-| **[SendGrid](https://sendgrid.com)** | High-volume transactional + marketing email | sendgrid.com | Free (100/day) → $19.95/mo |
+| **[Beehiiv](https://beehiiv.com)** ★ Recommended (live) | Newsletter-first creators, best free tier | beehiiv.com | Free → $39/mo |
+| **[Kit (ConvertKit)](https://kit.com)** (live) | Creator economy, simple automations | kit.com | Free → $25/mo |
+| **[Mailchimp](https://mailchimp.com)** (live) | Legacy lists, broad integrations | mailchimp.com | Free → $13/mo |
+| **[ActiveCampaign](https://activecampaign.com)** (stub) | Advanced automations, CRM features | activecampaign.com | $29/mo+ |
+| **[HubSpot](https://hubspot.com)** (stub as ESP; lead-sync token separate) | Full CRM + marketing suite | hubspot.com | Free CRM → $45/mo Marketing |
+| **[SendGrid](https://sendgrid.com)** (stub) | High-volume transactional + marketing email | sendgrid.com | Free (100/day) → $19.95/mo |
 
 ### Optional — Virtual Events (Pick One If Needed)
 
@@ -77,7 +105,9 @@ Alternatives worth considering (not yet integrated):
 |---------|---------|---------|------|
 | **[Monday.com](https://monday.com)** | Project management, CRM, volunteer coordination | monday.com | Free (2 users) → $9/seat/mo |
 
-Monday.com API keys are configured per-event in the admin panel (not in `.env`).
+Monday.com also accepts install-level `MONDAY_API_TOKEN` / `MONDAY_BOARD_ID` in
+`.env` (`.env.example`; `scripts/bootstrap.ts`); per-event board config can
+override the board id (`src/lib/crm/adapter.ts`).
 
 ### Optional — Image Generation
 
@@ -90,8 +120,8 @@ Monday.com API keys are configured per-event in the admin panel (not in `.env`).
 These are random strings you generate yourself:
 
 ```bash
-# Generate random secrets
-openssl rand -base64 32   # Use for CRON_SECRET
+# Generate random secrets (commands match .env.example / scripts/bootstrap.ts)
+openssl rand -hex 32      # Use for CRON_SECRET
 openssl rand -base64 32   # Use for SECRETS_ENCRYPTION_KEY
 ```
 
@@ -177,7 +207,7 @@ these, including live-mode key prefixes.
 | `STRIPE_WEBHOOK_SECRET` | Stripe | Dashboard > Developers > Webhooks > Signing secret |
 | `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` | Stripe | Dashboard > Developers > API keys > Publishable key |
 | `RESEND_API_KEY` | Resend | Dashboard > API Keys |
-| `CRON_SECRET` | — | Generate: `openssl rand -base64 32` |
+| `CRON_SECRET` | — | Generate: `openssl rand -hex 32` (`.env.example`; `scripts/bootstrap.ts` hint) |
 | `SECRETS_ENCRYPTION_KEY` | — | Generate: `openssl rand -base64 32`. **The app hard-fails at boot in production without it** (`src/lib/secrets-encryption-key-guard.ts`) — it unlocks integration secrets encrypted at rest. |
 
 ### Optional Variables
@@ -187,23 +217,26 @@ These enable additional features. The app runs without them — features gracefu
 | Variable | Service | Where to Find |
 |----------|---------|---------------|
 | `ANTHROPIC_API_KEY` | Anthropic | console.anthropic.com > API Keys |
-| `UPLOADTHING_SECRET` | UploadThing | Dashboard > API Keys |
-| `UPLOADTHING_APP_ID` | UploadThing | Dashboard > App ID |
+| `UPLOADTHING_TOKEN` | UploadThing | Dashboard token (single var; `.env.example` / `scripts/bootstrap.ts`) |
 | `BEEHIIV_API_KEY` | Beehiiv | Settings > Integrations > API |
 | `BEEHIIV_PUBLICATION_ID` | Beehiiv | Settings > Publication ID |
-| `KIT_API_KEY` / `KIT_API_SECRET` | Kit (ConvertKit) | Settings > Advanced > API |
-| `MAILCHIMP_API_KEY` / `MAILCHIMP_SERVER` | Mailchimp | Account > Extras > API Keys (server = e.g. `us21`) |
-| `ACTIVECAMPAIGN_URL` / `ACTIVECAMPAIGN_KEY` | ActiveCampaign | Settings > Developer |
-| `HUBSPOT_API_KEY` | HubSpot | Settings > Integrations > Private Apps |
-| `SENDGRID_API_KEY` | SendGrid | Settings > API Keys |
-| `LIVESTORM_API_KEY` | Livestorm | Account Settings > Integrations > API |
-| `ZOOM_CLIENT_ID` / `ZOOM_CLIENT_SECRET` | Zoom | Zoom App Marketplace > Build App > OAuth |
-| `YOUTUBE_CLIENT_ID` / `YOUTUBE_CLIENT_SECRET` | Google/YouTube | Google Cloud Console > APIs > Credentials > OAuth 2.0 |
+| `KIT_API_KEY` | Kit (ConvertKit) | Settings > Advanced > API (`.env.example`; no `KIT_API_SECRET` in repo) |
+| `MAILCHIMP_API_KEY` / `MAILCHIMP_SERVER_PREFIX` / `MAILCHIMP_LIST_ID` | Mailchimp | Account > Extras > API Keys (prefix = e.g. `us21`; `src/lib/esp/providers/mailchimp.ts`) |
+| `HUBSPOT_ACCESS_TOKEN` | HubSpot | Private app token (`.env.example`; bootstrap feature key) |
+| `MONDAY_API_TOKEN` / `MONDAY_BOARD_ID` | Monday.com | monday.com admin → API (also in `.env`; per-event board config may override) |
 | `TWILIO_ACCOUNT_SID` | Twilio | Console > Account Info |
 | `TWILIO_AUTH_TOKEN` | Twilio | Console > Account Info |
 | `TWILIO_PHONE_NUMBER` | Twilio | Console > Phone Numbers (buy one, ~$1/mo) |
-| `TWILIO_MESSAGING_SERVICE_SID` | Twilio | Console > Messaging > Services (needed for scheduled SMS) |
+| `TWILIO_MESSAGING_SERVICE_SID` | Twilio | Console > Messaging > Services (preferred sender; `.env.example`) |
+| `INNGEST_EVENT_KEY` / `INNGEST_SIGNING_KEY` | Inngest | app.inngest.com → keys (scheduled work) |
 | `NANO_BANANA_API_KEY` | Nano Banana | Dashboard > API Keys |
+
+Names absent from `.env.example` / `scripts/bootstrap.ts` (e.g. former
+`UPLOADTHING_SECRET` / `UPLOADTHING_APP_ID`, `HUBSPOT_API_KEY`,
+`ACTIVECAMPAIGN_*`, `SENDGRID_API_KEY`, Zoom/YouTube/Livestorm OAuth env pairs)
+are not the live contract — do not invent them. ESP providers
+`ACTIVECAMPAIGN` / `HUBSPOT` / `SENDGRID` currently return `null` from
+`getEspProvider` (`src/lib/esp/index.ts`).
 
 ## 4. Initialize the Database
 
@@ -334,30 +367,23 @@ Copy the webhook signing secret it prints and set it as `STRIPE_WEBHOOK_SECRET` 
 
 ## Project Structure
 
-```
+Illustrative only — counts and leaf paths change. Prefer `docs/README.md`,
+`prisma/schema.prisma`, and the live `src/app` tree over this sketch.
+
+```text
 conference-os/
 ├── prisma/
-│   └── schema.prisma          # Database schema (25+ models)
+│   └── schema.prisma          # Database schema (100+ models; count the file)
 ├── src/
 │   ├── app/
-│   │   ├── (admin)/admin/     # Admin panel (17 pages)
-│   │   ├── (public)/          # Public event pages (11 pages)
-│   │   ├── (portals)/         # Speaker & sponsor portals
-│   │   └── api/               # API routes (30 endpoints)
+│   │   ├── (admin)/organizer/ # Organizer console (live surface)
+│   │   ├── (public)/          # Public + role portals (e.g. /speaker, /sponsor)
+│   │   └── api/               # API routes (incl. /api/v1, /api/inngest, /api/docs)
 │   ├── components/            # UI components (shadcn/ui + custom)
-│   └── lib/                   # Shared utilities
-│       ├── auth.ts            # Clerk auth helpers
-│       ├── db.ts              # Prisma client singleton
-│       ├── stripe.ts          # Stripe checkout
-│       ├── resend.ts          # Email delivery
-│       ├── agent.ts           # AI support chatbot
-│       ├── sms.ts             # Twilio SMS
-│       ├── monday.ts          # Monday.com integration
-│       ├── esp/               # Email service providers
-│       └── webinar/           # Virtual event providers
-├── .env.example               # Environment variable template
-├── next.config.ts            # Subdomain routing config
-└── vercel.json                # Cron job definitions
+│   └── lib/                   # Shared utilities (auth, db, stripe, esp/, …)
+├── .env.example               # Environment contract (backed by scripts/bootstrap.ts)
+├── next.config.ts             # Images allowlist, /admin → /organizer redirect, …
+└── vercel.json                # buildCommand only (no crons key — Inngest schedules work)
 ```
 
 ## Subdomain Routing
@@ -439,15 +465,16 @@ vercel --prod
 
 1. Have the speaker sign up through Clerk
 2. In Clerk Dashboard, set their metadata: `{ "role": "speaker" }`
-3. In admin, create a session and assign them as speaker
-4. They can now access their speaker portal at `/speaker/[event-slug]`
+3. In organizer, create a session and assign them as speaker
+4. They can now access their speaker portal at `/speaker`
+   (`src/app/(public)/speaker/page.tsx`)
 
 ### Managing Sponsors
 
-1. Go to **Admin > Sponsors** for your event
+1. Go to **Organizer > Sponsorship** for your event (`/organizer/events/[slug]/sponsorship`)
 2. Add sponsors with tier (Platinum, Gold, Silver, Bronze, Community)
 3. Upload logos and set booth assignments
-4. Sponsors with Clerk accounts (role: `sponsor`) can access their portal
+4. Sponsors with Clerk accounts (role: `sponsor`) can access their portal at `/sponsor`
 
 ### Enabling the AI Support Chat
 
@@ -470,9 +497,13 @@ vercel --prod
 ## Troubleshooting
 
 ### `npm install` fails with peer dependency errors
-Use `npm install --legacy-peer-deps`.
+Do **not** reach for `--legacy-peer-deps` by default — CI installs with plain
+`npm ci` on Node 22 (`.github/workflows/ci.yml`), and the install section above
+states no flag is needed. If install fails, check Node version (22) and that
+`package-lock.json` is intact; open an issue rather than papering over a real
+peer-dep break.
 
-### Clerk returns "Unauthorized" on admin pages
+### Clerk returns "Unauthorized" on organizer pages
 Make sure your user has `{ "role": "admin" }` in Clerk's Public Metadata.
 
 ### Stripe payments aren't completing
@@ -482,10 +513,14 @@ Check that `stripe listen` is running (local) or your webhook endpoint is config
 Verify `DATABASE_URL` in `.env`. Use Neon's **pooled** connection string (host contains `-pooler`) with `sslmode=require`. Run `npm run bootstrap` to validate it.
 
 ### Images not loading
-The app allows all remote image hosts (`hostname: "**"` in `next.config.ts`). If you see 404s, check that the image URLs are correct in your data.
+`next.config.ts` does **not** allow all hosts. `images.remotePatterns` allows
+specific hosts (e.g. `api.dicebear.com`, `utfs.io`, `*.ufs.sh`) plus any hosts
+listed in the build-time `IMAGE_REMOTE_HOSTS` env var. If you see 404s or
+optimization errors, check the image host against that allowlist.
 
 ## Need Help?
 
-- **API Docs**: `/admin/api-docs` (Swagger UI)
+- **API Docs**: `http://localhost:3111/api/docs?manifest=openapi` (OpenAPI) and
+  `/organizer/docs` (organizer surface) — not `/admin/api-docs`
 - **Prisma Studio**: `npx prisma studio` (visual database browser)
 - **GitHub Issues**: [github.com/mrhinkle/conference-os/issues](https://github.com/mrhinkle/conference-os/issues)
