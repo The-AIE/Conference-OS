@@ -62,6 +62,35 @@ Limiter backend errors also attempt Sentry `captureException` when DSN is
 configured. Sustained reject volume: filter Vercel/runtime logs on
 `scope=rate-limit` + `RATE_LIMIT_REJECTED`.
 
+> Sentry is only a real alert when `SENTRY_DSN` is set in the environment
+> being monitored. It was **not** set in production during the #1257 outage,
+> which is why a total 429 of every fail-closed endpoint ran silent for days.
+
+### Readiness probe — `GET /api/health/rate-limit`
+
+Public, auth-free, no-store. Exercises the real limiter against a synthetic
+bucket and reports which backend answered:
+
+```
+200 {"ok":true,"status":"healthy","backend":"db"}
+503 {"ok":false,"status":"degraded","backend":"db","error":"rate_limit_backend_error"}
+```
+
+Point the uptime monitor at this path, not just `/api/health` — `/api/health`
+is deliberately DB-free and stays green while the limiter store is dead. A 503
+here means every fail-closed endpoint (`/api/mcp`, `/api/subscribe`, contact,
+support chat, scholarships, discount validation, …) is returning 429 to all
+traffic.
+
+### Key-format invariant (#1257)
+
+The composite bucket key must never contain a NUL byte. Postgres cannot store
+`0x00` in a UTF8 `text`/`varchar` value and rejects the bound parameter
+outright, so a NUL separator makes **every** `dbHit()` throw — which the
+fail-closed presets turn into a blanket 429. The in-memory `Map` backend
+accepts NUL happily, so this class of bug is invisible outside production.
+Covered by `tests/unit/rate-limit.test.ts` → `composite key (#1257)`.
+
 ## Schema
 
 Additive model `RateLimitBucket` (`id`, `count`, `resetAt`, `updatedAt`).

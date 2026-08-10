@@ -220,13 +220,39 @@ export function resolveRateLimitBackend(
   return production ? 'db' : 'memory';
 }
 
+/**
+ * Bucket/subject separator (#1257).
+ *
+ * MUST NOT be NUL: Postgres cannot store 0x00 in a UTF8 text/varchar value and
+ * rejects the parameter outright ("invalid byte sequence for encoding UTF8:
+ * 0x00"), so every dbHit() threw and every fail-closed caller 429'd. The
+ * in-memory Map accepted it, which is why only production broke. U+001F (unit
+ * separator) is legal UTF8 and just as unlikely to appear in a bucket name or
+ * client IP.
+ */
+const KEY_SEPARATOR = '\u001f';
+
+/** Strip bytes Postgres refuses (NUL) or that would forge a key boundary. */
+function sanitizeKeyPart(part: string): string {
+  // eslint-disable-next-line no-control-regex
+  return part.replace(/[\u0000\u001f]/g, '');
+}
+
 function compositeKey(bucket: string, key: string): string {
-  const subject = key || 'unknown';
-  const raw = `${bucket}\0${subject}`;
-  // Keep primary keys bounded for the Postgres VARCHAR PK.
+  const safeBucket = sanitizeKeyPart(bucket);
+  const subject = sanitizeKeyPart(key) || 'unknown';
+  const raw = `${safeBucket}${KEY_SEPARATOR}${subject}`;
+  // Keep primary keys bounded for the Postgres VARCHAR(256) PK.
   if (raw.length <= 240) return raw;
   const digest = createHash('sha256').update(subject).digest('hex');
-  return `${bucket}\0h:${digest}`;
+  const hashed = `${safeBucket}${KEY_SEPARATOR}h:${digest}`;
+  // A pathologically long bucket name must not blow the PK either.
+  return hashed.length <= 240 ? hashed : hashed.slice(0, 240);
+}
+
+/** Test-only: expose the composite key builder for invariant tests. */
+export function _compositeKeyForTests(bucket: string, key: string): string {
+  return compositeKey(bucket, key);
 }
 
 function maybeCleanup(now: number): void {

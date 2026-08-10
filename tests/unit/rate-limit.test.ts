@@ -6,6 +6,7 @@
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
+  _compositeKeyForTests,
   _resetRateLimitForTests,
   _setRateLimitBackendForTests,
   _setRateLimitStoreForTests,
@@ -395,5 +396,49 @@ describe('rateLimitResponse', () => {
     expect(res.headers.get('X-RateLimit-Reset')).toBe('1700000060');
     const body = await res.json();
     expect(body.error).toMatch(/too many requests/i);
+  });
+});
+
+describe('composite key (#1257)', () => {
+  // Regression: the key used to join bucket and subject with a NUL byte.
+  // Postgres cannot store 0x00 in a UTF8 text/varchar value, so every durable
+  // dbHit() threw and every fail-closed caller returned a blanket 429 in
+  // production. The in-memory Map tolerated it, hiding the bug everywhere else.
+  const NUL = String.fromCharCode(0);
+
+  it('never emits a NUL byte', () => {
+    expect(_compositeKeyForTests('public:register', '203.0.113.9')).not.toContain(
+      NUL
+    );
+  });
+
+  it('never emits a NUL byte on the hashed long-subject path', () => {
+    const longSubject = 'x'.repeat(600);
+    const key = _compositeKeyForTests('public:register', longSubject);
+    expect(key).not.toContain(NUL);
+    expect(key.length).toBeLessThanOrEqual(240);
+  });
+
+  it('strips NUL bytes supplied by callers', () => {
+    const key = _compositeKeyForTests(`bucket${NUL}x`, `1.2.3.4${NUL}`);
+    expect(key).not.toContain(NUL);
+  });
+
+  it('is UTF8-encodable with no zero bytes (Postgres text requirement)', () => {
+    const bytes = Buffer.from(
+      _compositeKeyForTests('public:subscribe', '198.51.100.7'),
+      'utf8'
+    );
+    expect(bytes.includes(0)).toBe(false);
+  });
+
+  it('still separates buckets and subjects distinctly', () => {
+    const a = _compositeKeyForTests('a', 'bc');
+    const b = _compositeKeyForTests('ab', 'c');
+    expect(a).not.toEqual(b);
+  });
+
+  it('falls back to "unknown" when the subject is empty', () => {
+    expect(_compositeKeyForTests('public:register', '')).toContain('unknown');
   });
 });
