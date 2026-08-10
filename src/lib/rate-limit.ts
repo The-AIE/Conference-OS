@@ -295,9 +295,12 @@ function tupleDigest(bucket: string, subject: string): string {
  * or truncating a digest makes the mapping non-injective, which would let one
  * caller's counter be charged to another (#1257 review).
  *
- * The subject is NOT defaulted here — `checkRateLimit` already substitutes
- * "unknown" for an empty key, and doing it twice would make ("", "") and
- * ("", "unknown") the same bucket.
+ * The subject is NOT defaulted anywhere in this module. `checkRateLimit`
+ * passes the caller's key through verbatim; substituting "unknown" for an
+ * empty key would put an anonymous caller in the same bucket as one whose IP
+ * literally resolved to the string "unknown". The IP helpers below return
+ * "unknown" explicitly when they cannot determine an address, which is where
+ * that decision belongs.
  */
 function compositeKey(bucket: string, subject: string): string {
   const raw = `${KEY_TAG_READABLE}${bucket}${KEY_SEPARATOR}${subject}`;
@@ -313,7 +316,9 @@ function compositeKey(bucket: string, subject: string): string {
   const digest = tupleDigest(bucket, subject);
 
   // Keep the bucket visible for ops when it is itself storable and short.
-  // Never truncate: the digest must survive intact or ids stop being unique.
+  // Never truncate: the digest must survive intact, or ids stop being
+  // distinct for distinct inputs (SHA-256 is collision resistant, not
+  // injective — truncation throws that assumption away outright).
   // A bucket in this branch contains no separator, so the one-separator form
   // and the bare-digest form stay unambiguous.
   if (

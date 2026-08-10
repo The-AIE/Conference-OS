@@ -440,9 +440,10 @@ describe('composite key (#1257)', () => {
     expect(a).not.toEqual(b);
   });
 
-  // checkRateLimit substitutes "unknown" for an empty key before it reaches
-  // compositeKey; doing it a second time inside would collapse ("", "") and
-  // ("", "unknown") onto one bucket (#1257 review round 2).
+  // Nothing in the module defaults the subject: ("", "") and ("", "unknown")
+  // are different callers and must not share a bucket. The entry-point half
+  // of this invariant is asserted through checkRateLimit below (review
+  // rounds 2 and 3).
   it('does not itself substitute a default subject', () => {
     expect(_compositeKeyForTests('public:register', '')).not.toEqual(
       _compositeKeyForTests('public:register', 'unknown')
