@@ -7,7 +7,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { resolveMcpAuth } from "@/lib/mcp-auth";
 import { validateJsonRpc, handleMcpRequest } from "@/lib/mcp-server";
 import type { McpAuthContext } from "@/lib/mcp-acl";
-import { checkRateLimit } from "@/lib/rate-limit";
+import { checkRateLimit, rateLimitStatus } from "@/lib/rate-limit";
 
 const RATE_LIMIT = 60; // requests per minute
 const RATE_WINDOW = 60_000; // 1 minute in ms
@@ -36,9 +36,23 @@ export async function POST(req: NextRequest) {
   };
 
   if (!rl.allowed) {
+    // #1263: separate "you sent too much" from "our limiter is down". A
+    // fail-closed denial caused by a limiter-backend error is a server fault;
+    // returning 429 tells an agent to back off and retry, so it spins against
+    // an outage forever while 5xx dashboards stay green (#1257).
+    const limiterDown = rl.backendError === true;
     return NextResponse.json(
-      { jsonrpc: "2.0", id: 0, error: { code: -32000, message: "Rate limit exceeded" } },
-      { status: 429, headers }
+      {
+        jsonrpc: "2.0",
+        id: 0,
+        error: limiterDown
+          ? { code: -32001, message: "Rate limiter unavailable" }
+          : { code: -32000, message: "Rate limit exceeded" },
+      },
+      {
+        status: rateLimitStatus(rl),
+        headers: { ...headers, "Retry-After": String(rl.retryAfterSec || 60) },
+      }
     );
   }
 
