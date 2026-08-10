@@ -7,6 +7,7 @@
 
 import {
   useMemo,
+  useRef,
   useState,
   type CSSProperties,
   type ReactNode,
@@ -183,6 +184,15 @@ function applySectionDtos(dtos: EventPageSectionDto[]): SectionConfigEntry[] {
   }));
 }
 
+function toConfigUpdatedAtIso(
+  value: Date | string | null | undefined
+): string | null {
+  if (value == null) return null;
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toISOString();
+}
+
 export default function PublicPageSection({
   event,
   pageConfig,
@@ -191,6 +201,12 @@ export default function PublicPageSection({
 }: PublicPageSectionProps) {
   const [isLoading, setIsLoading] = useState(false);
   const [sectionsPending, setSectionsPending] = useState(false);
+  // #1267: OCC token for EventPageConfig.updatedAt — advanced after every
+  // successful sections write so a stale full-form save cannot clobber a
+  // newer reorder (and vice versa across tabs once the server re-checks).
+  const [configUpdatedAt, setConfigUpdatedAt] = useState<string | null>(() =>
+    toConfigUpdatedAtIso(pageConfig?.updatedAt)
+  );
   const [sections, setSections] = useState<SectionConfigEntry[]>(() =>
     resolveSectionEntries(
       dtoToRows(pageSections),
@@ -221,6 +237,11 @@ export default function PublicPageSection({
       ''
   );
 
+  // Full-form save and section mutations must not interleave in this tab.
+  // State drives disabled UI; ref serializes same-tick double-fires before re-render.
+  const mutationBusy = isLoading || sectionsPending;
+  const mutationInFlightRef = useRef(false);
+
   const previewHref = useMemo(() => `/events/${event.slug}`, [event.slug]);
 
   const sensors = useSensors(
@@ -229,35 +250,51 @@ export default function PublicPageSection({
     useSensor(KeyboardSensor)
   );
 
+  const beginMutation = (): boolean => {
+    if (mutationInFlightRef.current) return false;
+    mutationInFlightRef.current = true;
+    return true;
+  };
+
+  const endMutation = () => {
+    mutationInFlightRef.current = false;
+  };
+
   const persistOrder = async (next: SectionConfigEntry[]) => {
+    if (!beginMutation()) return;
     const previous = sections;
+    const previousUpdatedAt = configUpdatedAt;
     setSections(next);
     setSectionsPending(true);
     try {
       const saved = await reorderEventPageSections(
         event.id,
-        next.map((entry) => entry.key)
+        next.map((entry) => entry.key),
+        configUpdatedAt
       );
-      setSections(applySectionDtos(saved));
+      setSections(applySectionDtos(saved.sections));
+      setConfigUpdatedAt(saved.configUpdatedAt);
     } catch (error) {
       setSections(previous);
+      setConfigUpdatedAt(previousUpdatedAt);
       toast.error(
         error instanceof Error ? error.message : 'Failed to reorder sections'
       );
     } finally {
       setSectionsPending(false);
+      endMutation();
     }
   };
 
   const moveSection = (index: number, direction: -1 | 1) => {
-    if (sectionsPending) return;
+    if (mutationInFlightRef.current || mutationBusy) return;
     const target = index + direction;
     if (target < 0 || target >= sections.length) return;
     void persistOrder(arrayMove(sections, index, target));
   };
 
   const onSectionDragEnd = (eventDrag: DragEndEvent) => {
-    if (sectionsPending) return;
+    if (mutationInFlightRef.current || mutationBusy) return;
     const { active, over } = eventDrag;
     if (!over || active.id === over.id) return;
     const from = sections.findIndex((entry) => entry.key === active.id);
@@ -267,10 +304,14 @@ export default function PublicPageSection({
   };
 
   const toggleVisible = async (key: EventPageSectionKey) => {
-    if (sectionsPending) return;
+    if (!beginMutation()) return;
     const previous = sections;
+    const previousUpdatedAt = configUpdatedAt;
     const entry = sections.find((s) => s.key === key);
-    if (!entry) return;
+    if (!entry) {
+      endMutation();
+      return;
+    }
     const nextVisible = !entry.visible;
     setSections((prev) =>
       prev.map((s) => (s.key === key ? { ...s, visible: nextVisible } : s))
@@ -280,11 +321,14 @@ export default function PublicPageSection({
       const saved = await setEventPageSectionVisibility(
         event.id,
         key,
-        nextVisible
+        nextVisible,
+        configUpdatedAt
       );
-      setSections(applySectionDtos(saved));
+      setSections(applySectionDtos(saved.sections));
+      setConfigUpdatedAt(saved.configUpdatedAt);
     } catch (error) {
       setSections(previous);
+      setConfigUpdatedAt(previousUpdatedAt);
       toast.error(
         error instanceof Error
           ? error.message
@@ -292,18 +336,20 @@ export default function PublicPageSection({
       );
     } finally {
       setSectionsPending(false);
+      endMutation();
     }
   };
 
   const resetSections = async () => {
-    if (sectionsPending || isLoading) return;
+    if (!beginMutation()) return;
     const defaults = getDefaultSectionConfig(event.eventType);
     const previous = sections;
+    const previousUpdatedAt = configUpdatedAt;
     setSections(defaults);
     setSectionsPending(true);
     try {
       // Full write (order + type-aware visibility), not just reorder keys.
-      await updateEventPageConfig(event.id, {
+      const saved = await updateEventPageConfig(event.id, {
         sections: defaults,
         heroHeadline: heroHeadline.trim() || null,
         heroSubhead: heroSubhead.trim() || null,
@@ -313,15 +359,19 @@ export default function PublicPageSection({
         logoUrl: logoUrl.trim() || null,
         heroImageUrl: heroImageUrl.trim() || null,
         accentColor: accentColor.trim() || null,
+        expectedUpdatedAt: configUpdatedAt,
       });
+      setConfigUpdatedAt(toConfigUpdatedAtIso(saved.updatedAt));
       toast.success('Sections reset to defaults');
     } catch (error) {
       setSections(previous);
+      setConfigUpdatedAt(previousUpdatedAt);
       toast.error(
         error instanceof Error ? error.message : 'Failed to reset sections'
       );
     } finally {
       setSectionsPending(false);
+      endMutation();
     }
   };
 
@@ -358,9 +408,11 @@ export default function PublicPageSection({
       toast.error(ctaError);
       return;
     }
+    // #1267: do not start a full-form save while section mutations are in flight.
+    if (!beginMutation()) return;
     setIsLoading(true);
     try {
-      await updateEventPageConfig(event.id, {
+      const saved = await updateEventPageConfig(event.id, {
         sections,
         heroHeadline: heroHeadline.trim() || null,
         heroSubhead: heroSubhead.trim() || null,
@@ -370,7 +422,9 @@ export default function PublicPageSection({
         logoUrl: logoUrl.trim() || null,
         heroImageUrl: heroImageUrl.trim() || null,
         accentColor: accentColor.trim() || null,
+        expectedUpdatedAt: configUpdatedAt,
       });
+      setConfigUpdatedAt(toConfigUpdatedAtIso(saved.updatedAt));
       toast.success('Public page settings saved');
     } catch (error) {
       toast.error(
@@ -381,6 +435,7 @@ export default function PublicPageSection({
       console.error(error);
     } finally {
       setIsLoading(false);
+      endMutation();
     }
   };
 
@@ -423,7 +478,7 @@ export default function PublicPageSection({
           <button
             type="button"
             onClick={() => void resetSections()}
-            disabled={sectionsPending}
+            disabled={mutationBusy}
             className="text-xs text-gray-500 hover:text-gray-300 disabled:opacity-50"
           >
             Reset to {getEventTypeLabel(event.eventType)} defaults
@@ -444,7 +499,7 @@ export default function PublicPageSection({
                 <SortableSectionRow
                   key={entry.key}
                   id={entry.key}
-                  disabled={sectionsPending}
+                  disabled={mutationBusy}
                 >
                   {({ attributes, listeners }) => (
                     <div className="flex items-center gap-2 px-3 py-2.5">
@@ -452,7 +507,7 @@ export default function PublicPageSection({
                         type="button"
                         className="shrink-0 cursor-grab rounded p-1.5 text-gray-500 hover:bg-gray-800 hover:text-gray-300 active:cursor-grabbing disabled:opacity-30"
                         aria-label={`Drag to reorder ${label}`}
-                        disabled={sectionsPending}
+                        disabled={mutationBusy}
                         {...attributes}
                         {...listeners}
                       >
@@ -462,7 +517,7 @@ export default function PublicPageSection({
                         <button
                           type="button"
                           onClick={() => moveSection(index, -1)}
-                          disabled={index === 0 || sectionsPending}
+                          disabled={index === 0 || mutationBusy}
                           className="rounded p-1 text-gray-400 hover:bg-gray-800 hover:text-white disabled:opacity-30"
                           aria-label={`Move ${label} up`}
                         >
@@ -472,7 +527,7 @@ export default function PublicPageSection({
                           type="button"
                           onClick={() => moveSection(index, 1)}
                           disabled={
-                            index === sections.length - 1 || sectionsPending
+                            index === sections.length - 1 || mutationBusy
                           }
                           className="rounded p-1 text-gray-400 hover:bg-gray-800 hover:text-white disabled:opacity-30"
                           aria-label={`Move ${label} down`}
@@ -490,7 +545,7 @@ export default function PublicPageSection({
                       <button
                         type="button"
                         onClick={() => void toggleVisible(entry.key)}
-                        disabled={sectionsPending}
+                        disabled={mutationBusy}
                         className={`inline-flex min-h-9 items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-50 ${
                           entry.visible
                             ? 'bg-blue-600/20 text-blue-200 hover:bg-blue-600/30'
@@ -707,7 +762,7 @@ export default function PublicPageSection({
       <button
         type="button"
         onClick={handleSave}
-        disabled={isLoading}
+        disabled={mutationBusy}
         className="rounded-md bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-400"
       >
         {isLoading ? 'Saving…' : 'Save public page'}

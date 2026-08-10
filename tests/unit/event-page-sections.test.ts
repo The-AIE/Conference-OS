@@ -226,13 +226,21 @@ describe('resolveEventPageConfig with pageSection rows', () => {
 
 // ─── Server actions (mocked prisma + auth) ─────────────────
 
+const T0 = new Date('2026-08-09T12:00:00.000Z');
+const T1 = new Date('2026-08-09T12:00:01.000Z');
+const T0_ISO = T0.toISOString();
+const T1_ISO = T1.toISOString();
+
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
   revalidatePath: vi.fn(),
   eventFindUnique: vi.fn(),
   eventPageSectionDeleteMany: vi.fn(),
   eventPageSectionCreateMany: vi.fn(),
-  eventPageConfigUpsert: vi.fn(),
+  eventPageConfigFindUnique: vi.fn(),
+  eventPageConfigFindUniqueOrThrow: vi.fn(),
+  eventPageConfigUpdateMany: vi.fn(),
+  eventPageConfigCreate: vi.fn(),
   transaction: vi.fn(),
 }));
 
@@ -248,7 +256,10 @@ vi.mock('@/lib/db', () => ({
       createMany: mocks.eventPageSectionCreateMany,
     },
     eventPageConfig: {
-      upsert: mocks.eventPageConfigUpsert,
+      findUnique: mocks.eventPageConfigFindUnique,
+      findUniqueOrThrow: mocks.eventPageConfigFindUniqueOrThrow,
+      updateMany: mocks.eventPageConfigUpdateMany,
+      create: mocks.eventPageConfigCreate,
     },
     $transaction: mocks.transaction,
   },
@@ -273,7 +284,178 @@ vi.mock('@/lib/integrations/slack-notifications', () => ({
 import {
   reorderEventPageSections,
   setEventPageSectionVisibility,
+  updateEventPageConfig,
 } from '@/app/(admin)/organizer/events/[slug]/settings/actions';
+
+/** Must match actions.ts EVENT_PAGE_SECTIONS_CONFLICT_MESSAGE (not exportable from "use server"). */
+const EVENT_PAGE_SECTIONS_CONFLICT_MESSAGE =
+  'Public page sections were updated elsewhere. Reload and try again.';
+
+/** Full known-key list required by reorder. */
+const FULL_ORDERED_KEYS = [
+  'sponsors',
+  'hero',
+  'speakers',
+  'about',
+  'schedule',
+  'tickets',
+  'cfp',
+  'scholarships',
+  'tracks',
+  'sizzle',
+  'keynotes',
+  'reviews',
+  'recap',
+] as const;
+
+const DEFAULT_ROWS = DEFAULT_SECTION_ORDER.map((key, position) => ({
+  sectionKey: key,
+  position,
+  isVisible: true,
+}));
+
+/**
+ * Interactive-transaction mock that drives the atomic dual-write path.
+ * Supports optional in-memory store for interleaving / OCC tests.
+ */
+function installInteractiveTransaction(options?: {
+  /** Mutable store shared across sequential action calls in one test. */
+  store?: {
+    configUpdatedAt: Date | null;
+    configSections: Array<{ key: string; visible: boolean }> | null;
+    rows: Array<{
+      sectionKey: string;
+      position: number;
+      isVisible: boolean;
+    }>;
+  };
+}) {
+  const store = options?.store;
+
+  mocks.transaction.mockImplementation(
+    async (fn: (tx: unknown) => Promise<unknown>) => {
+      const tx = {
+        eventPageConfig: {
+          findUnique: async () => {
+            if (store) {
+              if (store.configUpdatedAt == null) return null;
+              return { updatedAt: store.configUpdatedAt };
+            }
+            return mocks.eventPageConfigFindUnique();
+          },
+          findUniqueOrThrow: async () => {
+            if (store) {
+              return {
+                id: 'cfg-1',
+                eventId: 'evt-1',
+                sections: store.configSections,
+                heroHeadline: null,
+                heroSubhead: null,
+                heroCtaLabel: null,
+                heroCtaHref: null,
+                aboutBody: null,
+                logoUrl: null,
+                heroImageUrl: null,
+                accentColor: null,
+                createdAt: store.configUpdatedAt ?? T0,
+                updatedAt: store.configUpdatedAt ?? T0,
+              };
+            }
+            return mocks.eventPageConfigFindUniqueOrThrow();
+          },
+          updateMany: async (args: {
+            where: { eventId: string; updatedAt?: Date };
+            data: {
+              sections: Array<{ key: string; visible: boolean }>;
+              [key: string]: unknown;
+            };
+          }) => {
+            if (store) {
+              // Conditional updateMany guard — the concurrency mechanism under test.
+              if (
+                store.configUpdatedAt == null ||
+                args.where.updatedAt?.getTime() !==
+                  store.configUpdatedAt.getTime()
+              ) {
+                return { count: 0 };
+              }
+              store.configSections = args.data.sections;
+              // Advance clock so the next stale write fails.
+              store.configUpdatedAt = new Date(
+                store.configUpdatedAt.getTime() + 1000
+              );
+              return { count: 1 };
+            }
+            return mocks.eventPageConfigUpdateMany(args);
+          },
+          create: async (args: {
+            data: {
+              eventId: string;
+              sections: Array<{ key: string; visible: boolean }>;
+              [key: string]: unknown;
+            };
+          }) => {
+            if (store) {
+              if (store.configUpdatedAt != null) {
+                const err = new Error('Unique constraint failed') as Error & {
+                  code: string;
+                };
+                err.code = 'P2002';
+                throw err;
+              }
+              store.configSections = args.data.sections;
+              store.configUpdatedAt = T0;
+              return {
+                id: 'cfg-1',
+                eventId: args.data.eventId,
+                sections: args.data.sections,
+                heroHeadline: null,
+                heroSubhead: null,
+                heroCtaLabel: null,
+                heroCtaHref: null,
+                aboutBody: null,
+                logoUrl: null,
+                heroImageUrl: null,
+                accentColor: null,
+                createdAt: T0,
+                updatedAt: T0,
+              };
+            }
+            return mocks.eventPageConfigCreate(args);
+          },
+        },
+        eventPageSection: {
+          deleteMany: async (args: { where: { eventId: string } }) => {
+            if (store) {
+              store.rows = [];
+              return { count: 0 };
+            }
+            return mocks.eventPageSectionDeleteMany(args);
+          },
+          createMany: async (args: {
+            data: Array<{
+              eventId: string;
+              sectionKey: string;
+              position: number;
+              isVisible: boolean;
+            }>;
+          }) => {
+            if (store) {
+              store.rows = args.data.map((row) => ({
+                sectionKey: row.sectionKey,
+                position: row.position,
+                isVisible: row.isVisible,
+              }));
+              return { count: args.data.length };
+            }
+            return mocks.eventPageSectionCreateMany(args);
+          },
+        },
+      };
+      return fn(tx);
+    }
+  );
+}
 
 describe('reorderEventPageSections / setEventPageSectionVisibility', () => {
   beforeEach(() => {
@@ -283,36 +465,48 @@ describe('reorderEventPageSections / setEventPageSectionVisibility', () => {
       id: 'evt-1',
       slug: 'ata-2027',
       eventType: 'CONFERENCE',
-      pageConfig: { sections: null },
+      pageConfig: {
+        sections: null,
+        updatedAt: T0,
+      },
       pageSections: [
         { sectionKey: 'hero', position: 0, isVisible: true },
         { sectionKey: 'speakers', position: 1, isVisible: true },
         { sectionKey: 'sponsors', position: 2, isVisible: true },
       ],
     });
-    mocks.transaction.mockImplementation(async (ops: unknown[]) => ops);
-    mocks.eventPageConfigUpsert.mockResolvedValue({});
+    mocks.eventPageConfigFindUnique.mockResolvedValue({ updatedAt: T0 });
+    mocks.eventPageConfigUpdateMany.mockResolvedValue({ count: 1 });
+    mocks.eventPageConfigFindUniqueOrThrow.mockResolvedValue({
+      id: 'cfg-1',
+      eventId: 'evt-1',
+      sections: [],
+      heroHeadline: null,
+      heroSubhead: null,
+      heroCtaLabel: null,
+      heroCtaHref: null,
+      aboutBody: null,
+      logoUrl: null,
+      heroImageUrl: null,
+      accentColor: null,
+      createdAt: T0,
+      updatedAt: T1,
+    });
+    mocks.eventPageConfigCreate.mockResolvedValue({
+      id: 'cfg-1',
+      eventId: 'evt-1',
+      sections: [],
+      updatedAt: T0,
+    });
+    installInteractiveTransaction();
   });
 
   it('persists a reordered key list as EventPageSection rows', async () => {
-    // Full known-key list required by the action.
-    const orderedKeys = [
-      'sponsors',
-      'hero',
-      'speakers',
-      'about',
-      'schedule',
-      'tickets',
-      'cfp',
-      'scholarships',
-      'tracks',
-      'sizzle',
-      'keynotes',
-      'reviews',
-      'recap',
-    ];
-
-    const result = await reorderEventPageSections('evt-1', orderedKeys);
+    const result = await reorderEventPageSections(
+      'evt-1',
+      [...FULL_ORDERED_KEYS],
+      T0_ISO
+    );
 
     expect(mocks.requireAdmin).toHaveBeenCalled();
     expect(mocks.transaction).toHaveBeenCalled();
@@ -331,7 +525,19 @@ describe('reorderEventPageSections / setEventPageSectionVisibility', () => {
       sectionKey: 'hero',
       position: 1,
     });
-    expect(result[0].sectionKey).toBe('sponsors');
+    // Dual-write: JSON update is in the same transaction as row replace.
+    expect(mocks.eventPageConfigUpdateMany).toHaveBeenCalled();
+    const updateArg = mocks.eventPageConfigUpdateMany.mock.calls[0][0];
+    expect(updateArg.where).toMatchObject({
+      eventId: 'evt-1',
+      updatedAt: T0,
+    });
+    expect(updateArg.data.sections[0]).toMatchObject({
+      key: 'sponsors',
+      visible: true,
+    });
+    expect(result.sections[0].sectionKey).toBe('sponsors');
+    expect(result.configUpdatedAt).toBe(T1_ISO);
     expect(mocks.revalidatePath).toHaveBeenCalledWith('/events/ata-2027');
   });
 
@@ -339,7 +545,8 @@ describe('reorderEventPageSections / setEventPageSectionVisibility', () => {
     const result = await setEventPageSectionVisibility(
       'evt-1',
       'speakers',
-      false
+      false,
+      T0_ISO
     );
     expect(mocks.requireAdmin).toHaveBeenCalled();
     expect(mocks.eventPageSectionCreateMany).toHaveBeenCalled();
@@ -348,22 +555,23 @@ describe('reorderEventPageSections / setEventPageSectionVisibility', () => {
       (row: { sectionKey: string }) => row.sectionKey === 'speakers'
     );
     expect(speakers).toMatchObject({ isVisible: false });
-    expect(result.find((r) => r.sectionKey === 'speakers')?.isVisible).toBe(
-      false
-    );
+    expect(
+      result.sections.find((r) => r.sectionKey === 'speakers')?.isVisible
+    ).toBe(false);
+    expect(mocks.eventPageConfigUpdateMany).toHaveBeenCalled();
   });
 
   it('rejects unauthorized callers before any write', async () => {
     mocks.requireAdmin.mockRejectedValue(new Error('NEXT_REDIRECT'));
 
     await expect(
-      reorderEventPageSections('evt-1', [...DEFAULT_SECTION_ORDER])
+      reorderEventPageSections('evt-1', [...DEFAULT_SECTION_ORDER], T0_ISO)
     ).rejects.toThrow('NEXT_REDIRECT');
     expect(mocks.eventFindUnique).not.toHaveBeenCalled();
     expect(mocks.transaction).not.toHaveBeenCalled();
 
     await expect(
-      setEventPageSectionVisibility('evt-1', 'hero', false)
+      setEventPageSectionVisibility('evt-1', 'hero', false, T0_ISO)
     ).rejects.toThrow('NEXT_REDIRECT');
     expect(mocks.transaction).not.toHaveBeenCalled();
   });
@@ -371,34 +579,153 @@ describe('reorderEventPageSections / setEventPageSectionVisibility', () => {
   it('rejects when the event id is unknown (no access / not found)', async () => {
     mocks.eventFindUnique.mockResolvedValue(null);
     await expect(
-      reorderEventPageSections('missing', [...DEFAULT_SECTION_ORDER])
+      reorderEventPageSections('missing', [...DEFAULT_SECTION_ORDER], T0_ISO)
     ).rejects.toThrow('Event not found');
     expect(mocks.transaction).not.toHaveBeenCalled();
   });
 
   it('rejects forged reorder payloads (unknown key, incomplete set, duplicates)', async () => {
     await expect(
-      reorderEventPageSections('evt-1', ['hero', 'not-real'])
+      reorderEventPageSections('evt-1', ['hero', 'not-real'], T0_ISO)
     ).rejects.toThrow(
       'orderedKeys must list every known public-page section key exactly once.'
     );
 
     await expect(
-      reorderEventPageSections('evt-1', ['hero', 'hero', ...DEFAULT_SECTION_ORDER.slice(2)])
+      reorderEventPageSections(
+        'evt-1',
+        ['hero', 'hero', ...DEFAULT_SECTION_ORDER.slice(2)],
+        T0_ISO
+      )
     ).rejects.toThrow(
       'orderedKeys must list every known public-page section key exactly once.'
     );
 
-    await expect(reorderEventPageSections('evt-1', [])).rejects.toThrow(
-      'orderedKeys is required.'
-    );
+    await expect(
+      reorderEventPageSections('evt-1', [], T0_ISO)
+    ).rejects.toThrow('orderedKeys is required.');
     expect(mocks.transaction).not.toHaveBeenCalled();
   });
 
   it('rejects unknown section keys on visibility toggle', async () => {
     await expect(
-      setEventPageSectionVisibility('evt-1', 'legacy-widget', true)
+      setEventPageSectionVisibility('evt-1', 'legacy-widget', true, T0_ISO)
     ).rejects.toThrow('Unknown public-page section key.');
     expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
+  it('surfaces a conflict when expectedUpdatedAt no longer matches (does not write)', async () => {
+    // Pre-check on the event load fails before the transaction.
+    mocks.eventFindUnique.mockResolvedValue({
+      id: 'evt-1',
+      slug: 'ata-2027',
+      eventType: 'CONFERENCE',
+      pageConfig: { sections: null, updatedAt: T1 },
+      pageSections: DEFAULT_ROWS,
+    });
+
+    await expect(
+      reorderEventPageSections('evt-1', [...FULL_ORDERED_KEYS], T0_ISO)
+    ).rejects.toThrow(EVENT_PAGE_SECTIONS_CONFLICT_MESSAGE);
+    expect(mocks.transaction).not.toHaveBeenCalled();
+    expect(mocks.eventPageSectionDeleteMany).not.toHaveBeenCalled();
+    expect(mocks.eventPageSectionCreateMany).not.toHaveBeenCalled();
+  });
+
+  it('surfaces a conflict when updateMany guard returns count 0 (in-tx race)', async () => {
+    mocks.eventPageConfigUpdateMany.mockResolvedValue({ count: 0 });
+
+    await expect(
+      setEventPageSectionVisibility('evt-1', 'hero', false, T0_ISO)
+    ).rejects.toThrow(EVENT_PAGE_SECTIONS_CONFLICT_MESSAGE);
+    // Rows may have been written inside the failed tx mock; real Prisma rolls
+    // the whole interactive transaction back. Assert the conflict is raised.
+    expect(mocks.eventPageConfigUpdateMany).toHaveBeenCalled();
+  });
+
+  it('does not let an older full-form save clobber a newer reorder (stores stay aligned)', async () => {
+    // Concrete failure from review: save starts with order A (hero first);
+    // organizer reorders to B (sponsors first); in-flight save must NOT
+    // rewrite rows to A while JSON says B.
+    const store = {
+      configUpdatedAt: T0 as Date | null,
+      configSections: DEFAULT_SECTION_ORDER.map((key) => ({
+        key,
+        visible: true,
+      })) as Array<{ key: string; visible: boolean }> | null,
+      rows: [...DEFAULT_ROWS],
+    };
+
+    // Event findUnique for reorder / save sees the store's current revision.
+    mocks.eventFindUnique.mockImplementation(async () => ({
+      id: 'evt-1',
+      slug: 'ata-2027',
+      eventType: 'CONFERENCE',
+      pageConfig: {
+        sections: store.configSections,
+        updatedAt: store.configUpdatedAt,
+      },
+      pageSections: store.rows,
+    }));
+
+    installInteractiveTransaction({ store });
+
+    const expectedAtSaveStart = T0_ISO;
+
+    // 1. Reorder wins first with a matching token (B order: sponsors first).
+    const reorderResult = await reorderEventPageSections(
+      'evt-1',
+      [...FULL_ORDERED_KEYS],
+      expectedAtSaveStart
+    );
+    expect(reorderResult.sections[0].sectionKey).toBe('sponsors');
+    expect(store.rows[0]?.sectionKey).toBe('sponsors');
+    expect(
+      (store.configSections as Array<{ key: string }>)[0]?.key
+    ).toBe('sponsors');
+    // Both stores agree after reorder.
+    expect(store.rows.map((r) => r.sectionKey)).toEqual(
+      (store.configSections as Array<{ key: string }>).map((s) => s.key)
+    );
+    const afterReorderUpdatedAt = store.configUpdatedAt;
+    expect(afterReorderUpdatedAt?.getTime()).toBeGreaterThan(T0.getTime());
+
+    // 2. Older full-form save still holds the pre-reorder token + order A.
+    // Without the guard this would dual-write hero-first rows while a
+    // concurrent path could leave JSON at sponsors-first (or vice versa).
+    await expect(
+      updateEventPageConfig('evt-1', {
+        sections: DEFAULT_SECTION_ORDER.map((key) => ({
+          key,
+          visible: true,
+        })),
+        heroHeadline: 'Stale save',
+        heroSubhead: null,
+        heroCtaLabel: null,
+        heroCtaHref: null,
+        aboutBody: null,
+        logoUrl: null,
+        heroImageUrl: null,
+        accentColor: null,
+        expectedUpdatedAt: expectedAtSaveStart,
+      })
+    ).rejects.toThrow(EVENT_PAGE_SECTIONS_CONFLICT_MESSAGE);
+
+    // Reorder is preserved; rows and JSON still agree on B.
+    expect(store.rows[0]?.sectionKey).toBe('sponsors');
+    expect(
+      (store.configSections as Array<{ key: string }>)[0]?.key
+    ).toBe('sponsors');
+    expect(store.rows.map((r) => r.sectionKey)).toEqual(
+      (store.configSections as Array<{ key: string }>).map((s) => s.key)
+    );
+    expect(store.configUpdatedAt?.getTime()).toBe(
+      afterReorderUpdatedAt?.getTime()
+    );
+
+    // A test that would still pass with the guard removed is not a test:
+    // removing the expectedUpdatedAt check (or always returning count:1)
+    // would let the stale save overwrite sponsors-first with hero-first.
+    // The assertions above fail in that case.
   });
 });

@@ -1130,8 +1130,66 @@ export async function updateBranding(
 
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
+/**
+ * #1213 / #1267: optimistic-concurrency failure when another tab/request
+ * advanced EventPageConfig.updatedAt between the client's read and this write.
+ * Same family of updateMany-with-guard as booth device bind / project-task
+ * reminder claims — surface the conflict rather than silently overwriting.
+ * Not exported: "use server" modules may only export async functions.
+ */
+const EVENT_PAGE_SECTIONS_CONFLICT_MESSAGE =
+  'Public page sections were updated elsewhere. Reload and try again.';
+
 export type EventPageConfigUpdateInput = {
   sections: Array<{ key: string; visible: boolean }>;
+  heroHeadline: string | null;
+  heroSubhead: string | null;
+  heroCtaLabel: string | null;
+  heroCtaHref: string | null;
+  aboutBody: string | null;
+  logoUrl: string | null;
+  heroImageUrl: string | null;
+  accentColor: string | null;
+  /**
+   * ISO timestamp of `EventPageConfig.updatedAt` the client last observed, or
+   * `null` when no config row exists yet. Required for concurrency control.
+   */
+  expectedUpdatedAt: string | null;
+};
+
+export type EventPageSectionDto = {
+  sectionKey: string;
+  position: number;
+  isVisible: boolean;
+};
+
+export type EventPageSectionsWriteResult = {
+  sections: EventPageSectionDto[];
+  /** ISO of EventPageConfig.updatedAt after this write — next OCC token. */
+  configUpdatedAt: string;
+};
+
+function parseExpectedUpdatedAt(value: string | null): Date | null {
+  if (value == null) return null;
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    throw new Error('expectedUpdatedAt must be an ISO timestamp or null.');
+  }
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) {
+    throw new Error('expectedUpdatedAt must be an ISO timestamp or null.');
+  }
+  return parsed;
+}
+
+function sameInstant(a: Date | null | undefined, b: Date | null): boolean {
+  if (a == null && b == null) return true;
+  if (a == null || b == null) return false;
+  return a.getTime() === b.getTime();
+}
+
+type OrderedSectionEntry = { key: string; visible: boolean };
+
+type EventPageConfigFieldData = {
   heroHeadline: string | null;
   heroSubhead: string | null;
   heroCtaLabel: string | null;
@@ -1143,37 +1201,142 @@ export type EventPageConfigUpdateInput = {
 };
 
 /**
- * Replace EventPageSection rows for an event with the given ordered entries
- * (#1213). Unknown keys are already filtered by parseSectionConfig before call.
- * Dual-writes EventPageConfig.sections JSON so legacy readers stay consistent.
+ * Atomically dual-write canonical EventPageSection rows + legacy
+ * EventPageConfig.sections JSON under an updatedAt optimistic-concurrency
+ * guard. One transaction covers both stores so they cannot diverge; a stale
+ * expectedUpdatedAt fails with EVENT_PAGE_SECTIONS_CONFLICT_MESSAGE rather
+ * than clobbering a newer reorder/visibility mutation.
  */
-async function replaceEventPageSections(
-  eventId: string,
-  orderedSections: Array<{ key: string; visible: boolean }>
-): Promise<void> {
-  await prisma.$transaction([
-    prisma.eventPageSection.deleteMany({ where: { eventId } }),
-    prisma.eventPageSection.createMany({
-      data: orderedSections.map((entry, index) => ({
-        eventId,
-        sectionKey: entry.key,
-        position: index,
-        isVisible: entry.visible !== false,
-      })),
-    }),
-  ]);
+async function writeEventPageSectionsAtomically(args: {
+  eventId: string;
+  orderedSections: OrderedSectionEntry[];
+  expectedUpdatedAt: Date | null;
+  configFields?: EventPageConfigFieldData;
+}): Promise<{
+  config: {
+    id: string;
+    eventId: string;
+    sections: unknown;
+    heroHeadline: string | null;
+    heroSubhead: string | null;
+    heroCtaLabel: string | null;
+    heroCtaHref: string | null;
+    aboutBody: string | null;
+    logoUrl: string | null;
+    heroImageUrl: string | null;
+    accentColor: string | null;
+    createdAt: Date;
+    updatedAt: Date;
+  };
+  sections: EventPageSectionDto[];
+  configUpdatedAt: string;
+}> {
+  const sectionRows = args.orderedSections.map((entry, index) => ({
+    eventId: args.eventId,
+    sectionKey: entry.key,
+    position: index,
+    isVisible: entry.visible !== false,
+  }));
+  const sectionDtos: EventPageSectionDto[] = args.orderedSections.map(
+    (entry, index) => ({
+      sectionKey: entry.key,
+      position: index,
+      isVisible: entry.visible !== false,
+    })
+  );
+
+  return prisma.$transaction(async (tx) => {
+    const existing = await tx.eventPageConfig.findUnique({
+      where: { eventId: args.eventId },
+      select: { updatedAt: true },
+    });
+
+    if (!sameInstant(existing?.updatedAt ?? null, args.expectedUpdatedAt)) {
+      throw new Error(EVENT_PAGE_SECTIONS_CONFLICT_MESSAGE);
+    }
+
+    // Canonical rows + legacy JSON in the same transaction.
+    await tx.eventPageSection.deleteMany({ where: { eventId: args.eventId } });
+    await tx.eventPageSection.createMany({ data: sectionRows });
+
+    let config: {
+      id: string;
+      eventId: string;
+      sections: unknown;
+      heroHeadline: string | null;
+      heroSubhead: string | null;
+      heroCtaLabel: string | null;
+      heroCtaHref: string | null;
+      aboutBody: string | null;
+      logoUrl: string | null;
+      heroImageUrl: string | null;
+      accentColor: string | null;
+      createdAt: Date;
+      updatedAt: Date;
+    };
+
+    if (existing) {
+      // Conditional updateMany: fails if another writer advanced updatedAt
+      // after our findUnique above (second line of defence inside the tx).
+      const updated = await tx.eventPageConfig.updateMany({
+        where: {
+          eventId: args.eventId,
+          updatedAt: existing.updatedAt,
+        },
+        data: {
+          sections: args.orderedSections,
+          ...(args.configFields ?? {}),
+        },
+      });
+      if (updated.count !== 1) {
+        throw new Error(EVENT_PAGE_SECTIONS_CONFLICT_MESSAGE);
+      }
+      config = await tx.eventPageConfig.findUniqueOrThrow({
+        where: { eventId: args.eventId },
+      });
+    } else {
+      try {
+        config = await tx.eventPageConfig.create({
+          data: {
+            eventId: args.eventId,
+            sections: args.orderedSections,
+            ...(args.configFields ?? {}),
+          },
+        });
+      } catch (error) {
+        // Concurrent first-create: unique on eventId — treat as conflict.
+        const code =
+          error && typeof error === 'object' && 'code' in error
+            ? (error as { code?: unknown }).code
+            : undefined;
+        if (code === 'P2002') {
+          throw new Error(EVENT_PAGE_SECTIONS_CONFLICT_MESSAGE);
+        }
+        throw error;
+      }
+    }
+
+    return {
+      config,
+      sections: sectionDtos,
+      configUpdatedAt: config.updatedAt.toISOString(),
+    };
+  });
 }
 
 /**
  * Upsert the per-event public landing page configuration (#318 / #1213).
  * One EventPageConfig row per event; section order/visibility also written as
- * EventPageSection rows (canonical). Requires admin.
+ * EventPageSection rows (canonical) in the same transaction. Requires admin.
+ * Rejects stale writes via expectedUpdatedAt (#1267).
  */
 export async function updateEventPageConfig(
   eventId: string,
   data: EventPageConfigUpdateInput
 ) {
   await requireAdmin();
+
+  const expectedUpdatedAt = parseExpectedUpdatedAt(data.expectedUpdatedAt);
 
   const event = await prisma.event.findUnique({
     where: { id: eventId },
@@ -1218,22 +1381,11 @@ export async function updateEventPageConfig(
     kind: 'image',
   });
 
-  const config = await prisma.eventPageConfig.upsert({
-    where: { eventId: event.id },
-    create: {
-      eventId: event.id,
-      sections: orderedSections,
-      heroHeadline: emptyToNull(data.heroHeadline),
-      heroSubhead: emptyToNull(data.heroSubhead),
-      heroCtaLabel: emptyToNull(data.heroCtaLabel),
-      heroCtaHref,
-      aboutBody: emptyToNull(data.aboutBody),
-      logoUrl,
-      heroImageUrl,
-      accentColor,
-    },
-    update: {
-      sections: orderedSections,
+  const { config } = await writeEventPageSectionsAtomically({
+    eventId: event.id,
+    orderedSections,
+    expectedUpdatedAt,
+    configFields: {
       heroHeadline: emptyToNull(data.heroHeadline),
       heroSubhead: emptyToNull(data.heroSubhead),
       heroCtaLabel: emptyToNull(data.heroCtaLabel),
@@ -1245,31 +1397,31 @@ export async function updateEventPageConfig(
     },
   });
 
-  // #1213: EventPageSection rows are the canonical order/visibility store.
-  await replaceEventPageSections(event.id, orderedSections);
-
   revalidatePath(`/organizer/events/${event.slug}/settings`);
   revalidatePath(`/events/${event.slug}`);
   return config;
 }
-
-export type EventPageSectionDto = {
-  sectionKey: string;
-  position: number;
-  isVisible: boolean;
-};
 
 /**
  * Reorder public landing sections for an event (#1213).
  * `orderedKeys` is the full list of known section keys in the desired order.
  * Unknown keys are rejected. Materializes rows from defaults/JSON if none exist.
  * Requires admin (same gate as neighbouring settings actions).
+ * Visibility is re-read inside the write transaction; expectedUpdatedAt closes
+ * the multi-tab stale-write window (#1267).
  */
 export async function reorderEventPageSections(
   eventId: string,
-  orderedKeys: string[]
-): Promise<EventPageSectionDto[]> {
+  orderedKeys: string[],
+  expectedUpdatedAt: string | null
+): Promise<EventPageSectionsWriteResult> {
   await requireAdmin();
+
+  const expected = parseExpectedUpdatedAt(expectedUpdatedAt);
+
+  if (!Array.isArray(orderedKeys) || orderedKeys.length === 0) {
+    throw new Error('orderedKeys is required.');
+  }
 
   const event = await prisma.event.findUnique({
     where: { id: eventId },
@@ -1277,7 +1429,7 @@ export async function reorderEventPageSections(
       id: true,
       slug: true,
       eventType: true,
-      pageConfig: { select: { sections: true } },
+      pageConfig: { select: { sections: true, updatedAt: true } },
       pageSections: {
         orderBy: [{ position: 'asc' }, { sectionKey: 'asc' }],
         select: { sectionKey: true, position: true, isVisible: true },
@@ -1286,10 +1438,6 @@ export async function reorderEventPageSections(
   });
   if (!event) {
     throw new Error('Event not found');
-  }
-
-  if (!Array.isArray(orderedKeys) || orderedKeys.length === 0) {
-    throw new Error('orderedKeys is required.');
   }
 
   const {
@@ -1310,6 +1458,14 @@ export async function reorderEventPageSections(
     );
   }
 
+  // Cheap pre-check so we fail before building the write payload; the
+  // transaction re-checks under the updateMany guard.
+  if (
+    !sameInstant(event.pageConfig?.updatedAt ?? null, expected)
+  ) {
+    throw new Error(EVENT_PAGE_SECTIONS_CONFLICT_MESSAGE);
+  }
+
   const current = resolveSectionEntries(
     event.pageSections,
     event.pageConfig?.sections ?? null,
@@ -1318,39 +1474,41 @@ export async function reorderEventPageSections(
   const visibility = new Map(current.map((e) => [e.key, e.visible] as const));
   const orderedSections = orderedKeys.map((key) => ({
     key,
-    visible: visibility.get(key as (typeof EVENT_PAGE_SECTION_KEYS)[number]) !== false,
+    visible:
+      visibility.get(key as (typeof EVENT_PAGE_SECTION_KEYS)[number]) !== false,
   }));
 
-  // Normalize (should already be complete) and dual-write rows + JSON.
   const normalized = parseSectionConfig(orderedSections, event.eventType);
-  await replaceEventPageSections(event.id, normalized);
-  await prisma.eventPageConfig.upsert({
-    where: { eventId: event.id },
-    create: { eventId: event.id, sections: normalized },
-    update: { sections: normalized },
+  const written = await writeEventPageSectionsAtomically({
+    eventId: event.id,
+    orderedSections: normalized,
+    expectedUpdatedAt: expected,
   });
 
   revalidatePath(`/organizer/events/${event.slug}/settings`);
   revalidatePath(`/events/${event.slug}`);
 
-  return normalized.map((entry, index) => ({
-    sectionKey: entry.key,
-    position: index,
-    isVisible: entry.visible,
-  }));
+  return {
+    sections: written.sections,
+    configUpdatedAt: written.configUpdatedAt,
+  };
 }
 
 /**
  * Toggle visibility of one public landing section (#1213). Materializes the
  * full section set if no rows exist yet. Unknown keys are rejected.
  * Requires admin (same gate as neighbouring settings actions).
+ * expectedUpdatedAt closes the multi-tab stale-write window (#1267).
  */
 export async function setEventPageSectionVisibility(
   eventId: string,
   sectionKey: string,
-  isVisible: boolean
-): Promise<EventPageSectionDto[]> {
+  isVisible: boolean,
+  expectedUpdatedAt: string | null
+): Promise<EventPageSectionsWriteResult> {
   await requireAdmin();
+
+  const expected = parseExpectedUpdatedAt(expectedUpdatedAt);
 
   const event = await prisma.event.findUnique({
     where: { id: eventId },
@@ -1358,7 +1516,7 @@ export async function setEventPageSectionVisibility(
       id: true,
       slug: true,
       eventType: true,
-      pageConfig: { select: { sections: true } },
+      pageConfig: { select: { sections: true, updatedAt: true } },
       pageSections: {
         orderBy: [{ position: 'asc' }, { sectionKey: 'asc' }],
         select: { sectionKey: true, position: true, isVisible: true },
@@ -1383,6 +1541,12 @@ export async function setEventPageSectionVisibility(
     throw new Error('isVisible must be a boolean.');
   }
 
+  if (
+    !sameInstant(event.pageConfig?.updatedAt ?? null, expected)
+  ) {
+    throw new Error(EVENT_PAGE_SECTIONS_CONFLICT_MESSAGE);
+  }
+
   const current = resolveSectionEntries(
     event.pageSections,
     event.pageConfig?.sections ?? null,
@@ -1395,21 +1559,19 @@ export async function setEventPageSectionVisibility(
   );
   const normalized = parseSectionConfig(orderedSections, event.eventType);
 
-  await replaceEventPageSections(event.id, normalized);
-  await prisma.eventPageConfig.upsert({
-    where: { eventId: event.id },
-    create: { eventId: event.id, sections: normalized },
-    update: { sections: normalized },
+  const written = await writeEventPageSectionsAtomically({
+    eventId: event.id,
+    orderedSections: normalized,
+    expectedUpdatedAt: expected,
   });
 
   revalidatePath(`/organizer/events/${event.slug}/settings`);
   revalidatePath(`/events/${event.slug}`);
 
-  return normalized.map((entry, index) => ({
-    sectionKey: entry.key,
-    position: index,
-    isVisible: entry.visible,
-  }));
+  return {
+    sections: written.sections,
+    configUpdatedAt: written.configUpdatedAt,
+  };
 }
 
 // ─── ATTENDEE ORGANIZATIONS (#322) ───────────────────────────
