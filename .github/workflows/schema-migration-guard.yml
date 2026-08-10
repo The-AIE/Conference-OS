@@ -79,6 +79,81 @@ jobs:
           echo "migration.sql explaining why, as in 20260726120000_prisma7_datasource_url_moved_to_config."
           exit 1
 
+      # Gate A: reject newly added migration dirs that sort at/before max(base).
+      # Gate B: reject delete/rename of any migration dir already on the base.
+      # Pure git + pure functions in scripts/migration-ordering-guard.mjs (#1276).
+      # Only evaluates when prisma/migrations/** changed — no git plumbing
+      # on unrelated PRs beyond the cheap name-only diff already used above.
+      - name: Reject out-of-order or renamed migration directories
+        run: |
+          set -euo pipefail
+          BASE_SHA="${{ github.event.pull_request.base.sha }}"
+          if [ -z "$BASE_SHA" ]; then
+            git fetch origin "${{ github.base_ref }}"
+            BASE_SHA="$(git rev-parse "origin/${{ github.base_ref }}")"
+          fi
+          git fetch --no-tags origin "$BASE_SHA"
+
+          # Path-change precheck: use `git diff --quiet` (no pipe). Under
+          # `set -euo pipefail`, `echo "$CHANGED" | grep -q` can false-negative
+          # when CHANGED is large: grep -q exits 0 on first match and closes
+          # its read end, echo gets SIGPIPE (non-zero), and pipefail reports
+          # failure — so `! pipeline` skips a PR that actually touched
+          # prisma/migrations/. --quiet exits 0 if no diff in pathspec, 1 if
+          # differences (no SIGPIPE race). Invert: skip when exit 0.
+          if git diff --quiet "${BASE_SHA}...HEAD" -- 'prisma/migrations/'; then
+            echo "prisma/migrations/** unchanged — migration ordering guard not applicable."
+            exit 0
+          fi
+
+          # List bare directory names under prisma/migrations at base and HEAD.
+          # -d: trees only (excludes migration_lock.toml). Missing tree → empty.
+          list_migration_dirs() {
+            local rev="$1"
+            if git cat-file -e "${rev}:prisma/migrations" 2>/dev/null; then
+              git ls-tree -d --name-only "${rev}:prisma/migrations" 2>/dev/null || true
+            fi
+          }
+
+          list_migration_dirs "$BASE_SHA" > /tmp/base-migration-dirs.txt
+          list_migration_dirs "HEAD" > /tmp/head-migration-dirs.txt
+
+          echo "Base migration dirs ($(wc -l < /tmp/base-migration-dirs.txt | tr -d ' ')):"
+          cat /tmp/base-migration-dirs.txt || true
+          echo "HEAD migration dirs ($(wc -l < /tmp/head-migration-dirs.txt | tr -d ' ')):"
+          cat /tmp/head-migration-dirs.txt || true
+
+          node --input-type=module <<'EOF'
+          import fs from "node:fs";
+          import {
+            evaluateMigrationOrdering,
+            formatMigrationOrderingErrors,
+          } from "./scripts/migration-ordering-guard.mjs";
+
+          const baseDirs = fs
+            .readFileSync("/tmp/base-migration-dirs.txt", "utf8")
+            .split("\n")
+            .filter(Boolean);
+          const headDirs = fs
+            .readFileSync("/tmp/head-migration-dirs.txt", "utf8")
+            .split("\n")
+            .filter(Boolean);
+
+          const result = evaluateMigrationOrdering({ baseDirs, headDirs });
+          if (!result.ok) {
+            for (const line of formatMigrationOrderingErrors(result)) {
+              console.error(`::error::${line}`);
+            }
+            process.exit(1);
+          }
+          console.log(
+            `Migration ordering OK: added=${result.added.length} removed=${result.removed.length} maxBase=${result.maxBase ?? "(none)"}`
+          );
+          if (result.added.length > 0) {
+            console.log(`Added: ${result.added.join(", ")}`);
+          }
+          EOF
+
   # ---------------------------------------------------------------------------
   # Detect whether this PR touches prisma/**. Cheap job; gates the rehearsal.
   # ---------------------------------------------------------------------------
