@@ -22,11 +22,11 @@ similar in the Vercel dashboard but must not be treated the same way.
   in a nonprod environment, which is exactly what
   `scripts/purge-ata-from-nonprod.ts` exists to clean up. Don't leave a
   clone-backed Preview deployment running longer than the test requires.
-- Real production has two protected-host fingerprints checked by this
-  repo's seed guards: `ep-noisy-wildflower-amb4t05z` (flagship prod) and
-  `quiet-dust-32833531`. ATA's own production host is a third value —
-  confirm it by hand from the Vercel dashboard before running anything
-  against it; do not assume it matches either marker above.
+- Real production has three protected-host fingerprints checked by this
+  repo's seed guards: `ep-noisy-wildflower-amb4t05z` (flagship prod),
+  `quiet-dust-32833531`, and `ep-misty-poetry-awxezivj` (ATA production,
+  added in #1257 — it was previously unprotected, so nothing stopped a
+  nonprod environment from pointing straight at live ATA data).
 - Agents must not run any `--apply` / `--force` seed or migration step
   against ATA's real production database. Operator-run only, same posture
   as `scripts/seed-ai-space-jam.ts` and `scripts/seed-orbital-summit-2026.ts`.

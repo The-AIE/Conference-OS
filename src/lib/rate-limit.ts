@@ -510,7 +510,12 @@ export async function checkRateLimit(
     };
   }
 
-  const id = compositeKey(opts.bucket, opts.key || 'unknown');
+  // Pass the key through verbatim. Substituting "unknown" for an empty key
+  // here would put an anonymous caller in the same bucket as one whose IP
+  // literally resolved to the string "unknown" (#1257 review round 3).
+  // clientIpFromRequest / clientIpFromHeaders already return "unknown"
+  // explicitly when they cannot determine an IP.
+  const id = compositeKey(opts.bucket, opts.key);
   const backend = resolveRateLimitBackend();
 
   try {

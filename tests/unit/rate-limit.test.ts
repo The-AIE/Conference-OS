@@ -552,6 +552,42 @@ describe('composite key (#1257)', () => {
     expect(_compositeKeyForTests('public:register', '1.2.3.4')).not.toEqual(key);
   });
 
+  // Round 3 of the review caught this: compositeKey stopped defaulting the
+  // subject, but checkRateLimit still did `opts.key || 'unknown'`, so the
+  // collision survived at the only entry point that matters. Assert through
+  // the public API, not just the internal builder.
+  it('does not merge an empty key into the "unknown" bucket', async () => {
+    const seen: string[] = [];
+    _setRateLimitBackendForTests('db');
+    _setRateLimitStoreForTests({
+      hit: async (id, windowMs, now) => {
+        seen.push(id);
+        return { count: 1, resetAt: now + windowMs };
+      },
+    });
+
+    await checkRateLimit({ bucket: 'public:register', key: '' });
+    await checkRateLimit({ bucket: 'public:register', key: 'unknown' });
+
+    expect(seen).toHaveLength(2);
+    expect(seen[0]).not.toEqual(seen[1]);
+  });
+
+  it('counts an empty key separately from an "unknown" key', async () => {
+    _setRateLimitBackendForTests('memory');
+
+    await checkRateLimit({ bucket: 'public:register', key: '', limit: 1 });
+    const second = await checkRateLimit({
+      bucket: 'public:register',
+      key: 'unknown',
+      limit: 1,
+    });
+
+    // If the two collapsed into one bucket, this second call would be the
+    // bucket's second hit and would be denied.
+    expect(second.allowed).toBe(true);
+  });
+
   it('stays within the varchar bound on every path', () => {
     const cases: Array<[string, string]> = [
       ['public:register', '1.2.3.4'],

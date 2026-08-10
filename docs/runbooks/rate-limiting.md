@@ -103,14 +103,21 @@ The id is therefore built as one of two **disjoint namespaces**:
 | Readable | `r:` + bucket + U+001F + subject | Both parts storable, total ≤ 240 chars |
 | Hashed | `h:` [+ bucket + U+001F] + SHA-256 of the length-prefixed tuple | Anything longer, or carrying a C0/C1 control, DEL, the separator, or an unpaired surrogate |
 
-Two rules keep the mapping injective — break either and one caller's counter
-can be charged to another:
+The readable form is injective by construction; the hashed form relies on
+SHA-256 collision resistance, which is the standard assumption here, not a
+proof of injectivity. Three rules preserve that separation — break any one and
+a caller's counter can be charged to another:
 
 1. **Never sanitize in place, and never truncate a digest.** Deleting a
    character or cutting the hash makes distinct inputs collide.
 2. **Never drop the namespace tag.** Without it, a caller passing the literal
    subject `h:<digest>` produces exactly the id that another caller's long
    subject hashes to.
+3. **Never default the subject on the way in.** `checkRateLimit` passes the
+   caller's key through verbatim. Substituting `"unknown"` for an empty key
+   would put an anonymous caller in the same bucket as one whose IP literally
+   resolved to the string `"unknown"` — the IP helpers already return
+   `"unknown"` explicitly when they cannot determine an address.
 
 The digest hashes UTF-16LE bytes, not UTF-8, so distinct unpaired surrogates
 do not both collapse to U+FFFD.
