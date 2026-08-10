@@ -47,6 +47,8 @@ test("group seats reserve inventory and become attendees only when claimed", asy
     await page.getByPlaceholder("Purchaser last name").fill("Lovelace");
     await page.getByPlaceholder("Purchaser email").fill(purchaserEmail);
     await page.getByLabel("Seats").fill("3");
+    // #20: Terms of Service clickwrap is required; submit stays disabled until checked.
+    await page.getByRole("checkbox", { name: /Terms of Service/i }).check();
     await page.getByRole("button", { name: "Create group order" }).click();
     await expect(page).toHaveURL(/register\/group\?order=/);
     const accessToken = new URL(page.url()).searchParams.get("order");

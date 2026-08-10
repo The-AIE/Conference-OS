@@ -1,0 +1,743 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+/**
+ * #20 TermsAcceptance clickwrap — pure helpers + purchase-path gates.
+ *
+ * Failure paths matter: without the hard gate, registration must proceed;
+ * with it, false/omitted termsAccepted rejects before any Registration or
+ * TermsAcceptance write. Snapshot binding rejects stale form versions; the
+ * catch only soft-falls for P2021/P1001/ECONNREFUSED.
+ */
+
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  assertTermsAccepted,
+  createManyTermsAcceptancesInTransaction,
+  createTermsAcceptanceInTransaction,
+  getTermsDocumentUpdatedAtForForm,
+  resolveTermsSnapshot,
+  TERMS_ACCEPTANCE_REQUIRED_ERROR,
+  TERMS_TEMPLATE_VERSION_TOKEN,
+  TERMS_UPDATED_WHILE_REGISTERING_ERROR,
+  TermsDocumentStaleError,
+} from '@/lib/terms-acceptance';
+import {
+  TERMS_OF_SERVICE_TEMPLATE_TEXT,
+  TERMS_TEMPLATE_DOCUMENT_UPDATED_AT,
+} from '@/lib/terms-template-content';
+
+// ─── Pure gate + snapshot helpers ────────────────────────
+
+describe('assertTermsAccepted', () => {
+  it('accepts only the literal true', () => {
+    expect(assertTermsAccepted(true)).toEqual({ ok: true });
+  });
+
+  it('rejects false (unchecked checkbox)', () => {
+    expect(assertTermsAccepted(false)).toEqual({
+      ok: false,
+      error: TERMS_ACCEPTANCE_REQUIRED_ERROR,
+    });
+  });
+
+  it('rejects omitted / undefined', () => {
+    expect(assertTermsAccepted(undefined)).toEqual({
+      ok: false,
+      error: TERMS_ACCEPTANCE_REQUIRED_ERROR,
+    });
+  });
+
+  it('rejects truthy non-booleans (string "true", 1)', () => {
+    expect(assertTermsAccepted('true')).toEqual({
+      ok: false,
+      error: TERMS_ACCEPTANCE_REQUIRED_ERROR,
+    });
+    expect(assertTermsAccepted(1)).toEqual({
+      ok: false,
+      error: TERMS_ACCEPTANCE_REQUIRED_ERROR,
+    });
+  });
+});
+
+describe('resolveTermsSnapshot', () => {
+  it('returns published OrganizationLegalDocument body when present', async () => {
+    const updatedAt = new Date('2026-06-15T12:00:00.000Z');
+    const db = {
+      organization: {
+        findFirst: vi.fn().mockResolvedValue({ id: 'org-1' }),
+      },
+      organizationLegalDocument: {
+        findUnique: vi.fn().mockResolvedValue({
+          body: '# Custom Terms\n\nOrganizer counsel review.',
+          isPublished: true,
+          updatedAt,
+        }),
+      },
+    };
+
+    const snapshot = await resolveTermsSnapshot(db, updatedAt.toISOString());
+    expect(snapshot.docType).toBe('TERMS');
+    expect(snapshot.contentSnapshot).toBe(
+      '# Custom Terms\n\nOrganizer counsel review.'
+    );
+    expect(snapshot.documentUpdatedAt).toEqual(updatedAt);
+    expect(snapshot.versionToken).toBe(updatedAt.toISOString());
+  });
+
+  it('falls back to in-repo template when no org doc exists (non-empty)', async () => {
+    const db = {
+      organization: {
+        findFirst: vi.fn().mockResolvedValue({ id: 'org-1' }),
+      },
+      organizationLegalDocument: {
+        findUnique: vi.fn().mockResolvedValue(null),
+      },
+    };
+
+    const snapshot = await resolveTermsSnapshot(
+      db,
+      TERMS_TEMPLATE_VERSION_TOKEN
+    );
+    expect(snapshot.contentSnapshot).toBe(TERMS_OF_SERVICE_TEMPLATE_TEXT);
+    expect(snapshot.contentSnapshot.trim().length).toBeGreaterThan(0);
+    expect(snapshot.documentUpdatedAt).toEqual(
+      TERMS_TEMPLATE_DOCUMENT_UPDATED_AT
+    );
+    expect(snapshot.versionToken).toBe(TERMS_TEMPLATE_VERSION_TOKEN);
+  });
+
+  it('falls back when org is missing', async () => {
+    const db = {
+      organization: { findFirst: vi.fn().mockResolvedValue(null) },
+      organizationLegalDocument: {
+        findUnique: vi.fn(),
+      },
+    };
+
+    const snapshot = await resolveTermsSnapshot(
+      db,
+      TERMS_TEMPLATE_VERSION_TOKEN
+    );
+    expect(snapshot.contentSnapshot).toBe(TERMS_OF_SERVICE_TEMPLATE_TEXT);
+    expect(db.organizationLegalDocument.findUnique).not.toHaveBeenCalled();
+  });
+
+  it('falls back when org doc is unpublished or empty', async () => {
+    const db = {
+      organization: {
+        findFirst: vi.fn().mockResolvedValue({ id: 'org-1' }),
+      },
+      organizationLegalDocument: {
+        findUnique: vi
+          .fn()
+          .mockResolvedValueOnce({
+            body: 'draft only',
+            isPublished: false,
+            updatedAt: new Date(),
+          })
+          .mockResolvedValueOnce({
+            body: '   ',
+            isPublished: true,
+            updatedAt: new Date(),
+          }),
+      },
+    };
+
+    const unpublished = await resolveTermsSnapshot(
+      db,
+      TERMS_TEMPLATE_VERSION_TOKEN
+    );
+    expect(unpublished.contentSnapshot).toBe(TERMS_OF_SERVICE_TEMPLATE_TEXT);
+
+    const empty = await resolveTermsSnapshot(db, TERMS_TEMPLATE_VERSION_TOKEN);
+    expect(empty.contentSnapshot).toBe(TERMS_OF_SERVICE_TEMPLATE_TEXT);
+  });
+
+  it('does not throw when the legal-document table is missing (P2021)', async () => {
+    const db = {
+      organization: {
+        findFirst: vi
+          .fn()
+          .mockRejectedValue(
+            Object.assign(new Error('missing'), { code: 'P2021' })
+          ),
+      },
+      organizationLegalDocument: {
+        findUnique: vi.fn(),
+      },
+    };
+
+    const snapshot = await resolveTermsSnapshot(
+      db,
+      TERMS_TEMPLATE_VERSION_TOKEN
+    );
+    expect(snapshot.contentSnapshot.trim().length).toBeGreaterThan(0);
+  });
+
+  it('falls back for P1001 and ECONNREFUSED only among soft-degrade codes', async () => {
+    for (const code of ['P1001', 'ECONNREFUSED'] as const) {
+      const db = {
+        organization: {
+          findFirst: vi
+            .fn()
+            .mockRejectedValue(Object.assign(new Error(code), { code })),
+        },
+        organizationLegalDocument: { findUnique: vi.fn() },
+      };
+      const snapshot = await resolveTermsSnapshot(
+        db,
+        TERMS_TEMPLATE_VERSION_TOKEN
+      );
+      expect(snapshot.versionToken).toBe(TERMS_TEMPLATE_VERSION_TOKEN);
+    }
+  });
+
+  it('rethrows unexpected DB errors (fail closed — no silent template swap)', async () => {
+    const db = {
+      organization: {
+        findFirst: vi
+          .fn()
+          .mockRejectedValue(
+            Object.assign(new Error('permission denied'), { code: 'P1010' })
+          ),
+      },
+      organizationLegalDocument: { findUnique: vi.fn() },
+    };
+
+    await expect(
+      resolveTermsSnapshot(db, TERMS_TEMPLATE_VERSION_TOKEN)
+    ).rejects.toThrow(/permission denied/);
+  });
+
+  it('rejects when submitted version token mismatches the live document', async () => {
+    const updatedAt = new Date('2026-06-15T12:00:00.000Z');
+    const db = {
+      organization: {
+        findFirst: vi.fn().mockResolvedValue({ id: 'org-1' }),
+      },
+      organizationLegalDocument: {
+        findUnique: vi.fn().mockResolvedValue({
+          body: 'Current published terms',
+          isPublished: true,
+          updatedAt,
+        }),
+      },
+    };
+
+    await expect(
+      resolveTermsSnapshot(db, '2020-01-01T00:00:00.000Z')
+    ).rejects.toBeInstanceOf(TermsDocumentStaleError);
+
+    await expect(
+      resolveTermsSnapshot(db, TERMS_TEMPLATE_VERSION_TOKEN)
+    ).rejects.toThrow(TERMS_UPDATED_WHILE_REGISTERING_ERROR);
+  });
+
+  it('rejects when form saw template but a published doc is now live', async () => {
+    const updatedAt = new Date('2026-08-01T00:00:00.000Z');
+    const db = {
+      organization: {
+        findFirst: vi.fn().mockResolvedValue({ id: 'org-1' }),
+      },
+      organizationLegalDocument: {
+        findUnique: vi.fn().mockResolvedValue({
+          body: 'Newly published',
+          isPublished: true,
+          updatedAt,
+        }),
+      },
+    };
+
+    await expect(
+      resolveTermsSnapshot(db, TERMS_TEMPLATE_VERSION_TOKEN)
+    ).rejects.toBeInstanceOf(TermsDocumentStaleError);
+  });
+});
+
+describe('getTermsDocumentUpdatedAtForForm', () => {
+  it('returns "template" when no published TERMS doc exists', async () => {
+    const db = {
+      organization: { findFirst: vi.fn().mockResolvedValue(null) },
+      organizationLegalDocument: { findUnique: vi.fn() },
+    };
+    await expect(getTermsDocumentUpdatedAtForForm(db)).resolves.toBe(
+      TERMS_TEMPLATE_VERSION_TOKEN
+    );
+  });
+
+  it('returns published updatedAt ISO when a published TERMS doc exists', async () => {
+    const updatedAt = new Date('2026-05-01T08:30:00.000Z');
+    const db = {
+      organization: {
+        findFirst: vi.fn().mockResolvedValue({ id: 'org-1' }),
+      },
+      organizationLegalDocument: {
+        findUnique: vi.fn().mockResolvedValue({
+          body: 'Published body',
+          isPublished: true,
+          updatedAt,
+        }),
+      },
+    };
+    await expect(getTermsDocumentUpdatedAtForForm(db)).resolves.toBe(
+      updatedAt.toISOString()
+    );
+  });
+});
+
+describe('createTermsAcceptanceInTransaction', () => {
+  it('writes a TermsAcceptance row with non-empty snapshot', async () => {
+    const create = vi.fn().mockResolvedValue({ id: 'ta-1' });
+    const tx = {
+      termsAcceptance: { create },
+    } as never;
+
+    await createTermsAcceptanceInTransaction(tx, {
+      registrationId: 'reg-1',
+      contentSnapshot: 'Accepted terms body',
+      documentUpdatedAt: new Date('2026-07-26T00:00:00.000Z'),
+      ip: '203.0.113.10',
+      userAgent: 'TestAgent/1.0',
+      stripeSessionId: null,
+    });
+
+    expect(create).toHaveBeenCalledTimes(1);
+    const data = create.mock.calls[0][0].data;
+    expect(data.registrationId).toBe('reg-1');
+    expect(data.contentSnapshot).toBe('Accepted terms body');
+    expect(data.docType).toBe('TERMS');
+    expect(data.stripeSessionId).toBeNull();
+    expect(data.ip).toBe('203.0.113.10');
+    expect(data.userAgent).toBe('TestAgent/1.0');
+  });
+
+  it('rejects empty contentSnapshot (never store a blank legal record)', async () => {
+    const create = vi.fn();
+    const tx = { termsAcceptance: { create } } as never;
+
+    await expect(
+      createTermsAcceptanceInTransaction(tx, {
+        registrationId: 'reg-1',
+        contentSnapshot: '   ',
+        documentUpdatedAt: new Date(),
+      })
+    ).rejects.toThrow(/non-empty/i);
+    expect(create).not.toHaveBeenCalled();
+  });
+});
+
+describe('createManyTermsAcceptancesInTransaction', () => {
+  it('issues one createMany for all seat rows', async () => {
+    const createMany = vi.fn().mockResolvedValue({ count: 3 });
+    const tx = { termsAcceptance: { createMany } } as never;
+    const documentUpdatedAt = TERMS_TEMPLATE_DOCUMENT_UPDATED_AT;
+
+    await createManyTermsAcceptancesInTransaction(tx, [
+      {
+        registrationId: 'reg-1',
+        contentSnapshot: TERMS_OF_SERVICE_TEMPLATE_TEXT,
+        documentUpdatedAt,
+      },
+      {
+        registrationId: 'reg-2',
+        contentSnapshot: TERMS_OF_SERVICE_TEMPLATE_TEXT,
+        documentUpdatedAt,
+      },
+      {
+        registrationId: 'reg-3',
+        contentSnapshot: TERMS_OF_SERVICE_TEMPLATE_TEXT,
+        documentUpdatedAt,
+      },
+    ]);
+
+    expect(createMany).toHaveBeenCalledTimes(1);
+    const data = createMany.mock.calls[0][0].data;
+    expect(data).toHaveLength(3);
+    expect(data.map((r: { registrationId: string }) => r.registrationId)).toEqual(
+      ['reg-1', 'reg-2', 'reg-3']
+    );
+  });
+
+  it('no-ops on empty input', async () => {
+    const createMany = vi.fn();
+    const tx = { termsAcceptance: { createMany } } as never;
+    await createManyTermsAcceptancesInTransaction(tx, []);
+    expect(createMany).not.toHaveBeenCalled();
+  });
+});
+
+// ─── createRegistration integration (mocked inventory tx) ─
+
+const actionMocks = vi.hoisted(() => ({
+  assertNotBot: vi.fn(),
+  assertNotDemoEvent: vi.fn(),
+  eventFindUnique: vi.fn(),
+  ticketTypeFindFirst: vi.fn(),
+  registrationCreate: vi.fn(),
+  termsAcceptanceCreate: vi.fn(),
+  organizationFindFirst: vi.fn(),
+  organizationLegalDocumentFindUnique: vi.fn(),
+  runInventoryTransaction: vi.fn(),
+  createRegistrationInInventoryTransaction: vi.fn(),
+  resolveConsentSourceIp: vi.fn(),
+  claimImported: vi.fn(),
+  issueConfirmationToken: vi.fn(),
+}));
+
+vi.mock('@/lib/bot-protection', () => ({
+  assertNotBot: actionMocks.assertNotBot,
+}));
+vi.mock('@/lib/demo-mode-guard', () => ({
+  assertNotDemoEvent: actionMocks.assertNotDemoEvent,
+}));
+vi.mock('@/lib/rate-limit', () => ({
+  assertPublicActionRateLimit: vi.fn().mockResolvedValue({ ok: true }),
+}));
+vi.mock('@/lib/test-mode-server', () => ({
+  getCurrentUserOrTestIdentity: vi.fn().mockResolvedValue(null),
+}));
+vi.mock('@/lib/person-avatar', () => ({
+  snapshotRegistrationIdentity: vi.fn().mockReturnValue({
+    clerkUserId: 'anon_test',
+    avatarUrl: null,
+  }),
+}));
+vi.mock('@/lib/registration-contact', () => ({
+  parseRegistrationSmsPreferences: vi.fn().mockReturnValue({
+    ok: true,
+    value: {
+      phone: null,
+      smsConsent: false,
+      smsConsentAt: null,
+      smsConsentSource: null,
+    },
+  }),
+}));
+vi.mock('@/lib/registration-questions', () => ({
+  validateRegistrationAnswers: vi.fn().mockReturnValue({ ok: true, values: [] }),
+}));
+vi.mock('@/lib/registration-answer-encryption', () => ({
+  toRegistrationAnswerCreateRows: vi.fn().mockReturnValue([]),
+}));
+vi.mock('@/lib/marketing-attribution-server', () => ({
+  registrationAttributionData: vi.fn().mockResolvedValue({}),
+}));
+vi.mock('@/lib/integrations/slack-notifications', () => ({
+  notifySlackRegistrationConfirmed: vi.fn(),
+}));
+vi.mock('@/lib/integrations/discord-notifications', () => ({
+  notifyDiscordRegistrationConfirmed: vi.fn(),
+}));
+vi.mock('@/lib/registration-verify-server', () => ({
+  issueAndSendContactVerification: vi.fn(),
+}));
+vi.mock('@/lib/referral', () => ({
+  tryAttributeReferralOnRegistration: vi.fn(),
+}));
+vi.mock('@/lib/referral-click-server', () => ({
+  readReferralCookieCode: vi.fn().mockResolvedValue(null),
+}));
+vi.mock('@/lib/sponsor-consent-server', () => ({
+  captureSponsorConsentAfterRegistration: vi.fn(),
+  loadEventSponsorTierScope: vi.fn().mockResolvedValue('all'),
+  resolveConsentSourceIp: actionMocks.resolveConsentSourceIp,
+}));
+vi.mock('@/lib/community-opt-in', () => ({
+  captureCommunityOptInAfterRegistration: vi.fn(),
+}));
+vi.mock('@/lib/external-ticket', () => ({
+  nativePaidCheckoutBlockedReason: vi.fn().mockReturnValue(null),
+}));
+vi.mock('@/lib/activity-write-server', () => ({
+  recordActivity: vi.fn(),
+}));
+vi.mock('@/lib/esp/webinar-registrant-dispatch', () => ({
+  onRegistrationConfirmedForWebinarSync: vi.fn(),
+}));
+vi.mock('@/lib/registration-claim', () => ({
+  claimImportedRegistrationsForCurrentUser: actionMocks.claimImported,
+}));
+vi.mock('@/lib/confirmation-token', () => ({
+  issueConfirmationToken: actionMocks.issueConfirmationToken,
+}));
+vi.mock('next/headers', () => ({
+  headers: vi.fn().mockResolvedValue({
+    get: (name: string) =>
+      name.toLowerCase() === 'user-agent' ? 'VitestAgent/1.0' : null,
+  }),
+}));
+vi.mock('nanoid', () => ({ nanoid: vi.fn().mockReturnValue('mock-nanoid') }));
+
+vi.mock('@/lib/db', () => ({
+  prisma: {
+    event: { findUnique: actionMocks.eventFindUnique },
+    ticketType: { findFirst: actionMocks.ticketTypeFindFirst },
+    discountCode: { findFirst: vi.fn() },
+    registration: {
+      create: actionMocks.registrationCreate,
+      findUnique: vi.fn(),
+    },
+    organization: { findFirst: actionMocks.organizationFindFirst },
+    organizationLegalDocument: {
+      findUnique: actionMocks.organizationLegalDocumentFindUnique,
+    },
+    termsAcceptance: { create: actionMocks.termsAcceptanceCreate },
+  },
+}));
+
+vi.mock('../../src/app/(public)/events/[eventSlug]/register/inventory', () => ({
+  createRegistrationInInventoryTransaction:
+    actionMocks.createRegistrationInInventoryTransaction,
+  occupyingInventoryWhere: vi.fn().mockReturnValue({}),
+  runInventoryTransaction: actionMocks.runInventoryTransaction,
+  TicketInventoryError: class TicketInventoryError extends Error {},
+}));
+
+import { createRegistration } from '../../src/app/(public)/events/[eventSlug]/register/actions';
+
+const BASE_INPUT = {
+  eventId: 'evt-1',
+  ticketTypeId: 'tt-1',
+  firstName: 'Jane',
+  lastName: 'Doe',
+  email: 'jane@example.com',
+  termsDocumentUpdatedAt: TERMS_TEMPLATE_VERSION_TOKEN,
+};
+
+describe('createRegistration termsAccepted gate (#20)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    actionMocks.assertNotBot.mockResolvedValue({ ok: true });
+    actionMocks.assertNotDemoEvent.mockResolvedValue(undefined);
+    actionMocks.eventFindUnique.mockResolvedValue({
+      externalTicketUrl: null,
+      name: 'Test Event',
+      slug: 'test-event',
+    });
+    actionMocks.ticketTypeFindFirst.mockResolvedValue({ price: 0 });
+    actionMocks.organizationFindFirst.mockResolvedValue(null);
+    actionMocks.organizationLegalDocumentFindUnique.mockResolvedValue(null);
+    actionMocks.resolveConsentSourceIp.mockResolvedValue('203.0.113.50');
+    actionMocks.claimImported.mockResolvedValue(undefined);
+    actionMocks.issueConfirmationToken.mockReturnValue('tok_test');
+    actionMocks.termsAcceptanceCreate.mockResolvedValue({ id: 'ta-1' });
+
+    // Simulate a real inventory transaction: run the callback with a tx
+    // that records registration + termsAcceptance creates.
+    actionMocks.runInventoryTransaction.mockImplementation(
+      async (fn: (tx: unknown) => Promise<unknown>) => {
+        const registrations: Array<Record<string, unknown>> = [];
+        const termsRows: Array<Record<string, unknown>> = [];
+        const tx = {
+          registrationQuestion: {
+            findMany: vi.fn().mockResolvedValue([]),
+          },
+          registrationAnswer: {
+            createMany: vi.fn(),
+          },
+          organization: {
+            findFirst: actionMocks.organizationFindFirst,
+          },
+          organizationLegalDocument: {
+            findUnique: actionMocks.organizationLegalDocumentFindUnique,
+          },
+          termsAcceptance: {
+            create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
+              termsRows.push(data);
+              actionMocks.termsAcceptanceCreate(data);
+              return { id: `ta-${termsRows.length}`, ...data };
+            }),
+          },
+          // Expose for assertions in atomicity tests
+          _registrations: registrations,
+          _termsRows: termsRows,
+        };
+        actionMocks.createRegistrationInInventoryTransaction.mockImplementation(
+          async () => {
+            const reg = {
+              id: `reg-${registrations.length + 1}`,
+              eventId: BASE_INPUT.eventId,
+              ticketTypeId: BASE_INPUT.ticketTypeId,
+              firstName: BASE_INPUT.firstName,
+              lastName: BASE_INPUT.lastName,
+              email: BASE_INPUT.email,
+              status: 'CONFIRMED',
+              clerkUserId: 'anon_test',
+              lastTouchUtmContent: null,
+              firstTouchUtmContent: null,
+            };
+            registrations.push(reg);
+            actionMocks.registrationCreate(reg);
+            return reg;
+          }
+        );
+        const result = await fn(tx);
+        return result;
+      }
+    );
+  });
+
+  it('rejects termsAccepted: false with no Registration or TermsAcceptance write', async () => {
+    const result = await createRegistration({
+      ...BASE_INPUT,
+      termsAccepted: false,
+    });
+
+    expect(result).toEqual({ error: TERMS_ACCEPTANCE_REQUIRED_ERROR });
+    expect(actionMocks.registrationCreate).not.toHaveBeenCalled();
+    expect(actionMocks.termsAcceptanceCreate).not.toHaveBeenCalled();
+    expect(actionMocks.runInventoryTransaction).not.toHaveBeenCalled();
+    // Gate is before ticket-type / pricing reads.
+    expect(actionMocks.ticketTypeFindFirst).not.toHaveBeenCalled();
+  });
+
+  it('rejects when termsAccepted is omitted — same error, no writes', async () => {
+    const result = await createRegistration({
+      ...BASE_INPUT,
+      // Simulate a client that never sent the field.
+      termsAccepted: undefined as unknown as boolean,
+    });
+
+    expect(result).toEqual({ error: TERMS_ACCEPTANCE_REQUIRED_ERROR });
+    expect(actionMocks.registrationCreate).not.toHaveBeenCalled();
+    expect(actionMocks.termsAcceptanceCreate).not.toHaveBeenCalled();
+    expect(actionMocks.runInventoryTransaction).not.toHaveBeenCalled();
+  });
+
+  it('succeeds when termsAccepted: true and writes TermsAcceptance with snapshot', async () => {
+    const result = await createRegistration({
+      ...BASE_INPUT,
+      termsAccepted: true,
+    });
+
+    expect(result.error).toBeUndefined();
+    expect(result.data?.id).toMatch(/^reg-/);
+    expect(actionMocks.registrationCreate).toHaveBeenCalledTimes(1);
+    expect(actionMocks.termsAcceptanceCreate).toHaveBeenCalledTimes(1);
+
+    const acceptance = actionMocks.termsAcceptanceCreate.mock.calls[0][0];
+    expect(acceptance.contentSnapshot?.trim().length).toBeGreaterThan(0);
+    expect(acceptance.docType).toBe('TERMS');
+    expect(acceptance.registrationId).toMatch(/^reg-/);
+    expect(acceptance.stripeSessionId).toBeNull();
+    // acceptedAt is DB-default; create payload may omit it — documentUpdatedAt is set.
+    expect(acceptance.documentUpdatedAt).toBeInstanceOf(Date);
+  });
+
+  it('uses published org TERMS body when present (not template)', async () => {
+    const orgUpdatedAt = new Date('2026-07-01T00:00:00.000Z');
+    actionMocks.organizationFindFirst.mockResolvedValue({ id: 'org-1' });
+    actionMocks.organizationLegalDocumentFindUnique.mockResolvedValue({
+      body: 'Counsel-approved TERMS body for snapshot.',
+      isPublished: true,
+      updatedAt: orgUpdatedAt,
+    });
+
+    const result = await createRegistration({
+      ...BASE_INPUT,
+      termsAccepted: true,
+      termsDocumentUpdatedAt: orgUpdatedAt.toISOString(),
+    });
+
+    expect(result.error).toBeUndefined();
+    const acceptance = actionMocks.termsAcceptanceCreate.mock.calls[0][0];
+    expect(acceptance.contentSnapshot).toBe(
+      'Counsel-approved TERMS body for snapshot.'
+    );
+    expect(acceptance.documentUpdatedAt).toEqual(orgUpdatedAt);
+  });
+
+  it('falls back to template snapshot when OrganizationLegalDocument is absent', async () => {
+    actionMocks.organizationFindFirst.mockResolvedValue({ id: 'org-1' });
+    actionMocks.organizationLegalDocumentFindUnique.mockResolvedValue(null);
+
+    const result = await createRegistration({
+      ...BASE_INPUT,
+      termsAccepted: true,
+    });
+
+    expect(result.error).toBeUndefined();
+    const acceptance = actionMocks.termsAcceptanceCreate.mock.calls[0][0];
+    expect(acceptance.contentSnapshot).toBe(TERMS_OF_SERVICE_TEMPLATE_TEXT);
+    expect(acceptance.contentSnapshot.trim().length).toBeGreaterThan(0);
+  });
+
+  it('rejects stale termsDocumentUpdatedAt with re-prompt error and no writes', async () => {
+    const orgUpdatedAt = new Date('2026-07-01T00:00:00.000Z');
+    actionMocks.organizationFindFirst.mockResolvedValue({ id: 'org-1' });
+    actionMocks.organizationLegalDocumentFindUnique.mockResolvedValue({
+      body: 'Live published terms',
+      isPublished: true,
+      updatedAt: orgUpdatedAt,
+    });
+
+    const result = await createRegistration({
+      ...BASE_INPUT,
+      termsAccepted: true,
+      // Form loaded older revision (or template while published is live).
+      termsDocumentUpdatedAt: '2026-01-01T00:00:00.000Z',
+    });
+
+    expect(result).toEqual({ error: TERMS_UPDATED_WHILE_REGISTERING_ERROR });
+    expect(actionMocks.registrationCreate).not.toHaveBeenCalled();
+    expect(actionMocks.termsAcceptanceCreate).not.toHaveBeenCalled();
+  });
+
+  it('atomicity: if TermsAcceptance create fails, the transaction rejects (no successful reg)', async () => {
+    actionMocks.runInventoryTransaction.mockImplementation(
+      async (fn: (tx: unknown) => Promise<unknown>) => {
+        const tx = {
+          registrationQuestion: {
+            findMany: vi.fn().mockResolvedValue([]),
+          },
+          registrationAnswer: { createMany: vi.fn() },
+          organization: {
+            findFirst: vi.fn().mockResolvedValue(null),
+          },
+          organizationLegalDocument: {
+            findUnique: vi.fn().mockResolvedValue(null),
+          },
+          termsAcceptance: {
+            create: vi.fn().mockRejectedValue(new Error('terms write failed')),
+          },
+        };
+        actionMocks.createRegistrationInInventoryTransaction.mockResolvedValue({
+          id: 'reg-should-rollback',
+          eventId: BASE_INPUT.eventId,
+          ticketTypeId: BASE_INPUT.ticketTypeId,
+          firstName: BASE_INPUT.firstName,
+          lastName: BASE_INPUT.lastName,
+          email: BASE_INPUT.email,
+          status: 'CONFIRMED',
+          clerkUserId: 'anon_test',
+        });
+        // Real runInventoryTransaction would roll back; we rethrow like Prisma.
+        return fn(tx);
+      }
+    );
+
+    const result = await createRegistration({
+      ...BASE_INPUT,
+      termsAccepted: true,
+    });
+
+    // createRegistration catches and returns a generic error — no data payload.
+    expect(result.data).toBeUndefined();
+    expect(result.error).toBeTruthy();
+  });
+
+  it('gate is load-bearing: without termsAccepted true the happy path cannot complete', async () => {
+    // This would pass if the gate were deleted and registration still worked —
+    // so we assert the inverse: false is rejected AND true is the only path
+    // that invokes the inventory transaction.
+    await createRegistration({ ...BASE_INPUT, termsAccepted: false });
+    expect(actionMocks.runInventoryTransaction).not.toHaveBeenCalled();
+
+    await createRegistration({ ...BASE_INPUT, termsAccepted: true });
+    expect(actionMocks.runInventoryTransaction).toHaveBeenCalledTimes(1);
+  });
+});

@@ -51,6 +51,12 @@ interface RegisterClientProps {
   registrationCount: number;
   totalCapacity: number;
   questions: PublicRegistrationQuestion[];
+  /**
+   * #20: TERMS version this page loaded — published `updatedAt` ISO, or
+   * `"template"` for the in-repo fallback. Submitted with the clickwrap so
+   * accept-time can reject a stale tab.
+   */
+  termsDocumentUpdatedAt: string;
 }
 
 export default function RegisterClient({
@@ -59,6 +65,7 @@ export default function RegisterClient({
   registrationCount,
   totalCapacity,
   questions,
+  termsDocumentUpdatedAt,
 }: RegisterClientProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -82,6 +89,8 @@ export default function RegisterClient({
     useState(false);
   /** Community / Beehiiv invite opt-in (#579) — unchecked by default. */
   const [communityInviteConsent, setCommunityInviteConsent] = useState(false);
+  /** #20: Terms of Service clickwrap — unchecked by default; required to register. */
+  const [termsAccepted, setTermsAccepted] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<'card' | 'invoice'>('card');
   const [billingCompany, setBillingCompany] = useState('');
   const [billingContactName, setBillingContactName] = useState('');
@@ -191,6 +200,12 @@ export default function RegisterClient({
       return;
     }
 
+    if (!termsAccepted) {
+      setError('You must accept the Terms of Service to register');
+      setLoading(false);
+      return;
+    }
+
     if (
       useInvoice &&
       (!billingCompany.trim() || !billingContactName.trim() ||
@@ -212,6 +227,8 @@ export default function RegisterClient({
       smsConsent,
       sponsorDataSharingConsent,
       communityInviteConsent,
+      termsAccepted,
+      termsDocumentUpdatedAt,
       answers,
       attribution: utmTouchFromSearchParams(searchParams),
     };
@@ -492,6 +509,37 @@ export default function RegisterClient({
                   messaging preferences
                 </Link>{' '}
                 page.
+              </span>
+            </label>
+            <label className="mt-4 flex items-start gap-2 text-sm text-gray-900">
+              <input
+                type="checkbox"
+                checked={termsAccepted}
+                onChange={(e) => setTermsAccepted(e.target.checked)}
+                required
+                aria-required="true"
+                className="mt-0.5 rounded"
+              />
+              <span>
+                <span className="font-medium">
+                  I agree to the{' '}
+                  <Link
+                    href="/terms"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="underline hover:text-nebula-700"
+                  >
+                    Terms of Service
+                  </Link>{' '}
+                  <span className="text-red-600" aria-hidden="true">
+                    *
+                  </span>
+                </span>
+                {' — '}
+                <span className="text-gray-600">
+                  Required to complete registration. You must accept before
+                  purchasing a ticket.
+                </span>
               </span>
             </label>
           </div>

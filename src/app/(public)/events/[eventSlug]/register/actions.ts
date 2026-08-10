@@ -43,6 +43,14 @@ import { nativePaidCheckoutBlockedReason } from '@/lib/external-ticket';
 import { ACTIVITY_EVENT_NAMES } from '@/lib/activity-write';
 import { recordActivity } from '@/lib/activity-write-server';
 import { claimImportedRegistrationsForCurrentUser } from '@/lib/registration-claim';
+import { headers } from 'next/headers';
+import { resolveConsentSourceIp } from '@/lib/sponsor-consent-server';
+import {
+  assertTermsAccepted,
+  createTermsAcceptanceInTransaction,
+  resolveTermsSnapshot,
+  TermsDocumentStaleError,
+} from '@/lib/terms-acceptance';
 
 interface ValidateDiscountCodeInput {
   eventId: string;
@@ -65,8 +73,36 @@ interface CreateRegistrationInput {
    * Unchecked by default — only true writes CommPreference email×community.
    */
   communityInviteConsent?: boolean;
+  /**
+   * #20: required Terms of Service clickwrap. Must be true — checkbox is
+   * unchecked by default in the UI. Rejected server-side when not true.
+   */
+  termsAccepted: boolean;
+  /**
+   * #20: version binding from form load — published TERMS `updatedAt` ISO, or
+   * the literal `"template"` when the page rendered the in-repo fallback.
+   * Rejected when the live document no longer matches (stale tab).
+   */
+  termsDocumentUpdatedAt: string;
   answers?: RegistrationAnswerInput;
   attribution?: UtmTouchInput;
+}
+
+/** Best-effort request metadata for TermsAcceptance evidence. */
+async function resolveTermsRequestMeta(): Promise<{
+  ip: string | null;
+  userAgent: string | null;
+}> {
+  const ip = (await resolveConsentSourceIp()) ?? null;
+  let userAgent: string | null = null;
+  try {
+    const requestHeaders = await headers();
+    const raw = requestHeaders.get('user-agent')?.trim();
+    if (raw) userAgent = raw.slice(0, 1024);
+  } catch {
+    // headers() unavailable outside a request context (e.g. some tests).
+  }
+  return { ip, userAgent };
 }
 
 interface RequestInvoiceInput extends CreateRegistrationInput {
@@ -83,7 +119,13 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 async function createRegistrationAndAnswers(
   input: Parameters<typeof createRegistrationInInventoryTransaction>[1],
-  answers: RegistrationAnswerInput
+  answers: RegistrationAnswerInput,
+  termsMeta: {
+    ip: string | null;
+    userAgent: string | null;
+    /** Form-bound TERMS version token (ISO or "template"). */
+    termsDocumentUpdatedAt: string;
+  }
 ) {
   return runInventoryTransaction(async (tx) => {
     const questions = await tx.registrationQuestion.findMany({
@@ -108,6 +150,13 @@ async function createRegistrationAndAnswers(
       answers
     );
     if (!validation.ok) throw new Error(`REGISTRATION_ANSWERS:${validation.error}`);
+    // Snapshot TERMS content inside the same transaction as the registration
+    // write so acceptance evidence is atomic with inventory occupancy (#20).
+    // Bound to the version the form loaded; mismatch rejects (stale tab).
+    const termsSnapshot = await resolveTermsSnapshot(
+      tx,
+      termsMeta.termsDocumentUpdatedAt
+    );
     const registration = await createRegistrationInInventoryTransaction(tx, input);
     if (validation.values.length > 0) {
       await tx.registrationAnswer.createMany({
@@ -118,6 +167,16 @@ async function createRegistrationAndAnswers(
         ),
       });
     }
+    await createTermsAcceptanceInTransaction(tx, {
+      registrationId: registration.id,
+      contentSnapshot: termsSnapshot.contentSnapshot,
+      documentUpdatedAt: termsSnapshot.documentUpdatedAt,
+      docType: termsSnapshot.docType,
+      ip: termsMeta.ip,
+      userAgent: termsMeta.userAgent,
+      // stripeSessionId is null at accept time — registration precedes checkout.
+      stripeSessionId: null,
+    });
     return registration;
   });
 }
@@ -213,6 +272,12 @@ export async function createRegistration(
       return { error: 'Enter a valid name and email address' };
     }
 
+    // #20: Terms of Service clickwrap — hard gate before any purchase write.
+    const termsGate = assertTermsAccepted(input.termsAccepted);
+    if (!termsGate.ok) {
+      return { error: termsGate.error };
+    }
+
     // #784: public paid/free catalog registration is native checkout — refuse
     // when the event sells tickets on a third-party page. Comped admin paths
     // (media, staff, volunteers) do not call this action.
@@ -301,25 +366,36 @@ export async function createRegistration(
       `anon_${nanoid()}`
     );
     const attribution = await registrationAttributionData(input.attribution);
+    const termsRequestMeta = await resolveTermsRequestMeta();
     let registration: Registration;
     try {
-      registration = await createRegistrationAndAnswers({
-        requireTicketSalesOpen: true,
-        data: {
-          eventId: input.eventId,
-          ticketTypeId: input.ticketTypeId,
-          discountCodeId: input.discountCodeId,
-          firstName,
-          lastName,
-          email,
-          ...smsPreferences.value,
-          ...identity,
-          ...attribution,
-          status: finalPrice === 0 ? 'CONFIRMED' : 'PENDING',
+      registration = await createRegistrationAndAnswers(
+        {
+          requireTicketSalesOpen: true,
+          data: {
+            eventId: input.eventId,
+            ticketTypeId: input.ticketTypeId,
+            discountCodeId: input.discountCodeId,
+            firstName,
+            lastName,
+            email,
+            ...smsPreferences.value,
+            ...identity,
+            ...attribution,
+            status: finalPrice === 0 ? 'CONFIRMED' : 'PENDING',
+          },
         },
-      }, input.answers ?? {});
+        input.answers ?? {},
+        {
+          ...termsRequestMeta,
+          termsDocumentUpdatedAt: input.termsDocumentUpdatedAt,
+        }
+      );
     } catch (error) {
       if (error instanceof TicketInventoryError) {
+        return { error: error.message };
+      }
+      if (error instanceof TermsDocumentStaleError) {
         return { error: error.message };
       }
       throw error;
@@ -455,6 +531,9 @@ export async function createRegistration(
       },
     };
   } catch (error) {
+    if (error instanceof TermsDocumentStaleError) {
+      return { error: error.message };
+    }
     if (error instanceof Error && error.message.startsWith('REGISTRATION_ANSWERS:')) {
       return { error: error.message.slice('REGISTRATION_ANSWERS:'.length) };
     }
@@ -498,6 +577,12 @@ export async function requestInvoiceRegistration(
       !/^[a-zA-Z0-9-]{16,80}$/.test(input.requestKey)
     ) {
       return { error: 'Complete all required attendee and billing fields' };
+    }
+
+    // #20: Terms of Service clickwrap — same hard gate as createRegistration.
+    const termsGate = assertTermsAccepted(input.termsAccepted);
+    if (!termsGate.ok) {
+      return { error: termsGate.error };
     }
 
     // #784: invoice checkout is native paid path — refuse when external tickets.
@@ -576,6 +661,7 @@ export async function requestInvoiceRegistration(
     }
 
     const attribution = await registrationAttributionData(input.attribution);
+    const termsRequestMeta = await resolveTermsRequestMeta();
 
     const create = () => runInventoryTransaction(async (tx) => {
       const order = await tx.ticketOrder.create({
@@ -619,6 +705,12 @@ export async function requestInvoiceRegistration(
         input.answers ?? {}
       );
       if (!validation.ok) throw new Error(`REGISTRATION_ANSWERS:${validation.error}`);
+      // #20: snapshot TERMS inside the same transaction as the registration.
+      // Bound to the version the form loaded; mismatch rejects (stale tab).
+      const termsSnapshot = await resolveTermsSnapshot(
+        tx,
+        input.termsDocumentUpdatedAt
+      );
       const registration = await createRegistrationInInventoryTransaction(tx, {
         requireTicketSalesOpen: true,
         now,
@@ -646,6 +738,15 @@ export async function requestInvoiceRegistration(
           ),
         });
       }
+      await createTermsAcceptanceInTransaction(tx, {
+        registrationId: registration.id,
+        contentSnapshot: termsSnapshot.contentSnapshot,
+        documentUpdatedAt: termsSnapshot.documentUpdatedAt,
+        docType: termsSnapshot.docType,
+        ip: termsRequestMeta.ip,
+        userAgent: termsRequestMeta.userAgent,
+        stripeSessionId: null,
+      });
       return { registrationId: registration.id, invoiceToken: order.invoice!.accessToken };
     });
 
@@ -706,6 +807,9 @@ export async function requestInvoiceRegistration(
 
     return { data: result };
   } catch (error) {
+    if (error instanceof TermsDocumentStaleError) {
+      return { error: error.message };
+    }
     if (error instanceof TicketInventoryError) return { error: error.message };
     if (error instanceof Error && error.message.startsWith('REGISTRATION_ANSWERS:')) {
       return { error: error.message.slice('REGISTRATION_ANSWERS:'.length) };

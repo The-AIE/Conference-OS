@@ -21,6 +21,7 @@ import {
   hasExternalTicketConfigured,
   readExternalTicketUrl,
 } from "@/lib/external-ticket";
+import { getTermsDocumentUpdatedAtForForm } from "@/lib/terms-acceptance";
 
 export const dynamic = "force-dynamic";
 
@@ -187,6 +188,9 @@ export default async function GroupRegistrationPage({
     );
   }
 
+  // #20: bind clickwrap to the TERMS version this page renders (ISO or "template").
+  const termsDocumentUpdatedAt = await getTermsDocumentUpdatedAtForForm(prisma);
+
   return (
     <GroupRegistrationClient
       event={{
@@ -197,6 +201,7 @@ export default async function GroupRegistrationPage({
         ticketTypes: availableTicketTypes,
       }}
       groupOrder={null}
+      termsDocumentUpdatedAt={termsDocumentUpdatedAt}
     />
   );
 }

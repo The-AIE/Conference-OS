@@ -82,6 +82,8 @@ test("UTM first/last touch survives registration and reports paid revenue", asyn
     await page
       .getByPlaceholder("john@example.com", { exact: true })
       .fill(registrationEmail);
+    // #20: Terms of Service clickwrap is required; checkout rejects until checked.
+    await page.getByRole("checkbox", { name: /Terms of Service/i }).check();
     await page.getByRole("button", { name: "Proceed to Checkout" }).click();
     await expect(page).toHaveURL(/confirmation\?token=/);
 

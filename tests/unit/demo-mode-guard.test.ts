@@ -314,6 +314,8 @@ describe('Demo Mode Guard — wired into createRegistration', () => {
       firstName: 'Attacker',
       lastName: 'Bot',
       email: 'attacker@evil.com',
+      termsAccepted: true,
+      termsDocumentUpdatedAt: 'template',
     })).rejects.toThrow('Demo Mode');
     expect(mocks.registrationCreate).not.toHaveBeenCalled();
   });
@@ -329,6 +331,8 @@ describe('Demo Mode Guard — wired into createRegistration', () => {
       firstName: 'Jane',
       lastName: 'Doe',
       email: 'jane@example.com',
+      termsAccepted: true,
+      termsDocumentUpdatedAt: 'template',
     });
     // Should proceed (may fail on later validation, but NOT with demo rejection)
     expect(result.error === undefined || !result.error?.includes('Demo Mode')).toBe(true);
@@ -351,6 +355,8 @@ describe('Demo Mode Guard — wired into requestInvoiceRegistration', () => {
       billingContactName: 'Bot',
       billingEmail: 'billing@evil.com',
       billingAddress: '123 St',
+      termsAccepted: true,
+      termsDocumentUpdatedAt: 'template',
     })).rejects.toThrow('Demo Mode');
   });
 });

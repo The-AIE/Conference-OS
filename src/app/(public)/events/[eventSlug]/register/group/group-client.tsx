@@ -6,6 +6,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createGroupOrder, updateGroupSeat } from "./actions";
 import { utmTouchFromSearchParams } from "@/lib/marketing-attribution";
@@ -50,15 +51,24 @@ type OrderData = {
 export default function GroupRegistrationClient({
   event,
   groupOrder,
+  termsDocumentUpdatedAt = "template",
 }: {
   event: EventData;
   groupOrder: OrderData | null;
+  /**
+   * #20: TERMS version this page loaded — published `updatedAt` ISO, or
+   * `"template"` for the in-repo fallback. Only required on the purchase form
+   * (groupOrder null); manage-seats view omits the checkbox.
+   */
+  termsDocumentUpdatedAt?: string;
 }) {
   const router = useRouter();
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [requestKey] = useState(() => crypto.randomUUID());
   const [inviteEmails, setInviteEmails] = useState<Record<string, string>>({});
+  /** #20: Terms of Service clickwrap — unchecked by default; buyer accepts once. */
+  const [termsAccepted, setTermsAccepted] = useState(false);
 
   if (groupOrder) {
     const claimed = groupOrder.seats.filter((seat) => seat.claimedAt).length;
@@ -202,6 +212,11 @@ export default function GroupRegistrationClient({
           e.preventDefault();
           setLoading(true);
           setError("");
+          if (!termsAccepted) {
+            setError("You must accept the Terms of Service to register");
+            setLoading(false);
+            return;
+          }
           const form = new FormData(e.currentTarget);
           const result = await createGroupOrder({
             requestKey,
@@ -220,6 +235,8 @@ export default function GroupRegistrationClient({
             billingCompany: String(form.get("billingCompany") || ""),
             billingAddress: String(form.get("billingAddress") || ""),
             purchaseOrderNumber: String(form.get("purchaseOrderNumber") || ""),
+            termsAccepted,
+            termsDocumentUpdatedAt,
             attribution: utmTouchFromSearchParams(
               new URLSearchParams(window.location.search),
             ),
@@ -423,13 +440,53 @@ export default function GroupRegistrationClient({
             placeholder="Purchase order number (optional)"
           />
         </div>
+        {/*
+          Accessible name is only the agreement clause. Helper text that
+          mentions "seats" lives in aria-describedby so it does not share
+          the quantity field's "Seats" label (Playwright + SR name collision).
+        */}
+        <div>
+          <label
+            htmlFor="group-terms-accepted"
+            className="flex items-start gap-2 text-sm text-gray-900"
+          >
+            <input
+              id="group-terms-accepted"
+              type="checkbox"
+              checked={termsAccepted}
+              onChange={(e) => setTermsAccepted(e.target.checked)}
+              required
+              aria-required="true"
+              aria-describedby="group-terms-help"
+              className="mt-0.5 rounded"
+            />
+            <span className="font-medium">
+              I agree to the{" "}
+              <Link
+                href="/terms"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline hover:text-blue-800"
+              >
+                Terms of Service
+              </Link>{" "}
+              <span className="text-red-600" aria-hidden="true">
+                *
+              </span>
+            </span>
+          </label>
+          <p id="group-terms-help" className="mt-1 pl-6 text-sm text-gray-600">
+            Required. The group purchaser accepts once for all seats in this
+            order.
+          </p>
+        </div>
         {error && (
           <p role="alert" className="text-red-700">
             {error}
           </p>
         )}
         <button
-          disabled={loading || !event.ticketSaleOpen}
+          disabled={loading || !event.ticketSaleOpen || !termsAccepted}
           className="w-full rounded bg-blue-600 px-4 py-3 font-semibold text-white disabled:bg-gray-400"
         >
           {loading ? "Creating order…" : "Create group order"}

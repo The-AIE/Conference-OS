@@ -37,6 +37,15 @@ import { generateAccessToken } from "@/lib/access-token";
 import { assertNotBot } from "@/lib/bot-protection";
 import { assertPublicActionRateLimit } from "@/lib/rate-limit";
 import { nativePaidCheckoutBlockedReason } from "@/lib/external-ticket";
+import { headers } from "next/headers";
+import { resolveConsentSourceIp } from "@/lib/sponsor-consent-server";
+import {
+  assertTermsAccepted,
+  createManyTermsAcceptancesInTransaction,
+  resolveTermsSnapshot,
+  TermsDocumentStaleError,
+  type CreateTermsAcceptanceInput,
+} from "@/lib/terms-acceptance";
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const DAY = 24 * 60 * 60 * 1000;
@@ -57,7 +66,33 @@ export interface CreateGroupOrderInput {
   billingCompany?: string;
   billingAddress?: string;
   purchaseOrderNumber?: string;
+  /**
+   * #20: required Terms of Service clickwrap. Group buyers accept once for
+   * the order (F-31); evidence is snapshotted onto every seat registration.
+   */
+  termsAccepted: boolean;
+  /**
+   * #20: version binding from form load — published TERMS `updatedAt` ISO, or
+   * the literal `"template"` when the page rendered the in-repo fallback.
+   */
+  termsDocumentUpdatedAt: string;
   attribution?: UtmTouchInput;
+}
+
+async function resolveTermsRequestMeta(): Promise<{
+  ip: string | null;
+  userAgent: string | null;
+}> {
+  const ip = (await resolveConsentSourceIp()) ?? null;
+  let userAgent: string | null = null;
+  try {
+    const requestHeaders = await headers();
+    const raw = requestHeaders.get("user-agent")?.trim();
+    if (raw) userAgent = raw.slice(0, 1024);
+  } catch {
+    // headers() unavailable outside a request context (e.g. some tests).
+  }
+  return { ip, userAgent };
 }
 
 export async function createGroupOrder(input: CreateGroupOrderInput) {
@@ -77,6 +112,9 @@ export async function createGroupOrder(input: CreateGroupOrderInput) {
     const email = input.purchaserEmail.trim().toLowerCase();
     if (!firstName || !lastName || !EMAIL.test(email))
       return { error: "Enter a valid purchaser name and email" };
+    // #20: Terms of Service clickwrap — same message as single-ticket register.
+    const termsGate = assertTermsAccepted(input.termsAccepted);
+    if (!termsGate.ok) return { error: termsGate.error };
     const sizeError = validateGroupOrderSize(
       input.quantity,
       input.claimExpiryDays,
@@ -112,6 +150,7 @@ export async function createGroupOrder(input: CreateGroupOrderInput) {
         : { error: "Request key already used" };
 
     const attribution = await registrationAttributionData(input.attribution);
+    const termsRequestMeta = await resolveTermsRequestMeta();
     const now = new Date();
     const ticket = await prisma.ticketType.findFirst({
       where: {
@@ -176,6 +215,12 @@ export async function createGroupOrder(input: CreateGroupOrderInput) {
         : new Date(now.getTime() + DAY);
 
     const result = await runInventoryTransaction(async (tx) => {
+      // #20: one TERMS snapshot for the whole group purchase (buyer accepts once).
+      // Bound to the version the form loaded; mismatch rejects (stale tab).
+      const termsSnapshot = await resolveTermsSnapshot(
+        tx,
+        input.termsDocumentUpdatedAt,
+      );
       const groupOrder = await tx.groupOrder.create({
         data: {
           requestKey: input.requestKey,
@@ -233,6 +278,9 @@ export async function createGroupOrder(input: CreateGroupOrderInput) {
           data: { ticketOrderId },
         });
       }
+      // Accumulate seat acceptances; one createMany after the loop keeps the
+      // SERIALIZABLE inventory transaction short under concurrent buyers.
+      const termsAcceptanceRows: CreateTermsAcceptanceInput[] = [];
       for (let index = 0; index < input.quantity; index += 1) {
         const registration = await createRegistrationInInventoryTransaction(
           tx,
@@ -260,7 +308,17 @@ export async function createGroupOrder(input: CreateGroupOrderInput) {
             registrationId: registration.id,
           },
         });
+        termsAcceptanceRows.push({
+          registrationId: registration.id,
+          contentSnapshot: termsSnapshot.contentSnapshot,
+          documentUpdatedAt: termsSnapshot.documentUpdatedAt,
+          docType: termsSnapshot.docType,
+          ip: termsRequestMeta.ip,
+          userAgent: termsRequestMeta.userAgent,
+          stripeSessionId: null,
+        });
       }
+      await createManyTermsAcceptancesInTransaction(tx, termsAcceptanceRows);
       return {
         groupOrderId: groupOrder.id,
         accessToken: groupOrder.accessToken,
@@ -296,6 +354,9 @@ export async function createGroupOrder(input: CreateGroupOrderInput) {
       });
       if (existing?.eventId === input.eventId)
         return { data: { accessToken: existing.accessToken } };
+    }
+    if (error instanceof TermsDocumentStaleError) {
+      return { error: error.message };
     }
     if (error instanceof TicketInventoryError) return { error: error.message };
     console.error(

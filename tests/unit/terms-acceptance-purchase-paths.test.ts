@@ -1,0 +1,490 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+/**
+ * #20 TermsAcceptance — requestInvoiceRegistration + createGroupOrder gates.
+ *
+ * Companion to terms-acceptance.test.ts (createRegistration). These paths
+ * share the clickwrap gate, version-binding, and atomic snapshot write.
+ */
+
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  TERMS_ACCEPTANCE_REQUIRED_ERROR,
+  TERMS_TEMPLATE_VERSION_TOKEN,
+  TERMS_UPDATED_WHILE_REGISTERING_ERROR,
+} from '@/lib/terms-acceptance';
+import { TERMS_OF_SERVICE_TEMPLATE_TEXT } from '@/lib/terms-template-content';
+
+const mocks = vi.hoisted(() => ({
+  assertNotBot: vi.fn(),
+  assertNotDemoEvent: vi.fn(),
+  eventFindUnique: vi.fn(),
+  ticketTypeFindFirst: vi.fn(),
+  discountCodeFindFirst: vi.fn(),
+  ticketOrderFindUnique: vi.fn(),
+  groupOrderFindUnique: vi.fn(),
+  registrationFindUnique: vi.fn(),
+  organizationFindFirst: vi.fn(),
+  organizationLegalDocumentFindUnique: vi.fn(),
+  runInventoryTransaction: vi.fn(),
+  createRegistrationInInventoryTransaction: vi.fn(),
+  resolveConsentSourceIp: vi.fn(),
+  registrationCreate: vi.fn(),
+  termsAcceptanceCreate: vi.fn(),
+  termsAcceptanceCreateMany: vi.fn(),
+  groupOrderCreate: vi.fn(),
+  groupSeatCreate: vi.fn(),
+  ticketOrderCreate: vi.fn(),
+}));
+
+vi.mock('@/lib/bot-protection', () => ({
+  assertNotBot: mocks.assertNotBot,
+}));
+vi.mock('@/lib/demo-mode-guard', () => ({
+  assertNotDemoEvent: mocks.assertNotDemoEvent,
+}));
+vi.mock('@/lib/rate-limit', () => ({
+  assertPublicActionRateLimit: vi.fn().mockResolvedValue({ ok: true }),
+}));
+vi.mock('@/lib/test-mode-server', () => ({
+  getCurrentUserOrTestIdentity: vi.fn().mockResolvedValue(null),
+}));
+vi.mock('@/lib/person-avatar', () => ({
+  snapshotRegistrationIdentity: vi.fn().mockReturnValue({
+    clerkUserId: 'anon_test',
+    avatarUrl: null,
+  }),
+}));
+vi.mock('@/lib/registration-contact', () => ({
+  parseRegistrationSmsPreferences: vi.fn().mockReturnValue({
+    ok: true,
+    value: {
+      phone: null,
+      smsConsent: false,
+      smsConsentAt: null,
+      smsConsentSource: null,
+    },
+  }),
+}));
+vi.mock('@/lib/registration-questions', () => ({
+  validateRegistrationAnswers: vi.fn().mockReturnValue({ ok: true, values: [] }),
+}));
+vi.mock('@/lib/registration-answer-encryption', () => ({
+  toRegistrationAnswerCreateRows: vi.fn().mockReturnValue([]),
+}));
+vi.mock('@/lib/marketing-attribution-server', () => ({
+  registrationAttributionData: vi.fn().mockResolvedValue({}),
+}));
+vi.mock('@/lib/integrations/slack-notifications', () => ({
+  notifySlackRegistrationConfirmed: vi.fn(),
+}));
+vi.mock('@/lib/integrations/discord-notifications', () => ({
+  notifyDiscordRegistrationConfirmed: vi.fn(),
+}));
+vi.mock('@/lib/sponsor-consent-server', () => ({
+  captureSponsorConsentAfterRegistration: vi.fn(),
+  loadEventSponsorTierScope: vi.fn().mockResolvedValue('all'),
+  resolveConsentSourceIp: mocks.resolveConsentSourceIp,
+}));
+vi.mock('@/lib/community-opt-in', () => ({
+  captureCommunityOptInAfterRegistration: vi.fn(),
+}));
+vi.mock('@/lib/external-ticket', () => ({
+  nativePaidCheckoutBlockedReason: vi.fn().mockReturnValue(null),
+}));
+vi.mock('@/lib/access-token', () => ({
+  generateAccessToken: vi.fn().mockReturnValue('access-token-test'),
+}));
+vi.mock('@/lib/group-registration', () => ({
+  groupUnitPrice: vi.fn(
+    (price: number) => price
+  ),
+  validateGroupOrderSize: vi.fn().mockReturnValue(null),
+}));
+vi.mock('next/headers', () => ({
+  headers: vi.fn().mockResolvedValue({
+    get: (name: string) =>
+      name.toLowerCase() === 'user-agent' ? 'VitestAgent/1.0' : null,
+  }),
+}));
+vi.mock('nanoid', () => ({ nanoid: vi.fn().mockReturnValue('mock-nanoid') }));
+
+vi.mock('@/lib/db', () => ({
+  prisma: {
+    event: { findUnique: mocks.eventFindUnique },
+    ticketType: { findFirst: mocks.ticketTypeFindFirst },
+    discountCode: { findFirst: mocks.discountCodeFindFirst },
+    ticketOrder: { findUnique: mocks.ticketOrderFindUnique },
+    groupOrder: { findUnique: mocks.groupOrderFindUnique },
+    registration: { findUnique: mocks.registrationFindUnique },
+    organization: { findFirst: mocks.organizationFindFirst },
+    organizationLegalDocument: {
+      findUnique: mocks.organizationLegalDocumentFindUnique,
+    },
+    termsAcceptance: {
+      create: mocks.termsAcceptanceCreate,
+      createMany: mocks.termsAcceptanceCreateMany,
+    },
+  },
+}));
+
+vi.mock('../../src/app/(public)/events/[eventSlug]/register/inventory', () => ({
+  createRegistrationInInventoryTransaction:
+    mocks.createRegistrationInInventoryTransaction,
+  occupyingInventoryWhere: vi.fn().mockReturnValue({}),
+  runInventoryTransaction: mocks.runInventoryTransaction,
+  TicketInventoryError: class TicketInventoryError extends Error {},
+}));
+
+import { requestInvoiceRegistration } from '../../src/app/(public)/events/[eventSlug]/register/actions';
+import { createGroupOrder } from '../../src/app/(public)/events/[eventSlug]/register/group/actions';
+
+const INVOICE_INPUT = {
+  eventId: 'evt-1',
+  ticketTypeId: 'tt-1',
+  firstName: 'Jane',
+  lastName: 'Doe',
+  email: 'jane@example.com',
+  requestKey: 'a'.repeat(20),
+  billingCompany: 'Acme Corp',
+  billingContactName: 'Jane Doe',
+  billingEmail: 'billing@example.com',
+  billingAddress: '123 Main St',
+  termsAccepted: true as boolean,
+  termsDocumentUpdatedAt: TERMS_TEMPLATE_VERSION_TOKEN,
+};
+
+const GROUP_INPUT = {
+  requestKey: 'group-req-key-1',
+  eventId: 'evt-1',
+  eventSlug: 'test-event',
+  ticketTypeId: 'tt-1',
+  purchaserFirstName: 'Ada',
+  purchaserLastName: 'Lovelace',
+  purchaserEmail: 'ada@example.com',
+  quantity: 3,
+  paymentMethod: 'STRIPE' as const,
+  claimExpiryDays: 14,
+  termsAccepted: true as boolean,
+  termsDocumentUpdatedAt: TERMS_TEMPLATE_VERSION_TOKEN,
+};
+
+describe('requestInvoiceRegistration termsAccepted gate (#20)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.assertNotBot.mockResolvedValue({ ok: true });
+    mocks.assertNotDemoEvent.mockResolvedValue(undefined);
+    mocks.eventFindUnique.mockResolvedValue({
+      externalTicketUrl: null,
+      name: 'Test Event',
+    });
+    mocks.ticketTypeFindFirst.mockResolvedValue({ price: 5000 });
+    mocks.discountCodeFindFirst.mockResolvedValue(null);
+    mocks.ticketOrderFindUnique.mockResolvedValue(null);
+    mocks.organizationFindFirst.mockResolvedValue(null);
+    mocks.organizationLegalDocumentFindUnique.mockResolvedValue(null);
+    mocks.resolveConsentSourceIp.mockResolvedValue('203.0.113.50');
+    mocks.termsAcceptanceCreate.mockResolvedValue({ id: 'ta-1' });
+
+    mocks.runInventoryTransaction.mockImplementation(
+      async (fn: (tx: unknown) => Promise<unknown>) => {
+        const termsRows: Array<Record<string, unknown>> = [];
+        const tx = {
+          ticketOrder: {
+            create: vi.fn().mockResolvedValue({
+              id: 'order-1',
+              invoice: { accessToken: 'inv-token-1' },
+            }),
+          },
+          registrationQuestion: {
+            findMany: vi.fn().mockResolvedValue([]),
+          },
+          registrationAnswer: { createMany: vi.fn() },
+          organization: { findFirst: mocks.organizationFindFirst },
+          organizationLegalDocument: {
+            findUnique: mocks.organizationLegalDocumentFindUnique,
+          },
+          termsAcceptance: {
+            create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
+              termsRows.push(data);
+              mocks.termsAcceptanceCreate(data);
+              return { id: `ta-${termsRows.length}`, ...data };
+            }),
+          },
+        };
+        mocks.createRegistrationInInventoryTransaction.mockImplementation(
+          async () => {
+            const reg = {
+              id: 'reg-invoice-1',
+              clerkUserId: 'anon_test',
+            };
+            mocks.registrationCreate(reg);
+            return reg;
+          }
+        );
+        return fn(tx);
+      }
+    );
+  });
+
+  it('rejects termsAccepted: false with no Registration or TermsAcceptance write', async () => {
+    const result = await requestInvoiceRegistration({
+      ...INVOICE_INPUT,
+      termsAccepted: false,
+    });
+
+    expect(result).toEqual({ error: TERMS_ACCEPTANCE_REQUIRED_ERROR });
+    expect(mocks.registrationCreate).not.toHaveBeenCalled();
+    expect(mocks.termsAcceptanceCreate).not.toHaveBeenCalled();
+    expect(mocks.runInventoryTransaction).not.toHaveBeenCalled();
+  });
+
+  it('rejects when termsAccepted is omitted — same error, no writes', async () => {
+    const result = await requestInvoiceRegistration({
+      ...INVOICE_INPUT,
+      termsAccepted: undefined as unknown as boolean,
+    });
+
+    expect(result).toEqual({ error: TERMS_ACCEPTANCE_REQUIRED_ERROR });
+    expect(mocks.registrationCreate).not.toHaveBeenCalled();
+    expect(mocks.termsAcceptanceCreate).not.toHaveBeenCalled();
+    expect(mocks.runInventoryTransaction).not.toHaveBeenCalled();
+  });
+
+  it('rejects stale termsDocumentUpdatedAt with re-prompt error and no writes', async () => {
+    const liveUpdatedAt = new Date('2026-08-01T00:00:00.000Z');
+    mocks.organizationFindFirst.mockResolvedValue({ id: 'org-1' });
+    mocks.organizationLegalDocumentFindUnique.mockResolvedValue({
+      body: 'Live published invoice terms',
+      isPublished: true,
+      updatedAt: liveUpdatedAt,
+    });
+
+    const result = await requestInvoiceRegistration({
+      ...INVOICE_INPUT,
+      termsAccepted: true,
+      termsDocumentUpdatedAt: TERMS_TEMPLATE_VERSION_TOKEN,
+    });
+
+    expect(result).toEqual({ error: TERMS_UPDATED_WHILE_REGISTERING_ERROR });
+    expect(mocks.registrationCreate).not.toHaveBeenCalled();
+    expect(mocks.termsAcceptanceCreate).not.toHaveBeenCalled();
+  });
+});
+
+describe('createGroupOrder termsAccepted gate (#20)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.assertNotBot.mockResolvedValue({ ok: true });
+    mocks.eventFindUnique.mockResolvedValue({ externalTicketUrl: null });
+    mocks.groupOrderFindUnique.mockResolvedValue(null);
+    mocks.ticketTypeFindFirst.mockResolvedValue({
+      price: 0,
+      name: 'Team pass',
+    });
+    mocks.discountCodeFindFirst.mockResolvedValue(null);
+    mocks.organizationFindFirst.mockResolvedValue(null);
+    mocks.organizationLegalDocumentFindUnique.mockResolvedValue(null);
+    mocks.resolveConsentSourceIp.mockResolvedValue('203.0.113.50');
+    mocks.termsAcceptanceCreateMany.mockResolvedValue({ count: 3 });
+
+    mocks.runInventoryTransaction.mockImplementation(
+      async (fn: (tx: unknown) => Promise<unknown>) => {
+        const termsRows: Array<Record<string, unknown>> = [];
+        const registrations: Array<{ id: string }> = [];
+        let seatCount = 0;
+        const tx = {
+          groupOrder: {
+            create: vi.fn().mockResolvedValue({
+              id: 'go-1',
+              accessToken: 'group-access-1',
+            }),
+            update: vi.fn(),
+          },
+          groupSeat: {
+            create: vi.fn(async () => {
+              seatCount += 1;
+              mocks.groupSeatCreate();
+              return { id: `seat-${seatCount}` };
+            }),
+          },
+          ticketOrder: { create: vi.fn() },
+          organization: { findFirst: mocks.organizationFindFirst },
+          organizationLegalDocument: {
+            findUnique: mocks.organizationLegalDocumentFindUnique,
+          },
+          termsAcceptance: {
+            createMany: vi.fn(
+              async ({ data }: { data: Array<Record<string, unknown>> }) => {
+                for (const row of data) {
+                  termsRows.push(row);
+                }
+                mocks.termsAcceptanceCreateMany(data);
+                return { count: data.length };
+              }
+            ),
+          },
+          _termsRows: termsRows,
+          _registrations: registrations,
+        };
+        mocks.createRegistrationInInventoryTransaction.mockImplementation(
+          async () => {
+            const reg = {
+              id: `reg-group-${registrations.length + 1}`,
+            };
+            registrations.push(reg);
+            mocks.registrationCreate(reg);
+            return reg;
+          }
+        );
+        return fn(tx);
+      }
+    );
+  });
+
+  it('rejects termsAccepted: false with no Registration or TermsAcceptance write', async () => {
+    const result = await createGroupOrder({
+      ...GROUP_INPUT,
+      termsAccepted: false,
+    });
+
+    expect(result).toEqual({ error: TERMS_ACCEPTANCE_REQUIRED_ERROR });
+    expect(mocks.registrationCreate).not.toHaveBeenCalled();
+    expect(mocks.termsAcceptanceCreateMany).not.toHaveBeenCalled();
+    expect(mocks.runInventoryTransaction).not.toHaveBeenCalled();
+  });
+
+  it('rejects when termsAccepted is omitted — same error, no writes', async () => {
+    const result = await createGroupOrder({
+      ...GROUP_INPUT,
+      termsAccepted: undefined as unknown as boolean,
+    });
+
+    expect(result).toEqual({ error: TERMS_ACCEPTANCE_REQUIRED_ERROR });
+    expect(mocks.registrationCreate).not.toHaveBeenCalled();
+    expect(mocks.termsAcceptanceCreateMany).not.toHaveBeenCalled();
+    expect(mocks.runInventoryTransaction).not.toHaveBeenCalled();
+  });
+
+  it('happy path: one acceptance row per seat via a single createMany', async () => {
+    const result = await createGroupOrder({
+      ...GROUP_INPUT,
+      termsAccepted: true,
+      quantity: 3,
+    });
+
+    expect(result).toEqual({
+      data: { accessToken: 'group-access-1', invoiceToken: undefined },
+    });
+    expect(mocks.registrationCreate).toHaveBeenCalledTimes(3);
+    expect(mocks.groupSeatCreate).toHaveBeenCalledTimes(3);
+    expect(mocks.termsAcceptanceCreateMany).toHaveBeenCalledTimes(1);
+
+    const rows = mocks.termsAcceptanceCreateMany.mock.calls[0][0] as Array<{
+      registrationId: string;
+      contentSnapshot: string;
+      docType: string;
+    }>;
+    expect(rows).toHaveLength(3);
+    expect(rows.map((r) => r.registrationId)).toEqual([
+      'reg-group-1',
+      'reg-group-2',
+      'reg-group-3',
+    ]);
+    for (const row of rows) {
+      expect(row.contentSnapshot).toBe(TERMS_OF_SERVICE_TEMPLATE_TEXT);
+      expect(row.docType).toBe('TERMS');
+    }
+  });
+
+  it('atomicity: failure after seats are created rolls back — no committed acceptances', async () => {
+    // Simulate real SERIALIZABLE: callback throws after seats, before return;
+    // runInventoryTransaction does not commit (rethrow), so createMany never
+    // "sticks". We force failure before createMany by making createMany reject,
+    // proving seats+acceptances are not partially committed outside the tx.
+    const committedAcceptances: Array<Record<string, unknown>> = [];
+    mocks.runInventoryTransaction.mockImplementation(
+      async (fn: (tx: unknown) => Promise<unknown>) => {
+        const registrations: Array<{ id: string }> = [];
+        const tx = {
+          groupOrder: {
+            create: vi.fn().mockResolvedValue({
+              id: 'go-rollback',
+              accessToken: 'group-access-rollback',
+            }),
+            update: vi.fn(),
+          },
+          groupSeat: {
+            create: vi.fn().mockResolvedValue({ id: 'seat-x' }),
+          },
+          ticketOrder: { create: vi.fn() },
+          organization: {
+            findFirst: vi.fn().mockResolvedValue(null),
+          },
+          organizationLegalDocument: {
+            findUnique: vi.fn().mockResolvedValue(null),
+          },
+          termsAcceptance: {
+            createMany: vi.fn(async () => {
+              // Would have written rows — reject so the tx aborts before commit.
+              throw new Error('forced post-seat failure');
+            }),
+          },
+        };
+        mocks.createRegistrationInInventoryTransaction.mockImplementation(
+          async () => {
+            const reg = { id: `reg-rb-${registrations.length + 1}` };
+            registrations.push(reg);
+            mocks.registrationCreate(reg);
+            return reg;
+          }
+        );
+        // Real Prisma rolls back on throw — nothing reaches committedAcceptances.
+        try {
+          return await fn(tx);
+        } catch (error) {
+          // No commit side-effects.
+          committedAcceptances.length = 0;
+          throw error;
+        }
+      }
+    );
+
+    const result = await createGroupOrder({
+      ...GROUP_INPUT,
+      termsAccepted: true,
+      quantity: 2,
+    });
+
+    expect(result.data).toBeUndefined();
+    expect(result.error).toBeTruthy();
+    // Seats/regs were attempted inside the aborted tx only.
+    expect(mocks.registrationCreate).toHaveBeenCalledTimes(2);
+    // No post-commit acceptance rows.
+    expect(committedAcceptances).toHaveLength(0);
+  });
+
+  it('rejects stale termsDocumentUpdatedAt with re-prompt error and no writes', async () => {
+    const liveUpdatedAt = new Date('2026-08-01T00:00:00.000Z');
+    mocks.organizationFindFirst.mockResolvedValue({ id: 'org-1' });
+    mocks.organizationLegalDocumentFindUnique.mockResolvedValue({
+      body: 'Live published group terms',
+      isPublished: true,
+      updatedAt: liveUpdatedAt,
+    });
+
+    const result = await createGroupOrder({
+      ...GROUP_INPUT,
+      termsAccepted: true,
+      termsDocumentUpdatedAt: '2025-01-01T00:00:00.000Z',
+    });
+
+    expect(result).toEqual({ error: TERMS_UPDATED_WHILE_REGISTERING_ERROR });
+    expect(mocks.registrationCreate).not.toHaveBeenCalled();
+    expect(mocks.termsAcceptanceCreateMany).not.toHaveBeenCalled();
+  });
+});

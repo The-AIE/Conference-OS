@@ -587,6 +587,8 @@ model Registration {
   connectionsTo           DirectoryConnection[]   @relation("DirectoryConnectionTo")
   ceParticipantProfile    CeParticipantProfile?   // #519
   attendanceEvidence      SessionAttendanceEvidence[] // #520
+  // #20: clickwrap Terms of Service acceptance evidence (snapshot per accept)
+  termsAcceptances        TermsAcceptance[]
 
   @@index([eventId, status])
   @@index([transferTokenHash])
@@ -4379,6 +4381,28 @@ model OrganizationLegalDocument {
 
   @@unique([organizationId, docType])
   @@index([organizationId, isPublished])
+}
+
+/// #20: Durable proof that a registrant accepted a specific legal document.
+/// Content is snapshotted at accept time so later organizer edits cannot rewrite
+/// the record of what the buyer saw. One row per registration × doc type as
+/// written by public purchase paths (single ticket, invoice, group order).
+model TermsAcceptance {
+  id                String       @id @default(cuid())
+  registrationId    String
+  registration      Registration @relation(fields: [registrationId], references: [id], onDelete: Cascade)
+  docType           LegalDocType
+  /// Snapshot of the exact document content the registrant saw and accepted —
+  /// not a live reference. Never re-render from OrganizationLegalDocument for
+  /// legal purposes; this row is the permanent record.
+  contentSnapshot   String
+  documentUpdatedAt DateTime // OrganizationLegalDocument.updatedAt at accept time, for audit trail
+  ip                String?
+  userAgent         String?
+  stripeSessionId   String?
+  acceptedAt        DateTime     @default(now())
+
+  @@index([registrationId])
 }
 
 // ─── #1249 F-39 Lead-capture authentication ───────────────────

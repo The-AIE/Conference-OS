@@ -26,6 +26,7 @@ import {
   isEventRegistrationClosed,
   readExternalTicketUrl,
 } from '@/lib/external-ticket';
+import { getTermsDocumentUpdatedAtForForm } from '@/lib/terms-acceptance';
 
 interface RegisterPageProps {
   params: Promise<{
@@ -165,6 +166,9 @@ export default async function RegisterPage({
     );
   }
 
+  // #20: bind clickwrap to the TERMS version this page renders (ISO or "template").
+  const termsDocumentUpdatedAt = await getTermsDocumentUpdatedAtForForm(prisma);
+
   return (
     <RegisterClient
       event={event}
@@ -175,6 +179,7 @@ export default async function RegisterPage({
         event.totalCapacity ??
         event.ticketTypes.reduce((total, ticket) => total + ticket.quantity, 0)
       }
+      termsDocumentUpdatedAt={termsDocumentUpdatedAt}
     />
   );
 }

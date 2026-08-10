@@ -99,6 +99,8 @@ const VALID_INPUT = {
   billingEmail: 'billing@example.com',
   billingAddress: '123 Main St',
   requestKey: 'a'.repeat(20),
+  termsAccepted: true,
+  termsDocumentUpdatedAt: 'template',
 };
 
 describe('requestInvoiceRegistration (#963 bot-classification gate)', () => {
