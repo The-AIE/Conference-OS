@@ -55,6 +55,15 @@ export default async function SettingsPage({ params, searchParams }: SettingsPag
       },
       pageConfig: true,
       justificationConfig: true,
+      // #1213: public landing section order + visibility for the Public page tab.
+      pageSections: {
+        orderBy: [{ position: 'asc' }, { sectionKey: 'asc' }],
+        select: {
+          sectionKey: true,
+          position: true,
+          isVisible: true,
+        },
+      },
       // #322: hero marquee orgs for the Public page settings tab.
       attendeeOrganizations: {
         orderBy: [{ displayOrder: 'asc' }, { createdAt: 'asc' }],
@@ -75,7 +84,7 @@ export default async function SettingsPage({ params, searchParams }: SettingsPag
   // #116: never send the password hash to the client — only a boolean flag.
   // Keep accessPasswordHash: null so Event-typed child sections still typecheck.
   const hasAccessPassword = Boolean(event.accessPasswordHash);
-  const { attendeeOrganizations, ...eventWithoutOrgs } = event;
+  const { attendeeOrganizations, pageSections, ...eventWithoutOrgs } = event;
   const clientEvent = {
     ...eventWithoutOrgs,
     accessPasswordHash: null as string | null,
@@ -122,6 +131,7 @@ export default async function SettingsPage({ params, searchParams }: SettingsPag
       testimonials={testimonials}
       embedConfigs={embedConfigs.map((c) => toEmbedConfigDto(c))}
       attendeeOrganizations={attendeeOrganizations}
+      pageSections={pageSections}
       initialTab={initialTab}
     />
   );

@@ -5,23 +5,51 @@
  * via any medium, is strictly prohibited.
  */
 
-import { useMemo, useState } from 'react';
+import {
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from 'react';
 import type { Event, EventPageConfig } from '@prisma/client';
-import { ChevronDown, ChevronUp, ExternalLink, Eye, EyeOff } from 'lucide-react';
+import {
+  DndContext,
+  KeyboardSensor,
+  PointerSensor,
+  closestCenter,
+  useDraggable,
+  useDroppable,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from '@dnd-kit/core';
+import {
+  ChevronDown,
+  ChevronUp,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  GripVertical,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import {
   EVENT_PAGE_SECTION_LABELS,
   getDefaultSectionConfig,
-  parseSectionConfig,
+  resolveSectionEntries,
   type EventPageSectionKey,
+  type EventPageSectionRow,
   type SectionConfigEntry,
 } from '@/lib/event-page-config';
 import { getEventTypeLabel } from '@/lib/event-type';
 import { getReadableTextColor } from '@/lib/theme';
 import { urlFieldError } from '@/lib/url-field-guard';
 import {
+  reorderEventPageSections,
+  setEventPageSectionVisibility,
   updateEventPageConfig,
   type AttendeeOrganizationDto,
+  type EventPageSectionDto,
 } from '../actions';
 import AttendeeOrganizationsSection from './attendee-organizations';
 import { EventImageUploadButton } from './event-image-upload';
@@ -29,8 +57,59 @@ import { EventImageUploadButton } from './event-image-upload';
 interface PublicPageSectionProps {
   event: Event;
   pageConfig: EventPageConfig | null;
+  /** #1213: EventPageSection rows when present (canonical order/visibility). */
+  pageSections?: EventPageSectionDto[];
   /** #322: curated orgs for the public hero marquee. */
   attendeeOrganizations?: AttendeeOrganizationDto[];
+}
+
+function arrayMove<T>(list: T[], from: number, to: number): T[] {
+  const next = list.slice();
+  const [item] = next.splice(from, 1);
+  if (item === undefined) return list;
+  next.splice(to, 0, item);
+  return next;
+}
+
+function SortableSectionRow({
+  id,
+  disabled,
+  children,
+}: {
+  id: string;
+  disabled?: boolean;
+  children: (handleProps: {
+    attributes: ReturnType<typeof useDraggable>['attributes'];
+    listeners: ReturnType<typeof useDraggable>['listeners'];
+  }) => ReactNode;
+}) {
+  const {
+    attributes,
+    listeners,
+    setNodeRef: setDragRef,
+    transform,
+    isDragging,
+  } = useDraggable({ id, disabled });
+  const { setNodeRef: setDropRef, isOver } = useDroppable({ id, disabled });
+
+  const setNodeRef = (node: HTMLElement | null) => {
+    setDragRef(node);
+    setDropRef(node);
+  };
+
+  const style: CSSProperties = {
+    transform: transform
+      ? `translate3d(${transform.x}px, ${transform.y}px, 0)`
+      : undefined,
+    opacity: isDragging ? 0.55 : 1,
+    outline: isOver ? '1px solid rgb(96 165 250 / 0.55)' : undefined,
+  };
+
+  return (
+    <li ref={setNodeRef} style={style} className="touch-none">
+      {children({ attributes, listeners })}
+    </li>
+  );
 }
 
 const HEX_RE = /^#[0-9a-fA-F]{6}$/;
@@ -90,14 +169,50 @@ function ColorField({
   );
 }
 
+function dtoToRows(pageSections: EventPageSectionDto[]): EventPageSectionRow[] {
+  return pageSections.map((row) => ({
+    sectionKey: row.sectionKey,
+    position: row.position,
+    isVisible: row.isVisible,
+  }));
+}
+
+function applySectionDtos(dtos: EventPageSectionDto[]): SectionConfigEntry[] {
+  return dtos.map((dto) => ({
+    key: dto.sectionKey as EventPageSectionKey,
+    visible: dto.isVisible,
+  }));
+}
+
+function toConfigUpdatedAtIso(
+  value: Date | string | null | undefined
+): string | null {
+  if (value == null) return null;
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toISOString();
+}
+
 export default function PublicPageSection({
   event,
   pageConfig,
+  pageSections = [],
   attendeeOrganizations = [],
 }: PublicPageSectionProps) {
   const [isLoading, setIsLoading] = useState(false);
+  const [sectionsPending, setSectionsPending] = useState(false);
+  // #1267: OCC token for EventPageConfig.updatedAt — advanced after every
+  // successful sections write so a stale full-form save cannot clobber a
+  // newer reorder (and vice versa across tabs once the server re-checks).
+  const [configUpdatedAt, setConfigUpdatedAt] = useState<string | null>(() =>
+    toConfigUpdatedAtIso(pageConfig?.updatedAt)
+  );
   const [sections, setSections] = useState<SectionConfigEntry[]>(() =>
-    parseSectionConfig(pageConfig?.sections ?? null, event.eventType)
+    resolveSectionEntries(
+      dtoToRows(pageSections),
+      pageConfig?.sections ?? null,
+      event.eventType
+    )
   );
   const [heroHeadline, setHeroHeadline] = useState(
     pageConfig?.heroHeadline ?? ''
@@ -122,31 +237,142 @@ export default function PublicPageSection({
       ''
   );
 
+  // Full-form save and section mutations must not interleave in this tab.
+  // State drives disabled UI; ref serializes same-tick double-fires before re-render.
+  const mutationBusy = isLoading || sectionsPending;
+  const mutationInFlightRef = useRef(false);
+
   const previewHref = useMemo(() => `/events/${event.slug}`, [event.slug]);
 
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    // KeyboardSensor + move-up/down buttons keep reorder usable without a mouse.
+    useSensor(KeyboardSensor)
+  );
+
+  const beginMutation = (): boolean => {
+    if (mutationInFlightRef.current) return false;
+    mutationInFlightRef.current = true;
+    return true;
+  };
+
+  const endMutation = () => {
+    mutationInFlightRef.current = false;
+  };
+
+  const persistOrder = async (next: SectionConfigEntry[]) => {
+    if (!beginMutation()) return;
+    const previous = sections;
+    const previousUpdatedAt = configUpdatedAt;
+    setSections(next);
+    setSectionsPending(true);
+    try {
+      const saved = await reorderEventPageSections(
+        event.id,
+        next.map((entry) => entry.key),
+        configUpdatedAt
+      );
+      setSections(applySectionDtos(saved.sections));
+      setConfigUpdatedAt(saved.configUpdatedAt);
+    } catch (error) {
+      setSections(previous);
+      setConfigUpdatedAt(previousUpdatedAt);
+      toast.error(
+        error instanceof Error ? error.message : 'Failed to reorder sections'
+      );
+    } finally {
+      setSectionsPending(false);
+      endMutation();
+    }
+  };
+
   const moveSection = (index: number, direction: -1 | 1) => {
-    setSections((prev) => {
-      const next = [...prev];
-      const target = index + direction;
-      if (target < 0 || target >= next.length) return prev;
-      const tmp = next[index];
-      next[index] = next[target];
-      next[target] = tmp;
-      return next;
-    });
+    if (mutationInFlightRef.current || mutationBusy) return;
+    const target = index + direction;
+    if (target < 0 || target >= sections.length) return;
+    void persistOrder(arrayMove(sections, index, target));
   };
 
-  const toggleVisible = (key: EventPageSectionKey) => {
+  const onSectionDragEnd = (eventDrag: DragEndEvent) => {
+    if (mutationInFlightRef.current || mutationBusy) return;
+    const { active, over } = eventDrag;
+    if (!over || active.id === over.id) return;
+    const from = sections.findIndex((entry) => entry.key === active.id);
+    const to = sections.findIndex((entry) => entry.key === over.id);
+    if (from < 0 || to < 0 || from === to) return;
+    void persistOrder(arrayMove(sections, from, to));
+  };
+
+  const toggleVisible = async (key: EventPageSectionKey) => {
+    if (!beginMutation()) return;
+    const previous = sections;
+    const previousUpdatedAt = configUpdatedAt;
+    const entry = sections.find((s) => s.key === key);
+    if (!entry) {
+      endMutation();
+      return;
+    }
+    const nextVisible = !entry.visible;
     setSections((prev) =>
-      prev.map((entry) =>
-        entry.key === key ? { ...entry, visible: !entry.visible } : entry
-      )
+      prev.map((s) => (s.key === key ? { ...s, visible: nextVisible } : s))
     );
+    setSectionsPending(true);
+    try {
+      const saved = await setEventPageSectionVisibility(
+        event.id,
+        key,
+        nextVisible,
+        configUpdatedAt
+      );
+      setSections(applySectionDtos(saved.sections));
+      setConfigUpdatedAt(saved.configUpdatedAt);
+    } catch (error) {
+      setSections(previous);
+      setConfigUpdatedAt(previousUpdatedAt);
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : 'Failed to update section visibility'
+      );
+    } finally {
+      setSectionsPending(false);
+      endMutation();
+    }
   };
 
-  const resetSections = () => {
-    // Reset to type-aware defaults (Dinner hides CFP/tracks/sponsors, etc.).
-    setSections(getDefaultSectionConfig(event.eventType));
+  const resetSections = async () => {
+    if (!beginMutation()) return;
+    const defaults = getDefaultSectionConfig(event.eventType);
+    const previous = sections;
+    const previousUpdatedAt = configUpdatedAt;
+    setSections(defaults);
+    setSectionsPending(true);
+    try {
+      // Full write (order + type-aware visibility), not just reorder keys.
+      const saved = await updateEventPageConfig(event.id, {
+        sections: defaults,
+        heroHeadline: heroHeadline.trim() || null,
+        heroSubhead: heroSubhead.trim() || null,
+        heroCtaLabel: heroCtaLabel.trim() || null,
+        heroCtaHref: heroCtaHref.trim() || null,
+        aboutBody: aboutBody.trim() || null,
+        logoUrl: logoUrl.trim() || null,
+        heroImageUrl: heroImageUrl.trim() || null,
+        accentColor: accentColor.trim() || null,
+        expectedUpdatedAt: configUpdatedAt,
+      });
+      setConfigUpdatedAt(toConfigUpdatedAtIso(saved.updatedAt));
+      toast.success('Sections reset to defaults');
+    } catch (error) {
+      setSections(previous);
+      setConfigUpdatedAt(previousUpdatedAt);
+      toast.error(
+        error instanceof Error ? error.message : 'Failed to reset sections'
+      );
+    } finally {
+      setSectionsPending(false);
+      endMutation();
+    }
   };
 
   const handleSave = async () => {
@@ -182,9 +408,11 @@ export default function PublicPageSection({
       toast.error(ctaError);
       return;
     }
+    // #1267: do not start a full-form save while section mutations are in flight.
+    if (!beginMutation()) return;
     setIsLoading(true);
     try {
-      await updateEventPageConfig(event.id, {
+      const saved = await updateEventPageConfig(event.id, {
         sections,
         heroHeadline: heroHeadline.trim() || null,
         heroSubhead: heroSubhead.trim() || null,
@@ -194,7 +422,9 @@ export default function PublicPageSection({
         logoUrl: logoUrl.trim() || null,
         heroImageUrl: heroImageUrl.trim() || null,
         accentColor: accentColor.trim() || null,
+        expectedUpdatedAt: configUpdatedAt,
       });
+      setConfigUpdatedAt(toConfigUpdatedAtIso(saved.updatedAt));
       toast.success('Public page settings saved');
     } catch (error) {
       toast.error(
@@ -205,6 +435,7 @@ export default function PublicPageSection({
       console.error(error);
     } finally {
       setIsLoading(false);
+      endMutation();
     }
   };
 
@@ -232,70 +463,111 @@ export default function PublicPageSection({
         </a>
       </div>
 
-      {/* Sections order + visibility */}
+      {/* Sections order + visibility (#1213) */}
       <div>
         <div className="mb-3 flex items-center justify-between gap-3">
-          <h3 className="text-sm font-semibold uppercase tracking-wide text-gray-400">
-            Sections
-          </h3>
+          <div>
+            <h3 className="text-sm font-semibold uppercase tracking-wide text-gray-400">
+              Sections
+            </h3>
+            <p className="mt-1 text-xs text-gray-500">
+              Drag the grip handle to reorder, or use Move up / Move down.
+              Changes save immediately and drive the public event page.
+            </p>
+          </div>
           <button
             type="button"
-            onClick={resetSections}
-            className="text-xs text-gray-500 hover:text-gray-300"
+            onClick={() => void resetSections()}
+            disabled={mutationBusy}
+            className="text-xs text-gray-500 hover:text-gray-300 disabled:opacity-50"
           >
             Reset to {getEventTypeLabel(event.eventType)} defaults
           </button>
         </div>
-        <ul className="divide-y divide-gray-700 rounded-lg border border-gray-700 bg-gray-900/50">
-          {sections.map((entry, index) => (
-            <li
-              key={entry.key}
-              className="flex items-center gap-3 px-3 py-2.5"
-            >
-              <div className="flex flex-col">
-                <button
-                  type="button"
-                  onClick={() => moveSection(index, -1)}
-                  disabled={index === 0}
-                  className="rounded p-1 text-gray-400 hover:bg-gray-800 hover:text-white disabled:opacity-30"
-                  aria-label={`Move ${EVENT_PAGE_SECTION_LABELS[entry.key]} up`}
+        <DndContext
+          sensors={sensors}
+          collisionDetection={closestCenter}
+          onDragEnd={onSectionDragEnd}
+        >
+          <ul
+            className="divide-y divide-gray-700 rounded-lg border border-gray-700 bg-gray-900/50"
+            aria-label="Public page sections"
+          >
+            {sections.map((entry, index) => {
+              const label = EVENT_PAGE_SECTION_LABELS[entry.key];
+              return (
+                <SortableSectionRow
+                  key={entry.key}
+                  id={entry.key}
+                  disabled={mutationBusy}
                 >
-                  <ChevronUp className="h-4 w-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => moveSection(index, 1)}
-                  disabled={index === sections.length - 1}
-                  className="rounded p-1 text-gray-400 hover:bg-gray-800 hover:text-white disabled:opacity-30"
-                  aria-label={`Move ${EVENT_PAGE_SECTION_LABELS[entry.key]} down`}
-                >
-                  <ChevronDown className="h-4 w-4" />
-                </button>
-              </div>
-              <span className="min-w-0 flex-1 text-sm font-medium text-white">
-                {EVENT_PAGE_SECTION_LABELS[entry.key]}
-              </span>
-              <button
-                type="button"
-                onClick={() => toggleVisible(entry.key)}
-                className={`inline-flex min-h-9 items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
-                  entry.visible
-                    ? 'bg-blue-600/20 text-blue-200 hover:bg-blue-600/30'
-                    : 'bg-gray-800 text-gray-400 hover:bg-gray-700'
-                }`}
-                aria-pressed={entry.visible}
-                aria-label={`${entry.visible ? 'Hide' : 'Show'} ${EVENT_PAGE_SECTION_LABELS[entry.key]}`}
-              >
-                {entry.visible ? (
-                  <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-                ) : (
-                  <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
-                )}
-                {entry.visible ? 'Visible' : 'Hidden'}
-              </button>
-            </li>
-          ))}
-        </ul>
+                  {({ attributes, listeners }) => (
+                    <div className="flex items-center gap-2 px-3 py-2.5">
+                      <button
+                        type="button"
+                        className="shrink-0 cursor-grab rounded p-1.5 text-gray-500 hover:bg-gray-800 hover:text-gray-300 active:cursor-grabbing disabled:opacity-30"
+                        aria-label={`Drag to reorder ${label}`}
+                        disabled={mutationBusy}
+                        {...attributes}
+                        {...listeners}
+                      >
+                        <GripVertical className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                      <div className="flex flex-col">
+                        <button
+                          type="button"
+                          onClick={() => moveSection(index, -1)}
+                          disabled={index === 0 || mutationBusy}
+                          className="rounded p-1 text-gray-400 hover:bg-gray-800 hover:text-white disabled:opacity-30"
+                          aria-label={`Move ${label} up`}
+                        >
+                          <ChevronUp className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => moveSection(index, 1)}
+                          disabled={
+                            index === sections.length - 1 || mutationBusy
+                          }
+                          className="rounded p-1 text-gray-400 hover:bg-gray-800 hover:text-white disabled:opacity-30"
+                          aria-label={`Move ${label} down`}
+                        >
+                          <ChevronDown className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                      </div>
+                      <span
+                        className={`min-w-0 flex-1 text-sm font-medium ${
+                          entry.visible ? 'text-white' : 'text-gray-500'
+                        }`}
+                      >
+                        {label}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void toggleVisible(entry.key)}
+                        disabled={mutationBusy}
+                        className={`inline-flex min-h-9 items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-50 ${
+                          entry.visible
+                            ? 'bg-blue-600/20 text-blue-200 hover:bg-blue-600/30'
+                            : 'bg-gray-800 text-gray-400 hover:bg-gray-700'
+                        }`}
+                        aria-pressed={entry.visible}
+                        aria-label={`${entry.visible ? 'Hide' : 'Show'} ${label}`}
+                      >
+                        {entry.visible ? (
+                          <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                        ) : (
+                          <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+                        )}
+                        {entry.visible ? 'Visible' : 'Hidden'}
+                      </button>
+                    </div>
+                  )}
+                </SortableSectionRow>
+              );
+            })}
+          </ul>
+        </DndContext>
       </div>
 
       {/* Hero */}
@@ -490,7 +762,7 @@ export default function PublicPageSection({
       <button
         type="button"
         onClick={handleSave}
-        disabled={isLoading}
+        disabled={mutationBusy}
         className="rounded-md bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-400"
       >
         {isLoading ? 'Saving…' : 'Save public page'}
