@@ -1,6 +1,6 @@
 # Design: Self-Hosted / Own-Data File Storage (replace UploadThing)
 
-**Status:** scoped, not started — sequenced *after* F-4 per Mark's 2026-08-10 call
+**Status:** scoped, not started — storage provider confirmed (R2), sequenced *after* bug cleanup/beta-readiness and F-4 per Mark's 2026-08-10 call
 **Date:** 2026-08-10
 **Backlog:** filed as F-46 (P1, `docs/BACKLOG.md`)
 **Related:** `docs/design/f4-agent-native-service-layer.md` (this comes after it, not in parallel — see Sequencing)
@@ -162,14 +162,17 @@ data residency, cost at very large scale) — not by default.
 ## Sequencing
 
 After F-4, per Mark's 2026-08-10 call — not blocking, just ordered behind
-it. No technical dependency between the two (F-4 is the mutation/service
-layer; this is upload transport), so if priorities shift this could move
-earlier without conflict.
+it. Also, per the same-day follow-up call, behind a bug-cleanup pass and
+getting the existing feature set into beta-testable shape (beta feedback
+mechanism, #292). No technical dependency between F-46 and F-4 (F-4 is the
+mutation/service layer; this is upload transport), so if priorities shift
+this could move earlier without conflict.
 
-## Open question for Mark
+## Storage provider — confirmed
 
-Confirm (b) R2 over (a) self-hosted MinIO, or say why (a) is worth the new
-ops surface.
+Confirmed 2026-08-10 (Mark): (b) Cloudflare R2, per the recommendation
+above. Self-hosted MinIO is not being pursued — no reason surfaced to take
+on new VPS ops burden this repo doesn't have today.
 
 ## Readiness
 
