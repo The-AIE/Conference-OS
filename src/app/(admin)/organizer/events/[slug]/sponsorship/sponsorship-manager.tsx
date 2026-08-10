@@ -117,7 +117,7 @@ const dollars = (cents: number) =>
 const emptyTierForm = {
   name: '',
   description: '',
-  kind: 'LEVEL' as 'LEVEL' | 'ORGANIZING',
+  kind: 'LEVEL' as 'LEVEL' | 'ORGANIZING' | 'MEDIA',
   price: '',
   maxSponsors: '',
   boothIncluded: false,
@@ -436,9 +436,10 @@ function LevelsTab({
           <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
             <div>
               <label className="block text-xs text-gray-400 mb-1">Type</label>
-              <select value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value as 'LEVEL' | 'ORGANIZING' })} className={inputClass}>
+              <select value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value as 'LEVEL' | 'ORGANIZING' | 'MEDIA' })} className={inputClass}>
                 <option value="LEVEL">Paid level</option>
                 <option value="ORGANIZING">Organizing sponsor</option>
+                <option value="MEDIA">Media partner</option>
               </select>
             </div>
             <div>

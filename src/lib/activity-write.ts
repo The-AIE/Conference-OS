@@ -43,6 +43,11 @@ export const ACTIVITY_EVENT_NAMES = {
   mediaApplicationApproved: 'media.application.approved',
   mediaApplicationDenied: 'media.application.denied',
   mediaAssetDownloaded: 'media.asset.downloaded',
+  /** #1248 media partner org applications + thank-you send. */
+  mediaPartnerApplicationSubmitted: 'media_partner.application.submitted',
+  mediaPartnerApplicationApproved: 'media_partner.application.approved',
+  mediaPartnerApplicationDenied: 'media_partner.application.denied',
+  mediaPartnerThankYouSent: 'media_partner.thank_you.sent',
   sponsorStageChanged: 'sponsor.stage_changed',
   speakerAssetSubmitted: 'speaker.asset.submitted',
   cfpSubmitted: 'cfp.submitted',
@@ -72,6 +77,7 @@ export const ACTIVITY_SUBJECT_KINDS = [
   'session',
   'media_application',
   'media_asset',
+  'media_partner_application',
   'project',
   'project_task',
 ] as const;
@@ -185,6 +191,9 @@ export function buildActivityPayload(
       }
       if (kind === 'media_application') payload.mediaApplicationId = id;
       if (kind === 'media_asset') payload.mediaAssetId = id;
+      if (kind === 'media_partner_application') {
+        payload.mediaPartnerApplicationId = id;
+      }
     }
   }
 

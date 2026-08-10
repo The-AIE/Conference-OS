@@ -403,4 +403,40 @@ export class BeehiivProvider implements EspProviderInterface {
       throw error;
     }
   }
+
+  /**
+   * Page active subscription emails for bulk sends (#1248 thank-you).
+   * Bounded by `limit`; never logs addresses. Optional on EspProviderInterface.
+   */
+  async listActiveEmails(opts: { limit: number }): Promise<string[]> {
+    const limit = Math.max(1, Math.min(Math.floor(opts.limit) || 1, 1000));
+    const emails: string[] = [];
+    let page = 1;
+    const perPage = Math.min(100, limit);
+
+    while (emails.length < limit) {
+      const response = await this.request<{
+        data?: Array<{ email?: string; status?: string }>;
+        page?: number;
+        total_pages?: number;
+      }>(
+        "GET",
+        `/publications/${this.publicationId}/subscriptions?status=active&per_page=${perPage}&page=${page}`
+      );
+      const rows = Array.isArray(response.data) ? response.data : [];
+      if (rows.length === 0) break;
+      for (const row of rows) {
+        if (typeof row.email === "string" && row.email.trim()) {
+          emails.push(row.email.trim());
+          if (emails.length >= limit) break;
+        }
+      }
+      const totalPages =
+        typeof response.total_pages === "number" ? response.total_pages : page;
+      if (page >= totalPages) break;
+      page += 1;
+    }
+
+    return emails;
+  }
 }

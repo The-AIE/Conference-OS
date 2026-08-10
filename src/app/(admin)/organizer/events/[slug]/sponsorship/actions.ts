@@ -44,7 +44,7 @@ async function resolveEventBySlug(slug: string) {
 export interface TierInput {
   name: string;
   description?: string | null;
-  kind?: 'LEVEL' | 'ORGANIZING';
+  kind?: 'LEVEL' | 'ORGANIZING' | 'MEDIA';
   price: number; // cents
   maxSponsors?: number | null;
   logoSize?: string;

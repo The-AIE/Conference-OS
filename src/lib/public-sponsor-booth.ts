@@ -66,6 +66,11 @@ type EventSponsorSource = {
   id: string;
   logoUrl: string | null;
   boothNumber: string | null;
+  /** #1248 media-partner CTA (VirtualBoothOffer shape on EventSponsor). */
+  ctaTitle?: string | null;
+  ctaDescription?: string | null;
+  ctaUrl?: string | null;
+  ctaLabel?: string | null;
   event: { name: string; slug: string };
   sponsor: SponsorSource;
   tier: { name: string; kind: string };
@@ -98,6 +103,28 @@ export function toPublicSponsorBoothView(
   es: EventSponsorSource
 ): PublicSponsorBoothView {
   const vb = es.virtualBooth?.isPublished ? es.virtualBooth : null;
+  const boothOffers = (vb?.offers ?? []).map((o) => ({
+    id: o.id,
+    title: o.title,
+    description: o.description,
+    url: o.url,
+    ctaLabel: o.ctaLabel,
+  }));
+  // #1248: media-partner CTA on EventSponsor when no virtual-booth offers.
+  if (
+    boothOffers.length === 0 &&
+    es.ctaUrl &&
+    typeof es.ctaUrl === 'string' &&
+    es.ctaUrl.trim()
+  ) {
+    boothOffers.push({
+      id: `event-sponsor-cta-${es.id}`,
+      title: (es.ctaTitle && es.ctaTitle.trim()) || es.sponsor.companyName,
+      description: es.ctaDescription ?? null,
+      url: es.ctaUrl.trim(),
+      ctaLabel: (es.ctaLabel && es.ctaLabel.trim()) || 'Learn more',
+    });
+  }
   return {
     eventSlug: es.event.slug,
     eventName: es.event.name,
@@ -117,14 +144,8 @@ export function toPublicSponsorBoothView(
     headline: vb?.headline ?? null,
     body: vb?.body ?? null,
     videoUrl: vb?.videoUrl ?? null,
-    isPublished: Boolean(vb),
-    offers: (vb?.offers ?? []).map((o) => ({
-      id: o.id,
-      title: o.title,
-      description: o.description,
-      url: o.url,
-      ctaLabel: o.ctaLabel,
-    })),
+    isPublished: Boolean(vb) || Boolean(es.ctaUrl?.trim()),
+    offers: boothOffers,
     assets: (vb?.assets ?? []).map((a) => ({
       id: a.id,
       kind: a.kind,
