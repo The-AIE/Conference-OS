@@ -10,12 +10,16 @@ import {
   _setRateLimitBackendForTests,
   _setRateLimitStoreForTests,
 } from '@/lib/rate-limit';
-import { GET } from '@/app/api/health/rate-limit/route';
+import {
+  GET,
+  _resetRateLimitProbeCacheForTests,
+} from '@/app/api/health/rate-limit/route';
 
 const originalDisabled = process.env.RATE_LIMIT_DISABLED;
 
 beforeEach(() => {
   _resetRateLimitForTests();
+  _resetRateLimitProbeCacheForTests();
   // vitest.config.ts disables the limiter globally; the probe is only
   // meaningful with it on.
   delete process.env.RATE_LIMIT_DISABLED;
@@ -23,6 +27,7 @@ beforeEach(() => {
 
 afterEach(() => {
   _resetRateLimitForTests();
+  _resetRateLimitProbeCacheForTests();
   if (originalDisabled === undefined) delete process.env.RATE_LIMIT_DISABLED;
   else process.env.RATE_LIMIT_DISABLED = originalDisabled;
 });
@@ -68,7 +73,7 @@ describe('GET /api/health/rate-limit (#1257)', () => {
     expect(JSON.stringify(body)).not.toContain('hunter2');
   });
 
-  it('surfaces a deliberately disabled limiter as its own state', async () => {
+  it('surfaces a deliberately disabled limiter as not-ok without paging', async () => {
     process.env.RATE_LIMIT_DISABLED = 'true';
 
     const res = await GET();
@@ -76,5 +81,43 @@ describe('GET /api/health/rate-limit (#1257)', () => {
 
     expect(res.status).toBe(200);
     expect(body.status).toBe('disabled');
+    expect(body.ok).toBe(false);
+  });
+
+  // The probe writes on every check, so an unauthenticated flood must not
+  // become a write amplifier against one hot row (#1257 review).
+  it('does not hit the store once per request', async () => {
+    let hitCount = 0;
+    _setRateLimitBackendForTests('db');
+    _setRateLimitStoreForTests({
+      hit: async (_id, windowMs, now) => {
+        hitCount += 1;
+        return { count: 1, resetAt: now + windowMs };
+      },
+    });
+
+    for (let i = 0; i < 25; i++) {
+      const res = await GET();
+      expect(res.status).toBe(200);
+    }
+
+    expect(hitCount).toBe(1);
+  });
+
+  it('collapses concurrent probes into a single in-flight check', async () => {
+    let hitCount = 0;
+    _setRateLimitBackendForTests('db');
+    _setRateLimitStoreForTests({
+      hit: async (_id, windowMs, now) => {
+        hitCount += 1;
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        return { count: 1, resetAt: now + windowMs };
+      },
+    });
+
+    const results = await Promise.all(Array.from({ length: 10 }, () => GET()));
+
+    expect(results.every((res) => res.status === 200)).toBe(true);
+    expect(hitCount).toBe(1);
   });
 });

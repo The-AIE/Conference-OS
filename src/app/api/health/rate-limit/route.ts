@@ -9,6 +9,7 @@ import {
   checkRateLimit,
   isRateLimitEnabled,
   resolveRateLimitBackend,
+  type RateLimitBackend,
 } from "@/lib/rate-limit";
 
 /**
@@ -22,24 +23,28 @@ import {
  * Returns 503 when the backend is erroring so an uptime monitor pages on it.
  * Public and auth-free (same contract as /api/health); it leaks nothing beyond
  * which backend is selected and whether it is working.
+ *
+ * The probe itself must never become a load source: each check is a write, so
+ * results are cached briefly and concurrent callers share one in-flight check
+ * (single flight). A flood therefore costs one upsert per TTL, not per request
+ * — and during an outage it costs one logged error per TTL rather than one per
+ * request (#1257 review).
  */
 export const dynamic = "force-dynamic";
 
 /** High enough that the probe itself is never the thing that gets limited. */
 const PROBE_LIMIT = 1_000_000;
 
-export async function GET() {
+/** Fresh enough for a 30–60s uptime monitor, coarse enough to absorb a flood. */
+const PROBE_CACHE_MS = 10_000;
+
+type ProbeVerdict = { healthy: boolean; backend: RateLimitBackend };
+
+let cachedVerdict: { at: number; verdict: ProbeVerdict } | null = null;
+let inFlight: Promise<ProbeVerdict> | null = null;
+
+async function runProbe(): Promise<ProbeVerdict> {
   const backend = resolveRateLimitBackend();
-
-  // Rate limiting switched off entirely is a deliberate ops state, not a
-  // fault — but it must be visible, not indistinguishable from "healthy".
-  if (!isRateLimitEnabled()) {
-    return NextResponse.json(
-      { ok: true, status: "disabled", backend },
-      { status: 200, headers: { "Cache-Control": "no-store" } }
-    );
-  }
-
   const result = await checkRateLimit({
     bucket: "health:rate-limit-probe",
     key: "probe",
@@ -47,8 +52,39 @@ export async function GET() {
     // Fail open so the probe reports the fault instead of becoming one.
     failOpenOnBackendError: true,
   });
+  return { healthy: result.backendError !== true, backend };
+}
 
-  const healthy = result.backendError !== true;
+async function probe(now: number): Promise<ProbeVerdict> {
+  if (cachedVerdict && now - cachedVerdict.at < PROBE_CACHE_MS) {
+    return cachedVerdict.verdict;
+  }
+  if (inFlight) return inFlight;
+
+  inFlight = runProbe()
+    .then((verdict) => {
+      cachedVerdict = { at: Date.now(), verdict };
+      return verdict;
+    })
+    .finally(() => {
+      inFlight = null;
+    });
+
+  return inFlight;
+}
+
+export async function GET() {
+  // Rate limiting switched off entirely is a deliberate ops state, not a
+  // fault — but production should never be in it, so report it as not-ok
+  // while keeping the status code out of the pager path.
+  if (!isRateLimitEnabled()) {
+    return NextResponse.json(
+      { ok: false, status: "disabled", backend: resolveRateLimitBackend() },
+      { status: 200, headers: { "Cache-Control": "no-store" } }
+    );
+  }
+
+  const { healthy, backend } = await probe(Date.now());
 
   return NextResponse.json(
     {
@@ -68,4 +104,10 @@ export async function GET() {
       headers: { "Cache-Control": "no-store" },
     }
   );
+}
+
+/** Test-only: drop the memoized verdict so each case probes fresh. */
+export function _resetRateLimitProbeCacheForTests(): void {
+  cachedVerdict = null;
+  inFlight = null;
 }

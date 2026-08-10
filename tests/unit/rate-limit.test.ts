@@ -405,6 +405,7 @@ describe('composite key (#1257)', () => {
   // dbHit() threw and every fail-closed caller returned a blanket 429 in
   // production. The in-memory Map tolerated it, hiding the bug everywhere else.
   const NUL = String.fromCharCode(0);
+  const SEP = String.fromCharCode(31);
 
   it('never emits a NUL byte', () => {
     expect(_compositeKeyForTests('public:register', '203.0.113.9')).not.toContain(
@@ -440,5 +441,66 @@ describe('composite key (#1257)', () => {
 
   it('falls back to "unknown" when the subject is empty', () => {
     expect(_compositeKeyForTests('public:register', '')).toContain('unknown');
+  });
+
+  // The first fix stripped control characters in place, which made the
+  // mapping non-injective: a spoofed trailing separator would have charged
+  // one caller's counter to another's bucket. Hash the whole tuple instead.
+  it('does not collide when a subject carries a trailing separator', () => {
+    const clean = _compositeKeyForTests('public:register', '198.51.100.7');
+    const spoofed = _compositeKeyForTests(
+      'public:register',
+      `198.51.100.7${SEP}`
+    );
+    expect(spoofed).not.toEqual(clean);
+    expect(spoofed).not.toContain(NUL);
+  });
+
+  it('does not collide when a bucket carries a trailing separator', () => {
+    const a = _compositeKeyForTests(`a${SEP}`, 'bc');
+    const b = _compositeKeyForTests('a', 'bc');
+    expect(a).not.toEqual(b);
+  });
+
+  it('does not collide across NUL-bearing subjects', () => {
+    const a = _compositeKeyForTests('public:register', `1.2.3.4${NUL}x`);
+    const b = _compositeKeyForTests('public:register', `1.2.3.4${NUL}y`);
+    expect(a).not.toEqual(b);
+    expect(a).not.toContain(NUL);
+    expect(b).not.toContain(NUL);
+  });
+
+  it('keeps distinct subjects distinct under a pathological bucket', () => {
+    const bucket = 'b'.repeat(600);
+    const a = _compositeKeyForTests(bucket, '1.2.3.4');
+    const b = _compositeKeyForTests(bucket, '5.6.7.8');
+
+    expect(a).not.toEqual(b);
+    expect(a.length).toBeLessThanOrEqual(240);
+    expect(b.length).toBeLessThanOrEqual(240);
+  });
+
+  it('keeps distinct long subjects distinct', () => {
+    const a = _compositeKeyForTests('public:register', 'x'.repeat(600) + 'a');
+    const b = _compositeKeyForTests('public:register', 'x'.repeat(600) + 'b');
+    expect(a).not.toEqual(b);
+  });
+
+  it('handles astral characters without exceeding the varchar bound', () => {
+    // Emoji are surrogate pairs: two JS code units, one Postgres character.
+    const key = _compositeKeyForTests('public:register', 'x'.repeat(300));
+    const astral = _compositeKeyForTests('public:register', '\u{1f600}'.repeat(200));
+
+    expect(key.length).toBeLessThanOrEqual(240);
+    expect(astral.length).toBeLessThanOrEqual(240);
+    expect(astral).not.toContain(NUL);
+    // Never split a surrogate pair into a lone half.
+    expect(astral).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
+  });
+
+  it('is stable for the same inputs', () => {
+    expect(_compositeKeyForTests('public:register', '1.2.3.4')).toEqual(
+      _compositeKeyForTests('public:register', '1.2.3.4')
+    );
   });
 });

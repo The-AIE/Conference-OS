@@ -41,6 +41,9 @@ describe("public route surfaces (#298 + #385 invert)", () => {
     `/events/${slug}/apple-icon`,
     `/events/${slug}/apple-icon-abc123`,
     `/api/health`,
+    // Rate limiter readiness probe — an uptime monitor must reach it without
+    // credentials, or a limiter outage goes unnoticed again (#1257).
+    `/api/health/rate-limit`,
     // Public status page + readiness probes (#10).
     `/status`,
     `/api/status`,

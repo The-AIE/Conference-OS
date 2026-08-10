@@ -232,22 +232,67 @@ export function resolveRateLimitBackend(
  */
 const KEY_SEPARATOR = '\u001f';
 
-/** Strip bytes Postgres refuses (NUL) or that would forge a key boundary. */
-function sanitizeKeyPart(part: string): string {
-  // eslint-disable-next-line no-control-regex
-  return part.replace(/[\u0000\u001f]/g, '');
+/** Longest id we will store, comfortably inside the VARCHAR(256) PK. */
+const MAX_KEY_LENGTH = 240;
+
+/** Longest bucket we keep in the clear on the hashed path (240 - 1 - 66). */
+const MAX_READABLE_BUCKET_LENGTH = 160;
+
+/**
+ * True when a part contains a control character. NUL is the one Postgres
+ * refuses outright; the separator would forge a key boundary; the rest are
+ * junk that has no business in a bucket name or a client IP.
+ */
+function hasControlCharacter(part: string): boolean {
+  for (let i = 0; i < part.length; i++) {
+    const code = part.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
 }
 
+/**
+ * Collision-safe digest of the whole tuple.
+ *
+ * Length-prefixing both parts keeps the encoding unambiguous, so no two
+ * distinct (bucket, subject) pairs can hash to the same id — the property a
+ * destructive strip-and-truncate would have quietly broken.
+ */
+function tupleDigest(bucket: string, subject: string): string {
+  return createHash('sha256')
+    .update(`${bucket.length}:${bucket}${subject.length}:${subject}`)
+    .digest('hex');
+}
+
+/**
+ * Build the durable bucket id.
+ *
+ * The happy path stays human-readable in the database. Anything that is too
+ * long, or that carries a control character, is replaced by a digest of the
+ * full tuple rather than being sanitized in place: deleting characters or
+ * truncating a digest makes the mapping non-injective, which would let one
+ * caller's counter be charged to another (#1257 review).
+ */
 function compositeKey(bucket: string, key: string): string {
-  const safeBucket = sanitizeKeyPart(bucket);
-  const subject = sanitizeKeyPart(key) || 'unknown';
-  const raw = `${safeBucket}${KEY_SEPARATOR}${subject}`;
-  // Keep primary keys bounded for the Postgres VARCHAR(256) PK.
-  if (raw.length <= 240) return raw;
-  const digest = createHash('sha256').update(subject).digest('hex');
-  const hashed = `${safeBucket}${KEY_SEPARATOR}h:${digest}`;
-  // A pathologically long bucket name must not blow the PK either.
-  return hashed.length <= 240 ? hashed : hashed.slice(0, 240);
+  const subject = key || 'unknown';
+  const raw = `${bucket}${KEY_SEPARATOR}${subject}`;
+
+  if (raw.length <= MAX_KEY_LENGTH && !hasControlCharacter(bucket) &&
+      !hasControlCharacter(subject)) {
+    return raw;
+  }
+
+  const hashed = `h:${tupleDigest(bucket, subject)}`;
+
+  // Keep the bucket visible for ops when it is itself clean and short. Never
+  // truncate: the digest must survive intact or the id stops being unique.
+  if (
+    !hasControlCharacter(bucket) &&
+    bucket.length <= MAX_READABLE_BUCKET_LENGTH
+  ) {
+    return `${bucket}${KEY_SEPARATOR}${hashed}`;
+  }
+  return hashed;
 }
 
 /** Test-only: expose the composite key builder for invariant tests. */

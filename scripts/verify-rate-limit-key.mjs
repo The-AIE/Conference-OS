@@ -8,12 +8,36 @@
  * #1257 verification harness — run the real durable rate-limit upsert against
  * a live Postgres with both the old (NUL) and new (U+001F) key separators.
  *
- * NEVER point this at production: it writes probe rows. Usage:
- *   DATABASE_URL=<nonprod url> node scripts/verify-rate-limit-key.mjs
+ * NEVER point this at production: it writes probe rows, and it deliberately
+ * submits a NUL byte. Usage:
+ *   RATE_LIMIT_VERIFY_NONPROD=1 DATABASE_URL=<nonprod url> \
+ *     node scripts/verify-rate-limit-key.mjs
  */
 
 import { PrismaClient } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
+
+// Executable guard, not just a comment (#1257 review). Two independent
+// refusals: an explicit opt-in, and a hard stop on any production runtime.
+if (process.env.RATE_LIMIT_VERIFY_NONPROD !== "1") {
+  console.error(
+    "Refusing to run: set RATE_LIMIT_VERIFY_NONPROD=1 and point DATABASE_URL at a nonprod database."
+  );
+  process.exit(1);
+}
+
+if (
+  process.env.VERCEL_ENV === "production" ||
+  process.env.NEXT_PUBLIC_APP_ENV === "production"
+) {
+  console.error("Refusing to run against a production runtime.");
+  process.exit(1);
+}
+
+if (!process.env.DATABASE_URL) {
+  console.error("Refusing to run: DATABASE_URL is not set.");
+  process.exit(1);
+}
 
 const prisma = new PrismaClient({
   adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }),
