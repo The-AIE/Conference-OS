@@ -10,6 +10,15 @@ import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import type { SessionRoster } from '@/lib/session-attendance-roster';
 import {
+  attendanceTypeLabel,
+  attendanceTypeOptions,
+  exceptionKindLabel,
+  exceptionStatusLabel,
+  exceptionStatusOptions,
+  type AttendanceTypeValue,
+  type ExceptionStatusFilterValue,
+} from '@/lib/attendance-display-labels';
+import {
   correctEvidenceAction,
   loadSessionRosterAction,
   recordSessionScanAction,
@@ -44,7 +53,7 @@ export type SessionOption = {
   isPublished: boolean;
 };
 
-type StatusFilter = 'OPEN' | 'RESOLVED' | 'DISMISSED' | 'ALL';
+type StatusFilter = ExceptionStatusFilterValue;
 
 type SearchHit = {
   id: string;
@@ -54,15 +63,24 @@ type SearchHit = {
   checkInAt: string | null;
 };
 
-const KIND_LABELS: Record<string, string> = {
-  OVERLAP: 'Overlap',
-  DUPLICATE: 'Duplicate scan',
-  SCAN_AND_LEAVE: 'Scan-and-leave',
-  LATE_ENTRY: 'Late entry',
-  EARLY_EXIT: 'Early exit',
-  IMPOSSIBLE: 'Impossible attendance',
-  SIGNUP_NO_SCAN: 'Signup, no scan',
-};
+/**
+ * Light cards sit on the organizer shell (`bg-gray-900 text-gray-100`).
+ * Explicit text/border/bg + focus rings so controls do not inherit shell
+ * light-on-dark text onto white fields (#1214 contrast).
+ */
+const fieldClass =
+  'mt-1 w-full rounded-md border border-gray-600 bg-white px-2 py-1.5 text-sm text-gray-900 placeholder:text-gray-600 focus-visible:border-blue-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 focus-visible:ring-offset-white';
+
+const labelTextClass = 'font-medium text-gray-800';
+
+const secondaryButtonClass =
+  'rounded-md border border-gray-600 bg-white px-3 py-1.5 text-sm font-medium text-gray-900 hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 disabled:opacity-50';
+
+const primaryButtonClass =
+  'rounded-md bg-indigo-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 disabled:opacity-50';
+
+const successButtonClass =
+  'rounded-md bg-emerald-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-emerald-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 disabled:opacity-50';
 
 function formatWhen(iso: string | null | undefined): string {
   if (!iso) return '—';
@@ -101,16 +119,13 @@ export function AttendanceDeskClient({
   const [searchHits, setSearchHits] = useState<SearchHit[]>([]);
   const [selectedReg, setSelectedReg] = useState<SearchHit | null>(null);
   const [manualReason, setManualReason] = useState('');
-  const [scanKind, setScanKind] = useState<
-    'ENTRY_SCAN' | 'EXIT_SCAN' | 'MANUAL' | 'CHECKPOINT'
-  >('ENTRY_SCAN');
+  const [scanKind, setScanKind] = useState<AttendanceTypeValue>('ENTRY_SCAN');
 
   // Correction form
   const [correctId, setCorrectId] = useState('');
   const [correctReason, setCorrectReason] = useState('');
-  const [correctKind, setCorrectKind] = useState<
-    'ENTRY_SCAN' | 'EXIT_SCAN' | 'MANUAL' | 'CHECKPOINT'
-  >('MANUAL');
+  const [correctKind, setCorrectKind] =
+    useState<AttendanceTypeValue>('MANUAL');
   const [correctAt, setCorrectAt] = useState('');
 
   // Roster
@@ -175,11 +190,13 @@ export function AttendanceDeskClient({
 
   function onRecordScan() {
     if (!selectedReg || !sessionId) {
-      toast.error('Select a session and attendee first');
+      toast.error('Choose a session and an attendee first');
       return;
     }
     if (scanKind === 'MANUAL' && !manualReason.trim()) {
-      toast.error('Manual entries require a reason (lost badge, device failure, etc.)');
+      toast.error(
+        'Manual entries need a reason (lost badge, device failure, etc.)'
+      );
       return;
     }
     run(async () => {
@@ -199,14 +216,16 @@ export function AttendanceDeskClient({
         toast.error(result.error);
         return;
       }
-      toast.success(result.message ?? 'Recorded');
+      toast.success(result.message ?? 'Attendance saved');
       setManualReason('');
     });
   }
 
   function onCorrect() {
     if (!correctId.trim() || !correctReason.trim() || !correctAt) {
-      toast.error('Correction needs evidence id, new time, and reason');
+      toast.error(
+        'A correction needs the record ID, the corrected time, and a reason'
+      );
       return;
     }
     run(async () => {
@@ -221,7 +240,7 @@ export function AttendanceDeskClient({
         toast.error(result.error);
         return;
       }
-      toast.success(result.message ?? 'Corrected');
+      toast.success(result.message ?? 'Correction saved');
       setCorrectId('');
       setCorrectReason('');
     });
@@ -234,7 +253,7 @@ export function AttendanceDeskClient({
         toast.error(result.error);
         return;
       }
-      toast.success(result.message ?? 'Synced');
+      toast.success(result.message ?? 'Online attendance updated');
     });
   }
 
@@ -245,13 +264,13 @@ export function AttendanceDeskClient({
         toast.error(result.error);
         return;
       }
-      toast.success(result.message ?? 'Detectors ran');
+      toast.success(result.message ?? 'Problem check finished');
     });
   }
 
   function onLoadRoster() {
     if (!sessionId) {
-      toast.error('Pick a session');
+      toast.error('Choose a session first');
       return;
     }
     run(async () => {
@@ -264,66 +283,75 @@ export function AttendanceDeskClient({
         return;
       }
       setRoster(result.roster);
-      toast.success(`Roster: ${result.roster.rows.length} rows`);
+      toast.success(`List loaded: ${result.roster.rows.length} attendees`);
     });
   }
 
+  const typeOptions = attendanceTypeOptions();
+  const statusOptions = exceptionStatusOptions();
+
   return (
-    <div className="space-y-8">
+    <div className="space-y-8 text-gray-900">
       <header className="space-y-2">
-        <h1 className="text-2xl font-bold tracking-tight text-gray-900">
-          Session attendance desk
+        <h1 className="text-2xl font-bold tracking-tight text-white">
+          Session attendance
         </h1>
-        <p className="text-sm text-gray-600 max-w-3xl">
-          Exception queue and event-day tools for{' '}
-          <strong>{event.name}</strong>. Session entry/exit and virtual
-          join/leave are evidence; event check-in and session signup never count
-          as attendance. Corrections append a new row (prior value kept).
+        <p className="max-w-3xl text-sm text-gray-300">
+          Record who attended each session for <strong className="text-white">{event.name}</strong>,
+          and review problems the system flagged. Event check-in and session
+          signup alone do not count as session attendance. Corrections add a
+          new record; the previous one is kept for the audit trail.
         </p>
-        <p className="text-xs text-gray-500">
-          Open exceptions: {openCount} · Timezone: {event.timezone}
+        <p className="text-xs text-gray-400">
+          Open problems: {openCount} · Timezone: {event.timezone}
         </p>
         <div className="flex flex-wrap gap-2 pt-1">
           <button
             type="button"
             disabled={pending}
             onClick={onSyncVirtual}
-            className="rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+            className={primaryButtonClass}
           >
-            Sync virtual evidence
+            Sync online attendance
           </button>
           <button
             type="button"
             disabled={pending}
             onClick={onRunDetectors}
-            className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium text-gray-800 hover:bg-gray-50 disabled:opacity-50"
+            className={secondaryButtonClass}
           >
-            Re-run detectors
+            Check for problems
           </button>
         </div>
       </header>
 
-      {/* Event-day desk */}
-      <section className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm space-y-4">
-        <h2 className="text-lg font-semibold text-gray-900">
-          Event-day exception desk
+      {/* Event-day recording */}
+      <section
+        className="space-y-4 rounded-lg border border-gray-200 bg-white p-4 shadow-sm"
+        aria-labelledby="attendance-record-heading"
+      >
+        <h2
+          id="attendance-record-heading"
+          className="text-lg font-semibold text-gray-900"
+        >
+          Record attendance
         </h2>
-        <p className="text-xs text-gray-500">
-          Lost badge, device failure, late arrivals, room changes: use manual
-          entry with a reason. Offline scanners should send a stable{' '}
-          <code className="text-[11px]">clientEventId</code> so retries are
-          idempotent.
+        <p className="text-xs text-gray-600">
+          Lost badge, device failure, late arrivals, or room changes: use
+          manual entry and write a short reason. Offline scanners should send a
+          stable scan ID so retries do not create duplicates.
         </p>
 
         <div className="grid gap-3 sm:grid-cols-2">
-          <label className="block text-sm">
-            <span className="font-medium text-gray-700">Session</span>
+          <label className="block text-sm" htmlFor="attendance-session">
+            <span className={labelTextClass}>Session</span>
             <select
-              className="mt-1 w-full rounded-md border border-gray-300 px-2 py-1.5 text-sm"
+              id="attendance-session"
+              className={fieldClass}
               value={sessionId}
               onChange={(e) => setSessionId(e.target.value)}
             >
-              <option value="">Select session…</option>
+              <option value="">Choose a session…</option>
               {sessions.map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.title} ({formatWhen(s.startTime)})
@@ -332,28 +360,34 @@ export function AttendanceDeskClient({
             </select>
           </label>
 
-          <label className="block text-sm">
-            <span className="font-medium text-gray-700">Evidence kind</span>
+          <label className="block text-sm" htmlFor="attendance-type">
+            <span className={labelTextClass}>Attendance type</span>
             <select
-              className="mt-1 w-full rounded-md border border-gray-300 px-2 py-1.5 text-sm"
+              id="attendance-type"
+              className={fieldClass}
               value={scanKind}
               onChange={(e) =>
-                setScanKind(e.target.value as typeof scanKind)
+                setScanKind(e.target.value as AttendanceTypeValue)
               }
             >
-              <option value="ENTRY_SCAN">Entry scan</option>
-              <option value="EXIT_SCAN">Exit scan</option>
-              <option value="CHECKPOINT">Checkpoint</option>
-              <option value="MANUAL">Manual (lost badge / device / admin)</option>
+              {typeOptions.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
             </select>
           </label>
         </div>
 
-        <div className="flex flex-wrap gap-2 items-end">
-          <label className="block text-sm flex-1 min-w-[12rem]">
-            <span className="font-medium text-gray-700">Find attendee</span>
+        <div className="flex flex-wrap items-end gap-2">
+          <label
+            className="block min-w-[12rem] flex-1 text-sm"
+            htmlFor="attendance-find-attendee"
+          >
+            <span className={labelTextClass}>Find attendee</span>
             <input
-              className="mt-1 w-full rounded-md border border-gray-300 px-2 py-1.5 text-sm"
+              id="attendance-find-attendee"
+              className={fieldClass}
               value={searchQ}
               onChange={(e) => setSearchQ(e.target.value)}
               onKeyDown={(e) => {
@@ -369,29 +403,33 @@ export function AttendanceDeskClient({
             type="button"
             disabled={pending}
             onClick={onSearch}
-            className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium"
+            className={secondaryButtonClass}
           >
             Search
           </button>
         </div>
 
         {searchHits.length > 0 && (
-          <ul className="divide-y divide-gray-100 rounded-md border border-gray-200 max-h-40 overflow-auto text-sm">
+          <ul
+            className="max-h-40 divide-y divide-gray-200 overflow-auto rounded-md border border-gray-600 text-sm"
+            role="listbox"
+            aria-label="Search results"
+          >
             {searchHits.map((hit) => (
-              <li key={hit.id}>
+              <li key={hit.id} role="option" aria-selected={selectedReg?.id === hit.id}>
                 <button
                   type="button"
-                  className={`w-full text-left px-3 py-2 hover:bg-indigo-50 ${
-                    selectedReg?.id === hit.id ? 'bg-indigo-50' : ''
+                  className={`w-full px-3 py-2 text-left text-gray-900 hover:bg-indigo-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-600 ${
+                    selectedReg?.id === hit.id ? 'bg-indigo-50' : 'bg-white'
                   }`}
                   onClick={() => setSelectedReg(hit)}
                 >
                   <span className="font-medium">
                     {hit.firstName} {hit.lastName}
                   </span>{' '}
-                  <span className="text-gray-500">{hit.email}</span>
+                  <span className="text-gray-600">{hit.email}</span>
                   {hit.checkInAt && (
-                    <span className="ml-2 text-xs text-amber-700">
+                    <span className="ml-2 text-xs font-medium text-amber-800">
                       event checked in (not session proof)
                     </span>
                   )}
@@ -402,7 +440,7 @@ export function AttendanceDeskClient({
         )}
 
         {selectedReg && (
-          <p className="text-sm text-gray-700">
+          <p className="text-sm text-gray-800">
             Selected:{' '}
             <strong>
               {selectedReg.firstName} {selectedReg.lastName}
@@ -411,12 +449,13 @@ export function AttendanceDeskClient({
           </p>
         )}
 
-        <label className="block text-sm">
-          <span className="font-medium text-gray-700">
-            Reason (required for manual / optional notes)
+        <label className="block text-sm" htmlFor="attendance-reason">
+          <span className={labelTextClass}>
+            Reason (required for manual entry; optional notes otherwise)
           </span>
           <input
-            className="mt-1 w-full rounded-md border border-gray-300 px-2 py-1.5 text-sm"
+            id="attendance-reason"
+            className={fieldClass}
             value={manualReason}
             onChange={(e) => setManualReason(e.target.value)}
             placeholder="e.g. lost badge, handheld scanner failed, late arrival room B→A"
@@ -427,68 +466,79 @@ export function AttendanceDeskClient({
           type="button"
           disabled={pending || !selectedReg || !sessionId}
           onClick={onRecordScan}
-          className="rounded-md bg-emerald-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
+          className={successButtonClass}
         >
-          Record evidence
+          Save attendance
         </button>
       </section>
 
-      {/* Exception queue */}
-      <section className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm space-y-4">
+      {/* Problems to review */}
+      <section
+        className="space-y-4 rounded-lg border border-gray-200 bg-white p-4 shadow-sm"
+        aria-labelledby="attendance-problems-heading"
+      >
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-lg font-semibold text-gray-900">
-            Exception queue
+          <h2
+            id="attendance-problems-heading"
+            className="text-lg font-semibold text-gray-900"
+          >
+            Problems to review
           </h2>
-          <div className="flex gap-1 text-sm">
-            {(['OPEN', 'RESOLVED', 'DISMISSED', 'ALL'] as StatusFilter[]).map(
-              (s) => (
-                <button
-                  key={s}
-                  type="button"
-                  onClick={() => setStatusFilter(s)}
-                  className={`rounded px-2 py-1 ${
-                    statusFilter === s
-                      ? 'bg-gray-900 text-white'
-                      : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-                  }`}
-                >
-                  {s}
-                </button>
-              )
-            )}
+          <div
+            className="flex gap-1 text-sm"
+            role="group"
+            aria-label="Filter by status"
+          >
+            {statusOptions.map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => setStatusFilter(opt.value)}
+                aria-pressed={statusFilter === opt.value}
+                className={`rounded px-2 py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 ${
+                  statusFilter === opt.value
+                    ? 'bg-gray-900 text-white'
+                    : 'bg-gray-100 text-gray-800 hover:bg-gray-200'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
           </div>
         </div>
 
         {filtered.length === 0 ? (
-          <p className="text-sm text-gray-500">No exceptions in this filter.</p>
+          <p className="text-sm text-gray-600">
+            No problems in this filter.
+          </p>
         ) : (
           <ul className="space-y-3">
             {filtered.map((ex) => (
               <li
                 key={ex.id}
-                className="rounded-md border border-gray-200 p-3 space-y-2"
+                className="space-y-2 rounded-md border border-gray-300 p-3"
               >
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
                     <span className="inline-flex items-center rounded bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900">
-                      {KIND_LABELS[ex.kind] ?? ex.kind}
+                      {exceptionKindLabel(ex.kind)}
                     </span>
                     <span
                       className={`ml-2 text-xs font-medium ${
                         ex.status === 'OPEN'
                           ? 'text-red-700'
-                          : 'text-gray-500'
+                          : 'text-gray-600'
                       }`}
                     >
-                      {ex.status}
+                      {exceptionStatusLabel(ex.status)}
                     </span>
                     <p className="mt-1 text-sm font-medium text-gray-900">
                       {ex.attendeeName}{' '}
-                      <span className="font-normal text-gray-500">
+                      <span className="font-normal text-gray-600">
                         {ex.attendeeEmail}
                       </span>
                     </p>
-                    <p className="text-xs text-gray-500">
+                    <p className="text-xs text-gray-600">
                       Session: {ex.sessionTitle ?? '—'} · Created{' '}
                       {formatWhen(ex.createdAt)}
                       {ex.eventCheckInAt && (
@@ -502,18 +552,22 @@ export function AttendanceDeskClient({
                   </div>
                 </div>
                 {ex.detail && (
-                  <pre className="overflow-x-auto rounded bg-gray-50 p-2 text-[11px] text-gray-700">
+                  <pre className="overflow-x-auto rounded bg-gray-50 p-2 text-[11px] text-gray-800">
                     {JSON.stringify(ex.detail, null, 2)}
                   </pre>
                 )}
                 {ex.status === 'OPEN' ? (
-                  <div className="flex flex-wrap gap-2 items-end">
-                    <label className="block text-sm flex-1 min-w-[12rem]">
-                      <span className="text-xs text-gray-600">
-                        Resolution note (required)
+                  <div className="flex flex-wrap items-end gap-2">
+                    <label
+                      className="block min-w-[12rem] flex-1 text-sm"
+                      htmlFor={`attendance-note-${ex.id}`}
+                    >
+                      <span className="text-xs font-medium text-gray-700">
+                        Note (required)
                       </span>
                       <input
-                        className="mt-0.5 w-full rounded-md border border-gray-300 px-2 py-1 text-sm"
+                        id={`attendance-note-${ex.id}`}
+                        className="mt-0.5 w-full rounded-md border border-gray-600 bg-white px-2 py-1 text-sm text-gray-900 placeholder:text-gray-600 focus-visible:border-blue-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"
                         value={noteById[ex.id] ?? ''}
                         onChange={(e) =>
                           setNoteById((m) => ({
@@ -521,14 +575,14 @@ export function AttendanceDeskClient({
                             [ex.id]: e.target.value,
                           }))
                         }
-                        placeholder="Authorized reason for resolve/dismiss"
+                        placeholder="Why you are resolving or dismissing this"
                       />
                     </label>
                     <button
                       type="button"
                       disabled={pending}
                       onClick={() => onResolve(ex.id, 'RESOLVED')}
-                      className="rounded-md bg-emerald-600 px-2.5 py-1.5 text-xs font-medium text-white disabled:opacity-50"
+                      className="rounded-md bg-emerald-700 px-2.5 py-1.5 text-xs font-medium text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 disabled:opacity-50"
                     >
                       Resolve
                     </button>
@@ -536,13 +590,13 @@ export function AttendanceDeskClient({
                       type="button"
                       disabled={pending}
                       onClick={() => onResolve(ex.id, 'DISMISSED')}
-                      className="rounded-md border border-gray-300 px-2.5 py-1.5 text-xs font-medium disabled:opacity-50"
+                      className="rounded-md border border-gray-600 bg-white px-2.5 py-1.5 text-xs font-medium text-gray-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 disabled:opacity-50"
                     >
                       Dismiss
                     </button>
                   </div>
                 ) : (
-                  <p className="text-xs text-gray-500">
+                  <p className="text-xs text-gray-600">
                     {ex.resolutionNote} · {formatWhen(ex.resolvedAt)}
                   </p>
                 )}
@@ -552,56 +606,65 @@ export function AttendanceDeskClient({
         )}
       </section>
 
-      {/* Correction chain */}
-      <section className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm space-y-3">
-        <h2 className="text-lg font-semibold text-gray-900">
-          Manual correction
+      {/* Fix a record */}
+      <section
+        className="space-y-3 rounded-lg border border-gray-200 bg-white p-4 shadow-sm"
+        aria-labelledby="attendance-correct-heading"
+      >
+        <h2
+          id="attendance-correct-heading"
+          className="text-lg font-semibold text-gray-900"
+        >
+          Fix a record
         </h2>
-        <p className="text-xs text-gray-500">
-          Never edits history. Creates a new evidence row that supersedes the
-          prior id; actor + reason + previous/new timestamps are retained for
-          audit.
+        <p className="text-xs text-gray-600">
+          Does not edit history. Adds a new attendance row that replaces the
+          prior one; who changed it, why, and both timestamps stay for audit.
         </p>
         <div className="grid gap-3 sm:grid-cols-2">
-          <label className="block text-sm">
-            <span className="font-medium text-gray-700">
-              Supersede evidence id
-            </span>
+          <label className="block text-sm" htmlFor="attendance-correct-id">
+            <span className={labelTextClass}>ID of record to replace</span>
             <input
-              className="mt-1 w-full rounded-md border border-gray-300 px-2 py-1.5 text-sm font-mono"
+              id="attendance-correct-id"
+              className={`${fieldClass} font-mono`}
               value={correctId}
               onChange={(e) => setCorrectId(e.target.value)}
-              placeholder="cuid of prior evidence row"
+              placeholder="ID from the attendance record"
+              autoComplete="off"
             />
           </label>
-          <label className="block text-sm">
-            <span className="font-medium text-gray-700">New kind</span>
+          <label className="block text-sm" htmlFor="attendance-correct-type">
+            <span className={labelTextClass}>New attendance type</span>
             <select
-              className="mt-1 w-full rounded-md border border-gray-300 px-2 py-1.5 text-sm"
+              id="attendance-correct-type"
+              className={fieldClass}
               value={correctKind}
               onChange={(e) =>
-                setCorrectKind(e.target.value as typeof correctKind)
+                setCorrectKind(e.target.value as AttendanceTypeValue)
               }
             >
-              <option value="ENTRY_SCAN">ENTRY_SCAN</option>
-              <option value="EXIT_SCAN">EXIT_SCAN</option>
-              <option value="CHECKPOINT">CHECKPOINT</option>
-              <option value="MANUAL">MANUAL</option>
+              {typeOptions.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
             </select>
           </label>
-          <label className="block text-sm">
-            <span className="font-medium text-gray-700">New occurred at</span>
+          <label className="block text-sm" htmlFor="attendance-correct-at">
+            <span className={labelTextClass}>Corrected time</span>
             <input
+              id="attendance-correct-at"
               type="datetime-local"
-              className="mt-1 w-full rounded-md border border-gray-300 px-2 py-1.5 text-sm"
+              className={fieldClass}
               value={correctAt}
               onChange={(e) => setCorrectAt(e.target.value)}
             />
           </label>
-          <label className="block text-sm">
-            <span className="font-medium text-gray-700">Reason (required)</span>
+          <label className="block text-sm" htmlFor="attendance-correct-reason">
+            <span className={labelTextClass}>Reason (required)</span>
             <input
-              className="mt-1 w-full rounded-md border border-gray-300 px-2 py-1.5 text-sm"
+              id="attendance-correct-reason"
+              className={fieldClass}
               value={correctReason}
               onChange={(e) => setCorrectReason(e.target.value)}
               placeholder="Why this correction is authorized"
@@ -612,83 +675,107 @@ export function AttendanceDeskClient({
           type="button"
           disabled={pending}
           onClick={onCorrect}
-          className="rounded-md bg-gray-900 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50"
+          className="rounded-md bg-gray-900 px-3 py-1.5 text-sm font-medium text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 disabled:opacity-50"
         >
-          Append correction
+          Save correction
         </button>
       </section>
 
-      {/* Session roster */}
-      <section className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm space-y-3">
+      {/* Who attended */}
+      <section
+        className="space-y-3 rounded-lg border border-gray-200 bg-white p-4 shadow-sm"
+        aria-labelledby="attendance-roster-heading"
+      >
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-lg font-semibold text-gray-900">
-            Session roster / export
+          <h2
+            id="attendance-roster-heading"
+            className="text-lg font-semibold text-gray-900"
+          >
+            Who attended
           </h2>
           <div className="flex gap-2">
             <button
               type="button"
               disabled={pending || !sessionId}
               onClick={onLoadRoster}
-              className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium disabled:opacity-50"
+              className={secondaryButtonClass}
             >
-              Load roster
+              Show list
             </button>
             {sessionId && (
               <a
                 href={`/organizer/events/${event.slug}/attendance/export?sessionId=${encodeURIComponent(sessionId)}`}
-                className="rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700"
+                className={primaryButtonClass}
               >
                 Download CSV
               </a>
             )}
           </div>
         </div>
-        <p className="text-xs text-gray-500">
-          Reconstructs entry/exit from the active evidence chain. Eligible
-          instructional minutes are computed later by the completion engine
-          (#521), not stored here.
+        <p className="text-xs text-gray-600">
+          Builds entry and exit times from the active attendance records.
+          Eligible instructional minutes are computed later by the completion
+          engine, not stored here.
         </p>
 
         {roster && (
           <div className="overflow-x-auto">
             <table className="min-w-full text-left text-sm">
-              <thead className="border-b text-xs uppercase text-gray-500">
+              <thead className="border-b border-gray-300 text-xs uppercase text-gray-700">
                 <tr>
-                  <th className="py-2 pr-3">Attendee</th>
-                  <th className="py-2 pr-3">Entry</th>
-                  <th className="py-2 pr-3">Exit</th>
-                  <th className="py-2 pr-3">Present (min)</th>
-                  <th className="py-2 pr-3">Watch (s)</th>
-                  <th className="py-2 pr-3">Signup</th>
-                  <th className="py-2 pr-3">Exceptions</th>
+                  <th scope="col" className="py-2 pr-3">
+                    Attendee
+                  </th>
+                  <th scope="col" className="py-2 pr-3">
+                    Arrived
+                  </th>
+                  <th scope="col" className="py-2 pr-3">
+                    Left
+                  </th>
+                  <th scope="col" className="py-2 pr-3">
+                    Minutes present
+                  </th>
+                  <th scope="col" className="py-2 pr-3">
+                    Online watch (sec)
+                  </th>
+                  <th scope="col" className="py-2 pr-3">
+                    Signup
+                  </th>
+                  <th scope="col" className="py-2 pr-3">
+                    Open problems
+                  </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-100">
+              <tbody className="divide-y divide-gray-200">
                 {roster.rows.map((row) => (
                   <tr key={row.registrationId}>
                     <td className="py-2 pr-3">
-                      <div className="font-medium">
+                      <div className="font-medium text-gray-900">
                         {row.firstName} {row.lastName}
                       </div>
-                      <div className="text-xs text-gray-500">{row.email}</div>
+                      <div className="text-xs text-gray-600">{row.email}</div>
                     </td>
-                    <td className="py-2 pr-3 text-xs">
+                    <td className="py-2 pr-3 text-xs text-gray-800">
                       {formatWhen(row.entryAt)}
                     </td>
-                    <td className="py-2 pr-3 text-xs">
+                    <td className="py-2 pr-3 text-xs text-gray-800">
                       {formatWhen(row.exitAt)}
                     </td>
-                    <td className="py-2 pr-3">
+                    <td className="py-2 pr-3 text-gray-900">
                       {row.presentMinutes ?? '—'}
                     </td>
-                    <td className="py-2 pr-3">
+                    <td className="py-2 pr-3 text-gray-900">
                       {row.virtualWatchSeconds ?? '—'}
                     </td>
-                    <td className="py-2 pr-3 text-xs">
+                    <td className="py-2 pr-3 text-xs text-gray-800">
                       {row.sessionSignupStatus ?? '—'}
                     </td>
-                    <td className="py-2 pr-3 text-xs text-amber-800">
-                      {row.openExceptionKinds.join(', ') || '—'}
+                    <td className="py-2 pr-3 text-xs font-medium text-amber-900">
+                      {row.openExceptionKinds.length > 0
+                        ? row.openExceptionKinds
+                            .map((k) => exceptionKindLabel(k))
+                            .join(', ')
+                        : '—'}
                     </td>
                   </tr>
                 ))}
@@ -700,3 +787,4 @@ export function AttendanceDeskClient({
     </div>
   );
 }
+
