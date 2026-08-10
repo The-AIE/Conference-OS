@@ -406,6 +406,7 @@ describe('composite key (#1257)', () => {
   // production. The in-memory Map tolerated it, hiding the bug everywhere else.
   const NUL = String.fromCharCode(0);
   const SEP = String.fromCharCode(31);
+  const C1 = String.fromCharCode(0x85);
 
   it('never emits a NUL byte', () => {
     expect(_compositeKeyForTests('public:register', '203.0.113.9')).not.toContain(
@@ -439,8 +440,13 @@ describe('composite key (#1257)', () => {
     expect(a).not.toEqual(b);
   });
 
-  it('falls back to "unknown" when the subject is empty', () => {
-    expect(_compositeKeyForTests('public:register', '')).toContain('unknown');
+  // checkRateLimit substitutes "unknown" for an empty key before it reaches
+  // compositeKey; doing it a second time inside would collapse ("", "") and
+  // ("", "unknown") onto one bucket (#1257 review round 2).
+  it('does not itself substitute a default subject', () => {
+    expect(_compositeKeyForTests('public:register', '')).not.toEqual(
+      _compositeKeyForTests('public:register', 'unknown')
+    );
   });
 
   // The first fix stripped control characters in place, which made the
@@ -502,5 +508,63 @@ describe('composite key (#1257)', () => {
     expect(_compositeKeyForTests('public:register', '1.2.3.4')).toEqual(
       _compositeKeyForTests('public:register', '1.2.3.4')
     );
+  });
+
+  // Round 2 of the cross-vendor review reproduced this: with no namespace
+  // tag, a caller passing the literal subject "h:<digest>" produced exactly
+  // the id that a different caller's long subject hashed to.
+  it('cannot forge a hashed id by passing one as the subject', () => {
+    const bucket = 'public:register';
+    const longSubject = 'x'.repeat(600);
+    const hashedId = _compositeKeyForTests(bucket, longSubject);
+
+    // Everything after the bucket and separator is the digest form.
+    const digestPart = hashedId.slice(hashedId.indexOf(SEP) + 1);
+    const forged = _compositeKeyForTests(bucket, digestPart);
+
+    expect(forged).not.toEqual(hashedId);
+  });
+
+  it('keeps readable and hashed ids in disjoint namespaces', () => {
+    const readable = _compositeKeyForTests('public:register', '1.2.3.4');
+    const hashed = _compositeKeyForTests('public:register', 'x'.repeat(600));
+
+    expect(readable.startsWith('r:')).toBe(true);
+    expect(hashed.startsWith('h:')).toBe(true);
+  });
+
+  it('distinguishes lone surrogates instead of folding them to U+FFFD', () => {
+    // UTF-8 encoding maps every unpaired surrogate to the same replacement
+    // character; the digest hashes UTF-16LE bytes so these stay distinct.
+    const a = _compositeKeyForTests('public:register', '\uD800');
+    const b = _compositeKeyForTests('public:register', '\uD801');
+
+    expect(a).not.toEqual(b);
+    // Malformed Unicode must never be stored verbatim — Postgres would
+    // reject it the same way it rejected NUL.
+    expect(a.startsWith('h:')).toBe(true);
+    expect(b.startsWith('h:')).toBe(true);
+  });
+
+  it('hashes C1 control characters rather than storing them raw', () => {
+    const key = _compositeKeyForTests('public:register', `1.2.3.4${C1}`);
+    expect(key.startsWith('h:')).toBe(true);
+    expect(_compositeKeyForTests('public:register', '1.2.3.4')).not.toEqual(key);
+  });
+
+  it('stays within the varchar bound on every path', () => {
+    const cases: Array<[string, string]> = [
+      ['public:register', '1.2.3.4'],
+      ['public:register', 'x'.repeat(600)],
+      ['b'.repeat(600), 'x'.repeat(600)],
+      ['b'.repeat(200), '1.2.3.4'],
+      [`b${SEP}`, 'x'.repeat(600)],
+    ];
+
+    for (const [bucket, subject] of cases) {
+      expect(_compositeKeyForTests(bucket, subject).length).toBeLessThanOrEqual(
+        240
+      );
+    }
   });
 });

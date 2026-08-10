@@ -235,64 +235,94 @@ const KEY_SEPARATOR = '\u001f';
 /** Longest id we will store, comfortably inside the VARCHAR(256) PK. */
 const MAX_KEY_LENGTH = 240;
 
-/** Longest bucket we keep in the clear on the hashed path (240 - 1 - 66). */
+/**
+ * Longest bucket kept in the clear on the hashed path.
+ * Worst case is "h:" + 160 + separator + 64 hex = 227, inside MAX_KEY_LENGTH.
+ */
 const MAX_READABLE_BUCKET_LENGTH = 160;
 
 /**
- * True when a part contains a control character. NUL is the one Postgres
- * refuses outright; the separator would forge a key boundary; the rest are
- * junk that has no business in a bucket name or a client IP.
+ * Namespace tags (#1257 review round 2).
+ *
+ * Readable and hashed ids MUST live in disjoint namespaces. Without a tag,
+ * a caller passing the literal subject `h:<digest>` produced byte-for-byte
+ * the same id as a different caller whose long subject hashed to `<digest>` —
+ * a forgeable counter collision. The leading tag makes that impossible: no
+ * readable id and no hashed id can ever be equal.
  */
-function hasControlCharacter(part: string): boolean {
+const KEY_TAG_READABLE = 'r:';
+const KEY_TAG_HASHED = 'h:';
+
+/** Unpaired surrogate — not encodable as UTF-8, so Postgres would reject it. */
+const LONE_SURROGATE =
+  /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
+/**
+ * True when a part cannot be stored verbatim.
+ *
+ * Covers C0 controls (NUL is the one Postgres refuses outright), DEL, the C1
+ * range, the separator itself, and malformed Unicode. Anything matching here
+ * takes the hashed path instead of being stored raw.
+ */
+function isUnsafeKeyPart(part: string): boolean {
   for (let i = 0; i < part.length; i++) {
     const code = part.charCodeAt(i);
-    if (code <= 0x1f || code === 0x7f) return true;
+    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) return true;
   }
-  return false;
+  return LONE_SURROGATE.test(part);
 }
 
 /**
  * Collision-safe digest of the whole tuple.
  *
- * Length-prefixing both parts keeps the encoding unambiguous, so no two
- * distinct (bucket, subject) pairs can hash to the same id — the property a
- * destructive strip-and-truncate would have quietly broken.
+ * Length-prefixed so the encoding is unambiguous, and hashed over UTF-16LE
+ * bytes rather than UTF-8: UTF-8 encoding replaces a lone surrogate with
+ * U+FFFD, which would map distinct malformed inputs onto one digest.
  */
 function tupleDigest(bucket: string, subject: string): string {
+  const encoded = `${bucket.length}:${bucket}${subject.length}:${subject}`;
   return createHash('sha256')
-    .update(`${bucket.length}:${bucket}${subject.length}:${subject}`)
+    .update(Buffer.from(encoded, 'utf16le'))
     .digest('hex');
 }
 
 /**
  * Build the durable bucket id.
  *
- * The happy path stays human-readable in the database. Anything that is too
- * long, or that carries a control character, is replaced by a digest of the
- * full tuple rather than being sanitized in place: deleting characters or
- * truncating a digest makes the mapping non-injective, which would let one
+ * The happy path stays human-readable in the database. Anything too long, or
+ * carrying a character that cannot be stored verbatim, is replaced by a digest
+ * of the full tuple rather than being sanitized in place: deleting characters
+ * or truncating a digest makes the mapping non-injective, which would let one
  * caller's counter be charged to another (#1257 review).
+ *
+ * The subject is NOT defaulted here — `checkRateLimit` already substitutes
+ * "unknown" for an empty key, and doing it twice would make ("", "") and
+ * ("", "unknown") the same bucket.
  */
-function compositeKey(bucket: string, key: string): string {
-  const subject = key || 'unknown';
-  const raw = `${bucket}${KEY_SEPARATOR}${subject}`;
+function compositeKey(bucket: string, subject: string): string {
+  const raw = `${KEY_TAG_READABLE}${bucket}${KEY_SEPARATOR}${subject}`;
 
-  if (raw.length <= MAX_KEY_LENGTH && !hasControlCharacter(bucket) &&
-      !hasControlCharacter(subject)) {
+  if (
+    raw.length <= MAX_KEY_LENGTH &&
+    !isUnsafeKeyPart(bucket) &&
+    !isUnsafeKeyPart(subject)
+  ) {
     return raw;
   }
 
-  const hashed = `h:${tupleDigest(bucket, subject)}`;
+  const digest = tupleDigest(bucket, subject);
 
-  // Keep the bucket visible for ops when it is itself clean and short. Never
-  // truncate: the digest must survive intact or the id stops being unique.
+  // Keep the bucket visible for ops when it is itself storable and short.
+  // Never truncate: the digest must survive intact or ids stop being unique.
+  // A bucket in this branch contains no separator, so the one-separator form
+  // and the bare-digest form stay unambiguous.
   if (
-    !hasControlCharacter(bucket) &&
+    !isUnsafeKeyPart(bucket) &&
     bucket.length <= MAX_READABLE_BUCKET_LENGTH
   ) {
-    return `${bucket}${KEY_SEPARATOR}${hashed}`;
+    return `${KEY_TAG_HASHED}${bucket}${KEY_SEPARATOR}${digest}`;
   }
-  return hashed;
+  return `${KEY_TAG_HASHED}${digest}`;
 }
 
 /** Test-only: expose the composite key builder for invariant tests. */

@@ -16,9 +16,12 @@
 
 import { PrismaClient } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
+import { isProductionDatabaseHost } from "./database-env-guard.mjs";
 
-// Executable guard, not just a comment (#1257 review). Two independent
-// refusals: an explicit opt-in, and a hard stop on any production runtime.
+// Executable guard, not just a comment (#1257 review). Three independent
+// refusals: an explicit opt-in, a hard stop on any production runtime, and —
+// because a laptop has no VERCEL_ENV — a check of the URL's own host against
+// the repository's protected-host list.
 if (process.env.RATE_LIMIT_VERIFY_NONPROD !== "1") {
   console.error(
     "Refusing to run: set RATE_LIMIT_VERIFY_NONPROD=1 and point DATABASE_URL at a nonprod database."
@@ -39,9 +42,36 @@ if (!process.env.DATABASE_URL) {
   process.exit(1);
 }
 
+if (isProductionDatabaseHost(process.env.DATABASE_URL)) {
+  console.error(
+    "Refusing to run: DATABASE_URL points at a protected production host."
+  );
+  process.exit(1);
+}
+
 const prisma = new PrismaClient({
   adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }),
 });
+
+/**
+ * Last line of defence, independent of any host list: a database holding
+ * product rows is not a scratch database, whatever its hostname. The
+ * protected-host config only knows the hosts someone remembered to add.
+ */
+async function assertNotAProductDatabase() {
+  const rows = await prisma.$queryRaw`SELECT COUNT(*)::int AS n FROM "Event"`;
+  const events = Number(rows[0]?.n ?? 0);
+  if (events > 0 && process.env.RATE_LIMIT_VERIFY_SEEDED_DB !== "1") {
+    console.error(
+      `Refusing to run: target database holds ${events} Event rows, so it is not a scratch database.\n` +
+        "If this really is a disposable nonprod clone, re-run with RATE_LIMIT_VERIFY_SEEDED_DB=1."
+    );
+    await prisma.$disconnect();
+    process.exit(1);
+  }
+}
+
+await assertNotAProductDatabase();
 
 async function dbHit(id) {
   const now = Date.now();

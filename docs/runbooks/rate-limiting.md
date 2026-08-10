@@ -82,6 +82,12 @@ here means every fail-closed endpoint (`/api/mcp`, `/api/subscribe`, contact,
 support chat, scholarships, discount validation, …) is returning 429 to all
 traffic.
 
+Probe caveats, by design: the verdict is memoized for 10s with single-flight,
+so a monitor can see a stale `healthy` for up to 10 seconds after a limiter
+failure starts, and the memo is per serverless instance rather than global.
+That is the deliberate trade for not letting an unauthenticated endpoint write
+to the database once per request. Alert on two consecutive failures, not one.
+
 ### Key-format invariant (#1257)
 
 The composite bucket key must never contain a NUL byte. Postgres cannot store
@@ -89,6 +95,26 @@ The composite bucket key must never contain a NUL byte. Postgres cannot store
 outright, so a NUL separator makes **every** `dbHit()` throw — which the
 fail-closed presets turn into a blanket 429. The in-memory `Map` backend
 accepts NUL happily, so this class of bug is invisible outside production.
+
+The id is therefore built as one of two **disjoint namespaces**:
+
+| Form | Shape | When |
+| --- | --- | --- |
+| Readable | `r:` + bucket + U+001F + subject | Both parts storable, total ≤ 240 chars |
+| Hashed | `h:` [+ bucket + U+001F] + SHA-256 of the length-prefixed tuple | Anything longer, or carrying a C0/C1 control, DEL, the separator, or an unpaired surrogate |
+
+Two rules keep the mapping injective — break either and one caller's counter
+can be charged to another:
+
+1. **Never sanitize in place, and never truncate a digest.** Deleting a
+   character or cutting the hash makes distinct inputs collide.
+2. **Never drop the namespace tag.** Without it, a caller passing the literal
+   subject `h:<digest>` produces exactly the id that another caller's long
+   subject hashes to.
+
+The digest hashes UTF-16LE bytes, not UTF-8, so distinct unpaired surrogates
+do not both collapse to U+FFFD.
+
 Covered by `tests/unit/rate-limit.test.ts` → `composite key (#1257)`.
 
 ## Schema
