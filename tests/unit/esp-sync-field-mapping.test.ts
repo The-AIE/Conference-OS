@@ -8,8 +8,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   registrationFindUnique: vi.fn(),
+  registrationFindMany: vi.fn(),
   registrationUpdate: vi.fn(),
   registrationQuestionFindMany: vi.fn(),
+  eventFindUnique: vi.fn(),
   eventIntegrationFindUnique: vi.fn(),
   espSyncCreate: vi.fn(),
   getEspProvider: vi.fn(),
@@ -24,10 +26,14 @@ vi.mock("@/lib/db", () => ({
   prisma: {
     registration: {
       findUnique: mocks.registrationFindUnique,
+      findMany: mocks.registrationFindMany,
       update: mocks.registrationUpdate,
     },
     registrationQuestion: {
       findMany: mocks.registrationQuestionFindMany,
+    },
+    event: {
+      findUnique: mocks.eventFindUnique,
     },
     eventIntegration: {
       findUnique: mocks.eventIntegrationFindUnique,
@@ -50,8 +56,8 @@ vi.mock("@/lib/site-integration-settings", () => ({
   resolveEspBinding: mocks.resolveEspBinding,
 }));
 
-// syncRegistration is imported after the mocks above are registered.
-import { syncRegistration } from "../../src/lib/esp/sync";
+// syncRegistration / bulkSyncEvent imported after the mocks above are registered.
+import { bulkSyncEvent, syncRegistration } from "../../src/lib/esp/sync";
 
 const BASE_REGISTRATION = {
   id: "reg_1",
@@ -275,5 +281,65 @@ describe("syncRegistration — field mapping (#80)", () => {
 
     expect(mocks.eventIntegrationFindUnique).not.toHaveBeenCalled();
     expect(mocks.registrationQuestionFindMany).not.toHaveBeenCalled();
+  });
+
+  it("uses a pre-resolved binding when provided and skips resolveEspBinding (#1253)", async () => {
+    mocks.providerGetContact.mockResolvedValue(null);
+    const preResolved = {
+      espEnabled: true,
+      espProvider: "BEEHIIV" as const,
+      espListId: "pre_resolved_pub",
+    };
+
+    const result = await syncRegistration("reg_1", preResolved);
+
+    expect(result.success).toBe(true);
+    expect(mocks.resolveEspBinding).not.toHaveBeenCalled();
+    expect(mocks.getEspProvider).toHaveBeenCalledWith(
+      "BEEHIIV",
+      "pre_resolved_pub",
+    );
+  });
+});
+
+describe("bulkSyncEvent — binding resolved once (#1253)", () => {
+  it("calls resolveEspBinding exactly once for an N-registration bulk sync", async () => {
+    // N > 1 so a regression that re-resolves per registration would fail
+    // this assertion (old behavior: N binding resolutions for N regs).
+    const registrationIds = ["reg_a", "reg_b", "reg_c"];
+    mocks.eventFindUnique.mockResolvedValue({
+      id: "evt_1",
+      slug: "test-event",
+      espProvider: "BEEHIIV",
+      espListId: "pub_123",
+      espEnabled: true,
+    });
+    mocks.registrationFindMany.mockResolvedValue(
+      registrationIds.map((id) => ({ id })),
+    );
+    mocks.registrationFindUnique.mockImplementation(
+      async ({ where }: { where: { id: string } }) => ({
+        ...BASE_REGISTRATION,
+        id: where.id,
+        email: `${where.id}@example.com`,
+      }),
+    );
+    mocks.providerGetContact.mockResolvedValue(null);
+    mocks.providerAddContact.mockResolvedValue({
+      externalId: "ext_bulk",
+      email: "bulk@example.com",
+    });
+
+    const result = await bulkSyncEvent("test-event");
+
+    expect(result.total).toBe(3);
+    expect(result.synced).toBe(3);
+    expect(result.failed).toBe(0);
+    // The readiness gate at the top of bulkSyncEvent is the sole
+    // resolveEspBinding call; each syncRegistration reuses that binding.
+    expect(mocks.resolveEspBinding).toHaveBeenCalledTimes(1);
+    // Sanity: we actually walked all three registrations (would still
+    // pass call-count alone if the loop early-exited after one success).
+    expect(mocks.registrationFindUnique).toHaveBeenCalledTimes(3);
   });
 });

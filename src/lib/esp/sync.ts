@@ -22,7 +22,10 @@ import {
   registrationSignupFlowTags,
 } from "@/lib/esp/signup-routing";
 import { openRegistrationAnswerValue } from "@/lib/registration-answer-encryption";
-import { resolveEspBinding } from "@/lib/site-integration-settings";
+import {
+  resolveEspBinding,
+  type SiteEspBinding,
+} from "@/lib/site-integration-settings";
 
 /** Only Beehiiv has a configurable field-mapping engine today (#80). */
 const FIELD_MAPPING_INTEGRATION_ID = "beehiiv";
@@ -98,7 +101,8 @@ interface BulkSyncResult {
 }
 
 export async function syncRegistration(
-  registrationId: string
+  registrationId: string,
+  preResolvedBinding?: SiteEspBinding,
 ): Promise<SyncResult> {
   // Captured once the registration/event are loaded so the catch block can
   // log which event/provider a failed sync belongs to (the `registration`
@@ -145,13 +149,17 @@ export async function syncRegistration(
       };
     }
 
-    const espBinding = await resolveEspBinding({
-      eventFallback: {
-        espEnabled: registration.event.espEnabled,
-        espProvider: registration.event.espProvider,
-        espListId: registration.event.espListId,
-      },
-    });
+    // bulkSyncEvent pre-resolves once for the event and threads the binding
+    // in so an N-registration bulk sync does not re-resolve N times (#1253).
+    const espBinding =
+      preResolvedBinding ??
+      (await resolveEspBinding({
+        eventFallback: {
+          espEnabled: registration.event.espEnabled,
+          espProvider: registration.event.espProvider,
+          espListId: registration.event.espListId,
+        },
+      }));
 
     eventContext = {
       id: registration.event.id,
@@ -412,9 +420,9 @@ export async function bulkSyncEvent(eventSlug: string): Promise<BulkSyncResult> 
       errors: [],
     };
 
-    // Sync each registration
+    // Sync each registration (reuse the binding resolved above — #1253)
     for (const registration of registrations) {
-      const syncResult = await syncRegistration(registration.id);
+      const syncResult = await syncRegistration(registration.id, espBinding);
       if (syncResult.success) {
         result.synced++;
       } else {
