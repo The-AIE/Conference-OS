@@ -12,6 +12,8 @@ import { listPromotionSkillSummaries } from '@/lib/promotions';
 import { getLinkedInConnectionState } from '@/lib/promotions/channels/linkedin/connection';
 import { getMetaConnectionState } from '@/lib/promotions/channels/meta/connection';
 import { getGoogleAdsConnectionState } from '@/lib/promotions/channels/google/connection';
+import { prepareConnectionStateForClient } from '@/lib/promotions/channels/connection-client-state';
+import { resolveAdsChannelToggles } from '@/lib/site-integration-settings';
 import { computePaidPromoRoi } from '@/lib/promotions/attribution-server';
 import {
   formatCentsUsd,
@@ -144,49 +146,69 @@ export default async function PromotionsPage({
     },
   });
 
+  const adsToggles = await resolveAdsChannelToggles();
+
   let linkedInState = null;
   try {
-    linkedInState = await getLinkedInConnectionState();
+    linkedInState = prepareConnectionStateForClient(
+      await getLinkedInConnectionState(),
+      adsToggles,
+    );
   } catch {
-    linkedInState = {
-      channel: 'linkedin' as const,
-      configured: false,
-      connected: false,
-      status: 'error' as const,
-      statusDetail: 'Could not load LinkedIn connection state.',
-      accountLabel: null,
-      missingEnv: [],
-    };
+    linkedInState = prepareConnectionStateForClient(
+      {
+        channel: 'linkedin' as const,
+        configured: false,
+        connected: false,
+        status: 'error' as const,
+        statusDetail: 'Could not load LinkedIn connection state.',
+        accountLabel: null,
+        missingEnv: [],
+      },
+      adsToggles,
+    );
   }
 
   let metaState = null;
   try {
-    metaState = await getMetaConnectionState();
+    metaState = prepareConnectionStateForClient(
+      await getMetaConnectionState(),
+      adsToggles,
+    );
   } catch {
-    metaState = {
-      channel: 'meta' as const,
-      configured: false,
-      connected: false,
-      status: 'error' as const,
-      statusDetail: 'Could not load Meta connection state.',
-      accountLabel: null,
-      missingEnv: [],
-    };
+    metaState = prepareConnectionStateForClient(
+      {
+        channel: 'meta' as const,
+        configured: false,
+        connected: false,
+        status: 'error' as const,
+        statusDetail: 'Could not load Meta connection state.',
+        accountLabel: null,
+        missingEnv: [],
+      },
+      adsToggles,
+    );
   }
 
   let googleAdsState = null;
   try {
-    googleAdsState = await getGoogleAdsConnectionState();
+    googleAdsState = prepareConnectionStateForClient(
+      await getGoogleAdsConnectionState(),
+      adsToggles,
+    );
   } catch {
-    googleAdsState = {
-      channel: 'google' as const,
-      configured: false,
-      connected: false,
-      status: 'error' as const,
-      statusDetail: 'Could not load Google Ads connection state.',
-      accountLabel: null,
-      missingEnv: [],
-    };
+    googleAdsState = prepareConnectionStateForClient(
+      {
+        channel: 'google' as const,
+        configured: false,
+        connected: false,
+        status: 'error' as const,
+        statusDetail: 'Could not load Google Ads connection state.',
+        accountLabel: null,
+        missingEnv: [],
+      },
+      adsToggles,
+    );
   }
 
   const linkedInFlash =
@@ -313,6 +335,11 @@ export default async function PromotionsPage({
         slug: event.slug,
         cfpOpen: event.cfpOpen,
         ticketSaleOpen: event.ticketSaleOpen,
+      }}
+      adsToggles={{
+        metaAdsEnabled: adsToggles.metaAdsEnabled,
+        linkedInAdsEnabled: adsToggles.linkedInAdsEnabled,
+        googleAdsEnabled: adsToggles.googleAdsEnabled,
       }}
       skills={skillSummaries}
       assetSets={assetSets.map((set) => ({

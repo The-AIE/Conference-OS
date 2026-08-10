@@ -42,13 +42,115 @@ import { createMetaAdapter } from '@/lib/promotions/channels/meta/adapter';
 import { getMetaConnectionState } from '@/lib/promotions/channels/meta/connection';
 import { createGoogleAdsAdapter } from '@/lib/promotions/channels/google/adapter';
 import { getGoogleAdsConnectionState } from '@/lib/promotions/channels/google/connection';
-import type { AdChannelConnectionState } from '@/lib/promotions/channels/types';
+import type {
+  AdChannelConnectionState,
+  AdChannelId,
+} from '@/lib/promotions/channels/types';
+import {
+  channelDisabledMessage,
+  maskSensitiveIdsInText,
+} from '@/lib/promotions/ads-channel-toggles';
+import {
+  AdsChannelToggleEspConflictError,
+  isAdsChannelEnabledForSite,
+  resolveAdsChannelToggles,
+  setAdsChannelToggle,
+  type AdsChannelToggles,
+} from '@/lib/site-integration-settings';
 import {
   computePaidPromoRoi,
   upsertSpendSnapshots,
 } from '@/lib/promotions/attribution-server';
 import { fetchAllChannelPerformance } from '@/lib/promotions/spend';
 import type { ChannelRoiRow } from '@/lib/promotions/attribution';
+
+const ADS_CHANNELS: readonly AdChannelId[] = ['meta', 'linkedin', 'google'];
+
+function isAdChannelId(value: string): value is AdChannelId {
+  return (ADS_CHANNELS as readonly string[]).includes(value);
+}
+
+/**
+ * Organizer gate shared by promotions mutations: admin role + the event
+ * slug/id pair must resolve. Never trusts a bare eventId from the client.
+ */
+async function requireOrganizerEventAccess(input: {
+  eventId: string;
+  slug: string;
+}): Promise<
+  | { ok: true; userId: string; event: { id: string; slug: string } }
+  | { ok: false; error: string }
+> {
+  const userId = await requireAdmin().catch(() => null);
+  if (!userId) {
+    return { ok: false, error: 'Unauthorized' };
+  }
+  const event = await prisma.event.findFirst({
+    where: { id: input.eventId, slug: input.slug },
+    select: { id: true, slug: true },
+  });
+  if (!event) {
+    return { ok: false, error: 'Event not found.' };
+  }
+  return { ok: true, userId, event };
+}
+
+export type SetAdsChannelToggleResult =
+  | { success: true; toggles: AdsChannelToggles }
+  | { success: false; error: string };
+
+/**
+ * Flip a deployment-wide paid-ad channel toggle (#1219).
+ * Requires organizer access to the event context the UI is acting from.
+ * Does not return credentials or account ids.
+ */
+export async function setPromotionAdsChannelToggle(input: {
+  eventId: string;
+  slug: string;
+  channel: string;
+  enabled: boolean;
+}): Promise<SetAdsChannelToggleResult> {
+  const access = await requireOrganizerEventAccess({
+    eventId: input.eventId,
+    slug: input.slug,
+  });
+  if (!access.ok) {
+    return { success: false, error: access.error };
+  }
+  if (!isAdChannelId(input.channel)) {
+    return { success: false, error: 'Invalid ad channel.' };
+  }
+  if (typeof input.enabled !== 'boolean') {
+    return { success: false, error: 'Invalid enabled flag.' };
+  }
+
+  try {
+    const toggles = await setAdsChannelToggle(input.channel, input.enabled);
+    revalidatePath(`/organizer/events/${access.event.slug}/promotions`);
+    // Never attach secrets — toggles only.
+    return {
+      success: true,
+      toggles: {
+        metaAdsEnabled: toggles.metaAdsEnabled,
+        linkedInAdsEnabled: toggles.linkedInAdsEnabled,
+        googleAdsEnabled: toggles.googleAdsEnabled,
+      },
+    };
+  } catch (err) {
+    if (err instanceof AdsChannelToggleEspConflictError) {
+      return { success: false, error: err.message };
+    }
+    return {
+      success: false,
+      error: 'Could not update ad channel setting.',
+    };
+  }
+}
+
+export async function getPromotionAdsChannelToggles(): Promise<AdsChannelToggles> {
+  await requireAdmin();
+  return resolveAdsChannelToggles();
+}
 
 export type GeneratePromotionsResult =
   | {
@@ -657,13 +759,23 @@ export async function pushAssetSetToLinkedIn(input: {
   dailyBudgetAmount?: string;
   status?: 'DRAFT' | 'ACTIVE' | 'PAUSED';
 }): Promise<PushLinkedInCampaignResult> {
-  const userId = await requireAdmin();
+  const access = await requireOrganizerEventAccess({
+    eventId: input.eventId,
+    slug: input.slug,
+  });
+  if (!access.ok) {
+    return { success: false, error: access.error };
+  }
+  if (!(await isAdsChannelEnabledForSite('linkedin'))) {
+    return { success: false, error: channelDisabledMessage('linkedin') };
+  }
+  const userId = access.userId;
 
   const set = await prisma.adAssetSet.findFirst({
     where: {
       id: input.assetSetId,
-      eventId: input.eventId,
-      event: { slug: input.slug },
+      eventId: access.event.id,
+      event: { slug: access.event.slug },
     },
     include: {
       event: { select: { id: true, slug: true, name: true } },
@@ -782,6 +894,11 @@ export async function updateLinkedInCampaignStatus(input: {
 }): Promise<UpdateLinkedInCampaignResult> {
   await requireAdmin();
 
+  // Gate before any local row mutation — OFF must not corrupt campaign status.
+  if (!(await isAdsChannelEnabledForSite('linkedin'))) {
+    return { success: false, error: channelDisabledMessage('linkedin') };
+  }
+
   const row = await prisma.linkedInAdCampaign.findFirst({
     where: {
       id: input.campaignId,
@@ -828,12 +945,25 @@ export async function testLinkedInAdsConnection(): Promise<
   | { success: false; error: string }
 > {
   await requireAdmin();
+  if (!(await isAdsChannelEnabledForSite('linkedin'))) {
+    return { success: false, error: channelDisabledMessage('linkedin') };
+  }
   const adapter = createLinkedInAdapter();
   const result = await adapter.testConnection();
   if (!result.ok) {
-    return { success: false, error: result.error ?? 'Connection test failed.' };
+    return {
+      success: false,
+      error: maskSensitiveIdsInText(
+        result.error ?? 'Connection test failed.',
+      ),
+    };
   }
-  return { success: true, detail: result.detail };
+  return {
+    success: true,
+    detail: result.detail
+      ? maskSensitiveIdsInText(result.detail)
+      : undefined,
+  };
 }
 
 // ─── #438 Meta Ads channel ───────────────────────────────────────────────
@@ -875,13 +1005,23 @@ export async function pushAssetSetToMeta(input: {
   dailyBudgetAmount?: string;
   status?: 'DRAFT' | 'ACTIVE' | 'PAUSED';
 }): Promise<PushMetaCampaignResult> {
-  const userId = await requireAdmin();
+  const access = await requireOrganizerEventAccess({
+    eventId: input.eventId,
+    slug: input.slug,
+  });
+  if (!access.ok) {
+    return { success: false, error: access.error };
+  }
+  if (!(await isAdsChannelEnabledForSite('meta'))) {
+    return { success: false, error: channelDisabledMessage('meta') };
+  }
+  const userId = access.userId;
 
   const set = await prisma.adAssetSet.findFirst({
     where: {
       id: input.assetSetId,
-      eventId: input.eventId,
-      event: { slug: input.slug },
+      eventId: access.event.id,
+      event: { slug: access.event.slug },
     },
     include: {
       event: { select: { id: true, slug: true, name: true } },
@@ -997,6 +1137,11 @@ export async function updateMetaCampaignStatus(input: {
 }): Promise<UpdateMetaCampaignResult> {
   await requireAdmin();
 
+  // Gate before any local row mutation — OFF must not corrupt campaign status.
+  if (!(await isAdsChannelEnabledForSite('meta'))) {
+    return { success: false, error: channelDisabledMessage('meta') };
+  }
+
   const row = await prisma.metaAdCampaign.findFirst({
     where: {
       id: input.campaignId,
@@ -1043,12 +1188,26 @@ export async function testMetaAdsConnection(): Promise<
   | { success: false; error: string }
 > {
   await requireAdmin();
+  if (!(await isAdsChannelEnabledForSite('meta'))) {
+    return { success: false, error: channelDisabledMessage('meta') };
+  }
   const adapter = createMetaAdapter();
   const result = await adapter.testConnection();
   if (!result.ok) {
-    return { success: false, error: result.error ?? 'Connection test failed.' };
+    return {
+      success: false,
+      error: maskSensitiveIdsInText(
+        result.error ?? 'Connection test failed.',
+      ),
+    };
   }
-  return { success: true, detail: result.detail };
+  // Never ship full ad-account ids / token-shaped strings to the client.
+  return {
+    success: true,
+    detail: result.detail
+      ? maskSensitiveIdsInText(result.detail)
+      : undefined,
+  };
 }
 
 // ─── #439 Google Ads channel ─────────────────────────────────────────────
@@ -1094,13 +1253,23 @@ export async function pushAssetSetToGoogleAds(input: {
   dailyBudgetAmount?: string;
   status?: 'DRAFT' | 'ACTIVE' | 'PAUSED';
 }): Promise<PushGoogleAdsCampaignResult> {
-  const userId = await requireAdmin();
+  const access = await requireOrganizerEventAccess({
+    eventId: input.eventId,
+    slug: input.slug,
+  });
+  if (!access.ok) {
+    return { success: false, error: access.error };
+  }
+  if (!(await isAdsChannelEnabledForSite('google'))) {
+    return { success: false, error: channelDisabledMessage('google') };
+  }
+  const userId = access.userId;
 
   const set = await prisma.adAssetSet.findFirst({
     where: {
       id: input.assetSetId,
-      eventId: input.eventId,
-      event: { slug: input.slug },
+      eventId: access.event.id,
+      event: { slug: access.event.slug },
     },
     include: {
       event: { select: { id: true, slug: true, name: true } },
@@ -1235,6 +1404,11 @@ export async function updateGoogleAdsCampaignStatus(input: {
 }): Promise<UpdateGoogleAdsCampaignResult> {
   await requireAdmin();
 
+  // Gate before any local row mutation — OFF must not corrupt campaign status.
+  if (!(await isAdsChannelEnabledForSite('google'))) {
+    return { success: false, error: channelDisabledMessage('google') };
+  }
+
   const row = await prisma.googleAdsCampaign.findFirst({
     where: {
       id: input.campaignId,
@@ -1281,12 +1455,25 @@ export async function testGoogleAdsConnection(): Promise<
   | { success: false; error: string }
 > {
   await requireAdmin();
+  if (!(await isAdsChannelEnabledForSite('google'))) {
+    return { success: false, error: channelDisabledMessage('google') };
+  }
   const adapter = createGoogleAdsAdapter();
   const result = await adapter.testConnection();
   if (!result.ok) {
-    return { success: false, error: result.error ?? 'Connection test failed.' };
+    return {
+      success: false,
+      error: maskSensitiveIdsInText(
+        result.error ?? 'Connection test failed.',
+      ),
+    };
   }
-  return { success: true, detail: result.detail };
+  return {
+    success: true,
+    detail: result.detail
+      ? maskSensitiveIdsInText(result.detail)
+      : undefined,
+  };
 }
 
 export type SyncPromoSpendResult =

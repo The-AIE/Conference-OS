@@ -35,10 +35,8 @@ import {
   deletePromotionAssetSet,
   exportPromotionAssetSet,
   generatePromotionAssets,
-  pushAssetSetToGoogleAds,
-  pushAssetSetToLinkedIn,
+  setPromotionAdsChannelToggle,
   syncPromoChannelSpend,
-  pushAssetSetToMeta,
   runPromotionPlaybook,
   testGoogleAdsConnection,
   testLinkedInAdsConnection,
@@ -47,6 +45,7 @@ import {
   updateLinkedInCampaignStatus,
   updateMetaCampaignStatus,
 } from './actions';
+import type { AdChannelId } from '@/lib/promotions/channels/types';
 
 type AttributionChannelRow = {
   channel: string;
@@ -177,12 +176,19 @@ const LANDING_OPTIONS: { value: LandingTarget; label: string }[] = [
   { value: 'event', label: 'Event home' },
 ];
 
+/** Channel hint only shapes copy/UTMs — selecting one does not publish ads. */
 const CHANNEL_OPTIONS: { value: ChannelHint; label: string }[] = [
-  { value: 'meta', label: 'Meta (Facebook/Instagram)' },
-  { value: 'google', label: 'Google Ads' },
-  { value: 'linkedin', label: 'LinkedIn' },
-  { value: 'generic', label: 'Generic / other' },
+  { value: 'meta', label: 'Meta (packaging hint only)' },
+  { value: 'google', label: 'Google (packaging hint only)' },
+  { value: 'linkedin', label: 'LinkedIn (packaging hint only)' },
+  { value: 'generic', label: 'Generic / other (packaging hint only)' },
 ];
+
+type AdsTogglesState = {
+  metaAdsEnabled: boolean;
+  linkedInAdsEnabled: boolean;
+  googleAdsEnabled: boolean;
+};
 
 type LinkedInCampaignRow = {
   id: string;
@@ -237,6 +243,7 @@ type GoogleAdsCampaignRow = {
 
 export function PromotionsClient({
   event,
+  adsToggles: initialAdsToggles,
   skills,
   assetSets: initialSets,
   linkedInState: initialLinkedInState,
@@ -260,6 +267,8 @@ export function PromotionsClient({
     cfpOpen: boolean;
     ticketSaleOpen: boolean;
   };
+  /** Deployment-wide organizer toggles — no credentials. */
+  adsToggles: AdsTogglesState;
   skills: SkillSummary[];
   assetSets: AssetSetRow[];
   linkedInState: AdChannelConnectionState | null;
@@ -279,6 +288,7 @@ export function PromotionsClient({
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [assetSets, setAssetSets] = useState(initialSets);
+  const [adsToggles, setAdsToggles] = useState(initialAdsToggles);
   const [linkedInState, setLinkedInState] = useState(initialLinkedInState);
   const [linkedInCampaigns, setLinkedInCampaigns] =
     useState(initialCampaigns);
@@ -289,6 +299,10 @@ export function PromotionsClient({
     initialGoogleCampaigns
   );
   const [attribution, setAttribution] = useState(initialAttribution);
+
+  useEffect(() => {
+    setAdsToggles(initialAdsToggles);
+  }, [initialAdsToggles]);
 
   useEffect(() => {
     setAttribution(initialAttribution);
@@ -410,7 +424,6 @@ export function PromotionsClient({
   const [selectedId, setSelectedId] = useState<string | null>(
     initialSets[0]?.id ?? null
   );
-  const [dailyBudget, setDailyBudget] = useState('25.00');
   const [playbookChannel, setPlaybookChannel] = useState<ChannelHint | ''>('');
 
   const selected = useMemo(
@@ -591,30 +604,6 @@ export function PromotionsClient({
     }
   };
 
-  const handlePushLinkedIn = (assetSetId: string) => {
-    startTransition(async () => {
-      const result = await pushAssetSetToLinkedIn({
-        eventId: event.id,
-        slug: event.slug,
-        assetSetId,
-        dailyBudgetAmount: dailyBudget,
-        status: 'DRAFT',
-      });
-      if (!result.success) {
-        toast.error(
-          result.credentialError
-            ? `Credentials: ${result.error}`
-            : result.error
-        );
-        return;
-      }
-      toast.success(
-        `LinkedIn draft campaign created (${result.externalCampaignId}). UTMs preserved on ${result.landingUrls.length} creative(s).`
-      );
-      router.refresh();
-    });
-  };
-
   const handleTestLinkedIn = () => {
     startTransition(async () => {
       const result = await testLinkedInAdsConnection();
@@ -645,54 +634,6 @@ export function PromotionsClient({
         prev.map((c) => (c.id === campaignId ? { ...c, status } : c))
       );
       toast.success(`Campaign set to ${status}`);
-      router.refresh();
-    });
-  };
-
-  const handlePushMeta = (assetSetId: string) => {
-    startTransition(async () => {
-      const result = await pushAssetSetToMeta({
-        eventId: event.id,
-        slug: event.slug,
-        assetSetId,
-        dailyBudgetAmount: dailyBudget,
-        status: 'DRAFT',
-      });
-      if (!result.success) {
-        toast.error(
-          result.credentialError
-            ? `Credentials: ${result.error}`
-            : result.error
-        );
-        return;
-      }
-      toast.success(
-        `Meta draft campaign created (${result.externalCampaignId}). UTMs preserved on ${result.landingUrls.length} creative(s).`
-      );
-      router.refresh();
-    });
-  };
-
-  const handlePushGoogleAds = (assetSetId: string) => {
-    startTransition(async () => {
-      const result = await pushAssetSetToGoogleAds({
-        eventId: event.id,
-        slug: event.slug,
-        assetSetId,
-        dailyBudgetAmount: dailyBudget,
-        status: 'DRAFT',
-      });
-      if (!result.success) {
-        toast.error(
-          result.credentialError
-            ? `Credentials: ${result.error}`
-            : result.error
-        );
-        return;
-      }
-      toast.success(
-        `Google Ads draft campaign created (${result.externalCampaignId}). UTMs preserved on ${result.landingUrls.length} ad(s).`
-      );
       router.refresh();
     });
   };
@@ -787,6 +728,32 @@ export function PromotionsClient({
     });
   };
 
+  const handleAdsChannelToggle = (channel: AdChannelId, enabled: boolean) => {
+    startTransition(async () => {
+      const result = await setPromotionAdsChannelToggle({
+        eventId: event.id,
+        slug: event.slug,
+        channel,
+        enabled,
+      });
+      if (!result.success) {
+        toast.error(result.error);
+        return;
+      }
+      setAdsToggles(result.toggles);
+      const label =
+        channel === 'meta'
+          ? 'Meta Ads'
+          : channel === 'linkedin'
+            ? 'LinkedIn Ads'
+            : 'Google Ads';
+      toast.success(
+        enabled ? `${label} turned on for this site.` : `${label} turned off.`
+      );
+      router.refresh();
+    });
+  };
+
   const linkedInStatusColor =
     linkedInState?.status === 'connected'
       ? 'text-emerald-400'
@@ -814,20 +781,54 @@ export function PromotionsClient({
         <div className="flex items-center gap-2 text-purple-300">
           <Megaphone className="size-5" aria-hidden />
           <span className="text-xs font-semibold uppercase tracking-wider">
-            Promotions · skills library #437 + Meta / LinkedIn / Google Ads + attribution (#436 / #438 / #439 / #440 / #441)
+            Promotions
           </span>
         </div>
         <h1 className="text-2xl font-semibold text-white">
           Ad assets for {event.name}
         </h1>
-        <p className="max-w-3xl text-sm text-gray-400">
-          Run prebuilt promotion playbooks for a full asset pack (copy,
-          creative slots, targeting, schedule, UTM landings), generate
-          single-intent variants, then push packages to Meta Ads, Google Ads,
-          or LinkedIn Campaign Manager when Marketing API credentials are
-          connected.
-        </p>
       </header>
+
+      <section
+        className="rounded-xl border border-amber-500/30 bg-amber-950/20 p-5 space-y-3"
+        aria-labelledby="promotions-what-this-page-heading"
+      >
+        <h2
+          id="promotions-what-this-page-heading"
+          className="text-sm font-semibold text-amber-100"
+        >
+          What this page is for
+        </h2>
+        <div className="max-w-3xl space-y-2 text-sm text-amber-50/90">
+          <p>
+            <strong className="font-medium text-white">What it produces:</strong>{' '}
+            downloadable ad asset packages — headlines, body copy, call-to-action
+            text, optional image creatives, and landing URLs that already include
+            UTM tracking parameters so you can measure registrations later.
+          </p>
+          <p>
+            <strong className="font-medium text-white">
+              What this page does not do:
+            </strong>{' '}
+            it does <em>not</em> push, create, publish, or spend campaigns on
+            Meta, Google, or LinkedIn. Choosing a channel when you generate
+            assets is only a packaging hint (wording and UTM source labels).
+            Account toggles below control whether ConferenceOS may use a
+            connected ad account for connection tests and status management of
+            campaigns that already exist in this event — not platform campaign
+            creation from this page.
+          </p>
+          <p>
+            <strong className="font-medium text-white">
+              What you are expected to do with the output:
+            </strong>{' '}
+            export the JSON package (or copy the text and landing links), then
+            create and manage campaigns in Meta Ads Manager, Google Ads, or
+            LinkedIn Campaign Manager yourself. Keep the UTM-tagged landing
+            URLs so paid registrations can be attributed later.
+          </p>
+        </div>
+      </section>
 
       <section
         className="rounded-xl border border-gray-700 bg-gray-800/60 p-5 space-y-4"
@@ -1004,7 +1005,25 @@ export function PromotionsClient({
               </p>
             )}
           </div>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="inline-flex items-center gap-2 text-sm text-gray-200">
+              <input
+                type="checkbox"
+                role="switch"
+                checked={adsToggles.metaAdsEnabled}
+                disabled={isPending}
+                onChange={(e) =>
+                  handleAdsChannelToggle('meta', e.target.checked)
+                }
+                className="size-4 rounded border-gray-600"
+                aria-label="Use Meta Ads account for this site"
+              />
+              <span>
+                {adsToggles.metaAdsEnabled
+                  ? 'Account on'
+                  : 'Account off'}
+              </span>
+            </label>
             {metaState?.configured && !metaState.connected && (
               <a
                 href={`/api/integrations/meta/connect?eventSlug=${encodeURIComponent(event.slug)}`}
@@ -1019,7 +1038,7 @@ export function PromotionsClient({
                 <button
                   type="button"
                   onClick={handleTestMeta}
-                  disabled={isPending}
+                  disabled={isPending || !adsToggles.metaAdsEnabled}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-gray-600 bg-gray-800 px-3 py-1.5 text-sm text-gray-200 hover:bg-gray-700 disabled:opacity-50"
                 >
                   Test connection
@@ -1047,8 +1066,11 @@ export function PromotionsClient({
           </div>
         </div>
         <p className="text-[11px] text-gray-500">
-          Meta Ads require a Facebook/Instagram Page id for link creatives.
-          Campaigns are created PAUSED/DRAFT by default until you activate them.
+          Turn the account off to stop ConferenceOS from using it for
+          connection tests or campaign status management — credentials stay
+          stored until you disconnect. This page does not create Meta
+          campaigns; export the asset package and build ads in Meta Ads Manager.
+          Meta still needs a Page id for link creatives when used elsewhere.
         </p>
 
         {metaCampaigns.length > 0 && (
@@ -1086,7 +1108,14 @@ export function PromotionsClient({
                       <div className="flex flex-wrap gap-1">
                         <button
                           type="button"
-                          disabled={isPending}
+                          disabled={
+                            isPending || !adsToggles.metaAdsEnabled
+                          }
+                          title={
+                            !adsToggles.metaAdsEnabled
+                              ? 'Meta Ads is turned off for this site'
+                              : undefined
+                          }
                           onClick={() => handleMetaStatus(c.id, 'ACTIVE')}
                           className="inline-flex items-center gap-1 rounded border border-gray-600 px-2 py-1 hover:bg-gray-800 disabled:opacity-50"
                         >
@@ -1095,7 +1124,14 @@ export function PromotionsClient({
                         </button>
                         <button
                           type="button"
-                          disabled={isPending}
+                          disabled={
+                            isPending || !adsToggles.metaAdsEnabled
+                          }
+                          title={
+                            !adsToggles.metaAdsEnabled
+                              ? 'Meta Ads is turned off for this site'
+                              : undefined
+                          }
                           onClick={() => handleMetaStatus(c.id, 'PAUSED')}
                           className="inline-flex items-center gap-1 rounded border border-gray-600 px-2 py-1 hover:bg-gray-800 disabled:opacity-50"
                         >
@@ -1147,7 +1183,25 @@ export function PromotionsClient({
                 </p>
               )}
           </div>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="inline-flex items-center gap-2 text-sm text-gray-200">
+              <input
+                type="checkbox"
+                role="switch"
+                checked={adsToggles.linkedInAdsEnabled}
+                disabled={isPending}
+                onChange={(e) =>
+                  handleAdsChannelToggle('linkedin', e.target.checked)
+                }
+                className="size-4 rounded border-gray-600"
+                aria-label="Use LinkedIn Ads account for this site"
+              />
+              <span>
+                {adsToggles.linkedInAdsEnabled
+                  ? 'Account on'
+                  : 'Account off'}
+              </span>
+            </label>
             {linkedInState?.configured && !linkedInState.connected && (
               <a
                 href={`/api/integrations/linkedin/connect?eventSlug=${encodeURIComponent(event.slug)}`}
@@ -1162,7 +1216,7 @@ export function PromotionsClient({
                 <button
                   type="button"
                   onClick={handleTestLinkedIn}
-                  disabled={isPending}
+                  disabled={isPending || !adsToggles.linkedInAdsEnabled}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-gray-600 bg-gray-800 px-3 py-1.5 text-sm text-gray-200 hover:bg-gray-700 disabled:opacity-50"
                 >
                   Test connection
@@ -1190,8 +1244,11 @@ export function PromotionsClient({
           </div>
         </div>
         <p className="text-[11px] text-gray-500">
-          LinkedIn tools may not be used to discriminate based on personal
-          characteristics such as gender, age, race, or ethnicity.
+          Turn the account off to stop ConferenceOS from using LinkedIn for
+          connection tests or campaign status management. This page does not
+          create LinkedIn campaigns — export the package and build ads in
+          Campaign Manager. LinkedIn tools may not be used to discriminate based
+          on personal characteristics such as gender, age, race, or ethnicity.
         </p>
 
         {linkedInCampaigns.length > 0 && (
@@ -1229,7 +1286,14 @@ export function PromotionsClient({
                       <div className="flex flex-wrap gap-1">
                         <button
                           type="button"
-                          disabled={isPending}
+                          disabled={
+                            isPending || !adsToggles.linkedInAdsEnabled
+                          }
+                          title={
+                            !adsToggles.linkedInAdsEnabled
+                              ? 'LinkedIn Ads is turned off for this site'
+                              : undefined
+                          }
                           onClick={() => handleLinkedInStatus(c.id, 'ACTIVE')}
                           className="inline-flex items-center gap-1 rounded border border-gray-600 px-2 py-1 hover:bg-gray-800 disabled:opacity-50"
                         >
@@ -1238,7 +1302,14 @@ export function PromotionsClient({
                         </button>
                         <button
                           type="button"
-                          disabled={isPending}
+                          disabled={
+                            isPending || !adsToggles.linkedInAdsEnabled
+                          }
+                          title={
+                            !adsToggles.linkedInAdsEnabled
+                              ? 'LinkedIn Ads is turned off for this site'
+                              : undefined
+                          }
                           onClick={() => handleLinkedInStatus(c.id, 'PAUSED')}
                           className="inline-flex items-center gap-1 rounded border border-gray-600 px-2 py-1 hover:bg-gray-800 disabled:opacity-50"
                         >
@@ -1290,7 +1361,25 @@ export function PromotionsClient({
                 </p>
               )}
           </div>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="inline-flex items-center gap-2 text-sm text-gray-200">
+              <input
+                type="checkbox"
+                role="switch"
+                checked={adsToggles.googleAdsEnabled}
+                disabled={isPending}
+                onChange={(e) =>
+                  handleAdsChannelToggle('google', e.target.checked)
+                }
+                className="size-4 rounded border-gray-600"
+                aria-label="Use Google Ads account for this site"
+              />
+              <span>
+                {adsToggles.googleAdsEnabled
+                  ? 'Account on'
+                  : 'Account off'}
+              </span>
+            </label>
             {googleAdsState?.configured && !googleAdsState.connected && (
               <a
                 href={`/api/integrations/google-ads/connect?eventSlug=${encodeURIComponent(event.slug)}`}
@@ -1305,7 +1394,7 @@ export function PromotionsClient({
                 <button
                   type="button"
                   onClick={handleTestGoogleAds}
-                  disabled={isPending}
+                  disabled={isPending || !adsToggles.googleAdsEnabled}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-gray-600 bg-gray-800 px-3 py-1.5 text-sm text-gray-200 hover:bg-gray-700 disabled:opacity-50"
                 >
                   Test connection
@@ -1334,9 +1423,10 @@ export function PromotionsClient({
           </div>
         </div>
         <p className="text-[11px] text-gray-500">
-          Creates Search campaigns with ad groups and responsive search ads.
-          Final URLs keep package UTMs. Google maps DRAFT to PAUSED until you
-          activate.
+          Turn the account off to stop ConferenceOS from using Google Ads for
+          connection tests or campaign status management. This page does not
+          create Google campaigns — export the package and build Search ads in
+          Google Ads. Keep package UTMs on final URLs.
         </p>
 
         {googleAdsCampaigns.length > 0 && (
@@ -1380,7 +1470,14 @@ export function PromotionsClient({
                       <div className="flex flex-wrap gap-1">
                         <button
                           type="button"
-                          disabled={isPending}
+                          disabled={
+                            isPending || !adsToggles.googleAdsEnabled
+                          }
+                          title={
+                            !adsToggles.googleAdsEnabled
+                              ? 'Google Ads is turned off for this site'
+                              : undefined
+                          }
                           onClick={() => handleGoogleAdsStatus(c.id, 'ACTIVE')}
                           className="inline-flex items-center gap-1 rounded border border-gray-600 px-2 py-1 hover:bg-gray-800 disabled:opacity-50"
                         >
@@ -1389,7 +1486,14 @@ export function PromotionsClient({
                         </button>
                         <button
                           type="button"
-                          disabled={isPending}
+                          disabled={
+                            isPending || !adsToggles.googleAdsEnabled
+                          }
+                          title={
+                            !adsToggles.googleAdsEnabled
+                              ? 'Google Ads is turned off for this site'
+                              : undefined
+                          }
                           onClick={() => handleGoogleAdsStatus(c.id, 'PAUSED')}
                           className="inline-flex items-center gap-1 rounded border border-gray-600 px-2 py-1 hover:bg-gray-800 disabled:opacity-50"
                         >
@@ -1425,7 +1529,7 @@ export function PromotionsClient({
             </p>
           </div>
           <label className="block space-y-1 text-xs text-gray-300">
-            <span>Channel override (optional)</span>
+            <span>Channel packaging hint (optional — does not publish)</span>
             <select
               value={playbookChannel}
               onChange={(e) =>
@@ -1517,7 +1621,9 @@ export function PromotionsClient({
             </select>
           </label>
           <label className="block space-y-1.5 text-sm">
-            <span className="text-gray-300">Channel (UTM source)</span>
+            <span className="text-gray-300">
+              Channel packaging hint (does not publish)
+            </span>
             <select
               value={channelHint}
               onChange={(e) => setChannelHint(e.target.value as ChannelHint)}
@@ -1640,59 +1746,6 @@ export function PromotionsClient({
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <label className="flex items-center gap-1.5 text-xs text-gray-400">
-                    Daily budget ($)
-                    <input
-                      type="text"
-                      inputMode="decimal"
-                      value={dailyBudget}
-                      onChange={(e) => setDailyBudget(e.target.value)}
-                      className="w-20 rounded border border-gray-600 bg-gray-900 px-2 py-1 text-white"
-                      aria-label="Channel daily budget USD"
-                    />
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => handlePushMeta(selected.id)}
-                    disabled={isPending || !metaState?.connected}
-                    title={
-                      metaState?.connected
-                        ? 'Create a PAUSED campaign in Meta Ads Manager'
-                        : 'Connect Meta Ads first'
-                    }
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
-                  >
-                    <Link2 className="size-3.5" aria-hidden />
-                    Push to Meta
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handlePushLinkedIn(selected.id)}
-                    disabled={isPending || !linkedInState?.connected}
-                    title={
-                      linkedInState?.connected
-                        ? 'Create a DRAFT campaign in Campaign Manager'
-                        : 'Connect LinkedIn Marketing first'
-                    }
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-sky-500 disabled:opacity-50"
-                  >
-                    <Link2 className="size-3.5" aria-hidden />
-                    Push to LinkedIn
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handlePushGoogleAds(selected.id)}
-                    disabled={isPending || !googleAdsState?.connected}
-                    title={
-                      googleAdsState?.connected
-                        ? 'Create a DRAFT Search campaign + ad group + RSA ads'
-                        : 'Connect Google Ads first'
-                    }
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-amber-500 disabled:opacity-50"
-                  >
-                    <Link2 className="size-3.5" aria-hidden />
-                    Push to Google Ads
-                  </button>
                   <button
                     type="button"
                     onClick={() => handleExport(selected.id)}

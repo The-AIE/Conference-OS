@@ -30,7 +30,12 @@ export type CampaignIntent = (typeof CAMPAIGN_INTENTS)[number];
 export const LANDING_TARGETS = ['register', 'cfp', 'event'] as const;
 export type LandingTarget = (typeof LANDING_TARGETS)[number];
 
-/** Soft channel hint for future adapters — does not create campaigns yet. */
+/**
+ * Soft channel packaging hint for copy/UTM shape (#1219).
+ * Selecting a hint does not create or push campaigns on Meta/Google/LinkedIn.
+ * The promotions page produces downloadable ad asset packages only — organizers
+ * paste them into the ad platform tools themselves.
+ */
 export const CHANNEL_HINTS = ['meta', 'google', 'linkedin', 'generic'] as const;
 export type ChannelHint = (typeof CHANNEL_HINTS)[number];
 
