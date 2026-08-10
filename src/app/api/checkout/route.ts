@@ -158,6 +158,9 @@ export async function GET(request: NextRequest) {
       payment_method_types: ['card'],
       mode: 'payment',
       customer_email: registration.email,
+      // #20: Stripe Tax capability. Jurisdiction registration is a per-organizer
+      // go-live action (same pattern as #92), not configured in application code.
+      automatic_tax: { enabled: true },
       line_items: [
         {
           price_data: {
@@ -176,6 +179,7 @@ export async function GET(request: NextRequest) {
         eventId: registration.eventId,
       },
       payment_intent_data: {
+        // TODO(#20): set statement_descriptor from Organization.statementDescriptor once that field lands
         metadata: {
           registrationId: registration.id,
           eventId: registration.eventId,

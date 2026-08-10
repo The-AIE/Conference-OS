@@ -183,6 +183,7 @@ describe("Group Stripe checkout", () => {
     );
     expect(mocks.sessionCreate).toHaveBeenCalledWith(
       expect.objectContaining({
+        automatic_tax: { enabled: true },
         metadata: {
           groupOrderId: "group-order-1",
           eventId: "event-1",

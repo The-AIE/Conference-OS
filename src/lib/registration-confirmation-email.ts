@@ -1,0 +1,141 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+/**
+ * Post-purchase registration confirmation email (#20 chargeback defense).
+ * Includes event name, date, and a refund-policy link. Delivery is best-effort:
+ * callers must not fail the Stripe webhook on email errors.
+ */
+
+import { format } from 'date-fns';
+import { buildConfirmationUrl } from '@/lib/confirmation-token';
+import { isResendConfigured, sendEmail } from '@/lib/resend';
+import { escapeHtml } from '@/lib/safe-html';
+
+export type RegistrationConfirmationEmailInput = {
+  to: string;
+  firstName: string;
+  lastName: string;
+  eventName: string;
+  eventStartDate: Date;
+  eventSlug: string;
+  registrationId: string;
+  ticketName: string;
+  /** Optional absolute origin; falls back to NEXT_PUBLIC_APP_URL. */
+  appOrigin?: string;
+  /** Test seam. */
+  send?: typeof sendEmail;
+};
+
+function resolveOrigin(appOrigin?: string): string {
+  const raw =
+    appOrigin?.trim() ||
+    process.env.NEXT_PUBLIC_APP_URL?.trim() ||
+    'https://conferenceos.app';
+  return raw.replace(/\/$/, '');
+}
+
+export function buildRegistrationConfirmationEmailContent(input: {
+  firstName: string;
+  lastName: string;
+  eventName: string;
+  eventStartDate: Date;
+  ticketName: string;
+  registrationId: string;
+  refundsUrl: string;
+  confirmationUrl: string;
+}): { subject: string; html: string; text: string } {
+  const name = `${input.firstName} ${input.lastName}`.trim() || 'there';
+  const eventDate = format(input.eventStartDate, 'MMMM d, yyyy');
+  const subject = `Registration confirmed — ${input.eventName}`;
+  const safeName = escapeHtml(name);
+  const safeEvent = escapeHtml(input.eventName);
+  const safeDate = escapeHtml(eventDate);
+  const safeTicket = escapeHtml(input.ticketName);
+  const safeRegId = escapeHtml(input.registrationId);
+  const safeRefunds = escapeHtml(input.refundsUrl);
+  const safeConfirm = escapeHtml(input.confirmationUrl);
+
+  const html = `
+<p>Hi ${safeName},</p>
+<p>Your registration for <strong>${safeEvent}</strong> is confirmed.</p>
+<ul>
+  <li><strong>Event:</strong> ${safeEvent}</li>
+  <li><strong>Date:</strong> ${safeDate}</li>
+  <li><strong>Ticket:</strong> ${safeTicket}</li>
+  <li><strong>Confirmation ID:</strong> ${safeRegId}</li>
+</ul>
+<p><a href="${safeConfirm}">View your confirmation</a></p>
+<p>Refunds and transfers are governed by our
+<a href="${safeRefunds}">refund policy</a>.</p>
+<p>See you at the event.</p>
+`.trim();
+
+  const text = [
+    `Hi ${name},`,
+    '',
+    `Your registration for ${input.eventName} is confirmed.`,
+    `Event: ${input.eventName}`,
+    `Date: ${eventDate}`,
+    `Ticket: ${input.ticketName}`,
+    `Confirmation ID: ${input.registrationId}`,
+    '',
+    `View your confirmation: ${input.confirmationUrl}`,
+    `Refund policy: ${input.refundsUrl}`,
+    '',
+    'See you at the event.',
+  ].join('\n');
+
+  return { subject, html, text };
+}
+
+export async function sendRegistrationConfirmationEmail(
+  input: RegistrationConfirmationEmailInput
+): Promise<
+  | { sent: true; id?: string }
+  | { sent: false; reason: 'resend_unconfigured' | 'delivery_failed' }
+> {
+  if (!isResendConfigured() && !input.send) {
+    return { sent: false, reason: 'resend_unconfigured' };
+  }
+
+  const origin = resolveOrigin(input.appOrigin);
+  const refundsUrl = `${origin}/refunds`;
+  // Guests have no Clerk session; bare registrationId is not a capability.
+  // Match checkout success_url: signed token via issueConfirmationToken.
+  const confirmationUrl = buildConfirmationUrl(
+    input.eventSlug,
+    input.registrationId,
+    { baseUrl: origin }
+  );
+  const content = buildRegistrationConfirmationEmailContent({
+    firstName: input.firstName,
+    lastName: input.lastName,
+    eventName: input.eventName,
+    eventStartDate: input.eventStartDate,
+    ticketName: input.ticketName,
+    registrationId: input.registrationId,
+    refundsUrl,
+    confirmationUrl,
+  });
+
+  const send = input.send ?? sendEmail;
+  const delivery = await send({
+    to: input.to,
+    subject: content.subject,
+    html: content.html,
+    text: content.text,
+    idempotencyKey: `registration-confirmation:${input.registrationId}`,
+  });
+
+  if (delivery.success) {
+    return { sent: true };
+  }
+  if ('skipped' in delivery && delivery.skipped) {
+    return { sent: false, reason: 'resend_unconfigured' };
+  }
+  return { sent: false, reason: 'delivery_failed' };
+}

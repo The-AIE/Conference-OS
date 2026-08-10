@@ -89,6 +89,7 @@ describe('Stripe checkout inventory handoff', () => {
     );
     expect(mocks.sessionCreate).toHaveBeenCalledWith(
       expect.objectContaining({
+        automatic_tax: { enabled: true },
         metadata: {
           registrationId: 'registration-1',
           eventId: 'event-1',

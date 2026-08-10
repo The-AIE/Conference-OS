@@ -22,6 +22,7 @@ import type {
 import type { RegistrationQuery } from '@/lib/ticketing-query';
 import {
   archiveRegistrationQuestion,
+  bulkRefundRegistrations,
   markInvoicePaid,
   saveRegistrationQuestion,
   sendInvoiceWithStripe,
@@ -95,6 +96,11 @@ export default function RegistrationsManagerClient({
     useState<QuestionForm>(EMPTY_QUESTION);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [selectedRegistrationIds, setSelectedRegistrationIds] = useState<
+    string[]
+  >([]);
+  const [refundReason, setRefundReason] = useState('');
+  const [refundSummary, setRefundSummary] = useState<string | null>(null);
   const basePath = `/organizer/events/${slug}/registrations`;
   const queryValues = {
     sort: query.sort,
@@ -104,6 +110,104 @@ export default function RegistrationsManagerClient({
     codeId: query.codeId,
     cursor: query.cursor || undefined,
     page: query.page > 1 ? query.page : undefined,
+  };
+
+  const refundableOnPage = page.rows.filter(
+    (registration) =>
+      registration.status === 'CONFIRMED' ||
+      registration.status === 'CHECKED_IN'
+  );
+
+  const toggleRegistration = (id: string, checked: boolean) => {
+    setSelectedRegistrationIds((current) =>
+      checked
+        ? current.includes(id)
+          ? current
+          : [...current, id]
+        : current.filter((entry) => entry !== id)
+    );
+  };
+
+  const toggleSelectAllRefundable = (checked: boolean) => {
+    if (!checked) {
+      setSelectedRegistrationIds([]);
+      return;
+    }
+    setSelectedRegistrationIds(refundableOnPage.map((row) => row.id));
+  };
+
+  const runBulkRefund = async () => {
+    if (selectedRegistrationIds.length === 0) {
+      setError('Select at least one registration to refund');
+      return;
+    }
+    if (!refundReason.trim()) {
+      setError('Enter a refund reason');
+      return;
+    }
+
+    // Irreversible money action — match admin window.confirm pattern used
+    // elsewhere (ticket delete, discount archive, etc.).
+    const selectedRows = page.rows.filter((row) =>
+      selectedRegistrationIds.includes(row.id)
+    );
+    const knownAmounts = selectedRows
+      .map((row) => row.amountPaidCents)
+      .filter((cents): cents is number => cents != null && cents >= 0);
+    const totalLabel =
+      knownAmounts.length === selectedRegistrationIds.length
+        ? formatCurrency(knownAmounts.reduce((sum, c) => sum + c, 0))
+        : knownAmounts.length > 0
+          ? `at least ${formatCurrency(knownAmounts.reduce((sum, c) => sum + c, 0))} (some amounts unavailable)`
+          : 'an unknown total (amounts unavailable on this page)';
+    const confirmed = window.confirm(
+      `Refund ${selectedRegistrationIds.length} registration(s) totaling ${totalLabel}?\n\nThis issues Stripe refunds and cannot be undone.\n\nReason: ${refundReason.trim()}`
+    );
+    if (!confirmed) return;
+
+    setIsLoading(true);
+    setError(null);
+    setRefundSummary(null);
+    const result = await bulkRefundRegistrations({
+      eventId: event.id,
+      registrationIds: selectedRegistrationIds,
+      reason: refundReason.trim(),
+    });
+    setIsLoading(false);
+    if ('error' in result && result.error) {
+      setError(result.error);
+      return;
+    }
+    if (!('data' in result) || !result.data) {
+      setError('Failed to process refunds');
+      return;
+    }
+    const results = result.data.results;
+    const okCount = results.filter((r) => r.ok).length;
+    const unrecorded = results.filter(
+      (r) => !r.ok && 'unrecorded' in r && r.unrecorded
+    );
+    const failCount = results.length - okCount - unrecorded.length;
+    const failLines = results
+      .filter((r) => !r.ok)
+      .map((r) => (r.ok ? '' : `${r.registrationId}: ${r.error}`))
+      .filter(Boolean)
+      .slice(0, 5);
+    const parts = [`Refunded ${okCount} of ${results.length}`];
+    if (unrecorded.length > 0) {
+      parts.push(
+        `${unrecorded.length} REFUNDED-BUT-UNRECORDED (Stripe ok, DB failed — reconcile)`
+      );
+    }
+    if (failCount > 0) {
+      parts.push(
+        `${failCount} failed${failLines.length ? ` (${failLines.join('; ')})` : ''}`
+      );
+    }
+    setRefundSummary(parts.join(' · '));
+    setSelectedRegistrationIds([]);
+    setRefundReason('');
+    router.refresh();
   };
 
   const markPaid = async (invoiceId: string) => {
@@ -236,6 +340,14 @@ export default function RegistrationsManagerClient({
           {error}
         </div>
       )}
+      {refundSummary && (
+        <div
+          role="status"
+          className="rounded border border-green-700 bg-green-900/40 px-4 py-3 text-green-100"
+        >
+          {refundSummary}
+        </div>
+      )}
       <section>
         <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
           <div>
@@ -244,7 +356,34 @@ export default function RegistrationsManagerClient({
               Search, sort, and review attendee payment and check-in status.
             </p>
           </div>
-          
+        </div>
+        <div className="mb-4 flex flex-wrap items-end gap-3 rounded border border-gray-700 bg-gray-800/60 p-4">
+          <div className="min-w-[16rem] flex-1">
+            <label
+              htmlFor="bulk-refund-reason"
+              className="mb-1 block text-sm font-medium text-gray-300"
+            >
+              Bulk refund reason
+            </label>
+            <input
+              id="bulk-refund-reason"
+              type="text"
+              maxLength={500}
+              value={refundReason}
+              onChange={(e) => setRefundReason(e.target.value)}
+              placeholder="Reason for proactive refund (required)"
+              className="w-full rounded border border-gray-600 bg-gray-700 px-3 py-2 text-sm"
+              disabled={isLoading}
+            />
+          </div>
+          <button
+            type="button"
+            disabled={isLoading || selectedRegistrationIds.length === 0}
+            onClick={() => void runBulkRefund()}
+            className="rounded bg-red-700 px-4 py-2 text-sm font-medium text-white hover:bg-red-600 disabled:cursor-not-allowed disabled:bg-gray-600"
+          >
+            Refund selected ({selectedRegistrationIds.length})
+          </button>
         </div>
 
         {query.codeId && (
@@ -294,6 +433,23 @@ export default function RegistrationsManagerClient({
           <table className="w-full">
             <thead className="bg-gray-800">
               <tr>
+                <th className="px-3 py-3 text-left">
+                  <span className="sr-only">Select for refund</span>
+                  <input
+                    type="checkbox"
+                    aria-label="Select all refundable registrations on this page"
+                    checked={
+                      refundableOnPage.length > 0 &&
+                      refundableOnPage.every((row) =>
+                        selectedRegistrationIds.includes(row.id)
+                      )
+                    }
+                    onChange={(e) =>
+                      toggleSelectAllRefundable(e.target.checked)
+                    }
+                    disabled={isLoading || refundableOnPage.length === 0}
+                  />
+                </th>
                 <SortableHeader label="Name" field="name" currentSort={query.sort} currentDirection={query.direction} basePath={basePath} query={queryValues} />
                 <SortableHeader label="Email" field="email" currentSort={query.sort} currentDirection={query.direction} basePath={basePath} query={queryValues} />
                 <th className="px-4 py-3 text-left font-semibold">Contact verify</th>
@@ -306,8 +462,23 @@ export default function RegistrationsManagerClient({
               </tr>
             </thead>
             <tbody>
-              {page.rows.map((registration) => (
+              {page.rows.map((registration) => {
+                const canRefund =
+                  registration.status === 'CONFIRMED' ||
+                  registration.status === 'CHECKED_IN';
+                return (
                 <tr key={registration.id} className="border-t border-gray-700">
+                  <td className="px-3 py-3">
+                    <input
+                      type="checkbox"
+                      aria-label={`Select ${registration.firstName} ${registration.lastName} for refund`}
+                      checked={selectedRegistrationIds.includes(registration.id)}
+                      disabled={!canRefund || isLoading}
+                      onChange={(e) =>
+                        toggleRegistration(registration.id, e.target.checked)
+                      }
+                    />
+                  </td>
                   <td className="px-4 py-3">{registration.firstName} {registration.lastName}</td>
                   <td className="px-4 py-3 text-sm">{registration.email}</td>
                   <td className="px-4 py-3 text-xs">
@@ -370,7 +541,8 @@ export default function RegistrationsManagerClient({
                   <td className="px-4 py-3 text-sm">{new Date(registration.createdAt).toLocaleDateString()}</td>
                   <td className="px-4 py-3 text-sm">{registration.checkInAt ? new Date(registration.checkInAt).toLocaleString() : '—'}</td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
           {page.rows.length === 0 && <p className="p-8 text-center text-gray-400">No registrations match these filters.</p>}

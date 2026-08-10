@@ -26,8 +26,80 @@ import { createLogger } from '@/lib/logger';
 import { onRegistrationConfirmedForWebinarSync } from '@/lib/esp/webinar-registrant-dispatch';
 import { ACTIVITY_EVENT_NAMES } from '@/lib/activity-write';
 import { recordActivity } from '@/lib/activity-write-server';
+import { checkAllInPricingInvariant } from '@/lib/all-in-pricing';
+import { sendRegistrationConfirmationEmail } from '@/lib/registration-confirmation-email';
 
 const log = createLogger('stripe-webhook');
+
+/**
+ * Observability-only: log when charged total exceeds displayed subtotal +
+ * disclosed Stripe tax. Never throws — payment confirmation must not fail
+ * because of a reporting check.
+ *
+ * TODO(#20): persist session.amount_subtotal / total_details.amount_tax on
+ * Registration (or adjacent JSON) when a column lands — no schema in this lane.
+ */
+function observeAllInPricingAndTaxSnapshot(
+  session: Stripe.Checkout.Session,
+  context: { kind: 'registration' | 'group_order'; id: string }
+): void {
+  try {
+    const amountSubtotal =
+      typeof session.amount_subtotal === 'number' ? session.amount_subtotal : null;
+    const amountTax =
+      typeof session.total_details?.amount_tax === 'number'
+        ? session.total_details.amount_tax
+        : null;
+
+    log.info('Checkout payment tax snapshot', {
+      kind: context.kind,
+      id: context.id,
+      sessionId: session.id,
+      amountTotal: session.amount_total ?? null,
+      amountSubtotal,
+      amountTax,
+    });
+
+    // Prefer Stripe's line-item subtotal as the post-discount displayed total
+    // the Checkout Session actually charged against (pre-tax). Detects silent
+    // non-tax add-ons that inflate amount_total beyond disclosed tax.
+    if (amountSubtotal != null) {
+      // Checkout Session exposes tax via total_details.amount_tax (typed);
+      // total_tax_amounts is an Invoice-shaped fallback only used in unit tests.
+      const check = checkAllInPricingInvariant({
+        displayedPriceCents: amountSubtotal,
+        session: {
+          amount_total: session.amount_total,
+          total_details: session.total_details
+            ? { amount_tax: session.total_details.amount_tax }
+            : null,
+        },
+      });
+      if (!check.ok) {
+        log.error(
+          'All-in pricing invariant FAILED on checkout.session.completed',
+          undefined,
+          {
+            code: 'ERR_PAY_ALLIN',
+            kind: context.kind,
+            id: context.id,
+            sessionId: session.id,
+            displayedPriceCents: check.displayedPriceCents,
+            amountTotalCents: check.amountTotalCents,
+            disclosedTaxCents: check.disclosedTaxCents,
+            excessCents: check.excessCents,
+          }
+        );
+      }
+    }
+  } catch (err) {
+    log.error('All-in pricing observe path errored (ignored)', err, {
+      code: 'ERR_PAY_ALLIN',
+      kind: context.kind,
+      id: context.id,
+    });
+  }
+}
 
 function paymentIntentId(session: Stripe.Checkout.Session): string | null {
   if (typeof session.payment_intent === 'string') return session.payment_intent;
@@ -241,6 +313,10 @@ export async function POST(request: NextRequest) {
           return errorResponse('ERR_PAY_002');
         }
         const confirmation = await confirmPaidGroupOrder(session);
+        observeAllInPricingAndTaxSnapshot(session, {
+          kind: 'group_order',
+          id: confirmation.order.id,
+        });
         if (confirmation.newlyConfirmed) {
           await notifySlackRegistrationConfirmed({
             eventId: confirmation.order.eventId,
@@ -291,6 +367,12 @@ export async function POST(request: NextRequest) {
         log.info('Registration confirmed with payment', {
           registrationId: confirmation.registration.id,
         });
+
+        observeAllInPricingAndTaxSnapshot(session, {
+          kind: 'registration',
+          id: confirmation.registration.id,
+        });
+
         if (confirmation.newlyConfirmed) {
           await notifySlackRegistrationConfirmed({
             eventId: confirmation.registration.eventId,
@@ -301,10 +383,23 @@ export async function POST(request: NextRequest) {
             sourceKey: `registration:${confirmation.registration.id}`,
           });
 
-          // #246: paid conversion — attribute referral from UTM content / stored fields.
-          // Also loads name/email for the #789 activity row.
+          // Load attendee fields once for activity, referral, and email.
+          // Failures here must not block independent side effects below.
+          let reg: {
+            id: string;
+            eventId: string;
+            email: string;
+            firstName: string;
+            lastName: string;
+            status: string;
+            clerkUserId: string | null;
+            lastTouchUtmContent: string | null;
+            firstTouchUtmContent: string | null;
+            event: { name: string; slug: string; startDate: Date };
+            ticketType: { name: string };
+          } | null = null;
           try {
-            const reg = await prisma.registration.findUnique({
+            reg = await prisma.registration.findUnique({
               where: { id: confirmation.registration.id },
               select: {
                 id: true,
@@ -316,8 +411,30 @@ export async function POST(request: NextRequest) {
                 clerkUserId: true,
                 lastTouchUtmContent: true,
                 firstTouchUtmContent: true,
+                event: {
+                  select: {
+                    name: true,
+                    slug: true,
+                    startDate: true,
+                  },
+                },
+                ticketType: { select: { name: true } },
               },
             });
+          } catch (loadError) {
+            log.error(
+              'Failed to load registration for post-confirm side effects',
+              loadError,
+              {
+                code: 'ERR_API_004',
+                registrationId: confirmation.registration.id,
+              }
+            );
+          }
+
+          // #246: paid conversion — attribute referral from UTM content / stored fields.
+          // Also writes the #789 activity row. Isolated so it cannot kill email.
+          try {
             if (reg) {
               const paidName = `${reg.firstName} ${reg.lastName}`.trim();
               await recordActivity({
@@ -351,6 +468,34 @@ export async function POST(request: NextRequest) {
             log.error('Referral conversion on paid confirmation failed', referralError, {
               code: 'ERR_INT_002',
             });
+          }
+
+          // #20 chargeback defense: confirmation email with event + refund policy.
+          // Own try/catch — must not be suppressed by referral/activity errors.
+          // Best-effort — never fail the webhook on email delivery.
+          // newlyConfirmed gate + Resend idempotency key preserved.
+          try {
+            if (reg) {
+              await sendRegistrationConfirmationEmail({
+                to: reg.email,
+                firstName: reg.firstName,
+                lastName: reg.lastName,
+                eventName: reg.event.name,
+                eventStartDate: reg.event.startDate,
+                eventSlug: reg.event.slug,
+                registrationId: reg.id,
+                ticketName: reg.ticketType.name,
+              });
+            }
+          } catch (emailError) {
+            log.error(
+              'Registration confirmation email failed (webhook still succeeds)',
+              emailError,
+              {
+                code: 'ERR_EMAIL_002',
+                registrationId: confirmation.registration.id,
+              }
+            );
           }
 
           // #469: virtual ticket → auto-enroll Beehiiv webinars + enqueue push.

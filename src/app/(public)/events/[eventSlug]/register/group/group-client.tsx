@@ -81,8 +81,20 @@ export default function GroupRegistrationClient({
           · ${(groupOrder.amountCents / 100).toFixed(2)} ·{" "}
           {groupOrder.paymentStatus.toLowerCase()}
         </p>
+        {groupOrder.amountCents > 0 && (
+          <p className="mt-1 text-sm text-gray-500">
+            Applicable tax calculated at checkout.
+          </p>
+        )}
         <p className="mt-1 text-sm text-gray-600">
           Claims close {new Date(groupOrder.claimExpiresAt).toLocaleString()}.
+        </p>
+        <p className="mt-1 text-sm text-gray-500">
+          See our{" "}
+          <Link href="/refunds" className="underline hover:text-gray-800">
+            refund policy
+          </Link>
+          .
         </p>
         {groupOrder.ticketOrder?.invoice && (
           <a
@@ -327,6 +339,12 @@ export default function GroupRegistrationClient({
               </option>
             ))}
           </select>
+          <p className="mt-1 text-sm text-gray-500">
+            Applicable tax calculated at checkout.{" "}
+            <Link href="/refunds" className="underline hover:text-gray-800">
+              Refund policy
+            </Link>
+          </p>
         </label>
         <div className="grid gap-4 sm:grid-cols-2">
           <label htmlFor="group-quantity">

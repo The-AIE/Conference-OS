@@ -726,6 +726,18 @@ export default function RegisterClient({
               <p className="text-gray-600">Total Price</p>
               <p className="text-2xl font-bold text-gray-900">${priceDisplay}</p>
             </div>
+            {calculatePrice > 0 && (
+              <p className="mt-2 text-sm text-gray-500">
+                Applicable tax calculated at checkout.
+              </p>
+            )}
+            <p className="mt-2 text-sm text-gray-500">
+              By continuing you agree to our{' '}
+              <Link href="/refunds" className="underline hover:text-gray-800">
+                refund policy
+              </Link>
+              .
+            </p>
           </div>
 
           {calculatePrice > 0 && (

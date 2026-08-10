@@ -411,7 +411,7 @@ export default async function ConfirmationPage({
           />
         )}
 
-        {/* Help Text */}
+        {/* Help Text + refund policy (#20 chargeback defense) */}
         <div className="mt-12 text-center">
           <p className="text-gray-600">
             A confirmation email has been sent to{' '}
@@ -419,6 +419,16 @@ export default async function ConfirmationPage({
           </p>
           <p className="text-sm text-gray-500 mt-2">
             Please check your email for your ticket details and event information.
+          </p>
+          <p className="mt-3 text-sm text-gray-500">
+            Refunds and transfers are subject to our{' '}
+            <Link
+              href="/refunds"
+              className="font-medium text-nebula-600 underline hover:text-nebula-700"
+            >
+              refund policy
+            </Link>
+            .
           </p>
         </div>
       </div>

@@ -874,3 +874,323 @@ export async function sendInvoiceWithStripe(invoiceId: string, eventId: string) 
     return { error: 'Failed to create Stripe invoice' };
   }
 }
+
+export type BulkRefundItemResult =
+  | {
+      registrationId: string;
+      ok: true;
+      refundId: string;
+      previousStatus: RegistrationStatus;
+      amountCents?: number;
+    }
+  | {
+      registrationId: string;
+      ok: false;
+      error: string;
+      /** Present when Stripe refund succeeded but local status/audit did not. */
+      refundId?: string;
+      /** Stripe money moved; DB row(s) not committed — must reconcile manually. */
+      unrecorded?: true;
+    };
+
+/**
+ * Cap per server-action call. Each item is a sequential Stripe refund plus a
+ * DB transaction; serverless functions have a hard wall-clock limit, so larger
+ * admin selections must be split into multiple confirmed batches.
+ * Not exported: "use server" files may only export async functions.
+ */
+const BULK_REFUND_MAX_BATCH = 20;
+
+/**
+ * Resolve the per-seat refund amount in cents, or null when unknown.
+ * Preference: immutable paidAmountCents (single-ticket Checkout, includes tax)
+ * → group order unitPriceCents (pre-tax seat price stamped on GroupOrder).
+ * Shared PaymentIntents without a reliable per-seat amount must be refused.
+ */
+function resolveRefundAmountCents(registration: {
+  paidAmountCents: number | null;
+  groupSeat: {
+    groupOrder: { unitPriceCents: number } | null;
+  } | null;
+}): number | null {
+  if (
+    typeof registration.paidAmountCents === 'number' &&
+    Number.isInteger(registration.paidAmountCents) &&
+    registration.paidAmountCents > 0
+  ) {
+    return registration.paidAmountCents;
+  }
+  const unit = registration.groupSeat?.groupOrder?.unitPriceCents;
+  if (typeof unit === 'number' && Number.isInteger(unit) && unit > 0) {
+    return unit;
+  }
+  return null;
+}
+
+/**
+ * #20 proactive chargeback defense: issue Stripe refunds for selected
+ * registrations. Partial failure is intentional — one bad refund must not
+ * block the rest of the batch.
+ *
+ * Lookup: `Registration.stripePaymentId` (PaymentIntent id written by the
+ * checkout.session.completed webhook). No schema change required.
+ *
+ * Group orders stamp the SAME PaymentIntent on every seat. Refunds always
+ * pass an explicit `amount` when known; shared-PI seats without a reliable
+ * per-seat amount are refused (manual Stripe handling) instead of a full
+ * PaymentIntent refund that would wipe sibling tickets.
+ */
+export async function bulkRefundRegistrations(input: {
+  eventId: string;
+  registrationIds: string[];
+  reason: string;
+}): Promise<
+  | { data: { results: BulkRefundItemResult[] } }
+  | { error: string }
+> {
+  try {
+    const actorId = await requireAdmin();
+    const reason = input.reason.trim();
+    if (!reason || reason.length > 500) {
+      return { error: 'Provide a refund reason (1–500 characters)' };
+    }
+    const registrationIds = [
+      ...new Set(
+        (input.registrationIds ?? [])
+          .map((id) => id.trim())
+          .filter(Boolean)
+      ),
+    ];
+    if (registrationIds.length === 0) {
+      return { error: 'Select at least one registration' };
+    }
+    // Serverless wall-clock: sequential Stripe + DB per seat. Cap hard so an
+    // admin "select all" cannot burn the function mid-batch after money moved.
+    if (registrationIds.length > BULK_REFUND_MAX_BATCH) {
+      return {
+        error: `Refund at most ${BULK_REFUND_MAX_BATCH} registrations at a time (serverless time budget). Run additional batches for the rest.`,
+      };
+    }
+
+    const event = await prisma.event.findUnique({
+      where: { id: input.eventId },
+      select: { id: true, slug: true },
+    });
+    if (!event) {
+      return { error: 'Event not found' };
+    }
+
+    const registrations = await prisma.registration.findMany({
+      where: {
+        id: { in: registrationIds },
+        eventId: input.eventId,
+      },
+      select: {
+        id: true,
+        status: true,
+        stripePaymentId: true,
+        paidAmountCents: true,
+        email: true,
+        groupSeat: {
+          select: {
+            groupOrder: {
+              select: { unitPriceCents: true },
+            },
+          },
+        },
+      },
+    });
+    const byId = new Map(registrations.map((r) => [r.id, r]));
+
+    // Detect PaymentIntents shared across multiple live registrations (group
+    // seats). Used to refuse amount-less refunds that would wipe siblings.
+    const paymentIds = [
+      ...new Set(
+        registrations
+          .map((r) => r.stripePaymentId)
+          .filter((id): id is string => Boolean(id))
+      ),
+    ];
+    const siblingRows =
+      paymentIds.length === 0
+        ? []
+        : await prisma.registration.findMany({
+            where: {
+              stripePaymentId: { in: paymentIds },
+              status: { not: 'CANCELLED' },
+            },
+            select: { id: true, stripePaymentId: true },
+          });
+    const liveIdsByPaymentId = new Map<string, Set<string>>();
+    for (const row of siblingRows) {
+      if (!row.stripePaymentId) continue;
+      let set = liveIdsByPaymentId.get(row.stripePaymentId);
+      if (!set) {
+        set = new Set();
+        liveIdsByPaymentId.set(row.stripePaymentId, set);
+      }
+      set.add(row.id);
+    }
+
+    let stripe: ReturnType<typeof getStripe>;
+    try {
+      stripe = getStripe();
+    } catch {
+      return { error: 'Stripe is not configured' };
+    }
+
+    const results: BulkRefundItemResult[] = [];
+
+    for (const registrationId of registrationIds) {
+      const registration = byId.get(registrationId);
+      if (!registration) {
+        results.push({
+          registrationId,
+          ok: false,
+          error: 'Registration not found for this event',
+        });
+        continue;
+      }
+      if (
+        registration.status !== 'CONFIRMED' &&
+        registration.status !== 'CHECKED_IN'
+      ) {
+        results.push({
+          registrationId,
+          ok: false,
+          error: `Cannot refund registration in ${registration.status} status`,
+        });
+        continue;
+      }
+      if (!registration.stripePaymentId) {
+        results.push({
+          registrationId,
+          ok: false,
+          error: 'No Stripe payment intent on this registration',
+        });
+        continue;
+      }
+
+      const amountCents = resolveRefundAmountCents(registration);
+      const liveOnPi =
+        liveIdsByPaymentId.get(registration.stripePaymentId) ??
+        new Set([registration.id]);
+      const sharesPaymentIntent = liveOnPi.size > 1;
+
+      // Shared PI without a reliable per-seat amount: refuse. Stripe's default
+      // (no `amount`) refunds the entire remaining balance on the PI.
+      if (sharesPaymentIntent && amountCents == null) {
+        results.push({
+          registrationId,
+          ok: false,
+          error:
+            'Shared PaymentIntent with no reliable per-seat amount — refund this seat manually in Stripe (group/order total is shared across tickets)',
+        });
+        continue;
+      }
+
+      try {
+        const refundParams: {
+          payment_intent: string;
+          reason: 'requested_by_customer';
+          metadata: Record<string, string>;
+          amount?: number;
+        } = {
+          payment_intent: registration.stripePaymentId,
+          reason: 'requested_by_customer',
+          metadata: {
+            registrationId: registration.id,
+            eventId: input.eventId,
+            organizerReason: reason.slice(0, 450),
+          },
+        };
+        // Always pass amount when known — never risk a full-PI refund when
+        // we have a seat price. Unique-PI + unknown amount still full-refunds.
+        if (amountCents != null) {
+          refundParams.amount = amountCents;
+        }
+
+        const refund = await stripe.refunds.create(refundParams, {
+          idempotencyKey: `conference-os-refund-${registration.id}`,
+        });
+
+        const previousStatus = registration.status;
+
+        // Stripe is the money fact. DB writes are separate: never report a
+        // successful money movement as a plain failure if only DB fails.
+        // AuditLog first (most-durable trail), then status — one transaction.
+        try {
+          await prisma.$transaction(async (tx) => {
+            await tx.auditLog.create({
+              data: {
+                actorType: 'HUMAN',
+                actorId,
+                action: 'registration.refund',
+                entityType: 'Registration',
+                entityId: registration.id,
+                diff: {
+                  previousStatus,
+                  status: 'CANCELLED',
+                  eventId: input.eventId,
+                  stripePaymentId: registration.stripePaymentId,
+                  stripeRefundId: refund.id,
+                  amountCents: amountCents ?? null,
+                  reason,
+                },
+              },
+            });
+            await tx.registration.update({
+              where: { id: registration.id },
+              data: { status: 'CANCELLED' },
+            });
+          });
+
+          // Seat is cancelled locally — drop it from the live-PI set so a later
+          // item in this batch sees an accurate sibling count.
+          liveOnPi.delete(registration.id);
+
+          results.push({
+            registrationId: registration.id,
+            ok: true,
+            refundId: refund.id,
+            previousStatus,
+            ...(amountCents != null ? { amountCents } : {}),
+          });
+        } catch (dbError) {
+          const dbMessage =
+            dbError instanceof Error ? dbError.message : 'database write failed';
+          results.push({
+            registrationId: registration.id,
+            ok: false,
+            unrecorded: true,
+            refundId: refund.id,
+            error: `REFUNDED-BUT-UNRECORDED: Stripe refund ${refund.id} succeeded but local status/audit write failed (${dbMessage}). Reconcile manually — money already moved.`,
+          });
+        }
+      } catch (itemError) {
+        const message =
+          itemError instanceof Error
+            ? itemError.message
+            : 'Stripe refund failed';
+        results.push({
+          registrationId,
+          ok: false,
+          error: message,
+        });
+      }
+    }
+
+    if (event.slug) {
+      revalidatePath(`/organizer/events/${event.slug}/tickets`);
+      revalidatePath(`/organizer/events/${event.slug}/registrations`);
+    }
+
+    return { data: { results } };
+  } catch (error) {
+    console.error(
+      'Bulk refund error:',
+      error instanceof Error ? error.message : 'unknown'
+    );
+    return { error: 'Failed to process refunds' };
+  }
+}
