@@ -173,6 +173,11 @@ export default async function EventPage({ params, searchParams }: EventPageProps
     include: {
       venue: true,
       pageConfig: true,
+      // #1213: per-section order + visibility (canonical when rows exist).
+      pageSections: {
+        orderBy: [{ position: 'asc' }, { sectionKey: 'asc' }],
+        select: { sectionKey: true, position: true, isVisible: true },
+      },
       // #322: curated attendee orgs for the hero marquee (ordered).
       attendeeOrganizations: {
         orderBy: [{ displayOrder: 'asc' }, { createdAt: 'asc' }],
@@ -410,7 +415,8 @@ export default async function EventPage({ params, searchParams }: EventPageProps
       themePrimaryColor: event.themePrimaryColor,
     },
     dataAvailability,
-    event.eventType
+    event.eventType,
+    event.pageSections
   );
 
   // Demo Mode: role is validated server-side for landing-page projection.

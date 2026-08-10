@@ -39,7 +39,10 @@ import EmbedsSection from './sections/embeds';
 import type { SlackSettingsDto } from '@/lib/integrations/slack';
 import type { EmbedConfigDto } from '@/lib/embed-config';
 import type { DiscordSettingsDto } from '@/lib/integrations/discord';
-import type { AttendeeOrganizationDto } from './actions';
+import type {
+  AttendeeOrganizationDto,
+  EventPageSectionDto,
+} from './actions';
 
 type EventWithRelations = Event & {
   venue: (Venue & { rooms: Room[] }) | null;
@@ -62,6 +65,8 @@ interface SettingsPageClientProps {
   embedConfigs: EmbedConfigDto[];
   /** #322: curated attendee orgs for the public hero marquee. */
   attendeeOrganizations?: AttendeeOrganizationDto[];
+  /** #1213: public landing section order + visibility rows. */
+  pageSections?: EventPageSectionDto[];
   initialTab?: string;
 }
 
@@ -120,6 +125,7 @@ export default function SettingsPageClient({
   testimonials,
   embedConfigs,
   attendeeOrganizations = [],
+  pageSections = [],
   initialTab,
 }: SettingsPageClientProps) {
   const [activeTab, setActiveTab] = useState<SectionTab>(
@@ -180,6 +186,7 @@ export default function SettingsPageClient({
             <PublicPageSection
               event={event}
               pageConfig={event.pageConfig}
+              pageSections={pageSections}
               attendeeOrganizations={attendeeOrganizations}
             />
           )}

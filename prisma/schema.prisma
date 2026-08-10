@@ -270,6 +270,7 @@ model Event {
   mediaRegistrations     MediaRegistration[]
   /// #1248: media partner organization applications (Logo / Email tiers).
   mediaPartnerApplications MediaPartnerApplication[]
+  pageSections           EventPageSection[] // #1213 public landing section order/visibility
 }
 
 /// Site-wide identity for a single ConferenceOS deployment.
@@ -2331,6 +2332,27 @@ model EventPageConfig {
   accentColor  String? // organizer-chosen accent; run through getReadableTextColor for AA
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
+}
+
+/// #1213: Per-event public landing page section order + visibility.
+/// One row per (eventId, sectionKey). Canonical source of truth for order and
+/// show/hide; EventPageConfig.sections JSON is legacy fallback when no rows
+/// exist yet. Unknown sectionKey values are ignored by the renderer.
+model EventPageSection {
+  id         String   @id @default(cuid())
+  eventId    String
+  event      Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  /// Stable section key (e.g. "hero", "speakers"). App-validated against known keys.
+  sectionKey String
+  /// Sort position ascending within the event (lower first).
+  position   Int      @default(0)
+  /// When false, the section is hidden on the public page (not deleted).
+  isVisible  Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@unique([eventId, sectionKey])
+  @@index([eventId, position])
 }
 
 /// #107: Record of EULA acceptance during first-run setup. One row per

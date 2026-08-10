@@ -1143,8 +1143,31 @@ export type EventPageConfigUpdateInput = {
 };
 
 /**
- * Upsert the per-event public landing page configuration (#318).
- * One EventPageConfig row per event; requires admin.
+ * Replace EventPageSection rows for an event with the given ordered entries
+ * (#1213). Unknown keys are already filtered by parseSectionConfig before call.
+ * Dual-writes EventPageConfig.sections JSON so legacy readers stay consistent.
+ */
+async function replaceEventPageSections(
+  eventId: string,
+  orderedSections: Array<{ key: string; visible: boolean }>
+): Promise<void> {
+  await prisma.$transaction([
+    prisma.eventPageSection.deleteMany({ where: { eventId } }),
+    prisma.eventPageSection.createMany({
+      data: orderedSections.map((entry, index) => ({
+        eventId,
+        sectionKey: entry.key,
+        position: index,
+        isVisible: entry.visible !== false,
+      })),
+    }),
+  ]);
+}
+
+/**
+ * Upsert the per-event public landing page configuration (#318 / #1213).
+ * One EventPageConfig row per event; section order/visibility also written as
+ * EventPageSection rows (canonical). Requires admin.
  */
 export async function updateEventPageConfig(
   eventId: string,
@@ -1154,7 +1177,7 @@ export async function updateEventPageConfig(
 
   const event = await prisma.event.findUnique({
     where: { id: eventId },
-    select: { id: true, slug: true },
+    select: { id: true, slug: true, eventType: true },
   });
   if (!event) {
     throw new Error('Event not found');
@@ -1163,7 +1186,8 @@ export async function updateEventPageConfig(
   const { parseSectionConfig } = await import('@/lib/event-page-config');
   // Normalize through the pure parser: unknown keys drop; missing defaults append.
   const orderedSections = parseSectionConfig(
-    Array.isArray(data.sections) ? data.sections : null
+    Array.isArray(data.sections) ? data.sections : null,
+    event.eventType
   );
 
   const accentColor = data.accentColor?.trim() || null;
@@ -1221,9 +1245,171 @@ export async function updateEventPageConfig(
     },
   });
 
+  // #1213: EventPageSection rows are the canonical order/visibility store.
+  await replaceEventPageSections(event.id, orderedSections);
+
   revalidatePath(`/organizer/events/${event.slug}/settings`);
   revalidatePath(`/events/${event.slug}`);
   return config;
+}
+
+export type EventPageSectionDto = {
+  sectionKey: string;
+  position: number;
+  isVisible: boolean;
+};
+
+/**
+ * Reorder public landing sections for an event (#1213).
+ * `orderedKeys` is the full list of known section keys in the desired order.
+ * Unknown keys are rejected. Materializes rows from defaults/JSON if none exist.
+ * Requires admin (same gate as neighbouring settings actions).
+ */
+export async function reorderEventPageSections(
+  eventId: string,
+  orderedKeys: string[]
+): Promise<EventPageSectionDto[]> {
+  await requireAdmin();
+
+  const event = await prisma.event.findUnique({
+    where: { id: eventId },
+    select: {
+      id: true,
+      slug: true,
+      eventType: true,
+      pageConfig: { select: { sections: true } },
+      pageSections: {
+        orderBy: [{ position: 'asc' }, { sectionKey: 'asc' }],
+        select: { sectionKey: true, position: true, isVisible: true },
+      },
+    },
+  });
+  if (!event) {
+    throw new Error('Event not found');
+  }
+
+  if (!Array.isArray(orderedKeys) || orderedKeys.length === 0) {
+    throw new Error('orderedKeys is required.');
+  }
+
+  const {
+    parseSectionConfig,
+    resolveSectionEntries,
+    EVENT_PAGE_SECTION_KEYS,
+  } = await import('@/lib/event-page-config');
+
+  const knownKeySet = new Set<string>(EVENT_PAGE_SECTION_KEYS);
+  const uniqueOrdered = new Set(orderedKeys);
+  if (
+    orderedKeys.length !== EVENT_PAGE_SECTION_KEYS.length ||
+    uniqueOrdered.size !== orderedKeys.length ||
+    orderedKeys.some((key) => !knownKeySet.has(key))
+  ) {
+    throw new Error(
+      'orderedKeys must list every known public-page section key exactly once.'
+    );
+  }
+
+  const current = resolveSectionEntries(
+    event.pageSections,
+    event.pageConfig?.sections ?? null,
+    event.eventType
+  );
+  const visibility = new Map(current.map((e) => [e.key, e.visible] as const));
+  const orderedSections = orderedKeys.map((key) => ({
+    key,
+    visible: visibility.get(key as (typeof EVENT_PAGE_SECTION_KEYS)[number]) !== false,
+  }));
+
+  // Normalize (should already be complete) and dual-write rows + JSON.
+  const normalized = parseSectionConfig(orderedSections, event.eventType);
+  await replaceEventPageSections(event.id, normalized);
+  await prisma.eventPageConfig.upsert({
+    where: { eventId: event.id },
+    create: { eventId: event.id, sections: normalized },
+    update: { sections: normalized },
+  });
+
+  revalidatePath(`/organizer/events/${event.slug}/settings`);
+  revalidatePath(`/events/${event.slug}`);
+
+  return normalized.map((entry, index) => ({
+    sectionKey: entry.key,
+    position: index,
+    isVisible: entry.visible,
+  }));
+}
+
+/**
+ * Toggle visibility of one public landing section (#1213). Materializes the
+ * full section set if no rows exist yet. Unknown keys are rejected.
+ * Requires admin (same gate as neighbouring settings actions).
+ */
+export async function setEventPageSectionVisibility(
+  eventId: string,
+  sectionKey: string,
+  isVisible: boolean
+): Promise<EventPageSectionDto[]> {
+  await requireAdmin();
+
+  const event = await prisma.event.findUnique({
+    where: { id: eventId },
+    select: {
+      id: true,
+      slug: true,
+      eventType: true,
+      pageConfig: { select: { sections: true } },
+      pageSections: {
+        orderBy: [{ position: 'asc' }, { sectionKey: 'asc' }],
+        select: { sectionKey: true, position: true, isVisible: true },
+      },
+    },
+  });
+  if (!event) {
+    throw new Error('Event not found');
+  }
+
+  const {
+    parseSectionConfig,
+    resolveSectionEntries,
+    EVENT_PAGE_SECTION_KEYS,
+  } = await import('@/lib/event-page-config');
+
+  const knownKeySet = new Set<string>(EVENT_PAGE_SECTION_KEYS);
+  if (typeof sectionKey !== 'string' || !knownKeySet.has(sectionKey)) {
+    throw new Error('Unknown public-page section key.');
+  }
+  if (typeof isVisible !== 'boolean') {
+    throw new Error('isVisible must be a boolean.');
+  }
+
+  const current = resolveSectionEntries(
+    event.pageSections,
+    event.pageConfig?.sections ?? null,
+    event.eventType
+  );
+  const orderedSections = current.map((entry) =>
+    entry.key === sectionKey
+      ? { key: entry.key, visible: isVisible }
+      : { key: entry.key, visible: entry.visible }
+  );
+  const normalized = parseSectionConfig(orderedSections, event.eventType);
+
+  await replaceEventPageSections(event.id, normalized);
+  await prisma.eventPageConfig.upsert({
+    where: { eventId: event.id },
+    create: { eventId: event.id, sections: normalized },
+    update: { sections: normalized },
+  });
+
+  revalidatePath(`/organizer/events/${event.slug}/settings`);
+  revalidatePath(`/events/${event.slug}`);
+
+  return normalized.map((entry, index) => ({
+    sectionKey: entry.key,
+    position: index,
+    isVisible: entry.visible,
+  }));
 }
 
 // ─── ATTENDEE ORGANIZATIONS (#322) ───────────────────────────

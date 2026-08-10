@@ -5,11 +5,15 @@
  */
 
 /**
- * Pure config resolver for the public event landing page (#318).
+ * Pure config resolver for the public event landing page (#318 / #1213).
  *
  * Merges EventPageConfig over a polished default template. Unconfigured or
  * partially-configured events always fall back per field so the page never
  * renders broken/empty. Sections with no backing data are omitted.
+ *
+ * Section order + visibility: EventPageSection rows (#1213) are canonical when
+ * present; EventPageConfig.sections JSON is the legacy fallback; type-aware
+ * defaults apply when neither is set. Unknown section keys are ignored.
  */
 
 import { getReadableTextColor, isValidHex } from '@/lib/theme';
@@ -58,6 +62,16 @@ export const EVENT_PAGE_SECTION_LABELS: Record<EventPageSectionKey, string> = {
 export type SectionConfigEntry = {
   key: EventPageSectionKey;
   visible: boolean;
+};
+
+/**
+ * DB row shape for EventPageSection (#1213). Kept structural (not Prisma-
+ * imported) so pure unit tests and edge runtimes can use it without the client.
+ */
+export type EventPageSectionRow = {
+  sectionKey: string;
+  position: number;
+  isVisible: boolean;
 };
 
 /** Subset of EventPageConfig fields used by the resolver (null = unconfigured). */
@@ -189,19 +203,67 @@ export function parseSectionConfig(
 }
 
 /**
+ * Convert EventPageSection DB rows into a complete ordered section list.
+ * Unknown/stale sectionKey values are dropped (never crash). Empty/null rows
+ * return null so callers can fall back to EventPageConfig.sections JSON.
+ */
+export function sectionRowsToConfig(
+  rows: EventPageSectionRow[] | null | undefined,
+  eventType?: string | null
+): SectionConfigEntry[] | null {
+  if (rows == null || rows.length === 0) {
+    return null;
+  }
+
+  const sorted = [...rows].sort((a, b) => {
+    if (a.position !== b.position) return a.position - b.position;
+    return a.sectionKey.localeCompare(b.sectionKey);
+  });
+
+  return parseSectionConfig(
+    sorted.map((row) => ({
+      key: row.sectionKey,
+      visible: row.isVisible !== false,
+    })),
+    eventType
+  );
+}
+
+/**
+ * Resolve the effective section order + visibility for an event.
+ * Prefer EventPageSection rows (#1213); fall back to EventPageConfig.sections
+ * JSON (#318); then type-aware defaults.
+ */
+export function resolveSectionEntries(
+  pageSectionRows: EventPageSectionRow[] | null | undefined,
+  legacySectionsJson: unknown,
+  eventType?: string | null
+): SectionConfigEntry[] {
+  return (
+    sectionRowsToConfig(pageSectionRows, eventType) ??
+    parseSectionConfig(legacySectionsJson ?? null, eventType)
+  );
+}
+
+/**
  * Resolve public-page config: merge EventPageConfig over event defaults,
  * filter to visible + data-backed sections, pick WCAG-safe accent text color.
  *
  * Pass `eventType` so unconfigured events get type-sensible section defaults
  * (Dinner hides CFP/tracks/sponsors; Cohort hides expo/CFP; etc.).
+ *
+ * Pass `pageSectionRows` (#1213) when available — they override legacy
+ * EventPageConfig.sections JSON for order and visibility.
  */
 export function resolveEventPageConfig(
   config: EventPageConfigFields,
   fallback: EventPageFallbackFields,
   data: EventPageDataAvailability = {},
-  eventType?: string | null
+  eventType?: string | null,
+  pageSectionRows?: EventPageSectionRow[] | null
 ): ResolvedEventPageConfig {
-  const sectionEntries = parseSectionConfig(
+  const sectionEntries = resolveSectionEntries(
+    pageSectionRows,
     config?.sections ?? null,
     eventType
   );
