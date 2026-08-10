@@ -604,17 +604,42 @@ export async function clientIpFromHeaders(): Promise<string> {
 const DEFAULT_429_MESSAGE = 'Too many requests. Try again in a minute.';
 
 /**
- * NextResponse.json 429 with Retry-After + X-RateLimit-* headers.
- * Never includes stack traces or internal detail.
+ * Message for a denial the caller did nothing to earn (#1263). The limiter
+ * backend failed and the route fails closed, so this is our fault, not theirs.
+ */
+const LIMITER_UNAVAILABLE_MESSAGE =
+  'Rate limiter temporarily unavailable. Try again shortly.';
+
+/**
+ * HTTP status for a rate-limit denial (#1263).
+ *
+ * 429 means "you sent too many requests" — a statement about the caller. When
+ * `backendError` is set the caller did nothing wrong: the durable limiter threw
+ * and a fail-closed route denied on its behalf. That is a server fault and must
+ * be 5xx, or clients (and agents especially) read it as "back off and retry"
+ * and spin forever against an outage, while 5xx dashboards stay green. #1257
+ * was invisible for exactly this reason.
+ */
+export function rateLimitStatus(result: RateLimitResult): 429 | 503 {
+  return result.backendError ? 503 : 429;
+}
+
+/**
+ * NextResponse.json 429 (or 503 on limiter failure) with Retry-After +
+ * X-RateLimit-* headers. Never includes stack traces or internal detail.
  */
 export function rateLimitResponse(
   result: RateLimitResult,
-  message: string = DEFAULT_429_MESSAGE
+  message?: string
 ): NextResponse {
+  const status = rateLimitStatus(result);
+  const body =
+    message ??
+    (status === 503 ? LIMITER_UNAVAILABLE_MESSAGE : DEFAULT_429_MESSAGE);
   return NextResponse.json(
-    { error: message },
+    { error: body },
     {
-      status: 429,
+      status,
       headers: {
         'Retry-After': String(result.retryAfterSec || 60),
         'X-RateLimit-Limit': String(result.limit),
