@@ -7,10 +7,15 @@ import { NextRequest, NextResponse } from "next/server";
 import { resolveMcpAuth } from "@/lib/mcp-auth";
 import { validateJsonRpc, handleMcpRequest } from "@/lib/mcp-server";
 import type { McpAuthContext } from "@/lib/mcp-acl";
-import { checkRateLimit, rateLimitStatus } from "@/lib/rate-limit";
+import {
+  checkRateLimitPreset,
+  RATE_LIMIT_PRESETS,
+  rateLimitStatus,
+} from "@/lib/rate-limit";
 
-const RATE_LIMIT = 60; // requests per minute
-const RATE_WINDOW = 60_000; // 1 minute in ms
+/** Authenticated machine API preset — single source of truth (#1264). */
+const MCP_RATE_PRESET = "authenticatedApi" as const;
+const MCP_RATE_LIMIT = RATE_LIMIT_PRESETS[MCP_RATE_PRESET].limit;
 
 export async function POST(req: NextRequest) {
   // Dual auth: API key (cos_…) or Clerk session/JWT with mcpAdmin (#59).
@@ -22,15 +27,16 @@ export async function POST(req: NextRequest) {
   const ctx: McpAuthContext = authResult;
 
   // Durable per-principal limit (#688) — shared across serverless instances.
-  const rl = await checkRateLimit({
-    bucket: "mcp:principal",
-    key: ctx.keyId,
-    limit: RATE_LIMIT,
-    windowMs: RATE_WINDOW,
-    failOpenOnBackendError: false,
-  });
+  // Fail-open on backend error: auth already ran, principal is revocable
+  // (#1264). Do not fail closed here — that turned a limiter outage into a
+  // total MCP API outage (#1257).
+  const rl = await checkRateLimitPreset(
+    "mcp:principal",
+    ctx.keyId,
+    MCP_RATE_PRESET
+  );
   const headers = {
-    "X-RateLimit-Limit": String(RATE_LIMIT),
+    "X-RateLimit-Limit": String(MCP_RATE_LIMIT),
     "X-RateLimit-Remaining": String(rl.remaining),
     "X-RateLimit-Reset": new Date(rl.resetAt).toISOString(),
   };

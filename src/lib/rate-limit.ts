@@ -21,6 +21,8 @@
  *   on backend errors (deny the request).
  * - analytics / low-cost publicTrack: fail open on backend errors (allow)
  *   while still logging the limiter error.
+ * - authenticated machine API (MCP principal, etc.): fail open on backend
+ *   errors — the caller already passed auth and is revocable (#1264).
  *
  * Trusted client IP (Vercel):
  * Prefer `x-vercel-forwarded-for` (platform-set), then the left-most hop of
@@ -40,6 +42,9 @@
  * - publicApi: 30/min — unauthenticated-facing abuse-prone API POSTs
  * - apiKeyFail: 20/min — failed API-key auth attempts per IP
  * - aiSpend: 15/min — support chat / spend-bearing AI
+ * - authenticatedApi: 60/min — authenticated machine API (MCP principal);
+ *   fail-open on backend error (principal is identified and revocable; a
+ *   monitoring-layer outage must not become a total API outage — #1264)
  *
  * Explicitly NOT covered here (keep domain-specific or skip):
  * - Webhooks (stripe, twilio) — signature-verified; 429 breaks payments/SMS
@@ -83,7 +88,8 @@ export type RateLimitOptions = {
   now?: number;
   /**
    * When the durable store errors, allow the request (true) or deny (false).
-   * Defaults by preset: publicTrack fails open; mutations/spend fail closed.
+   * Defaults by preset: publicTrack and authenticatedApi fail open;
+   * mutations/spend fail closed.
    */
   failOpenOnBackendError?: boolean;
 };
@@ -95,7 +101,8 @@ export type RateLimitPreset =
   | 'publicTrack'
   | 'publicApi'
   | 'apiKeyFail'
-  | 'aiSpend';
+  | 'aiSpend'
+  | 'authenticatedApi';
 
 export type RateLimitBackend = 'memory' | 'db';
 
@@ -136,6 +143,12 @@ export const RATE_LIMIT_PRESETS: Record<
     limit: 15,
     windowMs: DEFAULT_WINDOW_MS,
     failOpenOnBackendError: false,
+  },
+  /** Authenticated machine API (MCP). Fail open: principal is revocable. */
+  authenticatedApi: {
+    limit: 60,
+    windowMs: DEFAULT_WINDOW_MS,
+    failOpenOnBackendError: true,
   },
 };
 
@@ -447,22 +460,27 @@ function backendFailureResult(
   now: number,
   failOpen: boolean,
   backend: RateLimitBackend,
-  err: unknown
+  err: unknown,
+  bucket: string
 ): RateLimitResult {
   logError('rate_limit_backend_error', err, {
     scope: 'rate-limit',
     code: 'RATE_LIMIT_BACKEND_ERROR',
     backend,
     failOpen,
+    bucket,
   });
 
   // Fire-and-forget Sentry when configured — never block the request path.
+  // Include bucket so fail-open on mcp:principal is distinguishable from
+  // fail-closed on publicForm (#1264 / follow-up #1265 alerting).
   void import('@/lib/sentry/capture')
     .then(({ captureException }) =>
       captureException(err, {
         scope: 'rate-limit',
         backend,
         failOpen,
+        bucket,
       })
     )
     .catch(() => {
@@ -470,6 +488,15 @@ function backendFailureResult(
     });
 
   if (failOpen) {
+    // Loud, greppable signal independent of Sentry — stable field names for
+    // synthetic-monitoring alerting (#1265). Do not rename without updating
+    // the follow-up alert.
+    logWarn('rate limiter backend failure — failing open', {
+      scope: 'rate-limit',
+      bucket,
+      backend,
+      failOpen: true,
+    });
     return {
       allowed: true,
       remaining: limit,
@@ -535,7 +562,15 @@ export async function checkRateLimit(
     return resultFromCount(hit.count, limit, hit.resetAt, now, backend);
   } catch (err) {
     // Production durable path: never soft-fallback to memory on error.
-    return backendFailureResult(limit, windowMs, now, failOpen, backend, err);
+    return backendFailureResult(
+      limit,
+      windowMs,
+      now,
+      failOpen,
+      backend,
+      err,
+      opts.bucket
+    );
   }
 }
 

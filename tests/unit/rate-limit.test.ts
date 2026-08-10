@@ -4,18 +4,22 @@
  * via any medium, is strictly prohibited.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   _compositeKeyForTests,
   _resetRateLimitForTests,
   _setRateLimitBackendForTests,
   _setRateLimitStoreForTests,
   checkRateLimit,
+  checkRateLimitPreset,
   clientIpFromRequest,
   isRateLimitProductionRuntime,
+  RATE_LIMIT_PRESETS,
   rateLimitResponse,
   resolveRateLimitBackend,
+  type RateLimitPreset,
 } from '@/lib/rate-limit';
+import * as logger from '@/lib/logger';
 
 const originalDisabled = process.env.RATE_LIMIT_DISABLED;
 const originalEnabled = process.env.RATE_LIMIT_ENABLED;
@@ -264,6 +268,79 @@ describe('backend failure policy', () => {
     expect(result.remaining).toBe(5);
   });
 
+  it('fails open via authenticatedApi preset on store errors (#1264)', async () => {
+    // Would fail if authenticatedApi.failOpenOnBackendError were still false.
+    _setRateLimitStoreForTests({
+      hit: async () => {
+        throw new Error('simulated db outage');
+      },
+    });
+
+    const result = await checkRateLimitPreset(
+      'mcp:principal',
+      'key_test_principal',
+      'authenticatedApi',
+      8_500_000
+    );
+
+    expect(result.allowed).toBe(true);
+    expect(result.backendError).toBe(true);
+    expect(result.remaining).toBe(RATE_LIMIT_PRESETS.authenticatedApi.limit);
+    expect(result.limit).toBe(60);
+  });
+
+  it('publicForm preset still fails closed on store errors (#1264)', async () => {
+    _setRateLimitStoreForTests({
+      hit: async () => {
+        throw new Error('simulated db outage');
+      },
+    });
+
+    const result = await checkRateLimitPreset(
+      'public:register',
+      '10.0.0.20',
+      'publicForm',
+      8_600_000
+    );
+
+    expect(result.allowed).toBe(false);
+    expect(result.backendError).toBe(true);
+    expect(result.remaining).toBe(0);
+  });
+
+  it('logWarns with stable fields on fail-open backend failure (#1264)', async () => {
+    const warnSpy = vi.spyOn(logger, 'logWarn').mockImplementation(() => {});
+    _setRateLimitStoreForTests({
+      hit: async () => {
+        throw new Error('simulated db outage');
+      },
+    });
+
+    await checkRateLimit({
+      bucket: 'mcp:principal',
+      key: 'key_log_fields',
+      limit: 60,
+      windowMs: 60_000,
+      now: 8_700_000,
+      failOpenOnBackendError: true,
+    });
+
+    expect(warnSpy).toHaveBeenCalledWith(
+      'rate limiter backend failure — failing open',
+      expect.objectContaining({
+        scope: 'rate-limit',
+        bucket: 'mcp:principal',
+        failOpen: true,
+      })
+    );
+    // backend must be present and one of the known stores
+    const fields = warnSpy.mock.calls.find(
+      (c) => c[0] === 'rate limiter backend failure — failing open'
+    )?.[1] as { backend?: string } | undefined;
+    expect(fields?.backend === 'memory' || fields?.backend === 'db').toBe(true);
+    warnSpy.mockRestore();
+  });
+
   it('never soft-falls-back to memory when the injected durable store fails', async () => {
     // Even with a working memory map available, a store failure must not
     // silently switch to in-process counters.
@@ -301,6 +378,41 @@ describe('backend failure policy', () => {
     // did not leave a inflated soft counter for the same key.
     expect(underMemory.allowed).toBe(true);
     expect(underMemory.remaining).toBe(99);
+  });
+});
+
+describe('RATE_LIMIT_PRESETS (#1264 authenticated machine API)', () => {
+  it('only publicTrack and authenticatedApi fail open; mutation presets stay closed', () => {
+    // Full-universe policy table: every RateLimitPreset key must appear.
+    // Adding a preset without updating this map fails the test (and TS if
+    // the expected map is incomplete against Record<RateLimitPreset, boolean>).
+    // publicTrack was already fail-open (analytics). authenticatedApi is the
+    // new machine-API class. Everything else must remain fail-closed.
+    const expectedFailOpen: Record<RateLimitPreset, boolean> = {
+      publicForm: false,
+      publicSensitive: false,
+      publicBurst: false,
+      publicTrack: true,
+      publicApi: false,
+      apiKeyFail: false,
+      aiSpend: false,
+      authenticatedApi: true,
+    };
+
+    const actualFailOpen = Object.fromEntries(
+      Object.entries(RATE_LIMIT_PRESETS).map(([k, v]) => [
+        k,
+        v.failOpenOnBackendError,
+      ])
+    ) as Record<RateLimitPreset, boolean>;
+
+    expect(actualFailOpen).toEqual(expectedFailOpen);
+
+    expect(RATE_LIMIT_PRESETS.authenticatedApi).toEqual({
+      limit: 60,
+      windowMs: 60_000,
+      failOpenOnBackendError: true,
+    });
   });
 });
 
