@@ -110,8 +110,9 @@ Mark executes the runbook and records evidence.
 ## 3. Payments (Stripe)
 
 1. Live mode → copy `STRIPE_SECRET_KEY` (`sk_live_...`; test and restricted keys fail the production doctor).
-2. Developers → Webhooks → add endpoint `https://<domain>/api/webhooks/stripe`; subscribe to `checkout.session.completed` (+ refund events); copy `STRIPE_WEBHOOK_SECRET`.
-3. Test with Stripe CLI against a preview deploy before going live.
+2. Copy `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` (`pk_live_...` in production; `pk_test_...` only outside production). The bootstrap doctor enforces it as `required-prod` (see `.env.example` note if checkout remains server-side-only).
+3. Developers → Webhooks → add endpoint `https://<domain>/api/webhooks/stripe`; subscribe to `checkout.session.completed` (+ refund events); copy `STRIPE_WEBHOOK_SECRET`.
+4. Test with Stripe CLI against a preview deploy before going live.
 
 ## 4. Email (Resend)
 

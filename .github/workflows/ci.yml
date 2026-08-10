@@ -61,6 +61,11 @@ jobs:
       # listed in KNOWN_DEBT and reported without failing.
       - name: Doc facts (no retired claims)
         run: node scripts/check-doc-facts.mjs
+      # Bootstrap doctor doc drift (#1262 / F-34): catalog ↔ .env.example ↔
+      # production-setup runbook. Secretless — never runs the doctor against
+      # real env values; only checks that keys stay documented.
+      - name: Bootstrap env docs (no drift)
+        run: node scripts/check-bootstrap-docs.mjs
       - name: Clerk imports stay behind identity boundaries
         run: npm run auth:boundary:check
       - name: Typecheck
