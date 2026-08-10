@@ -22,9 +22,13 @@
  *
  * Safety:
  *   1. DRY RUN by default. --apply is required to delete anything.
- *   2. Refuses any production host outright — not overridable with SEED_FORCE,
- *      because there is no legitimate reason to run this against production.
- *      The ATA events there are the real event; deleting them is never right.
+ *   2. Refuses every production host in PRODUCTION_HOST_MARKERS below — not
+ *      overridable with SEED_FORCE, because there is no legitimate reason to
+ *      run this against production. The ATA events there are the real event;
+ *      deleting them is never right. That list is hardcoded here rather than
+ *      read from config/protected-database-hosts.json, so it is only as good
+ *      as its last edit — check it names your target before trusting it
+ *      (#1268 migrates these guards to the canonical resolver).
  *   3. Deletes only the exact slugs listed below. No pattern matching, so a
  *      typo cannot widen the blast radius.
  *   4. Prints the target hostname and full row counts before acting.
@@ -53,6 +57,11 @@ const ATA_SLUGS = [
 const PRODUCTION_HOST_MARKERS = [
   "ep-noisy-wildflower-amb4t05z",
   "quiet-dust-32833531",
+  // ATA production — the database this script is most likely to be pointed
+  // at by mistake, and the one whose rows it would delete. It was missing
+  // here while the header above claimed the script "refuses any production
+  // host" (#1257 review). Full migration to the canonical resolver in #1268.
+  "ep-misty-poetry-awxezivj",
 ] as const;
 
 function hostOf(databaseUrl: string | undefined): string {

@@ -62,6 +62,68 @@ Limiter backend errors also attempt Sentry `captureException` when DSN is
 configured. Sustained reject volume: filter Vercel/runtime logs on
 `scope=rate-limit` + `RATE_LIMIT_REJECTED`.
 
+> Sentry is only a real alert when `SENTRY_DSN` is set in the environment
+> being monitored. It was **not** set in production during the #1257 outage,
+> which is why a total 429 of every fail-closed endpoint ran silent for days.
+
+### Readiness probe — `GET /api/health/rate-limit`
+
+Public, auth-free, no-store. Exercises the real limiter against a synthetic
+bucket and reports which backend answered:
+
+```
+200 {"ok":true,"status":"healthy","backend":"db"}
+503 {"ok":false,"status":"degraded","backend":"db","error":"rate_limit_backend_error"}
+```
+
+Point the uptime monitor at this path, not just `/api/health` — `/api/health`
+is deliberately DB-free and stays green while the limiter store is dead. A 503
+here means every fail-closed endpoint (`/api/mcp`, `/api/subscribe`, contact,
+support chat, scholarships, discount validation, …) is returning 429 to all
+traffic.
+
+Probe caveats, by design: the verdict is memoized for 10s with single-flight,
+so a monitor can see a stale `healthy` for up to 10 seconds after a limiter
+failure starts, and the memo is per serverless instance rather than global.
+That is the deliberate trade for not letting an unauthenticated endpoint write
+to the database once per request. Alert on two consecutive failures, not one.
+
+### Key-format invariant (#1257)
+
+The composite bucket key must never contain a NUL byte. Postgres cannot store
+`0x00` in a UTF8 `text`/`varchar` value and rejects the bound parameter
+outright, so a NUL separator makes **every** `dbHit()` throw — which the
+fail-closed presets turn into a blanket 429. The in-memory `Map` backend
+accepts NUL happily, so this class of bug is invisible outside production.
+
+The id is therefore built as one of two **disjoint namespaces**:
+
+| Form | Shape | When |
+| --- | --- | --- |
+| Readable | `r:` + bucket + U+001F + subject | Both parts storable, total ≤ 240 chars |
+| Hashed | `h:` [+ bucket + U+001F] + SHA-256 of the length-prefixed tuple | Anything longer, or carrying a C0/C1 control, DEL, the separator, or an unpaired surrogate |
+
+The readable form is injective by construction; the hashed form relies on
+SHA-256 collision resistance, which is the standard assumption here, not a
+proof of injectivity. Three rules preserve that separation — break any one and
+a caller's counter can be charged to another:
+
+1. **Never sanitize in place, and never truncate a digest.** Deleting a
+   character or cutting the hash makes distinct inputs collide.
+2. **Never drop the namespace tag.** Without it, a caller passing the literal
+   subject `h:<digest>` produces exactly the id that another caller's long
+   subject hashes to.
+3. **Never default the subject on the way in.** `checkRateLimit` passes the
+   caller's key through verbatim. Substituting `"unknown"` for an empty key
+   would put an anonymous caller in the same bucket as one whose IP literally
+   resolved to the string `"unknown"` — the IP helpers already return
+   `"unknown"` explicitly when they cannot determine an address.
+
+The digest hashes UTF-16LE bytes, not UTF-8, so distinct unpaired surrogates
+do not both collapse to U+FFFD.
+
+Covered by `tests/unit/rate-limit.test.ts` → `composite key (#1257)`.
+
 ## Schema
 
 Additive model `RateLimitBucket` (`id`, `count`, `resetAt`, `updatedAt`).

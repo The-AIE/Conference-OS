@@ -237,6 +237,18 @@ export const API_SURFACE: readonly ApiRouteEntry[] = [
       },
     ],
   },
+  {
+    path: "/api/health/rate-limit",
+    source: "src/app/api/health/rate-limit/route.ts",
+    audience: "public",
+    operations: [
+      {
+        method: "GET",
+        summary: "Rate limiter backend readiness probe (503 when degraded)",
+        auth: "none",
+      },
+    ],
+  },
 
   // ── Support inbound email (#877) ────────────────────────────────────
   {

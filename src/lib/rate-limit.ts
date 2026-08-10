@@ -220,13 +220,119 @@ export function resolveRateLimitBackend(
   return production ? 'db' : 'memory';
 }
 
-function compositeKey(bucket: string, key: string): string {
-  const subject = key || 'unknown';
-  const raw = `${bucket}\0${subject}`;
-  // Keep primary keys bounded for the Postgres VARCHAR PK.
-  if (raw.length <= 240) return raw;
-  const digest = createHash('sha256').update(subject).digest('hex');
-  return `${bucket}\0h:${digest}`;
+/**
+ * Bucket/subject separator (#1257).
+ *
+ * MUST NOT be NUL: Postgres cannot store 0x00 in a UTF8 text/varchar value and
+ * rejects the parameter outright ("invalid byte sequence for encoding UTF8:
+ * 0x00"), so every dbHit() threw and every fail-closed caller 429'd. The
+ * in-memory Map accepted it, which is why only production broke. U+001F (unit
+ * separator) is legal UTF8 and just as unlikely to appear in a bucket name or
+ * client IP.
+ */
+const KEY_SEPARATOR = '\u001f';
+
+/** Longest id we will store, comfortably inside the VARCHAR(256) PK. */
+const MAX_KEY_LENGTH = 240;
+
+/**
+ * Longest bucket kept in the clear on the hashed path.
+ * Worst case is "h:" + 160 + separator + 64 hex = 227, inside MAX_KEY_LENGTH.
+ */
+const MAX_READABLE_BUCKET_LENGTH = 160;
+
+/**
+ * Namespace tags (#1257 review round 2).
+ *
+ * Readable and hashed ids MUST live in disjoint namespaces. Without a tag,
+ * a caller passing the literal subject `h:<digest>` produced byte-for-byte
+ * the same id as a different caller whose long subject hashed to `<digest>` —
+ * a forgeable counter collision. The leading tag makes that impossible: no
+ * readable id and no hashed id can ever be equal.
+ */
+const KEY_TAG_READABLE = 'r:';
+const KEY_TAG_HASHED = 'h:';
+
+/** Unpaired surrogate — not encodable as UTF-8, so Postgres would reject it. */
+const LONE_SURROGATE =
+  /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
+/**
+ * True when a part cannot be stored verbatim.
+ *
+ * Covers C0 controls (NUL is the one Postgres refuses outright), DEL, the C1
+ * range, the separator itself, and malformed Unicode. Anything matching here
+ * takes the hashed path instead of being stored raw.
+ */
+function isUnsafeKeyPart(part: string): boolean {
+  for (let i = 0; i < part.length; i++) {
+    const code = part.charCodeAt(i);
+    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) return true;
+  }
+  return LONE_SURROGATE.test(part);
+}
+
+/**
+ * Collision-safe digest of the whole tuple.
+ *
+ * Length-prefixed so the encoding is unambiguous, and hashed over UTF-16LE
+ * bytes rather than UTF-8: UTF-8 encoding replaces a lone surrogate with
+ * U+FFFD, which would map distinct malformed inputs onto one digest.
+ */
+function tupleDigest(bucket: string, subject: string): string {
+  const encoded = `${bucket.length}:${bucket}${subject.length}:${subject}`;
+  return createHash('sha256')
+    .update(Buffer.from(encoded, 'utf16le'))
+    .digest('hex');
+}
+
+/**
+ * Build the durable bucket id.
+ *
+ * The happy path stays human-readable in the database. Anything too long, or
+ * carrying a character that cannot be stored verbatim, is replaced by a digest
+ * of the full tuple rather than being sanitized in place: deleting characters
+ * or truncating a digest makes the mapping non-injective, which would let one
+ * caller's counter be charged to another (#1257 review).
+ *
+ * The subject is NOT defaulted anywhere in this module. `checkRateLimit`
+ * passes the caller's key through verbatim; substituting "unknown" for an
+ * empty key would put an anonymous caller in the same bucket as one whose IP
+ * literally resolved to the string "unknown". The IP helpers below return
+ * "unknown" explicitly when they cannot determine an address, which is where
+ * that decision belongs.
+ */
+function compositeKey(bucket: string, subject: string): string {
+  const raw = `${KEY_TAG_READABLE}${bucket}${KEY_SEPARATOR}${subject}`;
+
+  if (
+    raw.length <= MAX_KEY_LENGTH &&
+    !isUnsafeKeyPart(bucket) &&
+    !isUnsafeKeyPart(subject)
+  ) {
+    return raw;
+  }
+
+  const digest = tupleDigest(bucket, subject);
+
+  // Keep the bucket visible for ops when it is itself storable and short.
+  // Never truncate: the digest must survive intact, or ids stop being
+  // distinct for distinct inputs (SHA-256 is collision resistant, not
+  // injective — truncation throws that assumption away outright).
+  // A bucket in this branch contains no separator, so the one-separator form
+  // and the bare-digest form stay unambiguous.
+  if (
+    !isUnsafeKeyPart(bucket) &&
+    bucket.length <= MAX_READABLE_BUCKET_LENGTH
+  ) {
+    return `${KEY_TAG_HASHED}${bucket}${KEY_SEPARATOR}${digest}`;
+  }
+  return `${KEY_TAG_HASHED}${digest}`;
+}
+
+/** Test-only: expose the composite key builder for invariant tests. */
+export function _compositeKeyForTests(bucket: string, key: string): string {
+  return compositeKey(bucket, key);
 }
 
 function maybeCleanup(now: number): void {
@@ -409,7 +515,12 @@ export async function checkRateLimit(
     };
   }
 
-  const id = compositeKey(opts.bucket, opts.key || 'unknown');
+  // Pass the key through verbatim. Substituting "unknown" for an empty key
+  // here would put an anonymous caller in the same bucket as one whose IP
+  // literally resolved to the string "unknown" (#1257 review round 3).
+  // clientIpFromRequest / clientIpFromHeaders already return "unknown"
+  // explicitly when they cannot determine an IP.
+  const id = compositeKey(opts.bucket, opts.key);
   const backend = resolveRateLimitBackend();
 
   try {

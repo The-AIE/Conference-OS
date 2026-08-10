@@ -6,6 +6,7 @@
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
+  _compositeKeyForTests,
   _resetRateLimitForTests,
   _setRateLimitBackendForTests,
   _setRateLimitStoreForTests,
@@ -395,5 +396,212 @@ describe('rateLimitResponse', () => {
     expect(res.headers.get('X-RateLimit-Reset')).toBe('1700000060');
     const body = await res.json();
     expect(body.error).toMatch(/too many requests/i);
+  });
+});
+
+describe('composite key (#1257)', () => {
+  // Regression: the key used to join bucket and subject with a NUL byte.
+  // Postgres cannot store 0x00 in a UTF8 text/varchar value, so every durable
+  // dbHit() threw and every fail-closed caller returned a blanket 429 in
+  // production. The in-memory Map tolerated it, hiding the bug everywhere else.
+  const NUL = String.fromCharCode(0);
+  const SEP = String.fromCharCode(31);
+  const C1 = String.fromCharCode(0x85);
+
+  it('never emits a NUL byte', () => {
+    expect(_compositeKeyForTests('public:register', '203.0.113.9')).not.toContain(
+      NUL
+    );
+  });
+
+  it('never emits a NUL byte on the hashed long-subject path', () => {
+    const longSubject = 'x'.repeat(600);
+    const key = _compositeKeyForTests('public:register', longSubject);
+    expect(key).not.toContain(NUL);
+    expect(key.length).toBeLessThanOrEqual(240);
+  });
+
+  it('strips NUL bytes supplied by callers', () => {
+    const key = _compositeKeyForTests(`bucket${NUL}x`, `1.2.3.4${NUL}`);
+    expect(key).not.toContain(NUL);
+  });
+
+  it('is UTF8-encodable with no zero bytes (Postgres text requirement)', () => {
+    const bytes = Buffer.from(
+      _compositeKeyForTests('public:subscribe', '198.51.100.7'),
+      'utf8'
+    );
+    expect(bytes.includes(0)).toBe(false);
+  });
+
+  it('still separates buckets and subjects distinctly', () => {
+    const a = _compositeKeyForTests('a', 'bc');
+    const b = _compositeKeyForTests('ab', 'c');
+    expect(a).not.toEqual(b);
+  });
+
+  // Nothing in the module defaults the subject: ("", "") and ("", "unknown")
+  // are different callers and must not share a bucket. The entry-point half
+  // of this invariant is asserted through checkRateLimit below (review
+  // rounds 2 and 3).
+  it('does not itself substitute a default subject', () => {
+    expect(_compositeKeyForTests('public:register', '')).not.toEqual(
+      _compositeKeyForTests('public:register', 'unknown')
+    );
+  });
+
+  // The first fix stripped control characters in place, which made the
+  // mapping non-injective: a spoofed trailing separator would have charged
+  // one caller's counter to another's bucket. Hash the whole tuple instead.
+  it('does not collide when a subject carries a trailing separator', () => {
+    const clean = _compositeKeyForTests('public:register', '198.51.100.7');
+    const spoofed = _compositeKeyForTests(
+      'public:register',
+      `198.51.100.7${SEP}`
+    );
+    expect(spoofed).not.toEqual(clean);
+    expect(spoofed).not.toContain(NUL);
+  });
+
+  it('does not collide when a bucket carries a trailing separator', () => {
+    const a = _compositeKeyForTests(`a${SEP}`, 'bc');
+    const b = _compositeKeyForTests('a', 'bc');
+    expect(a).not.toEqual(b);
+  });
+
+  it('does not collide across NUL-bearing subjects', () => {
+    const a = _compositeKeyForTests('public:register', `1.2.3.4${NUL}x`);
+    const b = _compositeKeyForTests('public:register', `1.2.3.4${NUL}y`);
+    expect(a).not.toEqual(b);
+    expect(a).not.toContain(NUL);
+    expect(b).not.toContain(NUL);
+  });
+
+  it('keeps distinct subjects distinct under a pathological bucket', () => {
+    const bucket = 'b'.repeat(600);
+    const a = _compositeKeyForTests(bucket, '1.2.3.4');
+    const b = _compositeKeyForTests(bucket, '5.6.7.8');
+
+    expect(a).not.toEqual(b);
+    expect(a.length).toBeLessThanOrEqual(240);
+    expect(b.length).toBeLessThanOrEqual(240);
+  });
+
+  it('keeps distinct long subjects distinct', () => {
+    const a = _compositeKeyForTests('public:register', 'x'.repeat(600) + 'a');
+    const b = _compositeKeyForTests('public:register', 'x'.repeat(600) + 'b');
+    expect(a).not.toEqual(b);
+  });
+
+  it('handles astral characters without exceeding the varchar bound', () => {
+    // Emoji are surrogate pairs: two JS code units, one Postgres character.
+    const key = _compositeKeyForTests('public:register', 'x'.repeat(300));
+    const astral = _compositeKeyForTests('public:register', '\u{1f600}'.repeat(200));
+
+    expect(key.length).toBeLessThanOrEqual(240);
+    expect(astral.length).toBeLessThanOrEqual(240);
+    expect(astral).not.toContain(NUL);
+    // Never split a surrogate pair into a lone half.
+    expect(astral).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
+  });
+
+  it('is stable for the same inputs', () => {
+    expect(_compositeKeyForTests('public:register', '1.2.3.4')).toEqual(
+      _compositeKeyForTests('public:register', '1.2.3.4')
+    );
+  });
+
+  // Round 2 of the cross-vendor review reproduced this: with no namespace
+  // tag, a caller passing the literal subject "h:<digest>" produced exactly
+  // the id that a different caller's long subject hashed to.
+  it('cannot forge a hashed id by passing one as the subject', () => {
+    const bucket = 'public:register';
+    const longSubject = 'x'.repeat(600);
+    const hashedId = _compositeKeyForTests(bucket, longSubject);
+
+    // Everything after the bucket and separator is the digest form.
+    const digestPart = hashedId.slice(hashedId.indexOf(SEP) + 1);
+    const forged = _compositeKeyForTests(bucket, digestPart);
+
+    expect(forged).not.toEqual(hashedId);
+  });
+
+  it('keeps readable and hashed ids in disjoint namespaces', () => {
+    const readable = _compositeKeyForTests('public:register', '1.2.3.4');
+    const hashed = _compositeKeyForTests('public:register', 'x'.repeat(600));
+
+    expect(readable.startsWith('r:')).toBe(true);
+    expect(hashed.startsWith('h:')).toBe(true);
+  });
+
+  it('distinguishes lone surrogates instead of folding them to U+FFFD', () => {
+    // UTF-8 encoding maps every unpaired surrogate to the same replacement
+    // character; the digest hashes UTF-16LE bytes so these stay distinct.
+    const a = _compositeKeyForTests('public:register', '\uD800');
+    const b = _compositeKeyForTests('public:register', '\uD801');
+
+    expect(a).not.toEqual(b);
+    // Malformed Unicode must never be stored verbatim — Postgres would
+    // reject it the same way it rejected NUL.
+    expect(a.startsWith('h:')).toBe(true);
+    expect(b.startsWith('h:')).toBe(true);
+  });
+
+  it('hashes C1 control characters rather than storing them raw', () => {
+    const key = _compositeKeyForTests('public:register', `1.2.3.4${C1}`);
+    expect(key.startsWith('h:')).toBe(true);
+    expect(_compositeKeyForTests('public:register', '1.2.3.4')).not.toEqual(key);
+  });
+
+  // Round 3 of the review caught this: compositeKey stopped defaulting the
+  // subject, but checkRateLimit still did `opts.key || 'unknown'`, so the
+  // collision survived at the only entry point that matters. Assert through
+  // the public API, not just the internal builder.
+  it('does not merge an empty key into the "unknown" bucket', async () => {
+    const seen: string[] = [];
+    _setRateLimitBackendForTests('db');
+    _setRateLimitStoreForTests({
+      hit: async (id, windowMs, now) => {
+        seen.push(id);
+        return { count: 1, resetAt: now + windowMs };
+      },
+    });
+
+    await checkRateLimit({ bucket: 'public:register', key: '' });
+    await checkRateLimit({ bucket: 'public:register', key: 'unknown' });
+
+    expect(seen).toHaveLength(2);
+    expect(seen[0]).not.toEqual(seen[1]);
+  });
+
+  it('counts an empty key separately from an "unknown" key', async () => {
+    _setRateLimitBackendForTests('memory');
+
+    await checkRateLimit({ bucket: 'public:register', key: '', limit: 1 });
+    const second = await checkRateLimit({
+      bucket: 'public:register',
+      key: 'unknown',
+      limit: 1,
+    });
+
+    // If the two collapsed into one bucket, this second call would be the
+    // bucket's second hit and would be denied.
+    expect(second.allowed).toBe(true);
+  });
+
+  it('stays within the varchar bound on every path', () => {
+    const cases: Array<[string, string]> = [
+      ['public:register', '1.2.3.4'],
+      ['public:register', 'x'.repeat(600)],
+      ['b'.repeat(600), 'x'.repeat(600)],
+      ['b'.repeat(200), '1.2.3.4'],
+      [`b${SEP}`, 'x'.repeat(600)],
+    ];
+
+    for (const [bucket, subject] of cases) {
+      expect(_compositeKeyForTests(bucket, subject).length).toBeLessThanOrEqual(
+        240
+      );
+    }
   });
 });

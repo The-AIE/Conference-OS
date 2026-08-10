@@ -22,11 +22,27 @@ similar in the Vercel dashboard but must not be treated the same way.
   in a nonprod environment, which is exactly what
   `scripts/purge-ata-from-nonprod.ts` exists to clean up. Don't leave a
   clone-backed Preview deployment running longer than the test requires.
-- Real production has two protected-host fingerprints checked by this
-  repo's seed guards: `ep-noisy-wildflower-amb4t05z` (flagship prod) and
-  `quiet-dust-32833531`. ATA's own production host is a third value —
-  confirm it by hand from the Vercel dashboard before running anything
-  against it; do not assume it matches either marker above.
+- Protection is split across two mechanisms, and they do not cover the same
+  ground. Know which one you are relying on:
+  - **Canonical resolver** (`config/protected-database-hosts.json`, read by
+    `scripts/database-env-guard.mjs` and `src/lib/protected-database-hosts.ts`)
+    now lists `ep-noisy-wildflower-amb4t05z` and `ep-misty-poetry-awxezivj`
+    (ATA production, added in #1257 — previously nothing stopped a nonprod
+    environment from pointing straight at live ATA data). This is what guards
+    build-time DATABASE_URL isolation.
+  - **Legacy per-script markers** hardcoded in `scripts/seed-organization.ts`,
+    `scripts/seed-orbital-summit-2026.ts` and `scripts/purge-demo-data.ts`
+    still list only `ep-noisy-wildflower-amb4t05z` and `quiet-dust-32833531`.
+    They substring-match against `URL.hostname`, and `quiet-dust-32833531` is
+    a Neon *project* id — it would match a hostname that happened to contain
+    it, but it does not match ATA's actual endpoint. **These three do not
+    protect ATA production.** Do not assume a seed or purge script will refuse
+    to run against it. Migration to the canonical resolver: #1268.
+  - `scripts/purge-ata-from-nonprod.ts` had the same stale list while its own
+    header claimed it "refuses any production host" — pointed at ATA
+    production it would have deleted the real ATA events. #1257 adds the ATA
+    marker there, because that script exists to delete exactly those rows.
+    Its list is still hardcoded; #1268 covers the migration.
 - Agents must not run any `--apply` / `--force` seed or migration step
   against ATA's real production database. Operator-run only, same posture
   as `scripts/seed-ai-space-jam.ts` and `scripts/seed-orbital-summit-2026.ts`.
