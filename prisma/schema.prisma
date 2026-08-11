@@ -4517,3 +4517,55 @@ model McpOAuthAuthorizationCode {
   @@index([expiresAt])
   @@index([clerkUserId])
 }
+
+// ─── F-4 §3 shared idempotency-key primitive ─────────────────
+// Generalized from SlackDelivery / DiscordDelivery's
+// @@unique([eventId, idempotencyKey]) claim shape so any mutation
+// path can reuse one table + helper. Do not migrate Slack/Discord
+// onto this yet — per-domain adoption is separate, later work.
+//
+// Contract (design doc §3): operation scope, request-payload binding,
+// atomic unique-constraint claim, replay of stored result, retryable
+// FAILED vs terminal COMPLETED, JSON result for side-effect-free
+// replay, and age-based retention (see IDEMPOTENCY_RETENTION_DAYS).
+
+/// Shared idempotency claim ledger. The unique insert on
+/// (scope, idempotencyKey) is the atomic lock; requestHash binds the
+/// claim to a canonical payload so key reuse with different params
+/// is rejected (409), never silently treated as a replay.
+model IdempotencyClaim {
+  id             String                  @id @default(cuid())
+  /// What uniquely identifies "the same operation" — e.g.
+  /// "registration.create". Scope + key, never the key alone.
+  scope          String
+  /// Caller-supplied idempotency key (unique within scope).
+  idempotencyKey String
+  /// SHA-256 hex of the canonical JSON request payload.
+  requestHash    String
+  status         IdempotencyClaimStatus  @default(CLAIMED)
+  /// Stored result for COMPLETED claims — enough to answer a replay
+  /// without re-executing side effects. Must be JSON-serializable.
+  result         Json?
+  lastError      String?
+  attempts       Int                     @default(1)
+  claimedAt      DateTime                @default(now())
+  completedAt    DateTime?
+  createdAt      DateTime                @default(now())
+  updatedAt      DateTime                @updatedAt
+
+  @@unique([scope, idempotencyKey])
+  /// Retention / cleanup scans (age-based prune by createdAt).
+  @@index([createdAt])
+  @@index([status, createdAt])
+}
+
+enum IdempotencyClaimStatus {
+  /// Insert claimed the lock; execute is in flight (or abandoned
+  /// mid-flight — stale CLAIMED rows may be reclaimed).
+  CLAIMED
+  /// Terminal success. Replay returns `result` without re-running fn.
+  COMPLETED
+  /// This attempt failed. Same (scope, key, requestHash) may reclaim
+  /// and retry; different payload is still a 409 conflict.
+  FAILED
+}
