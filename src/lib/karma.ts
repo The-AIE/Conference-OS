@@ -75,9 +75,16 @@ export const DEFAULT_KARMA_ACTIVITIES: ReadonlyArray<{
     description: 'Leave a conference review for an event.',
   },
   {
+    key: 'refer_click',
+    label: 'Referral click',
+    points: 5,
+    description:
+      'A unique signed-in visitor lands via your referral (up to 10 per event).',
+  },
+  {
     key: 'refer_signup',
     label: 'Referral signup',
-    points: 40,
+    points: 50,
     description: 'Someone registers using your referral.',
   },
   {
@@ -138,7 +145,8 @@ export function isProfileCompleteEnough(profile: {
 export async function awardKarma(
   clerkUserId: string,
   activityKey: string,
-  options: AwardKarmaOptions = {}
+  options: AwardKarmaOptions = {},
+  client: Prisma.TransactionClient | typeof prisma = prisma
 ): Promise<AwardKarmaResult> {
   const uid = clerkUserId?.trim();
   const key = activityKey?.trim();
@@ -146,7 +154,7 @@ export async function awardKarma(
     return { awarded: false, reason: 'invalid_user', activityKey: key || '' };
   }
 
-  const activity = await prisma.karmaActivity.findUnique({
+  const activity = await client.karmaActivity.findUnique({
     where: { key },
     select: { key: true, points: true, isActive: true },
   });
@@ -159,7 +167,7 @@ export async function awardKarma(
   }
 
   if (isOneTimeActivity(key)) {
-    const existing = await prisma.karmaLedgerEntry.findFirst({
+    const existing = await client.karmaLedgerEntry.findFirst({
       where: { clerkUserId: uid, activityKey: key },
       select: { id: true },
     });
@@ -168,7 +176,7 @@ export async function awardKarma(
     }
   }
 
-  const entry = await prisma.karmaLedgerEntry.create({
+  const entry = await client.karmaLedgerEntry.create({
     data: {
       clerkUserId: uid,
       activityKey: key,
@@ -197,10 +205,11 @@ export async function awardKarma(
 export async function tryAwardKarma(
   clerkUserId: string,
   activityKey: string,
-  options: AwardKarmaOptions = {}
+  options: AwardKarmaOptions = {},
+  client: Prisma.TransactionClient | typeof prisma = prisma
 ): Promise<AwardKarmaResult | null> {
   try {
-    return await awardKarma(clerkUserId, activityKey, options);
+    return await awardKarma(clerkUserId, activityKey, options, client);
   } catch (err) {
     console.error(
       `[karma] award failed for ${activityKey} / ${clerkUserId}:`,
@@ -265,4 +274,30 @@ export async function seedDefaultKarmaActivities(): Promise<number> {
     count += 1;
   }
   return count;
+}
+
+export type KarmaActivityDisplay = {
+  key: string;
+  label: string;
+  points: number;
+  description: string | null;
+};
+
+/**
+ * Active catalog rows for in-UI definitions. Points/label/description come
+ * from the DB so popovers cannot drift from the values awardKarma snapshots.
+ */
+export async function listActiveKarmaActivities(): Promise<
+  KarmaActivityDisplay[]
+> {
+  return prisma.karmaActivity.findMany({
+    where: { isActive: true },
+    orderBy: [{ points: 'desc' }, { label: 'asc' }],
+    select: {
+      key: true,
+      label: true,
+      points: true,
+      description: true,
+    },
+  });
 }

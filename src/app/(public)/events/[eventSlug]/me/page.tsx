@@ -12,8 +12,12 @@ import { prisma } from '@/lib/db';
 import { buildOnboardingPassSummary } from '@/lib/attendee-onboarding';
 import {
   isProfileCompleteEnough,
+  karmaScore,
+  listActiveKarmaActivities,
   tryAwardKarma,
 } from '@/lib/karma';
+import { KarmaDefinitions } from '@/components/karma-definitions';
+import { Award, Sparkles } from 'lucide-react';
 import {
   ACTIVE_SESSION_SIGNUP_STATUSES,
   resolveSessionCapacity,
@@ -98,6 +102,8 @@ export default async function AttendeeHomePage({
     morningBrief,
     eventReview,
     eventUpdatesEmailPref,
+    score,
+    karmaActivities,
   ] = await Promise.all([
       prisma.userProfile.upsert({
         where: { clerkUserId: userId },
@@ -155,6 +161,8 @@ export default async function AttendeeHomePage({
         },
         select: { id: true },
       }),
+      karmaScore(userId),
+      listActiveKarmaActivities(),
     ]);
 
   // Capacity-limited = at least one session with a positive resolved capacity.
@@ -164,11 +172,19 @@ export default async function AttendeeHomePage({
 
   // Best-effort karma when profile already looks complete (e.g. filled before
   // this event). Never blocks the page.
+  let displayScore = score;
   if (isProfileCompleteEnough(profile)) {
-    await tryAwardKarma(userId, 'profile_complete', {
+    const awarded = await tryAwardKarma(userId, 'profile_complete', {
       eventId: event.id,
       metadata: { source: 'attendee_home' },
     });
+    // CodeRabbit review, #1134/#1297: `score` was queried before this
+    // award, so a first-render profile_complete grant showed a stale
+    // total until the next request. Re-fetch on award so the card
+    // reflects it immediately.
+    if (awarded?.awarded) {
+      displayScore = await karmaScore(userId);
+    }
   }
 
   // #73: supersedes #53 onboarding panel with before/during/after success list.
@@ -243,6 +259,32 @@ export default async function AttendeeHomePage({
 
         <div className="space-y-6">
           {morningBrief ? <MorningBriefCard brief={morningBrief} /> : null}
+
+          <section
+            aria-labelledby="me-karma-heading"
+            className="rounded-xl border border-gray-200 bg-white p-6 shadow-sm"
+          >
+            <h2
+              id="me-karma-heading"
+              className="flex items-center gap-2 text-lg font-semibold text-gray-900"
+            >
+              <Award className="h-5 w-5 text-amber-500" aria-hidden="true" />
+              Your karma
+            </h2>
+            <p className="mt-1 text-sm text-gray-600">
+              Points you earn across your events — profile, sessions,
+              shares, referrals, and more. Open the ? next to each activity
+              for the official point value.
+            </p>
+            <p className="mt-3 inline-flex items-center gap-1.5 text-2xl font-bold tabular-nums text-gray-900">
+              <Sparkles className="h-5 w-5 text-amber-500" aria-hidden="true" />
+              {displayScore}
+              <span className="ml-1 text-sm font-medium text-gray-500">
+                total
+              </span>
+            </p>
+            <KarmaDefinitions activities={karmaActivities} className="mt-4" />
+          </section>
 
           <OnboardingPassCard pass={pass} />
 

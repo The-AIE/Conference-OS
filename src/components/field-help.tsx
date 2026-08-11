@@ -28,6 +28,12 @@ export interface FieldHelpProps {
   /** Human label used in the control's accessible name. */
   label?: string;
   className?: string;
+  /**
+   * Optional hint override. When set, used instead of (or without) the static
+   * FIELD_HELP registry — for catalog-sourced copy such as karma activities
+   * where points must match the DB and cannot drift from a hardcoded registry.
+   */
+  hint?: string;
 }
 
 /**
@@ -39,8 +45,14 @@ export interface FieldHelpProps {
  * (`/help/{guide}#{section}`) and opens the contextual help panel when
  * `learnMoreKey` is set.
  */
-export function FieldHelp({ fieldKey, label, className }: FieldHelpProps) {
+export function FieldHelp({
+  fieldKey,
+  label,
+  className,
+  hint: hintOverride,
+}: FieldHelpProps) {
   const entry = getFieldHelp(fieldKey);
+  const hintText = (hintOverride?.trim() || entry?.hint || '').trim();
   const hintId = fieldHelpDescribedById(fieldKey);
   const reactId = useId();
   const panelId = `${hintId}-panel-${reactId}`;
@@ -99,7 +111,8 @@ export function FieldHelp({ fieldKey, label, className }: FieldHelpProps) {
 
   useEffect(() => () => clearHoverClose(), [clearHoverClose]);
 
-  if (!entry) return null;
+  // Need either a registry entry or an explicit catalog-sourced hint.
+  if (!hintText) return null;
 
   const accessibleName = label
     ? `Help for ${label}`
@@ -126,10 +139,10 @@ export function FieldHelp({ fieldKey, label, className }: FieldHelpProps) {
     }
   };
 
-  const learnMoreHref = getFieldHelpLearnMoreHref(fieldKey);
+  const learnMoreHref = entry ? getFieldHelpLearnMoreHref(fieldKey) : null;
 
   const handleLearnMore = (event: ReactMouseEvent<HTMLAnchorElement>) => {
-    if (!entry.learnMoreKey) return;
+    if (!entry?.learnMoreKey) return;
     // Keep the form context: open the panel in-place. The real href remains a
     // manual deep-link for open-in-new-tab, middle-click, and no-JS.
     event.preventDefault();
@@ -163,6 +176,7 @@ export function FieldHelp({ fieldKey, label, className }: FieldHelpProps) {
         aria-label={accessibleName}
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
+        aria-describedby={hintId}
         onClick={handleTriggerClick}
         onFocus={handleTriggerFocus}
         onKeyDown={handleTriggerKeyDown}
@@ -172,7 +186,7 @@ export function FieldHelp({ fieldKey, label, className }: FieldHelpProps) {
 
       {/* Stable field description for aria-describedby (text only, always present). */}
       <span id={hintId} className="sr-only">
-        {entry.hint}
+        {hintText}
       </span>
 
       {open ? (
@@ -182,7 +196,7 @@ export function FieldHelp({ fieldKey, label, className }: FieldHelpProps) {
           data-state="open"
           className="absolute left-0 top-full z-40 mt-1 w-64 rounded-md border border-gray-600 bg-gray-900 p-3 text-left text-xs leading-relaxed text-gray-200 shadow-lg"
         >
-          <span>{entry.hint}</span>
+          <span>{hintText}</span>
           {learnMoreHref ? (
             <span className="mt-2 block">
               <a

@@ -187,6 +187,7 @@ describe('DEFAULT_KARMA_ACTIVITIES catalog', () => {
         'profile_complete',
         'session_signup',
         'review_submit',
+        'refer_click',
         'refer_signup',
         'share_content',
         'cfp_submit',
@@ -194,7 +195,15 @@ describe('DEFAULT_KARMA_ACTIVITIES catalog', () => {
         'meetup_attendance',
       ])
     );
-    expect(keys).toHaveLength(8);
+    expect(keys).toHaveLength(9);
+  });
+
+  it('sets refer_click=5 and refer_signup=50 (#1134)', () => {
+    const byKey = Object.fromEntries(
+      DEFAULT_KARMA_ACTIVITIES.map((a) => [a.key, a])
+    );
+    expect(byKey.refer_click?.points).toBe(5);
+    expect(byKey.refer_signup?.points).toBe(50);
   });
 
   it('seedDefaultKarmaActivities upserts each catalog row by key', async () => {

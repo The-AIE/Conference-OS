@@ -9,8 +9,9 @@ import { Award, Calendar, ExternalLink, Sparkles, Ticket } from "lucide-react";
 import { requireAuth, getCurrentUser } from "@/lib/auth";
 import { listUserBadges, tryAwardEligibleBadges } from "@/lib/badges";
 import { prisma } from "@/lib/db";
-import { karmaScore } from "@/lib/karma";
+import { karmaScore, listActiveKarmaActivities } from "@/lib/karma";
 import { getReferralStats } from "@/lib/referral";
+import { KarmaDefinitions } from "@/components/karma-definitions";
 import { claimImportedRegistrationsForCurrentUser } from "@/lib/registration-claim";
 import {
   getProfilePortalSections,
@@ -90,6 +91,7 @@ export default async function ProfilePage() {
     score,
     referralStats,
     meetupLinkState,
+    karmaActivities,
   ] = await Promise.all([
       prisma.userProfile.upsert({
         where: { clerkUserId: userId },
@@ -131,6 +133,7 @@ export default async function ProfilePage() {
       karmaScore(userId),
       getReferralStats(userId),
       readMeetupLinkForUser(userId),
+      listActiveKarmaActivities(),
     ]);
 
   const meetupView = toMeetupLinkPublicView(
@@ -270,6 +273,10 @@ export default async function ProfilePage() {
             total karma
           </span>
         </p>
+        <KarmaDefinitions
+          activities={karmaActivities}
+          className="mt-4 border-t border-gray-200 pt-4"
+        />
         {earnedBadges.length === 0 ? (
           <p className="mt-3 text-sm text-gray-600">
             No badges yet — keep engaging to unlock Liftoff and more.

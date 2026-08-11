@@ -778,7 +778,9 @@ async function main() {
     archiveCount++;
   }
 
-  // ─── KARMA + BADGES (idempotent catalog upserts; #54 / #244 / #245) ──
+  // ─── KARMA + BADGES (idempotent catalog upserts; #54 / #244 / #245 / #1134) ──
+  // Mirror of DEFAULT_KARMA_ACTIVITIES in src/lib/karma.ts (keep in sync).
+  // Runtime awards read the DB catalog; seed only ensures rows exist.
   const karmaActivities = [
     {
       key: 'profile_complete',
@@ -799,9 +801,16 @@ async function main() {
       description: 'Leave a conference review for an event.',
     },
     {
+      key: 'refer_click',
+      label: 'Referral click',
+      points: 5,
+      description:
+        'A unique signed-in visitor lands via your referral (up to 10 per event).',
+    },
+    {
       key: 'refer_signup',
       label: 'Referral signup',
-      points: 40,
+      points: 50,
       description: 'Someone registers using your referral.',
     },
     {
@@ -815,6 +824,18 @@ async function main() {
       label: 'CFP submission',
       points: 30,
       description: 'Submit a talk proposal through the CFP.',
+    },
+    {
+      key: 'meetup_member',
+      label: 'Meetup group member',
+      points: 25,
+      description: 'Link your ATA Meetup membership (once).',
+    },
+    {
+      key: 'meetup_attendance',
+      label: 'Meetup attended',
+      points: 5,
+      description: 'Attend a community Meetup (per event).',
     },
   ] as const;
 

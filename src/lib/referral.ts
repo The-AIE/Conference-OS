@@ -5,11 +5,13 @@
  */
 
 /**
- * Referral links (#246) + social-share karma (#247).
+ * Referral links (#246) + social-share karma (#247) + click karma (#1134).
  *
  * - Lazy-create a `Referral` row per signed-in user / event / channel.
  * - Share intents award `share_content` karma (idempotent per channel+UTC day).
- * - Landing `?ref=CODE` increments clicks (light browser dedupe).
+ * - Landing `?ref=CODE` increments clicks (light browser dedupe) and awards
+ *   `refer_click` to the referrer for unique signed-in visitors (ledger-deduped
+ *   per code+visitor, capped at 10 per referrer per event, self-referral blocked).
  * - Registration conversion increments conversions + awards `refer_signup`
  *   once per registration (self-referral blocked).
  */
@@ -20,6 +22,7 @@ import { randomBytes } from 'node:crypto';
 
 import { prisma } from '@/lib/db';
 import { tryAwardKarma } from '@/lib/karma';
+import { withSerializableRetry } from '@/lib/prisma-retry';
 import {
   buildPlatformShareIntentUrl,
   buildTrackedShareUrl,
@@ -274,49 +277,163 @@ async function awardShareContentKarmaIfNeeded(input: {
   return result?.awarded === true;
 }
 
+/** Max `refer_click` awards per referrer per event (#1134). */
+export const REFER_CLICK_CAP_PER_EVENT = 10;
+
 export type RecordClickResult =
-  | { counted: true; referralId: string; clicks: number }
+  | {
+      counted: true;
+      referralId: string;
+      clicks: number;
+      karmaAwarded: boolean;
+    }
   | {
       counted: false;
       reason: 'invalid_code' | 'not_found' | 'already_counted';
+      karmaAwarded: boolean;
     };
 
 /**
  * Increment Referral.clicks once per browser (caller passes whether the
- * counted cookie already matches this code).
+ * counted cookie already matches this code). Separately best-effort awards
+ * `refer_click` karma to the referrer when the visitor has a durable identity
+ * (signed-in clerkUserId) — cookie alone is not enough for karma dedupe.
  */
 export async function recordReferralClick(input: {
   code: string | null | undefined;
   /** True when REFERRAL_COUNTED_COOKIE already equals this code. */
   alreadyCounted: boolean;
+  /**
+   * Signed-in visitor clerk id when known. Required for `refer_click` karma
+   * (self-referral block + durable per-visitor dedupe via ledger metadata).
+   */
+  visitorClerkId?: string | null;
 }): Promise<RecordClickResult> {
   const code = normalizeReferralCode(input.code);
   if (!code) {
-    return { counted: false, reason: 'invalid_code' };
-  }
-  if (input.alreadyCounted) {
-    return { counted: false, reason: 'already_counted' };
+    return { counted: false, reason: 'invalid_code', karmaAwarded: false };
   }
 
   const referral = await prisma.referral.findUnique({
     where: { code },
-    select: { id: true, clicks: true },
+    select: {
+      id: true,
+      clicks: true,
+      referrerClerkId: true,
+      eventId: true,
+    },
   });
   if (!referral) {
-    return { counted: false, reason: 'not_found' };
+    return { counted: false, reason: 'not_found', karmaAwarded: false };
   }
 
-  const updated = await prisma.referral.update({
-    where: { id: referral.id },
-    data: { clicks: { increment: 1 } },
-    select: { id: true, clicks: true },
+  let clicks = referral.clicks;
+  let counted = false;
+  if (!input.alreadyCounted) {
+    const updated = await prisma.referral.update({
+      where: { id: referral.id },
+      data: { clicks: { increment: 1 } },
+      select: { id: true, clicks: true },
+    });
+    clicks = updated.clicks;
+    counted = true;
+  }
+
+  const karmaAwarded = await awardReferClickKarmaIfNeeded({
+    referrerClerkId: referral.referrerClerkId,
+    visitorClerkId: input.visitorClerkId,
+    eventId: referral.eventId,
+    referralId: referral.id,
+    code,
   });
 
+  if (counted) {
+    return {
+      counted: true,
+      referralId: referral.id,
+      clicks,
+      karmaAwarded,
+    };
+  }
   return {
-    counted: true,
-    referralId: updated.id,
-    clicks: updated.clicks,
+    counted: false,
+    reason: 'already_counted',
+    karmaAwarded,
   };
+}
+
+/**
+ * Award `refer_click` to the referrer for a unique signed-in visitor.
+ * Durable dedupe = ledger lookup on (code, visitorClerkId) metadata — not
+ * the browser cookie. Cap = {@link REFER_CLICK_CAP_PER_EVENT} per event.
+ */
+async function awardReferClickKarmaIfNeeded(input: {
+  referrerClerkId: string;
+  visitorClerkId?: string | null;
+  eventId?: string | null;
+  referralId: string;
+  code: string;
+}): Promise<boolean> {
+  const visitor = input.visitorClerkId?.trim() || null;
+  // No durable visitor identity → skip karma (click counter still works).
+  if (!visitor) return false;
+  if (visitor === input.referrerClerkId) return false;
+
+  const eventId = input.eventId ?? null;
+
+  // Dedup lookup, cap count, and the award insert must observe a single
+  // consistent snapshot — otherwise two concurrent clicks from the same
+  // visitor (or two clicks landing on the cap boundary) can each read
+  // "not yet awarded" / "under cap" and both insert, over-awarding karma
+  // (Codex review, #1134: confirmed raceable under concurrent requests).
+  try {
+    return await withSerializableRetry(async (tx) => {
+      const prior = await tx.karmaLedgerEntry.findFirst({
+        where: {
+          clerkUserId: input.referrerClerkId,
+          activityKey: 'refer_click',
+          AND: [
+            { metadata: { path: ['code'], equals: input.code } },
+            { metadata: { path: ['visitorClerkId'], equals: visitor } },
+          ],
+        },
+        select: { id: true },
+      });
+      if (prior) return false;
+
+      const awardedForEvent = await tx.karmaLedgerEntry.count({
+        where: {
+          clerkUserId: input.referrerClerkId,
+          activityKey: 'refer_click',
+          eventId,
+        },
+      });
+      if (awardedForEvent >= REFER_CLICK_CAP_PER_EVENT) return false;
+
+      const result = await tryAwardKarma(
+        input.referrerClerkId,
+        'refer_click',
+        {
+          eventId,
+          metadata: {
+            visitorClerkId: visitor,
+            referralId: input.referralId,
+            code: input.code,
+          },
+        },
+        tx
+      );
+      return result?.awarded === true;
+    });
+  } catch (err) {
+    // Best-effort, matching tryAwardKarma's own contract: a karma failure
+    // must never block the referral click itself from being counted.
+    console.error(
+      `[karma] refer_click award failed for ${input.referrerClerkId}:`,
+      err
+    );
+    return false;
+  }
 }
 
 export type ConversionResult =

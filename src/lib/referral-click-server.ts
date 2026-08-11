@@ -7,6 +7,7 @@
 import 'server-only';
 
 import { cookies } from 'next/headers';
+import { getCurrentSubject } from '@/lib/auth';
 import {
   normalizeReferralCode,
   recordReferralClick,
@@ -17,7 +18,8 @@ import {
 
 /**
  * Server-side landing capture: if `?ref=` (or the cos_ref cookie) is present,
- * increment Referral.clicks once per browser (counted cookie dedupe).
+ * increment Referral.clicks once per browser (counted cookie dedupe) and
+ * best-effort award `refer_click` karma when the visitor is signed in.
  * Safe to call from any public page — never throws.
  */
 export async function captureReferralClickFromRequest(input?: {
@@ -49,9 +51,19 @@ export async function captureReferralClickFromRequest(input?: {
     const alreadyCounted =
       normalizeReferralCode(counted) === code;
 
+    // Durable visitor signal for refer_click karma (self-referral + ledger
+    // dedupe). Cookie alone is not used for karma awards (#1134).
+    let visitorClerkId: string | null = null;
+    try {
+      visitorClerkId = await getCurrentSubject();
+    } catch {
+      visitorClerkId = null;
+    }
+
     const result = await recordReferralClick({
       code,
       alreadyCounted,
+      visitorClerkId,
     });
 
     if (result.counted) {

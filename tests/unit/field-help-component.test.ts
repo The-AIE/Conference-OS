@@ -35,6 +35,28 @@ describe('FieldHelp component', () => {
     container.remove();
   });
 
+  it('renders catalog-sourced hint override without a registry entry', async () => {
+    await act(async () => {
+      root.render(
+        createElement(FieldHelp, {
+          fieldKey: 'karma.refer_click',
+          label: 'Referral click',
+          hint: 'Referral click: 5 points. A unique visitor lands via your referral.',
+        })
+      );
+    });
+
+    const trigger = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Help for Referral click"]'
+    );
+    expect(trigger).not.toBeNull();
+    const description = container.querySelector(
+      `#${fieldHelpDescribedById('karma.refer_click')}`
+    );
+    expect(description?.textContent).toContain('5 points');
+    expect(description?.textContent).toContain('Referral click');
+  });
+
   it('renders a keyboard-reachable help affordance and wires aria-describedby', async () => {
     const fieldKey = 'event-settings.name';
     const describedBy = fieldHelpDescribedById(fieldKey);
