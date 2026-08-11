@@ -21,3 +21,46 @@ a241729069076d9e68cd871f357379af7aae0945:tests/unit/booth-lead-capture.test.ts:g
 # file's own diff at that commit. Suppresses that self-referential finding;
 # the current comment text above no longer quotes the literal.
 c82a3a35ecbdb30003cd3c5c8a03a8685f7f12d0:.gitleaksignore:generic-api-key:13
+
+# 2026-08-11: first full-history scan run via the direct gitleaks CLI (see
+# security-gate.yml — gitleaks-action started requiring a paid license for
+# org-owned repos after this repo's transfer to The-AIE, so the workflow now
+# calls the CLI directly, which unlike the Action's default config has no
+# baked-in allowlist and surfaces every historical match). Hand-verified
+# every one of the following by reading the actual matched text (not just
+# the redacted CI log) — all fourteen are literal placeholder strings in
+# docs/skills/test fixtures, never real credentials:
+#   - eventbrite-client.test.ts: fabricated rate-limit-header token in a
+#     parser unit test ("token:EXAMPLETOKEN0000000A").
+#   - promotions-client.tsx:105: not a secret at all — a false match on the
+#     `linkedInCampaigns: initialCampaigns` prop assignment, not a value.
+#   - api-docs/page.tsx, GETTING_STARTED.md, DOCUMENTATION.md: curl examples
+#     with placeholder bearer tokens ("cos_your_api_key", "your-api-key",
+#     "cos_abc123...", "YOUR_CRON_SECRET").
+#   - clerk-chrome-extension-patterns skill docs (SKILL.md,
+#     references/sync-host.md, references/headless-extension.md): the same
+#     Clerk API curl example with placeholder "YOUR_SECRET_KEY", copied
+#     across three files.
+#   - docs/BACKLOG.md:11: literal text "Demo-auth bypass: missing/placeholder".
+#   - docs/architecture-notes.md:28: false match on the API route path
+#     `api/comms/ticklers`, not a secret.
+#   - auth-matrix.spec.ts:69: literal fixture string "sk_test_placeholder".
+174985e7f825f7c4a1389749f416b6487cc94ce9:src/app/(admin)/organizer/events/[slug]/promotions/promotions-client.tsx:linkedin-client-secret:105
+9dfb522a501ff68a570eb9ee8dff795d47bf3cbe:src/app/(admin)/organizer/events/[slug]/promotions/promotions-client.tsx:linkedin-client-secret:105
+7e3b18824a44e58b3a13583789f2e54d2938f1bf:.agents/skills/clerk-chrome-extension-patterns/SKILL.md:curl-auth-header:154
+7e3b18824a44e58b3a13583789f2e54d2938f1bf:.agents/skills/clerk-chrome-extension-patterns/references/headless-extension.md:curl-auth-header:109
+7e3b18824a44e58b3a13583789f2e54d2938f1bf:.agents/skills/clerk-chrome-extension-patterns/references/sync-host.md:curl-auth-header:91
+899f6d11992d61e349d5da54fc409cd5f1341b2a:tests/unit/eventbrite-client.test.ts:generic-api-key:190
+b04284c59059ee2a957fab904abdef6a9be0d6f0:tests/unit/eventbrite-client.test.ts:generic-api-key:190
+ab338855969cf5161bf2ec4428907f23db253d97:src/app/(admin)/organizer/api-docs/page.tsx:curl-auth-header:235
+ab338855969cf5161bf2ec4428907f23db253d97:src/app/(admin)/organizer/api-docs/page.tsx:curl-auth-header:93
+dda18c0154c6961b9df618f348726c5e9e1feb82:src/app/(admin)/organizer/api-docs/page.tsx:curl-auth-header:235
+dda18c0154c6961b9df618f348726c5e9e1feb82:src/app/(admin)/organizer/api-docs/page.tsx:curl-auth-header:93
+b8d1f5a2235238e9411c170600b8a0a5152f8060:DOCUMENTATION.md:curl-auth-header:1122
+b8d1f5a2235238e9411c170600b8a0a5152f8060:DOCUMENTATION.md:curl-auth-header:1576
+b8d1f5a2235238e9411c170600b8a0a5152f8060:DOCUMENTATION.md:curl-auth-header:1580
+b8d1f5a2235238e9411c170600b8a0a5152f8060:GETTING_STARTED.md:curl-auth-header:329
+b8d1f5a2235238e9411c170600b8a0a5152f8060:docs/BACKLOG.md:generic-api-key:11
+d264d657ca5be2ea2b94fabb6bc2450aed491c09:docs/BACKLOG.md:generic-api-key:11
+b8d1f5a2235238e9411c170600b8a0a5152f8060:docs/architecture-notes.md:generic-api-key:28
+d264d657ca5be2ea2b94fabb6bc2450aed491c09:tests/spec/auth-matrix.spec.ts:stripe-access-token:69

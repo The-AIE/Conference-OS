@@ -59,7 +59,7 @@ concurrency:
 jobs:
   merge:
     name: Merge routine PRs on green
-    if: github.repository == 'mrhinkle/conference-os'
+    if: github.repository == 'The-AIE/conference-os'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout trusted default-branch captain
