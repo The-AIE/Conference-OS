@@ -109,11 +109,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ steps.pull.outputs.pr_number }}
+          # github.repository_owner is the *repository's* owner — "mrhinkle"
+          # while this repo lived under Mark's personal account, but
+          # "The-AIE" (the org) since the 2026-08-11 transfer. The intent
+          # here has always been "the one person authorized to attest," a
+          # business fact this repo's platform-level ownership no longer
+          # encodes. Hardcoded, same pattern as merge-on-green.yml's owner
+          # guard and review-evidence-trust.json's trusted-actor entries.
+          OWNER_LOGIN: mrhinkle
         run: |
           node scripts/pr-review-evidence.mjs \
             --repo "$GH_REPO" \
             --pr "$PR_NUMBER" \
-            --owner "${{ github.repository_owner }}" \
+            --owner "$OWNER_LOGIN" \
             --expected-head "${{ steps.pull.outputs.head_sha }}" \
             --github-output "$GITHUB_OUTPUT"
 
