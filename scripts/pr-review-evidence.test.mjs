@@ -310,6 +310,53 @@ test("accepts an explicit owner attestation tied to the current SHA", () => {
   assert.equal(result.evidenceType, "owner-attestation");
 });
 
+test("accepts an owner attestation with MEMBER association (org-owned repo)", () => {
+  // GitHub reports "MEMBER" for any individual account on an org-owned repo,
+  // never "OWNER" — even for an actual Organization Owner. This repo moved
+  // from a personal account to The-AIE org on 2026-08-11, which would
+  // otherwise make owner-attestation permanently unsatisfiable.
+  const result = evaluateReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: TIER_C,
+    comments: [
+      evidenceComment({
+        marker: "owner-review-attestation:v1",
+        actor: "owner",
+        association: "MEMBER",
+        app: null,
+      }),
+    ],
+    ownerLogin: "owner",
+    trustConfig: TRUST_CONFIG,
+  });
+
+  assert.equal(result.pass, true);
+  assert.equal(result.evidenceType, "owner-attestation");
+});
+
+test("rejects an owner-login-matching comment with an untrusted association", () => {
+  // The login match alone is not sufficient — a CONTRIBUTOR/COLLABORATOR/NONE
+  // association on a comment claiming to be from the owner login must still
+  // be rejected. Guards against widening the association allowlist further
+  // than OWNER/MEMBER.
+  const result = evaluateReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: TIER_C,
+    comments: [
+      evidenceComment({
+        marker: "owner-review-attestation:v1",
+        actor: "owner",
+        association: "CONTRIBUTOR",
+        app: null,
+      }),
+    ],
+    ownerLogin: "owner",
+    trustConfig: TRUST_CONFIG,
+  });
+
+  assert.notEqual(result.evidenceType, "owner-attestation");
+});
+
 test("a newer explicit owner rejection supersedes an older owner PASS", () => {
   const result = evaluateReviewEvidence({
     headSha: HEAD_SHA,
