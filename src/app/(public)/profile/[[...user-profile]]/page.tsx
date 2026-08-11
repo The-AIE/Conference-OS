@@ -10,8 +10,10 @@ import { requireAuth, getCurrentUser } from "@/lib/auth";
 import { listUserBadges, tryAwardEligibleBadges } from "@/lib/badges";
 import { prisma } from "@/lib/db";
 import { karmaScore, listActiveKarmaActivities } from "@/lib/karma";
+import { listSignupKarmaActivities } from "@/lib/karma-signup";
 import { getReferralStats } from "@/lib/referral";
 import { KarmaDefinitions } from "@/components/karma-definitions";
+import { ProfileKarmaGrow } from "@/components/profile-karma-grow";
 import { claimImportedRegistrationsForCurrentUser } from "@/lib/registration-claim";
 import {
   getProfilePortalSections,
@@ -92,6 +94,7 @@ export default async function ProfilePage() {
     referralStats,
     meetupLinkState,
     karmaActivities,
+    signupKarmaActivities,
   ] = await Promise.all([
       prisma.userProfile.upsert({
         where: { clerkUserId: userId },
@@ -134,6 +137,7 @@ export default async function ProfilePage() {
       getReferralStats(userId),
       readMeetupLinkForUser(userId),
       listActiveKarmaActivities(),
+      listSignupKarmaActivities({ clerkUserId: userId }),
     ]);
 
   const meetupView = toMeetupLinkPublicView(
@@ -366,6 +370,13 @@ export default async function ProfilePage() {
           meetupsAttended: meetupView.meetupsAttended,
           lastSyncedAt: meetupView.lastSyncedAt,
         }}
+      />
+
+      <ProfileKarmaGrow
+        activities={signupKarmaActivities}
+        initialScore={score}
+        meetupInitial={null}
+        email={user?.email ?? null}
       />
 
       <section

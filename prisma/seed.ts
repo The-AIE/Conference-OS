@@ -778,27 +778,51 @@ async function main() {
     archiveCount++;
   }
 
-  // ─── KARMA + BADGES (idempotent catalog upserts; #54 / #244 / #245 / #1134) ──
+  // ─── KARMA + BADGES (idempotent catalog upserts; #54 / #244 / #245 / #1134 / #1066) ──
   // Mirror of DEFAULT_KARMA_ACTIVITIES in src/lib/karma.ts (keep in sync).
   // Runtime awards read the DB catalog; seed only ensures rows exist.
-  const karmaActivities = [
+  // Community signup rows ship inactive until organizers set URLs/config.
+  const karmaActivities: Array<{
+    key: string;
+    label: string;
+    points: number;
+    description: string;
+    eventDescription?: string | null;
+    isOneTime?: boolean;
+    fulfillment?: 'CLICK_OUT' | 'IN_APP' | 'AUTOMATIC' | null;
+    providerKey?: string | null;
+    category?: string | null;
+    incentiveCopy?: string | null;
+    sortOrder?: number;
+    isActive?: boolean;
+  }> = [
     {
       key: 'profile_complete',
       label: 'Complete profile',
       points: 50,
       description: 'Fill out your attendee profile (once).',
+      isOneTime: true,
+      fulfillment: 'AUTOMATIC',
+      category: 'profile',
+      sortOrder: 0,
     },
     {
       key: 'session_signup',
       label: 'Session sign-up',
       points: 10,
       description: 'Reserve a seat for a capacity-limited session.',
+      fulfillment: 'AUTOMATIC',
+      category: 'session',
+      sortOrder: 1,
     },
     {
       key: 'review_submit',
       label: 'Submit a review',
       points: 25,
       description: 'Leave a conference review for an event.',
+      fulfillment: 'AUTOMATIC',
+      category: 'review',
+      sortOrder: 2,
     },
     {
       key: 'refer_click',
@@ -806,38 +830,132 @@ async function main() {
       points: 5,
       description:
         'A unique signed-in visitor lands via your referral (up to 10 per event).',
+      fulfillment: 'AUTOMATIC',
+      category: 'referral',
+      sortOrder: 3,
     },
     {
       key: 'refer_signup',
       label: 'Referral signup',
       points: 50,
       description: 'Someone registers using your referral.',
+      fulfillment: 'AUTOMATIC',
+      category: 'referral',
+      sortOrder: 4,
     },
     {
       key: 'share_content',
       label: 'Share content',
       points: 15,
       description: 'Share a session or event (tracked share actions).',
+      fulfillment: 'AUTOMATIC',
+      category: 'share',
+      sortOrder: 5,
     },
     {
       key: 'cfp_submit',
       label: 'CFP submission',
       points: 30,
       description: 'Submit a talk proposal through the CFP.',
+      fulfillment: 'AUTOMATIC',
+      category: 'cfp',
+      sortOrder: 6,
     },
     {
       key: 'meetup_member',
       label: 'Meetup group member',
       points: 25,
-      description: 'Link your ATA Meetup membership (once).',
+      description: 'Link your Meetup membership (once).',
+      eventDescription:
+        'Link your Meetup membership to earn karma and stay in the community.',
+      isOneTime: true,
+      fulfillment: 'IN_APP',
+      category: 'community',
+      incentiveCopy: 'Join the community Meetup — members earn karma once.',
+      sortOrder: 40,
     },
     {
       key: 'meetup_attendance',
       label: 'Meetup attended',
       points: 5,
       description: 'Attend a community Meetup (per event).',
+      fulfillment: 'AUTOMATIC',
+      category: 'community',
+      sortOrder: 7,
     },
-  ] as const;
+    {
+      key: 'follow_x',
+      label: 'Follow on X',
+      points: 15,
+      description: 'Follow the organizer on X (once).',
+      eventDescription:
+        'Follow the organizer on X. Points award when you open the follow link.',
+      isOneTime: true,
+      fulfillment: 'CLICK_OUT',
+      category: 'social_follow',
+      incentiveCopy: 'Stay in the loop on X — earn karma for following.',
+      sortOrder: 10,
+      isActive: false,
+    },
+    {
+      key: 'follow_linkedin',
+      label: 'Follow on LinkedIn',
+      points: 15,
+      description: 'Follow the organizer on LinkedIn (once).',
+      eventDescription:
+        'Follow the organizer company page on LinkedIn. Points award when you open the follow link.',
+      isOneTime: true,
+      fulfillment: 'CLICK_OUT',
+      category: 'social_follow',
+      incentiveCopy: 'Connect on LinkedIn — earn karma for following.',
+      sortOrder: 20,
+      isActive: false,
+    },
+    {
+      key: 'newsletter_subscribe',
+      label: 'Subscribe to the newsletter',
+      points: 20,
+      description: 'Subscribe to the organizer newsletter (once).',
+      eventDescription:
+        'Subscribe to the organizer newsletter with explicit consent. Karma awards only after a successful subscribe.',
+      isOneTime: true,
+      fulfillment: 'IN_APP',
+      providerKey: 'beehiiv',
+      category: 'newsletter',
+      incentiveCopy: 'Get event updates by email — earn karma when you subscribe.',
+      sortOrder: 30,
+      isActive: false,
+    },
+    {
+      key: 'follow_linkedin_person',
+      label: 'Follow on LinkedIn (person)',
+      points: 10,
+      description: 'Follow a featured person on LinkedIn (once).',
+      eventDescription:
+        'Follow a featured person (e.g. organizer / founder) on LinkedIn. Points award when you open the follow link.',
+      isOneTime: true,
+      fulfillment: 'CLICK_OUT',
+      category: 'social_follow',
+      incentiveCopy: 'Follow a community leader on LinkedIn — earn karma once.',
+      sortOrder: 50,
+      isActive: false,
+    },
+    {
+      key: 'newsletter_subscribe_alt',
+      label: 'Subscribe to a second newsletter',
+      points: 15,
+      description: 'Subscribe to an alternate newsletter list (once).',
+      eventDescription:
+        'Subscribe to a second list (e.g. company newsletter) with explicit consent. Karma awards only after a successful subscribe.',
+      isOneTime: true,
+      fulfillment: 'IN_APP',
+      providerKey: 'beehiiv',
+      category: 'newsletter',
+      incentiveCopy: 'Join the secondary list — earn karma when you subscribe.',
+      sortOrder: 60,
+      isActive: false,
+    },
+  ];
 
   for (const activity of karmaActivities) {
     await prisma.karmaActivity.upsert({
@@ -847,7 +965,14 @@ async function main() {
         label: activity.label,
         points: activity.points,
         description: activity.description,
-        isActive: true,
+        eventDescription: activity.eventDescription ?? null,
+        isOneTime: activity.isOneTime ?? false,
+        fulfillment: activity.fulfillment ?? null,
+        providerKey: activity.providerKey ?? null,
+        category: activity.category ?? null,
+        incentiveCopy: activity.incentiveCopy ?? null,
+        sortOrder: activity.sortOrder ?? 0,
+        isActive: activity.isActive !== false,
       },
       // Preserve organizer edits on re-seed.
       update: {},

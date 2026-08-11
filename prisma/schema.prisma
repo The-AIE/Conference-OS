@@ -356,6 +356,8 @@ model Organization {
   crmContacts       CrmContact[]
   /// #1108 site-wide legal documents (terms, privacy, …) — not event-scoped.
   legalDocuments    OrganizationLegalDocument[]
+  /// #1066: tenant-scoped karma activity rows (null organizationId = site-wide).
+  karmaActivities   KarmaActivity[]
 
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
@@ -2402,18 +2404,51 @@ model DataSubjectRequest {
   @@index([status])
 }
 
-/// #244: catalog of karma-earning activities (DB-driven so points/actions are
-/// configurable without a deploy). `key` is referenced by ledger entries + award
-/// hooks. Additive.
+/// #244 / #1066: catalog of karma-earning activities (DB-driven so points/actions
+/// are configurable without a deploy). `key` is referenced by ledger entries +
+/// award hooks. Additive. #1066 adds agent-fulfillable action metadata so a
+/// post-registration "Grow your karma" step can render arbitrary rows.
+enum KarmaFulfillment {
+  CLICK_OUT
+  IN_APP
+  AUTOMATIC
+}
+
 model KarmaActivity {
-  id          String   @id @default(cuid())
-  key         String   @unique // "profile_complete" | "share_linkedin" | "refer_signup" | ...
-  label       String
-  points      Int
-  description String?
-  isActive    Boolean  @default(true)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  id               String            @id @default(cuid())
+  key              String            @unique // "profile_complete" | "follow_x" | "newsletter_subscribe" | ...
+  label            String
+  points           Int
+  description      String?
+  /// Longer UI + agent description for the signup-step action card (#1066).
+  eventDescription String?
+  /// When true, awardKarma is idempotent per clerkUserId + activityKey.
+  isOneTime        Boolean           @default(false)
+  /// How the attendee fulfills the action. Null = not shown on signup checklist
+  /// (legacy automatic hooks like profile_complete use AUTOMATIC once seeded).
+  fulfillment      KarmaFulfillment?
+  /// Destination for CLICK_OUT rows (X/LinkedIn follow URLs, etc.).
+  targetUrl        String?
+  /// Integration id for IN_APP providers, e.g. "beehiiv".
+  providerKey      String?
+  /// Provider-specific config, e.g. {"publicationId":"…"} for Beehiiv.
+  providerConfig   Json?
+  /// Organizer-authored salesmanship / offer text shown on the action card.
+  incentiveCopy    String?
+  /// social_follow | newsletter | community | (free-form).
+  category         String?
+  iconUrl          String?
+  sortOrder        Int               @default(0)
+  /// Tenant scope; null = site-wide (typical for singleton Organization deploys).
+  organizationId   String?
+  organization     Organization?     @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  isActive         Boolean           @default(true)
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+
+  @@index([isActive, sortOrder])
+  @@index([organizationId])
+  @@index([category])
 }
 
 /// #54: karma ledger — one row per award, summed per user for their score.

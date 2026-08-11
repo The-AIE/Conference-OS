@@ -19,7 +19,7 @@ export default async function KarmaAdminPage() {
   await requireAdmin();
 
   const rows = await prisma.karmaActivity.findMany({
-    orderBy: [{ isActive: 'desc' }, { key: 'asc' }],
+    orderBy: [{ sortOrder: 'asc' }, { isActive: 'desc' }, { key: 'asc' }],
   });
 
   const activities: KarmaActivityRow[] = rows.map((row) => ({
@@ -29,6 +29,11 @@ export default async function KarmaAdminPage() {
     points: row.points,
     description: row.description,
     isActive: row.isActive,
+    isOneTime: row.isOneTime,
+    fulfillment: row.fulfillment,
+    category: row.category,
+    targetUrl: row.targetUrl,
+    sortOrder: row.sortOrder,
     updatedAt: row.updatedAt.toISOString(),
   }));
 
@@ -48,9 +53,10 @@ export default async function KarmaAdminPage() {
         <h1 className="mt-1 text-3xl font-bold text-white">Karma activities</h1>
         <p className="mt-2 max-w-2xl text-gray-400">
           Catalog of point-earning actions. Editing points affects future awards
-          only — ledger rows keep the snapshot at award time. One-time keys
-          (e.g. <code className="text-gray-300">profile_complete</code>) never
-          double-award.
+          only — ledger rows keep the snapshot at award time. One-time is a
+          column on each row (#1066) — community signup actions use
+          fulfillment CLICK_OUT / IN_APP. Inactive or unconfigured rows do not
+          appear on the post-registration step.
         </p>
       </div>
       <KarmaAdminClient activities={activities} />

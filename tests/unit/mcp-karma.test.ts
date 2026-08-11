@@ -1,0 +1,138 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle. All Rights Reserved.
+ * Unauthorized copying, modification, or distribution of this file,
+ * via any medium, is strictly prohibited.
+ */
+
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => ({
+  findMany: vi.fn(),
+  findUnique: vi.fn(),
+  create: vi.fn(),
+  update: vi.fn(),
+  auditCreate: vi.fn(),
+}));
+
+vi.mock('../../src/lib/db', () => ({
+  prisma: {
+    karmaActivity: {
+      findMany: mocks.findMany,
+      findUnique: mocks.findUnique,
+      create: mocks.create,
+      update: mocks.update,
+    },
+    auditLog: { create: mocks.auditCreate },
+  },
+}));
+
+import {
+  createKarmaActivityTool,
+  listKarmaActivityTool,
+  updateKarmaActivityTool,
+  MCP_KARMA_TOOLS,
+} from '../../src/lib/mcp-karma';
+import { MCP_TOOLS, toolsForRole } from '../../src/lib/mcp-server';
+import type { McpAuthContext } from '../../src/lib/mcp-acl';
+
+const adminCtx: McpAuthContext = {
+  keyId: 'k1',
+  eventId: null,
+  scopes: ['mcp'],
+  role: 'cos_admin',
+};
+
+beforeEach(() => {
+  vi.clearAllMocks();
+});
+
+describe('MCP karma tools registry', () => {
+  it('registers list/create/update_karma_activity', () => {
+    const names = MCP_KARMA_TOOLS.map((t) => t.name).sort();
+    expect(names).toEqual([
+      'create_karma_activity',
+      'list_karma_activity',
+      'update_karma_activity',
+    ]);
+    const toolNames = MCP_TOOLS.map((t) => t.name);
+    expect(toolNames).toContain('list_karma_activity');
+    expect(toolNames).toContain('create_karma_activity');
+    expect(toolNames).toContain('update_karma_activity');
+  });
+
+  it('exposes list to any role and writes only to cos_admin', () => {
+    const speaker = toolsForRole('speaker_admin').map((t) => t.name);
+    expect(speaker).toContain('list_karma_activity');
+    expect(speaker).not.toContain('create_karma_activity');
+
+    const cos = toolsForRole('cos_admin').map((t) => t.name);
+    expect(cos).toContain('create_karma_activity');
+    expect(cos).toContain('update_karma_activity');
+  });
+});
+
+describe('list/create/update handlers', () => {
+  it('list_karma_activity returns catalog rows', async () => {
+    mocks.findMany.mockResolvedValueOnce([
+      { id: '1', key: 'follow_x', points: 15 },
+    ]);
+    const result = (await listKarmaActivityTool(
+      { isActive: true },
+      adminCtx,
+      null
+    )) as { count: number; activities: unknown[] };
+    expect(result.count).toBe(1);
+    expect(mocks.findMany).toHaveBeenCalled();
+  });
+
+  it('create_karma_activity inserts and audits', async () => {
+    mocks.create.mockResolvedValueOnce({
+      id: 'act_1',
+      key: 'follow_x',
+      label: 'Follow X',
+      points: 15,
+      fulfillment: 'CLICK_OUT',
+      isOneTime: true,
+    });
+    const created = await createKarmaActivityTool(
+      {
+        key: 'Follow X!',
+        label: 'Follow X',
+        points: 15,
+        isOneTime: true,
+        fulfillment: 'CLICK_OUT',
+        targetUrl: 'https://x.com/org',
+      },
+      adminCtx,
+      null
+    );
+    expect(created).toMatchObject({ id: 'act_1', key: 'follow_x' });
+    expect(mocks.create.mock.calls[0][0].data.key).toBe('follow_x');
+    expect(mocks.auditCreate).toHaveBeenCalled();
+  });
+
+  it('update_karma_activity patches by key', async () => {
+    mocks.findUnique.mockResolvedValueOnce({
+      id: 'act_1',
+      key: 'follow_x',
+      sortOrder: 10,
+    });
+    mocks.update.mockResolvedValueOnce({
+      id: 'act_1',
+      key: 'follow_x',
+      isActive: true,
+      targetUrl: 'https://x.com/new',
+    });
+    const updated = await updateKarmaActivityTool(
+      {
+        key: 'follow_x',
+        targetUrl: 'https://x.com/new',
+        isActive: true,
+      },
+      adminCtx,
+      null
+    );
+    expect(updated).toMatchObject({ targetUrl: 'https://x.com/new' });
+    expect(mocks.auditCreate).toHaveBeenCalled();
+  });
+});

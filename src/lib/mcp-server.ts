@@ -27,6 +27,7 @@ import { mintApiKey } from "./api-keys";
 import { buildSegmentRegistrationWhere } from "./segments";
 import { MCP_CRM_TOOLS } from "./mcp-crm";
 import { MCP_EXPENSE_TOOLS } from "./mcp-expenses";
+import { MCP_KARMA_TOOLS } from "./mcp-karma";
 
 // ─── JSON-RPC Types ──────────────────────────────────────
 
@@ -1504,6 +1505,21 @@ const REGISTRY: ToolDescriptor[] = [
       t.tier,
       t.write,
       t.requiredScopes
+    ),
+  })),
+
+  // ── Karma catalog (#1066) — agent-fulfillable community actions ──
+  ...MCP_KARMA_TOOLS.map((t) => ({
+    tier: t.tier,
+    write: t.write,
+    handler: t.handler,
+    def: makeDef(
+      t.name,
+      t.description,
+      t.inputSchema,
+      t.behaviorSummary,
+      t.tier,
+      t.write
     ),
   })),
 ];
