@@ -7,7 +7,7 @@ export const dynamic = 'force-dynamic';
 
 import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
-import { requireAuth, getCurrentUser } from '@/lib/auth';
+import { getCurrentUser } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { karmaScore } from '@/lib/karma';
 import {
@@ -47,8 +47,6 @@ export default async function KarmaSignupStepPage({
   params,
   searchParams,
 }: KarmaStepPageProps) {
-  const clerkUserId = await requireAuth();
-  const user = await getCurrentUser();
   const { eventSlug } = await params;
   const { token, registrationId } = await searchParams;
 
@@ -63,6 +61,16 @@ export default async function KarmaSignupStepPage({
     : registrationId
       ? buildConfirmationUrl(event.slug, registrationId)
       : `/events/${event.slug}/confirmation`;
+
+  // Anonymous registrants have no karma account to grow (score, activities,
+  // and the Meetup link are all account-scoped) and public event
+  // registration must never require a Clerk login. Skip straight to
+  // confirmation instead of gating registration behind a sign-in wall.
+  const user = await getCurrentUser();
+  if (!user) {
+    redirect(confirmationHref);
+  }
+  const clerkUserId = user.id;
 
   // Zero enabled actions ⇒ skip the empty page entirely.
   const showStep = await hasSignupKarmaStep({});
