@@ -21,7 +21,10 @@ import {
 } from 'lucide-react';
 import { MeetupLinkCard, type MeetupLinkCardInitial } from '@/components/meetup-link-card';
 import type { SignupKarmaActivity } from '@/lib/karma-signup';
-import { MEETUP_MEMBER_KARMA_KEY } from '@/lib/meetup-member-link';
+// Import from the client-safe constants file, not meetup-member-link.ts,
+// which has top-level server-only imports (prisma, @clerk/backend,
+// @/lib/auth) that would break this client component's build (#1066 review fix).
+import { MEETUP_MEMBER_KARMA_KEY } from '@/lib/meetup-shared';
 
 export type KarmaGrowActionResult =
   | {
