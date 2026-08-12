@@ -45,11 +45,13 @@ beforeEach(() => {
 });
 
 describe('isOneTimeActivity / profile completeness', () => {
-  it('treats profile_complete and meetup_member as one-time', () => {
+  it('treats seed-default one-time keys as one-time (including #1066 community)', () => {
     expect(isOneTimeActivity('profile_complete')).toBe(true);
     expect(ONE_TIME_ACTIVITY_KEYS.has('profile_complete')).toBe(true);
     expect(isOneTimeActivity('meetup_member')).toBe(true);
     expect(ONE_TIME_ACTIVITY_KEYS.has('meetup_member')).toBe(true);
+    expect(isOneTimeActivity('follow_x')).toBe(true);
+    expect(isOneTimeActivity('newsletter_subscribe')).toBe(true);
     expect(isOneTimeActivity('cfp_submit')).toBe(false);
     expect(isOneTimeActivity('session_signup')).toBe(false);
     expect(isOneTimeActivity('meetup_attendance')).toBe(false);
@@ -102,6 +104,7 @@ describe('awardKarma', () => {
       key: 'profile_complete',
       points: 50,
       isActive: false,
+      isOneTime: true,
     });
     await expect(awardKarma('user_1', 'profile_complete')).resolves.toEqual({
       awarded: false,
@@ -111,11 +114,12 @@ describe('awardKarma', () => {
     expect(mocks.karmaLedgerCreate).not.toHaveBeenCalled();
   });
 
-  it('is idempotent for one-time activities (profile_complete)', async () => {
+  it('is idempotent for one-time activities when isOneTime column is true', async () => {
     mocks.karmaActivityFindUnique.mockResolvedValue({
       key: 'profile_complete',
       points: 50,
       isActive: true,
+      isOneTime: true,
     });
 
     mocks.karmaLedgerFindFirst.mockResolvedValueOnce(null);
@@ -132,6 +136,9 @@ describe('awardKarma', () => {
       activityKey: 'profile_complete',
     });
     expect(mocks.karmaLedgerCreate).toHaveBeenCalledTimes(1);
+    expect(mocks.karmaLedgerCreate.mock.calls[0][0].data.oneTimeKey).toBe(
+      '6:user_1:profile_complete'
+    );
 
     // Second award: ledger already has the one-time row.
     mocks.karmaLedgerFindFirst.mockResolvedValueOnce({ id: 'entry_1' });
@@ -144,11 +151,72 @@ describe('awardKarma', () => {
     expect(mocks.karmaLedgerCreate).toHaveBeenCalledTimes(1);
   });
 
+  it('never double-awards a runtime one-time key (follow_x) from the column', async () => {
+    mocks.karmaActivityFindUnique.mockResolvedValue({
+      key: 'follow_x',
+      points: 15,
+      isActive: true,
+      isOneTime: true,
+    });
+    mocks.karmaLedgerFindFirst.mockResolvedValueOnce(null);
+    mocks.karmaLedgerCreate.mockResolvedValueOnce({ id: 'e1', points: 15 });
+
+    const first = await awardKarma('user_1', 'follow_x');
+    expect(first.awarded).toBe(true);
+
+    mocks.karmaLedgerFindFirst.mockResolvedValueOnce({ id: 'e1' });
+    const second = await awardKarma('user_1', 'follow_x');
+    expect(second).toEqual({
+      awarded: false,
+      reason: 'already_awarded',
+      activityKey: 'follow_x',
+    });
+    expect(mocks.karmaLedgerCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it('maps a concurrent one-time unique collision to already_awarded', async () => {
+    mocks.karmaActivityFindUnique.mockResolvedValue({
+      key: 'follow_x',
+      points: 15,
+      isActive: true,
+      isOneTime: true,
+    });
+    mocks.karmaLedgerFindFirst.mockResolvedValueOnce(null);
+    mocks.karmaLedgerCreate.mockRejectedValueOnce({ code: 'P2002' });
+
+    await expect(awardKarma('user_1', 'follow_x')).resolves.toEqual({
+      awarded: false,
+      reason: 'already_awarded',
+      activityKey: 'follow_x',
+    });
+  });
+
+  it('allows multi-award when isOneTime is false even if key was historically one-time shaped', async () => {
+    mocks.karmaActivityFindUnique.mockResolvedValue({
+      key: 'custom_repeatable',
+      points: 5,
+      isActive: true,
+      isOneTime: false,
+    });
+    mocks.karmaLedgerCreate
+      .mockResolvedValueOnce({ id: 'e1', points: 5 })
+      .mockResolvedValueOnce({ id: 'e2', points: 5 });
+
+    const a = await awardKarma('user_1', 'custom_repeatable');
+    const b = await awardKarma('user_1', 'custom_repeatable');
+    expect(a.awarded).toBe(true);
+    expect(b.awarded).toBe(true);
+    expect(mocks.karmaLedgerFindFirst).not.toHaveBeenCalled();
+    expect(mocks.karmaLedgerCreate).toHaveBeenCalledTimes(2);
+    expect(mocks.karmaLedgerCreate.mock.calls[0][0].data.oneTimeKey).toBeNull();
+  });
+
   it('allows multi-award activities and snapshots points', async () => {
     mocks.karmaActivityFindUnique.mockResolvedValue({
       key: 'session_signup',
       points: 10,
       isActive: true,
+      isOneTime: false,
     });
     mocks.karmaLedgerCreate
       .mockResolvedValueOnce({ id: 'e1', points: 10 })
@@ -180,7 +248,7 @@ describe('awardKarma', () => {
 });
 
 describe('DEFAULT_KARMA_ACTIVITIES catalog', () => {
-  it('includes the launch keys from the acceptance list', () => {
+  it('includes launch keys plus #1066 community signup seeds', () => {
     const keys = DEFAULT_KARMA_ACTIVITIES.map((a) => a.key);
     expect(keys).toEqual(
       expect.arrayContaining([
@@ -193,9 +261,14 @@ describe('DEFAULT_KARMA_ACTIVITIES catalog', () => {
         'cfp_submit',
         'meetup_member',
         'meetup_attendance',
+        'follow_x',
+        'follow_linkedin',
+        'newsletter_subscribe',
+        'follow_linkedin_person',
+        'newsletter_subscribe_alt',
       ])
     );
-    expect(keys).toHaveLength(9);
+    expect(keys).toHaveLength(14);
   });
 
   it('sets refer_click=5 and refer_signup=50 (#1134)', () => {
@@ -204,6 +277,19 @@ describe('DEFAULT_KARMA_ACTIVITIES catalog', () => {
     );
     expect(byKey.refer_click?.points).toBe(5);
     expect(byKey.refer_signup?.points).toBe(50);
+  });
+
+  it('seeds community follow/newsletter as one-time with fulfillment metadata', () => {
+    const byKey = Object.fromEntries(
+      DEFAULT_KARMA_ACTIVITIES.map((a) => [a.key, a])
+    );
+    expect(byKey.follow_x?.fulfillment).toBe('CLICK_OUT');
+    expect(byKey.follow_x?.isOneTime).toBe(true);
+    expect(byKey.follow_x?.isActive).toBe(false);
+    expect(byKey.newsletter_subscribe?.fulfillment).toBe('IN_APP');
+    expect(byKey.newsletter_subscribe?.providerKey).toBe('beehiiv');
+    expect(byKey.meetup_member?.fulfillment).toBe('IN_APP');
+    expect(byKey.meetup_member?.isOneTime).toBe(true);
   });
 
   it('seedDefaultKarmaActivities upserts each catalog row by key', async () => {
@@ -216,6 +302,7 @@ describe('DEFAULT_KARMA_ACTIVITIES catalog', () => {
     const firstCall = mocks.karmaActivityUpsert.mock.calls[0][0];
     expect(firstCall.where).toEqual({ key: 'profile_complete' });
     expect(firstCall.create.key).toBe('profile_complete');
+    expect(firstCall.create.isOneTime).toBe(true);
     // Re-seed must not overwrite organizer edits.
     expect(firstCall.update).toEqual({});
   });

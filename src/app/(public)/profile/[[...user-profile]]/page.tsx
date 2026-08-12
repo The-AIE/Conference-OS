@@ -10,8 +10,10 @@ import { requireAuth, getCurrentUser } from "@/lib/auth";
 import { listUserBadges, tryAwardEligibleBadges } from "@/lib/badges";
 import { prisma } from "@/lib/db";
 import { karmaScore, listActiveKarmaActivities } from "@/lib/karma";
+import { listSignupKarmaActivities } from "@/lib/karma-signup";
 import { getReferralStats } from "@/lib/referral";
 import { KarmaDefinitions } from "@/components/karma-definitions";
+import { ProfileKarmaGrow } from "@/components/profile-karma-grow";
 import { claimImportedRegistrationsForCurrentUser } from "@/lib/registration-claim";
 import {
   getProfilePortalSections,
@@ -71,6 +73,10 @@ export default async function ProfilePage() {
   const userId = await requireAuth("/profile");
   const user = await getCurrentUser();
   const role = user?.role ?? "attendee";
+  const siteOrganization = await prisma.organization.findFirst({
+    select: { id: true },
+    orderBy: { createdAt: "asc" },
+  });
 
   // #1180: attach imported (unowned) registrations matched by verified email
   // before the profile registrations query so history shows on this render.
@@ -92,6 +98,7 @@ export default async function ProfilePage() {
     referralStats,
     meetupLinkState,
     karmaActivities,
+    signupKarmaActivities,
   ] = await Promise.all([
       prisma.userProfile.upsert({
         where: { clerkUserId: userId },
@@ -134,6 +141,10 @@ export default async function ProfilePage() {
       getReferralStats(userId),
       readMeetupLinkForUser(userId),
       listActiveKarmaActivities(),
+      listSignupKarmaActivities({
+        clerkUserId: userId,
+        organizationId: siteOrganization?.id ?? null,
+      }),
     ]);
 
   const meetupView = toMeetupLinkPublicView(
@@ -366,6 +377,13 @@ export default async function ProfilePage() {
           meetupsAttended: meetupView.meetupsAttended,
           lastSyncedAt: meetupView.lastSyncedAt,
         }}
+      />
+
+      <ProfileKarmaGrow
+        activities={signupKarmaActivities}
+        initialScore={score}
+        meetupInitial={null}
+        email={user?.email ?? null}
       />
 
       <section

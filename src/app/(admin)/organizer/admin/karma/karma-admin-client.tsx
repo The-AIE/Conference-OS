@@ -21,6 +21,11 @@ export type KarmaActivityRow = {
   points: number;
   description: string | null;
   isActive: boolean;
+  isOneTime: boolean;
+  fulfillment: string | null;
+  category: string | null;
+  targetUrl: string | null;
+  sortOrder: number;
   updatedAt: string;
 };
 
@@ -209,6 +214,7 @@ export function KarmaAdminClient({
               <th className="px-3 py-2">Key</th>
               <th className="px-3 py-2">Label</th>
               <th className="px-3 py-2">Points</th>
+              <th className="px-3 py-2">Fulfillment</th>
               <th className="px-3 py-2">Status</th>
               <th className="px-3 py-2">Actions</th>
             </tr>
@@ -216,7 +222,7 @@ export function KarmaAdminClient({
           <tbody>
             {initial.length === 0 ? (
               <tr>
-                <td colSpan={5} className="px-3 py-6 text-center text-gray-500">
+                <td colSpan={6} className="px-3 py-6 text-center text-gray-500">
                   No activities yet. Use “Ensure default catalog” or add one.
                 </td>
               </tr>
@@ -228,11 +234,21 @@ export function KarmaAdminClient({
                 >
                   <td className="px-3 py-2 font-mono text-xs text-blue-300">
                     {row.key}
+                    {row.isOneTime ? (
+                      <div className="mt-0.5 text-[10px] uppercase tracking-wide text-amber-500">
+                        one-time
+                      </div>
+                    ) : null}
                   </td>
                   <td className="px-3 py-2">
                     <div className="font-medium text-white">{row.label}</div>
                     {row.description ? (
                       <div className="text-xs text-gray-500">{row.description}</div>
+                    ) : null}
+                    {row.category ? (
+                      <div className="mt-0.5 text-[10px] uppercase tracking-wide text-gray-500">
+                        {row.category}
+                      </div>
                     ) : null}
                   </td>
                   <td className="px-3 py-2">
@@ -248,6 +264,14 @@ export function KarmaAdminClient({
                       }}
                       aria-label={`Points for ${row.key}`}
                     />
+                  </td>
+                  <td className="px-3 py-2 font-mono text-xs text-gray-400">
+                    {row.fulfillment ?? '—'}
+                    {row.targetUrl ? (
+                      <div className="mt-0.5 max-w-[12rem] truncate text-[10px] text-gray-500" title={row.targetUrl}>
+                        {row.targetUrl}
+                      </div>
+                    ) : null}
                   </td>
                   <td className="px-3 py-2">
                     <span

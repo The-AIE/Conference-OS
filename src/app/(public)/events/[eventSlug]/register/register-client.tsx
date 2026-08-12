@@ -262,7 +262,8 @@ export default function RegisterClient({
       setError(result.error);
     } else if (result.data) {
       if (result.data.status === 'CONFIRMED') {
-        // Free ticket — no payment needed
+        // Free ticket — no payment needed. Prefer the karma community step
+        // (#1066); that page skips itself when no actions are enabled.
         setSuccessMessage('Registration confirmed! Redirecting...');
         setTimeout(() => {
           const token =
@@ -271,10 +272,13 @@ export default function RegisterClient({
               .confirmationToken === 'string'
               ? (result.data as { confirmationToken: string }).confirmationToken
               : null;
+          const regId = result.data!.id;
+          const karmaQs = new URLSearchParams();
+          if (token) karmaQs.set('token', token);
+          else if (regId) karmaQs.set('registrationId', regId);
+          const qs = karmaQs.toString();
           router.push(
-            token
-              ? `/events/${event.slug}/confirmation?token=${encodeURIComponent(token)}`
-              : `/events/${event.slug}/confirmation`
+            `/events/${event.slug}/register/karma${qs ? `?${qs}` : ''}`
           );
         }, 1000);
       } else {

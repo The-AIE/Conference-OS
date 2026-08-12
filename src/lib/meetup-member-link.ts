@@ -30,14 +30,23 @@ import {
 import { tryAwardKarma } from "@/lib/karma";
 import { prisma } from "@/lib/db";
 import { createLogger } from "@/lib/logger";
+import {
+  MEETUP_ATTENDANCE_KARMA_KEY,
+  MEETUP_MEMBER_KARMA_KEY,
+} from "@/lib/meetup-shared";
 
 const log = createLogger("meetup-member-link");
 
 export const MEETUP_LINK_META_KEY = "meetupLink" as const;
 
-/** Karma activity keys for Meetup (seeded in DEFAULT_KARMA_ACTIVITIES). */
-export const MEETUP_MEMBER_KARMA_KEY = "meetup_member";
-export const MEETUP_ATTENDANCE_KARMA_KEY = "meetup_attendance";
+/**
+ * Karma activity keys for Meetup (seeded in DEFAULT_KARMA_ACTIVITIES).
+ * Re-exported for existing callers of this module - the canonical
+ * definition moved to meetup-shared.ts (#1066 review fix) so a client
+ * component needing just the key string doesn't pull in this file's
+ * server-only imports (prisma, @clerk/backend, @/lib/auth).
+ */
+export { MEETUP_ATTENDANCE_KARMA_KEY, MEETUP_MEMBER_KARMA_KEY };
 
 export type MeetupLinkBasis = "user_provided" | "email_match";
 

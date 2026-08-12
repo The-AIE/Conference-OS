@@ -382,6 +382,16 @@ export default async function ConfirmationPage({
             Go to your event home
           </Link>
           <Link
+            href={`/events/${eventSlug}/register/karma${
+              registration.id
+                ? `?registrationId=${encodeURIComponent(registration.id)}`
+                : ''
+            }`}
+            className="inline-flex items-center justify-center rounded-lg border-2 border-amber-300 bg-amber-50 px-8 py-3 font-semibold text-amber-950 hover:bg-amber-100 transition-colors"
+          >
+            Grow your karma
+          </Link>
+          <Link
             href={`/events/${eventSlug}/schedule`}
             className="inline-flex items-center justify-center rounded-lg border-2 border-gray-300 px-8 py-3 font-semibold text-gray-700 hover:bg-gray-50 transition-colors"
           >

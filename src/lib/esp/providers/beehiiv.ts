@@ -3,7 +3,7 @@
  * Unauthorized copying, modification, or distribution of this file,
  * via any medium, is strictly prohibited.
  */
-import {
+import type {
   EspProviderInterface,
   AddContactParams,
   UpdateContactParams,
@@ -14,6 +14,7 @@ import {
 interface BeehiivContact {
   id: string;
   email: string;
+  status?: string;
   first_name?: string;
   last_name?: string;
   // Beehiiv's real GET/list subscription response returns this as an ARRAY
@@ -271,6 +272,7 @@ export class BeehiivProvider implements EspProviderInterface {
     return {
       externalId: response.data.id,
       email: response.data.email,
+      status: response.data.status,
     };
   }
 
@@ -300,6 +302,7 @@ export class BeehiivProvider implements EspProviderInterface {
     return {
       externalId: response.data.id,
       email: response.data.email,
+      status: response.data.status,
     };
   }
 
@@ -389,6 +392,7 @@ export class BeehiivProvider implements EspProviderInterface {
       return {
         externalId: contact.id,
         email: contact.email,
+        status: contact.status,
         tags: parseTagsArray(contact.tags),
         customFields: fromCustomFieldsArray(contact.custom_fields),
       };
