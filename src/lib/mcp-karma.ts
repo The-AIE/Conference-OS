@@ -273,7 +273,10 @@ export async function createKarmaActivityTool(
     throw new Error('points must be a whole number 0–100000');
   }
 
-  const isOneTime = optionalBooleanParam(params, 'isOneTime') ?? false;
+  const fulfillment = parseFulfillment(params.fulfillment) ?? null;
+  const isOneTime =
+    optionalBooleanParam(params, 'isOneTime') ??
+    (fulfillment === 'CLICK_OUT' || fulfillment === 'IN_APP');
   const sortOrder = optionalIntegerParam(params, 'sortOrder') ?? 0;
   const isActive = optionalBooleanParam(params, 'isActive') ?? true;
   const data: Prisma.KarmaActivityCreateInput = {
@@ -283,7 +286,7 @@ export async function createKarmaActivityTool(
     description: str(params.description)?.trim() || null,
     eventDescription: str(params.eventDescription)?.trim() || null,
     isOneTime,
-    fulfillment: parseFulfillment(params.fulfillment) ?? null,
+    fulfillment,
     targetUrl: optionalTargetUrl(params.targetUrl),
     providerKey: str(params.providerKey)?.trim() || null,
     incentiveCopy: str(params.incentiveCopy)?.trim() || null,

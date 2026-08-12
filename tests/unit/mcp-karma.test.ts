@@ -133,6 +133,37 @@ describe('list/create/update handlers', () => {
     expect(mocks.auditCreate).toHaveBeenCalled();
   });
 
+  it('defaults user-facing actions to one-time and automatic actions to repeatable', async () => {
+    mocks.create
+      .mockResolvedValueOnce({ id: 'act_click', key: 'follow_x' })
+      .mockResolvedValueOnce({ id: 'act_auto', key: 'session_checkin' });
+
+    await createKarmaActivityTool(
+      {
+        key: 'follow_x',
+        label: 'Follow X',
+        points: 15,
+        fulfillment: 'CLICK_OUT',
+        targetUrl: 'https://x.com/org',
+      },
+      adminCtx,
+      null
+    );
+    await createKarmaActivityTool(
+      {
+        key: 'session_checkin',
+        label: 'Session check-in',
+        points: 5,
+        fulfillment: 'AUTOMATIC',
+      },
+      adminCtx,
+      null
+    );
+
+    expect(mocks.create.mock.calls[0][0].data.isOneTime).toBe(true);
+    expect(mocks.create.mock.calls[1][0].data.isOneTime).toBe(false);
+  });
+
   it('rejects unsafe click URLs and malformed scalar parameters', async () => {
     await expect(
       createKarmaActivityTool(
