@@ -49,6 +49,8 @@ export type SignupKarmaActivity = {
   category: string | null;
   iconUrl: string | null;
   sortOrder: number;
+  /** Exact server-authored disclosure shown and persisted for newsletters. */
+  consentText: string | null;
   /** True when this user already has a ledger row for the key. */
   completed: boolean;
 };
@@ -174,6 +176,11 @@ export async function listSignupKarmaActivities(
     category: r.category,
     iconUrl: r.iconUrl,
     sortOrder: r.sortOrder,
+    consentText:
+      r.fulfillment === 'IN_APP' &&
+      (r.providerKey ?? '').trim().toLowerCase() === 'beehiiv'
+        ? buildNewsletterKarmaConsentText(r)
+        : null,
     completed: completedKeys.has(r.key),
   }));
 }
@@ -198,9 +205,14 @@ export async function awardClickOutKarma(input: {
   clerkUserId: string;
   activityKey: string;
   eventId?: string | null;
+  organizationId?: string | null;
 }): Promise<
   | (AwardKarmaResult & { targetUrl?: string | null })
-  | { awarded: false; reason: 'invalid_fulfillment' | 'missing_target'; activityKey: string }
+  | {
+      awarded: false;
+      reason: 'invalid_fulfillment' | 'invalid_scope' | 'missing_target';
+      activityKey: string;
+    }
 > {
   const key = input.activityKey?.trim() ?? '';
   const activity = await prisma.karmaActivity.findUnique({
@@ -210,6 +222,7 @@ export async function awardClickOutKarma(input: {
       isActive: true,
       fulfillment: true,
       targetUrl: true,
+      organizationId: true,
     },
   });
 
@@ -218,6 +231,14 @@ export async function awardClickOutKarma(input: {
   }
   if (activity.fulfillment !== 'CLICK_OUT') {
     return { awarded: false, reason: 'invalid_fulfillment', activityKey: key };
+  }
+  const organizationId = input.organizationId?.trim() || null;
+  const activityOrganizationId = activity.organizationId?.trim() || null;
+  if (
+    activityOrganizationId !== null &&
+    activityOrganizationId !== organizationId
+  ) {
+    return { awarded: false, reason: 'invalid_scope', activityKey: key };
   }
   const targetUrl = normalizeKarmaTargetUrl(activity.targetUrl);
   if (!targetUrl) {
@@ -247,6 +268,7 @@ export type NewsletterSubscribeKarmaResult =
         | 'consent_required'
         | 'invalid_email'
         | 'invalid_fulfillment'
+        | 'invalid_scope'
         | 'missing_activity'
         | 'inactive_activity'
         | 'beehiiv_failed'
@@ -268,9 +290,9 @@ export async function subscribeNewsletterForKarma(input: {
   email: string;
   /** Explicit unchecked-by-default checkbox — must be true. */
   consent: boolean;
-  consentText: string;
   eventId?: string | null;
   eventSlug?: string | null;
+  organizationId?: string | null;
   eventEsp?: EventEspConfig | null;
   sourceIp?: string | null;
 }): Promise<NewsletterSubscribeKarmaResult> {
@@ -312,6 +334,8 @@ export async function subscribeNewsletterForKarma(input: {
       providerKey: true,
       providerConfig: true,
       label: true,
+      eventDescription: true,
+      organizationId: true,
     },
   });
 
@@ -343,9 +367,24 @@ export async function subscribeNewsletterForKarma(input: {
     };
   }
 
-  const consentText =
-    input.consentText?.trim() ||
-    `I agree to subscribe to ${activity.label} and receive email from the list operator.`;
+  const organizationId = input.organizationId?.trim() || null;
+  const activityOrganizationId = activity.organizationId?.trim() || null;
+  if (
+    activityOrganizationId !== null &&
+    activityOrganizationId !== organizationId
+  ) {
+    return {
+      ok: false,
+      reason: 'invalid_scope',
+      message: 'This action is not available for this organization.',
+      activityKey: key,
+    };
+  }
+
+  // The server authors the evidence text from the trusted catalog row. The
+  // client sends only the affirmative checkbox boolean and cannot fabricate
+  // the legal record.
+  const consentText = buildNewsletterKarmaConsentText(activity);
 
   const rowPublication = publicationIdFromConfig(activity.providerConfig);
   const target =

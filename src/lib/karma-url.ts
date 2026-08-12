@@ -4,6 +4,8 @@
  * via any medium, is strictly prohibited.
  */
 
+import { normalizeOptionalHttpUrl } from '@/lib/url-validation';
+
 /**
  * Normalize organizer-configured click-out destinations.
  *
@@ -12,11 +14,13 @@
  * and safe to place in an anchor href; null means invalid or absent.
  */
 export function normalizeKarmaTargetUrl(value: unknown): string | null {
-  if (typeof value !== 'string' || !value.trim()) return null;
   try {
-    const url = new URL(value.trim());
-    if (url.protocol !== 'https:' || url.username || url.password) return null;
-    return url.toString();
+    // The shared validator also rejects credentials, IP literals, localhost,
+    // and non-public DNS names. `kind: image` is its existing HTTPS-only mode.
+    return normalizeOptionalHttpUrl(value, {
+      label: 'Karma target URL',
+      kind: 'image',
+    });
   } catch {
     return null;
   }

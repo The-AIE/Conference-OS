@@ -46,7 +46,6 @@ export function KarmaGrowStepClient({
   async function onNewsletterSubscribe(input: {
     activityKey: string;
     consent: boolean;
-    consentText: string;
   }): Promise<KarmaGrowActionResult> {
     return subscribeNewsletterKarmaAction({
       ...input,

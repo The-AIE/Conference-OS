@@ -78,6 +78,8 @@ describe('isSignupActionReady', () => {
       })
     ).toBe(false);
     expect(normalizeKarmaTargetUrl('http://example.com')).toBeNull();
+    expect(normalizeKarmaTargetUrl('https://127.0.0.1/private')).toBeNull();
+    expect(normalizeKarmaTargetUrl('https://localhost/private')).toBeNull();
   });
 
   it('allows meetup_member and beehiiv IN_APP rows', () => {
@@ -258,6 +260,27 @@ describe('awardClickOutKarma', () => {
       activityKey: 'newsletter_subscribe',
     });
   });
+
+  it('rejects a click-out activity outside the deployment organization', async () => {
+    mocks.karmaActivityFindUnique.mockResolvedValueOnce({
+      key: 'follow_x',
+      isActive: true,
+      fulfillment: 'CLICK_OUT',
+      targetUrl: 'https://x.com/org',
+      organizationId: 'org_other',
+    });
+    const result = await awardClickOutKarma({
+      clerkUserId: 'user_1',
+      activityKey: 'follow_x',
+      organizationId: 'org_current',
+    });
+    expect(result).toEqual({
+      awarded: false,
+      reason: 'invalid_scope',
+      activityKey: 'follow_x',
+    });
+    expect(mocks.karmaLedgerCreate).not.toHaveBeenCalled();
+  });
 });
 
 describe('subscribeNewsletterForKarma', () => {
@@ -276,7 +299,6 @@ describe('subscribeNewsletterForKarma', () => {
       activityKey: 'newsletter_subscribe',
       email: 'a@example.com',
       consent: false,
-      consentText: 'I agree',
     });
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.reason).toBe('consent_required');
@@ -307,7 +329,6 @@ describe('subscribeNewsletterForKarma', () => {
       activityKey: 'newsletter_subscribe',
       email: 'a@example.com',
       consent: true,
-      consentText: 'I agree to subscribe to ATA Newsletter',
     });
 
     expect(result.ok).toBe(true);
@@ -319,6 +340,9 @@ describe('subscribeNewsletterForKarma', () => {
     expect(mocks.attendeeConsentCreate).toHaveBeenCalledTimes(1);
     expect(mocks.attendeeConsentCreate.mock.calls[0][0].data.granted).toBe(
       true
+    );
+    expect(mocks.attendeeConsentCreate.mock.calls[0][0].data.consentText).toBe(
+      buildNewsletterKarmaConsentText(baseActivity)
     );
     expect(mocks.pushEmailToBeehiiv).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -343,7 +367,6 @@ describe('subscribeNewsletterForKarma', () => {
       activityKey: 'newsletter_subscribe',
       email: 'a@example.com',
       consent: true,
-      consentText: 'I agree',
     });
 
     expect(result).toMatchObject({
@@ -368,7 +391,6 @@ describe('subscribeNewsletterForKarma', () => {
       activityKey: 'newsletter_subscribe',
       email: 'a@example.com',
       consent: true,
-      consentText: 'I agree',
     });
 
     expect(result.ok).toBe(false);
@@ -389,12 +411,31 @@ describe('subscribeNewsletterForKarma', () => {
       activityKey: 'newsletter_subscribe',
       email: 'a@example.com',
       consent: true,
-      consentText: 'I agree',
     });
 
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.reason).toBe('beehiiv_unconfigured');
     expect(mocks.attendeeConsentCreate).not.toHaveBeenCalled();
+    expect(mocks.karmaLedgerCreate).not.toHaveBeenCalled();
+  });
+
+  it('rejects a newsletter activity outside the deployment organization', async () => {
+    mocks.karmaActivityFindUnique.mockResolvedValueOnce({
+      ...baseActivity,
+      organizationId: 'org_other',
+    });
+
+    const result = await subscribeNewsletterForKarma({
+      clerkUserId: 'user_1',
+      activityKey: 'newsletter_subscribe',
+      email: 'a@example.com',
+      consent: true,
+      organizationId: 'org_current',
+    });
+
+    expect(result).toMatchObject({ ok: false, reason: 'invalid_scope' });
+    expect(mocks.attendeeConsentCreate).not.toHaveBeenCalled();
+    expect(mocks.pushEmailToBeehiiv).not.toHaveBeenCalled();
     expect(mocks.karmaLedgerCreate).not.toHaveBeenCalled();
   });
 

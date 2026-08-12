@@ -7,7 +7,11 @@
 
 import { getCurrentUser, requireAuth } from '@/lib/auth';
 import { prisma } from '@/lib/db';
-import { clientIpFromHeaders } from '@/lib/rate-limit';
+import {
+  checkRateLimitPreset,
+  clientIpFromHeaders,
+  rateLimitActionError,
+} from '@/lib/rate-limit';
 import {
   awardClickOutKarma,
   subscribeNewsletterForKarma,
@@ -73,6 +77,14 @@ async function resolveKarmaEventContext(
   };
 }
 
+async function resolveSiteOrganizationId(): Promise<string | null> {
+  const organization = await prisma.organization.findFirst({
+    select: { id: true },
+    orderBy: { createdAt: 'asc' },
+  });
+  return organization?.id ?? null;
+}
+
 /**
  * CLICK_OUT follow: award on click, return targetUrl for window.open.
  * No verification of the follow itself (#1066 constraint 1).
@@ -83,11 +95,15 @@ export async function awardFollowClickAction(
 ): Promise<KarmaStepActionResult> {
   try {
     const clerkUserId = await requireAuth();
-    const event = await resolveKarmaEventContext(eventContext);
+    const [event, organizationId] = await Promise.all([
+      resolveKarmaEventContext(eventContext),
+      resolveSiteOrganizationId(),
+    ]);
     const result = await awardClickOutKarma({
       clerkUserId,
       activityKey,
       eventId: event?.id ?? null,
+      organizationId,
     });
 
     if (!result.awarded) {
@@ -101,6 +117,9 @@ export async function awardFollowClickAction(
       }
       if (result.reason === 'invalid_fulfillment') {
         return { ok: false, error: 'This action is not a click-out follow.' };
+      }
+      if (result.reason === 'invalid_scope') {
+        return { ok: false, error: 'This action is not available here.' };
       }
       if (result.reason === 'missing_target') {
         return { ok: false, error: 'Follow URL is not configured yet.' };
@@ -132,7 +151,6 @@ export async function awardFollowClickAction(
 export async function subscribeNewsletterKarmaAction(input: {
   activityKey: string;
   consent: boolean;
-  consentText: string;
   eventId?: string | null;
   eventSlug?: string | null;
 }): Promise<KarmaStepActionResult> {
@@ -147,17 +165,34 @@ export async function subscribeNewsletterKarmaAction(input: {
       };
     }
 
-    const event = await resolveKarmaEventContext(input);
-    const sourceIp = await clientIpFromHeaders();
+    const [event, organizationId, sourceIp] = await Promise.all([
+      resolveKarmaEventContext(input),
+      resolveSiteOrganizationId(),
+      clientIpFromHeaders(),
+    ]);
+    const rateLimit = await checkRateLimitPreset(
+      'public:karma-newsletter',
+      `${clerkUserId}:${sourceIp}`,
+      'publicSensitive'
+    );
+    if (!rateLimit.allowed) {
+      return {
+        ok: false,
+        error: rateLimitActionError(
+          rateLimit,
+          'Too many subscribe attempts. Try again in a minute.'
+        ).error,
+      };
+    }
 
     const result = await subscribeNewsletterForKarma({
       clerkUserId,
       activityKey: input.activityKey,
       email,
       consent: input.consent === true,
-      consentText: input.consentText,
       eventId: event?.id ?? null,
       eventSlug: event?.slug ?? null,
+      organizationId,
       eventEsp: event,
       sourceIp: sourceIp === 'unknown' ? null : sourceIp,
     });

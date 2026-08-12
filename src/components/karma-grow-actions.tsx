@@ -50,7 +50,6 @@ export type KarmaGrowActionsProps = {
   onNewsletterSubscribe: (input: {
     activityKey: string;
     consent: boolean;
-    consentText: string;
   }) => Promise<KarmaGrowActionResult>;
   /** Optional footer actions (Skip / Next). */
   footer?: ReactNode;
@@ -130,10 +129,6 @@ export function KarmaGrowActions({
       setError('Check the consent box to subscribe.');
       return;
     }
-    const consentText =
-      `I agree to subscribe to ${activity.label} and receive email from the ` +
-      `list operator. This is optional and separate from event registration.`;
-
     setError(null);
     setMessage(null);
     setPendingKey(activity.key);
@@ -141,7 +136,6 @@ export function KarmaGrowActions({
       const result = await onNewsletterSubscribe({
         activityKey: activity.key,
         consent: true,
-        consentText,
       });
       if (!result.ok) {
         setError(result.error);
@@ -279,31 +273,27 @@ export function KarmaGrowActions({
                   ) : null}
 
                   {isNewsletter && !locked ? (
-                    <label className="mt-3 flex items-start gap-2 text-sm text-gray-700">
-                      <input
-                        type="checkbox"
-                        className="mt-1 h-4 w-4 rounded border-gray-300 text-nebula-600 focus:ring-nebula-500"
-                        checked={consentByKey[activity.key] === true}
-                        onChange={(e) =>
-                          setConsentByKey((prev) => ({
-                            ...prev,
-                            [activity.key]: e.target.checked,
-                          }))
-                        }
-                      />
-                      <span>
-                        I agree to subscribe to <strong>{activity.label}</strong>
-                        {email ? (
-                          <>
-                            {' '}
-                            as <strong>{email}</strong>
-                          </>
-                        ) : null}
-                        . Unchecked by default. This is optional and separate
-                        from event registration. The list operator will send
-                        email; you can unsubscribe anytime.
-                      </span>
-                    </label>
+                    <div className="mt-3">
+                      <label className="flex items-start gap-2 text-sm text-gray-700">
+                        <input
+                          type="checkbox"
+                          className="mt-1 h-4 w-4 rounded border-gray-300 text-nebula-600 focus:ring-nebula-500"
+                          checked={consentByKey[activity.key] === true}
+                          onChange={(e) =>
+                            setConsentByKey((prev) => ({
+                              ...prev,
+                              [activity.key]: e.target.checked,
+                            }))
+                          }
+                        />
+                        <span>{activity.consentText}</span>
+                      </label>
+                      {email ? (
+                        <p className="mt-1 pl-6 text-xs text-gray-500">
+                          Subscription email: {email}
+                        </p>
+                      ) : null}
+                    </div>
                   ) : null}
 
                   {isMeetup && meetupInitial && !locked ? (
