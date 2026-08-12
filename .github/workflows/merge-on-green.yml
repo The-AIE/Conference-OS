@@ -45,8 +45,11 @@ on:
         default: false
 
 permissions:
-  contents: write
-  pull-requests: write
+  # The built-in token performs only authenticated reads. The dedicated merge
+  # identity is injected into the one exact-head merge subprocess below.
+  contents: read
+  pull-requests: read
+  issues: read
   checks: read
   statuses: read
 
@@ -77,8 +80,11 @@ jobs:
 
       - name: Merge eligible PRs
         env:
-          # Reads are fine on the Actions token; the merge is not (see above).
-          GH_TOKEN: ${{ secrets.MERGE_CAPTAIN_TOKEN || secrets.GITHUB_TOKEN }}
+          # Fine-grained PATs cannot read check-runs in this organization, while
+          # the scoped Actions token can. Keep all evaluation reads on the
+          # built-in token and reserve the PAT for the merge subprocess only.
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MERGE_CAPTAIN_TOKEN: ${{ secrets.MERGE_CAPTAIN_TOKEN }}
           HAS_MERGE_IDENTITY: ${{ secrets.MERGE_CAPTAIN_TOKEN != '' }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           # Never interpolated into the script body: a dispatch input is

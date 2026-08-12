@@ -766,19 +766,28 @@ test("the workflow merges from trusted default-branch code, serialized, and neve
   assert.doesNotMatch(workflow, /--auto\b/);
 });
 
-test("the merge identity is not the Actions token, which suppresses post-merge workflows", async () => {
+test("reads use the scoped Actions token while only the merge uses the captain identity", async () => {
   // Events created by GITHUB_TOKEN do not start workflow runs, so merging with
-  // it would skip ci.yml, status-refresh.yml, and the Clerk matrix on main.
+  // it would skip ci.yml, status-refresh.yml, and the Clerk matrix on main. The
+  // fine-grained merge token also cannot read check-runs, so the identities
+  // must remain separate rather than sharing GH_TOKEN for the whole process.
   const workflow = await readFile(WORKFLOW_PATH, "utf8");
+  const script = await readFile(SCRIPT_PATH, "utf8");
 
+  assert.match(workflow, /GH_TOKEN: \$\{\{ secrets\.GITHUB_TOKEN \}\}/);
   assert.match(
     workflow,
-    /GH_TOKEN: \$\{\{ secrets\.MERGE_CAPTAIN_TOKEN \|\| secrets\.GITHUB_TOKEN \}\}/
+    /MERGE_CAPTAIN_TOKEN: \$\{\{ secrets\.MERGE_CAPTAIN_TOKEN \}\}/
   );
   assert.match(
     workflow,
     /HAS_MERGE_IDENTITY: \$\{\{ secrets\.MERGE_CAPTAIN_TOKEN != '' \}\}/
   );
+  assert.match(workflow, /^\s+contents: read$/m);
+  assert.match(workflow, /^\s+pull-requests: read$/m);
+  assert.match(workflow, /^\s+issues: read$/m);
+  assert.match(script, /const mergeToken = process\.env\.MERGE_CAPTAIN_TOKEN/);
+  assert.match(script, /env: \{ \.\.\.process\.env, GH_TOKEN: mergeToken \}/);
   // Absent that identity the sweep still reports, but merges nothing.
   assert.match(
     workflow,
