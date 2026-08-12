@@ -134,6 +134,9 @@ function makeEvent(overrides: Partial<Event> = {}): Event {
     features: null,
     // #454 peer messaging daily cap; null = default
     peerMessageDailyLimit: null,
+    // #917 per-event sizzle reel
+    sizzleVideoUrl: null,
+    sizzlePosterUrl: null,
     createdAt: new Date(),
     updatedAt: new Date(),
     ...overrides,

@@ -334,12 +334,10 @@ export default async function EventPage({ params, searchParams }: EventPageProps
   const highlightedTestimonials = localTestimonials.filter(
     (t) => t.isHighlighted
   );
-  // #917 sizzle gap: Event has no sizzleVideoUrl/sizzlePosterUrl (only
-  // Organization does). Section is wired; data flag stays false until a
-  // schema follow-up adds per-event fields. See PR description.
+  // #917: per-event sizzle only — no Organization fallback (omit when empty).
   const sizzle = {
-    videoUrl: null as string | null,
-    posterUrl: null as string | null,
+    videoUrl: event.sizzleVideoUrl,
+    posterUrl: event.sizzlePosterUrl,
   };
 
   // #735: COMMITTED + PAID only on public surfaces; PROSPECTs are organizer-only.

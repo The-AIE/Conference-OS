@@ -1156,6 +1156,14 @@ export type EventPageConfigUpdateInput = {
   heroImageUrl: string | null;
   accentColor: string | null;
   /**
+   * #917: per-event sizzle reel. Stored on Event (not EventPageConfig) so the
+   * public page can omit the section when empty. Optional on the wire so older
+   * callers that only touch page-config fields leave existing sizzle values
+   * alone; when present (including null), Event is updated.
+   */
+  sizzleVideoUrl?: string | null;
+  sizzlePosterUrl?: string | null;
+  /**
    * ISO timestamp of `EventPageConfig.updatedAt` the client last observed, or
    * `null` when no config row exists yet. Required for concurrency control.
    */
@@ -1205,6 +1213,11 @@ type EventPageConfigFieldData = {
   accentColor: string | null;
 };
 
+type EventSizzleFieldData = {
+  sizzleVideoUrl?: string | null;
+  sizzlePosterUrl?: string | null;
+};
+
 /**
  * Atomically dual-write canonical EventPageSection rows + legacy
  * EventPageConfig.sections JSON under an updatedAt optimistic-concurrency
@@ -1217,6 +1230,8 @@ async function writeEventPageSectionsAtomically(args: {
   orderedSections: OrderedSectionEntry[];
   expectedUpdatedAt: Date | null;
   configFields?: EventPageConfigFieldData;
+  /** Event-owned fields that must commit or roll back with the page config. */
+  eventFields?: EventSizzleFieldData;
 }): Promise<{
   config: {
     id: string;
@@ -1321,6 +1336,13 @@ async function writeEventPageSectionsAtomically(args: {
       }
     }
 
+    if (args.eventFields && Object.keys(args.eventFields).length > 0) {
+      await tx.event.update({
+        where: { id: args.eventId },
+        data: args.eventFields,
+      });
+    }
+
     return {
       config,
       sections: sectionDtos,
@@ -1330,10 +1352,53 @@ async function writeEventPageSectionsAtomically(args: {
 }
 
 /**
+ * Normalize an optional public media URL: empty → null; site-relative path
+ * (`/events/…/sizzle.mp4`) kept as-is (seeded assets); absolute HTTPS
+ * normalized via the shared SSRF-safe helper. Matches Organization sizzle
+ * field rules so `/events/ai-space-jam/sizzle.mp4` is saveable.
+ */
+function normalizeOptionalUrlOrSitePath(
+  value: string | null | undefined,
+  label: string,
+  kind: 'link' | 'image' = 'link'
+): string | null {
+  if (value == null) return null;
+  if (typeof value !== 'string') {
+    throw new Error(`${label} must be a web address or site path.`);
+  }
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
+    if (trimmed.length > 2048) {
+      throw new Error(
+        `${label} must be 2,048 characters or fewer.`
+      );
+    }
+    if (/[\s\u0000-\u001f\u007f-\u009f]/u.test(trimmed)) {
+      throw new Error(
+        `${label} cannot contain whitespace or control characters.`
+      );
+    }
+    // WHATWG URLs treat backslashes as path separators. A value such as
+    // `/\\evil.example/video.mp4` resolves to an external host in browsers,
+    // so it is not a safe site-relative asset path.
+    if (trimmed.includes('\\')) {
+      throw new Error(`${label} cannot contain backslashes.`);
+    }
+    return trimmed;
+  }
+  return normalizeOptionalHttpUrl(trimmed, { label, kind });
+}
+
+/**
  * Upsert the per-event public landing page configuration (#318 / #1213).
  * One EventPageConfig row per event; section order/visibility also written as
  * EventPageSection rows (canonical) in the same transaction. Requires admin.
  * Rejects stale writes via expectedUpdatedAt (#1267).
+ *
+ * #917: when sizzleVideoUrl / sizzlePosterUrl are present on the input, also
+ * updates Event (fields live on Event, not EventPageConfig). Omitted keys
+ * leave existing Event sizzle values unchanged.
  */
 export async function updateEventPageConfig(
   eventId: string,
@@ -1386,6 +1451,26 @@ export async function updateEventPageConfig(
     kind: 'image',
   });
 
+  // #917: only touch Event sizzle columns the client actually sent.
+  const sizzleUpdate: {
+    sizzleVideoUrl?: string | null;
+    sizzlePosterUrl?: string | null;
+  } = {};
+  if (data.sizzleVideoUrl !== undefined) {
+    sizzleUpdate.sizzleVideoUrl = normalizeOptionalUrlOrSitePath(
+      data.sizzleVideoUrl,
+      'Sizzle reel URL',
+      'image'
+    );
+  }
+  if (data.sizzlePosterUrl !== undefined) {
+    sizzleUpdate.sizzlePosterUrl = normalizeOptionalUrlOrSitePath(
+      data.sizzlePosterUrl,
+      'Sizzle poster URL',
+      'image'
+    );
+  }
+
   const { config } = await writeEventPageSectionsAtomically({
     eventId: event.id,
     orderedSections,
@@ -1400,6 +1485,7 @@ export async function updateEventPageConfig(
       heroImageUrl,
       accentColor,
     },
+    eventFields: sizzleUpdate,
   });
 
   revalidatePath(`/organizer/events/${event.slug}/settings`);

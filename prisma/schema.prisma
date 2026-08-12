@@ -276,6 +276,10 @@ model Event {
   /// #1248: media partner organization applications (Logo / Email tiers).
   mediaPartnerApplications MediaPartnerApplication[]
   pageSections           EventPageSection[] // #1213 public landing section order/visibility
+  /// #917: per-event sizzle reel (click-to-play). Null = section omitted.
+  /// Mirrors Organization.sizzleVideoUrl / sizzlePosterUrl — no org fallback.
+  sizzleVideoUrl         String?
+  sizzlePosterUrl        String?
 }
 
 /// Site-wide identity for a single ConferenceOS deployment.
