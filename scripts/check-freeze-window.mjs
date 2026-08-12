@@ -30,7 +30,7 @@
  * Usage:
  *   node scripts/check-freeze-window.mjs
  *   node scripts/check-freeze-window.mjs --json
- *   node scripts/check-freeze-window.mjs --repo mrhinkle/conference-os
+ *   node scripts/check-freeze-window.mjs --repo The-AIE/conference-os
  *
  * Design: docs/release-architecture/staged-promotion-pipeline.md §Freeze-window signal
  * Sibling: docs/release-architecture/migration-safety-checklist.md
@@ -44,7 +44,7 @@ import path from "node:path";
 /** Canonical freeze label from staged-promotion-pipeline.md. */
 export const FREEZE_LABEL = "freeze:live-event";
 
-export const DEFAULT_REPO = "mrhinkle/conference-os";
+export const DEFAULT_REPO = "The-AIE/conference-os";
 
 /**
  * @param {string[]} argv

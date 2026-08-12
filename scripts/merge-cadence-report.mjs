@@ -55,7 +55,7 @@ const PENDING_STATES = new Set(["EXPECTED", "PENDING", "IN_PROGRESS", "QUEUED"])
 
 function parseArguments(argv) {
   const args = {
-    repo: process.env.GITHUB_REPOSITORY ?? "mrhinkle/conference-os",
+    repo: process.env.GITHUB_REPOSITORY ?? "The-AIE/conference-os",
     output: null,
     staleDays: 3,
   };

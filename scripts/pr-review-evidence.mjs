@@ -229,6 +229,22 @@ function implementerSeparation(
   return implementers.includes(normalize(provider.actor)) ? "self" : "distinct";
 }
 
+// GitHub's author_association is "OWNER" only when the commenter's account
+// *is* the repository's owner — true while this repo lived under Mark's
+// personal account, structurally impossible now that it's under The-AIE
+// organization. On an org-owned repo an individual gets "MEMBER" regardless
+// of their org role, including an actual Organization Owner (confirmed via
+// GET /orgs/The-AIE/memberships/mrhinkle → role: "admin", GitHub's API name
+// for the Owner role) — 2026-08-11, the day of the repo transfer, when this
+// hard-coded "OWNER"-only check made every future owner-attestation
+// permanently unsatisfiable. The real identity boundary here is the exact
+// login match below (comment.user.login === ownerLogin, bound to Mark's
+// OAuth-authenticated GitHub account) — author_association is defense in
+// depth on top of that, not the primary check, so widening it to also
+// accept "MEMBER" does not weaken who can attest, only which repo-ownership
+// shape they're allowed to attest under.
+const OWNER_ATTESTATION_ASSOCIATIONS = new Set(["OWNER", "MEMBER"]);
+
 function ownerAttestationEvidence(comment, ownerLogin, headSha) {
   const evidence = parseEvidenceBlock(
     comment?.body,
@@ -237,7 +253,7 @@ function ownerAttestationEvidence(comment, ownerLogin, headSha) {
   return (
     evidence?.headSha === headSha &&
     normalize(comment?.user?.login) === normalize(ownerLogin) &&
-    comment?.author_association === "OWNER"
+    OWNER_ATTESTATION_ASSOCIATIONS.has(comment?.author_association)
   )
     ? { item: comment, result: evidence.result }
     : null;

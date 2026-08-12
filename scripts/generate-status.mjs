@@ -293,16 +293,16 @@ export function render({
   );
   lines.push("");
   lines.push(
-    `- ${EXECUTION_MILESTONE_TITLES.M0}: https://github.com/mrhinkle/conference-os/milestone/6`
+    `- ${EXECUTION_MILESTONE_TITLES.M0}: https://github.com/The-AIE/conference-os/milestone/6`
   );
   lines.push(
-    `- ${EXECUTION_MILESTONE_TITLES.M1}: https://github.com/mrhinkle/conference-os/milestone/7`
+    `- ${EXECUTION_MILESTONE_TITLES.M1}: https://github.com/The-AIE/conference-os/milestone/7`
   );
   lines.push(
-    `- ${EXECUTION_MILESTONE_TITLES.M2}: https://github.com/mrhinkle/conference-os/milestone/8`
+    `- ${EXECUTION_MILESTONE_TITLES.M2}: https://github.com/The-AIE/conference-os/milestone/8`
   );
   lines.push(
-    `- ${EXECUTION_MILESTONE_TITLES.M3}: https://github.com/mrhinkle/conference-os/milestone/9`
+    `- ${EXECUTION_MILESTONE_TITLES.M3}: https://github.com/The-AIE/conference-os/milestone/9`
   );
   lines.push("");
   lines.push(

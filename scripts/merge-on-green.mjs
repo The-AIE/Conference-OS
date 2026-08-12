@@ -688,6 +688,10 @@ async function majorBumpsBetween(repo, baseSha, headSha, files) {
 }
 
 async function mergePullRequest(repo, pullRequest, headSha) {
+  const mergeToken = process.env.MERGE_CAPTAIN_TOKEN;
+  if (!mergeToken) {
+    throw new Error("MERGE_CAPTAIN_TOKEN is required for a merge");
+  }
   await execFileAsync(
     "gh",
     [
@@ -701,7 +705,12 @@ async function mergePullRequest(repo, pullRequest, headSha) {
       "--match-head-commit",
       headSha,
     ],
-    { encoding: "utf8", env: process.env }
+    {
+      encoding: "utf8",
+      // Evaluation uses the least-privilege Actions token. Only the pinned
+      // merge call receives the identity whose events start main workflows.
+      env: { ...process.env, GH_TOKEN: mergeToken },
+    }
   );
 }
 

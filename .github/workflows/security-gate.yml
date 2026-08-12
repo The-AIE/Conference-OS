@@ -135,13 +135,10 @@ jobs:
           # Full history required for gitleaks commit scanning.
           fetch-depth: 0
       - name: Secret scan (gitleaks)
-        # gitleaks/gitleaks-action now requires a paid GITLEAKS_LICENSE for
-        # organization-owned repos (it worked free while this repo was under
-        # a personal account; broke the moment it moved to The-AIE org).
-        # Run the free OSS gitleaks CLI directly instead — same scanner, same
-        # default detection rules, no license gate. Pinned version with a
-        # checksum-verified download: this step exists to catch leaked
-        # secrets, so it should not itself trust an unverified binary.
+        # gitleaks/gitleaks-action requires a paid GITLEAKS_LICENSE for
+        # organization-owned repos. Run the free OSS CLI directly instead.
+        # The pinned release is verified against its published checksum before
+        # execution because this job exists to protect the secret boundary.
         env:
           GITLEAKS_VERSION: "8.30.1"
         run: |

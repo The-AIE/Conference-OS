@@ -89,7 +89,14 @@ test("review workflow enforces evidence for every PR class", async () => {
   assert.match(reviewWorkflow, /^\s*pull_request_review_comment:/m);
   assert.doesNotMatch(reviewWorkflow, /^\s*check_run:/m);
   assert.doesNotMatch(reviewWorkflow, /^\s+checks:\s*(?:read|write)\s*$/m);
-  assert.match(reviewWorkflow, /cancel-in-progress: false/);
+  // Flipped 2026-08-11 (#1303, Actions-cost audit): this job re-evaluates
+  // the full current PR state on every run, not incrementally, so a
+  // superseded run's result is always subsumed by the run that follows it -
+  // cancelling it loses no evidence. merge-on-green.mjs recomputes
+  // authenticated evidence itself and never reads this status as its
+  // authorization input, so the earlier "protect a possibly-authoritative
+  // in-flight run" rationale for `false` did not apply here.
+  assert.match(reviewWorkflow, /^\s*cancel-in-progress:\s*true\s*$/m);
   assert.doesNotMatch(reviewWorkflow, /Enforce sensitive review evidence/);
   assert.doesNotMatch(reviewScript, /not-required/);
   assert.doesNotMatch(
