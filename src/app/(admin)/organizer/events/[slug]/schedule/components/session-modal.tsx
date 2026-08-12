@@ -87,6 +87,11 @@ export default function SessionModal({
     capacityOverride: '',
     /** Capacity-limited sessions require attendee sign-up (#138). */
     requireSignup: false,
+    /**
+     * #726: product on/off for seat reservations.
+     * '' = inherit event default; 'on' / 'off' force.
+     */
+    signupsEnabledMode: '' as '' | 'on' | 'off',
     /** Optional one-reservation-per-time-slot (Session.tags). */
     onePerTimeslot: false,
   });
@@ -127,6 +132,12 @@ export default function SessionModal({
         isPublished: session.isPublished,
         capacityOverride: session.capacityOverride?.toString() || '',
         requireSignup,
+        signupsEnabledMode:
+          session.signupsEnabled === true
+            ? 'on'
+            : session.signupsEnabled === false
+              ? 'off'
+              : '',
         onePerTimeslot: sessionEnforcesOnePerTimeslot(session.tags),
       });
     } else {
@@ -151,6 +162,7 @@ export default function SessionModal({
         isPublished: false,
         capacityOverride: '',
         requireSignup: false,
+        signupsEnabledMode: '',
         onePerTimeslot: false,
       });
     }
@@ -227,6 +239,13 @@ export default function SessionModal({
       const baseTags = session?.tags ?? [];
       const tags = withOnePerTimeslotTag(baseTags, formData.onePerTimeslot);
 
+      const signupsEnabled: boolean | null =
+        formData.signupsEnabledMode === 'on'
+          ? true
+          : formData.signupsEnabledMode === 'off'
+            ? false
+            : null;
+
       // isFeatured / featuredOrder are intentionally omitted — they are owned
       // by toggleFeaturedSession / moveFeaturedSession. Sending stale client
       // values here undoes a just-made reorder (#1064).
@@ -252,6 +271,7 @@ export default function SessionModal({
         slidesBaseUrl: formData.featureImageUrl || null,
         isPublished: formData.isPublished,
         capacityOverride,
+        signupsEnabled,
         tags,
       };
 
@@ -580,10 +600,35 @@ export default function SessionModal({
                   </span>
                   <span className="block text-xs text-gray-400 mt-0.5">
                     Attendees reserve a seat on the public session page. When
-                    full, new requests join the waitlist.
+                    full, new requests join the waitlist. Also requires the
+                    event-level (or forced) session sign-ups product flag.
                   </span>
                 </span>
               </label>
+
+              <div>
+                <label
+                  htmlFor="session-signups-enabled-mode"
+                  className="block text-sm font-medium text-gray-200 mb-1"
+                >
+                  Session sign-ups (product on/off)
+                </label>
+                <select
+                  id="session-signups-enabled-mode"
+                  name="signupsEnabledMode"
+                  value={formData.signupsEnabledMode}
+                  onChange={handleChange}
+                  className="w-full rounded-lg bg-gray-700 border border-gray-600 px-4 py-2 text-white focus:border-blue-500 focus:outline-none"
+                >
+                  <option value="">Inherit event default</option>
+                  <option value="on">Force on for this session</option>
+                  <option value="off">Force off for this session</option>
+                </select>
+                <p className="mt-1 text-xs text-gray-400">
+                  Overrides the event settings default. Capacity limit still
+                  required to open the reserve/waitlist form.
+                </p>
+              </div>
 
               <label className="flex items-start gap-3 cursor-pointer">
                 <input

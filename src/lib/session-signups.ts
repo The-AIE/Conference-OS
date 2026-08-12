@@ -102,6 +102,46 @@ export function sessionRequiresSignup(
   return sessionHasCapacity(resolveSignupCapacity(capacityOverride));
 }
 
+/**
+ * Resolve whether session seat sign-ups are product-enabled (#726).
+ *
+ * Two-level control:
+ * - `Event.sessionSignupsEnabled` — event-wide default (default OFF).
+ * - `Session.signupsEnabled` — per-session override; null inherits the event.
+ *
+ * Resolution: session override wins when non-null; otherwise event default.
+ * Missing / null / false event default is off (fail closed).
+ */
+export function isSessionSignupsEnabled(
+  eventSessionSignupsEnabled: boolean | null | undefined,
+  sessionSignupsEnabled: boolean | null | undefined
+): boolean {
+  if (sessionSignupsEnabled === true) return true;
+  if (sessionSignupsEnabled === false) return false;
+  return eventSessionSignupsEnabled === true;
+}
+
+/**
+ * Whether the public session page should offer reserve/waitlist UI.
+ * Requires both the product flag (effective) and capacity-limited sign-up.
+ */
+export function shouldOfferSessionSignup(input: {
+  eventSessionSignupsEnabled: boolean | null | undefined;
+  sessionSignupsEnabled: boolean | null | undefined;
+  capacityOverride: number | null | undefined;
+}): boolean {
+  return (
+    isSessionSignupsEnabled(
+      input.eventSessionSignupsEnabled,
+      input.sessionSignupsEnabled
+    ) && sessionRequiresSignup(input.capacityOverride)
+  );
+}
+
+/** Error when a reservation is attempted while sign-ups are disabled. */
+export const SESSION_SIGNUPS_DISABLED_ERROR =
+  'Session sign-ups are disabled for this session.';
+
 export function sessionEnforcesOnePerTimeslot(
   tags: readonly string[] | null | undefined
 ): boolean {
@@ -304,6 +344,8 @@ export function shouldPromoteOnCancel(
  */
 export function planCancelAndPromote(input: {
   signupId: string;
+  /** False when the effective session sign-up product flag is disabled. */
+  allowPromotion?: boolean;
   signups: readonly {
     id: string;
     status: string;
@@ -328,7 +370,8 @@ export function planCancelAndPromote(input: {
   }
 
   const remaining = input.signups.filter((s) => s.id !== input.signupId);
-  const promoteId = shouldPromoteOnCancel(target.status)
+  const promoteId =
+    input.allowPromotion !== false && shouldPromoteOnCancel(target.status)
     ? headOfWaitlist(remaining.filter((s) => s.status === 'WAITLISTED'))
     : null;
 

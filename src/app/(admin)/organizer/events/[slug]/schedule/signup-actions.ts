@@ -17,9 +17,11 @@ import {
 import {
   buildSessionSignupsCsv,
   decideSignupStatus,
+  isSessionSignupsEnabled,
   notifyWaitlistPromotion,
   planCancelAndPromote,
   resolveSignupCapacity,
+  SESSION_SIGNUPS_DISABLED_ERROR,
   sessionHasCapacity,
 } from '@/lib/session-signups';
 
@@ -33,7 +35,7 @@ interface ActionResult {
 async function resolveEventBySlug(slug: string) {
   return prisma.event.findUnique({
     where: { slug },
-    select: { id: true, slug: true },
+    select: { id: true, slug: true, sessionSignupsEnabled: true },
   });
 }
 
@@ -77,6 +79,20 @@ export async function cancelSessionSignupAsOrganizer(
           SELECT id FROM "Session" WHERE id = ${signup.sessionId} FOR UPDATE
         `;
 
+        const currentSession = await tx.session.findUnique({
+          where: { id: signup.sessionId },
+          select: {
+            signupsEnabled: true,
+            event: { select: { sessionSignupsEnabled: true } },
+          },
+        });
+        const allowPromotion =
+          currentSession != null &&
+          isSessionSignupsEnabled(
+            currentSession.event.sessionSignupsEnabled,
+            currentSession.signupsEnabled
+          );
+
         const activeRows = await tx.sessionSignup.findMany({
           where: {
             sessionId: signup.sessionId,
@@ -95,6 +111,7 @@ export async function cancelSessionSignupAsOrganizer(
 
         const plan = planCancelAndPromote({
           signupId: signup.id,
+          allowPromotion,
           signups: activeRows,
         });
         if (plan.error || !plan.cancelId) {
@@ -187,12 +204,6 @@ export async function confirmSessionSignupAsOrganizer(
             id: true,
             status: true,
             sessionId: true,
-            session: {
-              select: {
-                capacityOverride: true,
-                room: { select: { capacity: true } },
-              },
-            },
           },
         });
         if (!signup) {
@@ -221,7 +232,37 @@ export async function confirmSessionSignupAsOrganizer(
           SELECT id FROM "Session" WHERE id = ${signup.sessionId} FOR UPDATE
         `;
 
-        const capacity = resolveSignupCapacity(signup.session.capacityOverride);
+        // Re-read mutable controls under the session lock so a concurrent
+        // organizer toggle cannot confirm a seat from stale "on" state.
+        const currentSession = await tx.session.findUnique({
+          where: { id: signup.sessionId },
+          select: {
+            capacityOverride: true,
+            signupsEnabled: true,
+            event: { select: { sessionSignupsEnabled: true } },
+          },
+        });
+        if (!currentSession) {
+          return {
+            ok: false as const,
+            error: 'Session not found for this signup',
+          };
+        }
+        if (
+          !isSessionSignupsEnabled(
+            currentSession.event.sessionSignupsEnabled,
+            currentSession.signupsEnabled
+          )
+        ) {
+          return {
+            ok: false as const,
+            error: SESSION_SIGNUPS_DISABLED_ERROR,
+          };
+        }
+
+        const capacity = resolveSignupCapacity(
+          currentSession.capacityOverride
+        );
 
         const signedUpCount = await tx.sessionSignup.count({
           where: {

@@ -86,6 +86,7 @@ const sessionBase = {
   startTime: '2027-04-08T14:00:00.000Z',
   endTime: '2027-04-08T14:15:00.000Z',
   capacityOverride: null,
+  signupsEnabled: null,
   sessionType: 'TALK' as const,
   tags: [],
   slideCount: 0,

@@ -115,6 +115,8 @@ export async function updateEventDetails(
     xHandle: string | null;
     linkedinUrl: string | null;
     hashtag: string | null;
+    /** #726: event-wide default for attendee session seat reservations. */
+    sessionSignupsEnabled?: boolean;
   },
   options?: {
     /**
@@ -166,6 +168,9 @@ export async function updateEventDetails(
     }),
     xHandle: data.xHandle,
     hashtag: data.hashtag,
+    ...(data.sessionSignupsEnabled !== undefined
+      ? { sessionSignupsEnabled: data.sessionSignupsEnabled === true }
+      : {}),
   };
 
   const existing = await prisma.event.findUnique({

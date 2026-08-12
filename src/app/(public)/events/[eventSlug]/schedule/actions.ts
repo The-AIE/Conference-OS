@@ -24,10 +24,12 @@ import {
 import {
   decideSignupStatus,
   findOverlappingReservation,
+  isSessionSignupsEnabled,
   notifyWaitlistPromotion,
   parseSessionSignupInput,
   planCancelAndPromote,
   resolveSignupCapacity,
+  SESSION_SIGNUPS_DISABLED_ERROR,
   sessionEnforcesOnePerTimeslot,
   sessionHasCapacity,
   type SessionSignupInput,
@@ -131,7 +133,12 @@ export async function signUpForSession(
 
     const event = await prisma.event.findUnique({
       where: { slug: eventSlug },
-      select: { id: true, slug: true, scheduleStatus: true },
+      select: {
+        id: true,
+        slug: true,
+        scheduleStatus: true,
+        sessionSignupsEnabled: true,
+      },
     });
     if (!event || !isSchedulePublished(event.scheduleStatus)) {
       return { success: false, error: 'Event schedule is not available' };
@@ -147,6 +154,7 @@ export async function signUpForSession(
         id: true,
         title: true,
         capacityOverride: true,
+        signupsEnabled: true,
         startTime: true,
         endTime: true,
         tags: true,
@@ -160,6 +168,17 @@ export async function signUpForSession(
       };
     }
 
+    // #726: fail closed when the effective product flag is off (hidden UI is
+    // not enough — reject direct action calls too).
+    if (
+      !isSessionSignupsEnabled(
+        event.sessionSignupsEnabled,
+        session.signupsEnabled
+      )
+    ) {
+      return { success: false, error: SESSION_SIGNUPS_DISABLED_ERROR };
+    }
+
     const capacity = resolveSignupCapacity(session.capacityOverride);
     if (!sessionHasCapacity(capacity)) {
       return {
@@ -169,13 +188,59 @@ export async function signUpForSession(
       };
     }
 
-    const enforceOnePer = sessionEnforcesOnePerTimeslot(session.tags);
-
     const result = await runSignupTransaction(async (tx) => {
       // Row-level lock serializes concurrent reserves on this session.
       await tx.$queryRaw`
         SELECT id FROM "Session" WHERE id = ${session.id} FOR UPDATE
       `;
+
+      // Re-read mutable controls under the session lock. The organizer can
+      // change the flag or capacity between the initial page/action lookup and
+      // this transaction; a stale "on" value must never create a new seat.
+      const currentSession = await tx.session.findUnique({
+        where: { id: session.id },
+        select: {
+          isPublished: true,
+          capacityOverride: true,
+          signupsEnabled: true,
+          tags: true,
+          event: {
+            select: {
+              scheduleStatus: true,
+              sessionSignupsEnabled: true,
+            },
+          },
+        },
+      });
+      if (
+        !currentSession ||
+        !currentSession.isPublished ||
+        !isSchedulePublished(currentSession.event.scheduleStatus)
+      ) {
+        return {
+          ok: false as const,
+          error: 'That session is not available for sign-up.',
+        };
+      }
+      if (
+        !isSessionSignupsEnabled(
+          currentSession.event.sessionSignupsEnabled,
+          currentSession.signupsEnabled
+        )
+      ) {
+        return { ok: false as const, error: SESSION_SIGNUPS_DISABLED_ERROR };
+      }
+      const currentCapacity = resolveSignupCapacity(
+        currentSession.capacityOverride
+      );
+      if (!sessionHasCapacity(currentCapacity)) {
+        return {
+          ok: false as const,
+          error:
+            'This session does not require (or offer) capacity-limited sign-up.',
+        };
+      }
+      const enforceOnePer = sessionEnforcesOnePerTimeslot(currentSession.tags);
 
       const existingByUser = await tx.sessionSignup.findFirst({
         where: {
@@ -235,7 +300,7 @@ export async function signUpForSession(
 
       // Conditional status assignment — under lock, signedUpCount cannot
       // race past capacity for SIGNED_UP seats (extras go WAITLISTED).
-      const status = decideSignupStatus(signedUpCount, capacity);
+      const status = decideSignupStatus(signedUpCount, currentCapacity);
 
       const signup = await tx.sessionSignup.create({
         data: {
@@ -344,6 +409,20 @@ export async function cancelSessionSignup(
         SELECT id FROM "Session" WHERE id = ${signup.sessionId} FOR UPDATE
       `;
 
+      const currentSession = await tx.session.findUnique({
+        where: { id: signup.sessionId },
+        select: {
+          signupsEnabled: true,
+          event: { select: { sessionSignupsEnabled: true } },
+        },
+      });
+      const allowPromotion =
+        currentSession != null &&
+        isSessionSignupsEnabled(
+          currentSession.event.sessionSignupsEnabled,
+          currentSession.signupsEnabled
+        );
+
       const activeRows = await tx.sessionSignup.findMany({
         where: {
           sessionId: signup.sessionId,
@@ -362,6 +441,7 @@ export async function cancelSessionSignup(
 
       const plan = planCancelAndPromote({
         signupId: signup.id,
+        allowPromotion,
         signups: activeRows,
       });
       if (plan.error || !plan.cancelId) {
