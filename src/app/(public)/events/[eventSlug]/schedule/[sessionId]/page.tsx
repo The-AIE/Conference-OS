@@ -14,7 +14,7 @@ import { isSessionWithinEventWindow } from '@/lib/schedule-editor';
 import {
   resolveSignupCapacity,
   sessionEnforcesOnePerTimeslot,
-  sessionHasCapacity,
+  shouldOfferSessionSignup,
   waitlistPosition,
 } from '@/lib/session-signups';
 import { projectWorkshopMaterialsForViewer } from '@/lib/workshop-access';
@@ -47,6 +47,7 @@ const sessionSelect = {
   startTime: true,
   endTime: true,
   capacityOverride: true,
+  signupsEnabled: true,
   tags: true,
   room: { select: { name: true, capacity: true } },
   track: { select: { name: true, color: true } },
@@ -96,6 +97,7 @@ const sessionSelect = {
       status: true,
       ticketSaleOpen: true,
       externalTicketUrl: true,
+      sessionSignupsEnabled: true,
     },
   },
 };
@@ -188,6 +190,11 @@ export default async function ScheduleSessionPage({ params }: SessionPageProps) 
   const scheduleHref = `/events/${session.event.slug}/schedule`;
 
   const capacity = resolveSignupCapacity(session.capacityOverride);
+  const offerSignup = shouldOfferSessionSignup({
+    eventSessionSignupsEnabled: session.event.sessionSignupsEnabled,
+    sessionSignupsEnabled: session.signupsEnabled,
+    capacityOverride: session.capacityOverride,
+  });
   const signedUpCount = session.signups.filter((s) => s.status === 'SIGNED_UP').length;
   const waitlistedCount = session.signups.filter((s) => s.status === 'WAITLISTED').length;
   const waitlisted = session.signups.filter((s) => s.status === 'WAITLISTED');
@@ -267,7 +274,7 @@ export default async function ScheduleSessionPage({ params }: SessionPageProps) 
             headingLevel={1}
           />
 
-          {sessionHasCapacity(capacity) && capacity != null ? (
+          {offerSignup && capacity != null ? (
             <SessionSignupForm
               eventSlug={session.event.slug}
               sessionId={session.id}

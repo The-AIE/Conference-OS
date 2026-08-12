@@ -159,9 +159,8 @@ export type EventLandingSectionsProps = {
   /** #661 visual template — structural art direction for hero/speakers. */
   visualTemplate?: 'orbit' | 'broadside';
   /**
-   * #917 sizzle reel. Event has no per-event sizzle fields yet — only pass
-   * when a real URL is available (schema follow-up). Empty/omitted → section
-   * omitted via data availability.
+   * #917 sizzle reel from Event.sizzleVideoUrl / sizzlePosterUrl.
+   * Empty/omitted → section omitted via data availability (no org fallback).
    */
   sizzleVideoUrl?: string | null;
   sizzlePosterUrl?: string | null;

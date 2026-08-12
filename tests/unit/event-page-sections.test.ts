@@ -235,6 +235,7 @@ const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
   revalidatePath: vi.fn(),
   eventFindUnique: vi.fn(),
+  eventUpdate: vi.fn(),
   eventPageSectionDeleteMany: vi.fn(),
   eventPageSectionCreateMany: vi.fn(),
   eventPageConfigFindUnique: vi.fn(),
@@ -335,6 +336,9 @@ function installInteractiveTransaction(options?: {
   mocks.transaction.mockImplementation(
     async (fn: (tx: unknown) => Promise<unknown>) => {
       const tx = {
+        event: {
+          update: mocks.eventUpdate,
+        },
         eventPageConfig: {
           findUnique: async () => {
             if (store) {
@@ -475,6 +479,7 @@ describe('reorderEventPageSections / setEventPageSectionVisibility', () => {
         { sectionKey: 'sponsors', position: 2, isVisible: true },
       ],
     });
+    mocks.eventUpdate.mockResolvedValue({ id: 'evt-1' });
     mocks.eventPageConfigFindUnique.mockResolvedValue({ updatedAt: T0 });
     mocks.eventPageConfigUpdateMany.mockResolvedValue({ count: 1 });
     mocks.eventPageConfigFindUniqueOrThrow.mockResolvedValue({
@@ -559,6 +564,85 @@ describe('reorderEventPageSections / setEventPageSectionVisibility', () => {
       result.sections.find((r) => r.sectionKey === 'speakers')?.isVisible
     ).toBe(false);
     expect(mocks.eventPageConfigUpdateMany).toHaveBeenCalled();
+  });
+
+  it('commits Event sizzle fields in the same transaction as page config', async () => {
+    await updateEventPageConfig('evt-1', {
+      sections: DEFAULT_SECTION_ORDER.map((key) => ({
+        key,
+        visible: true,
+      })),
+      heroHeadline: null,
+      heroSubhead: null,
+      heroCtaLabel: null,
+      heroCtaHref: null,
+      aboutBody: null,
+      logoUrl: null,
+      heroImageUrl: null,
+      accentColor: null,
+      sizzleVideoUrl: '/events/ata-2027/sizzle.mp4',
+      sizzlePosterUrl: '/events/ata-2027/sizzle.jpg',
+      expectedUpdatedAt: T0_ISO,
+    });
+
+    expect(mocks.transaction).toHaveBeenCalledTimes(1);
+    expect(mocks.eventUpdate).toHaveBeenCalledWith({
+      where: { id: 'evt-1' },
+      data: {
+        sizzleVideoUrl: '/events/ata-2027/sizzle.mp4',
+        sizzlePosterUrl: '/events/ata-2027/sizzle.jpg',
+      },
+    });
+  });
+
+  it('rejects backslash paths that browsers can resolve to an external host', async () => {
+    await expect(
+      updateEventPageConfig('evt-1', {
+        sections: DEFAULT_SECTION_ORDER.map((key) => ({
+          key,
+          visible: true,
+        })),
+        heroHeadline: null,
+        heroSubhead: null,
+        heroCtaLabel: null,
+        heroCtaHref: null,
+        aboutBody: null,
+        logoUrl: null,
+        heroImageUrl: null,
+        accentColor: null,
+        sizzleVideoUrl: '/\\evil.example/sizzle.mp4',
+        sizzlePosterUrl: null,
+        expectedUpdatedAt: T0_ISO,
+      })
+    ).rejects.toThrow('Sizzle reel URL cannot contain backslashes.');
+
+    expect(mocks.transaction).not.toHaveBeenCalled();
+    expect(mocks.eventUpdate).not.toHaveBeenCalled();
+  });
+
+  it('rejects insecure absolute sizzle video URLs', async () => {
+    await expect(
+      updateEventPageConfig('evt-1', {
+        sections: DEFAULT_SECTION_ORDER.map((key) => ({
+          key,
+          visible: true,
+        })),
+        heroHeadline: null,
+        heroSubhead: null,
+        heroCtaLabel: null,
+        heroCtaHref: null,
+        aboutBody: null,
+        logoUrl: null,
+        heroImageUrl: null,
+        accentColor: null,
+        sizzleVideoUrl: 'http://media.example.com/sizzle.mp4',
+        sizzlePosterUrl: null,
+        expectedUpdatedAt: T0_ISO,
+      })
+    ).rejects.toThrow('Sizzle reel URL must use HTTPS.');
+
+    expect(mocks.transaction).not.toHaveBeenCalled();
+    expect(mocks.eventUpdate).not.toHaveBeenCalled();
   });
 
   it('rejects unauthorized callers before any write', async () => {

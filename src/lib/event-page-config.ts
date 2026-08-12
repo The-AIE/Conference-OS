@@ -338,8 +338,8 @@ export function buildEventPageDataAvailability(flags: {
   scholarshipOpen?: boolean;
   hasTracks?: boolean;
   /**
-   * #917: per-event sizzle reel URL. Event has no sizzle fields yet (only
-   * Organization does) — pass true only when a real video URL is available.
+   * #917: per-event sizzle reel URL (Event.sizzleVideoUrl). Pass true only
+   * when a real video URL is set — no Organization fallback.
    */
   hasSizzleVideo?: boolean;
   /** #917: at least one published Session with isFeatured=true. */

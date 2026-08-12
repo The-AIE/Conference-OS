@@ -78,13 +78,17 @@ export default function EventDetailsSection({ event }: EventDetailsSectionProps)
     xHandle: event.xHandle || '',
     linkedinUrl: event.linkedinUrl || '',
     hashtag: event.hashtag || '',
+    /** #726: event-wide default for session seat reservations. */
+    sessionSignupsEnabled: event.sessionSignupsEnabled === true,
   });
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
-    const { name, value } = e.target;
+    const { name, value, type } = e.target;
+    const checked =
+      type === 'checkbox' ? (e.target as HTMLInputElement).checked : undefined;
     setFormData((prev) => ({
       ...prev,
-      [name]: value,
+      [name]: type === 'checkbox' ? checked : value,
     }));
     if (
       name === 'bannerUrl' ||
@@ -117,6 +121,7 @@ export default function EventDetailsSection({ event }: EventDetailsSectionProps)
     xHandle: formData.xHandle || null,
     linkedinUrl: formData.linkedinUrl || null,
     hashtag: formData.hashtag || null,
+    sessionSignupsEnabled: formData.sessionSignupsEnabled,
   });
 
   /**
@@ -563,6 +568,32 @@ export default function EventDetailsSection({ event }: EventDetailsSectionProps)
             placeholder="#eventname"
             className="w-full rounded-lg border border-gray-600 bg-gray-700 px-4 py-2 text-white placeholder-gray-400 focus:border-blue-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
           />
+        </div>
+
+        <div className="rounded-lg border border-gray-700 bg-gray-800/50 p-4">
+          <div className="flex items-start gap-3">
+            <input
+              type="checkbox"
+              id="event-settings-session-signups-enabled"
+              name="sessionSignupsEnabled"
+              checked={formData.sessionSignupsEnabled}
+              onChange={handleChange}
+              className="mt-1 rounded border-gray-600 bg-gray-700 text-blue-600 focus:ring-blue-500"
+            />
+            <label
+              htmlFor="event-settings-session-signups-enabled"
+              className="cursor-pointer"
+            >
+              <span className="block text-sm font-medium text-gray-200">
+                Enable session sign-ups (event default)
+              </span>
+              <span className="mt-0.5 block text-xs text-gray-400">
+                When on, capacity-limited sessions show reserve/waitlist on the
+                public session page. Individual sessions can force this on or
+                off in the schedule editor. Default is off.
+              </span>
+            </label>
+          </div>
         </div>
 
         <div className="flex gap-3 pt-4">

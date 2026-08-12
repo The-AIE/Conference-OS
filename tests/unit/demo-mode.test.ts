@@ -123,6 +123,8 @@ function makeEvent(overrides: Partial<Event> = {}): Event {
     earlyAccessEmails: [],
     demoMode: false,
     showProspectusAvailability: false,
+    // #726: event-wide session sign-up product default (off).
+    sessionSignupsEnabled: false,
     // #116: public vs private visibility
     visibility: 'PUBLIC',
     accessPasswordHash: null,
@@ -132,6 +134,9 @@ function makeEvent(overrides: Partial<Event> = {}): Event {
     features: null,
     // #454 peer messaging daily cap; null = default
     peerMessageDailyLimit: null,
+    // #917 per-event sizzle reel
+    sizzleVideoUrl: null,
+    sizzlePosterUrl: null,
     createdAt: new Date(),
     updatedAt: new Date(),
     ...overrides,

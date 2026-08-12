@@ -217,6 +217,8 @@ export async function createSession(
     startTime: string | Date;
     endTime: string | Date;
     capacityOverride?: number | null;
+    /** #726: null inherits event default; true/false force on/off. */
+    signupsEnabled?: boolean | null;
     sessionType: SessionType;
     trackId?: string | null;
     roomId?: string | null;
@@ -289,6 +291,7 @@ export async function createSession(
       startTime,
       endTime,
       capacityOverride: data.capacityOverride ?? null,
+      signupsEnabled: data.signupsEnabled ?? null,
       sessionType: data.sessionType,
       trackId: data.trackId ?? null,
       roomId: data.roomId ?? null,
@@ -334,6 +337,8 @@ export async function updateSession(
     startTime: string | Date;
     endTime: string | Date;
     capacityOverride: number | null;
+    /** #726: null inherits event default; true/false force on/off. */
+    signupsEnabled: boolean | null;
     sessionType: SessionType;
     trackId: string | null;
     roomId: string | null;
@@ -372,6 +377,7 @@ export async function updateSession(
   if (data.startTime !== undefined) updateData.startTime = new Date(data.startTime);
   if (data.endTime !== undefined) updateData.endTime = new Date(data.endTime);
   if (data.capacityOverride !== undefined) updateData.capacityOverride = data.capacityOverride;
+  if (data.signupsEnabled !== undefined) updateData.signupsEnabled = data.signupsEnabled;
   if (data.sessionType !== undefined) updateData.sessionType = data.sessionType;
   if (data.trackId !== undefined) updateData.trackId = data.trackId;
   if (data.roomId !== undefined) updateData.roomId = data.roomId;

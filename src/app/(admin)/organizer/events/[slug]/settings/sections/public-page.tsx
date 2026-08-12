@@ -236,6 +236,13 @@ export default function PublicPageSection({
       event.themePrimaryColor ??
       ''
   );
+  // #917: per-event sizzle reel (Event columns, not EventPageConfig).
+  const [sizzleVideoUrl, setSizzleVideoUrl] = useState(
+    event.sizzleVideoUrl ?? ''
+  );
+  const [sizzlePosterUrl, setSizzlePosterUrl] = useState(
+    event.sizzlePosterUrl ?? ''
+  );
 
   // Full-form save and section mutations must not interleave in this tab.
   // State drives disabled UI; ref serializes same-tick double-fires before re-render.
@@ -359,6 +366,8 @@ export default function PublicPageSection({
         logoUrl: logoUrl.trim() || null,
         heroImageUrl: heroImageUrl.trim() || null,
         accentColor: accentColor.trim() || null,
+        sizzleVideoUrl: sizzleVideoUrl.trim() || null,
+        sizzlePosterUrl: sizzlePosterUrl.trim() || null,
         expectedUpdatedAt: configUpdatedAt,
       });
       setConfigUpdatedAt(toConfigUpdatedAtIso(saved.updatedAt));
@@ -408,6 +417,23 @@ export default function PublicPageSection({
       toast.error(ctaError);
       return;
     }
+    // #917: sizzle media — site-relative seeded paths or https.
+    const sizzleVideoError = urlFieldError(sizzleVideoUrl, {
+      label: 'Sizzle reel URL',
+      allowSiteRelativePath: true,
+    });
+    if (sizzleVideoError) {
+      toast.error(sizzleVideoError);
+      return;
+    }
+    const sizzlePosterError = urlFieldError(sizzlePosterUrl, {
+      label: 'Sizzle poster URL',
+      allowSiteRelativePath: true,
+    });
+    if (sizzlePosterError) {
+      toast.error(sizzlePosterError);
+      return;
+    }
     // #1267: do not start a full-form save while section mutations are in flight.
     if (!beginMutation()) return;
     setIsLoading(true);
@@ -422,6 +448,8 @@ export default function PublicPageSection({
         logoUrl: logoUrl.trim() || null,
         heroImageUrl: heroImageUrl.trim() || null,
         accentColor: accentColor.trim() || null,
+        sizzleVideoUrl: sizzleVideoUrl.trim() || null,
+        sizzlePosterUrl: sizzlePosterUrl.trim() || null,
         expectedUpdatedAt: configUpdatedAt,
       });
       setConfigUpdatedAt(toConfigUpdatedAtIso(saved.updatedAt));
@@ -681,6 +709,69 @@ export default function PublicPageSection({
           When empty, the About section is omitted (no placeholder). Event
           description still appears in the hero subhead by default.
         </p>
+      </div>
+
+      {/* #917: Sizzle reel (Event.sizzleVideoUrl / sizzlePosterUrl) */}
+      <div className="space-y-4">
+        <div>
+          <h3 className="text-sm font-semibold uppercase tracking-wide text-gray-400">
+            Sizzle reel
+          </h3>
+          <p className="mt-1 text-xs text-gray-500">
+            Click-to-play film on the public event page. Leave blank and the
+            Sizzle reel section is omitted (no placeholder, no org-level
+            fallback). Toggle visibility under Sections above.
+          </p>
+        </div>
+        <div>
+          <label
+            htmlFor="public-sizzle-video-url"
+            className="mb-1 block text-sm font-medium text-gray-300"
+          >
+            Video URL
+          </label>
+          <input
+            id="public-sizzle-video-url"
+            type="text"
+            value={sizzleVideoUrl}
+            onChange={(e) => setSizzleVideoUrl(e.target.value)}
+            placeholder={`/events/${event.slug}/sizzle.mp4`}
+            className="w-full rounded-md border border-gray-600 bg-gray-800 px-3 py-2 text-sm text-white"
+          />
+          <p className="mt-1 text-xs text-gray-500">
+            Site-relative path (e.g. /events/…/sizzle.mp4) or full https URL.
+          </p>
+        </div>
+        <div>
+          <label
+            htmlFor="public-sizzle-poster-url"
+            className="mb-1 block text-sm font-medium text-gray-300"
+          >
+            Poster image URL
+          </label>
+          <input
+            id="public-sizzle-poster-url"
+            type="text"
+            value={sizzlePosterUrl}
+            onChange={(e) => setSizzlePosterUrl(e.target.value)}
+            placeholder={`/events/${event.slug}/sizzle-poster.jpg`}
+            className="w-full rounded-md border border-gray-600 bg-gray-800 px-3 py-2 text-sm text-white"
+          />
+          <p className="mt-1 text-xs text-gray-500">
+            Optional still shown before click-to-play. Same path or https rules
+            as the video URL.
+          </p>
+          {sizzlePosterUrl.trim() ? (
+            <div className="mt-3 max-w-md overflow-hidden rounded-md border border-gray-700">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={sizzlePosterUrl.trim()}
+                alt="Sizzle poster preview"
+                className="aspect-video w-full object-cover"
+              />
+            </div>
+          ) : null}
+        </div>
       </div>
 
       {/* Branding */}

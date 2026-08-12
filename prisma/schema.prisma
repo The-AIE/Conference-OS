@@ -151,6 +151,11 @@ model Event {
   // "X of Y available" / Sold out is hidden until an organizer enables it.
   // Nullable + default to satisfy the additive-only schema guard.
   showProspectusAvailability       Boolean?         @default(false)
+  // #726: event-wide default for attendee session seat reservations (#138).
+  // Default OFF. Per-session Session.signupsEnabled can force on/off when set;
+  // null on the session inherits this event default. Nullable + default for
+  // the additive-only schema guard.
+  sessionSignupsEnabled            Boolean?         @default(false)
   // #116: PUBLIC (listed/crawlable) vs PRIVATE (unlisted; optional password).
   // Null/absent = PUBLIC (today's behavior). Nullable + default for additive guard.
   visibility                       EventVisibility? @default(PUBLIC)
@@ -271,6 +276,10 @@ model Event {
   /// #1248: media partner organization applications (Logo / Email tiers).
   mediaPartnerApplications MediaPartnerApplication[]
   pageSections           EventPageSection[] // #1213 public landing section order/visibility
+  /// #917: per-event sizzle reel (click-to-play). Null = section omitted.
+  /// Mirrors Organization.sizzleVideoUrl / sizzlePosterUrl — no org fallback.
+  sizzleVideoUrl         String?
+  sizzlePosterUrl        String?
 }
 
 /// Site-wide identity for a single ConferenceOS deployment.
@@ -1101,6 +1110,8 @@ model Session {
   startTime         DateTime
   endTime           DateTime
   capacityOverride  Int?
+  /// #726: null = inherit Event.sessionSignupsEnabled; true/false force on/off.
+  signupsEnabled    Boolean?
   sessionType       SessionType        @default(TALK)
   tags              String[]           @default([])
   slideCount        Int                @default(0)

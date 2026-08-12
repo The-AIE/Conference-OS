@@ -12,6 +12,7 @@ import {
   findOverlappingReservation,
   formatSignupSummary,
   headOfWaitlist,
+  isSessionSignupsEnabled,
   notifyWaitlistPromotion,
   ONE_PER_TIMESLOT_TAG,
   parseSessionSignupInput,
@@ -19,9 +20,11 @@ import {
   remainingSpots,
   resolveSessionCapacity,
   resolveSignupCapacity,
+  SESSION_SIGNUPS_DISABLED_ERROR,
   sessionEnforcesOnePerTimeslot,
   sessionHasCapacity,
   sessionRequiresSignup,
+  shouldOfferSessionSignup,
   shouldPromoteOnCancel,
   simulateConcurrentReservations,
   timeRangesOverlap,
@@ -55,6 +58,74 @@ describe('resolveSessionCapacity / resolveSignupCapacity', () => {
     expect(sessionHasCapacity(10)).toBe(true);
     expect(sessionHasCapacity(null)).toBe(false);
     expect(sessionHasCapacity(0)).toBe(false);
+  });
+});
+
+describe('isSessionSignupsEnabled / shouldOfferSessionSignup (#726)', () => {
+  it('event on + session inherit (null) → enabled', () => {
+    expect(isSessionSignupsEnabled(true, null)).toBe(true);
+    expect(isSessionSignupsEnabled(true, undefined)).toBe(true);
+  });
+
+  it('event off + session inherit → disabled (default off)', () => {
+    expect(isSessionSignupsEnabled(false, null)).toBe(false);
+    expect(isSessionSignupsEnabled(null, null)).toBe(false);
+    expect(isSessionSignupsEnabled(undefined, undefined)).toBe(false);
+  });
+
+  it('event off + session forced on → enabled', () => {
+    expect(isSessionSignupsEnabled(false, true)).toBe(true);
+    expect(isSessionSignupsEnabled(null, true)).toBe(true);
+  });
+
+  it('event on + session forced off → disabled', () => {
+    expect(isSessionSignupsEnabled(true, false)).toBe(false);
+  });
+
+  it('public offer requires product flag AND capacity override', () => {
+    expect(
+      shouldOfferSessionSignup({
+        eventSessionSignupsEnabled: true,
+        sessionSignupsEnabled: null,
+        capacityOverride: 30,
+      })
+    ).toBe(true);
+
+    expect(
+      shouldOfferSessionSignup({
+        eventSessionSignupsEnabled: true,
+        sessionSignupsEnabled: null,
+        capacityOverride: null,
+      })
+    ).toBe(false);
+
+    expect(
+      shouldOfferSessionSignup({
+        eventSessionSignupsEnabled: false,
+        sessionSignupsEnabled: null,
+        capacityOverride: 30,
+      })
+    ).toBe(false);
+
+    expect(
+      shouldOfferSessionSignup({
+        eventSessionSignupsEnabled: false,
+        sessionSignupsEnabled: true,
+        capacityOverride: 30,
+      })
+    ).toBe(true);
+
+    expect(
+      shouldOfferSessionSignup({
+        eventSessionSignupsEnabled: true,
+        sessionSignupsEnabled: false,
+        capacityOverride: 30,
+      })
+    ).toBe(false);
+  });
+
+  it('exposes a stable fail-closed error string for actions', () => {
+    expect(SESSION_SIGNUPS_DISABLED_ERROR).toMatch(/disabled/i);
   });
 });
 
@@ -167,6 +238,17 @@ describe('waitlist FIFO + cancel promotes head', () => {
   it('planCancelAndPromote does not promote when cancelling waitlist', () => {
     const plan = planCancelAndPromote({ signupId: 'b', signups: rows });
     expect(plan.cancelId).toBe('b');
+    expect(plan.promoteId).toBe(null);
+  });
+
+  it('planCancelAndPromote still cancels but does not promote when sign-ups are disabled', () => {
+    const plan = planCancelAndPromote({
+      signupId: 'a',
+      allowPromotion: false,
+      signups: rows,
+    });
+    expect(plan.error).toBeUndefined();
+    expect(plan.cancelId).toBe('a');
     expect(plan.promoteId).toBe(null);
   });
 

@@ -68,6 +68,7 @@ function boardProps(overrides: {
     startTime: string;
     endTime: string;
     capacityOverride: null;
+    signupsEnabled: null;
     sessionType: 'TALK';
     tags: never[];
     slideCount: number;
