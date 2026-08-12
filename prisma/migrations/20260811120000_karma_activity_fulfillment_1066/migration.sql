@@ -26,14 +26,6 @@ ALTER TABLE "KarmaActivity" ADD COLUMN IF NOT EXISTS "iconUrl" TEXT;
 ALTER TABLE "KarmaActivity" ADD COLUMN IF NOT EXISTS "sortOrder" INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE "KarmaActivity" ADD COLUMN IF NOT EXISTS "organizationId" TEXT;
 
--- Close concurrent one-time award races without rewriting the append-only
--- legacy ledger. Repeatable and existing rows keep NULL; future one-time
--- awards write a deterministic claim key protected by this unique index.
-ALTER TABLE "KarmaLedgerEntry" ADD COLUMN IF NOT EXISTS "oneTimeKey" TEXT;
-
-CREATE UNIQUE INDEX IF NOT EXISTS "KarmaLedgerEntry_oneTimeKey_key"
-    ON "KarmaLedgerEntry"("oneTimeKey");
-
 -- Backfill one-time flags that used to live only in code.
 UPDATE "KarmaActivity"
 SET "isOneTime" = true
