@@ -13,7 +13,7 @@
  */
 
 import {
-  countQaPages,
+  flattenQaPages,
   isQaPageStatus,
   type QaPageStatus,
   QA_PAGE_TREE,
@@ -184,6 +184,13 @@ export function readQaProgress(email: string): QaProgressSnapshot | null {
         }
       }
     }
+    // The expanded registry collapsed this historical duplicate route into
+    // organizer.bug-reports. Preserve existing local progress under the
+    // canonical key instead of silently orphaning it.
+    if (pages['admin.bug-reports'] && !pages['organizer.bug-reports']) {
+      pages['organizer.bug-reports'] = pages['admin.bug-reports'];
+    }
+    delete pages['admin.bug-reports'];
     return {
       email: obj.email,
       label: typeof obj.label === 'string' ? obj.label : '',
@@ -253,14 +260,18 @@ export type QaProgressSummary = {
 
 /** Count statuses across the registry (missing keys = not_started). */
 export function qaProgressSummary(
-  snapshot: QaProgressSnapshot | null
+  snapshot: QaProgressSnapshot | null,
+  pageKeys?: readonly string[]
 ): QaProgressSummary {
-  const total = countQaPages(QA_PAGE_TREE);
+  const keys = pageKeys ?? flattenQaPages(QA_PAGE_TREE).map((leaf) => leaf.key);
+  const total = keys.length;
   let reviewed = 0;
   let inProgress = 0;
   let blocked = 0;
   if (snapshot) {
-    for (const entry of Object.values(snapshot.pages)) {
+    for (const key of keys) {
+      const entry = snapshot.pages[key];
+      if (!entry) continue;
       if (entry.status === 'reviewed') reviewed += 1;
       else if (entry.status === 'in_progress') inProgress += 1;
       else if (entry.status === 'blocked') blocked += 1;
@@ -272,12 +283,13 @@ export function qaProgressSummary(
 
 /** Export snapshot as pretty JSON string for download / copy. */
 export function exportQaProgressJson(
-  snapshot: QaProgressSnapshot | null
+  snapshot: QaProgressSnapshot | null,
+  pageKeys?: readonly string[]
 ): string {
   if (!snapshot) {
     return JSON.stringify({ error: 'no progress' }, null, 2);
   }
-  const summary = qaProgressSummary(snapshot);
+  const summary = qaProgressSummary(snapshot, pageKeys);
   return JSON.stringify(
     {
       ...snapshot,

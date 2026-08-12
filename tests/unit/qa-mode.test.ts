@@ -111,6 +111,71 @@ describe('QA page tree (#1059)', () => {
     );
     expect(leaf?.key).toBe('events.session');
   });
+
+  it('prefers literal routes over parameter siblings', () => {
+    expect(findPageByPathname('/organizer/events/new')?.key).toBe(
+      'organizer.events-new'
+    );
+    expect(
+      findPageByPathname('/organizer/events/ai-space-jam/projects/team')?.key
+    ).toBe('organizer.event.projects-team');
+    expect(
+      findPageByPathname('/events/ai-space-jam/speakers/directory')?.key
+    ).toBe('program.speakers.directory-legacy');
+    expect(
+      findPageByPathname('/events/ai-space-jam/sponsors/prospectus')?.key
+    ).toBe('events.prospectus');
+  });
+
+  it('distinguishes event landing sections by URL fragment', () => {
+    expect(
+      findPageByPathname('/events/ai-space-jam#sizzle-reel-heading')?.key
+    ).toBe('events.section.sizzle');
+    expect(
+      findPageByPathname('/events/ai-space-jam#testimonial-scroller-heading')
+        ?.key
+    ).toBe('events.section.reviews');
+    expect(
+      findPageByPathname('/events/ai-space-jam#featured-sessions-heading')?.key
+    ).toBe('events.section.schedule');
+  });
+
+  it('requires matching query parameters for tabs and task drawers', () => {
+    expect(findPageByPathname('/?demo=1')?.key).toBe(
+      'cross-cutting.demo.discovery-query'
+    );
+    expect(
+      findPageByPathname(
+        '/organizer/events/ai-space-jam/settings?tab=branding'
+      )?.key
+    ).toBe('organizer.settings.branding-tab');
+    expect(
+      findPageByPathname('/organizer/events/ai-space-jam/settings')?.key
+    ).toBe('organizer.settings');
+    expect(
+      findPageByPathname(
+        '/organizer/events/ai-space-jam/projects/project-1?taskId=task-1'
+      )?.key
+    ).toBe('organizer.event.project-task');
+    expect(
+      findPageByPathname(
+        '/organizer/events/ai-space-jam/projects/project-1'
+      )?.key
+    ).toBe('organizer.event.project');
+  });
+
+  it('stores feature-flag cases on canonical route leaves', () => {
+    const leaves = flattenQaPages(QA_PAGE_TREE);
+    const directory = leaves.find((leaf) => leaf.key === 'events.directory');
+    const virtual = leaves.find((leaf) => leaf.key === 'schedule.virtual');
+
+    expect(directory?.flagScenarios).toEqual([
+      expect.objectContaining({ expectedEnabled: true }),
+      expect.objectContaining({ expectedEnabled: false }),
+    ]);
+    expect(virtual?.flagScenarios).toHaveLength(2);
+    expect(leaves.some((leaf) => leaf.key.startsWith('flags.'))).toBe(false);
+  });
 });
 
 describe('QA progress summary + export', () => {
@@ -168,6 +233,42 @@ describe('QA progress summary + export', () => {
     expect(parsed.exportedAt).toBeTruthy();
   });
 
+  it('scopes summary and export counts to explicit scenario keys', () => {
+    const snapshot: QaProgressSnapshot = {
+      email: 'qa@example.com',
+      label: '',
+      startedAt: '2026-08-05T00:00:00.000Z',
+      pages: {
+        'flagged-page::flag-on': {
+          status: 'reviewed',
+          updatedAt: '2026-08-05T01:00:00.000Z',
+        },
+        'legacy-parent': {
+          status: 'blocked',
+          updatedAt: '2026-08-05T01:00:00.000Z',
+        },
+      },
+    };
+    const pageKeys = ['flagged-page::flag-on', 'flagged-page::flag-off'];
+
+    expect(qaProgressSummary(snapshot, pageKeys)).toEqual({
+      total: 2,
+      reviewed: 1,
+      inProgress: 0,
+      blocked: 0,
+      notStarted: 1,
+    });
+    expect(JSON.parse(exportQaProgressJson(snapshot, pageKeys)).summary).toEqual(
+      {
+        total: 2,
+        reviewed: 1,
+        inProgress: 0,
+        blocked: 0,
+        notStarted: 1,
+      }
+    );
+  });
+
   it('exportQaProgressJson handles null snapshot', () => {
     const json = exportQaProgressJson(null);
     expect(JSON.parse(json)).toEqual({ error: 'no progress' });
@@ -214,6 +315,28 @@ describe('QA progress localStorage helpers', () => {
 
     const again = readQaProgress('reviewer@example.com');
     expect(again?.pages['public.home']?.status).toBe('reviewed');
+  });
+
+  it('migrates the historical admin bug-report progress key', async () => {
+    const { readQaProgress } = await import('@/lib/qa/qa-mode');
+    store.set(
+      'cos-qa-progress:reviewer@example.com',
+      JSON.stringify({
+        email: 'reviewer@example.com',
+        label: '',
+        startedAt: '2026-08-05T00:00:00.000Z',
+        pages: {
+          'admin.bug-reports': {
+            status: 'reviewed',
+            updatedAt: '2026-08-05T01:00:00.000Z',
+          },
+        },
+      })
+    );
+
+    const snapshot = readQaProgress('reviewer@example.com');
+    expect(snapshot?.pages['organizer.bug-reports']?.status).toBe('reviewed');
+    expect(snapshot?.pages['admin.bug-reports']).toBeUndefined();
   });
 
   it('rejects invalid emails', async () => {
