@@ -64,8 +64,11 @@ Clerk keys #120, domain #99, deliverability #97, backups #90, EULA #107, GDPR
    git push origin release
    ```
 3. Vercel deploys `release` to Production. Wait for the exact promoted SHA to
-   report READY, exercise critical Production paths, and inspect the guarded
-   Production migration log when the release includes schema changes.
+   report READY and exercise critical Production paths. If the release
+   includes schema changes, manually run **Actions → `production-migrate` →
+   Run workflow** and inspect the log — this step is `workflow_dispatch`-only
+   (not automatic on push to `release`; see note in the workflow file), so it
+   will not run itself.
 4. Tag the verified SHA. Pushing the tag triggers
    `.github/workflows/release.yml` → a GitHub Release with generated notes:
    ```bash
@@ -159,10 +162,54 @@ Ship a fix to production **without** dragging in unfinished `main` work:
 - Decision tree (when each path is valid, including PITR escalation):
   [migration-safety-checklist.md § Rollback](./release-architecture/migration-safety-checklist.md#rollback-decision-tree).
 
+### Decoupled production migration apply (#1290) — rollback story
+
+As of #1290, **production schema apply is no longer inside the Vercel build**.
+`scripts/build.mjs` still runs the read-only drift CHECK (destructive scan +
+additive classification) and fails closed on non-additive/unknown live SQL, but
+it does **not** call `prisma migrate deploy` when `VERCEL_ENV=production`.
+Production apply is the post-release workflow
+`.github/workflows/production-migrate.yml` →
+`scripts/apply-production-migrations.mjs`, triggered manually
+(`workflow_dispatch`-only — see [Cut a release](#cut-a-release-normal-path)
+step 3). Preview/Development still apply in the build under the #678
+advisory-lock policy.
+
+That decoupling creates a brief window where **deployed code and production
+schema can be one migration apart**. Rollback must account for both sides:
+
+| Situation | What to do | What not to do |
+|---|---|---|
+| Bad **code** deploy; migration was additive and already applied | Instant Vercel promote / re-point `release` to previous tag. Old code must tolerate the newer additive schema (expand/contract). | Do not “undo” the migration by hand-editing `_prisma_migrations` or dropping columns. |
+| Bad **code** deploy; migration apply job **failed** or has not run yet | Instant Vercel promote / re-point `release`. Schema is still on the previous version — safest case. Fix the migration on `main`, re-promote. | Do not force-run production-migrate against a broken SQL file. |
+| Migration **applied**, new code depends on it, and you must roll code back | Only safe if the rolled-back code still works against the new schema (optional columns, dual-read, etc.). If it does not, this was an expand/contract violation — fix forward with a new release, or escalate to PITR (below). | Do not DROP/RENAME to “match” old code. |
+| Migration applied data-destroying or irreversible shape (should be impossible: CI lint + drift gate + no override) | Treat as incident: stop promotes, freeze schema, open owner-led recovery. PITR / Neon branch restore per [neon-pitr-restore.md](./runbooks/neon-pitr-restore.md) if data was harmed. | Do not reintroduce `db push`. Do not edit prod rows as “rollback.” |
+| Need to re-run apply after a transient failure | Actions → `production-migrate` → `Run workflow` (`workflow_dispatch`). The script is idempotent (`migrate deploy` + zero-drift verify). | Do not paste Production `DATABASE_URL` into a laptop shell casually. |
+
+**Forward-only schema rule (unchanged):** Prisma does not ship automatic
+down-migrations. A “schema rollback” is always a **new forward migration**
+(or PITR), never a reverse of the applied directory. The CI migration lint
+rejects DROP / RENAME / type-narrowing / NOT NULL without default unless the
+PR carries the `migration-override` label (and deploy-time exceptions still
+require a hash-bound `prisma/schema-drift-exceptions.json` entry).
+
+**Ordering:** migration directory names are validated at merge time against
+the current tip of `main` (not hand-allocated timestamps). GitHub merge queue
+is not enabled for this repo today; if it is turned on later, the ordering
+check must evaluate the queue’s merge commit so order matches actual merge
+state.
+
+This is **not** the full staged-promotion pipeline (#462). It only decouples
+production apply from the Vercel build while keeping single-branch deploy.
+
 ## Notes
 
-- Production DB applies migrations via `prisma migrate deploy` (post-#89) with the
-  additive guard + post-verify in `scripts/build.mjs`.
+- Production DB applies migrations via `prisma migrate deploy` (post-#89)
+  through `.github/workflows/production-migrate.yml` /
+  `scripts/apply-production-migrations.mjs` (#1290). The Vercel production
+  build keeps the additive/destructive drift CHECK in `scripts/build.mjs` but
+  does not apply. Preview/dev still apply in the build when drift is pending
+  (#678).
 - Prod = Neon `quiet-dust-32833531` (Vercel Marketplace resource
   `neon-aquamarine-mountain`); staging/preview = `late-bird-18331789`
   (Marketplace resource `conference-os-nonprod`). Owner-only restriction +

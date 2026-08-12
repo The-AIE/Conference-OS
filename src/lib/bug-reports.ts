@@ -680,6 +680,8 @@ export async function createGitHubIssueFromBugReport(
   options: {
     env?: NodeJS.ProcessEnv | Record<string, string | undefined>;
     fetchImpl?: typeof fetch;
+    /** Override the default feedback/bug label pair (e.g. QA-sourced mirror). */
+    labels?: string[];
   } = {}
 ): Promise<GitHubIssueCreateResult> {
   const env = options.env ?? process.env;
@@ -696,6 +698,7 @@ export async function createGitHubIssueFromBugReport(
   const isFeedback = report.type === 'FEEDBACK';
   const title = report.title.slice(0, 200);
   const body = buildGitHubIssueBody(report);
+  const labels = options.labels ?? (isFeedback ? ['feedback'] : ['bug']);
 
   try {
     const res = await fetchImpl(
@@ -712,7 +715,7 @@ export async function createGitHubIssueFromBugReport(
         body: JSON.stringify({
           title: isFeedback ? `[Feedback] ${title}` : `[BugReport] ${title}`,
           body,
-          labels: isFeedback ? ['feedback'] : ['bug'],
+          labels,
         }),
       }
     );

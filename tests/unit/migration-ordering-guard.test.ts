@@ -31,7 +31,7 @@ describe("migration-ordering-guard (#1276)", () => {
           "",
           BASE_LATEST,
           `prisma/migrations/${BASE_OLDER}`,
-        ])
+        ]),
       ).toEqual([BASE_OLDER, BASE_LATEST]);
     });
 
@@ -52,9 +52,7 @@ describe("migration-ordering-guard (#1276)", () => {
       expect(result.added).toEqual([IN_ORDER_ADD]);
       expect(result.maxBase).toBe(BASE_LATEST);
       // Would fail if findOutOfOrderMigrations always returned every add.
-      expect(
-        findOutOfOrderMigrations([IN_ORDER_ADD], BASE_LATEST)
-      ).toEqual([]);
+      expect(findOutOfOrderMigrations([IN_ORDER_ADD], BASE_LATEST)).toEqual([]);
     });
 
     it("flags an added directory that sorts before an existing one by date only", () => {
@@ -67,20 +65,15 @@ describe("migration-ordering-guard (#1276)", () => {
       expect(result.outOfOrder).toEqual([OUT_OF_ORDER_ADD]);
       expect(OUT_OF_ORDER_ADD <= BASE_LATEST).toBe(true);
       // Guard logic under test — deleting findOutOfOrderMigrations filter would fail this.
-      expect(
-        findOutOfOrderMigrations([OUT_OF_ORDER_ADD], BASE_LATEST)
-      ).toEqual([OUT_OF_ORDER_ADD]);
+      expect(findOutOfOrderMigrations([OUT_OF_ORDER_ADD], BASE_LATEST)).toEqual(
+        [OUT_OF_ORDER_ADD],
+      );
     });
 
     it("flags multiple adds when one is out-of-order", () => {
       const result = evaluateMigrationOrdering({
         baseDirs: [BASE_OLDER, BASE_LATEST],
-        headDirs: [
-          BASE_OLDER,
-          BASE_LATEST,
-          OUT_OF_ORDER_ADD,
-          IN_ORDER_ADD,
-        ],
+        headDirs: [BASE_OLDER, BASE_LATEST, OUT_OF_ORDER_ADD, IN_ORDER_ADD],
       });
       expect(result.ok).toBe(false);
       expect(result.outOfOrder).toEqual([OUT_OF_ORDER_ADD]);
@@ -94,7 +87,7 @@ describe("migration-ordering-guard (#1276)", () => {
       const samePrefixLater = "20260809120000_zzz";
       expect(samePrefixEarlier < samePrefixLater).toBe(true);
       expect(
-        findOutOfOrderMigrations([samePrefixEarlier], samePrefixLater)
+        findOutOfOrderMigrations([samePrefixEarlier], samePrefixLater),
       ).toEqual([samePrefixEarlier]);
     });
 
@@ -133,14 +126,14 @@ describe("migration-ordering-guard (#1276)", () => {
       expect(thirteenDigit > fourteenDigit).toBe(true);
       // So adding the 13-digit name after a 14-digit maxBase is Gate-A clean
       // under Prisma's lex order (even though the digit run looks "shorter").
-      expect(
-        findOutOfOrderMigrations([thirteenDigit], fourteenDigit)
-      ).toEqual([]);
+      expect(findOutOfOrderMigrations([thirteenDigit], fourteenDigit)).toEqual(
+        [],
+      );
       // Conversely, adding a 14-digit name when maxBase is the 13-digit form
       // is flagged because fourteen < thirteen under string compare.
-      expect(
-        findOutOfOrderMigrations([fourteenDigit], thirteenDigit)
-      ).toEqual([fourteenDigit]);
+      expect(findOutOfOrderMigrations([fourteenDigit], thirteenDigit)).toEqual([
+        fourteenDigit,
+      ]);
     });
   });
 
@@ -187,7 +180,7 @@ describe("migration-ordering-guard (#1276)", () => {
     it("computes added, removed, and maxBase", () => {
       const diff = computeMigrationDirDiff(
         [BASE_OLDER, BASE_LATEST, "migration_lock.toml"],
-        [BASE_LATEST, IN_ORDER_ADD]
+        [BASE_LATEST, IN_ORDER_ADD],
       );
       expect(diff.added).toEqual([IN_ORDER_ADD]);
       expect(diff.removed).toEqual([BASE_OLDER]);
@@ -208,6 +201,7 @@ describe("migration-ordering-guard (#1276)", () => {
       expect(lines[0]).toMatch(/Rename the new directory/i);
       expect(lines[1]).toContain(BASE_OLDER);
       expect(lines[1]).toMatch(/never rename or delete/i);
+      expect(lines[1]).toMatch(/rebase or merge the current base branch/i);
     });
   });
 });

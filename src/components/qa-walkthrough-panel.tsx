@@ -6,34 +6,41 @@
  */
 
 /**
- * QA walkthrough top-drop panel (#1059 thin slice).
+ * QA walkthrough right-side panel (#1059 thin slice, #1302 sheet + auto
+ * status + GitHub mirror extension).
  *
- * Visible only when cos-qa-mode cookie is active (fail-closed).
- * Hierarchical checklist + feedback form; progress in localStorage.
- * Feedback submits through the existing BugReport action (no new schema).
+ * Visible only when the QA-mode cookie is active (fail-closed). Grouped,
+ * expandable checklist with a derived green/red status per page (red = any
+ * feedback filed against it, green = marked done with zero feedback), a
+ * feedback form that submits through the caller's own action (defaults to
+ * the existing BugReport pipeline — no new schema), and inline visibility
+ * into feedback already filed for the current leaf.
+ *
+ * Import-free by design (#1302 reusability extraction): every
+ * ConferenceOS-specific dependency is a prop with a default, so this
+ * component is copyable into another app by passing its own pageTree and
+ * onSubmitFeedback.
  */
 
-import {
-  FormEvent,
-  useCallback,
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { FormEvent } from 'react';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { useUser } from '@clerk/nextjs';
 import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
-  ClipboardList,
+  ClipboardCheck,
   Download,
   Loader2,
   X,
 } from 'lucide-react';
-import { submitBugReportAction } from '@/app/(admin)/organizer/bug-reports/actions';
+import { Dialog } from 'radix-ui';
+import {
+  getQaPageFeedbackAction,
+  submitBugReportAction,
+  type QaPageFeedbackEntry,
+} from '@/app/(admin)/organizer/bug-reports/actions';
 import {
   capturePageContextClient,
   type BugReportPageContext,
@@ -41,7 +48,9 @@ import {
 import {
   QA_PAGE_TREE,
   findPageByPathname,
+  flattenQaPages,
   type QaPageGroup,
+  type QaPageLeaf,
   type QaPageStatus,
 } from '@/lib/qa/page-tree';
 import {
@@ -62,7 +71,7 @@ import { isProductionAuthEnvironment } from '@/lib/clerk-production-keys';
 
 const isClerkConfigured = Boolean(
   process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY &&
-    !process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY.includes('placeholder')
+  !process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY.includes('placeholder'),
 );
 
 type AuthPrefill = {
@@ -71,36 +80,81 @@ type AuthPrefill = {
   email: string;
 };
 
-const STATUS_LABELS: Record<QaPageStatus, string> = {
-  not_started: 'Not started',
-  in_progress: 'In progress',
-  reviewed: 'Reviewed',
-  blocked: 'Blocked',
+/** Input to the caller-supplied feedback submitter. */
+export type QaFeedbackInput = {
+  type: 'BUG' | 'FEEDBACK';
+  title: string;
+  description: string;
+  pageUrl: string | null;
+  pageContext: Omit<BugReportPageContext, 'qaPageKey' | 'qaWalkthrough'> & {
+    qaPageKey: string | null;
+    qaWalkthrough: true;
+  };
+  screenshotUrl: null;
+  reporterName: null;
+  reporterEmail: string;
 };
 
-const STATUS_CYCLE: QaPageStatus[] = [
-  'not_started',
-  'in_progress',
-  'reviewed',
-  'blocked',
-];
+export type QaFeedbackResult =
+  { success: true } | { success: false; error: string };
 
-export function QaWalkthroughPanel() {
+type DerivedStatus = 'untested' | 'pass' | 'fail';
+
+const DEFAULT_ON_SUBMIT_FEEDBACK = async (
+  input: QaFeedbackInput,
+): Promise<QaFeedbackResult> => {
+  const result = await submitBugReportAction(input);
+  return result.success
+    ? { success: true }
+    : { success: false, error: result.error };
+};
+
+const DEFAULT_ON_FETCH_FEEDBACK = async (
+  pageKeys: string[],
+): Promise<Record<string, QaPageFeedbackEntry[]>> => {
+  try {
+    return await getQaPageFeedbackAction(pageKeys);
+  } catch {
+    return {};
+  }
+};
+
+export type QaWalkthroughPanelProps = {
+  /** Page registry to walk. Defaults to ConferenceOS's QA_PAGE_TREE. */
+  pageTree?: readonly QaPageGroup[];
+  /** Feedback submitter. Defaults to ConferenceOS's submitBugReportAction. */
+  onSubmitFeedback?: (input: QaFeedbackInput) => Promise<QaFeedbackResult>;
+  /**
+   * Existing-feedback lookup, keyed by pageKey, for the derived status +
+   * inline "already reported" list. Defaults to ConferenceOS's
+   * getQaPageFeedbackAction. Return {} to disable (every leaf reads
+   * untested/pass off local progress only, matching v1's manual model).
+   */
+  onFetchFeedback?: (
+    pageKeys: string[],
+  ) => Promise<Record<string, QaPageFeedbackEntry[]>>;
+  /** QA-mode cookie name. Defaults to 'cos-qa-mode'. */
+  cookieName?: string;
+};
+
+export function QaWalkthroughPanel(props: QaWalkthroughPanelProps = {}) {
   if (isClerkConfigured) {
-    return <QaWalkthroughPanelWithClerk />;
+    return <QaWalkthroughPanelWithClerk {...props} />;
   }
   return (
     <QaWalkthroughPanelInner
+      {...props}
       auth={{ signedIn: false, loaded: true, email: '' }}
     />
   );
 }
 
-function QaWalkthroughPanelWithClerk() {
+function QaWalkthroughPanelWithClerk(props: QaWalkthroughPanelProps) {
   const { isLoaded, isSignedIn, user } = useUser();
   const email = user?.primaryEmailAddress?.emailAddress ?? '';
   return (
     <QaWalkthroughPanelInner
+      {...props}
       auth={{
         signedIn: Boolean(isSignedIn),
         loaded: isLoaded,
@@ -110,27 +164,54 @@ function QaWalkthroughPanelWithClerk() {
   );
 }
 
-function QaWalkthroughPanelInner({ auth }: { auth: AuthPrefill }) {
+function QaWalkthroughPanelInner({
+  pageTree = QA_PAGE_TREE,
+  onSubmitFeedback = DEFAULT_ON_SUBMIT_FEEDBACK,
+  onFetchFeedback = DEFAULT_ON_FETCH_FEEDBACK,
+  cookieName = QA_MODE_COOKIE,
+  auth,
+}: QaWalkthroughPanelProps & { auth: AuthPrefill }) {
   const pathname = usePathname() ?? '';
   const searchParams = useSearchParams();
-  const titleId = useId();
+  const search = searchParams?.toString() ?? '';
+  const [hash, setHash] = useState('');
   const [modeActive, setModeActive] = useState(false);
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(false);
   const [email, setEmail] = useState('');
   const [label, setLabel] = useState('');
   const [snapshot, setSnapshot] = useState<QaProgressSnapshot | null>(null);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
-  const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [feedbackMap, setFeedbackMap] = useState<
+    Record<string, QaPageFeedbackEntry[]>
+  >({});
+  const [feedbackOpenFor, setFeedbackOpenFor] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
+  const [feedbackType, setFeedbackType] = useState<'BUG' | 'FEEDBACK'>('BUG');
   const [pageContext, setPageContext] = useState<BugReportPageContext | null>(
-    null
+    null,
   );
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
   const [prefillDone, setPrefillDone] = useState(false);
   const titleInputRef = useRef<HTMLInputElement>(null);
+  const successTimerRef = useRef<number | null>(null);
+  const feedbackRequestRef = useRef(0);
+
+  const clearSuccessTimer = useCallback(() => {
+    if (successTimerRef.current === null) return;
+    window.clearTimeout(successTimerRef.current);
+    successTimerRef.current = null;
+  }, []);
+
+  useEffect(
+    () => () => {
+      clearSuccessTimer();
+      feedbackRequestRef.current += 1;
+    },
+    [clearSuccessTimer],
+  );
 
   // Activate from ?qa=1 when the query toggle is allowed for this env
   // (non-production, or QA_MODE_QUERY_ENABLED). Admin hub uses a server action.
@@ -146,10 +227,15 @@ function QaWalkthroughPanelInner({ auth }: { auth: AuthPrefill }) {
       setModeActive(true);
       return;
     }
-    setModeActive(
-      isQaModeCookieActive(readCookie(QA_MODE_COOKIE) ?? undefined)
-    );
-  }, [pathname, searchParams]);
+    setModeActive(isQaModeCookieActive(readCookie(cookieName) ?? undefined));
+  }, [pathname, searchParams, cookieName]);
+
+  useEffect(() => {
+    const syncHash = () => setHash(window.location.hash);
+    syncHash();
+    window.addEventListener('hashchange', syncHash);
+    return () => window.removeEventListener('hashchange', syncHash);
+  }, [pathname, search]);
 
   // Prefill email from Clerk once.
   useEffect(() => {
@@ -168,65 +254,169 @@ function QaWalkthroughPanelInner({ auth }: { auth: AuthPrefill }) {
     setSnapshot(snap);
   }, [email, modeActive, label]);
 
-  const currentLeaf = useMemo(
-    () => findPageByPathname(pathname),
-    [pathname]
+  const allLeaves = useMemo(() => flattenQaPages(pageTree), [pageTree]);
+  const allTestKeys = useMemo(
+    () =>
+      allLeaves.flatMap((leaf) =>
+        leaf.flagScenarios?.length
+          ? leaf.flagScenarios.map((scenario) => scenario.key)
+          : [leaf.key],
+      ),
+    [allLeaves],
+  );
+  const allFeedbackKeys = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          allLeaves.flatMap((leaf) => [
+            leaf.key,
+            ...(leaf.flagScenarios?.map((scenario) => scenario.key) ?? []),
+          ]),
+        ),
+      ),
+    [allLeaves],
+  );
+  const targetLabels = useMemo(
+    () =>
+      new Map(
+        allLeaves.flatMap((leaf) => [
+          [leaf.key, leaf.label] as const,
+          ...(leaf.flagScenarios?.map(
+            (scenario) => [scenario.key, scenario.label] as const,
+          ) ?? []),
+        ]),
+      ),
+    [allLeaves],
   );
 
-  const summary = useMemo(() => qaProgressSummary(snapshot), [snapshot]);
+  const refreshFeedback = useCallback(() => {
+    if (!modeActive || allFeedbackKeys.length === 0) return;
+    const requestId = ++feedbackRequestRef.current;
+    void onFetchFeedback(allFeedbackKeys)
+      .then((next) => {
+        if (feedbackRequestRef.current === requestId) setFeedbackMap(next);
+      })
+      .catch(() => {
+        if (feedbackRequestRef.current === requestId) setFeedbackMap({});
+      });
+  }, [modeActive, allFeedbackKeys, onFetchFeedback]);
+
+  const statusForKey = useCallback(
+    (pageKey: string): DerivedStatus => {
+      if ((feedbackMap[pageKey]?.length ?? 0) > 0) return 'fail';
+      const stored = snapshot?.pages[pageKey]?.status;
+      return stored === 'reviewed' ? 'pass' : 'untested';
+    },
+    [feedbackMap, snapshot],
+  );
+
+  const derivedStatus = useCallback(
+    (leaf: QaPageLeaf): DerivedStatus => {
+      const testKeys = leaf.flagScenarios?.length
+        ? leaf.flagScenarios.map((scenario) => scenario.key)
+        : [leaf.key];
+      const statuses = testKeys.map(statusForKey);
+      if (
+        (feedbackMap[leaf.key]?.length ?? 0) > 0 ||
+        statuses.includes('fail')
+      ) {
+        return 'fail';
+      }
+      return statuses.every((status) => status === 'pass')
+        ? 'pass'
+        : 'untested';
+    },
+    [feedbackMap, statusForKey],
+  );
+
+  // Fetch existing feedback whenever the sheet opens, so status is fresh.
+  useEffect(() => {
+    if (open) refreshFeedback();
+  }, [open, refreshFeedback]);
+
+  const currentLocation = `${pathname}${search ? `?${search}` : ''}${hash}`;
+  const currentLeaf = useMemo(
+    () => findPageByPathname(currentLocation, pageTree),
+    [currentLocation, pageTree],
+  );
+
+  const summary = useMemo(
+    () => qaProgressSummary(snapshot, allTestKeys),
+    [snapshot, allTestKeys],
+  );
 
   const handleExit = useCallback(() => {
+    clearSuccessTimer();
+    feedbackRequestRef.current += 1;
     clearQaModeClient();
     setModeActive(false);
     setOpen(false);
-  }, []);
+  }, [clearSuccessTimer]);
 
-  const cycleStatus = useCallback(
+  const markDone = useCallback(
     (pageKey: string) => {
       if (!email.trim()) return;
-      const current =
-        snapshot?.pages[pageKey]?.status ?? ('not_started' as QaPageStatus);
-      const idx = STATUS_CYCLE.indexOf(current);
-      const next = STATUS_CYCLE[(idx + 1) % STATUS_CYCLE.length]!;
-      const updated = setPageStatus(email, pageKey, next);
+      if ((feedbackMap[pageKey]?.length ?? 0) > 0) return; // already red, not offered
+      const updated = setPageStatus(email, pageKey, 'reviewed' as QaPageStatus);
       setSnapshot(updated);
     },
-    [email, snapshot]
+    [email, feedbackMap],
   );
 
-  const markCurrentReviewed = useCallback(() => {
-    if (!currentLeaf || !email.trim()) return;
-    const updated = setPageStatus(email, currentLeaf.key, 'reviewed');
-    setSnapshot(updated);
-  }, [currentLeaf, email]);
+  const openFeedback = useCallback(
+    (pageKey: string) => {
+      clearSuccessTimer();
+      setPageContext(capturePageContextClient());
+      setError(null);
+      setSuccess(false);
+      setExpanded((prev) => ({ ...prev, [`leaf:${pageKey}`]: true }));
+      setFeedbackOpenFor(pageKey);
+      requestAnimationFrame(() => titleInputRef.current?.focus());
+    },
+    [clearSuccessTimer],
+  );
 
-  const openFeedback = useCallback(() => {
-    setPageContext(capturePageContextClient());
-    setError(null);
+  const closeFeedback = useCallback(() => {
+    clearSuccessTimer();
+    setFeedbackOpenFor(null);
     setSuccess(false);
-    setFeedbackOpen(true);
-    requestAnimationFrame(() => titleInputRef.current?.focus());
-  }, []);
+  }, [clearSuccessTimer]);
 
-  const onSubmitFeedback = async (e: FormEvent) => {
+  const handleOpenChange = useCallback(
+    (nextOpen: boolean) => {
+      if (!nextOpen) closeFeedback();
+      setOpen(nextOpen);
+    },
+    [closeFeedback],
+  );
+
+  const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (!email.trim()) {
       setError('Reviewer email is required.');
       return;
     }
+    const targetKey = feedbackOpenFor ?? currentLeaf?.key ?? null;
     setError(null);
     setSubmitting(true);
     try {
       const ctx = pageContext ?? capturePageContextClient();
-      const result = await submitBugReportAction({
-        title: title.trim() || `QA feedback: ${currentLeaf?.label ?? pathname}`,
+      const result = await onSubmitFeedback({
+        type: feedbackType,
+        title:
+          title.trim() ||
+          `QA feedback: ${
+            (targetKey && targetLabels.get(targetKey)) ??
+            currentLeaf?.label ??
+            pathname
+          }`,
         description,
         pageUrl:
           ctx.pageUrl ??
           (typeof window !== 'undefined' ? window.location.href : null),
         pageContext: {
           ...ctx,
-          qaPageKey: currentLeaf?.key ?? null,
+          qaPageKey: targetKey,
           qaWalkthrough: true,
         },
         screenshotUrl: null,
@@ -237,16 +427,16 @@ function QaWalkthroughPanelInner({ auth }: { auth: AuthPrefill }) {
         setError(result.error);
         return;
       }
-      if (currentLeaf) {
-        const updated = setPageStatus(email, currentLeaf.key, 'in_progress');
-        setSnapshot(updated);
-      }
       setSuccess(true);
       setTitle('');
       setDescription('');
-      window.setTimeout(() => {
-        setFeedbackOpen(false);
+      setFeedbackType('BUG');
+      refreshFeedback();
+      clearSuccessTimer();
+      successTimerRef.current = window.setTimeout(() => {
+        setFeedbackOpenFor(null);
         setSuccess(false);
+        successTimerRef.current = null;
       }, 1400);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Submission failed.');
@@ -255,9 +445,136 @@ function QaWalkthroughPanelInner({ auth }: { auth: AuthPrefill }) {
     }
   };
 
+  const renderFeedbackEntries = (entries: QaPageFeedbackEntry[]) =>
+    entries.length > 0 ? (
+      <ul className="mb-1 ml-5 space-y-1 border-l border-gray-800 pl-3">
+        {entries.map((entry) => (
+          <li key={entry.id} className="text-[11px] text-gray-400">
+            <span className="text-gray-300">{entry.title}</span>
+            {' — '}
+            {entry.reporterName || 'anon'}
+            {entry.githubIssueUrl ? (
+              <>
+                {' · '}
+                <a
+                  href={entry.githubIssueUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-blue-400 hover:underline"
+                >
+                  GitHub
+                </a>
+              </>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+    ) : null;
+
+  const renderFeedbackForm = (targetKey: string, targetLabel: string) => {
+    if (feedbackOpenFor !== targetKey) return null;
+    const idBase = targetKey.replace(/[^a-z0-9_-]/giu, '-');
+    return (
+      <form
+        onSubmit={onSubmit}
+        className="mb-2 ml-5 space-y-2 rounded-lg border border-gray-700 bg-gray-900 p-3"
+      >
+        <div className="flex items-center justify-between">
+          <h3 className="text-xs font-semibold text-white">
+            Feedback — {targetLabel}
+          </h3>
+          <button
+            type="button"
+            onClick={closeFeedback}
+            className="text-gray-400 hover:text-white"
+            aria-label="Close feedback form"
+          >
+            <X className="h-3.5 w-3.5" aria-hidden />
+          </button>
+        </div>
+        <div>
+          <label
+            htmlFor={`${idBase}-type`}
+            className="mb-1 block text-[11px] font-medium text-gray-300"
+          >
+            Report type
+          </label>
+          <select
+            id={`${idBase}-type`}
+            value={feedbackType}
+            onChange={(event) =>
+              setFeedbackType(event.target.value as 'BUG' | 'FEEDBACK')
+            }
+            className="w-full rounded-md border border-gray-600 bg-gray-950 px-2 py-1.5 text-xs text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+          >
+            <option value="BUG">Bug — needs verification</option>
+            <option value="FEEDBACK">Feedback — enhancement</option>
+          </select>
+        </div>
+        <div>
+          <label
+            htmlFor={`${idBase}-title`}
+            className="mb-1 block text-[11px] font-medium text-gray-300"
+          >
+            Short summary <span className="text-gray-500">(optional)</span>
+          </label>
+          <input
+            id={`${idBase}-title`}
+            ref={titleInputRef}
+            value={title}
+            onChange={(event) => setTitle(event.target.value)}
+            maxLength={200}
+            className="w-full rounded-md border border-gray-600 bg-gray-950 px-2 py-1.5 text-xs text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+          />
+        </div>
+        <div>
+          <label
+            htmlFor={`${idBase}-description`}
+            className="mb-1 block text-[11px] font-medium text-gray-300"
+          >
+            What needs attention?
+          </label>
+          <textarea
+            id={`${idBase}-description`}
+            required
+            rows={2}
+            value={description}
+            onChange={(event) => setDescription(event.target.value)}
+            className="w-full resize-y rounded-md border border-gray-600 bg-gray-950 px-2 py-1.5 text-xs text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+          />
+        </div>
+        {error ? (
+          <p className="text-xs text-red-400" role="alert">
+            {error}
+          </p>
+        ) : null}
+        {success ? (
+          <p className="text-xs text-emerald-400" role="status">
+            Submitted.
+          </p>
+        ) : null}
+        <button
+          type="submit"
+          disabled={submitting || !description.trim() || !email.trim()}
+          className="inline-flex min-h-8 w-full items-center justify-center gap-2 rounded-md bg-blue-600 text-xs font-medium text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {submitting ? (
+            <>
+              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+              Submitting…
+            </>
+          ) : (
+            'Submit report'
+          )}
+        </button>
+      </form>
+    );
+  };
+
   const handleExport = useCallback(() => {
     const json = exportQaProgressJson(
-      snapshot ?? readQaProgress(email)
+      snapshot ?? readQaProgress(email),
+      allTestKeys,
     );
     const blob = new Blob([json], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -266,7 +583,7 @@ function QaWalkthroughPanelInner({ auth }: { auth: AuthPrefill }) {
     a.download = `qa-walkthrough-${email.trim().toLowerCase() || 'anon'}.json`;
     a.click();
     URL.revokeObjectURL(url);
-  }, [snapshot, email]);
+  }, [snapshot, email, allTestKeys]);
 
   const toggleGroup = useCallback((key: string) => {
     setExpanded((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -275,317 +592,338 @@ function QaWalkthroughPanelInner({ auth }: { auth: AuthPrefill }) {
   if (!modeActive) return null;
 
   return (
-    <div className="pointer-events-none fixed inset-x-0 top-0 z-[70] flex flex-col items-stretch">
-      {/* Collapsed strip */}
-      <div className="pointer-events-auto flex items-center justify-between gap-3 border-b border-amber-700/60 bg-amber-950/95 px-3 py-2 text-amber-50 shadow-lg backdrop-blur">
-        <div className="flex min-w-0 items-center gap-2">
-          <ClipboardList className="h-4 w-4 shrink-0 text-amber-300" aria-hidden />
-          <span className="truncate text-sm font-semibold">
-            QA walkthrough
-          </span>
-          <span className="hidden text-xs text-amber-200/80 sm:inline">
-            {summary.reviewed} / {summary.total} reviewed
-            {currentLeaf ? ` · ${currentLeaf.label}` : ''}
-          </span>
-        </div>
-        <div className="flex shrink-0 items-center gap-1">
-          <button
-            type="button"
-            onClick={() => setOpen((v) => !v)}
-            className="inline-flex min-h-9 items-center gap-1 rounded-md px-2 text-xs font-medium text-amber-100 hover:bg-amber-900"
-            aria-expanded={open}
-            aria-controls={titleId}
-          >
-            {open ? (
-              <>
-                Collapse <ChevronDown className="h-3.5 w-3.5" aria-hidden />
-              </>
-            ) : (
-              <>
-                Expand <ChevronRight className="h-3.5 w-3.5" aria-hidden />
-              </>
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={handleExit}
-            className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-md text-amber-200 hover:bg-amber-900 hover:text-white"
-            aria-label="Exit QA mode"
-          >
-            <X className="h-4 w-4" aria-hidden />
-          </button>
-        </div>
-      </div>
-
-      {open ? (
-        <div
-          id={titleId}
-          role="region"
-          aria-label="QA walkthrough panel"
-          className="pointer-events-auto max-h-[min(70vh,36rem)] overflow-y-auto border-b border-amber-800/50 bg-gray-950/98 text-gray-100 shadow-2xl"
+    <Dialog.Root open={open} onOpenChange={handleOpenChange} modal={false}>
+      {/* Persistent toolbar trigger — fixed so it appears on every route
+          without touching each layout's own header markup. */}
+      <Dialog.Trigger asChild>
+        <button
+          type="button"
+          className="fixed right-4 top-3 z-[70] inline-flex min-h-10 items-center gap-1.5 rounded-md border border-amber-700/60 bg-amber-950/95 px-3 text-xs font-semibold text-amber-100 shadow-lg backdrop-blur hover:bg-amber-900"
+          aria-label="Open QA walkthrough"
+          title="QA walkthrough"
         >
-          <div className="grid gap-4 p-4 lg:grid-cols-[minmax(0,1fr)_minmax(16rem,20rem)]">
-            {/* Checklist */}
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-end gap-3">
-                <div className="min-w-[12rem] flex-1">
-                  <label
-                    htmlFor="qa-reviewer-email"
-                    className="mb-1 block text-xs font-medium text-gray-300"
-                  >
-                    Reviewer email <span className="text-red-400">*</span>
-                  </label>
-                  <input
-                    id="qa-reviewer-email"
-                    type="email"
-                    required
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    className="w-full rounded-md border border-gray-600 bg-gray-900 px-3 py-2 text-sm text-white placeholder:text-gray-500 focus:border-amber-500 focus:outline-none focus:ring-1 focus:ring-amber-500"
-                    placeholder="you@example.com"
-                    autoComplete="email"
-                  />
-                </div>
-                <div className="min-w-[10rem] flex-1">
-                  <label
-                    htmlFor="qa-label"
-                    className="mb-1 block text-xs font-medium text-gray-300"
-                  >
-                    Session label
-                  </label>
-                  <input
-                    id="qa-label"
-                    value={label}
-                    onChange={(e) => setLabel(e.target.value)}
-                    className="w-full rounded-md border border-gray-600 bg-gray-900 px-3 py-2 text-sm text-white placeholder:text-gray-500 focus:border-amber-500 focus:outline-none focus:ring-1 focus:ring-amber-500"
-                    placeholder="pre-Mercury ship"
-                    autoComplete="off"
-                  />
-                </div>
-              </div>
+          <ClipboardCheck className="h-4 w-4" aria-hidden />
+          <span className="hidden sm:inline">
+            QA {summary.reviewed}/{summary.total}
+          </span>
+        </button>
+      </Dialog.Trigger>
 
-              <div className="flex flex-wrap items-center gap-2 text-xs text-gray-400">
-                <span className="rounded bg-emerald-900/50 px-2 py-0.5 text-emerald-300">
-                  {summary.reviewed} reviewed
-                </span>
-                <span className="rounded bg-blue-900/40 px-2 py-0.5 text-blue-300">
-                  {summary.inProgress} in progress
-                </span>
-                <span className="rounded bg-red-900/40 px-2 py-0.5 text-red-300">
-                  {summary.blocked} blocked
-                </span>
-                <span className="rounded bg-gray-800 px-2 py-0.5">
-                  {summary.notStarted} not started
-                </span>
-                <span className="ml-auto text-gray-500">
-                  of {summary.total} pages
-                </span>
-              </div>
-
-              <div className="space-y-1 rounded-lg border border-gray-700 bg-gray-900/60 p-2">
-                {(QA_PAGE_TREE as readonly QaPageGroup[]).map((group) => {
-                  const isOpen = expanded[group.key] ?? true;
-                  return (
-                    <div key={group.key}>
-                      <button
-                        type="button"
-                        onClick={() => toggleGroup(group.key)}
-                        className="flex w-full items-center gap-1 rounded px-2 py-1.5 text-left text-xs font-semibold uppercase tracking-wide text-amber-200/90 hover:bg-gray-800"
-                      >
-                        {isOpen ? (
-                          <ChevronDown className="h-3.5 w-3.5" aria-hidden />
-                        ) : (
-                          <ChevronRight className="h-3.5 w-3.5" aria-hidden />
-                        )}
-                        {group.label}
-                      </button>
-                      {isOpen
-                        ? group.children.map((leaf) => {
-                            const status =
-                              snapshot?.pages[leaf.key]?.status ??
-                              'not_started';
-                            const isCurrent =
-                              currentLeaf?.key === leaf.key;
-                            return (
-                              <div
-                                key={leaf.key}
-                                className={`flex items-center gap-2 rounded px-2 py-1 text-sm ${
-                                  isCurrent
-                                    ? 'bg-amber-900/40 text-amber-50'
-                                    : 'text-gray-300 hover:bg-gray-800/80'
-                                }`}
-                              >
-                                <button
-                                  type="button"
-                                  onClick={() => cycleStatus(leaf.key)}
-                                  disabled={!email.trim()}
-                                  className="inline-flex min-h-8 min-w-[6.5rem] items-center justify-center rounded border border-gray-600 bg-gray-950 px-2 text-[11px] font-medium disabled:opacity-40"
-                                  title="Click to cycle status"
-                                >
-                                  {STATUS_LABELS[status]}
-                                </button>
-                                <span className="min-w-0 flex-1 truncate">
-                                  {leaf.label}
-                                  {isCurrent ? (
-                                    <span className="ml-1 text-[10px] text-amber-300">
-                                      (here)
-                                    </span>
-                                  ) : null}
-                                </span>
-                              </div>
-                            );
-                          })
-                        : null}
-                    </div>
-                  );
-                })}
-              </div>
+      <Dialog.Portal>
+        <Dialog.Content
+          aria-label="QA walkthrough panel"
+          onInteractOutside={(event) => event.preventDefault()}
+          className="dark fixed inset-y-0 right-0 z-[71] flex w-full max-w-md flex-col border-l border-gray-700 bg-gray-950 text-gray-100 shadow-2xl outline-none data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:slide-out-to-right data-[state=open]:slide-in-from-right motion-reduce:animate-none motion-reduce:transition-none"
+        >
+          <header className="flex items-center justify-between gap-3 border-b border-amber-800/50 bg-amber-950/60 px-4 py-3">
+            <div className="min-w-0">
+              <Dialog.Title className="text-sm font-semibold text-amber-50">
+                QA walkthrough
+              </Dialog.Title>
+              <Dialog.Description className="text-xs text-amber-200/80">
+                {summary.reviewed} / {summary.total} reviewed
+                {currentLeaf ? ` · ${currentLeaf.label}` : ''}
+              </Dialog.Description>
             </div>
-
-            {/* Actions / feedback */}
-            <div className="space-y-3">
-              <div className="rounded-lg border border-gray-700 bg-gray-900/70 p-3">
-                <p className="text-xs font-medium text-gray-400">Current page</p>
-                <p className="mt-1 text-sm font-semibold text-white">
-                  {(currentLeaf?.label ?? pathname) || '—'}
-                </p>
-                {currentLeaf ? (
-                  <p className="mt-0.5 break-all text-xs text-gray-500">
-                    {currentLeaf.path}
-                  </p>
-                ) : null}
-                <div className="mt-3 flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={markCurrentReviewed}
-                    disabled={!currentLeaf || !email.trim()}
-                    className="inline-flex min-h-10 items-center gap-1.5 rounded-md bg-emerald-700 px-3 text-xs font-medium text-white hover:bg-emerald-600 disabled:cursor-not-allowed disabled:opacity-40"
-                  >
-                    <CheckCircle2 className="h-3.5 w-3.5" aria-hidden />
-                    Mark reviewed
-                  </button>
-                  <button
-                    type="button"
-                    onClick={openFeedback}
-                    disabled={!email.trim()}
-                    className="inline-flex min-h-10 items-center gap-1.5 rounded-md bg-blue-700 px-3 text-xs font-medium text-white hover:bg-blue-600 disabled:cursor-not-allowed disabled:opacity-40"
-                  >
-                    Leave feedback
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleExport}
-                    disabled={!email.trim()}
-                    className="inline-flex min-h-10 items-center gap-1.5 rounded-md border border-gray-600 px-3 text-xs font-medium text-gray-200 hover:bg-gray-800 disabled:cursor-not-allowed disabled:opacity-40"
-                  >
-                    <Download className="h-3.5 w-3.5" aria-hidden />
-                    Export JSON
-                  </button>
-                </div>
-              </div>
-
-              {feedbackOpen ? (
-                <form
-                  onSubmit={onSubmitFeedback}
-                  className="space-y-3 rounded-lg border border-gray-700 bg-gray-900 p-3"
+            <div className="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                onClick={handleExit}
+                className="inline-flex min-h-9 items-center rounded-md px-2 text-xs font-medium text-amber-200 hover:bg-amber-900 hover:text-white"
+              >
+                Exit QA mode
+              </button>
+              <Dialog.Close asChild>
+                <button
+                  type="button"
+                  className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-md text-amber-200 hover:bg-amber-900 hover:text-white"
+                  aria-label="Close QA panel"
                 >
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-sm font-semibold text-white">
-                      Feedback on this page
-                    </h3>
-                    <button
-                      type="button"
-                      onClick={() => setFeedbackOpen(false)}
-                      className="text-gray-400 hover:text-white"
-                      aria-label="Close feedback form"
-                    >
-                      <X className="h-4 w-4" aria-hidden />
-                    </button>
-                  </div>
-                  {pageContext ? (
-                    <div className="rounded border border-gray-700 bg-gray-950/60 px-2 py-1.5 text-[11px] text-gray-400">
-                      <p className="break-all">
-                        {pageContext.pageUrl || pageContext.pathname || '—'}
-                      </p>
-                      {pageContext.viewport ? (
-                        <p>
-                          Viewport {pageContext.viewport.width}×
-                          {pageContext.viewport.height}
-                        </p>
-                      ) : null}
-                    </div>
-                  ) : null}
-                  <div>
-                    <label
-                      htmlFor="qa-feedback-title"
-                      className="mb-1 block text-xs text-gray-300"
-                    >
-                      Title
-                    </label>
-                    <input
-                      ref={titleInputRef}
-                      id="qa-feedback-title"
-                      value={title}
-                      onChange={(e) => setTitle(e.target.value)}
-                      maxLength={200}
-                      className="w-full rounded-md border border-gray-600 bg-gray-950 px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
-                      placeholder="Short summary"
-                    />
-                  </div>
-                  <div>
-                    <label
-                      htmlFor="qa-feedback-desc"
-                      className="mb-1 block text-xs text-gray-300"
-                    >
-                      Description <span className="text-red-400">*</span>
-                    </label>
-                    <textarea
-                      id="qa-feedback-desc"
-                      required
-                      rows={3}
-                      value={description}
-                      onChange={(e) => setDescription(e.target.value)}
-                      className="w-full resize-y rounded-md border border-gray-600 bg-gray-950 px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
-                      placeholder="What needs attention on this page?"
-                    />
-                  </div>
-                  {error ? (
-                    <p className="text-sm text-red-400" role="alert">
-                      {error}
-                    </p>
-                  ) : null}
-                  {success ? (
-                    <p className="text-sm text-emerald-400" role="status">
-                      Submitted — stored as a bug report.
-                    </p>
-                  ) : null}
-                  <button
-                    type="submit"
-                    disabled={submitting || !description.trim() || !email.trim()}
-                    className="inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-md bg-blue-600 text-sm font-medium text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    {submitting ? (
-                      <>
-                        <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
-                        Submitting…
-                      </>
-                    ) : (
-                      'Submit feedback'
-                    )}
-                  </button>
-                </form>
-              ) : null}
+                  <X className="h-4 w-4" aria-hidden />
+                </button>
+              </Dialog.Close>
+            </div>
+          </header>
 
-              <p className="text-[11px] leading-relaxed text-gray-500">
-                Progress is stored in this browser (localStorage) keyed by
-                email. Feedback uses the existing bug-report pipeline. Enable
-                with <code className="text-gray-400">?qa=1</code>; Exit clears
-                the cookie.
-              </p>
+          <div className="space-y-3 border-b border-gray-800 p-3">
+            <div className="flex flex-wrap items-end gap-3">
+              <div className="min-w-[10rem] flex-1">
+                <label
+                  htmlFor="qa-reviewer-email"
+                  className="mb-1 block text-xs font-medium text-gray-300"
+                >
+                  Reviewer email <span className="text-red-400">*</span>
+                </label>
+                <input
+                  id="qa-reviewer-email"
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  className="w-full rounded-md border border-gray-600 bg-gray-900 px-3 py-2 text-sm text-white placeholder:text-gray-500 focus:border-amber-500 focus:outline-none focus:ring-1 focus:ring-amber-500"
+                  placeholder="you@example.com"
+                  autoComplete="email"
+                />
+              </div>
+              <div className="min-w-[8rem] flex-1">
+                <label
+                  htmlFor="qa-label"
+                  className="mb-1 block text-xs font-medium text-gray-300"
+                >
+                  Session label
+                </label>
+                <input
+                  id="qa-label"
+                  value={label}
+                  onChange={(e) => setLabel(e.target.value)}
+                  className="w-full rounded-md border border-gray-600 bg-gray-900 px-3 py-2 text-sm text-white placeholder:text-gray-500 focus:border-amber-500 focus:outline-none focus:ring-1 focus:ring-amber-500"
+                  placeholder="pre-Mercury ship"
+                  autoComplete="off"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={handleExport}
+                disabled={!email.trim()}
+                className="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-gray-600 px-2 text-xs font-medium text-gray-200 hover:bg-gray-800 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <Download className="h-3.5 w-3.5" aria-hidden />
+                Export
+              </button>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-xs text-gray-400">
+              <span className="rounded bg-emerald-900/50 px-2 py-0.5 text-emerald-300">
+                {summary.reviewed} done
+              </span>
+              <span className="rounded bg-red-900/40 px-2 py-0.5 text-red-300">
+                {
+                  allLeaves.filter((leaf) => derivedStatus(leaf) === 'fail')
+                    .length
+                }{' '}
+                flagged
+              </span>
+              <span className="ml-auto text-gray-500">
+                of {summary.total} test cases
+              </span>
             </div>
           </div>
-        </div>
-      ) : null}
-    </div>
+
+          <div className="flex-1 overflow-y-auto p-2">
+            {(pageTree as readonly QaPageGroup[]).map((group) => {
+              const isOpen = expanded[group.key] ?? false;
+              const groupPanelId = `qa-group-${group.key.replace(
+                /[^a-z0-9_-]/giu,
+                '-',
+              )}`;
+              return (
+                <div key={group.key} className="mb-1">
+                  <button
+                    type="button"
+                    onClick={() => toggleGroup(group.key)}
+                    aria-expanded={isOpen}
+                    aria-controls={groupPanelId}
+                    className="flex w-full items-center gap-1 rounded px-2 py-1.5 text-left text-xs font-semibold uppercase tracking-wide text-amber-200/90 hover:bg-gray-900"
+                  >
+                    {isOpen ? (
+                      <ChevronDown className="h-3.5 w-3.5" aria-hidden />
+                    ) : (
+                      <ChevronRight className="h-3.5 w-3.5" aria-hidden />
+                    )}
+                    {group.label}
+                  </button>
+                  {isOpen ? (
+                    <div id={groupPanelId}>
+                      {group.children.map((leaf) => {
+                        const status = derivedStatus(leaf);
+                        const isCurrent = currentLeaf?.key === leaf.key;
+                        const leafExpanded =
+                          expanded[`leaf:${leaf.key}`] ?? false;
+                        const leafPanelId = `qa-leaf-${leaf.key.replace(
+                          /[^a-z0-9_-]/giu,
+                          '-',
+                        )}`;
+                        const scenarioEntries =
+                          leaf.flagScenarios?.flatMap(
+                            (scenario) => feedbackMap[scenario.key] ?? [],
+                          ) ?? [];
+                        const entries = [
+                          ...(feedbackMap[leaf.key] ?? []),
+                          ...scenarioEntries,
+                        ];
+                        const statusLabel =
+                          status === 'fail'
+                            ? 'Flagged'
+                            : status === 'pass'
+                              ? 'Done'
+                              : 'Untested';
+                        return (
+                          <div key={leaf.key} className="px-1">
+                            <div
+                              className={`flex items-center gap-2 rounded px-2 py-1 text-sm ${
+                                isCurrent
+                                  ? 'bg-amber-900/40 text-amber-50'
+                                  : 'text-gray-300 hover:bg-gray-900/80'
+                              }`}
+                            >
+                              <span
+                                className={`inline-block h-2.5 w-2.5 shrink-0 rounded-full ${
+                                  status === 'fail'
+                                    ? 'bg-red-500'
+                                    : status === 'pass'
+                                      ? 'bg-emerald-500'
+                                      : 'bg-gray-600'
+                                }`}
+                                aria-hidden
+                              />
+                              <span className="sr-only">{statusLabel}: </span>
+                              <button
+                                type="button"
+                                onClick={() => toggleGroup(`leaf:${leaf.key}`)}
+                                aria-expanded={leafExpanded}
+                                aria-controls={leafPanelId}
+                                className="min-w-0 flex-1 truncate text-left"
+                              >
+                                {leaf.label}
+                                {isCurrent ? (
+                                  <span className="ml-1 text-[10px] text-amber-300">
+                                    (here)
+                                  </span>
+                                ) : null}
+                                {entries.length > 0 ? (
+                                  <span className="ml-1 text-[10px] text-red-400">
+                                    {entries.length} report
+                                    {entries.length === 1 ? '' : 's'}
+                                  </span>
+                                ) : null}
+                              </button>
+                              {!leaf.flagScenarios?.length &&
+                              status !== 'fail' ? (
+                                <button
+                                  type="button"
+                                  onClick={() => markDone(leaf.key)}
+                                  disabled={!email.trim() || status === 'pass'}
+                                  className="inline-flex min-h-7 items-center gap-1 rounded border border-emerald-700/60 px-1.5 text-[10px] font-medium text-emerald-300 disabled:cursor-not-allowed disabled:opacity-40"
+                                >
+                                  <CheckCircle2
+                                    className="h-3 w-3"
+                                    aria-hidden
+                                  />
+                                  {status === 'pass' ? 'Done' : 'Mark done'}
+                                </button>
+                              ) : null}
+                              {!leaf.flagScenarios?.length ? (
+                                <button
+                                  type="button"
+                                  onClick={() => openFeedback(leaf.key)}
+                                  disabled={!email.trim()}
+                                  className="inline-flex min-h-7 items-center rounded border border-blue-700/60 px-1.5 text-[10px] font-medium text-blue-300 disabled:cursor-not-allowed disabled:opacity-40"
+                                >
+                                  Report
+                                </button>
+                              ) : null}
+                            </div>
+                            {leafExpanded ? (
+                              <div id={leafPanelId}>
+                                {renderFeedbackEntries(
+                                  feedbackMap[leaf.key] ?? [],
+                                )}
+                                {leaf.flagScenarios?.length ? (
+                                  <ul className="mb-1 ml-5 space-y-2 border-l border-amber-800/60 pl-3">
+                                    {leaf.flagScenarios.map((scenario) => {
+                                      const scenarioStatus = statusForKey(
+                                        scenario.key,
+                                      );
+                                      const scenarioFeedback =
+                                        feedbackMap[scenario.key] ?? [];
+                                      return (
+                                        <li key={scenario.key}>
+                                          <div className="flex items-center gap-2 text-[11px] text-amber-200/80">
+                                            <span
+                                              className={`inline-block h-2 w-2 shrink-0 rounded-full ${
+                                                scenarioStatus === 'fail'
+                                                  ? 'bg-red-500'
+                                                  : scenarioStatus === 'pass'
+                                                    ? 'bg-emerald-500'
+                                                    : 'bg-gray-600'
+                                              }`}
+                                              aria-hidden
+                                            />
+                                            <span className="min-w-0 flex-1">
+                                              <span className="sr-only">
+                                                {scenarioStatus === 'fail'
+                                                  ? 'Flagged'
+                                                  : scenarioStatus === 'pass'
+                                                    ? 'Done'
+                                                    : 'Untested'}
+                                                :{' '}
+                                              </span>
+                                              {scenario.label}
+                                            </span>
+                                            {scenarioStatus !== 'fail' ? (
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  markDone(scenario.key)
+                                                }
+                                                disabled={
+                                                  !email.trim() ||
+                                                  scenarioStatus === 'pass'
+                                                }
+                                                className="rounded border border-emerald-700/60 px-1.5 py-1 text-[10px] text-emerald-300 disabled:opacity-40"
+                                              >
+                                                {scenarioStatus === 'pass'
+                                                  ? 'Done'
+                                                  : 'Mark done'}
+                                              </button>
+                                            ) : null}
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                openFeedback(scenario.key)
+                                              }
+                                              disabled={!email.trim()}
+                                              className="rounded border border-blue-700/60 px-1.5 py-1 text-[10px] text-blue-300 disabled:opacity-40"
+                                            >
+                                              Report
+                                            </button>
+                                          </div>
+                                          {renderFeedbackEntries(
+                                            scenarioFeedback,
+                                          )}
+                                          {renderFeedbackForm(
+                                            scenario.key,
+                                            scenario.label,
+                                          )}
+                                        </li>
+                                      );
+                                    })}
+                                  </ul>
+                                ) : null}
+                                {!leaf.flagScenarios?.length
+                                  ? renderFeedbackForm(leaf.key, leaf.label)
+                                  : null}
+                              </div>
+                            ) : null}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+
+          <footer className="border-t border-gray-800 px-4 py-2">
+            <p className="text-[11px] leading-relaxed text-gray-500">
+              Green = marked done with zero feedback. Red = has feedback (admin
+              QA reports auto-mirror to GitHub; other reports await triage).
+              Progress is per-browser (localStorage); feedback is shared and
+              additive — file your own entry even if a page is already flagged.
+            </p>
+          </footer>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }

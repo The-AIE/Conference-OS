@@ -5,24 +5,25 @@
  */
 import { describe, expect, it } from "vitest";
 import {
+  productionPendingDriftMessage,
   shouldRunMigrateDeploy,
   skipMigrateDeployMessage,
 } from "../../scripts/migrate-deploy-policy.mjs";
 
-describe("migrate deploy policy (#678)", () => {
-  it("always runs migrate deploy in production, even with zero drift", () => {
+describe("migrate deploy policy (#678 / #1290)", () => {
+  it("never runs migrate deploy in the production Vercel build (#1290)", () => {
     expect(
       shouldRunMigrateDeploy({
         vercelEnvironment: "production",
         approvedDriftCount: 0,
       })
-    ).toBe(true);
+    ).toBe(false);
     expect(
       shouldRunMigrateDeploy({
         vercelEnvironment: "production",
         approvedDriftCount: 2,
       })
-    ).toBe(true);
+    ).toBe(false);
   });
 
   it("skips migrate deploy on preview/dev when schema already matches", () => {
@@ -58,5 +59,18 @@ describe("migrate deploy policy (#678)", () => {
   it("explains the preview skip in build logs", () => {
     expect(skipMigrateDeployMessage("preview")).toContain("#678");
     expect(skipMigrateDeployMessage("preview")).toContain("skipping migrate deploy");
+  });
+
+  it("explains production's decoupled apply path in build logs (#1290)", () => {
+    expect(skipMigrateDeployMessage("production")).toContain("#1290");
+    expect(skipMigrateDeployMessage("production")).toContain(
+      "production-migrate"
+    );
+    expect(skipMigrateDeployMessage("production")).toContain(
+      "pinned to `release`"
+    );
+    expect(skipMigrateDeployMessage("production")).toContain("not automatic");
+    expect(productionPendingDriftMessage(2)).toContain("2 pending");
+    expect(productionPendingDriftMessage(2)).toMatch(/expand\/contract/i);
   });
 });

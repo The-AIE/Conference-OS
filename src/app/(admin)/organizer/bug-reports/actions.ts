@@ -7,26 +7,41 @@
 
 import { revalidatePath } from 'next/cache';
 import { Prisma } from '@prisma/client';
-import { getCurrentUser, isClerkConfigured, requireAdmin } from '@/lib/auth';
+import {
+  getCurrentUser,
+  isClerkConfigured,
+  requireAdmin,
+  resolveClerkAdminRole,
+} from '@/lib/auth';
 import {
   bugReportsToCsv,
   bugReportsToJson,
   createGitHubIssueFromBugReport,
   isBugReportStatus,
   isGitHubBugReportConfigured,
+  isQaWalkthroughContext,
   normalizeCreateBugReportInput,
+  type BugReportPageContext,
   type BugReportStatus,
   type CreateBugReportInput,
 } from '@/lib/bug-reports';
 import { prisma } from '@/lib/db';
 import { readDemoSessionCookies } from '@/lib/demo-mode-session-server';
 import { InputSecurityError } from '@/lib/input-security';
+import { createLogger } from '@/lib/logger';
 
 const TRIAGE_PATH = '/organizer/bug-reports';
+const GITHUB_MIRROR_TIMEOUT_MS = 10_000;
+const log = createLogger('qa-bug-report-mirror');
+
+const fetchGitHubMirror: typeof fetch = (input, init) =>
+  fetch(input, {
+    ...init,
+    signal: init?.signal ?? AbortSignal.timeout(GITHUB_MIRROR_TIMEOUT_MS),
+  });
 
 export type SubmitBugReportResult =
-  | { success: true; id: string }
-  | { success: false; error: string };
+  { success: true; id: string } | { success: false; error: string };
 
 export type UpdateBugReportStatusResult =
   | { success: true; id: string; status: BugReportStatus }
@@ -85,8 +100,22 @@ async function assertCanSubmitBugReport(): Promise<{
   return { clerkId: user.id };
 }
 
+/**
+ * QA mode's browser cookie is deliberately UI-only and client-writable. It
+ * must never authorize publication to GitHub or bulk reads of shared QA
+ * findings. Resolve the authenticated server-side role for those operations.
+ */
+async function canManageQaReports(): Promise<boolean> {
+  try {
+    const role = await resolveClerkAdminRole();
+    return role.status === 'ok' && role.role === 'admin';
+  } catch {
+    return false;
+  }
+}
+
 export async function submitBugReportAction(
-  raw: CreateBugReportInput
+  raw: CreateBugReportInput,
 ): Promise<SubmitBugReportResult> {
   try {
     const { clerkId } = await assertCanSubmitBugReport();
@@ -125,6 +154,75 @@ export async function submitBugReportAction(
     });
 
     revalidatePath(TRIAGE_PATH);
+
+    // Admin-authored QA reports (#1302): auto-mirror to GitHub immediately.
+    // The QA cookie/context is client-writable UI state, so it cannot grant
+    // publication authority. Non-admin reports remain safely persisted in
+    // the internal BugReport inbox for normal triage. FEEDBACK -> enhancement;
+    // BUG -> bug + needs-verification (unverified click-through report,
+    // confirm before treating as an accepted defect). Public bug-reporter
+    // widget submissions are untouched — still manually triaged first via
+    // sendBugReportToGitHubAction, still label 'feedback'/'bug'. Never lets
+    // a GitHub failure fail the submission — the BugReport row already
+    // exists and is the source of truth regardless of mirror status.
+    if (
+      isQaWalkthroughContext(normalized.pageContext) &&
+      isGitHubBugReportConfigured() &&
+      (await canManageQaReports())
+    ) {
+      const qaLabels =
+        normalized.type === 'FEEDBACK'
+          ? ['enhancement']
+          : ['bug', 'needs-verification'];
+      try {
+        const mirrored = await createGitHubIssueFromBugReport(
+          {
+            id: created.id,
+            title: normalized.title,
+            description: normalized.description,
+            pageUrl: normalized.pageUrl,
+            pageContext: normalized.pageContext,
+            screenshotUrl: normalized.screenshotUrl,
+            reporterName: normalized.reporterName,
+            reporterEmail: normalized.reporterEmail,
+            reporterClerkId: normalized.reporterClerkId,
+            status: normalized.status,
+            type: normalized.type,
+            severity: normalized.severity,
+          },
+          { labels: qaLabels, fetchImpl: fetchGitHubMirror },
+        );
+        if (mirrored.ok) {
+          try {
+            await prisma.bugReport.update({
+              where: { id: created.id },
+              data: { githubIssueUrl: mirrored.url },
+            });
+            revalidatePath(TRIAGE_PATH);
+          } catch (error) {
+            log.error(
+              'Failed to persist QA bug-report GitHub mirror URL',
+              error,
+              {
+                bugReportId: created.id,
+              },
+            );
+          }
+        } else {
+          log.warn('QA bug-report GitHub mirror failed', {
+            bugReportId: created.id,
+            reason: mirrored.reason,
+          });
+        }
+      } catch (error) {
+        // Swallow — the BugReport row is already created; mirroring is
+        // best-effort and never blocks the tester's submission.
+        log.error('Unexpected QA bug-report GitHub mirror failure', error, {
+          bugReportId: created.id,
+        });
+      }
+    }
+
     return { success: true, id: created.id };
   } catch (err) {
     if (err instanceof InputSecurityError) {
@@ -139,7 +237,7 @@ export async function submitBugReportAction(
 
 export async function updateBugReportStatusAction(
   id: string,
-  status: string
+  status: string,
 ): Promise<UpdateBugReportStatusResult> {
   try {
     await requireAdmin();
@@ -175,7 +273,7 @@ export async function updateBugReportStatusAction(
 }
 
 export async function exportBugReportsAction(
-  statusFilter?: string | null
+  statusFilter?: string | null,
 ): Promise<ExportBugReportsResult> {
   try {
     await requireAdmin();
@@ -211,6 +309,77 @@ export async function exportBugReportsAction(
   }
 }
 
+export type QaPageFeedbackEntry = {
+  id: string;
+  title: string;
+  type: string;
+  status: string;
+  reporterName: string | null;
+  githubIssueUrl: string | null;
+  createdAt: string;
+};
+
+/**
+ * Existing QA-walkthrough feedback, keyed by pageContext.qaPageKey. Drives
+ * the panel's derived green/red status (#1302) and the inline "already
+ * reported" list. Titles, reporter names, and issue URLs are shared QA
+ * triage data, so this read is admin-only; the client-writable QA cookie is
+ * never an authorization signal.
+ */
+export async function getQaPageFeedbackAction(
+  pageKeys: string[],
+): Promise<Record<string, QaPageFeedbackEntry[]>> {
+  if (!(await canManageQaReports())) return {};
+
+  const keys = new Set(
+    pageKeys.filter((k) => typeof k === 'string' && k.trim()).slice(0, 500),
+  );
+  if (keys.size === 0) return {};
+
+  const requestedKeys = [...keys];
+  const rows = await prisma.bugReport.findMany({
+    where: {
+      AND: [
+        { pageContext: { path: ['qaWalkthrough'], equals: true } },
+        {
+          OR: requestedKeys.map((key) => ({
+            pageContext: { path: ['qaPageKey'], equals: key },
+          })),
+        },
+      ],
+    },
+    orderBy: { createdAt: 'desc' },
+    take: 2_000,
+    select: {
+      id: true,
+      title: true,
+      type: true,
+      status: true,
+      reporterName: true,
+      githubIssueUrl: true,
+      createdAt: true,
+      pageContext: true,
+    },
+  });
+
+  const out: Record<string, QaPageFeedbackEntry[]> = {};
+  for (const row of rows) {
+    const ctx = row.pageContext as BugReportPageContext | null;
+    const key = ctx?.qaPageKey;
+    if (!key || !keys.has(key)) continue;
+    (out[key] ??= []).push({
+      id: row.id,
+      title: row.title,
+      type: row.type,
+      status: row.status,
+      reporterName: row.reporterName,
+      githubIssueUrl: row.githubIssueUrl,
+      createdAt: row.createdAt.toISOString(),
+    });
+  }
+  return out;
+}
+
 /** Whether the optional GitHub mirror is configured (admin UI gate). */
 export async function getGitHubBugReportEnabledAction(): Promise<boolean> {
   try {
@@ -226,7 +395,7 @@ export async function getGitHubBugReportEnabledAction(): Promise<boolean> {
  * never throws; returns skipped/unconfigured without mutating the row.
  */
 export async function sendBugReportToGitHubAction(
-  id: string
+  id: string,
 ): Promise<SendToGitHubResult> {
   try {
     await requireAdmin();
@@ -272,9 +441,7 @@ export async function sendBugReportToGitHubAction(
     return {
       success: false,
       error:
-        err instanceof Error
-          ? err.message
-          : 'Failed to create GitHub issue.',
+        err instanceof Error ? err.message : 'Failed to create GitHub issue.',
     };
   }
 }

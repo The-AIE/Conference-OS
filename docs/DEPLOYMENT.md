@@ -46,7 +46,7 @@ see [`docs/runbooks/pinned-install-promotion.md`](./runbooks/pinned-install-prom
   `DATABASE_URL` to Marketplace sidecar aliases (`src/lib/database-url.ts`).
   Until the Owner completes #229, reverify Production Neon aliases after any
   resource reconnect or rotation.
-- Production's Prisma `_prisma_migrations` table was reconciled with `prisma/migrations/` on 2026-07-22 (issue #89, closed — verified via a rehearsed `migrate resolve --applied` walk on a Neon COW clone of prod first). Schema now ships via `prisma migrate deploy` with full migration history inside the Vercel build; the historical `db push` apply path was retired and must never be reintroduced.
+- Production's Prisma `_prisma_migrations` table was reconciled with `prisma/migrations/` on 2026-07-22 (issue #89, closed — verified via a rehearsed `migrate resolve --applied` walk on a Neon COW clone of prod first). Schema ships via `prisma migrate deploy` with full migration history. Production apply is the post-release workflow `.github/workflows/production-migrate.yml` (`scripts/apply-production-migrations.mjs`, #1290); the production Vercel build keeps the read-only drift CHECK in `scripts/build.mjs` but does not apply. Preview/Development still apply inside the Vercel build when drift is pending (#678). The historical `db push` apply path was retired and must never be reintroduced.
 
 ## Preview and Development database: `conference-os-nonprod`
 
@@ -214,9 +214,9 @@ with no override.
 - The checked-in `vercel.json` overrides the dashboard Build Command with `node scripts/build.mjs`. This is the reviewable source of truth for Preview and Production builds.
 - Vercel supplies the `DATABASE_URL` scoped to the current deployment environment. The script never chooses or copies a database URL: Preview uses Preview configuration; Production uses Production configuration. It logs only `VERCEL_ENV` and the database hostname, never credentials.
 - Before applying anything, the script runs a read-only Prisma schema diff as an additive-only gate: destructive SQL, unknown SQL, and a required field with **no default** all fail the deployment before any schema write (`NOT NULL DEFAULT ...` is allowed — Postgres backfills existing rows). This gate runs regardless of environment and never itself writes to the database.
-- The apply step is `prisma migrate deploy` with full migration history (issue #89, reconciled 2026-07-22) — it does not roll back on failure; an apply failure fails the deployment and leaves the database at whatever migrations already applied. Production always runs it; Preview/Development skip it when the additive gate found zero pending drift, to avoid contending on the Prisma advisory lock across overlapping non-schema builds (issue #678) — they still run it when there is unrecorded drift. Transient lock timeouts (P1002) retry with backoff.
+- Production does **not** run `prisma migrate deploy` during the Vercel build. `scripts/build.mjs` keeps the read-only additive drift check, while the controlled apply runs through `.github/workflows/production-migrate.yml` and `scripts/apply-production-migrations.mjs`. Preview/Development still use `prisma migrate deploy` in the build when drift is present and skip it when the additive gate finds zero pending drift, avoiding Prisma advisory-lock contention across overlapping non-schema builds (issue #678). Apply failures never roll back automatically; transient lock timeouts (P1002) retry with backoff.
 - `npm run build` remains plain `next build` for local development and CI, so it never mutates a database. The schema step runs only when Vercel invokes `scripts/build.mjs` with a recognized `VERCEL_ENV`.
-- The historical `db push --skip-generate` apply path (pre-#89) was retired. Never reintroduce it — `scripts/build.mjs` carries a code comment to that effect at the `migrate deploy` call site.
+- The historical `db push --skip-generate` apply path (pre-#89) was retired. Never reintroduce it.
 
 ## Maturity: live demo until Production auth keys are rotated
 
