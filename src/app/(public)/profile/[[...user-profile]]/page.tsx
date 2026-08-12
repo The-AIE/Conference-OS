@@ -73,6 +73,10 @@ export default async function ProfilePage() {
   const userId = await requireAuth("/profile");
   const user = await getCurrentUser();
   const role = user?.role ?? "attendee";
+  const siteOrganization = await prisma.organization.findFirst({
+    select: { id: true },
+    orderBy: { createdAt: "asc" },
+  });
 
   // #1180: attach imported (unowned) registrations matched by verified email
   // before the profile registrations query so history shows on this render.
@@ -137,7 +141,10 @@ export default async function ProfilePage() {
       getReferralStats(userId),
       readMeetupLinkForUser(userId),
       listActiveKarmaActivities(),
-      listSignupKarmaActivities({ clerkUserId: userId }),
+      listSignupKarmaActivities({
+        clerkUserId: userId,
+        organizationId: siteOrganization?.id ?? null,
+      }),
     ]);
 
   const meetupView = toMeetupLinkPublicView(

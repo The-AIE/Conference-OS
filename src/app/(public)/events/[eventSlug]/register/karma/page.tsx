@@ -50,10 +50,16 @@ export default async function KarmaSignupStepPage({
   const { eventSlug } = await params;
   const { token, registrationId } = await searchParams;
 
-  const event = await prisma.event.findUnique({
-    where: { slug: eventSlug },
-    select: { id: true, name: true, slug: true },
-  });
+  const [event, organization] = await Promise.all([
+    prisma.event.findUnique({
+      where: { slug: eventSlug },
+      select: { id: true, name: true, slug: true },
+    }),
+    prisma.organization.findFirst({
+      select: { id: true },
+      orderBy: { createdAt: 'asc' },
+    }),
+  ]);
   if (!event) notFound();
 
   const confirmationHref = token
@@ -73,13 +79,18 @@ export default async function KarmaSignupStepPage({
   const clerkUserId = user.id;
 
   // Zero enabled actions ⇒ skip the empty page entirely.
-  const showStep = await hasSignupKarmaStep({});
+  const showStep = await hasSignupKarmaStep({
+    organizationId: organization?.id ?? null,
+  });
   if (!showStep) {
     redirect(confirmationHref);
   }
 
   const [activities, score, meetupLinkState] = await Promise.all([
-    listSignupKarmaActivities({ clerkUserId }),
+    listSignupKarmaActivities({
+      clerkUserId,
+      organizationId: organization?.id ?? null,
+    }),
     karmaScore(clerkUserId),
     readMeetupLinkForUser(clerkUserId),
   ]);

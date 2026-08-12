@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   create: vi.fn(),
   update: vi.fn(),
   auditCreate: vi.fn(),
+  organizationFindFirst: vi.fn(),
 }));
 
 vi.mock('../../src/lib/db', () => ({
@@ -22,6 +23,7 @@ vi.mock('../../src/lib/db', () => ({
       create: mocks.create,
       update: mocks.update,
     },
+    organization: { findFirst: mocks.organizationFindFirst },
     auditLog: { create: mocks.auditCreate },
   },
 }));
@@ -40,6 +42,13 @@ const adminCtx: McpAuthContext = {
   eventId: null,
   scopes: ['mcp'],
   role: 'cos_admin',
+};
+
+const eventCtx: McpAuthContext = {
+  keyId: 'k2',
+  eventId: 'evt_1',
+  scopes: ['mcp'],
+  role: 'event_admin',
 };
 
 beforeEach(() => {
@@ -83,6 +92,19 @@ describe('list/create/update handlers', () => {
     )) as { count: number; activities: unknown[] };
     expect(result.count).toBe(1);
     expect(mocks.findMany).toHaveBeenCalled();
+    expect(mocks.findMany.mock.calls[0][0].take).toBe(101);
+  });
+
+  it('scopes non-system readers to the deployment organization', async () => {
+    mocks.organizationFindFirst.mockResolvedValueOnce({ id: 'org_1' });
+    mocks.findMany.mockResolvedValueOnce([]);
+
+    await listKarmaActivityTool({}, eventCtx, 'evt_1');
+
+    expect(mocks.findMany.mock.calls[0][0].where.OR).toEqual([
+      { organizationId: null },
+      { organizationId: 'org_1' },
+    ]);
   });
 
   it('create_karma_activity inserts and audits', async () => {
@@ -111,6 +133,29 @@ describe('list/create/update handlers', () => {
     expect(mocks.auditCreate).toHaveBeenCalled();
   });
 
+  it('rejects unsafe click URLs and malformed scalar parameters', async () => {
+    await expect(
+      createKarmaActivityTool(
+        {
+          key: 'bad_link',
+          label: 'Bad',
+          points: 1,
+          targetUrl: 'javascript:alert(1)',
+        },
+        adminCtx,
+        null
+      )
+    ).rejects.toThrow('absolute HTTPS URL');
+
+    await expect(
+      createKarmaActivityTool(
+        { key: 'bad_bool', label: 'Bad', points: 1, isActive: 'yes' },
+        adminCtx,
+        null
+      )
+    ).rejects.toThrow('isActive must be a boolean');
+  });
+
   it('update_karma_activity patches by key', async () => {
     mocks.findUnique.mockResolvedValueOnce({
       id: 'act_1',
@@ -134,5 +179,31 @@ describe('list/create/update handlers', () => {
     );
     expect(updated).toMatchObject({ targetUrl: 'https://x.com/new' });
     expect(mocks.auditCreate).toHaveBeenCalled();
+    expect(mocks.auditCreate.mock.calls[0][0].data.diff.patch).toEqual({
+      targetUrl: 'https://x.com/new',
+      isActive: true,
+    });
+  });
+
+  it('rejects malformed update booleans and integers', async () => {
+    mocks.findUnique.mockResolvedValue({
+      id: 'act_1',
+      key: 'follow_x',
+      sortOrder: 10,
+    });
+    await expect(
+      updateKarmaActivityTool(
+        { key: 'follow_x', isOneTime: 1 },
+        adminCtx,
+        null
+      )
+    ).rejects.toThrow('isOneTime must be a boolean');
+    await expect(
+      updateKarmaActivityTool(
+        { key: 'follow_x', sortOrder: 'later' },
+        adminCtx,
+        null
+      )
+    ).rejects.toThrow('sortOrder must be a whole number');
   });
 });

@@ -34,7 +34,7 @@ export function ProfileKarmaGrow({
   if (activities.length === 0) return null;
 
   async function onClickOut(activityKey: string): Promise<KarmaGrowActionResult> {
-    return awardFollowClickAction(activityKey, null);
+    return awardFollowClickAction(activityKey);
   }
 
   async function onNewsletterSubscribe(input: {

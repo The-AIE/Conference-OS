@@ -5,9 +5,9 @@
  * via any medium, is strictly prohibited.
  */
 
-import { headers } from 'next/headers';
 import { getCurrentUser, requireAuth } from '@/lib/auth';
 import { prisma } from '@/lib/db';
+import { clientIpFromHeaders } from '@/lib/rate-limit';
 import {
   awardClickOutKarma,
   subscribeNewsletterForKarma,
@@ -21,18 +21,56 @@ export type KarmaStepActionResult =
       alreadyAwarded?: boolean;
       targetUrl?: string | null;
       message?: string;
+      confirmationPending?: boolean;
     }
   | { ok: false; error: string };
 
-async function clientIp(): Promise<string | null> {
-  try {
-    const h = await headers();
-    const fwd = h.get('x-forwarded-for');
-    if (fwd) return fwd.split(',')[0]?.trim() || null;
-    return h.get('x-real-ip');
-  } catch {
-    return null;
+type KarmaEventContextInput = {
+  eventId?: string | null;
+  eventSlug?: string | null;
+};
+
+type KarmaEventContext = {
+  id: string;
+  slug: string;
+  espEnabled: boolean;
+  espProvider: string | null;
+  espListId: string | null;
+};
+
+/** Resolve client routing hints to one canonical database event. */
+async function resolveKarmaEventContext(
+  input: KarmaEventContextInput = {}
+): Promise<KarmaEventContext | null> {
+  const requestedId = input.eventId?.trim() || null;
+  const requestedSlug = input.eventSlug?.trim() || null;
+  if (!requestedId && !requestedSlug) return null;
+
+  const event = await prisma.event.findUnique({
+    where: requestedSlug ? { slug: requestedSlug } : { id: requestedId! },
+    select: {
+      id: true,
+      slug: true,
+      espEnabled: true,
+      espProvider: true,
+      espListId: true,
+    },
+  });
+  if (
+    !event ||
+    (requestedId !== null && event.id !== requestedId) ||
+    (requestedSlug !== null && event.slug !== requestedSlug)
+  ) {
+    throw new Error('Event context does not match the requested route.');
   }
+
+  return {
+    id: event.id,
+    slug: event.slug,
+    espEnabled: event.espEnabled,
+    espProvider: event.espProvider ? String(event.espProvider) : null,
+    espListId: event.espListId,
+  };
 }
 
 /**
@@ -41,14 +79,15 @@ async function clientIp(): Promise<string | null> {
  */
 export async function awardFollowClickAction(
   activityKey: string,
-  eventId?: string | null
+  eventContext: KarmaEventContextInput = {}
 ): Promise<KarmaStepActionResult> {
   try {
     const clerkUserId = await requireAuth();
+    const event = await resolveKarmaEventContext(eventContext);
     const result = await awardClickOutKarma({
       clerkUserId,
       activityKey,
-      eventId: eventId ?? null,
+      eventId: event?.id ?? null,
     });
 
     if (!result.awarded) {
@@ -108,32 +147,8 @@ export async function subscribeNewsletterKarmaAction(input: {
       };
     }
 
-    let eventEsp: {
-      slug: string;
-      espEnabled: boolean;
-      espProvider: string | null;
-      espListId: string | null;
-    } | null = null;
-
-    if (input.eventId) {
-      const event = await prisma.event.findUnique({
-        where: { id: input.eventId },
-        select: {
-          slug: true,
-          espEnabled: true,
-          espProvider: true,
-          espListId: true,
-        },
-      });
-      if (event) {
-        eventEsp = {
-          slug: event.slug,
-          espEnabled: event.espEnabled,
-          espProvider: event.espProvider ? String(event.espProvider) : null,
-          espListId: event.espListId,
-        };
-      }
-    }
+    const event = await resolveKarmaEventContext(input);
+    const sourceIp = await clientIpFromHeaders();
 
     const result = await subscribeNewsletterForKarma({
       clerkUserId,
@@ -141,10 +156,10 @@ export async function subscribeNewsletterKarmaAction(input: {
       email,
       consent: input.consent === true,
       consentText: input.consentText,
-      eventId: input.eventId ?? null,
-      eventSlug: input.eventSlug ?? eventEsp?.slug ?? null,
-      eventEsp,
-      sourceIp: await clientIp(),
+      eventId: event?.id ?? null,
+      eventSlug: event?.slug ?? null,
+      eventEsp: event,
+      sourceIp: sourceIp === 'unknown' ? null : sourceIp,
     });
 
     if (!result.ok) {
@@ -156,11 +171,14 @@ export async function subscribeNewsletterKarmaAction(input: {
       awarded: result.awarded,
       points: result.points,
       alreadyAwarded: result.alreadySubscribed,
-      message: result.awarded
-        ? undefined
-        : result.alreadySubscribed
-          ? 'Already completed.'
-          : 'Subscribed.',
+      confirmationPending: result.confirmationPending,
+      message: result.confirmationPending
+        ? 'Check your inbox and confirm the subscription, then try again to earn karma.'
+        : result.awarded
+          ? undefined
+          : result.alreadySubscribed
+            ? 'Already completed.'
+            : 'Subscribed.',
     };
   } catch (err) {
     console.error('subscribeNewsletterKarmaAction failed:', err);

@@ -2457,6 +2457,10 @@ model KarmaLedgerEntry {
   id          String   @id @default(cuid())
   clerkUserId String
   activityKey String
+  /// Future one-time awards set a collision-proof claim key. Nullable keeps
+  /// repeatable and legacy ledger rows append-only while the unique index
+  /// closes concurrent first-award races.
+  oneTimeKey  String?  @unique
   points      Int
   eventId     String? // optional scope
   metadata    Json?

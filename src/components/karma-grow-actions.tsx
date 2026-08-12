@@ -11,7 +11,7 @@
  * rows the server passed; no action types are hardcoded.
  */
 
-import { useMemo, useState, useTransition, type ReactNode } from 'react';
+import { useState, useTransition, type ReactNode } from 'react';
 import {
   CheckCircle2,
   ExternalLink,
@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { MeetupLinkCard, type MeetupLinkCardInitial } from '@/components/meetup-link-card';
 import type { SignupKarmaActivity } from '@/lib/karma-signup';
+import { normalizeKarmaTargetUrl } from '@/lib/karma-url';
 // Import from the client-safe constants file, not meetup-member-link.ts,
 // which has top-level server-only imports (prisma, @clerk/backend,
 // @/lib/auth) that would break this client component's build (#1066 review fix).
@@ -34,6 +35,7 @@ export type KarmaGrowActionResult =
       alreadyAwarded?: boolean;
       targetUrl?: string | null;
       message?: string;
+      confirmationPending?: boolean;
     }
   | { ok: false; error: string };
 
@@ -74,28 +76,26 @@ export function KarmaGrowActions({
   const [pendingKey, setPendingKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [earnedFromStep, setEarnedFromStep] = useState(0);
   const [consentByKey, setConsentByKey] = useState<Record<string, boolean>>(
     {}
   );
   const [pending, startTransition] = useTransition();
 
-  const earnedFromStep = useMemo(
-    () =>
-      activities
-        .filter((a) => a.completed)
-        .reduce((sum, a) => sum + a.points, 0),
-    [activities]
-  );
-
-  function markCompleted(key: string, points: number) {
-    setActivities((prev) =>
-      prev.map((a) => (a.key === key ? { ...a, completed: true } : a))
-    );
+  function markAwarded(activity: SignupKarmaActivity, points: number) {
+    if (activity.isOneTime) {
+      setActivities((prev) =>
+        prev.map((a) =>
+          a.key === activity.key ? { ...a, completed: true } : a
+        )
+      );
+    }
     setScore((s) => s + points);
+    setEarnedFromStep((earned) => earned + points);
   }
 
   async function handleClickOut(activity: SignupKarmaActivity) {
-    if (activity.completed || pendingKey) return;
+    if ((activity.isOneTime && activity.completed) || pendingKey) return;
     setError(null);
     setMessage(null);
     setPendingKey(activity.key);
@@ -105,19 +105,17 @@ export function KarmaGrowActions({
         setError(result.error);
         return;
       }
-      const url = result.targetUrl || activity.targetUrl;
-      if (url) {
-        window.open(url, '_blank', 'noopener,noreferrer');
-      }
       if (result.awarded && result.points) {
-        markCompleted(activity.key, result.points);
+        markAwarded(activity, result.points);
         setMessage(`+${result.points} karma — ${activity.label}`);
       } else if (result.alreadyAwarded) {
-        setActivities((prev) =>
-          prev.map((a) =>
-            a.key === activity.key ? { ...a, completed: true } : a
-          )
-        );
+        if (activity.isOneTime) {
+          setActivities((prev) =>
+            prev.map((a) =>
+              a.key === activity.key ? { ...a, completed: true } : a
+            )
+          );
+        }
         setMessage('Already completed.');
       }
     } finally {
@@ -126,7 +124,7 @@ export function KarmaGrowActions({
   }
 
   async function handleNewsletter(activity: SignupKarmaActivity) {
-    if (activity.completed || pendingKey) return;
+    if ((activity.isOneTime && activity.completed) || pendingKey) return;
     const consent = consentByKey[activity.key] === true;
     if (!consent) {
       setError('Check the consent box to subscribe.');
@@ -150,14 +148,16 @@ export function KarmaGrowActions({
         return;
       }
       if (result.awarded && result.points) {
-        markCompleted(activity.key, result.points);
+        markAwarded(activity, result.points);
         setMessage(`+${result.points} karma — subscribed to ${activity.label}`);
       } else if (result.alreadyAwarded) {
-        setActivities((prev) =>
-          prev.map((a) =>
-            a.key === activity.key ? { ...a, completed: true } : a
-          )
-        );
+        if (activity.isOneTime) {
+          setActivities((prev) =>
+            prev.map((a) =>
+              a.key === activity.key ? { ...a, completed: true } : a
+            )
+          );
+        }
         setMessage('Already subscribed / completed.');
       } else {
         setMessage(result.message || 'Subscribed.');
@@ -198,7 +198,7 @@ export function KarmaGrowActions({
             </span>
             {earnedFromStep > 0 ? (
               <span className="ml-2 text-sm font-medium text-emerald-700">
-                (+{earnedFromStep} from completed actions)
+                (+{earnedFromStep} earned this visit)
               </span>
             ) : null}
           </p>
@@ -227,12 +227,16 @@ export function KarmaGrowActions({
             activity.fulfillment === 'IN_APP' &&
             (activity.providerKey ?? '').toLowerCase() === 'beehiiv';
           const isClickOut = activity.fulfillment === 'CLICK_OUT';
+          const locked = activity.isOneTime && activity.completed;
+          const clickTarget = isClickOut
+            ? normalizeKarmaTargetUrl(activity.targetUrl)
+            : null;
 
           return (
             <li
               key={activity.id}
               className={
-                activity.completed
+                locked
                   ? 'rounded-lg border border-emerald-200 bg-emerald-50/40 p-4'
                   : 'rounded-lg border border-gray-200 bg-gray-50/50 p-4'
               }
@@ -240,7 +244,7 @@ export function KarmaGrowActions({
               <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    {activity.completed ? (
+                    {locked ? (
                       <CheckCircle2
                         className="h-5 w-5 shrink-0 text-emerald-600"
                         aria-hidden
@@ -257,7 +261,7 @@ export function KarmaGrowActions({
                     <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs font-semibold tabular-nums text-amber-900">
                       +{activity.points} karma
                     </span>
-                    {activity.completed ? (
+                    {locked ? (
                       <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-800">
                         Done
                       </span>
@@ -274,7 +278,7 @@ export function KarmaGrowActions({
                     </p>
                   ) : null}
 
-                  {isNewsletter && !activity.completed ? (
+                  {isNewsletter && !locked ? (
                     <label className="mt-3 flex items-start gap-2 text-sm text-gray-700">
                       <input
                         type="checkbox"
@@ -302,7 +306,7 @@ export function KarmaGrowActions({
                     </label>
                   ) : null}
 
-                  {isMeetup && meetupInitial && !activity.completed ? (
+                  {isMeetup && meetupInitial && !locked ? (
                     <div className="mt-3">
                       <MeetupLinkCard initial={meetupInitial} />
                       <p className="mt-2 text-xs text-gray-500">
@@ -314,15 +318,23 @@ export function KarmaGrowActions({
                 </div>
 
                 <div className="shrink-0 sm:pt-0.5">
-                  {activity.completed ? null : isClickOut ? (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() =>
+                  {locked ? null : isClickOut && clickTarget ? (
+                    <a
+                      href={clickTarget}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-disabled={busy}
+                      onClick={(event) => {
+                        if (busy) {
+                          event.preventDefault();
+                          return;
+                        }
+                        // The anchor opens during the trusted user gesture;
+                        // the award request continues independently.
                         startTransition(() => {
                           void handleClickOut(activity);
-                        })
-                      }
+                        });
+                      }}
                       className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-nebula-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-nebula-600 disabled:opacity-50 sm:w-auto"
                     >
                       {busy ? (
@@ -331,7 +343,11 @@ export function KarmaGrowActions({
                         <ExternalLink className="h-4 w-4" aria-hidden />
                       )}
                       Open &amp; earn
-                    </button>
+                    </a>
+                  ) : isClickOut ? (
+                    <span className="text-xs text-gray-500">
+                      Link unavailable
+                    </span>
                   ) : isNewsletter ? (
                     <button
                       type="button"

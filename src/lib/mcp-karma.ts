@@ -14,6 +14,7 @@
 
 import { Prisma, type KarmaFulfillment } from '@prisma/client';
 import { prisma } from './db';
+import { requireKarmaTargetUrl } from './karma-url';
 import {
   mcpAuditActor,
   type McpAuthContext,
@@ -79,6 +80,31 @@ function optInt(v: unknown): number | undefined {
   return undefined;
 }
 
+function optionalBooleanParam(
+  params: Record<string, unknown>,
+  key: string
+): boolean | undefined {
+  if (params[key] === undefined) return undefined;
+  const parsed = optBool(params[key]);
+  if (parsed === undefined) throw new Error(`${key} must be a boolean`);
+  return parsed;
+}
+
+function optionalIntegerParam(
+  params: Record<string, unknown>,
+  key: string
+): number | undefined {
+  if (params[key] === undefined) return undefined;
+  const parsed = optInt(params[key]);
+  if (parsed === undefined) throw new Error(`${key} must be a whole number`);
+  return parsed;
+}
+
+function optionalTargetUrl(v: unknown): string | null {
+  if (v === undefined || v === null || v === '') return null;
+  return requireKarmaTargetUrl(v);
+}
+
 function normalizeKey(raw: string): string {
   return raw
     .trim()
@@ -104,15 +130,17 @@ function parseProviderConfig(
 ): Prisma.InputJsonValue | typeof Prisma.JsonNull | undefined {
   if (v === undefined) return undefined;
   if (v === null) return Prisma.JsonNull;
+  let parsed: unknown = v;
   if (typeof v === 'string') {
     try {
-      return JSON.parse(v) as Prisma.InputJsonValue;
+      parsed = JSON.parse(v) as unknown;
     } catch {
       throw new Error('providerConfig must be a JSON object or null');
     }
   }
-  if (typeof v === 'object') {
-    return v as Prisma.InputJsonValue;
+  if (parsed === null) return Prisma.JsonNull;
+  if (typeof parsed === 'object' && !Array.isArray(parsed)) {
+    return parsed as Prisma.InputJsonObject;
   }
   throw new Error('providerConfig must be a JSON object or null');
 }
@@ -167,34 +195,67 @@ const ACTIVITY_SELECT = {
  */
 export async function listKarmaActivityTool(
   params: Record<string, unknown>,
-  _ctx: McpAuthContext,
+  ctx: McpAuthContext,
   _eventId: string | null
 ) {
   const where: Prisma.KarmaActivityWhereInput = {};
-  const isActive = optBool(params.isActive);
+  const isActive = optionalBooleanParam(params, 'isActive');
   if (isActive !== undefined) where.isActive = isActive;
   const category = str(params.category)?.trim();
   if (category) where.category = category;
   const fulfillment = parseFulfillment(params.fulfillment);
   if (fulfillment) where.fulfillment = fulfillment;
 
-  if ('organizationId' in params) {
+  const isSystemAdmin =
+    ctx.role === 'cos_admin' && (ctx.principalType ?? 'API_KEY') === 'API_KEY';
+  if (isSystemAdmin && 'organizationId' in params) {
     const orgRaw = params.organizationId;
     if (orgRaw === null || orgRaw === 'null' || orgRaw === '') {
       where.organizationId = null;
     } else if (typeof orgRaw === 'string' && orgRaw.trim()) {
       where.organizationId = orgRaw.trim();
+    } else {
+      throw new Error('organizationId must be a tenant id or null');
     }
+  } else if (!isSystemAdmin) {
+    // ConferenceOS deployments have one Organization singleton and Event has
+    // no organization edge. Non-system readers may see only site-wide rows
+    // plus rows belonging to that deployment's singleton.
+    const siteOrganization = await prisma.organization.findFirst({
+      select: { id: true },
+      orderBy: { createdAt: 'asc' },
+    });
+    where.OR = [
+      { organizationId: null },
+      ...(siteOrganization ? [{ organizationId: siteOrganization.id }] : []),
+    ];
   }
 
-  const rows = await prisma.karmaActivity.findMany({
-    where,
-    orderBy: [{ sortOrder: 'asc' }, { key: 'asc' }],
-    select: ACTIVITY_SELECT,
-    take: 500,
-  });
+  const limit = optionalIntegerParam(params, 'limit') ?? 100;
+  if (limit < 1 || limit > 100) {
+    throw new Error('limit must be a whole number 1–100');
+  }
+  const cursor = str(params.cursor)?.trim();
+  if (params.cursor !== undefined && !cursor) {
+    throw new Error('cursor must be a non-empty activity id');
+  }
 
-  return { count: rows.length, activities: rows };
+  const page = await prisma.karmaActivity.findMany({
+    where,
+    orderBy: [{ sortOrder: 'asc' }, { key: 'asc' }, { id: 'asc' }],
+    select: ACTIVITY_SELECT,
+    take: limit + 1,
+    ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+  });
+  const hasMore = page.length > limit;
+  const rows = hasMore ? page.slice(0, limit) : page;
+
+  return {
+    count: rows.length,
+    hasMore,
+    nextCursor: hasMore ? rows[rows.length - 1]?.id ?? null : null,
+    activities: rows,
+  };
 }
 
 /**
@@ -212,21 +273,24 @@ export async function createKarmaActivityTool(
     throw new Error('points must be a whole number 0–100000');
   }
 
+  const isOneTime = optionalBooleanParam(params, 'isOneTime') ?? false;
+  const sortOrder = optionalIntegerParam(params, 'sortOrder') ?? 0;
+  const isActive = optionalBooleanParam(params, 'isActive') ?? true;
   const data: Prisma.KarmaActivityCreateInput = {
     key,
     label,
     points,
     description: str(params.description)?.trim() || null,
     eventDescription: str(params.eventDescription)?.trim() || null,
-    isOneTime: optBool(params.isOneTime) === true,
+    isOneTime,
     fulfillment: parseFulfillment(params.fulfillment) ?? null,
-    targetUrl: str(params.targetUrl)?.trim() || null,
+    targetUrl: optionalTargetUrl(params.targetUrl),
     providerKey: str(params.providerKey)?.trim() || null,
     incentiveCopy: str(params.incentiveCopy)?.trim() || null,
     category: str(params.category)?.trim() || null,
     iconUrl: str(params.iconUrl)?.trim() || null,
-    sortOrder: optInt(params.sortOrder) ?? 0,
-    isActive: optBool(params.isActive) !== false,
+    sortOrder,
+    isActive,
   };
 
   const providerConfig = parseProviderConfig(params.providerConfig);
@@ -310,7 +374,7 @@ export async function updateKarmaActivityTool(
     data.eventDescription = str(params.eventDescription)?.trim() || null;
   }
   if (params.isOneTime !== undefined) {
-    data.isOneTime = optBool(params.isOneTime) === true;
+    data.isOneTime = optionalBooleanParam(params, 'isOneTime');
   }
   if (params.fulfillment !== undefined) {
     data.fulfillment =
@@ -319,7 +383,7 @@ export async function updateKarmaActivityTool(
         : parseFulfillment(params.fulfillment) ?? null;
   }
   if (params.targetUrl !== undefined) {
-    data.targetUrl = str(params.targetUrl)?.trim() || null;
+    data.targetUrl = optionalTargetUrl(params.targetUrl);
   }
   if (params.providerKey !== undefined) {
     data.providerKey = str(params.providerKey)?.trim() || null;
@@ -337,10 +401,10 @@ export async function updateKarmaActivityTool(
     data.iconUrl = str(params.iconUrl)?.trim() || null;
   }
   if (params.sortOrder !== undefined) {
-    data.sortOrder = optInt(params.sortOrder) ?? existing.sortOrder;
+    data.sortOrder = optionalIntegerParam(params, 'sortOrder');
   }
   if (params.isActive !== undefined) {
-    data.isActive = optBool(params.isActive) === true;
+    data.isActive = optionalBooleanParam(params, 'isActive');
   }
   if (params.organizationId !== undefined) {
     const orgId = str(params.organizationId)?.trim();
@@ -361,9 +425,29 @@ export async function updateKarmaActivityTool(
     select: ACTIVITY_SELECT,
   });
 
+  const auditedPatch: Record<string, unknown> = {};
+  for (const field of [
+    'label',
+    'points',
+    'description',
+    'eventDescription',
+    'isOneTime',
+    'fulfillment',
+    'targetUrl',
+    'providerKey',
+    'providerConfig',
+    'incentiveCopy',
+    'category',
+    'iconUrl',
+    'sortOrder',
+    'organizationId',
+    'isActive',
+  ] as const) {
+    if (params[field] !== undefined) auditedPatch[field] = updated[field];
+  }
   await auditKarmaWrite(ctx, 'karma_activity.update', updated.id, {
     key: updated.key,
-    patch: data,
+    patch: auditedPatch,
   });
 
   return updated;
@@ -393,6 +477,14 @@ export const MCP_KARMA_TOOLS: readonly McpKarmaToolFragment[] = [
           type: 'string',
           description:
             'Tenant id; pass null or "null" for site-wide rows only. Omit for all.',
+        },
+        cursor: {
+          type: 'string',
+          description: 'Opaque activity id returned as nextCursor',
+        },
+        limit: {
+          type: 'number',
+          description: 'Page size, whole number 1–100 (default 100)',
         },
       },
     },

@@ -61,6 +61,20 @@ export type AwardKarmaResult =
       activityKey: string;
     };
 
+/** Length-prefix the user id so no delimiter ambiguity can collide claims. */
+function oneTimeAwardKey(clerkUserId: string, activityKey: string): string {
+  return `${clerkUserId.length}:${clerkUserId}:${activityKey}`;
+}
+
+function isPrismaUniqueConstraintError(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    (error as { code?: unknown }).code === 'P2002'
+  );
+}
+
 /** Seed row shape for default + community signup catalog (#1066). */
 export type DefaultKarmaActivitySeed = {
   key: string;
@@ -327,19 +341,31 @@ export async function awardKarma(
     }
   }
 
-  const entry = await client.karmaLedgerEntry.create({
-    data: {
-      clerkUserId: uid,
-      activityKey: key,
-      points: activity.points,
-      eventId: options.eventId ?? null,
-      metadata:
-        options.metadata != null
-          ? (options.metadata as Prisma.InputJsonValue)
-          : undefined,
-    },
-    select: { id: true, points: true },
-  });
+  let entry: { id: string; points: number };
+  try {
+    entry = await client.karmaLedgerEntry.create({
+      data: {
+        clerkUserId: uid,
+        activityKey: key,
+        oneTimeKey: oneTime ? oneTimeAwardKey(uid, key) : null,
+        points: activity.points,
+        eventId: options.eventId ?? null,
+        metadata:
+          options.metadata != null
+            ? (options.metadata as Prisma.InputJsonValue)
+            : undefined,
+      },
+      select: { id: true, points: true },
+    });
+  } catch (error) {
+    // Two first-time requests can both pass the historical ledger lookup.
+    // The nullable unique claim is the database-enforced arbiter; the loser
+    // gets the same idempotent result as a later retry.
+    if (oneTime && isPrismaUniqueConstraintError(error)) {
+      return { awarded: false, reason: 'already_awarded', activityKey: key };
+    }
+    throw error;
+  }
 
   return {
     awarded: true,

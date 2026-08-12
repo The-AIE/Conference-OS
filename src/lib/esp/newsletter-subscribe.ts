@@ -66,8 +66,18 @@ export function resolveBeehiivSubscribeTarget(
 }
 
 export type PushBeehiivSubscribeResult =
-  | { ok: true; externalId: string }
+  | {
+      ok: true;
+      externalId: string;
+      status?: string;
+      /** True only when Beehiiv explicitly reports an active subscription. */
+      active: boolean;
+    }
   | { ok: false; error: string; skipped?: boolean };
+
+function isActiveBeehiivStatus(status: string | undefined): boolean {
+  return status?.trim().toLowerCase() === "active";
+}
 
 /**
  * Push an email to Beehiiv. Callers must only invoke this when
@@ -82,7 +92,12 @@ export async function pushEmailToBeehiiv(params: {
   eventSlug?: string | null;
   publicationId: string;
   tags?: string[];
-  createProvider?: (publicationId: string) => BeehiivProvider;
+  /** Per Beehiiv request; a new contact can make two sequential requests. */
+  timeoutMs?: number;
+  createProvider?: (
+    publicationId: string,
+    timeoutMs?: number
+  ) => BeehiivProvider;
 }): Promise<PushBeehiivSubscribeResult> {
   const publicationId = params.publicationId.trim();
   if (!publicationId) {
@@ -92,8 +107,9 @@ export async function pushEmailToBeehiiv(params: {
   try {
     const create =
       params.createProvider ??
-      ((id: string) => new BeehiivProvider({ publicationId: id }));
-    const provider = create(publicationId);
+      ((id: string, timeoutMs?: number) =>
+        new BeehiivProvider({ publicationId: id, timeoutMs }));
+    const provider = create(publicationId, params.timeoutMs);
 
     const existing = await provider.getContact(params.email);
     if (existing) {
@@ -105,7 +121,12 @@ export async function pushEmailToBeehiiv(params: {
           // Tag application is best-effort; already subscribed is success.
         }
       }
-      return { ok: true, externalId: existing.externalId };
+      return {
+        ok: true,
+        externalId: existing.externalId,
+        status: existing.status,
+        active: isActiveBeehiivStatus(existing.status),
+      };
     }
 
     const result = await provider.addContact({
@@ -116,7 +137,12 @@ export async function pushEmailToBeehiiv(params: {
       tags: params.tags ?? (params.eventSlug ? [`event:${params.eventSlug}`] : []),
     });
 
-    return { ok: true, externalId: result.externalId };
+    return {
+      ok: true,
+      externalId: result.externalId,
+      status: result.status,
+      active: isActiveBeehiivStatus(result.status),
+    };
   } catch (error) {
     const message =
       error instanceof Error ? error.message : "Beehiiv subscribe failed";

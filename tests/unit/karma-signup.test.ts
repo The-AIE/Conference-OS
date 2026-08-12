@@ -47,6 +47,7 @@ import {
   listSignupKarmaActivities,
   subscribeNewsletterForKarma,
 } from '@/lib/karma-signup';
+import { normalizeKarmaTargetUrl } from '@/lib/karma-url';
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -69,6 +70,14 @@ describe('isSignupActionReady', () => {
         targetUrl: 'https://x.com/example',
       })
     ).toBe(true);
+    expect(
+      isSignupActionReady({
+        key: 'follow_x',
+        fulfillment: 'CLICK_OUT',
+        targetUrl: 'javascript:alert(1)',
+      })
+    ).toBe(false);
+    expect(normalizeKarmaTargetUrl('http://example.com')).toBeNull();
   });
 
   it('allows meetup_member and beehiiv IN_APP rows', () => {
@@ -287,6 +296,8 @@ describe('subscribeNewsletterForKarma', () => {
     mocks.pushEmailToBeehiiv.mockResolvedValueOnce({
       ok: true,
       externalId: 'sub_1',
+      status: 'active',
+      active: true,
     });
     mocks.karmaLedgerFindFirst.mockResolvedValueOnce(null);
     mocks.karmaLedgerCreate.mockResolvedValueOnce({ id: 'e1', points: 20 });
@@ -313,8 +324,36 @@ describe('subscribeNewsletterForKarma', () => {
       expect.objectContaining({
         email: 'a@example.com',
         publicationId: 'pub_abc',
+        timeoutMs: 3_000,
       })
     );
+  });
+
+  it('does not award while Beehiiv double opt-in is pending', async () => {
+    mocks.karmaActivityFindUnique.mockResolvedValueOnce(baseActivity);
+    mocks.pushEmailToBeehiiv.mockResolvedValueOnce({
+      ok: true,
+      externalId: 'sub_pending',
+      status: 'validating',
+      active: false,
+    });
+
+    const result = await subscribeNewsletterForKarma({
+      clerkUserId: 'user_1',
+      activityKey: 'newsletter_subscribe',
+      email: 'a@example.com',
+      consent: true,
+      consentText: 'I agree',
+    });
+
+    expect(result).toMatchObject({
+      ok: true,
+      awarded: false,
+      points: 0,
+      confirmationPending: true,
+    });
+    expect(mocks.attendeeConsentCreate).toHaveBeenCalledTimes(1);
+    expect(mocks.karmaLedgerCreate).not.toHaveBeenCalled();
   });
 
   it('does not award when Beehiiv fails (consent still logged)', async () => {
@@ -355,6 +394,7 @@ describe('subscribeNewsletterForKarma', () => {
 
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.reason).toBe('beehiiv_unconfigured');
+    expect(mocks.attendeeConsentCreate).not.toHaveBeenCalled();
     expect(mocks.karmaLedgerCreate).not.toHaveBeenCalled();
   });
 

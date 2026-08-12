@@ -89,6 +89,7 @@ describe('pushEmailToBeehiiv (#720)', () => {
     const addContact = vi.fn().mockResolvedValue({
       externalId: 'sub_1',
       email: 'ada@example.com',
+      status: 'active',
     });
     const applyTag = vi.fn();
 
@@ -105,7 +106,12 @@ describe('pushEmailToBeehiiv (#720)', () => {
         }) as never,
     });
 
-    expect(result).toEqual({ ok: true, externalId: 'sub_1' });
+    expect(result).toEqual({
+      ok: true,
+      externalId: 'sub_1',
+      status: 'active',
+      active: true,
+    });
     expect(addContact).toHaveBeenCalledWith(
       expect.objectContaining({
         email: 'ada@example.com',
@@ -120,6 +126,7 @@ describe('pushEmailToBeehiiv (#720)', () => {
     const getContact = vi.fn().mockResolvedValue({
       externalId: 'sub_existing',
       email: 'ada@example.com',
+      status: 'active',
       tags: [],
       customFields: {},
     });
@@ -138,7 +145,12 @@ describe('pushEmailToBeehiiv (#720)', () => {
         }) as never,
     });
 
-    expect(result).toEqual({ ok: true, externalId: 'sub_existing' });
+    expect(result).toEqual({
+      ok: true,
+      externalId: 'sub_existing',
+      status: 'active',
+      active: true,
+    });
     expect(addContact).not.toHaveBeenCalled();
     expect(applyTag).toHaveBeenCalledWith('sub_existing', 'stay-in-the-loop');
   });
@@ -152,6 +164,31 @@ describe('pushEmailToBeehiiv (#720)', () => {
       ok: false,
       error: 'Beehiiv publication not configured',
       skipped: true,
+    });
+  });
+
+  it('surfaces validating status and forwards a bounded timeout', async () => {
+    const getContact = vi.fn().mockResolvedValue(null);
+    const addContact = vi.fn().mockResolvedValue({
+      externalId: 'sub_pending',
+      email: 'ada@example.com',
+      status: 'validating',
+    });
+    const createProvider = vi.fn(() => ({ getContact, addContact }) as never);
+
+    const result = await pushEmailToBeehiiv({
+      email: 'ada@example.com',
+      publicationId: 'pub_1',
+      timeoutMs: 3_000,
+      createProvider,
+    });
+
+    expect(createProvider).toHaveBeenCalledWith('pub_1', 3_000);
+    expect(result).toEqual({
+      ok: true,
+      externalId: 'sub_pending',
+      status: 'validating',
+      active: false,
     });
   });
 

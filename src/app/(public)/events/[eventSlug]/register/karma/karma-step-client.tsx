@@ -40,7 +40,7 @@ export function KarmaGrowStepClient({
   const router = useRouter();
 
   async function onClickOut(activityKey: string): Promise<KarmaGrowActionResult> {
-    return awardFollowClickAction(activityKey, eventId);
+    return awardFollowClickAction(activityKey, { eventId, eventSlug });
   }
 
   async function onNewsletterSubscribe(input: {

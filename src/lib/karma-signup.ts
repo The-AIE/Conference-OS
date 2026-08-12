@@ -25,6 +25,7 @@ import {
   type EventEspConfig,
 } from '@/lib/esp/newsletter-subscribe';
 import { MEETUP_MEMBER_KARMA_KEY } from '@/lib/meetup-member-link';
+import { normalizeKarmaTargetUrl } from '@/lib/karma-url';
 
 /** AttendeeConsent.purpose prefix for newsletter karma opt-ins. */
 export const NEWSLETTER_KARMA_CONSENT_PURPOSE_PREFIX =
@@ -83,7 +84,7 @@ export function isSignupActionReady(activity: {
     return false;
   }
   if (activity.fulfillment === 'CLICK_OUT') {
-    return Boolean(activity.targetUrl?.trim());
+    return normalizeKarmaTargetUrl(activity.targetUrl) !== null;
   }
   // IN_APP: meetup is always ready when active; newsletters are ready when
   // provider is beehiiv (publication may come from row config or env).
@@ -218,7 +219,7 @@ export async function awardClickOutKarma(input: {
   if (activity.fulfillment !== 'CLICK_OUT') {
     return { awarded: false, reason: 'invalid_fulfillment', activityKey: key };
   }
-  const targetUrl = activity.targetUrl?.trim() ?? '';
+  const targetUrl = normalizeKarmaTargetUrl(activity.targetUrl);
   if (!targetUrl) {
     return { awarded: false, reason: 'missing_target', activityKey: key };
   }
@@ -238,6 +239,7 @@ export type NewsletterSubscribeKarmaResult =
       activityKey: string;
       externalId?: string;
       alreadySubscribed?: boolean;
+      confirmationPending?: boolean;
     }
   | {
       ok: false;
@@ -345,25 +347,6 @@ export async function subscribeNewsletterForKarma(input: {
     input.consentText?.trim() ||
     `I agree to subscribe to ${activity.label} and receive email from the list operator.`;
 
-  // Evidence first — even if Beehiiv fails we keep the consent timestamp.
-  await prisma.attendeeConsent.create({
-    data: {
-      eventId: input.eventId ?? null,
-      clerkUserId: uid,
-      attendeeEmail: email,
-      purpose: `${NEWSLETTER_KARMA_CONSENT_PURPOSE_PREFIX}${key}`,
-      consentText,
-      consentVersion: NEWSLETTER_KARMA_CONSENT_VERSION,
-      granted: true,
-      scope: {
-        purpose: 'newsletter_subscribe',
-        activityKey: key,
-        providerKey: 'beehiiv',
-      } as Prisma.InputJsonValue,
-      sourceIp: input.sourceIp ?? null,
-    },
-  });
-
   const rowPublication = publicationIdFromConfig(activity.providerConfig);
   const target =
     rowPublication != null
@@ -380,6 +363,27 @@ export async function subscribeNewsletterForKarma(input: {
     };
   }
 
+  // Resolve a usable destination before recording consent. Once configured,
+  // evidence is durable before any fallible provider call.
+  await prisma.attendeeConsent.create({
+    data: {
+      eventId: input.eventId ?? null,
+      clerkUserId: uid,
+      attendeeEmail: email,
+      purpose: `${NEWSLETTER_KARMA_CONSENT_PURPOSE_PREFIX}${key}`,
+      consentText,
+      consentVersion: NEWSLETTER_KARMA_CONSENT_VERSION,
+      granted: true,
+      scope: {
+        purpose: 'newsletter_subscribe',
+        activityKey: key,
+        providerKey: 'beehiiv',
+        publicationId: target.publicationId,
+      } as Prisma.InputJsonValue,
+      sourceIp: input.sourceIp ?? null,
+    },
+  });
+
   const push = await pushEmailToBeehiiv({
     email,
     eventSlug: input.eventSlug,
@@ -387,6 +391,7 @@ export async function subscribeNewsletterForKarma(input: {
     tags: input.eventSlug
       ? [`event:${input.eventSlug}`, `karma:${key}`]
       : [`karma:${key}`],
+    timeoutMs: 3_000,
   });
 
   if (!push.ok) {
@@ -398,6 +403,21 @@ export async function subscribeNewsletterForKarma(input: {
     };
   }
 
+  // Beehiiv can accept a create request while double opt-in leaves the
+  // subscription in "validating". Do not let points imply active consent.
+  // After the recipient confirms, retrying this action observes "active" and
+  // awards once via the ledger claim.
+  if (!push.active) {
+    return {
+      ok: true,
+      awarded: false,
+      points: 0,
+      activityKey: key,
+      externalId: push.externalId,
+      confirmationPending: true,
+    };
+  }
+
   const award = await awardKarma(uid, key, {
     eventId: input.eventId,
     metadata: {
@@ -406,6 +426,7 @@ export async function subscribeNewsletterForKarma(input: {
       publicationId: target.publicationId,
       source: 'signup_step',
       externalId: push.externalId,
+      subscriptionStatus: push.status,
     },
   });
 

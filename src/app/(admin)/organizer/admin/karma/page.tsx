@@ -53,8 +53,8 @@ export default async function KarmaAdminPage() {
         <h1 className="mt-1 text-3xl font-bold text-white">Karma activities</h1>
         <p className="mt-2 max-w-2xl text-gray-400">
           Catalog of point-earning actions. Editing points affects future awards
-          only — ledger rows keep the snapshot at award time. One-time is a
-          column on each row (#1066) — community signup actions use
+          only — ledger rows keep the snapshot at award time. One-time is marked
+          beneath each row&apos;s key (#1066) — community signup actions use
           fulfillment CLICK_OUT / IN_APP. Inactive or unconfigured rows do not
           appear on the post-registration step.
         </p>

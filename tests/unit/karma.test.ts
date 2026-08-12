@@ -136,6 +136,9 @@ describe('awardKarma', () => {
       activityKey: 'profile_complete',
     });
     expect(mocks.karmaLedgerCreate).toHaveBeenCalledTimes(1);
+    expect(mocks.karmaLedgerCreate.mock.calls[0][0].data.oneTimeKey).toBe(
+      '6:user_1:profile_complete'
+    );
 
     // Second award: ledger already has the one-time row.
     mocks.karmaLedgerFindFirst.mockResolvedValueOnce({ id: 'entry_1' });
@@ -171,6 +174,23 @@ describe('awardKarma', () => {
     expect(mocks.karmaLedgerCreate).toHaveBeenCalledTimes(1);
   });
 
+  it('maps a concurrent one-time unique collision to already_awarded', async () => {
+    mocks.karmaActivityFindUnique.mockResolvedValue({
+      key: 'follow_x',
+      points: 15,
+      isActive: true,
+      isOneTime: true,
+    });
+    mocks.karmaLedgerFindFirst.mockResolvedValueOnce(null);
+    mocks.karmaLedgerCreate.mockRejectedValueOnce({ code: 'P2002' });
+
+    await expect(awardKarma('user_1', 'follow_x')).resolves.toEqual({
+      awarded: false,
+      reason: 'already_awarded',
+      activityKey: 'follow_x',
+    });
+  });
+
   it('allows multi-award when isOneTime is false even if key was historically one-time shaped', async () => {
     mocks.karmaActivityFindUnique.mockResolvedValue({
       key: 'custom_repeatable',
@@ -188,6 +208,7 @@ describe('awardKarma', () => {
     expect(b.awarded).toBe(true);
     expect(mocks.karmaLedgerFindFirst).not.toHaveBeenCalled();
     expect(mocks.karmaLedgerCreate).toHaveBeenCalledTimes(2);
+    expect(mocks.karmaLedgerCreate.mock.calls[0][0].data.oneTimeKey).toBeNull();
   });
 
   it('allows multi-award activities and snapshots points', async () => {

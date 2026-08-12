@@ -23,11 +23,15 @@ export interface UpdateContactParams {
 export interface EspContactResult {
   externalId: string;
   email: string;
+  /** Provider lifecycle status when the API exposes one (e.g. Beehiiv). */
+  status?: string;
 }
 
 export interface EspContact {
   externalId: string;
   email: string;
+  /** Provider lifecycle status; callers must fail closed when it is absent. */
+  status?: string;
   tags: string[];
   customFields: Record<string, string>;
 }
