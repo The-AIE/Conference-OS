@@ -329,7 +329,7 @@ export function buildDispatchPacket(issue, preflightResult, options = {}) {
   lines.push(
     `**Labels:** ${(meta.labels ?? labelNames(issue)).join(", ") || "(none)"}`
   );
-  lines.push(`**URL:** ${issue.url ?? `https://github.com/mrhinkle/conference-os/issues/${issue.number}`}`);
+  lines.push(`**URL:** ${issue.url ?? `https://github.com/The-AIE/conference-os/issues/${issue.number}`}`);
   lines.push("");
   lines.push("## Contract");
   lines.push("");

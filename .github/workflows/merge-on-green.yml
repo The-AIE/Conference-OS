@@ -59,7 +59,10 @@ concurrency:
 jobs:
   merge:
     name: Merge routine PRs on green
-    if: github.repository == 'mrhinkle/conference-os'
+    # github.repository is the repository's canonical full name. Keep this
+    # explicit guard so forks never run the merge captain; repository ownership
+    # is no longer the business fact this control relies on.
+    if: github.repository == 'The-AIE/conference-os'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout trusted default-branch captain

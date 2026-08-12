@@ -4,7 +4,7 @@
 
 set -euo pipefail
 
-REPO="${RELEASE_MANAGER_REPO:-mrhinkle/conference-os}"
+REPO="${RELEASE_MANAGER_REPO:-The-AIE/conference-os}"
 OWNER="${REPO%%/*}"
 NAME="${REPO#*/}"
 

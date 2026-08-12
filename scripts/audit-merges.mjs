@@ -89,7 +89,7 @@ export const POLICY = Object.freeze({
 
 export function parseArguments(argv) {
   const args = {
-    repo: process.env.GITHUB_REPOSITORY ?? "mrhinkle/conference-os",
+    repo: process.env.GITHUB_REPOSITORY ?? "The-AIE/conference-os",
     limit: DEFAULT_LIMIT,
     input: null,
     output: null,
@@ -142,7 +142,7 @@ export function helpText() {
 Read-only last-N merge audit by merged_at (#827 / #774E).
 
 Options:
-  --repo owner/name     Repository (default: mrhinkle/conference-os)
+  --repo owner/name     Repository (default: The-AIE/conference-os)
   --limit N, -n N       Number of merges by merged_at (default: ${DEFAULT_LIMIT})
   --input path.json     Offline fixture file (skips GitHub fetch)
   --output path         Write report to path (in addition to stdout)
@@ -842,7 +842,7 @@ function tallyLine(tally) {
 /**
  * Markdown report. Never includes tokens, env values, or credential-bearing URLs.
  */
-export function renderMarkdownReport(result, { repo = "mrhinkle/conference-os" } = {}) {
+export function renderMarkdownReport(result, { repo = "The-AIE/conference-os" } = {}) {
   const { summary, grade, audits, duplicates, bursts, policyViolations } =
     result;
   const generated =

@@ -749,6 +749,8 @@ test("the workflow merges from trusted default-branch code, serialized, and neve
   assert.match(workflow, /group: merge-on-green/);
   assert.match(workflow, /cancel-in-progress: false/);
   assert.match(workflow, /node scripts\/merge-on-green\.mjs/);
+  assert.match(workflow, /if: github\.repository == 'The-AIE\/conference-os'/);
+  assert.doesNotMatch(workflow, /github\.repository == 'mrhinkle\/conference-os'/);
   // The dispatch input reaches the shell only through the environment, is
   // rejected unless it is digits, and is passed as a quoted argument.
   assert.match(workflow, /PULL_NUMBER: \$\{\{ inputs\.pull_number \}\}/);
