@@ -20,8 +20,18 @@ permissions:
   statuses: write
 
 concurrency:
+  # Each run re-evaluates the FULL current PR state fresh (not incremental),
+  # so a superseded run's result is always subsumed by the run that follows
+  # it on the same head/comment-state — cancelling it loses nothing. This
+  # workflow fires on 4 event families (pull_request_target, review, review
+  # comment, issue comment); a routine burst of activity on one PR (e.g. a
+  # Codex comment, a Grok comment, an owner attestation, an edit, all within
+  # a minute or two) previously queued that many full sequential runs instead
+  # of collapsing to the last one. 2026-08-11 CI-cost audit: this was the
+  # single largest run-count driver (531 of ~2,000 total runs that month,
+  # ~27%) against a fully-consumed included-minutes allowance.
   group: pr-review-evidence-${{ github.event.pull_request.number || github.event.issue.number }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   review-evidence:
