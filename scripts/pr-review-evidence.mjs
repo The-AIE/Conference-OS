@@ -259,6 +259,36 @@ function ownerAttestationEvidence(comment, ownerLogin, headSha) {
     : null;
 }
 
+// Debugging aid for exactly the shape of incident that motivated it
+// (2026-08-11): a comment whose login and head-sha both match, tagged with
+// the right marker, still evaluates to `evidenceType: "none"` with no way to
+// tell why from the check's own output — the previous incident took several
+// rounds of log-spelunking to even learn the observed association value.
+// Finds the newest owner-login-matching, correctly-marked, correct-head
+// comment regardless of whether it passed, and reports the one field that
+// decided the outcome: the association GitHub actually reported for it.
+// `null` when no such near-miss exists (the ordinary "nobody has attested
+// yet" case, not worth explaining).
+function describeOwnerAttestationNearMiss(comments, ownerLogin, headSha) {
+  const candidates = comments
+    .filter((comment) => {
+      const evidence = parseEvidenceBlock(
+        comment?.body,
+        "owner-review-attestation:v1"
+      );
+      return (
+        evidence?.headSha === headSha &&
+        normalize(comment?.user?.login) === normalize(ownerLogin)
+      );
+    })
+    .sort((left, right) => evidenceTimestamp(right) - evidenceTimestamp(left));
+  const nearest = candidates[0];
+  if (!nearest || OWNER_ATTESTATION_ASSOCIATIONS.has(nearest.author_association)) {
+    return null;
+  }
+  return `a comment from ${normalize(nearest.user?.login)} matching this head SHA exists (id ${nearest.id}) but its author_association was "${nearest.author_association}", not one of: ${[...OWNER_ATTESTATION_ASSOCIATIONS].join(", ")}`;
+}
+
 export function evaluateReviewEvidence({
   headSha,
   classification,
@@ -576,16 +606,22 @@ export function evaluateReviewEvidence({
   // red mark on this context meaningful — a red `review-evidence` now means a
   // reviewer said no, or evidence could not be trusted. Before this split, 95
   // of the last 100 failed workflow runs on the repository were this state.
+  const nearMiss = describeOwnerAttestationNearMiss(
+    comments,
+    ownerLogin,
+    normalizedHead
+  );
+  const baseReason = ownerGated
+    ? ownerRequired
+      ? "awaiting explicit owner attestation for the current head SHA; owner-gated risk is authorized by Mark only (trusted-provider review does not satisfy secrets/billing-surface Tier-C or major-version bump gates — see docs/runbooks/merge-cadence.md)"
+      : "awaiting trusted-provider evidence or explicit owner attestation for the current head SHA; delegated risk requires a matching-capability provider review (Claude/Codex for schema and auth/consent/security-surface Tier-C, per delegation — see docs/runbooks/merge-cadence.md)"
+    : "awaiting trusted-provider evidence or explicit owner attestation for the current head SHA";
   return {
     pass: false,
     status: "pending",
     required: true,
     evidenceType: "none",
-    reason: ownerGated
-      ? ownerRequired
-        ? "awaiting explicit owner attestation for the current head SHA; owner-gated risk is authorized by Mark only (trusted-provider review does not satisfy secrets/billing-surface Tier-C or major-version bump gates — see docs/runbooks/merge-cadence.md)"
-        : "awaiting trusted-provider evidence or explicit owner attestation for the current head SHA; delegated risk requires a matching-capability provider review (Claude/Codex for schema and auth/consent/security-surface Tier-C, per delegation — see docs/runbooks/merge-cadence.md)"
-      : "awaiting trusted-provider evidence or explicit owner attestation for the current head SHA",
+    reason: nearMiss ? `${baseReason} — ${nearMiss}` : baseReason,
   };
 }
 

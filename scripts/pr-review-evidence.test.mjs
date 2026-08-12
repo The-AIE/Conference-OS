@@ -357,6 +357,47 @@ test("rejects an owner-login-matching comment with an untrusted association", ()
   assert.notEqual(result.evidenceType, "owner-attestation");
 });
 
+test("surfaces the observed association when an owner-login comment is rejected", () => {
+  // 2026-08-11 incident: a comment that looked correct in every way we could
+  // see from outside (right login, right head SHA, right marker) still kept
+  // failing, and the check's own output gave no clue why — diagnosing it took
+  // several rounds of manual log-spelunking. This is the fix: the reason
+  // string now names the actual observed association so the next occurrence
+  // of this shape is self-diagnosing from the check output alone.
+  const result = evaluateReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: TIER_C,
+    comments: [
+      evidenceComment({
+        marker: "owner-review-attestation:v1",
+        actor: "owner",
+        association: "CONTRIBUTOR",
+        app: null,
+      }),
+    ],
+    ownerLogin: "owner",
+    trustConfig: TRUST_CONFIG,
+  });
+
+  assert.equal(result.evidenceType, "none");
+  assert.match(result.reason, /author_association was "CONTRIBUTOR"/);
+});
+
+test("does not report a near-miss when the accepted association was used", () => {
+  // No comments at all, or only comments that already passed, must not
+  // spuriously claim a near-miss.
+  const result = evaluateReviewEvidence({
+    headSha: HEAD_SHA,
+    classification: TIER_C,
+    comments: [],
+    ownerLogin: "owner",
+    trustConfig: TRUST_CONFIG,
+  });
+
+  assert.equal(result.evidenceType, "none");
+  assert.doesNotMatch(result.reason, /author_association/);
+});
+
 test("a newer explicit owner rejection supersedes an older owner PASS", () => {
   const result = evaluateReviewEvidence({
     headSha: HEAD_SHA,
