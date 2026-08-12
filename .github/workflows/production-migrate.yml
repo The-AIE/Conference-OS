@@ -1,0 +1,104 @@
+name: production-migrate
+
+# Controlled production schema apply (#1290).
+#
+# Production no longer runs `prisma migrate deploy` inside the Vercel build
+# (scripts/build.mjs keeps the read-only drift CHECK only). This workflow is
+# the apply path: it runs after code is on `release` (Vercel Production Branch)
+# and applies committed migrations against the canonical production Neon
+# project using the same additive/destructive gates as the historical build.
+#
+# Explicitly NOT the staged-promotion pipeline (#462) — single-branch deploy
+# with a decoupled apply step only (design option (b)).
+#
+# Trigger is workflow_dispatch-only, not automatic on push to `release`. This
+# repo's environment protection rules (required reviewers on the
+# `production-migrate` environment below) aren't active yet — GitHub's billing
+# API rejects the protection rule despite the org showing Team plan, likely
+# entitlement propagation lag after the repo's org transfer. Manual dispatch
+# is the real gate until that resolves; once required reviewers activates,
+# `environment: production-migrate` starts enforcing automatically and this
+# trigger can be revisited.
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: production-migrate
+  cancel-in-progress: false
+
+env:
+  NODE_OPTIONS: --max-old-space-size=6144
+
+jobs:
+  apply-production-migrations:
+    name: Apply production migrations
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production-migrate
+    permissions:
+      contents: read
+    # Do NOT put NEON_API_KEY in job-level env. Only the apply step receives it.
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # workflow_dispatch lets an operator choose a workflow ref. The
+          # migration payload must still come only from the protected release
+          # branch, never from that selected ref.
+          ref: release
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Record pinned release SHA
+        run: |
+          set -euo pipefail
+          APPLY_SHA="$(git rev-parse HEAD)"
+          RELEASE_SHA="$(git rev-parse refs/remotes/origin/release)"
+          CHECKED_OUT_BRANCH="$(git branch --show-current)"
+          if [ "$CHECKED_OUT_BRANCH" != "release" ] || [ "$APPLY_SHA" != "$RELEASE_SHA" ]; then
+            echo "::error::production-migrate must apply the exact origin/release commit."
+            exit 1
+          fi
+          echo "Production migration source: release@${APPLY_SHA}"
+          {
+            echo "### Production migration source"
+            echo ""
+            echo "\`release@${APPLY_SHA}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      # Lifecycle scripts need not run for migrate deploy; prisma generate is explicit.
+      - run: npm ci --ignore-scripts
+      - run: npx prisma generate
+
+      - name: Require NEON_API_KEY (or pre-set DATABASE_URL)
+        env:
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+          DATABASE_URL: ${{ secrets.PRODUCTION_DATABASE_URL }}
+        run: |
+          set -euo pipefail
+          if [ -n "${DATABASE_URL:-}" ]; then
+            echo "PRODUCTION_DATABASE_URL secret present (value never logged)."
+            exit 0
+          fi
+          if [ -z "${NEON_API_KEY:-}" ]; then
+            echo "::error::production-migrate requires secrets.NEON_API_KEY (or secrets.PRODUCTION_DATABASE_URL)."
+            echo "NEON_API_KEY resolves the canonical production connection string via"
+            echo "config/install-database-map.json (conference-os-vercel production Neon project)."
+            exit 1
+          fi
+          echo "NEON_API_KEY present (value never logged)."
+
+      - name: Apply production migrations
+        env:
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+          # Optional override — when set, apply-production-migrations.mjs uses it
+          # directly and still refuses non-production hosts.
+          DATABASE_URL: ${{ secrets.PRODUCTION_DATABASE_URL }}
+        run: |
+          set -euo pipefail
+          echo "Running scripts/apply-production-migrations.mjs (#1290)..."
+          node scripts/apply-production-migrations.mjs
+          echo "Production migrate apply finished."

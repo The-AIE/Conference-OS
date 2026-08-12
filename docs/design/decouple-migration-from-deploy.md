@@ -1,8 +1,8 @@
 # Design: Decouple Schema Migration From Deploy
 
-**Status:** scoped, not started — needs Mark's decision before any implementation
-**Date:** 2026-08-10
-**Backlog:** filed as this doc, not yet a BACKLOG.md row (add one once a direction is picked)
+**Status:** implemented as #1290 (option (b) — decoupled apply, single-branch deploy)
+**Date:** 2026-08-10 (implemented 2026-08-11)
+**Backlog:** implemented by #1290
 **Why this doc exists:** raised 2026-08-10 as one of three build-process improvements
 ("if I had unlimited compute, ranked by leverage") after a session that ran 5 concurrent
 Grok lanes and hit real hand-serialization overhead from schema-touching PRs. This is the
@@ -11,17 +11,16 @@ prod-adjacent database — too much blast radius to implement blind. The other t
 (continuous backlog scoping, parallel multi-lens PR review) are lower-risk and are being
 built directly in this same session, not gated behind a design doc.
 
-## What's actually there today (surveyed, not assumed)
+## Historical state before #1290 (surveyed, not assumed)
 
-This repo already has a genuinely sophisticated migration-safety system — this is not a
-gap in diligence, it's a real architectural coupling that the existing safety layer works
-within rather than around:
+Before #1290, this repo already had a sophisticated migration-safety system. The problem
+was architectural coupling that the safety layer worked within rather than around:
 
 | Piece | What it does |
 |---|---|
-| `scripts/build.mjs` | Runs **inside the Vercel build itself** (`process.env.VERCEL !== "1"` throws — this only runs as part of an actual Vercel build, never standalone). Reads live schema drift, then calls `prisma migrate deploy` synchronously, before the Next.js build completes. |
+| `scripts/build.mjs` | Historically read live schema drift and called `prisma migrate deploy` synchronously before the Next.js production build completed. It now keeps only the read-only drift check for Production. |
 | `scripts/schema-diff-guard.mjs` (2,234 lines) | Classifies every pending SQL statement as additive vs. destructive, parses PL/pgSQL blocks, matches drift exceptions — the engine that decides whether a diff is safe to apply. |
-| `scripts/migrate-deploy-policy.mjs` | Production **always** runs `migrate deploy` on every build (`shouldRunMigrateDeploy` returns `true` unconditionally for `production`). Preview/dev only run it when there's actual pending drift, to avoid Postgres advisory-lock contention between overlapping preview builds (#678). |
+| `scripts/migrate-deploy-policy.mjs` | Historically made Production run `migrate deploy` on every build. It now defers Production apply; Preview/dev still apply only when actual drift is present to avoid advisory-lock contention (#678). |
 | `.github/workflows/schema-migration-guard.yml` | CI-time ordering gate — a migration directory name must sort after everything already on `main`. |
 | This session's own practice | Migration timestamps allocated centrally by the coordinator, schema-touching lanes assigned disjoint regions of `schema.prisma`, merged in ascending timestamp order — all hand-processes working around the coupling below, not a missing safety net. |
 
@@ -101,18 +100,18 @@ without requiring a new database topology. It does require committing to expand/
 discipline repo-wide going forward, which is a real process change, not just a script
 change — worth being explicit about that cost rather than presenting this as free.
 
-## Open question for Mark
+## Implemented decision
 
-Confirm (b) as the direction, or say if (c) via #462 is worth pulling forward instead. Also:
-who/what triggers the now-separate migration-apply step in (b) — fully automatic
-immediately after a successful build, or a manual approval gate? That's a real
-availability-vs-safety tradeoff or a real 1.0-adjacent human speed for a single-organizer
-production system.
+Option (b) is implemented. Production builds perform the read-only drift check but do not
+apply migrations. An operator explicitly dispatches `.github/workflows/production-migrate.yml`,
+whose `production-migrate` environment binding and fail-closed
+`scripts/apply-production-migrations.mjs` apply the canonical Production migration set. The
+manual dispatch remains the effective approval gate until environment required-reviewer
+protection is available for this repository.
+The larger staged-promotion architecture remains owned by #462.
 
 ## Readiness
 
-Not dispatch-ready. Once a direction is picked, the actual implementation needs: the exact
-new script/workflow shape, how `scripts/build.mjs` changes (does the drift-check logic move
-wholesale, or stay for verification while only the `migrate deploy` call itself moves), and
-an explicit rollback story if a migration applied under the new decoupled flow needs to be
-reverted after code already deployed against it.
+Implemented and dispatch-ready under the explicit operator gate. The build retains
+read-only verification, the separate workflow performs the apply, and the forward-only
+rollback procedure is documented in `docs/RELEASING.md`.

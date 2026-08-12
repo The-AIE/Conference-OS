@@ -21,6 +21,7 @@ import {
   retryTransientDatabaseOperation,
 } from "./retry-transient-database.mjs";
 import {
+  productionPendingDriftMessage,
   shouldRunMigrateDeploy,
   skipMigrateDeployMessage,
 } from "./migrate-deploy-policy.mjs";
@@ -206,22 +207,16 @@ async function main() {
     );
   }
 
-  // Apply committed migrations with full recorded history (issue #89). This
-  // step itself has no automatic rollback — an apply failure just fails the
-  // deployment; full history only means a *future* revert has to be a new
-  // forward migration, not that one happens automatically here.
-  // Production's `_prisma_migrations` was reconciled on 2026-07-22 via a
-  // verified `migrate resolve --applied` walk (rehearsed on a COW clone of
-  // prod first), so `migrate deploy` now applies cleanly — replacing the
-  // historical `db push --skip-generate`, which left no migration history at
-  // all. The additive gate above still refuses any non-additive drift
-  // before we apply; the post-verify below confirms the database matches
-  // prisma/schema.prisma afterward. Never reintroduce `db push` here.
+  // Apply committed migrations with full recorded history (issue #89), except
+  // on production (#1290): production apply is decoupled into the post-release
+  // workflow (scripts/apply-production-migrations.mjs /
+  // .github/workflows/production-migrate.yml). The additive gate above still
+  // refuses non-additive/unknown live drift so a schema/DB mismatch surfaces
+  // loudly in the build log — only the *apply* moved out of the build.
   //
-  // Issue #678: preview/dev skip migrate deploy when there is no additive
-  // drift so overlapping non-schema builds do not contend on the Prisma
-  // advisory lock. Production always runs migrate deploy. When we do run it,
-  // P1002 lock timeouts are retried with longer backoff.
+  // Preview/dev still apply here when there is pending additive drift so
+  // schema PRs prove their migration (#678 skips the advisory lock when the
+  // schema already matches). Never reintroduce `db push` here.
   if (
     !shouldRunMigrateDeploy({
       vercelEnvironment,
@@ -229,6 +224,12 @@ async function main() {
     })
   ) {
     console.log(skipMigrateDeployMessage(vercelEnvironment));
+    if (
+      vercelEnvironment === "production" &&
+      inspection.approved.length > 0
+    ) {
+      console.log(productionPendingDriftMessage(inspection.approved.length));
+    }
   } else {
     if (inspection.approved.length === 0) {
       console.log(

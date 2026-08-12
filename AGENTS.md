@@ -1,4 +1,5 @@
 <!-- BEGIN:nextjs-agent-rules -->
+
 # This is NOT the Next.js you know
 
 This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` before writing any code. Heed deprecation notices.
@@ -73,7 +74,7 @@ implementer and a fresh independent exact-head review is required.
 
 **Merge authorization — who must be in the loop.** Purely technical,
 non-opinion changes do not require the owner's sign-off. As a **repository
-rule**, they may merge once the required checks are green and an *independent*
+rule**, they may merge once the required checks are green and an _independent_
 reviewer has posted exact-head review evidence. Agents review each other's work,
 never their own: the implementer of a PR must never be its own reviewer or
 attester, and a second, distinct reviewer (another agent through a configured
@@ -171,8 +172,9 @@ the items below require a human:
   schema change to `main` applies it to the **shared nonproduction** database
   through the guarded Vercel build (`prisma migrate deploy` behind the
   additive-only gate), so serialize it and drift-check first
-  (`docs/agent-harness.md`). **Production** applies only when the release captain
-  fast-forwards `release`, whose Vercel Production Branch it is
+  (`docs/agent-harness.md`). **Production** builds never apply schema. After an
+  authorized release captain updates `release`, an authorized operator must
+  manually dispatch `production-migrate`, which is pinned to that branch
   (`docs/RELEASING.md`).
 - **Money:** Stripe/billing code paths and anything that could charge a real card.
 - **Auth and consent boundaries:** Clerk configuration, authorization middleware,
@@ -226,15 +228,18 @@ Canonical checkout:
    `vercel.json` runs `scripts/build.mjs`, which diffs the deployment's scoped
    `DATABASE_URL` as an additive-only gate (rejects destructive/unknown SQL and
    required fields **without a default** on existing tables before any write —
-   `NOT NULL DEFAULT ...` is allowed since Postgres backfills it), then applies via
-   `prisma migrate deploy` — full migration history, issue #89 reconciled
-   2026-07-22; never reintroduce `db push`. Merging schema to `main` applies it to
-   the shared nonproduction database through the Integration Preview build;
-   serialize changes and drift-check first (`docs/agent-harness.md`). Production
-   applies only when the release captain fast-forwards `release`, whose Vercel
-   Production Branch it is (`docs/RELEASING.md`). Local `npm run build` never
-   applies schema. No ad-hoc Production data mutation outside a claimed, logged
-   task.
+   `NOT NULL DEFAULT ...` is allowed since Postgres backfills it). Preview and
+   Development builds then apply pending drift via `prisma migrate deploy` —
+   full migration history, issue #89 reconciled 2026-07-22.
+   The `db push` path is historical and must never be reintroduced. Merging
+   schema to `main` applies it to the shared nonproduction
+   database through the Integration Preview build; serialize changes and
+   drift-check first (`docs/agent-harness.md`). Production builds keep the
+   read-only drift check but never apply. After the release captain updates the
+   Vercel Production Branch, an operator must manually dispatch
+   `production-migrate`, whose checkout is pinned to `release`
+   (`docs/RELEASING.md`). Local `npm run build` never applies Production schema.
+   No ad-hoc Production data mutation outside a claimed, logged task.
 
 **Cloud Cowork sessions:** never run git through the mounted folder
 (`device_bash`) — the FUSE mount breaks git lock cleanup, leaves
@@ -253,9 +258,10 @@ canonical Production deployment. Production DB is Neon endpoint
 the separate `conference-os-nonprod` Neon resource; never copy the Production
 URL into either scope or infer a local URL is safe without verifying its
 environment. A schema merge to `main` applies to shared nonproduction through
-the guarded Vercel build; the Production apply occurs only in the guarded build
-after an authorized `release` fast-forward. Production migration history was
-reconciled under #89 on 2026-07-22. The old
+the guarded Vercel build. Production builds keep the read-only drift check but
+never apply; after an authorized `release` update, an operator manually
+dispatches the release-pinned `production-migrate` workflow. Production
+migration history was reconciled under #89 on 2026-07-22. The old
 `conference-os` (puce) project is a deprecated duplicate; its git integration
 was disconnected 2026-07-18. Full details,
 caveats (test Clerk / placeholder Stripe), and the nonproduction

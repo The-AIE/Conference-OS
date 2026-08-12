@@ -152,14 +152,15 @@ export function formatMigrationOrderingErrors(result) {
     lines.push(
       `Out-of-order migration directory "${name}" sorts at or before the latest base migration "${maxBase}". ` +
         `Prisma applies migrations in lexicographic directory order, so this would break the apply sequence. ` +
-        `Rename the new directory to a timestamp strictly after "${maxBase}" (YYYYMMDDHHMMSS_name).`
+        `Rename the new directory to a timestamp strictly after "${maxBase}" (YYYYMMDDHHMMSS_name).`,
     );
   }
   for (const name of result.removed ?? []) {
     lines.push(
       `Tracked migration directory "${name}" is missing from HEAD (deleted or renamed). ` +
         `Migrations are permanent additive history — never rename or delete a directory that already landed on the base branch. ` +
-        `Restore "${name}" and, if the SQL must change, add a new forward migration instead.`
+        `If this PR predates "${name}", rebase or merge the current base branch first. ` +
+        `Otherwise restore "${name}" and, if the SQL must change, add a new forward migration instead.`,
     );
   }
   return lines;

@@ -14,8 +14,10 @@ name: schema-migration-guard
 # runs `npx vitest run` with DATABASE_URL pointed at that branch, then ALWAYS
 # deletes the branch. This is the pre-merge safety net designed in
 # docs/release-architecture/staged-promotion-pipeline.md (rehearsal stage).
-# Merge to main still applies schema on Production via the guarded Vercel build;
-# this job only proves the migration against a throwaway prod-shaped clone.
+# Merge to main still applies schema on shared nonproduction via the guarded
+# Vercel build. Production apply is decoupled (#1290) into the manually
+# dispatched production-migrate.yml workflow, which is pinned to `release`.
+# This job only proves the migration against a throwaway prod-shaped clone.
 #
 # REQUIRED SECRETS (Mark must provision — schema PRs fail until set):
 #   NEON_API_KEY     — Neon personal/org API key (Bearer token)
@@ -30,6 +32,7 @@ name: schema-migration-guard
 on:
   pull_request:
     branches: [main, release]
+    types: [opened, synchronize, reopened, labeled, unlabeled]
 
 concurrency:
   group: schema-migration-guard-${{ github.event.pull_request.number || github.run_id }}
@@ -82,17 +85,29 @@ jobs:
       # Gate A: reject newly added migration dirs that sort at/before max(base).
       # Gate B: reject delete/rename of any migration dir already on the base.
       # Pure git + pure functions in scripts/migration-ordering-guard.mjs (#1276).
+      # Merge-time ordering (#1290): compare against the current tip of the base
+      # branch (origin/<base_ref>), not only the PR's base.sha snapshot, so a
+      # PR that was opened before another schema merge still fails until its
+      # directory name is renamed after whatever is now on main. GitHub merge
+      # queue is not enabled for this repo (verified 2026-08-11); when it is,
+      # switch this step to the merge_group merge commit so ordering matches
+      # the actual merge state.
       # Only evaluates when prisma/migrations/** changed — no git plumbing
       # on unrelated PRs beyond the cheap name-only diff already used above.
       - name: Reject out-of-order or renamed migration directories
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
-          BASE_SHA="${{ github.event.pull_request.base.sha }}"
+          # Prefer live tip of the base branch for merge-time ordering (#1290).
+          git fetch --no-tags origin "$BASE_REF"
+          BASE_SHA="$(git rev-parse "origin/$BASE_REF")"
           if [ -z "$BASE_SHA" ]; then
-            git fetch origin "${{ github.base_ref }}"
-            BASE_SHA="$(git rev-parse "origin/${{ github.base_ref }}")"
+            BASE_SHA="$EVENT_BASE_SHA"
+            git fetch --no-tags origin "$BASE_SHA"
           fi
-          git fetch --no-tags origin "$BASE_SHA"
+          echo "Ordering base SHA (origin/$BASE_REF tip): ${BASE_SHA}"
 
           # Path-change precheck: use `git diff --quiet` (no pipe). Under
           # `set -euo pipefail`, `echo "$CHANGED" | grep -q` can false-negative
@@ -102,7 +117,7 @@ jobs:
           # prisma/migrations/. --quiet exits 0 if no diff in pathspec, 1 if
           # differences (no SIGPIPE race). Invert: skip when exit 0.
           if git diff --quiet "${BASE_SHA}...HEAD" -- 'prisma/migrations/'; then
-            echo "prisma/migrations/** unchanged — migration ordering guard not applicable."
+            echo "prisma/migrations/** unchanged vs ${BASE_SHA} — migration ordering guard not applicable."
             exit 0
           fi
 
@@ -153,6 +168,53 @@ jobs:
             console.log(`Added: ${result.added.join(", ")}`);
           }
           EOF
+
+      # Additive-by-default migration lint (#1290): reject DROP / RENAME /
+      # type-narrowing / NOT NULL without default (and other non-additive SQL)
+      # in *newly added* migration.sql files unless the PR carries the
+      # `migration-override` label. Builds on classifyDestructiveStatement /
+      # classifyAdditiveStatement — no new SQL parser.
+      - name: Lint new migrations (additive-only unless migration-override)
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          # contains() on a JSON array string is the stable GHA pattern for
+          # "label present" without forking on label event types.
+          MIGRATION_OVERRIDE: ${{ contains(toJSON(github.event.pull_request.labels.*.name), '"migration-override"') }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "$BASE_REF"
+          BASE_SHA="$(git rev-parse "origin/$BASE_REF")"
+          if [ -z "$BASE_SHA" ]; then
+            BASE_SHA="$EVENT_BASE_SHA"
+            git fetch --no-tags origin "$BASE_SHA"
+          fi
+
+          if git diff --quiet "${BASE_SHA}...HEAD" -- 'prisma/migrations/'; then
+            echo "prisma/migrations/** unchanged — migration lint not applicable."
+            exit 0
+          fi
+
+          # Newly added migration.sql files only (A = added). Renames of
+          # historical dirs are already blocked by the ordering guard.
+          mapfile -t NEW_SQL < <(
+            git diff --diff-filter=A --name-only "${BASE_SHA}...HEAD" -- \
+              'prisma/migrations/*/migration.sql' || true
+          )
+
+          if [ "${#NEW_SQL[@]}" -eq 0 ] || [ -z "${NEW_SQL[0]:-}" ]; then
+            echo "No newly added migration.sql files — migration lint not applicable."
+            exit 0
+          fi
+
+          echo "Linting ${#NEW_SQL[@]} newly added migration.sql file(s):"
+          printf '  %s\n' "${NEW_SQL[@]}"
+          if [ "${MIGRATION_OVERRIDE}" = "true" ]; then
+            echo "PR has migration-override label — non-additive SQL allowed with warning."
+            node scripts/migration-lint.mjs --override "${NEW_SQL[@]}"
+          else
+            node scripts/migration-lint.mjs "${NEW_SQL[@]}"
+          fi
 
   # ---------------------------------------------------------------------------
   # Detect whether this PR touches prisma/**. Cheap job; gates the rehearsal.
