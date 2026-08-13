@@ -160,6 +160,16 @@ export function roasRatio(revenueCents: number, spendCents: number): number | nu
   return revenueCents / spendCents;
 }
 
+export function formatCentsUsd(cents: number | null | undefined): string {
+  if (cents == null || !Number.isFinite(cents)) return '—';
+  return new Intl.NumberFormat('en-US', {
+    style: 'currency',
+    currency: 'USD',
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(cents / 100);
+}
+
 export function formatRoas(roas: number | null | undefined): string {
   if (roas == null || !Number.isFinite(roas)) return '—';
   return `${roas.toFixed(2)}x`;

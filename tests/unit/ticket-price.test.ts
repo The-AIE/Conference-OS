@@ -30,6 +30,7 @@ describe('ticket price cents/dollars conversion (#289)', () => {
     expect(formatCentsUsd(5000)).toBe('$50.00');
     expect(formatCentsUsd(4999)).toBe('$49.99');
     expect(formatCentsUsd(0)).toBe('$0.00');
+    expect(formatCentsUsd(100_000)).toBe('$1000.00');
   });
 
   it('a $50 ticket persists as 5000 cents and displays as $50.00', () => {

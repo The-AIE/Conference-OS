@@ -18,7 +18,7 @@ export interface ErrorBannerProps {
  * are empty — call sites can pass the state value without an extra guard.
  */
 export function ErrorBanner({ error, message, onDismiss }: ErrorBannerProps) {
-  const text = error ?? message ?? null;
+  const text = error || message || null;
   if (!text) return null;
 
   return (

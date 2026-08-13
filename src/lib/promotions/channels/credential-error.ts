@@ -4,18 +4,18 @@
  * via any medium, is strictly prohibited.
  */
 
+import { GoogleAdsApiError } from './google/client';
+import { LinkedInApiError } from './linkedin/client';
+
 export function toCredentialError(
   err: unknown,
   unknownMessage: string
 ): { message: string; credentialError: boolean } {
+  if (err instanceof GoogleAdsApiError || err instanceof LinkedInApiError) {
+    return { message: err.message, credentialError: err.credentialError };
+  }
   if (err instanceof Error) {
-    const credentialError =
-      'credentialError' in err &&
-      typeof (err as { credentialError: unknown }).credentialError ===
-        'boolean'
-        ? (err as { credentialError: boolean }).credentialError
-        : false;
-    return { message: err.message, credentialError };
+    return { message: err.message, credentialError: false };
   }
   return { message: unknownMessage, credentialError: false };
 }
