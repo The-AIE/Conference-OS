@@ -182,7 +182,7 @@ export function DemoDiscovery({ events }: DemoDiscoveryProps) {
  * `activateDemoPreviewSession` which wraps it) rather than forking cookie
  * writes.
  */
-export function setDemoPreviewSessionCookie(eventSlug: string): void {
+function setDemoPreviewSessionCookie(eventSlug: string): void {
   setDemoSessionClient(eventSlug);
 }
 
@@ -191,7 +191,7 @@ export function setDemoPreviewSessionCookie(eventSlug: string): void {
  * (#1068). Path must pass open-redirect defense (`isSafeDemoPreviewNextPath`);
  * unsafe paths fall back to the event's organizer root.
  */
-export function activateDemoPreviewSession(
+function activateDemoPreviewSession(
   eventSlug: string,
   nextPath: string
 ): void {

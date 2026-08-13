@@ -92,7 +92,7 @@ export function serializeAdAssetPackage(pkg: AdAssetPackage): string {
   return `${JSON.stringify(pkg, null, 2)}\n`;
 }
 
-export function parseAdAssetPackage(raw: unknown): AdAssetPackage | null {
+function parseAdAssetPackage(raw: unknown): AdAssetPackage | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
   if (obj.kind !== 'ad-asset-package' || obj.version !== 1) return null;

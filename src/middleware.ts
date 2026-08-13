@@ -56,7 +56,7 @@ type ClerkMiddlewareFn = (req: NextRequest) => Response | Promise<Response>;
  * Correlation id for error logs + API error bodies (#516). Prefer a client-
  * or edge-provided value when present; otherwise mint a UUID.
  */
-export const REQUEST_ID_HEADER = "x-request-id";
+const REQUEST_ID_HEADER = "x-request-id";
 
 function resolveRequestId(req: NextRequest): string {
   const existing = req.headers.get(REQUEST_ID_HEADER)?.trim();
@@ -116,7 +116,7 @@ function withCspHeader(response: NextResponse, req: NextRequest): NextResponse {
  * claim/transfer/verify links, and public event pages are intentionally
  * absent so they stay reachable without auth.
  */
-export const PROTECTED_ROUTE_PATTERNS = [
+const PROTECTED_ROUTE_PATTERNS = [
   // Attendee / role portals — use exact + child segments so public
   // `/speakers` (directory) is never matched by `/speaker(.*)` (#385).
   "/dashboard",
@@ -354,7 +354,7 @@ export function isPublicRouteFallback(pathname: string): boolean {
  * - staff check-in home (`/checkin`, `/checkin/:slug`)
  * - sponsor portal (`/sponsor`, `/sponsor/:id`)
  */
-export function isDemoOrganizerPreviewBypass(req: NextRequest): boolean {
+function isDemoOrganizerPreviewBypass(req: NextRequest): boolean {
   const session = req.cookies.get(DEMO_SESSION_COOKIE)?.value;
   if (!isDemoSessionCookieActive(session)) return false;
 

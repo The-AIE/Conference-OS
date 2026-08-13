@@ -66,7 +66,7 @@ export {
 } from '@/lib/support/outbound-core';
 
 /** Generate a stable unique RFC 5322 Message-ID for an outbound reply. */
-export function generateOutboundMessageId(caseId: string): string {
+function generateOutboundMessageId(caseId: string): string {
   const rand = randomBytes(8).toString('hex');
   const safeCase = caseId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24) || 'case';
   return `support-${safeCase}-${rand}@conferenceos.app`;

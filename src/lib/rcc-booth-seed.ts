@@ -17,7 +17,7 @@
 
 import { splitCsvLine } from '@/lib/invite-lists';
 
-export const RCC_BOOTH_CSV_HEADER = ['booth', 'floor', 'zone', 'status', 'note'] as const;
+const RCC_BOOTH_CSV_HEADER = ['booth', 'floor', 'zone', 'status', 'note'] as const;
 
 export type RccBoothStatus = 'active' | 'retired-prior-vintage';
 

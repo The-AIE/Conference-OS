@@ -27,10 +27,10 @@ import {
 export { MEETUP_GROUP_SLUG, MEETUP_GROUP_URL, MEETUP_ICAL_URL };
 
 /** Meetup Pro GraphQL endpoint (post-2025 `gql-ext`). */
-export const MEETUP_GQL_URL = "https://api.meetup.com/gql-ext";
+const MEETUP_GQL_URL = "https://api.meetup.com/gql-ext";
 
 /** Env var holding the OAuth bearer access token (deployment secret). */
-export const MEETUP_ACCESS_TOKEN_ENV = "MEETUP_ACCESS_TOKEN";
+const MEETUP_ACCESS_TOKEN_ENV = "MEETUP_ACCESS_TOKEN";
 
 type EnvSource = Readonly<Record<string, string | undefined>>;
 
@@ -636,7 +636,7 @@ export function parseIcsEvents(ics: string): ParsedMeetupEvent[] {
  * Fetches the group's public iCal feed. Meetup sometimes 403s requests
  * without a normal browser-ish User-Agent, so we set one explicitly.
  */
-export async function fetchMeetupIcs(url: string = MEETUP_ICAL_URL): Promise<string> {
+async function fetchMeetupIcs(url: string = MEETUP_ICAL_URL): Promise<string> {
   const res = await fetch(url, {
     headers: {
       "User-Agent":
@@ -652,7 +652,7 @@ export async function fetchMeetupIcs(url: string = MEETUP_ICAL_URL): Promise<str
 }
 
 /** Fetches and parses the feed, returning only events that haven't started yet. */
-export async function fetchUpcomingMeetupEvents(
+async function fetchUpcomingMeetupEvents(
   url: string = MEETUP_ICAL_URL
 ): Promise<ParsedMeetupEvent[]> {
   const ics = await fetchMeetupIcs(url);

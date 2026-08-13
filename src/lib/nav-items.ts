@@ -149,7 +149,7 @@ export function hasRenderedNavHref(
  * never exist in the database; the first editor mutation materializes the
  * full working set via `materializeEventHeaderNav` / `materializeEventFooterNav`.
  */
-export const SEEDED_NAV_ID_PREFIX = 'seed:' as const;
+const SEEDED_NAV_ID_PREFIX = 'seed:' as const;
 
 export function isSeededNavItemId(id: string): boolean {
   return id.startsWith(SEEDED_NAV_ID_PREFIX);

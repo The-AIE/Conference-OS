@@ -127,7 +127,7 @@ function baseEntry(
   };
 }
 
-export function logDebug(message: string, fields?: LogFields): void {
+function logDebug(message: string, fields?: LogFields): void {
   write(baseEntry("debug", message, fields));
 }
 
@@ -180,7 +180,7 @@ export function logError(
 }
 
 /** Log an AppError with its registry message as the log line. */
-export function logAppError(error: AppError, fields?: LogFields): void {
+function logAppError(error: AppError, fields?: LogFields): void {
   logError(error.message, error, {
     code: error.code,
     ...fields,

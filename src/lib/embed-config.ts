@@ -62,11 +62,11 @@ export type EmbedConfigDto = {
   snippet: string;
 };
 
-export function embedSchedulePath(token: string): string {
+function embedSchedulePath(token: string): string {
   return `/embed/${encodeURIComponent(token)}/schedule`;
 }
 
-export function embedScheduleUrl(
+function embedScheduleUrl(
   token: string,
   origin?: string,
 ): string {
@@ -77,7 +77,7 @@ export function embedScheduleUrl(
   return publicAppUrl(path);
 }
 
-export function buildEmbedIframeSnippet(embedUrl: string): string {
+function buildEmbedIframeSnippet(embedUrl: string): string {
   const safe = embedUrl.replace(/"/g, "&quot;");
   return `<iframe src="${safe}" title="Event schedule" loading="lazy" style="width:100%;min-height:640px;border:0;border-radius:8px;" allowfullscreen></iframe>`;
 }

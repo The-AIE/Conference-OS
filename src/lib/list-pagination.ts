@@ -9,8 +9,8 @@
  * collections into the client for filter/sort.
  */
 
-export const DEFAULT_LIST_PAGE_SIZE = 50;
-export const MAX_LIST_PAGE_SIZE = 100;
+const DEFAULT_LIST_PAGE_SIZE = 50;
+const MAX_LIST_PAGE_SIZE = 100;
 /** Registrations + broadcast recipient pickers. */
 export const CURSOR_LIST_PAGE_SIZE = 50;
 

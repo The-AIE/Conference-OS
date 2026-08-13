@@ -27,8 +27,8 @@ import {
   parseSegmentDefinition,
 } from "@/lib/segments";
 
-export const CRM_PROVIDER_MONDAY = "monday";
-export const CRM_PROVIDER_TWENTY = "twenty";
+const CRM_PROVIDER_MONDAY = "monday";
+const CRM_PROVIDER_TWENTY = "twenty";
 
 export type CrmSyncRecordTypeChoice = "registration" | "sponsor";
 
@@ -151,7 +151,7 @@ function batchLimitsForAdapter(adapter: CrmAdapter): CrmBatchLimits {
  * Idempotency: a successful push for the same (eventId, provider, recordId)
  * is not re-pushed. Failed rows do not block a retry.
  */
-export async function findSuccessfulCrmSync(params: {
+async function findSuccessfulCrmSync(params: {
   eventId: string;
   provider: string;
   recordId: string;

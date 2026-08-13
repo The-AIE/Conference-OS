@@ -61,7 +61,7 @@ export const PRODUCTION_DATABASE_HOST_MARKER: string =
  * must never use as a DATABASE_URL substitute (issue #229 / #88).
  * Presence without `DATABASE_URL` is a hard misconfiguration.
  */
-export const LEGACY_DATABASE_URL_ENV_KEYS = [
+const LEGACY_DATABASE_URL_ENV_KEYS = [
   "conferenceos_DATABASE_URL",
   "conferenceos_POSTGRES_URL",
   "conferenceos_POSTGRES_PRISMA_URL",
@@ -334,7 +334,7 @@ export function assertNonProductionDatabaseIsolation(
 /**
  * Fail fast when DATABASE_URL is missing but a legacy alias is set.
  */
-export function assertCanonicalDatabaseUrlSource(
+function assertCanonicalDatabaseUrlSource(
   env: NodeJS.ProcessEnv | Record<string, string | undefined> = process.env,
 ): void {
   const error = validateCanonicalDatabaseUrlSource(env);

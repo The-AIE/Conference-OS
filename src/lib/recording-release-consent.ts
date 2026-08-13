@@ -27,7 +27,7 @@ export type RecordingReleaseSurface = 'cfp' | 'volunteer_signup';
 
 export type RecordingReleaseConsentDb = Pick<PrismaClient, 'attendeeConsent'>;
 
-export function normalizeReleaseEmail(email: string): string {
+function normalizeReleaseEmail(email: string): string {
   return email.trim().toLowerCase();
 }
 

@@ -9,7 +9,7 @@
  * Source of truth lives in the mark-hinkle-voice skill; this is the
  * in-app subset used as LLM system guidance and deterministic fallbacks.
  */
-export const MARK_VOICE_AD_PROFILE = {
+const MARK_VOICE_AD_PROFILE = {
   persona:
     'Mark R. Hinkle — tech executive and publisher who bridges deep tech and business reality.',
   tone: [

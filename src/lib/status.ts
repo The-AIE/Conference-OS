@@ -18,7 +18,7 @@
 import { prisma } from "@/lib/db";
 
 /** DomainEvent.name written by src/inngest/functions.ts `heartbeat`. */
-export const HEARTBEAT_EVENT_NAME = "app.health.heartbeat";
+const HEARTBEAT_EVENT_NAME = "app.health.heartbeat";
 
 /** Hourly cron + buffer before jobs look stale. */
 export const HEARTBEAT_OK_MS = 90 * 60 * 1000;

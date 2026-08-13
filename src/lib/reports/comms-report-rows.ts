@@ -21,7 +21,7 @@ import {
 import type { ReportRow } from "./types";
 
 /** Delivery statuses that count as a successful send/delivery. */
-export const BROADCAST_SUCCESS_STATUSES = new Set([
+const BROADCAST_SUCCESS_STATUSES = new Set([
   "SENT",
   "DELIVERED",
   "OPENED",
@@ -29,19 +29,19 @@ export const BROADCAST_SUCCESS_STATUSES = new Set([
 ]);
 
 /** Failure / bounce statuses on BroadcastRecipient. */
-export const BROADCAST_FAIL_STATUSES = new Set(["FAILED", "BOUNCED"]);
+const BROADCAST_FAIL_STATUSES = new Set(["FAILED", "BOUNCED"]);
 
 /** Statuses that imply the message was opened (opens ≥ clicks). */
-export const BROADCAST_OPEN_STATUSES = new Set(["OPENED", "CLICKED"]);
+const BROADCAST_OPEN_STATUSES = new Set(["OPENED", "CLICKED"]);
 
 /** Statuses that imply a click. */
-export const BROADCAST_CLICK_STATUSES = new Set(["CLICKED"]);
+const BROADCAST_CLICK_STATUSES = new Set(["CLICKED"]);
 
 const OPT_OUT_ERROR_RE =
   /\b(stop|unsubscribe|opt[\s-]?out|opted[\s-]?out)\b/i;
 
 /** Channels that opt-in health reports on (not push). */
-export const OPT_IN_CHANNELS = ["email", "sms"] as const satisfies readonly CommChannel[];
+const OPT_IN_CHANNELS = ["email", "sms"] as const satisfies readonly CommChannel[];
 
 export type BroadcastRollup = {
   id: string;
@@ -77,7 +77,7 @@ export type RecipientAgg = {
   hasRows: boolean;
 };
 
-export function emptyRecipientAgg(): RecipientAgg {
+function emptyRecipientAgg(): RecipientAgg {
   return {
     emailSent: 0,
     emailFailed: 0,
@@ -240,7 +240,7 @@ export type ChannelBounceStats = {
   sms: { bounced: number; attempted: number };
 };
 
-export function emptyChannelBounceStats(): ChannelBounceStats {
+function emptyChannelBounceStats(): ChannelBounceStats {
   return {
     email: { bounced: 0, attempted: 0 },
     sms: { bounced: 0, attempted: 0 },

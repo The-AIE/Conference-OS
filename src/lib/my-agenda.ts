@@ -56,7 +56,7 @@ export type AgendaDayGroup = {
 /** Active agenda statuses (confirmed seat or waitlist). */
 export const AGENDA_SIGNUP_STATUSES = ACTIVE_SESSION_SIGNUP_STATUSES;
 
-export function isAgendaSignupStatus(
+function isAgendaSignupStatus(
   status: string
 ): status is AgendaSignupStatus {
   return status === 'SIGNED_UP' || status === 'WAITLISTED';
@@ -121,7 +121,7 @@ export function projectAgendaItems(
   return items;
 }
 
-export function agendaDayKey(startTime: string, timezone: string): string {
+function agendaDayKey(startTime: string, timezone: string): string {
   const parts = new Intl.DateTimeFormat('en-US', {
     year: 'numeric',
     month: '2-digit',
@@ -132,7 +132,7 @@ export function agendaDayKey(startTime: string, timezone: string): string {
   return `${values.year}-${values.month}-${values.day}`;
 }
 
-export function agendaDayLabel(startTime: string, timezone: string): string {
+function agendaDayLabel(startTime: string, timezone: string): string {
   return new Intl.DateTimeFormat('en-US', {
     weekday: 'long',
     month: 'long',

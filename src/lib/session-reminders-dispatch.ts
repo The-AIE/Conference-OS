@@ -31,7 +31,7 @@ import {
  * Fire-and-forget schedule of a session reminder via Inngest.
  * Never throws — logs and returns false on failure so signup path stays green.
  */
-export async function scheduleSessionReminder(
+async function scheduleSessionReminder(
   data: SessionReminderRequestData
 ): Promise<boolean> {
   if (

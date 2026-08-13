@@ -27,7 +27,7 @@ export const COMM_CATEGORIES = [
 export type CommCategory = (typeof COMM_CATEGORIES)[number];
 
 /** Categories that STOP (SMS) must flip off. Transactional stays on. */
-export const SMS_STOP_CATEGORIES = [
+const SMS_STOP_CATEGORIES = [
   'marketing',
   'event_updates',
 ] as const satisfies readonly CommCategory[];

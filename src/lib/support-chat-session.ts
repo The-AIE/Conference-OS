@@ -30,7 +30,7 @@ import { resolveSigningSecret } from '@/lib/hmac-signing-secret';
 export const SUPPORT_CHAT_OWNERSHIP_COOKIE = 'cos_support_chat';
 
 /** Cookie Max-Age and token TTL: 30 days. */
-export const SUPPORT_CHAT_OWNERSHIP_MAX_AGE_SEC = 60 * 60 * 24 * 30;
+const SUPPORT_CHAT_OWNERSHIP_MAX_AGE_SEC = 60 * 60 * 24 * 30;
 export const SUPPORT_CHAT_OWNERSHIP_TTL_MS =
   SUPPORT_CHAT_OWNERSHIP_MAX_AGE_SEC * 1000;
 

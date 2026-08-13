@@ -16,11 +16,11 @@
 import { prisma } from '@/lib/db';
 import { MEDIA_PARTNER_BENEFIT } from '@/lib/media-partner-application';
 
-export const MEDIA_PARTNER_LOGO_TIER_NAME = 'Media Partner — Logo';
-export const MEDIA_PARTNER_EMAIL_TIER_NAME = 'Media Partner — Email';
+const MEDIA_PARTNER_LOGO_TIER_NAME = 'Media Partner — Logo';
+const MEDIA_PARTNER_EMAIL_TIER_NAME = 'Media Partner — Email';
 
 /** Stable seed keys survive organizer renames of the tier display name. */
-export const MEDIA_PARTNER_SEED = {
+const MEDIA_PARTNER_SEED = {
   logo: 'media-partner-logo',
   email: 'media-partner-email',
 } as const;

@@ -31,8 +31,8 @@ import { isResendConfigured, sendEmail } from '@/lib/resend';
 import { isTwilioConfigured, sendSms } from '@/lib/twilio';
 
 export const ATTENDEE_MESSAGE_MAX_BODY = 2_000;
-export const ATTENDEE_MESSAGE_PREVIEW_CHARS = 180;
-export const PEER_MESSAGE_COMM_CATEGORY = 'community' as const;
+const ATTENDEE_MESSAGE_PREVIEW_CHARS = 180;
+const PEER_MESSAGE_COMM_CATEGORY = 'community' as const;
 
 export type ContactPolicyValue = 'EVERYONE' | 'MUTUAL_ONLY' | 'NOBODY';
 export type AttendeeMessageStatusValue =
@@ -256,7 +256,7 @@ export function messagePreview(
   return `${text.slice(0, max - 1).trimEnd()}…`;
 }
 
-export function toPeerPublicIdentity(
+function toPeerPublicIdentity(
   reg: {
     id: string;
     firstName: string;
@@ -308,14 +308,14 @@ export function evaluateContactPolicy(args: {
   };
 }
 
-export function buildReplyPath(
+function buildReplyPath(
   eventSlug: string,
   peerRegistrationId: string
 ): string {
   return `/events/${eventSlug}/me/messages/${encodeURIComponent(peerRegistrationId)}`;
 }
 
-export function buildReplyAbsoluteUrl(
+function buildReplyAbsoluteUrl(
   eventSlug: string,
   peerRegistrationId: string
 ): string {
@@ -376,7 +376,7 @@ function escapeHtml(value: string): string {
  * Whether recipient contactPolicy allows this sender.
  * Uses DirectoryProfile (missing = NOBODY) and prior message exchange for MUTUAL_ONLY.
  */
-export async function assertCanMessagePeer(
+async function assertCanMessagePeer(
   db: AttendeeMessageDb,
   args: {
     eventId: string;

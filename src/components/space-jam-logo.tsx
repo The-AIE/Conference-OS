@@ -187,7 +187,7 @@ export const SPACE_JAM_WORDMARK_TEXT = "AI SPACE JAM";
 // Layout defaults (full-size proportions)
 // ---------------------------------------------------------------------------
 
-export const WORDMARK_DEFAULTS = {
+const WORDMARK_DEFAULTS = {
   charWidth: 46,
   gap: 20,
   space: 26,

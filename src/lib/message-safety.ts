@@ -22,7 +22,7 @@ import { assertCleanOptional } from '@/lib/moderation';
 /** Default daily outbound peer-message cap when Event.peerMessageDailyLimit is null. */
 export const DEFAULT_PEER_MESSAGE_DAILY_LIMIT = 20;
 
-export const REPORT_REASON_MAX = 500;
+const REPORT_REASON_MAX = 500;
 
 export type MessageReportActionTaken =
   | 'DISMISS'
@@ -224,7 +224,7 @@ export function utcDayWindow(now: Date = new Date()): {
   return { start, end };
 }
 
-export function normalizeReportReason(
+function normalizeReportReason(
   raw: string | null | undefined
 ): string | null {
   if (raw == null) return null;

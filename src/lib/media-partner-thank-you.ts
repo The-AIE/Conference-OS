@@ -44,7 +44,7 @@ import {
 const log = createLogger('media-partner-thank-you');
 
 /** Match organizer broadcast cap — no unbounded single batch. */
-export const MEDIA_PARTNER_THANK_YOU_MAX_RECIPIENTS = 1_000;
+const MEDIA_PARTNER_THANK_YOU_MAX_RECIPIENTS = 1_000;
 
 export type MediaPartnerThankYouPartner = {
   eventSponsorId: string;
@@ -93,7 +93,7 @@ const MESSAGEABLE_REGISTRATION_STATUSES = [
  * Load accepted (public-visible) media partners for an event.
  * MEDIA-kind tiers only; public pipeline filter matches sponsor wall.
  */
-export async function listAcceptedMediaPartnersForThankYou(
+async function listAcceptedMediaPartnersForThankYou(
   eventId: string,
   eventSlug: string
 ): Promise<MediaPartnerThankYouPartner[]> {
@@ -290,7 +290,7 @@ export async function resolveThankYouMailingList(eventId: string): Promise<{
  * Injected in tests; production uses provider-specific list APIs via
  * optional `listActiveEmails` on the ESP provider when present.
  */
-export async function listEspMailingListEmails(input: {
+async function listEspMailingListEmails(input: {
   espProvider: string;
   espListId: string;
   limit: number;

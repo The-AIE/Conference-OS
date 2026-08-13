@@ -20,7 +20,7 @@
 
 export const SPONSORSHIP_STREAM_KEY = "sponsorship";
 export const TICKETS_STREAM_KEY = "tickets";
-export const OTHER_TICKETS_STREAM_KEY = "tickets-other";
+const OTHER_TICKETS_STREAM_KEY = "tickets-other";
 
 export function ticketTypeStreamKey(ticketTypeId: string): string {
   return `ticket-type:${ticketTypeId}`;

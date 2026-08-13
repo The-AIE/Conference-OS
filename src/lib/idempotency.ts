@@ -59,7 +59,7 @@ export const IDEMPOTENCY_RETENTION_DAYS = 30;
  * mid-flight) and may be reclaimed by a same-payload retry. Prevents a
  * stuck claim from permanently blocking a legitimate retry.
  */
-export const IDEMPOTENCY_STALE_CLAIM_MS = 15 * 60 * 1000;
+const IDEMPOTENCY_STALE_CLAIM_MS = 15 * 60 * 1000;
 
 const DEFAULT_POLL_INTERVAL_MS = 50;
 const DEFAULT_WAIT_TIMEOUT_MS = 30_000;

@@ -22,7 +22,7 @@ export const VISUAL_TEMPLATE_IDS = ['orbit', 'broadside'] as const;
 export type VisualTemplateId = (typeof VISUAL_TEMPLATE_IDS)[number];
 
 /** Key inside Event.features JSON. */
-export const VISUAL_TEMPLATE_FEATURE_KEY = 'visual_template';
+const VISUAL_TEMPLATE_FEATURE_KEY = 'visual_template';
 
 export type VisualTemplateDefinition = {
   id: VisualTemplateId;

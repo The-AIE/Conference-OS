@@ -7,7 +7,7 @@
 import type { RoomType, SessionType, TalkFormat } from '@prisma/client';
 
 export const SCHEDULE_SLOT_MINUTES = 15;
-export const SCHEDULE_SLOT_MS = SCHEDULE_SLOT_MINUTES * 60_000;
+const SCHEDULE_SLOT_MS = SCHEDULE_SLOT_MINUTES * 60_000;
 
 export interface ScheduleSessionSnapshot {
   id: string;
@@ -87,11 +87,11 @@ export function isSessionWithinEventWindow(
   return start >= windowStart && end <= windowEnd;
 }
 
-export function normalizeSpeakerName(value: string | null | undefined): string {
+function normalizeSpeakerName(value: string | null | undefined): string {
   return value?.trim().toLocaleLowerCase('en-US') ?? '';
 }
 
-export function isRoomTypeMismatch(
+function isRoomTypeMismatch(
   sessionType: SessionType,
   roomType: RoomType
 ): boolean {
@@ -200,7 +200,7 @@ export function sessionTypeForTalkFormat(format: TalkFormat): SessionType {
   return format === 'SESSION' ? 'TALK' : format;
 }
 
-export function clampDurationMinutes(durationMinutes: number): number {
+function clampDurationMinutes(durationMinutes: number): number {
   const rounded =
     Math.round(durationMinutes / SCHEDULE_SLOT_MINUTES) * SCHEDULE_SLOT_MINUTES;
   return Math.min(8 * 60, Math.max(SCHEDULE_SLOT_MINUTES, rounded));

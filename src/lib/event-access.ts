@@ -21,16 +21,16 @@ import bcrypt from 'bcryptjs';
 import { resolveSigningSecret } from '@/lib/hmac-signing-secret';
 
 /** Cookie Max-Age / token TTL: 24 hours (short-lived unlock). */
-export const EVENT_ACCESS_COOKIE_MAX_AGE_SEC = 60 * 60 * 24;
+const EVENT_ACCESS_COOKIE_MAX_AGE_SEC = 60 * 60 * 24;
 export const EVENT_ACCESS_COOKIE_TTL_MS =
   EVENT_ACCESS_COOKIE_MAX_AGE_SEC * 1000;
 
 /** bcrypt cost — matches `src/lib/api-keys.ts`. */
-export const EVENT_ACCESS_BCRYPT_ROUNDS = 10;
+const EVENT_ACCESS_BCRYPT_ROUNDS = 10;
 
 /** Password attempt rate limit: max attempts per window per key. */
 export const EVENT_ACCESS_RATE_LIMIT_MAX = 10;
-export const EVENT_ACCESS_RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
+const EVENT_ACCESS_RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
 
 export type EventVisibilityValue = 'PUBLIC' | 'PRIVATE' | null | undefined;
 

@@ -108,8 +108,8 @@ export const DEFAULT_VALUE_BULLETS: readonly string[] = [
 ];
 
 /** Placeholders shown in the preview before the reader fills the form in. */
-export const ATTENDEE_NAME_PLACEHOLDER = '[Your name]';
-export const MANAGER_NAME_PLACEHOLDER = '[Manager name]';
+const ATTENDEE_NAME_PLACEHOLDER = '[Your name]';
+const MANAGER_NAME_PLACEHOLDER = '[Manager name]';
 
 // ---------------------------------------------------------------------------
 // Parsing / resolution
@@ -178,7 +178,7 @@ function positiveIntOrNull(value: number | null | undefined): number | null {
 // ---------------------------------------------------------------------------
 
 /** "Monday, November 16, 2026" in the EVENT's timezone, never the server's. */
-export function formatLetterDate(date: Date, timeZone: string): string {
+function formatLetterDate(date: Date, timeZone: string): string {
   return new Intl.DateTimeFormat('en-US', {
     weekday: 'long',
     month: 'long',
@@ -189,7 +189,7 @@ export function formatLetterDate(date: Date, timeZone: string): string {
 }
 
 /** "March 3, 2027" — no weekday; used for sale deadlines. */
-export function formatDeadlineDate(date: Date, timeZone: string): string {
+function formatDeadlineDate(date: Date, timeZone: string): string {
   return new Intl.DateTimeFormat('en-US', {
     month: 'long',
     day: 'numeric',

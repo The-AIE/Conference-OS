@@ -160,11 +160,11 @@ const DEFAULT_ALIASES: Record<
   ],
 };
 
-export function normalizeWebinarEmail(email: string): string {
+function normalizeWebinarEmail(email: string): string {
   return email.trim().toLowerCase();
 }
 
-export function isValidWebinarEmail(email: string): boolean {
+function isValidWebinarEmail(email: string): boolean {
   const n = normalizeWebinarEmail(email);
   return n.length > 0 && n.length <= 320 && EMAIL_RE.test(n);
 }
@@ -305,7 +305,7 @@ export function suggestWebinarColumnMapping(
   return mapping;
 }
 
-export function mappingHasEmailColumn(mapping: WebinarCsvColumnMapping): boolean {
+function mappingHasEmailColumn(mapping: WebinarCsvColumnMapping): boolean {
   return Object.values(mapping).includes('email');
 }
 

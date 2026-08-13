@@ -113,7 +113,7 @@ export function isVirtualSessionPast(
   return false;
 }
 
-export function isVirtualSessionCancelled(session: {
+function isVirtualSessionCancelled(session: {
   status?: string | null;
 }): boolean {
   return session.status?.trim().toUpperCase() === 'CANCELLED';

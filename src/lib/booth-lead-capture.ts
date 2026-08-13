@@ -57,7 +57,7 @@ function normalizeContactField(
   return trimmed.slice(0, maxLen);
 }
 
-export function normalizeLeadContact(input: LeadContactInput): {
+function normalizeLeadContact(input: LeadContactInput): {
   firstName: string | null;
   lastName: string | null;
   email: string | null;

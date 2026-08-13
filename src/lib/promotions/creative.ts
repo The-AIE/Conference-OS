@@ -30,7 +30,7 @@ function themeHex(
  * (or Launchpad defaults) so generated images match organizer branding
  * rather than a hard-coded conference brand.
  */
-export function buildAdCreativeStyleSuffix(event?: EventAdContext | null): string {
+function buildAdCreativeStyleSuffix(event?: EventAdContext | null): string {
   const primary = themeHex(
     event?.themePrimaryColor,
     DEFAULT_THEME.themePrimaryColor

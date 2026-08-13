@@ -111,7 +111,7 @@ export class NoopEnrichmentProvider implements EnrichmentProvider {
  * `setEnrichmentProvider`, or a non-production environment sets
  * `CRM_ENRICHMENT_FIXTURE=1`. It must never become the default by accident.
  */
-export function createDefaultEnrichmentProvider(): EnrichmentProvider {
+function createDefaultEnrichmentProvider(): EnrichmentProvider {
   return process.env.CRM_ENRICHMENT_FIXTURE === "1"
     ? new FixtureEnrichmentProvider()
     : new NoopEnrichmentProvider();

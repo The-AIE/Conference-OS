@@ -188,7 +188,7 @@ export function urlFieldError(
  * fires on a stale client / deployment mismatch with no image field involved.
  * Shared by every organizer form that posts URL columns (#1209).
  */
-export const SERVER_ACTION_BODY_SIZE_ERROR_RE =
+const SERVER_ACTION_BODY_SIZE_ERROR_RE =
   /\b413\b|body exceeded|(?:body|payload).{0,20}too large/i;
 
 export function isServerActionBodySizeError(message: string): boolean {

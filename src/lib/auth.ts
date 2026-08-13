@@ -592,7 +592,7 @@ export async function getCurrentSubject(): Promise<string | null> {
   return identity.getSubject();
 }
 
-export async function getCurrentActor(): Promise<IdentityActor | null> {
+async function getCurrentActor(): Promise<IdentityActor | null> {
   const resolution = await resolveCurrentIdentity();
   return resolution.status === "ok" &&
     resolution.actor?.id === resolution.subject

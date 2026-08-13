@@ -62,12 +62,12 @@ export {
   type EffectiveBenefitSource,
 } from "@/lib/sponsorship-effective-benefits";
 
-export const MAX_OFFERS_PER_BOOTH = 3;
-export const BOOTH_HOLD_MINUTES = 30;
+const MAX_OFFERS_PER_BOOTH = 3;
+const BOOTH_HOLD_MINUTES = 30;
 
 // ─── Zod schemas ──────────────────────────────────────────
 
-export const tierInputSchema = z.object({
+const tierInputSchema = z.object({
   name: z.string().min(1).max(80),
   description: z.string().max(2000).optional().nullable(),
   kind: z.enum(["LEVEL", "ORGANIZING", "MEDIA"]).default("LEVEL"),
@@ -82,7 +82,7 @@ export const tierInputSchema = z.object({
   isPublished: z.boolean().default(true),
 });
 
-export const benefitInputSchema = z.object({
+const benefitInputSchema = z.object({
   name: z.string().min(1).max(120),
   description: z.string().min(1).max(2000),
   quantity: z.number().int().min(1).nullable().optional(),
@@ -96,7 +96,7 @@ export const benefitInputSchema = z.object({
  * omitted keys are not rewritten (Zod 4 applies `.default()` on missing keys
  * even under `.partial()` — that was clobbering displayOrder/isActive on edit).
  */
-export const addOnFieldsSchema = z.object({
+const addOnFieldsSchema = z.object({
   name: z.string().min(1).max(120),
   description: z.string().max(2000).optional().nullable(),
   price: z.number().int().min(0), // cents
@@ -115,7 +115,7 @@ export const addOnInputSchema = addOnFieldsSchema.extend({
 /** Partial update schema — no defaults; only provided keys are written. */
 export const addOnUpdateSchema = addOnFieldsSchema.partial();
 
-export const boothBulkInputSchema = z.object({
+const boothBulkInputSchema = z.object({
   sizeLabel: z.string().min(1).max(20), // "10x10" | "10x12"
   prefix: z.string().max(10).default(""),
   startNumber: z.number().int().min(1),
@@ -194,7 +194,7 @@ export const sponsorSignupSchema = z
     }
   });
 
-export const inventoryCommitmentInputSchema = z.object({
+const inventoryCommitmentInputSchema = z.object({
   itemKind: z.enum(["TIER", "ADDON"]),
   itemId: z.string().min(1),
   committed: z.number().int().min(0),
@@ -1051,7 +1051,7 @@ export {
 
 const COMP_EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-export const allocateCompTicketsSchema = z.object({
+const allocateCompTicketsSchema = z.object({
   eventSponsorId: z.string().min(1),
   ticketTypeId: z.string().min(1),
   count: z.number().int().min(1).max(100),

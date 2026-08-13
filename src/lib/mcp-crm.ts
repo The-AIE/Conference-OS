@@ -133,7 +133,7 @@ async function auditCrmWrite(
  * Search/list CRM contacts for an event (contact spine + role kinds).
  * Delegates to listCrmPeople — no parallel query language.
  */
-export async function crmSearchContacts(
+async function crmSearchContacts(
   params: Record<string, unknown>,
   _ctx: McpAuthContext,
   eventId: string | null,
@@ -175,7 +175,7 @@ export async function crmSearchContacts(
  * Event-scoped keys may only read history when the contact appears on that event.
  * System-wide keys (null authorized eventId + null key scope) may read cross-event.
  */
-export async function crmGetContactHistory(
+async function crmGetContactHistory(
   params: Record<string, unknown>,
   ctx: McpAuthContext,
   eventId: string | null,
@@ -198,7 +198,7 @@ export async function crmGetContactHistory(
 /**
  * Pipeline deals (stage + amount) for an event. Delegates to listCrmPipelineDeals.
  */
-export async function crmListPipeline(
+async function crmListPipeline(
   params: Record<string, unknown>,
   _ctx: McpAuthContext,
   eventId: string | null,
@@ -212,7 +212,7 @@ export async function crmListPipeline(
 /**
  * Notes, tasks, tags, activities, and merged timeline for a CRM subject.
  */
-export async function crmGetSubject(
+async function crmGetSubject(
   params: Record<string, unknown>,
   _ctx: McpAuthContext,
   eventId: string | null,
@@ -229,7 +229,7 @@ export async function crmGetSubject(
  * Support cases by queue/status. Always event-scoped via authorized eventId.
  * Degrades when SupportCase models are absent.
  */
-export async function crmListSupportCases(
+async function crmListSupportCases(
   params: Record<string, unknown>,
   _ctx: McpAuthContext,
   eventId: string | null,
@@ -310,7 +310,7 @@ export async function crmAddNote(
   return result;
 }
 
-export async function crmCreateTask(
+async function crmCreateTask(
   params: Record<string, unknown>,
   ctx: McpAuthContext,
   eventId: string | null,
@@ -336,7 +336,7 @@ export async function crmCreateTask(
   return result;
 }
 
-export async function crmSetPipelineStage(
+async function crmSetPipelineStage(
   params: Record<string, unknown>,
   ctx: McpAuthContext,
   eventId: string | null,
@@ -366,7 +366,7 @@ export async function crmSetPipelineStage(
   return result;
 }
 
-export async function crmAddTag(
+async function crmAddTag(
   params: Record<string, unknown>,
   ctx: McpAuthContext,
   eventId: string | null,

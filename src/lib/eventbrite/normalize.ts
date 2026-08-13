@@ -28,7 +28,7 @@ export function normalizeEmail(raw: string | null | undefined): string {
  * "Ada Lovelace" → { firstName: "Ada", lastName: "Lovelace" }
  * "Cher" → { firstName: "Cher", lastName: "" }
  */
-export function splitDisplayName(name: string | null | undefined): {
+function splitDisplayName(name: string | null | undefined): {
   firstName: string;
   lastName: string;
 } {
@@ -42,7 +42,7 @@ export function splitDisplayName(name: string | null | undefined): {
   };
 }
 
-export function pickBarcode(
+function pickBarcode(
   attendee: EventbriteAttendee,
 ): string | null {
   const barcodes = attendee.barcodes ?? [];
@@ -57,7 +57,7 @@ export function pickBarcode(
  * Map EventBrite question answers into normalized answer drafts.
  * Labels come from the answer's `question` text (API common shape).
  */
-export function normalizeAnswers(
+function normalizeAnswers(
   answers: EventbriteAnswer[] | null | undefined,
 ): NormalizedAnswer[] {
   if (!answers?.length) return [];
@@ -78,7 +78,7 @@ export function normalizeAnswers(
  * Prefer attendee-level gross; fall back to order gross when provided.
  * EventBrite `value` is already minor units (cents).
  */
-export function resolvePaidAmountCents(
+function resolvePaidAmountCents(
   attendee: EventbriteAttendee,
   order?: EventbriteOrder | null,
 ): number | null {

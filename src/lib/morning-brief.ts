@@ -27,12 +27,12 @@ export const MORNING_BRIEF_RECIPIENT =
 export const DEFAULT_MORNING_BRIEF_LOCAL_HOUR = 7;
 
 /** Env key for local hour override (0–23). */
-export const MORNING_BRIEF_HOUR_ENV = 'MORNING_BRIEF_LOCAL_HOUR';
+const MORNING_BRIEF_HOUR_ENV = 'MORNING_BRIEF_LOCAL_HOUR';
 
 /** Quiet-hours window: no sends outside [start, end) local hour. */
-export const DEFAULT_QUIET_HOURS = { startHour: 21, endHour: 7 } as const;
+const DEFAULT_QUIET_HOURS = { startHour: 21, endHour: 7 } as const;
 
-export const MORNING_BRIEF_ROLES = [
+const MORNING_BRIEF_ROLES = [
   'organizer',
   'reviewer',
   'speaker',
@@ -362,7 +362,7 @@ export function localDayUtcBounds(
 }
 
 /** Format a short time range for display lines. */
-export function formatBriefTimeRange(
+function formatBriefTimeRange(
   startTime: string,
   endTime: string,
   timezone: string

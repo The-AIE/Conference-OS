@@ -17,7 +17,7 @@ import {
 import type { LinkProbeResult } from './types';
 
 export const DEFAULT_PROBE_TIMEOUT_MS = 5_000;
-export const DEFAULT_PROBE_MAX_REDIRECTS = 5;
+const DEFAULT_PROBE_MAX_REDIRECTS = 5;
 
 export type ProbeHttpUrlOptions = {
   timeoutMs?: number;
@@ -165,7 +165,7 @@ async function requestOnce(
  * Whether on-save live HEAD checks should run. Disabled in unit tests and
  * when LIVE_URL_CHECK_ON_SAVE=false so CI and offline saves stay format-only.
  */
-export function isLiveUrlCheckOnSaveEnabled(
+function isLiveUrlCheckOnSaveEnabled(
   env: NodeJS.ProcessEnv = process.env
 ): boolean {
   if (env.LIVE_URL_CHECK_ON_SAVE === 'false') return false;

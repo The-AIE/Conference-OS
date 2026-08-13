@@ -33,7 +33,7 @@ export type ClerkUserLike = {
 };
 
 /** Pure configuration check shared by the adapter and compatibility export. */
-export function isClerkIdentityConfigured(
+function isClerkIdentityConfigured(
   env: Record<string, string | undefined> = process.env
 ): boolean {
   return Boolean(
@@ -96,7 +96,7 @@ async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
  * Attempt two uses the list-by-id endpoint because repeating currentUser()
  * can replay Next.js request memoization's cached rejection for attempt one.
  */
-export async function resolveClerkIdentity(): Promise<IdentityResolution> {
+async function resolveClerkIdentity(): Promise<IdentityResolution> {
   if (!isClerkIdentityConfigured()) return { status: "unconfigured" };
 
   const { auth, currentUser } = await import("@clerk/nextjs/server");

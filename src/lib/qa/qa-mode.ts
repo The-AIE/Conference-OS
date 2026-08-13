@@ -55,7 +55,7 @@ export function isSecureQaCookieHost(
 }
 
 /** Derive Secure for browser helpers from `location.hostname`. */
-export function shouldSecureQaModeCookie(): boolean {
+function shouldSecureQaModeCookie(): boolean {
   if (typeof location === 'undefined') return false;
   return isSecureQaCookieHost(location.hostname);
 }
@@ -203,7 +203,7 @@ export function readQaProgress(email: string): QaProgressSnapshot | null {
 }
 
 /** Write / overwrite progress snapshot. */
-export function writeQaProgress(snapshot: QaProgressSnapshot): boolean {
+function writeQaProgress(snapshot: QaProgressSnapshot): boolean {
   if (typeof window === 'undefined' || !isValidEmail(snapshot.email)) return false;
   try {
     window.localStorage.setItem(

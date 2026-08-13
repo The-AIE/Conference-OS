@@ -21,7 +21,7 @@ import type { Prisma, RegistrationStatus } from '@prisma/client';
 // Operators
 // ---------------------------------------------------------------------------
 
-export const SEGMENT_COMPARISON_OPS = [
+const SEGMENT_COMPARISON_OPS = [
   'eq',
   'neq',
   'in',
@@ -148,7 +148,7 @@ export interface SegmentGroup {
 
 export type SegmentNode = SegmentCondition | SegmentGroup;
 
-export function isSegmentGroup(node: SegmentNode): node is SegmentGroup {
+function isSegmentGroup(node: SegmentNode): node is SegmentGroup {
   return (
     typeof node === 'object' &&
     node !== null &&
@@ -254,7 +254,7 @@ function normalizeEnumList(
  * Validate and normalize a leaf condition against the allowlist.
  * Throws with a human-readable error on failure.
  */
-export function parseSegmentCondition(raw: unknown): SegmentCondition {
+function parseSegmentCondition(raw: unknown): SegmentCondition {
   if (!isPlainObject(raw)) {
     throw new Error('Each condition must be an object');
   }
@@ -579,7 +579,7 @@ export function normalizeSegmentName(name: unknown): string | null {
 export const SEGMENT_MATCH_PAGE_SIZE = 25;
 
 /** Hard ceiling so a bad client cannot request huge windows. */
-export const SEGMENT_MATCH_MAX_PAGE = 10_000;
+const SEGMENT_MATCH_MAX_PAGE = 10_000;
 
 /**
  * Normalize a 1-based page number for segment match queries.

@@ -66,7 +66,7 @@ export const heartbeat = inngest.createFunction(
   }
 );
 
-export const meetupDailySync = inngest.createFunction(
+const meetupDailySync = inngest.createFunction(
   { id: "meetup-daily-sync", triggers: { cron: "0 13 * * *" } },
   async ({ step }) => {
     return step.run("sync-meetup-events", async () => {

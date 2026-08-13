@@ -31,7 +31,7 @@ import {
 
 // ─── Targets ──────────────────────────────────────────────
 
-export const revenueTargetInputSchema = z.object({
+const revenueTargetInputSchema = z.object({
   streamKey: z
     .string()
     .min(1)

@@ -28,7 +28,7 @@ import { getSponsorshipInventory } from "@/lib/services/sponsorship";
 
 // ─── Zod schemas ──────────────────────────────────────────
 
-export const expenseCategoryInputSchema = z.object({
+const expenseCategoryInputSchema = z.object({
   name: z.string().trim().min(1).max(80),
   description: z.string().max(2000).optional().nullable(),
   displayOrder: z.number().int().default(0),

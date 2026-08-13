@@ -10,7 +10,7 @@ export type RegistrationAnswerValue = string | string[];
 export type RegistrationAnswerInput = Record<string, RegistrationAnswerValue>;
 
 /** Public registration free-text answers (TEXT / TEXTAREA). */
-export const REGISTRATION_ANSWER_MAX = 4_000;
+const REGISTRATION_ANSWER_MAX = 4_000;
 
 export interface PublicRegistrationQuestion {
   id: string;
@@ -100,7 +100,7 @@ function isValidValue(
  * Normalize a registration answer for storage after validation succeeds.
  * Free-text types get control-char stripping; others are trimmed.
  */
-export function normalizeRegistrationAnswerValue(
+function normalizeRegistrationAnswerValue(
   question: PublicRegistrationQuestion,
   value: RegistrationAnswerValue
 ): RegistrationAnswerValue {

@@ -11,7 +11,7 @@ export const ATTRIBUTION_COOKIE_MAX_AGE = 90 * 24 * 60 * 60;
 export const ATTRIBUTION_COOKIE_MAX_LENGTH = 3_800;
 export const UTM_VALUE_MAX_LENGTH = 120;
 
-export const UTM_KEYS = [
+const UTM_KEYS = [
   "source",
   "medium",
   "campaign",

@@ -28,10 +28,10 @@ import { MEETUP_MEMBER_KARMA_KEY } from '@/lib/meetup-member-link';
 import { normalizeKarmaTargetUrl } from '@/lib/karma-url';
 
 /** AttendeeConsent.purpose prefix for newsletter karma opt-ins. */
-export const NEWSLETTER_KARMA_CONSENT_PURPOSE_PREFIX =
+const NEWSLETTER_KARMA_CONSENT_PURPOSE_PREFIX =
   'newsletter_karma:' as const;
 
-export const NEWSLETTER_KARMA_CONSENT_VERSION = '2026-08-11.1';
+const NEWSLETTER_KARMA_CONSENT_VERSION = '2026-08-11.1';
 
 export type SignupKarmaActivity = {
   id: string;

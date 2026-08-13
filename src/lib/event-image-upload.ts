@@ -18,7 +18,7 @@ import { isAllowedUploadThingUrl } from '@/lib/project-collab-core';
 
 export { isAllowedUploadThingUrl };
 
-export const EVENT_IMAGE_KINDS = ['banner', 'logo', 'hero'] as const;
+const EVENT_IMAGE_KINDS = ['banner', 'logo', 'hero'] as const;
 export type EventImageKind = (typeof EVENT_IMAGE_KINDS)[number];
 
 export const EVENT_IMAGE_BANNER_HERO_MAX_BYTES = 8 * 1024 * 1024; // 8MB
@@ -30,7 +30,7 @@ export const EVENT_IMAGE_LOGO_MAX_BYTES = 4 * 1024 * 1024; // 4MB
  * an "image"). There is no standard `image/jpg` MIME — browsers report
  * `.jpg`/`.jpeg` as `image/jpeg`.
  */
-export const EVENT_IMAGE_ALLOWED_CONTENT_TYPES = [
+const EVENT_IMAGE_ALLOWED_CONTENT_TYPES = [
   'image/png',
   'image/jpeg',
   'image/webp',

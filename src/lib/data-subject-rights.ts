@@ -17,7 +17,7 @@ import type { Prisma, PrismaClient } from '@prisma/client';
 import { openRegistrationAnswerValue } from '@/lib/registration-answer-encryption';
 
 export const REDACTED_NAME = 'Redacted';
-export const ERASED_EMAIL_DOMAIN = 'erased.invalid';
+const ERASED_EMAIL_DOMAIN = 'erased.invalid';
 
 export type DataSubjectRequestType = 'EXPORT' | 'ERASURE';
 export type DataSubjectRequestStatus =

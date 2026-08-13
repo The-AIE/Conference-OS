@@ -37,7 +37,7 @@ import {
 
 const log = createLogger("meetup-member-link");
 
-export const MEETUP_LINK_META_KEY = "meetupLink" as const;
+const MEETUP_LINK_META_KEY = "meetupLink" as const;
 
 /**
  * Karma activity keys for Meetup (seeded in DEFAULT_KARMA_ACTIVITIES).
@@ -217,7 +217,7 @@ export async function readMeetupLinkForUser(
   }
 }
 
-export async function writeMeetupLinkForUser(
+async function writeMeetupLinkForUser(
   clerkUserId: string,
   state: MeetupLinkState
 ): Promise<MeetupLinkState> {

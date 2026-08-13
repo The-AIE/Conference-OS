@@ -116,7 +116,7 @@ export const PLAYBOOK_SINGLE_TRACK_200: DefaultProjectTemplate = {
 };
 
 /** Multi-day conference with tracks, sponsors, and a longer runway. */
-export const PLAYBOOK_MULTI_DAY: DefaultProjectTemplate = {
+const PLAYBOOK_MULTI_DAY: DefaultProjectTemplate = {
   id: 'playbook-multi-day-conference',
   name: 'Multi-day conference · tracks + sponsors',
   description:

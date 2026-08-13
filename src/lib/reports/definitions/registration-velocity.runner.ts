@@ -68,7 +68,7 @@ function formatPeriod(key: string, granularity: "Week" | "Day"): string {
  * Project sellout date from average velocity (regs per period) over active
  * periods. Returns a display string or "—" when not meaningful.
  */
-export function projectSelloutLabel(input: {
+function projectSelloutLabel(input: {
   capacity: number;
   cumulative: number;
   /** Average registrations per period across periods that had activity. */

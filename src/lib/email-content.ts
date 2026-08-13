@@ -14,7 +14,7 @@ export const MAX_EMAIL_TEXT_LENGTH = 20_000;
 // product-facing character limit. A valid 20,000-character TipTap document
 // can contain hundreds of kilobytes of structural and formatting markup.
 export const MAX_EMAIL_HTML_INPUT_LENGTH = 1_000_000;
-export const MAX_EMAIL_LINK_LENGTH = 2_048;
+const MAX_EMAIL_LINK_LENGTH = 2_048;
 
 const MAX_EMAIL_ELEMENT_COUNT = 50_000;
 // An element can be separated from each adjacent element by a text node. With

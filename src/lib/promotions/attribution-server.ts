@@ -43,7 +43,7 @@ function touchColumns(touch: AttributionTouchModel) {
   };
 }
 
-export async function loadPaidRegistrationAttribution(
+async function loadPaidRegistrationAttribution(
   client: PrismaClient,
   input: {
     eventId: string;
@@ -97,7 +97,7 @@ export async function loadPaidRegistrationAttribution(
   }));
 }
 
-export async function loadStoredSpendSnapshots(
+async function loadStoredSpendSnapshots(
   client: PrismaClient,
   input: {
     eventId: string;

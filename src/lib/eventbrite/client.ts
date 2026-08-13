@@ -27,7 +27,7 @@ import type {
   EventbriteOrder,
 } from "./types";
 
-export const EVENTBRITE_API_BASE = "https://www.eventbriteapi.com/v3";
+const EVENTBRITE_API_BASE = "https://www.eventbriteapi.com/v3";
 
 export type FetchLike = (
   input: string,

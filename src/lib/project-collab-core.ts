@@ -56,7 +56,7 @@ export function isAllowedAttachmentContentType(contentType: string): boolean {
   return ALLOWED_ATTACHMENT_CONTENT_TYPE_SET.has(ct);
 }
 
-export function isAllowedAttachmentSize(sizeBytes: number): boolean {
+function isAllowedAttachmentSize(sizeBytes: number): boolean {
   return Number.isFinite(sizeBytes) && sizeBytes > 0 && sizeBytes <= PROJECT_ATTACHMENT_MAX_BYTES;
 }
 
@@ -185,7 +185,7 @@ export function isAllowedUploadThingUrl(raw: string): boolean {
   }
 }
 
-export const PROJECT_NOTE_MAX_CHARS = 8000;
+const PROJECT_NOTE_MAX_CHARS = 8000;
 
 /**
  * C0 controls (U+0000–U+001F) and DEL/C1 (U+007F–U+009F), except tab/LF/CR

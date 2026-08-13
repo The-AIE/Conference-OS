@@ -34,7 +34,7 @@ export interface ProhibitedWordsResult {
  * substrings; single words use word boundaries so "landscape" does not
  * match inside unrelated tokens incorrectly when possible.
  */
-export function findProhibitedWords(text: string): string[] {
+function findProhibitedWords(text: string): string[] {
   if (!text) return [];
   const lower = text.toLowerCase();
   const found = new Set<string>();

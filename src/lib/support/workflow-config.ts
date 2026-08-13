@@ -129,7 +129,7 @@ export function priorityRank(p: SupportCasePriorityName): number {
   return PRIORITY_RANK[p] ?? 1;
 }
 
-export function isPriorityName(value: unknown): value is SupportCasePriorityName {
+function isPriorityName(value: unknown): value is SupportCasePriorityName {
   return (
     value === 'LOW' ||
     value === 'NORMAL' ||

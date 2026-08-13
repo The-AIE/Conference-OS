@@ -23,7 +23,7 @@ export const SCARCITY_REMAINING_CAP = 50;
 export const SCARCITY_REMAINING_FRACTION = 0.1;
 
 /** Minimum confirmed/occupied count before public "registered" social proof. */
-export const MIN_REGISTERED_FOR_SOCIAL_PROOF = 1;
+const MIN_REGISTERED_FOR_SOCIAL_PROOF = 1;
 
 export type CapacityAvailabilityState =
   | "sold-out"

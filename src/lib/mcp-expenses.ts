@@ -238,7 +238,7 @@ export async function listExpenseCategories(
 /**
  * Line items for a category (or all categories for the event).
  */
-export async function listExpenseItems(
+async function listExpenseItems(
   params: Record<string, unknown>,
   _ctx: McpAuthContext,
   eventId: string | null

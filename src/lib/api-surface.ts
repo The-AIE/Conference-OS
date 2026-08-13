@@ -1011,7 +1011,7 @@ export const NONEXISTENT_V1_PATHS = [
   "/api/reports/daily",
 ] as const;
 
-export function listRoutesByAudience(audience: ApiAudience): ApiRouteEntry[] {
+function listRoutesByAudience(audience: ApiAudience): ApiRouteEntry[] {
   return API_SURFACE.filter((r) => r.audience === audience);
 }
 
