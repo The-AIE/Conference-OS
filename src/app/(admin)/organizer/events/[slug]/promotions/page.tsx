@@ -15,10 +15,8 @@ import { getGoogleAdsConnectionState } from '@/lib/promotions/channels/google/co
 import { prepareConnectionStateForClient } from '@/lib/promotions/channels/connection-client-state';
 import { resolveAdsChannelToggles } from '@/lib/site-integration-settings';
 import { computePaidPromoRoi } from '@/lib/promotions/attribution-server';
-import {
-  formatCentsUsd,
-  formatRoas,
-} from '@/lib/promotions/attribution';
+import { formatRoas } from '@/lib/promotions/attribution';
+import { formatCentsUsd } from '@/lib/ticket-price';
 import { PromotionsClient } from './promotions-client';
 
 interface PromotionsPageProps {

@@ -5,13 +5,13 @@
  */
 
 import { describe, expect, it } from "vitest";
+import { presentText } from "../../src/lib/success-checklists/types";
 import {
   avgScores,
   buildCfpFunnelRows,
   buildSessionFeedbackScorecardRows,
   buildSessionPopularityRows,
   buildSpeakerReadinessRows,
-  presentText,
   trackLabel,
   type CfpFunnelReviewerInput,
   type CfpFunnelSubmissionInput,

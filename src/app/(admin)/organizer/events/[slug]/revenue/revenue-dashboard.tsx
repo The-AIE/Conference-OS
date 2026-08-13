@@ -8,6 +8,7 @@
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { TrendingUp, Download, Target, X } from 'lucide-react';
+import { ErrorBanner } from '@/components/ui/error-banner';
 import {
   buildRevenueCsv,
   type RevenueDashboard,
@@ -136,14 +137,7 @@ export default function RevenueDashboardView({ eventId, slug, dashboard, asOf }:
         </div>
       </div>
 
-      {error && (
-        <div className="flex items-center justify-between rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-300">
-          <span>{error}</span>
-          <button type="button" onClick={() => setError(null)} aria-label="Dismiss error">
-            <X className="h-4 w-4" aria-hidden={true} />
-          </button>
-        </div>
-      )}
+      <ErrorBanner error={error} onDismiss={() => setError(null)} />
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Kpi

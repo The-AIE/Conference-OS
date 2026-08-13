@@ -22,7 +22,8 @@ export function centsToDollars(cents: number): number {
   return (Number.isFinite(cents) ? cents : 0) / 100;
 }
 
-/** Integer cents → `$X.XX` display string. */
-export function formatCentsUsd(cents: number): string {
+/** Integer cents → `$X.XX` display string. Null/undefined → em dash. */
+export function formatCentsUsd(cents: number | null | undefined): string {
+  if (cents == null) return '—';
   return `$${centsToDollars(cents).toFixed(2)}`;
 }

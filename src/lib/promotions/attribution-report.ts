@@ -10,8 +10,8 @@
  */
 
 import { REPORT_EXPORT_LIMIT, type ReportRow } from '@/lib/reports/types';
+import { formatCentsUsd } from '@/lib/ticket-price';
 import {
-  formatCentsUsd,
   formatRoas,
   type ChannelRoiRow,
 } from './attribution';

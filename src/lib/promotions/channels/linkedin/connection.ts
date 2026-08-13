@@ -28,7 +28,6 @@ import {
   type LinkedInEnv,
 } from './config';
 import {
-  LinkedInApiError,
   refreshLinkedInAccessToken,
 } from './client';
 import type { AdChannelConnectionState } from '../types';
@@ -337,17 +336,4 @@ export async function getLinkedInConnectionState(
     accountLabel: null,
     missingEnv: [],
   };
-}
-
-export function toCredentialError(err: unknown): {
-  message: string;
-  credentialError: boolean;
-} {
-  if (err instanceof LinkedInApiError) {
-    return { message: err.message, credentialError: err.credentialError };
-  }
-  if (err instanceof Error) {
-    return { message: err.message, credentialError: false };
-  }
-  return { message: 'Unknown LinkedIn error', credentialError: false };
 }

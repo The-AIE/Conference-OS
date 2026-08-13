@@ -15,9 +15,9 @@ import {
   Pencil,
   X,
 } from 'lucide-react';
+import { toDateTimeLocalValue } from '@/lib/format-time';
 import {
   formatSlotSummary,
-  toDateTimeLocalValue,
   type VolunteerNeedInput,
 } from '@/lib/volunteers-core';
 import {

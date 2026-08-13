@@ -4,6 +4,11 @@
  * via any medium, is strictly prohibited.
  */
 
+import {
+  PLACEHOLDER_ENV_PATTERN as PLACEHOLDER_PATTERN,
+  type ChannelEnv,
+} from '../env';
+
 /**
  * Env-gated Google Ads API configuration (#439).
  *
@@ -24,18 +29,7 @@ export const GOOGLE_ADS_API_BASE = `https://googleads.googleapis.com/${GOOGLE_AD
 /** OAuth scope for Google Ads API create/manage. */
 export const GOOGLE_ADS_SCOPES = 'https://www.googleapis.com/auth/adwords';
 
-const PLACEHOLDER_PATTERN =
-  /(?:placeholder|replace[-_ ]?me|change[-_ ]?me|xxx|your[-_ ])/i;
-
-export type GoogleAdsEnv = Readonly<Record<string, string | undefined>>;
-
-export function hasUsableEnvValue(
-  env: GoogleAdsEnv,
-  name: string
-): boolean {
-  const value = env[name]?.trim();
-  return Boolean(value && !PLACEHOLDER_PATTERN.test(value));
-}
+export type GoogleAdsEnv = ChannelEnv;
 
 export function getGoogleAdsClientId(
   env: GoogleAdsEnv = process.env

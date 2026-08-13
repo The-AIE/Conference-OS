@@ -9,6 +9,7 @@
  * No Prisma / server imports — runners load data and call these builders.
  */
 
+import { presentText } from "@/lib/success-checklists/types";
 import type { ReportRow } from "./types";
 
 // ─── Shared helpers ───────────────────────────────────────────
@@ -26,10 +27,6 @@ const PAST_SUBMITTED = new Set([
 export function avgScores(nums: number[]): number | "" {
   if (nums.length === 0) return "";
   return Math.round((nums.reduce((a, b) => a + b, 0) / nums.length) * 10) / 10;
-}
-
-export function presentText(value: string | null | undefined): boolean {
-  return Boolean(value && value.trim().length > 0);
 }
 
 export function trackLabel(

@@ -31,10 +31,10 @@ import {
   dollarsToMicros,
   type GoogleAdsEnv,
 } from './config';
+import { toCredentialError } from '../credential-error';
 import {
   getGoogleAdsConnectionState,
   resolveGoogleAdsAccessToken,
-  toCredentialError,
 } from './connection';
 
 const DEFAULT_DAILY_BUDGET = '25.00';
@@ -201,7 +201,7 @@ export function createGoogleAdsAdapter(
               : 'Token valid. No accessible customers — check Google Ads access.',
         };
       } catch (err) {
-        const { message, credentialError } = toCredentialError(err);
+        const { message, credentialError } = toCredentialError(err, 'Unknown Google Ads error');
         return {
           ok: false,
           error: credentialError
@@ -423,7 +423,7 @@ export function createGoogleAdsAdapter(
           landingUrls,
         };
       } catch (err) {
-        const { message, credentialError } = toCredentialError(err);
+        const { message, credentialError } = toCredentialError(err, 'Unknown Google Ads error');
         return {
           success: false,
           error: message,
@@ -486,7 +486,7 @@ export function createGoogleAdsAdapter(
         });
         return { success: true, status: input.status };
       } catch (err) {
-        const mapped = toCredentialError(err);
+        const mapped = toCredentialError(err, 'Unknown Google Ads error');
         return {
           success: false,
           error: mapped.message,

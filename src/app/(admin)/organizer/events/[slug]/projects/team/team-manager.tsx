@@ -8,7 +8,8 @@
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { ArrowLeft, Plus, Trash2, Users, X } from 'lucide-react';
+import { ArrowLeft, Plus, Trash2, Users } from 'lucide-react';
+import { ErrorBanner } from '@/components/ui/error-banner';
 import { addTeamMemberAction, removeTeamMemberAction } from '../actions';
 
 export interface TeamMemberRow {
@@ -90,14 +91,7 @@ export default function TeamManager({
         </p>
       </div>
 
-      {error && (
-        <div className="flex items-center justify-between rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-300">
-          <span>{error}</span>
-          <button type="button" onClick={() => setError(null)} aria-label="Dismiss error">
-            <X className="h-4 w-4" aria-hidden={true} />
-          </button>
-        </div>
-      )}
+      <ErrorBanner error={error} onDismiss={() => setError(null)} />
 
       {!readOnly && (
         <form

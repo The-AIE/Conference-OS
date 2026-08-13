@@ -21,7 +21,7 @@ import {
 import type { ChannelHint } from './types';
 
 /** Mediums treated as paid promotion (organic stays out of this loop). */
-export const PAID_UTM_MEDIUMS = [
+const PAID_UTM_MEDIUMS = [
   'paid',
   'cpc',
   'ppc',
@@ -33,7 +33,7 @@ export const PAID_UTM_MEDIUMS = [
 ] as const;
 
 /** Known paid utm_source values from the promotions channel map. */
-export const PAID_UTM_SOURCES = [
+const PAID_UTM_SOURCES = [
   'meta',
   'facebook',
   'instagram',
@@ -90,7 +90,7 @@ export interface ChannelRoiRow {
   currency: string;
 }
 
-export function normalizeChannelHint(value: string | null | undefined): ChannelHint {
+function normalizeChannelHint(value: string | null | undefined): ChannelHint {
   const v = (value ?? '').trim().toLowerCase();
   if (v === 'meta' || v === 'facebook' || v === 'instagram' || v === 'fb' || v === 'ig') {
     return 'meta';
@@ -115,7 +115,7 @@ export function isPaidUtmMedium(medium: string | null | undefined): boolean {
   return (PAID_UTM_MEDIUMS as readonly string[]).includes(m);
 }
 
-export function isPaidUtmSource(source: string | null | undefined): boolean {
+function isPaidUtmSource(source: string | null | undefined): boolean {
   if (!source) return false;
   const s = source.trim().toLowerCase();
   return (PAID_UTM_SOURCES as readonly string[]).includes(s);
@@ -158,16 +158,6 @@ export function roasRatio(revenueCents: number, spendCents: number): number | nu
   if (!Number.isFinite(revenueCents) || !Number.isFinite(spendCents)) return null;
   if (spendCents <= 0) return null;
   return revenueCents / spendCents;
-}
-
-export function formatCentsUsd(cents: number | null | undefined): string {
-  if (cents == null || !Number.isFinite(cents)) return '—';
-  return new Intl.NumberFormat('en-US', {
-    style: 'currency',
-    currency: 'USD',
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(cents / 100);
 }
 
 export function formatRoas(roas: number | null | undefined): string {

@@ -135,20 +135,6 @@ export function getGoogleMapsApiKey(): string | null {
   return key ? key : null;
 }
 
-/** Format a Date for datetime-local inputs (local wall clock). */
-export function toDateTimeLocalValue(
-  value: Date | string | null | undefined
-): string {
-  if (value == null || value === '') return '';
-  const date = value instanceof Date ? value : new Date(value);
-  if (Number.isNaN(date.getTime())) return '';
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return (
-    `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}` +
-    `T${pad(date.getHours())}:${pad(date.getMinutes())}`
-  );
-}
-
 /** Validate and normalize organizer offsite create/update input. */
 export function parseOffsiteEventInput(
   input: OffsiteEventFormInput

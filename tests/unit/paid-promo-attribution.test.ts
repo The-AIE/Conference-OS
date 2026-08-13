@@ -9,13 +9,13 @@ import {
   attributionBucketKey,
   channelFromUtmSource,
   costPerRegistrationCents,
-  formatCentsUsd,
   formatRoas,
   isPaidPromoAttribution,
   isPaidUtmMedium,
   joinSpendAndRegistrations,
   roasRatio,
 } from '@/lib/promotions/attribution';
+import { formatCentsUsd } from '@/lib/ticket-price';
 import { paidPromoRoiReportRows } from '@/lib/promotions/attribution-report';
 import {
   buildManualSpendSnapshots,

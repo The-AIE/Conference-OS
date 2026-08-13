@@ -31,10 +31,10 @@ import {
   sponsoredCampaignGroupUrn,
   type LinkedInEnv,
 } from './config';
+import { toCredentialError } from '../credential-error';
 import {
   getLinkedInConnectionState,
   resolveLinkedInAccessToken,
-  toCredentialError,
 } from './connection';
 
 const LINKEDIN_HEADLINE_MAX = 200;
@@ -197,7 +197,7 @@ export function createLinkedInAdapter(
               : 'Token valid. No ad accounts returned — check Campaign Manager roles.',
         };
       } catch (err) {
-        const { message, credentialError } = toCredentialError(err);
+        const { message, credentialError } = toCredentialError(err, 'Unknown LinkedIn error');
         return {
           ok: false,
           error: credentialError
@@ -385,7 +385,7 @@ export function createLinkedInAdapter(
           landingUrls,
         };
       } catch (err) {
-        const { message, credentialError } = toCredentialError(err);
+        const { message, credentialError } = toCredentialError(err, 'Unknown LinkedIn error');
         return {
           success: false,
           error: message,
@@ -446,7 +446,7 @@ export function createLinkedInAdapter(
             });
             return { success: true, status: liStatus };
           } catch (err2) {
-            const mapped = toCredentialError(err2);
+            const mapped = toCredentialError(err2, 'Unknown LinkedIn error');
             return {
               success: false,
               error: mapped.message,
@@ -454,7 +454,7 @@ export function createLinkedInAdapter(
             };
           }
         }
-        const mapped = toCredentialError(err);
+        const mapped = toCredentialError(err, 'Unknown LinkedIn error');
         return {
           success: false,
           error: mapped.message,
